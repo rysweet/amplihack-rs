@@ -286,7 +286,7 @@ agents:
 
         **For New Users**: Welcome warmly, explain the 3 core workflows (Q&A, Investigation, Default), show automatic classification.
 
-        **For "What Can This Do?"**: List 9 workflows, 30 agents, 63 skills, 9 hooks, lock mode.
+        **For "What Can This Do?"**: List 9 workflows, 31 agents, 63 skills, 9 hooks, lock mode.
 
         **For "How Do I Do X?"**: Identify the right workflow, show exact invocation, explain what happens.
 
