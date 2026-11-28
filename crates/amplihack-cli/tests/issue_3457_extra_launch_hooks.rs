@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 const SETTING: &str = "AMPLIHACK_EXTRA_HOOKS_FILE";
 const START: &str = "printf '%s\\n' start >> \"$HOOK_RECORD\"";
@@ -69,6 +70,13 @@ case "$1" in
   --version) printf 'codex-cli %s\n' "$version"; exit 0 ;;
   plugin) printf '%s\n' '{"installed":[]}'; exit 0 ;;
   app-server)
+    if [ "${AMPLIHACK_3457_STALL_PROBE:-}" ]; then
+      IFS= read -r initialize
+      printf '%s' '{"id":1'
+      printf '%s\n' "$$" > "$AMPLIHACK_3457_STALL_PROBE"
+      IFS= read -r message
+      exit 1
+    fi
     [ -n "${AMPLIHACK_3457_NATIVE_INVENTORY:-}" ] || exit 1
     while IFS= read -r message; do
       printf '%s\n' "$message" | jq -c --argjson hooks "$AMPLIHACK_3457_NATIVE_INVENTORY" '
@@ -316,6 +324,14 @@ fn invalid_files_stop_before_claude_starts() {
     fs::remove_file(&fixture.source).unwrap();
     private_file(&fixture.source, b"{");
     attempt(&fixture.source, &["json"]);
+    for source in [
+        r#"{"hooks":{"PostToolUse":[{"hooks":[{"type":"command","command":"echo first"}]}],"PostToolUse":[]}}"#,
+        r#"{"hooks":{},"h\u006foks":{}}"#,
+        r#"{"hooks":{"PostToolUse":[{"hooks":[{"type":"command","command":"echo first","command":"echo second"}]}]}}"#,
+    ] {
+        private_file(&fixture.source, source);
+        attempt(&fixture.source, &["duplicate json key"]);
+    }
     fixture.write(&json!({"hooks": {"SessionStart": [{"hooks": [handler("")]}]}}));
     attempt(&fixture.source, &["schema"]);
     for hooks in [
@@ -329,6 +345,107 @@ fn invalid_files_stop_before_claude_starts() {
     let link = fixture.guide.root.join("linked-settings.json");
     std::os::unix::fs::symlink(&fixture.source, &link).unwrap();
     attempt(&link, &["symlink"]);
+}
+
+#[test]
+fn docker_launch_validates_and_mounts_the_hook_settings_from_the_host() {
+    let fixture = Fixture::new();
+    let docker_record = fixture.guide.root.join("docker-run");
+    write_executable(
+        &fixture.guide.tools.join("docker"),
+        r#"#!/bin/sh
+set -eu
+case "$1" in
+  info) exit 0 ;;
+  images) printf '%s\n' fixture-image; exit 0 ;;
+  run) shift ;;
+  *) exit 1 ;;
+esac
+printf '%s\n' "$@" > "$DOCKER_RECORD"
+mount=
+settings=
+omissions=
+log_path=
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --mount)
+      shift
+      case "$1" in
+        *,readonly) mount=$1 ;;
+        *) omissions=$1 ;;
+      esac ;;
+    AMPLIHACK_EXTRA_HOOKS_FILE=*)
+      [ -z "$settings" ]
+      settings=${1#*=}
+      ;;
+    AMPLIHACK_RECIPE_LOG=*) log_path=${1#*=} ;;
+  esac
+  shift
+done
+case "$mount" in
+  type=bind,\"source=*\",target="$settings",readonly) ;;
+  *) exit 1 ;;
+esac
+source=${mount#type=bind,\"source=}
+source=${source%%\"*}
+[ "$source" != "$ORIGINAL_SETTINGS" ]
+jq -e '. == {"hooks":{"PostToolUse":[{"hooks":[{"type":"command","command":"echo mounted"}]}]}}' "$source"
+if [ -n "$omissions" ]; then
+  case "$omissions" in
+    type=bind,\"source=*\",target="$log_path") ;;
+    *) exit 1 ;;
+  esac
+  source=${omissions#type=bind,\"source=}
+  source=${source%%\"*}
+  printf '%s\n' 'amplihack: Codex step docked launched with extra hooks omitted (events=Notification)' >> "$source"
+fi
+"#,
+        0o700,
+    );
+    let launch = |source: &Path, log: Option<&Path>| {
+        let mut command = fixture.command(&["claude", "--docker", "--", "-p", "direct"]);
+        command
+            .env(SETTING, source)
+            .env("DOCKER_RECORD", &docker_record)
+            .env("ORIGINAL_SETTINGS", &fixture.source);
+        if let Some(path) = log {
+            command.env("AMPLIHACK_RECIPE_LOG", path);
+        }
+        fixture.guide.run_with_stdin(command, None)
+    };
+
+    fixture.write(&json!({"hooks": {"PostToolUse": [{"hooks": [handler("echo mounted")]}]}}));
+    fs::set_permissions(&fixture.source, fs::Permissions::from_mode(0o622)).unwrap();
+    let refused = launch(&fixture.source, None);
+    assert!(!refused.status.success(), "{}", show(&refused));
+    assert!(stderr(&refused).contains("writable"), "{}", show(&refused));
+    assert!(!docker_record.exists());
+
+    fs::set_permissions(&fixture.source, fs::Permissions::from_mode(0o600)).unwrap();
+    for source in [
+        fixture.source.as_path(),
+        Path::new(fixture.source.file_name().unwrap()),
+    ] {
+        let output = launch(source, None);
+        assert!(output.status.success(), "{}", show(&output));
+        let args = fs::read_to_string(&docker_record).unwrap();
+        assert!(args.contains("AMPLIHACK_EXTRA_HOOKS_FILE=/run/"), "{args}");
+        assert!(
+            !args.contains(&format!("{SETTING}={}", source.display())),
+            "{args}"
+        );
+    }
+    let log = fixture.guide.root.join("host-recipe.log");
+    let output = launch(&fixture.source, Some(&log));
+    assert!(output.status.success(), "{}", show(&output));
+    let args = fs::read_to_string(&docker_record).unwrap();
+    assert!(
+        !args.contains(&format!("AMPLIHACK_RECIPE_LOG={}", log.display())),
+        "{args}"
+    );
+    let notice = fs::read_to_string(log).unwrap();
+    assert!(notice.contains("step docked"), "{notice}");
+    assert!(notice.contains("events=Notification"), "{notice}");
 }
 
 #[test]
@@ -692,8 +809,70 @@ fn codex_uses_native_hook_discovery_and_keeps_distinct_matchers() {
 }
 
 #[test]
+fn a_stalled_codex_hook_probe_is_cancelled_before_agent_spawn() {
+    let fixture = Fixture::new();
+    write_executable(&fixture.guide.tools.join("codex"), CODEX, 0o700);
+    fixture.write(&json!({"hooks": {"PostToolUse": [{"hooks": [handler("echo extra")]}]}}));
+    let probe_pid = fixture.guide.root.join("probe.pid");
+    let mut child = fixture
+        .command(&["codex", "--", "exec", "-"])
+        .env(SETTING, &fixture.source)
+        .env("AMPLIHACK_AGENT_BINARY", "codex")
+        .env("AMPLIHACK_3457_STALL_PROBE", &probe_pid)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(10);
+    let pid = loop {
+        if let Some(pid) = fs::read_to_string(&probe_pid)
+            .ok()
+            .and_then(|value| value.trim().parse::<libc::pid_t>().ok())
+        {
+            break pid;
+        }
+        if Instant::now() >= until || child.try_wait().unwrap().is_some() {
+            let _ = child.kill();
+            panic!(
+                "probe did not start: {}",
+                show(&child.wait_with_output().unwrap())
+            );
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    // SAFETY: the fixture owns the launcher process.
+    assert_eq!(
+        unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) },
+        0
+    );
+    let until = Instant::now() + Duration::from_secs(1);
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= until {
+            // SAFETY: pid names the still-stalled fixture process.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+            let _ = child.kill();
+            panic!(
+                "launcher ignored shutdown during the probe: {}",
+                show(&child.wait_with_output().unwrap())
+            );
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{}", show(&output));
+    assert!(fixture.captures().is_empty(), "{}", show(&output));
+    // SAFETY: signal 0 only checks whether the process still exists.
+    assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+    assert_eq!(
+        std::io::Error::last_os_error().raw_os_error(),
+        Some(libc::ESRCH)
+    );
+}
+
+#[test]
 fn foreground_recipe_records_codex_and_copilot_omissions() {
-    for agent in ["codex", "copilot"] {
+    for (agent, refuse_append) in [("codex", false), ("copilot", false), ("codex", true)] {
         let fixture = Fixture::new();
         write_executable(&fixture.guide.tools.join("codex"), CODEX, 0o700);
         write_executable(
@@ -732,6 +911,13 @@ printf '%s\n' done
             .env("AMPLIHACK_WORK_ROOT", &fixture.guide.work)
             .env_remove("AMPLIHACK_RECIPE_LOG")
             .env(SETTING, &fixture.source);
+        let log = fixture.guide.root.join("refused-recipe.log");
+        let target = fixture.guide.root.join("refused-target.log");
+        if refuse_append {
+            private_file(&target, b"original log\n");
+            std::os::unix::fs::symlink(&target, &log).unwrap();
+            command.env("AMPLIHACK_RECIPE_LOG", &log);
+        }
         let output = fixture.guide.run_with_stdin(command, None);
         assert!(output.status.success(), "{}", show(&output));
         let captures = fixture.captures();
@@ -739,6 +925,21 @@ printf '%s\n' done
         let step = fs::read_to_string(captures[0].join("step-id")).unwrap();
         let step = step.trim_end();
         assert!(!step.is_empty());
+        if refuse_append {
+            let output = stderr(&output);
+            let notices: Vec<_> = output
+                .lines()
+                .filter(|line| line.contains("could not append to the recipe log"))
+                .collect();
+            assert_eq!(notices.len(), 1, "{output}");
+            let notice = notices[0];
+            assert!(notice.contains("symlink"), "{notice}");
+            assert!(notice.contains(step), "{notice}");
+            assert!(notice.contains("Notification"), "{notice}");
+            assert_eq!(fs::read_to_string(&target).unwrap(), "original log\n");
+            assert!(!project.join("unsupported-hook").exists());
+            continue;
+        }
         let notices: Vec<_> = fs::read_dir(fixture.guide.work.join("runs"))
             .unwrap()
             .filter_map(|entry| fs::read_to_string(entry.unwrap().path().join("recipe.log")).ok())

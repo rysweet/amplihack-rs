@@ -3,7 +3,7 @@
 use anyhow::{Context, Result};
 use std::env;
 use std::fs;
-use std::io::IsTerminal;
+use std::io::{BufRead, BufReader, IsTerminal};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -13,10 +13,14 @@ use super::{
     VERSION_LABEL, docker_setup_command,
     helpers::{forwarded_env_vars, is_secret_env_key},
 };
+use crate::commands::launch::hook_settings::{EXTRA_HOOKS_FILE_ENV, log_omission};
+use crate::commands::profile::limit_wait::{RECIPE_LOG_ENV, RECIPE_LOG_FAILURES_ENV};
 use crate::util::{run_with_timeout, run_with_timeout_described};
 
 const DOCKER_BUILD_TIMEOUT: Duration = Duration::from_secs(600);
 const DOCKER_RUN_TIMEOUT: Duration = Duration::from_secs(3600);
+const CONTAINER_HOOKS_FILE: &str = "/run/amplihack-extra-hooks.json";
+const CONTAINER_OMISSIONS_FILE: &str = "/run/amplihack-extra-hooks-omissions.log";
 
 fn workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -65,8 +69,19 @@ impl DockerManager {
         }
     }
 
-    pub(crate) fn run_command(&self, amplihack_args: &[String], cwd: &Path) -> Result<i32> {
+    pub(crate) fn run_command(
+        &self,
+        amplihack_args: &[String],
+        cwd: &Path,
+        extra_hooks: Option<&Path>,
+    ) -> Result<i32> {
         validate_docker_gateway_env()?;
+        let extra_hooks = extra_hooks
+            .map(|path| {
+                path.to_str()
+                    .context("extra hooks mount path must be UTF-8")
+            })
+            .transpose()?;
         if !self.detector.is_running() {
             eprintln!("Docker is not running.");
             return Ok(1);
@@ -85,7 +100,26 @@ impl DockerManager {
             );
         }
 
-        let run_args = self.build_run_args(cwd, amplihack_args, env::vars_os());
+        // Keep the actual recipe log on the host. The container can only
+        // append notices to a private file dedicated to this Docker launch.
+        let omissions = if extra_hooks.is_some() && env::var_os(RECIPE_LOG_ENV).is_some() {
+            match tempfile::NamedTempFile::new() {
+                Ok(file) => Some(file),
+                Err(error) => {
+                    eprintln!("amplihack: could not stage Docker recipe log relay ({error})");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let run_args = self.build_run_args(
+            cwd,
+            amplihack_args,
+            env::vars_os(),
+            extra_hooks,
+            omissions.as_ref().map(tempfile::NamedTempFile::path),
+        );
         let mut command = Command::new("docker");
         command.args(&run_args);
         amplihack_utils::litellm_proxy::scrub_inference_environment(&mut command);
@@ -94,8 +128,19 @@ impl DockerManager {
                 .into_iter()
                 .filter(|(key, _)| is_secret_env_key(key)),
         );
-        let status = run_with_timeout_described(command, DOCKER_RUN_TIMEOUT, "docker run")
-            .context("failed to execute docker run")?;
+        let status = run_with_timeout_described(command, DOCKER_RUN_TIMEOUT, "docker run");
+        if let Some(file) = omissions {
+            for line in BufReader::new(file.as_file()).lines() {
+                match line {
+                    Ok(line) => log_omission(&line),
+                    Err(error) => {
+                        eprintln!("amplihack: could not read Docker recipe log relay ({error})");
+                        break;
+                    }
+                }
+            }
+        }
+        let status = status.context("failed to execute docker run")?;
         Ok(status.code().unwrap_or(1))
     }
 
@@ -184,6 +229,8 @@ impl DockerManager {
         cwd: &Path,
         amplihack_args: &[String],
         env_vars: I,
+        extra_hooks: Option<&str>,
+        omissions: Option<&Path>,
     ) -> Vec<String>
     where
         I: IntoIterator<Item = (K, V)>,
@@ -217,7 +264,29 @@ impl DockerManager {
             "-w".to_string(),
             "/workspace".to_string(),
         ]);
+        if let Some(source) = extra_hooks {
+            args.extend([
+                "--mount".to_string(),
+                bind_mount(source, CONTAINER_HOOKS_FILE, ",readonly"),
+                "-e".to_string(),
+                format!("{EXTRA_HOOKS_FILE_ENV}={CONTAINER_HOOKS_FILE}"),
+            ]);
+        }
+        if let Some(source) = omissions {
+            args.extend([
+                "--mount".to_string(),
+                bind_mount(&source.to_string_lossy(), CONTAINER_OMISSIONS_FILE, ""),
+                "-e".to_string(),
+                format!("{RECIPE_LOG_ENV}={CONTAINER_OMISSIONS_FILE}"),
+            ]);
+        }
         for (key, value) in forwarded_env_vars(env_vars) {
+            if key == EXTRA_HOOKS_FILE_ENV
+                || key == RECIPE_LOG_FAILURES_ENV
+                || (extra_hooks.is_some() && key == RECIPE_LOG_ENV)
+            {
+                continue;
+            }
             let assignment = if is_secret_env_key(&key) {
                 key
             } else {
@@ -230,6 +299,12 @@ impl DockerManager {
         args.extend(amplihack_args.iter().cloned());
         args
     }
+}
+
+fn bind_mount(source: &str, target: &str, access: &str) -> String {
+    // Docker parses --mount as CSV, including paths containing commas.
+    let source = source.replace('"', "\"\"");
+    format!("type=bind,\"source={source}\",target={target}{access}")
 }
 
 pub(super) fn existing_image_is_usable(

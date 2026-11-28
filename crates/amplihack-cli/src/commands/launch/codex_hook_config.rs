@@ -6,6 +6,7 @@ use amplihack_utils::user_config::files::{git_root, same_file};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use toml::{Table, Value as TomlValue};
 
 pub(super) struct HookConfig {
@@ -25,6 +26,7 @@ impl HookConfig {
         args: &[String],
         execution_dir: &Path,
         home_override: Option<&str>,
+        shutdown: &AtomicBool,
     ) -> Self {
         let cwd = option_value(args, &["--cd", "-C"]).map_or_else(
             || execution_dir.to_path_buf(),
@@ -37,11 +39,18 @@ impl HookConfig {
             .map(|home| execution_dir.join(home));
         let profile = option_value(args, &["--profile", "-p"]);
         let ignore_user = has_option(args, "--ignore-user-config", None);
+        #[cfg(unix)]
         if profile.is_none()
             && !ignore_user
-            && let Some(config) = super::codex_hook_probe::read(binary, args, &cwd, home.as_deref())
+            && let Some(config) =
+                super::codex_hook_probe::read(binary, args, &cwd, home.as_deref(), shutdown)
         {
             return config;
+        }
+        #[cfg(not(unix))]
+        let _ = binary;
+        if shutdown.load(Ordering::Relaxed) {
+            return Self::new(false, false);
         }
         Self::read_files(args, &cwd, home.as_deref(), profile, ignore_user)
     }

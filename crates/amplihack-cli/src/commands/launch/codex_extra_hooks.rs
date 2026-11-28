@@ -6,6 +6,7 @@ use super::hook_settings::{ExtraHooks, report_omissions};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use toml_edit::{Array, InlineTable, Value as TomlValue};
 
 type Version = (u32, u32, u32);
@@ -40,6 +41,7 @@ pub(super) fn prepare<'a>(
     args: &[String],
     execution_dir: &Path,
     local_home: Option<&str>,
+    shutdown: &AtomicBool,
 ) -> LaunchHooks<'a> {
     let exec = super::codex_agent_step::exec_subcommand_index(args);
     let mut index = exec.map_or(0, |index| index + 1);
@@ -58,7 +60,7 @@ pub(super) fn prepare<'a>(
         && extra
             .events_with_handlers()
             .any(|event| event_supported(event, version)))
-    .then(|| HookConfig::read(binary, args, execution_dir, local_home));
+    .then(|| HookConfig::read(binary, args, execution_dir, local_home, shutdown));
     let disabled = disabled.or_else(|| config.as_ref().and_then(|config| config.disabled));
     // Codex replaces arrays within the session flags layer. Start with the
     // effective caller array and put the combined override after the caller's

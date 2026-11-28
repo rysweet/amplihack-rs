@@ -13,6 +13,7 @@
 use crate::commands::install::hook_block::{HookTarget, block, hook_target, reason};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
+use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 
 /// The environment setting naming an optional Claude hooks settings file.
@@ -331,9 +332,17 @@ fn read_settings(path: &Path, label: &str) -> Result<Map<String, Value>, String>
             return Err(format!("{context} is not readable"));
         }
     }
-    let value: Value = serde_json::from_reader(std::io::BufReader::new(file)).map_err(|error| {
+    parse_settings(BufReader::new(file), &context)
+}
+
+fn parse_settings(reader: impl Read, context: &str) -> Result<Map<String, Value>, String> {
+    // Keep the JSON grammar, but deserialize into the same duplicate-checking
+    // tree used by recipe parsing before converting to a JSON map.
+    let value: serde_yaml::Value = serde_json::from_reader(reader).map_err(|error| {
         let reason = if error.is_io() {
             "could not be read"
+        } else if error.is_data() && error.to_string().starts_with("duplicate entry ") {
+            "contains a duplicate JSON key"
         } else {
             "has invalid JSON"
         };
@@ -343,6 +352,7 @@ fn read_settings(path: &Path, label: &str) -> Result<Map<String, Value>, String>
             error.column()
         )
     })?;
+    let value = serde_json::to_value(value).map_err(|_| format!("{context} has invalid JSON"))?;
     match value {
         Value::Object(object) => Ok(object),
         _ => Err(format!("{context} must contain a JSON object")),
@@ -375,14 +385,14 @@ fn open_extra_hooks(_path: &Path) -> std::io::Result<std::fs::File> {
 
 impl ExtraHooks {
     pub(super) fn from_env() -> anyhow::Result<Option<Self>> {
-        let Some(path) = std::env::var_os(EXTRA_HOOKS_FILE_ENV) else {
+        let Some(path) = extra_hooks_path()? else {
             return Ok(None);
         };
         anyhow::ensure!(
-            !path.is_empty(),
+            !path.as_os_str().is_empty(),
             "{EXTRA_HOOKS_FILE_ENV} names an empty file path"
         );
-        let extra = load_extra_hooks(Path::new(&path)).map_err(anyhow::Error::msg)?;
+        let extra = load_extra_hooks(&path).map_err(anyhow::Error::msg)?;
         if !extra.ignored_keys.is_empty() {
             eprintln!(
                 "amplihack: ignored settings keys in extra hooks file: {:?}",
@@ -416,6 +426,21 @@ impl ExtraHooks {
     }
 }
 
+/// Snapshot the validated hooks for a read-only Docker bind mount. The
+/// container reads the same hooks even if the original path changes.
+pub(super) fn stage_for_docker() -> anyhow::Result<Option<tempfile::NamedTempFile>> {
+    use anyhow::Context;
+
+    let Some(extra) = ExtraHooks::from_env()? else {
+        return Ok(None);
+    };
+    let mut file = tempfile::NamedTempFile::new().context("stage extra hooks for Docker")?;
+    serde_json::to_writer(&mut file, &serde_json::json!({"hooks": extra.events}))
+        .context("write extra hooks for Docker")?;
+    file.flush().context("flush extra hooks for Docker")?;
+    Ok(Some(file))
+}
+
 pub(super) fn report_omissions(agent: &str, step: &str, events: &[&str], reason: &str) {
     if !events.is_empty() {
         let events = events.join(",");
@@ -423,7 +448,22 @@ pub(super) fn report_omissions(agent: &str, step: &str, events: &[&str], reason:
             "amplihack: {agent} step {step} launched with extra hooks omitted (events={events}; {reason})"
         );
         eprintln!("{line}");
-        crate::commands::profile::limit_wait::append_recipe_log(&line);
+        log_omission(&line);
+    }
+}
+
+/// Append a notice from either a local launch or a Docker launch on the host.
+pub(crate) fn log_omission(line: &str) {
+    use crate::commands::profile::limit_wait::{
+        RECIPE_LOG_ENV, RECIPE_LOG_FAILURES_ENV, append_recipe_log,
+    };
+
+    if let Err(error) = append_recipe_log(RECIPE_LOG_ENV, line) {
+        let warning = format!("amplihack: could not append to the recipe log ({error}). {line}");
+        eprintln!("{warning}");
+        if let Err(error) = append_recipe_log(RECIPE_LOG_FAILURES_ENV, &warning) {
+            eprintln!("amplihack: could not relay recipe log failure ({error})");
+        }
     }
 }
 
@@ -538,8 +578,7 @@ fn scoped_settings(
     let (mut settings, args) = if user_passed_settings(inputs.extra_args) {
         let (source, args) = separate_settings_arg(inputs.extra_args)?;
         let settings = if source.trim_start().starts_with('{') {
-            serde_json::from_str(source)
-                .map_err(|_| "invalid JSON object passed to --settings".to_owned())?
+            parse_settings(source.as_bytes(), "inline --settings")?
         } else {
             read_settings(&inputs.execution_dir.join(source), "--settings file")?
         };

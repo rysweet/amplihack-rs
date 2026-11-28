@@ -4,16 +4,28 @@
 use super::codex_agent_step::{config_overrides, has_option};
 use super::codex_hook_config::{HookConfig, command_match};
 use serde_json::{Value, json};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+const SHUTDOWN_INTERVAL: Duration = Duration::from_millis(50);
 
 pub(super) fn read(
     binary: &Path,
     args: &[String],
     cwd: &Path,
     home: Option<&Path>,
+    shutdown: &AtomicBool,
 ) -> Option<HookConfig> {
+    if shutdown.load(Ordering::Relaxed) {
+        return None;
+    }
+    let deadline = Instant::now() + PROBE_TIMEOUT;
     let cwd_arg = cwd.to_str()?;
     let mut command = Command::new(binary);
     command
@@ -21,7 +33,8 @@ pub(super) fn read(
         .current_dir(cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::null())
+        .process_group(0);
     if let Some(home) = home {
         command.env("CODEX_HOME", home);
     }
@@ -36,16 +49,97 @@ pub(super) fn read(
         }
     }
     let mut child = command.spawn().ok()?;
-    let mut input = child.stdin.take().expect("piped app-server stdin");
-    let output = child.stdout.take().expect("piped app-server stdout");
-    // Bound the response stream. Config replies can contain user settings.
-    let mut output = BufReader::new(output.take(4 * 1024 * 1024));
-    let result = inspect(&mut input, &mut output, cwd_arg);
-    drop(input);
+    let result = (|| {
+        let mut input = ProbePipe::new(child.stdin.take()?, deadline, shutdown).ok()?;
+        let output = ProbePipe::new(child.stdout.take()?, deadline, shutdown).ok()?;
+        // Bound the response stream. Config replies can contain user settings.
+        let mut output = BufReader::new(output.take(4 * 1024 * 1024));
+        inspect(&mut input, &mut output, cwd_arg)
+    })();
     // This process exists only for inspection. It has no session to save.
+    if let Ok(pid) = i32::try_from(child.id())
+        && pid > 1
+    {
+        // SAFETY: the unreaped child is the leader of its own process group.
+        unsafe { libc::kill(-pid, libc::SIGKILL) };
+    }
     let _ = child.kill();
     let _ = child.wait();
     result
+}
+
+/// Apply the same deadline and cancellation to every read and write. Neither
+/// a partial JSON line nor a full stdin pipe may keep the launcher waiting.
+struct ProbePipe<'a, T> {
+    pipe: T,
+    deadline: Instant,
+    shutdown: &'a AtomicBool,
+}
+
+impl<'a, T: AsRawFd> ProbePipe<'a, T> {
+    fn new(pipe: T, deadline: Instant, shutdown: &'a AtomicBool) -> io::Result<Self> {
+        let fd = pipe.as_raw_fd();
+        // SAFETY: fd is a live pipe held by pipe.
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+        if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self {
+            pipe,
+            deadline,
+            shutdown,
+        })
+    }
+
+    fn transfer(
+        &mut self,
+        events: libc::c_short,
+        mut transfer: impl FnMut(&mut T) -> io::Result<usize>,
+    ) -> io::Result<usize> {
+        let mut fd = libc::pollfd {
+            fd: self.pipe.as_raw_fd(),
+            events,
+            revents: 0,
+        };
+        loop {
+            let now = Instant::now();
+            if self.shutdown.load(Ordering::Relaxed) || now >= self.deadline {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            match transfer(&mut self.pipe) {
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                result => return result,
+            }
+            let timeout = amplihack_utils::file_event::timeout_ms(
+                now,
+                self.deadline.min(now + SHUTDOWN_INTERVAL),
+            );
+            // SAFETY: fd points to one initialized pollfd for the call.
+            if unsafe { libc::poll(&mut fd, 1, timeout) } < 0 {
+                let error = io::Error::last_os_error();
+                if error.kind() != io::ErrorKind::Interrupted {
+                    return Err(error);
+                }
+            }
+        }
+    }
+}
+
+impl<T: AsRawFd + Read> Read for ProbePipe<'_, T> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.transfer(libc::POLLIN, |pipe| pipe.read(buf))
+    }
+}
+
+impl<T: AsRawFd + Write> Write for ProbePipe<'_, T> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.transfer(libc::POLLOUT, |pipe| pipe.write(buf))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.pipe.flush()
+    }
 }
 
 fn inspect(input: &mut impl Write, output: &mut impl BufRead, cwd: &str) -> Option<HookConfig> {

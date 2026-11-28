@@ -345,7 +345,7 @@ mod tests {
         }
 
         let manager = DockerManager::new_for_tests(temp.path().to_path_buf());
-        let result = manager.run_command(&["launch".to_string()], temp.path());
+        let result = manager.run_command(&["launch".to_string()], temp.path(), None);
 
         for (name, value) in names.into_iter().zip(previous) {
             match value {
@@ -478,6 +478,8 @@ mod tests {
                 ("GH_TOKEN", "ghs_gatewayMustForward"),
                 ("TERM", "xterm-256color"),
             ],
+            None,
+            None,
         );
 
         assert!(args.windows(2).any(|window| window == ["-w", "/workspace"]));
@@ -564,6 +566,8 @@ mod tests {
                 std::path::Path::new("/tmp/workspace"),
                 &["launch".to_string()],
                 env,
+                None,
+                None,
             );
             assert!(!args.iter().any(|arg| arg == "--network"));
             assert!(!args.iter().any(|arg| arg == "--add-host"));

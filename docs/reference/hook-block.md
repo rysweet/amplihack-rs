@@ -323,7 +323,9 @@ amplihack, including when `recipe run -w` selects a different working
 directory. Each launch reads the file's `hooks` object and reports any other
 top-level keys it ignored. The file must be readable, owned by the effective
 user, and free of group or other write permissions. A missing file, a
-symbolic link, or invalid settings stop the launch.
+symbolic link, duplicate JSON keys, or invalid settings stop the launch.
+Docker launches validate the file on the host and mount a read-only copy
+of its hooks inside the container.
 
 Claude launches append the extra command hooks after amplihack's hooks for
 each event and keep the first occurrence of each identical handler and
@@ -340,16 +342,20 @@ options supported by the selected Codex version. Hook enablement follows
 the selected profile, trusted project configuration, and command-line
 overrides. An existing Codex command with the same event and matcher
 covers the corresponding extra hook. Codex's app-server provides the
-hook inventory when it can inspect the launch configuration. For exec-only
-options such as `--profile`, amplihack reads the local configuration layers
-and their inline and JSON hook declarations.
+hook inventory when it can inspect the launch configuration. Amplihack
+reads the local configuration layers and their inline and JSON hook
+declarations when the probe cannot answer within two seconds or when an
+exec-only option such as `--profile` is in use. A shutdown signal stops
+discovery and exits the launcher before starting the agent.
 
 Copilot steps report the supplied events as omitted because the launcher
 has no per-launch hook settings for Copilot. When extra hooks are omitted,
 the notice identifies the step and affected events once in the recipe log.
 Foreground runs write it to `recipe.log` in the run directory, and detached
-runs append it to the detached session log. The guidance check continues to
-use amplihack's own hooks.
+runs append it to the detached session log. If the append fails, the
+recipe reports the write error and the original notice in its run output.
+For Docker launches, the host records the notices when the container exits.
+The guidance check continues to use amplihack's own hooks.
 
 ### When the file is not used
 

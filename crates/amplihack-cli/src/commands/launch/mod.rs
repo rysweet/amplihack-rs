@@ -11,6 +11,7 @@ mod codex_copilot_rewrite;
 mod codex_exec_args;
 mod codex_extra_hooks;
 mod codex_hook_config;
+#[cfg(unix)]
 mod codex_hook_probe;
 /// Local-model launches of `amplihack codex`: a small Codex home of
 /// amplihack's own and no hook text for the model.
@@ -398,7 +399,12 @@ fn run_launch_core(
             checkout_repo.as_deref(),
             &extra_args,
         );
-        let exit_code = DockerManager::default().run_command(&docker_args, &current_dir)?;
+        let docker_hooks = hook_settings::stage_for_docker()?;
+        let exit_code = DockerManager::default().run_command(
+            &docker_args,
+            &current_dir,
+            docker_hooks.as_ref().map(tempfile::NamedTempFile::path),
+        )?;
         // Issue #1811: return the code rather than exit here, so the caller's
         // governor slot guard is dropped and releases its slot first.
         return child_status(exit_code);
@@ -736,12 +742,6 @@ fn run_launch_core(
             matches!(agent_binary_for_tool(tool), Some(AgentBinary::Codex))
                 && codex_hook_check::codex_step_has_hook(local_model.is_some(), &extra_args),
         );
-        if let Some(step_id) = guidance_step_id.as_deref() {
-            crate::run_guidance::step::record_step_start(step_id, &guidance_label, step_hooked);
-        }
-        if let GuidanceRoute::Undeliverable(reason) = settle_route(guidance_route, step_hooked) {
-            report_guidance_drop(&guidance, &guidance_label, reason);
-        }
         let active_extra_hooks = extra_hooks.as_ref().filter(|hooks| hooks.has_handlers());
         let codex_hooks = if binary.name == "codex" {
             active_extra_hooks.map(|hooks| {
@@ -752,11 +752,22 @@ fn run_launch_core(
                     &extra_args,
                     &execution_dir,
                     env_builder.var("CODEX_HOME"),
+                    &shutdown,
                 )
             })
         } else {
             None
         };
+        if shutdown.load(Ordering::Relaxed) {
+            tracker.complete_session(&session_id)?;
+            return Ok(0);
+        }
+        if let Some(step_id) = guidance_step_id.as_deref() {
+            crate::run_guidance::step::record_step_start(step_id, &guidance_label, step_hooked);
+        }
+        if let GuidanceRoute::Undeliverable(reason) = settle_route(guidance_route, step_hooked) {
+            report_guidance_drop(&guidance, &guidance_label, reason);
+        }
         let codex_args = codex_hooks
             .as_ref()
             .and_then(|hooks| hooks.arguments(&extra_args));
