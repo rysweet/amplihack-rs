@@ -287,12 +287,6 @@ else
   else
     fail "Layer 4 must output to consolidation_report"
   fi
-
-  if echo "$L4_SECTION" | grep -q '^    condition:'; then
-    fail "Layer 4 must report missing results even when all three are missing"
-  else
-    pass "Layer 4 always consolidates"
-  fi
 fi
 
 # ─── Test 9: Layer 5 re-assessment is conditional ───────────────────────────

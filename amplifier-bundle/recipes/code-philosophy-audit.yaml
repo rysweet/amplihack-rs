@@ -228,9 +228,16 @@ steps:
       **Repository:** {{repo_path}}
       **Target:** {{target_path}}
 
-      Validate each result against its layer's JSON format before merging.
-      A usable result matches the layer and source, has a null `criteria_error`,
-      a findings array, a summary object with matching counts, and a classification object for Layer 3.
+      Run `amplihack directory find code-philosophy` and read the Layer 1/2 and
+      Layer 3 finding schemas under "Output Schema Reference" in the adjacent
+      `reference.md`. If the schemas are unavailable, mark all layers incomplete
+      and explain how to restore the reference and retry the full audit.
+      Before merging, require every schema field and its documented type, the
+      expected layer and source, and an explicit null `criteria_error`.
+      For Layer 3, require `classification.total_files`, `by_language`, and
+      `excluded`, plus the `pass_1`, `pass_2`, `pass_3`, and `overall` summaries.
+      Check every summary's total and severity counts against its findings
+      before deduplication, using the finding's `pass` for each Layer 3 pass.
       List the layer numbers of all missing, invalid, or failed results in `incomplete_layers`.
 
       **Layer 1 findings (anti-patterns):**
@@ -304,7 +311,7 @@ steps:
       - PASS-WITH-WARNINGS: No critical, but high or medium findings
       - PASS: No critical, high, or medium findings (low-only or clean)
 
-      **Short-circuit:** If all three results are usable and have empty findings
+      **Short-circuit:** If all three results passed validation and have empty findings
       arrays, emit PASS without dedup or severity analysis.
 
       Sort findings by severity (critical first), then by file path.

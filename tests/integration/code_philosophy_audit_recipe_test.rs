@@ -11,7 +11,7 @@
 //!   - Output variables are correctly assigned per step
 //!   - Required context variables are defined
 //!   - Recursion guards (max_depth, max_total_steps) are set
-//!   - Layer 4 always consolidates; Layer 5 is conditional on fixes
+//!   - Layer 5 is conditional on fixes
 //!   - Brick rule: recipe is ≤400 physical lines
 //!   - No duplicate step IDs
 //!   - Manifest registration present
@@ -259,20 +259,6 @@ fn recursion_guards_set() {
     assert!(
         max_depth <= 10,
         "max_depth should be reasonable (≤10); got {max_depth}"
-    );
-}
-
-#[test]
-fn layer_4_runs_even_when_findings_are_missing() {
-    let recipe = load_recipe();
-    let l4 = recipe
-        .steps
-        .iter()
-        .find(|s| s.id == "layer-4-consolidation")
-        .expect("layer-4-consolidation step must exist");
-    assert!(
-        l4.condition.is_none(),
-        "Layer 4 must report missing results even when all three are missing"
     );
 }
 

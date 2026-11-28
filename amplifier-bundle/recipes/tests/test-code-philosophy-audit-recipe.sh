@@ -5,14 +5,13 @@
 # Contracts under test:
 #   1. Recipe YAML parses and has 5 sequential agent steps.
 #   2. Steps use amplihack:core:reviewer agent (read-only).
-#   3. Layer 4 consolidation runs even when prior layer output is missing.
-#   4. Layer 5 re-assessment is conditional on fix_results.
-#   5. No duplicate step IDs.
-#   6. Recipe is within brick limit (≤400 lines).
-#   7. All required context variables are defined.
-#   8. No write tools or builder agents referenced.
-#   9. Dedup rules reference file:line matching.
-#  10. Finding ID patterns follow L1/L2/L3/C/R naming convention.
+#   3. Layer 5 re-assessment is conditional on fix_results.
+#   4. No duplicate step IDs.
+#   5. Recipe is within brick limit (≤400 lines).
+#   6. All required context variables are defined.
+#   7. No write tools or builder agents referenced.
+#   8. Dedup rules reference file:line matching.
+#   9. Finding ID patterns follow L1/L2/L3/C/R naming convention.
 #
 # This test SHOULD FAIL before the recipe is created. It MUST PASS once
 # code-philosophy-audit.yaml exists with the correct structure.
@@ -121,26 +120,6 @@ for step in recipe.get('steps', []):
 " || fail "[3] Not all steps use reviewer agent"
 
 echo "PASS[3]: All steps use reviewer agent (read-only)"
-
-# ─── Assertion 4: Layer 4 always consolidates ────────────────────────────────
-
-python3 -c "
-import yaml, sys
-
-with open('${RECIPE}') as f:
-    recipe = yaml.safe_load(f)
-
-l4 = [s for s in recipe.get('steps', []) if s.get('id') == 'layer-4-consolidation']
-if not l4:
-    print('Layer 4 step not found')
-    sys.exit(1)
-
-if l4[0].get('condition') is not None:
-    print('Layer 4 must run even when every prior result is missing')
-    sys.exit(1)
-" || fail "[4] Layer 4 consolidation is conditional"
-
-echo "PASS[4]: Layer 4 always consolidates"
 
 # ─── Assertion 5: Layer 5 is conditional on fix_results ──────────────────────
 

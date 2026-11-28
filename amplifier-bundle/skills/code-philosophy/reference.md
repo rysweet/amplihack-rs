@@ -1,13 +1,9 @@
 # Code Philosophy Audit — Reference Guide
 
-Detailed detection criteria, code examples, severity escalation rules, and
-report format specification for the code-philosophy audit skill.
-
 ## Recipe Architecture
 
-The code-philosophy skill is executed via the `code-philosophy-audit` recipe
-(`amplifier-bundle/recipes/code-philosophy-audit.yaml`). The recipe orchestrates
-five layers, each as a separate recipe step.
+The `code-philosophy-audit` recipe (`amplifier-bundle/recipes/code-philosophy-audit.yaml`)
+runs each of the five audit layers as a separate step.
 
 ### Layer Interactions
 
@@ -26,9 +22,6 @@ Layer 4 (consolidation)
   ▼
 Layer 5 (re-assessment) ← conditional: only if fixes were applied
 ```
-
-Each layer receives the prior layers' findings as context and is responsible
-for de-duplicating against them. Layer 4 does a final cross-layer merge.
 
 ### Finding Deduplication Logic
 
@@ -94,8 +87,11 @@ The audit produces findings but does not modify code. To complete the
 fix→verify cycle:
 
 1. Run the audit: `amplihack recipe run code-philosophy-audit -c ...`
-2. Review the consolidated report (Layer 4 output)
-3. For FAIL/PASS-WITH-WARNINGS verdicts, pass findings to dev-orchestrator:
+2. Review `incomplete_layers` in the consolidated report (Layer 4 output).
+   If it contains any layers, follow the recovery steps in `verdict_reason`
+   and rerun the full audit before delegating fixes.
+3. When `incomplete_layers` is empty and the verdict is `FAIL` or
+   `PASS-WITH-WARNINGS`, pass the findings to dev-orchestrator.
    ```
    Skill(skill="dev-orchestrator")
    Task: "Fix philosophy violations from audit report: <paste findings>"
@@ -171,19 +167,8 @@ is reused by all three passes. Rules:
 
 ### Combined Regex Scanning
 
-Instead of running N separate greps per check type, run **one combined grep
-per language bucket**:
-
-```bash
-# Rust: 1 grep covers unwrap + panic + unsafe + todo + let-ignore
-grep -nE '\.unwrap\(\)|panic!\(|unsafe \{|unsafe fn|todo!\(\)|unimplemented!\(\)|let _ =' src/**/*.rs
-
-# Python: 1 grep covers swallowed exceptions + stubs + naming
-grep -nE 'except.*:.*pass|raise NotImplementedError|# TODO|# FIXME|class .*(Manager|Helper|Util)' **/*.py
-```
-
-Then categorize each match line by pattern. This turns 6+ tool calls per
-language into 1.
+Run one [combined scan](#combined-detection-commands) per
+language and categorize each match by pattern.
 
 ### Parallel Execution
 
@@ -783,6 +768,10 @@ how to recover in `verdict_reason`. Layer 5 carries that failure forward until
 a full audit succeeds.
 
 ### Layer 1/2 Finding Schema
+
+Layer 2 uses the same shape with `layer: 2`, `source: "architecture"`, an
+`L2-` finding ID prefix, and the categories `ruthless-simplicity`,
+`brick-modularity`, `zen-minimalism`, `future-proofing`, and `composition`.
 
 ```json
 {
