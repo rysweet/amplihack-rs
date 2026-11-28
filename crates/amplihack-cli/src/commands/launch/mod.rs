@@ -741,7 +741,19 @@ fn run_launch_core(
                 && codex_hook_check::codex_step_has_hook(local_model.is_some(), &extra_args),
         );
         let active_extra_hooks = extra_hooks.as_ref().filter(|hooks| hooks.has_handlers());
-        let codex_hooks = if binary.name == "codex" {
+        let record_launch_guidance = || {
+            if let Some(step_id) = guidance_step_id.as_deref() {
+                crate::run_guidance::step::record_step_start(step_id, &guidance_label, step_hooked);
+            }
+            if let GuidanceRoute::Undeliverable(reason) = settle_route(guidance_route, step_hooked)
+            {
+                report_guidance_drop(&guidance, &guidance_label, reason);
+            }
+        };
+        if active_extra_hooks.is_none() {
+            record_launch_guidance();
+        }
+        let mut codex_hooks = if binary.name == "codex" {
             active_extra_hooks.map(|hooks| {
                 codex_extra_hooks::prepare(
                     hooks,
@@ -757,26 +769,9 @@ fn run_launch_core(
         let codex_args = codex_hooks
             .as_ref()
             .and_then(|hooks| hooks.arguments(&extra_args));
-        let mut cmd = build_command_for_dir(
-            &binary,
-            resume,
-            continue_session,
-            skip_permissions,
-            settings_args
-                .or(codex_args.as_deref())
-                .unwrap_or(&extra_args),
-            Some(&execution_dir),
-            subprocess_safe,
-            claude_config_dir.as_deref(),
-            contract_file.as_deref(),
-            command::HookOptions {
-                claude_settings: hook_settings,
-                omit_codex_trust_flag: codex_hooks
-                    .as_ref()
-                    .is_some_and(codex_extra_hooks::LaunchHooks::omit_trust_flag),
-            },
-        )?;
-        cmd.current_dir(&execution_dir);
+        let omit_codex_trust_flag = codex_hooks
+            .as_ref()
+            .is_some_and(codex_extra_hooks::LaunchHooks::omit_trust_flag);
         // Issue #2030, step 6: a rewritten `-p <text>` reaches the child on a
         // piped stdin. Without a payload the child inherits amplihack's stdin.
         // Input piped to amplihack itself is passed on after the prompt.
@@ -785,27 +780,49 @@ fn run_launch_core(
         // is always forwarded when guidance follows it, with the block after.
         let forward_caller_stdin =
             (rewritten.stdin_payload.is_some() && caller_stdin_may_hold_input()) || stdin_trailer;
-        if rewritten.stdin_payload.is_some() || stdin_trailer {
-            cmd.stdin(std::process::Stdio::piped());
-        }
         let routed_copilot = proxy_config.is_some()
             && proxy_target == Some(amplihack_utils::litellm_proxy::CliTarget::CopilotCli);
-        validate_routed_copilot_workspace(&execution_dir, routed_copilot)?;
-        let _isolated_copilot_home = isolate_routed_copilot_home(&mut cmd, routed_copilot)
-            .context("failed to create isolated Copilot home for external LiteLLM launch")?;
-        apply_launch_environment(
-            &mut cmd,
-            env_builder,
-            proxy_config.as_ref().zip(proxy_target),
-            root_sandbox.as_ref(),
-        )?;
-        // Issue #1569: only the supervising amplihack sees this marker.
-        cmd.env_remove(crate::commands::profile::AUTO_SWITCH_SUPERVISED_ENV);
-        // Issue #3435: the step's own id, never one inherited from a parent.
-        match guidance_step_id.as_deref() {
-            Some(step_id) => cmd.env(crate::run_guidance::step::STEP_ID_ENV, step_id),
-            None => cmd.env_remove(crate::run_guidance::step::STEP_ID_ENV),
+        let prepare_command = |codex_args: Option<&[String]>, env_builder| {
+            let mut cmd = build_command_for_dir(
+                &binary,
+                resume,
+                continue_session,
+                skip_permissions,
+                settings_args.or(codex_args).unwrap_or(&extra_args),
+                Some(&execution_dir),
+                subprocess_safe,
+                claude_config_dir.as_deref(),
+                contract_file.as_deref(),
+                command::HookOptions {
+                    claude_settings: hook_settings,
+                    omit_codex_trust_flag,
+                },
+            )?;
+            cmd.current_dir(&execution_dir);
+            if rewritten.stdin_payload.is_some() || stdin_trailer {
+                cmd.stdin(std::process::Stdio::piped());
+            }
+            validate_routed_copilot_workspace(&execution_dir, routed_copilot)?;
+            let isolated_copilot_home = isolate_routed_copilot_home(&mut cmd, routed_copilot)
+                .context("failed to create isolated Copilot home for external LiteLLM launch")?;
+            apply_launch_environment(
+                &mut cmd,
+                env_builder,
+                proxy_config.as_ref().zip(proxy_target),
+                root_sandbox.as_ref(),
+            )?;
+            // Issue #1569: only the supervising amplihack sees this marker.
+            cmd.env_remove(crate::commands::profile::AUTO_SWITCH_SUPERVISED_ENV);
+            // Issue #3435: the step's own id, never one inherited from a parent.
+            match guidance_step_id.as_deref() {
+                Some(step_id) => cmd.env(crate::run_guidance::step::STEP_ID_ENV, step_id),
+                None => cmd.env_remove(crate::run_guidance::step::STEP_ID_ENV),
+            };
+            Ok::<_, anyhow::Error>((cmd, isolated_copilot_home))
         };
+        let mut retry_env = codex_args.as_ref().map(|_| env_builder.clone());
+        let (mut cmd, mut _isolated_copilot_home) =
+            prepare_command(codex_args.as_deref(), env_builder)?;
 
         // Spawn child in its own process group.
         //
@@ -820,21 +837,38 @@ fn run_launch_core(
             .as_deref()
             .map(crate::commands::profile::verify_launch_profile_dir)
             .transpose()?;
-        if let Some(exit_code) = cancel_before_spawn(&shutdown, &tracker, &session_id)? {
-            drop(launch_hold);
-            if let Some(dir) = claude_config_dir.as_deref() {
-                crate::commands::profile::return_after_session(dir);
+        let spawned = loop {
+            if let Some(exit_code) = cancel_before_spawn(
+                active_extra_hooks.is_some(),
+                &shutdown,
+                &tracker,
+                &session_id,
+            )? {
+                drop(launch_hold);
+                if let Some(dir) = claude_config_dir.as_deref() {
+                    crate::commands::profile::return_after_session(dir);
+                }
+                return Ok(exit_code);
             }
-            return Ok(exit_code);
-        }
-        let spawned = ManagedChild::spawn(cmd);
+            let spawned = ManagedChild::spawn(cmd);
+            let (Some(env_builder), Some(hooks), Err(error)) =
+                (retry_env.take(), codex_hooks.as_mut(), &spawned)
+            else {
+                break spawned;
+            };
+            if spawn_error_code(error) != Some(libc::E2BIG) {
+                break spawned;
+            }
+            // The OS also limits argv and env together. No child ran, so the
+            // one remaining attempt uses the original caller arguments.
+            hooks.omit_overrides_after_spawn_limit();
+            (cmd, _isolated_copilot_home) = prepare_command(None, env_builder)?;
+        };
         drop(launch_hold);
         let mut child = match spawned {
             Ok(child) => child,
             Err(err) => {
-                let raw_os_error = err
-                    .downcast_ref::<std::io::Error>()
-                    .and_then(std::io::Error::raw_os_error);
+                let raw_os_error = spawn_error_code(&err);
                 // The tool and its package, not claude's: this path runs for
                 // copilot and codex too.
                 let package = crate::bootstrap::npm_package_for_install(tool).unwrap_or(tool);
@@ -850,11 +884,8 @@ fn run_launch_core(
                 );
             }
         };
-        if let Some(step_id) = guidance_step_id.as_deref() {
-            crate::run_guidance::step::record_step_start(step_id, &guidance_label, step_hooked);
-        }
-        if let GuidanceRoute::Undeliverable(reason) = settle_route(guidance_route, step_hooked) {
-            report_guidance_drop(&guidance, &guidance_label, reason);
+        if active_extra_hooks.is_some() {
+            record_launch_guidance();
         }
         let step = guidance_step_id
             .as_deref()
@@ -1441,11 +1472,22 @@ fn render_session_argv(
     argv
 }
 
+fn spawn_error_code(error: &anyhow::Error) -> Option<i32> {
+    error
+        .downcast_ref::<std::io::Error>()
+        .and_then(std::io::Error::raw_os_error)
+}
+
 fn cancel_before_spawn(
+    extra_hooks_active: bool,
     shutdown: &AtomicUsize,
     tracker: &SessionTracker,
     session_id: &str,
 ) -> Result<Option<i32>> {
+    // Ordinary launches handle shutdown in the child wait path.
+    if !extra_hooks_active {
+        return Ok(None);
+    }
     let signal = shutdown.load(Ordering::Relaxed);
     if signal == 0 {
         return Ok(None);

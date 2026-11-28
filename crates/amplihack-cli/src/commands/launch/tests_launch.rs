@@ -802,41 +802,49 @@ fn test_wait_for_child_returns_zero_on_normal_success() {
 
 #[test]
 #[cfg(unix)]
-fn a_signal_before_spawn_records_cancellation_and_returns_a_signal_exit_code() {
+fn a_signal_before_spawn_cancels_only_launches_with_extra_hooks() {
     use std::sync::atomic::AtomicUsize;
 
-    let project = tempfile::tempdir().unwrap();
-    let tracker = SessionTracker::new(project.path()).unwrap();
-    let session_id = tracker
-        .start_session(
-            std::process::id(),
-            project.path(),
-            &[],
-            false,
-            &crate::nesting::NestingResult::NotNested,
-        )
-        .unwrap();
-    let shutdown = AtomicUsize::new(0);
-    assert_eq!(
-        cancel_before_spawn(&shutdown, &tracker, &session_id).unwrap(),
-        None
-    );
-
-    shutdown.store(libc::SIGTERM as usize, Ordering::Relaxed);
-    assert_eq!(
-        cancel_before_spawn(&shutdown, &tracker, &session_id).unwrap(),
-        Some(128 + libc::SIGTERM)
-    );
-    let path = amplihack_types::ProjectDirs::from_root(project.path()).sessions_log_file();
-    let log = std::fs::read_to_string(path).unwrap();
-    let entries: Vec<serde_json::Value> = log
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    assert_eq!(entries.len(), 2);
-    assert_eq!(entries[0]["status"], "active");
-    assert_eq!(entries[1]["status"], "cancelled");
-    assert_eq!(entries[1]["session_id"], session_id);
+    for (extra_hooks_active, exit_code, status) in [
+        (true, Some(128 + libc::SIGINT), "cancelled"),
+        (false, None, "completed"),
+    ] {
+        let project = tempfile::tempdir().unwrap();
+        let tracker = SessionTracker::new(project.path()).unwrap();
+        let session_id = tracker
+            .start_session(
+                std::process::id(),
+                project.path(),
+                &[],
+                false,
+                &crate::nesting::NestingResult::NotNested,
+            )
+            .unwrap();
+        let shutdown = AtomicUsize::new(0);
+        let cancel =
+            || cancel_before_spawn(extra_hooks_active, &shutdown, &tracker, &session_id).unwrap();
+        assert_eq!(cancel(), None);
+        shutdown.store(libc::SIGINT as usize, Ordering::Relaxed);
+        assert_eq!(cancel(), exit_code);
+        if exit_code.is_none() {
+            let mut cmd = Command::new("sleep");
+            cmd.arg("30");
+            let mut child = ManagedChild::spawn(cmd).unwrap();
+            assert_eq!(wait_for_child_or_signal(&mut child, &shutdown).unwrap(), 0);
+            assert!(child.try_wait().unwrap().is_some());
+            tracker.complete_session(&session_id).unwrap();
+        }
+        let path = amplihack_types::ProjectDirs::from_root(project.path()).sessions_log_file();
+        let log = std::fs::read_to_string(path).unwrap();
+        let entries: Vec<serde_json::Value> = log
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0]["status"], "active");
+        assert_eq!(entries[1]["status"], status);
+        assert_eq!(entries[1]["session_id"], session_id);
+    }
 }
 
 /// Sanity check: when child exits with code 1, wait_for_child_or_signal

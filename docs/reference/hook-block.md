@@ -331,7 +331,9 @@ of its hooks inside the container.
 
 Claude launches append the extra command hooks after amplihack's hooks for
 each event and keep the first occurrence of each identical handler and
-matcher. Registrations with different argument vectors or filters are
+matcher. An omitted matcher, an empty matcher, and `"*"` all match
+every occurrence of an event and share one deduplication key.
+Registrations with different argument vectors or filters are
 distinct. Amplihack creates a private settings file for that launch and
 removes it when the launch ends. With the setting unset, launches continue
 to use the shared settings file.
@@ -353,8 +355,16 @@ and matcher. Disabled session registrations retain their positions so Codex
 can apply hook state to each registration. Plugins whose activation depends
 on remote account or marketplace policy are left to Codex and do not
 suppress an explicit extra hook. The launcher prepares the configuration in process.
-A shutdown signal detected before spawn records a cancelled session and
-exits with the signal status (for example, 143 for SIGTERM).
+If an event's extra configuration exceeds the per-argument limit, the step
+starts with its original configuration for that event. If the operating
+system rejects the combined argument list as too large, the launcher retries
+with the caller's original arguments. The omission notice names affected
+events once.
+
+With extra command hooks active, a shutdown signal detected before spawn
+records a cancelled session and exits with the signal status (for example,
+143 for SIGTERM). Launches without extra command hooks handle the signal in
+the child wait path and record normal completion with exit status 0.
 
 Copilot steps report the supplied events as omitted because the launcher
 has no per-launch hook settings for Copilot. When extra hooks are omitted,

@@ -288,6 +288,9 @@ fn claude_preserves_exec_arguments_and_matching_conditions() {
         "type": "command", "command": "printf", "args": ["first"], "if": "Bash(git *)"
     });
     fixture.write(&json!({"hooks": {"PostToolUse": [
+        {"hooks": [first]},
+        {"matcher": "*", "hooks": [first, second]},
+        {"matcher": "", "hooks": [first, second, conditional]},
         {"matcher": "Bash", "hooks": [first, second, conditional, first]},
         {"matcher": "Edit", "hooks": [first]},
         {"matcher": "Bash", "hooks": [second]}
@@ -299,8 +302,11 @@ fn claude_preserves_exec_arguments_and_matching_conditions() {
         serde_json::from_slice(&fs::read(capture.join("settings.json")).unwrap()).unwrap();
     let groups = groups(&settings, "PostToolUse");
     assert_eq!(
-        groups[groups.len() - 2..],
+        groups[groups.len() - 5..],
         [
+            json!({"hooks": [first]}),
+            json!({"matcher": "*", "hooks": [second]}),
+            json!({"matcher": "", "hooks": [conditional]}),
             json!({"matcher": "Bash", "hooks": [first, second, conditional]}),
             json!({"matcher": "Edit", "hooks": [first]})
         ]
@@ -494,7 +500,7 @@ fn other_settings_keys_are_reported_together_once() {
 fn extra_hooks_keep_explicit_claude_settings() {
     let fixture = Fixture::new();
     fixture.write(&json!({"hooks": {
-        "SessionStart": [{"hooks": [handler(START)]}],
+        "SessionStart": [{"matcher": "*", "hooks": [handler(START)]}],
         "PostToolUse": [{"hooks": [handler(POST)]}]
     }}));
     let caller = json!({
@@ -534,6 +540,127 @@ fn extra_hooks_keep_explicit_claude_settings() {
         );
         fs::remove_dir_all(capture).unwrap();
     }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn codex_omits_an_oversized_event_and_starts_with_the_other_hooks() {
+    let fixture = Fixture::new();
+    write_executable(&fixture.guide.tools.join("codex"), CODEX, 0o700);
+    // SAFETY: sysconf only reads the current page size.
+    let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    assert!(page_size > 0);
+    let filler = "a".repeat(180);
+    let mut oversized: Vec<_> = (0..page_size as usize * 32 / filler.len() + 1)
+        .map(|index| handler(&format!("echo {index} {filler}")))
+        .collect();
+    oversized.push(json!({"type": "command", "command": "echo skipped", "args": ["filtered"]}));
+    fixture.write(&json!({"hooks": {
+        "PostToolUse": [{"hooks": oversized}],
+        "SessionStart": [{"hooks": [handler("echo small-extra")]}]
+    }}));
+    let mut command = fixture.command(&["codex", "--", "exec", "-c", "hooks.PostToolUse=[]", "-"]);
+    let log = fixture.guide.root.join("recipe.log");
+    command
+        .env(SETTING, &fixture.source)
+        .env("AMPLIHACK_RECIPE_LOG", &log);
+
+    let output = fixture
+        .guide
+        .run_with_stdin(command, Some(b"test prompt\n"));
+    assert!(output.status.success(), "{}", show(&output));
+    let captures = fixture.captures();
+    assert_eq!(captures.len(), 1);
+    let argv = fs::read_to_string(captures[0].join("argv")).unwrap();
+    assert_eq!(
+        argv.split('\0')
+            .filter(|arg| arg.starts_with("hooks.PostToolUse="))
+            .collect::<Vec<_>>(),
+        ["hooks.PostToolUse=[]"]
+    );
+    assert!(
+        argv.split('\0')
+            .any(|arg| arg.starts_with("hooks.SessionStart=") && arg.contains("echo small-extra"))
+    );
+    let notice = fs::read_to_string(log).unwrap();
+    assert_eq!(notice.lines().count(), 1, "{notice}");
+    assert!(notice.contains("events=PostToolUse;"), "{notice}");
+    assert!(notice.contains("argument limit"), "{notice}");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn codex_retries_with_caller_arguments_when_the_combined_argv_exceeds_the_limit() {
+    use std::os::unix::process::CommandExt;
+
+    let fixture = Fixture::new();
+    write_executable(&fixture.guide.tools.join("codex"), CODEX, 0o700);
+    let filler = "a".repeat(180);
+    let hooks: Vec<_> = (0..550)
+        .map(|index| handler(&format!("echo {index} {filler}")))
+        .collect();
+    let events = [
+        "PermissionRequest",
+        "PostCompact",
+        "PostToolUse",
+        "PreCompact",
+        "PreToolUse",
+        "SessionStart",
+        "Stop",
+        "SubagentStart",
+        "SubagentStop",
+        "UserPromptSubmit",
+    ];
+    let settings: serde_json::Map<_, _> = events
+        .iter()
+        .map(|event| (event.to_string(), json!([{"hooks": hooks}])))
+        .collect();
+    fixture.write(&json!({"hooks": settings}));
+    let mut command = fixture.command(&["codex", "--", "exec", "-c", "hooks.PostToolUse=[]", "-"]);
+    let log = fixture.guide.root.join("recipe.log");
+    command
+        .env(SETTING, &fixture.source)
+        .env("AMPLIHACK_RECIPE_LOG", &log);
+    // SAFETY: setrlimit is async-signal-safe and changes only the spawned
+    // launcher's limits. A 4 MiB stack leaves a 1 MiB argv+env budget.
+    // Each override fits in one argument, but together they exceed 1 MiB.
+    unsafe {
+        command.pre_exec(|| {
+            let limit = libc::rlimit {
+                rlim_cur: 4 * 1024 * 1024,
+                rlim_max: 4 * 1024 * 1024,
+            };
+            if libc::setrlimit(libc::RLIMIT_STACK, &limit) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+
+    let output = fixture
+        .guide
+        .run_with_stdin(command, Some(b"test prompt\n"));
+    assert!(output.status.success(), "{}", show(&output));
+    let captures = fixture.captures();
+    assert_eq!(captures.len(), 1);
+    let argv = fs::read_to_string(captures[0].join("argv")).unwrap();
+    assert_eq!(
+        argv.split('\0')
+            .filter(|arg| arg.starts_with("hooks."))
+            .collect::<Vec<_>>(),
+        ["hooks.PostToolUse=[]"]
+    );
+    assert_eq!(
+        fs::read_to_string(captures[0].join("prompt")).unwrap(),
+        "test prompt\n"
+    );
+    let notice = fs::read_to_string(log).unwrap();
+    assert_eq!(notice.lines().count(), 1, "{notice}");
+    assert!(
+        notice.contains(&format!("events={};", events.join(","))),
+        "{notice}"
+    );
+    assert!(notice.contains("argument limit"), "{notice}");
 }
 
 #[test]

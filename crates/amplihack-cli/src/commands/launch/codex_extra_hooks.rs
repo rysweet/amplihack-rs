@@ -31,10 +31,11 @@ fn event_supported(event: &str, version: Version) -> bool {
 
 pub(super) struct LaunchHooks<'a> {
     index: usize,
-    overrides: Vec<String>,
+    overrides: Vec<(&'a str, String)>,
     omitted_events: Vec<&'a str>,
     disabled: Option<&'static str>,
     omit_trust_flag: bool,
+    argument_limit_exceeded: bool,
 }
 
 pub(super) fn prepare<'a>(
@@ -79,6 +80,8 @@ pub(super) fn prepare<'a>(
         .collect();
     let mut overrides = Vec::new();
     let mut omitted_events = Vec::new();
+    let mut argument_limit_exceeded = false;
+    let argument_limit = single_argument_limit();
     for event in extra.events_with_handlers() {
         if disabled.is_some() || !event_supported(event, version) {
             omitted_events.push(event);
@@ -105,7 +108,13 @@ pub(super) fn prepare<'a>(
             }
         }
         if converted.len() > caller_len {
-            overrides.extend(["-c".into(), format!("hooks.{event}={converted}")]);
+            let argument = format!("hooks.{event}={converted}");
+            if argument.len() < argument_limit {
+                overrides.push((event, argument));
+            } else {
+                argument_limit_exceeded = true;
+                omitted = true;
+            }
         }
         if omitted {
             omitted_events.push(event);
@@ -117,7 +126,22 @@ pub(super) fn prepare<'a>(
         omitted_events,
         disabled,
         omit_trust_flag,
+        argument_limit_exceeded,
     }
+}
+
+fn single_argument_limit() -> usize {
+    #[cfg(target_os = "linux")]
+    {
+        // Linux MAX_ARG_STRLEN is 32 pages, including the terminating NUL.
+        // SAFETY: sysconf only reads the current page size.
+        let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        if page_size > 0 {
+            return page_size as usize * 32;
+        }
+    }
+    // Rely on the spawn error where no per-argument limit is known.
+    usize::MAX
 }
 
 fn caller_event(overrides: &[(&str, Option<TomlValue>)], event: &str) -> Result<Array, ()> {
@@ -174,14 +198,30 @@ impl LaunchHooks<'_> {
             return None;
         }
         let mut args = args.to_vec();
-        args.splice(self.index..self.index, self.overrides.iter().cloned());
+        let overrides = self
+            .overrides
+            .iter()
+            .flat_map(|(_, argument)| ["-c".into(), argument.clone()]);
+        args.splice(self.index..self.index, overrides);
         Some(args)
     }
 
+    pub(super) fn omit_overrides_after_spawn_limit(&mut self) {
+        self.argument_limit_exceeded = true;
+        for (event, _) in self.overrides.drain(..) {
+            if !self.omitted_events.contains(&event) {
+                self.omitted_events.push(event);
+            }
+        }
+    }
+
     pub(super) fn report_omissions(self, step: &str) {
-        let reason = self
-            .disabled
-            .unwrap_or("events or command registrations unavailable or disabled in Codex");
+        let reason = if self.argument_limit_exceeded {
+            "Codex launch argument limit exceeded or event or command registration unavailable"
+        } else {
+            self.disabled
+                .unwrap_or("events or command registrations unavailable or disabled in Codex")
+        };
         report_omissions("Codex", step, &self.omitted_events, reason);
     }
 }

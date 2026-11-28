@@ -673,11 +673,18 @@ fn event_groups<'a>(events: &'a mut Map<String, Value>, event: &str) -> &'a mut 
 /// arguments, conditional filters and command options when they differ.
 type HookIdentity = (Option<String>, Value);
 
+fn claude_matcher(group: &Value) -> Option<String> {
+    group["matcher"]
+        .as_str()
+        .filter(|matcher| !matches!(*matcher, "" | "*"))
+        .map(str::to_owned)
+}
+
 fn unique_groups(groups: &Value, seen: &mut HashSet<HookIdentity>) -> Vec<Value> {
     let groups = groups.as_array().expect("validated hook event is an array");
     let mut unique = Vec::new();
     for group in groups {
-        let matcher = group["matcher"].as_str().map(str::to_owned);
+        let matcher = claude_matcher(group);
         let mut group = group.clone();
         let handlers = group["hooks"]
             .as_array_mut()
@@ -692,7 +699,7 @@ fn unique_groups(groups: &Value, seen: &mut HashSet<HookIdentity>) -> Vec<Value>
 
 fn commands_in(groups: &[Value]) -> impl Iterator<Item = HookIdentity> {
     groups.iter().flat_map(|group| {
-        let matcher = group["matcher"].as_str().map(str::to_owned);
+        let matcher = claude_matcher(group);
         group["hooks"]
             .as_array()
             .into_iter()
