@@ -46,8 +46,7 @@ steps:
       Run `amplihack directory find code-philosophy` and read `reference.md`
       beside the returned skill file. Apply "Layer 1 Anti-Pattern Detection"
       under "Criteria for Layers 1 and 2" to the audit target.
-      If you cannot find or read the required criteria, report a layer failure
-      by adding `criteria_error` with the reason to your output.
+      If required criteria are missing or unreadable, report the layer failure in `criteria_error`.
 
       Focus on these categories:
       1. Over-abstraction (unnecessary layers, single-impl traits)
@@ -108,8 +107,7 @@ steps:
       Run `amplihack directory find code-philosophy` and read `reference.md`
       beside the returned skill file. Apply "Layer 2 Architecture Alignment"
       under "Criteria for Layers 1 and 2" to the audit target.
-      If you cannot find or read the required criteria, report a layer failure
-      by adding `criteria_error` with the reason to your output.
+      If required criteria are missing or unreadable, report the layer failure in `criteria_error`.
 
       Focus on:
       1. Ruthless simplicity — over-engineered solutions where simpler exists
@@ -311,14 +309,12 @@ steps:
           "by_source": {"layer_1": 0, "layer_2": 0, "layer_3": 0},
           "by_category": {}
         },
-        "verdict_reason": "why this verdict"
+        "verdict_reason": "reason for the verdict, including the layer and cause for any criteria error"
       }
       ```
 
-      **Verdict rules:**
-      Apply the first matching rule.
+      **Verdict rules (first match):**
       - FAIL: Any critical finding is present or a layer reports `criteria_error`.
-        For a criteria error, include the affected layer and reason in `verdict_reason`.
       - PASS-WITH-WARNINGS: No critical, but high or medium findings
       - PASS: No critical, high, or medium findings (low-only or clean)
 
