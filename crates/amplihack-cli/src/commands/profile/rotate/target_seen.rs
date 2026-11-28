@@ -292,3 +292,6 @@ mod tests_issue_3105_cycle;
 #[cfg(test)]
 #[path = "tests_issue_3368_cycle.rs"]
 mod tests_issue_3368_cycle;
+#[cfg(test)]
+#[path = "tests_issue_3466_cycle.rs"]
+mod tests_issue_3466_cycle;

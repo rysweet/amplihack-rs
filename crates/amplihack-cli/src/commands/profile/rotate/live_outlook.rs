@@ -112,6 +112,7 @@ pub fn with_outlook(
         tag: None,
         next_plan_reset: None,
         key_held: Vec::new(),
+        overflow_held: Vec::new(),
         ..real
     }
 }

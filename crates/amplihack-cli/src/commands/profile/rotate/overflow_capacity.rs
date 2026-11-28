@@ -1,8 +1,10 @@
 //! The plan-capacity gate of the overflow policy, split from
 //! [`super`]: when a plan login regains capacity, and the shared [`Gate`]
 //! built from the rotator's settings (which auto-switch also reads).
-use super::super::decide::{Reading, Windows};
+use super::super::decide::{Measured, Reading, Windows, target};
 use super::super::settings::Settings;
+use super::Hold;
+use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::Gate;
 
 /// When a plan login without capacity has it again: the reset of the window
@@ -47,4 +49,34 @@ pub fn gate(s: &Settings) -> Gate {
         session_at: s.session_at,
         week_at: s.week_at,
     }
+}
+
+/// The plan logins that keep a usable marked overflow profile unused: a
+/// usable target now (`target::fit`), one that regains capacity within
+/// `--overflow-wait`, or one whose state is unknown. A login above the week
+/// ceiling or with a recorded block is not a usable target and holds nothing
+/// by itself.
+pub fn holders(
+    s: &Settings,
+    plan: &[Measured],
+    unknown: &[ProfileName],
+    now: i64,
+) -> Vec<(ProfileName, Hold)> {
+    let wait = i64::try_from(s.overflow_wait).unwrap_or(i64::MAX);
+    let soon = |c: &Measured| {
+        regains(s, &c.reading, &c.windows).is_some_and(|t| t.saturating_sub(now) <= wait)
+    };
+    let mut held: Vec<(ProfileName, Hold)> = plan
+        .iter()
+        .filter(|c| !c.unknown && c.reading != Reading::Failed)
+        .filter_map(|c| {
+            if target::fit(c, s.target_week_max).is_ok() {
+                Some((c.name.clone(), Hold::Target))
+            } else {
+                soon(c).then(|| (c.name.clone(), Hold::ResetsInWait))
+            }
+        })
+        .collect();
+    held.extend(unknown.iter().map(|n| (n.clone(), Hold::NotMeasured)));
+    held
 }
