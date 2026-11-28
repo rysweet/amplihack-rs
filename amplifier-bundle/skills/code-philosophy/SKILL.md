@@ -67,11 +67,15 @@ flowchart TD
     P3 --> L4
 
     subgraph "Layer 4: Consolidation"
-        L4[Merge all findings] --> DEDUP
+        L4[Validate layer results and merge verified findings] --> DEDUP
         DEDUP[Deduplicate by file:line + category] --> SORT
-        SORT[Sort by severity] --> VERDICT
+        SORT[Sort by severity] --> COMPLETE{Is incomplete_layers empty?}
+        COMPLETE -->|Yes| VERDICT
         VERDICT{Verdict?}
     end
+
+    COMPLETE -->|No| RECOVER[Report FAIL and follow recovery steps in verdict_reason]
+    RECOVER -->|Rerun full audit| L1
 
     VERDICT -->|PASS| DONE([Report: PASS])
     VERDICT -->|PASS-WITH-WARNINGS| DELEGATE

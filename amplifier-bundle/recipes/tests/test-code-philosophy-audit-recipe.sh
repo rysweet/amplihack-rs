@@ -243,29 +243,27 @@ for step in recipe.get('steps', []):
 
 echo "PASS[10]: Output variables assigned correctly to all steps"
 
-# ─── Assertion 11: Manifest registration ─────────────────────────────────────
+# ─── Assertion 11: Manifest registration and digest ──────────────────────────
 
 if [[ ! -f "${MANIFEST}" ]]; then
   fail "[11] _recipe_manifest.json not found"
 fi
 
-python3 -c "
-import json, sys
+python3 - "${MANIFEST}" "${RECIPE}" <<'PY' || fail "[11] Recipe manifest entry is missing or stale"
+import hashlib
+import json
+import sys
+from pathlib import Path
 
-with open('${MANIFEST}') as f:
-    manifest = json.load(f)
+manifest_path, recipe_path = map(Path, sys.argv[1:])
+manifest = json.loads(manifest_path.read_text())
+expected = hashlib.sha256(recipe_path.read_bytes()).hexdigest()[:16]
+actual = manifest.get("code-philosophy-audit")
+if actual != expected:
+    sys.exit(f"code-philosophy-audit manifest digest: expected {expected}, got {actual}")
+PY
 
-if 'code-philosophy-audit' not in manifest:
-    print('code-philosophy-audit not registered in manifest')
-    sys.exit(1)
-
-val = manifest['code-philosophy-audit']
-if not val or len(str(val)) < 8:
-    print(f'Manifest value too short or empty: {val}')
-    sys.exit(1)
-" || fail "[11] Recipe not registered in manifest"
-
-echo "PASS[11]: Recipe registered in _recipe_manifest.json"
+echo "PASS[11]: Recipe matches its digest in _recipe_manifest.json"
 
 # ─── Assertion 13: Finding ID patterns ───────────────────────────────────────
 
