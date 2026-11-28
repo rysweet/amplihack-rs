@@ -19,9 +19,9 @@ web page, a component, a dashboard, a terminal layout with a visual design.
 Leave it out for back-end work, refactoring that keeps the interface as it is,
 and fixes that change no visual element.
 
-The default workflow already names the skill. The design step of the
-Azure DevOps path, its implementation step and the build loop's goal text each
-tell the agent to load it when the task is interface work.
+The default workflow asks for the skill. The design step of the Azure DevOps
+path, its implementation step and the build loop's goal text each tell the
+agent to load it when the task is interface work.
 
 ## Install it
 
@@ -86,7 +86,7 @@ tool that saves an image file works.
 
 ## Choose the model tier
 
-The steps that name the skill run on the `strong` tier, the most capable one:
+The steps that ask for the skill run on the `strong` tier, the most capable one:
 `step-05-architecture` in `workflow-design.yaml`, `step-08-implement` in
 `workflow-tdd.yaml`, and `decide`, the turn step of the build loop. To move
 one of them to another tier, name its step id in `[step_tiers]`:
