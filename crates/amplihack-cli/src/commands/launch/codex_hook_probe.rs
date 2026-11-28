@@ -7,11 +7,6 @@ use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::mpsc::Receiver;
-use std::time::{Duration, Instant};
-
-const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
-const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(500);
 
 pub(super) fn read(
     binary: &Path,
@@ -40,63 +35,23 @@ pub(super) fn read(
             }
         }
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
     let mut child = command.spawn().ok()?;
     let mut input = child.stdin.take().expect("piped app-server stdin");
     let output = child.stdout.take().expect("piped app-server stdout");
-    let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    let reader = std::thread::Builder::new().spawn(move || {
-        // Bound total output as well as individual lines. Config replies can
-        // contain user settings, so none of this output is printed or logged.
-        let mut output = BufReader::new(output.take(4 * 1024 * 1024));
-        let mut line = String::new();
-        while output.read_line(&mut line).is_ok_and(|n| n > 0) {
-            if let Ok(value) = serde_json::from_str::<Value>(&line)
-                && value.get("id").is_some()
-                && tx.send(value).is_err()
-            {
-                break;
-            }
-            line.clear();
-        }
-    });
-    let result = if reader.is_ok() {
-        inspect(&mut input, &rx, cwd_arg)
-    } else {
-        None
-    };
+    // Bound the response stream. Config replies can contain user settings.
+    let mut output = BufReader::new(output.take(4 * 1024 * 1024));
+    let result = inspect(&mut input, &mut output, cwd_arg);
     drop(input);
-    drop(rx);
-    let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
-            _ => {
-                #[cfg(unix)]
-                if let Ok(pid) = i32::try_from(child.id()) {
-                    // SAFETY: the unreaped child leads the process group we created.
-                    unsafe { libc::kill(-pid, libc::SIGKILL) };
-                }
-                let _ = child.kill();
-                let _ = child.wait();
-                break;
-            }
-        }
-    }
+    // This process exists only for inspection. It has no session to save.
+    let _ = child.kill();
+    let _ = child.wait();
     result
 }
 
-fn inspect(input: &mut impl Write, replies: &Receiver<Value>, cwd: &str) -> Option<HookConfig> {
-    let deadline = Instant::now() + PROBE_TIMEOUT;
+fn inspect(input: &mut impl Write, output: &mut impl BufRead, cwd: &str) -> Option<HookConfig> {
     request(
         input,
-        replies,
-        deadline,
+        output,
         1,
         "initialize",
         json!({
@@ -105,7 +60,7 @@ fn inspect(input: &mut impl Write, replies: &Receiver<Value>, cwd: &str) -> Opti
         }),
     )?;
     send(input, &json!({"jsonrpc": "2.0", "method": "initialized"}))?;
-    let mut request = |id, method, params| request(input, replies, deadline, id, method, params);
+    let mut request = |id, method, params| request(input, output, id, method, params);
     let effective = request(
         2,
         "config/read",
@@ -157,8 +112,7 @@ fn inspect(input: &mut impl Write, replies: &Receiver<Value>, cwd: &str) -> Opti
 
 fn request(
     input: &mut impl Write,
-    replies: &Receiver<Value>,
-    deadline: Instant,
+    output: &mut impl BufRead,
     id: u64,
     method: &str,
     params: Value,
@@ -167,14 +121,16 @@ fn request(
         input,
         &json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}),
     )?;
-    loop {
-        let reply = replies
-            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .ok()?;
-        if reply["id"] == id {
+    let mut line = String::new();
+    while output.read_line(&mut line).ok()? != 0 {
+        if let Ok(reply) = serde_json::from_str::<Value>(&line)
+            && reply["id"] == id
+        {
             return reply.get("result").cloned();
         }
+        line.clear();
     }
+    None
 }
 
 fn hooks_feature(features: &Value) -> Option<bool> {
