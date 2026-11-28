@@ -295,6 +295,7 @@ fn stay(probed: Option<super::super::observe::Probes>) -> Measurement {
         probed,
         unknown_plan: Vec::new(),
         key_held: Vec::new(),
+        overflow_held: Vec::new(),
         fresh_lines: Vec::new(),
         seen: Default::default(),
     }

@@ -224,6 +224,11 @@ pub struct Measurement {
     pub unknown_plan: Vec<ProfileName>,
     /// The unknown logins, when only they kept work off the API key.
     pub key_held: Vec<ProfileName>,
+    /// The plan logins that keep a usable marked overflow profile unused.
+    pub overflow_held: Vec<(
+        ProfileName,
+        crate::commands::profile::rotate::overflow::Hold,
+    )>,
     /// When measuring started, epoch seconds.
     pub measured_at: i64,
     /// The probes decided on, for step 6 to re-decide a swap whose target
