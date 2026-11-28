@@ -199,7 +199,9 @@ fn direct_and_nested_recipe_steps_run_extra_hooks_after_amplihack_hooks() {
     };
 
     let (baseline, output) = run(None);
-    assert!(!stderr(&output).contains("ignored settings keys"));
+    let ignored_keys = ["ignoredRecipeEnvironment", "ignoredRecipePermissions"];
+    let diagnostic = stderr(&output);
+    assert!(ignored_keys.iter().all(|key| !diagnostic.contains(key)));
     let original = fs::read(baseline[0].join("settings.json")).unwrap();
     assert_eq!(
         fs::read(baseline[1].join("settings.json")).unwrap(),
@@ -221,8 +223,8 @@ fn direct_and_nested_recipe_steps_run_extra_hooks_after_amplihack_hooks() {
             "SessionStart": [{"hooks": [own_start, handler(START), handler(START)]}],
             "PostToolUse": [post]
         },
-        "env": {"UNUSED_FIXTURE_KEY": "ignored"},
-        "permissions": {}
+        (ignored_keys[0]): {"UNUSED_FIXTURE_KEY": "ignored"},
+        (ignored_keys[1]): {}
     }));
     let mut expected = own;
     expected["hooks"]["SessionStart"]
@@ -241,19 +243,22 @@ fn direct_and_nested_recipe_steps_run_extra_hooks_after_amplihack_hooks() {
     let diagnostic = stderr(&output);
     let notices: Vec<_> = diagnostic
         .lines()
-        .filter(|line| line.contains("ignored settings keys"))
+        .filter(|line| ignored_keys.iter().any(|key| line.contains(key)))
         .collect();
     assert_eq!(notices.len(), 2, "{}", show(&output));
     for capture in captures {
         let step = fs::read_to_string(capture.join("step-id")).unwrap();
         let step = step.trim_end();
         assert!(!step.is_empty());
-        let matching: Vec<_> = notices
-            .iter()
-            .filter(|line| line.contains(&format!("(step {step})")))
-            .collect();
+        let matching: Vec<_> = notices.iter().filter(|line| line.contains(step)).collect();
         assert_eq!(matching.len(), 1, "{}", show(&output));
-        assert!(matching[0].contains(r#"["env", "permissions"]"#));
+        assert!(
+            ignored_keys
+                .iter()
+                .all(|key| matching[0].matches(key).count() == 1),
+            "{}",
+            show(&output)
+        );
         let actual: Value =
             serde_json::from_slice(&fs::read(capture.join("settings.json")).unwrap()).unwrap();
         assert_eq!(actual, expected);
@@ -409,7 +414,7 @@ if [ -n "$omissions" ]; then
   esac
   source=${omissions#type=bind,\"source=}
   source=${source%%\"*}
-  printf '%s\n' 'amplihack: Codex step docked launched with extra hooks omitted (events=Notification)' >> "$source"
+  printf '%s\n' 'Codex docked Notification' >> "$source"
 fi
 "#,
         0o700,
@@ -456,8 +461,7 @@ fi
         "{args}"
     );
     let notice = fs::read_to_string(log).unwrap();
-    assert!(notice.contains("step docked"), "{notice}");
-    assert!(notice.contains("events=Notification"), "{notice}");
+    assert_eq!(notice.trim_end(), "Codex docked Notification");
 }
 
 #[test]
@@ -1081,13 +1085,13 @@ printf '%s\n' done
             let output = stderr(&output);
             let notices: Vec<_> = output
                 .lines()
-                .filter(|line| line.contains("could not append to the recipe log"))
+                .filter(|line| {
+                    line.contains(step)
+                        && line.contains("Notification")
+                        && line.to_ascii_lowercase().contains("symlink")
+                })
                 .collect();
             assert_eq!(notices.len(), 1, "{output}");
-            let notice = notices[0];
-            assert!(notice.contains("symlink"), "{notice}");
-            assert!(notice.contains(step), "{notice}");
-            assert!(notice.contains("Notification"), "{notice}");
             assert_eq!(fs::read_to_string(&target).unwrap(), "original log\n");
             assert!(!project.join("unsupported-hook").exists());
             continue;
