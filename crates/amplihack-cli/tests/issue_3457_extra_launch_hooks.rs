@@ -595,7 +595,7 @@ fn codex_dispatches_supported_hooks_without_changing_the_guidance_check() {
     let log = fs::read_to_string(&recipe_log).unwrap();
     let notices: Vec<_> = log.lines().filter(|line| line.contains(&step)).collect();
     assert_eq!(notices.len(), 1);
-    assert!(notices[0].contains("hooks are disabled"));
+    assert!(notices[0].contains("PostToolUse") && notices[0].contains("UserPromptSubmit"));
 
     private_file(
         &config,
@@ -693,12 +693,22 @@ fn codex_uses_native_hook_discovery_and_keeps_distinct_matchers() {
 
 #[test]
 fn foreground_recipe_records_codex_and_copilot_omissions() {
-    for (agent, name) in [("codex", "Codex"), ("copilot", "Copilot")] {
+    for agent in ["codex", "copilot"] {
         let fixture = Fixture::new();
         write_executable(&fixture.guide.tools.join("codex"), CODEX, 0o700);
         write_executable(
             &fixture.guide.tools.join("copilot"),
-            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '0.0.440'; else echo done; fi\n",
+            r#"#!/bin/sh
+set -eu
+if [ "$1" = --version ]; then
+  printf '%s\n' '0.0.440'
+  exit 0
+fi
+rec="$AMPLIHACK_3457_RECORD_DIR/$$"
+mkdir "$rec"
+printf '%s\n' "$AMPLIHACK_GUIDANCE_STEP_ID" > "$rec/step-id"
+printf '%s\n' done
+"#,
             0o700,
         );
         fixture.write(&json!({"hooks": {
@@ -724,6 +734,11 @@ fn foreground_recipe_records_codex_and_copilot_omissions() {
             .env(SETTING, &fixture.source);
         let output = fixture.guide.run_with_stdin(command, None);
         assert!(output.status.success(), "{}", show(&output));
+        let captures = fixture.captures();
+        assert_eq!(captures.len(), 1, "{}", show(&output));
+        let step = fs::read_to_string(captures[0].join("step-id")).unwrap();
+        let step = step.trim_end();
+        assert!(!step.is_empty());
         let notices: Vec<_> = fs::read_dir(fixture.guide.work.join("runs"))
             .unwrap()
             .filter_map(|entry| fs::read_to_string(entry.unwrap().path().join("recipe.log")).ok())
@@ -731,11 +746,8 @@ fn foreground_recipe_records_codex_and_copilot_omissions() {
         assert_eq!(notices.len(), 1, "{}", show(&output));
         let notice = &notices[0];
         assert_eq!(notice.lines().count(), 1, "{notice}");
-        assert!(notice.contains(&format!("{name} step ")), "{notice}");
-        assert!(
-            notice.contains("extra hooks omitted (events=Notification; "),
-            "{notice}"
-        );
+        assert!(notice.contains(step), "{notice}");
+        assert!(notice.contains("Notification"), "{notice}");
         assert!(!project.join("unsupported-hook").exists());
     }
 }
