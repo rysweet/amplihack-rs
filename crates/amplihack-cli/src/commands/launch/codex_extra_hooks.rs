@@ -234,13 +234,18 @@ fn convert_matcher(event: &str, matcher: Option<&str>) -> Result<Option<String>,
     let Some(matcher) = matcher.filter(|m| uses_matcher(event) && !matches!(*m, "" | "*")) else {
         return Ok(None);
     };
+    // Codex only emits this reason for SessionEnd.
+    const SESSION_END_REASON: &str = "other";
+    let session_end = event == "SessionEnd";
     let name_byte = |ch: u8| ch.is_ascii_alphanumeric() || ch == b'_';
     if matcher
         .bytes()
         .all(|ch| name_byte(ch) || matches!(ch, b'-' | b' ' | b',' | b'|'))
     {
         let names: Vec<_> = matcher.split([',', '|']).map(str::trim).collect();
-        if names.iter().any(|name| name.is_empty()) {
+        if names.iter().any(|name| name.is_empty())
+            || (session_end && !names.contains(&SESSION_END_REASON))
+        {
             return Err(());
         }
         let alternatives = names.join("|");
@@ -271,8 +276,11 @@ fn convert_matcher(event: &str, matcher: Option<&str>) -> Result<Option<String>,
             .split("(?")
             .skip(1)
             .any(|tail| !tail.starts_with(':'))
-        || Regex::new(matcher).is_err()
     {
+        return Err(());
+    }
+    let pattern = Regex::new(matcher).map_err(|_| ())?;
+    if session_end && !pattern.is_match(SESSION_END_REASON) {
         return Err(());
     }
     Ok(Some(matcher.to_owned()))

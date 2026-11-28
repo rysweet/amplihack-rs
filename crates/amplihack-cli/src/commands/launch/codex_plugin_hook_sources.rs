@@ -77,14 +77,14 @@ fn active_installation(cache: &Path) -> Option<PathBuf> {
 }
 
 fn append_manifest(id: &str, root: &Path, data: &Path, sources: &mut Vec<HookSource>) {
-    let Some(manifest) = read_manifest(root) else {
+    let Some(declaration) = read_hook_declaration(root) else {
         return;
     };
     let default = [Value::String("./hooks/hooks.json".into())];
-    let hooks = match manifest.get("hooks") {
-        None | Some(Value::Null) => &default,
-        Some(Value::Array(hooks)) => hooks.as_slice(),
-        Some(hooks) => std::slice::from_ref(hooks),
+    let hooks = match &declaration {
+        Value::Null => &default,
+        Value::Array(hooks) => hooks.as_slice(),
+        hooks => std::slice::from_ref(hooks),
     };
     for (index, hook) in hooks.iter().enumerate() {
         let (key, mut events) = if let Some(path) = hook.as_str() {
@@ -143,14 +143,22 @@ fn append_manifest(id: &str, root: &Path, data: &Path, sources: &mut Vec<HookSou
     }
 }
 
-fn read_manifest(root: &Path) -> Option<Value> {
+fn read_hook_declaration(root: &Path) -> Option<Value> {
     const AGENT_PLUGIN_SCHEMAS: &str = "https://agent-plugins.org/schemas/";
-    if let Some(manifest) = read_json(&root.join("plugin.json"))
+    const AGENT_PLUGIN_SCHEMA_V1: &str =
+        "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
+    if let Some(mut manifest) = read_json(&root.join("plugin.json"))
         && let Some(schema) = manifest["$schema"].as_str()
         && schema.starts_with(AGENT_PLUGIN_SCHEMAS)
     {
-        return (schema == "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json")
-            .then_some(manifest);
+        // The portable OpenAI extension declares the active hooks. Default
+        // file discovery only applies when that declaration is absent.
+        return (schema == AGENT_PLUGIN_SCHEMA_V1).then(|| {
+            manifest
+                .pointer_mut("/extensions/com.openai/hooks")
+                .map(Value::take)
+                .unwrap_or_default()
+        });
     }
 
     [".codex-plugin", ".claude-plugin", ".cursor-plugin"]
@@ -160,6 +168,7 @@ fn read_manifest(root: &Path) -> Option<Value> {
         .filter(|path| path.symlink_metadata().is_ok_and(|meta| meta.is_file()))
         .and_then(|path| read_json(&path))
         .filter(|manifest| manifest["name"].is_string())
+        .map(|mut manifest| manifest["hooks"].take())
 }
 
 fn read_json(path: &Path) -> Option<Value> {

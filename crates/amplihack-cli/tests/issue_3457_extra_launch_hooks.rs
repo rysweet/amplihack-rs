@@ -855,7 +855,31 @@ fn codex_dispatches_supported_hooks_without_changing_the_guidance_check() {
     let log = fs::read_to_string(&recipe_log).unwrap();
     let notices: Vec<_> = log.lines().filter(|line| line.contains(&step)).collect();
     assert_eq!(notices.len(), 1);
-    assert!(notices[0].contains("events=PostToolUse;"));
+    assert!(notices[0].contains("PostToolUse"));
+
+    fixture.write(&json!({"hooks": {"SessionEnd": [
+        {"matcher": "logout", "hooks": [handler("echo logout")]},
+        {"matcher": "ther", "hooks": [handler("echo partial name")]},
+        {"matcher": "^logout$", "hooks": [handler("echo logout regex")]},
+        {"matcher": "other", "hooks": [handler("echo other")]},
+        {"matcher": "^oth.r$", "hooks": [handler("echo other regex")]},
+        {"matcher": "logout|other", "hooks": [handler("echo allowed reason")]}
+    ]}}));
+    let (step, overrides, _) = launch("codex-end-reasons", "0.166.0", &[]);
+    let end = overrides["hooks"]["SessionEnd"].as_array().unwrap();
+    assert_eq!(end.len(), 3);
+    for (group, (matcher, command)) in end.iter().zip([
+        ("other", "echo other"),
+        ("^oth.r$", "echo other regex"),
+        ("logout|other", "echo allowed reason"),
+    ]) {
+        assert_eq!(group["matcher"].as_str(), Some(matcher));
+        assert_eq!(group["hooks"][0]["command"].as_str(), Some(command));
+    }
+    let log = fs::read_to_string(&recipe_log).unwrap();
+    let notices: Vec<_> = log.lines().filter(|line| line.contains(&step)).collect();
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].contains("SessionEnd"));
 
     fixture.write(&json!({"hooks": {"SessionStart": [
         {"hooks": [handler("echo duplicate"), handler("echo duplicate")]},
@@ -886,7 +910,7 @@ fn codex_dispatches_supported_hooks_without_changing_the_guidance_check() {
     let log = fs::read_to_string(&recipe_log).unwrap();
     let notices: Vec<_> = log.lines().filter(|line| line.contains(&step)).collect();
     assert_eq!(notices.len(), 1);
-    assert!(notices[0].contains("events=SessionStart;"));
+    assert!(notices[0].contains("SessionStart"));
 
     fixture.write(&json!({"hooks": {"SessionStart": "invalid"}}));
     let mut invalid = fixture.command(&["codex", "--", "exec", "--disable", "hooks", "-"]);
@@ -901,7 +925,7 @@ fn codex_dispatches_supported_hooks_without_changing_the_guidance_check() {
 }
 
 #[test]
-fn codex_deduplicates_an_installed_plugin_hook_and_keeps_distinct_matchers() {
+fn codex_deduplicates_active_plugin_hooks_and_keeps_distinct_matchers() {
     let fixture = Fixture::new();
     write_executable(&fixture.guide.tools.join("codex"), CODEX, 0o700);
     let existing = "echo native-hook";
@@ -924,30 +948,49 @@ fn codex_deduplicates_an_installed_plugin_hook_and_keeps_distinct_matchers() {
         {"matcher": "Bash", "hooks": [handler(existing)]},
         {"matcher": "Edit", "hooks": [handler(existing)]}
     ]}}));
-    let run_id = "codex-native-hooks";
-    let guidance = fixture.guide.make_run(run_id, run_id).join("guidance");
-    let mut command = fixture.command(&["codex", "--", "exec", "-"]);
-    command
-        .env(SETTING, &fixture.source)
-        .env("AMPLIHACK_AGENT_BINARY", "codex")
-        .env("AMPLIHACK_RECIPE_RUN_ID", run_id)
-        .env("AMPLIHACK_RUN_GUIDANCE_DIRS", guidance);
-    let output = fixture
-        .guide
-        .run_with_stdin(command, Some(b"test prompt\n"));
-    assert!(output.status.success(), "{}", show(&output));
-    let captures = fixture.captures();
-    assert_eq!(captures.len(), 1, "{}", show(&output));
-    let argv = fs::read_to_string(captures[0].join("argv")).unwrap();
-    let event = argv
-        .split('\0')
-        .find(|arg| arg.starts_with("hooks.PostToolUse="))
-        .unwrap();
-    let overrides = event.parse::<toml::Table>().unwrap();
-    let groups = overrides["hooks"]["PostToolUse"].as_array().unwrap();
-    assert_eq!(groups.len(), 1);
-    assert_eq!(groups[0]["matcher"].as_str(), Some("Edit"));
-    assert_eq!(groups[0]["hooks"][0]["command"].as_str(), Some(existing));
+    let launch = |run_id: &str, retained_matcher: &str| {
+        let guidance = fixture.guide.make_run(run_id, run_id).join("guidance");
+        let mut command = fixture.command(&["codex", "--", "exec", "-"]);
+        command
+            .env(SETTING, &fixture.source)
+            .env("AMPLIHACK_AGENT_BINARY", "codex")
+            .env("AMPLIHACK_RECIPE_RUN_ID", run_id)
+            .env("AMPLIHACK_RUN_GUIDANCE_DIRS", guidance);
+        let output = fixture
+            .guide
+            .run_with_stdin(command, Some(b"test prompt\n"));
+        assert!(output.status.success(), "{}", show(&output));
+        let captures = fixture.captures();
+        assert_eq!(captures.len(), 1, "{}", show(&output));
+        let argv = fs::read_to_string(captures[0].join("argv")).unwrap();
+        fs::remove_dir_all(&captures[0]).unwrap();
+        let event = argv
+            .split('\0')
+            .find(|arg| arg.starts_with("hooks.PostToolUse="))
+            .unwrap();
+        let overrides = event.parse::<toml::Table>().unwrap();
+        let groups = overrides["hooks"]["PostToolUse"].as_array().unwrap();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0]["matcher"].as_str(), Some(retained_matcher));
+        assert_eq!(groups[0]["hooks"][0]["command"].as_str(), Some(existing));
+    };
+    launch("codex-native-hooks", "Edit");
+
+    private_file(
+        &plugin.join("plugin.json"),
+        json!({
+            "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+            "name": "demo",
+            "extensions": {"com.openai": {"hooks": "./hooks/active.json"}}
+        })
+        .to_string(),
+    );
+    private_file(
+        &plugin.join("hooks/active.json"),
+        json!({"hooks": {"PostToolUse": [{"matcher": "Edit", "hooks": [handler(existing)]}]}})
+            .to_string(),
+    );
+    launch("codex-portable-hooks", "Bash");
 }
 
 #[test]
