@@ -16,7 +16,22 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// The environment setting naming an optional Claude hooks settings file.
-const EXTRA_HOOKS_FILE_ENV: &str = "AMPLIHACK_EXTRA_HOOKS_FILE";
+pub(crate) const EXTRA_HOOKS_FILE_ENV: &str = "AMPLIHACK_EXTRA_HOOKS_FILE";
+
+/// Resolve against the caller's directory without following the file's final
+/// component. Each agent still opens and validates the file at launch.
+pub(crate) fn extra_hooks_path() -> std::io::Result<Option<PathBuf>> {
+    std::env::var_os(EXTRA_HOOKS_FILE_ENV)
+        .map(PathBuf::from)
+        .map(|path| {
+            if path.as_os_str().is_empty() || path.is_absolute() {
+                Ok(path)
+            } else {
+                Ok(std::env::current_dir()?.join(path))
+            }
+        })
+        .transpose()
+}
 
 /// The launch file, relative to the amplihack home.
 pub(crate) const LAUNCH_FILE: &str = "runtime/launch-hooks-settings.json";
@@ -381,16 +396,34 @@ impl ExtraHooks {
         &self.events
     }
 
-    fn has_handlers(&self) -> bool {
-        self.events
-            .values()
-            .filter_map(Value::as_array)
-            .flatten()
-            .any(|group| {
-                group["hooks"]
-                    .as_array()
-                    .is_some_and(|hooks| !hooks.is_empty())
-            })
+    pub(super) fn has_handlers(&self) -> bool {
+        self.events_with_handlers().next().is_some()
+    }
+
+    pub(super) fn events_with_handlers(&self) -> impl Iterator<Item = &str> {
+        self.events.iter().filter_map(|(event, groups)| {
+            groups
+                .as_array()
+                .is_some_and(|groups| {
+                    groups.iter().any(|group| {
+                        group["hooks"]
+                            .as_array()
+                            .is_some_and(|hooks| !hooks.is_empty())
+                    })
+                })
+                .then_some(event.as_str())
+        })
+    }
+}
+
+pub(super) fn report_omissions(agent: &str, step: &str, events: &[&str], reason: &str) {
+    if !events.is_empty() {
+        let events = events.join(",");
+        let line = format!(
+            "amplihack: {agent} step {step} launched with extra hooks omitted (events={events}; {reason})"
+        );
+        eprintln!("{line}");
+        crate::commands::profile::limit_wait::append_recipe_log(&line);
     }
 }
 
@@ -534,7 +567,7 @@ fn scoped_settings(
     }
     for (event, groups) in extra.events() {
         let destination = event_groups(own_events, event);
-        let mut seen = commands_in(destination);
+        let mut seen = commands_in(destination).collect();
         destination.extend(unique_groups(groups, &mut seen));
     }
     settings.insert("hooks".into(), hooks);
@@ -579,18 +612,20 @@ fn event_groups<'a>(events: &'a mut Map<String, Value>, event: &str) -> &'a mut 
         .expect("hook event is an array")
 }
 
-pub(super) fn unique_groups(groups: &Value, seen: &mut HashSet<String>) -> Vec<Value> {
+/// Event is implicit in the set. The entire handler preserves invocation
+/// arguments, conditional filters and command options when they differ.
+type HookIdentity = (Option<String>, Value);
+
+fn unique_groups(groups: &Value, seen: &mut HashSet<HookIdentity>) -> Vec<Value> {
     let groups = groups.as_array().expect("validated hook event is an array");
     let mut unique = Vec::new();
     for group in groups {
+        let matcher = group["matcher"].as_str().map(str::to_owned);
         let mut group = group.clone();
         let handlers = group["hooks"]
             .as_array_mut()
             .expect("validated command array");
-        handlers.retain(|handler| {
-            let command = handler["command"].as_str().expect("validated hook command");
-            seen.insert(command.to_owned())
-        });
+        handlers.retain(|handler| seen.insert((matcher.clone(), handler.clone())));
         if !handlers.is_empty() {
             unique.push(group);
         }
@@ -598,15 +633,14 @@ pub(super) fn unique_groups(groups: &Value, seen: &mut HashSet<String>) -> Vec<V
     unique
 }
 
-pub(super) fn commands_in(groups: &[Value]) -> HashSet<String> {
-    groups
-        .iter()
-        .filter_map(|group| group.get("hooks"))
-        .filter_map(Value::as_array)
-        .flat_map(|handlers| handlers.iter())
-        .filter(|handler| handler.get("type").and_then(Value::as_str) == Some("command"))
-        .filter_map(|handler| handler.get("command"))
-        .filter_map(Value::as_str)
-        .map(str::to_owned)
-        .collect()
+fn commands_in(groups: &[Value]) -> impl Iterator<Item = HookIdentity> {
+    groups.iter().flat_map(|group| {
+        let matcher = group["matcher"].as_str().map(str::to_owned);
+        group["hooks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|handler| handler["type"] == "command")
+            .map(move |handler| (matcher.clone(), handler.clone()))
+    })
 }

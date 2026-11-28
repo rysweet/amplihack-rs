@@ -10,6 +10,8 @@ mod codex_agent_step;
 mod codex_copilot_rewrite;
 mod codex_exec_args;
 mod codex_extra_hooks;
+mod codex_hook_config;
+mod codex_hook_probe;
 /// Local-model launches of `amplihack codex`: a small Codex home of
 /// amplihack's own and no hook text for the model.
 pub(crate) mod codex_local_model;
@@ -740,13 +742,16 @@ fn run_launch_core(
         if let GuidanceRoute::Undeliverable(reason) = settle_route(guidance_route, step_hooked) {
             report_guidance_drop(&guidance, &guidance_label, reason);
         }
+        let active_extra_hooks = extra_hooks.as_ref().filter(|hooks| hooks.has_handlers());
         let codex_hooks = if binary.name == "codex" {
-            extra_hooks.as_ref().and_then(|hooks| {
+            active_extra_hooks.map(|hooks| {
                 codex_extra_hooks::prepare(
                     hooks,
+                    &binary.path,
                     binary.version.as_deref(),
                     &extra_args,
-                    local_model.is_some(),
+                    &execution_dir,
+                    env_builder.var("CODEX_HOME"),
                 )
             })
         } else {
@@ -841,11 +846,24 @@ fn run_launch_core(
                 );
             }
         };
+        let step = guidance_step_id
+            .as_deref()
+            .unwrap_or(&guidance_label.step_run_id);
         if let Some(hooks) = codex_hooks {
-            hooks.report_omissions(
-                guidance_step_id
-                    .as_deref()
-                    .unwrap_or(&guidance_label.step_run_id),
+            hooks.report_omissions(step);
+        } else if let Some(hooks) = active_extra_hooks
+            && binary.name != "claude"
+        {
+            let agent = if binary.name == "copilot" {
+                "Copilot"
+            } else {
+                &binary.name
+            };
+            hook_settings::report_omissions(
+                agent,
+                step,
+                &hooks.events_with_handlers().collect::<Vec<_>>(),
+                "the launcher has no per-launch hook settings for this agent",
             );
         }
 

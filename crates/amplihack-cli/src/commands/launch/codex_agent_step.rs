@@ -133,6 +133,14 @@ pub(super) fn has_option(args: &[String], name: &str, value: Option<&str>) -> bo
     })
 }
 
+/// Last value of a Codex option, including its short and attached forms.
+pub(super) fn option_value<'a>(args: &'a [String], names: &[&str]) -> Option<&'a str> {
+    items(args).into_iter().rev().find_map(|item| match item {
+        Item::Opt { name, value, .. } if names.contains(&name) => value,
+        _ => None,
+    })
+}
+
 /// Index of the `exec`/`e` subcommand when it is the first positional argument.
 pub(super) fn exec_subcommand_index(args: &[String]) -> Option<usize> {
     items(args).into_iter().find_map(|item| match item {

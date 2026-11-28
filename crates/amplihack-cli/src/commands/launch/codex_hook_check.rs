@@ -36,7 +36,7 @@ pub(super) fn codex_step_has_hook(local_model: bool, args: &[String]) -> bool {
     hooks_ready(&hooks, read_small(&home.join("config.toml")).as_deref())
 }
 
-fn codex_home() -> Option<PathBuf> {
+pub(super) fn codex_home() -> Option<PathBuf> {
     if let Some(home) = std::env::var_os("CODEX_HOME").filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(home));
     }
@@ -45,7 +45,7 @@ fn codex_home() -> Option<PathBuf> {
         .map(|home| PathBuf::from(home).join(".codex"))
 }
 
-fn read_small(path: &Path) -> Option<String> {
+pub(super) fn read_small(path: &Path) -> Option<String> {
     let meta = std::fs::metadata(path).ok()?;
     if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
         return None;
@@ -75,18 +75,6 @@ fn hooks_switched_off(config: &str) -> bool {
         .ok()
         .and_then(|table| table.get("features")?.get("hooks")?.as_bool())
         == Some(false)
-}
-
-pub(super) fn home_disables_hooks() -> bool {
-    codex_home()
-        .and_then(|home| read_small(&home.join("config.toml")))
-        .is_some_and(|config| hooks_switched_off(&config))
-}
-
-pub(super) fn home_hooks() -> Option<serde_json::Value> {
-    let content = read_small(&codex_home()?.join("hooks.json"))?;
-    let mut settings: serde_json::Value = serde_json::from_str(&content).ok()?;
-    settings.as_object_mut()?.remove("hooks")
 }
 
 fn has_handler(value: &serde_json::Value, event: &str, subcommands: &[&str]) -> bool {

@@ -318,23 +318,38 @@ runs each amplihack hook once.
 
 Set `AMPLIHACK_EXTRA_HOOKS_FILE` to the path of a Claude Code settings file
 before launching amplihack. Recipe and sub-recipe agent steps inherit the
-setting. Each launch reads the file's `hooks` object and reports any other
+setting. A relative path is resolved from the directory where you invoke
+amplihack, including when `recipe run -w` selects a different working
+directory. Each launch reads the file's `hooks` object and reports any other
 top-level keys it ignored. The file must be readable, owned by the effective
 user, and free of group or other write permissions. A missing file, a
 symbolic link, or invalid settings stop the launch.
 
 Claude launches append the extra command hooks after amplihack's hooks for
-each event and keep the first occurrence of each exact command. A private
-settings file is created for that launch and removed when it ends. With the
-setting unset, launches continue to use the shared settings file.
+each event and keep the first occurrence of each identical handler and
+matcher. Registrations with different argument vectors or filters are
+distinct. Amplihack creates a private settings file for that launch and
+removes it when the launch ends. With the setting unset, launches continue
+to use the shared settings file.
 If the caller also passes `--settings`, the private file retains the caller's
 settings and adds the hooks. A file passed to `--settings` must meet the
 same ownership and write-permission requirements when the two are combined.
 
 Codex `exec` steps use per-launch configuration for events and command
-options supported by the selected Codex version. When any extra hooks cannot
-be configured, the run log identifies the step and the affected events once.
-The recipe guidance check continues to use amplihack's own hooks.
+options supported by the selected Codex version. Hook enablement follows
+the selected profile, trusted project configuration, and command-line
+overrides. An existing Codex command with the same event and matcher
+covers the corresponding extra hook. Codex's app-server provides the
+hook inventory when it can inspect the launch configuration. For exec-only
+options such as `--profile`, amplihack reads the local configuration layers
+and their inline and JSON hook declarations.
+
+Copilot steps report the supplied events as omitted because the launcher
+has no per-launch hook settings for Copilot. When extra hooks are omitted,
+the notice identifies the step and affected events once in the recipe log.
+Foreground runs write it to `recipe.log` in the run directory, and detached
+runs append it to the detached session log. The guidance check continues to
+use amplihack's own hooks.
 
 ### When the file is not used
 

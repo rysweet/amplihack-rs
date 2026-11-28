@@ -1,9 +1,11 @@
 //! Add caller command hooks to the Codex session-flags layer.
 //! Codex discovers the other hooks from their original layers in order.
 
-use super::hook_settings::{ExtraHooks, commands_in, unique_groups};
+use super::codex_hook_config::{CommandMatch, HookConfig, command_match, commands_in};
+use super::hook_settings::{ExtraHooks, report_omissions};
 use serde_json::Value;
 use std::collections::HashSet;
+use std::path::Path;
 use toml_edit::{Array, InlineTable, Value as TomlValue};
 
 type Version = (u32, u32, u32);
@@ -33,27 +35,31 @@ pub(super) struct LaunchHooks<'a> {
 
 pub(super) fn prepare<'a>(
     extra: &'a ExtraHooks,
+    binary: &Path,
     version: Option<&str>,
     args: &[String],
-    local_model: bool,
-) -> Option<LaunchHooks<'a>> {
-    let mut index = super::codex_agent_step::exec_subcommand_index(args)? + 1;
+    execution_dir: &Path,
+    local_home: Option<&str>,
+) -> LaunchHooks<'a> {
+    let exec = super::codex_agent_step::exec_subcommand_index(args);
+    let mut index = exec.map_or(0, |index| index + 1);
     let version = version.and_then(super::contract_file::parse_claude_version);
-    let omit_trust_flag = !local_model && version.is_some_and(|version| version < HOOK_TRUST_FLAG);
+    let omit_trust_flag =
+        local_home.is_none() && version.is_some_and(|version| version < HOOK_TRUST_FLAG);
     let version = version.unwrap_or_default();
-    let reads_user_config =
-        !local_model && !super::codex_agent_step::has_option(args, "--ignore-user-config", None);
-    let disabled = if version < INLINE_HOOKS {
+    let disabled = if exec.is_none() {
+        Some("per-launch hooks are supported for Codex exec")
+    } else if version < INLINE_HOOKS {
         Some("per-launch configuration unavailable for this Codex version")
-    } else if super::codex_local_model::caller_disables_hooks(args)
-        || (reads_user_config
-            && super::codex_hook_check::home_disables_hooks()
-            && !enables_hooks(args))
-    {
-        Some("hooks are disabled in Codex configuration")
     } else {
         None
     };
+    let config = (disabled.is_none()
+        && extra
+            .events_with_handlers()
+            .any(|event| event_supported(event, version)))
+    .then(|| HookConfig::read(binary, args, execution_dir, local_home));
+    let disabled = disabled.or_else(|| config.as_ref().and_then(|config| config.disabled));
     // Codex replaces arrays within the session flags layer. Start with the
     // effective caller array and put the combined override after the caller's
     // hooks flags, including an assignment to the entire hooks table.
@@ -68,46 +74,31 @@ pub(super) fn prepare<'a>(
             Some((key, value.trim().parse::<TomlValue>().ok()))
         })
         .collect();
-    let home_hooks = if disabled.is_none() && reads_user_config {
-        super::codex_hook_check::home_hooks()
-    } else {
-        None
-    };
     let mut overrides = Vec::new();
     let mut omitted_events = Vec::new();
-    for (event, groups) in extra.events() {
-        if groups
-            .as_array()
-            .expect("validated matcher groups")
-            .iter()
-            .all(|group| {
-                group["hooks"]
-                    .as_array()
-                    .expect("validated command array")
-                    .is_empty()
-            })
-        {
-            continue;
-        }
+    for event in extra.events_with_handlers() {
         if disabled.is_some() || !event_supported(event, version) {
-            omitted_events.push(event.as_str());
+            omitted_events.push(event);
             continue;
         }
         let Ok(mut converted) = caller_event(&caller_hooks, event) else {
-            omitted_events.push(event.as_str());
+            omitted_events.push(event);
             continue;
         };
         let caller_len = converted.len();
         let mut seen = caller_commands(&converted);
-        if let Some(existing) = home_hooks
+        if let Some(existing) = config
             .as_ref()
-            .and_then(|hooks| hooks[event].as_array())
+            .and_then(|config| config.commands.get(event))
         {
-            seen.extend(commands_in(existing));
+            seen.extend(existing.iter().cloned());
         }
         let mut omitted = false;
-        for group in unique_groups(groups, &mut seen) {
-            if let Some(group) = convert_group(&group, &mut omitted) {
+        for group in extra.events()[event]
+            .as_array()
+            .expect("validated matcher groups")
+        {
+            if let Some(group) = convert_group(group, &mut seen, &mut omitted) {
                 converted.push(group);
             }
         }
@@ -115,37 +106,16 @@ pub(super) fn prepare<'a>(
             overrides.extend(["-c".into(), format!("hooks.{event}={converted}")]);
         }
         if omitted {
-            omitted_events.push(event.as_str());
+            omitted_events.push(event);
         }
     }
-    Some(LaunchHooks {
+    LaunchHooks {
         index,
         overrides,
         omitted_events,
         disabled,
         omit_trust_flag,
-    })
-}
-
-fn enables_hooks(args: &[String]) -> bool {
-    super::codex_agent_step::has_option(args, "--enable", Some("hooks"))
-        || super::codex_agent_step::config_overrides(args).any(|(_, pair)| {
-            let Some((key, value)) = pair.split_once('=') else {
-                return false;
-            };
-            match key.trim() {
-                "features.hooks" => value.trim() == "true",
-                "features" => {
-                    value
-                        .trim()
-                        .parse::<TomlValue>()
-                        .ok()
-                        .and_then(|table| table.as_inline_table()?.get("hooks")?.as_bool())
-                        == Some(true)
-                }
-                _ => false,
-            }
-        })
+    }
 }
 
 fn caller_event(overrides: &[(&str, Option<TomlValue>)], event: &str) -> Result<Array, ()> {
@@ -176,16 +146,15 @@ fn caller_event(overrides: &[(&str, Option<TomlValue>)], event: &str) -> Result<
     Ok(Array::new())
 }
 
-fn caller_commands(groups: &Array) -> HashSet<String> {
-    groups
+fn caller_commands(groups: &Array) -> HashSet<CommandMatch> {
+    let Ok(settings) = format!("groups = {groups}").parse::<toml::Table>() else {
+        return HashSet::new();
+    };
+    serde_json::to_value(settings)
+        .ok()
         .iter()
-        .filter_map(TomlValue::as_inline_table)
-        .filter_map(|group| group.get("hooks")?.as_array())
-        .flat_map(Array::iter)
-        .filter_map(TomlValue::as_inline_table)
-        .filter(|handler| handler.get("type").and_then(TomlValue::as_str) == Some("command"))
-        .filter_map(|handler| handler.get("command")?.as_str())
-        .map(str::to_owned)
+        .filter_map(|settings| settings["groups"].as_array())
+        .flat_map(|groups| commands_in(groups))
         .collect()
 }
 
@@ -204,26 +173,26 @@ impl LaunchHooks<'_> {
     }
 
     pub(super) fn report_omissions(self, step: &str) {
-        if self.omitted_events.is_empty() {
-            return;
-        }
-        let events = self.omitted_events.join(",");
         let reason = self
             .disabled
             .unwrap_or("events or command options unavailable in Codex");
-        let line = format!(
-            "amplihack: Codex step {step} launched with extra hooks omitted (events={events}; {reason})"
-        );
-        eprintln!("{line}");
-        crate::commands::profile::limit_wait::append_recipe_log(&line);
+        report_omissions("Codex", step, &self.omitted_events, reason);
     }
 }
 
-fn convert_group(group: &Value, omitted: &mut bool) -> Option<InlineTable> {
+fn convert_group(
+    group: &Value,
+    seen: &mut HashSet<CommandMatch>,
+    omitted: &mut bool,
+) -> Option<InlineTable> {
     let mut handlers = Array::new();
+    let matcher = group["matcher"].as_str();
     for handler in group["hooks"].as_array().expect("validated command array") {
-        if let Some(handler) = convert_command(handler) {
-            handlers.push(handler);
+        if let Some(converted) = convert_command(handler) {
+            let command = handler["command"].as_str().expect("validated hook command");
+            if seen.insert(command_match(matcher, command)) {
+                handlers.push(converted);
+            }
         } else {
             *omitted = true;
         }
@@ -232,7 +201,7 @@ fn convert_group(group: &Value, omitted: &mut bool) -> Option<InlineTable> {
         return None;
     }
     let mut table = InlineTable::new();
-    if let Some(matcher) = group["matcher"].as_str() {
+    if let Some(matcher) = matcher {
         table.insert("matcher", matcher.into());
     }
     table.insert("hooks", handlers.into());

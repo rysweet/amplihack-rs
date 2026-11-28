@@ -1040,6 +1040,15 @@ pub(super) fn execute_recipe_via_rust_fresh(
     // start rather than from the caller's work-root variables. Cloned once:
     // the correlation sites below must not hold a `RefCell` borrow.
     let run_location: Option<PathBuf> = workspace.borrow().run_dir().map(Path::to_path_buf);
+    let extra_hooks_path = crate::commands::launch::hook_settings::extra_hooks_path()?;
+    let recipe_log = extra_hooks_path
+        .as_ref()
+        .and(run_location.as_deref())
+        .filter(|_| {
+            !std::env::var_os(super::super::detach::RECIPE_LOG_ENV)
+                .is_some_and(|path| Path::new(&path).is_absolute())
+        })
+        .map(|dir| dir.join("recipe.log"));
     let build_command = |run_id: &str| -> Result<Command> {
         // Issue #1567: no `env_clear` here, so a pinned AMPLIHACK_CLAUDE_PROFILE
         // (and AMPLIHACK_CLAUDE_PROFILE_ROOT) reaches the runner. The runner's
@@ -1203,6 +1212,15 @@ pub(super) fn execute_recipe_via_rust_fresh(
         };
 
         env_builder.apply_to_command(&mut command);
+        if let Some(path) = &extra_hooks_path {
+            command.env(
+                crate::commands::launch::hook_settings::EXTRA_HOOKS_FILE_ENV,
+                path,
+            );
+        }
+        if let Some(path) = &recipe_log {
+            command.env(super::super::detach::RECIPE_LOG_ENV, path);
+        }
         crate::commands::orch::autodrive::trusted::clean_retired_environment(&mut command)?;
         // Issue #1326: pin the session-tree directory for every descendant. Without
         // this each level re-derives it, and the previous derivation was based on
