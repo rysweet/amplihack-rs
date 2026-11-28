@@ -344,9 +344,9 @@ overrides. An existing Codex command with the same event and matcher
 covers the corresponding extra hook. Codex's app-server provides the
 hook inventory when it can inspect the launch configuration. Amplihack
 reads the local configuration layers and their inline and JSON hook
-declarations when the probe cannot answer within two seconds or when an
-exec-only option such as `--profile` is in use. A shutdown signal stops
-discovery and exits the launcher before starting the agent.
+declarations when the probe returns no inventory or when an exec-only
+option such as `--profile` is in use. The probe waits for the CLI's reply
+or a shutdown signal. Shutdown exits the launcher before starting the agent.
 
 Copilot steps report the supplied events as omitted because the launcher
 has no per-launch hook settings for Copilot. When extra hooks are omitted,

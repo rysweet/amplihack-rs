@@ -4,13 +4,13 @@
 
 use crate::support::amplihack_bin::amplihack_bin;
 use crate::support::exec_stub::write_executable;
+use crate::support::fifo_release;
 use crate::support::recipe_guide::{GuideFixture, private_file, show, stderr};
 use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::{Duration, Instant};
 
 const SETTING: &str = "AMPLIHACK_EXTRA_HOOKS_FILE";
 const START: &str = "printf '%s\\n' start >> \"$HOOK_RECORD\"";
@@ -73,7 +73,8 @@ case "$1" in
     if [ "${AMPLIHACK_3457_STALL_PROBE:-}" ]; then
       IFS= read -r initialize
       printf '%s' '{"id":1'
-      printf '%s\n' "$$" > "$AMPLIHACK_3457_STALL_PROBE"
+      printf '%s\n' "$$" > "$AMPLIHACK_3457_STALL_PROBE/pid"
+      IFS= read -r message < "$AMPLIHACK_3457_STALL_PROBE/release"
       IFS= read -r message
       exit 1
     fi
@@ -813,53 +814,28 @@ fn a_stalled_codex_hook_probe_is_cancelled_before_agent_spawn() {
     let fixture = Fixture::new();
     write_executable(&fixture.guide.tools.join("codex"), CODEX, 0o700);
     fixture.write(&json!({"hooks": {"PostToolUse": [{"hooks": [handler("echo extra")]}]}}));
-    let probe_pid = fixture.guide.root.join("probe.pid");
-    let mut child = fixture
-        .command(&["codex", "--", "exec", "-"])
+    let release = fixture.guide.root.join("release");
+    fifo_release::mkfifo(&release);
+    let mut command = fixture.command(&["codex", "--", "exec", "-"]);
+    command
         .env(SETTING, &fixture.source)
         .env("AMPLIHACK_AGENT_BINARY", "codex")
-        .env("AMPLIHACK_3457_STALL_PROBE", &probe_pid)
+        .env("AMPLIHACK_3457_STALL_PROBE", &fixture.guide.root)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stderr(Stdio::piped());
+    let mut launcher = fifo_release::start(command, &release, "Codex hook probe");
+    let pid = fs::read_to_string(fixture.guide.root.join("pid"))
+        .unwrap()
+        .trim()
+        .parse::<libc::pid_t>()
         .unwrap();
-    let until = Instant::now() + Duration::from_secs(10);
-    let pid = loop {
-        if let Some(pid) = fs::read_to_string(&probe_pid)
-            .ok()
-            .and_then(|value| value.trim().parse::<libc::pid_t>().ok())
-        {
-            break pid;
-        }
-        if Instant::now() >= until || child.try_wait().unwrap().is_some() {
-            let _ = child.kill();
-            panic!(
-                "probe did not start: {}",
-                show(&child.wait_with_output().unwrap())
-            );
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    };
     // SAFETY: the fixture owns the launcher process.
     assert_eq!(
-        unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) },
+        unsafe { libc::kill(launcher.pid() as libc::pid_t, libc::SIGTERM) },
         0
     );
-    let until = Instant::now() + Duration::from_secs(1);
-    while child.try_wait().unwrap().is_none() {
-        if Instant::now() >= until {
-            // SAFETY: pid names the still-stalled fixture process.
-            unsafe { libc::kill(pid, libc::SIGKILL) };
-            let _ = child.kill();
-            panic!(
-                "launcher ignored shutdown during the probe: {}",
-                show(&child.wait_with_output().unwrap())
-            );
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let output = child.wait_with_output().unwrap();
+    let output = launcher.finish();
     assert!(output.status.success(), "{}", show(&output));
     assert!(fixture.captures().is_empty(), "{}", show(&output));
     // SAFETY: signal 0 only checks whether the process still exists.

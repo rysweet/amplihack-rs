@@ -6,14 +6,11 @@ use super::codex_hook_config::{HookConfig, command_match};
 use serde_json::{Value, json};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::fd::AsRawFd;
+use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
-
-const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
-const SHUTDOWN_INTERVAL: Duration = Duration::from_millis(50);
 
 pub(super) fn read(
     binary: &Path,
@@ -22,10 +19,10 @@ pub(super) fn read(
     home: Option<&Path>,
     shutdown: &AtomicBool,
 ) -> Option<HookConfig> {
+    let interrupt = ProbeInterrupt::register().ok()?;
     if shutdown.load(Ordering::Relaxed) {
         return None;
     }
-    let deadline = Instant::now() + PROBE_TIMEOUT;
     let cwd_arg = cwd.to_str()?;
     let mut command = Command::new(binary);
     command
@@ -50,8 +47,8 @@ pub(super) fn read(
     }
     let mut child = command.spawn().ok()?;
     let result = (|| {
-        let mut input = ProbePipe::new(child.stdin.take()?, deadline, shutdown).ok()?;
-        let output = ProbePipe::new(child.stdout.take()?, deadline, shutdown).ok()?;
+        let mut input = ProbePipe::new(child.stdin.take()?, &interrupt, shutdown).ok()?;
+        let output = ProbePipe::new(child.stdout.take()?, &interrupt, shutdown).ok()?;
         // Bound the response stream. Config replies can contain user settings.
         let mut output = BufReader::new(output.take(4 * 1024 * 1024));
         inspect(&mut input, &mut output, cwd_arg)
@@ -68,16 +65,45 @@ pub(super) fn read(
     result
 }
 
-/// Apply the same deadline and cancellation to every read and write. Neither
-/// a partial JSON line nor a full stdin pipe may keep the launcher waiting.
+/// Wake a blocked probe on the same signals as the launcher. A signal can
+/// arrive on any thread, so interrupting the launcher's system call alone
+/// would miss some shutdown requests.
+struct ProbeInterrupt {
+    reader: UnixStream,
+    registrations: Vec<signal_hook::SigId>,
+}
+
+impl ProbeInterrupt {
+    fn register() -> io::Result<Self> {
+        let (reader, writer) = UnixStream::pair()?;
+        let mut interrupt = Self {
+            reader,
+            registrations: Vec::new(),
+        };
+        for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            let id = signal_hook::low_level::pipe::register(signal, writer.try_clone()?)?;
+            interrupt.registrations.push(id);
+        }
+        Ok(interrupt)
+    }
+}
+
+impl Drop for ProbeInterrupt {
+    fn drop(&mut self) {
+        for id in self.registrations.drain(..) {
+            signal_hook::low_level::unregister(id);
+        }
+    }
+}
+
 struct ProbePipe<'a, T> {
     pipe: T,
-    deadline: Instant,
+    interrupt: &'a ProbeInterrupt,
     shutdown: &'a AtomicBool,
 }
 
 impl<'a, T: AsRawFd> ProbePipe<'a, T> {
-    fn new(pipe: T, deadline: Instant, shutdown: &'a AtomicBool) -> io::Result<Self> {
+    fn new(pipe: T, interrupt: &'a ProbeInterrupt, shutdown: &'a AtomicBool) -> io::Result<Self> {
         let fd = pipe.as_raw_fd();
         // SAFETY: fd is a live pipe held by pipe.
         let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
@@ -86,7 +112,7 @@ impl<'a, T: AsRawFd> ProbePipe<'a, T> {
         }
         Ok(Self {
             pipe,
-            deadline,
+            interrupt,
             shutdown,
         })
     }
@@ -96,31 +122,36 @@ impl<'a, T: AsRawFd> ProbePipe<'a, T> {
         events: libc::c_short,
         mut transfer: impl FnMut(&mut T) -> io::Result<usize>,
     ) -> io::Result<usize> {
-        let mut fd = libc::pollfd {
-            fd: self.pipe.as_raw_fd(),
-            events,
-            revents: 0,
-        };
+        let mut fds = [
+            libc::pollfd {
+                fd: self.pipe.as_raw_fd(),
+                events,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: self.interrupt.reader.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+        ];
         loop {
-            let now = Instant::now();
-            if self.shutdown.load(Ordering::Relaxed) || now >= self.deadline {
-                return Err(io::ErrorKind::TimedOut.into());
+            if self.shutdown.load(Ordering::Relaxed) {
+                return Err(io::Error::other("Codex hook discovery interrupted"));
             }
             match transfer(&mut self.pipe) {
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
                 result => return result,
             }
-            let timeout = amplihack_utils::file_event::timeout_ms(
-                now,
-                self.deadline.min(now + SHUTDOWN_INTERVAL),
-            );
-            // SAFETY: fd points to one initialized pollfd for the call.
-            if unsafe { libc::poll(&mut fd, 1, timeout) } < 0 {
+            // SAFETY: fds holds two initialized descriptors for the call.
+            if unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) } < 0 {
                 let error = io::Error::last_os_error();
                 if error.kind() != io::ErrorKind::Interrupted {
                     return Err(error);
                 }
+            }
+            if fds[1].revents != 0 {
+                return Err(io::Error::other("Codex hook discovery interrupted"));
             }
         }
     }
