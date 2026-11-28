@@ -829,6 +829,65 @@ fn codex_dispatches_supported_hooks_without_changing_the_guidance_check() {
     }
     assert!(!fs::read_to_string(&recipe_log).unwrap().contains(&step));
 
+    fixture.write(&json!({"hooks": {
+        "PostToolUse": [
+            {"matcher": " Edit, Write ", "hooks": [handler("touch codex-edits")]},
+            {"matcher": "Edit | Write", "hooks": [handler("touch codex-edits")]},
+            {"matcher": "^mcp__tool[0-9]{1,2}$", "hooks": [handler("echo regex")]},
+            {"matcher": "^(?=Edit)Edit$", "hooks": [handler("touch codex-lookahead")]},
+            {"matcher": r"^tool\d$", "hooks": [handler("touch codex-shorthand")]}
+        ],
+        "Stop": [{"matcher": "ignored(?=pattern)", "hooks": [handler("echo stop")]}]
+    }}));
+    let (step, overrides, _) = launch("codex-matcher-translation", "0.166.0", &[]);
+    let post = overrides["hooks"]["PostToolUse"].as_array().unwrap();
+    assert_eq!(post.len(), 2);
+    assert_eq!(post[0]["matcher"].as_str(), Some("Edit|Write"));
+    assert_eq!(
+        post[0]["hooks"][0]["command"].as_str(),
+        Some("touch codex-edits")
+    );
+    assert_eq!(post[1]["matcher"].as_str(), Some("^mcp__tool[0-9]{1,2}$"));
+    assert_eq!(post[1]["hooks"][0]["command"].as_str(), Some("echo regex"));
+    let stop = &overrides["hooks"]["Stop"][0];
+    assert!(stop.get("matcher").is_none());
+    assert_eq!(stop["hooks"][0]["command"].as_str(), Some("echo stop"));
+    let log = fs::read_to_string(&recipe_log).unwrap();
+    let notices: Vec<_> = log.lines().filter(|line| line.contains(&step)).collect();
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].contains("events=PostToolUse;"));
+
+    fixture.write(&json!({"hooks": {"SessionStart": [
+        {"hooks": [handler("echo duplicate"), handler("echo duplicate")]},
+        {"hooks": [handler("echo disabled group")]},
+        {"hooks": [handler("touch codex-later")]}
+    ]}}));
+    let state = concat!(
+        "hooks.state={",
+        "'/<session-flags>/config.toml:session_start:0:0'={enabled=false},",
+        "'/<session-flags>/config.toml:session_start:1:0'={enabled=false}}",
+    );
+    let (step, overrides, _) = launch("codex-disabled-extra-slots", "0.166.0", &["-c", state]);
+    let start = overrides["hooks"]["SessionStart"].as_array().unwrap();
+    assert_eq!(start.len(), 3);
+    let first = start[0]["hooks"].as_array().unwrap();
+    assert_eq!(first.len(), 2);
+    assert_eq!(first[0]["command"].as_str(), Some("echo duplicate"));
+    assert_eq!(first[1]["command"].as_str(), Some("echo duplicate"));
+    assert_eq!(
+        start[1]["hooks"][0]["command"].as_str(),
+        Some("echo disabled group")
+    );
+    assert_eq!(
+        start[2]["hooks"][0]["command"].as_str(),
+        Some("touch codex-later")
+    );
+    assert!(fixture.guide.root.join("codex-later").is_file());
+    let log = fs::read_to_string(&recipe_log).unwrap();
+    let notices: Vec<_> = log.lines().filter(|line| line.contains(&step)).collect();
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].contains("events=SessionStart;"));
+
     fixture.write(&json!({"hooks": {"SessionStart": "invalid"}}));
     let mut invalid = fixture.command(&["codex", "--", "exec", "--disable", "hooks", "-"]);
     invalid

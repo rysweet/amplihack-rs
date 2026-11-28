@@ -49,7 +49,14 @@ impl HookConfig {
             });
         let profile = option_value(args, &["--profile", "-p"]);
         let ignore_user = has_option(args, "--ignore-user-config", None);
-        Self::read_files(args, &cwd, home.as_deref(), profile, ignore_user)
+        Self::read_files(
+            args,
+            &cwd,
+            home.as_deref(),
+            profile,
+            ignore_user,
+            system_dir().as_deref(),
+        )
     }
 
     /// Read the exec configuration layers in Codex precedence order.
@@ -60,12 +67,12 @@ impl HookConfig {
         home: Option<&Path>,
         profile: Option<&str>,
         ignore_user: bool,
+        system: Option<&Path>,
     ) -> Self {
-        let system = system_dir();
         let mut layers = Vec::new();
         let mut sources = Vec::new();
         let mut disabled_handlers = HashSet::new();
-        if let Some(system) = &system {
+        if let Some(system) = system {
             let path = system.join("config.toml");
             let config = read_table(&path);
             add_inline(&mut sources, &path, true, &config);
@@ -91,7 +98,7 @@ impl HookConfig {
         let flags = session_flags(args);
         update_disabled_handlers(&mut disabled_handlers, &flags);
         let mut discovery = merge_layers(layers.iter().chain([&flags]));
-        let managed = system.as_ref().map(|dir| {
+        let managed = system.map(|dir| {
             let path = dir.join("managed_config.toml");
             let config = read_table(&path);
             add_inline(&mut sources, &path, true, &config);
@@ -163,10 +170,12 @@ impl HookConfig {
             .get("profile")
             .and_then(TomlValue::as_str)
             .and_then(|name| effective.get("profiles")?.get(name)?.get("features"));
-        let requirements = system
-            .as_ref()
-            .map(|dir| read_table(&dir.join("requirements.toml")))
-            .unwrap_or_default();
+        let requirements = system.map_or_else(Table::new, |dir| {
+            let path = dir.join("requirements.toml");
+            let requirements = read_table(&path);
+            add_inline(&mut sources, &path, true, &requirements);
+            requirements
+        });
         let feature_enabled = |names: &[&str]| {
             [
                 requirements.get("feature_requirements"),
@@ -210,7 +219,7 @@ impl HookConfig {
             if let Value::Object(events) = source.events {
                 for (event, groups) in events {
                     if let Some(groups) = groups.as_array() {
-                        let commands = commands_in(groups, |group, handler| {
+                        let commands = commands_in(&event, groups, |group, handler| {
                             source.managed
                                 || result.handler_enabled(&source.key, &event, group, handler)
                         });
@@ -249,12 +258,15 @@ impl HookConfig {
 }
 
 pub(super) fn commands_in(
+    event: &str,
     groups: &[Value],
     enabled: impl Fn(usize, usize) -> bool,
 ) -> HashSet<CommandMatch> {
     let mut commands = HashSet::new();
     for (group_index, group) in groups.iter().enumerate() {
-        let matcher = group["matcher"].as_str();
+        let matcher = uses_matcher(event)
+            .then(|| group["matcher"].as_str())
+            .flatten();
         for (handler_index, handler) in group["hooks"].as_array().into_iter().flatten().enumerate()
         {
             if handler["type"] == "command"
@@ -267,6 +279,21 @@ pub(super) fn commands_in(
         }
     }
     commands
+}
+
+pub(super) fn uses_matcher(event: &str) -> bool {
+    matches!(
+        event,
+        "PreToolUse"
+            | "PostToolUse"
+            | "PermissionRequest"
+            | "PreCompact"
+            | "PostCompact"
+            | "SessionStart"
+            | "SessionEnd"
+            | "SubagentStart"
+            | "SubagentStop"
+    )
 }
 
 fn configured_command(handler: &Value) -> Option<&str> {
@@ -435,5 +462,55 @@ fn merge(target: &mut Table, layer: &Table) {
         } else {
             target.insert(key.clone(), value.clone());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requirements_hooks_are_managed_deduplication_candidates() {
+        let system = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let requirements = system.path().join("requirements.toml");
+        let policy = r#"
+            [[hooks.PostToolUse]]
+            matcher = "Edit|Write"
+            hooks = [{type = "command", command = "echo managed"}]
+        "#;
+        std::fs::write(&requirements, policy).unwrap();
+        std::fs::write(
+            home.path().join("config.toml"),
+            format!(
+                "[hooks.state.'{}:post_tool_use:0:0']\nenabled = false\n",
+                requirements.display()
+            ),
+        )
+        .unwrap();
+
+        let read = || {
+            HookConfig::read_files(
+                &[],
+                home.path(),
+                Some(home.path()),
+                None,
+                false,
+                Some(system.path()),
+            )
+        };
+        let config = read();
+        assert_eq!(config.disabled, None);
+        assert_eq!(
+            config.commands["PostToolUse"],
+            HashSet::from([command_match(Some("Edit|Write"), "echo managed")])
+        );
+
+        std::fs::write(
+            &requirements,
+            format!("allow_managed_hooks_only = true\n{policy}"),
+        )
+        .unwrap();
+        assert_eq!(read().disabled, Some(MANAGED_HOOKS_ONLY));
     }
 }

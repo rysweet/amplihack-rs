@@ -1,11 +1,15 @@
 //! Add caller command hooks to the Codex session-flags layer.
 //! Codex discovers the other hooks from their original layers in order.
 
-use super::codex_hook_config::{CommandMatch, HookConfig, command_match, commands_in};
+use super::codex_hook_config::{
+    CommandMatch, HookConfig, command_match, commands_in, uses_matcher,
+};
 use super::hook_settings::{ExtraHooks, report_omissions};
+use regex::Regex;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::LazyLock;
 use toml_edit::{Array, InlineTable, Value as TomlValue};
 
 type Version = (u32, u32, u32);
@@ -96,7 +100,7 @@ pub(super) fn prepare<'a>(
             .expect("validated matcher groups")
         {
             let enabled = |handler| config.session_handler_enabled(event, converted.len(), handler);
-            if let Some(group) = convert_group(group, &mut seen, &mut omitted, enabled) {
+            if let Some(group) = convert_group(event, group, &mut seen, &mut omitted, enabled) {
                 converted.push(group);
             }
         }
@@ -154,7 +158,7 @@ fn caller_commands(groups: &Array, config: &HookConfig, event: &str) -> HashSet<
     settings["groups"]
         .as_array()
         .map_or_else(HashSet::new, |groups| {
-            commands_in(groups, |group, handler| {
+            commands_in(event, groups, |group, handler| {
                 config.session_handler_enabled(event, group, handler)
             })
         })
@@ -183,25 +187,33 @@ impl LaunchHooks<'_> {
 }
 
 fn convert_group(
+    event: &str,
     group: &Value,
     seen: &mut HashSet<CommandMatch>,
     omitted: &mut bool,
     enabled: impl Fn(usize) -> bool,
 ) -> Option<InlineTable> {
+    let hooks = group["hooks"].as_array().expect("validated command array");
+    if hooks.is_empty() {
+        return None;
+    }
+    let Ok(matcher) = convert_matcher(event, group["matcher"].as_str()) else {
+        *omitted = true;
+        return None;
+    };
     let mut handlers = Array::new();
-    let matcher = group["matcher"].as_str();
-    for handler in group["hooks"].as_array().expect("validated command array") {
+    for handler in hooks {
         if let Some(converted) = convert_command(handler) {
             let command = handler["command"].as_str().expect("validated hook command");
-            let key = command_match(matcher, command);
-            if seen.contains(&key) {
-                continue;
-            }
-            if !enabled(handlers.len()) {
+            if enabled(handlers.len()) {
+                if !seen.insert(command_match(matcher.as_deref(), command)) {
+                    continue;
+                }
+            } else {
+                // Codex applies disablement by group and handler index. Keep
+                // the occupied slot without deduplicating later active hooks.
                 *omitted = true;
-                continue;
             }
-            seen.insert(key);
             handlers.push(converted);
         } else {
             *omitted = true;
@@ -216,6 +228,54 @@ fn convert_group(
     }
     table.insert("hooks", handlers.into());
     Some(table)
+}
+
+fn convert_matcher(event: &str, matcher: Option<&str>) -> Result<Option<String>, ()> {
+    let Some(matcher) = matcher.filter(|m| uses_matcher(event) && !matches!(*m, "" | "*")) else {
+        return Ok(None);
+    };
+    let name_byte = |ch: u8| ch.is_ascii_alphanumeric() || ch == b'_';
+    if matcher
+        .bytes()
+        .all(|ch| name_byte(ch) || matches!(ch, b'-' | b' ' | b',' | b'|'))
+    {
+        let names: Vec<_> = matcher.split([',', '|']).map(str::trim).collect();
+        if names.iter().any(|name| name.is_empty()) {
+            return Err(());
+        }
+        let alternatives = names.join("|");
+        return if names.iter().all(|name| name.bytes().all(name_byte)) {
+            Ok(Some(alternatives))
+        } else {
+            // Codex treats hyphens and spaces as regex syntax, so anchor
+            // exact names containing either character.
+            Ok(Some(format!("^(?:{alternatives})$")))
+        };
+    }
+
+    // Claude uses JavaScript regexes. Admit the shared syntax for event
+    // names, excluding constructs with different meanings (e.g. Unicode
+    // shorthand classes, class set operations, and Rust inline flags).
+    static SHARED_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?x) \A (?:
+                \[\^?[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*\] # literal class or ranges
+              | \\[.\^$*+?()\[\]{}|\\/\-]             # escaped punctuation
+              | [\x20-\x7E&&[^\[\]\\]]               # other printable syntax
+            )+ \z",
+        )
+        .expect("shared hook matcher syntax")
+    });
+    if !SHARED_REGEX.is_match(matcher)
+        || matcher
+            .split("(?")
+            .skip(1)
+            .any(|tail| !tail.starts_with(':'))
+        || Regex::new(matcher).is_err()
+    {
+        return Err(());
+    }
+    Ok(Some(matcher.to_owned()))
 }
 
 fn convert_command(handler: &Value) -> Option<InlineTable> {

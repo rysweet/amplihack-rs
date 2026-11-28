@@ -343,12 +343,16 @@ Codex `exec` steps use per-launch configuration for events and command
 options supported by the selected Codex version. Hook enablement follows
 the selected profile, trusted project configuration, and command-line
 overrides. Amplihack reads inline and JSON declarations from the local
-configuration layers, including hooks from enabled plugins installed in
-the local cache. Deduplication uses enabled registrations with the same
-command, event, and matcher. A disabled registration leaves the requested
-extra hook eligible for injection. Plugins whose activation depends on remote
-account or marketplace policy are left to Codex and do not suppress an
-explicit extra hook. The launcher prepares the configuration in process.
+configuration layers, including managed hooks from `requirements.toml`
+and hooks from enabled plugins installed in the local cache. A managed-only
+policy suppresses extra session hooks. Codex extra hooks accept Claude's
+comma- and pipe-separated exact names and compatible regex patterns. An
+incompatible matcher causes the recipe to report an omission for the event.
+Deduplication uses enabled registrations with the same command, event,
+and matcher. Disabled session registrations retain their positions so Codex
+can apply hook state to each registration. Plugins whose activation depends
+on remote account or marketplace policy are left to Codex and do not
+suppress an explicit extra hook. The launcher prepares the configuration in process.
 A shutdown signal detected before spawn records a cancelled session and
 exits with the signal status (for example, 143 for SIGTERM).
 
