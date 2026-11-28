@@ -238,7 +238,7 @@ prompts. For large codebases, this can consume significant tokens. Strategies:
 |-----------|-------------|
 | Phase 0 finds 0 files | Skip all passes, emit PASS |
 | Pass 1 flags file for rewrite (>3 critical) | Skip Pass 2/3 on that file |
-| All three layers report zero findings and no criteria error | Layer 4 short-circuits to PASS |
+| All three layer results are usable and report zero findings | Layer 4 short-circuits to PASS |
 | Layer 5 changed-file list is empty | Skip re-assessment |
 
 ---
@@ -776,6 +776,11 @@ at most.
 
 Each layer produces structured JSON output. The schemas below define the
 contract between layers and with downstream consumers.
+Layers 1–3 set `criteria_error` to `null` after applying their criteria or to an
+error message when the criteria are unavailable. Layer 4 records missing,
+invalid, or failed results by layer number in `incomplete_layers` and explains
+how to recover in `verdict_reason`. Layer 5 carries that failure forward until
+a full audit succeeds.
 
 ### Layer 1/2 Finding Schema
 
@@ -783,6 +788,7 @@ contract between layers and with downstream consumers.
 {
   "layer": 1,
   "source": "anti-patterns",
+  "criteria_error": null,
   "findings": [{
     "id": "L1-001",
     "category": "over-abstraction|inheritance|large-function|tight-coupling|missing-exports",
@@ -805,6 +811,7 @@ Layer 3 adds `pass` and `classification` fields:
 {
   "layer": 3,
   "source": "code-philosophy-3-pass",
+  "criteria_error": null,
   "classification": {
     "total_files": 47,
     "by_language": {"rust": 32, "python": 10, "shell": 5},
@@ -837,6 +844,7 @@ Layer 3 adds `pass` and `classification` fields:
   "layer": 4,
   "source": "consolidation",
   "verdict": "FAIL",
+  "incomplete_layers": [],
   "dedup_stats": {
     "total_raw": 12,
     "duplicates_removed": 3,
@@ -872,6 +880,7 @@ Layer 3 adds `pass` and `classification` fields:
   "original_findings_resolved": 7,
   "new_findings_introduced": 1,
   "verdict": "PASS-WITH-WARNINGS",
+  "incomplete_layers": [],
   "findings": [{
     "id": "R-001",
     "type": "new",
@@ -896,6 +905,6 @@ Layer 3 adds `pass` and `classification` fields:
 
 | Condition | Verdict |
 |-----------|---------|
-| Any `critical` finding or a reported criteria error | `FAIL` |
-| No `critical`, but `high` or `medium` present | `PASS-WITH-WARNINGS` |
-| Only `low` findings or no findings | `PASS` |
+| Any incomplete layer or `critical` finding | `FAIL` |
+| All layers complete, with `high` or `medium` findings and no `critical` findings | `PASS-WITH-WARNINGS` |
+| All layers complete, with only `low` findings or no findings | `PASS` |

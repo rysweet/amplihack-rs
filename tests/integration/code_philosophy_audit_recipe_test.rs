@@ -11,7 +11,7 @@
 //!   - Output variables are correctly assigned per step
 //!   - Required context variables are defined
 //!   - Recursion guards (max_depth, max_total_steps) are set
-//!   - Layer 4 and Layer 5 have condition gates
+//!   - Layer 4 always consolidates; Layer 5 is conditional on fixes
 //!   - Brick rule: recipe is ≤400 physical lines
 //!   - No duplicate step IDs
 //!   - Manifest registration present
@@ -263,23 +263,16 @@ fn recursion_guards_set() {
 }
 
 #[test]
-fn layer_4_has_condition_on_findings() {
+fn layer_4_runs_even_when_findings_are_missing() {
     let recipe = load_recipe();
     let l4 = recipe
         .steps
         .iter()
         .find(|s| s.id == "layer-4-consolidation")
         .expect("layer-4-consolidation step must exist");
-    let condition = l4
-        .condition
-        .as_deref()
-        .expect("layer-4-consolidation must have a condition");
-    let has_finding_ref = condition.contains("layer_1_findings")
-        || condition.contains("layer_2_findings")
-        || condition.contains("layer_3_findings");
     assert!(
-        has_finding_ref,
-        "layer-4 condition must reference at least one layer findings variable; got: {condition}"
+        l4.condition.is_none(),
+        "Layer 4 must report missing results even when all three are missing"
     );
 }
 

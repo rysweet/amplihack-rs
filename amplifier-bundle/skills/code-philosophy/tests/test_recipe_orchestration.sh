@@ -288,11 +288,10 @@ else
     fail "Layer 4 must output to consolidation_report"
   fi
 
-  # Must have a condition (should run only if layers produced findings)
-  if echo "$L4_SECTION" | grep -qi 'condition:'; then
-    pass "Layer 4 has a condition gate"
+  if echo "$L4_SECTION" | grep -q '^    condition:'; then
+    fail "Layer 4 must report missing results even when all three are missing"
   else
-    fail "Layer 4 should have a condition gate"
+    pass "Layer 4 always consolidates"
   fi
 fi
 

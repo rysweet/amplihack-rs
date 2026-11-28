@@ -5,7 +5,7 @@
 # Contracts under test:
 #   1. Recipe YAML parses and has 5 sequential agent steps.
 #   2. Steps use amplihack:core:reviewer agent (read-only).
-#   3. Layer 4 consolidation is conditional on prior layer output.
+#   3. Layer 4 consolidation runs even when prior layer output is missing.
 #   4. Layer 5 re-assessment is conditional on fix_results.
 #   5. No duplicate step IDs.
 #   6. Recipe is within brick limit (≤400 lines).
@@ -122,7 +122,7 @@ for step in recipe.get('steps', []):
 
 echo "PASS[3]: All steps use reviewer agent (read-only)"
 
-# ─── Assertion 4: Layer 4 has condition on prior findings ────────────────────
+# ─── Assertion 4: Layer 4 always consolidates ────────────────────────────────
 
 python3 -c "
 import yaml, sys
@@ -135,21 +135,12 @@ if not l4:
     print('Layer 4 step not found')
     sys.exit(1)
 
-condition = l4[0].get('condition', '')
-if not condition:
-    print('Layer 4 has no condition gate')
+if l4[0].get('condition') is not None:
+    print('Layer 4 must run even when every prior result is missing')
     sys.exit(1)
+" || fail "[4] Layer 4 consolidation is conditional"
 
-# Must reference at least one layer finding variable
-for var in ['layer_1_findings', 'layer_2_findings', 'layer_3_findings']:
-    if var in condition:
-        sys.exit(0)
-
-print(f'Layer 4 condition does not reference any layer findings: {condition}')
-sys.exit(1)
-" || fail "[4] Layer 4 missing condition on prior findings"
-
-echo "PASS[4]: Layer 4 has condition gate on prior findings"
+echo "PASS[4]: Layer 4 always consolidates"
 
 # ─── Assertion 5: Layer 5 is conditional on fix_results ──────────────────────
 
