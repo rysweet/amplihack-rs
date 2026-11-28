@@ -288,14 +288,17 @@ fn existing_framework_reconciles_native_resources_when_codex_arrives() {
     // measured after that. #3345 removes three agent files, which lowers it
     // by three. #3365 removes four skills and the `collaboration` folder,
     // which the package copied, so the floor is the count measured after
-    // that, five lower. #3380 removes five more skills. #3288 removes four
-    // slash commands, each of which supplied a generated skill in the all
-    // package. The floor is the package count measured after both removals.
+    // that, five lower. #3380 removes five more skills. #3384 removes one
+    // skill and one agent-derived entry. #3385 folds knowledge extraction into
+    // session-learning and removes one more. #3388 folds two more skills into
+    // code-philosophy. #3288 removes four slash commands, each of which
+    // supplied a generated skill. Fresh staging with `all` measured 151
+    // entries on main and 147 on the merged tree after those removals.
     let names = fs::read_dir(skills)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect::<Vec<_>>();
-    assert!(names.len() >= 152, "{} packaged skills", names.len());
+    assert!(names.len() >= 147, "{} packaged skills", names.len());
     assert!(
         names
             .iter()

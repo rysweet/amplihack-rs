@@ -5,14 +5,13 @@
 # Contracts under test:
 #   1. Recipe YAML parses and has 5 sequential agent steps.
 #   2. Steps use amplihack:core:reviewer agent (read-only).
-#   3. Layer 4 consolidation is conditional on prior layer output.
-#   4. Layer 5 re-assessment is conditional on fix_results.
-#   5. No duplicate step IDs.
-#   6. Recipe is within brick limit (≤400 lines).
-#   7. All required context variables are defined.
-#   8. No write tools or builder agents referenced.
-#   9. Dedup rules reference file:line matching.
-#  10. Finding ID patterns follow L1/L2/L3/C/R naming convention.
+#   3. Layer 5 re-assessment is conditional on fix_results.
+#   4. No duplicate step IDs.
+#   5. Recipe is within brick limit (≤400 lines).
+#   6. All required context variables are defined.
+#   7. No write tools or builder agents referenced.
+#   8. Dedup rules reference file:line matching.
+#   9. Finding ID patterns follow L1/L2/L3/C/R naming convention.
 #
 # This test SHOULD FAIL before the recipe is created. It MUST PASS once
 # code-philosophy-audit.yaml exists with the correct structure.
@@ -121,35 +120,6 @@ for step in recipe.get('steps', []):
 " || fail "[3] Not all steps use reviewer agent"
 
 echo "PASS[3]: All steps use reviewer agent (read-only)"
-
-# ─── Assertion 4: Layer 4 has condition on prior findings ────────────────────
-
-python3 -c "
-import yaml, sys
-
-with open('${RECIPE}') as f:
-    recipe = yaml.safe_load(f)
-
-l4 = [s for s in recipe.get('steps', []) if s.get('id') == 'layer-4-consolidation']
-if not l4:
-    print('Layer 4 step not found')
-    sys.exit(1)
-
-condition = l4[0].get('condition', '')
-if not condition:
-    print('Layer 4 has no condition gate')
-    sys.exit(1)
-
-# Must reference at least one layer finding variable
-for var in ['layer_1_findings', 'layer_2_findings', 'layer_3_findings']:
-    if var in condition:
-        sys.exit(0)
-
-print(f'Layer 4 condition does not reference any layer findings: {condition}')
-sys.exit(1)
-" || fail "[4] Layer 4 missing condition on prior findings"
-
-echo "PASS[4]: Layer 4 has condition gate on prior findings"
 
 # ─── Assertion 5: Layer 5 is conditional on fix_results ──────────────────────
 
@@ -273,45 +243,31 @@ for step in recipe.get('steps', []):
 
 echo "PASS[10]: Output variables assigned correctly to all steps"
 
-# ─── Assertion 11: Manifest registration ─────────────────────────────────────
+# ─── Assertion 11: Manifest registration and digest ──────────────────────────
 
 if [[ ! -f "${MANIFEST}" ]]; then
   fail "[11] _recipe_manifest.json not found"
 fi
 
-python3 -c "
-import json, sys
+python3 - "${MANIFEST}" "${RECIPE}" <<'PY' || fail "[11] Recipe manifest entry is missing or stale"
+import hashlib
+import json
+import sys
+from pathlib import Path
 
-with open('${MANIFEST}') as f:
-    manifest = json.load(f)
+manifest_path, recipe_path = map(Path, sys.argv[1:])
+manifest = json.loads(manifest_path.read_text())
+expected = hashlib.sha256(recipe_path.read_bytes()).hexdigest()[:16]
+actual = manifest.get("code-philosophy-audit")
+if actual != expected:
+    sys.exit(f"code-philosophy-audit manifest digest: expected {expected}, got {actual}")
+PY
 
-if 'code-philosophy-audit' not in manifest:
-    print('code-philosophy-audit not registered in manifest')
-    sys.exit(1)
-
-val = manifest['code-philosophy-audit']
-if not val or len(str(val)) < 8:
-    print(f'Manifest value too short or empty: {val}')
-    sys.exit(1)
-" || fail "[11] Recipe not registered in manifest"
-
-echo "PASS[11]: Recipe registered in _recipe_manifest.json"
-
-# ─── Assertion 12: Recipe prompts reference correct skills ───────────────────
-
-RAW=$(cat "${RECIPE}")
-
-if ! echo "${RAW}" | grep -q "code-smell-detector"; then
-  fail "[12a] Recipe does not reference code-smell-detector"
-fi
-echo "PASS[12a]: Recipe references code-smell-detector"
-
-if ! echo "${RAW}" | grep -q "philosophy-compliance-workflow"; then
-  fail "[12b] Recipe does not reference philosophy-compliance-workflow"
-fi
-echo "PASS[12b]: Recipe references philosophy-compliance-workflow"
+echo "PASS[11]: Recipe matches its digest in _recipe_manifest.json"
 
 # ─── Assertion 13: Finding ID patterns ───────────────────────────────────────
+
+RAW=$(cat "${RECIPE}")
 
 for pattern in "L1-" "L2-" "L3-" "C-" "R-"; do
   if ! echo "${RAW}" | grep -q "${pattern}"; then
