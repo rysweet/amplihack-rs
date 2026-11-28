@@ -78,7 +78,7 @@ steps:
          "no-op" outcome must be explicitly justified in the output.
       1. You MUST modify or create at least one file unless rule 0's "provably
          impossible" exception applies. Reading code is not implementing.
-      2. Follow the design closely.
+      2. Follow the design closely. For user-interface work, follow the visual direction from the `frontend-design` skill (`amplihack directory find frontend-design`), and take screenshots of the interface before and after the change.
       3. Make failing tests pass iteratively.
       4. NO stubs, TODOs, or placeholder code.
       5. NO swallowed exceptions.

@@ -54,13 +54,13 @@
   "smart-validate-summarize": "0d5b448bdb2d6fec",
   "step-failure-recovery": "d793a632dfc8ee6f",
   "verification-workflow": "928a87f44f1c2ad6",
-  "workflow-design": "608c33c105567460",
+  "workflow-design": "1ef04b91e7b4a9c0",
   "workflow-finalize": "df66093318fb5499",
   "workflow-pr-review": "ace0b033f7c14f8e",
   "workflow-precommit-test": "ad9bd8db36deff90",
   "workflow-prep": "1c21fd5d70906344",
   "workflow-publish": "fa8a784a667914a3",
   "workflow-refactor-review": "24a5f20bcbd30737",
-  "workflow-tdd": "e3e469dfaaa5c424",
+  "workflow-tdd": "7a10a1c78e1ac768",
   "workflow-worktree": "8b53193abb730188"
 }
