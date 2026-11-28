@@ -12,7 +12,7 @@
 //!   production `prepare` fills `Inputs` from the
 //!   environment.
 //! - `user_passed_settings(extra_args) -> bool`
-//! - `command::build_command_for_dir(.., contract_file, hooks: HookOptions)`
+//! - `command::build_command_for_dir(.., contract_file, hook_settings: Option<&Path>)`
 //!
 //! Claude is never run: the tests read the built `Command` and the file.
 
@@ -316,10 +316,7 @@ fn the_command_carries_settings_path_before_the_users_arguments() {
         false,
         None,
         Some(&contract),
-        super::command::HookOptions {
-            claude_settings: Some(&settings),
-            ..Default::default()
-        },
+        Some(&settings),
     )
     .unwrap();
     let a = argv(&cmd);

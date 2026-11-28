@@ -1,15 +1,18 @@
 //! Signal handling for the CLI launcher.
 //!
 //! Registers handlers for SIGINT, SIGTERM, and SIGHUP that set an
-//! shared atomic, allowing the launcher to report which signal stopped it.
+//! `AtomicBool` flag, allowing the main loop to detect shutdown requests.
 
 use anyhow::{Context, Result};
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::AtomicBool;
 
-/// Register handlers that store the shutdown signal number, initially zero.
-pub fn register_handlers() -> Result<Arc<AtomicUsize>> {
-    let shutdown = Arc::new(AtomicUsize::new(0));
+/// Register signal handlers that set a shared `AtomicBool` on shutdown signals.
+///
+/// Returns the `AtomicBool` that will be set to `true` when any of
+/// SIGINT, SIGTERM, or SIGHUP is received.
+pub fn register_handlers() -> Result<Arc<AtomicBool>> {
+    let shutdown = Arc::new(AtomicBool::new(false));
 
     #[cfg(unix)]
     {
@@ -18,7 +21,7 @@ pub fn register_handlers() -> Result<Arc<AtomicUsize>> {
             signal_hook::consts::SIGTERM,
             signal_hook::consts::SIGHUP,
         ] {
-            signal_hook::flag::register_usize(sig, Arc::clone(&shutdown), sig as usize)
+            signal_hook::flag::register(sig, Arc::clone(&shutdown))
                 .with_context(|| format!("failed to register signal handler for signal {sig}"))?;
         }
     }
@@ -35,10 +38,10 @@ mod tests {
     static SIGNAL_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
-    fn register_handlers_start_without_a_signal() {
+    fn register_handlers_creates_false_flag() {
         let _guard = SIGNAL_TEST_LOCK.lock().expect("signal test lock poisoned");
         let shutdown = register_handlers().unwrap();
-        assert_eq!(shutdown.load(Ordering::Relaxed), 0);
+        assert!(!shutdown.load(Ordering::Relaxed));
     }
 
     /// Set in the child that [`signal_sets_flag`] spawns.
@@ -79,7 +82,7 @@ mod tests {
     fn signal_sets_flag_in_this_process() {
         let _guard = SIGNAL_TEST_LOCK.lock().expect("signal test lock poisoned");
         let shutdown = register_handlers().unwrap();
-        assert_eq!(shutdown.load(Ordering::Relaxed), 0);
+        assert!(!shutdown.load(Ordering::Relaxed));
 
         // Send ourselves SIGTERM
         // SAFETY: Sending SIGTERM to our own process is safe and a standard
@@ -91,6 +94,6 @@ mod tests {
         // Give the signal handler a moment
         std::thread::sleep(std::time::Duration::from_millis(100));
 
-        assert_eq!(shutdown.load(Ordering::Relaxed), libc::SIGTERM as usize);
+        assert!(shutdown.load(Ordering::Relaxed));
     }
 }

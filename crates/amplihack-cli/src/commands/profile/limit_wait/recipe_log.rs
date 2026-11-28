@@ -44,7 +44,7 @@ pub(super) fn path_from(raw: Option<OsString>) -> Option<PathBuf> {
 
 /// Appends `line` to the recipe log named in the environment, if any. Every
 /// failure is silent.
-pub(crate) fn append(line: &str) {
+pub(super) fn append(line: &str) {
     let _ = append_checked(RECIPE_LOG_ENV, line);
 }
 

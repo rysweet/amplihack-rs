@@ -785,11 +785,12 @@ fn test_wait_for_child_returns_zero_on_normal_success() {
     let _guard = home_env_lock()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
 
     let cmd = Command::new("true"); // always exits 0 on Unix
     let mut child = ManagedChild::spawn(cmd).expect("failed to spawn 'true'");
-    let shutdown = AtomicUsize::new(0);
+    let shutdown = Arc::new(AtomicBool::new(false));
 
     let exit_code = wait_for_child_or_signal(&mut child, &shutdown)
         .expect("wait_for_child_or_signal failed unexpectedly");
@@ -798,53 +799,6 @@ fn test_wait_for_child_returns_zero_on_normal_success() {
         exit_code, 0,
         "Normal success exit (code 0) must be propagated as 0. Got: {exit_code}"
     );
-}
-
-#[test]
-#[cfg(unix)]
-fn a_signal_before_spawn_cancels_only_launches_with_extra_hooks() {
-    use std::sync::atomic::AtomicUsize;
-
-    for (extra_hooks_active, exit_code, status) in [
-        (true, Some(128 + libc::SIGINT), "cancelled"),
-        (false, None, "completed"),
-    ] {
-        let project = tempfile::tempdir().unwrap();
-        let tracker = SessionTracker::new(project.path()).unwrap();
-        let session_id = tracker
-            .start_session(
-                std::process::id(),
-                project.path(),
-                &[],
-                false,
-                &crate::nesting::NestingResult::NotNested,
-            )
-            .unwrap();
-        let shutdown = AtomicUsize::new(0);
-        let cancel =
-            || cancel_before_spawn(extra_hooks_active, &shutdown, &tracker, &session_id).unwrap();
-        assert_eq!(cancel(), None);
-        shutdown.store(libc::SIGINT as usize, Ordering::Relaxed);
-        assert_eq!(cancel(), exit_code);
-        if exit_code.is_none() {
-            let mut cmd = Command::new("sleep");
-            cmd.arg("30");
-            let mut child = ManagedChild::spawn(cmd).unwrap();
-            assert_eq!(wait_for_child_or_signal(&mut child, &shutdown).unwrap(), 0);
-            assert!(child.try_wait().unwrap().is_some());
-            tracker.complete_session(&session_id).unwrap();
-        }
-        let path = amplihack_types::ProjectDirs::from_root(project.path()).sessions_log_file();
-        let log = std::fs::read_to_string(path).unwrap();
-        let entries: Vec<serde_json::Value> = log
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
-        assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0]["status"], "active");
-        assert_eq!(entries[1]["status"], status);
-        assert_eq!(entries[1]["session_id"], session_id);
-    }
 }
 
 /// Sanity check: when child exits with code 1, wait_for_child_or_signal
@@ -856,11 +810,12 @@ fn test_wait_for_child_returns_nonzero_on_normal_failure() {
     let _guard = home_env_lock()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
 
     let cmd = Command::new("false"); // always exits 1 on Unix
     let mut child = ManagedChild::spawn(cmd).expect("failed to spawn 'false'");
-    let shutdown = AtomicUsize::new(0);
+    let shutdown = Arc::new(AtomicBool::new(false));
 
     let exit_code = wait_for_child_or_signal(&mut child, &shutdown)
         .expect("wait_for_child_or_signal failed unexpectedly");
@@ -933,13 +888,14 @@ fn test_wait_for_child_returns_zero_when_killed_by_sigint() {
     let _guard = home_env_lock()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
 
     // Spawn a shell that immediately sends SIGINT to itself.
     // This models a user pressing Ctrl+C while the claude binary is running.
     let cmd = sh_killing_itself_with_sigint();
     let mut child = ManagedChild::spawn(cmd).expect("failed to spawn sh");
-    let shutdown = AtomicUsize::new(0);
+    let shutdown = Arc::new(AtomicBool::new(false));
 
     let exit_code = wait_for_child_or_signal(&mut child, &shutdown)
         .expect("wait_for_child_or_signal returned an error");
@@ -964,7 +920,8 @@ fn test_wait_for_child_returns_zero_when_shutdown_flag_set() {
     let _guard = home_env_lock()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     // Spawn a long-running process that would normally run for 60 seconds
     let mut cmd = Command::new("sleep");
@@ -972,7 +929,8 @@ fn test_wait_for_child_returns_zero_when_shutdown_flag_set() {
     let mut child = ManagedChild::spawn(cmd).expect("failed to spawn sleep");
 
     // Pre-set the shutdown flag (simulates SIGINT arriving before we poll)
-    let shutdown = AtomicUsize::new(libc::SIGINT as usize);
+    let shutdown = Arc::new(AtomicBool::new(true));
+    shutdown.store(true, Ordering::Relaxed);
 
     let exit_code =
         wait_for_child_or_signal(&mut child, &shutdown).expect("wait_for_child_or_signal failed");
@@ -998,12 +956,13 @@ fn test_wait_for_child_reports_a_sigabrt_death_instead_of_success() {
     let _guard = home_env_lock()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
 
     let mut cmd = Command::new("sh");
     cmd.args(["-c", "ulimit -c 0 2>/dev/null; kill -ABRT $$"]);
     let mut child = ManagedChild::spawn(cmd).expect("failed to spawn sh");
-    let shutdown = AtomicUsize::new(0);
+    let shutdown = Arc::new(AtomicBool::new(false));
 
     let exit_code = wait_for_child_or_signal(&mut child, &shutdown)
         .expect("wait_for_child_or_signal returned an error");

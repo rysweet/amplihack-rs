@@ -415,11 +415,6 @@ impl ExtraHooks {
             }
         }
         eprintln!("{notice}");
-        append_launch_notice(&notice);
-    }
-
-    pub(super) fn events(&self) -> &Map<String, Value> {
-        &self.events
     }
 
     pub(super) fn has_handlers(&self) -> bool {
@@ -459,13 +454,11 @@ pub(super) fn stage_for_docker(
     Ok(Some(file))
 }
 
-pub(super) fn report_omissions(agent: &str, step: &str, events: &[&str], reason: &str) {
+pub(super) fn report_omissions(agent: &str, step: &str, events: &[&str]) {
     if !events.is_empty() {
         let events = events.join(",");
-        let line = format!(
-            "amplihack: {agent} step {step} launched with extra hooks omitted (events={events}; {reason})"
-        );
-        eprintln!("{line}");
+        let line =
+            format!("amplihack: {agent} step {step} launched without extra hooks for {events}");
         append_launch_notice(&line);
     }
 }
@@ -476,13 +469,26 @@ pub(crate) fn append_launch_notice(line: &str) {
         RECIPE_LOG_ENV, RECIPE_LOG_RELAY_ENV, append_recipe_log,
     };
 
-    if let Err(error) = append_recipe_log(RECIPE_LOG_ENV, line) {
-        let warning = format!("amplihack: could not append to the recipe log ({error}). {line}");
-        eprintln!("{warning}");
-        if let Err(error) = append_recipe_log(RECIPE_LOG_RELAY_ENV, &warning) {
-            eprintln!("amplihack: could not relay recipe log failure ({error})");
+    let warning;
+    let line = if std::env::var_os(RECIPE_LOG_ENV).is_some() {
+        match append_recipe_log(RECIPE_LOG_ENV, line) {
+            Ok(()) => return,
+            Err(error) => {
+                warning =
+                    format!("amplihack: could not append to the recipe log ({error}). {line}");
+                &warning
+            }
+        }
+    } else {
+        line
+    };
+    if std::env::var_os(RECIPE_LOG_RELAY_ENV).is_some() {
+        match append_recipe_log(RECIPE_LOG_RELAY_ENV, line) {
+            Ok(()) => return,
+            Err(error) => eprintln!("amplihack: could not relay launch notice ({error})"),
         }
     }
+    eprintln!("{line}");
 }
 
 fn validate_hooks(value: &Value, path: &Path) -> Result<Map<String, Value>, String> {
@@ -528,7 +534,7 @@ fn validate_hooks(value: &Value, path: &Path) -> Result<Map<String, Value>, Stri
     Ok(events.clone())
 }
 
-// Claude Code hooks reference, including events that Codex does not implement.
+// Claude Code hook events.
 const CLAUDE_EVENTS: &[&str] = &[
     "SessionStart",
     "Setup",
@@ -622,9 +628,9 @@ fn scoped_settings(
             event_groups(own_events, &event).extend(groups);
         }
     }
-    for (event, groups) in extra.events() {
+    for (event, groups) in &extra.events {
         let destination = event_groups(own_events, event);
-        let mut seen = commands_in(destination).collect();
+        let mut seen = commands_in(destination).collect::<HashSet<_>>();
         destination.extend(unique_groups(groups, &mut seen));
     }
     settings.insert("hooks".into(), hooks);
@@ -669,15 +675,11 @@ fn event_groups<'a>(events: &'a mut Map<String, Value>, event: &str) -> &'a mut 
         .expect("hook event is an array")
 }
 
-/// Event is implicit in the set. The entire handler preserves invocation
-/// arguments, conditional filters and command options when they differ.
-type HookIdentity = (Option<String>, Value);
+/// Event is implicit in the set. The first command under each matcher wins.
+type HookIdentity = (Option<String>, String);
 
 fn claude_matcher(group: &Value) -> Option<String> {
-    group["matcher"]
-        .as_str()
-        .filter(|matcher| !matches!(*matcher, "" | "*"))
-        .map(str::to_owned)
+    group["matcher"].as_str().map(str::to_owned)
 }
 
 fn unique_groups(groups: &Value, seen: &mut HashSet<HookIdentity>) -> Vec<Value> {
@@ -689,7 +691,10 @@ fn unique_groups(groups: &Value, seen: &mut HashSet<HookIdentity>) -> Vec<Value>
         let handlers = group["hooks"]
             .as_array_mut()
             .expect("validated command array");
-        handlers.retain(|handler| seen.insert((matcher.clone(), handler.clone())));
+        handlers.retain(|handler| {
+            let command = handler["command"].as_str().expect("validated command");
+            seen.insert((matcher.clone(), command.to_owned()))
+        });
         if !handlers.is_empty() {
             unique.push(group);
         }
@@ -705,6 +710,7 @@ fn commands_in(groups: &[Value]) -> impl Iterator<Item = HookIdentity> {
             .into_iter()
             .flatten()
             .filter(|handler| handler["type"] == "command")
-            .map(move |handler| (matcher.clone(), handler.clone()))
+            .filter_map(|handler| handler["command"].as_str())
+            .map(move |command| (matcher.clone(), command.to_owned()))
     })
 }

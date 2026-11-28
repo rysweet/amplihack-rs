@@ -330,45 +330,17 @@ Docker launches validate the file on the host and mount a read-only copy
 of its hooks inside the container.
 
 Claude launches append the extra command hooks after amplihack's hooks for
-each event and keep the first occurrence of each identical handler and
-matcher. An omitted matcher, an empty matcher, and `"*"` all match
-every occurrence of an event and share one deduplication key.
-Registrations with different argument vectors or filters are
-distinct. Amplihack creates a private settings file for that launch and
+each event and keep the first occurrence of each command under the exact same
+matcher. An omitted matcher, an empty matcher, and `"*"` are distinct.
+Amplihack creates a private settings file for that launch and
 removes it when the launch ends. With the setting unset, launches continue
 to use the shared settings file.
 If the caller also passes `--settings`, the private file retains the caller's
 settings and adds the hooks. A file passed to `--settings` must meet the
 same ownership and write-permission requirements when the two are combined.
 
-Codex `exec` steps use per-launch configuration for events and command
-options supported by the selected Codex version. Hook enablement follows
-the selected profile, trusted project configuration, and command-line
-overrides. Amplihack reads inline and JSON declarations from the local
-configuration layers, including managed hooks from `requirements.toml`
-and hooks from enabled plugins installed in the local cache. A managed-only
-policy suppresses extra session hooks. Codex extra hooks accept Claude's
-comma- and pipe-separated exact names and compatible regex patterns. An
-incompatible matcher causes the recipe to report an omission for the event.
-Deduplication uses enabled registrations with the same command, event,
-and matcher. Disabled session registrations retain their positions so Codex
-can apply hook state to each registration. Plugins whose activation depends
-on remote account or marketplace policy are left to Codex and do not
-suppress an explicit extra hook. The launcher prepares the configuration in process.
-If an event's extra configuration exceeds the per-argument limit, the step
-starts with its original configuration for that event. If the operating
-system rejects the combined argument list as too large, the launcher retries
-with the caller's original arguments. The omission notice names affected
-events once.
-
-With extra command hooks active, a shutdown signal detected before spawn
-records a cancelled session and exits with the signal status (for example,
-143 for SIGTERM). Launches without extra command hooks handle the signal in
-the child wait path and record normal completion with exit status 0.
-
-Copilot steps report the supplied events as omitted because the launcher
-has no per-launch hook settings for Copilot. When extra hooks are omitted,
-the notice identifies the step and affected events once in the recipe log.
+Codex and Copilot steps launch without the extra hooks. The recipe log names
+each affected step and its omitted events once.
 Foreground runs write it to `recipe.log` in the run directory, and detached
 runs append it to the detached session log. If the append fails, the
 recipe reports the write error and the original notice in its run output.

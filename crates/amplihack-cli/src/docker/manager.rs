@@ -102,7 +102,9 @@ impl DockerManager {
 
         // Keep the actual recipe log on the host. The container can only
         // append notices to a private file dedicated to this Docker launch.
-        let omissions = if extra_hooks.is_some() && env::var_os(RECIPE_LOG_ENV).is_some() {
+        let has_log =
+            env::var_os(RECIPE_LOG_ENV).is_some() || env::var_os(RECIPE_LOG_RELAY_ENV).is_some();
+        let omissions = if extra_hooks.is_some() && has_log {
             match tempfile::NamedTempFile::new() {
                 Ok(file) => Some(file),
                 Err(error) => {
