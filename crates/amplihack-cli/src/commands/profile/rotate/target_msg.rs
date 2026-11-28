@@ -238,7 +238,11 @@ pub fn alert_line(
     if !key_held.is_empty() {
         return other("key-held", msg::alert_key_held(name, key_held));
     }
-    if !overflow_held.is_empty() {
+    // Logins that are only unread keep the no-capacity line, which counts them.
+    if overflow_held
+        .iter()
+        .any(|(_, why)| *why != Hold::NotMeasured)
+    {
         return Line {
             kind: NO_CAPACITY,
             key_kind: KEY_OVERFLOW_HELD,
