@@ -321,7 +321,9 @@ before launching amplihack. Recipe and sub-recipe agent steps inherit the
 setting. A relative path is resolved from the directory where you invoke
 amplihack, including when `recipe run -w` selects a different working
 directory. Each launch reads the file's `hooks` object and reports any other
-top-level keys it ignored. The file must be readable, owned by the effective
+top-level keys it ignored together in one notice. For recipe and sub-recipe
+steps, the notice identifies the step and appears in the run's output after
+the attempt returns. The file must be readable, owned by the effective
 user, and free of group or other write permissions. A missing file, a
 symbolic link, duplicate JSON keys, or invalid settings stop the launch.
 Docker launches validate the file on the host and mount a read-only copy
@@ -340,13 +342,15 @@ same ownership and write-permission requirements when the two are combined.
 Codex `exec` steps use per-launch configuration for events and command
 options supported by the selected Codex version. Hook enablement follows
 the selected profile, trusted project configuration, and command-line
-overrides. An existing Codex command with the same event and matcher
-covers the corresponding extra hook. Codex's app-server provides the
-hook inventory when it can inspect the launch configuration. Amplihack
-reads the local configuration layers and their inline and JSON hook
-declarations when the probe returns no inventory or when an exec-only
-option such as `--profile` is in use. The probe waits for the CLI's reply
-or a shutdown signal. Shutdown exits the launcher before starting the agent.
+overrides. Amplihack reads inline and JSON declarations from the local
+configuration layers, including hooks from enabled plugins installed in
+the local cache. Deduplication uses enabled registrations with the same
+command, event, and matcher. A disabled registration leaves the requested
+extra hook eligible for injection. Plugins whose activation depends on remote
+account or marketplace policy are left to Codex and do not suppress an
+explicit extra hook. The launcher prepares the configuration in process.
+A shutdown signal detected before spawn records a cancelled session and
+exits with the signal status (for example, 143 for SIGTERM).
 
 Copilot steps report the supplied events as omitted because the launcher
 has no per-launch hook settings for Copilot. When extra hooks are omitted,

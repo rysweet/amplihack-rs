@@ -31,7 +31,8 @@ use std::path::{Path, PathBuf};
 /// The marker a detached run sets for its children. Internal: never read
 /// from a `config.toml`, a recipe spec or a step's declared environment.
 pub(crate) const RECIPE_LOG_ENV: &str = "AMPLIHACK_RECIPE_LOG";
-pub(crate) const RECIPE_LOG_FAILURES_ENV: &str = "AMPLIHACK_RECIPE_LOG_FAILURES";
+/// Private per-attempt file whose lines the foreground runner prints to stderr.
+pub(crate) const RECIPE_LOG_RELAY_ENV: &str = "AMPLIHACK_RECIPE_LOG_RELAY";
 
 /// The log to append to, from the marker's raw value. A relative path is
 /// refused rather than resolved, because the step's working directory is

@@ -17,6 +17,7 @@
 //! step as not yet confirmed (`crate::run_guidance::step`). A wrong "no"
 //! records `guidance_step_unhooked`; a hook that does fire still delivers.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// The largest `hooks.json` or `config.toml` read.
@@ -46,11 +47,28 @@ pub(super) fn codex_home() -> Option<PathBuf> {
 }
 
 pub(super) fn read_small(path: &Path) -> Option<String> {
-    let meta = std::fs::metadata(path).ok()?;
-    if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
+    if !std::fs::metadata(path).ok()?.is_file() {
         return None;
     }
-    std::fs::read_to_string(path).ok()
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // A config path replaced with a pipe between metadata and open
+        // must never hold up launch.
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path).ok()?;
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
+        return None;
+    }
+    let mut raw = String::new();
+    file.take(MAX_FILE_BYTES + 1)
+        .read_to_string(&mut raw)
+        .ok()?;
+    (raw.len() as u64 <= MAX_FILE_BYTES).then_some(raw)
 }
 
 /// Whether `hooks_json` holds amplihack's PostToolUse and UserPromptSubmit

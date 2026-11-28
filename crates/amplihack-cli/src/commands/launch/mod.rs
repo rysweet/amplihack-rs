@@ -11,8 +11,6 @@ mod codex_copilot_rewrite;
 mod codex_exec_args;
 mod codex_extra_hooks;
 mod codex_hook_config;
-#[cfg(unix)]
-mod codex_hook_probe;
 /// Local-model launches of `amplihack codex`: a small Codex home of
 /// amplihack's own and no hook text for the model.
 pub(crate) mod codex_local_model;
@@ -136,8 +134,7 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 const POWER_STEERING_PROMPT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -399,7 +396,8 @@ fn run_launch_core(
             checkout_repo.as_deref(),
             &extra_args,
         );
-        let docker_hooks = hook_settings::stage_for_docker()?;
+        let step = crate::run_guidance::step::step_id_for_launch();
+        let docker_hooks = hook_settings::stage_for_docker(step.as_deref())?;
         let exit_code = DockerManager::default().run_command(
             &docker_args,
             &current_dir,
@@ -696,7 +694,7 @@ fn run_launch_core(
         // This final check catches ordinary package and symlink replacement
         // after preflight and narrows same-user races without claiming the
         // stronger guarantees of descriptor-based execution.
-        let extra_hooks = hook_settings::ExtraHooks::from_env()?;
+        let extra_hooks = hook_settings::ExtraHooks::from_env(guidance_step_id.as_deref())?;
         let prepared_hooks = hook_settings::prepare(
             &binary.name,
             &extra_args,
@@ -747,27 +745,15 @@ fn run_launch_core(
             active_extra_hooks.map(|hooks| {
                 codex_extra_hooks::prepare(
                     hooks,
-                    &binary.path,
                     binary.version.as_deref(),
                     &extra_args,
                     &execution_dir,
                     env_builder.var("CODEX_HOME"),
-                    &shutdown,
                 )
             })
         } else {
             None
         };
-        if shutdown.load(Ordering::Relaxed) {
-            tracker.complete_session(&session_id)?;
-            return Ok(0);
-        }
-        if let Some(step_id) = guidance_step_id.as_deref() {
-            crate::run_guidance::step::record_step_start(step_id, &guidance_label, step_hooked);
-        }
-        if let GuidanceRoute::Undeliverable(reason) = settle_route(guidance_route, step_hooked) {
-            report_guidance_drop(&guidance, &guidance_label, reason);
-        }
         let codex_args = codex_hooks
             .as_ref()
             .and_then(|hooks| hooks.arguments(&extra_args));
@@ -834,6 +820,13 @@ fn run_launch_core(
             .as_deref()
             .map(crate::commands::profile::verify_launch_profile_dir)
             .transpose()?;
+        if let Some(exit_code) = cancel_before_spawn(&shutdown, &tracker, &session_id)? {
+            drop(launch_hold);
+            if let Some(dir) = claude_config_dir.as_deref() {
+                crate::commands::profile::return_after_session(dir);
+            }
+            return Ok(exit_code);
+        }
         let spawned = ManagedChild::spawn(cmd);
         drop(launch_hold);
         let mut child = match spawned {
@@ -857,6 +850,12 @@ fn run_launch_core(
                 );
             }
         };
+        if let Some(step_id) = guidance_step_id.as_deref() {
+            crate::run_guidance::step::record_step_start(step_id, &guidance_label, step_hooked);
+        }
+        if let GuidanceRoute::Undeliverable(reason) = settle_route(guidance_route, step_hooked) {
+            report_guidance_drop(&guidance, &guidance_label, reason);
+        }
         let step = guidance_step_id
             .as_deref()
             .unwrap_or(&guidance_label.step_run_id);
@@ -1442,13 +1441,24 @@ fn render_session_argv(
     argv
 }
 
-fn wait_for_child_or_signal(
-    child: &mut ManagedChild,
-    shutdown: &Arc<std::sync::atomic::AtomicBool>,
-) -> Result<i32> {
+fn cancel_before_spawn(
+    shutdown: &AtomicUsize,
+    tracker: &SessionTracker,
+    session_id: &str,
+) -> Result<Option<i32>> {
+    let signal = shutdown.load(Ordering::Relaxed);
+    if signal == 0 {
+        return Ok(None);
+    }
+    eprintln!("amplihack: agent launch cancelled before spawn (signal {signal})");
+    tracker.cancel_session(session_id)?;
+    Ok(Some(128 + signal as i32))
+}
+
+fn wait_for_child_or_signal(child: &mut ManagedChild, shutdown: &AtomicUsize) -> Result<i32> {
     loop {
         // Check if we received a shutdown signal
-        if shutdown.load(Ordering::Relaxed) {
+        if shutdown.load(Ordering::Relaxed) != 0 {
             tracing::info!("shutdown signal received, terminating child process");
             child.terminate();
             return Ok(0); // match Python behavior: exit 0 on SIGINT

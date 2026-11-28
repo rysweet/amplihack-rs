@@ -47,6 +47,7 @@ if [ "$1" = "--version" ]; then
 fi
 rec="$AMPLIHACK_3457_RECORD_DIR/$$"
 mkdir "$rec"
+printf '%s\n' "${AMPLIHACK_GUIDANCE_STEP_ID:-}" > "$rec/step-id"
 cat > "$rec/prompt"
 printf '%s\n' "$@" >> "$rec/prompt"
 prev=
@@ -70,24 +71,13 @@ case "$1" in
   --version) printf 'codex-cli %s\n' "$version"; exit 0 ;;
   plugin) printf '%s\n' '{"installed":[]}'; exit 0 ;;
   app-server)
-    if [ "${AMPLIHACK_3457_STALL_PROBE:-}" ]; then
+    if [ "${AMPLIHACK_3457_RENDEZVOUS:-}" ]; then
       IFS= read -r initialize
       printf '%s' '{"id":1'
-      printf '%s\n' "$$" > "$AMPLIHACK_3457_STALL_PROBE/pid"
-      IFS= read -r message < "$AMPLIHACK_3457_STALL_PROBE/release"
-      IFS= read -r message
-      exit 1
+      touch "$AMPLIHACK_3457_RENDEZVOUS/probe-started"
+      IFS= read -r message < "$AMPLIHACK_3457_RENDEZVOUS/release"
     fi
-    [ -n "${AMPLIHACK_3457_NATIVE_INVENTORY:-}" ] || exit 1
-    while IFS= read -r message; do
-      printf '%s\n' "$message" | jq -c --argjson hooks "$AMPLIHACK_3457_NATIVE_INVENTORY" '
-        if .method == "initialize" then {id, result: {}}
-        elif .method == "config/read" then {id, result: {config: {features: {hooks: true}}}}
-        elif .method == "configRequirements/read" then {id, result: {requirements: null}}
-        elif .method == "hooks/list" then {id, result: {data: [{errors: [], hooks: $hooks}]}}
-        else empty end'
-    done
-    exit 0 ;;
+    exit 1 ;;
 esac
 if [ "$version" = "0.98.0" ]; then
   for arg do
@@ -97,7 +87,7 @@ fi
 rec="$AMPLIHACK_3457_RECORD_DIR/$$"
 mkdir "$rec"
 cat > "$rec/prompt"
-printf '%s\n' "$AMPLIHACK_GUIDANCE_STEP_ID" > "$rec/step-id"
+printf '%s\n' "${AMPLIHACK_GUIDANCE_STEP_ID:-}" > "$rec/step-id"
 printf '%s\0' "$@" > "$rec/argv"
 previous=
 for arg do
@@ -111,6 +101,9 @@ for arg do
       if [ -n "$marker" ]; then sh -c "$marker"; fi ;;
   esac
 done
+if [ "${AMPLIHACK_3457_RENDEZVOUS:-}" ] && [ ! -e "$AMPLIHACK_3457_RENDEZVOUS/probe-started" ]; then
+  IFS= read -r release < "$AMPLIHACK_3457_RENDEZVOUS/release"
+fi
 printf '%s\n' done
 "#;
 
@@ -202,10 +195,11 @@ fn direct_and_nested_recipe_steps_run_extra_hooks_after_amplihack_hooks() {
         assert!(output.status.success(), "{}", show(&output));
         let captures = fixture.captures();
         assert_eq!(captures.len(), 2, "{}", show(&output));
-        captures
+        (captures, output)
     };
 
-    let baseline = run(None);
+    let (baseline, output) = run(None);
+    assert!(!stderr(&output).contains("ignored settings keys"));
     let original = fs::read(baseline[0].join("settings.json")).unwrap();
     assert_eq!(
         fs::read(baseline[1].join("settings.json")).unwrap(),
@@ -227,7 +221,8 @@ fn direct_and_nested_recipe_steps_run_extra_hooks_after_amplihack_hooks() {
             "SessionStart": [{"hooks": [own_start, handler(START), handler(START)]}],
             "PostToolUse": [post]
         },
-        "env": {"UNUSED_FIXTURE_KEY": "ignored"}
+        "env": {"UNUSED_FIXTURE_KEY": "ignored"},
+        "permissions": {}
     }));
     let mut expected = own;
     expected["hooks"]["SessionStart"]
@@ -242,7 +237,23 @@ fn direct_and_nested_recipe_steps_run_extra_hooks_after_amplihack_hooks() {
     // A valid file at the same relative name in the recipe cwd must not win.
     let relative = Path::new(fixture.source.file_name().unwrap());
     private_file(&project.join(relative), "{}");
-    for capture in run(Some(relative)) {
+    let (captures, output) = run(Some(relative));
+    let diagnostic = stderr(&output);
+    let notices: Vec<_> = diagnostic
+        .lines()
+        .filter(|line| line.contains("ignored settings keys"))
+        .collect();
+    assert_eq!(notices.len(), 2, "{}", show(&output));
+    for capture in captures {
+        let step = fs::read_to_string(capture.join("step-id")).unwrap();
+        let step = step.trim_end();
+        assert!(!step.is_empty());
+        let matching: Vec<_> = notices
+            .iter()
+            .filter(|line| line.contains(&format!("(step {step})")))
+            .collect();
+        assert_eq!(matching.len(), 1, "{}", show(&output));
+        assert!(matching[0].contains(r#"["env", "permissions"]"#));
         let actual: Value =
             serde_json::from_slice(&fs::read(capture.join("settings.json")).unwrap()).unwrap();
         assert_eq!(actual, expected);
@@ -753,6 +764,71 @@ fn codex_dispatches_supported_hooks_without_changing_the_guidance_check() {
     assert!(overrides["hooks"].get("UserPromptSubmit").is_some());
     assert!(!fs::read_to_string(&recipe_log).unwrap().contains(&step));
 
+    private_file(
+        &own_path,
+        json!({"hooks": {"PostToolUse": [{"hooks": [handler("bin/hook post-tool-use")]}]}})
+            .to_string(),
+    );
+    let post_key = format!("{}:post_tool_use:0:0", own_path.display());
+    let prompt_key = format!("{}:user_prompt_submit:0:0", profile.display());
+    private_file(
+        &config,
+        format!("[hooks.state.'{post_key}']\nenabled = false\n"),
+    );
+    private_file(
+        &profile,
+        format!(
+            "[[hooks.UserPromptSubmit]]\n\
+            hooks = [{{type = 'command', command = 'bin/hook user-prompt'}}]\n\
+            [hooks.state.'{prompt_key}']\nenabled = false\n"
+        ),
+    );
+    let (step, overrides, _) = launch(
+        "codex-profile-hook-state",
+        "0.166.0",
+        &["--profile=fixture"],
+    );
+    assert_eq!(
+        overrides["hooks"]["PostToolUse"][0]["hooks"][0]["command"].as_str(),
+        Some("bin/hook post-tool-use")
+    );
+    assert_eq!(
+        overrides["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"].as_str(),
+        Some("bin/hook user-prompt")
+    );
+    assert!(!fs::read_to_string(&recipe_log).unwrap().contains(&step));
+
+    let reenable = format!("hooks.state={{'{post_key}'={{enabled=true}}}}");
+    let (step, overrides, _) = launch(
+        "codex-profile-hook-reenabled",
+        "0.166.0",
+        &["--profile=fixture", "-c", &reenable],
+    );
+    assert!(overrides["hooks"].get("PostToolUse").is_none());
+    assert!(overrides["hooks"].get("UserPromptSubmit").is_some());
+    assert!(!fs::read_to_string(&recipe_log).unwrap().contains(&step));
+
+    let (step, overrides, _) = launch(
+        "codex-session-hook-state",
+        "0.166.0",
+        &[
+            "--profile=fixture",
+            "-c",
+            r#"hooks.PostToolUse=[{hooks=[{type="command",command="bin/hook post-tool-use"}]}]"#,
+            "-c",
+            "hooks.state={'/<session-flags>/config.toml:post_tool_use:0:0'={enabled=false}}",
+        ],
+    );
+    let post = overrides["hooks"]["PostToolUse"].as_array().unwrap();
+    assert_eq!(post.len(), 2);
+    for group in post {
+        assert_eq!(
+            group["hooks"][0]["command"].as_str(),
+            Some("bin/hook post-tool-use")
+        );
+    }
+    assert!(!fs::read_to_string(&recipe_log).unwrap().contains(&step));
+
     fixture.write(&json!({"hooks": {"SessionStart": "invalid"}}));
     let mut invalid = fixture.command(&["codex", "--", "exec", "--disable", "hooks", "-"]);
     invalid
@@ -766,18 +842,25 @@ fn codex_dispatches_supported_hooks_without_changing_the_guidance_check() {
 }
 
 #[test]
-fn codex_uses_native_hook_discovery_and_keeps_distinct_matchers() {
+fn codex_deduplicates_an_installed_plugin_hook_and_keeps_distinct_matchers() {
     let fixture = Fixture::new();
     write_executable(&fixture.guide.tools.join("codex"), CODEX, 0o700);
     let existing = "echo native-hook";
-    let inventory = json!([{
-        "eventName": "postToolUse",
-        "handlerType": "command",
-        "matcher": "Bash",
-        "command": existing,
-        "enabled": true,
-        "source": "plugin"
-    }]);
+    let home = &fixture.guide.codex_home;
+    private_file(
+        &home.join("config.toml"),
+        "[plugins.'demo@local']\nenabled = true\n",
+    );
+    let plugin = home.join("plugins/cache/local/demo/1.0.0");
+    private_file(
+        &plugin.join(".codex-plugin/plugin.json"),
+        r#"{"name":"demo"}"#,
+    );
+    private_file(
+        &plugin.join("hooks/hooks.json"),
+        json!({"hooks": {"PostToolUse": [{"matcher": "Bash", "hooks": [handler(existing)]}]}})
+            .to_string(),
+    );
     fixture.write(&json!({"hooks": {"PostToolUse": [
         {"matcher": "Bash", "hooks": [handler(existing)]},
         {"matcher": "Edit", "hooks": [handler(existing)]}
@@ -789,8 +872,7 @@ fn codex_uses_native_hook_discovery_and_keeps_distinct_matchers() {
         .env(SETTING, &fixture.source)
         .env("AMPLIHACK_AGENT_BINARY", "codex")
         .env("AMPLIHACK_RECIPE_RUN_ID", run_id)
-        .env("AMPLIHACK_RUN_GUIDANCE_DIRS", guidance)
-        .env("AMPLIHACK_3457_NATIVE_INVENTORY", inventory.to_string());
+        .env("AMPLIHACK_RUN_GUIDANCE_DIRS", guidance);
     let output = fixture
         .guide
         .run_with_stdin(command, Some(b"test prompt\n"));
@@ -810,7 +892,7 @@ fn codex_uses_native_hook_discovery_and_keeps_distinct_matchers() {
 }
 
 #[test]
-fn a_stalled_codex_hook_probe_is_cancelled_before_agent_spawn() {
+fn codex_exec_starts_without_waiting_for_a_partial_app_server_reply() {
     let fixture = Fixture::new();
     write_executable(&fixture.guide.tools.join("codex"), CODEX, 0o700);
     fixture.write(&json!({"hooks": {"PostToolUse": [{"hooks": [handler("echo extra")]}]}}));
@@ -820,30 +902,22 @@ fn a_stalled_codex_hook_probe_is_cancelled_before_agent_spawn() {
     command
         .env(SETTING, &fixture.source)
         .env("AMPLIHACK_AGENT_BINARY", "codex")
-        .env("AMPLIHACK_3457_STALL_PROBE", &fixture.guide.root)
+        .env("AMPLIHACK_3457_RENDEZVOUS", &fixture.guide.root)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut launcher = fifo_release::start(command, &release, "Codex hook probe");
-    let pid = fs::read_to_string(fixture.guide.root.join("pid"))
-        .unwrap()
-        .trim()
-        .parse::<libc::pid_t>()
-        .unwrap();
-    // SAFETY: the fixture owns the launcher process.
-    assert_eq!(
-        unsafe { libc::kill(launcher.pid() as libc::pid_t, libc::SIGTERM) },
-        0
+    let mut launcher = fifo_release::start(command, &release, "Codex exec");
+    assert!(!fixture.guide.root.join("probe-started").exists());
+    let captures = fixture.captures();
+    assert_eq!(captures.len(), 1);
+    let argv = fs::read_to_string(captures[0].join("argv")).unwrap();
+    assert!(
+        argv.split('\0')
+            .any(|arg| { arg.starts_with("hooks.PostToolUse=") && arg.contains("echo extra") }),
+        "{argv}"
     );
     let output = launcher.finish();
     assert!(output.status.success(), "{}", show(&output));
-    assert!(fixture.captures().is_empty(), "{}", show(&output));
-    // SAFETY: signal 0 only checks whether the process still exists.
-    assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
-    assert_eq!(
-        std::io::Error::last_os_error().raw_os_error(),
-        Some(libc::ESRCH)
-    );
 }
 
 #[test]

@@ -1,17 +1,20 @@
 //! The Codex exec configuration relevant to extra launch hooks.
 
+#[path = "codex_plugin_hook_sources.rs"]
+mod plugin_sources;
+
 use super::codex_agent_step::{config_overrides, has_option, option_value};
 use super::codex_hook_check::{codex_home, read_small};
 use amplihack_utils::user_config::files::{git_root, same_file};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use toml::{Table, Value as TomlValue};
 
 pub(super) struct HookConfig {
     pub disabled: Option<&'static str>,
     pub commands: HashMap<String, HashSet<CommandMatch>>,
+    disabled_handlers: HashSet<String>,
 }
 
 /// Codex command handlers have no separate argument vector or input filter.
@@ -19,15 +22,19 @@ pub(super) type CommandMatch = (Option<String>, String);
 
 const HOOKS_DISABLED: &str = "hooks are disabled in Codex configuration";
 const MANAGED_HOOKS_ONLY: &str = "Codex configuration permits only managed hooks";
+#[cfg(windows)]
+const SESSION_FLAGS_PATH: &str = r"C:\<session-flags>\config.toml";
+#[cfg(not(windows))]
+const SESSION_FLAGS_PATH: &str = "/<session-flags>/config.toml";
+
+struct HookSource {
+    key: String,
+    managed: bool,
+    events: Value,
+}
 
 impl HookConfig {
-    pub fn read(
-        binary: &Path,
-        args: &[String],
-        execution_dir: &Path,
-        home_override: Option<&str>,
-        shutdown: &AtomicBool,
-    ) -> Self {
+    pub fn read(args: &[String], execution_dir: &Path, home_override: Option<&str>) -> Self {
         let cwd = option_value(args, &["--cd", "-C"]).map_or_else(
             || execution_dir.to_path_buf(),
             |path| execution_dir.join(path),
@@ -36,27 +43,17 @@ impl HookConfig {
         let home = home_override
             .map(PathBuf::from)
             .or_else(codex_home)
-            .map(|home| execution_dir.join(home));
+            .map(|home| {
+                let home = execution_dir.join(home);
+                home.canonicalize().unwrap_or(home)
+            });
         let profile = option_value(args, &["--profile", "-p"]);
         let ignore_user = has_option(args, "--ignore-user-config", None);
-        #[cfg(unix)]
-        if profile.is_none()
-            && !ignore_user
-            && let Some(config) =
-                super::codex_hook_probe::read(binary, args, &cwd, home.as_deref(), shutdown)
-        {
-            return config;
-        }
-        #[cfg(not(unix))]
-        let _ = binary;
-        if shutdown.load(Ordering::Relaxed) {
-            return Self::new(false, false);
-        }
         Self::read_files(args, &cwd, home.as_deref(), profile, ignore_user)
     }
 
-    /// Read the file layers in Codex precedence order for exec options that
-    /// app-server does not accept. Hooks are additive across active sources.
+    /// Read the exec configuration layers in Codex precedence order.
+    /// Hook declarations are additive across active sources.
     fn read_files(
         args: &[String],
         cwd: &Path,
@@ -67,26 +64,39 @@ impl HookConfig {
         let system = system_dir();
         let mut layers = Vec::new();
         let mut sources = Vec::new();
+        let mut disabled_handlers = HashSet::new();
         if let Some(system) = &system {
-            layers.push(read_table(&system.join("config.toml")));
-            read_hooks_json(system, &mut sources);
+            let path = system.join("config.toml");
+            let config = read_table(&path);
+            add_inline(&mut sources, &path, true, &config);
+            layers.push(config);
+            add_json(&mut sources, &system.join("hooks.json"), true);
         }
         if let Some(home) = home {
             // --ignore-user-config leaves the user hook directory active in Codex.
-            read_hooks_json(home, &mut sources);
+            add_json(&mut sources, &home.join("hooks.json"), false);
             if !ignore_user {
-                layers.push(read_table(&home.join("config.toml")));
-                if let Some(profile) = profile.filter(|name| valid_profile_name(name)) {
-                    layers.push(read_table(&home.join(format!("{profile}.config.toml"))));
+                let profile_path = profile
+                    .filter(|name| valid_profile_name(name))
+                    .map(|name| home.join(format!("{name}.config.toml")));
+                for path in std::iter::once(home.join("config.toml")).chain(profile_path) {
+                    let config = read_table(&path);
+                    update_disabled_handlers(&mut disabled_handlers, &config);
+                    add_inline(&mut sources, &path, false, &config);
+                    layers.push(config);
                 }
             }
         }
 
         let flags = session_flags(args);
+        update_disabled_handlers(&mut disabled_handlers, &flags);
         let mut discovery = merge_layers(layers.iter().chain([&flags]));
-        let managed = system
-            .as_ref()
-            .map(|dir| read_table(&dir.join("managed_config.toml")));
+        let managed = system.as_ref().map(|dir| {
+            let path = dir.join("managed_config.toml");
+            let config = read_table(&path);
+            add_inline(&mut sources, &path, true, &config);
+            config
+        });
         if let Some(managed) = &managed {
             merge(&mut discovery, managed);
         }
@@ -119,13 +129,11 @@ impl HookConfig {
                     .find_map(|path| projects.get(path.to_str()?)?.get("trust_level")?.as_str())
             }) == Some("trusted");
             let config_dir = dir.join(".codex");
-            if !trusted
-                || !config_dir.is_dir()
-                || home.is_some_and(|home| same_file(home, &config_dir))
-            {
+            if !trusted || home.is_some_and(|home| same_file(home, &config_dir)) {
                 continue;
             }
-            let mut config = read_table(&config_dir.join("config.toml"));
+            let config_path = config_dir.join("config.toml");
+            let mut config = read_table(&config_path);
             let hooks_dir = checkout
                 .as_deref()
                 .zip(repo.as_deref())
@@ -133,17 +141,20 @@ impl HookConfig {
                 .and_then(|(checkout, repo)| {
                     Some(repo.join(dir.strip_prefix(checkout).ok()?).join(".codex"))
                 });
-            if let Some(hooks_dir) = hooks_dir {
+            let (hooks_dir, hooks_path) = if let Some(hooks_dir) = hooks_dir {
                 // Codex reads both hook formats from the main checkout for a
                 // linked worktree, and takes other settings from the worktree.
+                let hooks_path = hooks_dir.join("config.toml");
                 config.remove("hooks");
-                if let Some(hooks) = read_table(&hooks_dir.join("config.toml")).remove("hooks") {
+                if let Some(hooks) = read_table(&hooks_path).remove("hooks") {
                     config.insert("hooks".into(), hooks);
                 }
-                read_hooks_json(&hooks_dir, &mut sources);
+                (hooks_dir, hooks_path)
             } else {
-                read_hooks_json(&config_dir, &mut sources);
-            }
+                (config_dir, config_path)
+            };
+            add_json(&mut sources, &hooks_dir.join("hooks.json"), false);
+            add_inline(&mut sources, &hooks_path, false, &config);
             layers.push(config);
         }
         let effective = merge_layers(layers.iter().chain([&flags]).chain(&managed));
@@ -156,44 +167,25 @@ impl HookConfig {
             .as_ref()
             .map(|dir| read_table(&dir.join("requirements.toml")))
             .unwrap_or_default();
-        let enabled = hooks_feature(requirements.get("feature_requirements"))
-            .or_else(|| hooks_feature(requirements.get("features")))
-            .or_else(|| hooks_feature(profile_features))
-            .or_else(|| hooks_feature(effective.get("features")))
-            .unwrap_or(true);
+        let feature_enabled = |names: &[&str]| {
+            [
+                requirements.get("feature_requirements"),
+                requirements.get("features"),
+                profile_features,
+                effective.get("features"),
+            ]
+            .into_iter()
+            .flatten()
+            .find_map(|features| names.iter().find_map(|name| features.get(name))?.as_bool())
+            .unwrap_or(true)
+        };
+        let enabled = feature_enabled(&["hooks", "codex_hooks"]);
         let managed_only = requirements
             .get("allow_managed_hooks_only")
             .and_then(TomlValue::as_bool)
             == Some(true);
 
-        // The last session-flags array is handled by the caller, since it is
-        // the only array our injection replaces.
-        for layer in layers.iter().chain(&managed) {
-            if let Some(hooks) = layer.get("hooks")
-                && let Ok(hooks) = serde_json::to_value(hooks)
-            {
-                sources.push(hooks);
-            }
-        }
-        let mut result = Self::new(enabled, managed_only);
-        for source in sources {
-            if let Value::Object(events) = source {
-                for (event, groups) in events {
-                    if let Some(groups) = groups.as_array() {
-                        result
-                            .commands
-                            .entry(event)
-                            .or_default()
-                            .extend(commands_in(groups));
-                    }
-                }
-            }
-        }
-        result
-    }
-
-    pub(super) fn new(enabled: bool, managed_only: bool) -> Self {
-        Self {
+        let mut result = Self {
             disabled: if managed_only {
                 Some(MANAGED_HOOKS_ONLY)
             } else if !enabled {
@@ -202,20 +194,114 @@ impl HookConfig {
                 None
             },
             commands: HashMap::new(),
+            disabled_handlers,
+        };
+        if result.disabled.is_some() {
+            return result;
         }
+        if let Some(home) = home
+            && feature_enabled(&["plugins"])
+        {
+            plugin_sources::append(home, &effective, &requirements, &mut sources);
+        }
+        // Session flag declarations are handled by the caller, which
+        // preserves their positions when extending the event's array.
+        for source in sources {
+            if let Value::Object(events) = source.events {
+                for (event, groups) in events {
+                    if let Some(groups) = groups.as_array() {
+                        let commands = commands_in(groups, |group, handler| {
+                            source.managed
+                                || result.handler_enabled(&source.key, &event, group, handler)
+                        });
+                        result.commands.entry(event).or_default().extend(commands);
+                    }
+                }
+            }
+        }
+        result
+    }
+
+    pub(super) fn session_handler_enabled(
+        &self,
+        event: &str,
+        group: usize,
+        handler: usize,
+    ) -> bool {
+        self.handler_enabled(SESSION_FLAGS_PATH, event, group, handler)
+    }
+
+    fn handler_enabled(&self, source: &str, event: &str, group: usize, handler: usize) -> bool {
+        if self.disabled_handlers.is_empty() {
+            return true;
+        }
+        let mut name = String::new();
+        for (index, ch) in event.chars().enumerate() {
+            if index != 0 && ch.is_ascii_uppercase() {
+                name.push('_');
+            }
+            name.push(ch.to_ascii_lowercase());
+        }
+        !self
+            .disabled_handlers
+            .contains(&format!("{source}:{name}:{group}:{handler}"))
     }
 }
 
-pub(super) fn commands_in(groups: &[Value]) -> impl Iterator<Item = CommandMatch> {
-    groups.iter().flat_map(|group| {
+pub(super) fn commands_in(
+    groups: &[Value],
+    enabled: impl Fn(usize, usize) -> bool,
+) -> HashSet<CommandMatch> {
+    let mut commands = HashSet::new();
+    for (group_index, group) in groups.iter().enumerate() {
         let matcher = group["matcher"].as_str();
-        group["hooks"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|handler| handler["type"] == "command")
-            .filter_map(move |handler| Some(command_match(matcher, handler["command"].as_str()?)))
-    })
+        for (handler_index, handler) in group["hooks"].as_array().into_iter().flatten().enumerate()
+        {
+            if handler["type"] == "command"
+                && let Some(command) = configured_command(handler)
+                && !command.trim().is_empty()
+                && enabled(group_index, handler_index)
+            {
+                commands.insert(command_match(matcher, command));
+            }
+        }
+    }
+    commands
+}
+
+fn configured_command(handler: &Value) -> Option<&str> {
+    let command = handler["command"].as_str()?;
+    if cfg!(windows) {
+        handler["commandWindows"]
+            .as_str()
+            .or_else(|| handler["command_windows"].as_str())
+            .or(Some(command))
+    } else {
+        Some(command)
+    }
+}
+
+fn update_disabled_handlers(disabled: &mut HashSet<String>, config: &Table) {
+    // Codex reads enablement only from user configs and the session flags
+    // layer. A higher layer that only changes trust leaves enablement alone.
+    let Some(state) = config
+        .get("hooks")
+        .and_then(|hooks| hooks.get("state"))
+        .and_then(TomlValue::as_table)
+    else {
+        return;
+    };
+    for (key, entry) in state {
+        match entry.get("enabled").and_then(TomlValue::as_bool) {
+            Some(false) => {
+                disabled.insert(key.trim().to_owned());
+            }
+            Some(true) => {
+                disabled.remove(key.trim());
+            }
+            None => {}
+        }
+    }
 }
 
 pub(super) fn command_match(matcher: Option<&str>, command: &str) -> CommandMatch {
@@ -251,12 +337,28 @@ fn main_checkout(checkout: &Path) -> Option<PathBuf> {
     common.parent().map(Path::to_path_buf)
 }
 
-fn read_hooks_json(dir: &Path, sources: &mut Vec<Value>) {
-    if let Some(raw) = read_small(&dir.join("hooks.json"))
+fn add_json(sources: &mut Vec<HookSource>, path: &Path, managed: bool) {
+    if let Some(raw) = read_small(path)
         && let Ok(mut json) = serde_json::from_str::<Value>(&raw)
-        && let Some(hooks) = json.as_object_mut().and_then(|json| json.remove("hooks"))
+        && let Some(events) = json.as_object_mut().and_then(|json| json.remove("hooks"))
     {
-        sources.push(hooks);
+        sources.push(HookSource {
+            key: path.display().to_string(),
+            managed,
+            events,
+        });
+    }
+}
+
+fn add_inline(sources: &mut Vec<HookSource>, path: &Path, managed: bool, config: &Table) {
+    if let Some(hooks) = config.get("hooks")
+        && let Ok(events) = serde_json::to_value(hooks)
+    {
+        sources.push(HookSource {
+            key: path.display().to_string(),
+            managed,
+            events,
+        });
     }
 }
 
@@ -274,14 +376,6 @@ fn system_dir() -> Option<PathBuf> {
     }
 }
 
-fn hooks_feature(features: Option<&TomlValue>) -> Option<bool> {
-    let features = features?;
-    features
-        .get("hooks")
-        .or_else(|| features.get("codex_hooks"))?
-        .as_bool()
-}
-
 fn session_flags(args: &[String]) -> Table {
     let mut flags = Table::new();
     for (_, pair) in config_overrides(args) {
@@ -297,7 +391,7 @@ fn session_flags(args: &[String]) -> Table {
     }
     // Codex appends --enable values after -c values, then --disable values.
     for (option, enabled) in [("--enable", true), ("--disable", false)] {
-        for feature in ["hooks", "codex_hooks"] {
+        for feature in ["hooks", "codex_hooks", "plugins"] {
             if has_option(args, option, Some(feature)) {
                 set_override(&mut flags, &format!("features.{feature}"), enabled.into());
             }

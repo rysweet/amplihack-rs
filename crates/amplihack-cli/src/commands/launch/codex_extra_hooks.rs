@@ -6,7 +6,6 @@ use super::hook_settings::{ExtraHooks, report_omissions};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
 use toml_edit::{Array, InlineTable, Value as TomlValue};
 
 type Version = (u32, u32, u32);
@@ -36,12 +35,10 @@ pub(super) struct LaunchHooks<'a> {
 
 pub(super) fn prepare<'a>(
     extra: &'a ExtraHooks,
-    binary: &Path,
     version: Option<&str>,
     args: &[String],
     execution_dir: &Path,
     local_home: Option<&str>,
-    shutdown: &AtomicBool,
 ) -> LaunchHooks<'a> {
     let exec = super::codex_agent_step::exec_subcommand_index(args);
     let mut index = exec.map_or(0, |index| index + 1);
@@ -60,7 +57,7 @@ pub(super) fn prepare<'a>(
         && extra
             .events_with_handlers()
             .any(|event| event_supported(event, version)))
-    .then(|| HookConfig::read(binary, args, execution_dir, local_home, shutdown));
+    .then(|| HookConfig::read(args, execution_dir, local_home));
     let disabled = disabled.or_else(|| config.as_ref().and_then(|config| config.disabled));
     // Codex replaces arrays within the session flags layer. Start with the
     // effective caller array and put the combined override after the caller's
@@ -83,16 +80,14 @@ pub(super) fn prepare<'a>(
             omitted_events.push(event);
             continue;
         }
+        let config = config.as_ref().expect("configured for supported events");
         let Ok(mut converted) = caller_event(&caller_hooks, event) else {
             omitted_events.push(event);
             continue;
         };
         let caller_len = converted.len();
-        let mut seen = caller_commands(&converted);
-        if let Some(existing) = config
-            .as_ref()
-            .and_then(|config| config.commands.get(event))
-        {
+        let mut seen = caller_commands(&converted, config, event);
+        if let Some(existing) = config.commands.get(event) {
             seen.extend(existing.iter().cloned());
         }
         let mut omitted = false;
@@ -100,7 +95,8 @@ pub(super) fn prepare<'a>(
             .as_array()
             .expect("validated matcher groups")
         {
-            if let Some(group) = convert_group(group, &mut seen, &mut omitted) {
+            let enabled = |handler| config.session_handler_enabled(event, converted.len(), handler);
+            if let Some(group) = convert_group(group, &mut seen, &mut omitted, enabled) {
                 converted.push(group);
             }
         }
@@ -148,16 +144,20 @@ fn caller_event(overrides: &[(&str, Option<TomlValue>)], event: &str) -> Result<
     Ok(Array::new())
 }
 
-fn caller_commands(groups: &Array) -> HashSet<CommandMatch> {
+fn caller_commands(groups: &Array, config: &HookConfig, event: &str) -> HashSet<CommandMatch> {
     let Ok(settings) = format!("groups = {groups}").parse::<toml::Table>() else {
         return HashSet::new();
     };
-    serde_json::to_value(settings)
-        .ok()
-        .iter()
-        .filter_map(|settings| settings["groups"].as_array())
-        .flat_map(|groups| commands_in(groups))
-        .collect()
+    let Ok(settings) = serde_json::to_value(settings) else {
+        return HashSet::new();
+    };
+    settings["groups"]
+        .as_array()
+        .map_or_else(HashSet::new, |groups| {
+            commands_in(groups, |group, handler| {
+                config.session_handler_enabled(event, group, handler)
+            })
+        })
 }
 
 impl LaunchHooks<'_> {
@@ -177,7 +177,7 @@ impl LaunchHooks<'_> {
     pub(super) fn report_omissions(self, step: &str) {
         let reason = self
             .disabled
-            .unwrap_or("events or command options unavailable in Codex");
+            .unwrap_or("events or command registrations unavailable or disabled in Codex");
         report_omissions("Codex", step, &self.omitted_events, reason);
     }
 }
@@ -186,15 +186,23 @@ fn convert_group(
     group: &Value,
     seen: &mut HashSet<CommandMatch>,
     omitted: &mut bool,
+    enabled: impl Fn(usize) -> bool,
 ) -> Option<InlineTable> {
     let mut handlers = Array::new();
     let matcher = group["matcher"].as_str();
     for handler in group["hooks"].as_array().expect("validated command array") {
         if let Some(converted) = convert_command(handler) {
             let command = handler["command"].as_str().expect("validated hook command");
-            if seen.insert(command_match(matcher, command)) {
-                handlers.push(converted);
+            let key = command_match(matcher, command);
+            if seen.contains(&key) {
+                continue;
             }
+            if !enabled(handlers.len()) {
+                *omitted = true;
+                continue;
+            }
+            seen.insert(key);
+            handlers.push(converted);
         } else {
             *omitted = true;
         }

@@ -13,8 +13,8 @@ use super::{
     VERSION_LABEL, docker_setup_command,
     helpers::{forwarded_env_vars, is_secret_env_key},
 };
-use crate::commands::launch::hook_settings::{EXTRA_HOOKS_FILE_ENV, log_omission};
-use crate::commands::profile::limit_wait::{RECIPE_LOG_ENV, RECIPE_LOG_FAILURES_ENV};
+use crate::commands::launch::hook_settings::{EXTRA_HOOKS_FILE_ENV, append_launch_notice};
+use crate::commands::profile::limit_wait::{RECIPE_LOG_ENV, RECIPE_LOG_RELAY_ENV};
 use crate::util::{run_with_timeout, run_with_timeout_described};
 
 const DOCKER_BUILD_TIMEOUT: Duration = Duration::from_secs(600);
@@ -132,7 +132,7 @@ impl DockerManager {
         if let Some(file) = omissions {
             for line in BufReader::new(file.as_file()).lines() {
                 match line {
-                    Ok(line) => log_omission(&line),
+                    Ok(line) => append_launch_notice(&line),
                     Err(error) => {
                         eprintln!("amplihack: could not read Docker recipe log relay ({error})");
                         break;
@@ -282,7 +282,7 @@ impl DockerManager {
         }
         for (key, value) in forwarded_env_vars(env_vars) {
             if key == EXTRA_HOOKS_FILE_ENV
-                || key == RECIPE_LOG_FAILURES_ENV
+                || key == RECIPE_LOG_RELAY_ENV
                 || (extra_hooks.is_some() && key == RECIPE_LOG_ENV)
             {
                 continue;

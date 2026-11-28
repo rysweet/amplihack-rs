@@ -123,6 +123,10 @@ impl SessionTracker {
         self.finish_session(session_id, "crashed")
     }
 
+    pub fn cancel_session(&self, session_id: &str) -> Result<()> {
+        self.finish_session(session_id, "cancelled")
+    }
+
     fn finish_session(&self, session_id: &str, status: &'static str) -> Result<()> {
         let entry = SessionEndEntry {
             session_id,

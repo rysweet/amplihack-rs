@@ -102,7 +102,10 @@ fn plan_retention<'a>(lines: &[&'a str], now: f64, is_alive: &dyn Fn(u32) -> boo
     for line in lines {
         let fields = parse_retention_fields(line);
         if let Some(fields) = &fields
-            && matches!(fields.status.as_deref(), Some("completed" | "crashed"))
+            && matches!(
+                fields.status.as_deref(),
+                Some("completed" | "crashed" | "cancelled")
+            )
             && let Some(session_id) = fields.session_id.as_deref()
         {
             terminated.insert(session_id.to_string());

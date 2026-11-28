@@ -384,7 +384,7 @@ fn open_extra_hooks(_path: &Path) -> std::io::Result<std::fs::File> {
 }
 
 impl ExtraHooks {
-    pub(super) fn from_env() -> anyhow::Result<Option<Self>> {
+    pub(super) fn from_env(step: Option<&str>) -> anyhow::Result<Option<Self>> {
         let Some(path) = extra_hooks_path()? else {
             return Ok(None);
         };
@@ -393,13 +393,29 @@ impl ExtraHooks {
             "{EXTRA_HOOKS_FILE_ENV} names an empty file path"
         );
         let extra = load_extra_hooks(&path).map_err(anyhow::Error::msg)?;
-        if !extra.ignored_keys.is_empty() {
-            eprintln!(
-                "amplihack: ignored settings keys in extra hooks file: {:?}",
-                extra.ignored_keys
-            );
-        }
+        extra.report_ignored_keys(step);
         Ok(Some(extra))
+    }
+
+    fn report_ignored_keys(&self, step: Option<&str>) {
+        use crate::commands::profile::limit_wait::{RECIPE_LOG_RELAY_ENV, append_recipe_log};
+
+        if self.ignored_keys.is_empty() {
+            return;
+        }
+        let step = step.map_or_else(String::new, |step| format!(" (step {step})"));
+        let notice = format!(
+            "amplihack: ignored settings keys in extra hooks file{step}: {:?}",
+            self.ignored_keys
+        );
+        if std::env::var_os(RECIPE_LOG_RELAY_ENV).is_some() {
+            match append_recipe_log(RECIPE_LOG_RELAY_ENV, &notice) {
+                Ok(()) => return,
+                Err(error) => eprintln!("amplihack: could not relay extra hook notice ({error})"),
+            }
+        }
+        eprintln!("{notice}");
+        append_launch_notice(&notice);
     }
 
     pub(super) fn events(&self) -> &Map<String, Value> {
@@ -428,10 +444,12 @@ impl ExtraHooks {
 
 /// Snapshot the validated hooks for a read-only Docker bind mount. The
 /// container reads the same hooks even if the original path changes.
-pub(super) fn stage_for_docker() -> anyhow::Result<Option<tempfile::NamedTempFile>> {
+pub(super) fn stage_for_docker(
+    step: Option<&str>,
+) -> anyhow::Result<Option<tempfile::NamedTempFile>> {
     use anyhow::Context;
 
-    let Some(extra) = ExtraHooks::from_env()? else {
+    let Some(extra) = ExtraHooks::from_env(step)? else {
         return Ok(None);
     };
     let mut file = tempfile::NamedTempFile::new().context("stage extra hooks for Docker")?;
@@ -448,20 +466,20 @@ pub(super) fn report_omissions(agent: &str, step: &str, events: &[&str], reason:
             "amplihack: {agent} step {step} launched with extra hooks omitted (events={events}; {reason})"
         );
         eprintln!("{line}");
-        log_omission(&line);
+        append_launch_notice(&line);
     }
 }
 
 /// Append a notice from either a local launch or a Docker launch on the host.
-pub(crate) fn log_omission(line: &str) {
+pub(crate) fn append_launch_notice(line: &str) {
     use crate::commands::profile::limit_wait::{
-        RECIPE_LOG_ENV, RECIPE_LOG_FAILURES_ENV, append_recipe_log,
+        RECIPE_LOG_ENV, RECIPE_LOG_RELAY_ENV, append_recipe_log,
     };
 
     if let Err(error) = append_recipe_log(RECIPE_LOG_ENV, line) {
         let warning = format!("amplihack: could not append to the recipe log ({error}). {line}");
         eprintln!("{warning}");
-        if let Err(error) = append_recipe_log(RECIPE_LOG_FAILURES_ENV, &warning) {
+        if let Err(error) = append_recipe_log(RECIPE_LOG_RELAY_ENV, &warning) {
             eprintln!("amplihack: could not relay recipe log failure ({error})");
         }
     }
