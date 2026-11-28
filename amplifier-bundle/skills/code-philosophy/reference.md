@@ -48,12 +48,13 @@ When overlapping findings are detected across layers:
 
 Non-overlapping findings pass through to consolidation unchanged.
 
-### Running the Full Audit
+### Running Individual Layers vs Full Audit
 
 | Mode | Command |
 |------|---------|
 | Full audit (all 5 layers) | `amplihack recipe run code-philosophy-audit -c target_path="src/" -c task_description="Full audit" -c repo_path=.` |
 | Full audit via skill | `Skill(skill="code-philosophy")` when the runtime supports `recipe:` frontmatter |
+| Layer 3 only | Apply the three-pass criteria in `SKILL.md` and this reference directly to the target. |
 
 Audit scope is controlled by `target_path`: a file, directory, or empty for full repo.
 
