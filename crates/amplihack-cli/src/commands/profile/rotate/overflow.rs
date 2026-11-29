@@ -13,8 +13,9 @@
 //!   80 and 90 against 85/90). The rotator's own choice of a plan login to
 //!   leave overflow for is the one target rule (`decide::target`, issue #2910).
 //! - Onto overflow only when the live plan login is at a threshold (and its
-//!   probe did not fail), no plan login, live included, has room
-//!   ([`plan_room`]), no plan candidate's probe is unknown (it timed out or
+//!   probe did not fail), no plan login, live included, is a usable target
+//!   (`target::fit`, the rule that picks a target, so a login above
+//!   `--target-week-max` or with a recorded block does not hold overflow), no plan candidate's probe is unknown (it timed out or
 //!   could not run, issue #1698), no plan profile is skipped as
 //!   `directory refused`, and the shared [`Gate`] allows it: the earliest
 //!   plan reset is more than `overflow_wait` away. An unknown reset allows
@@ -67,7 +68,6 @@
 
 use super::decide::{Decision, Measured, Probed, Reading, Reason, decide, target};
 use super::ledger::OverflowBlock;
-use super::plan_room;
 use super::settings::Settings;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::{OverflowEntry, PLATFORM_TIER};
@@ -125,6 +125,17 @@ pub struct OverflowInput<'a> {
     pub now: i64,
 }
 
+/// Why a plan login keeps a marked overflow profile unused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hold {
+    /// It is a usable target now (`target::fit` accepts it).
+    Target,
+    /// It regains capacity within `--overflow-wait`.
+    ResetsInWait,
+    /// Its state is unknown: skipped, failed its probe or unreadable.
+    NotMeasured,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Verdict {
     pub decision: Decision,
@@ -140,6 +151,9 @@ pub struct Verdict {
     /// [`Self::unknown_plan`] when they alone kept work off the API key, for
     /// the ALERT; otherwise empty.
     pub key_held: Vec<ProfileName>,
+    /// The plan logins that keep a usable marked overflow profile unused
+    /// this cycle, each with its reason; empty when none does.
+    pub overflow_held: Vec<(ProfileName, Hold)>,
 }
 
 #[path = "overflow_blocked.rs"]
@@ -260,6 +274,12 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         )
         .chain(i.refused.iter().filter(|n| !is_overflow(n)).cloned())
         .collect();
+    // The plan logins that hold a usable marked overflow profile back.
+    let overflow_held = if live_over || next_in(false).is_none() {
+        Vec::new()
+    } else {
+        capacity::holders(s, &plan, &unknown_plan, i.now)
+    };
     let verdict = |decision, tag, next_plan_reset| Verdict {
         decision,
         tag,
@@ -267,6 +287,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         next_plan_reset,
         unknown_plan: unknown_plan.clone(),
         key_held: Vec::new(),
+        overflow_held: overflow_held.clone(),
     };
     // The next per-token profile; the API key only with every plan login known.
     let next_paid = || next_in(!unknown_plan.is_empty());
@@ -291,11 +312,22 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         if d != Decision::Alert || live.reading == Reading::Failed {
             return verdict(d, None, None);
         }
-        // Per-token profiles only when no measured plan login, live
-        // included, has room. The API key also needs every one measured.
-        let room = std::iter::once(&live.reading)
-            .chain(plan.iter().map(|c| &c.reading))
-            .any(plan_room::has_room);
+        // Per-token profiles only when no plan login, live included, is a
+        // usable target (`target::fit`, the rule that picks a target). The
+        // API key also needs every one measured.
+        let live_measured = Measured {
+            name: i
+                .live_name
+                .cloned()
+                .unwrap_or_else(|| ProfileName::parse("live").expect("a fixed valid profile name")),
+            reading: live.reading,
+            windows: live.windows.clone(),
+            spend_limit: live.spend_limit,
+            unknown: live.unknown,
+        };
+        let room = std::iter::once(&live_measured)
+            .chain(plan.iter())
+            .any(|c| target::fit(c, s.target_week_max).is_ok());
         if room {
             return verdict(Decision::Alert, None, None);
         }

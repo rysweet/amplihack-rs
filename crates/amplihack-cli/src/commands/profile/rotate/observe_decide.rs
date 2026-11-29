@@ -286,6 +286,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         next_plan_reset: verdict.next_plan_reset,
         unknown_plan: verdict.unknown_plan,
         key_held: verdict.key_held,
+        overflow_held: verdict.overflow_held,
         measured_at,
         fresh_lines: Vec::new(),
         seen,

@@ -480,6 +480,7 @@ fn verdict(decision: Decision) -> Verdict {
         next_plan_reset: None,
         unknown_plan: vec![n("busy")],
         key_held: Vec::new(),
+        overflow_held: Vec::new(),
     }
 }
 

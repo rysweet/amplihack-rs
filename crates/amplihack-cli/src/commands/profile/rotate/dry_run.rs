@@ -142,6 +142,7 @@ pub fn dry_run(ctx: &mut Ctx) -> Result<CycleOutcome, ProfileError> {
         new_blocks,
         tag,
         key_held,
+        overflow_held,
         seen,
         ..
     } = m;
@@ -167,7 +168,15 @@ pub fn dry_run(ctx: &mut Ctx) -> Result<CycleOutcome, ProfileError> {
         Decision::Alert => {
             let reason = || platform_block_reason(ctx);
             let s = &ctx.settings;
-            let line = target_msg::alert_line(&snap, tag, &live, &key_held, &seen, s, reason);
+            let line = target_msg::alert_line(
+                &snap,
+                tag,
+                &live,
+                (&key_held, &overflow_held),
+                &seen,
+                s,
+                reason,
+            );
             let text = &line.text;
             // Issue #2910 (D10): a stay note is a stay, not an ALERT.
             let shown = if line.stay {

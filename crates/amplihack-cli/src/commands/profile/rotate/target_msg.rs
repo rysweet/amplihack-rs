@@ -16,7 +16,7 @@ use super::super::log::msg::pct;
 use super::super::log::{Shown, msg};
 use super::super::measure::ProbeLabel;
 use super::super::observe::{Snap, live_name};
-use super::super::overflow::Tag;
+use super::super::overflow::{Hold, Tag};
 use super::super::settings::Settings;
 use super::target::{NoMove, Unfit};
 use super::target_confirm::{Unconfirmed, Why};
@@ -33,6 +33,8 @@ pub const KEY_KNOWN: &str = "no-capacity/known";
 pub const KEY_STAY: &str = "no-capacity/stay";
 pub const KEY_HELD: &str = "no-capacity/held";
 pub const KEY_UNCONFIRMED: &str = "no-capacity/unconfirmed";
+/// The key kind of the line for a marked overflow held by plan logins.
+pub const KEY_OVERFLOW_HELD: &str = "no-capacity/overflow-held";
 
 /// A time no calendar can show.
 const NO_TIME: &str = "an unknown time";
@@ -214,7 +216,7 @@ pub fn alert_line(
     snap: &Snap,
     tag: Option<Tag>,
     live: &Reading,
-    key_held: &[ProfileName],
+    (key_held, overflow_held): (&[ProfileName], &[(ProfileName, Hold)]),
     seen: &Seen,
     s: &Settings,
     reason: impl FnOnce() -> String,
@@ -235,6 +237,18 @@ pub fn alert_line(
     let name = live_name(&snap.live).map_or("-", ProfileName::as_str);
     if !key_held.is_empty() {
         return other("key-held", msg::alert_key_held(name, key_held));
+    }
+    // Logins that are only unread keep the no-capacity line, which counts them.
+    if overflow_held
+        .iter()
+        .any(|(_, why)| *why != Hold::NotMeasured)
+    {
+        return Line {
+            kind: NO_CAPACITY,
+            key_kind: KEY_OVERFLOW_HELD,
+            text: msg::alert_overflow_held(name, overflow_held),
+            stay: false,
+        };
     }
     if let LiveId::Known(n) = &snap.live
         && tag == Some(Tag::On)

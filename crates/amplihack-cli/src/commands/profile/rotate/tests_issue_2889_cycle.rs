@@ -699,6 +699,7 @@ fn measurement(live: Probed, measured_at: i64) -> Measurement {
         next_plan_reset: None,
         unknown_plan: Vec::new(),
         key_held: Vec::new(),
+        overflow_held: Vec::new(),
         measured_at,
         probed: Some((live, vec![(n("spare"), passive(0.0, 40.0, T - 30))])),
         fresh_lines: Vec::new(),

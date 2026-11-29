@@ -51,6 +51,7 @@ fn decided(measured_at: i64) -> Measurement {
         next_plan_reset: None,
         unknown_plan: Vec::new(),
         key_held: Vec::new(),
+        overflow_held: Vec::new(),
         measured_at,
         probed: None,
         fresh_lines: Vec::new(),
