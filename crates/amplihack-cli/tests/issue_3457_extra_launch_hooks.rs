@@ -52,6 +52,7 @@ mkdir "$rec"
 printf '%s\n' "${AMPLIHACK_GUIDANCE_STEP_ID:-}" > "$rec/step-id"
 cat > "$rec/prompt"
 printf '%s\n' "$@" >> "$rec/prompt"
+printf '%s\0' "$@" > "$rec/argv"
 prev=
 for arg do
   if [ "$prev" = "--settings" ]; then cp "$arg" "$rec/settings.json"; fi
@@ -59,10 +60,24 @@ for arg do
 done
 export HOOK_RECORD="$rec/events"
 jq -r '.hooks | (.SessionStart[], .PostToolUse[]) | .hooks[] |
-  .command | select(startswith("printf "))' "$rec/settings.json" > "$rec/commands"
+  if .command == "fixture-hook" then ([.command] + (.args // [])) | @sh
+  else .command | select(startswith("printf ")) end' "$rec/settings.json" > "$rec/commands"
 while IFS= read -r hook; do
   sh -c "$hook"
 done < "$rec/commands"
+printf '%s\n' done
+"#;
+
+const COPILOT: &str = r#"#!/bin/sh
+set -eu
+if [ "$1" = --version ]; then
+  printf '%s\n' '0.0.440'
+  exit 0
+fi
+rec="$AMPLIHACK_3457_RECORD_DIR/$$"
+mkdir "$rec"
+printf '%s\n' "$AMPLIHACK_GUIDANCE_STEP_ID" > "$rec/step-id"
+printf '%s\0' "$@" > "$rec/argv"
 printf '%s\n' done
 "#;
 
@@ -83,6 +98,7 @@ for arg do
   previous=$arg
 done
 printf '%s\n' done
+exit "${AGENT_EXIT_CODE:-0}"
 "#;
 
 struct Fixture {
@@ -258,18 +274,18 @@ fn direct_and_nested_recipe_steps_run_extra_hooks_after_amplihack_hooks() {
 }
 
 #[test]
-fn claude_deduplicates_by_exact_matcher_and_command() {
+fn claude_deduplicates_by_exact_matcher_and_invocation() {
     let fixture = Fixture::new();
     let first = json!({"type": "command", "command": "printf", "args": ["first"]});
-    let duplicate = json!({"type": "command", "command": "printf", "args": ["second"]});
+    let second = json!({"type": "command", "command": "printf", "args": ["second"]});
     let conditional = json!({
         "type": "command", "command": "echo", "if": "Bash(git *)"
     });
     fixture.write(&json!({"hooks": {"PostToolUse": [
-        {"hooks": [first, duplicate]},
+        {"hooks": [first, second, first]},
         {"matcher": "*", "hooks": [first]},
         {"matcher": "", "hooks": [first]},
-        {"matcher": "Bash", "hooks": [first, duplicate, conditional]},
+        {"matcher": "Bash", "hooks": [first, second, second, conditional]},
         {"matcher": "Edit", "hooks": [first]},
         {"matcher": "Bash", "hooks": [conditional]}
     ]}}));
@@ -282,10 +298,10 @@ fn claude_deduplicates_by_exact_matcher_and_command() {
     assert_eq!(
         groups[groups.len() - 5..],
         [
-            json!({"hooks": [first]}),
+            json!({"hooks": [first, second]}),
             json!({"matcher": "*", "hooks": [first]}),
             json!({"matcher": "", "hooks": [first]}),
-            json!({"matcher": "Bash", "hooks": [first, conditional]}),
+            json!({"matcher": "Bash", "hooks": [first, second, conditional]}),
             json!({"matcher": "Edit", "hooks": [first]})
         ]
     );
@@ -373,102 +389,159 @@ fn conditional_hooks_require_a_supported_claude_event() {
     assert!(groups(&delivered, "PostToolUse").contains(&group));
 }
 
-#[test]
-fn docker_claude_rebuilds_a_stale_image_and_delivers_validated_hooks() {
-    let fixture = Fixture::new();
-    let docker_record = fixture.guide.root.join("docker-run");
-    let build_record = fixture.guide.root.join("docker-build");
-    write_executable(
-        &fixture.guide.tools.join("docker"),
-        r#"#!/bin/sh
+// Keep the launch boundary real: the Docker double resolves bind mounts and
+// starts the inner launcher. The agent, including its step ID, is captured
+// only if that launcher reaches spawn.
+const DOCKER: &str = r#"#!/bin/sh
 set -eu
 case "$1" in
   info) exit 0 ;;
   images) printf '%s\n' fixture-image; exit 0 ;;
   image)
-    if [ -f "$DOCKER_BUILD_RECORD" ] && [ ! -e "$REFUSE_LABEL" ]; then
-      grep -Fxq 'org.amplihack.extra-launch-hooks=1' "$DOCKER_BUILD_RECORD"
-      grep -Fxq "org.amplihack.version=$HOST_VERSION" "$DOCKER_BUILD_RECORD"
-      printf '1|%s\n' "$HOST_VERSION"
+    if [ "$4" = "{{.Os}}/{{.Architecture}}" ]; then
+      printf '%s\n' "$DOCKER_IMAGE_PLATFORM"
+    elif [ -f "$DOCKER_BUILD_RECORD" ] && [ ! -e "$REFUSE_LABEL" ]; then
+      printf '2|%s\n' "$HOST_VERSION"
     else
-      # Even the current version label is insufficient without the capability.
-      printf '|%s\n' "$HOST_VERSION"
+      printf '1|%s\n' "$HOST_VERSION"
     fi
     exit 0 ;;
-  build) printf '%s\n' "$@" >> "$DOCKER_BUILD_RECORD"; exit 0 ;;
+  build)
+    printf '%s\n' "$@" >> "$DOCKER_BUILD_RECORD"
+    grep -Fxq -- "--platform=$DOCKER_IMAGE_PLATFORM" "$DOCKER_BUILD_RECORD"
+    grep -Fxq 'org.amplihack.extra-launch-hooks=2' "$DOCKER_BUILD_RECORD"
+    grep -Fxq "org.amplihack.version=$HOST_VERSION" "$DOCKER_BUILD_RECORD"
+    while [ "$1" != "-f" ]; do shift; done
+    definition=$2
+    launcher="${definition%/*}/amplihack"
+    grep -Fxq 'COPY amplihack /usr/local/bin/amplihack' "$definition"
+    grep -Fxq 'RUN ["/usr/local/bin/amplihack", "--version"]' "$definition"
+    cmp "$launcher" "$HOST_AMPLIHACK"
+    "$launcher" --version
+    exit 0 ;;
   run) shift ;;
   *) exit 1 ;;
 esac
 printf '%s\n' "$@" > "$DOCKER_RECORD"
-mount=
-settings=
+unset AMPLIHACK_EXTRA_HOOKS_FILE AMPLIHACK_RECIPE_LOG AMPLIHACK_RECIPE_LOG_RELAY
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --mount)
       shift
-      mount=$1 ;;
-    AMPLIHACK_EXTRA_HOOKS_FILE=*)
-      [ -z "$settings" ]
-      settings=${1#*=}
-      ;;
+      mount=$1
+      source=${mount#type=bind,\"source=}
+      source=${source%%\"*}
+      case "$mount" in
+        type=bind,\"source=*\",target=/run/amplihack-extra-hooks.json,readonly)
+          [ "$source" != "$ORIGINAL_SETTINGS" ]
+          export AMPLIHACK_EXTRA_HOOKS_FILE="$source" ;;
+        type=bind,\"source=*\",target=/run/amplihack-launch-notices)
+          export AMPLIHACK_RECIPE_LOG_RELAY="$source" ;;
+        *) exit 1 ;;
+      esac ;;
     amplihack:latest) shift; break ;;
   esac
   shift
 done
-case "$mount" in
-  type=bind,\"source=*\",target="$settings",readonly) ;;
-  *) exit 1 ;;
-esac
-source=${mount#type=bind,\"source=}
-source=${source%%\"*}
-[ "$source" != "$ORIGINAL_SETTINGS" ]
-unset AMPLIHACK_EXTRA_HOOKS_FILE AMPLIHACK_RECIPE_LOG
-if [ -f "$DOCKER_BUILD_RECORD" ]; then
-  export AMPLIHACK_EXTRA_HOOKS_FILE="$source"
+[ -n "$AMPLIHACK_EXTRA_HOOKS_FILE" ]
+[ -n "$AMPLIHACK_RECIPE_LOG_RELAY" ]
+if [ "${DOCKER_REFUSE_INNER_SETTINGS:-0}" = 1 ]; then
+  export AMPLIHACK_EXTRA_HOOKS_FILE="$AMPLIHACK_EXTRA_HOOKS_FILE.missing"
 fi
 export AMPLIHACK_IN_DOCKER=1
 exec "$HOST_AMPLIHACK" "$@"
-"#,
-        0o700,
-    );
-    let refuse_label = fixture.guide.root.join("refuse-label");
-    let log = fixture.guide.root.join("host-recipe.log");
-    let launch = |source: &Path| {
-        let mut command = fixture.command(&["claude", "--docker", "--", "-p", "direct"]);
+"#;
+
+struct DockerFixture {
+    fixture: Fixture,
+    run_record: PathBuf,
+    build_record: PathBuf,
+    refuse_label: PathBuf,
+}
+
+impl DockerFixture {
+    fn new() -> Self {
+        let fixture = Fixture::new();
+        write_executable(&fixture.guide.tools.join("docker"), DOCKER, 0o700);
+        Self {
+            run_record: fixture.guide.root.join("docker-run"),
+            build_record: fixture.guide.root.join("docker-build"),
+            refuse_label: fixture.guide.root.join("refuse-label"),
+            fixture,
+        }
+    }
+
+    fn command(&self, agent: &str, log: &Path) -> Command {
+        let architecture = match std::env::consts::ARCH {
+            "x86_64" => "amd64",
+            "aarch64" => "arm64",
+            arch => arch,
+        };
+        let mut command = self.fixture.command(&[agent, "--docker", "--"]);
         command
-            .env(SETTING, source)
-            .env("DOCKER_RECORD", &docker_record)
-            .env("DOCKER_BUILD_RECORD", &build_record)
-            .env("REFUSE_LABEL", &refuse_label)
+            .env(SETTING, &self.fixture.source)
+            .env("DOCKER_RECORD", &self.run_record)
+            .env("DOCKER_BUILD_RECORD", &self.build_record)
+            .env("DOCKER_IMAGE_PLATFORM", format!("linux/{architecture}"))
+            .env("REFUSE_LABEL", &self.refuse_label)
             .env("HOST_AMPLIHACK", amplihack_bin())
             .env("HOST_VERSION", amplihack_cli::VERSION)
-            .env("AMPLIHACK_RECIPE_LOG", &log)
-            .env("ORIGINAL_SETTINGS", &fixture.source);
+            .env("AMPLIHACK_RECIPE_LOG", log)
+            .env("ORIGINAL_SETTINGS", &self.fixture.source);
+        command
+    }
+}
+
+#[test]
+fn docker_claude_validates_hooks_and_uses_a_compatible_image() {
+    let docker = DockerFixture::new();
+    let fixture = &docker.fixture;
+    let log = fixture.guide.root.join("host-recipe.log");
+    let launch = |source: &Path, platform: Option<&str>| {
+        let mut command = docker.command("claude", &log);
+        command.args(["-p", "direct"]).env(SETTING, source);
+        if let Some(platform) = platform {
+            command.env("DOCKER_IMAGE_PLATFORM", platform);
+        }
         fixture.guide.run_with_stdin(command, None)
     };
 
     fixture.write(&json!({"hooks": {"PostToolUse": [{"hooks": [handler(POST)]}]}}));
     fs::set_permissions(&fixture.source, fs::Permissions::from_mode(0o622)).unwrap();
-    let refused = launch(&fixture.source);
+    let refused = launch(&fixture.source, None);
     assert!(!refused.status.success(), "{}", show(&refused));
     assert!(stderr(&refused).contains("writable"), "{}", show(&refused));
-    assert!(!docker_record.exists());
-    assert!(!build_record.exists());
+    assert!(!docker.run_record.exists());
+    assert!(!docker.build_record.exists());
 
     fs::set_permissions(&fixture.source, fs::Permissions::from_mode(0o600)).unwrap();
-    private_file(&refuse_label, b"");
-    let incompatible = launch(&fixture.source);
-    assert!(!incompatible.status.success(), "{}", show(&incompatible));
-    assert!(build_record.is_file());
-    assert!(!docker_record.exists());
-    fs::remove_file(&refuse_label).unwrap();
-    fs::remove_file(&build_record).unwrap();
+    let incompatible_platform = launch(&fixture.source, Some("linux/s390x"));
+    assert!(
+        !incompatible_platform.status.success(),
+        "{}",
+        show(&incompatible_platform)
+    );
+    assert!(!docker.build_record.exists());
+    assert!(!docker.run_record.exists());
+
+    if cfg!(target_os = "linux") {
+        private_file(&docker.refuse_label, b"");
+        let incompatible = launch(&fixture.source, None);
+        assert!(!incompatible.status.success(), "{}", show(&incompatible));
+        assert!(docker.build_record.is_file());
+        assert!(!docker.run_record.exists());
+        fs::remove_file(&docker.refuse_label).unwrap();
+        fs::remove_file(&docker.build_record).unwrap();
+    } else {
+        // An installed non-Linux launcher can still use a compatible image.
+        private_file(&docker.build_record, b"");
+    }
 
     for source in [
         fixture.source.as_path(),
         Path::new(fixture.source.file_name().unwrap()),
     ] {
-        let output = launch(source);
+        let output = launch(source, None);
         assert!(output.status.success(), "{}", show(&output));
         let captures = fixture.captures();
         assert_eq!(captures.len(), 1, "{}", show(&output));
@@ -477,72 +550,85 @@ exec "$HOST_AMPLIHACK" "$@"
             "post\n"
         );
         fs::remove_dir_all(&captures[0]).unwrap();
-        let args = fs::read_to_string(&docker_record).unwrap();
+        let args = fs::read_to_string(&docker.run_record).unwrap();
         assert!(args.contains("AMPLIHACK_EXTRA_HOOKS_FILE=/run/"), "{args}");
         assert!(
             !args.contains(&format!("{SETTING}={}", source.display())),
             "{args}"
         );
-        assert!(!args.contains("AMPLIHACK_RECIPE_LOG"), "{args}");
+        assert!(!args.contains("AMPLIHACK_RECIPE_LOG="), "{args}");
     }
-    let builds = fs::read_to_string(build_record).unwrap();
-    assert_eq!(builds.lines().filter(|line| *line == "build").count(), 1);
+    let builds = fs::read_to_string(&docker.build_record).unwrap();
+    let expected = usize::from(cfg!(target_os = "linux"));
+    assert_eq!(
+        builds.lines().filter(|line| *line == "build").count(),
+        expected
+    );
 }
 
 #[test]
-fn docker_steps_record_omissions_with_a_stale_image() {
-    let fixture = Fixture::new();
+fn docker_only_reports_started_agents_and_uses_their_step_id() {
+    let docker = DockerFixture::new();
+    let fixture = &docker.fixture;
+    // Model a compatible, prebuilt Linux image on all host platforms.
+    private_file(&docker.build_record, b"");
+    write_executable(&fixture.guide.tools.join("codex"), CODEX, 0o700);
+    write_executable(&fixture.guide.tools.join("copilot"), COPILOT, 0o700);
     fixture.write(&json!({"hooks": {
         "SessionStart": [{"hooks": [handler(START)]}],
         "PostToolUse": [{"hooks": [handler(POST)]}],
         "Notification": [{"hooks": []}]
     }}));
-    write_executable(
-        &fixture.guide.tools.join("docker"),
-        r#"#!/bin/sh
-set -eu
-case "$1" in
-  info) exit 0 ;;
-  images) printf '%s\n' stale-image ;;
-  run)
-    printf '%s\n' "$@" > "$DOCKER_RECORD"
-    exit "$DOCKER_EXIT_CODE"
-    ;;
-  *) exit 1 ;;
-esac
-"#,
-        0o700,
-    );
-    let docker_record = fixture.guide.root.join("docker-run");
-    for (agent, cli_args, exit_code) in [
-        ("codex", ["exec", "-"], 0),
-        ("copilot", ["-p", "direct"], 0),
-        ("codex", ["exec", "-"], 42),
+    let guidance = fixture.guide.root.join("run/guidance");
+    crate::support::recipe_guide::private_dir(&guidance);
+    for (agent, cli_args, pre_spawn_failure, agent_exit, expected_exit) in [
+        ("codex", ["exec", "-"], true, 0, 1),
+        ("codex", ["exec", "-"], false, 0, 0),
+        ("copilot", ["-p", "direct"], false, 0, 0),
+        ("codex", ["exec", "-"], false, 42, 42),
     ] {
         let log = fixture
             .guide
             .root
-            .join(format!("{agent}-{exit_code}-recipe.log"));
-        let mut command = fixture.command(&[agent, "--docker", "--"]);
+            .join(format!("{agent}-{expected_exit}-recipe.log"));
+        let mut command = docker.command(agent, &log);
         command
             .args(cli_args)
-            .env(SETTING, &fixture.source)
-            .env("DOCKER_RECORD", &docker_record)
-            .env("DOCKER_EXIT_CODE", exit_code.to_string())
+            .env(
+                "DOCKER_REFUSE_INNER_SETTINGS",
+                if pre_spawn_failure { "1" } else { "0" },
+            )
+            .env("AGENT_EXIT_CODE", agent_exit.to_string())
             .env("AMPLIHACK_RECIPE_RUN_ID", "docker-step-3457")
-            .env("AMPLIHACK_RECIPE_LOG", &log);
+            .env("AMPLIHACK_RUN_GUIDANCE_DIRS", &guidance);
         let output = fixture.guide.run_with_stdin(command, None);
-        assert_eq!(output.status.code(), Some(exit_code), "{}", show(&output));
+        assert_eq!(
+            output.status.code(),
+            Some(expected_exit),
+            "{}",
+            show(&output)
+        );
+        let captures = fixture.captures();
+        if pre_spawn_failure {
+            assert!(captures.is_empty());
+            assert!(!log.exists());
+            continue;
+        }
+        assert_eq!(captures.len(), 1, "{}", show(&output));
+        let step = fs::read_to_string(captures[0].join("step-id")).unwrap();
+        assert!(step.starts_with("docker-step-3457-"), "{step:?}");
         let notice =
             fs::read_to_string(log).unwrap_or_else(|error| panic!("{error}: {}", show(&output)));
         assert_eq!(notice.lines().count(), 1, "{notice}");
-        for identifier in [agent, "docker-step-3457", "SessionStart", "PostToolUse"] {
+        for identifier in [agent, step.trim_end(), "SessionStart", "PostToolUse"] {
             assert!(notice.contains(identifier), "{notice}");
         }
         assert!(!notice.contains("Notification"), "{notice}");
-        let args = fs::read_to_string(&docker_record).unwrap();
-        assert!(!args.contains("AMPLIHACK_RECIPE_LOG"), "{args}");
-        assert!(!args.contains(SETTING), "{args}");
+        assert!(!captures[0].join("events").exists());
+        fs::remove_dir_all(&captures[0]).unwrap();
+        let args = fs::read_to_string(&docker.run_record).unwrap();
+        assert!(!args.contains("AMPLIHACK_RECIPE_LOG="), "{args}");
+        assert!(!args.contains(fixture.source.to_str().unwrap()), "{args}");
     }
 }
 
@@ -658,6 +744,114 @@ fn extra_hooks_keep_explicit_claude_settings() {
 }
 
 #[test]
+fn repeated_claude_settings_keep_all_sources_and_apply_later_overrides() {
+    let fixture = Fixture::new();
+    fixture.write(&json!({"hooks": {"PostToolUse": [{"hooks": [handler(POST)]}]}}));
+    private_file(
+        &fixture.guide.root.join("caller.json"),
+        json!({
+            "env": {"FILE_ONLY": "kept", "ORDER": "file"},
+            "permissions": {"allow": ["Read"]},
+            "hooks": {"SessionStart": [{"hooks": [handler(START)]}]}
+        })
+        .to_string(),
+    );
+    let inline = json!({
+        "env": {"INLINE_ONLY": "kept", "ORDER": "inline"},
+        "permissions": {"allow": ["Glob"]},
+        "hooks": {"SessionStart": [{"hooks": [handler("printf '%s\\n' inline >> \"$HOOK_RECORD\"")]}]}
+    });
+    let inline_arg = format!("--settings={inline}");
+    let mut command = fixture.command(&["claude", "-p", "direct"]);
+    command
+        .args(["--settings", "caller.json", &inline_arg])
+        .current_dir(&fixture.guide.root)
+        .env(SETTING, &fixture.source);
+    let output = fixture.guide.run_with_stdin(command, None);
+    assert!(output.status.success(), "{}", show(&output));
+    let captures = fixture.captures();
+    assert_eq!(captures.len(), 1);
+    let capture = &captures[0];
+    let settings: Value =
+        serde_json::from_slice(&fs::read(capture.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(
+        settings["env"],
+        json!({"FILE_ONLY": "kept", "INLINE_ONLY": "kept", "ORDER": "inline"})
+    );
+    assert_eq!(settings["permissions"]["allow"], json!(["Read", "Glob"]));
+    assert_eq!(
+        fs::read_to_string(capture.join("events")).unwrap(),
+        "start\ninline\npost\n"
+    );
+}
+
+#[test]
+fn command_deduplication_preserves_exec_arguments_and_shell_form() {
+    let fixture = Fixture::new();
+    write_executable(
+        &fixture.guide.tools.join("fixture-hook"),
+        r#"#!/bin/sh
+printf '%s\n' "${1:-without-args}" >> "$HOOK_RECORD"
+"#,
+        0o700,
+    );
+    let first = json!({"type": "command", "command": "fixture-hook", "args": ["first value"]});
+    let second = json!({"type": "command", "command": "fixture-hook", "args": ["second value"]});
+    let no_args = json!({"type": "command", "command": "fixture-hook", "args": []});
+    let shell = handler("fixture-hook");
+    let caller = json!({"hooks": {"PostToolUse": [{"matcher": "Bash", "hooks": [first]}]}});
+    fixture.write(&json!({"hooks": {"PostToolUse": [{
+        "matcher": "Bash", "hooks": [first, second, no_args, shell, second]
+    }]}}));
+    let mut command = fixture.command(&["claude", "-p", "direct"]);
+    command
+        .args(["--settings", &caller.to_string()])
+        .env(SETTING, &fixture.source);
+    let output = fixture.guide.run_with_stdin(command, None);
+    assert!(output.status.success(), "{}", show(&output));
+    let captures = fixture.captures();
+    assert_eq!(captures.len(), 1);
+    let capture = &captures[0];
+    let settings: Value =
+        serde_json::from_slice(&fs::read(capture.join("settings.json")).unwrap()).unwrap();
+    let handlers: Vec<_> = groups(&settings, "PostToolUse")
+        .into_iter()
+        .filter(|group| group["matcher"] == "Bash")
+        .flat_map(|group| group["hooks"].as_array().unwrap().clone())
+        .collect();
+    assert_eq!(handlers, [first, second, no_args, shell]);
+    assert_eq!(
+        fs::read_to_string(capture.join("events")).unwrap(),
+        "first value\nsecond value\nwithout-args\nwithout-args\n"
+    );
+}
+
+#[test]
+fn claude_safe_mode_with_extra_hooks_reports_a_conflict_before_spawn() {
+    let fixture = Fixture::new();
+    fixture.write(&json!({"hooks": {"PostToolUse": [{"hooks": [handler(POST)]}]}}));
+    let mut command = fixture.command(&["claude", "-p", "direct", "--safe-mode"]);
+    command.env(SETTING, &fixture.source);
+    let output = fixture.guide.run_with_stdin(command, None);
+    assert!(!output.status.success(), "{}", show(&output));
+    let diagnostic = stderr(&output);
+    assert!(diagnostic.contains("--safe-mode"), "{diagnostic}");
+    assert!(
+        diagnostic.contains(fixture.source.to_str().unwrap()),
+        "{diagnostic}"
+    );
+    assert!(fixture.captures().is_empty());
+
+    let command = fixture.command(&["claude", "-p", "direct", "--safe-mode"]);
+    let output = fixture.guide.run_with_stdin(command, None);
+    assert!(output.status.success(), "{}", show(&output));
+    let captures = fixture.captures();
+    assert_eq!(captures.len(), 1);
+    let argv = fs::read_to_string(captures[0].join("argv")).unwrap();
+    assert!(argv.split('\0').any(|arg| arg == "--safe-mode"));
+}
+
+#[test]
 fn unset_extra_hooks_preserve_exit_status_and_session_after_pre_spawn_signal() {
     let fixture = Fixture::new();
     let fifo = fixture.guide.root.join("launch-stamp");
@@ -759,22 +953,7 @@ fn foreground_recipe_records_codex_and_copilot_omissions() {
     for (agent, refuse_append) in [("codex", false), ("copilot", false), ("codex", true)] {
         let fixture = Fixture::new();
         write_executable(&fixture.guide.tools.join("codex"), CODEX, 0o700);
-        write_executable(
-            &fixture.guide.tools.join("copilot"),
-            r#"#!/bin/sh
-set -eu
-if [ "$1" = --version ]; then
-  printf '%s\n' '0.0.440'
-  exit 0
-fi
-rec="$AMPLIHACK_3457_RECORD_DIR/$$"
-mkdir "$rec"
-printf '%s\n' "$AMPLIHACK_GUIDANCE_STEP_ID" > "$rec/step-id"
-printf '%s\0' "$@" > "$rec/argv"
-printf '%s\n' done
-"#,
-            0o700,
-        );
+        write_executable(&fixture.guide.tools.join("copilot"), COPILOT, 0o700);
         fixture.write(&json!({"hooks": {
             "SessionStart": [{"hooks": [handler("touch omitted-start-hook")]}],
             "Notification": [{"hooks": [handler("touch omitted-notification-hook")]}]

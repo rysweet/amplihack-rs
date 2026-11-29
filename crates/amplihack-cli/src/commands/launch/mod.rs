@@ -395,30 +395,15 @@ fn run_launch_core(
             checkout_repo.as_deref(),
             &extra_args,
         );
-        let step = crate::run_guidance::step::step_id_for_launch();
-        let extra_hooks = hook_settings::ExtraHooks::from_env(step.as_deref())?;
+        let extra_hooks = hook_settings::ExtraHooks::from_env(None)?;
         let docker_hooks = extra_hooks
             .as_ref()
-            .filter(|_| tool == "claude")
             .map(hook_settings::ExtraHooks::stage_for_docker)
             .transpose()?;
         let exit_code = DockerManager::default().run_command(
             &docker_args,
             &current_dir,
             docker_hooks.as_ref().map(tempfile::NamedTempFile::path),
-            || {
-                // The host knows what was omitted even with an older image.
-                if tool != "claude"
-                    && let Some(hooks) = &extra_hooks
-                {
-                    let label = step_label(tool, &extra_args);
-                    hook_settings::report_omissions(
-                        tool,
-                        step.as_deref().unwrap_or(&label.step_run_id),
-                        &hooks.events_with_handlers().collect::<Vec<_>>(),
-                    );
-                }
-            },
         )?;
         // Issue #1811: return the code rather than exit here, so the caller's
         // governor slot guard is dropped and releases its slot first.

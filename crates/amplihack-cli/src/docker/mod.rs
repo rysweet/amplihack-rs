@@ -15,7 +15,7 @@ pub(crate) const DEFAULT_IMAGE_NAME: &str = "amplihack:latest";
 pub(crate) const LITELLM_ROUTING_LABEL: &str = "org.amplihack.litellm-routing";
 pub(crate) const LITELLM_ROUTING_REVISION: &str = "2";
 pub(super) const EXTRA_HOOKS_LABEL: &str = "org.amplihack.extra-launch-hooks";
-pub(super) const EXTRA_HOOKS_REVISION: &str = "1";
+pub(super) const EXTRA_HOOKS_REVISION: &str = "2";
 pub(crate) const VERSION_LABEL: &str = "org.amplihack.version";
 const DOCKER_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -125,6 +125,29 @@ impl DockerDetector {
 
     pub(super) fn image_supports_extra_hooks(self, image_name: &str) -> bool {
         self.image_supports(image_name, EXTRA_HOOKS_LABEL, EXTRA_HOOKS_REVISION)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn image_platform(self, image_name: &str) -> anyhow::Result<String> {
+        use anyhow::Context;
+
+        let mut command = docker_setup_command();
+        command
+            .args([
+                "image",
+                "inspect",
+                "--format",
+                "{{.Os}}/{{.Architecture}}",
+                image_name,
+            ])
+            .stdin(Stdio::null());
+        let output = run_output_with_timeout(command, DOCKER_PROBE_TIMEOUT)
+            .context("failed to inspect the platform of the cached Docker image")?;
+        anyhow::ensure!(
+            output.status.success(),
+            "could not determine the platform of Docker image {image_name}"
+        );
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
     }
 
     fn image_supports(self, image_name: &str, label: &str, revision: &str) -> bool {
@@ -355,7 +378,7 @@ mod tests {
         }
 
         let manager = DockerManager::new_for_tests(temp.path().to_path_buf());
-        let result = manager.run_command(&["launch".to_string()], temp.path(), None, || {});
+        let result = manager.run_command(&["launch".to_string()], temp.path(), None);
 
         for (name, value) in names.into_iter().zip(previous) {
             match value {

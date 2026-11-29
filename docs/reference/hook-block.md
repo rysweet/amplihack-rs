@@ -330,8 +330,11 @@ Docker launches validate the file on the host and mount a read-only copy
 of its hooks inside the container.
 
 Claude launches append the extra command hooks after amplihack's hooks for
-each event and keep the first occurrence of each command under the exact same
-matcher. An omitted matcher, an empty matcher, and `"*"` are distinct.
+each event and keep the first occurrence of each command invocation under
+the exact same matcher. The invocation includes the shell for shell-form
+hooks and the argument list for exec-form hooks. An empty argument list
+still selects exec form. An omitted matcher, an empty matcher, and `"*"`
+are distinct.
 The `if` field is supported on `PreToolUse`, `PostToolUse`,
 `PostToolUseFailure`, `PermissionRequest`, `PermissionDenied`, and
 `PreSkillShellCommand`. On other events, the launcher reports the file and
@@ -339,19 +342,26 @@ event and stops the launch.
 Amplihack creates a private settings file for that launch and
 removes it when the launch ends. With the setting unset, launches continue
 to use the shared settings file.
-If the caller also passes `--settings`, the private file retains the caller's
-settings and adds the hooks. A file passed to `--settings` must meet the
-same ownership and write-permission requirements when the two are combined.
+If the caller also passes `--settings`, the private file combines each file
+or inline object in argument order and adds the hooks. Later scalar values
+take precedence, and hook groups and most settings lists accumulate. A file
+passed to `--settings` must meet the same ownership and write-permission
+requirements when the settings are combined. If the caller passes
+`--safe-mode` with extra command hooks configured, amplihack reports the
+conflict before starting Claude.
 
 Codex and Copilot steps launch without the extra hooks. The recipe log names
 each affected step and its omitted events once.
 Foreground runs write it to `recipe.log` in the run directory, and detached
 runs append it to the detached session log. If the append fails, the
 recipe reports the write error and the original notice in its run output.
-For Docker launches of Codex and Copilot, the host records the omitted events
-when the container command exits. Docker launches of Claude with extra hooks
-require an image that declares support for them. Amplihack rebuilds an
-incompatible cached image before launching Claude.
+For Docker launches of Codex and Copilot, the launcher inside the container
+records the omitted events after spawning the agent, using the agent's step
+ID. The host relays that notice to the run log when the container command
+returns. Docker launches with extra hooks configured require a compatible
+image. When upgrading a cached image with a local binary, amplihack checks
+that the launcher and image target the same Linux architecture and verifies
+that the launcher runs inside the image before tagging it.
 Detached recipes require the configured file path to be UTF-8 and report an
 unsupported path before starting the tmux session.
 The guidance check continues to use amplihack's own hooks.

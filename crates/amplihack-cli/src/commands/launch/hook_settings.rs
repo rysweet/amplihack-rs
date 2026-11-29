@@ -151,6 +151,14 @@ pub(super) fn prepare_with(i: &Inputs<'_>) -> Inject {
         return Inject::Skip("LiteLLM proxy in use");
     }
     let extra = i.extra_hooks.filter(|extra| extra.has_handlers());
+    if extra.is_some()
+        && i.extra_args
+            .iter()
+            .take_while(|arg| arg.as_str() != "--")
+            .any(|arg| arg == "--safe-mode")
+    {
+        return Inject::Skip("Claude --safe-mode disables custom hooks");
+    }
     if extra.is_none() && user_passed_settings(i.extra_args) {
         eprintln!(
             "amplihack: you passed --settings, so amplihack does not add its hooks settings \
@@ -458,7 +466,7 @@ pub(super) fn report_omissions(agent: &str, step: &str, events: &[&str]) {
     }
 }
 
-fn append_launch_notice(line: &str) {
+pub(crate) fn append_launch_notice(line: &str) {
     use crate::commands::profile::limit_wait::{
         RECIPE_LOG_ENV, RECIPE_LOG_RELAY_ENV, append_recipe_log,
     };
@@ -609,12 +617,16 @@ fn scoped_settings(
     extra: &ExtraHooks,
 ) -> Result<(Value, Option<Vec<String>>), String> {
     let (mut settings, args) = if user_passed_settings(inputs.extra_args) {
-        let (source, args) = separate_settings_arg(inputs.extra_args)?;
-        let settings = if source.trim_start().starts_with('{') {
-            parse_settings(source.as_bytes(), "inline --settings")?
-        } else {
-            read_settings(&inputs.execution_dir.join(source), "--settings file")?
-        };
+        let (sources, args) = separate_settings_args(inputs.extra_args)?;
+        let mut settings = Map::new();
+        for source in sources {
+            let layer = if source.trim_start().starts_with('{') {
+                parse_settings(source.as_bytes(), "inline --settings")?
+            } else {
+                read_settings(&inputs.execution_dir.join(source), "--settings file")?
+            };
+            merge_settings(&mut settings, layer, true);
+        }
         (settings, Some(args))
     } else {
         (Map::new(), None)
@@ -646,8 +658,8 @@ fn scoped_settings(
     Ok((Value::Object(settings), args))
 }
 
-fn separate_settings_arg(args: &[String]) -> Result<(&str, Vec<String>), String> {
-    let mut source = None;
+fn separate_settings_args(args: &[String]) -> Result<(Vec<&str>, Vec<String>), String> {
+    let mut sources = Vec::new();
     let mut remaining = Vec::new();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -656,24 +668,46 @@ fn separate_settings_arg(args: &[String]) -> Result<(&str, Vec<String>), String>
             remaining.extend(args.cloned());
             break;
         }
-        if arg == "--settings" {
-            source = args
-                .next()
+        let source = if arg == "--settings" {
+            args.next()
                 .map(String::as_str)
-                .filter(|value| !value.starts_with("--"));
-            if source.is_none() {
-                break;
-            }
+                .filter(|value| !value.starts_with("--"))
         } else if let Some(value) = arg.strip_prefix("--settings=") {
-            source = Some(value);
+            Some(value)
         } else {
             remaining.push(arg.clone());
+            continue;
+        };
+        sources.push(
+            source
+                .filter(|source| !source.is_empty())
+                .ok_or_else(|| "--settings needs a JSON object or a file path".to_owned())?,
+        );
+    }
+    Ok((sources, remaining))
+}
+
+// The launcher combines CLI sources in argument order, using Claude's
+// settings-layer rules for scalars, objects and lists.
+// https://code.claude.com/docs/en/settings#lists-merge-instead-of-overriding
+fn merge_settings(target: &mut Map<String, Value>, layer: Map<String, Value>, top_level: bool) {
+    for (key, value) in layer {
+        let current = target.entry(&key).or_insert(Value::Null);
+        match (current, value) {
+            (Value::Object(current), Value::Object(layer))
+                if top_level && key == "modelSettings" =>
+            {
+                current.extend(layer);
+            }
+            (Value::Object(current), Value::Object(layer)) => merge_settings(current, layer, false),
+            (Value::Array(current), Value::Array(layer))
+                if !top_level || !matches!(key.as_str(), "fallbackModel" | "modelPicker") =>
+            {
+                current.extend(layer);
+            }
+            (current, value) => *current = value,
         }
     }
-    let source = source
-        .filter(|source| !source.is_empty())
-        .ok_or_else(|| "--settings needs a JSON object or a file path".to_owned())?;
-    Ok((source, remaining))
 }
 
 fn event_groups<'a>(events: &'a mut Map<String, Value>, event: &str) -> &'a mut Vec<Value> {
@@ -684,28 +718,48 @@ fn event_groups<'a>(events: &'a mut Map<String, Value>, event: &str) -> &'a mut 
         .expect("hook event is an array")
 }
 
-/// Event is implicit in the set. The first command under each matcher wins.
-type HookIdentity = (Option<String>, String);
+/// Event is implicit in the set. An explicit argument list, even an empty
+/// one, selects direct execution instead of a shell.
+#[derive(Eq, Hash, PartialEq)]
+struct HookIdentity {
+    matcher: Option<String>,
+    command: String,
+    args: Option<Value>,
+    shell: Option<String>,
+}
 
-fn claude_matcher(group: &Value) -> Option<String> {
-    group["matcher"].as_str().map(str::to_owned)
+fn command_identity(matcher: Option<&str>, handler: &Value) -> Option<HookIdentity> {
+    if handler["type"] != "command" {
+        return None;
+    }
+    let args = handler.get("args").cloned();
+    let shell = if args.is_none() {
+        handler["shell"].as_str().map(str::to_owned)
+    } else {
+        None
+    };
+    Some(HookIdentity {
+        matcher: matcher.map(str::to_owned),
+        command: handler["command"].as_str()?.to_owned(),
+        args,
+        shell,
+    })
 }
 
 fn unique_groups(groups: &Value, seen: &mut HashSet<HookIdentity>) -> Vec<Value> {
     let groups = groups.as_array().expect("validated hook event is an array");
     let mut unique = Vec::new();
     for group in groups {
-        let matcher = claude_matcher(group);
-        let mut group = group.clone();
-        let handlers = group["hooks"]
+        let matcher = group["matcher"].as_str();
+        let mut filtered = group.clone();
+        let handlers = filtered["hooks"]
             .as_array_mut()
             .expect("validated command array");
         handlers.retain(|handler| {
-            let command = handler["command"].as_str().expect("validated command");
-            seen.insert((matcher.clone(), command.to_owned()))
+            seen.insert(command_identity(matcher, handler).expect("validated command"))
         });
         if !handlers.is_empty() {
-            unique.push(group);
+            unique.push(filtered);
         }
     }
     unique
@@ -713,13 +767,11 @@ fn unique_groups(groups: &Value, seen: &mut HashSet<HookIdentity>) -> Vec<Value>
 
 fn commands_in(groups: &[Value]) -> impl Iterator<Item = HookIdentity> {
     groups.iter().flat_map(|group| {
-        let matcher = claude_matcher(group);
+        let matcher = group["matcher"].as_str();
         group["hooks"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|handler| handler["type"] == "command")
-            .filter_map(|handler| handler["command"].as_str())
-            .map(move |command| (matcher.clone(), command.to_owned()))
+            .filter_map(move |handler| command_identity(matcher, handler))
     })
 }
