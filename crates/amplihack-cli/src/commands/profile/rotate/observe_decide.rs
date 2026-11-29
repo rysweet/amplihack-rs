@@ -228,6 +228,15 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     ) {
         seen.failed_probe_use = evidence;
     }
+    // Issue #3489: a swap decided on the outlook that a failed live re-read's
+    // high-use evidence gave ends its line with that evidence. The outlook
+    // stands for the whole cycle, so the target gate's and the
+    // revalidation's decisions keep it.
+    if matches!(decision, Decision::Swap { .. })
+        && let Some(e) = outlook.and_then(|o| o.evidence.clone())
+    {
+        seen.failed_probe_use = Some(e);
+    }
     // Issue #2820: a live plan login with a standing block may be left for
     // a target with a recent reading that could not be read again.
     seen.live_blocked = live_name

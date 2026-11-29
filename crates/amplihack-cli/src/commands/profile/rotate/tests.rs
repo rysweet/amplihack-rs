@@ -53,6 +53,8 @@ mod tests_issue_3301_reading;
 mod tests_issue_3458;
 #[path = "tests_issue_3488.rs"]
 mod tests_issue_3488;
+#[path = "tests_issue_3489.rs"]
+mod tests_issue_3489;
 #[path = "tests_issue_3494_cycle.rs"]
 mod tests_issue_3494_cycle;
 #[path = "tests_ledger.rs"]

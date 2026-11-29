@@ -317,8 +317,9 @@ pub fn annotate(seen: &Seen, name: &ProfileName, shown: &mut Shown) {
 /// The whole `swap` line (F8): the target figures of [`swap_target`] and
 /// the shared `swap` text. A cycle emits it as it stands and `--dry-run`
 /// prefixes it with `would `, so the two cannot drift apart. A swap is made
-/// on a fresh reading (issue #3105). A failed-probe swap during the hold
-/// also logs the high-use evidence. Issue
+/// on a fresh reading (issue #3105). A failed-probe swap during the hold,
+/// and a swap after a failed live re-read (issue #3489), also log the
+/// high-use evidence. Issue
 /// #2820: a move off a live login with a standing block onto a target
 /// accepted without a fresh reading ends with the [`unconfirmed`] suffix
 /// and which block the live login has and until when.
