@@ -41,9 +41,9 @@ use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::PathBuf;
 
-const CREDS: &str = ".credentials.json";
+pub(super) const CREDS: &str = ".credentials.json";
 const KEY: &str = "api-key";
-const WORK: &str = "work";
+pub(super) const WORK: &str = "work";
 
 const MOVED: &str = "moved ~/.claude onto API key profile api-key (billed per token)";
 const REASON_HEAD: &str =
@@ -54,7 +54,7 @@ const REFUSED: &str = "key_check_refused api-key: fake failure";
 const ALERT: &str =
     "ALERT: API key profile api-key failed its login check (fake failure); not moving onto it";
 
-fn n(s: &str) -> ProfileName {
+pub(super) fn n(s: &str) -> ProfileName {
     ProfileName::parse(s).unwrap()
 }
 
@@ -67,14 +67,14 @@ fn dir700(p: &std::path::Path) {
     fs::set_permissions(p, fs::Permissions::from_mode(0o700)).unwrap();
 }
 
-struct Fx {
+pub(super) struct Fx {
     _tmp: tempfile::TempDir,
     home: PathBuf,
-    root: PathBuf,
-    store: ProfileStore,
-    rs: RotateState,
+    pub(super) root: PathBuf,
+    pub(super) store: ProfileStore,
+    pub(super) rs: RotateState,
     /// `work`'s OAuth login, live in `~/.claude`.
-    live: u64,
+    pub(super) live: u64,
     /// `api-key`'s `{}` login file.
     key: u64,
 }
@@ -134,7 +134,7 @@ fn fx() -> Fx {
 }
 
 impl Fx {
-    fn ctx(&self, check: super::key_check::KeyCheckFn) -> Ctx {
+    pub(super) fn ctx(&self, check: super::key_check::KeyCheckFn) -> Ctx {
         let s = settings::resolve(&super::TuneFlags::default(), None, &|_| None).unwrap();
         let mut ctx = Ctx::new(self.store.clone(), self.home.clone(), s);
         ctx.scan = |_| Liveness::Known(BTreeSet::new());
@@ -143,7 +143,7 @@ impl Fx {
         ctx
     }
 
-    fn logged(&self) -> Vec<String> {
+    pub(super) fn logged(&self) -> Vec<String> {
         fs::read_to_string(&self.rs.log)
             .unwrap_or_default()
             .lines()
@@ -151,7 +151,7 @@ impl Fx {
             .collect()
     }
 
-    fn home_login(&self) -> Option<u64> {
+    pub(super) fn home_login(&self) -> Option<u64> {
         ino_at(&self.home.join(".claude").join(CREDS))
     }
 
@@ -727,11 +727,11 @@ fn a_failing_check_never_puts_a_key_value_in_the_log_or_ledger() {
 
 // --- A move onto a credit profile (D4) ------------------------------------------------
 
-const CREDITS: &str = "team-credits";
+pub(super) const CREDITS: &str = "team-credits";
 
 /// The fixture with `team-credits`, an OAuth credit profile, marked at
 /// tier 2 ahead of the API key.
-fn fx_credits() -> Fx {
+pub(super) fn fx_credits() -> Fx {
     let f = fx();
     f.store.add(&n(CREDITS)).unwrap();
     private(
