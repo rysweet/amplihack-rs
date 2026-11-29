@@ -345,7 +345,7 @@ mod tests {
         }
 
         let manager = DockerManager::new_for_tests(temp.path().to_path_buf());
-        let result = manager.run_command(&["launch".to_string()], temp.path(), None);
+        let result = manager.run_command(&["launch".to_string()], temp.path(), None, || {});
 
         for (name, value) in names.into_iter().zip(previous) {
             match value {

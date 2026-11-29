@@ -347,6 +347,31 @@ fn invalid_files_stop_before_claude_starts() {
 }
 
 #[test]
+fn conditional_hooks_require_a_supported_claude_event() {
+    let fixture = Fixture::new();
+    let conditional =
+        json!({"type": "command", "command": "echo conditional", "if": "Bash(git *)"});
+    let group = json!({"hooks": [conditional]});
+    fixture.write(&json!({"hooks": {"SessionStart": [group]}}));
+
+    let output = fixture.launch(&fixture.source);
+    assert!(!output.status.success(), "{}", show(&output));
+    let diagnostic = stderr(&output);
+    assert!(diagnostic.contains(fixture.source.to_str().unwrap()));
+    assert!(diagnostic.contains("SessionStart"), "{diagnostic}");
+    assert!(fixture.captures().is_empty());
+
+    fixture.write(&json!({"hooks": {"PostToolUse": [group]}}));
+    let output = fixture.launch(&fixture.source);
+    assert!(output.status.success(), "{}", show(&output));
+    let captures = fixture.captures();
+    assert_eq!(captures.len(), 1, "{}", show(&output));
+    let delivered =
+        serde_json::from_slice(&fs::read(captures[0].join("settings.json")).unwrap()).unwrap();
+    assert!(groups(&delivered, "PostToolUse").contains(&group));
+}
+
+#[test]
 fn docker_launch_validates_and_mounts_the_hook_settings_from_the_host() {
     let fixture = Fixture::new();
     let docker_record = fixture.guide.root.join("docker-run");
@@ -448,6 +473,60 @@ fi
         notice.contains("docked") && notice.contains("Notification"),
         "{notice}"
     );
+}
+
+#[test]
+fn successful_docker_step_records_omitted_events_when_the_relay_cannot_be_created() {
+    let fixture = Fixture::new();
+    fixture.write(&json!({"hooks": {
+        "SessionStart": [{"hooks": [handler(START)]}],
+        "PostToolUse": [{"hooks": [handler(POST)]}],
+        "Notification": [{"hooks": []}]
+    }}));
+    write_executable(&fixture.guide.tools.join("codex"), CODEX, 0o700);
+    write_executable(
+        &fixture.guide.tools.join("docker"),
+        r#"#!/bin/sh
+set -eu
+case "$1" in
+  info) exit 0 ;;
+  images)
+    # The hook snapshot already exists. Make TMPDIR unavailable only while
+    # the launcher tries to create the relay, regardless of the test user's UID.
+    mv "$TMPDIR" "$TMPDIR.saved"
+    printf '%s\n' fixture-image
+    ;;
+  run)
+    mv "$TMPDIR.saved" "$TMPDIR"
+    printf '%s\n' "$@" > "$DOCKER_RECORD"
+    ;;
+  *) exit 1 ;;
+esac
+"#,
+        0o700,
+    );
+    let tmp = fixture.guide.root.join("docker-tmp");
+    fs::create_dir(&tmp).unwrap();
+    let docker_record = fixture.guide.root.join("docker-run");
+    let log = fixture.guide.root.join("host-recipe.log");
+    let mut command = fixture.command(&["codex", "--docker", "--", "exec", "-"]);
+    command
+        .env(SETTING, &fixture.source)
+        .env("TMPDIR", &tmp)
+        .env("DOCKER_RECORD", &docker_record)
+        .env("AMPLIHACK_RECIPE_RUN_ID", "docker-step-3457")
+        .env("AMPLIHACK_RECIPE_LOG", &log);
+    let output = fixture.guide.run_with_stdin(command, None);
+    assert!(output.status.success(), "{}", show(&output));
+    let args = fs::read_to_string(docker_record).unwrap();
+    assert!(!args.contains("AMPLIHACK_RECIPE_LOG"), "{args}");
+    let notice =
+        fs::read_to_string(log).unwrap_or_else(|error| panic!("{error}: {}", show(&output)));
+    assert_eq!(notice.lines().count(), 1, "{notice}");
+    for identifier in ["codex", "docker-step-3457", "SessionStart", "PostToolUse"] {
+        assert!(notice.contains(identifier), "{notice}");
+    }
+    assert!(!notice.contains("Notification"), "{notice}");
 }
 
 #[test]

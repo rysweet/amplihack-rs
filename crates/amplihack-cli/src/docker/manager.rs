@@ -74,6 +74,7 @@ impl DockerManager {
         amplihack_args: &[String],
         cwd: &Path,
         extra_hooks: Option<&Path>,
+        report_unrelayed_omissions: impl FnOnce(),
     ) -> Result<i32> {
         validate_docker_gateway_env()?;
         let extra_hooks = extra_hooks
@@ -104,7 +105,8 @@ impl DockerManager {
         // append notices to a private file dedicated to this Docker launch.
         let has_log =
             env::var_os(RECIPE_LOG_ENV).is_some() || env::var_os(RECIPE_LOG_RELAY_ENV).is_some();
-        let omissions = if extra_hooks.is_some() && has_log {
+        let needs_relay = extra_hooks.is_some() && has_log;
+        let omissions = if needs_relay {
             match tempfile::NamedTempFile::new() {
                 Ok(file) => Some(file),
                 Err(error) => {
@@ -141,6 +143,8 @@ impl DockerManager {
                     }
                 }
             }
+        } else if needs_relay && status.as_ref().is_ok_and(|status| status.success()) {
+            report_unrelayed_omissions();
         }
         let status = status.context("failed to execute docker run")?;
         Ok(status.code().unwrap_or(1))

@@ -332,6 +332,10 @@ of its hooks inside the container.
 Claude launches append the extra command hooks after amplihack's hooks for
 each event and keep the first occurrence of each command under the exact same
 matcher. An omitted matcher, an empty matcher, and `"*"` are distinct.
+The `if` field is supported on `PreToolUse`, `PostToolUse`,
+`PostToolUseFailure`, `PermissionRequest`, `PermissionDenied`, and
+`PreSkillShellCommand`. On other events, the launcher reports the file and
+event and stops the launch.
 Amplihack creates a private settings file for that launch and
 removes it when the launch ends. With the setting unset, launches continue
 to use the shared settings file.
@@ -345,6 +349,8 @@ Foreground runs write it to `recipe.log` in the run directory, and detached
 runs append it to the detached session log. If the append fails, the
 recipe reports the write error and the original notice in its run output.
 For Docker launches, the host records the notices when the container exits.
+If the Docker log relay cannot be created, the host records the omitted
+events for successful launches of agents that cannot use the extra hooks.
 The guidance check continues to use amplihack's own hooks.
 
 ### When the file is not used

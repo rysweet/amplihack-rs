@@ -435,23 +435,18 @@ impl ExtraHooks {
                 .then_some(event.as_str())
         })
     }
-}
 
-/// Snapshot the validated hooks for a read-only Docker bind mount. The
-/// container reads the same hooks even if the original path changes.
-pub(super) fn stage_for_docker(
-    step: Option<&str>,
-) -> anyhow::Result<Option<tempfile::NamedTempFile>> {
-    use anyhow::Context;
+    /// Snapshot the validated hooks for a read-only Docker bind mount. The
+    /// container reads the same hooks even if the original path changes.
+    pub(super) fn stage_for_docker(&self) -> anyhow::Result<tempfile::NamedTempFile> {
+        use anyhow::Context;
 
-    let Some(extra) = ExtraHooks::from_env(step)? else {
-        return Ok(None);
-    };
-    let mut file = tempfile::NamedTempFile::new().context("stage extra hooks for Docker")?;
-    serde_json::to_writer(&mut file, &serde_json::json!({"hooks": extra.events}))
-        .context("write extra hooks for Docker")?;
-    file.flush().context("flush extra hooks for Docker")?;
-    Ok(Some(file))
+        let mut file = tempfile::NamedTempFile::new().context("stage extra hooks for Docker")?;
+        serde_json::to_writer(&mut file, &serde_json::json!({"hooks": self.events}))
+            .context("write extra hooks for Docker")?;
+        file.flush().context("flush extra hooks for Docker")?;
+        Ok(file)
+    }
 }
 
 pub(super) fn report_omissions(agent: &str, step: &str, events: &[&str]) {
@@ -528,11 +523,26 @@ fn validate_hooks(value: &Value, path: &Path) -> Result<Map<String, Value>, Stri
                         "{event} contains an invalid command handler"
                     )));
                 }
+                if handler.get("if").is_some()
+                    && !CLAUDE_CONDITIONAL_EVENTS.contains(&event.as_str())
+                {
+                    return Err(invalid(&format!("{event} does not support the `if` field")));
+                }
             }
         }
     }
     Ok(events.clone())
 }
+
+// https://code.claude.com/docs/en/hooks#common-fields
+const CLAUDE_CONDITIONAL_EVENTS: &[&str] = &[
+    "PreToolUse",
+    "PostToolUse",
+    "PostToolUseFailure",
+    "PermissionRequest",
+    "PermissionDenied",
+    "PreSkillShellCommand",
+];
 
 // Claude Code hook events.
 const CLAUDE_EVENTS: &[&str] = &[
