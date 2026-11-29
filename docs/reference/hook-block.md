@@ -348,9 +348,12 @@ each affected step and its omitted events once.
 Foreground runs write it to `recipe.log` in the run directory, and detached
 runs append it to the detached session log. If the append fails, the
 recipe reports the write error and the original notice in its run output.
-For Docker launches, the host records the notices when the container exits.
-If the Docker log relay cannot be created, the host records the omitted
-events for successful launches of agents that cannot use the extra hooks.
+For Docker launches of Codex and Copilot, the host records the omitted events
+when the container command exits. Docker launches of Claude with extra hooks
+require an image that declares support for them. Amplihack rebuilds an
+incompatible cached image before launching Claude.
+Detached recipes require the configured file path to be UTF-8 and report an
+unsupported path before starting the tmux session.
 The guidance check continues to use amplihack's own hooks.
 
 ### When the file is not used

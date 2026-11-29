@@ -458,8 +458,7 @@ pub(super) fn report_omissions(agent: &str, step: &str, events: &[&str]) {
     }
 }
 
-/// Append a notice from either a local launch or a Docker launch on the host.
-pub(crate) fn append_launch_notice(line: &str) {
+fn append_launch_notice(line: &str) {
     use crate::commands::profile::limit_wait::{
         RECIPE_LOG_ENV, RECIPE_LOG_RELAY_ENV, append_recipe_log,
     };

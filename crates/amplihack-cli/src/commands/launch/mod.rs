@@ -399,6 +399,7 @@ fn run_launch_core(
         let extra_hooks = hook_settings::ExtraHooks::from_env(step.as_deref())?;
         let docker_hooks = extra_hooks
             .as_ref()
+            .filter(|_| tool == "claude")
             .map(hook_settings::ExtraHooks::stage_for_docker)
             .transpose()?;
         let exit_code = DockerManager::default().run_command(
@@ -406,6 +407,7 @@ fn run_launch_core(
             &current_dir,
             docker_hooks.as_ref().map(tempfile::NamedTempFile::path),
             || {
+                // The host knows what was omitted even with an older image.
                 if tool != "claude"
                     && let Some(hooks) = &extra_hooks
                 {

@@ -42,6 +42,7 @@ use amplihack_utils::agent_binary::{
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
+use crate::commands::launch::hook_settings::EXTRA_HOOKS_FILE_ENV;
 use crate::user_config::safe::read_bounded;
 
 /// Variables the pane gets from tmux itself, kept from the pane's own
@@ -120,6 +121,14 @@ pub(crate) fn launch(request: Launch<'_>) -> Result<()> {
     // Issue #2778: read before anything else, while this process has a
     // single thread; the pane applies it to the run.
     let umask = current_umask();
+    // The detached spec stores the environment as JSON strings. Report the
+    // configured file before starting tmux if that format cannot represent it.
+    if let Some(path) = std::env::var_os(EXTRA_HOOKS_FILE_ENV) {
+        anyhow::ensure!(
+            path.to_str().is_some(),
+            "cannot start a detached recipe with extra hooks file {path:?}: {EXTRA_HOOKS_FILE_ENV} requires a UTF-8 path"
+        );
+    }
     let tmux_ok = Command::new("tmux")
         .arg("-V")
         .stdin(Stdio::null())

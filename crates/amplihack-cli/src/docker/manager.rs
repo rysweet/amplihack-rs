@@ -3,24 +3,23 @@
 use anyhow::{Context, Result};
 use std::env;
 use std::fs;
-use std::io::{BufRead, BufReader, IsTerminal};
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
 use super::{
-    DEFAULT_IMAGE_NAME, DockerDetector, LITELLM_ROUTING_LABEL, LITELLM_ROUTING_REVISION,
-    VERSION_LABEL, docker_setup_command,
+    DEFAULT_IMAGE_NAME, DockerDetector, EXTRA_HOOKS_LABEL, EXTRA_HOOKS_REVISION,
+    LITELLM_ROUTING_LABEL, LITELLM_ROUTING_REVISION, VERSION_LABEL, docker_setup_command,
     helpers::{forwarded_env_vars, is_secret_env_key},
 };
-use crate::commands::launch::hook_settings::{EXTRA_HOOKS_FILE_ENV, append_launch_notice};
+use crate::commands::launch::hook_settings::EXTRA_HOOKS_FILE_ENV;
 use crate::commands::profile::limit_wait::{RECIPE_LOG_ENV, RECIPE_LOG_RELAY_ENV};
 use crate::util::{run_with_timeout, run_with_timeout_described};
 
 const DOCKER_BUILD_TIMEOUT: Duration = Duration::from_secs(600);
 const DOCKER_RUN_TIMEOUT: Duration = Duration::from_secs(3600);
 const CONTAINER_HOOKS_FILE: &str = "/run/amplihack-extra-hooks.json";
-const CONTAINER_OMISSIONS_FILE: &str = "/run/amplihack-extra-hooks-omissions.log";
 
 fn workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -74,7 +73,7 @@ impl DockerManager {
         amplihack_args: &[String],
         cwd: &Path,
         extra_hooks: Option<&Path>,
-        report_unrelayed_omissions: impl FnOnce(),
+        report_omissions: impl FnOnce(),
     ) -> Result<i32> {
         validate_docker_gateway_env()?;
         let extra_hooks = extra_hooks
@@ -88,7 +87,7 @@ impl DockerManager {
             return Ok(1);
         }
 
-        if !self.build_image()? {
+        if !self.build_image(extra_hooks.is_some())? {
             eprintln!("Failed to build Docker image.");
             return Ok(1);
         }
@@ -100,30 +99,7 @@ impl DockerManager {
                 crate::VERSION
             );
         }
-
-        // Keep the actual recipe log on the host. The container can only
-        // append notices to a private file dedicated to this Docker launch.
-        let has_log =
-            env::var_os(RECIPE_LOG_ENV).is_some() || env::var_os(RECIPE_LOG_RELAY_ENV).is_some();
-        let needs_relay = extra_hooks.is_some() && has_log;
-        let omissions = if needs_relay {
-            match tempfile::NamedTempFile::new() {
-                Ok(file) => Some(file),
-                Err(error) => {
-                    eprintln!("amplihack: could not stage Docker recipe log relay ({error})");
-                    None
-                }
-            }
-        } else {
-            None
-        };
-        let run_args = self.build_run_args(
-            cwd,
-            amplihack_args,
-            env::vars_os(),
-            extra_hooks,
-            omissions.as_ref().map(tempfile::NamedTempFile::path),
-        );
+        let run_args = self.build_run_args(cwd, amplihack_args, env::vars_os(), extra_hooks);
         let mut command = Command::new("docker");
         command.args(&run_args);
         amplihack_utils::litellm_proxy::scrub_inference_environment(&mut command);
@@ -132,31 +108,25 @@ impl DockerManager {
                 .into_iter()
                 .filter(|(key, _)| is_secret_env_key(key)),
         );
-        let status = run_with_timeout_described(command, DOCKER_RUN_TIMEOUT, "docker run");
-        if let Some(file) = omissions {
-            for line in BufReader::new(file.as_file()).lines() {
-                match line {
-                    Ok(line) => append_launch_notice(&line),
-                    Err(error) => {
-                        eprintln!("amplihack: could not read Docker recipe log relay ({error})");
-                        break;
-                    }
-                }
-            }
-        } else if needs_relay && status.as_ref().is_ok_and(|status| status.success()) {
-            report_unrelayed_omissions();
+        let status = run_with_timeout_described(command, DOCKER_RUN_TIMEOUT, "docker run")
+            .context("failed to execute docker run")?;
+        // Docker reserves 125–127 for failures to run the container command.
+        // Other exit codes are the command's, including agent failures.
+        if status.code().is_some_and(|code| !matches!(code, 125..=127)) {
+            report_omissions();
         }
-        let status = status.context("failed to execute docker run")?;
         Ok(status.code().unwrap_or(1))
     }
 
-    fn build_image(&self) -> Result<bool> {
+    fn build_image(&self, extra_hooks_required: bool) -> Result<bool> {
         let image_exists = self.detector.check_image_exists(self.image_name);
         let routing_requested = amplihack_utils::litellm_proxy::proxy_requested();
         let routing_compatible = image_exists
             && routing_requested
             && self.detector.image_supports_litellm(self.image_name);
-        if existing_image_is_usable(image_exists, routing_requested, routing_compatible) {
+        if existing_image_is_usable(image_exists, routing_requested, routing_compatible)
+            && (!extra_hooks_required || self.detector.image_supports_extra_hooks(self.image_name))
+        {
             return Ok(true);
         }
         if image_exists {
@@ -187,6 +157,12 @@ impl DockerManager {
         if !status.success() {
             eprintln!("Docker build failed.");
             return Ok(false);
+        }
+        if extra_hooks_required && !self.detector.image_supports_extra_hooks(self.image_name) {
+            anyhow::bail!(
+                "the Docker image does not declare extra launch hooks support for amplihack {}; provide a compatible image or launch Claude outside Docker",
+                crate::VERSION
+            );
         }
 
         println!("Successfully built Docker image: {}", self.image_name);
@@ -223,6 +199,8 @@ impl DockerManager {
             "--label".to_string(),
             format!("{LITELLM_ROUTING_LABEL}={LITELLM_ROUTING_REVISION}"),
             "--label".to_string(),
+            format!("{EXTRA_HOOKS_LABEL}={EXTRA_HOOKS_REVISION}"),
+            "--label".to_string(),
             format!("{VERSION_LABEL}={}", crate::VERSION),
             "-f".to_string(),
             dockerfile.display().to_string(),
@@ -236,7 +214,6 @@ impl DockerManager {
         amplihack_args: &[String],
         env_vars: I,
         extra_hooks: Option<&str>,
-        omissions: Option<&Path>,
     ) -> Vec<String>
     where
         I: IntoIterator<Item = (K, V)>,
@@ -278,18 +255,13 @@ impl DockerManager {
                 format!("{EXTRA_HOOKS_FILE_ENV}={CONTAINER_HOOKS_FILE}"),
             ]);
         }
-        if let Some(source) = omissions {
-            args.extend([
-                "--mount".to_string(),
-                bind_mount(&source.to_string_lossy(), CONTAINER_OMISSIONS_FILE, ""),
-                "-e".to_string(),
-                format!("{RECIPE_LOG_ENV}={CONTAINER_OMISSIONS_FILE}"),
-            ]);
-        }
-        for (key, value) in forwarded_env_vars(env_vars) {
+        let forwarded = forwarded_env_vars(env_vars);
+        let extras_configured =
+            extra_hooks.is_some() || forwarded.contains_key(EXTRA_HOOKS_FILE_ENV);
+        for (key, value) in forwarded {
             if key == EXTRA_HOOKS_FILE_ENV
                 || key == RECIPE_LOG_RELAY_ENV
-                || (extra_hooks.is_some() && key == RECIPE_LOG_ENV)
+                || (extras_configured && key == RECIPE_LOG_ENV)
             {
                 continue;
             }
