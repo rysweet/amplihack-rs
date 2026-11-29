@@ -397,6 +397,7 @@ fn the_real_git_route_gets_the_tag_even_when_a_branch_has_the_same_name() {
             .current_dir(dir)
             .env("HOME", temp.path())
             .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", temp.path().join(".gitconfig"))
             .env("GIT_AUTHOR_NAME", "t")
             .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
             .env("GIT_COMMITTER_NAME", "t")
@@ -447,6 +448,10 @@ fn the_real_git_route_gets_the_tag_even_when_a_branch_has_the_same_name() {
         &[
             ("HOME", Some(temp.path().as_os_str())),
             ("GIT_CONFIG_NOSYSTEM", Some(std::ffi::OsStr::new("1"))),
+            (
+                "GIT_CONFIG_GLOBAL",
+                Some(temp.path().join(".gitconfig").as_os_str()),
+            ),
         ],
         || fetcher.fetch(&version(), &dest, LONG),
     )
