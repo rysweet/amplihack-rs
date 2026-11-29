@@ -54,21 +54,27 @@
 //! its age and the log says how old it is (`log::Shown::cached`).
 //!
 //! Issue #3458: the held reading is not a fallback for a failed re-read. A
-//! re-read that was made and failed ([`Reread::Failed`]) keeps the login live
-//! for the cycle (`fresh_msg::kept_live`) and returns before the held reading
-//! is consulted. The held reading stands in only when no re-read could be made
-//! ([`Reread::Skipped`]: no hook, or `rotate stop`); the lane tests in
-//! `tests_issue_2889_cycle` pass no hook for that reason. A persistent re-read
-//! failure is recorded in the log only (the `kept_live` line each cycle), not
-//! in the advisory file: the cycle is a stay, not an ALERT.
+//! re-read that was made and failed ([`Reread::Failed`]) never substitutes
+//! the held reading for the stale figures; it ends the step on one of the
+//! outcomes below. The held reading stands in only when no re-read could be
+//! made ([`Reread::Skipped`]: no hook, or `rotate stop`); the lane tests in
+//! `tests_issue_2889_cycle` pass no hook for that reason. A kept login's
+//! persistent re-read failure is recorded in the log only (the `kept_live`
+//! line each cycle), not in the advisory file: the cycle is a stay.
 //!
-//! Issue #3488: the keep applies to a live login whose state is unknown. A
-//! live login with an active spend or limit block in the ledger is known to
-//! have no room, so after a failed re-read the cycle's decision, made with
-//! that block counted as no room, stands: a swap to a usable target, else the
-//! no-room ALERT. No `kept_live` line is written for it. With no active block
-//! the login is kept as above. A block on an overflow profile is not counted
-//! as no room by the decision, so it does not end the keep either.
+//! Issue #3488: a live login with an active spend or limit block in the
+//! ledger is known to have no room, so after a failed re-read the cycle's
+//! decision, made with that block counted as no room, stands: a swap to a
+//! usable target, else the no-room ALERT. No `kept_live` line is written for
+//! it. A block on an overflow profile is not counted as no room by the
+//! decision, so it does not end the keep.
+//!
+//! Issue #3489: with no block, the cycle weighs the high-use evidence #3413
+//! weighs after a failed probe in the hold, on the readings it already has
+//! (`failed_reread::on_evidence`). With evidence it decides as for a live
+//! login at its threshold, and a swap ends its line with the evidence. With
+//! none, or when that decision is a stay, the login is kept for the cycle
+//! (`fresh_msg::kept_live`) and the next cycle reads again.
 //!
 //! The live re-read runs after the measurement and is dated then, but it
 //! never makes the cycle's own target readings stale: the target gate caps
@@ -84,7 +90,6 @@
 //! See "Rotate live reading freshness" in docs/reference/profile-command.md.
 
 use super::super::cycle::Ctx;
-use super::super::decide::target::standing_block;
 use super::super::decide::{Decision, Probed, Reading};
 use super::super::fresh_msg;
 use super::super::measure;
@@ -105,6 +110,8 @@ pub use series::{MAX_POINTS, SAME_WINDOW_SECS, SESSION_WINDOW_SECS, contradicts}
 /// the third identical cached reading in a row.
 pub const FROZEN_CYCLES: u32 = 2;
 
+#[path = "live_failed_reread.rs"]
+mod failed_reread;
 #[path = "live_outlook.rs"]
 mod outlook;
 pub use outlook::{Basis, Outlook, near, projected, with_outlook};
@@ -174,18 +181,21 @@ pub(in crate::commands::profile::rotate) fn step(
                     live = p;
                 }
                 // Issue #3458: the live login was read again and the read
-                // failed. A swap is never decided with the live side unread,
-                // on the stale cached figures or on a held reading, so the
-                // login stays live this cycle and the next cycle reads again.
-                // Issue #3488: not when the cycle's decision already counted
-                // an active recorded block on the live login as no room. That
-                // login is known to have no room, whatever its usage read
-                // says, so the decision stands (a swap to a usable target,
-                // else the no-room ALERT).
+                // failed, so the held reading never stands in. Issue #3488:
+                // a login with an active recorded block, counted as no room,
+                // keeps the cycle's decision. Issue #3489: otherwise high-use
+                // evidence decides as at the threshold. Else the login stays
+                // live this cycle and the next cycle reads again.
                 Reread::Failed => {
                     ctx.live_series.after_reread((session, week), None);
-                    if live_block_counted(ctx, snap, &name, t)? {
+                    if failed_reread::live_block_counted(ctx, snap, &name, t)? {
                         return Ok(m);
+                    }
+                    let stale = (session, week);
+                    if let Some(again) =
+                        failed_reread::on_evidence(ctx, snap, &name, t, stale, &mut m)?
+                    {
+                        return Ok(again);
                     }
                     m.fresh_lines.push(fresh_msg::kept_live(&name));
                     m.decision = Decision::Stay;
@@ -278,6 +288,7 @@ pub(in crate::commands::profile::rotate) fn step(
         session,
         week,
         basis,
+        evidence: None,
     });
     if ctx.live_outlook.is_none() && live == probe {
         return Ok(m);
@@ -291,26 +302,6 @@ pub(in crate::commands::profile::rotate) fn step(
     );
     again.fresh_lines = std::mem::take(&mut m.fresh_lines);
     Ok(again)
-}
-
-/// Issue #3488: whether the decision made for this cycle counted an active
-/// block in the ledger on the live login `name` as no room. This is the same
-/// test as `decide_with` makes (`live_blocked`): a standing block on a login
-/// that is not an overflow profile. A missing ledger means no block; a ledger
-/// that cannot be read is an error, as it is for the decision.
-fn live_block_counted(
-    ctx: &Ctx,
-    snap: &Snap,
-    name: &ProfileName,
-    t: i64,
-) -> Result<bool, ProfileError> {
-    if snap.decision_overflow().iter().any(|e| &e.name == name) {
-        return Ok(false);
-    }
-    Ok(ctx
-        .rs
-        .load_ledger()?
-        .is_some_and(|l| standing_block(&l.overflow_blocked, name, t).is_some()))
 }
 
 /// Issue #2889: the cached probe `cached` with the held reading `h` in place

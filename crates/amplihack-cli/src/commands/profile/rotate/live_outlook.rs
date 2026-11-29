@@ -6,6 +6,7 @@
 //! through [`with_outlook`]. See "Rotate live reading freshness" in
 //! docs/reference/profile-command.md.
 
+use super::super::super::damp::high_use::Evidence;
 use super::super::super::decide::{Decision, Reading, Reason, needs_swap};
 use super::super::super::overflow::Verdict;
 use super::super::super::settings::Settings;
@@ -49,6 +50,11 @@ pub struct Outlook {
     pub session: f64,
     pub week: f64,
     pub basis: Basis,
+    /// Issue #3489: the high-use evidence (#3413) that gave these figures
+    /// after a failed live re-read. A swap decided on them ends its line with
+    /// it, on every decision of the cycle (`observe::decide_with`). `None`
+    /// for every other outlook.
+    pub(in crate::commands::profile::rotate) evidence: Option<Evidence>,
 }
 
 impl Outlook {
