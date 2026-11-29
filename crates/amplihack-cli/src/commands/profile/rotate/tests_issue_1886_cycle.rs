@@ -1040,6 +1040,7 @@ fn stay_on_h(_: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
         next_plan_reset: None,
         unknown_plan: Vec::new(),
         key_held: Vec::new(),
+        overflow_held: Vec::new(),
         measured_at: now(),
         probed: None,
         fresh_lines: Vec::new(),

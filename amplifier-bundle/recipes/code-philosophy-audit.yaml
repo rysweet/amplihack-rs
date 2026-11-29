@@ -1,7 +1,7 @@
 name: "code-philosophy-audit"
 description: |
-  Orchestrated code philosophy audit composing code-smell-detector,
-  philosophy-compliance-workflow, and the 3-pass brick/quality/spirit audit.
+  Orchestrated code philosophy audit using the code-philosophy reference
+  for anti-pattern detection, architecture alignment, and a 3-pass audit.
   Five layers: anti-patterns → architecture alignment → 3-pass audit →
   consolidation → conditional re-assessment.
 version: "1.0.0"
@@ -26,11 +26,6 @@ context:
   reassessment_report: ""
 
 steps:
-  # ========================================================================
-  # LAYER 1: Anti-Pattern Detection (code-smell-detector)
-  # Detects: over-abstraction, complex inheritance, large functions,
-  # tight coupling, missing __all__ exports.
-  # ========================================================================
   - id: "layer-1-anti-patterns"
     agent: "amplihack:core:reviewer"
     working_dir: "{{repo_path}}"
@@ -41,13 +36,13 @@ steps:
       **Target:** {{target_path}}
       **Task:** {{task_description}}
 
-      You are the first layer of a 5-layer philosophy audit. Your job is to
-      detect anti-patterns using the code-smell-detector skill.
+      You are the first layer of a 5-layer philosophy audit.
+      Detect anti-patterns using the code-philosophy criteria.
+      Run `amplihack directory find code-philosophy` and read `reference.md`
+      beside the returned skill file. Apply "Layer 1 Anti-Pattern Detection"
+      under "Criteria for Layers 1 and 2" to the audit target.
+      If required criteria are missing or unreadable, set `criteria_error` to the reason and stop the audit for this layer.
 
-      **Invoke the skill:**
-      Activate Skill(skill="code-smell-detector") against the target path.
-      If the Skill tool does not know that name, run `amplihack directory find code-smell-detector`.
-      Read the returned skill file in full and follow it. Resolve resources relative to that file.
       Focus on these categories:
       1. Over-abstraction (unnecessary layers, single-impl traits)
       2. Complex inheritance (depth >2 levels)
@@ -63,7 +58,8 @@ steps:
       ```json
       {
         "layer": 1,
-        "source": "code-smell-detector",
+        "source": "anti-patterns",
+        "criteria_error": null,
         "findings": [
           {
             "id": "L1-001",
@@ -84,11 +80,6 @@ steps:
       Do NOT report speculative issues.
     output: "layer_1_findings"
 
-  # ========================================================================
-  # LAYER 2: Architecture Alignment (philosophy-compliance-workflow)
-  # Checks: ruthless simplicity, brick philosophy, Zen minimalism.
-  # Has access to Layer 1 findings to avoid re-reporting.
-  # ========================================================================
   - id: "layer-2-architecture"
     agent: "amplihack:core:reviewer"
     working_dir: "{{repo_path}}"
@@ -102,13 +93,13 @@ steps:
       **Layer 1 findings (already reported — do NOT duplicate):**
       {{layer_1_findings}}
 
-      You are the second layer. Your job is to check architecture alignment
-      using the philosophy-compliance-workflow skill.
+      You are the second layer.
+      Check architecture alignment using the code-philosophy criteria.
+      Run `amplihack directory find code-philosophy` and read `reference.md`
+      beside the returned skill file. Apply "Layer 2 Architecture Alignment"
+      under "Criteria for Layers 1 and 2" to the audit target.
+      If required criteria are missing or unreadable, set `criteria_error` to the reason and stop the audit for this layer.
 
-      **Invoke the skill:**
-      Activate Skill(skill="philosophy-compliance-workflow") against the target.
-      If the Skill tool does not know that name, run `amplihack directory find philosophy-compliance-workflow`.
-      Read the returned skill file in full and follow it. Resolve resources relative to that file.
       Focus on:
       1. Ruthless simplicity — over-engineered solutions where simpler exists
       2. Brick philosophy — modules not self-contained or regeneratable
@@ -125,7 +116,8 @@ steps:
       ```json
       {
         "layer": 2,
-        "source": "philosophy-compliance-workflow",
+        "source": "architecture",
+        "criteria_error": null,
         "findings": [
           {
             "id": "L2-001",
@@ -143,13 +135,6 @@ steps:
       ```
     output: "layer_2_findings"
 
-  # ========================================================================
-  # LAYER 3: Three-Pass Structured Audit (code-philosophy SKILL.md)
-  # Pass 1: Brick Rules (LOC limits, god objects, inheritance depth)
-  # Pass 2: Quality Invariants (unwrap/panic, error handling, stubs)
-  # Pass 3: Philosophy Spirit (naming, sycophancy, over-abstraction)
-  # See SKILL.md and reference.md for full check tables.
-  # ========================================================================
   - id: "layer-3-three-pass-audit"
     agent: "amplihack:core:reviewer"
     working_dir: "{{repo_path}}"
@@ -167,6 +152,7 @@ steps:
       You are the third layer. Perform the structured 3-pass audit defined
       in the code-philosophy skill. Run `amplihack directory find code-philosophy`
       and read the returned skill file for the full check tables and thresholds. Resolve resources relative to that file.
+      If required criteria are missing or unreadable, set `criteria_error` to the reason and stop the audit for this layer.
 
       **Phase 0: File Classification**
       Classify target files by language and tag exclusions (test, vendored,
@@ -208,6 +194,7 @@ steps:
       {
         "layer": 3,
         "source": "code-philosophy-3-pass",
+        "criteria_error": null,
         "classification": {"total_files": 0, "by_language": {}, "excluded": []},
         "findings": [
           {
@@ -232,23 +219,26 @@ steps:
       ```
     output: "layer_3_findings"
 
-  # ========================================================================
-  # LAYER 4: Consolidation
-  # Merges findings from all three layers, deduplicates by file:line +
-  # category, resolves severity conflicts (keep highest), and produces
-  # a unified severity-sorted report.
-  # ========================================================================
   - id: "layer-4-consolidation"
     agent: "amplihack:core:reviewer"
     working_dir: "{{repo_path}}"
-    condition: "layer_1_findings or layer_2_findings or layer_3_findings"
     prompt: |
       # Code Philosophy Audit — Layer 4: Consolidation
 
       **Repository:** {{repo_path}}
       **Target:** {{target_path}}
 
-      Merge findings from all three layers into a unified report.
+      Run `amplihack directory find code-philosophy` and read the Layer 1/2 and
+      Layer 3 finding schemas under "Output Schema Reference" in the adjacent
+      `reference.md`. If the schemas are unavailable, mark all layers incomplete
+      and explain how to restore the reference and retry the full audit.
+      Before merging, require every schema field and its documented type, the
+      expected layer and source, and an explicit null `criteria_error`.
+      For Layer 3, require `classification.total_files`, `by_language`, and
+      `excluded`, plus the `pass_1`, `pass_2`, `pass_3`, and `overall` summaries.
+      Check every summary's total and severity counts against its findings
+      before deduplication, using the finding's `pass` for each Layer 3 pass.
+      List the layer numbers of all missing, invalid, or failed results in `incomplete_layers`.
 
       **Layer 1 findings (anti-patterns):**
       {{layer_1_findings}}
@@ -286,6 +276,7 @@ steps:
         "layer": 4,
         "source": "consolidation",
         "verdict": "PASS|FAIL|PASS-WITH-WARNINGS",
+        "incomplete_layers": [],
         "dedup_stats": {
           "total_raw": 0,
           "duplicates_removed": 0,
@@ -309,17 +300,19 @@ steps:
           "by_source": {"layer_1": 0, "layer_2": 0, "layer_3": 0},
           "by_category": {}
         },
-        "verdict_reason": "why this verdict"
+        "verdict_reason": "reason for the verdict, including each incomplete layer, cause, and recovery step"
       }
       ```
 
-      **Verdict rules:**
-      - FAIL: Any critical finding present
+      **Verdict rules (first match):**
+      - FAIL: Any layer is incomplete or a critical finding is present.
+        For incomplete layers, retain verified findings and require a full audit retry
+        after restoring unavailable criteria or resolving invalid or missing output.
       - PASS-WITH-WARNINGS: No critical, but high or medium findings
       - PASS: No critical, high, or medium findings (low-only or clean)
 
-      **Short-circuit:** If all three layers report 0 findings, emit a
-      PASS verdict immediately without dedup or severity analysis.
+      **Short-circuit:** If all three results passed validation and have empty findings
+      arrays, emit PASS without dedup or severity analysis.
 
       Sort findings by severity (critical first), then by file path.
     output: "consolidation_report"
@@ -345,6 +338,9 @@ steps:
 
       **Fix results (what was changed):**
       {{fix_results}}
+
+      If the original report has incomplete layers, return FAIL with the same
+      `incomplete_layers` and recovery reason. Only a successful full audit can clear that failure.
 
       Fixes were applied. Re-assess ONLY the changed files to verify
       fixes did not introduce new philosophy violations.
@@ -373,6 +369,7 @@ steps:
         "original_findings_resolved": 0,
         "new_findings_introduced": 0,
         "verdict": "PASS|FAIL|PASS-WITH-WARNINGS",
+        "incomplete_layers": [],
         "findings": [
           {
             "id": "R-001",

@@ -232,6 +232,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
         next_plan_reset,
         unknown_plan,
         key_held,
+        overflow_held,
         measured_at,
         probed,
         seen: saw,
@@ -246,10 +247,8 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
         ctx.rs.save_ledger(&l)?;
     }
     let mut swapped = None;
-    // Issue #2085: the swap record's time is when the swap finished, not the
-    // cycle's `t`, which is taken before revalidation and the swap. A session
-    // that stops on the outgoing login in between must read as stopped
-    // before the swap, or the limit-resume hook judges the record stale.
+    // Issue #2085: the swap record's time is when the swap finished, not the cycle's `t`,
+    // taken before the swap, or the limit-resume hook judges a session stopped between stale.
     let mut swapped_at = t;
     // Issue #2218 (S4): an excluded live login named only by evidence that
     // may be stale is neither moved into that folder nor recorded live.
@@ -361,7 +360,8 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
             }
             let reason = || platform_block_reason(ctx);
             let s = &ctx.settings;
-            let line = target_msg::alert_line(&first, tag, &live, &key_held, &saw, s, reason);
+            let held = (&key_held[..], &overflow_held[..]);
+            let line = target_msg::alert_line(&first, tag, &live, held, &saw, s, reason);
             let key = alert_key(line.key_kind, live_name(&first.live));
             room.alert(&mut out, &mut l, line.kind, &key, t, &line.text)
         }

@@ -131,6 +131,8 @@ mod tests_usage_direct;
 mod tests_usage_direct_scan;
 #[cfg(test)]
 mod tests_usage_history;
+#[cfg(all(test, unix))]
+mod tests_usage_history_bound;
 #[cfg(test)]
 mod tests_usage_parse;
 #[cfg(all(test, unix))]
@@ -475,7 +477,9 @@ pub enum ProfileCommands {
     /// Show the default profile name and directory
     Show,
     /// Move a profile's login into ~/.claude, make it the default and hold
-    /// rotation on it; --none releases rotation and clears the default
+    /// rotation on it; --none releases rotation and clears the default.
+    /// Switching moves that profile's login file away from sessions started
+    /// with `--profile <name>`.
     Switch {
         #[arg(required_unless_present = "none")]
         name: Option<String>,

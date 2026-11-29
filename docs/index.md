@@ -99,6 +99,7 @@ Centralized plugin system that works across all your projects:
 - [Repair a Stale Framework Bundle](howto/repair-stale-framework-bundle.md) - Replace stale installed `amplifier-bundle` assets, and what to do when install refuses a source
 - [Find Installed Skills and Agents](howto/find-installed-skills-and-agents.md) - Search the index of every skill and agent amplihack installs with `amplihack directory find`, and use an entry you find ([reference](reference/directory-command.md))
 - [Choose Listed Skills and Agents](howto/choose-listed-skills-and-agents.md) - Extend the default set, remove an extension or restore the full lists for installed tools
+- [Use the frontend-design Skill](howto/use-the-frontend-design-skill.md) - Load Anthropic's frontend-design skill for user-interface work, show the agent screenshots before and after, and choose its model tier
 - [Switch Off Routing and Preferences Text](howto/switch-off-routing-and-preferences-text.md) - Leave out the routing text or the repeated preferences table, for one launch or for good
 - [Manage Claude Login Profiles](howto/claude-profiles.md) - Keep multiple Claude Code logins in separate `CLAUDE_CONFIG_DIR` profiles that share one session store ([reference](reference/profile-command.md), [ccswitch review](reviews/ccswitch-review.md))
 - [Usage-Limit Waits and Limit Records](reference/usage-limit-waits.md) - A step that meets a usage, spend or credit limit records it for its login, waits for room and continues; what ends a step, the record format, the `waiting_for_capacity` line
@@ -591,7 +592,6 @@ Modular, on-demand capabilities that extend amplihack:
 <!-- - [Documentation Writing](claude/skills/documentation-writing/SKILL.md) - Eight Rules compliance (Coming soon) -->
 - [Mermaid Diagrams](claude/skills/mermaid-diagram-generator/SKILL.md) - Visual documentation
 - [Test Gap Analyzer](claude/skills/test-gap-analyzer/SKILL.md) - Find untested code
-- [Code Smell Detector](claude/skills/code-smell-detector/SKILL.md) - Identify anti-patterns
 
 ### Scenario Tools
 

@@ -4,6 +4,7 @@
 //! within its line budget.
 
 use super::log::timestamp;
+use super::overflow::Hold;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::recipe::run::limit_patterns::LimitKind;
 
@@ -144,6 +145,27 @@ fn key_held_line(whose: &str, unknown: &[ProfileName]) -> String {
         "ALERT: API key not used {whose}: no measured plan login has room, \
          but these were not measured and may have: {}",
         names.join(", ")
+    )
+}
+
+/// The ALERT for a marked overflow profile that stays unused while these plan
+/// logins hold it, each with its reason.
+pub fn alert_overflow_held(live: &str, held: &[(ProfileName, Hold)]) -> String {
+    let each: Vec<String> = held
+        .iter()
+        .map(|(name, why)| {
+            let why = match why {
+                Hold::Target => "usable target now",
+                Hold::ResetsInWait => "regains capacity within the overflow wait",
+                Hold::NotMeasured => "not measured",
+            };
+            format!("{name} ({why})")
+        })
+        .collect();
+    format!(
+        "ALERT: overflow marked but held live={live}: no overflow move while these plan logins \
+         hold it: {}",
+        each.join(", ")
     )
 }
 

@@ -14,6 +14,7 @@ mod directories;
 mod fetch_backoff;
 pub(crate) mod filesystem;
 pub(crate) mod framework_source;
+mod frontend_design;
 pub(crate) mod hook_block;
 mod hooks;
 pub(crate) mod interactive;
@@ -860,6 +861,20 @@ fn local_install_scoped(
     // Write the .layout marker atomically so subsequent presence checks
     // (missing_framework_paths) know which mapping to consult.
     write_layout_marker(&claude_dir, layout)?;
+
+    // Issue #3462: the pinned frontend-design skill goes in before the index
+    // and the agent packages are built from this tree. Only an explicit
+    // install fetches; unit tests never use the network.
+    let fetcher: Option<&dyn frontend_design::Fetcher> = match mode {
+        InstallMode::Explicit if !cfg!(test) => Some(&frontend_design::HttpsFetcher),
+        _ => None,
+    };
+    let design = frontend_design::stage(
+        &claude_dir,
+        &frontend_design::cache_root(&paths::home_dir()?),
+        fetcher,
+    );
+    frontend_design::report(&design, mode);
 
     // Issue #3220: the index `amplihack directory` searches. It is built
     // from the trees just staged, so it lists amplihack's own skills and

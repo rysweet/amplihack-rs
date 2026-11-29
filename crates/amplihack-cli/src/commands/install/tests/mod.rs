@@ -60,6 +60,8 @@ mod issue_2922_inherited_config_dir;
 #[cfg(unix)]
 mod issue_2940_inherited_codex_home;
 mod issue_3220_directory_index;
+// Issue #3462: the pinned frontend-design skill.
+mod issue_3462_frontend_design;
 mod issue_527_tests;
 // Issue #3203: no file loaded as memory sits under amplifier-bundle/.
 mod issue_3203_bundle_memory_files;

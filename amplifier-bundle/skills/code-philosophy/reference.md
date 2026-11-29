@@ -1,21 +1,17 @@
 # Code Philosophy Audit — Reference Guide
 
-Detailed detection criteria, code examples, severity escalation rules, and
-report format specification for the code-philosophy audit skill.
-
 ## Recipe Architecture
 
-The code-philosophy skill is executed via the `code-philosophy-audit` recipe
-(`amplifier-bundle/recipes/code-philosophy-audit.yaml`). The recipe orchestrates
-five layers, each as a separate recipe step.
+The `code-philosophy-audit` recipe (`amplifier-bundle/recipes/code-philosophy-audit.yaml`)
+runs each of the five audit layers as a separate step.
 
 ### Layer Interactions
 
 ```
-Layer 1 (code-smell-detector)
+Layer 1 (anti-pattern detection)
   │ findings passed forward
   ▼
-Layer 2 (philosophy-compliance-workflow)
+Layer 2 (architecture alignment)
   │ receives L1 findings for dedup, adds architecture findings
   ▼
 Layer 3 (3-pass audit)
@@ -26,9 +22,6 @@ Layer 4 (consolidation)
   ▼
 Layer 5 (re-assessment) ← conditional: only if fixes were applied
 ```
-
-Each layer receives the prior layers' findings as context and is responsible
-for de-duplicating against them. Layer 4 does a final cross-layer merge.
 
 ### Finding Deduplication Logic
 
@@ -53,9 +46,8 @@ Non-overlapping findings pass through to consolidation unchanged.
 | Mode | Command |
 |------|---------|
 | Full audit (all 5 layers) | `amplihack recipe run code-philosophy-audit -c target_path="src/" -c task_description="Full audit" -c repo_path=.` |
-| Layer 1 only | `Skill(skill="code-smell-detector")` |
-| Layer 2 only | `Skill(skill="philosophy-compliance-workflow")` |
-| Layer 3 only | `Skill(skill="code-philosophy")` — launches full recipe if runtime supports `recipe:` frontmatter |
+| Full audit via skill | `Skill(skill="code-philosophy")` when the runtime supports `recipe:` frontmatter |
+| Layer 3 only | Apply the three-pass criteria in `SKILL.md` and this reference directly to the target. |
 
 Audit scope is controlled by `target_path`: a file, directory, or empty for full repo.
 
@@ -73,8 +65,8 @@ All context variables passed via `-c key=value` to the recipe:
 
 | Variable | Set By | Description |
 |----------|--------|-------------|
-| `layer_1_findings` | Layer 1 | JSON findings from code-smell-detector |
-| `layer_2_findings` | Layer 2 | JSON findings from philosophy-compliance-workflow |
+| `layer_1_findings` | Layer 1 | JSON findings from anti-pattern detection |
+| `layer_2_findings` | Layer 2 | JSON findings from architecture alignment |
 | `layer_3_findings` | Layer 3 | JSON findings from 3-pass audit |
 | `consolidation_report` | Layer 4 | Unified deduplicated report with verdict |
 | `fix_results` | External | Set externally by user/dev-orchestrator after fixes are applied. The recipe does NOT invoke dev-orchestrator itself — fix delegation is a manual step between Layer 4 output and Layer 5 re-assessment. |
@@ -95,8 +87,11 @@ The audit produces findings but does not modify code. To complete the
 fix→verify cycle:
 
 1. Run the audit: `amplihack recipe run code-philosophy-audit -c ...`
-2. Review the consolidated report (Layer 4 output)
-3. For FAIL/PASS-WITH-WARNINGS verdicts, pass findings to dev-orchestrator:
+2. Review `incomplete_layers` in the consolidated report (Layer 4 output).
+   If it contains any layers, follow the recovery steps in `verdict_reason`
+   and rerun the full audit before delegating fixes.
+3. When `incomplete_layers` is empty and the verdict is `FAIL` or
+   `PASS-WITH-WARNINGS`, pass the findings to dev-orchestrator.
    ```
    Skill(skill="dev-orchestrator")
    Task: "Fix philosophy violations from audit report: <paste findings>"
@@ -172,19 +167,8 @@ is reused by all three passes. Rules:
 
 ### Combined Regex Scanning
 
-Instead of running N separate greps per check type, run **one combined grep
-per language bucket**:
-
-```bash
-# Rust: 1 grep covers unwrap + panic + unsafe + todo + let-ignore
-grep -nE '\.unwrap\(\)|panic!\(|unsafe \{|unsafe fn|todo!\(\)|unimplemented!\(\)|let _ =' src/**/*.rs
-
-# Python: 1 grep covers swallowed exceptions + stubs + naming
-grep -nE 'except.*:.*pass|raise NotImplementedError|# TODO|# FIXME|class .*(Manager|Helper|Util)' **/*.py
-```
-
-Then categorize each match line by pattern. This turns 6+ tool calls per
-language into 1.
+Run one [combined scan](#combined-detection-commands) per
+language and categorize each match by pattern.
 
 ### Parallel Execution
 
@@ -239,10 +223,32 @@ prompts. For large codebases, this can consume significant tokens. Strategies:
 |-----------|-------------|
 | Phase 0 finds 0 files | Skip all passes, emit PASS |
 | Pass 1 flags file for rewrite (>3 critical) | Skip Pass 2/3 on that file |
-| All three layers report 0 findings | Layer 4 short-circuits to PASS |
+| All three layer results are usable and report zero findings | Layer 4 short-circuits to PASS |
 | Layer 5 changed-file list is empty | Skip re-assessment |
 
 ---
+
+## Criteria for Layers 1 and 2
+
+### Layer 1 Anti-Pattern Detection
+
+- **Over-abstraction** follows §3.4. Also review abstractions with two implementations when they serve no meaningful interface. Use the implementations directly when the abstraction adds no value.
+- **Inheritance** follows §1.4.
+- **Large function** follows §1.2. Exclude Python docstrings from the body line count. Flag nesting deeper than three levels and extract focused helpers.
+- **Tight coupling** includes concrete dependencies constructed inside functions or methods, deep access into another object's internals, hardcoded implementation names in conditionals, wildcard imports, and circular dependencies. Pass dependencies through the constructor for classes or as arguments for functions.
+- **Missing exports** covers Python modules, including `__init__.py`, with missing or incomplete `__all__`. List the intended public exports explicitly in `__all__`.
+
+### Layer 2 Architecture Alignment
+
+Use §3.1 for ruthless simplicity and Zen minimalism, §3.3 for brick modularity, §3.6 for future-proofing, and §1.4 for composition.
+
+Ask five questions about each component.
+
+1. Do we need this for a problem we have today?
+2. What is the simplest way to solve that problem?
+3. Can this be a self-contained brick with one responsibility and clear connection points?
+4. Can an agent rebuild it from a specification with a clear contract and well-defined dependencies?
+5. Does the complexity add proportional value, and what would break if we simplified it?
 
 ## Pass 1: BRICK RULE Compliance — Detection Criteria
 
@@ -755,13 +761,23 @@ at most.
 
 Each layer produces structured JSON output. The schemas below define the
 contract between layers and with downstream consumers.
+Layers 1–3 set `criteria_error` to `null` after applying their criteria or to an
+error message when the criteria are unavailable. Layer 4 records missing,
+invalid, or failed results by layer number in `incomplete_layers` and explains
+how to recover in `verdict_reason`. Layer 5 carries that failure forward until
+a full audit succeeds.
 
 ### Layer 1/2 Finding Schema
+
+Layer 2 uses the same shape with `layer: 2`, `source: "architecture"`, an
+`L2-` finding ID prefix, and the categories `ruthless-simplicity`,
+`brick-modularity`, `zen-minimalism`, `future-proofing`, and `composition`.
 
 ```json
 {
   "layer": 1,
-  "source": "code-smell-detector",
+  "source": "anti-patterns",
+  "criteria_error": null,
   "findings": [{
     "id": "L1-001",
     "category": "over-abstraction|inheritance|large-function|tight-coupling|missing-exports",
@@ -784,6 +800,7 @@ Layer 3 adds `pass` and `classification` fields:
 {
   "layer": 3,
   "source": "code-philosophy-3-pass",
+  "criteria_error": null,
   "classification": {
     "total_files": 47,
     "by_language": {"rust": 32, "python": 10, "shell": 5},
@@ -816,6 +833,7 @@ Layer 3 adds `pass` and `classification` fields:
   "layer": 4,
   "source": "consolidation",
   "verdict": "FAIL",
+  "incomplete_layers": [],
   "dedup_stats": {
     "total_raw": 12,
     "duplicates_removed": 3,
@@ -851,6 +869,7 @@ Layer 3 adds `pass` and `classification` fields:
   "original_findings_resolved": 7,
   "new_findings_introduced": 1,
   "verdict": "PASS-WITH-WARNINGS",
+  "incomplete_layers": [],
   "findings": [{
     "id": "R-001",
     "type": "new",
@@ -875,6 +894,6 @@ Layer 3 adds `pass` and `classification` fields:
 
 | Condition | Verdict |
 |-----------|---------|
-| Any `critical` finding present | `FAIL` |
-| No `critical`, but `high` or `medium` present | `PASS-WITH-WARNINGS` |
-| Only `low` findings or no findings | `PASS` |
+| Any incomplete layer or `critical` finding | `FAIL` |
+| All layers complete, with `high` or `medium` findings and no `critical` findings | `PASS-WITH-WARNINGS` |
+| All layers complete, with only `low` findings or no findings | `PASS` |

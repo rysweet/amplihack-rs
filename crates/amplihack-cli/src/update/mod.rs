@@ -11,7 +11,11 @@ pub use check::{
     StartupUpdateOutcome, maybe_print_update_notice_from_args, run_update,
     should_skip_update_check_for_subcommand,
 };
-pub(crate) use network::{MAX_TAG_TARBALL_BYTES, http_get_bounded, latest_release_via_gh};
+#[cfg(test)]
+pub(crate) use network::validate_raw_github_url;
+pub(crate) use network::{
+    MAX_TAG_TARBALL_BYTES, http_get_bounded, http_get_raw_github_once, latest_release_via_gh,
+};
 
 use anyhow::{Result, anyhow, bail};
 use semver::Version;

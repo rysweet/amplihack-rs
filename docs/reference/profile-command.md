@@ -66,7 +66,7 @@ amplihack launch|claude --profile <name> [...]
 | `root [<dir>]` | Print the profile root in use and where it came from, or save `<dir>` as the root. See [Profile root](#profile-root). |
 | `list` | First line `root: <path> (source: env\|config\|default)`; see [Profile root](#profile-root). Then one profile per line, sorted; the default is marked `*`. Skips dot-entries, symlinks and non-directories. Reports a corrupt or dangling default pointer instead of silently omitting the marker. |
 | `show` | Prints `name: <name>` and `dir: <path>`, or `none`. Paths only; never directory contents. |
-| `switch <name>` | Moves the profile's login into `~/.claude` with the rotator's [swap](#rotate-swap), under the rotator's lock, then pins rotation to it, writes the default pointer and records the switch in the rotate ledger, so sessions stopped on a usage limit before it are resumed. The profile must exist. Then checks the [shared session links](#shared-session-directories) of both profiles in the swap; messages go to stderr. When the live login cannot be moved (any system but Linux, a profile open in a session, no login in `~/.claude`, ...), it still writes the default pointer, holds nothing and exits 1. See [Rotate switch](#rotate-switch). |
+| `switch <name>` | Moves the profile's login into `~/.claude` with the rotator's [swap](#rotate-swap), under the rotator's lock, then pins rotation to it, writes the default pointer and records the switch in the rotate ledger, so sessions stopped on a usage limit before it are resumed. The profile must exist. Then checks the [shared session links](#shared-session-directories) of both profiles in the swap; messages go to stderr. It moves that profile's login file away from sessions started with `--profile <name>`. When the live login cannot be moved (any system but Linux, a profile open in a session, no login in `~/.claude`, ...), it still writes the default pointer, holds nothing and exits 1. See [Rotate switch](#rotate-switch). |
 | `switch --none` | Removes the default pointer and the [rotation pin](#rotate-pin). Prints `Default profile cleared.`, or `No default profile was set.` when there was none, plus `Rotation released; the rotator picks the best login on its next cycle.` when a pin was removed; exits 0 either way. Moves no login. Conflicts with a name; `switch` with neither is a usage error. See [Clearing the default](#clearing-the-default). |
 | `remove <name>` | Requires `--yes`. Resolves and verifies the path is inside the root, reads the default pointer, deletes the directory, then clears a matching pointer. A missing pointer means no default; a corrupt, unreadable or dangling pointer fails closed before any deletion (repair with `switch`). Never deletes the root; never follows symlinks, so the shared session links are removed and the sessions in `~/.claude` are kept. `*.pre-share-*` backups inside the profile are deleted with it. |
 | `login <name>` | Checks the profile's [shared session links](#shared-session-directories), then always runs the `claude` binary (ignores binary selection), interactively, with `CLAUDE_CONFIG_DIR=<profile dir>`. Then refuses a login whose account another profile or `~/.claude` already holds, and restores the previous login. See [Login check](#login-check). |
@@ -3363,7 +3363,7 @@ one line per measured cycle to `<root>/.auto-switch.d/usage-history.jsonl`
 (mode `0600`). Each line is one JSON object:
 
 ```json
-{"at":"2026-10-30T16:15:00Z","by":"usage","profiles":{"example":{"s":20,"w":30,"w_reset":"2026-10-31T09:00:00Z","observed_at":"2026-10-30T16:14:42Z"}}}
+{"at":"2026-10-30T16:15:00Z","by":"usage","profiles":{"example":{"s":20,"w":30,"w_reset":"2026-10-31T09:00:00Z","observed_ago":18}}}
 ```
 
 | Key | Meaning |
@@ -3376,6 +3376,7 @@ one line per measured cycle to `<root>/.auto-switch.d/usage-history.jsonl`
 | `w` | All-models week percentage, a whole number `0`–`100`. `weekly_exhausted` is written as `100`. |
 | `w_reset` | When the week resets, UTC, or `null` when not known. |
 | `observed_at` | When the figures were observed, UTC. For a fresh probe with no separate timestamp, this is the batch time. Older points may omit this field. |
+| `observed_ago` | Seconds from the observation to the line's `at`, written in place of `observed_at` for a point observed at or before the line's time. |
 | `unknown` | Names of the logins the writer tried and could not read, or whose reading was a [stale reading](#stale-readings), sorted. Absent when there are none. Never counted in a figure; a name that also has a reading is ignored on read. |
 
 ##### Reading times in the history
@@ -3459,14 +3460,47 @@ the same time. Each line is written in one append; when the file's last line
 was cut short, for example by a full disk, a newline is written first so the
 new line stays whole. Under the lock, entries
 older than eight days are dropped: when the first line is more than an hour
-older than that or cannot be read, or the file is over 4 MiB, the file is
-rewritten atomically without entries older than eight days or lines that
-cannot be read, dropping the oldest entries until it is under 3 MiB. The
-hour's slack means a full history is rewritten at most once an hour rather
-than on every cycle. If the rewrite fails while the file is over 4 MiB,
-nothing is appended. If it fails on a smaller file, the line is still
-appended, the trim is tried again on the next cycle, and one warning is
-printed: `warning: usage history not trimmed`.
+older than that or cannot be read, or the new line would take the file past
+2,000,000 bytes, the file is rewritten atomically without entries older than
+eight days or lines that cannot be read, dropping the oldest entries until it
+is under 1,800,000 bytes. The bound is under 2 MiB (2,097,152 bytes) and holds
+the longest span a reader uses, the six hours of the capacity summary's rate
+window, at 128 lines an hour (768 lines). To fit, a line leaves out the full
+time of each point. When every point was observed at the line's own time, the
+points carry no time and the line says so with `"observed_at_batch": true`.
+Otherwise each point observed at or before the line's time gives its age in
+seconds as `observed_ago`. A line of 29 logins is then about 2.2 KiB whatever
+the mix of times, against 2.8 KiB with a full time on every point, so six
+hours fit under the low mark. A rewrite writes every kept line in this form.
+Readers give a point its time from `observed_at`, `observed_ago` or the batch
+flag, and read an older, longer line as before. The hour's slack means a full
+history is rewritten at most once an hour rather than on every cycle. If the rewrite fails while the new
+line would still pass the bound, nothing is appended. If it fails on a smaller
+file, the line is still appended, the trim is tried again on the next cycle,
+and one warning is printed: `warning: usage history not trimmed`.
+
+A rewrite writes each kept line again in the current format, so it drops what
+a reader already ignores: lines that are not valid JSON objects or are over
+64 KiB, profiles whose names fail the name rules, and unknown keys. It keeps
+every entry a reader would have returned, unchanged.
+
+Readers built before the `observed_at_batch` and `observed_ago` keys read
+those points as having no observation time, which the stale check and the
+last-good reading depend on. During an upgrade or a rollback, install the new
+build on every host before the history is rewritten, or expect those readers
+to treat the points as unobserved until the line is older than their window
+(six hours at most). Readers with this change read every form the same, which
+the replay of the recorded histories in `tests_usage_history_bound.rs` checks.
+
+A write that cannot finish never changes the command. Writers ignore SIGXFSZ
+only while the write runs (the earlier setting is restored afterwards, so
+child processes do not inherit it), and before an append or a rewrite they
+compare the length the file would reach with the process's file-size limit (`ulimit -f`). If it would pass the limit,
+nothing is written and the fixed warning `usage history not updated (too
+large)` is printed. Any other failed write, such as a full disk, is the same
+warning with its own reason, and a line cut short by a failed append is cut
+off again. `profile usage` prints the same reading and exits with the same
+status as it would without history, and a rotate cycle goes on.
 
 Readers take the last 4 MiB of the file, and skip any line longer than
 64 KiB, any line that is not valid JSON, any profile name that fails the
@@ -6076,8 +6110,9 @@ Here `team-credits` is tier 2 and `api-key`, an API-key profile, is tier 10
 whatever its position or written tier.
 
 Every tier, credit and API key alike, is billed per token or per credit, so
-none of them is used while a measured plan login has room below 100% on both
-windows. The API key also waits for every plan login to be measured.
+the rotator uses none of them while a measured plan login is a usable target
+under the [target rule](#rotate-target-choice). Auto-switch keeps the room test
+of below 100% on both windows. The API key also waits for every plan login to be measured.
 See [Rotate decision order](#rotate-decision-order).
 
 The rotator and auto-switch move onto an overflow profile only from a plan
@@ -7276,7 +7311,7 @@ a stay or an ALERT. It checks only the target the decision chose, after
 | [Passive](#passive-readings) | Its `observed_at`. |
 | A direct or `claude` read started and finished in this cycle | Its evidence timestamp when supplied; otherwise when this cycle started measuring (`last_cycle.measured_at`). |
 | A target re-read by the gate | Its evidence timestamp when supplied; otherwise when the re-read finished. |
-| A live re-read | Its evidence timestamp when supplied; otherwise the cycle clock captured before the re-read. |
+| A live re-read | Its evidence timestamp when supplied; otherwise the cycle clock taken after the re-read. |
 | A result collected from a read started in an earlier cycle | None. |
 | `unknown, still running` or failed | None. |
 
@@ -7284,6 +7319,14 @@ A re-read preserves a supplied `observed_at`, including an older
 timestamp. Completion or collection alone cannot turn old evidence into a
 new observation. Only a re-read without an evidence timestamp receives the
 fallback time in the table. Target and live re-reads retain supplied timestamps.
+
+A live re-read finishes after the clock the cycle started with, so a live
+re-read is not discarded for being dated after that clock. It is discarded
+when it is dated after the clock taken once the read has finished, or more
+than one `--interval` before the cycle clock. When the live re-read fails or
+is discarded, the rotator writes `reread: <name> live re-read failed; live
+login kept`, decides no swap in that cycle on the cached or held figures, and
+reads the live login again in the next cycle.
 The replacement evidence must then
 pass the applicable target or live freshness checks. A failed, unknown,
 still-running or carried result has no usable reading time.
@@ -8342,9 +8385,11 @@ cycle is in [Rotate decision order](#rotate-decision-order).
 Credits cost money and plan capacity does not, so the rotator:
 
 - never moves onto an overflow profile while any measured plan login, the
-  live one included, has [room](#rotate-plan-room-swap) below 100% on both windows;
+  live one included, is a usable target under the [target rule](#rotate-target-choice).
+  A login above `--target-week-max`, or with a recorded block, is not one,
+  so it does not keep credits unused;
 - moves onto one only when the live plan login has reached a threshold, no
-  measured plan login has room, no plan candidate's probe in this cycle is
+  plan login is a usable target now, no plan candidate's probe in this cycle is
   [unknown](#rotate-unknown-readings), whatever its last good reading shows
   (it was rate-limited, timed out, or `claude` could not be
   started, read or waited for), and the next plan reset is **known** and more
@@ -8355,8 +8400,11 @@ Credits cost money and plan capacity does not, so the rotator:
   satisfies while the live login is on credits.
 
 Reaching `--session-at` or `--week-at` on every plan login is not enough on
-its own: while a plan login is below 100% on both windows, the rotator does
-not spend. It uses the [plan-room swap](#rotate-plan-room-swap) when that
+its own: while a plan login is a usable target, the rotator does not spend.
+When a marked overflow profile stays unused, the ALERT line says
+`overflow marked but held` and names each plan login that holds it with its
+reason: a usable target now, capacity within `--overflow-wait`, or not
+measured. It uses the [plan-room swap](#rotate-plan-room-swap) when that
 login is eligible and qualifies, and otherwise stays and writes the
 [no-target line](#rotate-no-target) or a stay note.
 
@@ -10270,7 +10318,8 @@ measurement is a separate read.
 by hand. It uses the rotator's lock, recovery,
 [candidate check](#rotate-candidates), [swap](#rotate-swap) and ledger entry,
 so it refuses every profile the rotator would refuse, and the result is
-exactly what a rotate swap to `<name>` would leave. Then it pins rotation to `<name>` (see [Rotate pin](#rotate-pin)) and
+exactly what a rotate swap to `<name>` would leave. Switching moves that profile's login file away from sessions started with
+`--profile <name>`, so those sessions lose their login while the pin stands. Then it pins rotation to `<name>` (see [Rotate pin](#rotate-pin)) and
 makes `<name>` the default for new launches. No rotator needs to be running.
 
 The steps run in this order. A step that refuses ends the command with
