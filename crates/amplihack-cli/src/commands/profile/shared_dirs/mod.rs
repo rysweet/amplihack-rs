@@ -260,12 +260,16 @@ pub(super) fn mode_from_liveness(
     use super::auto_switch::kit::Liveness;
     match live {
         // Issue #2820: per profile, also after an unreadable process.
-        Liveness::Known(set) | Liveness::Partial { live: set, .. }
+        Liveness::Known(set)
+        | Liveness::Partial { live: set, .. }
+        | Liveness::Seen { live: set, .. }
             if !set.contains(name.as_str()) =>
         {
             Mode::Migrate
         }
-        Liveness::Known(_) | Liveness::Partial { .. } => Mode::LinkOnly(Deferred::LiveSession),
+        Liveness::Known(_) | Liveness::Partial { .. } | Liveness::Seen { .. } => {
+            Mode::LinkOnly(Deferred::LiveSession)
+        }
         // On Linux `Unsupported` means the /proc scan failed: retried next call.
         Liveness::Unsupported if cfg!(target_os = "linux") => {
             tracing::debug!("profile {name}: liveness scan failed; migration deferred");

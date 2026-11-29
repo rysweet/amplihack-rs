@@ -31,13 +31,26 @@ pub(crate) fn active(
 /// shorten the overflow gate through `regains`: a login that cannot spend
 /// says nothing about when plan capacity returns.
 ///
-/// `unknown` is deliberately left as read. The block is positive evidence
-/// that this login cannot be used, not an unread probe, so it must not start
-/// holding the per-token tiers back.
+/// `unknown` is left as read here, for the log (`log::Shown`). The block is
+/// positive evidence that this login cannot be used, not an unread probe, so
+/// it must not hold the per-token tiers back: the overflow decision clears
+/// `unknown` on its own copy of a blocked plan candidate and leaves blocked
+/// logins out of the skipped and declined ones ([`unblocked`], issue #3494).
 pub(crate) fn no_room() -> (Reading, Windows) {
     let exhausted = Reading::Exhausted {
         session: None,
         week: None,
     };
     (exhausted, Windows::default())
+}
+
+/// The names in `names` with no spend block in force at `now`: a login with
+/// a block is known to have no room, so it is never unknown to the overflow
+/// decision, whether it was skipped, declined or read (issue #3494).
+pub(crate) fn unblocked<'a>(
+    names: &'a [ProfileName],
+    blocks: &'a BTreeMap<String, OverflowBlock>,
+    now: i64,
+) -> impl Iterator<Item = &'a ProfileName> {
+    names.iter().filter(move |n| !active(blocks, n, now))
 }

@@ -14,7 +14,9 @@
 //! user can read it in `/proc/<pid>/cmdline`, and the log is a private file
 //! (`log.rs` creates it 0600 and refuses one that others can read).
 
+use crate::commands::profile::auto_switch::kit::Counter;
 use crate::commands::profile::auto_switch::{Unreadable, Verdict, assignment_name};
+use crate::commands::profile::name::ProfileName;
 
 /// What a hidden value is shown as.
 const HIDDEN: &str = "<hidden>";
@@ -89,6 +91,17 @@ pub fn lines(all: &[Unreadable]) -> Vec<String> {
         ));
     }
     out
+}
+
+/// Issue #3495: `skip: <profile> (session running) by process <pid>
+/// (<exe>)`, for a profile skipped as `session running`. The executable is
+/// escaped and cut as in [`line`].
+pub fn counted_line(name: &ProfileName, c: &Counter) -> String {
+    format!(
+        "skip: {name} (session running) by process {} ({})",
+        c.pid,
+        cut(&c.exe, MAX_EXE)
+    )
 }
 
 fn verdict(v: &Verdict) -> String {

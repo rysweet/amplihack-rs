@@ -5417,7 +5417,11 @@ the moved login. Other cached account fields are left alone.
 
 A directory is *live* when a process of yours, other than amplihack itself
 and not a zombie, has a `CLAUDE_CONFIG_DIR` in `/proc/<pid>/environ` that
-resolves to it. Relative values are resolved against that process's working
+resolves to it, and that process is a Claude or amplihack executable (by
+its name or the basename of `argv[0]`, or `node` running Claude Code) or is
+named by the directory's `sessions/<pid>.json`. Any other process with the
+variable set, such as a shell or a tmux server, is not evidence (issue
+#3495). Relative values are resolved against that process's working
 directory. Only processes with your real user ID are read.
 
 A process whose environment cannot be read (not dumpable, changed
@@ -5451,9 +5455,10 @@ and its name, never from its environment:
   This is the one case where the scan's guess leans unsafe. The alternative,
   making every profile live, would let one such process stop all rotation,
   which is the fault issue #2820 fixed. Two other sources were considered,
-  and neither helps. A readable relative that carries `CLAUDE_CONFIG_DIR`
-  already makes its profile live by the rule above. That covers the process
-  that started it, and any hook, tool or MCP server it started.
+  and neither helps. A readable relative with `CLAUDE_CONFIG_DIR` set makes
+  its profile live by the rule above only when it is itself a Claude or
+  amplihack executable or is named by a session file, such as the amplihack
+  launcher that started it.
   `/proc/<pid>/cwd` is behind the same access check as `environ` for a
   process that is not dumpable or changed its credentials, and it names a
   working directory, not a config directory.
@@ -5461,8 +5466,11 @@ and its name, never from its environment:
   `ssh-agent`, is not evidence and makes no profile live.
 
 One unreadable process therefore never makes every profile live. A readable
-process whose environment names a profile makes that profile live whatever
-its executable. When the process table itself cannot be read (every system
+process whose environment names a profile makes that profile live only when
+it is a Claude or amplihack executable, by the same test, or when that
+profile holds Claude Code's `sessions/<pid>.json` for it (issue #3495). A
+shell, a tmux server or a helper left from an earlier launch keeps the
+variable for as long as it lives, and is no evidence. When the process table itself cannot be read (every system
 but Linux), every profile counts as live. The session archive reads the same
 table and still fails closed for any unreadable Claude or amplihack
 executable, because it cannot tell which directory that process uses; the
@@ -9343,7 +9351,7 @@ set of skipped profiles changes, and by the one-shot command on every run.
 | `directory refused` | The profile directory fails the ownership and mode check: it is a symlink, not a directory, not owned by you, or open to group or other users. A profile in the auto-switch `exclude` list is skipped as `excluded` instead. While a plan profile has this reason, the rotator does not move onto an overflow profile (see [Overflow decision](#overflow-decision)). |
 | `no login` | `<root>/<name>/.credentials.json` is missing, a symlink, not a regular file, not owned by you, readable by other users, or has more than one link. |
 | `excluded` | It is in the auto-switch `exclude` list. It is not probed and no request is sent with its token. Its `.credentials.json` is read only for the byte comparison of [rule 3](#local-proof-of-an-excluded-live-login), and written only by the [write-back](#write-back-into-an-excluded-folder). It never reaches the `no account` check or the unbound set. |
-| `session running` | A running process has `CLAUDE_CONFIG_DIR=<root>/<name>` (the same `/proc` scan auto-switch uses), or an unreadable Claude or amplihack executable names the profile in its arguments (see [Leases](#leases)). One unreadable process never skips the other profiles. Only if the process table cannot be used at all is every profile skipped, and `skip: cannot see running sessions; no candidates` is logged once: there is no `/proc` (every system but Linux), `/proc/self/environ` or the `/proc` listing cannot be read, or the profile root cannot be resolved. |
+| `session running` | A running Claude or amplihack executable has `CLAUDE_CONFIG_DIR=<root>/<name>`, or a process with that setting is named by the profile's `sessions/<pid>.json` (the same `/proc` scan auto-switch uses), or an unreadable Claude or amplihack executable names the profile in its arguments (see [Leases](#leases)). One unreadable process never skips the other profiles. Only if the process table cannot be used at all is every profile skipped, and `skip: cannot see running sessions; no candidates` is logged once: there is no `/proc` (every system but Linux), `/proc/self/environ` or the `/proc` listing cannot be read, or the profile root cannot be resolved. |
 | `leased` | Its login is on loan to another profile's session in the auto-switch ledger. |
 | `hosting` | Its directory hosts another account's login in the auto-switch ledger. |
 | `parked` | `<root>/.auto-switch.d/parked/<name>` exists. |
@@ -10864,6 +10872,7 @@ run and prints their `reread:` lines; see
 | `ALERT: auto-switch recovery is inconsistent; no swap` | Auto-switch state needs `auto-switch repair`. |
 | `recovery: rolled back an interrupted swap <from>-><to>` / `recovery: finished an interrupted swap <from>-><to>` | Recovery acted. |
 | `skip: state lock busy` / `skip: <name> (<reason>)` / `skip: cannot see running sessions; no candidates` | The cycle or a candidate was skipped. |
+| `skip: <name> (session running) by process <pid> (<exe>)` | The readable process that makes `<name>` live: the one with the lowest pid when several do. Written when a profile is first skipped this way and again when another process holds it (issue #3495). |
 | `unreadable process <pid> (<exe>) "<command>": <verdict>` | A process of yours whose environment the liveness scan could not read, and what it counted for: `counted as a session on <a>, <b>`, `not counted (not a Claude executable)` or `not counted (profile cannot be told)`. Written once per process; see [Unreadable process lines](#unreadable-process-lines). |
 | `unreadable processes: <N> more not listed` | More than 32 unreadable processes were noted in one cycle; every one was still judged. |
 | `skip: state changed during measurement (<labels>)` | Step 6 found a change that affects the decision; see [Rotate revalidation](#rotate-revalidation). `<labels>` lists one or more of `journal`, `live`, `pin`, `overflow`, `target eligibility: <reason>` and `target identity`, separated by `, `. The labels are fixed text and [skip reasons](#rotate-candidates) only. Older readers that match the prefix `skip: state changed during measurement` still match. The bare form, with no labels, is also written when nothing in the snapshot changed but the target's reading went stale under the lock and no fresh target remains. |

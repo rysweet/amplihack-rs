@@ -151,6 +151,8 @@ pub fn changed(first: &Snap, fresh: &Snap, decision: &Decision, journal: bool) -
         sees_sessions: _,
         // Issue #2820: only logs, and only from the cycle's first snapshot.
         unreadable: _,
+        // Issue #3495: only logs, and only from the cycle's first snapshot.
+        counted: _,
         overflow,
         pin,
         ignored,

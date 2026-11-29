@@ -160,7 +160,7 @@ pub struct Verdict {
 mod blocked_room;
 #[path = "overflow_capacity.rs"]
 mod capacity;
-use blocked_room::{active, no_room};
+use blocked_room::{active, no_room, unblocked};
 #[cfg(test)]
 pub use capacity::regains;
 pub use capacity::{earliest_plan_reset, gate};
@@ -256,23 +256,27 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
             let mut c = c.clone();
             if active(i.blocks, &c.name, i.now) {
                 (c.reading, c.windows) = no_room();
+                c.unknown = false; // Issue #3494: known to have no room.
             }
             c
         })
         .collect();
     let targets: Vec<Measured> = plan.iter().filter(|c| allowed(&c.name)).cloned().collect();
     // Issue #2910 (F7): a probe that said nothing is unknown even when its
-    // last good reading stands in for it.
-    let unknown_plan: Vec<ProfileName> = i
-        .unmeasured_plan
-        .iter()
+    // last good reading stands in for it. Issue #3494: a plan login with an
+    // active block is never unknown, whatever its probe or skip returned.
+    let declined: Vec<ProfileName> = unblocked(i.refused, i.blocks, i.now)
+        .filter(|n| !is_overflow(n))
+        .cloned()
+        .collect();
+    let unknown_plan: Vec<ProfileName> = unblocked(i.unmeasured_plan, i.blocks, i.now)
         .cloned()
         .chain(
             plan.iter()
                 .filter(|c| c.reading == Reading::Failed || c.unknown)
                 .map(|c| c.name.clone()),
         )
-        .chain(i.refused.iter().filter(|n| !is_overflow(n)).cloned())
+        .chain(declined.iter().cloned())
         .collect();
     // The plan logins that hold a usable marked overflow profile back.
     let overflow_held = if live_over || next_in(false).is_none() {
@@ -336,7 +340,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         // so it holds every per-token move (issue #1698). A login that read
         // `not_logged_in`, `unparsed`, `spend_limit`, or `ok` with no week
         // figure does not.
-        let held = plan.iter().any(|c| c.unknown) || i.refused.iter().any(|n| !is_overflow(n));
+        let held = plan.iter().any(|c| c.unknown) || !declined.is_empty();
         let pool = std::iter::once((&live.reading, &live.windows))
             .chain(plan.iter().map(|c| (&c.reading, &c.windows)));
         let earliest = earliest_plan_reset(s, pool);

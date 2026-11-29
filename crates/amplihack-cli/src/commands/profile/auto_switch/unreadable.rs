@@ -14,9 +14,10 @@
 //!   session file of Claude Code's under that profile, can be moved out from
 //!   under it. The log line says `profile cannot be told`. Making every
 //!   profile live instead is what issue #2820 forbids. Two other sources add
-//!   nothing. A readable relative that carries `CLAUDE_CONFIG_DIR` (the
-//!   parent that started it, or a hook, tool or MCP server it started)
-//!   already makes that profile live by the ordinary rule in `liveness.rs`.
+//!   nothing. A readable relative with `CLAUDE_CONFIG_DIR` set makes that
+//!   profile live by the rule in `liveness.rs` only when it is itself a
+//!   Claude or amplihack executable or is named by a session file (issue
+//!   #3495), such as the amplihack launcher that started it.
 //!   `/proc/<pid>/cwd` is behind the same access check as `environ` for a
 //!   process that is not dumpable or changed its credentials. It names a
 //!   working directory, not a config directory.
@@ -141,7 +142,7 @@ fn base(arg: &str) -> &str {
     arg.rsplit('/').next().unwrap_or(arg)
 }
 
-fn exe(comm: &str, argv: &[String]) -> String {
+pub(super) fn exe(comm: &str, argv: &[String]) -> String {
     match argv.first() {
         Some(first) if assignment_name(first).is_none() && !base(first).is_empty() => {
             base(first).to_string()
@@ -192,17 +193,27 @@ fn session_file_profiles(pid: u32, root: &Path) -> BTreeSet<String> {
     let Ok(entries) = std::fs::read_dir(root) else {
         return BTreeSet::new();
     };
-    let file = format!("{pid}.json");
     entries
         .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .filter(|e| {
-            let sessions = e.path().join("sessions");
-            std::fs::symlink_metadata(&sessions).is_ok_and(|m| m.is_dir())
-                && std::fs::symlink_metadata(sessions.join(&file)).is_ok()
-        })
+        .filter(|e| holds_session_file(&e.path(), pid))
         .filter_map(|e| e.file_name().to_str().map(str::to_string))
         .collect()
+}
+
+/// Issue #3495: whether the profile `name` under `root` holds Claude Code's
+/// record of process `pid`, by the rule of [`session_file_profiles`]: a
+/// profile directory or `sessions` directory that is a symlink ties
+/// nothing. The entry is looked up by name and never opened.
+pub(super) fn session_file_names(pid: u32, root: &Path, name: &str) -> bool {
+    let dir = root.join(name);
+    std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) && holds_session_file(&dir, pid)
+}
+
+fn holds_session_file(profile: &Path, pid: u32) -> bool {
+    let sessions = profile.join("sessions");
+    std::fs::symlink_metadata(&sessions).is_ok_and(|m| m.is_dir())
+        && std::fs::symlink_metadata(sessions.join(format!("{pid}.json"))).is_ok()
 }
 
 /// The profile `path` is, or is under: the first component under `root`

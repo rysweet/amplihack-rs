@@ -52,7 +52,7 @@
 use super::decide::{Decision, Measured, Probed, Reading, Reason, Win, Windows, decide};
 use super::ledger::OverflowBlock;
 use super::measure::reading;
-use super::overflow::{OverflowInput, Tag, Verdict, decide_overflow, gate};
+use super::overflow::{Hold, OverflowInput, Tag, Verdict, decide_overflow, gate};
 use super::settings::Settings;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::{Gate, OverflowEntry};
@@ -186,6 +186,7 @@ struct Case<'a> {
     live: Probed,
     candidates: Vec<Measured>,
     refused: Vec<ProfileName>,
+    unmeasured: Vec<ProfileName>,
     overflow: Vec<&'a str>,
     blocks: BTreeMap<String, OverflowBlock>,
     swapped_at: Option<i64>,
@@ -199,6 +200,7 @@ impl<'a> Case<'a> {
             live,
             candidates: Vec::new(),
             refused: Vec::new(),
+            unmeasured: Vec::new(),
             overflow: Vec::new(),
             blocks: BTreeMap::new(),
             swapped_at: None,
@@ -213,6 +215,12 @@ impl<'a> Case<'a> {
 
     fn refused(mut self, names: &[&str]) -> Self {
         self.refused = names.iter().map(|x| n(x)).collect();
+        self
+    }
+
+    /// Plan logins skipped unmeasured this cycle, as busy ones are.
+    fn unmeasured(mut self, names: &[&str]) -> Self {
+        self.unmeasured = names.iter().map(|x| n(x)).collect();
         self
     }
 
@@ -242,7 +250,7 @@ impl<'a> Case<'a> {
             overflow: &overflow,
             blocks: &self.blocks,
             platform_block: None,
-            unmeasured_plan: &[],
+            unmeasured_plan: &self.unmeasured,
             swapped_at: self.swapped_at,
             now: NOW,
         })
@@ -789,6 +797,40 @@ fn a_plan_profile_skipped_as_directory_refused_blocks_overflow() {
     let v = case().run();
     assert_eq!(v.decision, swap("cred", Reason::OverflowIn));
     assert_eq!(v.tag, Some(Tag::In));
+}
+
+// --- Issue #3494: a blocked plan login is never unknown ---------------------
+
+#[test]
+fn a_blocked_plan_login_is_never_unknown_whatever_its_read_or_skip() {
+    let base = || {
+        Case::new("work", exhausted(FAR, FAR))
+            .cand("cred", exhausted(None, None))
+            .overflow(&["cred"])
+    };
+    let blocked = |mut c: Case<'static>| {
+        c.blocks.insert("odd".into(), block(NOW - HOUR, NOW + HOUR));
+        c
+    };
+    // An unknown read, a declined directory and a skip as busy.
+    let sources: [fn(Case<'static>) -> Case<'static>; 3] = [
+        |c| c.cand("odd", timed_out()),
+        |c| c.refused(&["odd"]),
+        |c| c.unmeasured(&["odd"]),
+    ];
+    for (i, source) in sources.iter().enumerate() {
+        let v = blocked(source(base())).run();
+        assert_eq!(v.decision, swap("cred", Reason::OverflowIn), "{i}: {v:?}");
+        assert!(!v.unknown_plan.contains(&n("odd")), "{i}: {v:?}");
+        assert!(!v.overflow_held.iter().any(|(w, _)| w == &n("odd")), "{i}");
+        let v = source(base()).run();
+        assert!(v.unknown_plan.contains(&n("odd")), "{i}: {v:?}");
+        if i < 2 {
+            // Issue #1698: without a block it still holds the move.
+            assert_eq!(v.decision, Decision::Alert, "{i}: {v:?}");
+            assert!(v.overflow_held.contains(&(n("odd"), Hold::NotMeasured)));
+        }
+    }
 }
 
 #[test]

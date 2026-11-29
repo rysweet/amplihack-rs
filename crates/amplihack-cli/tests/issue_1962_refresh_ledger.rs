@@ -166,7 +166,7 @@ fn barred_profile_folder_is_never_refreshed() {
     // A session in `spare`: a static entry in a fake process table (#2042).
     let fake = FakeProc::new();
     fake.process(FAKE_PID_BASE)
-        .cmdline(&["sleep", "600"])
+        .cmdline(&["claude"])
         .status('S')
         .environ(&[(
             "CLAUDE_CONFIG_DIR",
