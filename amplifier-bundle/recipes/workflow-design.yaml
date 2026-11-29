@@ -44,7 +44,7 @@ steps:
       2. Define module boundaries
       3. Plan implementation approach
       4. Document module specifications
-      5. Identify risks and dependencies
+      5. Identify risks and dependencies. If the task builds or reshapes a user interface, load the `frontend-design` skill (`amplihack directory find frontend-design`) and set the visual direction here, before any interface code.
       6. If the task is a failing step or check, start by saying why it failed.
          If the check was right, fix the cause. If the check was making a
          judgement, keep the validation and move the judgement into an agent

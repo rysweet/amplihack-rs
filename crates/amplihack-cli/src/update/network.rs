@@ -283,6 +283,51 @@ pub(super) fn bounded_status_message(status: u16, url: &str) -> String {
 }
 
 fn http_get_bounded_once(url: &str, timeout: Duration) -> Result<Vec<u8>> {
+    http_get_once_checked(
+        url,
+        timeout,
+        validate_bounded_download_url,
+        "a release tag download redirected to a host that isn't allowed",
+        MAX_TAG_TARBALL_BYTES,
+    )
+}
+
+/// Largest file accepted from `raw.githubusercontent.com` (issue #3462).
+pub(crate) const MAX_RAW_FILE_BYTES: u64 = 1024 * 1024;
+
+/// Issue #3462: the only host a pinned upstream skill file may come from,
+/// checked on the first URL and on the final one after redirects. The
+/// release and tag allowlists above are unchanged.
+pub(crate) fn validate_raw_github_url(url: &str) -> Result<()> {
+    if url.starts_with("https://raw.githubusercontent.com/") {
+        return Ok(());
+    }
+    bail!(
+        "download URL is not from an allowed host: {url}. Only \
+        https://raw.githubusercontent.com/ is trusted for a pinned upstream file."
+    )
+}
+
+/// One HTTPS GET of a pinned file on `raw.githubusercontent.com`, with the
+/// existing per-request network limit and no retry (issue #3462).
+pub(crate) fn http_get_raw_github_once(url: &str) -> Result<Vec<u8>> {
+    validate_raw_github_url(url)?;
+    http_get_once_checked(
+        url,
+        Duration::from_secs(NETWORK_TIMEOUT_SECS),
+        validate_raw_github_url,
+        "a pinned upstream file download redirected to a host that isn't allowed",
+        MAX_RAW_FILE_BYTES,
+    )
+}
+
+fn http_get_once_checked(
+    url: &str,
+    timeout: Duration,
+    validate: fn(&str) -> Result<()>,
+    redirect_context: &'static str,
+    max_bytes: u64,
+) -> Result<Vec<u8>> {
     let response = match ureq::AgentBuilder::new()
         .https_only(true)
         // Overall: connection, redirects and reading the body.
@@ -309,20 +354,19 @@ fn http_get_bounded_once(url: &str, timeout: Duration) -> Result<Vec<u8>> {
             .into());
         }
     };
-    validate_bounded_download_url(response.get_url())
-        .context("a release tag download redirected to a host that isn't allowed")?;
+    validate(response.get_url()).context(redirect_context)?;
 
     let mut body = Vec::new();
     response
         .into_reader()
-        .take(MAX_TAG_TARBALL_BYTES + 1)
+        .take(max_bytes + 1)
         .read_to_end(&mut body)
         .map_err(|source| HttpClientError::Read {
             url: url.to_string(),
             source,
         })?;
-    if body.len() as u64 > MAX_TAG_TARBALL_BYTES {
-        bail!("the download from {url} exceeded the limit of {MAX_TAG_TARBALL_BYTES} bytes");
+    if body.len() as u64 > max_bytes {
+        bail!("the download from {url} exceeded the limit of {max_bytes} bytes");
     }
     Ok(body)
 }
