@@ -12,26 +12,46 @@
 
 use crate::commands::install::hook_block::{HookTarget, block, hook_target, reason};
 use serde_json::{Map, Value};
-use std::collections::HashSet;
-use std::io::{BufReader, Read, Write};
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
 /// The environment setting naming an optional Claude hooks settings file.
 pub(crate) const EXTRA_HOOKS_FILE_ENV: &str = "AMPLIHACK_EXTRA_HOOKS_FILE";
+// Claude's --settings file limit, including the final newline.
+const MAX_CLAUDE_SETTINGS_BYTES: usize = 2 * 1024 * 1024;
 
 /// Resolve against the caller's directory without following the file's final
 /// component. Each agent still opens and validates the file at launch.
 pub(crate) fn extra_hooks_path() -> std::io::Result<Option<PathBuf>> {
-    std::env::var_os(EXTRA_HOOKS_FILE_ENV)
-        .map(PathBuf::from)
-        .map(|path| {
-            if path.as_os_str().is_empty() || path.is_absolute() {
-                Ok(path)
-            } else {
-                Ok(std::env::current_dir()?.join(path))
-            }
-        })
-        .transpose()
+    let Some(value) = std::env::var_os(EXTRA_HOOKS_FILE_ENV) else {
+        return Ok(None);
+    };
+    // A path that is not UTF-8 is never read as unset or lossy text: the
+    // launch stops, and a detached recipe cannot carry it in its spec.
+    let Some(text) = value.to_str() else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{EXTRA_HOOKS_FILE_ENV} must name a UTF-8 path"),
+        ));
+    };
+    let path = PathBuf::from(text);
+    if path.as_os_str().is_empty() || path.is_absolute() {
+        Ok(Some(path))
+    } else {
+        Ok(Some(std::env::current_dir()?.join(path)))
+    }
+}
+
+/// Whether this Claude step runs in safe mode: the `--safe-mode` flag, the
+/// inherited `CLAUDE_CODE_SAFE_MODE=1`, or the LiteLLM proxy form. Claude
+/// does not run custom hooks there, so extra hooks are not applied.
+pub(super) fn claude_safe_mode(extra_args: &[String]) -> bool {
+    std::env::var_os("CLAUDE_CODE_SAFE_MODE").is_some_and(|value| value == "1")
+        || amplihack_utils::litellm_proxy::proxy_requested()
+        || extra_args
+            .iter()
+            .take_while(|arg| arg.as_str() != "--")
+            .any(|arg| arg == "--safe-mode")
 }
 
 /// The launch file, relative to the amplihack home.
@@ -50,7 +70,7 @@ pub(crate) fn launch_file_path() -> Option<PathBuf> {
 #[derive(Debug)]
 pub(super) enum Inject {
     Path(PathBuf),
-    Scoped(tempfile::TempPath, Option<Vec<String>>),
+    Scoped(tempfile::TempPath),
     /// The amplihack home or `runtime/` is not private (SR-15). The one skip
     /// the user can fix, so the launch warns about it.
     NotPrivate,
@@ -77,7 +97,6 @@ pub(super) struct Inputs<'a> {
     pub newer_stamp: bool,
     pub target: Option<&'a HookTarget>,
     pub amplihack_home: &'a Path,
-    pub execution_dir: &'a Path,
     pub extra_hooks: Option<&'a ExtraHooks>,
 }
 
@@ -93,7 +112,6 @@ pub(super) fn user_passed_settings(extra_args: &[String]) -> bool {
 pub(super) fn prepare(
     binary_name: &str,
     extra_args: &[String],
-    execution_dir: &Path,
     extra_hooks: Option<&ExtraHooks>,
 ) -> Inject {
     if binary_name != "claude" {
@@ -128,7 +146,6 @@ pub(super) fn prepare(
         newer_stamp,
         target: target.as_ref(),
         amplihack_home: &amplihack_home,
-        execution_dir,
         extra_hooks,
     });
     match inject {
@@ -151,14 +168,6 @@ pub(super) fn prepare_with(i: &Inputs<'_>) -> Inject {
         return Inject::Skip("LiteLLM proxy in use");
     }
     let extra = i.extra_hooks.filter(|extra| extra.has_handlers());
-    if extra.is_some()
-        && i.extra_args
-            .iter()
-            .take_while(|arg| arg.as_str() != "--")
-            .any(|arg| arg == "--safe-mode")
-    {
-        return Inject::Skip("Claude --safe-mode disables custom hooks");
-    }
     if extra.is_none() && user_passed_settings(i.extra_args) {
         eprintln!(
             "amplihack: you passed --settings, so amplihack does not add its hooks settings \
@@ -177,12 +186,12 @@ pub(super) fn prepare_with(i: &Inputs<'_>) -> Inject {
     }
     let path = i.amplihack_home.join(LAUNCH_FILE);
     if let Some(extra) = extra {
-        let (settings, args) = match scoped_settings(i, target, extra) {
+        let settings = match scoped_settings(target, extra) {
             Ok(settings) => settings,
             Err(error) => return Inject::Error(error),
         };
         return match write_scoped(&path, &settings) {
-            Ok(path) => Inject::Scoped(path, args),
+            Ok(path) => Inject::Scoped(path),
             Err(WriteError::NotPrivate) => Inject::NotPrivate,
             Err(WriteError::Io(why)) => Inject::Error(format!(
                 "could not write extra hook launch settings in {}: {why}",
@@ -248,7 +257,8 @@ fn write_if_changed(path: &Path, target: &HookTarget) -> Result<(), WriteError> 
     use amplihack_utils::secure_files::{read_bounded_nofollow, write_private_atomic};
     let dir = path.parent().ok_or(WriteError::NotPrivate)?;
     private_runtime_dir(dir)?;
-    let bytes = settings_bytes(&serde_json::json!({ "hooks": block(target) }))?;
+    let bytes = settings_bytes(&serde_json::json!({ "hooks": block(target) }))
+        .map_err(|e| WriteError::Io(format!("serialise: {:?}", e.classify())))?;
     let limit = bytes.len() as u64 + 1;
     if let Ok(Some((current, _))) = read_bounded_nofollow(path, limit)
         && current == bytes
@@ -267,10 +277,8 @@ fn write_if_changed(_path: &Path, _target: &HookTarget) -> Result<(), WriteError
     Err(WriteError::NotPrivate)
 }
 
-#[cfg(unix)]
-fn settings_bytes(settings: &Value) -> Result<Vec<u8>, WriteError> {
-    let mut bytes = serde_json::to_vec_pretty(settings)
-        .map_err(|e| WriteError::Io(format!("serialise: {:?}", e.classify())))?;
+fn settings_bytes(settings: &Value) -> serde_json::Result<Vec<u8>> {
+    let mut bytes = serde_json::to_vec_pretty(settings)?;
     bytes.push(b'\n');
     Ok(bytes)
 }
@@ -278,7 +286,7 @@ fn settings_bytes(settings: &Value) -> Result<Vec<u8>, WriteError> {
 // The shared file is still used by unconfigured launches. Give each child
 // that takes extra hooks its own settings, held until the child exits.
 #[cfg(unix)]
-fn write_scoped(path: &Path, value: &Value) -> Result<tempfile::TempPath, WriteError> {
+fn write_scoped(path: &Path, bytes: &[u8]) -> Result<tempfile::TempPath, WriteError> {
     use std::io::Write;
     let dir = path.parent().ok_or(WriteError::NotPrivate)?;
     private_runtime_dir(dir)?;
@@ -288,13 +296,13 @@ fn write_scoped(path: &Path, value: &Value) -> Result<tempfile::TempPath, WriteE
         .tempfile_in(dir)
         .map_err(|e| WriteError::Io(reason(&e)))?;
     settings
-        .write_all(&settings_bytes(value)?)
+        .write_all(bytes)
         .map_err(|e| WriteError::Io(reason(&e)))?;
     Ok(settings.into_temp_path())
 }
 
 #[cfg(not(unix))]
-fn write_scoped(_path: &Path, _value: &Value) -> Result<tempfile::TempPath, WriteError> {
+fn write_scoped(_path: &Path, _bytes: &[u8]) -> Result<tempfile::TempPath, WriteError> {
     Err(WriteError::NotPrivate)
 }
 
@@ -442,18 +450,6 @@ impl ExtraHooks {
                 })
                 .then_some(event.as_str())
         })
-    }
-
-    /// Snapshot the validated hooks for a read-only Docker bind mount. The
-    /// container reads the same hooks even if the original path changes.
-    pub(super) fn stage_for_docker(&self) -> anyhow::Result<tempfile::NamedTempFile> {
-        use anyhow::Context;
-
-        let mut file = tempfile::NamedTempFile::new().context("stage extra hooks for Docker")?;
-        serde_json::to_writer(&mut file, &serde_json::json!({"hooks": self.events}))
-            .context("write extra hooks for Docker")?;
-        file.flush().context("flush extra hooks for Docker")?;
-        Ok(file)
     }
 }
 
@@ -611,103 +607,33 @@ fn valid_command(handler: &Value) -> bool {
         })
 }
 
-fn scoped_settings(
-    inputs: &Inputs<'_>,
-    target: &HookTarget,
-    extra: &ExtraHooks,
-) -> Result<(Value, Option<Vec<String>>), String> {
-    let (mut settings, args) = if user_passed_settings(inputs.extra_args) {
-        let (sources, args) = separate_settings_args(inputs.extra_args)?;
-        let mut settings = Map::new();
-        for source in sources {
-            let layer = if source.trim_start().starts_with('{') {
-                parse_settings(source.as_bytes(), "inline --settings")?
-            } else {
-                read_settings(&inputs.execution_dir.join(source), "--settings file")?
-            };
-            merge_settings(&mut settings, layer, true);
-        }
-        (settings, Some(args))
-    } else {
-        (Map::new(), None)
-    };
-    if settings.get("disableAllHooks") == Some(&Value::Bool(true)) {
-        return Err("--settings disables all hooks".to_owned());
-    }
+/// The launch settings file: amplihack's own hooks, then the extra hooks per
+/// event. Explicit `--settings` sources stay on the command line, untouched.
+fn scoped_settings(target: &HookTarget, extra: &ExtraHooks) -> Result<Vec<u8>, String> {
     let mut hooks = block(target);
     let own_events = hooks
         .as_object_mut()
         .expect("amplihack hooks are an object");
-    if let Some(existing) = settings.remove("hooks") {
-        let Value::Object(existing) = existing else {
-            return Err("--settings hooks must be an object".to_owned());
-        };
-        for (event, groups) in existing {
-            let Value::Array(groups) = groups else {
-                return Err(format!("--settings hooks for {event:?} must be an array"));
-            };
-            event_groups(own_events, &event).extend(groups);
-        }
-    }
     for (event, groups) in &extra.events {
         let destination = event_groups(own_events, event);
-        let mut seen = commands_in(destination).collect::<HashSet<_>>();
+        let mut seen = entries_in(destination);
         destination.extend(unique_groups(groups, &mut seen));
     }
-    settings.insert("hooks".into(), hooks);
-    Ok((Value::Object(settings), args))
-}
-
-fn separate_settings_args(args: &[String]) -> Result<(Vec<&str>, Vec<String>), String> {
-    let mut sources = Vec::new();
-    let mut remaining = Vec::new();
-    let mut args = args.iter();
-    while let Some(arg) = args.next() {
-        if arg == "--" {
-            remaining.push(arg.clone());
-            remaining.extend(args.cloned());
-            break;
-        }
-        let source = if arg == "--settings" {
-            args.next()
-                .map(String::as_str)
-                .filter(|value| !value.starts_with("--"))
-        } else if let Some(value) = arg.strip_prefix("--settings=") {
-            Some(value)
-        } else {
-            remaining.push(arg.clone());
-            continue;
-        };
-        sources.push(
-            source
-                .filter(|source| !source.is_empty())
-                .ok_or_else(|| "--settings needs a JSON object or a file path".to_owned())?,
-        );
+    let bytes = settings_bytes(&serde_json::json!({ "hooks": hooks })).map_err(|error| {
+        format!(
+            "could not serialize Claude settings for extra hooks file {}: {:?}",
+            extra.path.display(),
+            error.classify()
+        )
+    })?;
+    if bytes.len() > MAX_CLAUDE_SETTINGS_BYTES {
+        return Err(format!(
+            "cannot apply extra hooks file {}: merged Claude settings are {} bytes, over the {MAX_CLAUDE_SETTINGS_BYTES} bytes (2 MiB) Claude accepts for --settings",
+            extra.path.display(),
+            bytes.len()
+        ));
     }
-    Ok((sources, remaining))
-}
-
-// The launcher combines CLI sources in argument order, using Claude's
-// settings-layer rules for scalars, objects and lists.
-// https://code.claude.com/docs/en/settings#lists-merge-instead-of-overriding
-fn merge_settings(target: &mut Map<String, Value>, layer: Map<String, Value>, top_level: bool) {
-    for (key, value) in layer {
-        let current = target.entry(&key).or_insert(Value::Null);
-        match (current, value) {
-            (Value::Object(current), Value::Object(layer))
-                if top_level && key == "modelSettings" =>
-            {
-                current.extend(layer);
-            }
-            (Value::Object(current), Value::Object(layer)) => merge_settings(current, layer, false),
-            (Value::Array(current), Value::Array(layer))
-                if !top_level || !matches!(key.as_str(), "fallbackModel" | "modelPicker") =>
-            {
-                current.extend(layer);
-            }
-            (current, value) => *current = value,
-        }
-    }
+    Ok(bytes)
 }
 
 fn event_groups<'a>(events: &'a mut Map<String, Value>, event: &str) -> &'a mut Vec<Value> {
@@ -718,35 +644,15 @@ fn event_groups<'a>(events: &'a mut Map<String, Value>, event: &str) -> &'a mut 
         .expect("hook event is an array")
 }
 
-/// Event is implicit in the set. An explicit argument list, even an empty
-/// one, selects direct execution instead of a shell.
-#[derive(Eq, Hash, PartialEq)]
-struct HookIdentity {
+/// One hook entry within an event: its matcher and the whole hook object,
+/// every field included. Two entries are the same only when both are equal.
+#[derive(PartialEq)]
+struct HookEntry {
     matcher: Option<String>,
-    command: String,
-    args: Option<Value>,
-    shell: Option<String>,
+    hook: Value,
 }
 
-fn command_identity(matcher: Option<&str>, handler: &Value) -> Option<HookIdentity> {
-    if handler["type"] != "command" {
-        return None;
-    }
-    let args = handler.get("args").cloned();
-    let shell = if args.is_none() {
-        handler["shell"].as_str().map(str::to_owned)
-    } else {
-        None
-    };
-    Some(HookIdentity {
-        matcher: matcher.map(str::to_owned),
-        command: handler["command"].as_str()?.to_owned(),
-        args,
-        shell,
-    })
-}
-
-fn unique_groups(groups: &Value, seen: &mut HashSet<HookIdentity>) -> Vec<Value> {
+fn unique_groups(groups: &Value, seen: &mut Vec<HookEntry>) -> Vec<Value> {
     let groups = groups.as_array().expect("validated hook event is an array");
     let mut unique = Vec::new();
     for group in groups {
@@ -755,8 +661,16 @@ fn unique_groups(groups: &Value, seen: &mut HashSet<HookIdentity>) -> Vec<Value>
         let handlers = filtered["hooks"]
             .as_array_mut()
             .expect("validated command array");
-        handlers.retain(|handler| {
-            seen.insert(command_identity(matcher, handler).expect("validated command"))
+        handlers.retain(|hook| {
+            let entry = HookEntry {
+                matcher: matcher.map(str::to_owned),
+                hook: hook.clone(),
+            };
+            let fresh = !seen.contains(&entry);
+            if fresh {
+                seen.push(entry);
+            }
+            fresh
         });
         if !handlers.is_empty() {
             unique.push(filtered);
@@ -765,13 +679,19 @@ fn unique_groups(groups: &Value, seen: &mut HashSet<HookIdentity>) -> Vec<Value>
     unique
 }
 
-fn commands_in(groups: &[Value]) -> impl Iterator<Item = HookIdentity> {
-    groups.iter().flat_map(|group| {
-        let matcher = group["matcher"].as_str();
-        group["hooks"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(move |handler| command_identity(matcher, handler))
-    })
+fn entries_in(groups: &[Value]) -> Vec<HookEntry> {
+    groups
+        .iter()
+        .flat_map(|group| {
+            let matcher = group["matcher"].as_str().map(str::to_owned);
+            group["hooks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(move |hook| HookEntry {
+                    matcher: matcher.clone(),
+                    hook: hook.clone(),
+                })
+        })
+        .collect()
 }

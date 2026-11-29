@@ -395,16 +395,19 @@ fn run_launch_core(
             checkout_repo.as_deref(),
             &extra_args,
         );
+        // Agent steps in the container start without the extra hooks. The
+        // host names the step when it launches the container.
         let extra_hooks = hook_settings::ExtraHooks::from_env(None)?;
-        let docker_hooks = extra_hooks
-            .as_ref()
-            .map(hook_settings::ExtraHooks::stage_for_docker)
-            .transpose()?;
-        let exit_code = DockerManager::default().run_command(
-            &docker_args,
-            &current_dir,
-            docker_hooks.as_ref().map(tempfile::NamedTempFile::path),
-        )?;
+        if let Some(hooks) = extra_hooks.as_ref() {
+            let step = crate::run_guidance::step::step_id_for_launch()
+                .unwrap_or_else(|| step_label(tool, &extra_args).step_run_id);
+            hook_settings::report_omissions(
+                "docker",
+                &step,
+                &hooks.events_with_handlers().collect::<Vec<_>>(),
+            );
+        }
+        let exit_code = DockerManager::default().run_command(&docker_args, &current_dir)?;
         // Issue #1811: return the code rather than exit here, so the caller's
         // governor slot guard is dropped and releases its slot first.
         return child_status(exit_code);
@@ -697,19 +700,18 @@ fn run_launch_core(
         // after preflight and narrows same-user races without claiming the
         // stronger guarantees of descriptor-based execution.
         let extra_hooks = hook_settings::ExtraHooks::from_env(guidance_step_id.as_deref())?;
+        // Claude in safe mode runs no custom hooks: the extra hooks are not
+        // applied and the step is named once below, like a Codex step.
+        let extras_omitted =
+            binary.name != "claude" || hook_settings::claude_safe_mode(&extra_args);
         let prepared_hooks = hook_settings::prepare(
             &binary.name,
             &extra_args,
-            &execution_dir,
-            extra_hooks.as_ref(),
+            extra_hooks.as_ref().filter(|_| !extras_omitted),
         );
-        let mut settings_args = None;
         let hook_settings = match &prepared_hooks {
             hook_settings::Inject::Path(path) => Some(path.as_path()),
-            hook_settings::Inject::Scoped(path, args) => {
-                settings_args = args.as_deref();
-                Some(path.as_ref())
-            }
+            hook_settings::Inject::Scoped(path) => Some(path.as_ref()),
             hook_settings::Inject::NotPrivate => {
                 // SR-15: the one skip the user can fix, so say it once.
                 let dir = hook_settings::launch_file_path()
@@ -753,7 +755,7 @@ fn run_launch_core(
             resume,
             continue_session,
             skip_permissions,
-            settings_args.unwrap_or(&extra_args),
+            &extra_args,
             Some(&execution_dir),
             subprocess_safe,
             claude_config_dir.as_deref(),
@@ -828,9 +830,7 @@ fn run_launch_core(
             }
         };
 
-        if binary.name != "claude"
-            && let Some(hooks) = extra_hooks.as_ref()
-        {
+        if extras_omitted && let Some(hooks) = extra_hooks.as_ref() {
             let step = guidance_step_id
                 .as_deref()
                 .unwrap_or(&guidance_label.step_run_id);

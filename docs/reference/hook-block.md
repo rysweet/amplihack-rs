@@ -320,56 +320,60 @@ Set `AMPLIHACK_EXTRA_HOOKS_FILE` to the path of a Claude Code settings file
 before launching amplihack. Recipe and sub-recipe agent steps inherit the
 setting. A relative path is resolved from the directory where you invoke
 amplihack, including when `recipe run -w` selects a different working
-directory. Each launch reads the file's `hooks` object and reports any other
-top-level keys it ignored together in one notice. For recipe and sub-recipe
-steps, the notice identifies the step and appears in the run's output after
-the attempt returns. The file must be readable, owned by the effective
-user, and free of group or other write permissions. A missing file, a
-symbolic link, duplicate JSON keys, or invalid settings stop the launch.
-Docker launches validate the file on the host and mount a read-only copy
-of its hooks inside the container.
+directory. The path must be UTF-8. A path that is not stops the launch with
+an error that names the setting, in a direct launch and in a detached recipe
+alike, and it is never read as unset. Each launch reads the file's `hooks`
+object and reports any other top-level keys it ignored together in one notice.
+For recipe and sub-recipe steps, the notice identifies the step and appears in
+the run's output after the attempt returns. The file must be readable, owned
+by the effective user, and free of group or other write permissions. A missing
+file, a symbolic link, duplicate JSON keys, or invalid settings stop the launch
+with an error that names the file and the reason.
 
 Claude launches append the extra command hooks after amplihack's hooks for
-each event and keep the first occurrence of each command invocation under
-the exact same matcher. The invocation includes the shell for shell-form
-hooks and the argument list for exec-form hooks. An empty argument list
-still selects exec form. An omitted matcher, an empty matcher, and `"*"`
-are distinct.
+each event. A hook is added once: an extra entry is dropped only when an
+earlier entry has the same event, the same matcher and the same hook in every
+field, including the full command and its arguments. Two hooks that differ in
+any of these are both kept. An omitted matcher, an empty matcher and `"*"` are
+distinct.
+
+The extra hooks go only into the settings file that amplihack writes for the
+launch. Every `--settings` source the step already has stays on the command
+line, in its order, after amplihack's file. Amplihack does not read or merge
+them. The file is private to the launch and is removed when the launch ends.
+If the merged file is larger than the 2 MiB Claude Code accepts, the launch
+stops with an error that names the extra hooks file and the reason. No hook is
+dropped silently. With the setting unset, launches use the shared settings
+file and behave as they did before.
+
 The `if` field is supported on `PreToolUse`, `PostToolUse`,
 `PostToolUseFailure`, `PermissionRequest`, `PermissionDenied`, and
 `PreSkillShellCommand`. On other events, the launcher reports the file and
 event and stops the launch.
-Amplihack creates a private settings file for that launch and
-removes it when the launch ends. With the setting unset, launches continue
-to use the shared settings file.
-If the caller also passes `--settings`, the private file combines each file
-or inline object in argument order and adds the hooks. Later scalar values
-take precedence, and hook groups and most settings lists accumulate. A file
-passed to `--settings` must meet the same ownership and write-permission
-requirements when the settings are combined. If the caller passes
-`--safe-mode` with extra command hooks configured, amplihack reports the
-conflict before starting Claude.
 
-Codex and Copilot steps launch without the extra hooks. The recipe log names
-each affected step and its omitted events once.
-Foreground runs write it to `recipe.log` in the run directory, and detached
-runs append it to the detached session log. If the append fails, the
-recipe reports the write error and the original notice in its run output.
-For Docker launches of Codex and Copilot, the launcher inside the container
-records the omitted events after spawning the agent, using the agent's step
-ID. The host relays that notice to the run log when the container command
-returns. Docker launches with extra hooks configured require a compatible
-image. When upgrading a cached image with a local binary, amplihack checks
-that the launcher and image target the same Linux architecture and verifies
-that the launcher runs inside the image before tagging it.
-Detached recipes require the configured file path to be UTF-8 and report an
-unsupported path before starting the tmux session.
+Some steps start without the extra hooks, and the run log names each one once
+with the events that were left out:
+
+- Codex steps.
+- Copilot steps.
+- Steps launched in the Docker container. The host names the step when it
+  starts the container. The setting is not passed into the container.
+- Claude steps in safe mode, whether `--safe-mode` is passed,
+  `CLAUDE_CODE_SAFE_MODE=1` is inherited, or the LiteLLM proxy is in use.
+  Safe mode itself is unchanged.
+
+Foreground runs write the line to `recipe.log` in the run directory, and
+detached runs append it to the detached session log. If the append fails, the
+recipe reports the write error and the original notice in its run output, so
+a successful run still shows it. Extra hooks for Codex are tracked in #3480,
+equivalent Claude wildcard matchers in #3481, and Docker in #3485.
+
 The guidance check continues to use amplihack's own hooks.
 
 ### When the file is not used
 
 Checked in this order. With extra command hooks configured, a Claude launch
-reports an error if it cannot create the merged settings file. Otherwise it
+reports an error if it cannot create the launch settings file. Otherwise it
 continues without `--settings`.
 
 | Condition                                                                    | Behaviour                                        |

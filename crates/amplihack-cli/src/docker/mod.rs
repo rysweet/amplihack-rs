@@ -14,8 +14,6 @@ use crate::util::{run_output_with_timeout, run_with_timeout};
 pub(crate) const DEFAULT_IMAGE_NAME: &str = "amplihack:latest";
 pub(crate) const LITELLM_ROUTING_LABEL: &str = "org.amplihack.litellm-routing";
 pub(crate) const LITELLM_ROUTING_REVISION: &str = "2";
-pub(super) const EXTRA_HOOKS_LABEL: &str = "org.amplihack.extra-launch-hooks";
-pub(super) const EXTRA_HOOKS_REVISION: &str = "2";
 pub(crate) const VERSION_LABEL: &str = "org.amplihack.version";
 const DOCKER_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -120,39 +118,8 @@ impl DockerDetector {
     }
 
     pub(crate) fn image_supports_litellm(self, image_name: &str) -> bool {
-        self.image_supports(image_name, LITELLM_ROUTING_LABEL, LITELLM_ROUTING_REVISION)
-    }
-
-    pub(super) fn image_supports_extra_hooks(self, image_name: &str) -> bool {
-        self.image_supports(image_name, EXTRA_HOOKS_LABEL, EXTRA_HOOKS_REVISION)
-    }
-
-    #[cfg(target_os = "linux")]
-    pub(super) fn image_platform(self, image_name: &str) -> anyhow::Result<String> {
-        use anyhow::Context;
-
-        let mut command = docker_setup_command();
-        command
-            .args([
-                "image",
-                "inspect",
-                "--format",
-                "{{.Os}}/{{.Architecture}}",
-                image_name,
-            ])
-            .stdin(Stdio::null());
-        let output = run_output_with_timeout(command, DOCKER_PROBE_TIMEOUT)
-            .context("failed to inspect the platform of the cached Docker image")?;
-        anyhow::ensure!(
-            output.status.success(),
-            "could not determine the platform of Docker image {image_name}"
-        );
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
-    }
-
-    fn image_supports(self, image_name: &str, label: &str, revision: &str) -> bool {
         let format = format!(
-            "{{{{ index .Config.Labels \"{label}\" }}}}|{{{{ index .Config.Labels \"{VERSION_LABEL}\" }}}}"
+            "{{{{ index .Config.Labels \"{LITELLM_ROUTING_LABEL}\" }}}}|{{{{ index .Config.Labels \"{VERSION_LABEL}\" }}}}"
         );
         let mut command = docker_setup_command();
         command
@@ -161,7 +128,7 @@ impl DockerDetector {
         run_output_with_timeout(command, DOCKER_PROBE_TIMEOUT)
             .map(|output| {
                 String::from_utf8_lossy(&output.stdout).trim()
-                    == format!("{revision}|{}", crate::VERSION)
+                    == format!("{LITELLM_ROUTING_REVISION}|{}", crate::VERSION)
             })
             .unwrap_or(false)
     }
@@ -378,7 +345,7 @@ mod tests {
         }
 
         let manager = DockerManager::new_for_tests(temp.path().to_path_buf());
-        let result = manager.run_command(&["launch".to_string()], temp.path(), None);
+        let result = manager.run_command(&["launch".to_string()], temp.path());
 
         for (name, value) in names.into_iter().zip(previous) {
             match value {
@@ -511,7 +478,6 @@ mod tests {
                 ("GH_TOKEN", "ghs_gatewayMustForward"),
                 ("TERM", "xterm-256color"),
             ],
-            None,
         );
 
         assert!(args.windows(2).any(|window| window == ["-w", "/workspace"]));
@@ -576,8 +542,6 @@ mod tests {
                 "--label".to_string(),
                 format!("org.amplihack.litellm-routing={}", LITELLM_ROUTING_REVISION),
                 "--label".to_string(),
-                format!("{EXTRA_HOOKS_LABEL}={EXTRA_HOOKS_REVISION}"),
-                "--label".to_string(),
                 format!("org.amplihack.version={}", crate::VERSION),
                 "-f".to_string(),
                 "/tmp/amplihack-rs/Dockerfile".to_string(),
@@ -600,7 +564,6 @@ mod tests {
                 std::path::Path::new("/tmp/workspace"),
                 &["launch".to_string()],
                 env,
-                None,
             );
             assert!(!args.iter().any(|arg| arg == "--network"));
             assert!(!args.iter().any(|arg| arg == "--add-host"));

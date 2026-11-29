@@ -2,32 +2,21 @@
 
 use anyhow::{Context, Result};
 use std::env;
-#[cfg(target_os = "linux")]
 use std::fs;
-use std::io::{IsTerminal, Read};
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
 use super::{
-    DEFAULT_IMAGE_NAME, DockerDetector, EXTRA_HOOKS_LABEL, EXTRA_HOOKS_REVISION,
-    LITELLM_ROUTING_LABEL, LITELLM_ROUTING_REVISION, VERSION_LABEL, docker_setup_command,
+    DEFAULT_IMAGE_NAME, DockerDetector, LITELLM_ROUTING_LABEL, LITELLM_ROUTING_REVISION,
+    VERSION_LABEL, docker_setup_command,
     helpers::{forwarded_env_vars, is_secret_env_key},
 };
-use crate::commands::launch::hook_settings::{EXTRA_HOOKS_FILE_ENV, append_launch_notice};
-use crate::commands::profile::limit_wait::{RECIPE_LOG_ENV, RECIPE_LOG_RELAY_ENV};
 use crate::util::{run_with_timeout, run_with_timeout_described};
 
 const DOCKER_BUILD_TIMEOUT: Duration = Duration::from_secs(600);
 const DOCKER_RUN_TIMEOUT: Duration = Duration::from_secs(3600);
-const CONTAINER_HOOKS_FILE: &str = "/run/amplihack-extra-hooks.json";
-const CONTAINER_LAUNCH_NOTICES: &str = "/run/amplihack-launch-notices";
-const LAUNCH_NOTICE_LIMIT: u64 = 4096;
-
-pub(super) struct HookMounts<'a> {
-    settings: &'a str,
-    notices: &'a str,
-}
 
 fn workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -76,19 +65,14 @@ impl DockerManager {
         }
     }
 
-    pub(crate) fn run_command(
-        &self,
-        amplihack_args: &[String],
-        cwd: &Path,
-        extra_hooks: Option<&Path>,
-    ) -> Result<i32> {
+    pub(crate) fn run_command(&self, amplihack_args: &[String], cwd: &Path) -> Result<i32> {
         validate_docker_gateway_env()?;
         if !self.detector.is_running() {
             eprintln!("Docker is not running.");
             return Ok(1);
         }
 
-        if !self.build_image(extra_hooks.is_some())? {
+        if !self.build_image()? {
             eprintln!("Failed to build Docker image.");
             return Ok(1);
         }
@@ -100,25 +84,8 @@ impl DockerManager {
                 crate::VERSION
             );
         }
-        let notice_file = extra_hooks
-            .map(|_| tempfile::NamedTempFile::new())
-            .transpose()
-            .context("failed to stage Docker launch notices")?;
-        let mounts = extra_hooks
-            .zip(notice_file.as_ref())
-            .map(|(settings, notices)| -> Result<_> {
-                Ok(HookMounts {
-                    settings: settings
-                        .to_str()
-                        .context("extra hooks mount path must be UTF-8")?,
-                    notices: notices
-                        .path()
-                        .to_str()
-                        .context("launch notice mount path must be UTF-8")?,
-                })
-            })
-            .transpose()?;
-        let run_args = self.build_run_args(cwd, amplihack_args, env::vars_os(), mounts);
+
+        let run_args = self.build_run_args(cwd, amplihack_args, env::vars_os());
         let mut command = Command::new("docker");
         command.args(&run_args);
         amplihack_utils::litellm_proxy::scrub_inference_environment(&mut command);
@@ -127,42 +94,18 @@ impl DockerManager {
                 .into_iter()
                 .filter(|(key, _)| is_secret_env_key(key)),
         );
-        let status = run_with_timeout_described(command, DOCKER_RUN_TIMEOUT, "docker run");
-        if let Some(file) = notice_file {
-            // The inner launcher writes after spawning the agent. The same
-            // record survives a successful run or a later failure of the agent.
-            let mut notices = String::new();
-            match file
-                .as_file()
-                .take(LAUNCH_NOTICE_LIMIT + 1)
-                .read_to_string(&mut notices)
-            {
-                Ok(bytes) if bytes as u64 <= LAUNCH_NOTICE_LIMIT => {
-                    for line in notices.lines() {
-                        append_launch_notice(line);
-                    }
-                }
-                Ok(_) => eprintln!("amplihack: Docker launch notices exceeded the size limit"),
-                Err(error) => {
-                    eprintln!("amplihack: could not read Docker launch notices ({error})")
-                }
-            }
-        }
-        Ok(status
-            .context("failed to execute docker run")?
-            .code()
-            .unwrap_or(1))
+        let status = run_with_timeout_described(command, DOCKER_RUN_TIMEOUT, "docker run")
+            .context("failed to execute docker run")?;
+        Ok(status.code().unwrap_or(1))
     }
 
-    fn build_image(&self, extra_hooks_required: bool) -> Result<bool> {
+    fn build_image(&self) -> Result<bool> {
         let image_exists = self.detector.check_image_exists(self.image_name);
         let routing_requested = amplihack_utils::litellm_proxy::proxy_requested();
         let routing_compatible = image_exists
             && routing_requested
             && self.detector.image_supports_litellm(self.image_name);
-        if existing_image_is_usable(image_exists, routing_requested, routing_compatible)
-            && (!extra_hooks_required || self.detector.image_supports_extra_hooks(self.image_name))
-        {
+        if existing_image_is_usable(image_exists, routing_requested, routing_compatible) {
             return Ok(true);
         }
         if image_exists {
@@ -178,11 +121,8 @@ impl DockerManager {
         let build_args = if dockerfile.is_file() {
             self.build_image_args(&dockerfile)
         } else if image_exists {
-            let (context, platform) = self.prepare_upgrade_context()?;
-            upgrade_context = context;
-            let mut args = self.build_image_args(&upgrade_context.path().join("Dockerfile"));
-            args.insert(1, format!("--platform={platform}"));
-            args
+            upgrade_context = self.prepare_upgrade_context()?;
+            self.build_image_args(&upgrade_context.path().join("Dockerfile"))
         } else {
             eprintln!("Dockerfile not found at {}", dockerfile.display());
             return Ok(false);
@@ -197,64 +137,30 @@ impl DockerManager {
             eprintln!("Docker build failed.");
             return Ok(false);
         }
-        if extra_hooks_required && !self.detector.image_supports_extra_hooks(self.image_name) {
-            anyhow::bail!(
-                "the Docker image does not declare extra launch hooks support for amplihack {}; provide a compatible image or launch the agent outside Docker",
-                crate::VERSION
-            );
-        }
 
         println!("Successfully built Docker image: {}", self.image_name);
         Ok(true)
     }
 
-    #[cfg(not(target_os = "linux"))]
-    fn prepare_upgrade_context(&self) -> Result<(tempfile::TempDir, String)> {
-        anyhow::bail!(
-            "cannot upgrade Docker image {} with a launcher built for {}; provide a compatible Linux image for amplihack {}",
-            self.image_name,
-            env::consts::OS,
-            crate::VERSION
-        )
-    }
-
-    #[cfg(target_os = "linux")]
-    fn prepare_upgrade_context(&self) -> Result<(tempfile::TempDir, String)> {
-        use std::os::unix::fs::PermissionsExt;
-
-        let architecture = match env::consts::ARCH {
-            "x86_64" => "amd64",
-            "aarch64" => "arm64",
-            arch => arch,
-        };
-        let platform = self.detector.image_platform(self.image_name)?;
-        anyhow::ensure!(
-            platform == format!("linux/{architecture}"),
-            "cannot upgrade Docker image {} for {platform} with a linux/{architecture} launcher; provide a compatible image for amplihack {}",
-            self.image_name,
-            crate::VERSION
-        );
+    fn prepare_upgrade_context(&self) -> Result<tempfile::TempDir> {
         let context = tempfile::tempdir().context("failed to create Docker upgrade context")?;
         let executable =
             env::current_exe().context("failed to locate the running amplihack executable")?;
-        let staged = context.path().join("amplihack");
-        fs::copy(&executable, &staged).with_context(|| {
+        fs::copy(&executable, context.path().join("amplihack")).with_context(|| {
             format!(
                 "failed to stage {} for Docker image upgrade",
                 executable.display()
             )
         })?;
-        fs::set_permissions(staged, fs::Permissions::from_mode(0o755))
-            .context("failed to make the Docker launcher executable")?;
         fs::write(
             context.path().join("Dockerfile"),
             format!(
-                "FROM {}\nCOPY amplihack /usr/local/bin/amplihack\nRUN [\"/usr/local/bin/amplihack\", \"--version\"]\n",
+                "FROM {}\nCOPY amplihack /usr/local/bin/amplihack\n",
                 self.image_name
             ),
         )
         .context("failed to write Docker upgrade definition")?;
-        Ok((context, platform))
+        Ok(context)
     }
 
     pub(crate) fn build_image_args(&self, dockerfile: &Path) -> Vec<String> {
@@ -266,8 +172,6 @@ impl DockerManager {
             "--label".to_string(),
             format!("{LITELLM_ROUTING_LABEL}={LITELLM_ROUTING_REVISION}"),
             "--label".to_string(),
-            format!("{EXTRA_HOOKS_LABEL}={EXTRA_HOOKS_REVISION}"),
-            "--label".to_string(),
             format!("{VERSION_LABEL}={}", crate::VERSION),
             "-f".to_string(),
             dockerfile.display().to_string(),
@@ -275,12 +179,11 @@ impl DockerManager {
         ]
     }
 
-    pub(super) fn build_run_args<I, K, V>(
+    pub(crate) fn build_run_args<I, K, V>(
         &self,
         cwd: &Path,
         amplihack_args: &[String],
         env_vars: I,
-        hook_mounts: Option<HookMounts<'_>>,
     ) -> Vec<String>
     where
         I: IntoIterator<Item = (K, V)>,
@@ -314,28 +217,7 @@ impl DockerManager {
             "-w".to_string(),
             "/workspace".to_string(),
         ]);
-        if let Some(mounts) = &hook_mounts {
-            args.extend([
-                "--mount".to_string(),
-                bind_mount(mounts.settings, CONTAINER_HOOKS_FILE, ",readonly"),
-                "-e".to_string(),
-                format!("{EXTRA_HOOKS_FILE_ENV}={CONTAINER_HOOKS_FILE}"),
-                "--mount".to_string(),
-                bind_mount(mounts.notices, CONTAINER_LAUNCH_NOTICES, ""),
-                "-e".to_string(),
-                format!("{RECIPE_LOG_RELAY_ENV}={CONTAINER_LAUNCH_NOTICES}"),
-            ]);
-        }
-        let forwarded = forwarded_env_vars(env_vars);
-        let extras_configured =
-            hook_mounts.is_some() || forwarded.contains_key(EXTRA_HOOKS_FILE_ENV);
-        for (key, value) in forwarded {
-            if key == EXTRA_HOOKS_FILE_ENV
-                || key == RECIPE_LOG_RELAY_ENV
-                || (extras_configured && key == RECIPE_LOG_ENV)
-            {
-                continue;
-            }
+        for (key, value) in forwarded_env_vars(env_vars) {
             let assignment = if is_secret_env_key(&key) {
                 key
             } else {
@@ -348,12 +230,6 @@ impl DockerManager {
         args.extend(amplihack_args.iter().cloned());
         args
     }
-}
-
-fn bind_mount(source: &str, target: &str, access: &str) -> String {
-    // Docker parses --mount as CSV, including paths containing commas.
-    let source = source.replace('"', "\"\"");
-    format!("type=bind,\"source={source}\",target={target}{access}")
 }
 
 pub(super) fn existing_image_is_usable(

@@ -224,7 +224,6 @@ fn recipe_step_environment_keeps_state_and_contract_out_of_the_checkout() {
             newer_stamp: false,
             target: Some(&target),
             amplihack_home: &contract_dir,
-            execution_dir: &contract_dir,
             extra_hooks: None,
         });
         assert!(matches!(injected, Inject::Path(path) if path == expected));

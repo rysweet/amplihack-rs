@@ -59,7 +59,6 @@ fn inputs<'a>(
         newer_stamp: false,
         target: Some(t),
         amplihack_home: home,
-        execution_dir: home,
         extra_hooks,
     }
 }
@@ -241,7 +240,7 @@ fn extra_hooks_are_appended_and_duplicate_commands_are_removed() {
     let args = args(&[]);
     let t = target();
     let result = prepare_with(&inputs(home.path(), &args, &t, Some(&extra)));
-    let Inject::Scoped(path, None) = result else {
+    let Inject::Scoped(path) = result else {
         panic!("expected launch settings path")
     };
     let configured_bytes = fs::read(&path).unwrap();
@@ -262,6 +261,81 @@ fn extra_hooks_are_appended_and_duplicate_commands_are_removed() {
     assert_eq!(extra_start[0]["command"], "record-start");
     let tools = settings["hooks"]["PostToolUse"].as_array().unwrap();
     assert_eq!(tools.last().unwrap()["hooks"][0]["command"], "record-tool");
+}
+
+fn extra_file(settings: Value) -> tempfile::NamedTempFile {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    fs::write(file.path(), settings.to_string()).unwrap();
+    fs::set_permissions(file.path(), fs::Permissions::from_mode(0o600)).unwrap();
+    file
+}
+
+#[test]
+fn deduplication_keeps_hooks_that_differ_in_any_field() {
+    let home = private_home();
+    let file = extra_file(serde_json::json!({"hooks": {"SessionStart": [
+        {"matcher": "a", "hooks": [
+            {"type": "command", "command": "fixture-hook", "args": ["one"]},
+            {"type": "command", "command": "fixture-hook", "args": ["two"]},
+            {"type": "command", "command": "fixture-hook", "args": ["one"]},
+            {"type": "command", "command": "fixture-hook", "args": ["one"], "timeout": 5},
+            {"type": "command", "command": "fixture-hook", "args": ["one"], "async": true}
+        ]},
+        {"matcher": "b", "hooks": [
+            {"type": "command", "command": "fixture-hook", "args": ["one"]}
+        ]}
+    ]}}));
+    let extra = load_extra_hooks(file.path()).unwrap();
+    let args = args(&[]);
+    let t = target();
+    let Inject::Scoped(path) = prepare_with(&inputs(home.path(), &args, &t, Some(&extra))) else {
+        panic!("expected launch settings path")
+    };
+    let settings: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let own = hook_block::block(&t)["SessionStart"]
+        .as_array()
+        .unwrap()
+        .len();
+    let groups = &settings["hooks"]["SessionStart"].as_array().unwrap()[own..];
+    let kept = |matcher: &str| -> Vec<Value> {
+        groups
+            .iter()
+            .filter(|group| group["matcher"] == matcher)
+            .flat_map(|group| group["hooks"].as_array().unwrap().clone())
+            .collect()
+    };
+    assert_eq!(kept("a").len(), 4);
+    assert_eq!(kept("b").len(), 1);
+}
+
+#[test]
+fn a_merged_settings_file_over_the_claude_limit_stops_the_launch() {
+    let home = private_home();
+    let file = extra_file(serde_json::json!({"hooks": {"SessionStart": [
+        {"hooks": [{"type": "command", "command": "x".repeat(2 * 1024 * 1024)}]}
+    ]}}));
+    let extra = load_extra_hooks(file.path()).unwrap();
+    let args = args(&[]);
+    let t = target();
+    let Inject::Error(error) = prepare_with(&inputs(home.path(), &args, &t, Some(&extra))) else {
+        panic!("expected an error")
+    };
+    assert!(error.contains(&file.path().display().to_string()));
+}
+
+#[test]
+fn a_non_utf8_setting_value_is_an_error_naming_the_setting() {
+    use std::os::unix::ffi::OsStrExt;
+    let _guard = home_env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let name = super::hook_settings::EXTRA_HOOKS_FILE_ENV;
+    let previous = std::env::var_os(name);
+    unsafe { std::env::set_var(name, std::ffi::OsStr::from_bytes(b"/tmp/\xff.json")) };
+    let result = super::hook_settings::extra_hooks_path();
+    match previous {
+        Some(value) => unsafe { std::env::set_var(name, value) },
+        None => unsafe { std::env::remove_var(name) },
+    }
+    assert!(result.unwrap_err().to_string().contains(name));
 }
 
 #[test]
