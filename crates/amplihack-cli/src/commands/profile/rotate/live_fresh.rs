@@ -62,6 +62,14 @@
 //! failure is recorded in the log only (the `kept_live` line each cycle), not
 //! in the advisory file: the cycle is a stay, not an ALERT.
 //!
+//! Issue #3488: the keep applies to a live login whose state is unknown. A
+//! live login with an active spend or limit block in the ledger is known to
+//! have no room, so after a failed re-read the cycle's decision, made with
+//! that block counted as no room, stands: a swap to a usable target, else the
+//! no-room ALERT. No `kept_live` line is written for it. With no active block
+//! the login is kept as above. A block on an overflow profile is not counted
+//! as no room by the decision, so it does not end the keep either.
+//!
 //! The live re-read runs after the measurement and is dated then, but it
 //! never makes the cycle's own target readings stale: the target gate caps
 //! the live reading time at the measurement's start (`fresh::settle`).
@@ -76,6 +84,7 @@
 //! See "Rotate live reading freshness" in docs/reference/profile-command.md.
 
 use super::super::cycle::Ctx;
+use super::super::decide::target::standing_block;
 use super::super::decide::{Decision, Probed, Reading};
 use super::super::fresh_msg;
 use super::super::measure;
@@ -168,8 +177,16 @@ pub(in crate::commands::profile::rotate) fn step(
                 // failed. A swap is never decided with the live side unread,
                 // on the stale cached figures or on a held reading, so the
                 // login stays live this cycle and the next cycle reads again.
+                // Issue #3488: not when the cycle's decision already counted
+                // an active recorded block on the live login as no room. That
+                // login is known to have no room, whatever its usage read
+                // says, so the decision stands (a swap to a usable target,
+                // else the no-room ALERT).
                 Reread::Failed => {
                     ctx.live_series.after_reread((session, week), None);
+                    if live_block_counted(ctx, snap, &name, t)? {
+                        return Ok(m);
+                    }
                     m.fresh_lines.push(fresh_msg::kept_live(&name));
                     m.decision = Decision::Stay;
                     m.note = None;
@@ -274,6 +291,26 @@ pub(in crate::commands::profile::rotate) fn step(
     );
     again.fresh_lines = std::mem::take(&mut m.fresh_lines);
     Ok(again)
+}
+
+/// Issue #3488: whether the decision made for this cycle counted an active
+/// block in the ledger on the live login `name` as no room. This is the same
+/// test as `decide_with` makes (`live_blocked`): a standing block on a login
+/// that is not an overflow profile. A missing ledger means no block; a ledger
+/// that cannot be read is an error, as it is for the decision.
+fn live_block_counted(
+    ctx: &Ctx,
+    snap: &Snap,
+    name: &ProfileName,
+    t: i64,
+) -> Result<bool, ProfileError> {
+    if snap.decision_overflow().iter().any(|e| &e.name == name) {
+        return Ok(false);
+    }
+    Ok(ctx
+        .rs
+        .load_ledger()?
+        .is_some_and(|l| standing_block(&l.overflow_blocked, name, t).is_some()))
 }
 
 /// Issue #2889: the cached probe `cached` with the held reading `h` in place

@@ -7326,7 +7326,12 @@ when it is dated after the clock taken once the read has finished, or more
 than one `--interval` before the cycle clock. When the live re-read fails or
 is discarded, the rotator writes `reread: <name> live re-read failed; live
 login kept`, decides no swap in that cycle on the cached or held figures, and
-reads the live login again in the next cycle.
+reads the live login again in the next cycle. The exception is a live login
+that has an active spend or limit block in the ledger and is not an overflow
+profile. The cycle's decision already counted that block as no room, so the
+failed re-read does not replace it and writes no `live login kept` line: the
+cycle swaps to a usable target, or raises the `no-capacity` ALERT when there
+is none.
 The replacement evidence must then
 pass the applicable target or live freshness checks. A failed, unknown,
 still-running or carried result has no usable reading time.
@@ -7852,6 +7857,12 @@ first, which needs no `near` test, so what reaches this rule is mostly a
 failed probe, or a stale reading for which no held reading was available or
 the held one was lower. When a substitution did happen, the week figure here
 is the held reading's own.
+
+A failed live re-read keeps the live login for the cycle, except when the
+login has an active spend or limit block in the ledger and is not an overflow
+profile. A recorded block is known to leave no room whatever the usage read
+says, so the cycle's decision, made with the block counted as no room,
+stands.
 
 When the live probe fails, or the live re-read fails, is refused or is
 itself still more than one interval old, the rotator looks at the last
