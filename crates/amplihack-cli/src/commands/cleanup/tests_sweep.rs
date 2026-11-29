@@ -1549,3 +1549,185 @@ fn keeping_a_folder_that_cannot_be_checked_is_a_skip_and_never_a_failure() {
     assert!(entries.iter().all(|e| e.action != Action::Failed));
     assert!(broken.join(".git").is_file());
 }
+
+// ---- Cargo target folders inside a run's own folder (issue #3491) ----------
+
+/// A build goal state folder inside run `id`'s folder, with its identity
+/// file and a turn log, and a tagged `cargo-target` holding a `.cargo-lock`.
+/// Returns the target and the files that must stay.
+fn build_goal_target(fx: &Fx, id: &str) -> (PathBuf, Vec<PathBuf>) {
+    let state = fx.work.runs_dir().join(id).join("build-goal/build.Qw12Er");
+    let files = vec![
+        state.join("identity.json"),
+        state.join("turns/007/push.log"),
+    ];
+    for file in &files {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "kept").unwrap();
+    }
+    let target = cargo_target(&state.join("cargo-target"));
+    super::super::targets::create_tagged_target_dir(&target).unwrap();
+    (target, files)
+}
+
+fn dry(mut s: Settings) -> Settings {
+    s.apply = false;
+    s
+}
+
+#[test]
+fn a_dry_run_lists_an_ended_runs_build_goal_target_as_run_target() {
+    let fx = Fx::new();
+    seed(&fx, RUN_A, false, b"");
+    let (target, _) = build_goal_target(&fx, RUN_A);
+    let settings = dry(fx.settings(&[Category::RunTarget]));
+
+    let items = collect(&settings).unwrap();
+    let item = items
+        .iter()
+        .find(|i| i.path == target)
+        .unwrap_or_else(|| panic!("{items:#?}"));
+    assert_eq!(item.category, Category::RunTarget);
+    assert!(
+        matches!(item.op, Op::RemoveRunBuildOutput { .. }),
+        "{item:?}"
+    );
+    assert!(item.size_bytes.is_some_and(|b| b > 0), "{item:?}");
+
+    let entries = run_sweep(&settings, true).unwrap();
+    assert_eq!(entry(&entries, &target).action, Action::WouldRemove);
+    assert!(target.join("debug/keep-me").exists());
+}
+
+#[test]
+fn apply_removes_an_old_build_goal_target_and_keeps_the_rest_of_the_state_folder() {
+    let fx = Fx::new();
+    seed(&fx, RUN_A, false, b"");
+    let (target, files) = build_goal_target(&fx, RUN_A);
+
+    let entries = run_sweep(&fx.settings(&[Category::RunTarget]), true).unwrap();
+
+    assert_eq!(entry(&entries, &target).action, Action::Removed);
+    assert!(!target.exists());
+    for file in files {
+        assert_eq!(fs::read_to_string(&file).unwrap(), "kept");
+    }
+}
+
+#[test]
+fn apply_keeps_a_build_goal_target_inside_the_keep_period() {
+    let fx = Fx::new();
+    seed(&fx, RUN_A, false, b"");
+    let (target, _) = build_goal_target(&fx, RUN_A);
+
+    let entries = run_sweep(&far_keep(&fx), true).unwrap();
+
+    assert_eq!(entry(&entries, &target).action, Action::Skipped);
+    assert!(target.join("debug/keep-me").exists());
+}
+
+#[test]
+fn an_active_runs_build_goal_target_is_kept() {
+    let fx = Fx::new();
+    seed(&fx, RUN_A, true, b"");
+    let (target, _) = build_goal_target(&fx, RUN_A);
+
+    let entries = run_sweep(&fx.settings(&[Category::RunTarget]), true).unwrap();
+
+    assert_eq!(entry(&entries, &target).action, Action::Skipped);
+    assert!(target.join("debug/keep-me").exists());
+}
+
+#[test]
+fn a_build_goal_target_whose_cargo_lock_is_held_is_kept() {
+    use std::os::fd::AsRawFd;
+    let fx = Fx::new();
+    seed(&fx, RUN_A, false, b"");
+    let (target, _) = build_goal_target(&fx, RUN_A);
+    let lock = fs::File::open(target.join("debug/.cargo-lock")).unwrap();
+    // SAFETY: the fd is valid while `lock` lives.
+    assert_eq!(
+        unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
+        0
+    );
+
+    let entries = run_sweep(&fx.settings(&[Category::RunTarget]), true).unwrap();
+
+    assert_eq!(entry(&entries, &target).action, Action::Skipped);
+    assert!(target.join("debug/keep-me").exists());
+    crate::test_support::release_flock(lock, &target.join("debug/.cargo-lock"));
+}
+
+#[test]
+fn an_untagged_folder_in_a_run_folder_is_neither_listed_nor_removed() {
+    let fx = Fx::new();
+    seed(&fx, RUN_A, false, b"");
+    let untagged = cargo_target(
+        &fx.work
+            .runs_dir()
+            .join(RUN_A)
+            .join("build-goal/build.Qw12Er/cargo-target"),
+    );
+
+    let settings = fx.settings(&[Category::RunTarget]);
+    let listed = run_sweep(&dry(settings.clone()), true).unwrap();
+    assert!(
+        listed.iter().all(|e| !e.path.starts_with(&untagged)),
+        "{listed:#?}"
+    );
+    run_sweep(&settings, true).unwrap();
+    assert!(untagged.join("debug/keep-me").exists());
+}
+
+#[test]
+fn a_build_goal_target_is_listed_once_when_owned_paths_also_records_it() {
+    let fx = Fx::new();
+    let dir = seed(&fx, RUN_A, false, b"");
+    let (target, _) = build_goal_target(&fx, RUN_A);
+    let owned = format_owned_line(&OwnedPath {
+        kind: OwnedKind::Target,
+        path: target.clone(),
+        branch: None,
+        target: None,
+    });
+    fs::write(dir.join(OWNED_PATHS), owned).unwrap();
+
+    let items = collect(&dry(fx.settings(&[Category::RunTarget]))).unwrap();
+    assert_eq!(
+        items.iter().filter(|i| i.path == target).count(),
+        1,
+        "{items:#?}"
+    );
+}
+
+#[test]
+fn a_build_output_item_outside_its_run_folder_is_not_managed() {
+    let fx = Fx::new();
+    let settings = fx.settings(&[Category::RunTarget]);
+    let roots = ManagedRoots::new(&settings);
+    let run = fx.work.runs_dir().join(RUN_A);
+    let item = |canonical: PathBuf| Item {
+        category: Category::RunTarget,
+        path: canonical.clone(),
+        canonical,
+        size_bytes: None,
+        reason: String::new(),
+        run_id: Some(RUN_A.to_string()),
+        op: Op::RemoveRunBuildOutput {
+            run_dir: run.clone(),
+        },
+    };
+    assert!(execute::is_managed(
+        &item(run.join("build-goal/b/cargo-target")),
+        &roots
+    ));
+    assert!(!execute::is_managed(&item(run.clone()), &roots));
+    assert!(!execute::is_managed(
+        &item(fx.work.runs_dir().join(RUN_B).join("t")),
+        &roots
+    ));
+    assert!(!execute::is_managed(
+        &item(fx.root.join("elsewhere")),
+        &roots
+    ));
+}

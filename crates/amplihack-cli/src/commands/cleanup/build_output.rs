@@ -1,11 +1,14 @@
 //! End-of-run removal of the build output a run created for itself (issue
 //! #2886).
 //!
-//! Two kinds of folder qualify, and nothing else is ever a candidate: the
+//! Three kinds of folder qualify, and nothing else is ever a candidate: the
 //! folder named by `CARGO_TARGET_DIR` when the launch claims it as this
-//! run's own with `AMPLIHACK_CLEANUP_PRIVATE_TARGET_DIR=1`, and `target/` at
-//! the root of each linked worktree the run owns or was launched in. The
-//! worktree itself is never removed, and a main checkout is never touched.
+//! run's own with `AMPLIHACK_CLEANUP_PRIVATE_TARGET_DIR=1`, `target/` at the
+//! root of each linked worktree the run owns or was launched in, and each
+//! folder inside the run's own folder that holds Cargo's `CACHEDIR.TAG`, such
+//! as the build goal's `cargo-target` (issue #3491). The worktree itself is
+//! never removed, a main checkout is never touched, and the rest of the run
+//! folder stays.
 //!
 //! Every candidate passes the same guards before anything is deleted, and
 //! anything unexpected is a refusal: one warning line, the folder kept. This
@@ -15,7 +18,7 @@
 
 use super::run_dir::{OwnedKind, read_owned_paths};
 use super::target_remove::{self, Refusal};
-use super::targets::is_cargo_target;
+use super::targets::{is_cargo_target, tagged_targets_in};
 use super::{human_size, sweep};
 use crate::user_config::safe::display_safe;
 use amplihack_types::is_git_checkout;
@@ -109,6 +112,13 @@ fn end_of_run_with(end: &RunEnd, launch: &Launch, out: &mut dyn Write) {
             // once when it holds work that exists nowhere else.
             sweep::keep_and_report_unsaved_work_to(&worktree, out);
         }
+    }
+
+    // Cargo target folders inside the run's own folder, such as the one the
+    // build goal keeps in its state folder (issue #3491). Only folders with
+    // a valid `CACHEDIR.TAG` are found; the rest of the run folder stays.
+    for tagged in tagged_targets_in(&end.run_dir) {
+        handle(&tagged, &ctx, &mut seen, &mut removed, out);
     }
 
     if removed.len() > 1 {

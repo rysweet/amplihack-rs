@@ -749,6 +749,13 @@ It removes:
 - `target/` at the root of each worktree listed in the run's `owned-paths`;
 - `target/` at the root of the folder the run was started in, when that
   folder is a linked worktree and the run is not nested inside another run.
+- each Cargo target folder inside the run's own folder
+  (`<work root>/runs/<id>/`), such as the build goal's
+  `build-goal/build.*/cargo-target`. Only a folder that holds Cargo's
+  `CACHEDIR.TAG` counts. The search goes at most four levels down, follows no
+  link, stays on one device, and does not enter a tagged folder, a folder
+  holding `.git` or the run's `runtime/`. The rest of the run folder, such as
+  the build goal's identity files, turns and logs, stays.
 
 A main checkout is never touched, and only the `target` folder at a worktree
 root is considered, not those of nested crates.
@@ -1543,7 +1550,7 @@ amplihack cleanup --apply --skip-logs
 | --- | --- | --- |
 | `run-tmp` | `<work root>/runs/<id>/runtime` (or `<work root>/r/<short id>`) left by a run that is no longer active, such as one that was killed. The keep period does not apply: the folder is removed as soon as the run is inactive and no running process (such as a child the killed run left behind) uses it. | remove |
 | `run-worktree` | Worktrees recorded in a run's `owned-paths`, under `<work root>/worktrees/` or `<main checkout>/worktrees/`, once the run is eligible. | `git worktree remove`; the branch is kept |
-| `run-target` | Targets recorded in a run's `owned-paths`: on the events in [When a target is removed](#when-a-target-is-removed), or for legacy lines once the run is eligible. Also the target removed by `--worktree-target`. A linked target loses both its destination and the link. | remove |
+| `run-target` | Targets recorded in a run's `owned-paths`: on the events in [When a target is removed](#when-a-target-is-removed), or for legacy lines once the run is eligible. Also the target removed by `--worktree-target`. A linked target loses both its destination and the link. Also each Cargo target folder (one holding `CACHEDIR.TAG`) inside an ended run's own folder, such as the build goal's `build-goal/build.*/cargo-target`, once the run is eligible; an active run's folder is skipped. | remove |
 | `untagged-target` | Folders directly under `<work root>/targets/`, and `amplihack-precommit-target-*` folders in the hook cache base, that no run recorded and that have not been modified within the keep period. | remove |
 | `tmp-leftover` | Top-level `replay-*`, `release-*` and `amplihack-workflow-*` folders in the system temporary folder that you own, that are older than the keep period, that hold no `pid` marker naming a live process, and that no running process has as its working folder, holds a file open in, or has as its `TMPDIR`, `TMP` or `TEMP`. | remove |
 | `recipe-log` | Files in `recipe.log_dir` older than `--log-days`. | archive |

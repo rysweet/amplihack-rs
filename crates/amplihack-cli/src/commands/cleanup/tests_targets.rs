@@ -285,3 +285,49 @@ fn checkout_hash_handles_unusual_path_bytes() {
     }
     assert!(!root.join("pwned").exists());
 }
+
+// ---- tagged_targets_in (issue #3491) ---------------------------------------
+
+fn tagged(at: &Path) -> PathBuf {
+    create_tagged_target_dir(at).unwrap();
+    at.to_path_buf()
+}
+
+#[test]
+fn tagged_targets_in_finds_the_build_goal_target_and_nothing_untagged() {
+    let tmp = tempfile::tempdir().unwrap();
+    let run = tmp.path().join("run-a");
+    let goal = tagged(&run.join("build-goal/build.X/cargo-target"));
+    fs::create_dir_all(run.join("build-goal/build.X/turns/001")).unwrap();
+    fs::create_dir_all(run.join("build-goal/build.X/untagged/debug/.fingerprint")).unwrap();
+    fs::write(
+        run.join("build-goal/build.X/untagged/.rustc_info.json"),
+        "{}",
+    )
+    .unwrap();
+    assert_eq!(tagged_targets_in(&run), vec![goal]);
+}
+
+#[test]
+fn tagged_targets_in_stops_at_a_tag_runtime_git_links_and_depth() {
+    let tmp = tempfile::tempdir().unwrap();
+    let run = tmp.path().join("run-b");
+    let outer = tagged(&run.join("a"));
+    tagged(&outer.join("inner"));
+    tagged(&run.join("runtime/t"));
+    fs::create_dir_all(run.join("copy/.git")).unwrap();
+    tagged(&run.join("copy/t"));
+    let elsewhere = tagged(&tmp.path().join("elsewhere"));
+    std::os::unix::fs::symlink(&elsewhere, run.join("link")).unwrap();
+    let four = tagged(&run.join("1/2/3/4"));
+    tagged(&run.join("5/6/7/8/9"));
+    assert_eq!(tagged_targets_in(&run), vec![four, outer]);
+}
+
+#[test]
+fn tagged_targets_in_never_returns_the_run_folder_and_never_fails() {
+    let tmp = tempfile::tempdir().unwrap();
+    let run = tagged(&tmp.path().join("run-c"));
+    assert!(tagged_targets_in(&run).is_empty());
+    assert!(tagged_targets_in(&tmp.path().join("absent")).is_empty());
+}
