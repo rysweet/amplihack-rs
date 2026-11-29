@@ -14,7 +14,7 @@ use super::run_dir::{
     TargetOrigin, format_owned_line, now_rfc3339, read_capped_nofollow, read_owned_paths, short_id,
     write_atomic_0600,
 };
-use super::targets::{HOOK_TARGET_PREFIX, is_cargo_target, target_name};
+use super::targets::{HOOK_TARGET_PREFIX, is_cargo_target, tagged_targets_in, target_name};
 use super::work_root::WorkRoot;
 use crate::commands::hygiene::cleanup::{
     git_dirty_state, git_has_dirty_state, hardened_git, has_live_pid_marker, sanitized_stderr_short,
@@ -148,6 +148,12 @@ enum Op {
     },
     Archive {
         relative: PathBuf,
+    },
+    /// A Cargo target folder found inside an ended run's own folder, such as
+    /// the build goal's `cargo-target` (issue #3491); never the run folder
+    /// itself and never a link.
+    RemoveRunBuildOutput {
+        run_dir: PathBuf,
     },
 }
 
@@ -1291,6 +1297,9 @@ impl Collector<'_> {
                     }
                 }
             }
+            if want_tgt {
+                self.collect_run_build_output(runs, run, &report, active, &existing);
+            }
             if existing.is_empty() {
                 continue;
             }
@@ -1470,6 +1479,62 @@ impl Collector<'_> {
                 }
                 self.items.push(item);
             }
+        }
+    }
+
+    /// The Cargo target folders inside a run's own folder (issue #3491),
+    /// which no `owned-paths` entry records. One the run recorded as a target
+    /// is left to that entry. An ended run's folders go once the run is past
+    /// the keep period; an active run's are kept.
+    fn collect_run_build_output(
+        &mut self,
+        runs: &[RunInfo],
+        run: &RunInfo,
+        report: &RunReport,
+        active: bool,
+        existing: &[&OwnedPath],
+    ) {
+        let id = run.id.as_str();
+        let recorded: BTreeSet<PathBuf> = existing
+            .iter()
+            .filter(|o| o.kind == OwnedKind::Target)
+            .map(|o| canonical_or_self(&o.path))
+            .collect();
+        let ended = report
+            .ended_at
+            .as_deref()
+            .and_then(|stamp| DateTime::parse_from_rfc3339(stamp).ok())
+            .map(|stamp| stamp.with_timezone(&Utc));
+        for dir in tagged_targets_in(&run.dir) {
+            let canonical = canonical_or_self(&dir);
+            if recorded.contains(&canonical) {
+                continue;
+            }
+            let skip = |reason: String| Item::skip(Category::RunTarget, &dir, reason, Some(id));
+            let item = if active {
+                skip("run is active".to_string())
+            } else if let Some(reason) = other_live_owner(runs, &canonical, id) {
+                skip(reason)
+            } else {
+                match self.no_pr(ended, run) {
+                    Verdict::Skip { reason } => skip(reason),
+                    Verdict::Eligible { reason } => match cargo_lock_refusal(&canonical) {
+                        Some(refusal) => skip(refusal),
+                        None => Item {
+                            category: Category::RunTarget,
+                            path: dir.clone(),
+                            size_bytes: tree_size(&canonical),
+                            canonical,
+                            reason,
+                            run_id: Some(id.to_string()),
+                            op: Op::RemoveRunBuildOutput {
+                                run_dir: run.dir.clone(),
+                            },
+                        },
+                    },
+                }
+            };
+            self.items.push(item);
         }
     }
 

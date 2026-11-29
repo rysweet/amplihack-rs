@@ -99,6 +99,18 @@ HOOK
       commit --allow-empty -qm "hook coverage"
   git show HEAD:hook-output > "$out/hook_committed"
 fi
+# Issue #3491: a build goal state folder inside the run's own folder, with
+# a Cargo target tagged as Cargo tags one, and a folder with no tag.
+if [ -n "${ISSUE_3491_BUILD_GOAL:-}" ]; then
+  state="$AMPLIHACK_RUN_DIR/build-goal/build.Fx3491"
+  mkdir -p "$state/turns/001" "$state/cargo-target/debug" "$state/plain-target/debug"
+  printf 'identity\n' > "$state/identity.json"
+  printf 'push log\n' > "$state/turns/001/push.log"
+  printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > "$state/cargo-target/CACHEDIR.TAG"
+  printf 'build output\n' > "$state/cargo-target/debug/blob"
+  printf 'not build output\n' > "$state/plain-target/debug/blob"
+  printf '%s' "$AMPLIHACK_RUN_DIR" > "$out/run_dir"
+fi
 printf '{"recipe_name":"issue-2738","success":true,"step_results":[],"context":{}}\n'
 "#;
 
@@ -230,6 +242,23 @@ impl Fixture {
             .arg(self.root.join("recipe.yaml"))
             .arg("-w")
             .arg(dir);
+        c
+    }
+
+    /// `amplihack <args>` in this fixture's environment and work root, for
+    /// a command other than `recipe run`, such as `cleanup`.
+    pub(crate) fn amplihack(&self, args: &[&str]) -> Command {
+        let mut c =
+            crate::isolated_amplihack::isolated(crate::support::amplihack_bin::amplihack_bin());
+        self.environment(&mut c);
+        c.env(crate::isolated_amplihack::HOME_GUARD_ENV, "1")
+            .env("AMPLIHACK_ROTATE_AUTOSTART", "0")
+            .env("AMPLIHACK_WORK_ROOT", self.root.join("work"))
+            .env("AMPLIHACK_NONINTERACTIVE", "1")
+            .env("AMPLIHACK_NO_FRESHNESS_CHECK", "1")
+            .env("AMPLIHACK_SKIP_AUTO_INSTALL", "1")
+            .current_dir(&self.repo)
+            .args(args);
         c
     }
 

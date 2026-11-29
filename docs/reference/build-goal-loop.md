@@ -56,7 +56,7 @@ under [Azure DevOps builds](#azure-devops-builds). The build steps run when
 | `workflow-worktree` | The existing recipe. Step 04 creates the worktree and, for a new branch, links host inputs into it. |
 | `build-goal-setup` | Runs `autodrive_build_run.sh setup`. Creates the state folder, records the run's branch and worktree, and links host inputs into the worktree, which also covers a run on an existing branch. |
 | `build-loop` | Runs `autodrive_build_run.sh loop`, which calls the shared loop's driver, `tools/autodrive_goal_loop.sh`, the way the `autodrive-goal-loop` recipe's own step calls it, with `autodrive_build_goal.sh` as the goal tool and `skills/default-workflow/goal-build-pr.md` as the goal text. Before the driver starts, a missing recorded worktree may be adopted only after the continuation head and one clean, exactly listed branch worktree are verified. Each turn is then one `amplihack recipe run autodrive-goal-turn` from this step's depth, as under `auto-drive-to-merge`. Output: `build_loop_result`, the loop's end line from `loop-end.json`. A nested run of the loop recipe would put each turn's agent past the session-depth ceiling, and a sub-recipe step would merge the loop's context, `autodrive_state_dir` included, back into the run and its callers. |
-| `build-report` | Runs `autodrive_build_run.sh report`. Non-fatal, and it runs once, after the loop's last action. Writes `workflow_result` from the loop's end, the pull request's live state and the outcome ledger. The run makes no file outside its state folder, so there is nothing else to remove. |
+| `build-report` | Runs `autodrive_build_run.sh report`. Non-fatal, and it runs once, after the loop's last action. Writes `workflow_result` from the loop's end, the pull request's live state and the outcome ledger. The run makes no file outside its state folder, so there is nothing else to remove. The state folder stays; a Cargo target folder inside it is removed at run end. |
 
 The agent in each turn works on the branch the run created. The worktree and
 branch are never removed by the build run, because callers such as
@@ -506,7 +506,11 @@ symbolic link, or when `loop-end.json` is valid. `build-loop` exits like this:
 
 The `error` field goes through `goal_clean_line` and is cut to 300 bytes. The
 loop's scratch folder is created inside the state folder, so the run leaves no
-file outside it. A run whose loop ended with a failure after a turn has run, including a usage
+file outside it. The state folder stays after the run, but a Cargo target folder inside
+it, such as the `cargo-target` a turn points `CARGO_TARGET_DIR` at, is removed
+when the run ends, and `amplihack cleanup` lists and removes one that was left
+behind. See
+[Remove a run's own build output](../howto/clean-up-after-recipe-runs.md#remove-a-runs-own-build-output). A run whose loop ended with a failure after a turn has run, including a usage
 limit when `usage_limit_wait` is `false`, reports `INCOMPLETE` and exits 0, not
 a failed step. `build-report` is non-fatal. A run
 whose work is pushed and whose pull request is open is never reported as failed

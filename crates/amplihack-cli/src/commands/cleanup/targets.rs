@@ -81,6 +81,61 @@ pub(crate) fn is_tagged(path: &Path) -> bool {
     head == signature
 }
 
+/// Levels below a run folder that [`tagged_targets_in`] looks at. The build
+/// goal's `build-goal/build.X/cargo-target` is three levels down.
+const RUN_DIR_SEARCH_DEPTH: usize = 4;
+
+/// The Cargo target folders inside a run's own folder (issue #3491): every
+/// real folder below `run_dir` that holds a valid `CACHEDIR.TAG`.
+///
+/// No link is followed, no folder on another device is entered, and the
+/// search stops at a tagged folder, at a folder holding `.git` and at the
+/// run's `runtime/`, which is handled whole elsewhere. It goes at most
+/// [`RUN_DIR_SEARCH_DEPTH`] levels down. `run_dir` itself is never returned.
+/// A folder that cannot be read is passed over, so this never fails. The
+/// result is sorted.
+pub(crate) fn tagged_targets_in(run_dir: &Path) -> Vec<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let mut found = Vec::new();
+    let Ok(root) = fs::symlink_metadata(run_dir) else {
+        return found;
+    };
+    if !root.file_type().is_dir() {
+        return found;
+    }
+    let device = root.dev();
+    let mut stack = vec![(run_dir.to_path_buf(), 0usize)];
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(meta) = fs::symlink_metadata(entry.path()) else {
+                continue;
+            };
+            if !meta.file_type().is_dir() || meta.dev() != device {
+                continue;
+            }
+            let child = entry.path();
+            if depth == 0 && entry.file_name() == "runtime" {
+                continue;
+            }
+            if is_tagged(&child) {
+                found.push(child);
+                continue;
+            }
+            if fs::symlink_metadata(child.join(".git")).is_ok() {
+                continue;
+            }
+            if depth + 1 < RUN_DIR_SEARCH_DEPTH {
+                stack.push((child, depth + 1));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
 /// True when `dir` is a real folder (not a link) that looks like a Cargo
 /// target: a valid `CACHEDIR.TAG`, a regular `.rustc_info.json`, or a
 /// `<profile>/.fingerprint` folder or `<profile>/.cargo-lock` file. The Rust

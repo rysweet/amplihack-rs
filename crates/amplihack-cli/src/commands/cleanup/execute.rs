@@ -27,7 +27,7 @@ macro_rules! refuse {
 }
 
 /// Whether an item's canonical path is still where its operation may act.
-fn is_managed(item: &Item, roots: &ManagedRoots) -> bool {
+pub(super) fn is_managed(item: &Item, roots: &ManagedRoots) -> bool {
     let c = item.canonical.as_path();
     match &item.op {
         Op::Skip | Op::Fail | Op::Archive { .. } => true,
@@ -39,6 +39,11 @@ fn is_managed(item: &Item, roots: &ManagedRoots) -> bool {
             c.parent() == Some(roots.tmp.as_path()) && has_prefix(c, TMP_PREFIXES)
         }
         Op::RemoveDir { .. } => is_contained(OwnedKind::Target, c, roots, None),
+        // Strictly inside the run's own folder, never the folder itself.
+        Op::RemoveRunBuildOutput { .. } => item.run_id.as_deref().is_some_and(|id| {
+            let run = roots.runs.join(id);
+            c != run && c.starts_with(&run)
+        }),
         // `target_remove::remove` inspects the path again and requires the
         // planned shape; this is the containment half of that check.
         Op::RemoveTarget { .. } => target_remove::location(&item.path)
@@ -173,6 +178,27 @@ pub(super) fn execute(
                 }
             } else {
                 Vec::new()
+            };
+            remove_real_dir(target)
+        }
+        Op::RemoveRunBuildOutput { run_dir } => {
+            run_still_inactive(run_dir)?;
+            refuse_if_other_live_owner(item, settings)?;
+            if let Some(reason) = procs.keep_reason(target) {
+                refuse!("{reason}");
+            }
+            if let Some(keep) = keep_and_report_unsaved_work(target) {
+                refuse!("{keep}");
+            }
+            // Only a folder that still holds a valid tag is removed (#3491).
+            if !super::super::targets::is_tagged(target) {
+                refuse!("not a cargo target");
+            }
+            // Locked exclusively from the check through the delete, as the
+            // other Cargo targets are (issue #2039).
+            let _held = match target_remove::lock_cargo_tree(target) {
+                Ok(held) => held,
+                Err(refusal) => refuse!("{refusal}"),
             };
             remove_real_dir(target)
         }

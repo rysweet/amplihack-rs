@@ -626,3 +626,95 @@ fn end_of_run_never_panics_on_nonsense() {
     let mut sink: Vec<u8> = Vec::new();
     end_of_run_with(&end, &launch(Some(Path::new("")), true, false), &mut sink);
 }
+
+// ---- Cargo target folders inside the run's own folder (issue #3491) --------
+
+/// The build goal's state folder inside the run folder, with its identity
+/// file, a turn log and a loop log, as `autodrive_build_run.sh` leaves it.
+fn build_goal_state(fx: &Fx) -> (PathBuf, Vec<(PathBuf, &'static str)>) {
+    let state = fx.run_dir.join("build-goal/build.Ab12Cd");
+    let files = vec![
+        (state.join("identity.json"), "{\"run\":\"invented\"}\n"),
+        (state.join("turns/016/push.log"), "push output\n"),
+        (state.join("loop.log"), "turn 16\n"),
+    ];
+    for (path, text) in &files {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    (state, files)
+}
+
+#[test]
+fn a_tagged_cargo_target_in_the_build_goal_state_folder_is_removed_at_run_end() {
+    let fx = Fx::new();
+    let (state, files) = build_goal_state(&fx);
+    let target = cargo_target(&state.join("cargo-target"), 2048);
+    let out = run_end(&fx, &fx.main, &launch(None, false, false));
+    assert!(!target.exists(), "{out}");
+    assert_eq!(lines(&out).len(), 1, "{out}");
+    for (path, text) in &files {
+        assert_eq!(fs::read_to_string(path).unwrap(), *text, "{out}");
+    }
+    assert!(state.is_dir() && fx.run_dir.join("build-goal").is_dir());
+}
+
+#[test]
+fn a_tagged_target_in_the_run_folder_is_removed_whatever_the_launch_says() {
+    for (private, nested) in [(true, false), (false, true), (true, true)] {
+        let fx = Fx::new();
+        let (state, _) = build_goal_state(&fx);
+        let target = cargo_target(&state.join("cargo-target"), 64);
+        let elsewhere = cargo_target(&fx.root.join("claimed"), 64);
+        run_end(&fx, &fx.main, &launch(Some(&elsewhere), private, nested));
+        assert!(!target.exists(), "private={private} nested={nested}");
+    }
+}
+
+#[test]
+fn a_folder_without_cachedir_tag_in_the_run_folder_stays() {
+    let fx = Fx::new();
+    let (state, _) = build_goal_state(&fx);
+    let untagged = state.join("cargo-target");
+    fs::create_dir_all(untagged.join("debug/.fingerprint")).unwrap();
+    fs::write(untagged.join(".rustc_info.json"), "{}").unwrap();
+    let empty = state.join("empty-target");
+    fs::create_dir_all(&empty).unwrap();
+    let out = run_end(&fx, &fx.main, &launch(None, false, false));
+    assert!(untagged.join(".rustc_info.json").is_file(), "{out}");
+    assert!(empty.is_dir(), "{out}");
+    assert!(lines(&out).is_empty(), "{out}");
+}
+
+#[test]
+fn a_tagged_target_in_the_run_folder_whose_lock_is_held_stays_with_one_warning() {
+    let fx = Fx::new();
+    let (state, _) = build_goal_state(&fx);
+    let target = cargo_target(&state.join("cargo-target"), 64);
+    fs::write(target.join("debug/.cargo-lock"), "").unwrap();
+    let held = fs::File::open(target.join("debug/.cargo-lock")).unwrap();
+    // SAFETY: the fd is valid for the life of `held`.
+    let rc = unsafe {
+        libc::flock(
+            std::os::fd::AsRawFd::as_raw_fd(&held),
+            libc::LOCK_EX | libc::LOCK_NB,
+        )
+    };
+    assert_eq!(rc, 0);
+    let out = run_end(&fx, &fx.main, &launch(None, false, false));
+    assert!(target.join("CACHEDIR.TAG").is_file(), "{out}");
+    assert_eq!(lines(&out).len(), 1, "{out}");
+    drop(held);
+}
+
+#[test]
+fn another_runs_tagged_target_is_never_touched_at_run_end() {
+    let fx = Fx::new();
+    let other = cargo_target(
+        &fx.work_root
+            .join("runs/run-2/build-goal/build.Zz/cargo-target"),
+        64,
+    );
+    run_end(&fx, &fx.main, &launch(None, false, false));
+    assert!(other.join("CACHEDIR.TAG").is_file());
+}

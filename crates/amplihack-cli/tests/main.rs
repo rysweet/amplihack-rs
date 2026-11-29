@@ -667,6 +667,11 @@ mod issue_2756_user_git_config;
 #[path = "issue_2886_build_output_cleanup.rs"]
 mod issue_2886_build_output_cleanup;
 
+// Issue #3491: Cargo target folders inside a run's own folder, at run end
+// and in the cleanup sweep. Same fixture as #2886.
+#[path = "issue_3491_run_folder_build_output.rs"]
+mod issue_3491_run_folder_build_output;
+
 // Issue #3263: a claimed Cargo output folder that stayed empty because the run
 // never built with Cargo is removed when the run ends.
 #[path = "issue_3263_empty_claimed_target.rs"]
