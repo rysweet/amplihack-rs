@@ -395,6 +395,18 @@ fn run_launch_core(
             checkout_repo.as_deref(),
             &extra_args,
         );
+        // Agent steps in the container start without the extra hooks. The
+        // host names the step when it launches the container.
+        let extra_hooks = hook_settings::ExtraHooks::from_env(None)?;
+        if let Some(hooks) = extra_hooks.as_ref() {
+            let step = crate::run_guidance::step::step_id_for_launch()
+                .unwrap_or_else(|| step_label(tool, &extra_args).step_run_id);
+            hook_settings::report_omissions(
+                "docker",
+                &step,
+                &hooks.events_with_handlers().collect::<Vec<_>>(),
+            );
+        }
         let exit_code = DockerManager::default().run_command(&docker_args, &current_dir)?;
         // Issue #1811: return the code rather than exit here, so the caller's
         // governor slot guard is dropped and releases its slot first.
@@ -687,8 +699,19 @@ fn run_launch_core(
         // This final check catches ordinary package and symlink replacement
         // after preflight and narrows same-user races without claiming the
         // stronger guarantees of descriptor-based execution.
-        let hook_settings = match hook_settings::prepare(&binary.name, &extra_args) {
-            hook_settings::Inject::Path(path) => Some(path),
+        let extra_hooks = hook_settings::ExtraHooks::from_env(guidance_step_id.as_deref())?;
+        // Claude in safe mode runs no custom hooks: the extra hooks are not
+        // applied and the step is named once below, like a Codex step.
+        let extras_omitted =
+            binary.name != "claude" || hook_settings::claude_safe_mode(&extra_args);
+        let prepared_hooks = hook_settings::prepare(
+            &binary.name,
+            &extra_args,
+            extra_hooks.as_ref().filter(|_| !extras_omitted),
+        );
+        let hook_settings = match &prepared_hooks {
+            hook_settings::Inject::Path(path) => Some(path.as_path()),
+            hook_settings::Inject::Scoped(path) => Some(path.as_ref()),
             hook_settings::Inject::NotPrivate => {
                 // SR-15: the one skip the user can fix, so say it once.
                 let dir = hook_settings::launch_file_path()
@@ -705,6 +728,9 @@ fn run_launch_core(
             hook_settings::Inject::Skip(reason) => {
                 tracing::debug!("no hooks --settings file: {reason}");
                 None
+            }
+            hook_settings::Inject::Error(error) => {
+                anyhow::bail!("{error}");
             }
         };
         // Issue #3435: a step with a hook is given new guidance at its next
@@ -734,7 +760,7 @@ fn run_launch_core(
             subprocess_safe,
             claude_config_dir.as_deref(),
             contract_file.as_deref(),
-            hook_settings.as_deref(),
+            hook_settings,
         )?;
         cmd.current_dir(&execution_dir);
         // Issue #2030, step 6: a rewritten `-p <text>` reaches the child on a
@@ -803,6 +829,17 @@ fn run_launch_core(
                 );
             }
         };
+
+        if extras_omitted && let Some(hooks) = extra_hooks.as_ref() {
+            let step = guidance_step_id
+                .as_deref()
+                .unwrap_or(&guidance_label.step_run_id);
+            hook_settings::report_omissions(
+                &binary.name,
+                step,
+                &hooks.events_with_handlers().collect::<Vec<_>>(),
+            );
+        }
 
         // Issue #3435: when the block goes to the child's stdin, the writer
         // records it as soon as every byte is written and before stdin is

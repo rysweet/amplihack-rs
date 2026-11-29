@@ -146,7 +146,9 @@ version label is stale, the launcher rebuilds it automatically before launch.
 Source checkouts with a root Dockerfile rebuild from that definition. Installed
 binaries without that source asset create a temporary upgrade layer from the
 existing image and replace its amplihack executable with the exact running
-binary; the base image's agent tools and runtime remain intact.
+binary when the launcher targets the image's Linux architecture. The build
+verifies that the launcher runs inside the image before tagging it. A
+launcher built for another platform requires a compatible prebuilt image.
 Auto mode applies the same restrictions; Codex and Amplifier are rejected.
 
 ## Related documentation

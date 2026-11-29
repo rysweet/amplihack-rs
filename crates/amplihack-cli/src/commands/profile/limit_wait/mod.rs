@@ -143,7 +143,9 @@ use events::{Event, Shape, Skip, log, recipe_line};
 use fingerprint::{Fingerprint, Source, Watch};
 use marks::Marks;
 use plan::{Bound, NoWait, PlanKind, WaitFor, plan, plan_capacity, plan_login_change};
-pub(crate) use recipe_log::RECIPE_LOG_ENV;
+pub(crate) use recipe_log::{
+    RECIPE_LOG_ENV, RECIPE_LOG_RELAY_ENV, append_checked as append_recipe_log,
+};
 pub(crate) use settings::WaitSettings;
 use std::path::PathBuf;
 use std::time::Duration;

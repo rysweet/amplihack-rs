@@ -7,6 +7,7 @@ use super::failure_class::{
 };
 use super::retry::{AttemptOutcome, RetrySummary, TransientRetryLimits, run_with_transient_retry};
 use super::*;
+use crate::commands::profile::limit_wait::RECIPE_LOG_RELAY_ENV;
 use crate::env_builder::EnvBuilder;
 #[cfg(windows)]
 use crate::util::run_with_timeout;
@@ -1040,6 +1041,15 @@ pub(super) fn execute_recipe_via_rust_fresh(
     // start rather than from the caller's work-root variables. Cloned once:
     // the correlation sites below must not hold a `RefCell` borrow.
     let run_location: Option<PathBuf> = workspace.borrow().run_dir().map(Path::to_path_buf);
+    let extra_hooks_path = crate::commands::launch::hook_settings::extra_hooks_path()?;
+    let recipe_log = extra_hooks_path
+        .as_ref()
+        .and(run_location.as_deref())
+        .filter(|_| {
+            !std::env::var_os(super::super::detach::RECIPE_LOG_ENV)
+                .is_some_and(|path| Path::new(&path).is_absolute())
+        })
+        .map(|dir| dir.join("recipe.log"));
     let build_command = |run_id: &str| -> Result<Command> {
         // Issue #1567: no `env_clear` here, so a pinned AMPLIHACK_CLAUDE_PROFILE
         // (and AMPLIHACK_CLAUDE_PROFILE_ROOT) reaches the runner. The runner's
@@ -1203,6 +1213,15 @@ pub(super) fn execute_recipe_via_rust_fresh(
         };
 
         env_builder.apply_to_command(&mut command);
+        if let Some(path) = &extra_hooks_path {
+            command.env(
+                crate::commands::launch::hook_settings::EXTRA_HOOKS_FILE_ENV,
+                path,
+            );
+        }
+        if let Some(path) = &recipe_log {
+            command.env(super::super::detach::RECIPE_LOG_ENV, path);
+        }
         crate::commands::orch::autodrive::trusted::clean_retired_environment(&mut command)?;
         // Issue #1326: pin the session-tree directory for every descendant. Without
         // this each level re-derives it, and the previous derivation was based on
@@ -1313,12 +1332,28 @@ pub(super) fn execute_recipe_via_rust_fresh(
             {
                 return AttemptOutcome::Final(Err(error));
             }
-            let command = match build_command(correlation.run_id()) {
+            let mut command = match build_command(correlation.run_id()) {
                 Ok(built) => built,
                 // Failing to BUILD the invocation (temp file, project graph db)
                 // has nothing transport-level about it. Terminal.
                 Err(error) => return AttemptOutcome::Final(Err(error)),
             };
+            let mut log_relay = None;
+            if extra_hooks_path.is_some() {
+                // The runner captures agent stderr and can discard it even
+                // on success. Collect launch notices and log append failures
+                // in a private file for this attempt's run output.
+                command.env_remove(RECIPE_LOG_RELAY_ENV);
+                match tempfile::NamedTempFile::new() {
+                    Ok(file) => {
+                        command.env(RECIPE_LOG_RELAY_ENV, file.path());
+                        log_relay = Some(file);
+                    }
+                    Err(error) => {
+                        eprintln!("amplihack: could not stage the recipe log relay ({error})");
+                    }
+                }
+            }
             let mut stderr_tail = String::new();
             // Cloned so no RefCell borrow is held across the attempt.
             let run_dir = workspace.borrow().run_dir().map(Path::to_path_buf);
@@ -1331,6 +1366,11 @@ pub(super) fn execute_recipe_via_rust_fresh(
                 &guard.tree_id,
                 &mut stderr_tail,
             );
+            if let Some(file) = &mut log_relay
+                && let Err(error) = std::io::copy(file.as_file_mut(), &mut std::io::stderr().lock())
+            {
+                eprintln!("amplihack: could not relay launch notices to run output ({error})");
+            }
 
             // Structured runner failures and spawn/parse errors both enter
             // the failure-classification path below.

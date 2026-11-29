@@ -314,16 +314,73 @@ Claude Code runs a handler once when the same handler is defined in more than
 one settings file (<https://code.claude.com/docs/en/hooks>), so the session
 runs each amplihack hook once.
 
+### Extra command hooks for agent steps
+
+Set `AMPLIHACK_EXTRA_HOOKS_FILE` to the path of a Claude Code settings file
+before launching amplihack. Recipe and sub-recipe agent steps inherit the
+setting. A relative path is resolved from the directory where you invoke
+amplihack, including when `recipe run -w` selects a different working
+directory. The path must be UTF-8. A path that is not stops the launch with
+an error that names the setting, in a direct launch and in a detached recipe
+alike, and it is never read as unset. Each launch reads the file's `hooks`
+object and reports any other top-level keys it ignored together in one notice.
+For recipe and sub-recipe steps, the notice identifies the step and appears in
+the run's output after the attempt returns. The file must be readable, owned
+by the effective user, and free of group or other write permissions. A missing
+file, a symbolic link, duplicate JSON keys, or invalid settings stop the launch
+with an error that names the file and the reason.
+
+Claude launches append the extra command hooks after amplihack's hooks for
+each event. A hook is added once: an extra entry is dropped only when an
+earlier entry has the same event, the same matcher and the same hook in every
+field, including the full command and its arguments. Two hooks that differ in
+any of these are both kept. An omitted matcher, an empty matcher and `"*"` are
+distinct.
+
+The extra hooks go only into the settings file that amplihack writes for the
+launch. Every `--settings` source the step already has stays on the command
+line, in its order, after amplihack's file. Amplihack does not read or merge
+them. The file is private to the launch and is removed when the launch ends.
+If the merged file is larger than the 2 MiB Claude Code accepts, the launch
+stops with an error that names the extra hooks file and the reason. No hook is
+dropped silently. With the setting unset, launches use the shared settings
+file and behave as they did before.
+
+The `if` field is supported on `PreToolUse`, `PostToolUse`,
+`PostToolUseFailure`, `PermissionRequest`, `PermissionDenied`, and
+`PreSkillShellCommand`. On other events, the launcher reports the file and
+event and stops the launch.
+
+Some steps start without the extra hooks, and the run log names each one once
+with the events that were left out:
+
+- Codex steps.
+- Copilot steps.
+- Steps launched in the Docker container. The host names the step when it
+  starts the container. The setting is not passed into the container.
+- Claude steps in safe mode, whether `--safe-mode` is passed,
+  `CLAUDE_CODE_SAFE_MODE=1` is inherited, or the LiteLLM proxy is in use.
+  Safe mode itself is unchanged.
+
+Foreground runs write the line to `recipe.log` in the run directory, and
+detached runs append it to the detached session log. If the append fails, the
+recipe reports the write error and the original notice in its run output, so
+a successful run still shows it. Extra hooks for Codex are tracked in #3480,
+equivalent Claude wildcard matchers in #3481, and Docker in #3485.
+
+The guidance check continues to use amplihack's own hooks.
+
 ### When the file is not used
 
-Checked in this order. In each case the launch continues without
-`--settings`.
+Checked in this order. With extra command hooks configured, a Claude launch
+reports an error if it cannot create the launch settings file. Otherwise it
+continues without `--settings`.
 
 | Condition                                                                    | Behaviour                                        |
 | ---------------------------------------------------------------------------- | ------------------------------------------------ |
 | The agent binary is not `claude`                                             | Nothing written                                  |
 | The LiteLLM proxy or safe mode is in use (it passes `--setting-sources ""`)  | Nothing written                                  |
-| You passed `--settings <x>` or `--settings=<x>` before any literal `--`      | One notice line; the home-file repair still runs |
+| You passed `--settings <x>` or `--settings=<x>` and supplied no extra hooks | One notice line; the home-file repair still runs |
 | The running binary is older than the install stamp                           | Nothing written                                  |
 | No `amplihack-hooks` binary is found, or its path contains unsafe characters | Nothing written                                  |
 | The resolved runtime home is not owned by you, or is writable by group or others     | Nothing written                                  |
@@ -446,6 +503,7 @@ wins. There is no lock or retry.
 | `AMPLIHACK_HOME`                | Runtime home for `runtime/launch-hooks-settings.json` when set, non-empty and not a Git checkout; otherwise `$HOME/.amplihack`. The resolved path must be absolute                                                          |
 | `AMPLIHACK_SKIP_AUTO_INSTALL`   | Suppresses the launch repair                                                                                                                          |
 | `AMPLIHACK_CLAUDE_PROFILE_ROOT` | Profile root for refresh, seeding, the rotator heal and doctor                                                                                        |
+| `AMPLIHACK_EXTRA_HOOKS_FILE`    | Optional Claude Code settings file containing extra command hooks for agent launches. Unset by default.                                                |
 
 ## Module interface
 

@@ -31,6 +31,8 @@ use std::path::{Path, PathBuf};
 /// The marker a detached run sets for its children. Internal: never read
 /// from a `config.toml`, a recipe spec or a step's declared environment.
 pub(crate) const RECIPE_LOG_ENV: &str = "AMPLIHACK_RECIPE_LOG";
+/// Private per-attempt file whose lines the foreground runner prints to stderr.
+pub(crate) const RECIPE_LOG_RELAY_ENV: &str = "AMPLIHACK_RECIPE_LOG_RELAY";
 
 /// The log to append to, from the marker's raw value. A relative path is
 /// refused rather than resolved, because the step's working directory is
@@ -43,9 +45,22 @@ pub(super) fn path_from(raw: Option<OsString>) -> Option<PathBuf> {
 /// Appends `line` to the recipe log named in the environment, if any. Every
 /// failure is silent.
 pub(super) fn append(line: &str) {
-    if let Some(path) = path_from(std::env::var_os(RECIPE_LOG_ENV)) {
-        let _ = append_to(&path, line);
-    }
+    let _ = append_checked(RECIPE_LOG_ENV, line);
+}
+
+/// Append to a log named by an internal recipe marker. An unset marker
+/// needs no write. A configured path or write that is refused is reported.
+pub(crate) fn append_checked(marker: &str, line: &str) -> std::io::Result<()> {
+    let Some(raw) = std::env::var_os(marker) else {
+        return Ok(());
+    };
+    let path = path_from(Some(raw)).ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{marker} must name an absolute path"),
+        )
+    })?;
+    append_to(&path, line)
 }
 
 /// One line, `<line>\n`, in a single write on an append descriptor. The file

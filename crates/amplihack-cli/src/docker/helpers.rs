@@ -71,6 +71,7 @@ where
         let should_forward = (key == "TERM"
             || (key.starts_with("AMPLIHACK_")
                 && key != "AMPLIHACK_USE_DOCKER"
+                && key != crate::commands::launch::hook_settings::EXTRA_HOOKS_FILE_ENV
                 && (!is_secret_env_key(&key)
                     || key == amplihack_utils::litellm_proxy::API_KEY_ENV)))
             && validate_api_key(&key, &value);

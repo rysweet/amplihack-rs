@@ -96,7 +96,7 @@ pub(super) fn detect_from_sessions_log(current_dir: &Path) -> Option<NestingResu
         };
 
         match entry.status.as_deref() {
-            Some("completed" | "crashed") => {
+            Some("completed" | "crashed" | "cancelled") => {
                 sessions.remove(&session_id);
             }
             Some("active") => {

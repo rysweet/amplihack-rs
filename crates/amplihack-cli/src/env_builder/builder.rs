@@ -18,7 +18,7 @@ fn is_agent_binary_variable(key: &str) -> bool {
 }
 
 /// Builder for constructing the environment passed to child processes.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct EnvBuilder {
     vars: HashMap<String, String>,
     removed_vars: HashSet<String>,

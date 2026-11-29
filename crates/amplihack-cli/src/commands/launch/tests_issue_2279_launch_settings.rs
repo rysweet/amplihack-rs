@@ -5,11 +5,11 @@
 //!
 //! API this file pins (in `launch::hook_settings` unless noted):
 //! - `LAUNCH_FILE = "runtime/launch-hooks-settings.json"` (relative to AMPLIHACK_HOME)
-//! - `enum Inject { Path(PathBuf), NotPrivate, Skip(&'static str) }`
+//! - `Inject::Path` points to the shared unconfigured settings file.
 //! - `struct Inputs<'a> { binary_name, extra_args, proxy, newer_stamp,
 //!    target: Option<&HookTarget>, amplihack_home: &Path }`
 //! - `prepare_with(&Inputs) -> Inject` (pure apart from the file write);
-//!   production `prepare(binary_name, extra_args)` fills `Inputs` from the
+//!   production `prepare` fills `Inputs` from the
 //!   environment.
 //! - `user_passed_settings(extra_args) -> bool`
 //! - `command::build_command_for_dir(.., contract_file, hook_settings: Option<&Path>)`
@@ -17,7 +17,9 @@
 //! Claude is never run: the tests read the built `Command` and the file.
 
 use super::command::build_command_for_dir;
-use super::hook_settings::{Inject, Inputs, LAUNCH_FILE, prepare_with, user_passed_settings};
+use super::hook_settings::{
+    Inject, Inputs, LAUNCH_FILE, load_extra_hooks, prepare_with, user_passed_settings,
+};
 use crate::binary_finder::BinaryInfo;
 use crate::commands::install::hook_block::{self, HookTarget};
 use crate::test_support::home_env_lock;
@@ -44,7 +46,12 @@ fn args(a: &[&str]) -> Vec<String> {
     a.iter().map(|s| s.to_string()).collect()
 }
 
-fn inputs<'a>(home: &'a Path, extra: &'a [String], t: &'a HookTarget) -> Inputs<'a> {
+fn inputs<'a>(
+    home: &'a Path,
+    extra: &'a [String],
+    t: &'a HookTarget,
+    extra_hooks: Option<&'a super::hook_settings::ExtraHooks>,
+) -> Inputs<'a> {
     Inputs {
         binary_name: "claude",
         extra_args: extra,
@@ -52,6 +59,7 @@ fn inputs<'a>(home: &'a Path, extra: &'a [String], t: &'a HookTarget) -> Inputs<
         newer_stamp: false,
         target: Some(t),
         amplihack_home: home,
+        extra_hooks,
     }
 }
 
@@ -66,7 +74,7 @@ fn prepare_writes_a_hooks_only_file_at_0600_in_a_0700_runtime_dir() {
     let home = private_home();
     let t = target();
     let extra = args(&[]);
-    let Inject::Path(path) = prepare_with(&inputs(home.path(), &extra, &t)) else {
+    let Inject::Path(path) = prepare_with(&inputs(home.path(), &extra, &t, None)) else {
         panic!("expected a path");
     };
     assert_eq!(path, home.path().join(LAUNCH_FILE));
@@ -83,11 +91,11 @@ fn prepare_rewrites_only_when_the_bytes_differ() {
     let home = private_home();
     let t = target();
     let extra = args(&[]);
-    let Inject::Path(path) = prepare_with(&inputs(home.path(), &extra, &t)) else {
+    let Inject::Path(path) = prepare_with(&inputs(home.path(), &extra, &t, None)) else {
         panic!("expected a path");
     };
     let ino = std::os::unix::fs::MetadataExt::ino(&fs::metadata(&path).unwrap());
-    prepare_with(&inputs(home.path(), &extra, &t));
+    prepare_with(&inputs(home.path(), &extra, &t, None));
     assert_eq!(
         std::os::unix::fs::MetadataExt::ino(&fs::metadata(&path).unwrap()),
         ino,
@@ -97,7 +105,7 @@ fn prepare_rewrites_only_when_the_bytes_differ() {
         bin: PathBuf::from("/opt/amplihack-test/bin2/amplihack-hooks"),
         limit_resume: true,
     };
-    prepare_with(&inputs(home.path(), &extra, &other));
+    prepare_with(&inputs(home.path(), &extra, &other, None));
     let v: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(v["hooks"], hook_block::block(&other));
 }
@@ -108,7 +116,7 @@ fn not_claude_is_skipped() {
     let t = target();
     let extra = args(&[]);
     for name in ["copilot", "codex", "amplifier"] {
-        let mut i = inputs(home.path(), &extra, &t);
+        let mut i = inputs(home.path(), &extra, &t, None);
         i.binary_name = name;
         assert!(matches!(prepare_with(&i), Inject::Skip(_)), "{name}");
     }
@@ -120,7 +128,7 @@ fn the_litellm_proxy_is_skipped() {
     let home = private_home();
     let t = target();
     let extra = args(&[]);
-    let mut i = inputs(home.path(), &extra, &t);
+    let mut i = inputs(home.path(), &extra, &t, None);
     i.proxy = true;
     assert!(matches!(prepare_with(&i), Inject::Skip(_)));
     assert!(!home.path().join(LAUNCH_FILE).exists());
@@ -136,7 +144,7 @@ fn a_user_settings_flag_is_skipped_in_both_forms() {
     ] {
         assert!(user_passed_settings(&extra), "{extra:?}");
         assert!(matches!(
-            prepare_with(&inputs(home.path(), &extra, &t)),
+            prepare_with(&inputs(home.path(), &extra, &t, None)),
             Inject::Skip(_)
         ));
     }
@@ -150,7 +158,7 @@ fn a_settings_flag_after_a_literal_double_dash_does_not_suppress_injection() {
     let extra = args(&["--", "--settings", "/opt/mine.json"]);
     assert!(!user_passed_settings(&extra));
     assert!(matches!(
-        prepare_with(&inputs(home.path(), &extra, &t)),
+        prepare_with(&inputs(home.path(), &extra, &t, None)),
         Inject::Path(_)
     ));
 }
@@ -160,7 +168,7 @@ fn a_newer_install_stamp_is_skipped_as_an_older_binary() {
     let home = private_home();
     let t = target();
     let extra = args(&[]);
-    let mut i = inputs(home.path(), &extra, &t);
+    let mut i = inputs(home.path(), &extra, &t, None);
     i.newer_stamp = true;
     let Inject::Skip(reason) = prepare_with(&i) else {
         panic!("expected Skip");
@@ -174,7 +182,7 @@ fn no_hooks_binary_is_skipped() {
     let home = private_home();
     let extra = args(&[]);
     let t = target();
-    let mut i = inputs(home.path(), &extra, &t);
+    let mut i = inputs(home.path(), &extra, &t, None);
     i.target = None;
     assert!(matches!(prepare_with(&i), Inject::Skip(_)));
 }
@@ -185,10 +193,10 @@ fn a_group_writable_amplihack_home_is_skipped() {
     fs::set_permissions(home.path(), fs::Permissions::from_mode(0o770)).unwrap();
     let t = target();
     let extra = args(&[]);
-    assert_eq!(
-        prepare_with(&inputs(home.path(), &extra, &t)),
+    assert!(matches!(
+        prepare_with(&inputs(home.path(), &extra, &t, None)),
         Inject::NotPrivate
-    );
+    ));
     assert!(!home.path().join(LAUNCH_FILE).exists());
 }
 
@@ -199,11 +207,155 @@ fn a_symlinked_runtime_dir_is_skipped_and_its_target_untouched() {
     symlink(elsewhere.path(), home.path().join("runtime")).unwrap();
     let t = target();
     let extra = args(&[]);
-    assert_eq!(
-        prepare_with(&inputs(home.path(), &extra, &t)),
+    assert!(matches!(
+        prepare_with(&inputs(home.path(), &extra, &t, None)),
         Inject::NotPrivate
-    );
+    ));
     assert_eq!(fs::read_dir(elsewhere.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn extra_hooks_are_appended_and_duplicate_commands_are_removed() {
+    let home = private_home();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    fs::write(
+        file.path(),
+        serde_json::json!({
+            "ignored": true,
+            "hooks": {
+                "SessionStart": [{"hooks": [
+                    {"type": "command", "command": "record-start"},
+                    {"type": "command", "command": "record-start"}
+                ]}],
+                "PostToolUse": [{"hooks": [
+                    {"type": "command", "command": "record-tool"}
+                ]}]
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::set_permissions(file.path(), fs::Permissions::from_mode(0o600)).unwrap();
+    let extra = load_extra_hooks(file.path()).unwrap();
+    let args = args(&[]);
+    let t = target();
+    let result = prepare_with(&inputs(home.path(), &args, &t, Some(&extra)));
+    let Inject::Scoped(path) = result else {
+        panic!("expected launch settings path")
+    };
+    let configured_bytes = fs::read(&path).unwrap();
+    let Inject::Path(default) = prepare_with(&inputs(home.path(), &args, &t, None)) else {
+        panic!("expected default settings path")
+    };
+    let mut baseline = serde_json::to_vec_pretty(&serde_json::json!({
+        "hooks": hook_block::block(&t)
+    }))
+    .unwrap();
+    baseline.push(b'\n');
+    assert_eq!(fs::read(default).unwrap(), baseline);
+    assert_eq!(fs::read(&path).unwrap(), configured_bytes);
+    let settings: Value = serde_json::from_slice(&configured_bytes).unwrap();
+    let start = settings["hooks"]["SessionStart"].as_array().unwrap();
+    let extra_start = start.last().unwrap()["hooks"].as_array().unwrap();
+    assert_eq!(extra_start.len(), 1);
+    assert_eq!(extra_start[0]["command"], "record-start");
+    let tools = settings["hooks"]["PostToolUse"].as_array().unwrap();
+    assert_eq!(tools.last().unwrap()["hooks"][0]["command"], "record-tool");
+}
+
+fn extra_file(settings: Value) -> tempfile::NamedTempFile {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    fs::write(file.path(), settings.to_string()).unwrap();
+    fs::set_permissions(file.path(), fs::Permissions::from_mode(0o600)).unwrap();
+    file
+}
+
+#[test]
+fn deduplication_keeps_hooks_that_differ_in_any_field() {
+    let home = private_home();
+    let file = extra_file(serde_json::json!({"hooks": {"SessionStart": [
+        {"matcher": "a", "hooks": [
+            {"type": "command", "command": "fixture-hook", "args": ["one"]},
+            {"type": "command", "command": "fixture-hook", "args": ["two"]},
+            {"type": "command", "command": "fixture-hook", "args": ["one"]},
+            {"type": "command", "command": "fixture-hook", "args": ["one"], "timeout": 5},
+            {"type": "command", "command": "fixture-hook", "args": ["one"], "async": true}
+        ]},
+        {"matcher": "b", "hooks": [
+            {"type": "command", "command": "fixture-hook", "args": ["one"]}
+        ]}
+    ]}}));
+    let extra = load_extra_hooks(file.path()).unwrap();
+    let args = args(&[]);
+    let t = target();
+    let Inject::Scoped(path) = prepare_with(&inputs(home.path(), &args, &t, Some(&extra))) else {
+        panic!("expected launch settings path")
+    };
+    let settings: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let own = hook_block::block(&t)["SessionStart"]
+        .as_array()
+        .unwrap()
+        .len();
+    let groups = &settings["hooks"]["SessionStart"].as_array().unwrap()[own..];
+    let kept = |matcher: &str| -> Vec<Value> {
+        groups
+            .iter()
+            .filter(|group| group["matcher"] == matcher)
+            .flat_map(|group| group["hooks"].as_array().unwrap().clone())
+            .collect()
+    };
+    assert_eq!(kept("a").len(), 4);
+    assert_eq!(kept("b").len(), 1);
+}
+
+#[test]
+fn a_merged_settings_file_over_the_claude_limit_stops_the_launch() {
+    let home = private_home();
+    let file = extra_file(serde_json::json!({"hooks": {"SessionStart": [
+        {"hooks": [{"type": "command", "command": "x".repeat(2 * 1024 * 1024)}]}
+    ]}}));
+    let extra = load_extra_hooks(file.path()).unwrap();
+    let args = args(&[]);
+    let t = target();
+    let Inject::Error(error) = prepare_with(&inputs(home.path(), &args, &t, Some(&extra))) else {
+        panic!("expected an error")
+    };
+    assert!(error.contains(&file.path().display().to_string()));
+}
+
+#[test]
+fn a_non_utf8_setting_value_is_an_error_naming_the_setting() {
+    use std::os::unix::ffi::OsStrExt;
+    let _guard = home_env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let name = super::hook_settings::EXTRA_HOOKS_FILE_ENV;
+    let previous = std::env::var_os(name);
+    unsafe { std::env::set_var(name, std::ffi::OsStr::from_bytes(b"/tmp/\xff.json")) };
+    let result = super::hook_settings::extra_hooks_path();
+    match previous {
+        Some(value) => unsafe { std::env::set_var(name, value) },
+        None => unsafe { std::env::remove_var(name) },
+    }
+    assert!(result.unwrap_err().to_string().contains(name));
+}
+
+#[test]
+fn an_other_writable_extra_hooks_file_is_rejected() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    fs::write(file.path(), b"{\"hooks\":{}}\n").unwrap();
+    fs::set_permissions(file.path(), fs::Permissions::from_mode(0o602)).unwrap();
+    let error = load_extra_hooks(file.path()).unwrap_err();
+    assert!(error.contains(&file.path().display().to_string()));
+    assert!(error.contains("writable"));
+}
+
+#[test]
+fn malformed_extra_hooks_are_rejected() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    fs::write(file.path(), b"{\"hooks\":{\"SessionStart\":{}}}").unwrap();
+    fs::set_permissions(file.path(), fs::Permissions::from_mode(0o600)).unwrap();
+    let error = load_extra_hooks(file.path()).unwrap_err();
+    assert!(error.contains(&file.path().display().to_string()));
+    assert!(error.contains("schema"));
 }
 
 // ── the built Command ─────────────────────────────────────────────────────
@@ -273,8 +425,85 @@ fn no_settings_path_means_no_settings_flag() {
         false,
         None,
         Some(&contract),
-        None,
+        Default::default(),
     )
     .unwrap();
     assert!(!argv(&cmd).iter().any(|x| x == "--settings"));
+}
+
+// ── extra hooks turn every skip into an abort ─────────────────────────────
+
+#[test]
+fn extra_hooks_turn_every_skip_reason_into_an_error_naming_the_file() {
+    let file = extra_file(serde_json::json!({"hooks": {"SessionStart": [
+        {"hooks": [{"type": "command", "command": "fixture-hook"}]}
+    ]}}));
+    let extra = load_extra_hooks(file.path()).unwrap();
+    let named = file.path().display().to_string();
+    for skip in [
+        Inject::Skip("older binary than the install stamp"),
+        Inject::Skip("no hooks binary"),
+        Inject::Skip("no amplihack home"),
+        Inject::NotPrivate,
+    ] {
+        let Inject::Error(error) = super::hook_settings::settle_skip(skip, Some(&extra)) else {
+            panic!("expected an error")
+        };
+        assert!(error.contains(&named), "{error}");
+    }
+}
+
+#[test]
+fn without_extra_hooks_a_skip_stays_a_skip() {
+    assert!(matches!(
+        super::hook_settings::settle_skip(Inject::Skip("no hooks binary"), None),
+        Inject::Skip(_)
+    ));
+    assert!(matches!(
+        super::hook_settings::settle_skip(Inject::NotPrivate, None),
+        Inject::NotPrivate
+    ));
+}
+
+#[test]
+fn a_newer_stamp_with_extra_hooks_aborts_through_prepare_with() {
+    let home = private_home();
+    let file = extra_file(serde_json::json!({"hooks": {"SessionStart": [
+        {"hooks": [{"type": "command", "command": "fixture-hook"}]}
+    ]}}));
+    let extra = load_extra_hooks(file.path()).unwrap();
+    let args = args(&[]);
+    let t = target();
+    let mut i = inputs(home.path(), &args, &t, Some(&extra));
+    i.newer_stamp = true;
+    let skip = prepare_with(&i);
+    assert!(matches!(
+        super::hook_settings::settle_skip(skip, Some(&extra)),
+        Inject::Error(_)
+    ));
+}
+
+#[test]
+fn a_launch_clears_files_left_by_a_launcher_that_was_killed() {
+    let home = private_home();
+    let file = extra_file(serde_json::json!({"hooks": {"SessionStart": [
+        {"hooks": [{"type": "command", "command": "fixture-hook"}]}
+    ]}}));
+    let extra = load_extra_hooks(file.path()).unwrap();
+    let args = args(&[]);
+    let t = target();
+    let first = prepare_with(&inputs(home.path(), &args, &t, Some(&extra)));
+    let runtime = home.path().join("runtime");
+    // Pid 2^22 + 1 is above the Linux default pid_max, so no such process.
+    let dead = runtime.join("launch-hooks-4194305-abcdef.json");
+    let alive = runtime.join(format!("launch-hooks-{}-abcdef.json", std::process::id()));
+    let foreign = runtime.join("launch-hooks-notapid.json");
+    for path in [&dead, &alive, &foreign] {
+        fs::write(path, b"{}").unwrap();
+    }
+    let second = prepare_with(&inputs(home.path(), &args, &t, Some(&extra)));
+    assert!(!dead.exists());
+    assert!(alive.exists());
+    assert!(foreign.exists());
+    assert!(matches!(first, Inject::Scoped(_)) && matches!(second, Inject::Scoped(_)));
 }
