@@ -86,7 +86,7 @@ pub fn move_check(
 ) -> Option<(String, Fix)> {
     if env.liveness.is_live(m) {
         return Some(match env.liveness {
-            Liveness::Known(_) | Liveness::Partial { .. } => {
+            Liveness::Known(_) | Liveness::Partial { .. } | Liveness::Seen { .. } => {
                 (format!("a claude session is running on {m}"), Fix::Close)
             }
             Liveness::Unsupported => (UNSEEN.into(), Fix::CloseThenMove),

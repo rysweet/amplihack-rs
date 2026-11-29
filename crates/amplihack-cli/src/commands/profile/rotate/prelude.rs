@@ -28,6 +28,9 @@ mod live_refresh;
 #[cfg(test)]
 #[path = "tests_issue_2820_cycle.rs"]
 mod tests_issue_2820_cycle;
+#[cfg(test)]
+#[path = "tests_issue_3495_cycle.rs"]
+mod tests_issue_3495_cycle;
 
 pub enum Prelude {
     /// Recovered and identified, the lock still held. The snapshot is boxed
@@ -191,6 +194,18 @@ fn log_skips(ctx: &mut Ctx, out: &mut Sink, snap: &Snap) {
     // Issue #2820: from the cycle's first snapshot only, never from
     // revalidation, and once for each process.
     ctx.note_unreadable(out, t, msg::unreadable_lines(&snap.unreadable));
+    // Issue #3495: the process that holds each profile skipped as `session
+    // running`, once for each change of that process.
+    let running = snap
+        .skips
+        .iter()
+        .filter(|(_, s)| *s == Skip::SessionRunning);
+    let counters = running.filter_map(|(n, _)| snap.counted.get(n.as_str()).map(|c| (n, c)));
+    ctx.note_counted(
+        out,
+        t,
+        counters.map(|(n, c)| msg::counted_line(n, c)).collect(),
+    );
 }
 
 /// Fails with `RotatePrototypeRunning` while the external rotator holds

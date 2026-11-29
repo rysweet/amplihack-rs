@@ -824,6 +824,7 @@ mod note_live_account {
             skips: Vec::new(),
             sees_sessions: true,
             unreadable: Vec::new(),
+            counted: Default::default(),
             overflow: Vec::new(),
             pin: PinState::None,
             ignored: Vec::new(),

@@ -228,6 +228,7 @@ fn snap_with(skip: Skip, sees_sessions: bool) -> Snap {
         skips: vec![(n("work"), Skip::Live), (n("spare"), skip)],
         sees_sessions,
         unreadable: Vec::new(),
+        counted: Default::default(),
         overflow: Vec::new(),
         pin: PinState::None,
         ignored: Vec::new(),

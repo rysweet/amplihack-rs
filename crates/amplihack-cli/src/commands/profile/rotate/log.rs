@@ -206,6 +206,8 @@ pub mod msg {
     use crate::commands::profile::name::ProfileName;
 
     pub(in super::super) use super::shown::{pct, usage};
+    /// Issue #3495: the line naming the process that holds a profile.
+    pub use super::unreadable_msg::counted_line;
     /// Issue #2820: the `unreadable process` lines.
     pub use super::unreadable_msg::lines as unreadable_lines;
 

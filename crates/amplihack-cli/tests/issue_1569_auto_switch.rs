@@ -315,7 +315,7 @@ impl Fixture {
         let dir = self.dir(name);
         self.proc
             .process(pid)
-            .cmdline(&["sleep", "120"])
+            .cmdline(&["claude", "--resume"])
             .status('S')
             .environ(&[("CLAUDE_CONFIG_DIR", dir.to_str().unwrap())]);
         Holder {

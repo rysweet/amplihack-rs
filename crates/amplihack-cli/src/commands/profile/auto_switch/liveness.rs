@@ -1,7 +1,17 @@
 //! Which profile directories a running process is using, from
 //! `/proc/<pid>/environ`. A directory is live when a process of the same user,
 //! other than this one and not a zombie, has `CLAUDE_CONFIG_DIR` resolving to
-//! it. Only processes with this process's real user ID are read.
+//! it and is a session of that profile. Only processes with this process's
+//! real user ID are read.
+//!
+//! Issue #3495: the variable alone is no evidence. A shell, a tmux server or
+//! an orphaned helper keeps it for as long as it lives. A readable process
+//! counts only when it is a Claude or amplihack executable, by the test
+//! `unreadable::claude_executable` applies to an unreadable one, or when the
+//! profile holds Claude Code's `sessions/<pid>.json` for it
+//! (`unreadable::session_file_names`). The host's view records, for each
+//! live profile, the process that made it live ([`Counter`]), so the rotate
+//! log can name it.
 //!
 //! Issue #2820: the decision is per profile, on what is known. A process
 //! whose environment cannot be read is judged by `unreadable::judge` from its
@@ -22,45 +32,83 @@
 use super::fsx;
 use super::unreadable::{self, Unreadable, Verdict};
 use crate::commands::profile::name::ProfileName;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 const MAX_ENVIRON: u64 = 16 * 1024 * 1024;
 const MAX_SMALL: u64 = 64 * 1024;
 const KEY: &[u8] = b"CLAUDE_CONFIG_DIR=";
 
+/// Issue #3495: the host's view answers [`Liveness::Seen`] or
+/// [`Liveness::Unsupported`]. `Known` and `Partial` are the answers of a view
+/// that does not record which process counted: a stand-in view in a test
+/// (`FakeSessions`, a function set as `rotate`'s `Ctx::scan`) or the test-only `scan`.
+/// Every reader treats them as it treats `Seen`, so outside tests the
+/// compiler sees them only matched, never built.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Liveness {
     /// Profile names with a live process.
+    #[cfg_attr(not(test), allow(dead_code))]
     Known(BTreeSet<String>),
     /// Issue #2820: as `Known`, after some processes' environments could
     /// not be read. `live` holds the names readable processes gave and the
     /// names unreadable Claude or amplihack executables were tied to by
-    /// their arguments or session files (doubtful counts as live). `unreadable` is every unreadable process the scan
-    /// noted, in pid order, and is never empty. It is for the log only and
-    /// never changes a decision.
+    /// their arguments or session files (doubtful counts as live).
+    /// `unreadable` is every unreadable process the scan noted, in pid
+    /// order, and is never empty. It is for the log only and never changes
+    /// a decision.
+    #[cfg_attr(not(test), allow(dead_code))]
     Partial {
         live: BTreeSet<String>,
+        unreadable: Vec<Unreadable>,
+    },
+    /// Issue #3495: as `Known` or `Partial`, with the process that made
+    /// each live profile live. Only the host's view ([`HostSessions`])
+    /// gives it; `unreadable` may be empty here.
+    Seen {
+        live: BTreeSet<String>,
+        /// For each profile a readable process made live, the one with the
+        /// lowest pid that did.
+        counted: BTreeMap<String, Counter>,
         unreadable: Vec<Unreadable>,
     },
     /// `/proc` cannot be used here.
     Unsupported,
 }
 
+/// Issue #3495: the readable process that made a profile live.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Counter {
+    pub pid: u32,
+    /// The basename of `argv[0]`, or the `status` name when there is none.
+    pub exe: String,
+}
+
 impl Liveness {
     pub fn is_live(&self, name: &ProfileName) -> bool {
         match self {
-            Self::Known(set) | Self::Partial { live: set, .. } => set.contains(name.as_str()),
+            Self::Known(set) | Self::Partial { live: set, .. } | Self::Seen { live: set, .. } => {
+                set.contains(name.as_str())
+            }
             Self::Unsupported => true,
         }
     }
 
     /// The unreadable processes the scan noted, in pid order; empty unless
-    /// [`Liveness::Partial`].
+    /// [`Liveness::Partial`] or [`Liveness::Seen`].
     pub fn unreadable(&self) -> &[Unreadable] {
         match self {
-            Self::Partial { unreadable, .. } => unreadable,
+            Self::Partial { unreadable, .. } | Self::Seen { unreadable, .. } => unreadable,
             Self::Known(_) | Self::Unsupported => &[],
+        }
+    }
+
+    /// Issue #3495: the process that made each live profile live, when the
+    /// view recorded it ([`Liveness::Seen`]).
+    pub fn counted(&self) -> Option<&BTreeMap<String, Counter>> {
+        match self {
+            Self::Seen { counted, .. } => Some(counted),
+            _ => None,
         }
     }
 
@@ -113,7 +161,7 @@ pub(super) fn seen_in(table: Option<&Path>, root: &Path, self_pid: u32, uid: u32
         return Liveness::Unsupported;
     };
     match root.canonicalize() {
-        Ok(root) => scan(table, &root, self_pid, uid),
+        Ok(root) => scan_counted(table, &root, self_pid, uid),
         Err(_) => Liveness::Unsupported,
     }
 }
@@ -150,8 +198,24 @@ pub fn scan_system(root: &Path) -> Liveness {
     HostSessions.liveness(root)
 }
 
-/// `root` must be canonical.
+/// `root` must be canonical. [`scan_counted`] without the record of which
+/// process counted: `Known`, `Partial` or `Unsupported`.
+#[cfg(test)]
 pub fn scan(proc_root: &Path, root: &Path, self_pid: u32, uid: u32) -> Liveness {
+    match scan_counted(proc_root, root, self_pid, uid) {
+        Liveness::Seen {
+            live, unreadable, ..
+        } if unreadable.is_empty() => Liveness::Known(live),
+        Liveness::Seen {
+            live, unreadable, ..
+        } => Liveness::Partial { live, unreadable },
+        other => other,
+    }
+}
+
+/// The scan, as [`Liveness::Seen`] or `Unsupported`. `root` must be
+/// canonical.
+pub fn scan_counted(proc_root: &Path, root: &Path, self_pid: u32, uid: u32) -> Liveness {
     if !matches!(
         fsx::read_bounded_nofollow(&proc_root.join("self/environ"), MAX_ENVIRON),
         Ok(Some(_))
@@ -162,6 +226,7 @@ pub fn scan(proc_root: &Path, root: &Path, self_pid: u32, uid: u32) -> Liveness 
         return Liveness::Unsupported;
     };
     let mut live = BTreeSet::new();
+    let mut counted: BTreeMap<String, Counter> = BTreeMap::new();
     let mut noted: Vec<Unreadable> = Vec::new();
     for entry in entries.flatten() {
         let Some(pid) = entry
@@ -195,18 +260,39 @@ pub fn scan(proc_root: &Path, root: &Path, self_pid: u32, uid: u32) -> Liveness 
                 continue;
             }
         };
-        if let Some(value) = environ.split(|&b| b == 0).find_map(|e| e.strip_prefix(KEY))
-            && let Some(name) = resolve(&dir, value, root)
+        let Some(name) = environ
+            .split(|&b| b == 0)
+            .find_map(|e| e.strip_prefix(KEY))
+            .and_then(|value| resolve(&dir, value, root))
+        else {
+            continue;
+        };
+        drop(environ);
+        // Issue #3495: the variable alone is no evidence.
+        let argv = unreadable::argv(&dir);
+        if !unreadable::claude_executable(&comm, &argv)
+            && !unreadable::session_file_names(pid, root, &name)
         {
-            live.insert(name);
+            continue;
         }
-    }
-    if noted.is_empty() {
-        return Liveness::Known(live);
+        let counter = Counter {
+            pid,
+            exe: unreadable::exe(&comm, &argv),
+        };
+        live.insert(name.clone());
+        counted
+            .entry(name)
+            .and_modify(|c| {
+                if pid < c.pid {
+                    *c = counter.clone();
+                }
+            })
+            .or_insert(counter);
     }
     noted.sort_by_key(|u| u.pid);
-    Liveness::Partial {
+    Liveness::Seen {
         live,
+        counted,
         unreadable: noted,
     }
 }

@@ -33,6 +33,7 @@ pub fn snapshot(ctx: &Ctx, state: &State) -> Result<Snap, ProfileError> {
     // only a process table that cannot be used does.
     let sees_sessions = liveness.supported();
     let unreadable = liveness.unreadable().to_vec();
+    let counted = liveness.counted().cloned().unwrap_or_default();
     let live_name = match &live {
         LiveId::Known(n) => Some(n.clone()),
         _ => None,
@@ -99,6 +100,7 @@ pub fn snapshot(ctx: &Ctx, state: &State) -> Result<Snap, ProfileError> {
         skips,
         sees_sessions,
         unreadable,
+        counted,
         overflow,
         pin: pin::read(&ctx.rs),
         ignored,

@@ -12,7 +12,7 @@ pub use super::fsx::{
     movable_login, now, read_bounded_nofollow, same_private_bytes, writable_by_others,
     write_atomic_keep_mode, write_private_atomic,
 };
-pub use super::liveness::{Liveness, scan_system};
+pub use super::liveness::{Counter, Liveness, scan_system};
 #[cfg(test)]
 pub use super::mv::{FakeExchange, HostExchange};
 pub use super::mv::{

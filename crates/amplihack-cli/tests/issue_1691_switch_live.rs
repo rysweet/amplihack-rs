@@ -428,7 +428,7 @@ fn a_profile_open_in_a_session_still_becomes_the_default() {
     f.ok(&["profile", "switch", "work"]);
     let fake = FakeProc::new();
     fake.process(FAKE_PID_BASE)
-        .cmdline(&["sleep", "600"])
+        .cmdline(&["claude"])
         .status('S')
         .environ(&[("CLAUDE_CONFIG_DIR", f.root.join("spare").to_str().unwrap())]);
     f.with_proc(&fake);
