@@ -152,7 +152,8 @@ pub struct Standing {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Seen {
     pub extra: Extra,
-    /// Evidence for a failed-probe swap made during the post-swap hold.
+    /// Evidence for a failed-probe swap made during the post-swap hold, or
+    /// for a swap after a failed live re-read (issue #3489).
     pub(in crate::commands::profile::rotate) failed_probe_use: Option<Evidence>,
     /// Every plan login the cycle measured, and every one it skipped without
     /// reading (issue #2910), so a login whose room was never read is counted.

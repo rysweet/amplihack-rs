@@ -7324,14 +7324,34 @@ A live re-read finishes after the clock the cycle started with, so a live
 re-read is not discarded for being dated after that clock. It is discarded
 when it is dated after the clock taken once the read has finished, or more
 than one `--interval` before the cycle clock. When the live re-read fails or
-is discarded, the rotator writes `reread: <name> live re-read failed; live
-login kept`, decides no swap in that cycle on the cached or held figures, and
-reads the live login again in the next cycle. The exception is a live login
-that has an active spend or limit block in the ledger and is not an overflow
-profile. The cycle's decision already counted that block as no room, so the
-failed re-read does not replace it and writes no `live login kept` line: the
-cycle swaps to a usable target, or raises the `no-capacity` ALERT when there
-is none.
+is discarded, the held reading does not stand in for the cached figures, and
+the cycle ends in one of three ways:
+
+1. A live login that has an active spend or limit block in the ledger and is
+   not an overflow profile keeps the cycle's decision, which already counted
+   that block as no room: the cycle swaps to a usable target, or raises the
+   `no-capacity` ALERT when there is none.
+2. Otherwise the rotator looks for evidence of high use in the readings it
+   already has, as for a [failed live probe](#rotate-failed-live-probes)
+   during the post-swap hold. It considers the last reading the live step
+   accepted after the last swap, a high-water peak that still applies (peaks
+   are recorded from readings that give a reset time, cached readings
+   included), and a rise between accepted session readings after the last
+   swap that projects `--session-at` before the cycle clock. With no swap
+   recorded, every accepted reading counts. With evidence, the cycle is
+   decided as for a live login at the threshold the evidence is for: a
+   session level or projection puts the session figure at no less than
+   `--session-at`, and a week level puts the week figure at that level. A
+   swap line then ends with the evidence, as the failed-probe swap line does.
+   When no login qualifies, the outcome is the stay note or the
+   `no-capacity` ALERT.
+3. With no evidence, an overflow live login, or a decision on the evidence
+   that is a stay (only a login in another organisation has capacity), the
+   rotator writes `reread: <name> live re-read failed; live login kept`,
+   decides no swap in that cycle, and reads the live login again in the
+   next cycle.
+
+Neither of the first two writes the `live login kept` line.
 The replacement evidence must then
 pass the applicable target or live freshness checks. A failed, unknown,
 still-running or carried result has no usable reading time.
@@ -7858,11 +7878,13 @@ failed probe, or a stale reading for which no held reading was available or
 the held one was lower. When a substitution did happen, the week figure here
 is the held reading's own.
 
-A failed live re-read keeps the live login for the cycle, except when the
-login has an active spend or limit block in the ledger and is not an overflow
-profile. A recorded block is known to leave no room whatever the usage read
-says, so the cycle's decision, made with the block counted as no room,
-stands.
+A failed live re-read keeps the live login for the cycle, except in two
+cases. When the login has an active spend or limit block in the ledger and is
+not an overflow profile, the block is known to leave no room whatever the
+usage read says, so the cycle's decision, made with the block counted as no
+room, stands. When the readings the rotator already has show high use (see
+[Reading time](#reading-time)), the cycle is decided as for a live login at
+its threshold, and a swap line ends with the high-use evidence.
 
 When the live probe fails, or the live re-read fails, is refused or is
 itself still more than one interval old, the rotator looks at the last

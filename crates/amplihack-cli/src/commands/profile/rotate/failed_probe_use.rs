@@ -1,4 +1,5 @@
-//! High-use evidence for a failed-probe swap during the post-swap hold.
+//! High-use evidence for a failed-probe swap during the post-swap hold, and
+//! for a failed live re-read (issue #3489, `live_failed_reread.rs`).
 
 use super::super::fresh::live::{Point, Series, Window, window};
 use super::super::ledger::high_water::HighWater;
@@ -71,6 +72,8 @@ impl fmt::Display for Evidence {
     }
 }
 
+/// The high-use evidence for live login `name` after the swap at
+/// `swapped_at`, with the projection bounded by the end of the hold.
 pub(in crate::commands::profile::rotate) fn known_high(
     series: &Series,
     high_water: &HighWater,
@@ -79,10 +82,36 @@ pub(in crate::commands::profile::rotate) fn known_high(
     now: i64,
     settings: &Settings,
 ) -> Option<Evidence> {
-    if swapped_at > now {
+    let hold = i64::try_from(settings.hold).unwrap_or(i64::MAX);
+    known_high_by(
+        series,
+        high_water,
+        name,
+        swapped_at,
+        swapped_at.saturating_add(hold),
+        now,
+        settings,
+    )
+}
+
+/// The high-use evidence for live login `name` from the readings taken after
+/// `since` and up to `now`, with the projection bounded by `deadline`.
+/// [`known_high`] passes the swap time and the end of the hold; a failed live
+/// re-read (issue #3489) passes the last swap, or no lower bound, and the
+/// cycle's clock.
+pub(in crate::commands::profile::rotate) fn known_high_by(
+    series: &Series,
+    high_water: &HighWater,
+    name: &ProfileName,
+    since: i64,
+    deadline: i64,
+    now: i64,
+    settings: &Settings,
+) -> Option<Evidence> {
+    if since > now {
         return None;
     }
-    let post_swap = |at| swapped_at < at && at <= now;
+    let post_swap = |at| since < at && at <= now;
     let level = |window, used, threshold, age, resets_at| {
         (f64::is_finite(used) && used >= f64::from(threshold)).then_some(Evidence::Level {
             window,
@@ -143,13 +172,12 @@ pub(in crate::commands::profile::rotate) fn known_high(
             level("week", p.used, settings.week_at, None, Some(p.resets_at))
         })
         .or_else(|| {
-            let hold = i64::try_from(settings.hold).unwrap_or(i64::MAX);
             let min_span = i64::try_from(settings.interval).unwrap_or(i64::MAX);
             projection(
-                series.after_swap(name, swapped_at),
+                series.after_swap(name, since),
                 settings.session_at,
                 min_span,
-                swapped_at.saturating_add(hold),
+                deadline,
                 now,
             )
         })

@@ -851,13 +851,12 @@ lane!(lsf);
 /// above `--margin` 5, so there is a swap. Decided on the threshold 70% it
 /// has 2 more, below `--margin`, so there is no swap and no capacity to name.
 ///
-/// Issue #2889 changed what the log says here, not the outcome. The 95% is
-/// the last reading the step accepted, and use never falls within a session
-/// window, so cycle 2 decides on it rather than on the lower cached 66%, and
-/// the line reports the figures it decided on with their age. The swap is a
-/// `threshold` one on a reading of 95%, not a `projected` one on a reading
-/// of 66% raised by an outlook: the figure is now a measurement of the
-/// login, so it is labelled as one.
+/// Cycle 2's live re-read fails, so the held 95% never stands in for the
+/// cached 66% (issue #3458). Issue #3489: the held 95% is the last reading
+/// the step accepted, at or above `--session-at`, so it is high-use evidence
+/// (#3413), and the cycle decides on an outlook of 95% rather than keeping
+/// the login. The swap is a `projected` one on the cached 66% raised by that
+/// outlook, and its line ends with the evidence.
 ///
 /// That the rotator makes no plan-room swap onto a login at `--session-at` is
 /// pinned by `choose_treats_a_login_exactly_at_session_at_as_at_its_threshold`
@@ -886,9 +885,9 @@ fn e2b_a_stale_reading_after_95_percent_is_decided_on_95_not_the_threshold() {
     );
     let cycle1 = log_of(&e).len();
     // Cycle 2 sees a stale 66%, below `--session-at`, and its re-read fails,
-    // so it decides on the held 95% (issue #2889). `spare` is at 68%: 32
-    // points of headroom, 27 more than the live login has at 95%, and 2 more
-    // than it has at 70%.
+    // so it decides on the held 95% as high-use evidence (issue #3489).
+    // `spare` is at 68%: 32 points of headroom, 27 more than the live login
+    // has at 95%, and 2 more than it has at 70%.
     lsf::CLOCK.store(at1 + 2 * INTERVAL, std::sync::atomic::Ordering::SeqCst);
     set(&lsf::LIVE, &[Live::Passive(66.0, 41.0, 2 * INTERVAL)]);
     set(&lsf::OTHERS, &spare_at_68());
@@ -897,13 +896,14 @@ fn e2b_a_stale_reading_after_95_percent_is_decided_on_95_not_the_threshold() {
     let log = log_of(&e);
     let cycle2 = &log[cycle1..];
     assert_eq!(lsf::live_calls(), 1, "{log}");
-    // Issue #3458: the live read failed, so the login is kept.
-    assert_eq!(got, CycleOutcome::Stayed, "{log}");
+    // Issue #3489: the live read failed and the held 95% is evidence of high
+    // use, so the login is not kept.
+    assert_eq!(got, CycleOutcome::Swapped, "{log}");
     assert!(
-        cycle2.contains(&fresh_msg::kept_live(&ProfileName::parse("work").unwrap())),
+        !cycle2.contains(&fresh_msg::kept_live(&ProfileName::parse("work").unwrap())),
         "{log}"
     );
-    assert_eq!(swaps(cycle2), 0, "{log}");
+    assert_eq!(swaps(cycle2), 1, "{log}");
     assert!(!cycle2.contains("ALERT: no profile has capacity"), "{log}");
     let (stale, failed) = (log.find(STALE), log.find(FAILED));
     assert!(
