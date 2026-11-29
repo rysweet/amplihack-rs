@@ -117,13 +117,7 @@ pub(super) fn prepare(
     if binary_name != "claude" {
         return Inject::Skip("not claude");
     }
-    let skipped = |why| match extra_hooks {
-        Some(extra) if extra.has_handlers() => Inject::Error(format!(
-            "cannot apply extra hooks file {}: {why}",
-            extra.path.display()
-        )),
-        _ => Inject::Skip(why),
-    };
+    let skipped = |why| settle_skip(Inject::Skip(why), extra_hooks);
     let Ok(amplihack_home) = super::contract_file::contract_home() else {
         return skipped("no amplihack home");
     };
@@ -148,12 +142,30 @@ pub(super) fn prepare(
         amplihack_home: &amplihack_home,
         extra_hooks,
     });
-    match inject {
-        Inject::Skip(why) => skipped(why),
-        Inject::NotPrivate if extra_hooks.is_some_and(ExtraHooks::has_handlers) => {
-            skipped("the launch settings directory is not private")
-        }
-        inject => inject,
+    settle_skip(inject, extra_hooks)
+}
+
+/// Decides what a launch that cannot pass its settings file does.
+///
+/// With extra hooks configured, every reason the file is not passed (a newer
+/// install stamp, no hooks binary, a runtime directory that is not private,
+/// no amplihack home) stops the launch with an error naming the extra hooks
+/// file: the operator asked for those hooks, and a step that ran without
+/// them would drop them silently (#3457, point 3). Claude safe mode is the
+/// one exception, and it is reported by name before this is reached. Without
+/// extra hooks nothing changes: the launch goes on without `--settings`.
+pub(super) fn settle_skip(inject: Inject, extra_hooks: Option<&ExtraHooks>) -> Inject {
+    let why = match &inject {
+        Inject::Skip(why) => *why,
+        Inject::NotPrivate => "the launch settings directory is not private",
+        _ => return inject,
+    };
+    match extra_hooks {
+        Some(extra) if extra.has_handlers() => Inject::Error(format!(
+            "cannot apply extra hooks file {}: {why}",
+            extra.path.display()
+        )),
+        _ => inject,
     }
 }
 
@@ -283,6 +295,43 @@ fn settings_bytes(settings: &Value) -> serde_json::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+const SCOPED_PREFIX: &str = "launch-hooks-";
+
+/// Removes per-launch files whose launcher no longer exists. A launcher
+/// killed outright cannot run its `TempPath` drop, so each launch clears
+/// what earlier ones left. The owner's process id is part of the name; a
+/// file whose process is alive (or whose name does not carry one) is kept.
+#[cfg(unix)]
+fn sweep_stale_scoped(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(rest) = name
+            .to_str()
+            .and_then(|n| n.strip_prefix(SCOPED_PREFIX))
+            .and_then(|n| n.strip_suffix(".json"))
+        else {
+            continue;
+        };
+        let Some(pid) = rest
+            .split('-')
+            .next()
+            .and_then(|p| p.parse::<libc::pid_t>().ok())
+            .filter(|pid| *pid > 0)
+        else {
+            continue;
+        };
+        // SAFETY: signal 0 only checks that the process exists.
+        let gone = unsafe { libc::kill(pid, 0) } != 0
+            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+        if gone && entry.file_type().is_ok_and(|t| t.is_file()) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 // The shared file is still used by unconfigured launches. Give each child
 // that takes extra hooks its own settings, held until the child exits.
 #[cfg(unix)]
@@ -290,8 +339,9 @@ fn write_scoped(path: &Path, bytes: &[u8]) -> Result<tempfile::TempPath, WriteEr
     use std::io::Write;
     let dir = path.parent().ok_or(WriteError::NotPrivate)?;
     private_runtime_dir(dir)?;
+    sweep_stale_scoped(dir);
     let mut settings = tempfile::Builder::new()
-        .prefix("launch-hooks-")
+        .prefix(&format!("{SCOPED_PREFIX}{}-", std::process::id()))
         .suffix(".json")
         .tempfile_in(dir)
         .map_err(|e| WriteError::Io(reason(&e)))?;

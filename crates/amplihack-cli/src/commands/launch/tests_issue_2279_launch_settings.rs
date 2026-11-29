@@ -430,3 +430,80 @@ fn no_settings_path_means_no_settings_flag() {
     .unwrap();
     assert!(!argv(&cmd).iter().any(|x| x == "--settings"));
 }
+
+// ── extra hooks turn every skip into an abort ─────────────────────────────
+
+#[test]
+fn extra_hooks_turn_every_skip_reason_into_an_error_naming_the_file() {
+    let file = extra_file(serde_json::json!({"hooks": {"SessionStart": [
+        {"hooks": [{"type": "command", "command": "fixture-hook"}]}
+    ]}}));
+    let extra = load_extra_hooks(file.path()).unwrap();
+    let named = file.path().display().to_string();
+    for skip in [
+        Inject::Skip("older binary than the install stamp"),
+        Inject::Skip("no hooks binary"),
+        Inject::Skip("no amplihack home"),
+        Inject::NotPrivate,
+    ] {
+        let Inject::Error(error) = super::hook_settings::settle_skip(skip, Some(&extra)) else {
+            panic!("expected an error")
+        };
+        assert!(error.contains(&named), "{error}");
+    }
+}
+
+#[test]
+fn without_extra_hooks_a_skip_stays_a_skip() {
+    assert!(matches!(
+        super::hook_settings::settle_skip(Inject::Skip("no hooks binary"), None),
+        Inject::Skip(_)
+    ));
+    assert!(matches!(
+        super::hook_settings::settle_skip(Inject::NotPrivate, None),
+        Inject::NotPrivate
+    ));
+}
+
+#[test]
+fn a_newer_stamp_with_extra_hooks_aborts_through_prepare_with() {
+    let home = private_home();
+    let file = extra_file(serde_json::json!({"hooks": {"SessionStart": [
+        {"hooks": [{"type": "command", "command": "fixture-hook"}]}
+    ]}}));
+    let extra = load_extra_hooks(file.path()).unwrap();
+    let args = args(&[]);
+    let t = target();
+    let mut i = inputs(home.path(), &args, &t, Some(&extra));
+    i.newer_stamp = true;
+    let skip = prepare_with(&i);
+    assert!(matches!(
+        super::hook_settings::settle_skip(skip, Some(&extra)),
+        Inject::Error(_)
+    ));
+}
+
+#[test]
+fn a_launch_clears_files_left_by_a_launcher_that_was_killed() {
+    let home = private_home();
+    let file = extra_file(serde_json::json!({"hooks": {"SessionStart": [
+        {"hooks": [{"type": "command", "command": "fixture-hook"}]}
+    ]}}));
+    let extra = load_extra_hooks(file.path()).unwrap();
+    let args = args(&[]);
+    let t = target();
+    let first = prepare_with(&inputs(home.path(), &args, &t, Some(&extra)));
+    let runtime = home.path().join("runtime");
+    // Pid 2^22 + 1 is above the Linux default pid_max, so no such process.
+    let dead = runtime.join("launch-hooks-4194305-abcdef.json");
+    let alive = runtime.join(format!("launch-hooks-{}-abcdef.json", std::process::id()));
+    let foreign = runtime.join("launch-hooks-notapid.json");
+    for path in [&dead, &alive, &foreign] {
+        fs::write(path, b"{}").unwrap();
+    }
+    let second = prepare_with(&inputs(home.path(), &args, &t, Some(&extra)));
+    assert!(!dead.exists());
+    assert!(alive.exists());
+    assert!(foreign.exists());
+    assert!(matches!(first, Inject::Scoped(_)) && matches!(second, Inject::Scoped(_)));
+}
