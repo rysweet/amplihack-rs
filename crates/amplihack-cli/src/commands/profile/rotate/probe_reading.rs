@@ -4,10 +4,16 @@
 
 use super::super::decide::Probed;
 use crate::commands::profile::usage_cmd::{self, ErrorReason, Probe};
-use crate::commands::profile::usage_direct::reason::Reason;
+use crate::commands::profile::usage_direct::reason::{self, Reason};
 use crate::commands::profile::usage_parse::UsageState;
-use crate::commands::profile::usage_source;
+use crate::commands::profile::usage_source::{self, Source};
+use std::collections::BTreeSet;
 use std::io::Write;
+use std::sync::{Mutex, PoisonError};
+
+/// Issue #3486: the logins of this process's open runs of HTTP 429 with no
+/// retry deadline.
+static NO_DEADLINE: Mutex<NoDeadline> = Mutex::new(NoDeadline(BTreeSet::new()));
 
 /// The reading for `p`. A failed or timed-out probe counts as "swap needed",
 /// so its cause goes to stderr (the daemon's `rotate.err`); the text is fixed
@@ -19,7 +25,57 @@ use std::io::Write;
 /// the next cycle the profile is skipped as `directory refused` before any
 /// probe, and that skip holds the move until the directory is fixed.
 pub(in crate::commands::profile::rotate) fn reading(who: &str, p: &Probe) -> Probed {
-    reading_to(who, p, &mut std::io::stderr())
+    let mut err = std::io::stderr();
+    let probed = reading_to(who, p, &mut err);
+    let starts = NO_DEADLINE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .starts_run(who, p);
+    if starts {
+        writeln!(err, "{}", no_deadline_warning(who)).expect("failed printing to stderr");
+    }
+    probed
+}
+
+/// Issue #3486: the line for the first HTTP 429 with no retry deadline in a
+/// run of them, so that it can be told from a 429 with one.
+fn no_deadline_warning(who: &str) -> String {
+    format!(
+        "warning: rotate: probe of {who}: {} (no retry deadline)",
+        reason::HTTP_429
+    )
+}
+
+/// Issue #3486: the logins whose direct read was declined with HTTP 429 and
+/// no usable retry deadline, since the last direct read of each that
+/// succeeded or was declined with a deadline. A login is named as the
+/// warning lines name it. Nothing here waits or expires.
+#[derive(Debug, Default)]
+pub(in crate::commands::profile::rotate) struct NoDeadline(BTreeSet<String>);
+
+impl NoDeadline {
+    /// Whether `p`, a probe of `who`, starts a run of 429s with no retry
+    /// deadline: the line is written once, at the start. A direct read that
+    /// succeeds, or a 429 with a deadline, ends the run. Any other probe (a
+    /// passive reading, a read still running, a transport error, a timeout)
+    /// leaves it as it is. A 429 whose `claude` fallback then read the login
+    /// still counts: the direct read was declined.
+    pub(in crate::commands::profile::rotate) fn starts_run(
+        &mut self,
+        who: &str,
+        p: &Probe,
+    ) -> bool {
+        let http_429 = p.direct_failure == Some(reason::HTTP_429)
+            || p.error == Some(ErrorReason::Direct(reason::HTTP_429));
+        if p.retry_until_ms.is_some() {
+            self.0.remove(who);
+        } else if http_429 {
+            return self.0.insert(who.to_string());
+        } else if p.source == Some(Source::Direct) && p.error.is_none() {
+            self.0.remove(who);
+        }
+        false
+    }
 }
 
 /// [`reading`] with its warnings written to `err`; a failed write panics, as

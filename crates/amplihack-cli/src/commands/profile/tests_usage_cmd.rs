@@ -6,8 +6,8 @@
 use super::auto_switch::{LeaseView, RecordOutcome};
 use super::usage_cmd::{
     ErrorReason, ORDER_LINE, Raw, Row, env_credential_var, error_warnings, format_pct, marks,
-    observations, order, persist_messages, render_json, render_table, sanitize_display,
-    swap_warning,
+    observations, observations_at, order, persist_messages, render_json, render_table,
+    sanitize_display, swap_warning,
 };
 use super::usage_parse::{UsageReport, UsageState, UsageWindow};
 use super::usage_source::Spend;
@@ -967,6 +967,35 @@ fn observations_cover_only_recordable_states_and_use_the_live_account() {
     assert_eq!(work.week.unwrap().used_percentage, 30.0);
     assert_eq!(work.week.unwrap().resets_at, None);
     assert!(obs[1].week.is_none());
+}
+
+/// Issue #3486: a row from the usage endpoint is recorded as `direct`, a row
+/// through `claude` is not, and each is timed when the rows were read.
+#[test]
+fn observations_say_how_and_when_each_row_was_read() {
+    let with = |name: &str, source| {
+        let mut r = ok(name, Some((20.0, Some(NOW + HOUR))), None);
+        r.source = source;
+        r
+    };
+    let rows = [
+        with("d", Some(Source::Direct)),
+        with("f", Some(Source::Fallback)),
+        with("n", None),
+        with("p", Some(Source::Passive)),
+    ];
+    let got: Vec<(String, bool, Option<i64>)> = observations_at(&rows, NOW - 5)
+        .into_iter()
+        .map(|(o, t)| (o.profile, t.direct, t.at))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("d".to_string(), true, Some(NOW - 5)),
+            ("f".to_string(), false, Some(NOW - 5)),
+            ("n".to_string(), false, Some(NOW - 5)),
+        ]
+    );
 }
 
 #[test]

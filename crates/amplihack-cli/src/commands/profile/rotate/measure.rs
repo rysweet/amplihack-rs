@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 // `probe_reading` belongs to `measure`; it has its own file to keep
 // `measure.rs` under the line budget.
 #[path = "probe_reading.rs"]
-mod probe_reading;
+pub(super) mod probe_reading;
 #[cfg(test)]
 #[path = "tests_issue_2271_measure.rs"]
 mod tests_issue_2271_measure;
