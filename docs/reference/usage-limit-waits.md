@@ -185,8 +185,10 @@ Rules the writer keeps:
 3. A `session` record ends at most five hours after `at` and a `weekly`
    record at most seven days after it. A genuine reset always lies inside its
    window. `spend` and `credits` keep the stated reset, within rule 2.
-4. It waits at most 10 seconds for the ledger's lock, then reports
-   `rotator busy` and writes nothing.
+4. It waits at most 10 seconds for the ledger's lock. If the rotator still
+   holds it, the step hands the block to the rotator, which applies it under
+   the lock at its next cycle by these rules. Only a hand-off that cannot be
+   written is reported as `rotator busy`.
 5. An active block is not extended and raises no second alert.
 6. At most 256 blocks are kept; expired ones are pruned first.
 7. The write is atomic and keeps the ledger's owner-only permissions.

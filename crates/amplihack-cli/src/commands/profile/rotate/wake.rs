@@ -21,6 +21,10 @@
 //! - the earliest recorded reset passes ([`deadline`]), or passed while the
 //!   last cycle ran ([`Blocks::fell_due`]), so a login comes back the
 //!   moment its block ends;
+//! - a step hands on a limit block it could not store while a cycle held
+//!   the lock (issue #3515, `step_block::handoff`), or handed one on while
+//!   the last cycle ran. Only a hand-off the last cycle did not begin with
+//!   counts, so one the cycle could not apply never starts another;
 //! - SIGTERM or SIGINT arrives, through the stop pipe, so `rotate stop`
 //!   keeps the ten-second latency `control.rs` requires;
 //! - `--interval` passes, which remains only as the outer bound of the
@@ -54,8 +58,10 @@
 
 use super::super::ledger::{RotateLedger, RotateState};
 use super::super::log::wake_msg::{self, Reason};
+use super::super::step_block::handoff;
 use crate::commands::profile::auto_switch::kit::now;
 use amplihack_utils::file_event::{SWAP_MASK, Waiter, Watch, Woke};
+use std::collections::BTreeSet;
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
@@ -139,6 +145,8 @@ pub struct Waker {
     cycle_from: i64,
     /// The blocks when the cycle before this wait began, for [`Blocks`].
     seen: Blocks,
+    /// The hand-offs waiting when the cycle before this wait began.
+    handoffs: BTreeSet<String>,
 }
 
 impl Waker {
@@ -160,6 +168,7 @@ impl Waker {
             last: None,
             cycle_from: now(),
             seen: Blocks::of(&current(rs)),
+            handoffs: handoff::pending(rs),
         };
         match stop_pipe().and_then(|(i, tx)| build(rs, &i).map(|waiter| (i, tx, waiter))) {
             Ok((i, tx, waiter)) => {
@@ -198,6 +207,10 @@ impl Waker {
         if self.seen.differ_at(&blocks, now_unix) {
             (until, why) = (start, Reason::Ledger);
         }
+        // A hand-off written while the last cycle ran.
+        if self.new_handoff(rs) {
+            (until, why) = (start, Reason::Ledger);
+        }
         // A reset that passed while the last cycle ran. Asked of the blocks
         // that cycle began with too, because its own save pruned the block.
         if self.seen.fell_due(self.cycle_from, now_unix)
@@ -220,7 +233,7 @@ impl Waker {
                 // happen; were it ever returned, a cycle is the safe answer.
                 Ok(Woke::Deadline | Woke::ProcessGone) => break,
                 Ok(Woke::File(_)) => {
-                    if self.moved(rs) {
+                    if self.moved(rs) || self.new_handoff(rs) {
                         why = Reason::Ledger;
                         break;
                     }
@@ -232,7 +245,7 @@ impl Waker {
                 // the new watch.
                 Ok(Woke::Lost(_) | Woke::Overflow) => {
                     self.rebuild(rs);
-                    if self.moved(rs) {
+                    if self.moved(rs) || self.new_handoff(rs) {
                         why = Reason::Ledger;
                         break;
                     }
@@ -246,7 +259,13 @@ impl Waker {
         self.said_why(rs, why, stop);
         self.cycle_from = now();
         self.seen = Blocks::of(&current(rs));
+        self.handoffs = handoff::pending(rs);
         why
+    }
+
+    /// Whether a hand-off waits that the last cycle did not begin with.
+    fn new_handoff(&self, rs: &RotateState) -> bool {
+        handed_on(&self.handoffs, rs)
     }
 
     /// [`moved`] for the ledger as it is now, against the blocks the last
@@ -298,6 +317,13 @@ impl Waker {
     }
 }
 
+/// Whether a hand-off waits under `rs` that is not in `seen`, the ones the
+/// last cycle began with. One that cycle could not apply is in `seen`, so
+/// it never starts a cycle of its own.
+pub fn handed_on(seen: &BTreeSet<String>, rs: &RotateState) -> bool {
+    handoff::pending(rs).difference(seen).next().is_some()
+}
+
 /// The ledger as it is now. One that cannot be read reads as empty: it
 /// contributes no reset and no block, so the wait is the interval. Not
 /// reported here: the cycle loads the same ledger and logs the refusal
@@ -306,19 +332,31 @@ fn current(rs: &RotateState) -> RotateLedger {
     rs.load_ledger().ok().flatten().unwrap_or_default()
 }
 
-/// One watch on the rotate directory for the name `ledger.json`, with a
+/// One watch on the rotate directory for the name `ledger.json`, one on the
+/// hand-off folder for any name, with a
 /// pidfd for this process and the stop pipe. Fails off Linux, or where
 /// inotify refuses.
 ///
 /// The stop pipe is required, not optional: a waiter that a signal cannot
 /// end would hold `rotate stop` past its ten-second limit, so without the
 /// pipe the rotator keeps the interval wait, which checks the stop flag.
-fn build(rs: &RotateState, interrupt: &UnixStream) -> std::io::Result<Waiter> {
-    let watches = [Watch {
+pub fn build(rs: &RotateState, interrupt: &UnixStream) -> std::io::Result<Waiter> {
+    let mut watches = vec![Watch {
         dir: rs.dir.clone(),
         name: Some("ledger.json"),
         mask: SWAP_MASK,
     }];
+    // Issue #3515: the hand-off folder, created first because only a folder
+    // that exists can be watched. Without it, each cycle still applies the
+    // hand-offs it finds.
+    if handoff::ensure(rs).is_ok() {
+        let dir = handoff::dir(rs);
+        watches.push(Watch {
+            dir,
+            name: None,
+            mask: SWAP_MASK,
+        });
+    }
     Waiter::with_interrupt(&watches, std::process::id(), interrupt.as_fd())
 }
 

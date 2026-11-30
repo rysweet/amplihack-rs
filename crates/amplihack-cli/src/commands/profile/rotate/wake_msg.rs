@@ -14,7 +14,8 @@
 pub enum Reason {
     /// The blocks recorded in `ledger.json` differ from those the last
     /// cycle began with: a step or hook recorded a limit, `profile overflow
-    /// clear` removed one, or the last cycle recorded one itself.
+    /// clear` removed one, or the last cycle recorded one itself. Also a
+    /// step's limit block handed to the rotator (issue #3515).
     Ledger,
     /// The earliest recorded reset fell due, so a blocked login is back.
     Reset,
