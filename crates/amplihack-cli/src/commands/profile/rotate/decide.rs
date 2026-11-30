@@ -304,11 +304,14 @@ impl Reason {
     }
     /// Issue #3181: a swap the live login needs, because it is at or near
     /// its limit or its reading near the threshold cannot be trusted. Such a
-    /// swap is not refused for the identity read budget.
+    /// swap is not rejected for the identity read budget. Issue #3514: nor is
+    /// an overflow move: a blocked overflow login cannot spend, and staying on
+    /// credit when a plan login has room spends credit for nothing.
     pub fn live_needs_it(self) -> bool {
         match self {
             Self::Threshold | Self::FailedProbe | Self::Projected => true,
-            Self::Upgrade | Self::OverflowIn | Self::OverflowOut | Self::PlanRoom => false,
+            Self::OverflowIn | Self::OverflowOut => true,
+            Self::Upgrade | Self::PlanRoom => false,
         }
     }
 }
