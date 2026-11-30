@@ -364,6 +364,8 @@ fn a_dry_run_onto_overflow_moves_nothing() {
 fn stays_on_overflow_then_moves_off_when_a_plan_login_recovers() {
     let f = Fixture::new();
     all_plan_logins_out(&f);
+    // Issue #3504: extra is below a full session window, which would block it.
+    f.usage("extra", 50, 50);
     f.ok(&["profile", "rotate"]);
     assert_eq!(ino(&f.home_login()), Some(f.extra_ino));
 
@@ -593,6 +595,8 @@ fn rotate_status_needs_a_ledger_tag_to_say_on_overflow() {
 fn rotate_status_says_on_overflow_while_staying_on_them() {
     let f = Fixture::new();
     all_plan_logins_out(&f);
+    // Issue #3504: extra is below a full session window, which would block it.
+    f.usage("extra", 50, 50);
     f.ok(&["profile", "rotate"]);
     f.ok(&["profile", "rotate"]);
     let ledger = f.ledger().unwrap();

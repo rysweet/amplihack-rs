@@ -377,7 +377,9 @@ fn a_spend_limited_credit_profile_that_is_live_moves_on_to_the_api_key() {
 
 #[test]
 fn a_usable_credit_profile_that_is_live_stays_and_never_moves_to_the_api_key() {
-    let v = Case::new("credits", measured(100.0, 100.0, FAR))
+    // Issue #3504: a credit profile at 100% of its session window is not
+    // usable, so this one is below it.
+    let v = Case::new("credits", measured(60.0, 60.0, FAR))
         .cand("work", exhausted(FAR))
         .cand("spare", exhausted(FAR))
         .key()
