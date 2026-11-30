@@ -1138,15 +1138,23 @@ unknown, and why, and does not claim that no login has capacity:
 ```
 
 Use `amplihack profile usage --raw` to see the probe's answer for one login. The
-rotator's own warning for each failed probe goes to `rotate.err`.
+rotator's own warning for each failed probe goes to `rotate.err`. When the
+usage endpoint declines a login's reads with HTTP 429 and gives no retry
+deadline, `rotate.err` also has one
+`warning: rotate: probe of <name>: http 429 (no retry deadline)` line at the
+start of each run of such answers, so you can tell it from a 429 with a
+deadline.
 
 ## When the host is heavily loaded
 
 The rotator measures each login as
 [`profile usage`](claude-profiles.md#check-usage-across-profiles) does:
 
-1. it uses a reading the status line stored in the last 300 seconds, if
-   there is one;
+1. it uses a reading stored in the last 300 seconds, if there is one: by
+   the status line, by `profile usage`, or by the rotator's own earlier read
+   (a build from before such reads were stored as `direct` cannot read them,
+   so restart each running rotator after upgrading; see
+   [Older builds and `direct` readings](../reference/profile-command.md#older-builds-and-direct-readings));
 2. otherwise it asks Anthropic's OAuth usage endpoint directly, with the
    login stored in the profile, which takes well under a second and starts
    no `claude` process;

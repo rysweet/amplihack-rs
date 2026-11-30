@@ -442,6 +442,18 @@ pub struct Observation {
     pub week_models: Vec<(String, ObservedWindow)>,
 }
 
+/// Issue #3486: how and when an [`Observation`] was read. The default is a
+/// reading through `claude`, timed when it is recorded.
+#[cfg_attr(not(unix), allow(dead_code))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Taken {
+    /// Read from the usage endpoint itself, so stored as `direct`.
+    pub direct: bool,
+    /// When it was read, epoch seconds. A time after the recording is
+    /// recorded as the time of recording.
+    pub at: Option<i64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecordOutcome {
     /// Auto-switch is off and has no state directory: nothing was created.
@@ -681,14 +693,25 @@ pub fn no_session_window_line(root: &Path, names: &[String]) -> Option<String> {
     Some(format!("no session window: {}", free.join(", ")))
 }
 
-/// Records `profile usage` observations as status-line readings. Takes the
-/// lock for a bounded wait, never runs swap recovery, re-checks each
-/// profile's live account under the lock, applies the status-line bounds,
-/// keeps a stored window that has not reset when only the other one was
-/// read, and writes `usage.json` at most once.
+/// Records observations as status-line readings, timed when they are
+/// recorded: [`record_taken`] with the default [`Taken`].
+#[cfg(test)]
 pub fn record_usage(root: &Path, observed: &[Observation]) -> Result<RecordOutcome, ProfileError> {
+    record_taken(root, observed.iter().map(|o| (o, Taken::default())))
+}
+
+/// Records observations of `profile usage` and the rotator. Takes the lock
+/// for a bounded wait, never runs swap recovery, re-checks each profile's
+/// live account under the lock, applies the status-line bounds, keeps a
+/// stored window that has not reset when only the other one was read, and
+/// writes `usage.json` at most once. Issue #3486: a direct read is stored as
+/// `direct`, at the time it was read.
+pub fn record_taken<'a>(
+    root: &Path,
+    observed: impl IntoIterator<Item = (&'a Observation, Taken)>,
+) -> Result<RecordOutcome, ProfileError> {
     #[cfg(unix)]
-    return record_usage_at(root, observed, fsx::now());
+    return record_taken_at(root, observed, fsx::now());
     #[cfg(not(unix))]
     {
         let _ = (root, observed);
@@ -696,10 +719,19 @@ pub fn record_usage(root: &Path, observed: &[Observation]) -> Result<RecordOutco
     }
 }
 
-#[cfg(unix)]
+#[cfg(all(test, unix))]
 fn record_usage_at(
     root: &Path,
     observed: &[Observation],
+    now: i64,
+) -> Result<RecordOutcome, ProfileError> {
+    record_taken_at(root, observed.iter().map(|o| (o, Taken::default())), now)
+}
+
+#[cfg(unix)]
+fn record_taken_at<'a>(
+    root: &Path,
+    observed: impl IntoIterator<Item = (&'a Observation, Taken)>,
     now: i64,
 ) -> Result<RecordOutcome, ProfileError> {
     use usage::{Reading, ReadingSource, Window};
@@ -720,11 +752,14 @@ fn record_usage_at(
     let still_valid = |w: Option<Window>| w.filter(|w| w.resets_at > now);
     let mut file = None;
     let (mut written, mut moved) = (Vec::new(), Vec::new());
-    for o in observed {
+    for (o, taken) in observed {
         if ledger.account_in(&o.profile) != o.account {
             moved.push(o.profile.clone());
             continue;
         }
+        // Issue #3486: the time it was read, never later than now. The
+        // bounds and the reset checks stay at the time of recording.
+        let observed_at = taken.at.map_or(now, |at| at.min(now));
         let (five_hour, seven_day) = (bounded(o.session), bounded(o.week));
         let week_models: Vec<_> = o
             .week_models
@@ -734,7 +769,7 @@ fn record_usage_at(
                 label: label.clone(),
                 used_percentage: w.used_percentage.clamp(0.0, 100.0),
                 resets_at: bounded(Some(*w)).map(|w| w.resets_at),
-                observed_at: now,
+                observed_at,
             })
             .collect();
         if five_hour.is_none() && seven_day.is_none() && week_models.is_empty() {
@@ -751,10 +786,18 @@ fn record_usage_at(
             five_hour: five_hour.or_else(|| still_valid(old.and_then(|r| r.five_hour))),
             seven_day: seven_day.or_else(|| still_valid(old.and_then(|r| r.seven_day))),
             week_models,
-            observed_at: now,
-            // Deliberate: the usage file's format is fixed, and a
-            // `/usage` reading means the same as a status-line one.
-            source: ReadingSource::Statusline,
+            observed_at,
+            // A `/usage` or `get_usage` reading means the same as a
+            // status-line one. Issue #3486: a direct read is told apart,
+            // and every reader treats it as a status-line reading. The
+            // format changed with it: a build from before `direct` cannot
+            // read the file until it is rewritten without one (see
+            // `state::VERSION`).
+            source: if taken.direct {
+                ReadingSource::Direct
+            } else {
+                ReadingSource::Statusline
+            },
         };
         let merged = usage::merge(old, reading);
         file.accounts.insert(o.account.clone(), merged);
