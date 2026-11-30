@@ -730,8 +730,11 @@ pub(crate) fn run(switch: Option<Switch<'_>>, mut waiter: Waiter) -> Result<Opti
             // Recorded *before* the wait is planned, so the wake conditions
             // and the rotator's own target choice already leave the blocked
             // login out, with no second mechanism.
+            //
+            // Issue #3277: the login is the one whose credentials were
+            // refused, read when the attempt ended (`refused_profile`). A
+            // `$HOME/.claude` step whose login cannot be told writes nothing.
             if let Some((kind, reset)) = lim.block
-                && let Some(login) = waiter.attempt_profile(profile.as_ref())
                 && let Some(root) = waiter.store_root()
             {
                 // The reset was read against the wait's clock, which a test
@@ -741,7 +744,15 @@ pub(crate) fn run(switch: Option<Switch<'_>>, mut waiter: Waiter) -> Result<Opti
                 // decides what, if anything, that means for the kind.
                 let at = fsx::now();
                 let until = reset.map(|r| at.saturating_add(r.saturating_sub(now)));
-                rotate::step_block::note_limit_block(root, &login, at, until, kind);
+                match waiter.refused_profile(profile.as_ref(), at) {
+                    Some(Ok(login)) => {
+                        rotate::step_block::note_limit_block(root, &login, at, until, kind);
+                    }
+                    Some(Err(began)) => {
+                        rotate::step_block::note_unattributed(root, &began, at, kind);
+                    }
+                    None => {}
+                }
             }
             if profile.is_none() {
                 // This attempt ran under the inherited profile: its limit is

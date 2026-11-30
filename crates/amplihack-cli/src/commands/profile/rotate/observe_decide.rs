@@ -14,7 +14,7 @@ use super::super::decide::{Decision, Measured, Probed, Reading, Reason, needs_sw
 use super::super::key_check;
 use super::super::overflow::{OverflowInput, Tag};
 use super::super::spend_blocks::kind_label;
-use super::super::spend_blocks::window_reset::{lift, readings};
+use super::super::spend_blocks::window_reset::{credit_logins, lift, lift_contradicted, readings};
 use super::{Measurement, Snap, affinity, live_name};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
@@ -64,6 +64,13 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         let live = snap.measured_live();
         let read = readings(live, &probe, &probes);
         lift(&mut l.overflow_blocked, read, measured_at, t);
+        // Issue #3277: a step's spend or credit block on a credit login that
+        // a reading of this cycle shows has room in both windows.
+        let read = readings(live, &probe, &probes);
+        let credit = credit_logins(snap);
+        let on = l.live.clone().zip(l.since);
+        let on = on.as_ref().map(|(n, at)| (n.as_str(), *at));
+        lift_contradicted(&mut l.overflow_blocked, read, &credit, on, measured_at, t);
     }
     // Issue #3181: a measured reading below the highest one taken in its
     // window is decided on at that highest figure; the probes stay as read.
