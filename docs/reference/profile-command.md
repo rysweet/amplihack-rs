@@ -211,10 +211,16 @@ The state follows the usual [rule](#states).
 
 The status-line wrapper writes these readings during live sessions. Rows
 that `profile usage` and the rotator [record](#refreshing-auto-switch-readings)
-are stored in the same way, tagged `statusline`, so they also count as
-passive while they are fresh: a second `profile usage` within 300 seconds
-reads most rows passively. A passive row is never recorded again, so a
-reading does not stay fresh by being read.
+are stored in the same way, so they also count as passive while they are
+fresh: a second `profile usage` within 300 seconds reads most rows
+passively. A row read from the usage endpoint is stored with source
+`direct` and the time it was read; a row read through `claude` is stored
+with source `statusline`. Every reader treats the two sources the same way.
+So a login the rotator read directly in the last 300 seconds is read
+passively by `profile usage`, which sends no request for it. A passive row
+is never recorded again, so a reading does not stay fresh by being read.
+With `AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS=0` no stored reading is
+used, and every caller sends its own request, as before.
 
 `amplihack profile usage --help` states the window: a stored reading
 younger than 300 seconds (`AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS`,
@@ -1839,6 +1845,22 @@ of the live login. Both are fixed text:
 warning: rotate: probe of <name> timed out
 warning: rotate: probe of <name> failed: <reason>
 ```
+
+A direct read that the usage endpoint declined with HTTP 429 and no usable
+retry deadline writes one more line, once at the start of each run of such
+reads of that login:
+
+```
+warning: rotate: probe of <name>: http 429 (no retry deadline)
+```
+
+A 429 that carries a deadline writes no such line. The run ends
+when a direct read of the login succeeds or is declined with a deadline, and
+the next 429 with no deadline writes the line again. A passive reading, a
+read still running, a timeout or another failure does not end a run. A
+rotator that restarts starts with no run open. The line changes nothing else:
+the cycle line still shows `unknown, HTTP 429`, and each failed read still
+writes its `failed:` line.
 
 A read that panics, which is a bug, gives no result and reads failed for
 that cycle; the rotator writes one line for it and reads that login again
@@ -3664,8 +3686,13 @@ Then, under the lock, for each row:
   window can therefore stay session-exhausted until the old reset passes,
   which is at most five hours. No new `five_hour` is recorded for such a
   row.
-- The reading has `observed_at` set to now and `source` set to `statusline`,
-  and is merged with the stored one the usual way.
+- The reading has `observed_at` set to the time it was read, and never
+  later than the time it is recorded. For `profile usage` that is when every
+  row's windows were in, before any `--spend` probe; for the rotator it is
+  when the read ended. The checks above still use the time of recording.
+- `source` is `direct` for a row read from the usage endpoint and
+  `statusline` for a row read through `claude` (the `get_usage` request or
+  `/usage`). The reading is merged with the stored one the usual way.
 
 `usage.json` is written once, atomically, at the end. The 300-second
 quiet period after a swap does not apply: a direct read or fallback asks
@@ -5019,10 +5046,21 @@ A *reading* is the latest usage seen for one account:
 ```
 
 That is `<root>/.auto-switch.d/usage.json`. Times are Unix epoch seconds.
-`source` is `statusline` for readings from the wrapper or from
-[`profile usage`](#refreshing-auto-switch-readings), and
-`usage_limit_failure` for a reading recorded from a step that hit its usage
-limit (see [Usage-limit reruns](#usage-limit-reruns)).
+`source` is one of:
+
+- `statusline` for readings from the wrapper, and for readings that
+  [`profile usage`](#refreshing-auto-switch-readings) or the rotator took
+  through `claude`;
+- `direct` for readings that `profile usage` or the rotator took from the
+  usage endpoint, with `observed_at` the time of the read;
+- `usage_limit_failure` for a reading recorded from a step that hit its
+  usage limit (see [Usage-limit reruns](#usage-limit-reruns)).
+
+Every reader treats `direct` as it treats `statusline`. An amplihack build
+from before `direct` was added cannot parse a file with a `direct` entry: it
+reads the file as empty, and the next reading it records rewrites the file
+with that reading only. The other entries are recorded again as each login
+is next read. Restart each running rotator after an upgrade.
 
 - **Parsing.** Status-line input is capped at 1 MiB and only its
   `rate_limits` object is read. `resets_at` is accepted as epoch seconds

@@ -29,11 +29,16 @@ pub struct RateLimits {
     pub week_models: Vec<ModelWeek>,
 }
 
+/// How a stored reading was taken. Every reader treats `Direct` as it treats
+/// `Statusline`; only `UsageLimitFailure` is read differently.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReadingSource {
+    /// Claude's status line, or `claude` itself (`get_usage` or `/usage`).
     Statusline,
     UsageLimitFailure,
+    /// Issue #3486: a read of the usage endpoint that succeeded.
+    Direct,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
