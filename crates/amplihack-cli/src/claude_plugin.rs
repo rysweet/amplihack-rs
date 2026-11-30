@@ -33,6 +33,8 @@ use std::path::{Path, PathBuf};
 
 mod agents;
 #[cfg(test)]
+pub(crate) mod issue_3490_tests;
+#[cfg(test)]
 mod selection_tests;
 
 const PLUGIN_NAME: &str = "amplihack";
@@ -43,7 +45,13 @@ const SKILL_OWNERSHIP_MANIFEST: &str = "claude-skills-manifest.json";
 /// Top-level plugin assets mirrored from the staged framework dir into the
 /// Claude Code plugin dir. Only asset types Claude Code discovers need to
 /// be listed here.
-const MIRRORED_ASSETS: &[&str] = &["agents", "commands", "context", "workflow"];
+///
+/// `commands` is not one of them. Slash commands are published to
+/// `~/.claude/commands/amplihack/` (#1344), and a second copy in the wrapper
+/// kept offering commands a release had stopped shipping (#3490).
+/// `prune_retired_assets` removes the mirror an earlier release left in a
+/// verified wrapper.
+const MIRRORED_ASSETS: &[&str] = &["agents", "context", "workflow"];
 
 struct KnownSkillLink {
     path: &'static str,
@@ -127,13 +135,16 @@ pub struct PluginRegistration {
     /// because their contents had been changed.
     pub preserved: Vec<SkippedSkill>,
     /// Why the `amplihack` plugin wrapper could not be published, when it
-    /// could not. The wrapper carries agents, commands, context and workflow;
+    /// could not. The wrapper has agents, context and workflow;
     /// skills are separate destinations and register regardless (#1449).
     pub wrapper_error: Option<String>,
     /// Unchanged installer-owned skills removed from the tool's list.
     pub removed_skills: BTreeSet<String>,
     /// Agent files removed from the verified wrapper's list.
     pub removed_agents: BTreeSet<String>,
+    /// Top-level wrapper entries removed because amplihack no longer
+    /// publishes them there, such as the `commands` mirror (#3490).
+    pub removed_assets: BTreeSet<String>,
 }
 
 impl PluginRegistration {
@@ -224,9 +235,20 @@ fn ensure_claude_plugin_with_selection(selection: &ListSelection) -> Result<Plug
         let ownership = read_skill_ownership_manifest(&ownership_path)?;
         validate_plugin_destination(&staged, &plugin_dir, ownership.plugin.as_ref())?;
         let previous = agents::inventory(&plugin_dir.join("agents"))?;
+        let previous_assets = wrapper_entries(&plugin_dir)?;
         publish_plugin_wrapper(&staged, &plugin_dir, &ownership_path, selection)?;
         let current = agents::inventory(&plugin_dir.join("agents"))?;
         registration.removed_agents = previous.difference(&current).cloned().collect();
+        registration.removed_assets = previous_assets
+            .difference(&wrapper_entries(&plugin_dir)?)
+            .cloned()
+            .collect();
+        for asset in &registration.removed_assets {
+            tracing::info!(
+                path = %plugin_dir.join(asset).display(),
+                "removed an entry amplihack no longer publishes from the Claude plugin wrapper"
+            );
+        }
         Ok(())
     })();
     if let Err(error) = wrapper {
@@ -235,6 +257,21 @@ fn ensure_claude_plugin_with_selection(selection: &ListSelection) -> Result<Plug
     }
     crate::list_notice::record(&staged, "Claude Code", &registration);
     Ok(registration)
+}
+
+/// Names of the top-level entries of the plugin wrapper, or none when there
+/// is no wrapper yet.
+fn wrapper_entries(plugin_dir: &Path) -> Result<BTreeSet<String>> {
+    let entries = match fs::read_dir(plugin_dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(BTreeSet::new()),
+        Err(error) => {
+            return Err(error).with_context(|| format!("failed to read {}", plugin_dir.display()));
+        }
+    };
+    entries
+        .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
+        .collect()
 }
 
 fn validate_plugin_destination(
@@ -2090,7 +2127,7 @@ mod tests {
     use super::*;
     use serde_json::Value;
 
-    fn all_lists() -> ListSelection {
+    pub(super) fn all_lists() -> ListSelection {
         ListSelection::new(amplihack_utils::list_selection::ListSet::All, [])
     }
 

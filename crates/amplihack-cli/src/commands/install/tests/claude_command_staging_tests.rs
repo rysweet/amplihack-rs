@@ -481,3 +481,74 @@ pub(super) fn fixture_environment() -> crate::test_support::EnvGuard {
     };
     saved
 }
+
+/// Issue #3490: an installation upgraded from a release that mirrored the
+/// staged commands into the plugin wrapper kept offering commands the release
+/// no longer ships. After a reinstall, the commands a session can find are
+/// the shipped set and nothing else.
+#[test]
+fn reinstall_over_an_upgraded_home_offers_only_the_shipped_commands() {
+    use crate::claude_plugin::issue_3490_tests::{
+        REMOVED_COMMANDS, plant_verified_commands_mirror,
+    };
+    if crate::test_support::isolated_install_test() {
+        return;
+    }
+
+    let _guard = crate::test_support::home_env_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _fixture_environment = fixture_environment();
+    let temp = tempfile::tempdir().unwrap();
+    let _home = crate::test_support::HomeGuard::set(temp.path());
+
+    install_into_temp_home(temp.path());
+    let staged = temp.path().join(".amplihack").join(".claude");
+    let stale = staged.join("commands").join("amplihack");
+    fs::create_dir_all(&stale).unwrap();
+    for name in SOURCE_COMMANDS.iter().chain(REMOVED_COMMANDS) {
+        fs::write(stale.join(format!("{name}.md")), format!("# /{name}\n")).unwrap();
+    }
+    let plugin_dir = temp.path().join(".claude").join("skills").join("amplihack");
+    assert!(
+        plugin_dir.is_dir(),
+        "the first install must publish the wrapper"
+    );
+    if plugin_dir.join("commands").symlink_metadata().is_err() {
+        plant_verified_commands_mirror(&staged, &plugin_dir);
+    }
+    assert!(plugin_dir.join("commands").join("xpia.md").is_file());
+
+    let source_dir = install_into_temp_home(temp.path());
+
+    let markdown = |dir: &Path| -> std::collections::BTreeSet<String> {
+        match fs::read_dir(dir) {
+            Err(_) => Default::default(),
+            Ok(entries) => entries
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .filter(|name| name.ends_with(".md"))
+                .collect(),
+        }
+    };
+    let shipped = markdown(&source_dir);
+    let claude_commands = temp
+        .path()
+        .join(".claude")
+        .join("commands")
+        .join("amplihack");
+    assert_eq!(markdown(&claude_commands), shipped);
+    assert!(
+        plugin_dir.join("commands").symlink_metadata().is_err(),
+        "the plugin wrapper must not keep a commands folder"
+    );
+    let offered = markdown(&claude_commands)
+        .into_iter()
+        .chain(markdown(&plugin_dir.join("commands")))
+        .collect::<std::collections::BTreeSet<_>>();
+    for name in REMOVED_COMMANDS {
+        assert!(
+            !offered.contains(&format!("{name}.md")),
+            "amplihack:{name} must no longer be offered"
+        );
+    }
+}
