@@ -1187,7 +1187,9 @@ fn a_hostile_folder_name_cannot_break_the_message_into_lines_or_send_escapes() {
 }
 
 /// Git's own error names the `.git` it refused, and so carries the folder's
-/// name with it, escape included. The detail after `cannot check for unpushed
+/// name with it, escape included. The `.git` file is not a gitfile at all,
+/// because every git version names the file in that error; for a gitfile
+/// that points nowhere, git 2.55 prints `(null)` in place of the path. The detail after `cannot check for unpushed
 /// commits:` is escaped the same way as a path: controls, and the format and
 /// separator characters that reorder or hide the text around them.
 #[test]
@@ -1195,7 +1197,7 @@ fn a_git_error_that_carries_an_unsafe_character_is_escaped_too() {
     let s = Scratch::new();
     let dir = s.root.join("broken\u{1b}[31m\u{202e}\u{200b}-escape");
     fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join(".git"), "gitdir: /nonexistent\n").unwrap();
+    fs::write(dir.join(".git"), "not a gitfile\n").unwrap();
 
     let text = kept(&dir).to_string();
 
