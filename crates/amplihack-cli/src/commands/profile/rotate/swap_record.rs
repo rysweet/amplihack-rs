@@ -3,14 +3,24 @@
 //! usage limit. The schema and the hook's reader are in
 //! `amplihack_utils::rotator_status::swap_record`. Only a cycle's swap
 //! writes one: a `profile switch` and an auto-switch swap never do (D1, D2).
+//!
+//! Issue #3484: a swap onto a marked overflow profile is always recorded
+//! once the ledger shows it live, with `overflow` saying its tier and
+//! whether a spend block stood on it. Its room is that block state, not its
+//! plan figures, which a credit profile in use often has at 100%.
 
 use super::decide::Reading;
-use super::ledger::RotateState;
+use super::decide::target::standing_block;
+use super::ledger::{RotateLedger, RotateState};
 use super::log::Sink;
+use super::platform_block;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
-use amplihack_utils::rotator_status::swap_record::{SWAP_FILE, SwapReading, SwapRecord};
+use crate::commands::profile::overflow::PLATFORM_TIER;
+use amplihack_utils::rotator_status::swap_record::{
+    OverflowTarget, SWAP_FILE, SwapReading, SwapRecord,
+};
 
 /// The log line prefix for a swap that wrote no record.
 const NOT_WRITTEN: &str = "swap record not written";
@@ -23,6 +33,28 @@ const RESTART: &str = "swap record seq restarts at 1";
 /// has checked it is finite.
 fn percent(p: f64) -> u8 {
     p.ceil().clamp(0.0, 255.0) as u8
+}
+
+/// The figures written for a marked overflow target: each window as read
+/// when it is known and finite, and 100 otherwise, so that a reader that
+/// judges on the figures alone never takes an unknown window for room.
+fn overflow_figures(reading: &Reading) -> (u8, u8) {
+    let (session, week) = match *reading {
+        Reading::Measured { session, week } => (Some(session), Some(week)),
+        Reading::Exhausted { session, week } => (session, week),
+        Reading::Failed => (None, None),
+    };
+    let known = |v: Option<f64>| v.filter(|v| v.is_finite()).map_or(100, percent);
+    (known(session), known(week))
+}
+
+/// Whether a spend block stands on the marked overflow profile `to`, at
+/// `tier`, at `now`: its own block in `overflow_blocked`, or the API-key
+/// block for the API-key profile. These are the decision's own tests of a
+/// standing block.
+fn spend_blocked(l: &RotateLedger, to: &ProfileName, tier: u8, now: i64) -> bool {
+    standing_block(&l.overflow_blocked, to, now).is_some()
+        || (tier == PLATFORM_TIER && platform_block::active(l, now).is_some())
 }
 
 /// Writes the record for a swap from `from` to `to` at `t`, whose target
@@ -53,9 +85,13 @@ pub(super) fn record_swap(
         None,
         None,
         false,
+        None,
     )
 }
 
+/// `record_swap` with the organisations and, for a marked overflow
+/// target (issue #3484), `overflow`. With `overflow` the record is always
+/// written, with the figures from [`overflow_figures`].
 #[allow(clippy::too_many_arguments)]
 fn record_with_affinity(
     rs: &RotateState,
@@ -68,15 +104,17 @@ fn record_with_affinity(
     from_org: Option<&str>,
     to_org: Option<&str>,
     explicit: bool,
+    overflow: Option<OverflowTarget>,
 ) -> Result<bool, ProfileError> {
-    let Reading::Measured { session, week } = *reading else {
-        return Ok(false);
+    let (session, week) = match (overflow, *reading) {
+        (Some(_), r) => overflow_figures(&r),
+        (None, Reading::Measured { session, week }) if session.is_finite() && week.is_finite() => {
+            (percent(session), percent(week))
+        }
+        (None, _) => return Ok(false),
     };
     let from_org = from_org.filter(|id| amplihack_utils::organisation_affinity::valid_id(id));
     let to_org = to_org.filter(|id| amplihack_utils::organisation_affinity::valid_id(id));
-    if !session.is_finite() || !week.is_finite() {
-        return Ok(false);
-    }
     let previous = match rs.read(&rs.dir.join(SWAP_FILE), "swap record") {
         Ok(None) => None,
         Ok(Some(raw)) => match serde_json::from_slice::<SwapRecord>(&raw) {
@@ -101,10 +139,11 @@ fn record_with_affinity(
         from_login: from.as_str().to_string(),
         swapped_at: t,
         reading: SwapReading {
-            session: percent(session),
-            week: percent(week),
+            session,
+            week,
             measured_at,
         },
+        overflow,
     };
     let bytes = serde_json::to_vec(&record)
         .map_err(|e| ProfileError::Io(std::io::Error::other(e.to_string())))?;
@@ -116,6 +155,11 @@ fn record_with_affinity(
 /// when the ledger on disk shows `to` live. Any reason it is not written is
 /// one log line; the swap stands and the cycle outcome is unchanged.
 /// `swapped_at` is when `swap_with` returned, never the cycle's start time.
+///
+/// `tier` is `to`'s tier when it is a marked overflow profile (issue #3484).
+/// Such a target is recorded whatever its reading, with whether a spend
+/// block stands on it in the ledger just loaded; a reading that is missing
+/// is written as unknown.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn after_swap(
     rs: &RotateState,
@@ -126,37 +170,46 @@ pub(super) fn after_swap(
     measured_at: i64,
     swapped_at: i64,
     organisations: (Option<&str>, Option<&str>),
+    tier: Option<u8>,
 ) {
-    let live = match rs.load_ledger() {
-        Ok(Some(l)) => l.live,
-        Ok(None) => None,
+    let ledger = match rs.load_ledger() {
+        Ok(l) => l.filter(|l| l.live.as_deref() == Some(to.as_str())),
         Err(e) => {
             out.emit(now(), &format!("{NOT_WRITTEN}: ledger: {e}"));
             return;
         }
     };
-    if live.as_deref() != Some(to.as_str()) {
+    let Some(l) = ledger else {
         out.emit(
             now(),
             &format!("{NOT_WRITTEN}: the ledger does not show {to} live"),
         );
         return;
-    }
-    let Some((_, reading)) = others.iter().find(|(n, _)| n == to) else {
-        out.emit(now(), &format!("{NOT_WRITTEN}: no reading of {to}"));
-        return;
+    };
+    let overflow = tier.map(|tier| OverflowTarget {
+        tier,
+        spend_block: spend_blocked(&l, to, tier, swapped_at),
+    });
+    let reading = match others.iter().find(|(n, _)| n == to) {
+        Some((_, r)) => *r,
+        None if overflow.is_some() => Reading::Failed,
+        None => {
+            out.emit(now(), &format!("{NOT_WRITTEN}: no reading of {to}"));
+            return;
+        }
     };
     match record_with_affinity(
         rs,
         out,
         from,
         to,
-        reading,
+        &reading,
         measured_at,
         swapped_at,
         organisations.0,
         organisations.1,
         true,
+        overflow,
     ) {
         Ok(true) => {}
         Ok(false) => out.emit(

@@ -694,6 +694,7 @@ fn write_swap(profile: &Path, seq: u64, at: i64, session_percent: u8) {
             week: 40,
             measured_at: at - 30,
         },
+        overflow: None,
     };
     write_private_atomic(
         &dir,
