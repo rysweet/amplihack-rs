@@ -174,6 +174,7 @@ fn record(session: u8, week: u8) -> SwapRecord {
             week,
             measured_at: NOW - 20,
         },
+        overflow: None,
     }
 }
 

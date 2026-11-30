@@ -1572,9 +1572,10 @@ rotator puts them back at the end of its next cycle, and sessions started with
 5. It waits. Nothing is read on a timer: the hook sleeps until one of these
    happens:
    - **The rotator writes a new swap record.** The hook checks whether the
-     [record qualifies for a wake](#the-swap-record). If the swap is too old
-     or the new login is at 100% on either usage window, the hook logs
-     `swap-stale` or `swap-no-room` and keeps waiting.
+     [record qualifies for a wake](#the-swap-record). If the swap is too old,
+     the new login is at 100% on either usage window, or it is a marked
+     overflow profile with a spend block on it, the hook logs `swap-stale`
+     or `swap-no-room` and keeps waiting.
    - **You send a prompt in that session**, for example `continue`. The hook
      ends as `moved-on`. Background task reports and `/usage` are not
      prompts and do not wake it.
@@ -1644,13 +1645,35 @@ After each successful swap, and only then, the rotator writes
 ```
 
 `reading` is the new login's usage as the rotator measured it in that cycle,
-rounded up to whole percent. The file holds only login names, numbers and
-times. A stay, an ALERT, a refused or failed swap, a
+rounded up to whole percent. The file holds only login names, numbers, flags
+and times. A stay, an ALERT, a refused or failed swap, a
 [`profile switch`](#switch-to-a-login-by-hand) and an in-session auto-switch
-swap write nothing. A swap whose target reading was not a measured reading,
-or whose session or weekly figure is not a finite number, writes nothing
-either, so a missing figure is never recorded as 0%. The rotator logs
-`swap record not written: …` and the swap itself stands.
+swap write nothing. For a plan login, a swap whose target reading was not a
+measured reading, or whose session or weekly figure is not a finite number,
+writes nothing either, so a missing figure is never recorded as 0%. The
+rotator logs `swap record not written: …` and the swap itself stands.
+
+A swap onto a marked overflow profile is always recorded, and the record
+adds `overflow`, with the profile's tier and whether a spend block stood on
+it:
+
+```json
+{
+  "seq": 43,
+  "live_login": "team-credits",
+  "from_login": "work",
+  "swapped_at": 1762654215,
+  "reading": { "session": 0, "week": 100, "measured_at": 1762654190 },
+  "overflow": { "tier": 2, "spend_block": false }
+}
+```
+
+Such a profile is billed per token, and a credit profile in use is often at
+100% of its plan week, so its room is whether a spend block stood on it,
+not its plan figures. A figure the rotator did not read is written as 100.
+A hook from a release before this field ignores it and judges the figures,
+so it waits on such a record or resumes on figures below 100%, and never
+fails on it.
 
 A swap record qualifies for a hook wake when all of these hold.
 
@@ -1661,7 +1684,9 @@ A swap record qualifies for a hook wake when all of these hold.
 - The record differs from the one the hook first saw, or it qualifies by
   time and `swapped_at` is no later than the hook's start. This allows a swap
   that finished between the stop and the hook's start to wake the session.
-- `reading.session` and `reading.week` are both below 100.
+- `reading.session` and `reading.week` are both below 100. For a record
+  with `overflow`, `overflow.spend_block` is `false` instead, whatever the
+  figures.
 
 `reading.measured_at` may be before the stop. The rotator measures before it
 swaps, so a session that stops between the two stopped on the login being
@@ -1827,7 +1852,9 @@ id. The other outcomes are listed in the
 - **Newer than the last key resume.** The hook compares `swapped_at` with
   the session's last recorded key resume before acting on the swap record.
 - **Room by a fresh reading.** A swap onto a login at 100% on either window
-  logs `swap-no-room` and resumes nothing.
+  logs `swap-no-room` and resumes nothing. A swap onto a marked overflow
+  profile is judged on its spend block instead: with none it resumes, with
+  one it logs `swap-no-room`.
 - **Recorded before the keys, released if they fail.** The hook records the
   key resume under the lock before sending the first key, and releases that
   record if a key fails, so the next room event tries again. A wake (exit `2`)
@@ -2556,10 +2583,14 @@ default: login-aw (overflow; launches use it directly)
 weekly limit reached, ends with `running on overflow: login-aw`. A live overflow
 login that still has plan capacity is not on credits and gets no footer. While the
 rotator is on credits it reports capacity, so the no-capacity warning clears.
-The [limit-resume hook](#resume-sessions-stopped-by-a-usage-limit) does not
-resume sessions onto it: the swap record shows the plan windows at 100%, so
-the hook logs `swap-no-room` and keeps waiting for a plan login with room.
-Recipe steps in the usage-limit wait do rerun, and then run on credits.
+When the rotator moves onto it, the
+[limit-resume hook](#resume-sessions-stopped-by-a-usage-limit) resumes the
+sessions that stopped at a usage limit, and they then run on credits: the
+[swap record](#the-swap-record) says the login is a marked overflow profile
+with no spend block, which counts as room whatever its plan windows read.
+A record onto an overflow profile with a spend block on it is
+`swap-no-room`, and the hook keeps waiting. Recipe steps in the usage-limit
+wait rerun as well, and then run on credits.
 
 ### When the credits run out
 

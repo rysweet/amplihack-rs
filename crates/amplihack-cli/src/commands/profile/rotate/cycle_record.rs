@@ -108,7 +108,10 @@ pub(super) fn record(
     let live_room = d.live_room(ctx.settings.session_at);
     save(ctx, l, d.outcome, now(), Some(at), d.tag, live_room)?;
     // Issue #2085: the record the limit-resume hook waits for, under the lock.
+    // Issue #3484: with the target's tier when the snapshot marks it for
+    // overflow, so the record says it is billed per token.
     if let Some([to, from]) = d.swapped {
+        let tier = d.first.overflow.iter().find(|e| &e.name == to);
         swap_record::after_swap(
             &ctx.rs,
             out,
@@ -118,6 +121,7 @@ pub(super) fn record(
             d.measured_at,
             d.swapped_at,
             (d.first.source_org(), d.first.org_of(to)),
+            tier.map(|e| e.tier),
         );
     }
     Ok(())

@@ -10652,7 +10652,7 @@ fails to parse is left unchanged and reported as `RotateInconsistent`.
 | `rotate.log.1` | The previous log, after rotation. |
 | `rotate.err` | The background process's own stdout and stderr, and one line from each launch that [started](#rotate-autostart) a rotator or failed to. Not rotated. |
 | `autostart` | The [autostart](#rotate-autostart) setting: `on` or `off` and a newline. Missing means on. |
-| `swap.json` | The [swap record](#swap-record): `seq`, `live_login`, `from_login`, `swapped_at` and `reading` (`session`, `week`, `measured_at`). Written atomically, mode `0600`, under the rotate lock, only after a successful swap in a rotate cycle. Read by the [limit-resume hook](#rotate-session-resume). Not part of the ledger; deleting it is safe, and the next swap writes `seq` 1. |
+| `swap.json` | The [swap record](#swap-record): `seq`, `live_login`, `from_login`, `swapped_at`, `reading` (`session`, `week`, `measured_at`) and, for a marked overflow profile, `overflow` (`tier`, `spend_block`). Written atomically, mode `0600`, under the rotate lock, only after a successful swap in a rotate cycle. Read by the [limit-resume hook](#rotate-session-resume). Not part of the ledger; deleting it is safe, and the next swap writes `seq` 1. |
 | `pin` | The [rotation pin](#rotate-pin): one profile name and a newline. Written by `profile switch <name>`, removed by `profile switch --none`. Not part of the ledger. |
 | `sessions-archive.last` | When the [daily session archive](#rotate-daily-session-archive) last started: epoch seconds and a newline. Written atomically before each run; removed when a run stops early after archiving something, so the next pass carries on. |
 | `owner` | The [owner marker](#rotate-owner): `unit=`, `pid=` and `since=` lines. Written by a supervised `rotate watch`, removed only by `rotate owner clear`. Not part of the ledger. |
@@ -11976,7 +11976,7 @@ record it reads afterwards is judged in this order:
 |-------|-------|----------------------|
 | 1 | The file is missing or unreadable, or the record equals the noted one in every field and is stale by the rule in order 2. | Nothing logged; keep waiting. |
 | 2 | `swapped_at` is before the threshold (`swapped_at < min(stop, start - 1)`, or `swapped_at < start - 1` when there is no [stop time](#stop-time)), or at or before the session's last resume. `reading.measured_at` is not checked: the rotator measures before it swaps, so a session that stops between the two stopped on the login being swapped away from. | Log `swap-stale`; keep waiting. |
-| 3 | `reading.session` or `reading.week` is 100 or more. | Log `swap-no-room`; keep waiting. |
+| 3 | The record has `overflow` and `overflow.spend_block` is `true`; or the record has no `overflow` and `reading.session` or `reading.week` is 100 or more. A record with `overflow` and no spend block has room whatever its figures. | Log `swap-no-room`; keep waiting. |
 | 4 | — | Resume (step 9 of [Resume decision](#resume-decision)). |
 
 The threshold is the earlier of two times, both whole seconds:
@@ -12074,13 +12074,38 @@ rename, so a reader never sees a partial file.
 | `swapped_at` | Epoch seconds when the swap finished, taken after the login was moved, not when the cycle started. |
 | `reading.session`, `reading.week` | The new login's session and weekly use from this cycle's measured reading, rounded up to a whole percent and clamped to 0–255. |
 | `reading.measured_at` | Epoch seconds when that reading was taken. |
+| `overflow` | Present only when the new login is a marked [overflow profile](#rotate-overflow): an object with `tier`, its tier in `overflow=` (1 to 9 for a credit profile, 10 for the API-key profile), and `spend_block`, `true` when a spend block in the ledger, or the [API-key block](#api-key-block) for the API-key profile, stood on it when the record was written. Left out for a plan login. |
 
-The record holds only these fields: profile names, numbers and times, never
-an account, a token or a path. Nothing is written for a stay, an ALERT, a
-refused or failed swap, a [`profile switch`](#rotate-switch) or an
-[in-session swap](#in-session-swap). A swap whose target reading is not a
-measured reading, or whose session or weekly figure is not a finite number,
-writes nothing, so a missing figure is never recorded as 0%. When the record
+A swap onto a marked overflow profile looks like this:
+
+```json
+{
+  "seq": 43,
+  "live_login": "team-credits",
+  "from_login": "work",
+  "swapped_at": 1762654215,
+  "reading": { "session": 0, "week": 100, "measured_at": 1762654190 },
+  "overflow": { "tier": 2, "spend_block": false }
+}
+```
+
+The record holds only these fields: profile names, numbers, flags and
+times, never an account, a token or a path. Nothing is written for a stay,
+an ALERT, a refused or failed swap, a [`profile switch`](#rotate-switch) or
+an [in-session swap](#in-session-swap). For a plan login, a swap whose
+target reading is not a measured reading, or whose session or weekly figure
+is not a finite number, writes nothing, so a missing figure is never
+recorded as 0%.
+
+A swap onto a marked overflow profile, by any reason (`overflow-in` from a
+plan login, from one overflow profile to the next tier, or `overflow-out`
+from the API key onto a credit profile), is always recorded once the ledger
+shows it live. Such a profile is billed per token, and a credit profile in
+use is often at 100% of its plan week, so its room is its spend-block state,
+not its plan figures. Each figure is written as read when it is known and
+finite, and as 100 otherwise. A hook built before the `overflow` field
+ignores it and judges the figures: it resumes on figures below 100% and
+otherwise waits, and it never fails on the record. When the record
 is not written the rotator logs one line,
 `swap record not written: <reason>`, and the swap and the cycle's outcome
 stand.
@@ -12388,8 +12413,9 @@ A cycle that moved onto an [overflow](#rotate-overflow) profile records
 login in this cycle, with no active spend block on it, records `stayed` at
 any figures, even with its plan windows at 100% (see [Stays and capacity](#rotate-stays-and-capacity)). Both
 have no `alert`, so they count as capacity for the usage-limit wait, and the
-step it reruns runs on credits. The limit-resume hook resumes only when the
-swap record shows the plan windows below 100%. A stay on an overflow profile whose live probe
+step it reruns runs on credits. The limit-resume hook resumes on the swap
+record of that move when no spend block stood on the overflow profile, at
+any plan figures (see [Swap record](#swap-record)). A stay on an overflow profile whose live probe
 failed, was carried, was unknown or hit a spend limit, or whose login has
 an unexpired entry in `overflow_blocked`, records `stayed-unread` and is
 not capacity.
@@ -12454,7 +12480,8 @@ Only the usage-limit wait reads this rule, for a reset wait and a capacity
 wait. The [limit-resume hook](#rotate-session-resume) keeps the capacity rule
 and the swap record and calls neither `fresh_room` nor `says_room`, so it can
 still resume a session onto a login whose session use is at or above
-`--session-at`, provided the swap record shows both windows below 100%.
+`--session-at`, provided the swap record shows both windows below 100%, or,
+for a marked overflow profile, no spend block.
 
 #### Resume state directory
 
