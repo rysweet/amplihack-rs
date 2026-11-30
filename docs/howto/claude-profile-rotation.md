@@ -139,7 +139,7 @@ real run. Run a dry run first, and again whenever you change a threshold.
 a temporary `HOME`, a fake `claude` and a loopback stand-in for the usage
 service, with no real login and no `CLAUDE_CONFIG_DIR`. It needs `socat`. It
 replays a day on which the live login filled while several others had room, and
-checks eleven cases: a dry run that reports the swap to the login below
+checks twelve cases: a dry run that reports the swap to the login below
 `--session-at`; a one-shot cycle that moves `~/.claude` to it with
 `reason=plan-room`; the usage service answering HTTP 429 with a last good
 reading in the history, which gives a `reject:` line and no swap; HTTP 429
@@ -159,7 +159,9 @@ and an old, roomy reading in the history is never swapped to, at 95/98 or at
 85/90, while a rotator from another build is running, and with no block at all
 the old reading still leads to no swap; and a login with a session-limit or
 week-limit block, which is passed over as a spend-blocked login is, with a
-`reject: <name> blocked until <time> (<kind>)` line naming the limit:
+`reject: <name> blocked until <time> (<kind>)` line naming the limit; and a
+session block a step wrote, which ends once the login's reading shows a new
+session window with room, while a spend block written the same way stands:
 
 ```bash
 AMPLIHACK_QA_BINARY=target/debug/amplihack bash tests/qa/claude-profile-rotate-room.sh
@@ -3359,6 +3361,13 @@ What the older rotator does with it depends on when it was built:
   `overflow_blocked`, and drops it without any message the next time it
   saves. The block is then lost, and that rotator can swap to the blocked
   login. This version cannot prevent that.
+
+A block a step writes also has a `kind` field, which names the limit
+([#3505](https://github.com/rysweet/amplihack-rs/issues/3505)). Every rotator
+that reads blocks, from #1695 on, ignores the field. An older rotator drops it
+when it saves the ledger, and the block then stands until its `until`: a
+reading that shows the session or week window has reset no longer ends it
+early.
 
 Step 2 clears the refusals. To keep blocks from being dropped, do not run a
 rotator from the #1659 to #1695 range beside a newer amplihack that records

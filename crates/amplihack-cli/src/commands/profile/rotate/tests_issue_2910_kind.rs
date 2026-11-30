@@ -136,6 +136,7 @@ fn block(reason: &str) -> OverflowBlock {
         at: NOW - 10,
         until: NOW + 3600,
         reason: reason.to_string(),
+        kind: None,
     }
 }
 
@@ -170,6 +171,7 @@ fn a_weekly_block_of_62_days_still_fits() {
             at: NOW - 10,
             until: NOW + 7 * 86_400,
             reason: WEEK_LIMIT.into(),
+            kind: None,
         },
     );
     e.rs.save_ledger(&l).unwrap();

@@ -166,7 +166,7 @@ It returns nothing, so the record can never delay, refuse or end a step.
 
 ```json
 "overflow_blocked": {
-  "work": { "at": 1792826100, "until": 1792843200, "reason": "spend_limit" }
+  "work": { "at": 1792826100, "until": 1792843200, "reason": "spend_limit", "kind": "session_limit" }
 }
 ```
 
@@ -175,6 +175,7 @@ It returns nothing, so the record can never delay, refuse or end a step.
 | `at` | Epoch second the limit was met. |
 | `until` | The stated reset, on the real clock, held to the kind's window (rule 3). |
 | `reason` | Always `spend_limit`, the one value every version of the rotator accepts. |
+| `kind` | The limit met: `session_limit`, `week_limit`, `spend_limit` or `credit_limit`. Every reader of a block ignores a field it does not know, so an older rotator still loads the record. |
 
 Rules the writer keeps:
 
@@ -193,6 +194,18 @@ Rules the writer keeps:
 A `spend` limit stating no reset is recorded until the rotator's own spend
 reset (00:00 UTC on the 1st of the next month). A `session`, `weekly` or
 `credits` limit stating no reset writes no record (`no stated reset`).
+
+A `session_limit` or `week_limit` record ends before its `until` as soon as
+the rotator reads that login after `at` and the reading shows the window has
+reset: that window resets more than five hours (session) or seven days (week)
+after `at`, and both its figure and the reading's figure for it are below
+100%. The cycle then treats the login by the ordinary rules and removes the
+record, writing one `unblock:` line in the rotate log. A `spend_limit` or
+`credit_limit` record, and one without `kind`, stands until its `until`: the
+usage probe cannot see an individual spend limit. A rotator from an older
+binary that saves the ledger drops `kind`, and the record then stands until
+its `until`. See
+[A spend limit blocks the login the step ran under](./profile-command.md#a-spend-limit-blocks-the-login-the-step-ran-under).
 
 ```
 2026-11-21T18:05:00Z ALERT: login work hit its weekly limit; blocked until 2026-11-23T00:00:00Z

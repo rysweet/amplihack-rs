@@ -220,6 +220,7 @@ fn a_ledger_for_an_older_reader_keeps_overflow_blocked() {
             at: NOW - 3600,
             until: NOW + 3600,
             reason: "spend_limit".into(),
+            kind: None,
         },
     );
     l.swapped_away.insert("held".into(), NOW - 9);
@@ -242,6 +243,7 @@ fn a_block_ends_exactly_at_its_recorded_time() {
         at: NOW - 60,
         until: NOW,
         reason: "spend_limit".into(),
+        kind: None,
     };
     l.overflow_blocked.insert("held".into(), b.clone());
     let held = n("held");
@@ -429,6 +431,7 @@ fn after_an_in_place_upgrade_the_watch_counts_as_foreign_to_everyone_and_the_blo
         at: NOW - 1077,
         until: NOW + 15_822,
         reason: "spend_limit".into(),
+        kind: None,
     };
     l.overflow_blocked.insert("held".into(), block);
     let older = rs.foreign_rotator_at(&proc_root, Some(&deleted)).is_some();

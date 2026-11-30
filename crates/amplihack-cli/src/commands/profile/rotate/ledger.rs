@@ -25,8 +25,8 @@ use super::plan_room::no_room::{self, NoRoom};
 pub use super::spend_blocks::KEY_REASONS;
 use super::spend_blocks::valid_overflow;
 pub use super::spend_blocks::{
-    KEY_EXHAUSTED, KEY_RATE_LIMITED, KEY_REVOKED, LIVE_KIND_PLATFORM, active_blocks, prune_blocks,
-    spend_reset,
+    KEY_EXHAUSTED, KEY_RATE_LIMITED, KEY_REVOKED, LIVE_KIND_PLATFORM, OverflowBlock, active_blocks,
+    prune_blocks, spend_reset,
 };
 const VERSION: u32 = 1;
 const MAX_STATE: u64 = 64 * 1024;
@@ -72,34 +72,6 @@ pub const MAX_BLOCKS: usize = 256;
 /// reset, at most 31 days away; the slack lets a later change take the
 /// reset from Claude's message without invalidating older ledgers.
 pub const MAX_BLOCK_SECS: i64 = 62 * 86_400;
-
-/// An overflow profile that reported the organisation's spend limit: not
-/// used from `at` until `until` (the 1st of the next month, 00:00 UTC) or
-/// until `profile overflow clear`. Unknown fields are ignored, so a later
-/// binary can add one without making this ledger unreadable here.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OverflowBlock {
-    pub at: i64,
-    pub until: i64,
-    pub reason: String,
-}
-
-impl OverflowBlock {
-    /// An API-key block for `reason`, from `at` until `until`.
-    pub fn key(reason: &str, at: i64, until: i64) -> Self {
-        Self {
-            at,
-            until,
-            reason: reason.to_string(),
-        }
-    }
-
-    /// A spend-limit block recorded at `at`, ending at the inferred monthly
-    /// reset. [`OverflowBlock::spend_limit_until`] takes a stated end instead.
-    pub fn spend_limit(at: i64) -> Self {
-        Self::spend_limit_until(at, spend_reset(at))
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RotateLedger {

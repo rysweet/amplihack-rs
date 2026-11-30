@@ -8,7 +8,6 @@ use super::decide::{Decision, target_msg};
 use super::dry_run::dry_run;
 use super::fresh::{self, Reread};
 use super::held::held_cycle;
-use super::history;
 use super::identify::LiveId;
 use super::identify::excluded_offline::{exclude_paused, unproven_live};
 use super::ledger::RotateLedger;
@@ -24,6 +23,7 @@ pub use super::prelude::prototype_guard;
 use super::prelude::{Prelude, locked_prelude};
 use super::revalidate::{self, Verdict};
 use super::swap::{self, Source};
+use super::{history, spend_blocks::window_reset::lift_locked};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::shared_dirs;
@@ -238,12 +238,12 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
         seen: saw,
         ..
     } = m;
-    let mut l = ctx.rs.load_ledger()?.unwrap_or_default();
+    let (mut l, lifted) = lift_locked(ctx, &mut out, &first, probed.as_ref(), measured_at, t)?;
     let blocked = capacity::spend_blocked(&l, live_name(&first.live), &new_blocks, t);
     let room = Room::live(probed.as_ref(), &live, first.platform_live(), tag, blocked);
     let stay_line = stay_note(&l, tag, live_name(&first.live), next_plan_reset);
     let live_probe = live_name(&first.live).zip(probed.as_ref().map(|(p, _)| p));
-    if block_decided(&mut out, &mut l, &new_blocks, live_probe, t) {
+    if block_decided(&mut out, &mut l, &new_blocks, live_probe, t) || lifted {
         ctx.rs.save_ledger(&l)?; // Before any swap, which reloads the ledger.
     }
     let mut swapped = None;

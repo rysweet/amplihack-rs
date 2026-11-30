@@ -14,6 +14,7 @@ use super::super::decide::{Decision, Measured, Probed, Reading, Reason, needs_sw
 use super::super::key_check;
 use super::super::overflow::{OverflowInput, Tag};
 use super::super::spend_blocks::kind_label;
+use super::super::spend_blocks::window_reset::{lift, readings};
 use super::{Measurement, Snap, affinity, live_name};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
@@ -54,8 +55,16 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     extra: &Extra,
 ) -> Result<Measurement, ProfileError> {
     let s = &ctx.settings;
-    let ledger = ctx.rs.load_ledger()?;
+    let mut ledger = ctx.rs.load_ledger()?;
     let t = (ctx.now)();
+    // Issue #3505: a session or week block that a reading of this cycle shows
+    // has reset ends before any rule reads the blocks. The cycle removes it
+    // from the ledger under the lock (`window_reset::lift_locked`).
+    if let Some(l) = ledger.as_mut() {
+        let live = snap.measured_live();
+        let read = readings(live, &probe, &probes);
+        lift(&mut l.overflow_blocked, read, measured_at, t);
+    }
     // Issue #3181: a measured reading below the highest one taken in its
     // window is decided on at that highest figure; the probes stay as read.
     let high = ledger.as_ref().map(|l| &l.high_water);

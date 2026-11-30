@@ -238,6 +238,7 @@ fn ledger_with(live: &str, blocks: &[&str], key_blocked: bool) -> (tempfile::Tem
         at: T - 60,
         until: T + 3600,
         reason: "spend_limit".into(),
+        kind: None,
     };
     rs.save_ledger(&RotateLedger {
         live: Some(live.into()),

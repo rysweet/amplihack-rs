@@ -188,7 +188,7 @@ pub(in crate::commands::profile::rotate) fn step(
                 // live this cycle and the next cycle reads again.
                 Reread::Failed => {
                     ctx.live_series.after_reread((session, week), None);
-                    if failed_reread::live_block_counted(ctx, snap, &name, t)? {
+                    if failed_reread::live_block_counted(ctx, snap, &name, t, &m)? {
                         return Ok(m);
                     }
                     let stale = (session, week);

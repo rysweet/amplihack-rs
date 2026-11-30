@@ -266,3 +266,14 @@ pub fn alert_step_limit_block(name: &ProfileName, kind: LimitKind, until: i64) -
 pub fn step_limit_block_not_written(name: &ProfileName, kind: LimitKind, why: &str) -> String {
     format!("ALERT: login {name} {} not blocked ({why})", kind.noun())
 }
+
+/// Issue #3505: a reading taken after a step's session or week block was
+/// written shows that the window it was written for has reset, so the cycle
+/// ended the block. `limit` is the stored kind, shown only by its fixed label
+/// (`spend_blocks::kind_label`).
+pub fn block_window_reset(name: &ProfileName, limit: &str) -> String {
+    format!(
+        "unblock: {name} {} block ended; a later reading shows its window has reset",
+        super::spend_blocks::kind_label(limit)
+    )
+}

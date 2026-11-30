@@ -57,7 +57,7 @@ pub fn standing_block(
     blocks
         .get(name.as_str())
         .filter(|b| now < b.until)
-        .map(|b| (b.until, kind_label(&b.reason)))
+        .map(|b| (b.until, kind_label(b.limit())))
 }
 
 /// Why a login is not eligible, in the order [`fit_blocked`] checks.

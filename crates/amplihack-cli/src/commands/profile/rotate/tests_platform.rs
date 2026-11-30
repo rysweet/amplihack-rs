@@ -124,6 +124,7 @@ fn key_block(reason: &str, until: i64) -> OverflowBlock {
         at: NOW - 60,
         until,
         reason: reason.into(),
+        kind: None,
     }
 }
 
@@ -132,6 +133,7 @@ fn spend_block() -> OverflowBlock {
         at: NOW - 60,
         until: NOW + 10 * 86_400,
         reason: "spend_limit".into(),
+        kind: None,
     }
 }
 

@@ -73,6 +73,7 @@ fn block(e: &Env, who: &str) {
             at: now() - 60,
             until: now() + BLOCK_SECS,
             reason: "spend_limit".into(),
+            kind: None,
         },
     );
     e.rs.save_ledger(&l).unwrap();
