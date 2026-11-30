@@ -149,12 +149,14 @@ fn a_spend_limit_with_no_reset_blocks_until_the_monthly_reset() {
     assert!(b.is_object(), "no block for X: {l}\n{}", describe(&out));
     let mut keys: Vec<&str> = b.as_object().unwrap().keys().map(String::as_str).collect();
     keys.sort_unstable();
+    // Issue #3505: `kind` states the limit; older readers ignore it.
     assert_eq!(
         keys,
-        ["at", "reason", "until"],
+        ["at", "kind", "reason", "until"],
         "the record an older reader must still load: {b}"
     );
     assert_eq!(b["reason"], "spend_limit");
+    assert_eq!(b["kind"], "spend_limit");
     let (at, until) = (b["at"].as_i64().unwrap(), b["until"].as_i64().unwrap());
     assert_eq!(
         until,

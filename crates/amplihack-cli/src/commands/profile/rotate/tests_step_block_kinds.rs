@@ -5,7 +5,8 @@
 //! - `step_block::note_limit_block(root, login, at, until: Option<i64>,
 //!   kind: LimitKind)` returns `()` and replaces `note_spend_block`.
 //! - The record is `overflow_blocked[login] = { at, until, reason:
-//!   "spend_limit" }` for every kind, so an older reader still loads it.
+//!   "spend_limit", kind }` for every kind, so an older reader still loads
+//!   it; `kind` names the limit (issue #3505) and older readers ignore it.
 //! - `until == None`: `Spend` falls back to `spend_reset(at)`; every other
 //!   kind writes nothing and reports `no stated reset`.
 //! - A stated reset must pass the loader's span rule as stated. A `Session`
@@ -205,9 +206,12 @@ fn the_stored_ledger_has_no_field_an_older_reader_would_refuse() {
         serde_json::from_str(&fs::read_to_string(&r.rs.ledger).unwrap()).unwrap();
     let rec = &raw["overflow_blocked"]["login-bf"];
     assert_eq!(rec["reason"], "spend_limit");
+    // Issue #3505: `kind` is the one field added, and every reader that reads
+    // a block ignores a field it does not know.
+    assert_eq!(rec["kind"], "week_limit");
     let mut keys: Vec<_> = rec.as_object().unwrap().keys().cloned().collect();
     keys.sort();
-    assert_eq!(keys, ["at", "reason", "until"]);
+    assert_eq!(keys, ["at", "kind", "reason", "until"]);
 }
 
 #[test]

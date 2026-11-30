@@ -7,13 +7,63 @@
 //! writer still keeps its login out of the rotator's choices until the
 //! recorded reset; [`kind_label`] keeps a stored token out of every log line.
 //! The rule and the constants are the ones on the issue #2909 branch, word
-//! for word, so the two branches agree. This change writes no new kind.
+//! for word, so the two branches agree.
+//!
+//! Issue #3505: a block a failed step writes also states, in `kind`, the
+//! limit it was written for, while `reason` stays `spend_limit` (#2950).
+//! `window_reset` reads it to end a session or week block once a later
+//! reading shows that window has reset.
 
-use super::ledger::{
-    MAX_BLOCK_SECS, MAX_BLOCKS, OVERFLOW_TAGS, OverflowBlock, RotateLedger, SPEND_LIMIT,
-};
+use super::ledger::{MAX_BLOCK_SECS, MAX_BLOCKS, OVERFLOW_TAGS, RotateLedger, SPEND_LIMIT};
 use crate::commands::profile::name::ProfileName;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+#[path = "window_reset.rs"]
+pub(super) mod window_reset;
+
+/// A login not used from `at` until `until`, or until `profile overflow
+/// clear`: an overflow profile that reported the organisation's spend limit
+/// (until the 1st of the next month, 00:00 UTC), an API-key block, or a
+/// block a failed agent step wrote (issues #2890, #2911). Unknown fields are
+/// ignored, as they have been since the struct was added (#1695), so a later
+/// binary can add one without making this ledger unreadable here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverflowBlock {
+    pub at: i64,
+    pub until: i64,
+    pub reason: String,
+    /// Issue #3505: the limit a failed step met (`session_limit`,
+    /// `week_limit`, `spend_limit` or `credit_limit`). Absent from every
+    /// block the rotator writes itself and from every block written before
+    /// this field existed; such a block is never ended by a reading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+}
+
+impl OverflowBlock {
+    /// An API-key block for `reason`, from `at` until `until`.
+    pub fn key(reason: &str, at: i64, until: i64) -> Self {
+        Self {
+            at,
+            until,
+            reason: reason.to_string(),
+            kind: None,
+        }
+    }
+
+    /// A spend-limit block recorded at `at`, ending at the inferred monthly
+    /// reset. [`OverflowBlock::spend_limit_until`] takes a stated end instead.
+    pub fn spend_limit(at: i64) -> Self {
+        Self::spend_limit_until(at, spend_reset(at))
+    }
+
+    /// The limit the block was written for: its `kind` when it states one,
+    /// else its `reason`.
+    pub fn limit(&self) -> &str {
+        self.kind.as_deref().unwrap_or(&self.reason)
+    }
+}
 
 /// `live_kind` while an API-key profile is live (issue #1700).
 pub const LIVE_KIND_PLATFORM: &str = "platform";
@@ -34,6 +84,7 @@ impl OverflowBlock {
             at,
             until,
             reason: SPEND_LIMIT.to_string(),
+            kind: None,
         }
     }
 }
@@ -60,16 +111,16 @@ pub(super) fn valid_span(b: &OverflowBlock) -> bool {
 /// #2909: the reason is any limit kind [`valid_kind`] admits, not only a spend
 /// limit. An end that cannot be computed counts as invalid. Issue #1700: `live_kind` is
 /// absent or `platform` with a `live`, and `platform_block` has a key
-/// reason and the same time rules.
+/// reason and the same time rules. Issue #3505: a block's `kind`, when
+/// present, passes [`valid_kind`] too.
 pub(super) fn valid_overflow(l: &RotateLedger) -> bool {
     let live_kind_ok = l
         .live_kind
         .as_deref()
         .is_none_or(|k| k == LIVE_KIND_PLATFORM && l.live.is_some());
-    let platform_block_ok = l
-        .platform_block
-        .as_ref()
-        .is_none_or(|b| KEY_REASONS.contains(&b.reason.as_str()) && valid_span(b));
+    let platform_block_ok = l.platform_block.as_ref().is_none_or(|b| {
+        KEY_REASONS.contains(&b.reason.as_str()) && valid_span(b) && valid_stated_kind(b)
+    });
     let tag_ok = l
         .last_cycle
         .as_ref()
@@ -80,8 +131,18 @@ pub(super) fn valid_overflow(l: &RotateLedger) -> bool {
         && platform_block_ok
         && l.overflow_blocked.len() <= MAX_BLOCKS
         && l.overflow_blocked.iter().all(|(name, b)| {
-            ProfileName::parse(name).is_ok() && valid_kind(&b.reason) && valid_span(b)
+            ProfileName::parse(name).is_ok()
+                && valid_kind(&b.reason)
+                && valid_span(b)
+                && valid_stated_kind(b)
         })
+}
+
+/// Issue #3505: a block's `kind` is absent or a token [`valid_kind`] admits,
+/// the rule `reason` follows. A well-formed token this binary does not know
+/// loads, and no reading ends its block.
+fn valid_stated_kind(b: &OverflowBlock) -> bool {
+    b.kind.as_deref().is_none_or(valid_kind)
 }
 
 /// The five-hour session window ran out (issue #2909).

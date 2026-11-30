@@ -6691,7 +6691,10 @@ A login is a move target only if all of these hold:
 5. It has no active recorded block of any kind (a spend limit, a session
    limit or a weekly limit, from the rotator or from a
    [limit event](#overflow-spend-limit-block)) and no `spend_limit` reading.
-   The login is eligible again from the block's `until` time.
+   The login is eligible again from the block's `until` time, or, for a
+   session or weekly block a step wrote, from the cycle whose reading shows
+   that window has reset; see
+   [A spend limit blocks the login the step ran under](#a-spend-limit-blocks-the-login-the-step-ran-under).
    The block is the first part of the rule: it rules the login out before any
    reading is looked at, so a roomy, stale or kept reading never overrides it.
    The cycle writes `reject: <name> blocked until <time> (<kind>)` for it; see
@@ -6908,8 +6911,9 @@ whose later probe reported a spend limit or a refused token has no newer
 point, so its older point can still stand for it when a still later probe
 says nothing (an HTTP 429, a timeout). The age limit of 18,000 seconds and the
 same two rules bound it; a recorded block (`spend_limit`, `session_limit`,
-`week_limit`) always keeps the login out until its reset, and the next cycle
-that reads the login ends the doubt.
+`week_limit`) always keeps the login out until its reset, or until a reading
+taken after it shows that a session or week block's window has reset, and the
+next cycle that reads the login ends the doubt.
 
 A login skipped as `no account` is not a candidate, so it has no last good
 reading in use: it is counted as unknown and is never a target. The
@@ -7027,7 +7031,8 @@ login, after the `cycle` line:
 
 `<kind>` is the fixed label of the block's kind (`spend limit`, `session
 limit`, `week limit`, `credit limit`, or `a recorded limit` for any other),
-and the line holds no probe or response text. These
+taken from the block's `kind` when it has one and from its `reason`
+otherwise, and the line holds no probe or response text. These
 lines make no read and do not use the single target confirmation probe. A block whose
 `until` has passed no longer applies. A cycle that stays because the live
 login is fine writes no block line.
@@ -8857,13 +8862,17 @@ rotator would read such a login as having room while every step on it fails.
 The step that meets the limit therefore records it. The same record is
 written for every limit a step meets (session,
 weekly, spend and credits), by one function, `note_limit_block`; see
-[Usage-limit waits](./usage-limit-waits.md#the-limit-record). The kind of limit
-travels only in the ALERT line and on stderr, never in the record, because the
-rotator refuses a whole ledger whose entry has an unexpected shape. When an
+[Usage-limit waits](./usage-limit-waits.md#the-limit-record). The `reason` is
+`spend_limit` for every kind, because a rotator from an older binary refuses a
+whole ledger whose entry has another reason. The kind of limit is stated in a
+separate `kind` field (`session_limit`, `week_limit`, `spend_limit` or
+`credit_limit`), which every reader of a block ignores when it does not know
+it, as well as in the ALERT line and on stderr. When an
 agent step fails with a Claude limit message that states a reset the
 [usage-limit wait](#usage-limit-wait) can parse (`You've hit your individual
 spend limit … your weekly limit resets Nov 24, 2pm (America/Los_Angeles)`), it
-adds `{"at": <now>, "until": <reset>, "reason": "spend_limit"}` to
+adds `{"at": <now>, "until": <reset>, "reason": "spend_limit", "kind":
+"spend_limit"}` to
 `overflow_blocked` in the [ledger](#rotate-state-directory), keyed on the login
 the step ran under: the profile of a named-profile step, or the profile in
 `~/.claude` when the step was launched. This is the record described above, so
@@ -8904,9 +8913,36 @@ rotator drops it as it drops any expired block, or earlier with
 reset the account does not have blocks the login until that time, bounded by
 the 62-day span.
 
+A block whose `kind` is `session_limit` or `week_limit` also ends as soon as a
+reading of that login, taken after the block's `at`, shows that the window the
+block was written for has reset. The reading shows that when its window of
+that kind resets more than one window length (five hours for a session, seven
+days for a week) after `at`, and both the window and the reading's figure for
+it are below 100%. The window that was open when the limit was met began at or
+before `at`, so only a later window resets that late. The cycle that holds such
+a reading treats the login by the ordinary rules at once: it can be the target
+of that cycle. Under the lock, the cycle moves the block's `until` back to the
+reading's time, the ledger's pruning removes the entry before any swap, and
+the rotate log gets one line:
+
+```
+2026-11-30T03:20:05Z unblock: held session limit block ended; a later reading shows its window has reset
+```
+
+A reading that does not count: one taken at or before `at`, a failed or
+unknown probe, a last good reading standing in for one, and a reading that
+shows the old window or a full new one. A `spend_limit` or `credit_limit`
+block, a block with no `kind` (every block written before this field, and
+every block the rotator writes itself) and a block of a kind the binary does
+not know are never ended by a reading, because the usage probe cannot see an
+individual spend limit. A session block ends whatever the week reading shows;
+the ordinary week rules then decide whether the login is a target. No timer
+or retry is involved: the block ends on the cycle that reads the evidence.
+
 Limitations: the [`no-capacity` ALERT's](#rotate-cycle) list of logins does
-not name a login that only a step has blocked, and a ledger downgraded for an
-older amplihack binary drops the block.
+not name a login that only a step has blocked. A rotator from an older
+amplihack binary that saves the ledger drops `kind`, and the block then stands
+until its `until`, as it did before.
 
 #### Stopping credit use
 
@@ -10926,6 +10962,7 @@ run and prints their `reread:` lines; see
 | `reject: <name> <reason>` | Confirmation rejected the selected target. The reason may be a model week at or above `--week-at`, no room, a week above the ceiling, a spend limit, unusable figures or an unknown reading. Selection is reconsidered; an alternative needs a later confirmation unless blocked-login recovery accepts its recent reading. There is at most one target confirmation probe per decision. See [Rotate confirmation](#rotate-confirmation). |
 | `reject: <name> blocked until <utc_minute> (<kind>)` | A plan login with a standing block, ruled out of the target choice. One line per blocked login in each cycle whose decision looks for a target; no read, so it does not use the target confirmation probe. See [Block reject lines](#block-reject-lines). |
 | `reject: <name> reading <n>s older than one already held` | A confirming read was older than the newest reading held for the login, so it was not used. No swap is made on this confirmation. |
+| `unblock: <name> <kind> block ended; a later reading shows its window has reset` | A session or weekly block a step wrote ended because a reading taken after it shows that window has reset. Written once, by the cycle that removes the entry. See [A spend limit blocks the login the step ran under](#a-spend-limit-blocks-the-login-the-step-ran-under). |
 | `ALERT: live profile <name> is excluded; no eligible candidate` | ALERT `excluded-live`: the live profile is in the auto-switch `exclude` list and no move off it is possible. The login stays in `~/.claude`, unprobed and unrefreshed. Written once per key. See [Rotate excluded live profile](#rotate-excluded-live-profile). |
 | `note: live profile <name> is excluded; moving off it` | Written before the `swap` line of a move off an excluded live profile. |
 | `refresh: live profile <name> is excluded; token not refreshed` | The [expired-login refresh](#an-expired-live-login) was skipped because a rule under [Local proof of an excluded live login](#local-proof-of-an-excluded-live-login) named `<name>` as the live profile. |

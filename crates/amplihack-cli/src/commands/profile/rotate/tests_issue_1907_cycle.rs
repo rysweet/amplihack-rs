@@ -399,6 +399,7 @@ fn block_live_credit_profile(e: &Env) {
             at,
             until: at + 86_400,
             reason: "spend_limit".into(),
+            kind: None,
         },
     );
     e.rs.save_ledger(&l).unwrap();

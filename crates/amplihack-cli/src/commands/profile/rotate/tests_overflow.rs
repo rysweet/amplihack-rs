@@ -178,6 +178,7 @@ fn block(at: i64, until: i64) -> OverflowBlock {
         at,
         until,
         reason: "spend_limit".into(),
+        kind: None,
     }
 }
 
