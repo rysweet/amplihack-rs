@@ -5,14 +5,14 @@ use super::super::decide::Reason;
 use super::super::login_identity::Budget;
 
 #[test]
-fn only_the_reasons_that_mean_the_live_login_is_near_its_limit_are_needed() {
+fn only_upgrade_and_plan_room_swaps_wait_for_the_budget() {
     for (reason, needed) in [
         (Reason::Threshold, true),
         (Reason::FailedProbe, true),
         (Reason::Projected, true),
         (Reason::Upgrade, false),
-        (Reason::OverflowIn, false),
-        (Reason::OverflowOut, false),
+        (Reason::OverflowIn, true),
+        (Reason::OverflowOut, true),
         (Reason::PlanRoom, false),
     ] {
         assert_eq!(reason.live_needs_it(), needed, "{reason:?}");
