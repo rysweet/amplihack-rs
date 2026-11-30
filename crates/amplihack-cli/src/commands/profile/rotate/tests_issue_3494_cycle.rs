@@ -121,6 +121,7 @@ fn block(f: &Fx, who: &str) {
             at: now() - 60,
             until: now() + 3600,
             reason: "spend_limit".into(),
+            kind: None,
         },
     );
     f.rs.save_ledger(&l).unwrap();

@@ -179,7 +179,7 @@ fn one(
     if until <= now {
         return Err(ALREADY_PASSED);
     }
-    apply(l, login.as_str(), h.at, until, now)
+    apply(l, login.as_str(), h.at, until, kind, now)
 }
 
 /// A hand-off file as this user wrote it, or `None` for anything else: a

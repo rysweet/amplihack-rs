@@ -294,3 +294,14 @@ pub const HANDOFF_REMOVED: &str = "skip: an unreadable limit hand-off was remove
 /// The files are kept, so the next cycle applies them again.
 pub const HANDOFF_NOT_SAVED: &str =
     "skip: handed-on limit blocks kept for the next cycle (ledger not written)";
+
+/// Issue #3505: a reading taken after a step's session or week block was
+/// written shows that the window it was written for has reset, so the cycle
+/// ended the block. `limit` is the stored kind, shown only by its fixed label
+/// (`spend_blocks::kind_label`).
+pub fn block_window_reset(name: &ProfileName, limit: &str) -> String {
+    format!(
+        "unblock: {name} {} block ended; a later reading shows its window has reset",
+        super::spend_blocks::kind_label(limit)
+    )
+}

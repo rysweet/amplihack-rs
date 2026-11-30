@@ -15,7 +15,13 @@
 //! refuses a whole ledger holding a block with any other reason, so a host
 //! still running an older binary would lose its rotator on the first cycle
 //! after reading a ledger this writer had widened. The *kind* is not lost: it
-//! names the limit in the ALERT line and on the step's own stderr.
+//! names the limit in the ALERT line and on the step's own stderr, and
+//! (issue #3505) the record states it in `kind`, a field every reader that
+//! reads blocks ignores when it does not know it (`OverflowBlock` has ignored
+//! unknown fields since #1695). A session or week block then ends as soon as
+//! a later reading shows its window has reset (`spend_blocks::window_reset`);
+//! an older rotator that saves the ledger drops the field, and the block then
+//! stands until its end, as before.
 //!
 //! This is data the rotator reads, not a gate. [`note_limit_block`] returns
 //! `()` so that no caller can branch on the outcome: whatever happens here,
@@ -59,10 +65,11 @@
 
 use super::control::CLEAR_LOCK_WAIT;
 use super::ledger::{
-    MAX_BLOCKS, OverflowBlock, RotateLedger, RotateState, active_blocks, prune_blocks, spend_reset,
+    MAX_BLOCKS, OverflowBlock, RotateLedger, RotateState, SPEND_LIMIT, active_blocks, prune_blocks,
+    spend_reset,
 };
 use super::log::msg;
-use super::spend_blocks::valid_span;
+use super::spend_blocks::{CREDIT_LIMIT, SESSION_LIMIT, WEEK_LIMIT, valid_span};
 use crate::commands::profile::auto_switch::kit::{State, exists};
 use crate::commands::profile::limit_wait::plan::window;
 use crate::commands::profile::name::ProfileName;
@@ -123,7 +130,7 @@ pub fn note_limit_block(
             return report(&rs, at, &line);
         }
     };
-    match store(&rs, login, at, until) {
+    match store(&rs, login, at, until, kind) {
         Ok(Some(until)) => report(&rs, at, &msg::alert_step_limit_block(login, kind, until)),
         Ok(None) => {}
         // Issue #3515: the rotator held the lock. The block is handed to it
@@ -213,6 +220,17 @@ fn bounded(at: i64, until: i64, kind: LimitKind) -> Result<i64, &'static str> {
     })
 }
 
+/// The token the record states its limit with (issue #3505): the kinds
+/// `spend_blocks` already names.
+fn kind_token(kind: LimitKind) -> &'static str {
+    match kind {
+        LimitKind::Session => SESSION_LIMIT,
+        LimitKind::Weekly => WEEK_LIMIT,
+        LimitKind::Spend => SPEND_LIMIT,
+        LimitKind::Credits => CREDIT_LIMIT,
+    }
+}
+
 /// Steps 3 to 7, for an end [`bounded`] has already checked.
 /// `Ok(Some(until))` stored a block, `Ok(None)` found nothing to do,
 /// `Err(why)` is one of the fixed reasons above. The lock is released on
@@ -222,6 +240,7 @@ fn store(
     login: &ProfileName,
     at: i64,
     until: i64,
+    kind: LimitKind,
 ) -> Result<Option<i64>, &'static str> {
     // 3. The rotate state lock, as `profile overflow clear` takes it. No
     //    retry loop: a rotator that holds it longer is handed the block
@@ -249,7 +268,7 @@ fn store(
         }
     };
     // 5. and 6., shared with the rotator's hand-off path.
-    if !apply(&mut l, login.as_str(), at, until, at)? {
+    if !apply(&mut l, login.as_str(), at, until, kind, at)? {
         return Ok(None);
     }
     // 7. Save. The lock is released as this returns, before the log
@@ -270,6 +289,7 @@ fn apply(
     login: &str,
     at: i64,
     until: i64,
+    kind: LimitKind,
     now: i64,
 ) -> Result<bool, &'static str> {
     // 5. Pruning first leaves only blocks in force at `now`, so the
@@ -284,7 +304,11 @@ fn apply(
     if l.overflow_blocked.len() >= MAX_BLOCKS {
         return Err(TOO_MANY);
     }
-    let block = OverflowBlock::spend_limit_until(at, until);
+    // Issue #3505: the record states its kind; older readers ignore it.
+    let block = OverflowBlock {
+        kind: Some(kind_token(kind).to_string()),
+        ..OverflowBlock::spend_limit_until(at, until)
+    };
     l.overflow_blocked.insert(login.to_string(), block);
     Ok(true)
 }

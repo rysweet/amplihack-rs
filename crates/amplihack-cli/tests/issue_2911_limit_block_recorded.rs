@@ -90,12 +90,17 @@ fn a_weekly_limit_stating_a_far_reset_blocks_for_at_most_seven_days() {
     assert_eq!(span(&b), 7 * 86_400, "{b}");
 }
 
+/// Issue #3505: the record also states its limit in `kind`, a field every
+/// reader that reads a block ignores when it does not know it; `reason` stays
+/// the one value every version of the rotator accepts.
 #[test]
 fn the_record_has_only_the_fields_every_reader_knows() {
     let (_f, b) = run_and_block(SPEND_FAR);
     let mut keys: Vec<_> = b.as_object().unwrap().keys().cloned().collect();
     keys.sort();
-    assert_eq!(keys, ["at", "reason", "until"]);
+    assert_eq!(keys, ["at", "kind", "reason", "until"]);
+    assert_eq!(b["reason"], "spend_limit");
+    assert_eq!(b["kind"], "spend_limit");
 }
 
 #[test]

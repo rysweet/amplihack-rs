@@ -33,7 +33,9 @@ pub(super) mod live;
 #[path = "fresh_reread.rs"]
 mod reread;
 #[cfg(test)]
-pub(super) use reread::{configured_env, recent, reread_env, taken_at};
+pub(super) use reread::{configured_env, recent, reread_env};
+// Issue #3505: when a reading was taken, for `spend_blocks::window_reset`.
+pub(super) use reread::taken_at;
 pub use reread::{reread_as_configured, reread_live_as_configured};
 
 /// The oldest a target's reading may be. It equals the default passive

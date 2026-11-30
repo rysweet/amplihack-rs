@@ -291,6 +291,7 @@ fn ob(at: i64) -> OverflowBlock {
         at,
         until: spend_reset(at),
         reason: "spend_limit".into(),
+        kind: None,
     }
 }
 

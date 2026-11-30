@@ -8,7 +8,7 @@
 # profile root.
 #
 # It replays 22 November 2026: the live login reached 100% of its session
-# while several logins had room, and the rotator only alerted. Eleven cases:
+# while several logins had room, and the rotator only alerted. Twelve cases:
 #
 #   1. dry run: reports the swap to the login with a fresh session (login-al);
 #   2. one-shot cycle: moves ~/.claude to it, reason=plan-room, no ALERT;
@@ -45,6 +45,13 @@
 #      and keeps the block in the ledger; with a week-limit block on login-al,
 #      the dry run at 85/90 passes it over for login-ar with a `(week limit)`
 #      reject line.
+#  12. a step-written session block that a reading shows has reset (issue
+#      #3505): login-ar carries the block a failed step writes for a session
+#      limit (`kind: session_limit`), met three hours ago and stating a reset
+#      two hours ahead, and its reading shows a new session window with room.
+#      The one-shot cycle at 95/98 moves ~/.claude to login-ar and the block
+#      is gone from the ledger. The same reading with a step-written spend
+#      block (`kind: spend_limit`) moves to login-bh and keeps the block.
 #
 # Needs socat and GNU `date -d` (Linux); the handler itself avoids bash 4 only
 # expansions. Runs locally and is not part of CI.
@@ -296,19 +303,21 @@ write_history() { # name session week age
 }
 
 # A recorded block on $1, as a limit event leaves behind: in force from $2
-# seconds ago until $3 seconds from now, for the limit kind $4. A negative $3
-# is a block that has already ended. The ledger is the rotator's own
+# seconds ago until $3 seconds from now, with the reason $4 and, when $5 is
+# given, the `kind` a failed step states (issue #3505). A negative $3 is a
+# block that has already ended. The ledger is the rotator's own
 # `.auto-switch.d/rotate/ledger.json`, written before the cycle starts.
-write_block() { # name from_ago until_in kind
-  local now at until dir
+write_block() { # name from_ago until_in reason [kind]
+  local now at until dir kind=""
   now=$(date +%s)
   at=$((now - $2))
   until=$((now + $3))
   dir="$ROOT/.auto-switch.d/rotate"
   mkdir -p "$dir"
   chmod 700 "$ROOT/.auto-switch.d" "$dir"
-  printf '{"version":1,"overflow_blocked":{"%s":{"at":%s,"until":%s,"reason":"%s"}}}\n' \
-    "$1" "$at" "$until" "$4" > "$dir/ledger.json"
+  [[ -z "${5:-}" ]] || kind=$(printf ',"kind":"%s"' "$5")
+  printf '{"version":1,"overflow_blocked":{"%s":{"at":%s,"until":%s,"reason":"%s"%s}}}\n' \
+    "$1" "$at" "$until" "$4" "$kind" > "$dir/ledger.json"
   chmod 600 "$dir/ledger.json"
 }
 
@@ -363,7 +372,7 @@ run_cli profile rotate "${FLAGS[@]}"
 [[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; cat "$WORK/stdout" >&2; fail "case 3: rotate exited $STATUS"; }
 [[ "$(live_token)" == "$before" ]] || fail "case 3: ~/.claude changed to $(live_token) on a reading nobody confirmed"
 log="$(rotate_log)"
-grep -q "login-al:unknown, HTTP 429, last s=78%,w=92% " <<< "$log" \
+grep -qE "login-al:unknown, HTTP 429, last s=78%,w=92%,cached=[0-9]+s " <<< "$log" \
   || { echo "$log" >&2; fail "case 3: the cycle line does not show the probe's own error for login-al"; }
 grep -q "reject: login-al reading unknown (HTTP 429)" <<< "$log" \
   || { echo "$log" >&2; fail "case 3: login-al was not rejected at confirmation"; }
@@ -410,7 +419,7 @@ run_cli profile rotate "${FLAGS[@]}"
 [[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; cat "$WORK/stdout" >&2; fail "case 5: rotate exited $STATUS"; }
 log="$(rotate_log)"
 # The cycle ran and tried login-al: it says so, and says why it did not move.
-grep -q "login-al:unknown, HTTP 429, last s=78%,w=92% " <<< "$log" \
+grep -qE "login-al:unknown, HTTP 429, last s=78%,w=92%,cached=[0-9]+s " <<< "$log" \
   || { echo "$log" >&2; fail "case 5: the cycle line does not show that login-al was tried"; }
 grep -q "reject: login-al reading unknown (HTTP 429)" <<< "$log" \
   || { echo "$log" >&2; fail "case 5: login-al was not rejected at confirmation"; }
@@ -723,6 +732,46 @@ rejects="$(grep -cE "^reject: login-al blocked until [0-9]{4}-[0-9]{2}-[0-9]{2}T
 echo "PASS: case 11: a session-limit or week-limit block keeps a login out, at 95/98 and 85/90, as a spend block does"
 evidence ' (reject:|swap) ' <<< "$usage_log"
 evidence '^(would (swap|stay|alert)|reject: )' <<< "$week_out"
+
+# --- Case 12: a step-written session block ends once its window has reset (#3505) ------
+# login-ar is the first choice at 95/98 (case 9). A failed step met its session
+# limit three hours ago and wrote a block stating a reset two hours ahead. The
+# reading now shows a new session window: it resets in four hours, more than
+# one window after the limit was met, and is at 88%. The block ends on that
+# reading, so the one-shot cycle moves ~/.claude to login-ar and the ledger it
+# saves no longer holds the block. With a spend block written the same way the
+# usage reading cannot end it: the cycle moves to login-bh and keeps the block.
+now=$(date +%s)
+printf '{"five_hour":{"utilization":88,"resets_at":"%s"},"seven_day":{"utilization":20,"resets_at":"%s"}}' \
+  "$(rfc3339 $((now + 4 * 3600)))" "$RESET_WEEK" > "$FX/usage/login-ar.json"
+new_home session-reset
+write_block login-ar 10800 7200 spend_limit session_limit
+ledger="$ROOT/.auto-switch.d/rotate/ledger.json"
+[[ -n "$(login_ar_until)" ]] || fail "case 12: the setup left no block on login-ar in the ledger"
+run_cli profile rotate "${DEPLOYED[@]}"
+[[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; cat "$WORK/stdout" >&2; fail "case 12: rotate at 95/98 exited $STATUS"; }
+[[ "$(live_token)" == "qa-login-ar" ]] \
+  || { rotate_log >&2 || true; fail "case 12: ~/.claude holds $(live_token), not qa-login-ar"; }
+[[ -z "$(login_ar_until)" ]] \
+  || fail "case 12: the ledger the cycle saved still holds a block on login-ar until $(login_ar_until)"
+reset_log="$(rotate_log)"
+
+new_home spend-stands
+write_block login-ar 10800 7200 spend_limit spend_limit
+ledger="$ROOT/.auto-switch.d/rotate/ledger.json"
+until_before="$(login_ar_until)"
+[[ -n "$until_before" ]] || fail "case 12: the setup left no spend block on login-ar in the ledger"
+run_cli profile rotate "${DEPLOYED[@]}"
+[[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; cat "$WORK/stdout" >&2; fail "case 12: the spend-blocked cycle exited $STATUS"; }
+[[ "$(live_token)" == "qa-login-bh" ]] \
+  || { rotate_log >&2 || true; fail "case 12: ~/.claude holds $(live_token), not qa-login-bh"; }
+[[ "$(login_ar_until)" == "$until_before" ]] \
+  || fail "case 12: the ledger the cycle saved holds '$(login_ar_until)' for login-ar's spend block, not $until_before"
+spend_log="$(rotate_log)"
+write_usage login-ar 88 20
+echo "PASS: case 12: a step-written session block ends once a reading shows a new window with room; a spend block stands"
+evidence ' (unblock:|reject:|swap) ' <<< "$reset_log"
+evidence ' (unblock:|reject:|swap) ' <<< "$spend_log"
 
 [[ ! -s "$WORK/claude-calls" ]] || fail "claude was started: $(cat "$WORK/claude-calls")"
 echo "ROTATE_ROOM_QA_PASSED"

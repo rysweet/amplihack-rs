@@ -186,6 +186,7 @@ impl Case {
                 at: NOW - 60,
                 until: NOW + 10 * 86_400,
                 reason: "spend_limit".into(),
+                kind: None,
             },
         );
         self

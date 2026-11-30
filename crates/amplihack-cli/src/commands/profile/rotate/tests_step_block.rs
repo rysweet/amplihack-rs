@@ -128,6 +128,15 @@ fn spend(at: i64, until: i64) -> OverflowBlock {
         at,
         until,
         reason: SPEND_LIMIT.into(),
+        kind: None,
+    }
+}
+
+/// A spend block as a step writes it: it also states its kind (issue #3505).
+fn stepped(at: i64, until: i64) -> OverflowBlock {
+    OverflowBlock {
+        kind: Some(SPEND_LIMIT.into()),
+        ..spend(at, until)
     }
 }
 
@@ -154,7 +163,7 @@ fn a_stated_reset_is_stored_for_the_login_with_one_alert() {
     note_spend_block(&r.path, &n("login-bf"), NOW, NOW + WEEK);
     let l = loaded(&r);
     assert_eq!(l.overflow_blocked.len(), 1);
-    assert_eq!(l.overflow_blocked["login-bf"], spend(NOW, NOW + WEEK));
+    assert_eq!(l.overflow_blocked["login-bf"], stepped(NOW, NOW + WEEK));
     assert_eq!(l.live.as_deref(), Some("login-bf"), "other fields kept");
     let log = log_text(&r);
     let expected = spend_alert(&n("login-bf"), NOW + WEEK);
@@ -194,7 +203,7 @@ fn an_active_block_is_neither_extended_nor_alerted_twice() {
     note_spend_block(&r.path, &n("login-bf"), NOW, NOW + WEEK);
     note_spend_block(&r.path, &n("login-bf"), NOW + 60, NOW + 2 * WEEK);
     let l = loaded(&r);
-    assert_eq!(l.overflow_blocked["login-bf"], spend(NOW, NOW + WEEK));
+    assert_eq!(l.overflow_blocked["login-bf"], stepped(NOW, NOW + WEEK));
     let first = spend_alert(&n("login-bf"), NOW + WEEK);
     assert_eq!(log_text(&r).matches(&first).count(), 1);
     assert!(!log_text(&r).contains("not blocked"), "{}", log_text(&r));
@@ -210,7 +219,7 @@ fn an_expired_block_is_replaced() {
     note_spend_block(&r.path, &n("login-bf"), NOW, NOW + WEEK);
     assert_eq!(
         loaded(&r).overflow_blocked["login-bf"],
-        spend(NOW, NOW + WEEK)
+        stepped(NOW, NOW + WEEK)
     );
 }
 

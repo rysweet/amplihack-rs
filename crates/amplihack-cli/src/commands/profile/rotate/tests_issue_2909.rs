@@ -48,6 +48,7 @@ fn block(reason: &str, at: i64, until: i64) -> OverflowBlock {
         at,
         until,
         reason: reason.into(),
+        kind: None,
     }
 }
 

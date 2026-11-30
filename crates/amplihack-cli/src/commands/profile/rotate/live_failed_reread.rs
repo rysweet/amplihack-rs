@@ -19,28 +19,36 @@ use super::super::super::damp::high_use::{Evidence, known_high_by};
 use super::super::super::decide::Decision;
 use super::super::super::decide::target::standing_block;
 use super::super::super::observe::{Measurement, Snap, decide_with};
+use super::super::super::spend_blocks::window_reset::{lift, readings};
 use super::{Basis, Outlook};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
 
-/// Issue #3488: whether the decision made for this cycle counted an active
-/// block in the ledger on the live login `name` as no room. This is the same
-/// test as `decide_with` makes (`live_blocked`): a standing block on a login
-/// that is not an overflow profile. A missing ledger means no block; a ledger
-/// that cannot be read is an error, as it is for the decision.
+/// Issue #3488: whether the decision `m` made for this cycle counted an
+/// active block in the ledger on the live login `name` as no room. This is
+/// the same test as `decide_with` makes (`live_blocked`): a standing block on
+/// a login that is not an overflow profile, after the blocks that `m`'s
+/// readings show have reset are ended (issue #3505). A missing ledger means
+/// no block; a ledger that cannot be read is an error, as it is for the
+/// decision.
 pub(super) fn live_block_counted(
     ctx: &Ctx,
     snap: &Snap,
     name: &ProfileName,
     t: i64,
+    m: &Measurement,
 ) -> Result<bool, ProfileError> {
     if snap.decision_overflow().iter().any(|e| &e.name == name) {
         return Ok(false);
     }
-    Ok(ctx
-        .rs
-        .load_ledger()?
-        .is_some_and(|l| standing_block(&l.overflow_blocked, name, t).is_some()))
+    let Some(mut l) = ctx.rs.load_ledger()? else {
+        return Ok(false);
+    };
+    if let Some((probe, probes)) = &m.probed {
+        let read = readings(snap.measured_live(), probe, probes);
+        lift(&mut l.overflow_blocked, read, m.measured_at, t);
+    }
+    Ok(standing_block(&l.overflow_blocked, name, t).is_some())
 }
 
 /// Issue #3489: the decision for `m` after a failed live re-read of `name`

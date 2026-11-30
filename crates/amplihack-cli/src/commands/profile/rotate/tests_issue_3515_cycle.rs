@@ -303,7 +303,11 @@ fn two_hand_offs_for_one_login_store_the_earlier_one() {
     ));
     apply(&r);
     let got = ledger(&r.rs).overflow_blocked.get("login-bf").cloned();
-    assert_eq!(got, Some(OverflowBlock::spend_limit_until(NOW, NOW + DAY)));
+    let first = OverflowBlock {
+        kind: Some(SPEND_LIMIT.into()),
+        ..OverflowBlock::spend_limit_until(NOW, NOW + DAY)
+    };
+    assert_eq!(got, Some(first));
     assert!(handoff::pending(&r.rs).is_empty());
 }
 

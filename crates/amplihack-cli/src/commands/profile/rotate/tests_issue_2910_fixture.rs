@@ -220,6 +220,7 @@ impl Fleet {
                 at: clock() - 60,
                 until,
                 reason: kind.into(),
+                kind: None,
             },
         );
         self.e.rs.save_ledger(&l).unwrap();
