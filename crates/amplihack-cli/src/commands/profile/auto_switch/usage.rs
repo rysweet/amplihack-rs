@@ -38,7 +38,7 @@ pub enum ReadingSource {
     Statusline,
     UsageLimitFailure,
     /// Issue #3486: a read of the usage endpoint that succeeded. A build
-    /// from before this value cannot parse a `usage.json` that holds it;
+    /// from before this value cannot parse a `usage.json` that contains it;
     /// see `state::VERSION` for why the version stayed at 1.
     Direct,
 }

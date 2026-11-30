@@ -4,7 +4,7 @@
 //! Each case runs the real binary on the shared rotate fixture: a temporary
 //! HOME and profile root, fake logins, and the fixture's loopback stand-in for
 //! the usage endpoint, which answers each login with a canned reading and
-//! counts the requests it gets. Nothing reaches a real account, a real login
+//! counts the requests it gets. No test touches a real account, a real login
 //! folder, a running rotator or the network.
 //!
 //! 1. A one-shot `profile rotate` reads every login directly and stores each

@@ -2648,7 +2648,7 @@ pub(super) fn observations_at(rows: &[Row], at: i64) -> Vec<(Observation, Taken)
 
 /// Issue #3486: a reading from the usage endpoint is stored as `direct`;
 /// one through `claude` stays a status-line reading. Only a reading with no
-/// error reaches the recorder.
+/// error is passed to the recorder.
 fn taken(source: Option<Source>, at: i64) -> Taken {
     Taken {
         direct: source == Some(Source::Direct),

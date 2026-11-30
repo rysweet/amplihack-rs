@@ -2,9 +2,9 @@
 //! passive step of `profile usage` finds them, as `direct` and at the time
 //! they were read, so another caller uses them instead of a request. With
 //! passive readings off, the request is made. A 429 with no retry deadline
-//! is logged once per run of them. The file keeps `version` 1, and a source
-//! a build does not know refuses the whole file, which is what a build from
-//! before `direct` does with a `direct` entry.
+//! is logged once per run of them. The file keeps `version` 1, and a build
+//! rejects the whole file when it finds a source it does not know, which is
+//! what a build from before `direct` does with a `direct` entry.
 //!
 //! Every test uses a private profile root and home in a temporary folder and
 //! a loopback stand-in for the usage endpoint with a fake token. No process
@@ -209,7 +209,7 @@ fn issue_3486_a_read_is_stored_at_its_time_never_later_than_the_recording() {
 }
 
 #[test]
-fn issue_3486_direct_keeps_version_1_and_an_unknown_source_refuses_the_whole_file() {
+fn issue_3486_direct_keeps_version_1_and_an_unknown_source_rejects_the_whole_file() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let _env = EnvGuard::unset(ENV_CREDENTIAL_VARS);
     let s = setup();
@@ -240,7 +240,7 @@ fn issue_3486_direct_keeps_version_1_and_an_unknown_source_refuses_the_whole_fil
     assert_eq!(doc["accounts"]["other"]["source"], "statusline");
 
     // A source this build does not know, as `direct` is to an older build:
-    // the whole file is refused, for both accounts.
+    // the whole file is rejected, for both accounts.
     let unknown = raw.replace("\"direct\"", "\"newer\"");
     amplihack_utils::secure_files::write_private_atomic(&s.state.dir, USAGE, unknown.as_bytes())
         .unwrap();

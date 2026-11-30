@@ -1854,7 +1854,7 @@ reads of that login:
 warning: rotate: probe of <name>: http 429 (no retry deadline)
 ```
 
-A 429 that carries a deadline writes no such line. The run ends
+A 429 with a deadline writes no such line. The run ends
 when a direct read of the login succeeds or is declined with a deadline, and
 the next 429 with no deadline writes the line again. A passive reading, a
 read still running, a timeout or another failure does not end a run. A
@@ -5057,7 +5057,7 @@ That is `<root>/.auto-switch.d/usage.json`. Times are Unix epoch seconds.
   usage limit (see [Usage-limit reruns](#usage-limit-reruns)).
 
 Every reader treats `direct` as it treats `statusline`. A build from before
-`direct` was added cannot read a file that holds a `direct` entry; see
+`direct` was added cannot read a file with a `direct` entry; see
 [Older builds and `direct` readings](#older-builds-and-direct-readings).
 
 - **Parsing.** Status-line input is capped at 1 MiB and only its
@@ -5104,10 +5104,10 @@ Every reader treats `direct` as it treats `statusline`. A build from before
 #### Older builds and `direct` readings
 
 The `direct` source was added without changing `version`, which stays `1`.
-An amplihack build from before it cannot parse a `usage.json` that holds a
-`direct` entry, and refuses the whole file, for every account, not only that
-entry. A higher `version` would not help such a build, which refuses an
-unknown version in the same way; it would instead refuse every file a newer
+An amplihack build from before it cannot parse a `usage.json` with a
+`direct` entry, and rejects the whole file, for every account, not only that
+entry. A higher `version` would not help such a build, which rejects an
+unknown version in the same way; it would instead reject every file a newer
 build writes, including one with no `direct` entry. A newer build reads
 every file an older build writes.
 
@@ -5139,7 +5139,7 @@ newer build next records a direct read.
 
 An older build runs beside a newer one while a process started before an
 upgrade is still running, such as a rotator or an agent step's usage-limit
-supervisor, while a profile's status-line wrapper still names the older
+supervisor, while a profile's status-line wrapper still runs the older
 binary, and after a rollback. After an upgrade:
 
 1. Restart each running rotator: `amplihack profile rotate stop`, then
