@@ -20,6 +20,9 @@
 //!   with `<why>` one of `stated reset already passed`, `stated reset out
 //!   of range`, `rotator busy`, `ledger unreadable`, `ledger not written`,
 //!   `too many blocks`. The other kinds are in `tests_step_block_kinds.rs`.
+//!   Since issue #3515 a block the held lock keeps out is handed to the
+//!   rotator instead, and `rotator busy` is reported only when the hand-off
+//!   cannot be written (`tests_issue_3515_cycle.rs`).
 //! - `msg::alert_step_limit_block(&ProfileName, LimitKind::Spend, until)` and
 //!   `msg::step_limit_block_not_written(&ProfileName, LimitKind::Spend, why)`
 //!   return the two texts above, `ALERT: ` prefix included; the local
@@ -51,7 +54,7 @@ use super::ledger::{
 use super::log::{msg, timestamp};
 use super::overflow::{OverflowInput, decide_overflow};
 use super::settings::Settings;
-use super::step_block::note_limit_block;
+use super::step_block::{handoff, note_limit_block};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::State;
 use crate::commands::profile::name::ProfileName;
@@ -313,19 +316,24 @@ fn the_largest_permitted_ledger_with_long_names_still_loads() {
 }
 
 #[test]
-fn a_busy_rotator_loses_the_block_and_never_stalls_the_step() {
+fn a_busy_rotator_is_handed_the_block_and_the_step_never_stalls() {
+    // Issue #3515: the block is handed to the rotator, not lost. Applying
+    // it is the rotator's part (`tests_issue_3515_cycle.rs`).
     let r = root();
     let state = State::new(&r.rs.root).unwrap();
     let _held = state
         .try_lock(Duration::from_secs(1))
         .unwrap()
         .expect("the test takes the lock first");
+    let ledger_before = fs::read(&r.rs.ledger).unwrap();
     let started = std::time::Instant::now();
     note_spend_block(&r.path, &n("login-bf"), NOW, NOW + WEEK);
     assert!(
         started.elapsed() < Duration::from_secs(60),
         "the writer waits a bounded time"
     );
+    assert_eq!(fs::read(&r.rs.ledger).unwrap(), ledger_before);
+    assert_eq!(handoff::pending(&r.rs).len(), 1, "one hand-off waits");
     drop(_held);
     assert!(loaded(&r).overflow_blocked.is_empty());
 }

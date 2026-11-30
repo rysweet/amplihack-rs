@@ -1,0 +1,230 @@
+//! Issue #3515: a limit block a step could not store because the rotator
+//! held the state lock, handed to the rotator rather than lost.
+//!
+//! The step does not wait longer, retry or poll. After its one bounded wait
+//! for the lock ([`super::store`]) it writes the block it had already
+//! resolved and bounded into a file of its own in
+//! `<root>/.auto-switch.d/rotate/handoff/`, without the lock, and goes on.
+//! One file per hand-off needs no lock: concurrent steps never write the
+//! same file, and a step that stops part-way leaves only a temporary file,
+//! which nothing here reads.
+//!
+//! The rotator applies every finished hand-off in its cycle's prelude,
+//! under the lock, after the ledger has loaded and before the snapshot, so
+//! the same cycle reads the login as blocked and moves off it. It applies
+//! each by the rules the step itself uses ([`super::bounded`] and
+//! [`super::apply`]): the span check and the kind's window, pruning at the
+//! cycle's time, an active block kept as it is, and the cardinality cap.
+//! The watch loop wakes for a new hand-off (`daemon::wake`), so a rotator
+//! that is waiting applies it at once.
+//!
+//! A file is removed only once its outcome is settled: after the ledger
+//! that holds its block is saved, or once it is dropped. A rotator that
+//! stops between the save and the removal finds the block already in the
+//! ledger at its next cycle and keeps it, so nothing is applied twice.
+//! A file that is not a hand-off this user wrote is removed unread, without
+//! following a symlink, and never stops a cycle.
+
+use super::super::ledger::{RotateLedger, RotateState, trusted};
+use super::super::log::{Sink, msg};
+use super::{ALREADY_PASSED, apply, bounded};
+use crate::commands::profile::auto_switch::kit::{
+    ensure_private_dir, read_bounded_nofollow, write_private_atomic,
+};
+use crate::commands::profile::name::ProfileName;
+use crate::commands::recipe::run::limit_patterns::LimitKind;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+/// The folder under the rotate directory.
+const DIR: &str = "handoff";
+/// The one version a hand-off is written and read at.
+const VERSION: u32 = 1;
+/// A hand-off is a few dozen bytes; anything larger is not one.
+const MAX_FILE: u64 = 1024;
+/// The suffix of a finished hand-off. A temporary file starts with a dot.
+const SUFFIX: &str = ".json";
+
+/// One hand-off as written. `until` is the end the step resolved and held
+/// to its kind's window; `kind` names the limit for the log line only.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Handoff {
+    version: u32,
+    login: String,
+    at: i64,
+    until: i64,
+    kind: String,
+}
+
+/// The hand-off folder under `rs`.
+pub fn dir(rs: &RotateState) -> PathBuf {
+    rs.dir.join(DIR)
+}
+
+/// Creates the hand-off folder, private, if it is missing. The rotator
+/// calls this before it watches the folder, and a step before it writes.
+pub fn ensure(rs: &RotateState) -> std::io::Result<()> {
+    ensure_private_dir(&dir(rs))
+}
+
+/// Writes a hand-off for `login`. `true` when it was written; `false` after
+/// a line on stderr, and the caller then reports the block as lost.
+pub(in super::super) fn hand_on(
+    rs: &RotateState,
+    login: &ProfileName,
+    at: i64,
+    until: i64,
+    kind: LimitKind,
+) -> bool {
+    let body = Handoff {
+        version: VERSION,
+        login: login.to_string(),
+        at,
+        until,
+        kind: kind_word(kind).to_string(),
+    };
+    let name = format!("{login}.{at}.{}{SUFFIX}", std::process::id());
+    let wrote = serde_json::to_vec(&body)
+        .map_err(std::io::Error::other)
+        .and_then(|bytes| {
+            ensure(rs)?;
+            write_private_atomic(&dir(rs), &name, &bytes)
+        });
+    match wrote {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("amplihack: could not hand the limit block to the rotator: {e}");
+            false
+        }
+    }
+}
+
+/// The names of the finished hand-offs waiting in the folder: regular files
+/// and symlinks whose names end in `.json` and do not start with a dot. A
+/// missing or unreadable folder has none.
+pub fn pending(rs: &RotateState) -> BTreeSet<String> {
+    let Ok(entries) = std::fs::read_dir(dir(rs)) else {
+        return BTreeSet::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file() || t.is_symlink()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| n.ends_with(SUFFIX) && !n.starts_with('.'))
+        .collect()
+}
+
+/// Applies the waiting hand-offs to the ledger under `rs`, oldest first and
+/// at most [`super::MAX_BLOCKS`] of them, and saves it once. The caller
+/// holds the rotate state lock. A ledger that is missing or cannot be read
+/// leaves every hand-off waiting and says nothing: the cycle reports an
+/// unreadable ledger itself.
+pub fn apply_pending(rs: &RotateState, now: i64, out: &mut Sink) {
+    let names = pending(rs);
+    if names.is_empty() {
+        return;
+    }
+    let Ok(Some(mut l)) = rs.load_ledger() else {
+        return;
+    };
+    let mut read: Vec<(String, Option<Handoff>)> = names
+        .into_iter()
+        .map(|n| (n.clone(), read_one(rs, &n)))
+        .collect();
+    read.sort_by_key(|(n, h)| (h.as_ref().map_or(i64::MIN, |h| h.at), n.clone()));
+    read.truncate(super::MAX_BLOCKS);
+    let mut inserted = Vec::new();
+    for (name, h) in read {
+        match h.and_then(|h| valid(&h).map(|(login, kind)| (h, login, kind))) {
+            None => {
+                remove(rs, &name);
+                out.emit(now, msg::HANDOFF_REMOVED);
+            }
+            Some((h, login, kind)) => match one(&mut l, &h, &login, kind, now) {
+                Ok(true) => inserted.push((name, login, kind, h.until)),
+                Ok(false) => remove(rs, &name),
+                Err(why) => {
+                    remove(rs, &name);
+                    out.emit(now, &msg::step_limit_block_not_written(&login, kind, why));
+                }
+            },
+        }
+    }
+    if inserted.is_empty() {
+        return;
+    }
+    if let Err(e) = rs.save_ledger(&l) {
+        eprintln!("amplihack: could not write the rotate ledger: {e}");
+        out.emit(now, msg::HANDOFF_NOT_SAVED);
+        return;
+    }
+    for (name, login, kind, until) in inserted {
+        remove(rs, &name);
+        out.emit(now, &msg::alert_handed_on_limit_block(&login, kind, until));
+    }
+}
+
+/// One hand-off against the ledger: the step's own span and window check,
+/// an end the cycle has already passed, then the step's own insert rules.
+fn one(
+    l: &mut RotateLedger,
+    h: &Handoff,
+    login: &ProfileName,
+    kind: LimitKind,
+    now: i64,
+) -> Result<bool, &'static str> {
+    let until = bounded(h.at, h.until, kind)?;
+    if until <= now {
+        return Err(ALREADY_PASSED);
+    }
+    apply(l, login.as_str(), h.at, until, now)
+}
+
+/// A hand-off file as this user wrote it, or `None` for anything else: a
+/// symlink, a file someone else owns or others can write, an oversized
+/// file, or one that does not parse.
+fn read_one(rs: &RotateState, name: &str) -> Option<Handoff> {
+    match read_bounded_nofollow(&dir(rs).join(name), MAX_FILE) {
+        Ok(Some((raw, m))) if trusted(&m) => serde_json::from_slice(&raw).ok(),
+        _ => None,
+    }
+}
+
+/// The login and kind of a parsed hand-off, or `None` when either is not
+/// one this module writes or the version is another.
+fn valid(h: &Handoff) -> Option<(ProfileName, LimitKind)> {
+    if h.version != VERSION {
+        return None;
+    }
+    Some((ProfileName::parse(&h.login).ok()?, kind_of(&h.kind)?))
+}
+
+/// Removes a hand-off. `remove_file` unlinks a symlink and never follows
+/// it. A removal that fails leaves the file for the next cycle, which
+/// finds its block already in force and keeps that block as it is.
+fn remove(rs: &RotateState, name: &str) {
+    if let Err(e) = std::fs::remove_file(dir(rs).join(name)) {
+        eprintln!("amplihack: could not remove a limit hand-off: {e}");
+    }
+}
+
+fn kind_word(kind: LimitKind) -> &'static str {
+    match kind {
+        LimitKind::Session => "session",
+        LimitKind::Weekly => "weekly",
+        LimitKind::Spend => "spend",
+        LimitKind::Credits => "credits",
+    }
+}
+
+fn kind_of(word: &str) -> Option<LimitKind> {
+    Some(match word {
+        "session" => LimitKind::Session,
+        "weekly" => LimitKind::Weekly,
+        "spend" => LimitKind::Spend,
+        "credits" => LimitKind::Credits,
+        _ => return None,
+    })
+}

@@ -266,3 +266,31 @@ pub fn alert_step_limit_block(name: &ProfileName, kind: LimitKind, until: i64) -
 pub fn step_limit_block_not_written(name: &ProfileName, kind: LimitKind, why: &str) -> String {
     format!("ALERT: login {name} {} not blocked ({why})", kind.noun())
 }
+
+/// Issue #3515: on the step's own stderr only, a limit it could not store
+/// because the rotator held the lock, handed to the rotator to apply.
+pub fn step_limit_block_handed_on(name: &ProfileName, kind: LimitKind) -> String {
+    format!(
+        "amplihack: login {name} {} handed to the rotator (rotator busy)",
+        kind.noun()
+    )
+}
+
+/// Issue #3515: the rotator applied a block a step handed on. Logged once,
+/// when the block is inserted.
+pub fn alert_handed_on_limit_block(name: &ProfileName, kind: LimitKind, until: i64) -> String {
+    format!(
+        "ALERT: login {name} hit its {}; blocked until {} (handed on by a step)",
+        kind.noun(),
+        timestamp(until)
+    )
+}
+
+/// Issue #3515: a hand-off file that could not be read as one, removed
+/// unread so that it never stops a cycle.
+pub const HANDOFF_REMOVED: &str = "skip: an unreadable limit hand-off was removed";
+
+/// Issue #3515: hand-offs applied to the ledger that could not be saved.
+/// The files are kept, so the next cycle applies them again.
+pub const HANDOFF_NOT_SAVED: &str =
+    "skip: handed-on limit blocks kept for the next cycle (ledger not written)";

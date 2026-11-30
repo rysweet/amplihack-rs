@@ -46,6 +46,9 @@
 //! 3. **The lock**, waited for at most [`CLEAR_LOCK_WAIT`] and then given
 //!    up. A busy rotator can hold a step up for that long and no longer;
 //!    there is no retry, so the wait has a ceiling even under contention.
+//!    The block is then handed to the rotator instead ([`handoff`], issue
+//!    #3515), which applies it under the lock at its next cycle by the same
+//!    rules ([`apply`]). Only a hand-off that cannot be written is lost.
 //! 4. **Load**; a ledger that disappeared between 0 and 3 is left alone.
 //! 5. **Expired blocks are pruned**, so that a block left for this login is
 //!    an active one. **It is then kept as it is**: never extended, never
@@ -56,7 +59,7 @@
 
 use super::control::CLEAR_LOCK_WAIT;
 use super::ledger::{
-    MAX_BLOCKS, OverflowBlock, RotateState, active_blocks, prune_blocks, spend_reset,
+    MAX_BLOCKS, OverflowBlock, RotateLedger, RotateState, active_blocks, prune_blocks, spend_reset,
 };
 use super::log::msg;
 use super::spend_blocks::valid_span;
@@ -65,6 +68,12 @@ use crate::commands::profile::limit_wait::plan::window;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::recipe::run::limit_patterns::LimitKind;
 use std::path::Path;
+
+/// Issue #3515: the block a step could not store because the rotator held
+/// the lock, handed to the rotator to apply. Wired from here rather than
+/// from `rotate/mod.rs`, which is at its 400-line budget.
+#[path = "step_handoff.rs"]
+pub(super) mod handoff;
 
 /// Why a block was not stored. A closed set of fixed strings: the ALERT
 /// lines interpolate one of these, a parsed [`ProfileName`], a
@@ -104,13 +113,25 @@ pub fn note_limit_block(
     if !exists(&rs.ledger) {
         return;
     }
-    let stored = resolved_until(until, at, kind)
+    let until = match resolved_until(until, at, kind)
         .ok_or(NO_RESET)
         .and_then(|until| bounded(at, until, kind))
-        .and_then(|until| store(&rs, login, at, until));
-    match stored {
+    {
+        Ok(until) => until,
+        Err(why) => {
+            let line = msg::step_limit_block_not_written(login, kind, why);
+            return report(&rs, at, &line);
+        }
+    };
+    match store(&rs, login, at, until) {
         Ok(Some(until)) => report(&rs, at, &msg::alert_step_limit_block(login, kind, until)),
         Ok(None) => {}
+        // Issue #3515: the rotator held the lock. The block is handed to it
+        // and is not lost, so the rotate log gets no ALERT now; the rotator
+        // writes one line when it applies the block.
+        Err(BUSY) if handoff::hand_on(&rs, login, at, until, kind) => {
+            eprintln!("{}", msg::step_limit_block_handed_on(login, kind));
+        }
         Err(why) => report(
             &rs,
             at,
@@ -202,10 +223,9 @@ fn store(
     at: i64,
     until: i64,
 ) -> Result<Option<i64>, &'static str> {
-    let block = OverflowBlock::spend_limit_until(at, until);
     // 3. The rotate state lock, as `profile overflow clear` takes it. No
-    //    retry loop: a rotator that holds it longer loses this block, and
-    //    the next failing step records one.
+    //    retry loop: a rotator that holds it longer is handed the block
+    //    (issue #3515).
     let state = State::new(&rs.root).map_err(|e| {
         eprintln!("amplihack: could not open the rotate state: {e}");
         NOT_WRITTEN
@@ -228,26 +248,45 @@ fn store(
             return Err(UNREADABLE);
         }
     };
-    // 5. Pruning first leaves only blocks in force at `at`, so the
-    //    membership test below is the active-block test. An active block
-    //    stands as it is: no extension and no second ALERT, so a run of
-    //    failing steps writes one line, not one per step.
-    prune_blocks(&mut l, at);
-    if l.overflow_blocked.contains_key(login.as_str()) {
+    // 5. and 6., shared with the rotator's hand-off path.
+    if !apply(&mut l, login.as_str(), at, until, at)? {
         return Ok(None);
-    }
-    // 6. The cap the loader enforces, checked before the insert.
-    if l.overflow_blocked.len() >= MAX_BLOCKS {
-        return Err(TOO_MANY);
     }
     // 7. Save. The lock is released as this returns, before the log
     //    append in `report`.
-    l.overflow_blocked.insert(login.to_string(), block);
     rs.save_ledger(&l).map_err(|e| {
         eprintln!("amplihack: could not write the rotate ledger: {e}");
         NOT_WRITTEN
     })?;
     Ok(Some(until))
+}
+
+/// Steps 5 and 6 on a ledger loaded under the lock: `Ok(true)` inserted
+/// the block, `Ok(false)` found an active one for `login` and kept it as it
+/// is, `Err(TOO_MANY)` met the cap. `now` is the time blocks are pruned at:
+/// the step's own `at`, or the rotator's cycle time for a hand-off.
+fn apply(
+    l: &mut RotateLedger,
+    login: &str,
+    at: i64,
+    until: i64,
+    now: i64,
+) -> Result<bool, &'static str> {
+    // 5. Pruning first leaves only blocks in force at `now`, so the
+    //    membership test below is the active-block test. An active block
+    //    stands as it is: no extension and no second ALERT, so a run of
+    //    failing steps writes one line, not one per step.
+    prune_blocks(l, now);
+    if l.overflow_blocked.contains_key(login) {
+        return Ok(false);
+    }
+    // 6. The cap the loader enforces, checked before the insert.
+    if l.overflow_blocked.len() >= MAX_BLOCKS {
+        return Err(TOO_MANY);
+    }
+    let block = OverflowBlock::spend_limit_until(at, until);
+    l.overflow_blocked.insert(login.to_string(), block);
+    Ok(true)
 }
 
 /// One line on stderr, where the step's own output goes, and one in the

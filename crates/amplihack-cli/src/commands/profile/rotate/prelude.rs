@@ -111,6 +111,11 @@ pub fn locked_prelude(
         let line = ledger_stop(ctx, &e);
         return Ok((out, Prelude::LedgerUnreadable { line }));
     }
+    // Issue #3515: a rotate cycle applies the limit blocks steps handed on
+    // while it held the lock, before the snapshot, so this cycle reads them.
+    if hand_change {
+        super::step_block::handoff::apply_pending(&ctx.rs, now(), &mut out);
+    }
     // Issue #1693: after swap recovery, so the ledger it reads is settled,
     // and before the snapshot, so the snapshot reads the recovered ledger.
     // Issue #2218: not on local evidence alone, which may be stale.

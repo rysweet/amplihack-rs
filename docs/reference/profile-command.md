@@ -8893,11 +8893,21 @@ message, before the wait is planned.
 | The message states no reset | A spend limit is recorded until the rotator's own spend reset (00:00 UTC on the 1st of the next month). A session, weekly or credits limit writes nothing and prints one line with the fixed reason `no stated reset`. The wait is a [login-change wait](#login-change-wait) for a spend limit and a [capacity wait](#capacity-wait) for the others. |
 | The stated reset has already passed | Writes nothing and prints `ALERT: login <name> <kind> not blocked (stated reset already passed)`. |
 | The stated reset is more than 62 days away | Writes nothing and prints `ALERT: login <name> <kind> not blocked (stated reset out of range)`. |
-| The rotator holds the ledger lock, the ledger cannot be read or written, or it already holds 256 blocks | Writes nothing and prints `ALERT: login <name> <kind> not blocked (<reason>)`, where `<reason>` is `rotator busy`, `ledger unreadable`, `ledger not written` or `too many blocks`. The login is then not recorded, so the wake condition of the wait is unchanged. |
+| The rotator holds the ledger lock for more than 10 seconds | Hands the block to the rotator: writes it, already checked and held to its kind's window, as one file in `.auto-switch.d/rotate/handoff/`, prints one line on stderr and nothing in the rotate log. The rotator applies it under the lock at its next cycle, or at once when it is waiting, by the rules in this table, and logs `ALERT: login <name> hit its <kind>; blocked until <time> (handed on by a step)` once. A hand-off that cannot be written is reported as below with the reason `rotator busy`. |
+| The ledger cannot be read or written, or it already holds 256 blocks, or a hand-off cannot be written | Writes nothing and prints `ALERT: login <name> <kind> not blocked (<reason>)`, where `<reason>` is `rotator busy`, `ledger unreadable`, `ledger not written` or `too many blocks`. The login is then not recorded, so the wake condition of the wait is unchanged. |
 | There is no rotate ledger | Writes nothing, and does not create one. |
 
 No row ends, delays or refuses the run: the step takes the lock once, never
-retries, and plans its wait in every case. The ALERT lines carry the profile
+retries, and plans its wait in every case.
+
+A rotate cycle applies each waiting hand-off after the ledger has loaded and
+before it reads the logins, so the same cycle reads the login as blocked. It
+prunes expired blocks at the cycle's time, keeps an active block as it is,
+and drops a hand-off whose end has passed, whose span is outside the rule or
+that would exceed 256 blocks, with the `not blocked` line. A file in the
+folder that is not a readable hand-off of this user's is removed, without
+following a symlink. While the ledger cannot be read, hand-offs stay in the
+folder. `profile switch` does not apply them. The ALERT lines carry the profile
 name, the fixed words for the kind and a time only, never text from the limit
 message. Only a failed step is read, and only a message in a harness's own
 limit shape (Claude's, or Codex's credits line).
