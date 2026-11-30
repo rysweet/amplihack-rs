@@ -1151,7 +1151,10 @@ The rotator measures each login as
 [`profile usage`](claude-profiles.md#check-usage-across-profiles) does:
 
 1. it uses a reading stored in the last 300 seconds, if there is one: by
-   the status line, by `profile usage`, or by the rotator's own earlier read;
+   the status line, by `profile usage`, or by the rotator's own earlier read
+   (a build from before such reads were stored as `direct` cannot read them,
+   so restart each running rotator after upgrading; see
+   [Older builds and `direct` readings](../reference/profile-command.md#older-builds-and-direct-readings));
 2. otherwise it asks Anthropic's OAuth usage endpoint directly, with the
    login stored in the profile, which takes well under a second and starts
    no `claude` process;

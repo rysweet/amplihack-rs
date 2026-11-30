@@ -2,7 +2,9 @@
 //! passive step of `profile usage` finds them, as `direct` and at the time
 //! they were read, so another caller uses them instead of a request. With
 //! passive readings off, the request is made. A 429 with no retry deadline
-//! is logged once per run of them.
+//! is logged once per run of them. The file keeps `version` 1, and a source
+//! a build does not know refuses the whole file, which is what a build from
+//! before `direct` does with a `direct` entry.
 //!
 //! Every test uses a private profile root and home in a temporary folder and
 //! a loopback stand-in for the usage endpoint with a fake token. No process
@@ -11,7 +13,7 @@
 use super::cycle::Ctx;
 use super::measure::{self, probe_reading::NoDeadline};
 use super::{TuneFlags, settings};
-use crate::commands::profile::auto_switch::kit::{ReadingSource, State};
+use crate::commands::profile::auto_switch::kit::{ReadingSource, State, USAGE};
 use crate::commands::profile::auto_switch::{self, Observation, ObservedWindow, Taken};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::probe_limits::ProbeMode;
@@ -204,6 +206,51 @@ fn issue_3486_a_read_is_stored_at_its_time_never_later_than_the_recording() {
     // A reading through `claude` stays a status-line reading.
     auto_switch::record_taken(s.ctx.store.root(), [(&o, Taken::default())]).unwrap();
     assert_eq!(load().source, ReadingSource::Statusline);
+}
+
+#[test]
+fn issue_3486_direct_keeps_version_1_and_an_unknown_source_refuses_the_whole_file() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let _env = EnvGuard::unset(ENV_CREDENTIAL_VARS);
+    let s = setup();
+    let root = s.ctx.store.root();
+    let now = chrono::Utc::now().timestamp();
+    let window = |pct| ObservedWindow {
+        used_percentage: pct,
+        resets_at: Some(now + 3600),
+    };
+    let observation = |name: &str| Observation {
+        profile: name.into(),
+        account: name.into(),
+        session: Some(window(10.0)),
+        week: Some(window(20.0)),
+        week_models: Vec::new(),
+    };
+    let (spare, other) = (observation(NAME), observation("other"));
+    let direct = Taken {
+        direct: true,
+        at: Some(now),
+    };
+    auto_switch::record_taken(root, [(&spare, direct), (&other, Taken::default())]).unwrap();
+
+    let raw = fs::read_to_string(s.state.dir.join(USAGE)).unwrap();
+    let doc: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(doc["version"], 1);
+    assert_eq!(doc["accounts"][NAME]["source"], "direct");
+    assert_eq!(doc["accounts"]["other"]["source"], "statusline");
+
+    // A source this build does not know, as `direct` is to an older build:
+    // the whole file is refused, for both accounts.
+    let unknown = raw.replace("\"direct\"", "\"newer\"");
+    amplihack_utils::secure_files::write_private_atomic(&s.state.dir, USAGE, unknown.as_bytes())
+        .unwrap();
+    assert!(s.state.try_load_usage().is_err());
+    assert!(s.state.load_usage().accounts.is_empty());
+
+    // The next recording rewrites the file with its own reading alone.
+    auto_switch::record_taken(root, [(&spare, Taken::default())]).unwrap();
+    let file = s.state.try_load_usage().unwrap();
+    assert_eq!(file.accounts.keys().collect::<Vec<_>>(), [NAME]);
 }
 
 #[test]

@@ -789,7 +789,10 @@ fn record_taken_at<'a>(
             observed_at,
             // A `/usage` or `get_usage` reading means the same as a
             // status-line one. Issue #3486: a direct read is told apart,
-            // and every reader treats it as a status-line reading.
+            // and every reader treats it as a status-line reading. The
+            // format changed with it: a build from before `direct` cannot
+            // read the file until it is rewritten without one (see
+            // `state::VERSION`).
             source: if taken.direct {
                 ReadingSource::Direct
             } else {

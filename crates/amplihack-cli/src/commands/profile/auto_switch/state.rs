@@ -23,6 +23,18 @@ const MAX_STATE: u64 = 64 * 1024;
 const KEY_HELD: &str = "key-held";
 /// `.claude.json` keeps project history and can grow large.
 pub const MAX_CLAUDE_JSON: u64 = 32 * 1024 * 1024;
+/// The format version of the ledger, the journal and both readings files.
+///
+/// Issue #3486 added the `direct` reading source without raising it, on
+/// purpose. A build from before `direct` refuses a readings file with an
+/// unknown version exactly as it refuses one with an unknown `source`: the
+/// whole file, for every account. Raising the version would therefore not
+/// help that build, and it would make it refuse every `usage.json` a newer
+/// build writes, not only one that holds a `direct` entry. The ledger and
+/// the journal, which did not change, share this number too. What an older
+/// build does with a `direct` entry, and the upgrade and rollback order, are
+/// in `docs/reference/profile-command.md`, "Older builds and `direct`
+/// readings".
 const VERSION: u32 = 1;
 /// The readings that passive reads, `profile rotate` and auto-switch use.
 pub const USAGE: &str = "usage.json";

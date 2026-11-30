@@ -5056,11 +5056,9 @@ That is `<root>/.auto-switch.d/usage.json`. Times are Unix epoch seconds.
 - `usage_limit_failure` for a reading recorded from a step that hit its
   usage limit (see [Usage-limit reruns](#usage-limit-reruns)).
 
-Every reader treats `direct` as it treats `statusline`. An amplihack build
-from before `direct` was added cannot parse a file with a `direct` entry: it
-reads the file as empty, and the next reading it records rewrites the file
-with that reading only. The other entries are recorded again as each login
-is next read. Restart each running rotator after an upgrade.
+Every reader treats `direct` as it treats `statusline`. A build from before
+`direct` was added cannot read a file that holds a `direct` entry; see
+[Older builds and `direct` readings](#older-builds-and-direct-readings).
 
 - **Parsing.** Status-line input is capped at 1 MiB and only its
   `rate_limits` object is read. `resets_at` is accepted as epoch seconds
@@ -5102,6 +5100,55 @@ is next read. Restart each running rotator after an upgrade.
   [Why the readings are kept apart](./STATUSLINE.md#why-the-readings-are-kept-apart)).
   Passive readings, candidate selection, `profile rotate` and the capacity
   file never read it.
+
+#### Older builds and `direct` readings
+
+The `direct` source was added without changing `version`, which stays `1`.
+An amplihack build from before it cannot parse a `usage.json` that holds a
+`direct` entry, and refuses the whole file, for every account, not only that
+entry. A higher `version` would not help such a build, which refuses an
+unknown version in the same way; it would instead refuse every file a newer
+build writes, including one with no `direct` entry. A newer build reads
+every file an older build writes.
+
+Until the file is rewritten without a `direct` entry, an older build:
+
+- finds no passive reading, so its `profile usage` and its rotator send a
+  request for every login;
+- gives auto-switch, the capacity file, the
+  [capacity governor](./capacity-governor.md) and the status line's spare
+  count no readings;
+- writes this warning from `profile auto-switch status`, from the
+  usage-limit rerun supervisor, and when its `profile usage` or rotator
+  records a reading (the rotator's goes to `rotate.err`):
+
+  ```
+  auto-switch: warning: auto-switch state is inconsistent: .auto-switch.d/usage.json: invalid JSON at line <L> column <C>; usage readings treated as empty
+  ```
+
+- shows `alert: unavailable (...)` in `profile rotate status`, and writes
+  `skip: alert check failed: ...` to `rotate.log` on a paused cycle, when
+  auto-switch is turned off.
+
+The first reading such a build records, from the status-line wrapper,
+`profile usage`, its rotator or a usage-limit failure, rewrites the file
+with its own readings alone. Every other entry, including a
+`usage_limit_failure` reading, is dropped, and each login has a reading
+again once it is next read. The older build can then read the file until a
+newer build next records a direct read.
+
+An older build runs beside a newer one while a process started before an
+upgrade is still running, such as a rotator or an agent step's usage-limit
+supervisor, while a profile's status-line wrapper still names the older
+binary, and after a rollback. After an upgrade:
+
+1. Restart each running rotator: `amplihack profile rotate stop`, then
+   start it again with the settings it had.
+2. Run `amplihack profile auto-switch status`. If any profile's `wrapper`
+   is `stale`, run `amplihack profile auto-switch repair`.
+
+After a rollback, the older build's warnings stop once it has recorded its
+first reading.
 
 ### Candidate selection
 
