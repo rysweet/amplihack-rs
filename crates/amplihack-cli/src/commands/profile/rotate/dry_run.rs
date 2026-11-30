@@ -8,13 +8,14 @@ use super::decide::{Decision, target_msg};
 use super::fresh::{self, Reread};
 use super::handfix;
 use super::identify::excluded_offline;
-use super::ledger::{Phase, spend_reset};
+use super::ledger::Phase;
 use super::log::{Sink, msg, timestamp};
 use super::observe::{Measurement, live_alert, live_name, platform_block_reason, snapshot};
 use super::overflow_record::target_check;
 use super::pin::{self, Gate as PinGate};
 use super::prelude::ledger_stop;
 use super::seed;
+use super::spend_blocks::planned_block;
 use super::swap;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{State, exists, now};
@@ -144,15 +145,20 @@ pub fn dry_run(ctx: &mut Ctx) -> Result<CycleOutcome, ProfileError> {
         key_held,
         overflow_held,
         seen,
+        probed,
         ..
     } = m;
     let t = now();
+    // Issue #3504: the end and cause the cycle's writer would store.
+    let live_probe = name.zip(probed.as_ref().map(|(p, _)| p));
     for n in &new_blocks {
+        let (block, cause) = planned_block(n, live_probe, t);
         out.emit(
             0,
             &format!(
-                "would block {n} (spend limit) until {}",
-                timestamp(spend_reset(t))
+                "would block {n} ({}) until {}",
+                cause.label(),
+                timestamp(block.until)
             ),
         );
     }

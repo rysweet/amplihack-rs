@@ -8605,14 +8605,17 @@ While the live login is an overflow profile, these rules apply in order:
 | Condition | Outcome |
 |-----------|---------|
 | A plan candidate is eligible under the [target rule](#rotate-target-choice) | Swap to the plan login the [ranking](#rotate-target-choice) puts first, `reason=overflow-out`: tier (session below `--session-at`) first, then the most room, then the lowest week use, then the name. The live login counts as having no room, so every eligible login qualifies. `--margin`, `--hold` and `--upgrade-margin` do not apply. A login above `--target-week-max` or with a recorded block is never chosen. |
-| The live reading is `spend_limit` | [Block](#overflow-spend-limit-block) the live profile, then swap to the next eligible overflow candidate if the wait rule above still holds, else to the first-ranked eligible plan login, else ALERT `no-capacity`. |
+| The live reading is `spend_limit`, the live profile has an active block, or its session window reads 100% or more before its stated reset | [Block](#overflow-spend-limit-block) the live profile, then swap to the next eligible overflow candidate if the wait rule above still holds, else to the first-ranked eligible plan login, else ALERT `no-capacity`. The API-key profile keeps its own rules. |
 | Live probe failed | [Failed-probe rules](#rotate-failed-live-probes), with plan candidates as the only targets; otherwise stay on credits. |
 | Otherwise | Stay on credits. |
 
-`--session-at` and `--week-at` are never applied to a live overflow profile:
-reaching its plan limit is expected. An overflow profile is never swapped for
-another overflow profile except after a spend limit, and never for a lower
-tier that becomes usable again.
+`--session-at` and `--week-at` are never applied to a live overflow profile.
+A full session window is: a credit login that has used its whole session
+window meets its individual spend limit there, which the probe cannot see,
+so it is blocked as above. A full weekly window alone does not block it. An
+overflow profile is never swapped for another overflow profile except after
+a spend limit or a full session window, and never for a lower tier that
+becomes usable again.
 
 The rules do not flap. `overflow-out` moves only to an eligible plan login, and
 the rotator moves back onto credits only once no plan login, that one
@@ -8689,8 +8692,8 @@ Claude's `You've hit your org's monthly spend limit …` message, and the
 older `Your organization has reached its monthly spend limit` wording, mean
 the account's credits are used up or not turned on. The
 [usage probe](#what-is-read) matches both, without regard to case, and
-classifies the profile as `spend_limit`. The probe is the only detector:
-the rotator probes the live overflow profile on every cycle, including a cycle
+classifies the profile as `spend_limit`. The probe is the only detector of
+the organisation's limit: the rotator probes the live overflow profile on every cycle, including a cycle
 held by a [pin](#pin-and-overflow) on it, so a block is recorded within one
 cycle. (A held cycle probes only the live login, and only while it has no
 active block.) The probe cannot see an individual spend limit on a plan login, so for that
@@ -8712,6 +8715,19 @@ that profile:
    else.
 3. A blocked profile is not an overflow candidate. If it was live, the
    cycle moves away as in the table above.
+
+The individual spend limit on a credit login is seen in two other ways. A
+failed agent step writes a block for the login it ran under, as described
+above. And a live credit-backed overflow profile whose session window reads
+100% or more, while no plan login is eligible, is blocked by the cycle that
+reads it, in the same ledger, with the same `spend_limit` reason, and moved
+away in that cycle. That block ends at the session window's stated reset,
+or five hours after it is recorded if that comes first or no reset is
+stated, and its ALERT is
+`ALERT: overflow profile <name> is at 100% of its session window; blocked until <time>`.
+`profile overflow list` shows it, and `profile overflow clear` removes it.
+A spend limit that an interactive session meets below 100% of the session
+window writes no record, so the rotator does not see it.
 
 A block ends at its `until` time or with
 [`profile overflow clear <name>`](#overflow-commands). Expired blocks are
