@@ -27,7 +27,7 @@
 //! Claude warnings on stderr and write the recording and the history. Only
 //! then is the Codex read joined, and its block printed last.
 
-use super::auto_switch::{self, Observation, ObservedWindow, RecordOutcome};
+use super::auto_switch::{self, Observation, ObservedWindow, RecordOutcome, Taken};
 use super::capacity_summary::{self, Summary};
 use super::capacity_weight;
 use super::name::ProfileName;
@@ -525,7 +525,7 @@ pub(super) fn run(store: &ProfileStore, names: &[String], opts: UsageOpts) -> Re
             eprintln!("warning: {w}");
         }
     }
-    record(store, &rows, swapped.as_ref(), json);
+    record(store, &rows, swapped.as_ref(), at, json);
     if let Some(c) = current.as_ref().filter(|_| !raw && names.is_empty()) {
         record_history(store, c, at);
     }
@@ -912,11 +912,11 @@ fn print_codex_last(output: Output, codex: Option<CodexRead>, time: &TimeView) {
     }
 }
 
-/// Records every row's numbers except a swapped profile's.
-fn record(store: &ProfileStore, rows: &[Row], swapped: Option<&ProfileName>, json: bool) {
-    let mut observed = observations(rows);
-    observed.retain(|o| swapped.is_none_or(|s| o.profile != s.as_str()));
-    persist(store, &observed, json);
+/// Records every row's numbers except a swapped profile's, as read at `at`.
+fn record(store: &ProfileStore, rows: &[Row], swapped: Option<&ProfileName>, at: i64, json: bool) {
+    let mut observed = observations_at(rows, at);
+    observed.retain(|(o, _)| swapped.is_none_or(|s| o.profile != s.as_str()));
+    persist(store, observed.iter().map(|(o, t)| (o, *t)), json);
 }
 
 /// The selected profile whose login is live in `~/.claude`, printing at
@@ -1373,6 +1373,9 @@ impl RowReader {
             self.now,
             claude,
         ));
+        // Issue #3486: when the read ended, not when the cycle began; a read
+        // can finish in a later cycle.
+        let read_at = now_secs();
         let unchanged = !live
             || live_before
                 .as_ref()
@@ -1385,11 +1388,8 @@ impl RowReader {
             && p.source != Some(Source::Passive)
             && recordable(&p.report)
         {
-            persist(
-                &self.store,
-                &[observation(name.as_str(), &account, &p.report)],
-                false,
-            );
+            let o = observation(name.as_str(), &account, &p.report);
+            persist(&self.store, [(&o, taken(p.source, read_at))], false);
         }
         p
     }
@@ -2621,7 +2621,17 @@ pub(super) fn not_saved_warnings(rows: &[Row]) -> Vec<String> {
 
 /// Rows auto-switch may record: the usable and exhausted ones. A spend limit
 /// is not tied to the windows, so it is left out.
+#[cfg(test)]
 pub(super) fn observations(rows: &[Row]) -> Vec<Observation> {
+    observations_at(rows, 0)
+        .into_iter()
+        .map(|(o, _)| o)
+        .collect()
+}
+
+/// [`observations`], each with how it was read and `at`, when the rows were
+/// read (issue #3486).
+pub(super) fn observations_at(rows: &[Row], at: i64) -> Vec<(Observation, Taken)> {
     rows.iter()
         // Issue #2218: an excluded row has no reading to record.
         .filter(|r| r.is_login())
@@ -2629,8 +2639,21 @@ pub(super) fn observations(rows: &[Row]) -> Vec<Observation> {
         // would keep it fresh for ever.
         .filter(|r| r.source != Some(Source::Passive))
         .filter(|r| recordable(&r.report))
-        .map(|r| observation(&r.profile, &r.account, &r.report))
+        .map(|r| {
+            let o = observation(&r.profile, &r.account, &r.report);
+            (o, taken(r.source, at))
+        })
         .collect()
+}
+
+/// Issue #3486: a reading from the usage endpoint is stored as `direct`;
+/// one through `claude` stays a status-line reading. Only a reading with no
+/// error is passed to the recorder.
+fn taken(source: Option<Source>, at: i64) -> Taken {
+    Taken {
+        direct: source == Some(Source::Direct),
+        at: Some(at),
+    }
 }
 
 fn recordable(report: &UsageReport) -> bool {
@@ -2685,7 +2708,11 @@ pub(super) fn persist_messages(outcome: &RecordOutcome, json: bool) -> Vec<Strin
 }
 
 /// Records the readings after output is printed. Every failure is a warning.
-fn persist(store: &ProfileStore, observed: &[Observation], json: bool) {
+fn persist<'a>(
+    store: &ProfileStore,
+    observed: impl IntoIterator<Item = (&'a Observation, Taken)>,
+    json: bool,
+) {
     let root = store.root();
     let outcome = if !auto_switch::recording_enabled(root) {
         RecordOutcome::NotSetUp
@@ -2693,7 +2720,7 @@ fn persist(store: &ProfileStore, observed: &[Observation], json: bool) {
         eprintln!("auto-switch: {var} is set; usage record not updated");
         return;
     } else {
-        match auto_switch::record_usage(root, observed) {
+        match auto_switch::record_taken(root, observed) {
             Ok(outcome) => outcome,
             Err(e) => {
                 eprintln!("auto-switch: {e}; usage record not updated");
