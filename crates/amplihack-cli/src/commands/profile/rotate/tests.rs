@@ -51,6 +51,8 @@ mod tests_issue_3301_confirmation;
 mod tests_issue_3301_reading;
 #[path = "tests_issue_3458.rs"]
 mod tests_issue_3458;
+#[path = "tests_issue_3484_cycle.rs"]
+mod tests_issue_3484_cycle;
 #[path = "tests_issue_3486.rs"]
 mod tests_issue_3486;
 #[path = "tests_issue_3488.rs"]
@@ -59,6 +61,8 @@ mod tests_issue_3488;
 mod tests_issue_3489;
 #[path = "tests_issue_3494_cycle.rs"]
 mod tests_issue_3494_cycle;
+#[path = "tests_issue_3504_cycle.rs"]
+mod tests_issue_3504_cycle;
 #[path = "tests_ledger.rs"]
 mod tests_ledger;
 #[path = "tests_live_readers.rs"]

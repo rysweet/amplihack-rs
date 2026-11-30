@@ -492,6 +492,7 @@ fn record_at(seq: u64, after: i64, session: u8, week: u8) -> SwapRecord {
             week,
             measured_at: START + after - 30,
         },
+        overflow: None,
     }
 }
 

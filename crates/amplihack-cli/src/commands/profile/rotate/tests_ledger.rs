@@ -18,11 +18,12 @@
 //!   `clear_alert(&mut ..)`.
 
 use super::alert::{alert_key, clear_alert, should_alert};
+use super::decide::{Probed, Win, Windows};
 use super::ledger::{
     LastCycle, MAX_BLOCKS, OverflowBlock, Phase, RotateJournal, RotateLedger, RotateState,
     active_blocks, for_older_readers, prune_blocks, spend_reset,
 };
-use super::overflow_record::block_spend_limited;
+use super::overflow_record::{block_decided, block_spend_limited};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
 use std::fs;
@@ -561,6 +562,46 @@ fn a_spend_limit_is_blocked_once_with_one_alert() {
     assert_eq!(l.overflow_blocked.get("cred"), Some(&ob(at)));
     let log = fs::read_to_string(&r.rs.log).unwrap();
     assert_eq!(log.matches("hit its spend limit").count(), 1, "{log}");
+}
+
+/// Issue #3504: a full session window on the live credit login is blocked
+/// until the session's stated reset, held to one session window; a spend
+/// limit and any other name keep the monthly end.
+#[test]
+fn a_full_session_window_is_blocked_until_its_reset_and_no_longer_than_a_window() {
+    let at = utc(2026, 10, 26, 12, 0, 0);
+    let window = 5 * 3600;
+    let cred = ProfileName::parse("cred").unwrap();
+    let other = ProfileName::parse("other").unwrap();
+    let probe = |resets_at, spend_limit| Probed {
+        windows: Windows {
+            session: Some(Win {
+                used: 100.0,
+                resets_at,
+            }),
+            ..Windows::default()
+        },
+        spend_limit,
+        ..Probed::failed()
+    };
+    let end = |name: &ProfileName, p: &Probed| {
+        let r = root();
+        let mut l = ledger();
+        let mut out = log_sink(&r);
+        assert!(block_decided(
+            &mut out,
+            &mut l,
+            std::slice::from_ref(name),
+            Some((&cred, p)),
+            at
+        ));
+        l.overflow_blocked[name.as_str()].until
+    };
+    assert_eq!(end(&cred, &probe(Some(at + 3600), false)), at + 3600);
+    assert_eq!(end(&cred, &probe(Some(at + 86_400), false)), at + window);
+    assert_eq!(end(&cred, &probe(None, false)), at + window);
+    assert_eq!(end(&cred, &probe(None, true)), spend_reset(at));
+    assert_eq!(end(&other, &probe(None, false)), spend_reset(at));
 }
 
 #[test]

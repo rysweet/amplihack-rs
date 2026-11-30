@@ -181,9 +181,11 @@ impl Seen {
     /// `live_room` and the swap record. A swap target accepted without a fresh
     /// reading (issue #2820) has no measured figures, whether its probe
     /// failed or the stale reading it was chosen on stood, so it is recorded
-    /// as read nothing: no swap record, and no room claimed for the login now
-    /// live, so a waiting step is not woken onto it until a cycle reads it
-    /// with room.
+    /// as read nothing: no room claimed for the login now live, so a waiting
+    /// step is not woken onto it until a cycle reads it with room, and no
+    /// swap record for a plan login. A marked overflow profile still gets a
+    /// swap record, with the unread figures written as 100: its room there
+    /// is its spend-block state, not its plan figures (issue #3484).
     pub fn recorded(&self, others: &[(ProfileName, Reading)]) -> Vec<(ProfileName, Reading)> {
         let unconfirmed = self.unconfirmed.as_ref().map(|(n, _)| n);
         others

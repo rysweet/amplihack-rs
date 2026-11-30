@@ -922,6 +922,7 @@ fn write_swap(root: &Path, seq: u64, at: i64, mode: u32) {
             week: 40,
             measured_at: at - 30,
         },
+        overflow: None,
     };
     write_private_atomic(
         &dir,

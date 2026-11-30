@@ -27,14 +27,12 @@
 //!   windows, its week within `--target-week-max`), the first of the one
 //!   ranking, ignoring the hold (`--hold`, the minimum time after a swap) and
 //!   both margins (P2).
-//! - A `profile switch` pin (`rotate::pin`, #1691) is a different thing from
-//!   the hold, and it wins over every rule here: the cycle stops on the pin
-//!   before measuring, so this function never runs while one is in force.
-//!   A held cycle still probes a pinned live overflow profile for the spend
-//!   limit (`held::watch_pinned_spend`), and `profile switch` refuses one
-//!   with an active block. See `tests_pin_overflow` and "Pin and overflow"
-//!   in docs/reference/profile-command.md.
+//! - A `profile switch` pin (`rotate::pin`, #1691) wins over every rule
+//!   here: the cycle stops on it before measuring, so this function never
+//!   runs while one is in force (`tests_pin_overflow`).
 //! - A spend-limit reading on an overflow profile blocks it, once per block.
+//!   Issue #3504: so does a full session window on the live credit login
+//!   while no plan login is a target; it then moves as any blocked one does.
 //! - Issue #1700: the API-key profile is the entry at [`PLATFORM_TIER`],
 //!   after every credit tier, and the API-key block covers it. Off the API
 //!   key, every cycle and ignoring the hold: the best usable plan login,
@@ -160,7 +158,7 @@ pub struct Verdict {
 mod blocked_room;
 #[path = "overflow_capacity.rs"]
 mod capacity;
-use blocked_room::{active, no_room, unblocked};
+use blocked_room::{active, no_room, session_full, unblocked};
 #[cfg(test)]
 pub use capacity::regains;
 pub use capacity::{earliest_plan_reset, gate};
@@ -203,13 +201,34 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         (live.reading, live.windows) = no_room();
     }
 
+    // The plan candidates, carrying the issue #2890 substitution: the
+    // filter has already established that none of these is an overflow
+    // profile, so an active block on one is a block on a plan login. The
+    // lookups below read `i.candidates` because they search by an overflow
+    // name, which this never rewrites.
+    let plan: Vec<Measured> = i
+        .candidates
+        .iter()
+        .filter(|c| !is_overflow(&c.name))
+        .map(|c| {
+            let mut c = c.clone();
+            if active(i.blocks, &c.name, i.now) {
+                (c.reading, c.windows) = no_room();
+                c.unknown = false; // Issue #3494: known to have no room.
+            }
+            c
+        })
+        .collect();
+    let targets: Vec<Measured> = plan.iter().filter(|c| allowed(&c.name)).cloned().collect();
     // Spend-limit evidence on any overflow profile, live or candidate,
-    // blocks it once.
+    // blocks it once, and so does a full session window on the live credit
+    // login while no plan login is a target (issue #3504, `session_full`).
     let mut new_blocks = Vec::new();
+    let no_target = || target::ranked(s, &targets, 0).is_empty();
     if let Some(live) = i.live_name
         && live_over
-        && i.live.spend_limit
         && !active(i.blocks, live, i.now)
+        && (i.live.spend_limit || (!live_platform && no_target() && session_full(i.live, i.now)))
     {
         new_blocks.push(live.clone());
     }
@@ -243,25 +262,6 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
             })
             .map(|c| c.name.clone())
     };
-    // The plan candidates, carrying the issue #2890 substitution: the
-    // filter has already established that none of these is an overflow
-    // profile, so an active block on one is a block on a plan login. The
-    // two lookups above read `i.candidates` because both search by an
-    // overflow name, which this never rewrites.
-    let plan: Vec<Measured> = i
-        .candidates
-        .iter()
-        .filter(|c| !is_overflow(&c.name))
-        .map(|c| {
-            let mut c = c.clone();
-            if active(i.blocks, &c.name, i.now) {
-                (c.reading, c.windows) = no_room();
-                c.unknown = false; // Issue #3494: known to have no room.
-            }
-            c
-        })
-        .collect();
-    let targets: Vec<Measured> = plan.iter().filter(|c| allowed(&c.name)).cloned().collect();
     // Issue #2910 (F7): a probe that said nothing is unknown even when its
     // last good reading stands in for it. Issue #3494: a plan login with an
     // active block is never unknown, whatever its probe or skip returned.

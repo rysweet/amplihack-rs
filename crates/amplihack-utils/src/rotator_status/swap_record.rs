@@ -13,8 +13,19 @@
 //!  "reading":{"session":12,"week":40,"measured_at":1792591430}}
 //! ```
 //!
+//! A swap onto a marked overflow profile (issue #3484) adds `overflow`, with
+//! the profile's tier and whether a spend block stood on it:
+//!
+//! ```json
+//! {"seq":8,"live_login":"team-credits","from_login":"work",
+//!  "swapped_at":1792591460,
+//!  "reading":{"session":0,"week":100,"measured_at":1792591430},
+//!  "overflow":{"tier":2,"spend_block":false}}
+//! ```
+//!
 //! Unknown fields are ignored, but every field above must be present and
-//! well typed. Nothing here creates, changes or locks a file.
+//! well typed. `overflow` may be left out; when it is there, both of its
+//! fields must be. Nothing here creates, changes or locks a file.
 
 use super::ledger::MAX_SKEW_SECS;
 use super::valid_live_name;
@@ -37,6 +48,21 @@ pub struct SwapReading {
     pub measured_at: i64,
 }
 
+/// The login made live is a marked overflow profile (issue #3484). It is
+/// billed per token, so its plan figures say nothing about whether it can
+/// be used: a credit profile in use is often at 100% of its plan week. What
+/// decides is whether a spend block stood on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverflowTarget {
+    /// Its tier in `overflow=`: 1 to 9 for a credit profile, 10 for the
+    /// API-key profile. Written so the record is self-describing; no reader
+    /// decides on it.
+    pub tier: u8,
+    /// A spend block stood on it when the record was written: its own, or
+    /// the API-key block for the API-key profile.
+    pub spend_block: bool,
+}
+
 /// One swap.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SwapRecord {
@@ -55,14 +81,25 @@ pub struct SwapRecord {
     /// When the swap was made, epoch seconds.
     pub swapped_at: i64,
     pub reading: SwapReading,
+    /// Present only when the login made live is a marked overflow profile
+    /// (issue #3484). A reader without this field judges such a record on
+    /// its figures, and an unknown figure is written as 100, so that reader
+    /// waits rather than resuming onto a window it knows nothing about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overflow: Option<OverflowTarget>,
 }
 
 impl SwapRecord {
-    /// Whether the login this record made live has room: both windows
-    /// under 100%. The one rule [`judge_at`] and a standing session's
-    /// relaunch (issue #2912) both use.
+    /// Whether the login this record made live has room. For a marked
+    /// overflow profile ([`SwapRecord::overflow`]), that no spend block
+    /// stood on it; for any other login, both windows under 100%. The one
+    /// rule [`judge_at`] and a standing session's relaunch (issue #2912)
+    /// both use.
     pub fn has_room(&self) -> bool {
-        self.reading.session < 100 && self.reading.week < 100
+        match self.overflow {
+            Some(o) => !o.spend_block,
+            None => self.reading.session < 100 && self.reading.week < 100,
+        }
     }
 }
 
@@ -76,7 +113,9 @@ pub enum Judgement {
     /// earlier still: the rotator measures before it swaps, and a session
     /// that stops in between stopped on the login swapped away from.
     Stale,
-    /// The login swapped to has a window at or above 100%.
+    /// The login swapped to has no room ([`SwapRecord::has_room`]): a
+    /// window at or above 100%, or, for a marked overflow profile, a spend
+    /// block.
     NoRoom,
     /// A new swap after the stop, onto a login with room.
     Resume,

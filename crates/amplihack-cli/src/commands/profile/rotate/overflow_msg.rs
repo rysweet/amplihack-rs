@@ -204,6 +204,16 @@ pub fn alert_spend_limit(name: &ProfileName, until: i64) -> String {
     )
 }
 
+/// Issue #3504: a block was recorded for live overflow profile `name`
+/// because its session window is full, where Claude Code meets the login's
+/// individual spend limit.
+pub fn alert_session_full(name: &ProfileName, until: i64) -> String {
+    format!(
+        "ALERT: overflow profile {name} is at 100% of its session window; blocked until {}",
+        timestamp(until)
+    )
+}
+
 /// The spend-limit ALERT for an overflow profile that a `profile switch`
 /// pin holds the live login on. The rotator will not move off it while
 /// pinned, so the line says how to release it.

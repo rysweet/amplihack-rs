@@ -1,0 +1,227 @@
+//! Issue #3504: a live credit login that is declined for its spend limit, or
+//! whose session window is full, is blocked in the rotate ledger, and the
+//! same cycle follows the rule for a blocked live overflow login: the next
+//! overflow tier when the earliest plan reset is beyond `--overflow-wait`,
+//! otherwise the ALERT.
+//!
+//! The real `run_cycle` runs on the #1804 cycle fixture: a private HOME and
+//! profile root under the test's temporary folder. The invented credit
+//! profile `first-credits` is marked at tier 1 and `team-credits` at tier 2.
+//! The real swap makes tier 1 live before the cycle under test. The usage
+//! source is a stand-in (`Ctx.measure`) that hands its readings to the real
+//! decision. The plan login `work` is at 100% and resets in four hours,
+//! beyond `--overflow-wait 300`, so no plan login is usable.
+//!
+//! The tests assert on the outcome, on which login is live afterwards, and
+//! on the blocks `profile overflow list` reads. They pin no wording.
+
+use super::super::cycle::{Ctx, CycleOutcome, MeasureFn, Mode, run_cycle};
+use super::super::decide::{Decision, Probed, Reading, Win, Windows};
+use super::super::observe::{Measurement, Snap, decide_measured, live_name};
+use super::super::overflow_blocks;
+use super::super::step_block::note_limit_block;
+use super::super::swap::{Source, swap};
+use super::super::tests_issue_1804_cycle::{CREDITS, CREDS, Fx, WORK, fx_credits, n};
+use super::super::tests_swap::{ino_at, login, private};
+use crate::commands::profile::ProfileError;
+use crate::commands::profile::auto_switch::kit::now;
+use crate::commands::recipe::run::limit_patterns::LimitKind;
+use std::sync::Mutex;
+
+/// Tier 1 of the overflow order.
+const TIER1: &str = "first-credits";
+/// When the plan login and tier 1's windows reset, from the cycle's start.
+const RESET_IN: i64 = 4 * 3600;
+
+/// The decision of the test that records it, so that it can assert a stay.
+static STAY_DECISION: Mutex<Option<Decision>> = Mutex::new(None);
+
+fn probed(reading: Reading, session: f64, week: f64) -> Probed {
+    let reset = Some(now() + RESET_IN);
+    Probed {
+        reading,
+        windows: Windows {
+            session: Some(Win {
+                used: session,
+                resets_at: reset,
+            }),
+            week: Some(Win {
+                used: week,
+                resets_at: reset,
+            }),
+            week_models: Vec::new(),
+            no_session_limit: false,
+        },
+        spend_limit: false,
+        unknown: false,
+        still_running: false,
+        observed_at: None,
+        carried: false,
+        passive: false,
+    }
+}
+
+fn below(session: f64) -> Probed {
+    probed(
+        Reading::Measured {
+            session,
+            week: 40.0,
+        },
+        session,
+        40.0,
+    )
+}
+
+/// Every plan login at 100% of its session window.
+fn plan_out() -> Probed {
+    probed(Reading::EXHAUSTED, 100.0, 100.0)
+}
+
+/// The real decision with tier 1 live on `live`, the plan login out of room
+/// and `team-credits` on `credits`.
+fn decide_on(
+    ctx: &Ctx,
+    snap: &Snap,
+    live: Probed,
+    credits: Probed,
+) -> Result<Measurement, ProfileError> {
+    assert_eq!(live_name(&snap.live), Some(&n(TIER1)), "tier 1 is live");
+    let others = vec![(n(WORK), plan_out()), (n(CREDITS), credits)];
+    decide_measured(ctx, snap, live, others, now())
+}
+
+/// Tier 1 at 100% of its session window, its probe with no spend limit.
+fn full() -> Probed {
+    let reading = Reading::Measured {
+        session: 100.0,
+        week: 95.0,
+    };
+    probed(reading, 100.0, 95.0)
+}
+
+/// Tier 1 below 100% of its session window, its probe with no spend limit;
+/// tier 2 with room.
+fn tier1_below(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    decide_on(ctx, snap, below(40.0), below(10.0))
+}
+
+/// Tier 1 full; tier 2 with room.
+fn tier1_full(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    decide_on(ctx, snap, full(), below(10.0))
+}
+
+/// Tier 1 full; `team-credits`, then a plan login, out of room.
+fn tier1_full_alone(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    decide_on(ctx, snap, full(), plan_out())
+}
+
+/// [`tier1_below`], keeping the decision for the test to read.
+fn tier1_below_kept(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    let m = tier1_below(ctx, snap)?;
+    *STAY_DECISION.lock().unwrap() = Some(m.decision.clone());
+    Ok(m)
+}
+
+/// The fixture with tier 1 added, marked as `overflow`, and made live by the
+/// real swap off the plan login.
+fn tier1_live(overflow: &str) -> (Fx, Ctx) {
+    let f = fx_credits();
+    f.store.add(&n(TIER1)).unwrap();
+    let account = serde_json::json!({"oauthAccount": {
+        "accountUuid": "u-first", "emailAddress": "first@example.com"}});
+    private(
+        &f.root.join(TIER1).join(".claude.json"),
+        &account.to_string(),
+    );
+    login(&f.root.join(TIER1).join(CREDS));
+    private(
+        &f.root.join(".auto-switch"),
+        &format!("enabled=off\noverflow={overflow}\n"),
+    );
+    let c = f.ctx(|_| panic!("no login check for a credit profile"));
+    swap(
+        &f.store,
+        &f.rs,
+        &c.home,
+        Source::Profile(n(WORK)),
+        &n(TIER1),
+        now(),
+    )
+    .unwrap();
+    (f, c)
+}
+
+fn run(f: &Fx, c: &mut Ctx, measure: MeasureFn) -> (CycleOutcome, Vec<String>) {
+    c.measure = Some(measure);
+    c.settings.overflow_wait = 300;
+    let got = run_cycle(c, Mode::Watch).unwrap();
+    (got, f.logged())
+}
+
+/// The end of the block `profile overflow list` shows on `name`, if any.
+fn listed(f: &Fx, name: &str) -> Option<i64> {
+    overflow_blocks(&f.root, now()).unwrap().get(name).copied()
+}
+
+fn live_login(f: &Fx, name: &str) -> Option<u64> {
+    ino_at(&f.root.join(name).join(CREDS))
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_credit_login_declined_for_spend_moves_to_tier_2_and_is_listed_as_blocked() {
+    let (f, mut c) = tier1_live(&format!("{TIER1}:1,{CREDITS}:2"));
+    // The record a session declined for spend leaves, by the existing writer.
+    note_limit_block(&f.root, &n(TIER1), now(), None, LimitKind::Spend);
+    assert!(listed(&f, TIER1).is_some(), "the spend limit is recorded");
+    let tier2 = live_login(&f, CREDITS);
+    let (got, log) = run(&f, &mut c, tier1_below);
+    assert_eq!(got, CycleOutcome::Swapped, "{log:?}");
+    assert_eq!(f.home_login(), tier2, "tier 2 is live: {log:?}");
+    assert!(listed(&f, TIER1).is_some(), "tier 1 is still blocked");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_credit_login_with_a_full_session_window_moves_to_tier_2_within_one_cycle() {
+    let (f, mut c) = tier1_live(&format!("{TIER1}:1,{CREDITS}:2"));
+    assert_eq!(listed(&f, TIER1), None);
+    let tier2 = live_login(&f, CREDITS);
+    let start = now();
+    let (got, log) = run(&f, &mut c, tier1_full);
+    assert_eq!(got, CycleOutcome::Swapped, "{log:?}");
+    assert_eq!(f.home_login(), tier2, "tier 2 is live: {log:?}");
+    let until = listed(&f, TIER1).expect("tier 1 is listed as blocked");
+    // The block ends when tier 1's session window resets, not at the month.
+    assert!(until > start, "{until} after {start}");
+    assert!(until <= now() + RESET_IN, "{until} by the session reset");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_credit_login_with_a_full_session_window_and_no_other_tier_raises_the_alert() {
+    // Only tier 1 is marked: `team-credits` is a plan login, out of room,
+    // and the API key is not marked.
+    let (f, mut c) = tier1_live(&format!("{TIER1}:1"));
+    let tier1 = f.home_login();
+    let (got, log) = run(&f, &mut c, tier1_full_alone);
+    assert_eq!(got, CycleOutcome::Alerted, "{log:?}");
+    assert_eq!(f.home_login(), tier1, "tier 1 stays live: {log:?}");
+    assert!(listed(&f, TIER1).is_some(), "tier 1 is listed as blocked");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_credit_login_below_a_full_session_window_and_not_declined_stays() {
+    let (f, mut c) = tier1_live(&format!("{TIER1}:1,{CREDITS}:2"));
+    let tier1 = f.home_login();
+    let (got, log) = run(&f, &mut c, tier1_below_kept);
+    assert_eq!(
+        STAY_DECISION.lock().unwrap().clone(),
+        Some(Decision::Stay),
+        "{log:?}"
+    );
+    assert_eq!(got, CycleOutcome::Stayed, "{log:?}");
+    assert_eq!(f.home_login(), tier1, "tier 1 stays live: {log:?}");
+    assert_eq!(listed(&f, TIER1), None, "tier 1 is not blocked");
+}

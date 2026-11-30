@@ -58,6 +58,7 @@ fn record(seq: u64, swapped_at: i64, measured_at: i64, session: u8, week: u8) ->
             week,
             measured_at,
         },
+        overflow: None,
     }
 }
 

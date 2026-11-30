@@ -22,6 +22,8 @@ use crate::commands::profile::rotate::decide::{Probed, Reading, Win, Windows};
 use crate::commands::profile::rotate::ledger::{
     OverflowBlock, RotateLedger, RotateState, for_older_readers,
 };
+use crate::commands::profile::rotate::log::Sink;
+use crate::commands::profile::rotate::overflow_record::block_decided;
 use crate::commands::profile::rotate::step_block::note_limit_block;
 use crate::commands::profile::rotate::tests_issue_1870::{exh, rd};
 use crate::commands::recipe::run::limit_patterns::LimitKind;
@@ -282,6 +284,41 @@ fn only_a_later_reading_of_a_new_window_with_room_ends_a_session_or_week_block()
     );
     assert_eq!(ended.len(), 1);
     assert_eq!(blocks["held"].until, measured);
+}
+
+#[test]
+fn a_credit_logins_session_full_block_stands_whatever_a_later_reading_shows() {
+    // Issue #3504: the cycle blocks a live credit login whose session window
+    // is full until that window resets. The rotator writes that block itself,
+    // so a later reading with room does not end it.
+    const AT: i64 = 1_800_000_000;
+    let credit = ProfileName::parse("credit").unwrap();
+    let full = reading((100.0, AT + 4 * HOUR), (40.0, AT + 3 * DAY));
+    let mut l = RotateLedger::default();
+    let mut out = Sink::new(None, false, false);
+    let names = std::slice::from_ref(&credit);
+    assert!(block_decided(
+        &mut out,
+        &mut l,
+        names,
+        Some((&credit, &full)),
+        AT
+    ));
+    let before = l.overflow_blocked["credit"].clone();
+    // Read an hour later, in a new session window with room, while the block
+    // still stands: the reading that ends a step-written session block.
+    let later = reading((10.0, AT + 6 * HOUR), (40.0, AT + 3 * DAY));
+    let measured = AT + HOUR;
+    let now = AT + 2 * HOUR;
+    assert!(now < before.until, "the block stands at {now}: {before:?}");
+    let step = OverflowBlock {
+        kind: Some("session_limit".into()),
+        ..before.clone()
+    };
+    assert!(reset_seen(&step, &later, measured).is_some());
+    let ended = lift(&mut l.overflow_blocked, [(&credit, &later)], measured, now);
+    assert!(ended.is_empty(), "{ended:?}");
+    assert_eq!(l.overflow_blocked["credit"], before);
 }
 
 // --- The record --------------------------------------------------------------------------

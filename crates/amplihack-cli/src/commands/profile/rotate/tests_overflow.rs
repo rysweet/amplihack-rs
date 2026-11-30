@@ -994,7 +994,9 @@ fn moving_off_overflow_picks_the_best_plan_login_with_capacity() {
 
 #[test]
 fn a_plan_login_at_a_threshold_is_no_reason_to_leave_overflow() {
-    let v = Case::new("cred", exhausted(None, None))
+    // Issue #3504: the live credit login is below a full session window,
+    // which would block it.
+    let v = Case::new("cred", measured(50.0, 50.0, None, None))
         .cand("spare", measured(100.0, 0.0, None, None))
         .cand("extra", measured(0.0, 100.0, None, None))
         .overflow(&["cred"])
@@ -1005,7 +1007,8 @@ fn a_plan_login_at_a_threshold_is_no_reason_to_leave_overflow() {
 
 #[test]
 fn stays_on_overflow_while_no_plan_login_has_capacity() {
-    let v = Case::new("cred", exhausted(None, None))
+    // Issue #3504: the live credit login is below a full session window.
+    let v = Case::new("cred", measured(50.0, 50.0, None, None))
         .cand("spare", exhausted(Some(NOW + 600), None))
         .cand("extra", failed())
         .overflow(&["cred"])
@@ -1043,10 +1046,11 @@ fn p2_no_flapping_after_moving_off_overflow() {
 #[test]
 fn p2_no_flapping_after_moving_onto_overflow() {
     // Cycle 1 moved onto cred because work and spare were exhausted.
-    // Cycle 2 sees the same plan readings: stay on.
+    // Cycle 2 sees the same plan readings: stay on. Issue #3504: cred is
+    // below a full session window, which would block it.
     let v = Case {
         swapped_at: Some(NOW - 600),
-        ..Case::new("cred", exhausted(None, None))
+        ..Case::new("cred", measured(20.0, 20.0, None, None))
             .cand("work", exhausted(None, None))
             .cand("spare", exhausted(None, None))
             .overflow(&["cred"])
@@ -1076,6 +1080,36 @@ fn a_spend_limit_on_the_live_overflow_moves_to_the_next_overflow() {
         .run();
     assert_eq!(v.new_blocks, vec![n("cred")]);
     assert_ne!(v.decision, swap("cred2", Reason::OverflowIn));
+}
+
+// Issue #3504: a full session window on the live credit login.
+
+#[test]
+fn a_full_session_window_is_left_for_a_plan_target_without_a_block() {
+    let v = Case::new("cred", exhausted(FAR, FAR))
+        .cand("spare", measured(10.0, 10.0, None, None))
+        .cand("cred2", measured(10.0, 10.0, None, None))
+        .overflow(&["cred", "cred2"])
+        .run();
+    assert_eq!(v.decision, swap("spare", Reason::OverflowOut));
+    assert!(v.new_blocks.is_empty(), "{:?}", v.new_blocks);
+}
+
+#[test]
+fn a_session_window_is_full_only_until_its_stated_reset() {
+    let case = |live| {
+        Case::new("cred", live)
+            .cand("cred2", measured(10.0, 10.0, None, None))
+            .cand("spare", exhausted(FAR, FAR))
+            .overflow(&["cred", "cred2"])
+            .run()
+    };
+    let v = case(exhausted(FAR, FAR));
+    assert_eq!(v.new_blocks, vec![n("cred")]);
+    assert_eq!(v.decision, swap("cred2", Reason::OverflowIn));
+    let v = case(exhausted(Some(NOW), FAR));
+    assert!(v.new_blocks.is_empty(), "{:?}", v.new_blocks);
+    assert_eq!(v.decision, Decision::Stay);
 }
 
 #[test]
