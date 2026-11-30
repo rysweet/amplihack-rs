@@ -9745,15 +9745,18 @@ passed is refused with `identity read budget used up`.
   the rotator process, so `profile usage` run by another session cannot spend
   it, and reading the usage table cannot stop a swap.
 - **Swaps the live login needs.** A swap away from the live login whose reason
-  is `threshold`, `failed-probe` or `projected` is not subject to the allowance.
+  is `threshold`, `failed-probe`, `projected`, `overflow-in` or `overflow-out`
+  is not subject to the allowance. The overflow moves are included because a
+  blocked overflow login cannot spend, and staying on credit while a plan
+  login has room spends credit for nothing.
   Once the cycle has decided on such a swap, the revalidation snapshot and the
   reads of the swap are not refused with `identity read budget used up`. There
   is no reserve to draw on and no count: the allowance is set aside for that
   swap until the next cycle begins. Each read keeps its 5-second timeout, and
   every other check still applies, including the bound-identity checks, swap
   authorization and the scan of other profiles. A swap for any other reason
-  (`upgrade`, `overflow-in`, `overflow-out`, `plan-room`) is refused when the
-  allowance is spent, as before, and the ledger records the refusal.
+  (`upgrade`, `plan-room`) is rejected when the allowance is spent, as before,
+  and the ledger records the rejection.
 
 For example, the live login is at 91% with `--session-at 90`, and the
 allowance is spent by the reads at the start of the cycle. The swap goes ahead:

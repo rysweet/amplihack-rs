@@ -171,7 +171,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
     ctx.stored
         .keep(first.measured_live(), m.probed.as_ref(), m.measured_at);
     ctx.identity_budget.exclude_measurement(measuring.elapsed());
-    // Issue #3181: a swap the live login needs is never refused for the budget.
+    // Issues #3181, #3514: a swap the live login needs is never rejected for the budget.
     if matches!(m.decision, Decision::Swap { reason, .. } if reason.live_needs_it()) {
         ctx.identity_budget.waive();
     }
