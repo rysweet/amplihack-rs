@@ -16,7 +16,7 @@ use super::log::{cycle_shown, msg, shown, shown_of};
 use super::observe::{Measurement, Snap, live_name, platform_block_reason};
 use super::overflow::Tag;
 use super::overflow_record::{
-    self, block_spend_limited, note_home_key, note_live, note_move, note_per_token, refuse_key,
+    self, block_decided, note_home_key, note_live, note_move, note_per_token, refuse_key,
     stay_note, target_check,
 };
 use super::pin::{self, Gate as PinGate}; // the switch-hold gate
@@ -242,9 +242,9 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
     let blocked = capacity::spend_blocked(&l, live_name(&first.live), &new_blocks, t);
     let room = Room::live(probed.as_ref(), &live, first.platform_live(), tag, blocked);
     let stay_line = stay_note(&l, tag, live_name(&first.live), next_plan_reset);
-    // Saved before any swap, which reloads the ledger from disk.
-    if block_spend_limited(&mut out, &mut l, &new_blocks, t) {
-        ctx.rs.save_ledger(&l)?;
+    let live_probe = live_name(&first.live).zip(probed.as_ref().map(|(p, _)| p));
+    if block_decided(&mut out, &mut l, &new_blocks, live_probe, t) {
+        ctx.rs.save_ledger(&l)?; // Before any swap, which reloads the ledger.
     }
     let mut swapped = None;
     // Issue #2085: the swap record's time is when the swap finished, not the cycle's `t`,
