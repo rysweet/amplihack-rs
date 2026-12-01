@@ -179,6 +179,35 @@ fn a_replaced_launch_says_which_setting_replaced_it() {
     }
 }
 
+/// Issue #2804: the line names the setting whenever one decided the model,
+/// including when it names the model the tier maps to. There is then no
+/// `requested:` aside, because nothing differs, but the setting is still
+/// named, so a run whose launches all went to one model says why.
+#[test]
+fn a_setting_that_names_the_tiers_own_model_is_still_named() {
+    for set_by in [
+        ModelSetBy::ForceConfig,
+        ModelSetBy::ForceEnv,
+        ModelSetBy::DefaultModelEnv,
+    ] {
+        let mut r = record(1, Tier::Standard, Some("claude-sonnet-5-5"));
+        r.model_set_by = Some(set_by);
+        let lines = model_tier_lines(&[r], &[step("step-07-tests")]);
+        let line = lines
+            .iter()
+            .find(|line| line.contains("step-07-tests"))
+            .expect("the launch has a line");
+        assert!(
+            line.ends_with(&format!(
+                "standard → claude-sonnet-5-5 ({})",
+                set_by.summary_text()
+            )),
+            "{set_by:?}: {line}"
+        );
+        assert!(!line.contains("requested:"), "{set_by:?}: {line}");
+    }
+}
+
 // -------------------------------------------------------------------------
 // Attribution: step ids only when the counts agree
 // -------------------------------------------------------------------------

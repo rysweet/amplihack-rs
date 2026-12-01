@@ -641,6 +641,17 @@ The other two forms are `set by model.force in the user config file` and, on a
 launch that is not a recipe agent step, `set by AMPLIHACK_DEFAULT_MODEL`. The
 record's `model_set_by` field records the same fact.
 
+The `set by` text appears whenever one of those three settings decided the
+model, not only when the model differs from the one the tier maps to. A setting
+that happens to name the tier's own model still chose it, and sent the run's
+other tiers to the same model, so the line names it. Nothing differs, so there
+is no `requested:` aside. With `AMPLIHACK_FORCE_MODEL=claude-sonnet-5-5` the
+same `standard` step reads:
+
+```text
+  step-07-tests: standard → claude-sonnet-5-5 (set by AMPLIHACK_FORCE_MODEL)
+```
+
 The step status line and its `    Output: ` line are untouched, and the section
 follows the `Steps:` block, which is what
 `amplifier-bundle/tools/autodrive_loop.sh` reads with awk. It names at most 50

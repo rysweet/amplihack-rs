@@ -371,6 +371,8 @@ fn describe(record: &Record) -> String {
     // Issue #2804: which setting chose the model, when one did rather than
     // the tier mapping, so a run log says why its launches went where they
     // did instead of leaving it to be guessed from the inherited environment.
+    // Shown even when the setting names the tier's own model and there is no
+    // `requested:` aside: the setting still decided it.
     if let Some(set_by) = record.model_set_by {
         asides.push(set_by.summary_text().to_string());
     }

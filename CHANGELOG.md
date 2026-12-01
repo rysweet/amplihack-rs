@@ -22,7 +22,11 @@ Unreleased changes appear at the top under `[Unreleased]`.
   alone, write `[claude.<tier>]` cells in `model-tiers.toml`.
 - When a setting chooses a launch's model in place of its tier's mapping, the
   `Model tiers:` summary line says which one, for example
-  `(requested: claude-sonnet-5-5; set by AMPLIHACK_FORCE_MODEL)`. Each line of
+  `(requested: claude-sonnet-5-5; set by AMPLIHACK_FORCE_MODEL)`. The
+  `set by …` text appears whenever `model.force`, `AMPLIHACK_FORCE_MODEL` or
+  `AMPLIHACK_DEFAULT_MODEL` decided the model, including when it names the
+  model the tier maps to, which reads `(set by AMPLIHACK_FORCE_MODEL)` with no
+  `requested:` part. Each line of
   `model-tiers.jsonl` has a new field, `model_set_by`: `force_config`,
   `force_env`, `default_model_env` or `null`. An older line without the field
   still reads back.

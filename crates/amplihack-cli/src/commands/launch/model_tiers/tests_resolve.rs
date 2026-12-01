@@ -427,6 +427,33 @@ fn the_record_names_the_setting_that_chose_the_model() {
     assert_eq!(record.model_set_by, None, "the table chose this one");
 }
 
+/// Issue #2804: the setting is recorded whenever it decided the model, not
+/// only when the model differs from the tier's. A setting that names the
+/// model the tier maps to still decided it, and would have sent every other
+/// tier of the run to the same model, so the record says so.
+#[test]
+fn a_setting_that_names_the_tiers_own_model_is_still_recorded() {
+    let table = Table::shipped();
+    let args = argv(&["--model", "fast", "-p"]);
+    for set_by in [ModelSetBy::ForceConfig, ModelSetBy::ForceEnv] {
+        let out = resolve(&Request {
+            force: Some(("claude-haiku-5-5", set_by)),
+            ..request("claude", &args, table)
+        });
+        let record = out.record.expect("a tiered launch records one line");
+        assert_eq!(record.requested_model.as_deref(), Some("claude-haiku-5-5"));
+        assert_eq!(record.effective_model.as_deref(), Some("claude-haiku-5-5"));
+        assert_eq!(record.model_set_by, Some(set_by), "{set_by:?}");
+    }
+    let out = resolve(&Request {
+        default_model: Some("claude-haiku-5-5"),
+        ..request("claude", &args, table)
+    });
+    let record = out.record.expect("a tiered launch records one line");
+    assert_eq!(record.requested_model, record.effective_model);
+    assert_eq!(record.model_set_by, Some(ModelSetBy::DefaultModelEnv));
+}
+
 #[test]
 fn a_forced_model_lands_before_the_end_of_options_marker() {
     // Everything past `--` is the caller's, forwarded verbatim (D9). A pair
