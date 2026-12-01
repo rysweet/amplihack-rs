@@ -209,7 +209,7 @@ model = "claude-opus-5[1m]"
 
 That changes the Claude column only. Codex and Copilot CLI keep their own
 cells; give them a model with a `[codex.<tier>]` or `[copilot.<tier>]` cell as
-in section 2, where a Codex cell names its `effort` alongside the `model`. To
+in section 2, where a Codex cell sets its `effort` alongside the `model`. To
 put every step of one run on one model without editing a file, use
 `AMPLIHACK_FORCE_MODEL` (section 7). It applies on every harness, Codex and
 Copilot CLI included, and replaces a concrete `--model` a recipe pinned as well.

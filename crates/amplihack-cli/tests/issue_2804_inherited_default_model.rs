@@ -14,7 +14,7 @@
 //! Every child starts through `isolated`, which clears the environment, and
 //! each command also removes `AMPLIHACK_DEFAULT_MODEL`,
 //! `AMPLIHACK_FORCE_MODEL` and `ANTHROPIC_MODEL` by name, so only a value a
-//! test sets reaches it. Every path a run reads or writes is under the test's
+//! test sets is passed to it. Every path a run reads or writes is under the test's
 //! own temp dir.
 
 #![cfg(unix)]
@@ -30,7 +30,7 @@ use std::process::{Output, Stdio};
 
 /// The models the shipped `claude` column gives `fast` and `strong`, and
 /// amplihack's built-in default. Written out rather than read from the
-/// crate: these tests are about what reaches a process, so they must fail if
+/// crate: these tests are about what a process receives, so they must fail if
 /// the shipped mapping changes under them.
 const FAST_MODEL: &str = "claude-haiku-5-5";
 const STRONG_MODEL: &str = "claude-opus-5[1m]";

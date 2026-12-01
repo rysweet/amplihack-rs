@@ -179,12 +179,13 @@ fn a_replaced_launch_says_which_setting_replaced_it() {
     }
 }
 
-/// Issue #2804: the line names the setting whenever one decided the model,
-/// including when it names the model the tier maps to. There is then no
-/// `requested:` aside, because nothing differs, but the setting is still
-/// named, so a run whose launches all went to one model says why.
+/// Issue #2804: the line shows the setting whenever one decided the model,
+/// including when the setting is the model the tier maps to. The model then
+/// appears once, with no requested model beside it, because nothing differs,
+/// but the setting is still shown, so a run whose launches all went to one
+/// model says why.
 #[test]
-fn a_setting_that_names_the_tiers_own_model_is_still_named() {
+fn a_setting_equal_to_the_tiers_own_model_is_still_shown() {
     for set_by in [
         ModelSetBy::ForceConfig,
         ModelSetBy::ForceEnv,
@@ -197,14 +198,12 @@ fn a_setting_that_names_the_tiers_own_model_is_still_named() {
             .iter()
             .find(|line| line.contains("step-07-tests"))
             .expect("the launch has a line");
-        assert!(
-            line.ends_with(&format!(
-                "standard → claude-sonnet-5-5 ({})",
-                set_by.summary_text()
-            )),
-            "{set_by:?}: {line}"
+        assert!(line.contains(set_by.summary_text()), "{set_by:?}: {line}");
+        assert_eq!(
+            line.matches("claude-sonnet-5-5").count(),
+            1,
+            "no requested model is shown beside the same model: {set_by:?}: {line}"
         );
-        assert!(!line.contains("requested:"), "{set_by:?}: {line}");
     }
 }
 

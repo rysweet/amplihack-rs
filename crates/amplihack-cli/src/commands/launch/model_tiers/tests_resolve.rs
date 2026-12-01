@@ -428,11 +428,11 @@ fn the_record_names_the_setting_that_chose_the_model() {
 }
 
 /// Issue #2804: the setting is recorded whenever it decided the model, not
-/// only when the model differs from the tier's. A setting that names the
+/// only when the model differs from the tier's. A setting set to the
 /// model the tier maps to still decided it, and would have sent every other
 /// tier of the run to the same model, so the record says so.
 #[test]
-fn a_setting_that_names_the_tiers_own_model_is_still_recorded() {
+fn a_setting_equal_to_the_tiers_own_model_is_still_recorded() {
     let table = Table::shipped();
     let args = argv(&["--model", "fast", "-p"]);
     for set_by in [ModelSetBy::ForceConfig, ModelSetBy::ForceEnv] {

@@ -643,9 +643,9 @@ record's `model_set_by` field records the same fact.
 
 The `set by` text appears whenever one of those three settings decided the
 model, not only when the model differs from the one the tier maps to. A setting
-that happens to name the tier's own model still chose it, and sent the run's
-other tiers to the same model, so the line names it. Nothing differs, so there
-is no `requested:` aside. With `AMPLIHACK_FORCE_MODEL=claude-sonnet-5-5` the
+that happens to be set to the tier's own model still chose it, and sent the
+run's other tiers to the same model, so the line says so. Nothing differs, so
+there is no `requested:` aside. With `AMPLIHACK_FORCE_MODEL=claude-sonnet-5-5` the
 same `standard` step reads:
 
 ```text
@@ -680,7 +680,7 @@ version; `seq`, the launch sequence within the run, from 1; `run_id`, from
 used; `tier`, one of the three words or `null`; `requested_model` and
 `requested_effort`, what the mapping or an override asked for;
 `effective_model` and `effective_effort`, what reached the command line, each
-`null` when it carries none; `fallback`, one of `no_column`, `no_mapping`,
+`null` when it has none; `fallback`, one of `no_column`, `no_mapping`,
 `no_model`, `gateway`, `local_model`, or `null`; and `model_set_by`, the
 setting that chose `effective_model` in place of the mapping: `force_config`
 for `model.force` in your config file, `force_env` for `AMPLIHACK_FORCE_MODEL`,

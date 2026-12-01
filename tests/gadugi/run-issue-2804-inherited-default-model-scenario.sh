@@ -158,7 +158,7 @@ new_case() {
 
 # run_case <dir> [VAR=value ...]: the recipe through amplihack and the pinned
 # runner, from the case's project directory under env -i. Only the variables
-# a case names reach the run, so the shell running this script cannot change
+# a case sets are passed to the run, so the shell running this script cannot change
 # a result.
 run_case() {
   local dir="$1"; shift

@@ -24,7 +24,7 @@ Unreleased changes appear at the top under `[Unreleased]`.
   `Model tiers:` summary line says which one, for example
   `(requested: claude-sonnet-5-5; set by AMPLIHACK_FORCE_MODEL)`. The
   `set by …` text appears whenever `model.force`, `AMPLIHACK_FORCE_MODEL` or
-  `AMPLIHACK_DEFAULT_MODEL` decided the model, including when it names the
+  `AMPLIHACK_DEFAULT_MODEL` decided the model, including when it is set to the
   model the tier maps to, which reads `(set by AMPLIHACK_FORCE_MODEL)` with no
   `requested:` part. Each line of
   `model-tiers.jsonl` has a new field, `model_set_by`: `force_config`,
