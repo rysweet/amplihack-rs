@@ -24,6 +24,9 @@ pub use super::state::{
     parse_position,
 };
 pub use super::swap::{account, guard_held, read_claude_json, recover as recover_auto_switch};
-pub use super::usage::ReadingSource;
 #[cfg(test)]
-pub use super::usage::{ModelWeek, Reading};
+pub use super::usage::ModelWeek;
+pub use super::usage::ReadingSource;
+// Issue #3537: the stored readings a step's block on a plan login is read
+// against (`rotate::step_block::standing_blocks`).
+pub use super::usage::{Reading, Window, plausible};

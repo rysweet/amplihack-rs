@@ -6,7 +6,7 @@
 use super::log::timestamp;
 use super::overflow::Hold;
 use crate::commands::profile::name::ProfileName;
-use crate::commands::recipe::run::limit_patterns::LimitKind;
+use crate::commands::recipe::run::limit_patterns::{LimitKind, LimitModel};
 
 /// After `profile switch` onto API-key profile `name` (issue #1700).
 pub fn switch_platform_note(name: &ProfileName) -> String {
@@ -311,4 +311,43 @@ pub fn block_window_reset(name: &ProfileName, limit: &str) -> String {
 /// room in both its session and its week.
 pub fn block_contradicted(name: &ProfileName) -> String {
     format!("unblock: block on {name} ended; a later reading of it shows room")
+}
+
+/// Issue #3537: a step's block on a plan login ended, because a reading of
+/// that login taken after the block was written shows both its windows below
+/// 100%.
+pub fn block_room_seen(name: &ProfileName) -> String {
+    format!(
+        "unblock: step block on plan login {name} ended; a later reading shows both windows below 100%"
+    )
+}
+
+/// Issue #3537: a limit a step met on a credit login (a login in the
+/// overflow order). No block is written: the rotator's own probe of the
+/// login decides whether it can serve.
+pub fn step_limit_on_credit_login(name: &ProfileName, kind: LimitKind) -> String {
+    format!(
+        "note: login {name} {} not blocked (credit login; its own probe decides)",
+        kind.noun()
+    )
+}
+
+/// Issue #3537: a limit a step met on one model, such as the Fable limit.
+/// No block is written: the login can still serve every other model.
+pub fn step_model_limit(name: &ProfileName, model: LimitModel) -> String {
+    format!(
+        "note: login {name} {} limit not blocked (one model's limit)",
+        model.noun()
+    )
+}
+
+/// Issue #3538: the end of a `per-token` or hold line naming the plan logins
+/// whose probe failed and that a stored reading counted full; empty when
+/// there are none.
+pub fn counted_full<'a>(names: impl IntoIterator<Item = &'a ProfileName>) -> String {
+    let names: Vec<&str> = names.into_iter().map(ProfileName::as_str).collect();
+    if names.is_empty() {
+        return String::new();
+    }
+    format!("; counted full from a stored reading: {}", names.join(", "))
 }

@@ -19,13 +19,11 @@ use super::super::cycle::{Ctx, CycleOutcome, MeasureFn, Mode, run_cycle};
 use super::super::decide::{Decision, Probed, Reading, Win, Windows};
 use super::super::observe::{Measurement, Snap, decide_measured, live_name};
 use super::super::overflow_blocks;
-use super::super::step_block::note_limit_block;
 use super::super::swap::{Source, swap};
 use super::super::tests_issue_1804_cycle::{CREDITS, CREDS, Fx, WORK, fx_credits, n};
 use super::super::tests_swap::{ino_at, login, private};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
-use crate::commands::recipe::run::limit_patterns::LimitKind;
 use std::sync::Mutex;
 
 /// Tier 1 of the overflow order.
@@ -171,8 +169,10 @@ fn live_login(f: &Fx, name: &str) -> Option<u64> {
 #[test]
 fn a_credit_login_declined_for_spend_moves_to_tier_2_and_is_listed_as_blocked() {
     let (f, mut c) = tier1_live(&format!("{TIER1}:1,{CREDITS}:2"));
-    // The record a session declined for spend leaves, by the existing writer.
-    note_limit_block(&f.root, &n(TIER1), now(), None, LimitKind::Spend);
+    // The record a session declined for spend left before issue #3537,
+    // which stops a step writing one on a credit login: seeded as the step's
+    // writer stored it, a spend block until the month's end.
+    seed_step_block(&f, TIER1);
     assert!(listed(&f, TIER1).is_some(), "the spend limit is recorded");
     let tier2 = live_login(&f, CREDITS);
     let (got, log) = run(&f, &mut c, tier1_below);
@@ -224,4 +224,18 @@ fn a_credit_login_below_a_full_session_window_and_not_declined_stays() {
     assert_eq!(got, CycleOutcome::Stayed, "{log:?}");
     assert_eq!(f.home_login(), tier1, "tier 1 stays live: {log:?}");
     assert_eq!(listed(&f, TIER1), None, "tier 1 is not blocked");
+}
+
+/// A spend block on `who` as a step's writer stored one before issue #3537:
+/// stating its kind, from now until the month's end.
+#[cfg(target_os = "linux")]
+fn seed_step_block(f: &Fx, who: &str) {
+    use super::super::ledger::OverflowBlock;
+    let mut l = f.rs.load_ledger().unwrap().unwrap();
+    let block = OverflowBlock {
+        kind: Some("spend_limit".into()),
+        ..OverflowBlock::spend_limit(now())
+    };
+    l.overflow_blocked.insert(who.into(), block);
+    f.rs.save_ledger(&l).unwrap();
 }

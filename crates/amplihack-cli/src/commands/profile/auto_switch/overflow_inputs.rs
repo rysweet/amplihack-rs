@@ -8,6 +8,12 @@
 //! unknown), a running rotator without a usable record, or an invalid
 //! variable means no overflow profile is chosen.
 //!
+//! Issue #3537: a step's block on a plan login that the login's stored
+//! reading in `usage.json`, taken after the block, shows has room in both
+//! windows is not in the blocked list (`step_block::standing_blocks`). The
+//! rotate ledger is not rewritten: the rotator's next cycle removes it, or
+//! it lapses at its end.
+//!
 //! Issue #1700: the order is the rotator's (`overflow::tiers_of`): the credit
 //! profiles, then the first API-key profile, whose block counts as one of
 //! the spend blocks. A corrupt `.auto-switch` gives no order at all.
@@ -27,6 +33,7 @@ use crate::commands::profile::kind::{self, Ctx, Resolved};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::{self, Gate};
 use crate::commands::profile::rotate::ledger::RotateState;
+use crate::commands::profile::rotate::step_block::standing_blocks;
 use crate::commands::profile::rotate::{self, CheckNote};
 use crate::commands::profile::store::ProfileStore;
 use crate::commands::profile::usage_cmd;
@@ -282,9 +289,12 @@ impl OverflowInputs {
         }
         match rotate::ledger::RotateState::new(root).load_ledger() {
             Ok(l) => {
+                // Issue #3537: a step's block on a plan login that the
+                // login's stored reading shows has ended is left out.
+                let others = || Some(order.iter().chain(&not_plan).cloned().collect());
                 let mut blocked: Vec<String> = l
                     .as_ref()
-                    .map(|l| rotate::ledger::active_blocks(l, now).into_keys().collect())
+                    .map(|l| standing_blocks(root, l, others, now).into_keys().collect())
                     .unwrap_or_default();
                 if let Some(p) = &platform
                     && l.as_ref()

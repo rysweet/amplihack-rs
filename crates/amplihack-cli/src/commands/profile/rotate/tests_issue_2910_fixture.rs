@@ -4,7 +4,8 @@
 //! The swap, journal, ledger and log are the real ones, under a temporary HOME
 //! and profile root (`tests_swap::env()`: `work` live, `spare` stored, plus the
 //! stored profiles a test adds). Probing is stubbed with `Ctx::measure`; the
-//! stub builds the cycle's `Extra` (labels and last good readings) the way
+//! stub builds the cycle's `Extra` (labels, last good readings and, issue
+//! #3538, the stored readings that count a login full) the way
 //! `measure_and_decide` does and then runs the real decision, `decide_with`.
 //! The confirmation repeats the fixture values unless a test supplies its
 //! own confirmation hook. Nothing here reads a
@@ -99,7 +100,7 @@ pub(in crate::commands::profile::rotate) fn stub(
         .collect();
     let probes = probes_for(snap, &table);
     let labels = sc.labels.iter().map(|(who, l)| (name(who), *l)).collect();
-    let extra = Extra::for_cycle(
+    let mut extra = Extra::for_cycle(
         ctx.store.root(),
         labels,
         ctx.stored.times(at),
@@ -107,6 +108,14 @@ pub(in crate::commands::profile::rotate) fn stub(
         snap.measured_live(),
         at,
     );
+    // Issue #3538: the stored readings of the plan logins whose probe failed.
+    let (root, overflow, live) = (
+        ctx.store.root(),
+        snap.decision_overflow(),
+        snap.measured_live(),
+    );
+    let kept = |n: &ProfileName| ctx.stored.kept(n);
+    extra.full = super::stored_full::for_cycle(root, &probes, &overflow, live, kept, at);
     decide_with(
         ctx,
         snap,

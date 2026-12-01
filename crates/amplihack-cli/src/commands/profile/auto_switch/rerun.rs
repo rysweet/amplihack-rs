@@ -731,6 +731,11 @@ pub(crate) fn run(switch: Option<Switch<'_>>, mut waiter: Waiter) -> Result<Opti
             // and the rotator's own target choice already leave the blocked
             // login out, with no second mechanism.
             //
+            // Issue #3537: a limit met on a credit login (one in the
+            // overflow order) and a limit on one model write no block; the
+            // emitter logs them. A plan login's step block ends once a
+            // reading taken after it shows both windows below 100%.
+            //
             // Issue #3277: the login is the one whose credentials were
             // refused, read when the attempt ended (`refused_profile`). A
             // `$HOME/.claude` step whose login cannot be told writes nothing.
@@ -745,9 +750,15 @@ pub(crate) fn run(switch: Option<Switch<'_>>, mut waiter: Waiter) -> Result<Opti
                 let at = fsx::now();
                 let until = reset.map(|r| at.saturating_add(r.saturating_sub(now)));
                 match waiter.refused_profile(profile.as_ref(), at) {
-                    Some(Ok(login)) => {
-                        rotate::step_block::note_limit_block(root, &login, at, until, kind);
-                    }
+                    // Issue #3537: a limit on one model, such as the Fable
+                    // limit, is not the login's: it is logged and blocks
+                    // nothing.
+                    Some(Ok(login)) => match lim.model {
+                        Some(model) => {
+                            rotate::step_block::note_model_limit(root, &login, at, model)
+                        }
+                        None => rotate::step_block::note_limit_block(root, &login, at, until, kind),
+                    },
                     Some(Err(began)) => {
                         rotate::step_block::note_unattributed(root, &began, at, kind);
                     }

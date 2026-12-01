@@ -33,6 +33,17 @@
 //! the reason is `live login unknown`, because a block on the wrong login
 //! keeps a login with room out of rotation while the full one stays live.
 //!
+//! Issue #3537: two limits write no block. A limit met on a credit login (a
+//! login in the overflow order that is not an API-key profile,
+//! [`credit::is_credit_login`]) is the rotator's own probe's to judge: it
+//! already blocks such a login on a spend-limit reading, and a full window is
+//! its normal state while it serves overflow. A limit on one model, such as
+//! the Fable limit ([`note_model_limit`]), leaves the login free for every
+//! other model. Each gives one line, on stderr and in the rotate log. A
+//! step's block on a plan login ends once a reading taken after its `at`
+//! shows both windows below 100% (`spend_blocks::window_reset`), and the
+//! auto-switch readers read it the same way ([`standing_blocks`]).
+//!
 //! This is data the rotator reads, not a gate. [`note_limit_block`] returns
 //! `()` so that no caller can branch on the outcome: whatever happens here,
 //! the step goes on to plan its wait exactly as it would have. Every failure
@@ -43,6 +54,9 @@
 //! 0. **The ledger exists.** A step never creates the rotator's state, and a
 //!    host with no rotator says nothing at all. It is asked before the reset
 //!    is resolved, so an unresolvable reset on such a host is silent too.
+//!    Then, issue #3537: a credit login writes nothing, with one line. It is
+//!    asked before the reset, so a credit login's message that states none
+//!    gets that line and not the no-reset one.
 //! 1. **The reset resolves** ([`resolved_until`]). A spend limit that states
 //!    none falls back to the monthly reset the rotator already assumes; any
 //!    other kind with no stated reset writes nothing, because a block with
@@ -75,15 +89,15 @@
 
 use super::control::CLEAR_LOCK_WAIT;
 use super::ledger::{
-    MAX_BLOCKS, OverflowBlock, RotateLedger, RotateState, SPEND_LIMIT, active_blocks, prune_blocks,
-    spend_reset,
+    MAX_BLOCKS, OverflowBlock, RotateLedger, RotateState, SPEND_LIMIT, prune_blocks, spend_reset,
 };
 use super::log::msg;
 use super::spend_blocks::{CREDIT_LIMIT, SESSION_LIMIT, WEEK_LIMIT, valid_span};
 use crate::commands::profile::auto_switch::kit::{State, exists};
 use crate::commands::profile::limit_wait::plan::window;
 use crate::commands::profile::name::ProfileName;
-use crate::commands::recipe::run::limit_patterns::LimitKind;
+use crate::commands::profile::usage_cmd::home_dir;
+use crate::commands::recipe::run::limit_patterns::{LimitKind, LimitModel};
 use std::path::Path;
 
 /// Issue #3515: the block a step could not store because the rotator held
@@ -96,6 +110,15 @@ pub(super) mod handoff;
 #[path = "step_attribution.rs"]
 mod attribution;
 pub use attribution::{note_unattributed, refused_login};
+
+/// Issue #3537: credit logins, on which a step writes no block.
+#[path = "step_credit.rs"]
+pub(super) mod credit;
+
+/// Issue #3537: the blocks the auto-switch readers act on.
+#[path = "step_room.rs"]
+mod room;
+pub(crate) use room::standing_blocks;
 
 /// Why a block was not stored. A closed set of fixed strings: the ALERT
 /// lines interpolate one of these, a parsed [`ProfileName`], a
@@ -134,6 +157,10 @@ pub fn note_limit_block(
     if !exists(&rs.ledger) {
         return;
     }
+    // Issue #3537: a credit login's own probe decides whether it can serve.
+    if credit::is_credit_login(root, home_dir().as_deref(), login) {
+        return report(&rs, at, &msg::step_limit_on_credit_login(login, kind));
+    }
     let until = match resolved_until(until, at, kind)
         .ok_or(NO_RESET)
         .and_then(|until| bounded(at, until, kind))
@@ -161,6 +188,17 @@ pub fn note_limit_block(
     }
 }
 
+/// Issue #3537: a limit a step met on one model, `model`, such as the Fable
+/// limit. It writes no block: the login can still serve every other model.
+/// One line on stderr and in the rotate log names the model, and a host with
+/// no rotate ledger says nothing, as [`note_limit_block`] does.
+pub fn note_model_limit(root: &Path, login: &ProfileName, at: i64, model: LimitModel) {
+    let rs = RotateState::new(root);
+    if exists(&rs.ledger) {
+        report(&rs, at, &msg::step_model_limit(login, model));
+    }
+}
+
 /// The earliest end after `now` of a block the rotate ledger under `root`
 /// records on one of `logins`, and that login (issue #2967).
 ///
@@ -175,6 +213,10 @@ pub fn note_limit_block(
 /// run on, where no block is recorded, and when no such block stands. A
 /// ledger that cannot be read also gives `None`, and the step says so on
 /// stderr.
+///
+/// Issue #3537: a step's block on a plan login that the login's stored
+/// reading shows has ended does not stand ([`standing_blocks`]), so it never
+/// times a wait the selection would not wait for.
 pub fn earliest_end<'a>(root: &Path, logins: &[&'a str], now: i64) -> Option<(&'a str, i64)> {
     let ledger = match RotateState::new(root).load_ledger() {
         Ok(l) => l?,
@@ -186,7 +228,8 @@ pub fn earliest_end<'a>(root: &Path, logins: &[&'a str], now: i64) -> Option<(&'
             return None;
         }
     };
-    let blocks = active_blocks(&ledger, now);
+    let not_plan = || credit::not_plan(root, home_dir().as_deref());
+    let blocks = standing_blocks(root, &ledger, not_plan, now);
     logins
         .iter()
         .filter_map(|login| blocks.get(*login).map(|b| (*login, b.until)))

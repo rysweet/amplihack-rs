@@ -19,16 +19,15 @@
 
 use super::super::cycle::{Ctx, CycleOutcome, MeasureFn, Mode, run_cycle};
 use super::super::decide::{Decision, Probed, Reading, Reason, Win, Windows};
+use super::super::ledger::OverflowBlock;
 use super::super::measure::ProbeLabel;
 use super::super::observe::{Measurement, Snap, decide_measured, live_name};
-use super::super::step_block::note_limit_block;
 use super::super::swap::{Source, swap};
 use super::super::tests_issue_1804_cycle::{CREDITS, CREDS, Fx, WORK, fx_credits, n};
 use super::super::tests_swap::{ino_at, login, private};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
-use crate::commands::recipe::run::limit_patterns::LimitKind;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -221,8 +220,10 @@ fn kept(m: &Mutex<Option<Decision>>) -> Option<Decision> {
 #[test]
 fn a_blocked_live_credit_login_moves_to_the_next_tier_with_the_allowance_spent() {
     let (f, mut c) = tier1_live();
-    // The record a session declined for spend leaves, by the existing writer.
-    note_limit_block(&f.root, &n(TIER1), now(), None, LimitKind::Spend);
+    // The record a session declined for spend left before issue #3537,
+    // which stops a step writing one on a credit login: seeded as the step's
+    // writer stored it, a spend block until the month's end.
+    seed_step_block(&f, TIER1);
     let tier2 = login_of(&f, CREDITS);
     let (got, log) = run(&f, &mut c, tier1_blocked);
     assert_eq!(
@@ -271,4 +272,16 @@ fn an_upgrade_in_the_same_state_still_waits_for_the_allowance() {
         "{got:?}: {log:?}"
     );
     assert_eq!(f.home_login(), Some(f.live), "work stays live: {log:?}");
+}
+
+/// A spend block on `who` as a step's writer stored one before issue #3537:
+/// stating its kind, from now until the month's end.
+fn seed_step_block(f: &Fx, who: &str) {
+    let mut l = f.rs.load_ledger().unwrap().unwrap();
+    let block = OverflowBlock {
+        kind: Some("spend_limit".into()),
+        ..OverflowBlock::spend_limit(now())
+    };
+    l.overflow_blocked.insert(who.into(), block);
+    f.rs.save_ledger(&l).unwrap();
 }

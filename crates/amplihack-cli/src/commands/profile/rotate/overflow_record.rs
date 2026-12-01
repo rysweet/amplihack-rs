@@ -4,7 +4,7 @@
 
 use super::alert::{alert_key, should_alert};
 use super::cycle::Ctx;
-use super::decide::{Probed, Reading};
+use super::decide::{Probed, Reading, Windows};
 use super::identify::LiveId;
 use super::key_check;
 use super::ledger::{
@@ -19,6 +19,7 @@ use super::spend_blocks::{BlockCause, planned_block};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{Rotated, capacity_from_rotation, now};
 use crate::commands::profile::name::ProfileName;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// Stores a spend block for each of `names` that has no active one, with
@@ -160,21 +161,23 @@ pub fn refuse_key(out: &mut Sink, l: &mut RotateLedger, to: &ProfileName, why: &
 /// The reason line for a move onto per-token profile `to`, written before
 /// the swap line, whatever the tag: a move off the API key onto a credit
 /// profile is `Tag::Out` and still bills per token. Nothing for any other
-/// move. The tuple is the earliest plan reset and how many plan logins the
-/// cycle could not measure.
+/// move. The tuple is the earliest plan reset, how many plan logins the
+/// cycle could not measure, and the plan logins a stored reading counted
+/// full (issue #3538), which the line names.
 pub fn note_per_token(
     out: &mut Sink,
     snap: &Snap,
     tag: Option<Tag>,
     to: &ProfileName,
-    (next_plan_reset, unmeasured): (Option<i64>, usize),
+    (next_plan_reset, unmeasured, full): (Option<i64>, usize, &BTreeMap<ProfileName, Windows>),
     check: CheckNote,
 ) {
     let Some(e) = snap.overflow.iter().find(|e| &e.name == to) else {
         return;
     };
     let line = if tag == Some(Tag::In) {
-        msg::per_token_reason(to, e.tier, next_plan_reset, unmeasured, check)
+        let line = msg::per_token_reason(to, e.tier, next_plan_reset, unmeasured, check);
+        format!("{line}{}", msg::counted_full(full.keys()))
     } else {
         msg::per_token_off_key(to, e.tier, check)
     };

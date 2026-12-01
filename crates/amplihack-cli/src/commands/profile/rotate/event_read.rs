@@ -46,8 +46,8 @@
 //! by a cycle that reads every login: their readings never enter a decision,
 //! and the read is only for the token refresh it may make.
 
-use super::super::decide::target_seen::Extra;
-use super::super::decide::{Probed, Win};
+use super::super::decide::target_seen::{Extra, stored_full};
+use super::super::decide::{Probed, Win, Windows};
 use super::super::fresh::read_at;
 use super::super::identify::{LiveId, Skip};
 use super::super::log::wake_msg;
@@ -99,6 +99,11 @@ impl Stored {
                 self.0.insert(name.clone(), (at, p.clone()));
             }
         }
+    }
+
+    /// Issue #3538: the reading kept for `name`, with when it was taken.
+    pub fn kept(&self, name: &ProfileName) -> Option<(i64, Windows)> {
+        self.0.get(name).map(|(at, p)| (*at, p.windows.clone()))
     }
 
     /// When each kept reading was taken, leaving out any dated after `now`
@@ -223,6 +228,17 @@ pub fn measure_and_decide(ctx: &Ctx, snap: &Snap) -> Result<Measurement, Profile
         measured_at,
     );
     extra.live_label = live_label;
+    // Issue #3538: the stored readings of the plan logins whose probe failed.
+    let kept = |n: &ProfileName| ctx.stored.kept(n);
+    let (root, overflow) = (ctx.store.root(), snap.decision_overflow());
+    extra.full = stored_full::for_cycle(
+        root,
+        &probes,
+        &overflow,
+        snap.measured_live(),
+        kept,
+        measured_at,
+    );
     let mut m = decide_with(ctx, snap, probe, probes, measured_at, &extra)?;
     // Written after the cycle line, before the freshness gate's lines.
     m.fresh_lines.extend(line);

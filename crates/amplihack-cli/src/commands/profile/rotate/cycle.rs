@@ -315,7 +315,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
             if first.live_excluded {
                 out.emit(now(), &msg::excluded_moving_off(&from));
             }
-            let seen = (next_plan_reset, unknown_plan.len());
+            let seen = (next_plan_reset, unknown_plan.len(), &saw.extra.full);
             note_per_token(&mut out, &first, tag, &to, seen, check);
             let shown = shown_of(&others_shown, &to);
             let line = target_msg::swap_line(&saw, &from, &to, &live_shown, shown, reason);
