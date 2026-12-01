@@ -121,7 +121,10 @@ Several amplihack versions can be installed on one machine at once. A binary old
 install stamp would write an older block over a newer one, so the launch
 repair, the rotator heal and the launch settings file are all skipped when the
 running binary is older. Doctor still reports the drift, and
-`amplihack install` from the current release fixes it.
+`amplihack install` from the current release fixes it. A Claude step with
+extra command hooks is the one case where an older binary writes a settings
+file: the launch's own file, which no other process reads, with the hooks
+binary of the step's own release.
 
 ### A settings source outside the user file
 

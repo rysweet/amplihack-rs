@@ -53,10 +53,17 @@ fn hooks_override_or_sibling() -> Result<Option<PathBuf>> {
         }
         bail!("AMPLIHACK_AMPLIHACK_HOOKS_BINARY_PATH is set to {p:?} but that path does not exist");
     }
-    Ok(std::env::current_exe()
+    Ok(sibling_hooks_binary())
+}
+
+/// The executable `amplihack-hooks` in the directory of the running
+/// executable, which belongs to the same release as this binary. No override,
+/// `PATH` or user bin directory is consulted.
+pub(crate) fn sibling_hooks_binary() -> Option<PathBuf> {
+    std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|dir| dir.join(HOOKS_BIN)))
-        .filter(|candidate| is_executable(candidate)))
+        .filter(|candidate| is_executable(candidate))
 }
 
 /// Validate that a binary path contains no shell metacharacters that could cause

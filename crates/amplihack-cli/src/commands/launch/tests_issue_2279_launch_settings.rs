@@ -465,8 +465,9 @@ fn without_extra_hooks_a_skip_stays_a_skip() {
     ));
 }
 
+// #3547: a run started before an install keeps its extra hooks.
 #[test]
-fn a_newer_stamp_with_extra_hooks_aborts_through_prepare_with() {
+fn a_newer_stamp_with_extra_hooks_writes_only_the_scoped_file() {
     let home = private_home();
     let file = extra_file(serde_json::json!({"hooks": {"SessionStart": [
         {"hooks": [{"type": "command", "command": "fixture-hook"}]}
@@ -476,11 +477,40 @@ fn a_newer_stamp_with_extra_hooks_aborts_through_prepare_with() {
     let t = target();
     let mut i = inputs(home.path(), &args, &t, Some(&extra));
     i.newer_stamp = true;
+    let Inject::Scoped(scoped) = prepare_with(&i) else {
+        panic!("expected a scoped file");
+    };
+    let v: Value = serde_json::from_slice(&fs::read(&scoped).unwrap()).unwrap();
+    let commands: Vec<&str> = v["hooks"]["SessionStart"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|group| group["hooks"].as_array().unwrap())
+        .filter_map(|hook| hook["command"].as_str())
+        .collect();
+    assert!(commands.iter().any(|c| c.contains(t.bin.to_str().unwrap())));
+    assert_eq!(commands.last(), Some(&"fixture-hook"));
+    assert!(!home.path().join(LAUNCH_FILE).exists());
+}
+
+#[test]
+fn a_newer_stamp_with_extra_hooks_and_no_hooks_binary_aborts() {
+    let home = private_home();
+    let file = extra_file(serde_json::json!({"hooks": {"SessionStart": [
+        {"hooks": [{"type": "command", "command": "fixture-hook"}]}
+    ]}}));
+    let extra = load_extra_hooks(file.path()).unwrap();
+    let args = args(&[]);
+    let t = target();
+    let mut i = inputs(home.path(), &args, &t, Some(&extra));
+    i.newer_stamp = true;
+    i.target = None;
     let skip = prepare_with(&i);
     assert!(matches!(
         super::hook_settings::settle_skip(skip, Some(&extra)),
         Inject::Error(_)
     ));
+    assert!(!home.path().join("runtime").exists());
 }
 
 #[test]

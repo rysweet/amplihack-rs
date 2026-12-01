@@ -86,6 +86,9 @@ mod issue_3162_copilot_stdin_launcher;
 mod issue_3435_running_step_guidance;
 #[path = "issue_3457_extra_launch_hooks.rs"]
 mod issue_3457_extra_launch_hooks;
+// #3547: an install does not stop runs in progress that set extra hooks.
+#[path = "issue_3547_install_keeps_runs.rs"]
+mod issue_3547_install_keeps_runs;
 // #3129 PR 2: the build goal loop and the old tools it keeps alive.
 #[path = "issue_3129_build_loop/mod.rs"]
 mod issue_3129_build_loop;

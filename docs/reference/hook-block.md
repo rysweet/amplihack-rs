@@ -314,6 +314,13 @@ Claude Code runs a handler once when the same handler is defined in more than
 one settings file (<https://code.claude.com/docs/en/hooks>), so the session
 runs each amplihack hook once.
 
+The exception is a Claude step with extra command hooks whose `amplihack` is
+older than the install stamp (see
+[Extra command hooks for agent steps](#extra-command-hooks-for-agent-steps)).
+Its launch file names the `amplihack-hooks` of the step's own release, and the
+home file names the installed one. The commands differ, so that session runs
+each amplihack hook twice, once from each release.
+
 ### Extra command hooks for agent steps
 
 Set `AMPLIHACK_EXTRA_HOOKS_FILE` to the path of a Claude Code settings file
@@ -345,6 +352,17 @@ If the merged file is larger than the 2 MiB Claude Code accepts, the launch
 stops with an error that names the extra hooks file and the reason. No hook is
 dropped silently. With the setting unset, launches use the shared settings
 file and behave as they did before.
+
+A recipe run keeps the `amplihack` it started with, so after a newer install
+its binary is older than the install stamp. Its Claude steps still apply the
+extra hooks. The launch writes only its own settings file, and amplihack's
+hooks in that file run the `amplihack-hooks` in the same directory as the
+running `amplihack`, which belongs to the same release. Neither
+`AMPLIHACK_AMPLIHACK_HOOKS_BINARY_PATH` nor the deployed `amplihack-hooks` is
+used. The shared launch settings file, the user's Claude settings and profile
+seeding are left to the installed release. If that directory has no
+executable `amplihack-hooks`, the launch stops with an error that names the
+extra hooks file.
 
 The `if` field is supported on `PreToolUse`, `PostToolUse`,
 `PostToolUseFailure`, `PermissionRequest`, `PermissionDenied`, and
@@ -381,7 +399,7 @@ continues without `--settings`.
 | The agent binary is not `claude`                                             | Nothing written                                  |
 | The LiteLLM proxy or safe mode is in use (it passes `--setting-sources ""`)  | Nothing written                                  |
 | You passed `--settings <x>` or `--settings=<x>` and supplied no extra hooks | One notice line; the home-file repair still runs |
-| The running binary is older than the install stamp                           | Nothing written                                  |
+| The running binary is older than the install stamp                           | Nothing written, unless extra command hooks are configured: then only the launch's own file, with the running release's `amplihack-hooks` |
 | No `amplihack-hooks` binary is found, or its path contains unsafe characters | Nothing written                                  |
 | The resolved runtime home is not owned by you, or is writable by group or others     | Nothing written                                  |
 | `runtime/` is a symlink, is not owned by you, or cannot be made `0700`       | Nothing written                                  |
@@ -514,6 +532,8 @@ pub(crate) struct HookTarget { pub bin: PathBuf, pub limit_resume: bool }
 
 /// None when no hooks binary is found or its path has unsafe characters.
 pub(crate) fn hook_target() -> Option<HookTarget>;
+/// The `amplihack-hooks` beside the running executable; None as above.
+pub(crate) fn running_release_hook_target() -> Option<HookTarget>;
 
 pub(crate) fn block(t: &HookTarget) -> serde_json::Value;
 pub(crate) fn merge(settings: &mut Value, t: &HookTarget) -> Merge;   // Changed | Unchanged
