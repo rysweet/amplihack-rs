@@ -280,6 +280,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         .filter(|_| !on_overflow && live_blocked)
         .and_then(active_block);
     seen.may_cross = may_cross;
+    seen.passed = verdict.passed; // Issue #3558: read again by the gate.
     if decision == Decision::Alert {
         // Why no move: on the logins the rotator may move to (plan logins it
         // may reach by organisation, a blocked one with no room), and on the

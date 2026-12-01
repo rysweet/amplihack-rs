@@ -479,6 +479,7 @@ fn verdict(decision: Decision) -> Verdict {
         new_blocks: Vec::new(),
         next_plan_reset: None,
         unknown_plan: vec![n("busy")],
+        passed: Vec::new(),
         key_held: Vec::new(),
         overflow_held: Vec::new(),
     }

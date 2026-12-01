@@ -17,6 +17,10 @@
 //!   more than `overflow_wait` away (unknown only with `--overflow-unknown-reset
 //!   1`). A move `decide` makes onto a login at or above `--session-at` gives
 //!   way to a credit tier. Auto-switch decides in this order, with its own room.
+//! - Issue #3558: a plan login whose stored reset has passed is unknown, not
+//!   capacity within the wait. Its reset is left out of the earliest plan
+//!   reset, and the verdict names it ([`Verdict::passed`]) when a per-token
+//!   move waits on it, so the cycle reads it again before it settles.
 //! - The overflow profile chosen is the first usable one by tier, then by
 //!   file order within a tier.
 //! - Off overflow as soon as a plan login is room, the first of the one
@@ -64,32 +68,6 @@ use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::{OverflowEntry, PLATFORM_TIER};
 use std::collections::BTreeMap;
 
-/// What a cycle records about overflow in `last_cycle.overflow`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Tag {
-    /// Moved onto an overflow profile.
-    In,
-    /// Moved off an overflow profile.
-    Out,
-    /// Stayed on an overflow profile.
-    On,
-}
-
-impl Tag {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::In => "in",
-            Self::Out => "out",
-            Self::On => "on",
-        }
-    }
-
-    /// The live login runs on an overflow profile after this cycle.
-    pub fn on_overflow(tag: Option<Self>) -> bool {
-        matches!(tag, Some(Self::In | Self::On))
-    }
-}
-
 pub struct OverflowInput<'a> {
     pub settings: &'a Settings,
     /// The profile live in `~/.claude`; `None` when no profile owns it.
@@ -116,47 +94,19 @@ pub struct OverflowInput<'a> {
     pub now: i64,
 }
 
-/// Why a plan login keeps a marked overflow profile unused.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Hold {
-    /// It is a usable target now (`target::fit` accepts it).
-    Target,
-    /// It regains capacity within `--overflow-wait`.
-    ResetsInWait,
-    /// Its state is unknown: skipped, failed its probe or unreadable.
-    NotMeasured,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Verdict {
-    pub decision: Decision,
-    pub tag: Option<Tag>,
-    /// Overflow profiles that reported a spend limit and have no active
-    /// block yet: each is blocked, with one ALERT, by the cycle.
-    pub new_blocks: Vec<ProfileName>,
-    /// The earliest plan reset, for the `overflow:` log lines; `None` when
-    /// unknown or when the verdict does not use overflow.
-    pub next_plan_reset: Option<i64>,
-    /// Plan logins of unknown state: unmeasured, probe failed or refused.
-    pub unknown_plan: Vec<ProfileName>,
-    /// [`Self::unknown_plan`] when they alone kept work off the API key, for
-    /// the ALERT; otherwise empty.
-    pub key_held: Vec<ProfileName>,
-    /// The plan logins that keep a usable marked overflow profile unused
-    /// this cycle, each with its reason; empty when none does.
-    pub overflow_held: Vec<(ProfileName, Hold)>,
-}
-
 #[path = "overflow_blocked.rs"]
 mod blocked_room;
 #[path = "overflow_capacity.rs"]
 mod capacity;
 #[path = "overflow_near.rs"]
 mod near;
+#[path = "overflow_verdict.rs"]
+mod verdict;
 use blocked_room::{active, no_room, session_full, unblocked};
 #[cfg(test)]
 pub use capacity::regains;
 pub use capacity::{earliest_plan_reset, gate};
+pub use verdict::{Hold, Tag, Verdict};
 
 #[cfg(test)]
 pub fn decide_overflow(i: &OverflowInput<'_>) -> Verdict {
@@ -265,6 +215,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         .filter(|n| !is_overflow(n))
         .cloned()
         .collect();
+    let passed = capacity::passed(s, &plan, i.now);
     let unknown_plan: Vec<ProfileName> = unblocked(i.unmeasured_plan, i.blocks, i.now)
         .cloned()
         .chain(
@@ -273,6 +224,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
                 .map(|c| c.name.clone()),
         )
         .chain(declined.iter().cloned())
+        .chain(passed.iter().cloned()) // Issue #3558: no reading of its room now.
         .collect();
     // The plan logins that hold a usable marked overflow profile back.
     let overflow_held = if live_over || next_in(false).is_none() {
@@ -286,8 +238,15 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         new_blocks: new_blocks.clone(),
         next_plan_reset,
         unknown_plan: unknown_plan.clone(),
+        passed: Vec::new(),
         key_held: Vec::new(),
         overflow_held: overflow_held.clone(),
+    };
+    // Issue #3558: `v` naming the passed logins for the cycle to read again,
+    // when a usable marked overflow profile waits on them.
+    let reread = |v: Verdict| Verdict {
+        passed: next_in(false).map_or_else(Vec::new, |_| passed.clone()),
+        ..v
     };
     // The next per-token profile; the API key only with every plan login known
     // and, issue #3538, none `near` (eligible, at or above `--session-at`).
@@ -336,11 +295,15 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         // plan profile skipped as `directory refused` might have capacity,
         // so it holds every per-token move (issue #1698). A login that read
         // `not_logged_in`, `unparsed`, `spend_limit`, or `ok` with no week
-        // figure does not.
-        let held = plan.iter().any(|c| c.unknown) || !declined.is_empty();
+        // figure does not. Issue #3558: nor is a login whose stored reset has
+        // passed known, the live one included; the cycle reads the others again.
+        let held = plan.iter().any(|c| c.unknown)
+            || !declined.is_empty()
+            || !passed.is_empty()
+            || capacity::reset_passed(s, &live.reading, &live.windows, i.now);
         let pool = std::iter::once((&live.reading, &live.windows))
             .chain(plan.iter().map(|c| (&c.reading, &c.windows)));
-        let earliest = earliest_plan_reset(s, pool);
+        let earliest = earliest_plan_reset(s, pool, i.now);
         if !held
             && gate.far(earliest, i.now)
             && let Some(to) = next_paid(rooms.near)
@@ -348,9 +311,9 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
             return verdict(swap(to, Reason::OverflowIn), Some(Tag::In), earliest);
         }
         if rooms.near {
-            return verdict(d, None, None); // It holds the API key.
+            return reread(verdict(d, None, None)); // It holds the API key.
         }
-        return no_move(d, earliest);
+        return reread(no_move(d, earliest));
     }
 
     // On overflow: leave for the best plan login that is room (issue #2910:
@@ -365,7 +328,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
     let out = |o| verdict(o, Some(Tag::Out), None);
     let near_out = near::last_way_off(s, &targets);
     let last = |d| near_out.clone().map_or(d, out);
-    let earliest = earliest_plan_reset(s, plan.iter().map(|c| (&c.reading, &c.windows)));
+    let earliest = earliest_plan_reset(s, plan.iter().map(|c| (&c.reading, &c.windows)), i.now);
     if live_platform {
         // On the API key: credits cost less, so a usable credit profile is a
         // way off, at once, and else `last`. Blocked, with nowhere to go, an
@@ -384,9 +347,13 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         if gate.far(earliest, i.now)
             && let Some(to) = next_paid(near_out.is_some())
         {
-            return verdict(swap(to, Reason::OverflowIn), Some(Tag::In), earliest);
+            return reread(verdict(
+                swap(to, Reason::OverflowIn),
+                Some(Tag::In),
+                earliest,
+            ));
         }
-        return last(no_move(Decision::Alert, earliest));
+        return reread(last(no_move(Decision::Alert, earliest)));
     }
     // A failed live probe: the failed-probe rules with plan candidates as
     // the only targets (`damp` then applies); otherwise stay on overflow.

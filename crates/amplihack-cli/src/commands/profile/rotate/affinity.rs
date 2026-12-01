@@ -87,10 +87,24 @@ pub(in super::super) fn decide(
             }
         })
         .collect();
-    let allowed: Vec<ProfileName> = affinity_pool::pool(snap.source_org(), may_cross, &candidates)
-        .into_iter()
-        .map(|i| measured[i].name.clone())
-        .collect();
+    let mut pool = affinity_pool::pool(snap.source_org(), may_cross, &candidates);
+    // Issue #3558: a move onto credits passes over the plan logins at or
+    // above `--session-at` (#3538; no plan login is below it then), so they
+    // do not keep a credit login the pool can reach out of it. With none it
+    // can reach, the pool is as before.
+    if paid_allowed {
+        let credit: Vec<Candidate<'_>> = (candidates.iter().zip(measured))
+            .map(|(c, m)| Candidate {
+                capacity: c.capacity && is_overflow(&m.name),
+                ..*c
+            })
+            .collect();
+        let reach = affinity_pool::pool(snap.source_org(), may_cross, &credit);
+        if !reach.is_empty() {
+            pool = reach;
+        }
+    }
+    let allowed: Vec<ProfileName> = pool.into_iter().map(|i| measured[i].name.clone()).collect();
     let mut verdict = decide_restricted(input, Some(&allowed));
     // An upgrade is a preference and never makes a confirmed crossing.
     if let Decision::Swap {
@@ -107,6 +121,9 @@ pub(in super::super) fn decide(
     if verdict.decision == unrestricted.decision {
         return unrestricted;
     }
+    // Issue #3558: the logins to read again are the ones the move onto
+    // credits waits on, which the pool does not change.
+    verdict.passed = unrestricted.passed;
     verdict
 }
 
