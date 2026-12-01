@@ -4,7 +4,8 @@
 
 use super::alert::{alert_key, should_alert};
 use super::cycle::Ctx;
-use super::decide::{Probed, Reading, Windows};
+use super::decide::target_seen::Extra;
+use super::decide::{Probed, Reading};
 use super::identify::LiveId;
 use super::key_check;
 use super::ledger::{
@@ -19,7 +20,6 @@ use super::spend_blocks::{BlockCause, planned_block};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{Rotated, capacity_from_rotation, now};
 use crate::commands::profile::name::ProfileName;
-use std::collections::BTreeMap;
 use std::path::Path;
 
 /// Stores a spend block for each of `names` that has no active one, with
@@ -162,22 +162,24 @@ pub fn refuse_key(out: &mut Sink, l: &mut RotateLedger, to: &ProfileName, why: &
 /// the swap line, whatever the tag: a move off the API key onto a credit
 /// profile is `Tag::Out` and still bills per token. Nothing for any other
 /// move. The tuple is the earliest plan reset, how many plan logins the
-/// cycle could not measure, and the plan logins a stored reading counted
-/// full (issue #3538), which the line lists.
+/// cycle could not measure, and the cycle's [`Extra`], whose plan logins a
+/// stored reading counted full and whose plan logins at or above
+/// `--session-at` (issue #3538) the line lists.
 pub fn note_per_token(
     out: &mut Sink,
     snap: &Snap,
     tag: Option<Tag>,
     to: &ProfileName,
-    (next_plan_reset, unmeasured, full): (Option<i64>, usize, &BTreeMap<ProfileName, Windows>),
+    (next_plan_reset, unmeasured, extra): (Option<i64>, usize, &Extra),
     check: CheckNote,
 ) {
     let Some(e) = snap.overflow.iter().find(|e| &e.name == to) else {
         return;
     };
     let line = if tag == Some(Tag::In) {
-        let line = msg::per_token_reason(to, e.tier, next_plan_reset, unmeasured, check);
-        format!("{line}{}", msg::counted_full(full.keys()))
+        let at = (next_plan_reset, &extra.near[..]);
+        let line = msg::per_token_near(to, e.tier, at, unmeasured, check);
+        format!("{line}{}", msg::counted_full(extra.full.keys()))
     } else {
         msg::per_token_off_key(to, e.tier, check)
     };
@@ -210,14 +212,14 @@ pub fn note_move(
     tag: Option<Tag>,
     from: &ProfileName,
     to: &ProfileName,
-    next_plan_reset: Option<i64>,
+    next_plan_reset: (Option<i64>, &[ProfileName]),
     off_platform: bool,
     onto_key: bool,
 ) {
     let t = now();
     match tag {
         Some(Tag::In) if onto_key => out.emit(t, &msg::onto_platform(to)),
-        Some(Tag::In) => out.emit(t, &msg::onto_overflow(to, next_plan_reset)),
+        Some(Tag::In) => out.emit(t, &msg::onto_overflow_near(to, next_plan_reset)),
         Some(Tag::Out) if off_platform => out.emit(t, &msg::off_platform(from, to)),
         Some(Tag::Out) => out.emit(t, &msg::off_overflow(from, to)),
         Some(Tag::On) | None => {}
@@ -231,10 +233,10 @@ pub fn stay_note(
     l: &RotateLedger,
     tag: Option<Tag>,
     live: Option<&ProfileName>,
-    next_plan_reset: Option<i64>,
+    next_plan_reset: (Option<i64>, &[ProfileName]),
 ) -> Option<String> {
     let live = live.filter(|_| tag == Some(Tag::On) && !was_on_overflow(l, live))?;
-    Some(msg::stay_on_overflow(live, next_plan_reset))
+    Some(msg::stay_on_overflow_near(live, next_plan_reset))
 }
 
 /// Rewrites the no-capacity file from this cycle's readings: the live

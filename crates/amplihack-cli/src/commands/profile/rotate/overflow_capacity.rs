@@ -52,15 +52,18 @@ pub fn gate(s: &Settings) -> Gate {
 }
 
 /// The plan logins that keep a usable marked overflow profile unused: a
-/// usable target now (`target::fit`), one that regains capacity within
-/// `--overflow-wait`, or one whose state is unknown. A login above the week
-/// ceiling or with a recorded block is not a usable target and holds nothing
-/// by itself.
+/// usable target now below `--session-at` (`target::room_below_at`, issue
+/// #3538), one that regains capacity within `--overflow-wait`, or one whose
+/// state is unknown. A login above the week ceiling or with a recorded block
+/// is not room and holds nothing by itself. One at or above `--session-at`
+/// holds only the API key: it is a usable target when `key_only`, the API key
+/// being the one usable overflow profile.
 pub fn holders(
     s: &Settings,
     plan: &[Measured],
     unknown: &[ProfileName],
     now: i64,
+    key_only: bool,
 ) -> Vec<(ProfileName, Hold)> {
     let wait = i64::try_from(s.overflow_wait).unwrap_or(i64::MAX);
     let soon = |c: &Measured| {
@@ -70,7 +73,8 @@ pub fn holders(
         .iter()
         .filter(|c| !c.unknown && c.reading != Reading::Failed)
         .filter_map(|c| {
-            if target::fit(c, s.target_week_max).is_ok() {
+            let near = key_only && target::fit(c, s.target_week_max).is_ok();
+            if near || target::room_below_at(c, s) {
                 Some((c.name.clone(), Hold::Target))
             } else {
                 soon(c).then(|| (c.name.clone(), Hold::ResetsInWait))

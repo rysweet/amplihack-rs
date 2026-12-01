@@ -233,6 +233,7 @@ pub fn measure_and_decide(ctx: &Ctx, snap: &Snap) -> Result<Measurement, Profile
     let (root, overflow) = (ctx.store.root(), snap.decision_overflow());
     extra.full = stored_full::for_cycle(
         root,
+        &ctx.settings,
         &probes,
         &overflow,
         snap.measured_live(),

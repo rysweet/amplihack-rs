@@ -41,12 +41,36 @@ pub fn per_token_reason(
     unmeasured: usize,
     check: CheckNote,
 ) -> String {
+    per_token_near(to, tier, (earliest, &[]), unmeasured, check)
+}
+
+/// [`per_token_reason`] with the eligible plan logins at or above
+/// `--session-at` that the move passed over (issue #3538, [`no_plan_room`]).
+pub fn per_token_near(
+    to: &ProfileName,
+    tier: u8,
+    (earliest, near): (Option<i64>, &[ProfileName]),
+    unmeasured: usize,
+    check: CheckNote,
+) -> String {
     let gate = earliest.map_or_else(
         || "reset unknown".to_string(),
         |at| format!("earliest reset {} beyond overflow_wait", timestamp(at)),
     );
-    let plan = format!("no measured plan login below 100%, {unmeasured} not measured");
+    let plan = format!("{}, {unmeasured} not measured", no_plan_room(near));
     per_token_line(to, tier, &plan, &gate, check)
+}
+
+/// The plan part of the `per-token` and `overflow:` lines: no measured plan
+/// login below 100%; or, issue #3538, below `--session-at` when the eligible
+/// plan logins `near`, at or above it, had room, which it names.
+pub fn no_plan_room(near: &[ProfileName]) -> String {
+    if near.is_empty() {
+        return "no measured plan login below 100%".to_string();
+    }
+    let names: Vec<&str> = near.iter().map(ProfileName::as_str).collect();
+    let names = names.join(", ");
+    format!("no measured plan login below --session-at ({names} at or above it)")
 }
 
 /// Why a move off the API key onto per-token profile `to` was allowed. It
@@ -175,19 +199,35 @@ fn reset(at: Option<i64>) -> String {
 }
 
 /// After an `overflow-in` swap onto `to`.
+#[cfg(test)]
 pub fn onto_overflow(to: &ProfileName, next_reset: Option<i64>) -> String {
-    format!(
-        "overflow: on {to}; no measured plan login below 100%, next plan reset {}",
-        reset(next_reset)
-    )
+    onto_overflow_near(to, (next_reset, &[]))
+}
+
+/// After an `overflow-in` swap onto `to`, naming the plan logins `near`
+/// ([`no_plan_room`]).
+pub fn onto_overflow_near(to: &ProfileName, (at, near): (Option<i64>, &[ProfileName])) -> String {
+    let plan = no_plan_room(near);
+    format!("overflow: on {to}; {plan}, next plan reset {}", reset(at))
 }
 
 /// A stay on overflow profile `live` that the previous cycle did not
 /// record as on credits.
+#[cfg(test)]
 pub fn stay_on_overflow(live: &ProfileName, next_reset: Option<i64>) -> String {
+    stay_on_overflow_near(live, (next_reset, &[]))
+}
+
+/// A stay on overflow profile `live` that the previous cycle did not record
+/// as on credits, naming the plan logins `near` ([`no_plan_room`]).
+pub fn stay_on_overflow_near(
+    live: &ProfileName,
+    (at, near): (Option<i64>, &[ProfileName]),
+) -> String {
+    let plan = no_plan_room(near);
     format!(
-        "overflow: staying on {live}; no measured plan login below 100%, next plan reset {}",
-        reset(next_reset)
+        "overflow: staying on {live}; {plan}, next plan reset {}",
+        reset(at)
     )
 }
 

@@ -246,6 +246,16 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     };
     let mut seen = target_seen::build(snap, extra.clone(), &probes, &blocks, s.target_week_max, t);
     seen.extra.full.retain(|n, _| full.contains(n));
+    // Issue #3538: the plan logins at or above `--session-at` that a move
+    // onto credits, or a stay on them, passed over, for their lines.
+    if Tag::on_overflow(tag) {
+        let live = live_name.filter(|_| !live_over && !live_blocked);
+        let live = live.map(|n| Measured::new(n.clone(), &decided));
+        let plan = measured
+            .iter()
+            .filter(|c| !is_overflow(&c.name) && !blocked(&c.name));
+        seen.extra.near = target::near_names(s, live.iter().chain(plan));
+    }
     if matches!(
         decision,
         Decision::Swap {

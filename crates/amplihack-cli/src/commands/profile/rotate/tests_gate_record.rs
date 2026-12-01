@@ -11,8 +11,10 @@
 //! - With no rotator, the four gate variables (or defaults) give the gate;
 //!   any other `AMPLIHACK_ROTATE_*` variable plays no part.
 //! - On the same readings, with the same gate, the rotator moves onto an
-//!   overflow profile exactly when auto-switch picks one, including across
-//!   the band between `--session-at` (85) and auto-switch's threshold (90).
+//!   overflow profile wherever auto-switch picks one. Issue #3538: the
+//!   rotator also moves onto a credit tier when every plan login, the live
+//!   one included, is at or above `--session-at` or has no room, where
+//!   auto-switch, whose room is both windows below 100%, still waits.
 
 use super::decide::{Measured, Probed, Reading, Reason, Win, Windows};
 use super::gate_record::{self, GateRecord, GateSource};
@@ -580,7 +582,8 @@ fn auto_switch_returns(threshold: u8, g: Gate, session: f64, week: f64) -> bool 
 /// refuse, and that where the rotator moves back, auto-switch does too: the
 /// rotator's rule is the narrower one. The residual (auto-switch may move onto
 /// a login at 85-99% session) is the one named for `other_capacity`, not
-/// changed here.
+/// changed here. Issue #3538 narrowed the rotator's rule again: a login at or
+/// above `--session-at` is no way off a credit tier.
 #[test]
 fn the_rotator_moves_back_only_where_auto_switch_does_for_any_auto_switch_threshold() {
     let s = settings(1800, false);
@@ -620,8 +623,9 @@ fn the_rotator_moves_back_only_where_auto_switch_does_for_any_auto_switch_thresh
             );
             assert_eq!(
                 r,
-                session < 100.0 && week <= f64::from(s.target_week_max),
-                "threshold {threshold}, plan {session}/{week}: the rotator needs the week ceiling too"
+                session < f64::from(s.session_at) && week <= f64::from(s.target_week_max),
+                "threshold {threshold}, plan {session}/{week}: the rotator needs the week \
+                 ceiling and a session below --session-at too"
             );
         }
     }
@@ -630,9 +634,12 @@ fn the_rotator_moves_back_only_where_auto_switch_does_for_any_auto_switch_thresh
 /// Onto overflow, with an auto-switch threshold below the gate's: a session
 /// asks at the auto-switch threshold, but a live plan login that still has
 /// capacity by the gate is one the rotator would not leave, so neither
-/// spends. At or over the gate's thresholds both decide alike.
+/// spends. Wherever auto-switch spends, the rotator does too. Issue #3538:
+/// the rotator also spends once the live login and spare are both at or
+/// above `--session-at` (85) and the plan reset is far; auto-switch waits
+/// there until both are at 100%.
 #[test]
-fn the_rotator_and_auto_switch_agree_on_the_move_in_for_any_auto_switch_threshold() {
+fn the_rotator_moves_in_wherever_auto_switch_does_for_any_auto_switch_threshold() {
     let s = settings(1800, false);
     let g = gate(&s);
     for threshold in [70u8, 80, 90] {
@@ -643,13 +650,18 @@ fn the_rotator_and_auto_switch_agree_on_the_move_in_for_any_auto_switch_threshol
                     // The rotator acts on its own login whatever auto-switch's
                     // threshold; auto-switch asks only at its threshold.
                     let a = auto_switch_spends_at(threshold, g, live, spare, resets_in);
-                    if live >= f64::from(threshold) {
-                        assert_eq!(
-                            r, a,
-                            "threshold {threshold}, live {live}%, spare {spare}%, reset in {resets_in}s"
-                        );
-                    } else {
-                        assert!(!a);
+                    let case = format!(
+                        "threshold {threshold}, live {live}%, spare {spare}%, {resets_in}s"
+                    );
+                    assert!(
+                        !a || r,
+                        "{case}: auto-switch spends and the rotator does not"
+                    );
+                    let near = |v: f64| v >= f64::from(s.session_at);
+                    let far = resets_in > 1800;
+                    assert_eq!(r, near(live) && near(spare) && far, "{case}");
+                    if live < f64::from(threshold) {
+                        assert!(!a, "{case}");
                     }
                 }
             }
@@ -658,11 +670,13 @@ fn the_rotator_and_auto_switch_agree_on_the_move_in_for_any_auto_switch_threshol
 }
 
 /// The case the review raised: a plan login at 87% session. Neither side
-/// counts it as plan capacity (below 85% session is), but it has room, so
-/// neither spends (issue #1804). Both spend only with every plan login at
-/// 100% and the plan reset far.
+/// counts it as plan capacity (below 85% session is). Auto-switch spends only
+/// with every plan login at 100% and the plan reset far (issue #1804). Issue
+/// #3538: for the rotator a login at or above `--session-at` is no room for a
+/// credit tier, so it spends once spare is at 85% or more and the reset is
+/// far, whatever the live login's figure in this band.
 #[test]
-fn the_rotator_and_auto_switch_agree_across_the_85_to_90_band() {
+fn across_the_85_to_100_band_the_rotator_spends_where_auto_switch_waits() {
     let s = settings(1800, false);
     let g = gate(&s);
     for live in [90.0, 95.0, 100.0] {
@@ -670,33 +684,32 @@ fn the_rotator_and_auto_switch_agree_across_the_85_to_90_band() {
             for resets_in in [10 * 60, 4 * HOUR] {
                 let r = rotator_spends(&s, live, spare, resets_in);
                 let a = auto_switch_spends(g, live, spare, resets_in);
-                assert_eq!(
-                    r, a,
-                    "live {live}%, spare {spare}%, reset in {resets_in}s: rotator {r}, auto-switch {a}"
-                );
-                let expected = live >= 100.0 && spare >= 100.0 && resets_in > 1800;
-                assert_eq!(
-                    r, expected,
-                    "live {live}%, spare {spare}%, reset in {resets_in}s"
-                );
+                let case = format!("live {live}%, spare {spare}%, reset in {resets_in}s");
+                assert!(!a || r, "{case}: rotator {r}, auto-switch {a}");
+                let far = resets_in > 1800;
+                assert_eq!(r, spare >= 85.0 && far, "{case}");
+                assert_eq!(a, live >= 100.0 && spare >= 100.0 && far, "{case}");
             }
         }
     }
 }
 
+/// With `--session-at 70` and `--week-at 80`, auto-switch never spends here
+/// (spare always has room), and the rotator spends once spare is at or above
+/// 70% and the plan reset is past `--overflow-wait` (issue #3538).
 #[test]
-fn agreement_holds_with_non_default_rotator_thresholds() {
+fn non_default_rotator_thresholds_move_the_rotator_s_credit_line_with_session_at() {
     let mut s = settings(600, false);
     s.session_at = 70;
     s.week_at = 80;
     let g = gate(&s);
     for spare in [60.0, 69.9, 70.0, 75.0, 89.0, 95.0] {
         for resets_in in [5 * 60, 2 * HOUR] {
-            assert_eq!(
-                rotator_spends(&s, 95.0, spare, resets_in),
-                auto_switch_spends(g, 95.0, spare, resets_in),
-                "spare {spare}%, reset in {resets_in}s"
-            );
+            let r = rotator_spends(&s, 95.0, spare, resets_in);
+            let a = auto_switch_spends(g, 95.0, spare, resets_in);
+            let case = format!("spare {spare}%, reset in {resets_in}s");
+            assert!(!a, "{case}");
+            assert_eq!(r, spare >= 70.0 && resets_in > 600, "{case}");
         }
     }
 }

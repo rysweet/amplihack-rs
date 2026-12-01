@@ -115,7 +115,8 @@ pub(in crate::commands::profile::rotate) fn stub(
         snap.measured_live(),
     );
     let kept = |n: &ProfileName| ctx.stored.kept(n);
-    extra.full = super::stored_full::for_cycle(root, &probes, &overflow, live, kept, at);
+    let s = &ctx.settings;
+    extra.full = super::stored_full::for_cycle(root, s, &probes, &overflow, live, kept, at);
     decide_with(
         ctx,
         snap,

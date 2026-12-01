@@ -241,7 +241,8 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
     let (mut l, lifted) = lift_locked(ctx, &mut out, &first, probed.as_ref(), measured_at, t)?;
     let blocked = capacity::spend_blocked(&l, live_name(&first.live), &new_blocks, t);
     let room = Room::live(probed.as_ref(), &live, first.platform_live(), tag, blocked);
-    let stay_line = stay_note(&l, tag, live_name(&first.live), next_plan_reset);
+    let at = (next_plan_reset, &saw.extra.near[..]); // Issue #3538: names for the lines.
+    let stay_line = stay_note(&l, tag, live_name(&first.live), at);
     let live_probe = live_name(&first.live).zip(probed.as_ref().map(|(p, _)| p));
     if block_decided(&mut out, &mut l, &new_blocks, live_probe, t) || lifted {
         ctx.rs.save_ledger(&l)?; // Before any swap, which reloads the ledger.
@@ -315,7 +316,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
             if first.live_excluded {
                 out.emit(now(), &msg::excluded_moving_off(&from));
             }
-            let seen = (next_plan_reset, unknown_plan.len(), &saw.extra.full);
+            let seen = (next_plan_reset, unknown_plan.len(), &saw.extra);
             note_per_token(&mut out, &first, tag, &to, seen, check);
             let shown = shown_of(&others_shown, &to);
             let line = target_msg::swap_line(&saw, &from, &to, &live_shown, shown, reason);
@@ -329,15 +330,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
                 out.emit(now(), &line);
             }
             let (off_key, onto_key) = (first.platform_live(), first.platform() == Some(&to));
-            note_move(
-                &mut out,
-                tag,
-                &from,
-                &to,
-                next_plan_reset,
-                off_key,
-                onto_key,
-            );
+            note_move(&mut out, tag, &from, &to, at, off_key, onto_key);
             ctx.failed_live = 0;
             ctx.live_series.clear();
             l = ctx.rs.load_ledger()?.unwrap_or_default();

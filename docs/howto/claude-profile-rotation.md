@@ -2501,27 +2501,31 @@ On each cycle:
    [plan-room swap](../reference/profile-command.md#rotate-plan-room-swap):
    a move to the plan login that has room, is not above `--target-week-max`
    and qualifies against the live login, with the most room it can use now.
-   When there is no such login, and no measured plan login, the live one
-   included, has room, it looks
-   at overflow: if the earliest plan reset is more than `--overflow-wait`
+   When there is no such login below `--session-at`, and no measured plan
+   login, the live one included, has room with its session below
+   `--session-at`, it looks at overflow: if the earliest plan reset is more than `--overflow-wait`
    away, no plan profile's probe was unknown in this cycle (whatever its last
    good reading shows), and an overflow profile can be used, it swaps
    to the first one by tier with `reason=overflow-in`. A failed live probe
-   never leads to credits.
+   never leads to credits. A move onto a plan login at or above
+   `--session-at` gives way to that move onto a credit profile; it is made
+   only when the move onto credits cannot be.
 2. While the live login is an overflow profile, it checks every plan
-   profile. As soon as one is eligible, it swaps back with
-   `reason=overflow-out`, the one the target rule ranks first (a login below
-   `--session-at` before one at or above it, then the most room), without
-   waiting for `--hold` or needing `--margin` or `--upgrade-margin`.
-   Otherwise it stays.
+   profile. As soon as one below `--session-at` is eligible, it swaps back
+   with `reason=overflow-out`, the one the target rule ranks first (the most
+   room), without waiting for `--hold` or needing `--margin` or
+   `--upgrade-margin`. Otherwise it stays. A plan login at or above
+   `--session-at` is a way back only off the API key, or off a credit profile
+   that cannot spend.
 
 A plan profile *has capacity* when its probe succeeded and its session and
 week use are both below `--session-at` and `--week-at`. It *has room* when
 its probe succeeded and both are below 100%. It is a *plan-room target* when
 it has room, its week is at or below `--target-week-max`, it has no recorded
 block, and it qualifies against the live login. Credits are billed,
-so the rotator never moves onto them while a measured plan profile has room,
-and it moves back as soon as one is a target. A plan profile
+so the rotator never moves onto them while a measured plan profile has room
+with its session below `--session-at`, and it moves back as soon as one is a
+target below it. A plan profile
 with room that is not a target, because its week is above the ceiling or it
 has too little more room than the live login, keeps the rotator off
 credits without being moved onto: the rotator stays where it is, and writes
@@ -2537,10 +2541,22 @@ timed out or could not run, and for a plan profile skipped as
 `directory refused`: that login might have capacity. The API key waits for
 all of these: see [The order the rotator follows](#the-order-the-rotator-follows).
 
+A plan login whose session is at or above `--session-at` has little room
+left: a move onto it is soon followed by another. So it does not keep a
+credit profile unused. When the live login is at or above the threshold and
+every other plan login is either at or above it too or has its week above
+`--target-week-max`, the rotator moves onto the credit profile rather than
+from one nearly full login to the next. It does not move from a login at
+100% onto one at 98% while a credit profile can be used. Such a login still
+keeps the API key unused, and with no usable credit profile the rotator
+moves onto it as before. See
+[Plan logins near their session limit](../reference/profile-command.md#plan-logins-near-their-session-limit).
+
 Earlier releases moved onto credits as soon as every plan login had reached
-a threshold. They now wait until no plan login is below 100%; until then
-the rotator spreads work over the plan-room targets and stays put when there
-are none.
+a threshold, and later ones waited until no plan login was below 100%. A
+credit profile now waits until no plan login has room below `--session-at`;
+until then the rotator spreads work over the plan-room targets and stays put
+when there are none.
 
 An overflow profile's own session and weekly limits show as exhausted in
 `profile usage`. That does not stop it being used, by the rotator or by

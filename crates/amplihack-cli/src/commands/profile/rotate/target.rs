@@ -13,7 +13,9 @@
 //!   pass, the overflow rule to treat it as having no room, and
 //!   `target_seen::build` to record why for the cycle's lines.
 //! - Eligible ([`fit`]): no spend limit, a usable reading, both windows below
-//!   100%, and a week at or below `--target-week-max`.
+//!   100%, and a week at or below `--target-week-max`. Issue #3538: for the
+//!   overflow rule a login is room only below `--session-at` as well
+//!   ([`room_below_at`]).
 //! - Qualifying ([`relief_floor`], [`upgrade_floor`]): a live login with no
 //!   room now takes any eligible login; one with room needs a login with
 //!   `max(--margin, 1)` more room now; below both thresholds the upgrade
@@ -178,6 +180,26 @@ fn session_of(m: &Measured) -> Option<f64> {
 /// past it, which [`fit`] makes unreachable for a ranked login.
 fn past_at(m: &Measured, session_at: u8) -> bool {
     session_of(m).is_none_or(|v| v >= f64::from(session_at))
+}
+
+/// Issue #3538: whether `m` is room for the overflow rule: eligible ([`fit`])
+/// and with its session below `--session-at`. A login at or above the
+/// threshold is no room while an overflow profile can take the work
+/// (`overflow_near`); it is ranked as before only when none can.
+pub fn room_below_at(m: &Measured, s: &Settings) -> bool {
+    fit(m, s.target_week_max).is_ok() && !past_at(m, s.session_at)
+}
+
+/// Issue #3538: the names of `logins` that are eligible ([`fit`]) and at or
+/// above `--session-at`, in the order given.
+pub fn near_names<'a>(
+    s: &Settings,
+    logins: impl Iterator<Item = &'a Measured>,
+) -> Vec<ProfileName> {
+    logins
+        .filter(|m| fit(m, s.target_week_max).is_ok() && past_at(m, s.session_at))
+        .map(|m| m.name.clone())
+        .collect()
 }
 
 /// Whether the login `name` in `candidates` is [`past_at`] `--session-at`.

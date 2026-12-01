@@ -61,6 +61,10 @@ pub struct Extra {
     /// with that reading's windows (`stored_full::for_cycle`). In a
     /// decision's `Seen`, only the logins that decision counted full.
     pub full: BTreeMap<ProfileName, Windows>,
+    /// Issue #3538: for a move onto a credit login, the eligible plan logins,
+    /// the live one included, at or above `--session-at` that it passed over
+    /// (`target::near_names`), which its `per-token` line names.
+    pub near: Vec<ProfileName>,
 }
 
 impl Extra {
