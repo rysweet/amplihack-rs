@@ -510,15 +510,33 @@ including any links to later pages, without using the primary rate allowance.
 When GitHub declines a call because of a rate limit, the response's
 `Retry-After`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset` headers
 determine the deadline when available. The turn captures these headers from
-GraphQL reads in the build and PR turns as well as REST CI reads. The `gh api rate_limit`
-lookup can supply a missing reset when its counter is exhausted. The turn
-sleeps once until the deadline and retries that call. There is no fixed
-recheck period or reset-window count for these retries. With no future
-deadline, the read waits for guidance or cancellation without retrying.
-The lookup can show a different counter with room even though the original
-request was declined, so the guidance wait can be long. Guidance returns the
- declined read as unresolved and reaches the agent in that turn. For a CI
-wait, guidance ends the wait and reaches the agent on the next turn.
+GraphQL reads in the build and PR turns as well as REST CI reads. The
+`gh api rate_limit` lookup can supply a missing reset when its counter is
+exhausted. The turn sleeps once until the deadline and retries that call.
+There is no fixed recheck period or reset-window count for these retries.
+
+A response with no requests remaining and an `X-RateLimit-Reset` that is not
+after the time of the answer means that the limit window has ended. When
+`Retry-After` gives no later deadline, the turn uses the lookup. If the lookup
+shows the declined resource with requests remaining, the turn makes the call
+again at once, once per call. If the lookup shows the resource at 0 with a
+future reset, the turn sleeps until that reset and retries the call.
+
+With no future deadline, the read waits for guidance or cancellation without
+retrying. This happens in these cases:
+
+- The response shows requests remaining, which is a secondary limit, and has
+  no `Retry-After`.
+- The response has no rate-limit headers or no usable reset, and the lookup
+  shows no exhausted counter with a future reset.
+- The limit window has ended, and the lookup failed or shows neither requests
+  remaining nor a future reset.
+- The call is declined again after its immediate retry.
+
+The lookup can show a counter with room even though the request was declined,
+so the guidance wait can be long. Guidance returns the declined read as
+unresolved, and the agent sees it in that turn. For a CI wait, guidance ends
+the wait, and the agent sees it on the next turn.
 
 ### CI check interval
 
