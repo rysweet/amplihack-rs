@@ -47,9 +47,10 @@ steps:
       TOOLS_DIR="$(dirname "$SWEEP_HELPER")"
       # An AMPLIHACK_HOME older than a checkout's recipe lacks newer helpers, so when that tier is
       # incomplete and the checkout holds every helper in STEP_TOOLS, use the checkout's (#1808).
-      STEP_TOOLS="workflow_worktree_root.sh workflow_branch_name.sh workflow_pr_branch.sh workflow_caller_branch_alias.sh workflow_alias_reuse.sh workflow_worktree_deconflict.sh workflow_fetch_origin.sh amplihack_run_owned.sh workflow_runtime_root.sh workflow_delivery_inputs.sh"
+      STEP_TOOLS="workflow_worktree_root.sh workflow_branch_name.sh workflow_pr_branch.sh workflow_caller_branch_alias.sh workflow_alias_reuse.sh workflow_worktree_deconflict.sh workflow_fetch_origin.sh amplihack_run_owned.sh workflow_runtime_root.sh workflow_delivery_inputs.sh workflow_worktree_lock.sh"
       tools_complete() { local t; for t in $STEP_TOOLS; do [ -f "$1/$t" ] || return 1; done; }
       tools_complete "$TOOLS_DIR" || ! tools_complete "$REPO_PATH/amplifier-bundle/tools" || TOOLS_DIR="$REPO_PATH/amplifier-bundle/tools"
+      [ -z "${AMPLIHACK_WORKTREE_LOCK_FILE:-}" ] || { . "$TOOLS_DIR/workflow_worktree_lock.sh" && worktree_lock_acquire; } || exit 1  # #3507: a shared lock for a host's cleanup, held until this step ends
       # Worktree anchoring (#1134): nested recipe RUNNERS are legitimate, and a
       # nested run's cwd is normally a LINKED worktree (`.git` is a FILE pointing at
       # the main repo), so anchoring `worktrees/<branch>` at `pwd -P` built worktrees
@@ -84,7 +85,6 @@ steps:
         s=${s//$'\t'/\\t}
         printf '%s' "$s"
       }
-
       # wt_own STATE WT BRANCH (#1808): record a new worktree for cleanup, or adopt a reused
       # one (STATE reuse-clean-worktree). The tool warns on failure; the step goes on.
       wt_own() {

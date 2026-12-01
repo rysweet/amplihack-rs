@@ -11,6 +11,7 @@ Complete reference for how the `worktree_setup` context variable propagates thro
 - [Related context variable: allow_no_op](#related-context-variable-allow_no_op)
 - [How context flows through sub-recipes](#how-context-flows-through-sub-recipes)
 - [Shell variable expansion](#shell-variable-expansion)
+- [Optional lock while a worktree is set up](#optional-lock-while-a-worktree-is-set-up)
 - [Regression test coverage](#regression-test-coverage)
 - [Troubleshooting](#troubleshooting)
 
@@ -146,6 +147,57 @@ not at all (issue #1528).
 
 See [Issue #647 — Resilient Worktree Cleanup](../recipes/issue-647-resilient-worktree-cleanup.md)
 for the full rationale and fallback chain specification.
+
+---
+
+## Optional lock while a worktree is set up
+
+A host can run a periodic cleanup of build output, such as Cargo `target`
+folders inside git worktrees, that removes a folder only when every process
+able to write it takes a shared lock first. To let such a cleanup exclude a
+worktree that is being created or reused, set `AMPLIHACK_WORKTREE_LOCK_FILE`
+to the path of the host's lock file (issue #3507):
+
+```sh
+export AMPLIHACK_WORKTREE_LOCK_FILE=/var/lock/build-output.lock
+```
+
+With the variable set and not empty:
+
+- `workflow-worktree` step-04 takes a blocking shared `flock` on the file
+  before it inspects, creates or reuses the worktree, and holds it until the
+  step ends. The step ends as soon as the worktree is ready: on the right
+  branch, with its upstream, runtime root and host inputs set up, and its
+  JSON printed. A step that stops on an error releases the lock as it exits.
+- `autodrive_pr_worktree.sh resolve` takes the same lock before it reads the
+  worktree list, and releases it once the worktree is reused or created and
+  verified, just before it prints the path.
+- `consensus-issue-worktree` step3 is an agent step. Its prompt asks the agent
+  to run the setup commands through
+  `workflow_worktree_lock.sh run -- bash <file>`. No test covers this path.
+- A busy lock is waited for with one blocking call. It is not skipped,
+  retried or timed out.
+- The file is opened read-only. It is never created, truncated or removed,
+  and the path is used exactly as given. The host creates it.
+- When the file cannot be opened, or `flock` is not on `PATH`, the step stops
+  with an error that gives the variable's name and the path, and no worktree
+  is created or changed.
+
+With the variable unset or empty, no file is opened, `flock` is not looked up
+and the steps behave as before.
+
+The lock needs util-linux `flock`, so the setting is supported on Linux only.
+On macOS, setting it makes the steps stop with the error above.
+
+The lock does not cover build commands that run inside the worktree after it
+is ready; a host covers those with its own wrapper. A child process started
+while the lock is held inherits its descriptor, so a git process that
+detaches itself (auto gc or maintenance) can keep the shared lock after the
+step ends. The cleanup then waits longer; it never removes output it should
+not.
+
+The helper is `amplifier-bundle/tools/workflow_worktree_lock.sh`. The tests
+are in `tests/integration/issue_3507_worktree_lock_test.rs`.
 
 ---
 
