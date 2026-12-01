@@ -71,6 +71,8 @@ pub const REQUIRED_ASSETS: &[&str] = &[
     "tools/autodrive_pr_goal.sh",
     "tools/autodrive_pr_reading.sh",
     "tools/autodrive_pr_worktree.sh",
+    // #3507: autodrive_pr_worktree.sh sources it when a host asks for a worktree lock.
+    "tools/workflow_worktree_lock.sh",
     "tools/autodrive_refusal.sh",
     "tools/autodrive_state.sh",
     "tools/recipe_context_value.sh",

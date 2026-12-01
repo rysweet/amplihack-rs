@@ -83,6 +83,8 @@ steps:
       1. Branch name format: `feat/issue-{number}-{brief-description}` or `feat/{brief-description}`
       2. Create the worktree with the commands below; they place it under the worktree directory
       3. Configure matching upstreams locally; setup must never push (issue #1930)
+      4. If `AMPLIHACK_WORKTREE_LOCK_FILE` is set and not empty, a host's cleanup needs a shared lock held while the worktree is created or reused (issue #3507): save the block below to a file in your temporary folder and run it as one command,
+         `bash "${AMPLIHACK_HOME:-$HOME/.amplihack}/amplifier-bundle/tools/workflow_worktree_lock.sh" run -- bash <that file>`. If the lock cannot be taken, report its error and do not create the worktree. If the variable is unset, run the block as it is.
 
       Commands to execute:
       ```bash

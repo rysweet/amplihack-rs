@@ -170,6 +170,8 @@ impl Sandbox {
             .env_remove("AMPLIHACK_RUN_DIR")
             .env_remove("BASH_ENV")
             .env_remove("AMPLIHACK_MERGE_GUARD")
+            // #3507: a host's lock setting must not reach these tests.
+            .env_remove("AMPLIHACK_WORKTREE_LOCK_FILE")
             .env("HOME", self.root.join("home"))
             .env(
                 "PATH",

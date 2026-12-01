@@ -530,6 +530,12 @@ mod issue_1642_github_origin_parsing;
 #[path = "issue_1762_caller_branch_alias_test.rs"]
 mod issue_1762_caller_branch_alias;
 
+// Issue #3507: with AMPLIHACK_WORKTREE_LOCK_FILE set, step-04 and
+// autodrive_pr_worktree.sh hold a blocking shared flock on it while they
+// create or reuse a worktree; without it nothing is opened. Linux only.
+#[path = "issue_3507_worktree_lock_test.rs"]
+mod issue_3507_worktree_lock;
+
 // Issue #2471 (first slice of #2472): a failed push step (15, 18c) gets
 // an agentic recovery. The real steps, taken by id, run through
 // recipe-runner-rs against a bare remote whose pre-receive hook rejects an

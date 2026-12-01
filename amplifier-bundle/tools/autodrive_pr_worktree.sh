@@ -30,6 +30,13 @@
 #     exit 2 : usage error (missing, repeated, unknown or dash-prefixed flag
 #              values; an invalid --pr). Detected before gh or git runs.
 #
+#   Optional lock (issue #3507): when AMPLIHACK_WORKTREE_LOCK_FILE is set and
+#   not empty, a blocking shared `flock` on that file is taken (through
+#   workflow_worktree_lock.sh) before the worktree list is read, and released
+#   once the worktree is reused or created and verified, before its path is
+#   printed. A lock file that cannot be opened, or a missing `flock`, is a
+#   refusal (exit 1). Unset or empty: no file is opened.
+#
 #   Refusals: the main checkout is on the branch; a prunable or ambiguous
 #   match; a branch name git would reject or outside [A-Za-z0-9._/-]; a target
 #   path that already exists unregistered, is registered to another branch, or
@@ -235,6 +242,7 @@ cmd_resolve() {
         || refuse "the branch name is not a valid git branch name"
     [ "$checked" = "$head" ] || refuse "the branch name is not a valid git branch name"
 
+    lock_worktrees
     local listing
     listing="$(git worktree list --porcelain)" || refuse "cannot list the repository's worktrees"
     local target="$wt_base/$head"
@@ -312,6 +320,7 @@ EOF
                 || refuse "the matching worktree is behind or has diverged from origin; fast-forward it with 'git -C <worktree> merge --ff-only' onto the origin branch, then resume"
         fi
         own_worktree adopt "$found" "$head"
+        unlock_worktrees
         printf '%s\n' "$found"
         return 0
     fi
@@ -339,6 +348,7 @@ EOF
     [ "$found" = "$target" ] || refuse "the new worktree did not land at the target path"
     verify_worktree "$found" "$head" "$common" || refuse "the new worktree failed verification"
     own_worktree record "$found" "$head"
+    unlock_worktrees
     printf '%s\n' "$found"
 }
 
@@ -352,6 +362,23 @@ own_worktree() {
         bash "$recorder" "$1" worktree "$2" "$3" \
             || printf 'WARNING: could not record %s for cleanup (issue #1808)\n' "$2" >&2
     fi
+}
+
+# lock_worktrees / unlock_worktrees: issue #3507. With
+# AMPLIHACK_WORKTREE_LOCK_FILE set, hold a shared lock for a host's cleanup of
+# build output while the worktree is reused or created. Unset: nothing happens.
+lock_worktrees() {
+    [ -n "${AMPLIHACK_WORKTREE_LOCK_FILE:-}" ] || return 0
+    local lock_tool
+    lock_tool="$(dirname -- "${BASH_SOURCE[0]}")/workflow_worktree_lock.sh"
+    [ -f "$lock_tool" ] || refuse "AMPLIHACK_WORKTREE_LOCK_FILE is set but workflow_worktree_lock.sh is not next to this helper"
+    # shellcheck source=workflow_worktree_lock.sh
+    . "$lock_tool"
+    worktree_lock_acquire || refuse "cannot take the shared worktree lock named by AMPLIHACK_WORKTREE_LOCK_FILE (see the message above)"
+}
+
+unlock_worktrees() {
+    [ -z "${AMPLIHACK_WORKTREE_LOCK_FILE:-}" ] || worktree_lock_release
 }
 
 main() {
