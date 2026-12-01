@@ -8720,22 +8720,22 @@ API key as an unknown probe does.
 When a usable overflow profile is marked and the move onto it waits on such
 a login, off a live plan login with no plan login below `--session-at`, or
 off a credit profile that cannot spend, the cycle reads that login again
-before it settles its decision. The read is the one the
-[freshness gate](#rotate-reading-freshness-and-swap-back-damping) makes: the
-user's probe method with passive readings off, within the gate's time limit.
+before it settles its decision. The read is the one the rotator makes to
+[confirm a target](#rotate-reading-freshness-and-swap-back-damping): the
+user's probe method with passive readings off, within the same time limit.
 The cycle then decides on the fresh reading, in the same cycle:
 
 | Fresh reading | Outcome |
 |---------------|---------|
-| Room below `--session-at` | The login is a target, as any login with room is. The rotator moves onto it in that cycle, and the gate takes this reading as the target's confirmation. |
+| Room below `--session-at` | The login is a target, as any login with room is. The rotator moves onto it in that cycle, and this reading confirms it as the target, so it is not read twice. |
 | Still at a threshold, with a reset ahead | That reset counts. The login holds the credit move only when the reset is within `--overflow-wait`; otherwise the move onto credits goes ahead. |
 | The read fails, or still shows a reset that has passed | The login stays unknown and holds the move, as a failed probe does. |
 
 Each such login is read at most once a cycle, and these reads are not counted
-in the gate's limit of three confirmation reads. The fresh reading replaces
-the stored one, so the next cycle reads the login again only if its new reset
-passes too. No read is made under the lock, after `rotate stop`, once the
-gate's time limit is spent, with no usable overflow profile, or when a plan
+in the limit of three confirmation reads. The fresh reading replaces the
+stored one, so a later cycle that reuses it reads the login again only if its
+new reset has passed too. No read is made under the lock, after `rotate stop`,
+once that time limit is spent, with no usable overflow profile, or when a plan
 login below `--session-at` decides the move. The live login is not read by
 this step: a live reading whose reset has passed holds the move onto credits
 for that cycle.

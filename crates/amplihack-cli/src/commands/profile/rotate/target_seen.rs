@@ -186,8 +186,8 @@ pub struct Seen {
     /// Candidates left untried at the re-read limit.
     pub not_tried: BTreeSet<ProfileName>,
     /// Issue #3558: the plan logins whose stored reset has passed that the
-    /// decision waits on (`overflow::Verdict::passed`), for the freshness
-    /// gate to read again before it settles the decision.
+    /// decision waits on (`overflow::Verdict::passed`), for the target
+    /// confirmation to read again before it settles the decision.
     pub passed: Vec<ProfileName>,
     /// `--target-week-max`, for the lines.
     pub week_max: u8,

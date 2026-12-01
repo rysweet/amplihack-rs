@@ -1,9 +1,9 @@
 //! The production re-reads of the freshness gate (issue #1870) and of the
 //! live step (issue #2211): one read by the user's probe method with passive
 //! readings off. Issue #2910: each returns the label of a read that said
-//! nothing about its login (`measure::label_of`). Issue #3558: the gate's
-//! first step, which reads again the plan logins whose stored reset has
-//! passed ([`passed`]).
+//! nothing about its login (`measure::label_of`). Issue #3558: the first
+//! step of the target confirmation, which reads again the plan logins whose
+//! stored reset has passed ([`passed`]).
 
 use super::super::cycle::Ctx;
 use super::super::decide::last_good::{LAST_GOOD_MAX_AGE_SECS, LastGood};
@@ -130,20 +130,21 @@ pub(super) fn fresh_probe(
 /// The other logins' probes, by name.
 type Probes = Vec<(ProfileName, Probed)>;
 
-/// Issue #3558: the freshness gate's first step. It reads again, once each,
-/// the plan logins whose stored reset has passed that the decision waits on
-/// (`Seen::passed`), and decides again on each fresh reading.
+/// Issue #3558: the first step of the target confirmation. It reads again,
+/// once each, the plan logins whose stored reset has passed that the
+/// decision waits on (`Seen::passed`), and decides again on each fresh
+/// reading.
 ///
 /// A stored reset at or before now says nothing about the login's room, so
 /// the decision counts that login as unknown until it is read. Each read is
 /// `ctx.reread` ([`reread_as_configured`] outside tests), within what is left
-/// of the gate's one time limit (`budget` less `spent`). No read is started
-/// once nothing is left, on a stop request, under the lock
+/// of the confirmation's one time limit (`budget` less `spent`). No read is
+/// started once nothing is left, on a stop request, under the lock
 /// ([`Reread::Never`]) or with no reader. A read that fails leaves the login
 /// unknown, as a failed probe is; so does a fresh reading that still shows a
 /// passed reset. Neither is read again in the cycle. A good reading replaces
 /// the stored one in the probes the cycle keeps, and the login counts as
-/// confirmed, so the gate takes that reading if the login becomes the
+/// confirmed, so the confirmation takes that reading if the login becomes the
 /// target. These reads are not counted in `MAX_REREADS_PER_CYCLE`.
 pub(super) fn passed(
     ctx: &Ctx,
@@ -174,7 +175,7 @@ pub(super) fn passed(
         let (p, _) = read(ctx, &to, left);
         let p = fresh_probe(ctx, &to, &probes[i].1, p, false, &mut lines);
         let mut extra = m.seen.extra.clone();
-        // A model week at its limit is left to the gate's own rule.
+        // A model week at its limit is left to the confirmation's own rule.
         if p != Probed::failed() && !probe_full(ctx, &p) {
             extra.confirmed.insert(to.clone());
         }
