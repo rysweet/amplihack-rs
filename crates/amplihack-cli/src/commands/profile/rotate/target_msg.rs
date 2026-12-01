@@ -235,8 +235,10 @@ pub fn alert_line(
         return other("excluded-live", msg::alert_excluded_live(n));
     }
     let name = live_name(&snap.live).map_or("-", ProfileName::as_str);
+    // Issue #3538: the hold lines name the logins a stored reading counted full.
+    let full = msg::counted_full(seen.extra.full.keys());
     if !key_held.is_empty() {
-        return other("key-held", msg::alert_key_held(name, key_held));
+        return other("key-held", msg::alert_key_held(name, key_held) + &full);
     }
     // Logins that are only unread keep the no-capacity line, which counts them.
     if overflow_held
@@ -246,7 +248,7 @@ pub fn alert_line(
         return Line {
             kind: NO_CAPACITY,
             key_kind: KEY_OVERFLOW_HELD,
-            text: msg::alert_overflow_held(name, overflow_held),
+            text: msg::alert_overflow_held(name, overflow_held) + &full,
             stay: false,
         };
     }

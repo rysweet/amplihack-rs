@@ -12,7 +12,9 @@
 //! Issue #3505: a block a failed step writes also states, in `kind`, the
 //! limit it was written for, while `reason` stays `spend_limit` (#2950).
 //! `window_reset` reads it to end a session or week block once a later
-//! reading shows that window has reset.
+//! reading shows that window has reset, and (issue #3537) to end a step's
+//! block of any kind on a plan login once a later reading shows both
+//! windows below 100%.
 
 use super::decide::Probed;
 use super::ledger::{MAX_BLOCK_SECS, MAX_BLOCKS, OVERFLOW_TAGS, RotateLedger, SPEND_LIMIT};

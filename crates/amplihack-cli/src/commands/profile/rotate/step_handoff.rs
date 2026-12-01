@@ -18,6 +18,11 @@
 //! The watch loop wakes for a new hand-off (`daemon::wake`), so a rotator
 //! that is waiting applies it at once.
 //!
+//! Issue #3537: a hand-off for a credit login is removed with one line and
+//! never applied, by the rule the step itself follows
+//! (`credit::is_credit_login`), so a hand-off written by an earlier binary
+//! cannot store such a block either.
+//!
 //! A file is removed only once its outcome is settled: after the ledger
 //! that holds its block is saved, or once it is dropped. A rotator that
 //! stops between the save and the removal finds the block already in the
@@ -27,11 +32,13 @@
 
 use super::super::ledger::{RotateLedger, RotateState, trusted};
 use super::super::log::{Sink, msg};
+use super::credit::credit_logins;
 use super::{ALREADY_PASSED, apply, bounded};
 use crate::commands::profile::auto_switch::kit::{
     ensure_private_dir, read_bounded_nofollow, write_private_atomic,
 };
 use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::usage_cmd::home_dir;
 use crate::commands::recipe::run::limit_patterns::LimitKind;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -136,11 +143,16 @@ pub fn apply_pending(rs: &RotateState, now: i64, out: &mut Sink) {
     read.sort_by_key(|(n, h)| (h.as_ref().map_or(i64::MIN, |h| h.at), n.clone()));
     read.truncate(super::MAX_BLOCKS);
     let mut inserted = Vec::new();
+    let credit = credit_logins(&rs.root, home_dir().as_deref());
     for (name, h) in read {
         match h.and_then(|h| valid(&h).map(|(login, kind)| (h, login, kind))) {
             None => {
                 remove(rs, &name);
                 out.emit(now, msg::HANDOFF_REMOVED);
+            }
+            Some((_, login, kind)) if credit.contains(&login) => {
+                remove(rs, &name);
+                out.emit(now, &msg::step_limit_on_credit_login(&login, kind));
             }
             Some((h, login, kind)) => match one(&mut l, &h, &login, kind, now) {
                 Ok(true) => inserted.push((name, login, kind, h.until)),

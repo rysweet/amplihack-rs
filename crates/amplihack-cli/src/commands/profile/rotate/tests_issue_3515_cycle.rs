@@ -10,6 +10,11 @@
 //! for it, as it does in use. The usage source is a stand-in that hands
 //! fixed readings to the real decision.
 //!
+//! Issue #3537: a step writes no block on a credit login, and a plan
+//! login's step block ends on a later reading with room, so the cycle tests
+//! hand on a block for the plan login `work`, whose live reading was taken
+//! before the step met its limit.
+//!
 //! The unit tests call the rotator's apply step directly on a private root.
 //! They assert on the ledger, the hand-off folder, which login is live and
 //! the number of log lines. They pin no wording.
@@ -19,13 +24,14 @@ use super::super::daemon::wake::{build, handed_on};
 use super::super::decide::{Probed, Reading, Win, Windows};
 use super::super::ledger::{MAX_BLOCKS, OverflowBlock, RotateLedger, RotateState, SPEND_LIMIT};
 use super::super::log::Sink;
+use super::super::measure::ProbeLabel;
 use super::super::observe::{Measurement, Snap, decide_measured, live_name};
 use super::super::step_block::{handoff, note_limit_block};
-use super::super::swap::{Source, swap};
 use super::super::tests_issue_1804_cycle::{CREDITS, CREDS, Fx, WORK, fx_credits, n};
 use super::super::tests_swap::{ino_at, login, private};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{State, now};
+use crate::commands::profile::name::ProfileName;
 use crate::commands::recipe::run::limit_patterns::LimitKind;
 use amplihack_utils::file_event::Woke;
 use std::collections::BTreeSet;
@@ -34,12 +40,10 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
-/// Tier 1 of the overflow order, a credit login, live in every cycle test.
-const TIER1: &str = "first-credits";
+/// A second plan login, which the rotator moves to off a blocked `work`.
+const OTHER: &str = "other";
 /// When every window resets, from the cycle's start.
 const RESET_IN: i64 = 4 * 3600;
-/// How long before the cycle tier 1 was made live.
-const LIVE_FOR: i64 = 2 * 3600;
 const DAY: i64 = 86_400;
 
 fn probed(reading: Reading, session: f64, week: f64) -> Probed {
@@ -75,44 +79,43 @@ fn below(session: f64) -> Probed {
     probed(reading, session, 40.0)
 }
 
-/// Tier 1 live at 40%, so only a block moves the rotator off it; `work`
-/// out of room and the tier 2 credit login with room.
-fn tier1_at_40(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
-    assert_eq!(live_name(&snap.live), Some(&n(TIER1)), "tier 1 is live");
-    let others = vec![
-        (n(WORK), probed(Reading::EXHAUSTED, 100.0, 100.0)),
-        (n(CREDITS), below(10.0)),
-    ];
-    decide_measured(ctx, snap, below(40.0), others, now())
+/// `work` live at 40%, read before the step met its limit, so only a block
+/// moves the rotator off it; `other`, a plan login at the same figures, so
+/// nothing moves without the block; the credit login with room.
+///
+/// Issue #3537: a step no longer writes a block on a credit login, and a
+/// plan login's step block ends on a reading taken after it with room in
+/// both windows. The live reading is the one taken before the limit, so the
+/// handed-on block stands.
+fn work_at_40(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    assert_eq!(live_name(&snap.live), Some(&n(WORK)), "work is live");
+    let earlier = Probed {
+        observed_at: Some(now() - 600),
+        ..below(40.0)
+    };
+    let others = vec![(n(OTHER), below(40.0)), (n(CREDITS), below(10.0))];
+    decide_measured(ctx, snap, earlier, others, now())
 }
 
-/// The #1804 fixture with tier 1 added, `overflow=<tier 1>:1,<credits>:2`,
-/// and made live [`LIVE_FOR`] ago by the real swap off `work`.
-fn tier1_live() -> (Fx, Ctx) {
+/// The #1804 fixture with the plan login `other` added; `work` is live.
+fn work_live() -> (Fx, Ctx) {
     let f = fx_credits();
-    f.store.add(&n(TIER1)).unwrap();
+    f.store.add(&n(OTHER)).unwrap();
     let account = serde_json::json!({"oauthAccount": {
-        "accountUuid": "u-first", "emailAddress": "first@example.com"}});
+        "accountUuid": "u-other", "emailAddress": "other@example.com"}});
     private(
-        &f.root.join(TIER1).join(".claude.json"),
+        &f.root.join(OTHER).join(".claude.json"),
         &account.to_string(),
     );
-    login(&f.root.join(TIER1).join(CREDS));
-    private(
-        &f.root.join(".auto-switch"),
-        &format!("enabled=off\noverflow={TIER1}:1,{CREDITS}:2\n"),
-    );
-    let c = f.ctx(|_| panic!("no login check for a credit profile"));
-    swap(
-        &f.store,
-        &f.rs,
-        &c.home,
-        Source::Profile(n(WORK)),
-        &n(TIER1),
-        now() - LIVE_FOR,
-    )
-    .unwrap();
+    login(&f.root.join(OTHER).join(CREDS));
+    let mut c = f.ctx(|_| panic!("no login check for a plan login"));
+    c.reread = Some(confirm);
     (f, c)
+}
+
+/// The fresh reading that confirms a plan target before the move: as read.
+fn confirm(_: &Ctx, _: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel>) {
+    (below(40.0), None)
 }
 
 fn run(
@@ -130,7 +133,7 @@ fn ledger(rs: &RotateState) -> RotateLedger {
     rs.load_ledger().unwrap().expect("a ledger")
 }
 
-/// The step meets a spend limit on tier 1 while the test holds the lock.
+/// The step meets a spend limit on `work` while the test holds the lock.
 /// Returns once the step has given up on the lock, as it does in use.
 fn step_while_locked(f: &Fx, until: Option<i64>) {
     let state = State::new(&f.root).unwrap();
@@ -139,7 +142,7 @@ fn step_while_locked(f: &Fx, until: Option<i64>) {
         .unwrap()
         .expect("the test takes the lock first");
     let lines = f.logged().len();
-    note_limit_block(&f.root, &n(TIER1), now(), until, LimitKind::Spend);
+    note_limit_block(&f.root, &n(WORK), now(), until, LimitKind::Spend);
     assert_eq!(
         f.logged().len(),
         lines,
@@ -150,26 +153,26 @@ fn step_while_locked(f: &Fx, until: Option<i64>) {
 }
 
 #[test]
-fn without_a_block_the_cycle_stays_on_tier1() {
+fn without_a_block_the_cycle_stays_on_work() {
     // The control for the next test: the readings alone do not move it.
-    let (f, mut c) = tier1_live();
+    let (f, mut c) = work_live();
     let before = f.home_login();
-    let (got, log) = run(&f, &mut c, tier1_at_40);
+    let (got, log) = run(&f, &mut c, work_at_40);
     assert!(
         !matches!(got, Ok(CycleOutcome::Swapped)),
         "{got:?}: {log:?}"
     );
-    assert_eq!(f.home_login(), before, "tier 1 stays live: {log:?}");
+    assert_eq!(f.home_login(), before, "work stays live: {log:?}");
 }
 
 #[test]
 fn a_block_handed_on_under_the_lock_is_applied_and_the_rotator_moves_off() {
-    let (f, mut c) = tier1_live();
-    let tier2 = ino_at(&f.root.join(CREDITS).join(CREDS));
+    let (f, mut c) = work_live();
+    let other = ino_at(&f.root.join(OTHER).join(CREDS));
     step_while_locked(&f, None);
-    assert!(!ledger(&f.rs).overflow_blocked.contains_key(TIER1));
-    let (got, log) = run(&f, &mut c, tier1_at_40);
-    let block = ledger(&f.rs).overflow_blocked.get(TIER1).cloned();
+    assert!(!ledger(&f.rs).overflow_blocked.contains_key(WORK));
+    let (got, log) = run(&f, &mut c, work_at_40);
+    let block = ledger(&f.rs).overflow_blocked.get(WORK).cloned();
     assert_eq!(
         block.map(|b| b.reason),
         Some(SPEND_LIMIT.to_string()),
@@ -180,19 +183,19 @@ fn a_block_handed_on_under_the_lock_is_applied_and_the_rotator_moves_off() {
         "the hand-off is removed"
     );
     assert!(matches!(got, Ok(CycleOutcome::Swapped)), "{got:?}: {log:?}");
-    assert_eq!(f.home_login(), tier2, "tier 2 is live: {log:?}");
+    assert_eq!(f.home_login(), other, "other is live: {log:?}");
 }
 
 #[test]
 fn a_handed_on_block_leaves_a_longer_existing_block_unchanged() {
-    let (f, mut c) = tier1_live();
+    let (f, mut c) = work_live();
     let mut l = ledger(&f.rs);
     let longer = OverflowBlock::spend_limit_until(now() - 60, now() + 20 * DAY);
-    l.overflow_blocked.insert(TIER1.into(), longer.clone());
+    l.overflow_blocked.insert(WORK.into(), longer.clone());
     f.rs.save_ledger(&l).unwrap();
     step_while_locked(&f, Some(now() + DAY));
-    let (got, log) = run(&f, &mut c, tier1_at_40);
-    let kept = ledger(&f.rs).overflow_blocked.get(TIER1).cloned();
+    let (got, log) = run(&f, &mut c, work_at_40);
+    let kept = ledger(&f.rs).overflow_blocked.get(WORK).cloned();
     assert_eq!(kept, Some(longer), "{got:?}: {log:?}");
     assert!(
         handoff::pending(&f.rs).is_empty(),

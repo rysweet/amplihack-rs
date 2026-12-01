@@ -9,12 +9,14 @@
 use super::super::cycle::Ctx;
 use super::super::damp::{damp, high_use, is_failed_probe_swap, keep_for_home_key, next_failed};
 use super::super::decide::target::{self, LiveRoom, NoMove};
-use super::super::decide::target_seen::{self, Extra, reading_used};
+use super::super::decide::target_seen::{self, Extra, reading_used, stored_full};
 use super::super::decide::{Decision, Measured, Probed, Reading, Reason, needs_swap};
 use super::super::key_check;
 use super::super::overflow::{OverflowInput, Tag};
 use super::super::spend_blocks::kind_label;
-use super::super::spend_blocks::window_reset::{credit_logins, lift, lift_contradicted, readings};
+use super::super::spend_blocks::window_reset::{
+    credit_logins, lift, lift_contradicted, lift_plan, readings,
+};
 use super::{Measurement, Snap, affinity, live_name};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
@@ -71,13 +73,16 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         let on = l.live.clone().zip(l.since);
         let on = on.as_ref().map(|(n, at)| (n.as_str(), *at));
         lift_contradicted(&mut l.overflow_blocked, read, &credit, on, measured_at, t);
+        // Issue #3537: a step's block on a plan login with room in both.
+        let read = readings(live, &probe, &probes);
+        lift_plan(&mut l.overflow_blocked, read, &credit, measured_at, t);
     }
     // Issue #3181: a measured reading below the highest one taken in its
     // window is decided on at that highest figure; the probes stay as read.
     let high = ledger.as_ref().map(|l| &l.high_water);
     let floor =
         |n: &ProfileName, p: &Probed| high.map_or(p.reading, |h| h.floor(n.as_str(), p, t).reading);
-    let measured: Vec<Measured> = probes
+    let mut measured: Vec<Measured> = probes
         .iter()
         .map(|(name, p)| {
             let mut m = Measured::new(name.clone(), p);
@@ -113,6 +118,11 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     };
     let overflow = snap.decision_overflow();
     let is_overflow = |n: &ProfileName| overflow.iter().any(|e| &e.name == n);
+    // Issue #3538: a plan candidate whose probe failed, with no active
+    // block, that its newest stored reading shows full until a reset still
+    // ahead counts as measured and full.
+    let skip = |n: &ProfileName| blocked(n) || is_overflow(n) || Some(n) == live_name;
+    let full = stored_full::apply(&mut measured, &extra.full, skip);
     let live_over = live_name.is_some_and(is_overflow);
     // E11: a live plan login with an active block has no room, whatever its
     // probe reads, so the move needs no margin and may cross.
@@ -235,6 +245,17 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         (_, tag) => tag,
     };
     let mut seen = target_seen::build(snap, extra.clone(), &probes, &blocks, s.target_week_max, t);
+    seen.extra.full.retain(|n, _| full.contains(n));
+    // Issue #3538: the plan logins at or above `--session-at` that a move
+    // onto credits, or a stay on them, passed over, for their lines.
+    if Tag::on_overflow(tag) {
+        let live = live_name.filter(|_| !live_over && !live_blocked);
+        let live = live.map(|n| Measured::new(n.clone(), &decided));
+        let plan = measured
+            .iter()
+            .filter(|c| !is_overflow(&c.name) && !blocked(&c.name));
+        seen.extra.near = target::near_names(s, live.iter().chain(plan));
+    }
     if matches!(
         decision,
         Decision::Swap {

@@ -161,7 +161,8 @@ the old reading still leads to no swap; and a login with a session-limit or
 week-limit block, which is passed over as a spend-blocked login is, with a
 `reject: <name> blocked until <time> (<kind>)` line naming the limit; and a
 session block a step wrote, which ends once the login's reading shows a new
-session window with room, while a spend block written the same way stands:
+session window with room, and a spend block written the same way, which on a
+plan login now ends on the same reading:
 
 ```bash
 AMPLIHACK_QA_BINARY=target/debug/amplihack bash tests/qa/claude-profile-rotate-room.sh
@@ -2462,6 +2463,20 @@ profile you are on hits its spend limit, the rotator still moves to the next
 overflow profile, and it moves back to a plan login as soon as one reads
 capacity.
 
+A plan login whose probe failed or was rejected does not hold the move when
+its newest stored reading shows a window at 100% whose reset, as that
+reading states it, is still ahead: it cannot have capacity until then. The
+rotator counts it full, and the `per-token` line ends with `; counted full
+from a stored reading: <names>`:
+
+```
+2026-12-01T04:55:05Z per-token team-credits: no measured plan login below 100%, 0 not measured; earliest reset 2026-12-06T17:00:00Z beyond overflow_wait; marked overflow tier 1; probe ok, no spend limit; counted full from a stored reading: login-b
+```
+
+With no stored reading, or one with room, or one whose full window has
+already reset, the login still holds the move. See
+[A rejected plan login counted full](../reference/profile-command.md#a-rejected-plan-login-counted-full).
+
 Auto-switch does not apply this rule. It decides from the readings it has
 recorded, and a probe that timed out or could not run is never recorded.
 
@@ -2486,27 +2501,31 @@ On each cycle:
    [plan-room swap](../reference/profile-command.md#rotate-plan-room-swap):
    a move to the plan login that has room, is not above `--target-week-max`
    and qualifies against the live login, with the most room it can use now.
-   When there is no such login, and no measured plan login, the live one
-   included, has room, it looks
-   at overflow: if the earliest plan reset is more than `--overflow-wait`
+   When there is no such login below `--session-at`, and no measured plan
+   login, the live one included, has room with its session below
+   `--session-at`, it looks at overflow: if the earliest plan reset is more than `--overflow-wait`
    away, no plan profile's probe was unknown in this cycle (whatever its last
    good reading shows), and an overflow profile can be used, it swaps
    to the first one by tier with `reason=overflow-in`. A failed live probe
-   never leads to credits.
+   never leads to credits. A move onto a plan login at or above
+   `--session-at` gives way to that move onto a credit profile; it is made
+   only when the move onto credits cannot be.
 2. While the live login is an overflow profile, it checks every plan
-   profile. As soon as one is eligible, it swaps back with
-   `reason=overflow-out`, the one the target rule ranks first (a login below
-   `--session-at` before one at or above it, then the most room), without
-   waiting for `--hold` or needing `--margin` or `--upgrade-margin`.
-   Otherwise it stays.
+   profile. As soon as one below `--session-at` is eligible, it swaps back
+   with `reason=overflow-out`, the one the target rule ranks first (the most
+   room), without waiting for `--hold` or needing `--margin` or
+   `--upgrade-margin`. Otherwise it stays. A plan login at or above
+   `--session-at` is a way back only off the API key, or off a credit profile
+   that cannot spend.
 
 A plan profile *has capacity* when its probe succeeded and its session and
 week use are both below `--session-at` and `--week-at`. It *has room* when
 its probe succeeded and both are below 100%. It is a *plan-room target* when
 it has room, its week is at or below `--target-week-max`, it has no recorded
 block, and it qualifies against the live login. Credits are billed,
-so the rotator never moves onto them while a measured plan profile has room,
-and it moves back as soon as one is a target. A plan profile
+so the rotator never moves onto them while a measured plan profile has room
+with its session below `--session-at`, and it moves back as soon as one is a
+target below it. A plan profile
 with room that is not a target, because its week is above the ceiling or it
 has too little more room than the live login, keeps the rotator off
 credits without being moved onto: the rotator stays where it is, and writes
@@ -2522,10 +2541,22 @@ timed out or could not run, and for a plan profile skipped as
 `directory refused`: that login might have capacity. The API key waits for
 all of these: see [The order the rotator follows](#the-order-the-rotator-follows).
 
+A plan login whose session is at or above `--session-at` has little room
+left: a move onto it is soon followed by another. So it does not keep a
+credit profile unused. When the live login is at or above the threshold and
+every other plan login is either at or above it too or has its week above
+`--target-week-max`, the rotator moves onto the credit profile rather than
+from one nearly full login to the next. It does not move from a login at
+100% onto one at 98% while a credit profile can be used. Such a login still
+keeps the API key unused, and with no usable credit profile the rotator
+moves onto it as before. See
+[Plan logins near their session limit](../reference/profile-command.md#plan-logins-near-their-session-limit).
+
 Earlier releases moved onto credits as soon as every plan login had reached
-a threshold. They now wait until no plan login is below 100%; until then
-the rotator spreads work over the plan-room targets and stays put when there
-are none.
+a threshold, and later ones waited until no plan login was below 100%. A
+credit profile now waits until no plan login has room below `--session-at`;
+until then the rotator spreads work over the plan-room targets and stays put
+when there are none.
 
 An overflow profile's own session and weekly limits show as exhausted in
 `profile usage`. That does not stop it being used, by the rotator or by
@@ -2634,7 +2665,19 @@ overflow: cleared the spend block on login-aw
 ### A block a step writes on the wrong login
 
 An agent step that meets a spend or credit limit also blocks a login (see
-[the reference](../reference/profile-command.md#a-spend-limit-blocks-the-login-the-step-ran-under)).
+[the reference](../reference/profile-command.md#a-spend-limit-blocks-the-login-the-step-ran-under)),
+unless that login is a credit login (a profile in the overflow order that
+is not an API-key profile) or the message is about one model's limit, such as
+the Fable limit. Then it writes no block and logs one line:
+
+```
+2026-12-01T05:07:12Z note: login team-credits weekly limit not blocked (credit login; its own probe decides)
+2026-11-30T16:02:40Z note: login login-b Fable limit not blocked (one model's limit)
+```
+
+The rotator's own probe of a credit login still blocks it when it reads a
+spend limit, and a login whose own week for one model is full is still read
+as full for that model.
 For a step that runs on `~/.claude`, the block goes on the login that was in
 `~/.claude` when the step's attempt ended, because that is the login whose
 credentials were rejected. The rotator may have swapped logins while the step
@@ -2656,9 +2699,22 @@ rotator then logs one line and can move onto the profile in the same cycle:
 2026-11-30T14:15:37Z unblock: block on login-c ended; a later reading of it shows room
 ```
 
-A plan login's spend block is not ended this way: the usage probe cannot see
-an individual spend limit on a plan login. `amplihack profile overflow clear
-<name>` still lifts any block by hand.
+A block a step wrote on a plan login, of any kind, ends at the next cycle
+whose reading of that login, taken after the block was written, shows its
+session and its week both below 100%. A plan login spends credit only once
+a window is full, so with room in both no spend limit can reject it. This
+also applies while that login is live. The rotator logs one line:
+
+```
+2026-12-01T05:20:11Z unblock: step block on plan login login-b ended; a later reading shows both windows below 100%
+```
+
+Auto-switch reads the same block the same way from the login's stored
+reading in `usage.json`, so a step that waits or reruns can move to that
+login even when no rotator runs. Auto-switch changes nothing on disk: with
+no rotator running, `profile status` and `profile overflow list` still show
+the block until its end. `amplihack profile overflow clear <name>` still
+lifts any block by hand.
 
 The block depends on the spend-limit message appearing in the output of
 `claude -p /usage`. An overflow profile needs its usage credits turned on

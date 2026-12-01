@@ -712,17 +712,18 @@ fn plan_room_comes_before_a_usable_credit_profile() {
     assert_eq!(v.tag, None, "not an overflow move");
 }
 
-/// Issue #2910 changed this expectation (ruling D2, reversing #2857 for this
-/// case): the live login is at 100%, so it has no room and moves to the
-/// login at 99% session, which has 1 point; no credit is spent.
+/// Issue #2910 moved this case onto the login at 99% session (ruling D2).
+/// Issue #3538 changed the expectation again and kept the fixture: a login
+/// at or above `--session-at` is no room for a credit tier, so the full live
+/// login moves onto the credit login and not onto the login at 99%.
 #[test]
-fn a_full_live_login_moves_to_a_plan_login_at_99_percent_before_credits() {
+fn a_full_live_login_moves_to_credits_not_to_a_plan_login_at_99_percent() {
     let v = Case::new("work", measured(100.0, 40.0, FAR))
         .cand("spare", measured(99.0, 50.0, FAR))
         .credits(measured(10.0, 10.0, FAR))
         .run();
-    assert_eq!(v.decision, swap("spare", Reason::Threshold), "{v:?}");
-    assert_eq!(v.tag, None, "no credit spend while a plan login has room");
+    assert_eq!(v.decision, swap("credits", Reason::OverflowIn), "{v:?}");
+    assert_eq!(v.tag, Some(Tag::In));
 }
 
 /// Issue #2910 changed these two expectations (ruling D1): the replay's live
@@ -742,16 +743,19 @@ fn d1_the_replay_with_credits_and_the_api_key_marked_stays() {
     assert_eq!(v.tag, None);
 }
 
+/// Issue #3538 changed this expectation and kept the fixture: the live
+/// login is past `--session-at` and below 100%, and no other login has room.
+/// A login at or above the threshold is no room for a credit tier, so the
+/// rotator moves onto credits. The API key still waits for it
+/// (`the_api_key_is_not_used_while_the_live_login_still_has_room`).
 #[test]
-fn credits_wait_while_the_live_login_still_has_room() {
-    // The live login is past --session-at but below 100%, and no other
-    // login has room: no swap, and no credit spend either, since it has room.
+fn credits_take_a_live_login_past_session_at_when_no_plan_login_is_room() {
     let v = Case::new("work", measured(87.0, 61.0, FAR))
         .cand("spare", exhausted(FAR))
         .credits(measured(10.0, 10.0, FAR))
         .run();
-    assert_eq!(v.decision, Decision::Alert, "{v:?}");
-    assert_eq!(v.tag, None);
+    assert_eq!(v.decision, swap("credits", Reason::OverflowIn), "{v:?}");
+    assert_eq!(v.tag, Some(Tag::In));
 }
 
 #[test]
@@ -995,17 +999,19 @@ fn on_the_api_key_plan_room_comes_before_a_usable_credit_profile() {
     assert_eq!(v.tag, Some(Tag::Out));
 }
 
-/// Issue #2910 changed this expectation and kept the fixture (ruling D2): a
-/// plan login with room, at 95% session, costs nothing, so it comes before
-/// the credit profile.
+/// Issue #2910 put the plan login at 95% session first here (ruling D2).
+/// Issue #3538 changed the expectation and kept the fixture: a login at or
+/// above `--session-at` is no room for a credit tier, so the usable credit
+/// profile is the way off the API key. Moving onto the 95% login would only
+/// lead to the credit move a cycle later.
 #[test]
-fn on_the_api_key_a_plan_login_past_session_at_comes_before_a_usable_credit_profile() {
+fn on_the_api_key_a_usable_credit_profile_comes_before_a_plan_login_past_session_at() {
     let mut c = Case::new("api-key", Probed::platform())
         .cand("work", measured(95.0, 40.0, FAR))
         .credits(measured(10.0, 10.0, FAR));
     c.overflow.push(OverflowEntry::platform(n("api-key")));
     let v = c.run();
-    assert_eq!(v.decision, swap("work", Reason::OverflowOut), "{v:?}");
+    assert_eq!(v.decision, swap("credits", Reason::OverflowOut), "{v:?}");
     assert_eq!(v.tag, Some(Tag::Out));
 }
 
@@ -1035,18 +1041,20 @@ fn on_a_credit_profile_a_plan_login_with_room_is_a_way_off() {
     assert_eq!(v.tag, Some(Tag::Out));
 }
 
-/// Issue #2910 changed this expectation and kept the fixture (92/40 at
-/// `--session-at 85`; ruling D2): credits cost money, and a plan login with
-/// room is a way off them whatever its session.
+/// Issue #2910 made the login at 92% session a way off credits (ruling D2).
+/// Issue #3538 changed the expectation and kept the fixture (92/40 at
+/// `--session-at 85`): a login at or above the threshold is no room for a
+/// credit tier, so the rotator stays on credits rather than move onto a
+/// login it would leave for credits again a cycle later.
 #[test]
-fn on_a_credit_profile_a_plan_login_past_session_at_is_a_way_off() {
+fn on_a_credit_profile_a_plan_login_past_session_at_is_no_way_off() {
     let mut c = Case::new("credits", measured(10.0, 10.0, FAR))
         .cand("work", measured(92.0, 40.0, FAR))
         .cand("spare", exhausted(FAR));
     c.overflow.push(OverflowEntry::new(n("credits"), 1));
     let v = c.run();
-    assert_eq!(v.decision, swap("work", Reason::OverflowOut), "{v:?}");
-    assert_eq!(v.tag, Some(Tag::Out));
+    assert_eq!(v.decision, Decision::Stay, "{v:?}");
+    assert_eq!(v.tag, Some(Tag::On));
 }
 
 #[test]

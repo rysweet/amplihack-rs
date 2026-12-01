@@ -21,11 +21,15 @@ use super::super::observe::Snap;
 use super::last_good::{LastGood, last_good};
 use super::target::{Block, NoMove, Unfit, fit_blocked, standing_block};
 use super::target_confirm::Unconfirmed;
-use super::{Measured, Probed, Reading};
+use super::{Measured, Probed, Reading, Windows};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::OverflowEntry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+
+/// Issue #3538: plan logins a stored reading counts full.
+#[path = "stored_full.rs"]
+pub(in crate::commands::profile::rotate) mod stored_full;
 
 /// The cycle's extra inputs to the decision.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -52,6 +56,15 @@ pub struct Extra {
     /// The newest reading time already held for each candidate (issue
     /// #3105): its kept reading, or its history point if that is newer.
     pub newest: BTreeMap<ProfileName, i64>,
+    /// Issue #3538: the plan candidates whose probe failed and whose newest
+    /// stored reading shows a window full until a stated reset still ahead,
+    /// with that reading's windows (`stored_full::for_cycle`). In a
+    /// decision's `Seen`, only the logins that decision counted full.
+    pub full: BTreeMap<ProfileName, Windows>,
+    /// Issue #3538: for a move onto a credit login, the eligible plan logins,
+    /// the live one included, at or above `--session-at` that it passed over
+    /// (`target::near_names`), which its `per-token` line names.
+    pub near: Vec<ProfileName>,
 }
 
 impl Extra {

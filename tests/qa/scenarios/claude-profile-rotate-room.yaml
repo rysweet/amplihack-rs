@@ -5,7 +5,7 @@ description: >
   executable and a loopback stand-in for the usage and profile endpoints
   (socat, 127.0.0.1 only), replaying 22 November 2026: the live login reached
   100% of its session while several logins had room, alone in its organisation.
-  Twelve cases: a dry run that reports the swap to the login with a fresh session;
+  Thirteen cases: a dry run that reports the swap to the login with a fresh session;
   a one-shot cycle that moves ~/.claude to it with reason=plan-room and no ALERT;
   HTTP 429 from the usage endpoint with a last good reading in the history,
   where the target is rejected at confirmation and nothing moves (issue #3105:
@@ -37,9 +37,15 @@ description: >
   over for login-ar, with one "(week limit)" reject line; and a step-written
   session block (issue #3505) on login-ar, met three hours earlier, whose
   reading shows a new session window with room: the one-shot cycle at 95/98
-  moves to login-ar and the block is gone from the ledger, while a spend block
-  written the same way, with the same reading, stands and the cycle moves to
-  login-bh.
+  moves to login-ar and the block is gone from the ledger, and (issue #3537)
+  a spend block written the same way on that plan login, with the same
+  reading, ends too: the cycle moves to login-ar, the block is gone and the
+  log has one "unblock:" line; and plan logins near their session limit (issue
+  #3538): at 85/90, with the live login at 100% session, every plan login whose
+  week is under the ceiling at 94 to 100% session, the others past the week
+  ceiling, and a marked credit login, the one-shot cycle moves to the credit
+  login with reason=overflow-in and not to the login at 98%, and with one plan
+  login at 30/40 it moves to that login instead.
   Needs socat; runs locally and is not part of CI.
 version: "1.0"
 environment:

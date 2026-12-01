@@ -8,7 +8,7 @@
 # profile root.
 #
 # It replays 22 November 2026: the live login reached 100% of its session
-# while several logins had room, and the rotator only alerted. Twelve cases:
+# while several logins had room, and the rotator only alerted. Thirteen cases:
 #
 #   1. dry run: reports the swap to the login with a fresh session (login-al);
 #   2. one-shot cycle: moves ~/.claude to it, reason=plan-room, no ALERT;
@@ -50,8 +50,18 @@
 #      limit (`kind: session_limit`), met three hours ago and stating a reset
 #      two hours ahead, and its reading shows a new session window with room.
 #      The one-shot cycle at 95/98 moves ~/.claude to login-ar and the block
-#      is gone from the ledger. The same reading with a step-written spend
-#      block (`kind: spend_limit`) moves to login-bh and keeps the block.
+#      is gone from the ledger. Issue #3537: the same reading with a
+#      step-written spend block (`kind: spend_limit`) on that plan login ends
+#      it too, since both windows are below 100%: the cycle moves to login-ar,
+#      the ledger no longer has the block and the log has one `unblock:`
+#      line.
+#  13. plan logins near their session limit (issue #3538, 1 December): at
+#      85/90 the live login is at 100% session, every plan login whose week is
+#      under the 95% ceiling is at 94 to 100% session, every other plan login
+#      has its week at 98% or more, and login-al is a credit login marked in
+#      the overflow order. The one-shot cycle moves ~/.claude to login-al with
+#      reason=overflow-in and makes no swap to the login at 98%. With login-bh
+#      at 30/40 instead, the cycle swaps to login-bh.
 #
 # Needs socat and GNU `date -d` (Linux); the handler itself avoids bash 4 only
 # expansions. Runs locally and is not part of CI.
@@ -92,11 +102,19 @@ QA_BIN_DIR="$WORK/bin"
 mkdir -p "$FX/usage" "$FX/profile" "$QA_BIN_DIR" "$WORK/tmp"
 
 # --- The fake claude -----------------------------------------------------------
-# Every read in this scenario is direct, so `claude` must never be started for
-# a probe. It answers `--version` and records anything else.
+# Every read of a plan login in this scenario is direct, so `claude` must never
+# be started for one. It answers `--version` and records anything else. Case 13
+# marks a credit login, which the rotator reads with `claude -p /usage` as it
+# reads every overflow login: while `usage-text` exists, that call prints it and
+# is recorded apart.
 cat > "$QA_BIN_DIR/claude" <<CLAUDE
 #!/usr/bin/env bash
 if [[ "\${1:-}" == "--version" ]]; then echo "2.1.319 (Claude Code)"; exit 0; fi
+if [[ "\${1:-} \${2:-}" == "-p /usage" && -f "$WORK/usage-text" ]]; then
+  printf '%s\n' "\$*" >> "$WORK/usage-calls"
+  cat "$WORK/usage-text"
+  exit 0
+fi
 printf '%s\n' "\$*" >> "$WORK/claude-calls"
 exit 1
 CLAUDE
@@ -233,6 +251,11 @@ echo ok > "$FX/usage-mode"
 # --- A home and a profile root for each case ------------------------------------------------
 QA_HOME=""
 ROOT=""
+# Every case reads plan logins directly. Case 13 marks a credit login, which
+# only `claude -p /usage` reads, so its cycles run with the variable empty,
+# the default order: plan logins are still read directly, and the credit login
+# with `/usage`.
+PROBE_MODE=direct
 run_cli() { # args; stdout to $WORK/stdout, stderr to $WORK/stderr, status in $STATUS
   set +e
   (cd "$WORK" && env -i \
@@ -244,7 +267,7 @@ run_cli() { # args; stdout to $WORK/stdout, stderr to $WORK/stderr, status in $S
     AMPLIHACK_TEST_HOME_GUARD=1 \
     AMPLIHACK_PROFILE_USAGE_API_BASE="http://127.0.0.1:$PORT" \
     AMPLIHACK_PROFILE_USAGE_TOKEN_URL="http://127.0.0.1:$PORT/oauth/token" \
-    AMPLIHACK_PROFILE_USAGE_PROBE=direct \
+    AMPLIHACK_PROFILE_USAGE_PROBE="$PROBE_MODE" \
     "$BIN" "$@") > "$WORK/stdout" 2> "$WORK/stderr"
   STATUS=$?
   set -e
@@ -739,8 +762,9 @@ evidence '^(would (swap|stay|alert)|reject: )' <<< "$week_out"
 # reading now shows a new session window: it resets in four hours, more than
 # one window after the limit was met, and is at 88%. The block ends on that
 # reading, so the one-shot cycle moves ~/.claude to login-ar and the ledger it
-# saves no longer holds the block. With a spend block written the same way the
-# usage reading cannot end it: the cycle moves to login-bh and keeps the block.
+# saves no longer has the block. Issue #3537: a spend block written the same
+# way on this plan login ends on the same reading, because both its windows are
+# below 100%, so the cycle moves to login-ar too, with one `unblock:` line.
 now=$(date +%s)
 printf '{"five_hour":{"utilization":88,"resets_at":"%s"},"seven_day":{"utilization":20,"resets_at":"%s"}}' \
   "$(rfc3339 $((now + 4 * 3600)))" "$RESET_WEEK" > "$FX/usage/login-ar.json"
@@ -756,22 +780,87 @@ run_cli profile rotate "${DEPLOYED[@]}"
   || fail "case 12: the ledger the cycle saved still holds a block on login-ar until $(login_ar_until)"
 reset_log="$(rotate_log)"
 
-new_home spend-stands
+new_home spend-ends
 write_block login-ar 10800 7200 spend_limit spend_limit
 ledger="$ROOT/.auto-switch.d/rotate/ledger.json"
-until_before="$(login_ar_until)"
-[[ -n "$until_before" ]] || fail "case 12: the setup left no spend block on login-ar in the ledger"
+[[ -n "$(login_ar_until)" ]] || fail "case 12: the setup left no spend block on login-ar in the ledger"
 run_cli profile rotate "${DEPLOYED[@]}"
 [[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; cat "$WORK/stdout" >&2; fail "case 12: the spend-blocked cycle exited $STATUS"; }
-[[ "$(live_token)" == "qa-login-bh" ]] \
-  || { rotate_log >&2 || true; fail "case 12: ~/.claude holds $(live_token), not qa-login-bh"; }
-[[ "$(login_ar_until)" == "$until_before" ]] \
-  || fail "case 12: the ledger the cycle saved holds '$(login_ar_until)' for login-ar's spend block, not $until_before"
+[[ "$(live_token)" == "qa-login-ar" ]] \
+  || { rotate_log >&2 || true; fail "case 12: ~/.claude has $(live_token), not qa-login-ar"; }
+[[ -z "$(login_ar_until)" ]] \
+  || fail "case 12: the ledger the cycle saved still has login-ar's spend block until $(login_ar_until)"
 spend_log="$(rotate_log)"
+unblocks=$(grep -c ' unblock: ' <<< "$spend_log" || true)
+[[ "$unblocks" -eq 1 ]] || fail "case 12: the spend block's cycle wrote $unblocks unblock lines, not 1"
 write_usage login-ar 88 20
-echo "PASS: case 12: a step-written session block ends once a reading shows a new window with room; a spend block stands"
+echo "PASS: case 12: a step-written session block ends once a reading shows a new window with room, and so does a spend block on a plan login"
 evidence ' (unblock:|reject:|swap) ' <<< "$reset_log"
 evidence ' (unblock:|reject:|swap) ' <<< "$spend_log"
+
+# --- Case 13: plan logins near their session limit give way to a credit login (#3538) ---
+# Every window resets after the cycle: sessions in four hours, weeks in three
+# days, so the next plan reset is beyond --overflow-wait.
+now=$(date +%s)
+RESET_SESSION="$(rfc3339 $((now + 4 * 3600)))"
+RESET_WEEK="$(rfc3339 $((now + 3 * 86400)))"
+near_fleet() { # login-bh's session and week
+  write_usage "$LIVE" 100 67
+  write_usage login-al 0 41
+  write_usage login-ar 94 20
+  write_usage login-aj 97 10
+  write_usage login-bd 98 71
+  write_usage login-ae 96 82
+  write_usage login-bh "$1" "$2"
+  write_usage ssorrel 100 22
+  write_usage ddrake 100 74
+  write_usage login-ag 100 12
+  write_usage login-ao 100 50
+  write_usage login-aa 10 98
+  write_usage login-ab 0 100
+}
+# login-al's own `/usage` text: its session at 0% and its week at 41%.
+when() { date -u -d "@$1" '+%b %-d, %-I:%M%P'; }
+printf '%s\n\n%s\n%s\n' \
+  "You are currently using your subscription to power your Claude Code usage" \
+  "Current session: 0% used · resets $(when $((now + 4 * 3600))) (UTC)" \
+  "Current week (all models): 41% used · resets $(when $((now + 3 * 86400))) (UTC)" \
+  > "$WORK/usage-text"
+near_fleet 99 30
+new_home near-credit
+run_cli profile overflow add login-al
+[[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; fail "case 13: profile overflow add login-al"; }
+PROBE_MODE=""
+run_cli profile rotate "${FLAGS[@]}"
+[[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; cat "$WORK/stdout" >&2; fail "case 13: rotate exited $STATUS"; }
+near_log="$(rotate_log)"
+[[ "$(live_token)" == "qa-login-al" ]] \
+  || { echo "$near_log" >&2; fail "case 13: ~/.claude holds $(live_token), not the credit login qa-login-al"; }
+grep -q " swap $LIVE->login-al .*reason=overflow-in" <<< "$near_log" \
+  || { echo "$near_log" >&2; fail "case 13: no overflow-in swap line to login-al"; }
+! grep -q " swap $LIVE->login-bd " <<< "$near_log" \
+  || { echo "$near_log" >&2; fail "case 13: the rotator swapped to the login at 98%"; }
+
+near_fleet 30 40
+PROBE_MODE=direct
+new_home near-room
+run_cli profile overflow add login-al
+[[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; fail "case 13: profile overflow add login-al"; }
+PROBE_MODE=""
+run_cli profile rotate "${FLAGS[@]}"
+[[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; cat "$WORK/stdout" >&2; fail "case 13: the roomy cycle exited $STATUS"; }
+room_log="$(rotate_log)"
+[[ "$(live_token)" == "qa-login-bh" ]] \
+  || { echo "$room_log" >&2; fail "case 13: ~/.claude holds $(live_token), not qa-login-bh at 30/40"; }
+! grep -q "reason=overflow-in" <<< "$room_log" \
+  || { echo "$room_log" >&2; fail "case 13: the rotator moved onto credits while login-bh had room"; }
+echo "PASS: case 13: with every plan login near its session limit or past the week ceiling the cycle moves to the credit login, and with one at 30/40 it moves to that one"
+evidence ' (per-token|swap|overflow:) ' <<< "$near_log"
+evidence ' (per-token|swap|overflow:) ' <<< "$room_log"
+
+PROBE_MODE=direct
+[[ -s "$WORK/usage-calls" ]] || fail "case 13: the credit login was never read with claude -p /usage"
+rm -f -- "$WORK/usage-text"
 
 [[ ! -s "$WORK/claude-calls" ]] || fail "claude was started: $(cat "$WORK/claude-calls")"
 echo "ROTATE_ROOM_QA_PASSED"

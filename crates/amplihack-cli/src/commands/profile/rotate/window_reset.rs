@@ -21,10 +21,10 @@
 //!   a block on a window that is still full.
 //!
 //! No clock is read but the reading's own figures and the block's `at`. A
-//! spend or credit block, a block that states no kind (every block written
-//! before #3505, and every block the rotator writes itself) and a block of a
-//! kind this binary does not know are never ended here: the `/usage` probe
-//! cannot see an individual spend limit.
+//! spend or credit block is not ended by this rule, which reads one window's
+//! reset; the two rules below end it. A block that states no kind (every
+//! block written before #3505, and every block the rotator writes itself)
+//! and a block of a kind this binary does not know are never ended here.
 //!
 //! An ended block is not removed here. Its `until` moves back to when the
 //! reading was taken, never later than the cycle's clock and never to `at` or
@@ -45,13 +45,25 @@
 //! while both have room no spend or credit limit can be what refused it: the
 //! block is on the wrong login. No reset time is compared, because credit
 //! logins of one organisation can share a reset. A credit login with a full
-//! window keeps its block. A plan login's spend block is not ended here: its
-//! probe cannot see an individual spend limit, so a reading with room says
-//! nothing about it. Only a login that was not live when the block was
+//! window keeps its block. Only a login that was not live when the block was
 //! written qualifies: another login is live and became live at or before
-//! the block's `at` (`lift_contradicted`). Blocks with no kind, of an unknown kind or with an
-//! API-key reason are never ended. The ended block is moved back and pruned
-//! as above, with its own log line (`msg::block_contradicted`).
+//! the block's `at` (`lift_contradicted`). Blocks with no kind, of an
+//! unknown kind or with an API-key reason are never ended. The ended block
+//! is moved back and pruned as above, with its own log line
+//! (`msg::block_contradicted`).
+//!
+//! Issue #3537: a block a step wrote on a plan login, of any kind, ends once
+//! a reading of that login taken after the block's `at` shows both windows
+//! below 100%, by the same test ([`room_seen`], [`plan_room`]). A plan login
+//! spends credit only once a window is full (#3504), so while both windows
+//! have room no spend limit can reject it. A reading with a full window, a
+//! reading taken at or before `at`, a failed probe, a last good reading
+//! standing in for one and a probe that saw a spend limit keep the block.
+//! No live-login condition applies, so the block may end while that login is
+//! live. The rules run in the order #3505, #3277, #3537, and a block one rule
+//! has ended is skipped by the later ones, so it gets one log line
+//! (`msg::block_room_seen`). The auto-switch readers apply the same test to
+//! the stored readings in `usage.json` (`step_block::standing_blocks`).
 
 use super::super::cycle::Ctx;
 use super::super::decide::{Probed, Reading, Win};
@@ -142,18 +154,104 @@ pub(in crate::commands::profile::rotate) fn contradicted(
     measured_at: i64,
 ) -> Option<i64> {
     let kind = b.kind.as_deref()?;
-    if !(kind == SPEND_LIMIT || kind == CREDIT_LIMIT) || b.reason != SPEND_LIMIT || p.spend_limit {
+    if !(kind == SPEND_LIMIT || kind == CREDIT_LIMIT) || b.reason != SPEND_LIMIT {
         return None;
     }
-    let read = taken_at(p, measured_at, None).filter(|r| *r > b.at)?;
-    let room = |used: f64| (0.0..100.0).contains(&used);
-    let win_room = |w: Option<Win>| w.is_some_and(|w| room(w.used));
-    let (session, week) = figures(&p.reading);
-    (win_room(p.windows.session)
-        && win_room(p.windows.week)
-        && session.is_some_and(room)
-        && week.is_some_and(room))
-    .then_some(read)
+    room_seen(b, &Room::of(p, measured_at)?)
+}
+
+/// What one reading of a login shows, for [`room_seen`] (issue #3537): when
+/// it was taken, each window's figure as the window states it and as the
+/// reading states it, and whether the probe saw a spend limit. A reader with
+/// one figure for a window gives it twice.
+pub(crate) struct Room {
+    pub(crate) at: i64,
+    pub(crate) session: [Option<f64>; 2],
+    pub(crate) week: [Option<f64>; 2],
+    pub(crate) spend_limit: bool,
+}
+
+impl Room {
+    /// The cycle's reading `p`, measured from `measured_at`; `None` when it
+    /// has no reading time (`fresh::taken_at`): a failed, unknown or
+    /// still-running probe, with no last good reading standing in.
+    fn of(p: &Probed, measured_at: i64) -> Option<Self> {
+        let used = |w: Option<Win>| w.map(|w| w.used);
+        let (session, week) = figures(&p.reading);
+        Some(Self {
+            at: taken_at(p, measured_at, None)?,
+            session: [used(p.windows.session), session],
+            week: [used(p.windows.week), week],
+            spend_limit: p.spend_limit,
+        })
+    }
+}
+
+/// The one room test (issues #3277 and #3537), shared by the cycle and the
+/// auto-switch readers: when `r`, a reading of the login `b` is on, was
+/// taken after the block's `at` and shows both windows below 100% in every
+/// figure, with no spend limit seen, the time it was taken. A missing figure
+/// is no room.
+pub(crate) fn room_seen(b: &OverflowBlock, r: &Room) -> Option<i64> {
+    let room = |u: &Option<f64>| u.is_some_and(|u| (0.0..100.0).contains(&u));
+    (r.at > b.at && !r.spend_limit && r.session.iter().chain(&r.week).all(room)).then_some(r.at)
+}
+
+/// Issue #3537: whether `b` is a block a step wrote: its reason is the spend
+/// limit and its kind one of the four a step states. A block the rotator
+/// wrote itself has no kind, and a kind this binary does not know is left
+/// alone.
+pub(crate) fn step_written(b: &OverflowBlock) -> bool {
+    b.reason == SPEND_LIMIT
+        && b.kind
+            .as_deref()
+            .is_some_and(|k| [SESSION_LIMIT, WEEK_LIMIT, SPEND_LIMIT, CREDIT_LIMIT].contains(&k))
+}
+
+/// Issue #3537: when `p`, a reading of the plan login `b` is on, shows room
+/// in both windows ([`room_seen`]): the time it was taken. `None` for a
+/// block no step wrote.
+pub(in crate::commands::profile::rotate) fn plan_room(
+    b: &OverflowBlock,
+    p: &Probed,
+    measured_at: i64,
+) -> Option<i64> {
+    if !step_written(b) {
+        return None;
+    }
+    room_seen(b, &Room::of(p, measured_at)?)
+}
+
+/// Issue #3537: ends each standing block a step wrote on a plan login (any
+/// login not in `overflow`, the cycle's overflow order) that a reading in
+/// `readings` shows has room ([`plan_room`]), at the cycle's clock `now`, as
+/// [`lift`] ends a block, and returns those logins. A block an earlier rule
+/// ended this cycle already ends at or before `now`, so it is skipped.
+pub(in crate::commands::profile::rotate) fn lift_plan<'a>(
+    blocks: &mut BTreeMap<String, OverflowBlock>,
+    readings: impl IntoIterator<Item = (&'a ProfileName, &'a Probed)>,
+    overflow: &[ProfileName],
+    measured_at: i64,
+    now: i64,
+) -> Vec<ProfileName> {
+    let mut ended = Vec::new();
+    for (name, p) in readings {
+        if overflow.contains(name) {
+            continue;
+        }
+        let Some(b) = blocks.get_mut(name.as_str()) else {
+            continue;
+        };
+        if now >= b.until || b.at >= now {
+            continue;
+        }
+        let Some(read) = plan_room(b, p, measured_at) else {
+            continue;
+        };
+        b.until = read.min(now).max(b.at.saturating_add(1));
+        ended.push(name.clone());
+    }
+    ended
 }
 
 /// Issue #3277: ends each standing block in `blocks` on one of the credit
@@ -252,7 +350,13 @@ pub(in crate::commands::profile::rotate) fn lift_locked(
     for name in &contra {
         out.emit(t, &msg::block_contradicted(name));
     }
-    if ended.is_empty() && contra.is_empty() {
+    // Issue #3537: a step's block on a plan login with room in both windows.
+    let read = readings(snap.measured_live(), probe, probes);
+    let plan = lift_plan(&mut l.overflow_blocked, read, &credit, measured_at, t);
+    for name in &plan {
+        out.emit(t, &msg::block_room_seen(name));
+    }
+    if ended.is_empty() && contra.is_empty() && plan.is_empty() {
         return Ok((l, false));
     }
     prune_blocks(&mut l, t);
@@ -266,3 +370,7 @@ mod tests_issue_3505;
 #[cfg(test)]
 #[path = "tests_issue_3277.rs"]
 mod tests_issue_3277;
+
+#[cfg(test)]
+#[path = "tests_issue_3537.rs"]
+mod tests_issue_3537;

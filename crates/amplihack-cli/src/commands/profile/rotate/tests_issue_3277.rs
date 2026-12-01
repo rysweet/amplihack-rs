@@ -259,7 +259,20 @@ fn plan_full(week: f64) -> Probed {
 }
 
 fn step_block(f: &Fleet, who: &str, kind: LimitKind) {
-    note_limit_block(&f.e.root, &name(who), met(), Some(clock() + 5 * DAY), kind);
+    // Issue #3537: a step no longer writes a block on a credit login, so the
+    // block is seeded as the step's writer stored it before that change, to
+    // keep the rule for blocks already in a ledger covered.
+    let token = match kind {
+        LimitKind::Credits => "credit_limit",
+        _ => "spend_limit",
+    };
+    let mut l = f.e.rs.load_ledger().unwrap().unwrap();
+    let block = OverflowBlock {
+        kind: Some(token.into()),
+        ..OverflowBlock::spend_limit_until(met(), clock() + 5 * DAY)
+    };
+    l.overflow_blocked.insert(who.into(), block);
+    f.e.rs.save_ledger(&l).unwrap();
 }
 
 /// Records `work` as live since `since`, as the rotator's ledger states it.
@@ -406,18 +419,22 @@ fn only_a_block_on_a_login_that_was_not_live_when_it_was_written_is_contradicted
 }
 
 #[test]
-fn a_spend_block_on_a_plan_login_with_room_stands() {
-    // (e) A plan login's probe cannot see an individual spend limit, so a
-    // reading with room does not contradict its spend block.
+fn a_spend_block_on_a_plan_login_with_room_ends_by_the_plan_rule() {
+    // (e) Issue #3537: a plan login spends credit only once a window is
+    // full, so a later reading with room in both windows ends a step's spend
+    // block on it too, by the plan rule and not by this one.
     for (label, s) in BOTH {
         let f = fleet(&["plan", "other"], &[]);
         step_block(&f, "plan", LimitKind::Spend);
-        let before = block_of(&f, "plan");
         let table = [("plan", credit_room()), ("other", exh(100.0, 50.0))];
         run(&f, s(), exh(100.0, 44.0), &table, &[]);
         let log = f.log();
-        assert_eq!(block_of(&f, "plan"), before, "{label}: {log}");
-        assert!(!f.live_is("plan"), "{label}: {log}");
+        assert_eq!(block_of(&f, "plan"), None, "{label}: {log}");
+        let contra = msg::block_contradicted(&name("plan"));
+        assert!(lines_with(&log, &contra).is_empty(), "{label}: {log}");
+        let plan = msg::block_room_seen(&name("plan"));
+        assert_eq!(lines_with(&log, &plan).len(), 1, "{label}: {log}");
+        assert!(f.live_is("plan"), "{label}: {log}");
     }
 }
 

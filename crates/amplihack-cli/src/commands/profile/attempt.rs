@@ -12,7 +12,7 @@ use super::fsx;
 use super::limit_wait::plan::{self, WaitFor};
 use super::limit_wait::scratch::RerunStdin;
 use super::name::ProfileName;
-use crate::commands::recipe::run::limit_patterns::{self, LimitKind};
+use crate::commands::recipe::run::limit_patterns::{self, LimitKind, LimitModel};
 use crate::commands::recipe::run::{FailureClass, classify_failure_text};
 use anyhow::{Context, Result};
 use std::fs;
@@ -304,6 +304,9 @@ pub(crate) struct Limited {
     /// `rotate::step_block::note_limit_block`. `None` only when the output
     /// carried no limit message at all.
     pub(crate) block: Option<(LimitKind, Option<i64>)>,
+    /// Issue #3537: the one model whose limit the message states, such as the
+    /// Fable limit. Such a limit writes no block on the login.
+    pub(crate) model: Option<LimitModel>,
 }
 
 /// A failed attempt's output, read once (issue #2857): the stderr tail it
@@ -366,6 +369,7 @@ impl Output {
             ledger_reset,
             wait: plan::wait_for_message(message, now),
             block: message.map(|m| (m.kind, m.reset)),
+            model: limit_patterns::limit_model(err, out),
         })
     }
 }

@@ -37,6 +37,10 @@ pub(crate) fn active(
 /// it must not hold the per-token tiers back: the overflow decision clears
 /// `unknown` on its own copy of a blocked plan candidate and leaves blocked
 /// logins out of the skipped and declined ones ([`unblocked`], issue #3494).
+/// Issue #3538: a plan login with no block whose probe failed is likewise
+/// not unknown when its newest stored reading shows a window full until a
+/// stated reset still ahead; the decision counts it full before this rule
+/// runs (`target_seen::stored_full`).
 pub(crate) fn no_room() -> (Reading, Windows) {
     let exhausted = Reading::Exhausted {
         session: None,

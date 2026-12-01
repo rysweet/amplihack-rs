@@ -1254,19 +1254,26 @@ fn either_plan_limit_takes_away_capacity() {
     assert_eq!(v.tag, Some(Tag::In));
 }
 
-/// Issue #2910 changed this test's expectation and kept it (ruling D2,
-/// reversing #2857 for this case): the live login is exhausted, so spare at
-/// 86% session, which has room, is the target, and no credit is spent.
+/// Issue #2910 moved this case onto spare at 86% session (ruling D2). Issue
+/// #3538 changed the expectation and kept the fixture: spare is at or above
+/// `--session-at`, so it is no room for the credit tier. With the plan
+/// resets far the move goes onto credits; with them inside
+/// `--overflow-wait` the credit move cannot be made, and the move onto
+/// spare stands, as before.
 #[test]
-fn a_plan_login_over_a_threshold_comes_before_overflow() {
-    for reset in [Some(NOW + 5 * HOUR), Some(NOW + 600)] {
+fn a_plan_login_over_a_threshold_gives_way_to_overflow_while_the_plan_resets_are_far() {
+    for (reset, to, reason, tag) in [
+        (NOW + 5 * HOUR, "cred", Reason::OverflowIn, Some(Tag::In)),
+        (NOW + 600, "spare", Reason::Threshold, None),
+    ] {
+        let reset = Some(reset);
         let v = Case::new("work", exhausted(reset, reset))
             .cand("spare", measured(86.0, 10.0, reset, reset))
             .cand("cred", exhausted(reset, reset))
             .overflow(&["cred"])
             .run();
-        assert_eq!(v.decision, swap("spare", Reason::Threshold), "{v:?}");
-        assert_eq!(v.tag, None, "no credit spend while a plan login has room");
+        assert_eq!(v.decision, swap(to, reason), "{v:?}");
+        assert_eq!(v.tag, tag, "{v:?}");
     }
 }
 

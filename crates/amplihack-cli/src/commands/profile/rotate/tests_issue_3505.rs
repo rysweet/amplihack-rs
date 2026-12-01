@@ -1,7 +1,8 @@
 //! Issue #3505: a block a failed step wrote for a session or week limit ends
 //! once a reading of that login, taken after the block was written, shows the
-//! window it was written for has reset. A spend or credit block, and a block
-//! that states no kind, stands until its end.
+//! window it was written for has reset. A block that states no kind stands
+//! until its end. Issue #3537: a step's spend or credit block on a plan login
+//! ends once a later reading shows both windows below 100%.
 //!
 //! The cycle tests run the real `run_cycle` on the `tests_issue_2910_fixture`
 //! fleet: a private HOME and profile root in a temporary folder, `work` live,
@@ -138,7 +139,10 @@ fn a_session_block_stands_while_the_window_it_was_written_for_is_full() {
 }
 
 #[test]
-fn a_spend_credit_or_unstated_block_stands_whatever_the_reading_shows() {
+fn an_unstated_block_stands_and_a_plan_logins_spend_or_credit_block_ends_on_room() {
+    // Issue #3537: on a plan login a step's spend or credit block now ends on
+    // a later reading with room in both windows; a block that states no kind
+    // still stands whatever the reading shows.
     type Write = fn(&Fleet);
     let older = |f: &Fleet| {
         let mut l = f.e.rs.load_ledger().unwrap().unwrap();
@@ -146,13 +150,13 @@ fn a_spend_credit_or_unstated_block_stands_whatever_the_reading_shows() {
         l.overflow_blocked.insert("held".into(), b);
         f.e.rs.save_ledger(&l).unwrap();
     };
-    let cases: [(&str, Write); 3] = [
-        ("spend", |f| step_block(f, LimitKind::Spend)),
-        ("credits", |f| step_block(f, LimitKind::Credits)),
-        ("written before #3505", older),
+    let cases: [(&str, Write, bool); 3] = [
+        ("spend", |f| step_block(f, LimitKind::Spend), true),
+        ("credits", |f| step_block(f, LimitKind::Credits), true),
+        ("written before #3505", older, false),
     ];
     for (label, s) in BOTH {
-        for (case, write) in cases {
+        for (case, write, ends) in cases {
             let f = fleet(&["held", "other"], &[]);
             write(&f);
             let before = block_of(&f, "held");
@@ -160,9 +164,15 @@ fn a_spend_credit_or_unstated_block_stands_whatever_the_reading_shows() {
             let table = [("held", new_window()), ("other", exh(100.0, 50.0))];
             let out = run(&f, s(), exh(100.0, 44.0), &table, &[]);
             let log = f.log();
-            assert_ne!(out, CycleOutcome::Swapped, "{label} {case}: {log}");
-            assert!(f.live_is("work"), "{label} {case}: {log}");
-            assert_eq!(block_of(&f, "held"), before, "{label} {case}: {log}");
+            if ends {
+                assert_eq!(out, CycleOutcome::Swapped, "{label} {case}: {log}");
+                assert!(f.live_is("held"), "{label} {case}: {log}");
+                assert_eq!(block_of(&f, "held"), None, "{label} {case}: {log}");
+            } else {
+                assert_ne!(out, CycleOutcome::Swapped, "{label} {case}: {log}");
+                assert!(f.live_is("work"), "{label} {case}: {log}");
+                assert_eq!(block_of(&f, "held"), before, "{label} {case}: {log}");
+            }
         }
     }
 }
@@ -172,13 +182,12 @@ fn with_every_other_login_unusable_the_rotator_swaps_to_the_unblocked_login_at_o
     for (label, s) in BOTH {
         let f = fleet(&["held", "full", "ceiling", "spent"], &[]);
         step_block(&f, LimitKind::Session);
-        note_limit_block(
-            &f.e.root,
-            &name("spent"),
-            met(),
-            Some(clock() + DAY),
-            LimitKind::Spend,
-        );
+        // A block that states no kind, which no reading ends (issue #3537
+        // ends a step's spend block on a plan login with room).
+        let mut l = f.e.rs.load_ledger().unwrap().unwrap();
+        let spent = OverflowBlock::spend_limit_until(met(), clock() + DAY);
+        l.overflow_blocked.insert("spent".into(), spent);
+        f.e.rs.save_ledger(&l).unwrap();
         let table = [
             ("held", new_window()),
             ("full", exh(100.0, 50.0)),

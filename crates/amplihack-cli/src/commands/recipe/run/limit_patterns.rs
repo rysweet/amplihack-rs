@@ -387,6 +387,60 @@ pub(crate) fn limit_message(stderr: &[u8], stdout: &[u8], now: i64) -> Option<Li
     })
 }
 
+/// One model whose own limit a Claude message states (issue #3537): the
+/// per-model names in Claude Code's limit table (see [`CLAUDE`]). A closed
+/// set read from the message's words and never a copy of them, so the line
+/// that states the model takes its fixed noun from here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LimitModel {
+    Fable,
+    Opus,
+    Sonnet,
+}
+
+impl LimitModel {
+    const ALL: [Self; 3] = [Self::Fable, Self::Opus, Self::Sonnet];
+
+    /// The model's name as a log line writes it.
+    pub(crate) fn noun(self) -> &'static str {
+        match self {
+            Self::Fable => "Fable",
+            Self::Opus => "Opus",
+            Self::Sonnet => "Sonnet",
+        }
+    }
+
+    /// The model whose limit `line` names, in either of the two forms Claude
+    /// Code prints: "hit your <model> limit", or "your <model> limit resets"
+    /// after another limit's name, as a spend limit on one model reads.
+    fn of(line: &str) -> Option<Self> {
+        let lower = line.to_ascii_lowercase();
+        Self::ALL.into_iter().find(|m| {
+            let name = m.noun().to_ascii_lowercase();
+            lower.contains(&format!("hit your {name} limit"))
+                || lower.contains(&format!("your {name} limit resets"))
+        })
+    }
+}
+
+/// Issue #3537: the model whose own limit the message [`limit_message`]
+/// reads names, or `None` when it names the login's limit. The same line is
+/// read, chosen by the same rule, and only a prefix-shaped Claude line can
+/// name a model: an epoch line and a whole-line message never do.
+pub(crate) fn limit_model(stderr: &[u8], stdout: &[u8]) -> Option<LimitModel> {
+    let err = String::from_utf8_lossy(stderr);
+    let out = String::from_utf8_lossy(stdout);
+    let (p, line) = Harness::ALL.iter().find_map(|&h| {
+        let p = h.patterns();
+        positioned(&err, &out, |l| shaped(p, l)).map(|line| (p, line))
+    })?;
+    let prefix = p.message_prefix?;
+    let curly = prefix.replace('\'', "\u{2019}");
+    (line.starts_with(prefix) || line.starts_with(curly.as_str()))
+        .then(|| LimitModel::of(line))
+        .flatten()
+}
+
 /// The one line an attempt's output may be judged by: the last stderr line
 /// that `is_it` accepts, else the last non-empty line of the stdout tail when
 /// that line is accepted. Lines are trimmed first.

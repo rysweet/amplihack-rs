@@ -6,7 +6,7 @@
 use super::log::timestamp;
 use super::overflow::Hold;
 use crate::commands::profile::name::ProfileName;
-use crate::commands::recipe::run::limit_patterns::LimitKind;
+use crate::commands::recipe::run::limit_patterns::{LimitKind, LimitModel};
 
 /// After `profile switch` onto API-key profile `name` (issue #1700).
 pub fn switch_platform_note(name: &ProfileName) -> String {
@@ -41,12 +41,36 @@ pub fn per_token_reason(
     unmeasured: usize,
     check: CheckNote,
 ) -> String {
+    per_token_near(to, tier, (earliest, &[]), unmeasured, check)
+}
+
+/// [`per_token_reason`] with the eligible plan logins at or above
+/// `--session-at` that the move passed over (issue #3538, [`no_plan_room`]).
+pub fn per_token_near(
+    to: &ProfileName,
+    tier: u8,
+    (earliest, near): (Option<i64>, &[ProfileName]),
+    unmeasured: usize,
+    check: CheckNote,
+) -> String {
     let gate = earliest.map_or_else(
         || "reset unknown".to_string(),
         |at| format!("earliest reset {} beyond overflow_wait", timestamp(at)),
     );
-    let plan = format!("no measured plan login below 100%, {unmeasured} not measured");
+    let plan = format!("{}, {unmeasured} not measured", no_plan_room(near));
     per_token_line(to, tier, &plan, &gate, check)
+}
+
+/// The plan part of the `per-token` and `overflow:` lines: no measured plan
+/// login below 100%; or, issue #3538, below `--session-at` when the eligible
+/// plan logins `near`, at or above it, had room, which it names.
+pub fn no_plan_room(near: &[ProfileName]) -> String {
+    if near.is_empty() {
+        return "no measured plan login below 100%".to_string();
+    }
+    let names: Vec<&str> = near.iter().map(ProfileName::as_str).collect();
+    let names = names.join(", ");
+    format!("no measured plan login below --session-at ({names} at or above it)")
 }
 
 /// Why a move off the API key onto per-token profile `to` was allowed. It
@@ -175,19 +199,35 @@ fn reset(at: Option<i64>) -> String {
 }
 
 /// After an `overflow-in` swap onto `to`.
+#[cfg(test)]
 pub fn onto_overflow(to: &ProfileName, next_reset: Option<i64>) -> String {
-    format!(
-        "overflow: on {to}; no measured plan login below 100%, next plan reset {}",
-        reset(next_reset)
-    )
+    onto_overflow_near(to, (next_reset, &[]))
+}
+
+/// After an `overflow-in` swap onto `to`, naming the plan logins `near`
+/// ([`no_plan_room`]).
+pub fn onto_overflow_near(to: &ProfileName, (at, near): (Option<i64>, &[ProfileName])) -> String {
+    let plan = no_plan_room(near);
+    format!("overflow: on {to}; {plan}, next plan reset {}", reset(at))
 }
 
 /// A stay on overflow profile `live` that the previous cycle did not
 /// record as on credits.
+#[cfg(test)]
 pub fn stay_on_overflow(live: &ProfileName, next_reset: Option<i64>) -> String {
+    stay_on_overflow_near(live, (next_reset, &[]))
+}
+
+/// A stay on overflow profile `live` that the previous cycle did not record
+/// as on credits, naming the plan logins `near` ([`no_plan_room`]).
+pub fn stay_on_overflow_near(
+    live: &ProfileName,
+    (at, near): (Option<i64>, &[ProfileName]),
+) -> String {
+    let plan = no_plan_room(near);
     format!(
-        "overflow: staying on {live}; no measured plan login below 100%, next plan reset {}",
-        reset(next_reset)
+        "overflow: staying on {live}; {plan}, next plan reset {}",
+        reset(at)
     )
 }
 
@@ -311,4 +351,43 @@ pub fn block_window_reset(name: &ProfileName, limit: &str) -> String {
 /// room in both its session and its week.
 pub fn block_contradicted(name: &ProfileName) -> String {
     format!("unblock: block on {name} ended; a later reading of it shows room")
+}
+
+/// Issue #3537: a step's block on a plan login ended, because a reading of
+/// that login taken after the block was written shows both its windows below
+/// 100%.
+pub fn block_room_seen(name: &ProfileName) -> String {
+    format!(
+        "unblock: step block on plan login {name} ended; a later reading shows both windows below 100%"
+    )
+}
+
+/// Issue #3537: a limit a step met on a credit login (a login in the
+/// overflow order). No block is written: the rotator's own probe of the
+/// login decides whether it can serve.
+pub fn step_limit_on_credit_login(name: &ProfileName, kind: LimitKind) -> String {
+    format!(
+        "note: login {name} {} not blocked (credit login; its own probe decides)",
+        kind.noun()
+    )
+}
+
+/// Issue #3537: a limit a step met on one model, such as the Fable limit.
+/// No block is written: the login can still serve every other model.
+pub fn step_model_limit(name: &ProfileName, model: LimitModel) -> String {
+    format!(
+        "note: login {name} {} limit not blocked (one model's limit)",
+        model.noun()
+    )
+}
+
+/// Issue #3538: the end of a `per-token` or hold line naming the plan logins
+/// whose probe failed and that a stored reading counted full; empty when
+/// there are none.
+pub fn counted_full<'a>(names: impl IntoIterator<Item = &'a ProfileName>) -> String {
+    let names: Vec<&str> = names.into_iter().map(ProfileName::as_str).collect();
+    if names.is_empty() {
+        return String::new();
+    }
+    format!("; counted full from a stored reading: {}", names.join(", "))
 }

@@ -25,7 +25,8 @@ use super::rerun::{KeyAlert, Pick, login_ready, nested_candidate, silent_candida
 use super::state::State;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate;
-use crate::commands::profile::rotate::ledger::{RotateState, active_blocks};
+use crate::commands::profile::rotate::ledger::RotateState;
+use crate::commands::profile::rotate::step_block::standing_blocks;
 use crate::commands::profile::store::ProfileStore;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -92,7 +93,9 @@ pub(super) fn could_take_over_at(
 }
 
 /// A stored profile on another account than `own` that the selection could
-/// choose once its readings allow: not excluded, no active spend block, a plan
+/// choose once its readings allow: not excluded, no active spend block (issue
+/// #3537: a step's block on a plan login that a later stored reading shows
+/// has room does not count, `step_block::standing_blocks`), a plan
 /// login or a usable overflow profile ([`OverflowPool::could_select`]), and
 /// passing the login checks ([`login_ready`]). Both rules are the ones
 /// `nested_candidate` applies, read from the same [`OverflowInputs`], so an
@@ -142,9 +145,22 @@ fn another_login_in(
     let ledger = RotateState::new(&state.root).load_ledger().ok()?;
     let hosts = state.load_ledger().ok()?;
     let names = store.list().ok()?;
+    // Issue #3537: a step's block on a plan login that the login's stored
+    // reading shows has ended does not keep it out, as in the selection.
+    let not_plan = || {
+        let known = !overflow.kinds_unknown;
+        known.then(|| {
+            overflow
+                .order
+                .iter()
+                .chain(&overflow.not_plan)
+                .cloned()
+                .collect()
+        })
+    };
     let blocked = ledger
         .as_ref()
-        .map(|l| active_blocks(l, fsx::now()))
+        .map(|l| standing_blocks(store.root(), l, not_plan, fsx::now()))
         .unwrap_or_default();
     let pool = overflow.pool();
     let accounts: BTreeSet<&str> = names
@@ -250,3 +266,7 @@ pub(super) fn capacity_candidate(
     };
     pick.filter(|p| p.profile != *inherited)
 }
+
+#[cfg(test)]
+#[path = "tests_issue_3537.rs"]
+mod tests_issue_3537;
