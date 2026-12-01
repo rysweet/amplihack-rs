@@ -19,12 +19,14 @@ pub(super) fn normalize_codex_input(input: HookInput) -> HookInput {
             tool_name,
             tool_input,
             session_id,
+            cwd,
         } => {
             let (tool_name, tool_input) = shell(tool_name, tool_input);
             HookInput::PreToolUse {
                 tool_name,
                 tool_input,
                 session_id,
+                cwd,
             }
         }
         HookInput::PostToolUse {

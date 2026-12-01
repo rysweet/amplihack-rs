@@ -1,41 +1,94 @@
 //! Git-related protection checks.
 //!
-//! - Main branch protection: blocks commits to main/master.
-//! - Runs `git branch --show-current` with a 5-second timeout.
+//! - Main branch protection: blocks a commit whose repository is on `main`
+//!   or `master` (issue #3535: the repository the commit runs in, not the
+//!   session's own directory).
+//! - Each repository's branch is read with `git branch --show-current`, with
+//!   a 5-second timeout.
+//!
+//! [`super::commit_target`] finds the commits on the command line and where
+//! each one runs. Their directories start from the base directory: the hook
+//! input's `cwd` when it is an existing directory, otherwise the process's
+//! working directory. This module reads that and `HOME`, reads each
+//! target's branch, and denies when any of them is `main` or `master`. The
+//! message gives the directory whose branch it read. A branch that cannot be
+//! read (not a repository, a detached HEAD, git missing, the timeout) clears
+//! only that target: the check fails open.
 
+use super::commit_target::{self, MAX_TARGETS, Target};
 use serde_json::Value;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Check if the current branch is main/master and block commits.
+/// Check whether a commit on `command` would land on `main` or `master`.
 ///
-/// Returns `Some(block_json)` if on a protected branch, `None` otherwise.
-/// Fails open: if git is not found, times out, or errors, returns `None`.
-pub fn check_main_branch() -> anyhow::Result<Option<Value>> {
-    let branch = match get_current_branch() {
-        Some(b) => b,
-        None => return Ok(None), // Fail-open.
-    };
-
-    if branch == "main" || branch == "master" {
-        let message = super::MAIN_BRANCH_ERROR.replace("{branch}", &branch);
-        return Ok(Some(super::deny(&message)));
+/// `input_cwd` is the hook input's `cwd`. Returns `Some(block_json)` when
+/// any commit's repository is on a protected branch, `None` otherwise.
+/// Fails open: a repository whose branch cannot be read is not judged.
+pub fn check_main_branch(command: &str, input_cwd: Option<&Path>) -> anyhow::Result<Option<Value>> {
+    if !command.contains("commit") {
+        return Ok(None);
     }
-
+    let base = input_cwd
+        .filter(|dir| dir.is_dir())
+        .map(Path::to_path_buf)
+        .or_else(|| std::env::current_dir().ok());
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|home| home.is_absolute());
+    let finding = commit_target::find(command, base.as_deref(), home.as_deref());
+    let mut targets = finding.targets;
+    if finding.fallback
+        && super::normalize_command(command).contains("git commit")
+        && !targets.contains(&Target::Base)
+    {
+        targets.push(Target::Base);
+    }
+    for target in targets.iter().take(MAX_TARGETS) {
+        let Some(branch) = get_branch(target, base.as_deref()) else {
+            continue; // Fail-open.
+        };
+        if branch == "main" || branch == "master" {
+            let message = super::MAIN_BRANCH_ERROR
+                .replace("{branch}", &branch)
+                .replace("{dir}", &shown(target, base.as_deref()));
+            return Ok(Some(super::deny(&message)));
+        }
+    }
     Ok(None)
+}
+
+/// The directory a target's branch is read in, as the message gives it.
+fn shown(target: &Target, base: Option<&Path>) -> String {
+    match (target, base) {
+        (Target::WorkDir(dir) | Target::GitDir(dir), _) => dir.display().to_string(),
+        (Target::Base, Some(dir)) => dir.display().to_string(),
+        (Target::Base, None) => "the hook's working directory".to_string(),
+    }
 }
 
 /// Git command timeout (matches Python's 5-second timeout).
 const GIT_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Get the current git branch name.
+/// The branch of the repository a target names.
 ///
 /// Returns `None` if:
 /// - git is not installed
-/// - Not in a git repository
-/// - Command times out (5 seconds)
-/// - Any other error
-fn get_current_branch() -> Option<String> {
-    let mut child = amplihack_git::command()
+/// - the directory is not in a git repository, or HEAD is detached
+/// - the command times out (5 seconds)
+/// - any other error
+fn get_branch(target: &Target, base: Option<&Path>) -> Option<String> {
+    let mut command = match (target, base) {
+        (Target::WorkDir(dir), _) => amplihack_git::command_in(dir),
+        (Target::Base, Some(dir)) => amplihack_git::command_in(dir),
+        (Target::GitDir(dir), _) => {
+            let mut command = amplihack_git::command();
+            command.arg("--git-dir").arg(dir);
+            command
+        }
+        (Target::Base, None) => amplihack_git::command(),
+    };
+    let mut child = command
         .args(["--no-pager", "branch", "--show-current"])
         .env("GIT_PAGER", "cat")
         .env("PAGER", "cat")
@@ -78,7 +131,7 @@ mod tests {
 
     #[test]
     fn get_branch_returns_something_or_none() {
-        let branch = get_current_branch();
+        let branch = get_branch(&Target::Base, None);
         if let Some(name) = &branch {
             assert!(!name.is_empty(), "branch name should not be empty");
         }
@@ -86,7 +139,7 @@ mod tests {
 
     #[test]
     fn check_main_branch_does_not_panic() {
-        let result = check_main_branch();
+        let result = check_main_branch("git commit -m 'x'", None);
         assert!(result.is_ok(), "check_main_branch should not error");
         // Result is either Some (on protected branch) or None (not protected / not a repo).
         if let Some(val) = result.unwrap() {

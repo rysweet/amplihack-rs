@@ -18,6 +18,10 @@ pub enum HookInput {
         tool_name: String,
         tool_input: Value,
         session_id: Option<String>,
+        /// The session's working directory, when the host sends one. Read
+        /// loosely: a value that is not a string reads as absent, so a
+        /// payload change cannot stop the other checks (issue #3535).
+        cwd: Option<PathBuf>,
     },
 
     /// Post-tool-use: observe tool results for metrics/validation.
@@ -115,6 +119,7 @@ impl<'de> Deserialize<'de> for HookInput {
                 tool_name: required_typed_field(map, TOOL_NAME_FIELDS, "PreToolUse")?,
                 tool_input: required_tool_input_field(map, TOOL_INPUT_FIELDS, "PreToolUse")?,
                 session_id: optional_typed_field(map, SESSION_ID_FIELDS)?,
+                cwd: loose_field(map, CWD_FIELDS),
             }),
             Some("posttooluse") => Ok(HookInput::PostToolUse {
                 tool_name: required_typed_field(map, TOOL_NAME_FIELDS, "PostToolUse")?,
@@ -345,6 +350,29 @@ mod tests {
         assert!(matches!(input, HookInput::PreToolUse { tool_name, .. } if tool_name == "Bash"));
     }
 
+    /// Issue #3535: the main-branch check starts from the session's `cwd`.
+    #[test]
+    fn deserialize_pre_tool_use_reads_cwd_loosely() {
+        let cwd_of = |extra: &str| {
+            let json = format!(
+                r#"{{"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                    "tool_input": {{"command": "ls"}}{extra}}}"#
+            );
+            match serde_json::from_str::<HookInput>(&json) {
+                Ok(HookInput::PreToolUse { cwd, .. }) => cwd,
+                other => panic!("expected PreToolUse for {extra:?}, got {other:?}"),
+            }
+        };
+        assert_eq!(
+            cwd_of(r#", "cwd": "/work/repo""#),
+            Some(PathBuf::from("/work/repo"))
+        );
+        assert_eq!(cwd_of(""), None);
+        assert_eq!(cwd_of(r#", "cwd": null"#), None);
+        assert_eq!(cwd_of(r#", "cwd": 42"#), None);
+        assert_eq!(cwd_of(r#", "cwd": ["/a"]"#), None);
+    }
+
     #[test]
     fn deserialize_unknown_event() {
         let json = r#"{"hook_event_name": "FutureEvent", "data": "test"}"#;
@@ -411,6 +439,7 @@ mod tests {
                 tool_name,
                 tool_input,
                 session_id: Some(session_id),
+                ..
             } if tool_name == "Bash"
                 && tool_input["command"] == "git commit --no-verify -m test"
                 && session_id == "session-123"
@@ -446,6 +475,7 @@ mod tests {
                 tool_name,
                 tool_input,
                 session_id,
+                ..
             } => {
                 assert_eq!(tool_name, "bash");
                 assert_eq!(

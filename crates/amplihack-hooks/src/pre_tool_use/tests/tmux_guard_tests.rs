@@ -1606,3 +1606,72 @@ fn a_socket_named_tmux_with_a_kill_is_denied() {
     assert!(denied("env -u TMUX tmux -S \"$SB/tmux\" kill-server"));
     assert!(!denied("env -u TMUX tmux -S \"$SB/tmux.sock\" kill-server"));
 }
+
+// ---------------------------------------------------------------------------
+// Issue #3535: two read-only shapes that were denied as a kill. A variable in
+// the subcommand position whose every value the line writes as literal text
+// is read once for each value, and the arguments of a function defined on
+// the line whose body keeps them as data stay data.
+// ---------------------------------------------------------------------------
+
+const ISSUE_3535_ALLOWED: &[&str] = &[
+    r##"for srv in "" "-L work"; do tmux $srv list-panes -s -t "=x" -F "#{pane_pid}"; done"##,
+    r#"for L in "-L work" ""; do tmux $L has-session -t "=x" 2>/dev/null && echo yes; done"#,
+    r##"ssh host 'for srv in "" "-L work"; do tmux $srv list-panes -s -t "=x" -F "#{pane_pid}"; done'"##,
+    r#"ssh host 'for L in "-L work" ""; do tmux $L has-session -t "=x" 2>/dev/null && echo yes; done'"#,
+    r#"F=notes.md; put() { l="Change: $1"; printf '%s\n' "$l" >> "$F"; }; put "a read 'tmux list-panes -s -t' was refused as a kill-session. Not retried.""#,
+    r#"L="-L work"; tmux $L kill-server"#,
+];
+
+const ISSUE_3535_DENIED: &[&str] = &[
+    "for c in kill-server; do tmux $c; done",
+    r#"put() { eval "$1"; }; put "tmux kill-server""#,
+    r#"put() { "$1"; }; put "tmux kill-server""#,
+    r#"printf() { "$1"; }; printf "tmux kill-server""#,
+    r#"for srv in "" "-L work"; do tmux $srv kill-server; done"#,
+    "false && c=ls; tmux $c",
+    "c=ls; for i in 1 2; do tmux $c; c=kill-server; done",
+    "c=ls; c=$X; tmux $c",
+    "c=ls; read c; tmux $c",
+    "c=ls; eval c=kill-server; tmux $c",
+    "(c=ls); tmux $c",
+    "c=ls | true; tmux $c",
+    "for c in; do tmux $c; done",
+];
+
+#[test]
+fn reads_through_literal_variables_and_data_functions_are_allowed() {
+    let wrong: Vec<&&str> = ISSUE_3535_ALLOWED.iter().filter(|c| denied(c)).collect();
+    assert!(wrong.is_empty(), "wrongly denied: {wrong:#?}");
+}
+
+#[test]
+fn kills_through_variables_and_functions_stay_denied() {
+    let missed: Vec<&&str> = ISSUE_3535_DENIED.iter().filter(|c| !denied(c)).collect();
+    assert!(missed.is_empty(), "not denied: {missed:#?}");
+}
+
+/// Issue #3535: inputs shaped against the cost of the variable and function
+/// readings, each just under the size limit, finish within the same bound.
+#[test]
+fn large_inputs_shaped_against_the_variable_readings_finish_quickly() {
+    let started = CpuTimer::start();
+    let fill = MAX_INPUT - 1_000;
+    let cases = [
+        "( a; ".repeat(fill / 5),
+        format!("c=ls; {}", "tmux $c; ".repeat(fill / 9)),
+        format!("c=ls && {}", "tmux $c && ".repeat(fill / 11)),
+        (0..fill / 14).map(|k| format!("tmux $v{k}; ")).collect(),
+        format!("f() {{ printf x; }}; {}", "f a; ".repeat(fill / 5)),
+        format!("for c in {}; do tmux $c; done", "ls ".repeat(fill / 3)),
+    ];
+    for text in &cases {
+        assert!(text.len() <= MAX_INPUT, "case is over MAX_INPUT");
+        let _ = check(text);
+    }
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(60),
+        "took {:?}",
+        started.elapsed()
+    );
+}

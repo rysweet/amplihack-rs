@@ -83,11 +83,21 @@
 //! subcommand in [`GIT_DATA_SUBCOMMANDS`] (`commit`, `log`, …), none of which
 //! runs shell text given as an argument. Any other git command is judged like
 //! any other program, so `git fetch --upload-pack 'tmux kill-server #' r` is
-//! denied. A git subcommand in [`GIT_COMMAND_RUNNERS`], which runs its
+//! denied. A git subcommand in [`shell::GIT_COMMAND_RUNNERS`], which runs its
 //! arguments or stores shell text for a later git command on the same line
 //! (`config` and `clone -c` for `!` aliases and `core.pager`), makes the
 //! whole line an evaluator; so do `gh alias` and an environment assignment
 //! before `git` or `gh` (`GIT_EXTERNAL_DIFF=… git diff`).
+//!
+//! A call of a function defined earlier on the same line is data-only in the
+//! same way when every definition of it on the line keeps its arguments as
+//! data ([`shell::data_function`], #3535): a body of nothing but assignments
+//! and data-only commands, with no wrapper, no `$(…)` or backtick and no
+//! evaluator. So `put() { l="Change: $1"; printf '%s\n' "$l" >> "$F"; };
+//! put "… tmux list-panes … kill-session …"` is allowed. A body that runs an
+//! argument (`eval "$1"`, `bash -c "$1"`, `"$1"` as a program word) is judged
+//! as before, and such a function takes the place of a program of the same
+//! name, so `printf() { "$1"; }; printf "tmux kill-server"` is denied.
 //!
 //! The `-c`/`--context` values of `amplihack recipe run` are data too:
 //! amplihack hands them to the recipe as text, exactly as it hands over a
@@ -111,6 +121,16 @@
 //! the expansion may name `kill-server`; expansions in option values
 //! (`tmux new -s "$name"`) and in scoped invocations are allowed.
 //!
+//! The one exception (#3535) is a bare variable (`$v`, `${v}`) whose every
+//! value the same command line writes as literal text, in a `for v in …`
+//! list or a `v=…` assignment certain to have run before the use
+//! ([`Vars`]). The invocation is then read once for each combination of
+//! values, each value split into words and also taken as one word, up to
+//! [`MAX_READINGS`] readings, and it is denied only when a reading is. So
+//! `for srv in "" "-L work"; do tmux $srv list-panes -s; done` is allowed,
+//! while `for c in kill-server; do tmux $c; done`, `false && c=ls; tmux $c`
+//! and `c=ls; c=$X; tmux $c` are denied.
+//!
 //! A program word that is an expansion ([`unknown_program`]: `$T`,
 //! `"$(command -v tmux)"`, `` `echo tmux` ``, `/usr/bin/$T`) may be tmux,
 //! and may split into several words, so its scope cannot be read. It is
@@ -123,8 +143,9 @@
 //! This is a guard rail against agent mistakes, not a sandbox. It does not
 //! cover:
 //!
-//! - shell aliases or functions, script files (`bash script.sh` for a file
-//!   written earlier), or commands assembled at run time from pieces;
+//! - shell aliases, functions defined in an earlier tool call, script files
+//!   (`bash script.sh` for a file written earlier), or commands assembled at
+//!   run time from pieces;
 //! - a tmux named by an expansion after the program word, as in
 //!   `xargs "$T" kill-server`, `xargs ${T:-tmux} kill-server` or
 //!   `ssh vm1 "$T" kill-server`: layer 2 starts an invocation only at a word
@@ -179,7 +200,7 @@
 //! - shell text stored by an earlier tool call and run by a later one, such
 //!   as a git alias or pager set in one call and used in the next.
 //!
-//! It also errs toward false positives: a [`SHELL_EVALUATORS`] word anywhere
+//! It also errs toward false positives: a [`shell::SHELL_EVALUATORS`] word anywhere
 //! on the line (`tmux`, `find`, `docker`, `kubectl`, …) removes the data-only
 //! exemption for the whole line, so `tmux ls; git commit -m "… tmux
 //! kill-server …"` is denied. Agents should put such commands in a separate
@@ -235,69 +256,19 @@
 //! runs the slowest inputs found, each just under [`MAX_INPUT`]; the slowest
 //! takes about 0.3 s in a release build.
 
-use super::shell::{self, SimpleCommand, basename, program};
+use super::shell::{
+    self, DATA_PROGRAMS, Flow, GIT_DATA_SUBCOMMANDS, SimpleCommand, basename, git_runs_commands,
+    git_subcommand, is_evaluator, program_start,
+};
 use serde_json::Value;
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use tracing::warn;
 
 /// The deny reason. The command itself is never echoed. It also covers the
 /// false-positive case, a command that only mentions the words as text, so
 /// an agent is told the supported way out rather than guessing at one.
 pub(super) const BLOCK_MESSAGE: &str = "Blocked: this command looks like a tmux kill-server or kill-session -a with no -S or -L, which acts on the tmux server named in $TMUX (normally the user's own server, with all of their sessions). TMUX_TMPDIR alone does not redirect tmux while $TMUX is set. Use `tmux -S <private socket> …`, or `env -u TMUX tmux -S <private socket> …`, and only for a server you started on that socket; a socket path taken from $TMUX or from tmux itself (`#{socket_path}`) is the user's server. A socket file named `default`, or `-L default`, also counts as the user's server, even under a sandbox directory: give a private server another name (`-S \"$SB/tmux.sock\"`), and end one already running on a `default` path with `tmux -S <path> kill-session -t <name>` for each of its sessions, since by default a server exits when its last session ends. If the command only mentions these words as text, such as a commit message or a task description, pass the text in a file (`git commit -F`, `--body-file`, `--context-from-file`) or run that command in its own tool call.";
-
-/// Programs whose arguments are data: a `tmux … kill-server` in them is text,
-/// as long as no stage of the command line evaluates text as code.
-const DATA_PROGRAMS: &[&str] = &[
-    "git", "gh", "echo", "printf", "grep", "egrep", "fgrep", "rg", "cat", "head", "tail", "wc",
-    "jq", "test", "[", "true", ":",
-];
-
-/// Programs that run text, or another command, as code.
-const SHELL_EVALUATORS: &[&str] = &[
-    "sh", "bash", "zsh", "dash", "ksh", "fish", "eval", "source", ".", "xargs", "nohup", "exec",
-    "parallel", "watch", "script", "su", "sudo", "ssh", "docker", "kubectl", "find", "tmux",
-    "setsid", "python", "python3", "node", "perl", "ruby",
-];
-
-/// The only git subcommands whose arguments are data. None of them runs shell
-/// text given as an argument. A git command with any other subcommand is not
-/// data-only (`fetch`, `pull`, `push`, `ls-remote` and `archive` take
-/// `--upload-pack`, `--receive-pack` or `--exec`; `grep -O` runs a pager).
-/// This list fails closed: a subcommand missing from it only loses the
-/// exemption.
-const GIT_DATA_SUBCOMMANDS: &[&str] = &[
-    "add", "commit", "diff", "log", "notes", "show", "stash", "status", "tag",
-];
-
-/// git subcommands that run their arguments as a command, or store shell text
-/// for a later git command on the same line to run (`rebase -x`,
-/// `bisect run`, `submodule foreach`, `difftool --extcmd`,
-/// `config alias.x '!…'`, `clone -c core.pager=…`, …). Any of them makes the
-/// whole line an evaluator. Shell text in a single argument of any other
-/// non-data subcommand is already judged as a script, so this list is not
-/// meant to grow with every option that runs a program.
-const GIT_COMMAND_RUNNERS: &[&str] = &[
-    "config",
-    "clone",
-    "rebase",
-    "bisect",
-    "submodule",
-    "difftool",
-    "mergetool",
-    "filter-branch",
-    "for-each-repo",
-];
-
-/// git global options that take a separate value.
-const GIT_VALUE_OPTS: &[&str] = &[
-    "-C",
-    "-c",
-    "--git-dir",
-    "--work-tree",
-    "--namespace",
-    "--config-env",
-    "--super-prefix",
-];
 
 /// tmux global flags that take no value (tmux 3.x usage line: `-2CDlNuVv`).
 /// Requirement D3 also lists `-d` and `-h`; tmux has no such global flags,
@@ -315,6 +286,14 @@ const MAX_INPUT: usize = 64 * 1024;
 
 /// Most re-parses of embedded scripts for one command.
 const MAX_REPARSES: usize = 256;
+
+/// Most readings of one tmux invocation through the values of its variables
+/// ([`Vars::reread`]); with more, the invocation is judged as written.
+const MAX_READINGS: usize = 16;
+
+/// Most standalone assignments to one variable weighed on one line; with
+/// more, its values are not used.
+const MAX_ASSIGNMENTS: usize = 64;
 
 /// Most tmux invocations read in one simple command; a command with more is
 /// denied. Each invocation reads the words after it, so without a cap the
@@ -453,6 +432,8 @@ fn scan(text: &str, depth: usize, ctx: &mut Ctx) -> Scan {
     let cmds = &parsed.commands;
     taint_assignments(cmds, &mut ctx.tainted);
     let facts = line_facts(cmds);
+    let flow = Flow::new(cmds);
+    let vars = Vars::new(cmds, &flow);
     let evaluator_present = facts.evaluator;
     let mut out = Scan::default();
     for (n, cmd) in cmds.iter().enumerate() {
@@ -462,11 +443,19 @@ fn scan(text: &str, depth: usize, ctx: &mut Ctx) -> Scan {
         let prog_name = prog.map(|p| basename(p).to_ascii_lowercase());
         let args = words.get(start + 1..).unwrap_or_default();
         let git = prog_name.as_deref() == Some("git");
-        let data_only = !evaluator_present
-            && prog_name
-                .as_deref()
-                .is_some_and(|n| DATA_PROGRAMS.contains(&n))
-            && (!git || git_subcommand(args).is_some_and(|s| GIT_DATA_SUBCOMMANDS.contains(&s)));
+        // A function defined earlier on the line takes the place of a
+        // program of the same name (#3535).
+        let data_program = match prog.and_then(|p| shell::data_function(&flow, p, n)) {
+            Some(data) => data,
+            None => {
+                prog_name
+                    .as_deref()
+                    .is_some_and(|n| DATA_PROGRAMS.contains(&n))
+                    && (!git
+                        || git_subcommand(args).is_some_and(|s| GIT_DATA_SUBCOMMANDS.contains(&s)))
+            }
+        };
+        let data_only = !evaluator_present && data_program;
         // `amplihack recipe run`: only its `-c`/`--context` values are data.
         let recipe_run =
             !evaluator_present && prog_name.as_deref() == Some("amplihack") && is_recipe_run(args);
@@ -505,7 +494,11 @@ fn scan(text: &str, depth: usize, ctx: &mut Ctx) -> Scan {
                 out.dangerous = true;
                 break;
             }
-            let inv = invocation(words.get(k + 1..).unwrap_or_default(), &ctx.tainted);
+            let rest = words.get(k + 1..).unwrap_or_default();
+            let mut inv = invocation(rest, &ctx.tainted);
+            if inv.dangerous {
+                inv = vars.reread(rest, n, &ctx.tainted).unwrap_or(inv);
+            }
             if !inv.scoped {
                 out.unscoped = true;
                 // An unscoped `tmux -C` runs each line of its stdin.
@@ -846,54 +839,6 @@ fn unknown_program(word: &str) -> bool {
         .any(|w| w.starts_with('$') || w.starts_with('`'))
 }
 
-/// The index of the program word in `words` (or `words.len()` if none).
-fn program_start(words: &[String]) -> usize {
-    words.len() - program(words).map_or(0, <[String]>::len)
-}
-
-/// Whether the command runs text, or another command, as code.
-fn is_evaluator(cmd: &SimpleCommand) -> bool {
-    let words = &cmd.words;
-    let start = program_start(words);
-    let named = words
-        .iter()
-        .take(start.saturating_add(1))
-        .any(|w| SHELL_EVALUATORS.contains(&basename(w).to_ascii_lowercase().as_str()));
-    let env_split = words.first().is_some_and(|w| basename(w) == "env")
-        && words
-            .iter()
-            .any(|w| w.starts_with("-S") || w.starts_with("--split-string"));
-    let prog = words.get(start).map(|w| basename(w));
-    let git_runner =
-        prog == Some("git") && git_runs_commands(words.get(start + 1..).unwrap_or_default());
-    let gh_alias = prog == Some("gh") && words.get(start + 1).is_some_and(|w| w == "alias");
-    // `GIT_EXTERNAL_DIFF=…`, `GIT_SSH_COMMAND=…` and the like run their value.
-    let assigned = matches!(prog, Some("git" | "gh"))
-        && words.iter().take(start).any(|w| shell::is_assignment(w));
-    named || env_split || git_runner || gh_alias || assigned
-}
-
-/// git's subcommand: the first word after git's global options.
-fn git_subcommand(args: &[String]) -> Option<&str> {
-    let mut i = 0usize;
-    while let Some(word) = args.get(i) {
-        if GIT_VALUE_OPTS.contains(&word.as_str()) {
-            i = i.saturating_add(2);
-        } else if word.starts_with('-') {
-            i += 1;
-        } else {
-            return Some(word);
-        }
-    }
-    None
-}
-
-/// Whether the arguments after `git` name one of [`GIT_COMMAND_RUNNERS`]
-/// as the subcommand.
-fn git_runs_commands(args: &[String]) -> bool {
-    git_subcommand(args).is_some_and(|s| GIT_COMMAND_RUNNERS.contains(&s))
-}
-
 /// Whether the arguments after `amplihack` start with `recipe run`.
 fn is_recipe_run(args: &[String]) -> bool {
     args.first().is_some_and(|w| w == "recipe") && args.get(1).is_some_and(|w| w == "run")
@@ -978,6 +923,273 @@ fn line_facts(cmds: &[SimpleCommand]) -> LineFacts {
 
 fn has_kill_s_word(cmd: &SimpleCommand) -> bool {
     cmd.words.iter().any(|w| mentions_kill_s(w))
+}
+
+/// Issue #3535: the values a variable can hold where it is used, when the
+/// line itself writes every value as literal text. The command
+/// `for srv in "" "-L work"; do tmux $srv list-panes …; done` reads two
+/// servers, and neither reading is a kill.
+///
+/// A variable's values are known at command `at` when:
+///
+/// - nothing on the line runs text that could write any variable (`eval`,
+///   `source`, `.`), declares a name reference (`declare -n`) or mentions
+///   `IFS`, and the line's structure could be followed;
+/// - every write to it on the line is a `NAME=VALUE` word or a
+///   `for NAME in …` list whose values are literal: no `$`, backtick, glob
+///   character or `{`, and no leading `~`. Any other mention of the bare
+///   name (`read NAME`, `unset NAME`, `printf -v NAME`), `NAME+=`, or a
+///   `${NAME:=…}` default makes it unknown;
+/// - it is certainly assigned at `at`: `at` is inside the body of a
+///   `for NAME` loop, or a command of nothing but assignments, one of them
+///   to `NAME`, is certain to have run before it ([`Flow::certain`]).
+///
+/// The values are then every value written anywhere on the line, so a
+/// later assignment in a loop body counts for an earlier use. The line is
+/// read once, when the first variable is asked about.
+struct Vars<'a> {
+    cmds: &'a [SimpleCommand],
+    flow: &'a Flow,
+    read: RefCell<Option<Writes>>,
+}
+
+/// Every variable write on one line.
+#[derive(Default)]
+struct Writes {
+    blocked: bool,
+    /// Per variable: its values and standalone assignments, or `None` when a
+    /// write to it is not literal.
+    written: HashMap<String, Option<Written>>,
+    /// Bare words that could name a variable another way (`read v`).
+    mentioned: HashSet<String>,
+}
+
+#[derive(Clone, Default)]
+struct Written {
+    values: Vec<String>,
+    /// Commands made only of assignments, one of them to the variable.
+    standalone: Vec<usize>,
+}
+
+impl<'a> Vars<'a> {
+    fn new(cmds: &'a [SimpleCommand], flow: &'a Flow) -> Self {
+        Self {
+            cmds,
+            flow,
+            read: RefCell::new(None),
+        }
+    }
+
+    /// The invocation read once for each combination of the known values of
+    /// the bare variable words in `args` (`$v` or `${v}`, the whole word),
+    /// each value split into fields and also taken as one word. `None`
+    /// unless some word has known values, every reading is safe, and there
+    /// are at most [`MAX_READINGS`] readings. The invocation is scoped only
+    /// when every reading is.
+    fn reread(&self, args: &[String], at: usize, tainted: &HashSet<String>) -> Option<Invocation> {
+        let mut readings: Vec<Vec<String>> = vec![Vec::new()];
+        let mut replaced = false;
+        for word in args {
+            let values = bare_variable(word).and_then(|name| self.values(name, at));
+            let mut options: Vec<Vec<String>> = Vec::new();
+            match values {
+                Some(values) => {
+                    replaced = true;
+                    for value in values {
+                        let fields: Vec<String> = value
+                            .split([' ', '\t', '\n'])
+                            .filter(|f| !f.is_empty())
+                            .map(String::from)
+                            .collect();
+                        for option in [fields, vec![value]] {
+                            if !options.contains(&option) {
+                                options.push(option);
+                            }
+                        }
+                    }
+                }
+                None => options.push(vec![word.clone()]),
+            }
+            if readings.len().saturating_mul(options.len()) > MAX_READINGS {
+                return None;
+            }
+            readings = readings
+                .iter()
+                .flat_map(|reading| {
+                    options.iter().map(move |option| {
+                        let mut next = reading.clone();
+                        next.extend(option.iter().cloned());
+                        next
+                    })
+                })
+                .collect();
+        }
+        if !replaced {
+            return None;
+        }
+        let mut scoped = true;
+        for reading in &readings {
+            let inv = invocation(reading, tainted);
+            if inv.dangerous {
+                return None;
+            }
+            scoped &= inv.scoped;
+        }
+        Some(Invocation {
+            scoped,
+            dangerous: false,
+        })
+    }
+
+    /// The values `name` can hold at command `at`, or `None`.
+    fn values(&self, name: &str, at: usize) -> Option<Vec<String>> {
+        let mut read = self.read.borrow_mut();
+        let writes = read.get_or_insert_with(|| self.writes());
+        if writes.blocked || writes.mentioned.contains(name) {
+            return None;
+        }
+        let written = writes.written.get(name)?.as_ref()?;
+        if written.values.is_empty() || written.standalone.len() > MAX_ASSIGNMENTS {
+            return None;
+        }
+        let assigned = self.flow.loop_vars(at).any(|var| var.name == name)
+            || written.standalone.iter().any(|&i| self.flow.certain(i, at));
+        assigned.then(|| written.values.clone())
+    }
+
+    /// Reads every write on the line, in one pass.
+    fn writes(&self) -> Writes {
+        let mut writes = Writes {
+            blocked: self.flow.confused,
+            ..Writes::default()
+        };
+        for (c, cmd) in self.cmds.iter().enumerate() {
+            let words = &cmd.words;
+            let start = program_start(words);
+            let prog = words.get(start).map(|p| basename(p));
+            let names_ref = matches!(
+                prog,
+                Some("declare" | "typeset" | "local" | "export" | "readonly")
+            ) && words
+                .iter()
+                .skip(start + 1)
+                .any(|w| w.starts_with('-') && w.contains('n'));
+            if matches!(prog, Some("eval" | "source" | ".")) || names_ref {
+                writes.blocked = true;
+            }
+            // A `for NAME in …` header: its list is a write.
+            let lead = words
+                .iter()
+                .take_while(|w| shell::RESERVED.contains(&w.as_str()))
+                .count();
+            let mut loop_word = None;
+            if matches!(words.get(lead).map(String::as_str), Some("for" | "select"))
+                && let Some(name) = words.get(lead + 1).filter(|w| is_identifier(w))
+            {
+                loop_word = Some(lead + 1);
+                if words.get(lead + 2).map(String::as_str) == Some("in") {
+                    for value in words.get(lead + 3..).unwrap_or_default() {
+                        writes.add(name, value);
+                    }
+                } else {
+                    writes.written.insert(name.clone(), None);
+                }
+            }
+            for (k, word) in words.iter().enumerate() {
+                if word.contains("IFS") {
+                    writes.blocked = true;
+                }
+                if loop_word == Some(k) {
+                    continue;
+                }
+                match word.split_once('=') {
+                    Some((name, value)) if is_identifier(name) => writes.add(name, value),
+                    Some((name, _)) if name.strip_suffix('+').is_some_and(is_identifier) => {
+                        let name = name.trim_end_matches('+');
+                        writes.written.insert(name.to_string(), None);
+                    }
+                    _ if is_identifier(word) => {
+                        writes.mentioned.insert(word.clone());
+                    }
+                    _ => {}
+                }
+                for name in assigning_defaults(word) {
+                    writes.written.insert(name.to_string(), None);
+                }
+            }
+            let own = words.get(self.flow.skip(c)..).unwrap_or_default();
+            if !own.is_empty() && own.iter().all(|w| shell::is_assignment(w)) {
+                for word in own {
+                    if let Some((name, _)) = word.split_once('=')
+                        && let Some(Some(written)) = writes.written.get_mut(name)
+                        && written.standalone.last() != Some(&c)
+                    {
+                        written.standalone.push(c);
+                    }
+                }
+            }
+        }
+        writes
+    }
+}
+
+impl Writes {
+    /// Records `value` written to `name`.
+    fn add(&mut self, name: &str, value: &str) {
+        let entry = self
+            .written
+            .entry(name.to_string())
+            .or_insert_with(|| Some(Written::default()));
+        if let Some(written) = entry {
+            if !literal(value) {
+                *entry = None;
+            } else if !written.values.iter().any(|v| v == value) {
+                written.values.push(value.to_string());
+            }
+        }
+    }
+}
+
+/// Whether `word` is a shell variable name.
+fn is_identifier(word: &str) -> bool {
+    !word.is_empty()
+        && !word.starts_with(|c: char| c.is_ascii_digit())
+        && word.chars().all(|c| c == '_' || c.is_ascii_alphanumeric())
+}
+
+/// The variables a word assigns through a `${NAME:=…}` or `${NAME=…}`
+/// default.
+fn assigning_defaults(word: &str) -> Vec<&str> {
+    let mut names = Vec::new();
+    let mut rest = word;
+    while let Some(at) = rest.find("${") {
+        let after = rest.get(at + 2..).unwrap_or_default();
+        let end = after
+            .find(|c: char| c != '_' && !c.is_ascii_alphanumeric())
+            .unwrap_or(after.len());
+        let tail = after.get(end..).unwrap_or_default();
+        if end > 0 && (tail.starts_with(":=") || tail.starts_with('=')) {
+            names.push(after.get(..end).unwrap_or_default());
+        }
+        rest = after;
+    }
+    names
+}
+
+/// The name of a word that is one bare variable expansion, `$NAME` or
+/// `${NAME}`.
+fn bare_variable(word: &str) -> Option<&str> {
+    let name = word.strip_prefix('$')?;
+    let name = match name.strip_prefix('{') {
+        Some(inner) => inner.strip_suffix('}')?,
+        None => name,
+    };
+    is_identifier(name).then_some(name)
+}
+
+/// Whether a variable's value, as written, is literal text.
+fn literal(value: &str) -> bool {
+    !value.contains(['$', '`', '*', '?', '[', '{']) && !value.starts_with('~')
 }
 
 /// One tmux invocation's verdict.

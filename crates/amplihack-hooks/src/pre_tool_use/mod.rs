@@ -3,7 +3,8 @@
 //! Blocks:
 //! - CWD deletion (rm -rf, rmdir targeting CWD or parent)
 //! - CWD rename/move (mv targeting CWD or parent)
-//! - Direct commits to main/master branch
+//! - Commits whose repository is on main/master: the repository the commit
+//!   runs in, read from the command line (#3535)
 //! - Use of --no-verify flag on git commands
 //! - tmux `kill-server` / `kill-session -a` without `-S` or `-L`, which act
 //!   on the user's own server when `$TMUX` is set (#1733; all shell tools)
@@ -24,6 +25,7 @@
 //! (docs/reference/autodrive-goal-loop.md#known-limits).
 
 mod command;
+mod commit_target;
 mod cwd;
 mod git;
 pub mod launcher;
@@ -67,6 +69,7 @@ Instead, change to a folder outside the source first, or work in your own folder
 
 const MAIN_BRANCH_ERROR: &str = "\
 ⛔ Direct commits to '{branch}' branch are not allowed.\n\
+Branch read in: {dir}\n\
 \n\
 Commit on a new branch (`git switch -c <name>`) and open a pull request.\n\
 \n\
@@ -355,12 +358,13 @@ impl Hook for PreToolUseHook {
     }
 
     fn process(&self, input: HookInput) -> anyhow::Result<Value> {
-        let (tool_name, tool_input) = match input {
+        let (tool_name, tool_input, input_cwd) = match input {
             HookInput::PreToolUse {
                 tool_name,
                 tool_input,
+                cwd,
                 ..
-            } => (tool_name, tool_input),
+            } => (tool_name, tool_input, cwd),
             _ => return Ok(Value::Object(serde_json::Map::new())),
         };
 
@@ -429,6 +433,14 @@ impl Hook for PreToolUseHook {
             return Ok(block);
         }
 
+        // Issue #3535: judge each `git commit` the line runs by the branch
+        // of the repository it runs in. The line need not hold the text
+        // `git commit` (`git -C <dir> commit`), and text that only mentions
+        // it is not a commit.
+        if let Some(block) = git::check_main_branch(command, input_cwd.as_deref())? {
+            return Ok(block);
+        }
+
         let normalized = normalize_command(command);
         let is_git_commit = normalized.contains("git commit");
         let is_git_push = normalized.contains("git push");
@@ -446,11 +458,6 @@ impl Hook for PreToolUseHook {
 
         if !is_git_command {
             return Ok(Value::Object(serde_json::Map::new()));
-        }
-
-        // Check main branch protection for git commit.
-        if is_git_commit && let Some(block) = git::check_main_branch()? {
-            return Ok(block);
         }
 
         // Check --no-verify flag.
