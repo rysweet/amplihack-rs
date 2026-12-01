@@ -8,6 +8,7 @@ use crate::support::{exec_stub::write_executable, fifo_release};
 use serde_json::{Value, json};
 use std::fs::{self, DirBuilder};
 use std::os::unix::fs::DirBuilderExt;
+use std::path::Path;
 use std::process::Command;
 
 pub(super) fn goal(h: &Harness, args: &[&str]) -> Command {
@@ -15,10 +16,22 @@ pub(super) fn goal(h: &Harness, args: &[&str]) -> Command {
 }
 
 fn goal_tool(h: &Harness, script: &str, args: &[&str]) -> Command {
+    goal_tool_at(h, &h.state, "001", script, args)
+}
+
+/// A goal tool of the bundle copy for turn `turn` of the run whose state
+/// folder is `state`.
+pub(super) fn goal_tool_at(
+    h: &Harness,
+    state: &Path,
+    turn: &str,
+    script: &str,
+    args: &[&str],
+) -> Command {
     let mut cmd = crate::isolated_amplihack::isolated("bash");
     cmd.arg(h.bundle_root.join("amplifier-bundle/tools").join(script))
         .args(args)
-        .arg(h.state.join("turns/001"))
+        .arg(state.join("turns").join(turn))
         .current_dir(&h.repo)
         .env("PATH", format!("{}:/usr/bin:/bin", h.bin.display()))
         .env("HOME", &h.home)
@@ -31,7 +44,7 @@ fn goal_tool(h: &Harness, script: &str, args: &[&str]) -> Command {
         .env("AMPLIHACK_STATE_DIR", &h.state_root)
         .env("AMPLIHACK_WORK_ROOT", &h.work)
         .env("AUTODRIVE_GOAL_CONTRACT", "1")
-        .env("AUTODRIVE_STATE_DIR", &h.state)
+        .env("AUTODRIVE_STATE_DIR", state)
         .env("RECIPE_VAR_pr_number", PR)
         .env_remove("RECIPE_VAR_checks_watch_interval")
         .env_remove("AMPLIHACK_RUN_GUIDANCE_DIRS");

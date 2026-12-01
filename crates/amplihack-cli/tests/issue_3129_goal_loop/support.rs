@@ -24,8 +24,12 @@
 //! that). A merge that goes ahead saves its `--subject` and the `--body-file -`
 //! it was piped as `merge-subject` and `merge-body` ([`Harness::merge_message`]).
 //! `mss` overrides the merge state GitHub reports, `protection.json` is
-//! what classic branch protection's required status checks return, and
-//! `policy403` makes all policy endpoints refuse with a 403. A declined core
+//! what classic branch protection's required status checks return; without
+//! it they answer 404 "Branch not protected", or "Required status checks not
+//! enabled" with `checks-not-enabled`. `policy403` makes all policy endpoints
+//! answer 403. REST answers with an ETag (the repository record `repos/o/r`
+//! among them) become 304 for a matching `If-None-Match`, and
+//! `responses.log` records each answer's code and endpoint. A declined core
 //! read is a secondary 429 with requests remaining; with `primary-reset` it
 //! is a 403 with none remaining and a reset that many seconds after the
 //! stand-in's clock. The `api rate_limit` lookup shows the declined resource
@@ -316,12 +320,14 @@ case "${1:-} ${2:-}" in
         if [ -e "$G/policy403" ] || [ -e "$G/classic403" ]; then http 403 "Resource not accessible by integration"
         elif [ -e "$G/classic404" ]; then http 404 "Not Found"
         elif [ -e "$G/protection.json" ]; then http 200 "$(cat "$G/protection.json")" "${args[@]}"
+        elif [ -e "$G/checks-not-enabled" ]; then http 404 "Required status checks not enabled"
         else http 404 "Branch not protected"; fi ;;
       repos/o/r/branches/*)
         conditional=true
         if [ -e "$G/policy403" ]; then http 403 "Resource not accessible by integration"
         elif [ -e "$G/branch.json" ]; then http 200 "$(cat "$G/branch.json")"
         else http 404 "Not Found"; fi ;;
+      repos/o/r) conditional=true; http 200 "$(settings)" "${args[@]}" ;;
       repos/*) http 200 "$(settings)" "${args[@]}" ;;
       *) echo "stand-in gh: unexpected api call: ${args[*]}" >&2; exit 1 ;;
     esac ;;

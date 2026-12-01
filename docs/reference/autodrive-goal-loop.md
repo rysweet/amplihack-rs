@@ -506,6 +506,18 @@ Under `judge` and `file_all` the agent files each issue with
 The reading and the wait share cached REST responses. They send `If-None-Match`
 when a cached response has an ETag. A `304 Not Modified` reuses the response,
 including any links to later pages, without using the primary rate allowance.
+The repository record (`repos/<repo>`), read for the allowed merge methods,
+is one of these responses. The cache is the `ci-rest` folder in the run's
+state folder, so a new run reads each response once again.
+
+When classic branch protection answers 404 `Branch not protected` or
+`Required status checks not enabled` for the base, the answer is kept in the
+same cache for the rest of the run, for that repository and base. Later
+readings, the wait and the policy check before a pass reuse it and send no
+request to that endpoint. Any other 404, and any other error, is not kept and
+is read again. The rules endpoint is still read at every policy read, so a
+ruleset change during the run is seen. Classic protection turned on after the
+answer was kept is seen by the next run.
 
 When GitHub declines a call because of a rate limit, the response's
 `Retry-After`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset` headers

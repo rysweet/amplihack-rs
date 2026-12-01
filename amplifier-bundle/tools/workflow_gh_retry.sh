@@ -693,27 +693,45 @@ gh_goal_read() {
   done
 }
 
+_gh_rest_entry() {
+  local key
+  key="$(printf '%s\n%s' "$3" "$1" | git hash-object --stdin)" || return 1
+  printf '%s\n' "$2/$key.json"
+}
+
 # gh_rest_get <endpoint> <cache_dir> <jq validation> [<cache scope>]
 # The caller creates cache_dir in the run's private state folder, on the same
 # filesystem as GH_READ_DIR.
 # Read a validated 200 or reuse the same entry on a 304. Snapshot the old
 # entry before the request so a concurrent writer cannot pair its ETag with
 # a different body. Publish the replacement with an atomic rename.
+# An entry written by gh_rest_keep is answered from the cache with no request:
+# GH_READ_STATUS and GH_READ_ERROR are the kept answer's, GH_READ_BODY is
+# empty, GH_REST_KEPT is true and the return is 1, as for the live answer.
+# A deferred rate-limit error still fails the read before any cached answer.
 gh_rest_get() {
-  local endpoint="$1" cache="$2" validate="$3" scope="${4:-}" key entry etag=""
+  local endpoint="$1" cache="$2" validate="$3" scope="${4:-}" entry etag="" kept
   local snapshot="$GH_READ_DIR/cache.previous" staged="$GH_READ_DIR/cache.next"
   # Keep the array nonempty for Bash 3.2 under set -u.
   local -a args=(api --include)
   GH_READ_ERROR=""
   GH_REST_LINK=""
-  key="$(printf '%s\n%s' "$scope" "$endpoint" | git hash-object --stdin)" || return 1
-  entry="$cache/$key.json"
-  if [ -f "$entry" ] && [ ! -L "$entry" ] && cp -- "$entry" "$snapshot" &&
-      etag="$(jq -er '.etag | strings | select(length > 0)' "$snapshot" 2>/dev/null)"; then
-    args+=(-H "If-None-Match: $etag")
-  else
-    etag=""
+  GH_REST_KEPT=false
+  entry="$(_gh_rest_entry "$endpoint" "$cache" "$scope")" || return 1
+  if [ -f "$entry" ] && [ ! -L "$entry" ] && cp -- "$entry" "$snapshot"; then
+    if [ -z "${GH_READ_DEFERRED_ERROR:-}" ] && kept="$(jq -er '
+        .kept | select(.status == "404") | .error | strings | select(length > 0)
+      ' "$snapshot" 2>/dev/null)"; then
+      GH_READ_STATUS=404
+      GH_READ_ERROR="$kept"
+      GH_READ_BODY="$GH_READ_DIR/gh.body"
+      GH_REST_KEPT=true
+      : > "$GH_READ_BODY"
+      return 1
+    fi
+    etag="$(jq -er '.etag | strings | select(length > 0)' "$snapshot" 2>/dev/null)" || etag=""
   fi
+  if [ -n "$etag" ]; then args+=(-H "If-None-Match: $etag"); fi
   gh_goal_read core true "${args[@]}" "$endpoint" || return $?
   if [ "$GH_READ_STATUS" = 304 ]; then
     if [ -z "$etag" ]; then
@@ -740,6 +758,20 @@ gh_rest_get() {
   fi
 }
 
+# gh_rest_keep <endpoint> <cache_dir> [<cache scope>]
+# Keep the 404 answer gh_rest_get just read for the endpoint, in its entry,
+# for the rest of the run. The caller decides which answers to keep. Nothing
+# is written for an answer that was already kept, and only a 404 is kept.
+gh_rest_keep() {
+  local entry staged="$GH_READ_DIR/cache.next"
+  [ "${GH_REST_KEPT:-false}" = false ] || return 0
+  [ "${GH_READ_STATUS:-}" = 404 ] || return 1
+  entry="$(_gh_rest_entry "$1" "$2" "${3:-}")" &&
+    jq -cn --arg status "$GH_READ_STATUS" --arg error "$GH_READ_ERROR" \
+      '{kept:{status:$status, error:$error}}' > "$staged" &&
+    mv -f -- "$staged" "$entry"
+}
+
 # Each page has its own cache entry, including its Link header. Use only
 # the next page number from that header and keep the request on the same
 # endpoint and host. No request is made for a page GitHub did not report.
@@ -764,7 +796,7 @@ gh_rest_pages() {
 gh_read_branch_policy() {
   local repo="$1" base="$2" cache="$3"
   local required='[]' policy_error="" strict=null strict_source="" strict_error="" rules_read=false
-  local check_fields base_path rules protection protection_source classic_error classic_strict rc
+  local check_fields base_path rules protection protection_source classic_endpoint classic_error classic_strict rc
   GH_BRANCH_POLICY=""
   # shellcheck disable=SC2016
   check_fields='
@@ -804,7 +836,8 @@ gh_read_branch_policy() {
       fi
     else policy_error="rules endpoint: ${GH_READ_ERROR:-unreadable response}"; fi
     protection=""; protection_source=protection
-    gh_rest_get "repos/$repo/branches/$base_path/protection/required_status_checks" "$cache" 'type == "object"'; rc=$?
+    classic_endpoint="repos/$repo/branches/$base_path/protection/required_status_checks"
+    gh_rest_get "$classic_endpoint" "$cache" 'type == "object"'; rc=$?
     case "$rc" in 75|79) return "$rc" ;; esac
     if [ "$rc" -ne 0 ] || ! protection="$(jq -sce "$check_fields"'
       select(length == 1) | .[0] | objects | classic(false)
@@ -812,6 +845,10 @@ gh_read_branch_policy() {
       protection=""
       case "$GH_READ_STATUS:${GH_READ_ERROR% }" in
         '404:gh: Branch not protected (HTTP 404)'|'404:gh: Required status checks not enabled (HTTP 404)')
+          # Both answers are kept for the rest of the run: later readings
+          # reuse them with no request. Any other answer is read again.
+          gh_rest_keep "$classic_endpoint" "$cache" ||
+            printf '%s\n' 'WARNING: the classic protection answer could not be kept; the next reading asks again' >&2
           protection='{"strict":false,"required":[]}'
           protection_source="rules (no strict status check rule)" ;;
         *)
