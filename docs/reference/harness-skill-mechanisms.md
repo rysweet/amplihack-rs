@@ -79,8 +79,11 @@ getSkills returning: 148 skill dir commands, 1 plugin skills, 40 bundled skills,
 
 **What amplihack does:** publishes each canonical skill as a direct child of
 `~/.claude/skills` (`claude_plugin::sync_canonical_skills`), tracked by an
-ownership manifest, plus an `amplihack` skills-dir wrapper carrying agents,
-commands, context and workflow. Both are driven from `install`, through
+ownership manifest, plus an `amplihack` skills-dir wrapper with agents,
+context and workflow. Slash commands are published only to
+`~/.claude/commands/amplihack/` (#1344). The wrapper has no `commands` folder,
+and publishing removes one that an earlier release left in a wrapper amplihack
+can verify (#3490). Both are driven from `install`, through
 `install::claude_publication::CLAUDE_DESTINATIONS`, and again on every launch.
 
 ## copilot — GitHub Copilot CLI

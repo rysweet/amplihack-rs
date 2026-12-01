@@ -167,6 +167,18 @@ fn publish_skills(_repo_root: &Path) -> Result<Publication> {
             "\n      ⚠️  The amplihack plugin wrapper was not published: {error}"
         ));
     }
+    if !registration.removed_assets.is_empty() {
+        let removed = registration
+            .removed_assets
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>();
+        detail.push_str(&format!(
+            "\n      Removed from the amplihack plugin wrapper because this release does not \
+             publish them there: {}",
+            summarize(&removed)
+        ));
+    }
     let published = staged.len() - unavailable.len();
     Ok(Publication {
         detail,
