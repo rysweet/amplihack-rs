@@ -35,6 +35,23 @@
 //! ledger it saves and with the readings it acts on, and writes one log line
 //! for each ([`lift_locked`]). A removed entry cannot be removed twice, so the
 //! line is written once.
+//!
+//! Issue #3277: a `spend_limit` or `credit_limit` block a step wrote on a
+//! credit login (a profile in the overflow order) also ends once a reading
+//! of that login, taken after the block's `at`, shows both its session and
+//! its week below 100%, in the window figures and in the reading's own
+//! figures, and the probe saw no spend limit ([`contradicted`]). A credit
+//! login spends credits only once one of its windows is full (#3504), so
+//! while both have room no spend or credit limit can be what refused it: the
+//! block is on the wrong login. No reset time is compared, because credit
+//! logins of one organisation can share a reset. A credit login with a full
+//! window keeps its block. A plan login's spend block is not ended here: its
+//! probe cannot see an individual spend limit, so a reading with room says
+//! nothing about it. Only a login that was not live when the block was
+//! written qualifies: another login is live and became live at or before
+//! the block's `at` (`lift_contradicted`). Blocks with no kind, of an unknown kind or with an
+//! API-key reason are never ended. The ended block is moved back and pruned
+//! as above, with its own log line (`msg::block_contradicted`).
 
 use super::super::cycle::Ctx;
 use super::super::decide::{Probed, Reading, Win};
@@ -42,7 +59,7 @@ use super::super::fresh::taken_at;
 use super::super::ledger::RotateLedger;
 use super::super::log::{Sink, msg};
 use super::super::observe::{Probes, Snap};
-use super::{OverflowBlock, SESSION_LIMIT, WEEK_LIMIT, prune_blocks};
+use super::{CREDIT_LIMIT, OverflowBlock, SESSION_LIMIT, SPEND_LIMIT, WEEK_LIMIT, prune_blocks};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::limit_wait::plan::window;
 use crate::commands::profile::name::ProfileName;
@@ -114,6 +131,80 @@ pub(in crate::commands::profile::rotate) fn lift<'a>(
     ended
 }
 
+/// Issue #3277: when `p`, a reading of the credit login `b` is on, shows
+/// that login has room in both windows, so a spend or credit limit cannot be
+/// what refused it: the time the reading was taken. `None` when it does
+/// not, and always for a block a step did not write for a spend or credit
+/// limit.
+pub(in crate::commands::profile::rotate) fn contradicted(
+    b: &OverflowBlock,
+    p: &Probed,
+    measured_at: i64,
+) -> Option<i64> {
+    let kind = b.kind.as_deref()?;
+    if !(kind == SPEND_LIMIT || kind == CREDIT_LIMIT) || b.reason != SPEND_LIMIT || p.spend_limit {
+        return None;
+    }
+    let read = taken_at(p, measured_at, None).filter(|r| *r > b.at)?;
+    let room = |used: f64| (0.0..100.0).contains(&used);
+    let win_room = |w: Option<Win>| w.is_some_and(|w| room(w.used));
+    let (session, week) = figures(&p.reading);
+    (win_room(p.windows.session)
+        && win_room(p.windows.week)
+        && session.is_some_and(room)
+        && week.is_some_and(room))
+    .then_some(read)
+}
+
+/// Issue #3277: ends each standing block in `blocks` on one of the credit
+/// logins `credit` that a reading in `readings` contradicts
+/// ([`contradicted`]), at the cycle's clock `now`, as [`lift`] ends a block,
+/// and returns those logins.
+///
+/// `live` is the ledger's live login and when it became live (`since`). Only a
+/// block on a login that was not live when the block was written is ended:
+/// another login is live now and has been since the block's `at` or before.
+/// A block on the live login, or one written before the last swap, is kept,
+/// because then the login may have been the one refused. That also keeps a
+/// block the rotator has just moved off from being ended on the next cycle,
+/// which would move it straight back.
+pub(in crate::commands::profile::rotate) fn lift_contradicted<'a>(
+    blocks: &mut BTreeMap<String, OverflowBlock>,
+    readings: impl IntoIterator<Item = (&'a ProfileName, &'a Probed)>,
+    credit: &[ProfileName],
+    live: Option<(&str, i64)>,
+    measured_at: i64,
+    now: i64,
+) -> Vec<ProfileName> {
+    let mut ended = Vec::new();
+    for (name, p) in readings {
+        if !credit.contains(name) {
+            continue;
+        }
+        let elsewhere = |at: i64| live.is_some_and(|(l, since)| l != name.as_str() && since <= at);
+        let Some(b) = blocks.get_mut(name.as_str()) else {
+            continue;
+        };
+        if now >= b.until || b.at >= now || !elsewhere(b.at) {
+            continue;
+        }
+        let Some(read) = contradicted(b, p, measured_at) else {
+            continue;
+        };
+        b.until = read.min(now).max(b.at.saturating_add(1));
+        ended.push(name.clone());
+    }
+    ended
+}
+
+/// The credit logins of `snap`'s decision, by name (issue #3277).
+pub(in crate::commands::profile::rotate) fn credit_logins(snap: &Snap) -> Vec<ProfileName> {
+    snap.decision_overflow()
+        .into_iter()
+        .map(|e| e.name)
+        .collect()
+}
+
 /// The readings a cycle decided on: the live login's, under `live`, and each
 /// candidate's.
 pub(in crate::commands::profile::rotate) fn readings<'a>(
@@ -153,7 +244,15 @@ pub(in crate::commands::profile::rotate) fn lift_locked(
     for (name, limit) in &ended {
         out.emit(t, &msg::block_window_reset(name, limit));
     }
-    if ended.is_empty() {
+    let credit = credit_logins(snap);
+    let read = readings(live, probe, probes);
+    let live = l.live.clone().zip(l.since);
+    let live = live.as_ref().map(|(n, at)| (n.as_str(), *at));
+    let contra = lift_contradicted(&mut l.overflow_blocked, read, &credit, live, measured_at, t);
+    for name in &contra {
+        out.emit(t, &msg::block_contradicted(name));
+    }
+    if ended.is_empty() && contra.is_empty() {
         return Ok((l, false));
     }
     prune_blocks(&mut l, t);
@@ -163,3 +262,7 @@ pub(in crate::commands::profile::rotate) fn lift_locked(
 #[cfg(test)]
 #[path = "tests_issue_3505.rs"]
 mod tests_issue_3505;
+
+#[cfg(test)]
+#[path = "tests_issue_3277.rs"]
+mod tests_issue_3277;

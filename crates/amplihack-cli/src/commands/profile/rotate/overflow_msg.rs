@@ -305,3 +305,10 @@ pub fn block_window_reset(name: &ProfileName, limit: &str) -> String {
         super::spend_blocks::kind_label(limit)
     )
 }
+
+/// Issue #3277: a spend or credit block a step wrote on a credit login ended,
+/// because a reading of that login taken after the block was written shows
+/// room in both its session and its week.
+pub fn block_contradicted(name: &ProfileName) -> String {
+    format!("unblock: block on {name} ended; a later reading of it shows room")
+}

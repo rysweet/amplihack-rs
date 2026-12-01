@@ -181,6 +181,7 @@ impl FakeClaudeLaunch {
             ("CLAUDE_CODE_BUBBLEWRAP", ""),
             ("AMPLIHACK_USE_DOCKER", ""),
             ("AMPLIHACK_PROMPT_DELIVERY", ""),
+            (super::hook_settings::EXTRA_HOOKS_FILE_ENV, ""),
             (amplihack_utils::litellm_proxy::ENDPOINT_ENV, ""),
             (amplihack_utils::litellm_proxy::API_KEY_ENV, ""),
             (amplihack_utils::litellm_proxy::MODEL_ENV, ""),
@@ -191,6 +192,9 @@ impl FakeClaudeLaunch {
             "CLAUDE_CODE_BUBBLEWRAP",
             "AMPLIHACK_USE_DOCKER",
             "AMPLIHACK_PROMPT_DELIVERY",
+            // An outer amplihack session's extra hooks file points into the
+            // real HOME, which this launch must not read.
+            super::hook_settings::EXTRA_HOOKS_FILE_ENV,
             amplihack_utils::litellm_proxy::ENDPOINT_ENV,
             amplihack_utils::litellm_proxy::API_KEY_ENV,
             amplihack_utils::litellm_proxy::MODEL_ENV,

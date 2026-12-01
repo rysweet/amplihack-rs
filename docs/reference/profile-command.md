@@ -8890,10 +8890,22 @@ spend limit … your weekly limit resets Nov 24, 2pm (America/Los_Angeles)`), it
 adds `{"at": <now>, "until": <reset>, "reason": "spend_limit", "kind":
 "spend_limit"}` to
 `overflow_blocked` in the [ledger](#rotate-state-directory), keyed on the login
-the step ran under: the profile of a named-profile step, or the profile in
-`~/.claude` when the step was launched. This is the record described above, so
-nothing else reads or expires it differently. The record is made once per
-message, before the wait is planned.
+whose credentials were rejected: the profile of a named-profile step, or, for a
+step on `~/.claude`, the profile in `~/.claude` when the attempt ended. The
+rotator can swap `~/.claude` while a step runs, and the running session then
+sends the new login's credentials. The step reads the live login before the
+attempt and again at its end, and reads the rotator's swap record:
+
+1. A swap that finished within one second of the attempt's end: the login
+   cannot be told, and no block is written.
+2. A swap that finished after the attempt started: the login that swap made
+   live.
+3. Otherwise, when both readings came from the same file, the login read at
+   the end.
+4. Anything else: the login cannot be told, and no block is written.
+
+This is the record described above, so nothing else reads or expires it
+differently. The record is made once per message, before the wait is planned.
 
 | Situation | What the step does |
 |-----------|--------------------|
@@ -8903,6 +8915,7 @@ message, before the wait is planned.
 | The stated reset has already passed | Writes nothing and prints `ALERT: login <name> <kind> not blocked (stated reset already passed)`. |
 | The stated reset is more than 62 days away | Writes nothing and prints `ALERT: login <name> <kind> not blocked (stated reset out of range)`. |
 | The rotator holds the ledger lock for more than 10 seconds | Hands the block to the rotator: writes it, already checked and held to its kind's window, as one file in `.auto-switch.d/rotate/handoff/`, prints one line on stderr and nothing in the rotate log. The rotator applies it under the lock at its next cycle, or at once when it is waiting, by the rules in this table, and logs `ALERT: login <name> hit its <kind>; blocked until <time> (handed on by a step)` once. A hand-off that cannot be written is reported as below with the reason `rotator busy`. |
+| A step on `~/.claude` cannot tell which login was live when its attempt ended | Writes nothing and prints `ALERT: login <name> <kind> not blocked (live login unknown)`, where `<name>` is the login the attempt was launched on. |
 | The ledger cannot be read or written, or it already holds 256 blocks, or a hand-off cannot be written | Writes nothing and prints `ALERT: login <name> <kind> not blocked (<reason>)`, where `<reason>` is `rotator busy`, `ledger unreadable`, `ledger not written` or `too many blocks`. The login is then not recorded, so the wake condition of the wait is unchanged. |
 | There is no rotate ledger | Writes nothing, and does not create one. |
 
@@ -8960,10 +8973,34 @@ unknown probe, a last good reading standing in for one, and a reading that
 shows the old window or a full new one. A `spend_limit` or `credit_limit`
 block, a block with no `kind` (every block written before this field, and
 every block the rotator writes itself) and a block of a kind the binary does
-not know are never ended by a reading, because the usage probe cannot see an
-individual spend limit. A session block ends whatever the week reading shows;
+not know are never ended by this rule, because the usage probe cannot see an
+individual spend limit; the rule for overflow profiles below is the one
+exception. A session block ends whatever the week reading shows;
 the ordinary week rules then decide whether the login is a target. No timer
 or retry is involved: the block ends on the cycle that reads the evidence.
+
+A `spend_limit` or `credit_limit` block that a step wrote on an
+[overflow profile](#overflow-commands) ends as soon as a reading of that
+profile, taken after the block's `at`, shows both its session and its week
+below 100%, in the window figures and in the reading's own figures, the
+probe saw no spend limit, and the profile was not live when the block was
+written: the ledger's `live` names another login, live since the block's `at`
+or before. An overflow profile spends credits only once one of
+its windows is full, so while both have room no spend or credit limit can have
+rejected it: the block was written against the wrong login. No reset time is
+compared, because overflow profiles of one organisation can share a reset. An
+overflow profile with a full window keeps its block. So does one that was live
+when the block was written, or that may have been because the live login
+changed after it: that profile may be the one that was rejected, and the
+rotator would otherwise move back onto a profile it has just left. The cycle ends the block
+and logs it as for a session or week block above, with this line:
+
+```
+2026-11-30T14:15:37Z unblock: block on login-c ended; a later reading of it shows room
+```
+
+A plan login's `spend_limit` or `credit_limit` block is not ended by a reading,
+for the reason above.
 
 Limitations: the [`no-capacity` ALERT's](#rotate-cycle) list of logins does
 not name a login that only a step has blocked. A rotator from an older

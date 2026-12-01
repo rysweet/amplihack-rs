@@ -2631,6 +2631,35 @@ overflow: cleared the spend block on login-aw
 `clear` waits up to 10 seconds for a running cycle and otherwise fails with
 `rotator busy, retry`; run it again.
 
+### A block a step writes on the wrong login
+
+An agent step that meets a spend or credit limit also blocks a login (see
+[the reference](../reference/profile-command.md#a-spend-limit-blocks-the-login-the-step-ran-under)).
+For a step that runs on `~/.claude`, the block goes on the login that was in
+`~/.claude` when the step's attempt ended, because that is the login whose
+credentials were rejected. The rotator may have swapped logins while the step
+ran. When a swap finished within one second of the end, or the step cannot
+tell which login was live, it writes no block and logs:
+
+```
+2026-11-30T14:08:03Z ALERT: login login-a spend limit not blocked (live login unknown)
+```
+
+A spend or credit block that a step wrote on an overflow profile ends at the
+next cycle whose reading of that profile shows its session and its week both
+below 100%, when another login has been live since before the block was
+written. An overflow profile spends credits only once one of its windows is
+full, so with room in both it cannot have hit a spend or credit limit. The
+rotator then logs one line and can move onto the profile in the same cycle:
+
+```
+2026-11-30T14:15:37Z unblock: block on login-c ended; a later reading of it shows room
+```
+
+A plan login's spend block is not ended this way: the usage probe cannot see
+an individual spend limit on a plan login. `amplihack profile overflow clear
+<name>` still lifts any block by hand.
+
 The block depends on the spend-limit message appearing in the output of
 `claude -p /usage`. An overflow profile needs its usage credits turned on
 (see [Turn on usage credits](#turn-on-usage-credits)), and a profile marked

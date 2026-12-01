@@ -23,6 +23,16 @@
 //! an older rotator that saves the ledger drops the field, and the block then
 //! stands until its end, as before.
 //!
+//! Issue #3277: for a `$HOME/.claude` step, the block is written against the
+//! login whose credentials were refused, which is the login in `~/.claude`
+//! when the attempt ended, not the login it was launched on. The rotator can
+//! swap `~/.claude` while a step runs, and the running session then sends
+//! the new login's credentials. [`refused_login`] decides which login that
+//! was, from the login read before the attempt, the login read after it and
+//! the rotator's swap record. When it cannot tell, nothing is written and
+//! the reason is `live login unknown`, because a block on the wrong login
+//! keeps a login with room out of rotation while the full one stays live.
+//!
 //! This is data the rotator reads, not a gate. [`note_limit_block`] returns
 //! `()` so that no caller can branch on the outcome: whatever happens here,
 //! the step goes on to plan its wait exactly as it would have. Every failure
@@ -82,6 +92,11 @@ use std::path::Path;
 #[path = "step_handoff.rs"]
 pub(super) mod handoff;
 
+/// Issue #3277: which login a `$HOME/.claude` step's limit was met on.
+#[path = "step_attribution.rs"]
+mod attribution;
+pub use attribution::{note_unattributed, refused_login};
+
 /// Why a block was not stored. A closed set of fixed strings: the ALERT
 /// lines interpolate one of these, a parsed [`ProfileName`], a
 /// [`LimitKind`]'s own noun and a formatted time, and nothing else. No
@@ -94,7 +109,6 @@ const BUSY: &str = "rotator busy";
 const UNREADABLE: &str = "ledger unreadable";
 const NOT_WRITTEN: &str = "ledger not written";
 const TOO_MANY: &str = "too many blocks";
-
 /// Records `login` as blocked from `at` until `until` in the rotate ledger
 /// under `root`, with one ALERT naming `kind`.
 ///
