@@ -52,30 +52,13 @@ impl HookTarget {
 /// unless the `claude` on PATH is too old for it. `None` when no hooks
 /// binary is found or its path is unsafe; both are logged.
 pub(crate) fn hook_target() -> Option<HookTarget> {
-    match super::binary::stable_hooks_binary() {
-        Ok(bin) => target_for(bin),
+    let bin = match super::binary::stable_hooks_binary() {
+        Ok(bin) => bin,
         Err(error) => {
             tracing::info!("no hooks binary, hooks block not written: {error:#}");
-            None
+            return None;
         }
-    }
-}
-
-/// The target of the release this process runs from: the `amplihack-hooks`
-/// beside the running executable, never the deployed link, which a newer
-/// install points at its own release. Only a launch's own settings file is
-/// built from it, when this binary is older than the install stamp (#3547).
-/// `None` when no hooks binary is beside the executable or its path is
-/// unsafe; both are logged.
-pub(crate) fn running_release_hook_target() -> Option<HookTarget> {
-    let Some(bin) = super::binary::sibling_hooks_binary() else {
-        tracing::info!("no hooks binary beside the running executable");
-        return None;
     };
-    target_for(bin)
-}
-
-fn target_for(bin: PathBuf) -> Option<HookTarget> {
     let limit_resume = super::settings::claude_too_old_for_limit_resume().is_none();
     let target = HookTarget::new(bin.clone(), limit_resume);
     if target.is_none() {

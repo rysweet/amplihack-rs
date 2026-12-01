@@ -11,13 +11,11 @@
 //! commands are byte-identical.
 //!
 //! A binary older than the install stamp writes none of the shared files.
-//! With extra hooks it writes only the launch's own scoped file, whose
-//! amplihack hooks run the `amplihack-hooks` beside the running executable,
-//! so a run started before an install keeps its own release's hooks (#3547).
+//! With extra hooks it writes only the launch's own scoped file, with the
+//! installed hooks binary as a current binary would, so a run started before
+//! an install keeps its extra hooks (#3547).
 
-use crate::commands::install::hook_block::{
-    HookTarget, block, hook_target, reason, running_release_hook_target,
-};
+use crate::commands::install::hook_block::{HookTarget, block, hook_target, reason};
 use serde_json::{Map, Value};
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -101,8 +99,7 @@ pub(super) struct Inputs<'a> {
     /// `--setting-sources ""` and keeps its own behaviour.
     pub proxy: bool,
     /// This binary is older than the install stamp (#1526). Only extra hooks
-    /// with handlers are applied then, in the scoped file, and `target` is
-    /// the running release's hooks binary (#3547).
+    /// with handlers are applied then, in the scoped file (#3547).
     pub newer_stamp: bool,
     pub target: Option<&'a HookTarget>,
     pub amplihack_home: &'a Path,
@@ -137,11 +134,10 @@ pub(super) fn prepare(
     // An unreadable stamp counts as newer: never write over a newer install.
     let newer_stamp = !crate::commands::install::binary_is_current();
     let configured = extra_hooks.is_some_and(ExtraHooks::has_handlers);
+    // An older binary with extra hooks uses the installed hooks binary, as
+    // the user's settings do, so each amplihack hook runs once (#3547).
     let target = if proxy || (!configured && (newer_stamp || user_passed_settings(extra_args))) {
         None
-    } else if newer_stamp {
-        // The deployed link names the newer install's release (#3547).
-        running_release_hook_target()
     } else {
         hook_target()
     };
@@ -160,8 +156,7 @@ pub(super) fn prepare(
 /// Decides what a launch that cannot pass its settings file does.
 ///
 /// With extra hooks configured, every reason the file is not passed (no
-/// hooks binary, which for a binary older than the install stamp means none
-/// beside it; a runtime directory that is not private; no amplihack home)
+/// hooks binary, a runtime directory that is not private, no amplihack home)
 /// stops the launch with an error naming the extra hooks
 /// file: the operator asked for those hooks, and a step that ran without
 /// them would drop them silently (#3457, point 3). Claude safe mode is the
@@ -205,11 +200,7 @@ pub(super) fn prepare_with(i: &Inputs<'_>) -> Inject {
         return Inject::Skip("older binary than the install stamp");
     }
     let Some(target) = i.target else {
-        return Inject::Skip(if i.newer_stamp {
-            "older binary than the install stamp and no hooks binary beside it"
-        } else {
-            "no hooks binary"
-        });
+        return Inject::Skip("no hooks binary");
     };
     if !home_is_private(i.amplihack_home) {
         return Inject::NotPrivate;
