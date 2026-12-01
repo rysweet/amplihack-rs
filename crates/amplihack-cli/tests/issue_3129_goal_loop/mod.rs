@@ -5,8 +5,9 @@
 //! tests), `turn_failures` (R1: a failed turn run does not end the run),
 //! `required_outcomes` (R2: outcomes checked by name before a merge) and
 //! `kept_description` (the evidence goes in a comment when the task keeps the
-//! description, and the run merges). They share `support`. Linux only; no
-//! sleeps, timers or timeouts.
+//! description, and the run merges). `reading_cache` (#3551: readings in
+//! one run ask for what does not change without an ETag at most once). They
+//! share `support`. Linux only; no sleeps, timers or timeouts.
 
 mod checks_watch_interval;
 pub(crate) mod ci_wait;
@@ -18,6 +19,7 @@ mod goal_tool;
 mod guidance_cli;
 mod kept_description;
 mod minor_findings;
+mod reading_cache;
 mod required_outcomes;
 pub(crate) mod support;
 mod turn_failures;

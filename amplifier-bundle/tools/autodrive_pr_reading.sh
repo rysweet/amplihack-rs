@@ -209,7 +209,10 @@ REQUIRED='[]'; WHY="the required-check policy could not be read"
 cache="$(goal_ci_cache_dir "${STATE:-${TD%/turns/*}}")" || cache=""
 if [ -z "$SLUG" ]; then RE="the repository could not be identified from the PR URL"
 else
-  gh_goal_read core true api --include "repos/$SLUG"; rc=$?; passup "$rc"
+  # The record goes through the run's CI cache, so an unchanged one is a 304.
+  if [ -n "$cache" ]; then gh_rest_get "repos/$SLUG" "$cache" 'type == "object"'; rc=$?
+  else gh_goal_read core true api --include "repos/$SLUG"; rc=$?; fi
+  passup "$rc"
   M=null
   if [ "$rc" -eq 0 ] && methods="$(jq -ce 'objects | {merge:.allow_merge_commit, squash:.allow_squash_merge, rebase:.allow_rebase_merge}' "$GH_READ_BODY" 2>/dev/null)"; then M="$methods"
   else RE="the allowed merge methods could not be read: ${GH_READ_ERROR:-unreadable response}"; fi
