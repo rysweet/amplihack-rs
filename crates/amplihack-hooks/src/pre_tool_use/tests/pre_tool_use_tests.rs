@@ -1752,3 +1752,43 @@ fn commits_that_may_run_in_main_are_denied() {
     );
     assert!(missed.is_empty(), "not denied: {missed:#?}");
 }
+
+/// From a session on the feature branch, so the main-branch check allows
+/// them: git commands that skip hooks with `--no-verify`, written with git's
+/// global options before the subcommand. The `--no-verify` check reads them
+/// as the main-branch check does.
+const NO_VERIFY_DENIED_FROM_FEATURE: &[&str] = &[
+    "git -C {feature} commit --no-verify -m m",
+    "git --git-dir={feature}/.git commit --no-verify -m m",
+    "cd {parent} && git -C {feature-name} commit --no-verify -m m",
+    "bash -c 'git -C {feature} commit --no-verify -m m'",
+    "timeout 5 git -C {feature} push --no-verify origin topic",
+    "git commit --no-verify -m m",
+];
+
+/// From a session on the feature branch: the same commands without
+/// `--no-verify`, and text that only mentions it.
+const NO_VERIFY_ALLOWED_FROM_FEATURE: &[&str] = &[
+    "git -C {feature} commit -m m",
+    "git -C {feature} log --oneline",
+    "echo git -C {feature} commit --no-verify",
+    "grep -n -- --no-verify notes.md",
+];
+
+#[test]
+fn no_verify_is_refused_after_git_global_options() {
+    let _guard = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let repos = two_repos();
+    let missed: Vec<String> = NO_VERIFY_DENIED_FROM_FEATURE
+        .iter()
+        .map(|t| repos.fill(t))
+        .filter(|c| !is_denied(&answer_in(c, Some(&repos.feature))))
+        .collect();
+    assert!(missed.is_empty(), "not denied: {missed:#?}");
+    let wrong: Vec<String> = NO_VERIFY_ALLOWED_FROM_FEATURE
+        .iter()
+        .map(|t| repos.fill(t))
+        .filter(|c| is_denied(&answer_in(c, Some(&repos.feature))))
+        .collect();
+    assert!(wrong.is_empty(), "wrongly denied: {wrong:#?}");
+}

@@ -362,3 +362,33 @@ fn large_inputs_finish_quickly() {
         );
     }
 }
+
+/// (command line, whether it runs a git command that skips hooks with
+/// `--no-verify`)
+const NO_VERIFY_CASES: &[(&str, bool)] = &[
+    ("git -C /srv/x commit --no-verify -m m", true),
+    ("git --git-dir=/srv/x/.git push --no-verify", true),
+    ("git -c core.hooksPath=h rebase --no-verify main", true),
+    ("timeout 5 git -C x merge --no-verify topic", true),
+    ("bash -c 'git -C x cherry-pick --no-verify abc'", true),
+    ("eval 'git -C x am --no-verify p.patch'", true),
+    ("xargs git -C x push --no-verify", true),
+    ("cd x && git commit --no-verify -m m", true),
+    ("f() { git -C x commit --no-verify -m m; }; f", true),
+    ("git -C x commit -m m", false),
+    ("git -C x log --no-verify", false),
+    ("git -C x commit -m 'drop --no-verify'", false),
+    ("echo git -C x commit --no-verify", false),
+    ("grep -n -- --no-verify notes.md", false),
+    ("python3 -c 'git -C x commit --no-verify'", false),
+];
+
+#[test]
+fn git_commands_with_no_verify_are_seen_after_global_options() {
+    let wrong: Vec<&str> = NO_VERIFY_CASES
+        .iter()
+        .filter(|(text, want)| skips_hooks(text) != *want)
+        .map(|(text, _)| *text)
+        .collect();
+    assert!(wrong.is_empty(), "wrong reading: {wrong:#?}");
+}

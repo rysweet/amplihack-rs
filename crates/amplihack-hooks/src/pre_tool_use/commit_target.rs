@@ -97,6 +97,55 @@
 //!   file (`-F`, `~/.ssh/config`) runs here and is not seen.
 //! - A word holding `git commit` given to a program this module does not
 //!   know (`sed`, `awk`, `tee`) is still judged as a commit.
+//!
+//! # `--no-verify`
+//!
+//! The same reading tells the `--no-verify` check (in `super`) whether the
+//! line runs a git command that `--no-verify` would let skip git's hooks
+//! ([`skips_hooks`]): `git` as a program word, or as a later word of another
+//! program, whose subcommand after git's global options is one of
+//! [`super::NO_VERIFY_SUBCOMMANDS`] and whose own words include
+//! `--no-verify`. So `git -C <dir> commit --no-verify` and `bash -c 'git
+//! --git-dir=<dir> push --no-verify'` are seen. The check keeps its text test
+//! alongside this reading, so a line it refused before is still refused,
+//! including a remote command given to `ssh`.
+//!
+//! # Scope
+//!
+//! Each part of this reading answers a requirement of issue #3535 or keeps
+//! the check from allowing a commit that its text test used to refuse. A
+//! part removed would either drop a requirement or let such a commit
+//! through:
+//!
+//! - `cd`, `pushd`, `git -C`, `--git-dir` and `GIT_DIR`, with the base
+//!   directory from the hook input's `cwd`: items 1 and 3 of the issue.
+//! - Leaving the remote command of `ssh` unjudged: item 2. Reading ssh's
+//!   own options keeps `ssh -o ProxyCommand='git commit …' host`, which
+//!   runs here, refused, as the text test refused it.
+//! - The program word, `sh -c`, `bash -c`, `eval`, the data-only programs
+//!   and the non-shell programs: item 6.
+//! - Functions whose bodies keep their arguments as data
+//!   ([`shell::data_function`]): item 8, which also needs
+//!   [`shell::Flow`] to tell whether a definition is certain to have run
+//!   before the call.
+//! - [`shell::Flow::certain`] for `cd`: without it, `(cd x); git commit`
+//!   and `false && cd x; git commit` would be judged in `x` only, and a
+//!   commit into a `main` checkout would be allowed.
+//! - The substitutions in the body of a heredoc whose delimiter is
+//!   unquoted: without them, `cat <<EOF` around `$(git commit …)` would run
+//!   a commit that the reading does not see, where the text test refused
+//!   it. A shell's own heredoc is read as its `-c` operand is, so a `cd`
+//!   inside `bash <<'EOF'` moves the commit after it (item 1).
+//! - [`MAX_INPUT`], [`MAX_DEPTH`], [`MAX_REREADS`], [`MAX_COMMITS`],
+//!   [`MAX_CDS`] and [`MAX_TARGETS`]: the reading re-reads text it finds
+//!   inside the line and runs `git` once for each target, on every Bash
+//!   call. The limits keep that cost bounded for any input. Past each one
+//!   the line is judged at the base directory, or by the text test, rather
+//!   than allowed.
+//!
+//! The tmux guard's readings in [`super::shell`] (variables in the
+//! subcommand position, item 7) are shared with this module only through
+//! the tokeniser and [`shell::Flow`].
 
 use super::shell::{
     self, DATA_PROGRAMS, Flow, GIT_DATA_SUBCOMMANDS, GIT_VALUE_OPTS, SimpleCommand, basename,
@@ -144,6 +193,17 @@ pub(super) struct Finding {
     pub(super) targets: Vec<Target>,
     /// The line may run a commit this reading cannot see.
     pub(super) fallback: bool,
+    /// The line runs a git command that skips git's hooks with
+    /// `--no-verify` ([`skips_hooks`]).
+    pub(super) no_verify: bool,
+}
+
+/// Whether `text` runs a git command whose subcommand is one of
+/// [`super::NO_VERIFY_SUBCOMMANDS`] with `--no-verify` among its own words,
+/// read as [`find`] reads commits: after git's global options and wrappers,
+/// inside `bash -c`, `eval` and the other readings this module makes.
+pub(super) fn skips_hooks(text: &str) -> bool {
+    find(text, None, None).no_verify
 }
 
 /// A directory in effect: a path, or `None` when the text does not give it,
@@ -226,7 +286,7 @@ impl Reader<'_> {
             let Some(prog) = words.get(p) else {
                 // No program word: assignments only, or a wrapper whose
                 // options hold the command (`env -S 'git commit …'`).
-                if words.iter().any(|w| w.contains("commit")) {
+                if words.iter().any(|w| of_interest(w)) {
                     let dirs = at(self, c);
                     self.other(words, &dirs, depth);
                 }
@@ -235,6 +295,9 @@ impl Reader<'_> {
             let before = words.get(..p).unwrap_or_default();
             let args = words.get(p + 1..).unwrap_or_default();
             let name = basename(prog).to_ascii_lowercase();
+            if name == "git" && runs_without_hooks(args) {
+                self.found.no_verify = true;
+            }
             match name.as_str() {
                 "git" if git_subcommand(args) == Some("commit") => {
                     let dirs = at(self, c);
@@ -276,7 +339,7 @@ impl Reader<'_> {
                     if matches!(name.as_str(), "xargs" | "parallel") {
                         self.found.fallback = true;
                     }
-                    if args.iter().any(|w| w.contains("commit")) {
+                    if args.iter().any(|w| of_interest(w)) {
                         let dirs = at(self, c);
                         self.other(args, &dirs, depth);
                     }
@@ -334,6 +397,9 @@ impl Reader<'_> {
     fn other(&mut self, args: &[String], dirs: &[Dir], depth: usize) {
         for (k, word) in args.iter().enumerate() {
             let rest = args.get(k + 1..).unwrap_or_default();
+            if basename(word) == "git" && runs_without_hooks(rest) {
+                self.found.no_verify = true;
+            }
             if basename(word) == "git" && git_subcommand(rest) == Some("commit") {
                 self.commit(&[], rest, dirs);
             } else if word.contains("git commit") {
@@ -585,6 +651,19 @@ fn ssh_options(args: &[String]) -> &[String] {
         }
     }
     args.get(..i).unwrap_or(args)
+}
+
+/// Whether the words after `git` run a subcommand from
+/// [`super::NO_VERIFY_SUBCOMMANDS`] with `--no-verify` among them.
+fn runs_without_hooks(args: &[String]) -> bool {
+    git_subcommand(args).is_some_and(|s| super::NO_VERIFY_SUBCOMMANDS.contains(&s))
+        && args.iter().any(|w| w == "--no-verify")
+}
+
+/// Whether another program's word may lead to a commit or to a git command
+/// with `--no-verify`, so that its words are read further.
+fn of_interest(word: &str) -> bool {
+    word.contains("commit") || word.contains("--no-verify")
 }
 
 /// Whether `name` is a versioned Python, such as `python3.12`.

@@ -5,7 +5,9 @@
 //! - CWD rename/move (mv targeting CWD or parent)
 //! - Commits whose repository is on main/master: the repository the commit
 //!   runs in, read from the command line (#3535)
-//! - Use of --no-verify flag on git commands
+//! - Use of --no-verify flag on git commands: found by the text and by the
+//!   main-branch check's reading of the command line, so
+//!   `git -C <dir> commit --no-verify` is refused too (#3535)
 //! - tmux `kill-server` / `kill-session -a` without `-S` or `-L`, which act
 //!   on the user's own server when `$TMUX` is set (#1733; all shell tools)
 //! - `tail` with a follow option on a device that never ends, such as
@@ -441,32 +443,39 @@ impl Hook for PreToolUseHook {
             return Ok(block);
         }
 
-        let normalized = normalize_command(command);
-        let is_git_commit = normalized.contains("git commit");
-        let is_git_push = normalized.contains("git push");
-        let is_git_rebase = normalized.contains("git rebase");
-        let is_git_merge = normalized.contains("git merge");
-        let is_git_cherry_pick = normalized.contains("git cherry-pick");
-        let is_git_am = normalized.contains("git am");
-        let has_no_verify = command.contains("--no-verify");
-        let is_git_command = is_git_commit
-            || is_git_push
-            || is_git_rebase
-            || is_git_merge
-            || is_git_cherry_pick
-            || is_git_am;
-
-        if !is_git_command {
-            return Ok(Value::Object(serde_json::Map::new()));
-        }
-
         // Check --no-verify flag.
-        if has_no_verify && is_git_command {
+        if command.contains("--no-verify") && runs_no_verify_command(command) {
             return Ok(deny(NO_VERIFY_ERROR));
         }
 
         Ok(Value::Object(serde_json::Map::new()))
     }
+}
+
+/// The git subcommands whose hooks `--no-verify` skips, for the
+/// `--no-verify` check.
+const NO_VERIFY_SUBCOMMANDS: &[&str] = &["commit", "push", "rebase", "merge", "cherry-pick", "am"];
+
+/// Whether a command line that holds `--no-verify` runs one of
+/// [`NO_VERIFY_SUBCOMMANDS`] with it.
+///
+/// Two readings, either of which refuses:
+///
+/// - the text test the check has always made: after leading assignments and
+///   `env`, the text holds `git <subcommand>`, and `--no-verify` stands
+///   anywhere in it;
+/// - the reading the main-branch check uses (issue #3535,
+///   [`commit_target::skips_hooks`]), which also sees the subcommand after
+///   git's global options and wrappers, so `git -C <dir> commit --no-verify`
+///   and `timeout 5 git --git-dir=<dir> push --no-verify` are refused.
+///
+/// The text test is kept so that nothing it refused is allowed now.
+fn runs_no_verify_command(command: &str) -> bool {
+    let normalized = normalize_command(command);
+    NO_VERIFY_SUBCOMMANDS
+        .iter()
+        .any(|sub| normalized.contains(&format!("git {sub}")))
+        || commit_target::skips_hooks(command)
 }
 
 #[cfg(test)]
