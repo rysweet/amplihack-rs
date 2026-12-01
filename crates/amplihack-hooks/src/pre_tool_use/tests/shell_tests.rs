@@ -533,3 +533,33 @@ fn shell_tool_names_are_matched_exactly() {
         assert!(!is_shell_tool(name), "{name}");
     }
 }
+
+/// Issue #3535: each command records the control operators before it,
+/// including those of the empty commands the tokeniser drops.
+#[test]
+fn each_command_records_the_operators_before_it() {
+    use Op::*;
+    let ops = |text: &str| -> Vec<Vec<Op>> { parse(text).into_iter().map(|c| c.ops).collect() };
+    assert_eq!(
+        ops("a; b && c || d | e |& f & g\nh"),
+        vec![
+            vec![],
+            vec![Semi],
+            vec![And],
+            vec![Or],
+            vec![Pipe],
+            vec![PipeAll],
+            vec![Background],
+            vec![Newline],
+        ]
+    );
+    assert_eq!(ops("(a) && b"), vec![vec![Open], vec![Close, And]]);
+    assert_eq!(
+        ops("f() { a; }"),
+        vec![vec![], vec![Open, Close], vec![Semi]]
+    );
+    assert_eq!(ops("a &&\n b"), vec![vec![], vec![And]]);
+    assert_eq!(ops("a |\n\n b"), vec![vec![], vec![Pipe]]);
+    assert_eq!(ops("a 2>&1 && b"), vec![vec![], vec![And]]);
+    assert_eq!(ops("cat <<EOF\nx\nEOF\nb"), vec![vec![], vec![Newline]]);
+}

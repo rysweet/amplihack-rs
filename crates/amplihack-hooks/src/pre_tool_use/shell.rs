@@ -19,6 +19,8 @@
 //! `$((…))` that closes on the line of its `<<` does no harm, because the
 //! substitution ends before the line does.
 
+use std::collections::HashMap;
+
 /// Programs that run the command after them: `(name, options that take a
 /// value, positional arguments before the command)`.
 pub(super) const WRAPPERS: &[(&str, &[&str], usize)] = &[
@@ -71,10 +73,39 @@ pub(super) const RESERVED: &[&str] = &[
     "!", "{", "}", "if", "then", "elif", "else", "while", "until", "do",
 ];
 
+/// A control operator between two simple commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Op {
+    /// `;`
+    Semi,
+    /// A newline that ends a command.
+    Newline,
+    /// `&`, which runs the list before it in the background.
+    Background,
+    /// `&&`
+    And,
+    /// `||`
+    Or,
+    /// `|`
+    Pipe,
+    /// `|&`
+    PipeAll,
+    /// `(`
+    Open,
+    /// `)`
+    Close,
+}
+
 /// One simple command: its unquoted words, its redirections, the heredoc
 /// bodies it receives and the pipeline it belongs to.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct SimpleCommand {
+    /// The control operators between the previous command and this one, in
+    /// text order, including those of the empty commands the tokeniser
+    /// drops (`a && b` gives `b` the list `[And]`, and `(a) || b` gives `b`
+    /// `[Close, Or]`). Empty for the first command unless text such as `(`
+    /// comes before it.
+    pub(super) ops: Vec<Op>,
     pub(super) words: Vec<String>,
     /// Redirection operators and their target words (`>`, `/dev/null`,
     /// `>&`, `1`), in order. An fd number before the operator (`2>`) is
@@ -134,6 +165,113 @@ pub(super) fn program(words: &[String]) -> Option<&[String]> {
         }
     }
     None
+}
+
+/// Programs whose arguments are data: a tmux command or a `git commit` in
+/// them is text, as long as no stage of the command line evaluates text as
+/// code.
+pub(super) const DATA_PROGRAMS: &[&str] = &[
+    "git", "gh", "echo", "printf", "grep", "egrep", "fgrep", "rg", "cat", "head", "tail", "wc",
+    "jq", "test", "[", "true", ":",
+];
+
+/// Programs that run text, or another command, as code.
+pub(super) const SHELL_EVALUATORS: &[&str] = &[
+    "sh", "bash", "zsh", "dash", "ksh", "fish", "eval", "source", ".", "xargs", "nohup", "exec",
+    "parallel", "watch", "script", "su", "sudo", "ssh", "docker", "kubectl", "find", "tmux",
+    "setsid", "python", "python3", "node", "perl", "ruby",
+];
+
+/// The only git subcommands whose arguments are data. None of them runs shell
+/// text given as an argument. A git command with any other subcommand is not
+/// data-only (`fetch`, `pull`, `push`, `ls-remote` and `archive` take
+/// `--upload-pack`, `--receive-pack` or `--exec`; `grep -O` runs a pager).
+/// This list fails closed: a subcommand missing from it only loses the
+/// exemption.
+pub(super) const GIT_DATA_SUBCOMMANDS: &[&str] = &[
+    "add", "commit", "diff", "log", "notes", "show", "stash", "status", "tag",
+];
+
+/// git subcommands that run their arguments as a command, or store shell text
+/// for a later git command on the same line to run (`rebase -x`,
+/// `bisect run`, `submodule foreach`, `difftool --extcmd`,
+/// `config alias.x '!…'`, `clone -c core.pager=…`, …). Any of them makes the
+/// whole line an evaluator. Shell text in a single argument of any other
+/// non-data subcommand is already judged as a script, so this list is not
+/// meant to grow with every option that runs a program.
+pub(super) const GIT_COMMAND_RUNNERS: &[&str] = &[
+    "config",
+    "clone",
+    "rebase",
+    "bisect",
+    "submodule",
+    "difftool",
+    "mergetool",
+    "filter-branch",
+    "for-each-repo",
+];
+
+/// git global options that take a separate value.
+pub(super) const GIT_VALUE_OPTS: &[&str] = &[
+    "-C",
+    "-c",
+    "--git-dir",
+    "--work-tree",
+    "--namespace",
+    "--config-env",
+    "--super-prefix",
+];
+
+/// The index of the program word in `words` (or `words.len()` if none).
+pub(super) fn program_start(words: &[String]) -> usize {
+    words.len() - program(words).map_or(0, <[String]>::len)
+}
+
+/// Whether the command runs text, or another command, as code.
+pub(super) fn is_evaluator(cmd: &SimpleCommand) -> bool {
+    words_evaluate(&cmd.words)
+}
+
+/// [`is_evaluator`] for a command's words.
+pub(super) fn words_evaluate(words: &[String]) -> bool {
+    let start = program_start(words);
+    let named = words
+        .iter()
+        .take(start.saturating_add(1))
+        .any(|w| SHELL_EVALUATORS.contains(&basename(w).to_ascii_lowercase().as_str()));
+    let env_split = words.first().is_some_and(|w| basename(w) == "env")
+        && words
+            .iter()
+            .any(|w| w.starts_with("-S") || w.starts_with("--split-string"));
+    let prog = words.get(start).map(|w| basename(w));
+    let git_runner =
+        prog == Some("git") && git_runs_commands(words.get(start + 1..).unwrap_or_default());
+    let gh_alias = prog == Some("gh") && words.get(start + 1).is_some_and(|w| w == "alias");
+    // `GIT_EXTERNAL_DIFF=…`, `GIT_SSH_COMMAND=…` and the like run their value.
+    let assigned =
+        matches!(prog, Some("git" | "gh")) && words.iter().take(start).any(|w| is_assignment(w));
+    named || env_split || git_runner || gh_alias || assigned
+}
+
+/// git's subcommand: the first word after git's global options.
+pub(super) fn git_subcommand(args: &[String]) -> Option<&str> {
+    let mut i = 0usize;
+    while let Some(word) = args.get(i) {
+        if GIT_VALUE_OPTS.contains(&word.as_str()) {
+            i = i.saturating_add(2);
+        } else if word.starts_with('-') {
+            i += 1;
+        } else {
+            return Some(word);
+        }
+    }
+    None
+}
+
+/// Whether the arguments after `git` name one of [`GIT_COMMAND_RUNNERS`]
+/// as the subcommand.
+pub(super) fn git_runs_commands(args: &[String]) -> bool {
+    git_subcommand(args).is_some_and(|s| GIT_COMMAND_RUNNERS.contains(&s))
 }
 
 /// Shell-quotes each argument and joins them with spaces.
@@ -202,6 +340,9 @@ pub(super) fn tokenise(text: &str) -> Parsed {
     let mut heredocs: Vec<(String, bool, bool, usize)> = Vec::new();
     // An unquoted redirection operator is waiting for its target word.
     let mut target = false;
+    // The index of the second `&` of a `&&`, which records no operator of
+    // its own.
+    let mut and_second: Option<usize> = None;
     let mut i = 0;
     fn end_word(
         word: &mut String,
@@ -224,6 +365,12 @@ pub(super) fn tokenise(text: &str) -> Parsed {
     fn end_command(target: &mut bool, complete: &mut bool) {
         if std::mem::take(target) {
             *complete = false;
+        }
+    }
+    // Records the operator that started the newest command.
+    fn push_op(out: &mut [SimpleCommand], op: Op) {
+        if let Some(last) = out.last_mut() {
+            last.ops.push(op);
         }
     }
     let new_command = |out: &mut Vec<SimpleCommand>, pipeline: usize| {
@@ -402,6 +549,7 @@ pub(super) fn tokenise(text: &str) -> Parsed {
                     end_command(&mut target, &mut complete);
                     pipeline += 1;
                     new_command(&mut out, pipeline);
+                    push_op(&mut out, Op::Newline);
                 }
                 let pending = std::mem::take(&mut heredocs);
                 let specs = pending.iter().map(|(d, s, _, _)| (d.clone(), *s)).collect();
@@ -421,10 +569,14 @@ pub(super) fn tokenise(text: &str) -> Parsed {
                 // pipeline.
                 end_word(&mut word, &mut in_word, &mut target, &mut out);
                 end_command(&mut target, &mut complete);
-                if chars.get(i + 1) == Some(&'&') {
+                let op = if chars.get(i + 1) == Some(&'&') {
                     i += 1;
-                }
+                    Op::PipeAll
+                } else {
+                    Op::Pipe
+                };
                 new_command(&mut out, pipeline);
+                push_op(&mut out, op);
             }
             '|' => {
                 end_word(&mut word, &mut in_word, &mut target, &mut out);
@@ -432,12 +584,27 @@ pub(super) fn tokenise(text: &str) -> Parsed {
                 i += 1;
                 pipeline += 1;
                 new_command(&mut out, pipeline);
+                push_op(&mut out, Op::Or);
             }
             ';' | '&' | '(' | ')' => {
                 end_word(&mut word, &mut in_word, &mut target, &mut out);
                 end_command(&mut target, &mut complete);
                 pipeline += 1;
                 new_command(&mut out, pipeline);
+                let op = match c {
+                    ';' => Some(Op::Semi),
+                    '(' => Some(Op::Open),
+                    ')' => Some(Op::Close),
+                    _ if and_second == Some(i) => None,
+                    _ if chars.get(i + 1) == Some(&'&') => {
+                        and_second = Some(i + 1);
+                        Some(Op::And)
+                    }
+                    _ => Some(Op::Background),
+                };
+                if let Some(op) = op {
+                    push_op(&mut out, op);
+                }
             }
             c if c.is_whitespace() => end_word(&mut word, &mut in_word, &mut target, &mut out),
             _ => {
@@ -457,6 +624,17 @@ pub(super) fn tokenise(text: &str) -> Parsed {
         if let Some(cmd) = out.get_mut(owner) {
             cmd.heredocs.push(String::new());
             cmd.heredoc_expands.push(expands);
+        }
+    }
+    // The operators of a command that is dropped belong to the next one
+    // that is kept.
+    let mut carried: Vec<Op> = Vec::new();
+    for cmd in &mut out {
+        if cmd.words.is_empty() && cmd.heredocs.is_empty() {
+            carried.append(&mut cmd.ops);
+        } else if !carried.is_empty() {
+            carried.append(&mut cmd.ops);
+            cmd.ops = std::mem::take(&mut carried);
         }
     }
     out.retain(|c| !c.words.is_empty() || !c.heredocs.is_empty());
@@ -714,6 +892,587 @@ pub(super) fn read_heredoc_bodies(
         bodies.push(body.join("\n"));
     }
     (bodies, terminated)
+}
+
+/// The variable and word list of a `for NAME in WORDS` (or `select`) loop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct LoopVar {
+    pub(super) name: String,
+    /// The words after `in`, or `None` when there is no `in` (the loop
+    /// reads `"$@"`).
+    pub(super) values: Option<Vec<String>>,
+}
+
+/// What opened a frame of [`Flow`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum FrameKind {
+    Subshell,
+    Group,
+    /// The body of `NAME() { …; }` or `function NAME { …; }`.
+    Function(String),
+    /// The condition or one branch of an `if`.
+    If,
+    /// The condition of a `while` or `until` loop.
+    Loop,
+    /// The header of a `for` or `select` loop.
+    ForHeader(Option<LoopVar>),
+    /// A loop body, after `do`, with the `for` variable when there is one.
+    Body(Option<LoopVar>),
+}
+
+#[derive(Debug, Clone)]
+struct Frame {
+    kind: FrameKind,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Node {
+    /// Where the command stands.
+    place: Place,
+    /// Index into [`Flow`]'s operators of the first operator before it.
+    first_op: usize,
+    /// Leading words that are keywords (`then`, `do`, `{`, …), not words of
+    /// the command.
+    skip: usize,
+    /// A loop header or a function's name: nothing runs.
+    header: bool,
+}
+
+/// Where a command, or a function definition, stands in the line's
+/// structure.
+#[derive(Debug, Clone, Default)]
+struct Place {
+    /// The frames it is inside, outermost first.
+    frames: Vec<usize>,
+    /// Nothing in its frame before it can stop it running: it follows `;`,
+    /// a newline, `&` or `(`, or it is the first command of its frame.
+    fresh: bool,
+    /// It follows `|` or `|&`.
+    piped: bool,
+}
+
+/// The definitions of one function name on the line.
+#[derive(Debug, Clone)]
+struct Function {
+    /// Each definition: the command that makes it (`NAME` before `() {`, or
+    /// the command that opens `function NAME {`) and where it stands.
+    defs: Vec<(usize, Place)>,
+    /// Whether every body keeps its arguments as data ([`data_function`]).
+    data: bool,
+}
+
+/// Programs that can define, remove or replace a function in the shell that
+/// runs them. A line that runs one keeps no function's arguments as data
+/// ([`Flow::redefines`]).
+const REDEFINERS: &[&str] = &[
+    "eval", "source", ".", "unset", "alias", "unalias", "trap", "builtin", "enable",
+];
+
+/// The control structure of one command line, read from each simple
+/// command's [`SimpleCommand::ops`] and its leading reserved words:
+/// subshells, `{ …; }` groups, function bodies, `if` branches, loops and the
+/// and-or lists that join commands. The command guards use it to tell
+/// whether one command, such as a `cd` or an assignment, is certain to have
+/// run in the same shell before another ([`Flow::certain`]).
+///
+/// It is not a parser. Where the structure cannot be followed (a `case`, a
+/// `coproc`, or a closing keyword or bracket with nothing open to close),
+/// [`Flow::confused`] is set and no command is certain to run before another.
+#[derive(Debug, Default)]
+pub(super) struct Flow {
+    nodes: Vec<Node>,
+    /// Every operator other than `(` and `)`, in text order, with the number
+    /// of frames open where it stands.
+    ops: Vec<(Op, usize)>,
+    frames: Vec<Frame>,
+    /// Each function defined on the line.
+    functions: HashMap<String, Function>,
+    /// How many definitions [`Flow::functions`] records.
+    definitions: usize,
+    /// The last command read was `function NAME` with nothing after the
+    /// name, so the next command should open its body.
+    function_header: bool,
+    /// The line may define, remove or replace a function in a way this
+    /// reading does not follow: a command runs one of [`REDEFINERS`], or a
+    /// definition's body is not a `{ …; }` group that opens on the same line
+    /// (`NAME() ( … )`, `NAME() if …; fi`, `function NAME ( … )`, or `()`
+    /// and `{` on separate lines).
+    redefines: bool,
+    pub(super) confused: bool,
+}
+
+/// Most frames open at once. Deeper nesting is not followed: the line counts
+/// as one whose structure could not be followed, which keeps the cost of
+/// reading it linear in its length.
+const MAX_NESTING: usize = 64;
+
+impl Flow {
+    pub(super) fn new(cmds: &[SimpleCommand]) -> Self {
+        let mut flow = Flow::default();
+        let mut stack: Vec<usize> = Vec::new();
+        for (c, cmd) in cmds.iter().enumerate() {
+            let first_op = flow.ops.len();
+            let mut last_op = None;
+            for &op in &cmd.ops {
+                last_op = Some(op);
+                match op {
+                    Op::Open => flow.open(&mut stack, FrameKind::Subshell),
+                    Op::Close => {
+                        flow.close(&mut stack, |k| *k == FrameKind::Subshell);
+                    }
+                    _ => flow.ops.push((op, stack.len())),
+                }
+            }
+            let fresh = matches!(
+                last_op,
+                None | Some(Op::Semi | Op::Newline | Op::Background | Op::Open)
+            );
+            let piped = matches!(last_op, Some(Op::Pipe | Op::PipeAll));
+            let definitions = flow.definitions;
+            let after_header = std::mem::take(&mut flow.function_header);
+            let (skip, header, opened) = flow.keywords(cmds, c, &mut stack, fresh, piped);
+            flow.redefines |= runs_redefiner(cmd.words.get(skip..).unwrap_or_default());
+            // `()` is only ever a function definition. One that was not
+            // recorded has a body this reading does not follow.
+            let parens = cmd.ops.windows(2).any(|w| w == [Op::Open, Op::Close]);
+            if (parens || after_header) && flow.definitions == definitions {
+                flow.redefines = true;
+            }
+            flow.nodes.push(Node {
+                place: Place {
+                    frames: stack.clone(),
+                    fresh: fresh || opened,
+                    piped,
+                },
+                first_op,
+                skip,
+                header,
+            });
+        }
+        // Frames still open at the end are not a reason for doubt: the
+        // operators after the last command (a closing `)`) are dropped with
+        // the empty command that held them, and no command follows to judge.
+        flow.read_functions(cmds);
+        flow
+    }
+
+    /// Records a definition of `name` made by command `at`, standing at
+    /// `place`.
+    fn define(&mut self, name: String, at: usize, place: Place) {
+        self.definitions += 1;
+        self.functions
+            .entry(name)
+            .or_insert_with(|| Function {
+                defs: Vec::new(),
+                data: true,
+            })
+            .defs
+            .push((at, place));
+    }
+
+    /// Marks each function whose body is not data-only: each body command
+    /// is read once.
+    fn read_functions(&mut self, cmds: &[SimpleCommand]) {
+        if self.functions.is_empty() {
+            return;
+        }
+        let mut functions = std::mem::take(&mut self.functions);
+        for (c, node) in self.nodes.iter().enumerate() {
+            let names: Vec<&String> = node
+                .place
+                .frames
+                .iter()
+                .filter_map(|&f| match self.frames.get(f).map(|frame| &frame.kind) {
+                    Some(FrameKind::Function(name)) => Some(name),
+                    _ => None,
+                })
+                .collect();
+            if names.is_empty() {
+                continue;
+            }
+            // The keywords are skipped, so the command that opens a
+            // `function NAME { …` body is read as its first body command.
+            let data = cmds
+                .get(c)
+                .is_some_and(|cmd| data_body_command(cmd, node.skip));
+            if !data {
+                for name in names {
+                    if let Some(function) = functions.get_mut(name) {
+                        function.data = false;
+                    }
+                }
+            }
+        }
+        self.functions = functions;
+    }
+
+    fn open(&mut self, stack: &mut Vec<usize>, kind: FrameKind) {
+        if stack.len() >= MAX_NESTING {
+            self.confused = true;
+            return;
+        }
+        stack.push(self.frames.len());
+        self.frames.push(Frame { kind });
+    }
+
+    fn close(&mut self, stack: &mut Vec<usize>, matches: impl Fn(&FrameKind) -> bool) -> bool {
+        match stack.last().and_then(|&f| self.frames.get(f)) {
+            Some(frame) if matches(&frame.kind) => {
+                stack.pop();
+                true
+            }
+            _ => {
+                self.confused = true;
+                false
+            }
+        }
+    }
+
+    /// Reads the leading keywords of command `c`, opening and closing
+    /// frames, and records the functions it defines. `fresh` and `piped`
+    /// say where the command stands before its keywords ([`Place`]).
+    /// Returns how many words the keywords take, whether the command is a
+    /// header that runs nothing, and whether a keyword opened a frame.
+    fn keywords(
+        &mut self,
+        cmds: &[SimpleCommand],
+        c: usize,
+        stack: &mut Vec<usize>,
+        fresh: bool,
+        piped: bool,
+    ) -> (usize, bool, bool) {
+        let words = &cmds[c].words;
+        let mut k = 0usize;
+        let mut opened = false;
+        while let Some(word) = words.get(k) {
+            match word.as_str() {
+                "!" => {}
+                "{" => {
+                    let kind = match self.function_name(cmds, c, k) {
+                        Some(name) => FrameKind::Function(name),
+                        None => FrameKind::Group,
+                    };
+                    self.open(stack, kind);
+                    opened = true;
+                }
+                "}" => {
+                    self.close(stack, |k| {
+                        matches!(k, FrameKind::Group | FrameKind::Function(_))
+                    });
+                }
+                "if" => {
+                    self.open(stack, FrameKind::If);
+                    opened = true;
+                }
+                "while" | "until" => {
+                    self.open(stack, FrameKind::Loop);
+                    opened = true;
+                }
+                "then" | "elif" | "else" => {
+                    if self.close(stack, |k| *k == FrameKind::If) {
+                        self.open(stack, FrameKind::If);
+                        opened = true;
+                    }
+                }
+                "do" => {
+                    let var = match stack.last().and_then(|&f| self.frames.get(f)) {
+                        Some(Frame {
+                            kind: FrameKind::ForHeader(var),
+                            ..
+                        }) => Some(var.clone()),
+                        Some(Frame {
+                            kind: FrameKind::Loop,
+                            ..
+                        }) => Some(None),
+                        _ => None,
+                    };
+                    match var {
+                        Some(var) => {
+                            stack.pop();
+                            self.open(stack, FrameKind::Body(var));
+                            opened = true;
+                        }
+                        None => self.confused = true,
+                    }
+                }
+                "fi" => {
+                    self.close(stack, |k| *k == FrameKind::If);
+                }
+                "done" => {
+                    self.close(stack, |k| matches!(k, FrameKind::Body(_)));
+                }
+                "for" | "select" => {
+                    let var = loop_var(words.get(k + 1..).unwrap_or_default());
+                    self.open(stack, FrameKind::ForHeader(var));
+                    return (words.len(), true, true);
+                }
+                "function" => match (words.get(k + 1), words.get(k + 2)) {
+                    (Some(name), Some(brace)) if brace == "{" => {
+                        let place = Place {
+                            frames: stack.clone(),
+                            fresh: fresh || opened,
+                            piped,
+                        };
+                        self.define(name.clone(), c, place);
+                        self.open(stack, FrameKind::Function(name.clone()));
+                        opened = true;
+                        k += 3;
+                        continue;
+                    }
+                    (Some(_), None) => {
+                        self.function_header = true;
+                        return (words.len(), true, opened);
+                    }
+                    _ => {
+                        self.confused = true;
+                        return (k, false, opened);
+                    }
+                },
+                "case" | "esac" | "coproc" => {
+                    self.confused = true;
+                    return (k, false, opened);
+                }
+                _ => break,
+            }
+            k += 1;
+        }
+        (k, false, opened)
+    }
+
+    /// The function name when the `{` at word `k` of command `c` opens a
+    /// function body: `k` is 0, the operators before it are exactly `(` and
+    /// `)`, and the command before is `NAME` or `function NAME`. That
+    /// command is then marked as a header, and recorded as the definition.
+    fn function_name(&mut self, cmds: &[SimpleCommand], c: usize, k: usize) -> Option<String> {
+        if k != 0 || cmds[c].ops != [Op::Open, Op::Close] {
+            return None;
+        }
+        let prev = c.checked_sub(1)?;
+        let node = self.nodes.get(prev)?;
+        let all = cmds[prev].words.as_slice();
+        // `function NAME` is a header whose keywords take every word.
+        let name = match (all.get(node.skip..).unwrap_or_default(), all) {
+            ([name], _) if name != "function" => name,
+            ([], [.., function, name]) if function == "function" => name,
+            _ => return None,
+        };
+        if name.contains(['$', '`', '=', '/']) {
+            return None;
+        }
+        let name = name.clone();
+        let place = node.place.clone();
+        if let Some(node) = self.nodes.get_mut(prev) {
+            node.header = true;
+        }
+        self.define(name.clone(), prev, place);
+        Some(name)
+    }
+
+    /// Leading keyword words of command `c`, which are not its own words.
+    pub(super) fn skip(&self, c: usize) -> usize {
+        self.nodes.get(c).map_or(0, |n| n.skip)
+    }
+
+    /// Whether command `c` is a loop header or a function's name, which
+    /// runs nothing.
+    pub(super) fn is_header(&self, c: usize) -> bool {
+        self.nodes.get(c).is_some_and(|n| n.header)
+    }
+
+    /// Whether command `c` is inside a function body, which runs where the
+    /// function is called rather than where it is written.
+    pub(super) fn in_function(&self, c: usize) -> bool {
+        self.frames_of(c)
+            .any(|f| matches!(f.kind, FrameKind::Function(_)))
+    }
+
+    /// The `for` variables whose loop body command `c` is inside.
+    pub(super) fn loop_vars(&self, c: usize) -> impl Iterator<Item = &LoopVar> {
+        self.frames_of(c).filter_map(|f| match &f.kind {
+            FrameKind::Body(Some(var)) => Some(var),
+            _ => None,
+        })
+    }
+
+    fn frames_of(&self, c: usize) -> impl Iterator<Item = &Frame> {
+        self.nodes
+            .get(c)
+            .map(|n| n.place.frames.as_slice())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|&f| self.frames.get(f))
+    }
+
+    /// Whether command `i` is certain to have run, in the shell that runs
+    /// command `j`, every time `j` runs. That needs all of these:
+    ///
+    /// - the structure could be followed ([`Flow::confused`] is false);
+    /// - `i` comes before `j`, and every frame `i` is in still encloses `j`
+    ///   (so `(cd x); …`, `if …; then cd x; fi; …` and a function body do
+    ///   not count for a command outside them);
+    /// - `i` is not a stage of a pipeline with several stages;
+    /// - either every operator between them, in `i`'s frame, is `&&`, or
+    ///   nothing before `i` in its frame can stop it running and the and-or
+    ///   list holding `i` ends with `;` or a newline, not `&`.
+    pub(super) fn certain(&self, i: usize, j: usize) -> bool {
+        self.nodes
+            .get(i)
+            .is_some_and(|a| self.certain_from(&a.place, i, j))
+    }
+
+    /// [`Flow::certain`] for something made by command `i` that stands at
+    /// `a`, such as a function definition, whose place can differ from the
+    /// place of command `i`'s own words.
+    fn certain_from(&self, a: &Place, i: usize, j: usize) -> bool {
+        if self.confused || i >= j {
+            return false;
+        }
+        let Some(b) = self.nodes.get(j) else {
+            return false;
+        };
+        if a.piped || !b.place.frames.starts_with(&a.frames) {
+            return false;
+        }
+        let depth = a.frames.len();
+        let start = self.nodes.get(i + 1).map_or(self.ops.len(), |n| n.first_op);
+        let end = self.nodes.get(j + 1).map_or(self.ops.len(), |n| n.first_op);
+        let mut first = true;
+        let mut all_and = true;
+        for &(op, d) in self.ops.get(start..end).unwrap_or_default() {
+            if d != depth {
+                continue;
+            }
+            if first && matches!(op, Op::Pipe | Op::PipeAll) {
+                return false;
+            }
+            first = false;
+            match op {
+                Op::Semi | Op::Newline => return a.fresh,
+                Op::Background => return false,
+                Op::And => {}
+                _ => all_and = false,
+            }
+        }
+        !first && all_and
+    }
+}
+
+/// The variable and words of a `for` or `select` header, from the words
+/// after the keyword.
+fn loop_var(words: &[String]) -> Option<LoopVar> {
+    let name = words.first()?;
+    if name.is_empty()
+        || name.starts_with(|c: char| c.is_ascii_digit())
+        || !name.chars().all(|c| c == '_' || c.is_ascii_alphanumeric())
+    {
+        return None;
+    }
+    let values = (words.get(1).map(String::as_str) == Some("in"))
+        .then(|| words.get(2..).unwrap_or_default().to_vec());
+    Some(LoopVar {
+        name: name.clone(),
+        values,
+    })
+}
+
+/// Whether command `at`, whose words are `words`, calls a function defined
+/// on the line that keeps its arguments as data. The program word names the
+/// function.
+///
+/// - `Some(false)` when any definition of the function on the line has a
+///   body that is not data-only, wherever it stands: a body that runs an
+///   argument (`eval "$1"`, `bash -c "$1"`, `"$1"` as a program word) may
+///   be the one in effect, also for a program such as `echo` that is
+///   otherwise data-only.
+/// - `Some(true)` when every definition of the function on the line has a
+///   body of nothing but assignments (also through `local`) and data-only
+///   commands ([`DATA_PROGRAMS`], git only with a subcommand in
+///   [`GIT_DATA_SUBCOMMANDS`], `printf` without `-v`), with no wrapper, no
+///   `$(…)` or backtick, no evaluator and no expanding heredoc that
+///   substitutes; one of them is certain to have run before the call
+///   ([`Flow::certain`]), so `(f() { …; }); f x`, `false && f() { …; }; f
+///   x` and a definition inside an `if` branch do not count; and only
+///   reserved words stand before the program word.
+/// - `None` otherwise: the function is not defined on the line, no
+///   definition is certain to have run before the call, the line may
+///   replace a function in a way this reading does not follow
+///   ([`Flow::redefines`]), an assignment stands before the call (its value
+///   goes into the environment of what the body runs, as in
+///   `GIT_EDITOR=… f`), a wrapper runs a
+///   program of that name instead (`command f`, `env f`), or the line's
+///   structure could not be followed. The caller then judges the call as
+///   before.
+pub(super) fn data_function(flow: &Flow, words: &[String], at: usize) -> Option<bool> {
+    if flow.confused {
+        return None;
+    }
+    let start = program_start(words);
+    let function = flow.functions.get(words.get(start)?)?;
+    if !function.data {
+        return Some(false);
+    }
+    let plain = words
+        .get(..start)
+        .unwrap_or_default()
+        .iter()
+        .all(|w| RESERVED.contains(&w.as_str()));
+    if flow.redefines || !plain {
+        return None;
+    }
+    function
+        .defs
+        .iter()
+        .any(|(def, place)| flow.certain_from(place, *def, at))
+        .then_some(true)
+}
+
+/// Whether a command whose words (after keywords) are `words` runs one of
+/// [`REDEFINERS`] as its program (also after a wrapper such as `command`).
+fn runs_redefiner(words: &[String]) -> bool {
+    words
+        .get(program_start(words))
+        .is_some_and(|w| REDEFINERS.contains(&w.as_str()))
+}
+
+/// One command of a function body that keeps its arguments as data.
+fn data_body_command(cmd: &SimpleCommand, skip: usize) -> bool {
+    let words = cmd.words.get(skip..).unwrap_or_default();
+    if words.is_empty() {
+        return true;
+    }
+    if words.iter().any(|w| w.contains("$(") || w.contains('`')) {
+        return false;
+    }
+    let substitutes = cmd
+        .heredocs
+        .iter()
+        .zip(&cmd.heredoc_expands)
+        .any(|(body, expands)| *expands && (body.contains("$(") || body.contains('`')));
+    if substitutes || words_evaluate(words) {
+        return false;
+    }
+    let start = program_start(words);
+    let before = words.get(..start).unwrap_or_default();
+    if before
+        .iter()
+        .any(|w| !RESERVED.contains(&w.as_str()) && !is_assignment(w))
+    {
+        return false;
+    }
+    let Some(prog) = words.get(start) else {
+        return true;
+    };
+    let name = basename(prog).to_ascii_lowercase();
+    let args = words.get(start + 1..).unwrap_or_default();
+    match name.as_str() {
+        "local" => args.iter().all(|a| {
+            is_assignment(a)
+                || (!a.is_empty() && a.chars().all(|c| c == '_' || c.is_ascii_alphanumeric()))
+        }),
+        "printf" => !args.iter().any(|a| a.starts_with("-v")),
+        "git" => git_subcommand(args).is_some_and(|s| GIT_DATA_SUBCOMMANDS.contains(&s)),
+        other => DATA_PROGRAMS.contains(&other),
+    }
 }
 
 #[cfg(test)]

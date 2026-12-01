@@ -217,7 +217,7 @@ fields remain strict at both the typed boundary and the hook executable entry.
 
 | Event | Required fields | Optional fields |
 |-------|-----------------|-----------------|
-| `PreToolUse` | `tool_name`, `tool_input` | `session_id` |
+| `PreToolUse` | `tool_name`, `tool_input` | `session_id`, `cwd` |
 | `PostToolUse` | `tool_name`, `tool_input` | `tool_result`, `session_id` |
 | `Stop` | none beyond event name | `stop_hook_active`, `transcript_path`, `session_id` |
 | `SessionStart` | none beyond event name | `session_id`, `cwd`, extra fields |
@@ -230,6 +230,10 @@ Malformed JSON, a missing event discriminator, or a missing required field for a
 tool event is invalid input. The compatibility layer is intentionally narrow: it
 accepts known host schema drift without treating incomplete tool payloads as
 valid or silently mapping them to `Unknown`.
+
+A `PreToolUse` `cwd` is read loosely: a value that is not a string is read
+as absent, and the rest of the payload is kept. The main-branch check starts
+from it ([Main Branch Commit Protection](../features/main-branch-protection.md)).
 
 A `StopFailure` payload is read loosely, so a change in Claude Code's payload
 cannot turn the hook off: a field with an unexpected type, such as an `error`
@@ -497,7 +501,22 @@ Layers 2 and 3 exempt data-only commands, so a commit message can mention the
 guard. The command is data-only when its program is one of `git`, `gh`,
 `echo`, `printf`, `grep`, `egrep`, `fgrep`, `rg`, `cat`, `head`, `tail`, `wc`,
 `jq`, `test`, `[`, `true` or `:`, no stage of the command line is a shell
-evaluator, and the word holds no `$(` or backtick.
+evaluator, and the word holds no `$(` or backtick. A call of a function
+defined earlier on the same line is data-only in the same way when every
+definition of it on the line has a body of nothing but assignments (also
+through `local`) and data-only commands, with no wrapper, no `$(` or
+backtick and no evaluator, and `printf` without `-v`, one of them is
+certain to have run before the call, and only reserved words stand before
+the call. A definition inside a subshell or an `if` branch, or after `&&`,
+a definition whose body is not a `{ …; }` group (`put() ( … )`), a line
+that runs `eval`, `source`, `unset` or another command that can replace a
+function, and an assignment or a wrapper before the call
+(`GIT_EDITOR=… put`, `command put`) leave the call judged as before. So
+`put() { l="Change: $1"; printf '%s\n' "$l" >> notes.md; }; put "… tmux list-panes … kill-session …"`
+is allowed, while `put() { eval "$1"; }; put "tmux kill-server"` and
+`put() { "$1"; }; put "tmux kill-server"` are denied. Such a function takes
+the place of a program of the same name, so `printf() { "$1"; }` makes
+`printf` a program that runs its argument (#3535).
 
 `git` is data-only only with one of the subcommands `add`, `commit`, `diff`,
 `log`, `notes`, `show`, `stash`, `status` and `tag`, none of which runs shell
@@ -616,7 +635,18 @@ backtick in the body, so those are checked as commands.
   backtick denies, because the shell decides the subcommand at run time. The
   same rule applies to the words the guard inspects after an unknown global
   option. An expansion in an option value, as in `tmux new -s "$name"`, and
-  any expansion in a scoped invocation are still allowed.
+  any expansion in a scoped invocation are still allowed. The one exception
+  (#3535) is a bare variable (`$v` or `${v}`) whose every value the same
+  command line writes as literal text, in a `for v in …` list or a `v=…`
+  assignment certain to have run before the use: the invocation is read once
+  for each value, split into words and as one word, and it denies only when
+  a reading is a kill. So
+  `for srv in "" "-L work"; do tmux $srv list-panes -s; done` is allowed,
+  while `c=kill-server; tmux $c`, `for c in kill-server; do tmux $c; done`,
+  `false && c=ls; tmux $c` and `tmux $(echo kill-server)` are denied. Any
+  other write to the variable on the line (`read v`, `v=$X`, `v+=…`), or an
+  `eval`, `source`, `.`, `declare -n` or `IFS` on the line, leaves the values
+  unknown.
 - Unbalanced quotes, an unterminated `$(`, a `<<` with no delimiter, a
   heredoc whose delimiter line never appears, or a redirection with no target
   fall back to a text test: the command is denied when its text, with every
@@ -735,8 +765,9 @@ still apply.
 **Known limits.** The guard is a guard rail against agent mistakes, not a
 sandbox. It does not see through:
 
-- shell aliases or functions, script files written by an earlier command
-  (`bash script.sh`), or commands assembled at run time from pieces such as
+- shell aliases, functions defined in an earlier tool call, script files
+  written by an earlier command (`bash script.sh`), or commands assembled at
+  run time from pieces such as
   `"kill-"+"server"`;
 - a tmux named by an expansion after the program word, as in
   `xargs "$T" kill-server`, `xargs ${T:-tmux} kill-server` or
