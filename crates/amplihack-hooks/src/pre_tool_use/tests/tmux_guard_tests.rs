@@ -1621,6 +1621,9 @@ const ISSUE_3535_ALLOWED: &[&str] = &[
     r#"ssh host 'for L in "-L work" ""; do tmux $L has-session -t "=x" 2>/dev/null && echo yes; done'"#,
     r#"F=notes.md; put() { l="Change: $1"; printf '%s\n' "$l" >> "$F"; }; put "a read 'tmux list-panes -s -t' was refused as a kill-session. Not retried.""#,
     r#"L="-L work"; tmux $L kill-server"#,
+    r#"function put { printf '%s\n' "$1" >> n.md; }; put "tmux kill-server""#,
+    r#"function put() { printf '%s\n' "$1" >> n.md; }; put "tmux kill-server""#,
+    r#"put() { printf '%s\n' "$1" >> n.md; } && put "tmux kill-server""#,
 ];
 
 const ISSUE_3535_DENIED: &[&str] = &[
@@ -1637,6 +1640,20 @@ const ISSUE_3535_DENIED: &[&str] = &[
     "(c=ls); tmux $c",
     "c=ls | true; tmux $c",
     "for c in; do tmux $c; done",
+    r#"(put() { printf x; }); put "tmux kill-server""#,
+    r#"(function put { printf x; }); put "tmux kill-server""#,
+    r#"false && put() { printf x; }; put "tmux kill-server""#,
+    r#"if false; then put() { printf x; }; fi; put "tmux kill-server""#,
+    r#"put() { printf x; } || put "tmux kill-server""#,
+    r#"put "tmux kill-server"; put() { printf x; }"#,
+    r#"put() { printf x; }; unset -f put; put "tmux kill-server""#,
+    r#"put() { printf x; }; put() ( $1 ); put "tmux kill-server""#,
+    r#"put() { printf x; }; put() if true; then $1; fi; put "tmux kill-server""#,
+    r#"put() { printf x; }; function put ( $1 ); put "tmux kill-server""#,
+    "put() { printf x; }; put()\n{ $1; }; put \"tmux kill-server\"",
+    "put() { printf x; }; function put\n{ $1; }; put \"tmux kill-server\"",
+    r#"put() { git commit; }; GIT_EDITOR='tmux kill-server' put"#,
+    r#"put() { printf x; }; command put "tmux kill-server""#,
 ];
 
 #[test]

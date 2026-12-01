@@ -47,6 +47,9 @@ const CASES: &[(&str, &[&str], bool)] = &[
     ("cd feat; git commit -m m", &["dir feat"], false),
     ("cd feat\ngit commit -m m", &["dir feat"], false),
     ("cd -P -- feat && git commit -m m", &["dir feat"], false),
+    ("time cd feat && git commit -m m", &["dir feat"], false),
+    ("time -p cd feat; git commit -m m", &["dir feat"], false),
+    ("env cd feat; git commit -m m", &["dir ."], false),
     ("(cd feat && git commit -m m)", &["dir feat"], false),
     ("bash -c 'cd feat && git commit -m m'", &["dir feat"], false),
     (
@@ -153,6 +156,19 @@ const CASES: &[(&str, &[&str], bool)] = &[
     // Not a commit on this machine, or not a commit at all.
     ("ssh host 'cd /x && git commit -m m'", &[], false),
     ("ssh -p 22 host git commit -m m", &[], false),
+    ("ssh -vp22 host git commit -m m", &[], false),
+    ("ssh -v -p 22 -- host 'git commit -m m'", &[], false),
+    // ssh's own options run here.
+    (
+        "ssh -o 'ProxyCommand=git commit -m m' host ls",
+        &["dir ."],
+        false,
+    ),
+    (
+        "ssh -oLocalCommand='bash -c \"cd feat && git commit -m m\"' host",
+        &["dir feat"],
+        false,
+    ),
     (
         "python3 -I -c 'import sys\\nfor l in open(\"t.jsonl\"):\\n  if \"git commit\" in l: print(l[:80])'",
         &[],
@@ -171,6 +187,84 @@ const CASES: &[(&str, &[&str], bool)] = &[
     (
         "put() { l=\"x: $1\"; printf '%s\\n' \"$l\" >> n.md; }; put 'git commit -m m'",
         &[],
+        false,
+    ),
+    (
+        "function put { printf '%s\\n' \"$1\"; }; put 'git commit -m m'",
+        &[],
+        false,
+    ),
+    (
+        "function put() { printf '%s\\n' \"$1\"; }; put 'git commit -m m'",
+        &[],
+        false,
+    ),
+    ("put() { printf x; } && put 'git commit -m m'", &[], false),
+    // A data-only function counts only when its definition is certain to
+    // have run before the call, and nothing on the line can replace it.
+    (
+        "(put() { printf x; }); put 'git commit -m m'",
+        &["dir ."],
+        false,
+    ),
+    (
+        "(function put { printf x; }); put 'git commit -m m'",
+        &["dir ."],
+        false,
+    ),
+    (
+        "false && put() { printf x; }; put 'git commit -m m'",
+        &["dir ."],
+        false,
+    ),
+    (
+        "if false; then put() { printf x; }; fi; put 'git commit -m m'",
+        &["dir ."],
+        false,
+    ),
+    (
+        "put() { printf x; } || put 'git commit -m m'",
+        &["dir ."],
+        false,
+    ),
+    (
+        "put() { printf x; } & put 'git commit -m m'",
+        &["dir ."],
+        false,
+    ),
+    (
+        "put 'git commit -m m'; put() { printf x; }",
+        &["dir ."],
+        false,
+    ),
+    (
+        "put() { printf x; }; unset -f put; put 'git commit -m m'",
+        &["dir ."],
+        false,
+    ),
+    // A definition whose body is not a `{ … }` group is not read, so it
+    // may be the one in effect.
+    (
+        "put() { printf x; }; put() ( $1 ); put 'git commit -m m'",
+        &["dir ."],
+        false,
+    ),
+    (
+        "put() { printf x; }; function put ( $1 ); put 'git commit -m m'",
+        &["dir ."],
+        false,
+    ),
+    // A wrapper runs a program of that name, not the function.
+    (
+        "put() { printf x; }; command put 'git commit -m m'",
+        &["dir ."],
+        false,
+    ),
+    // A function that runs its argument replaces a data-only program
+    // wherever it is defined on the line.
+    (
+        "echo 'git commit -m m'; echo() { eval \"$1\"; }",
+        &["dir ."],
         false,
     ),
     // A local substitution runs where the text starts, and the base counts.
@@ -192,7 +286,24 @@ const CASES: &[(&str, &[&str], bool)] = &[
     ("echo 'git commit -m m' | bash", &[], true),
     ("bash s.sh", &[], true),
     ("source s.sh", &[], true),
-    ("cat <<EOF\n$(git commit -m m)\nEOF", &[], true),
+    // The substitutions in an expanding heredoc run where its command runs.
+    (
+        "cat <<EOF\n$(git commit -m m)\nEOF",
+        &["dir .", "base"],
+        false,
+    ),
+    (
+        "cd feat && cat <<EOF\nit's `git commit -m m`\nEOF",
+        &["dir feat", "base"],
+        false,
+    ),
+    (
+        "git -C feat commit -F - <<EOF\nmade on $(date)\nEOF",
+        &["dir feat"],
+        false,
+    ),
+    ("cat <<EOF\n\\$(git commit -m m)\nEOF", &[], false),
+    ("cat <<'EOF'\n$(git commit -m m)\nEOF", &[], false),
     ("git commit -m 'unclosed", &["dir ."], true),
 ];
 

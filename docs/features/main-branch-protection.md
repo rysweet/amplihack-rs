@@ -26,7 +26,7 @@ by its program word.
 | `ssh` | The remote command runs on another machine, so no local branch says where it commits. It is not judged. |
 | `python`, `node`, `perl`, `ruby` | A commit started from inside them, for example through Python's `subprocess`, is not judged, in line with the check's fail-open handling. |
 | `echo`, `printf`, `grep`, `cat`, `jq`, git with a data subcommand (`log`, `show`, `diff`, …) and the other data-only programs | Their arguments are text. `grep -n "git commit" notes.md` is allowed. |
-| A function defined earlier on the same line whose body only assigns its arguments and prints them with data-only commands | Its arguments are text, as for `printf`. |
+| A function defined earlier on the same line whose body only assigns its arguments and prints them with data-only commands | Its arguments are text, as for `printf`, when a definition is certain to have run before the call and nothing stands before the call but reserved words. A definition that may not have run (`(put() { …; }); put …`), a body that is not a `{ …; }` group (`put() ( … )`), a line that runs `eval`, `source` or `unset`, and an assignment or a wrapper before the call (`GIT_EDITOR=… put`, `command put`) leave the call judged as any other program. |
 | Any other program (`xargs`, `find`, `su`, `docker`, an unknown one) | A later word `git` followed by `commit` is a commit. A later word containing the text `git commit` is read again as a command line, and when that finds no commit the word itself is judged as one. |
 
 The bodies of the command substitutions the local shell runs (`$(…)` and

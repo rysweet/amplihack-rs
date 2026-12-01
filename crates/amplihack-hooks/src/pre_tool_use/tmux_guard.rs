@@ -91,13 +91,20 @@
 //!
 //! A call of a function defined earlier on the same line is data-only in the
 //! same way when every definition of it on the line keeps its arguments as
-//! data ([`shell::data_function`], #3535): a body of nothing but assignments
+//! data, and one of them is certain to have run before the call
+//! ([`shell::data_function`], #3535): a body of nothing but assignments
 //! and data-only commands, with no wrapper, no `$(…)` or backtick and no
 //! evaluator. So `put() { l="Change: $1"; printf '%s\n' "$l" >> "$F"; };
-//! put "… tmux list-panes … kill-session …"` is allowed. A body that runs an
-//! argument (`eval "$1"`, `bash -c "$1"`, `"$1"` as a program word) is judged
-//! as before, and such a function takes the place of a program of the same
-//! name, so `printf() { "$1"; }; printf "tmux kill-server"` is denied.
+//! put "… tmux list-panes … kill-session …"` is allowed. A definition that
+//! may not have run (`(put() { …; }); put …`, `false && put() { …; }; put
+//! …`, one inside an `if` branch), a definition whose body is not a `{ …;
+//! }` group that opens on the same line (`put() ( … )`), a line that runs
+//! `eval`, `source`, `unset` or another command that can replace a
+//! function, and an assignment or a wrapper before the call (`GIT_EDITOR=…
+//! put`, `command put`) leave the call judged as before. A body that runs an argument (`eval "$1"`, `bash -c
+//! "$1"`, `"$1"` as a program word) is judged as before, and such a function
+//! takes the place of a program of the same name wherever it is defined on
+//! the line, so `printf() { "$1"; }; printf "tmux kill-server"` is denied.
 //!
 //! The `-c`/`--context` values of `amplihack recipe run` are data too:
 //! amplihack hands them to the recipe as text, exactly as it hands over a
@@ -445,7 +452,7 @@ fn scan(text: &str, depth: usize, ctx: &mut Ctx) -> Scan {
         let git = prog_name.as_deref() == Some("git");
         // A function defined earlier on the line takes the place of a
         // program of the same name (#3535).
-        let data_program = match prog.and_then(|p| shell::data_function(&flow, p, n)) {
+        let data_program = match shell::data_function(&flow, words, n) {
             Some(data) => data,
             None => {
                 prog_name

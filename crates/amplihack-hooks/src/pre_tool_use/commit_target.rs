@@ -22,14 +22,18 @@
 //!   the shell's own is read again the same way. `eval` reads its arguments
 //!   joined with spaces.
 //! - `ssh`: the remote command runs on another machine, and no local branch
-//!   says where. It is not judged.
+//!   says where. It is not judged. ssh's own options before the destination
+//!   run here (`-o ProxyCommand=…`, `-o LocalCommand=…`), so they are read
+//!   as another program's words are, below.
 //! - `python`, `node`, `perl` and `ruby`: a commit started from inside them,
 //!   for example through Python's `subprocess`, is not judged, in line with
 //!   the check's fail-open handling.
 //! - The data-only programs ([`shell::DATA_PROGRAMS`]: `echo`, `printf`,
 //!   `grep`, git with a data subcommand, …), and a function defined on the
-//!   line whose body keeps its arguments as data ([`shell::data_function`]):
-//!   their arguments are text and are not judged.
+//!   line whose body keeps its arguments as data, when a definition of it
+//!   is certain to have run before the call and the call has no assignment
+//!   or wrapper before it ([`shell::data_function`]): their arguments are
+//!   text and are not judged.
 //! - Any other program (`xargs`, `find`, `su`, `docker`, an unknown one): a
 //!   later word `git` followed by the subcommand `commit` is a commit, and a
 //!   later word holding the text `git commit` is read again as a command
@@ -39,17 +43,21 @@
 //! The bodies of the command substitutions the local shell runs (`$(…)` and
 //! backticks outside single quotes) are read as command lines wherever they
 //! stand, including inside a double-quoted `ssh` argument. They are judged
-//! from the directory the text around them starts in, and from the base.
+//! from the directory the text around them starts in, and from the base. In
+//! the body of a heredoc whose delimiter is unquoted, the substitutions are
+//! judged from the directory in effect at the command that receives it, and
+//! from the base.
 //!
 //! # Where a commit runs
 //!
 //! Each commit is judged at the directory in effect where it stands. That
-//! starts at the base directory and moves with each `cd` (or `pushd`) to a
-//! literal path. A `cd` moves it only when it is certain to have run in the
-//! same shell every time the commit runs ([`shell::Flow::certain`]): `cd x
-//! && git commit`, `cd x; git commit` and `(cd x && git commit)` move it,
-//! while `(cd x); git commit`, `cd x | true; git commit`, `false && cd x;
-//! git commit` and `if …; then cd x; fi; git commit` do not. A `cd` that is
+//! starts at the base directory and moves with each `cd` (or `pushd`, also
+//! after `time`) to a literal path. A `cd` moves it only when it is certain
+//! to have run in the same shell every time the commit runs
+//! ([`shell::Flow::certain`]): `cd x && git commit`, `cd x; git commit` and
+//! `(cd x && git commit)` move it, while `(cd x); git commit`, `cd x | true;
+//! git commit`, `false && cd x; git commit` and `if …; then cd x; fi; git
+//! commit` do not. A `cd` that is
 //! not certain adds its directory: the commit is judged at both. A commit
 //! inside a function body is judged at every directory the line reaches.
 //!
@@ -72,9 +80,9 @@
 //! when the text holds `git commit`, as the check did before: an incomplete
 //! parse; a shell with no `-c` and no heredoc of its own (`echo 'git commit'
 //! | bash`, `bash s.sh`); `source`, `.`, `xargs` and `parallel`; a heredoc
-//! whose delimiter is unquoted and whose body substitutes; input over
-//! [`MAX_INPUT`]; and reaching [`MAX_DEPTH`], [`MAX_REREADS`] or
-//! [`MAX_COMMITS`].
+//! whose delimiter is unquoted and whose body has a substitution that is
+//! not closed; input over [`MAX_INPUT`]; and reaching [`MAX_DEPTH`],
+//! [`MAX_REREADS`] or [`MAX_COMMITS`].
 //!
 //! # Limits
 //!
@@ -85,6 +93,8 @@
 //! - `CDPATH` is not read.
 //! - Remote runners other than `ssh` (`mosh`, `docker exec`, `kubectl exec`)
 //!   are judged by the local directory.
+//! - A `ProxyCommand` or `LocalCommand` that ssh reads from a configuration
+//!   file (`-F`, `~/.ssh/config`) runs here and is not seen.
 //! - A word holding `git commit` given to a program this module does not
 //!   know (`sed`, `awk`, `tee`) is still judged as a commit.
 
@@ -193,10 +203,22 @@ impl Reader<'_> {
             if flow.is_header(c) {
                 continue;
             }
+            // An unquoted heredoc delimiter: the shell runs the body's
+            // substitutions when the command runs.
             for (n, body) in cmd.heredocs.iter().enumerate() {
                 let expands = cmd.heredoc_expands.get(n).copied().unwrap_or(true);
-                if expands && (body.contains("$(") || body.contains('`')) {
-                    self.found.fallback = true;
+                if !expands || !(body.contains("$(") || body.contains('`')) {
+                    continue;
+                }
+                match heredoc_substitutions(body) {
+                    Some(subs) => {
+                        let mut dirs = at(self, c);
+                        push_dir(&mut dirs, None);
+                        for sub in subs {
+                            self.reread(&sub, &dirs, depth);
+                        }
+                    }
+                    None => self.found.fallback = true,
                 }
             }
             let words = own_words(cmds, &flow, c);
@@ -227,11 +249,19 @@ impl Reader<'_> {
                     self.reread(&args.join(" "), &dirs, depth);
                 }
                 "source" | "." => self.found.fallback = true,
-                "ssh" => {}
+                "ssh" => {
+                    // The remote command is not judged, but ssh's own
+                    // options run here: `-o ProxyCommand=…`.
+                    let options = ssh_options(args);
+                    if options.iter().any(|w| w.contains("commit")) {
+                        let dirs = at(self, c);
+                        self.other(options, &dirs, depth);
+                    }
+                }
                 "python" | "python2" | "python3" | "node" | "perl" | "ruby" => {}
                 _ if is_python(&name) => {}
                 _ => {
-                    let data = match shell::data_function(&flow, prog, c) {
+                    let data = match shell::data_function(&flow, words, c) {
                         Some(data) => data,
                         None => {
                             DATA_PROGRAMS.contains(&name.as_str())
@@ -500,6 +530,63 @@ fn own_words<'a>(cmds: &'a [SimpleCommand], flow: &Flow, c: usize) -> &'a [Strin
         .unwrap_or_default()
 }
 
+/// The bodies of the substitutions (`$(…)` and backticks) in the body of a
+/// heredoc whose delimiter is unquoted, or `None` when one is not closed.
+/// Quotes do not quote there, and a backslash escapes `$` and the backtick.
+fn heredoc_substitutions(body: &str) -> Option<Vec<String>> {
+    let chars: Vec<char> = body.chars().collect();
+    let mut subs = Vec::new();
+    let mut i = 0usize;
+    while let Some(&c) = chars.get(i) {
+        match c {
+            '\\' => i += 1,
+            '$' if chars.get(i + 1) == Some(&'(') => {
+                let end = shell::subst_close(&chars, i)?;
+                subs.push(chars.get(i + 2..end)?.iter().collect());
+                i = end;
+            }
+            '`' => {
+                let mut end = i + 1;
+                while chars.get(end).is_some_and(|&ch| ch != '`') {
+                    end += if chars[end] == '\\' { 2 } else { 1 };
+                }
+                chars.get(end)?;
+                subs.push(chars.get(i + 1..end)?.iter().collect());
+                i = end;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    Some(subs)
+}
+
+/// ssh's own options: the words before its destination. They run on this
+/// machine (`-o ProxyCommand=…`, `-o LocalCommand=…`); the words after the
+/// destination are the remote command.
+fn ssh_options(args: &[String]) -> &[String] {
+    /// Options that take a value, from ssh(1).
+    const VALUE_FLAGS: &str = "BbcDEeFIiJLlmOoPpQRSWw";
+    let mut i = 0usize;
+    while let Some(word) = args.get(i) {
+        if word == "--" {
+            break;
+        }
+        let Some(flags) = word.strip_prefix('-').filter(|f| !f.is_empty()) else {
+            break;
+        };
+        i += 1;
+        // In a cluster such as `-vp 22`, the first flag that takes a value
+        // takes the rest of the word, or the next word when none is left.
+        if let Some(at) = flags.find(|ch| VALUE_FLAGS.contains(ch))
+            && at + 1 == flags.len()
+        {
+            i += 1;
+        }
+    }
+    args.get(..i).unwrap_or(args)
+}
+
 /// Whether `name` is a versioned Python, such as `python3.12`.
 fn is_python(name: &str) -> bool {
     name.strip_prefix("python")
@@ -515,14 +602,20 @@ enum DirChange<'a> {
 
 /// The directory change made by a command whose words are `words`, or
 /// `None` when it is not `cd`, `pushd` or `popd` (after assignments,
-/// reserved words, `command` and `builtin`, and no other wrapper).
+/// reserved words, `time` with its `-p`, `command` and `builtin`, and no
+/// other wrapper: `cd` after `env` or `sudo` runs in another process).
 fn dir_change(words: &[String]) -> Option<DirChange<'_>> {
     let mut i = 0usize;
+    let mut after_time = false;
     while let Some(word) = words.get(i) {
+        let timed = after_time && word == "-p";
+        after_time = word == "time";
         if shell::RESERVED.contains(&word.as_str())
             || shell::is_assignment(word)
             || word == "command"
             || word == "builtin"
+            || after_time
+            || timed
         {
             i += 1;
         } else {

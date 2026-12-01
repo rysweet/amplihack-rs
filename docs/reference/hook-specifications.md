@@ -505,7 +505,13 @@ evaluator, and the word holds no `$(` or backtick. A call of a function
 defined earlier on the same line is data-only in the same way when every
 definition of it on the line has a body of nothing but assignments (also
 through `local`) and data-only commands, with no wrapper, no `$(` or
-backtick and no evaluator, and `printf` without `-v`. So
+backtick and no evaluator, and `printf` without `-v`, one of them is
+certain to have run before the call, and only reserved words stand before
+the call. A definition inside a subshell or an `if` branch, or after `&&`,
+a definition whose body is not a `{ …; }` group (`put() ( … )`), a line
+that runs `eval`, `source`, `unset` or another command that can replace a
+function, and an assignment or a wrapper before the call
+(`GIT_EDITOR=… put`, `command put`) leave the call judged as before. So
 `put() { l="Change: $1"; printf '%s\n' "$l" >> notes.md; }; put "… tmux list-panes … kill-session …"`
 is allowed, while `put() { eval "$1"; }; put "tmux kill-server"` and
 `put() { "$1"; }; put "tmux kill-server"` are denied. Such a function takes

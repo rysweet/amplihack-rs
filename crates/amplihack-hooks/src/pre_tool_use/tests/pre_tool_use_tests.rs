@@ -1708,6 +1708,11 @@ const DENIED_FROM_MAIN: &[&str] = &[
     "xargs git commit -m m",
     "timeout 5 git commit -m m",
     "echo \"$(git commit -m m)\"",
+    "(put() { printf x; }); put 'git commit -m m'",
+    "false && put() { printf x; }; put 'git commit -m m'",
+    "put() { printf x; }; unset -f put; put 'git commit -m m'",
+    "ssh -o 'ProxyCommand=git commit -m m' host ls",
+    "cat <<EOF\n$(git commit -m m)\nEOF",
 ];
 
 /// From a session on the feature branch: commits into the main repository.
@@ -1715,6 +1720,7 @@ const DENIED_FROM_FEATURE: &[&str] = &[
     "git -C {main} commit -m m",
     "cd {main} && git commit -m m",
     "git --git-dir={main}/.git commit -m m",
+    "time cd {main} && git commit -m m",
 ];
 
 #[test]
