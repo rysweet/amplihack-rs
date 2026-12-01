@@ -108,6 +108,9 @@ pub(super) fn build_command(
     .expect("a contract path is supplied")
 }
 
+/// [`build_command_for_launch`] for a launch that is not a recipe agent step,
+/// which is what every test of an interactive launch builds.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_command_for_dir(
     binary: &BinaryInfo,
@@ -120,6 +123,40 @@ pub(super) fn build_command_for_dir(
     claude_config_dir: Option<&Path>,
     contract_file: Option<&Path>,
     hook_settings: Option<&Path>,
+) -> Result<Command> {
+    build_command_for_launch(
+        binary,
+        resume,
+        continue_session,
+        skip_permissions,
+        extra_args,
+        add_dir_override,
+        subprocess_safe,
+        claude_config_dir,
+        contract_file,
+        hook_settings,
+        false,
+    )
+}
+
+/// The command for one launch of `binary`.
+///
+/// `recipe_step` is whether the launch is a recipe agent step, read once
+/// where the launch begins ([`super::model_tiers::recipe_agent_step`]) and
+/// passed to [`model_args`] (issue #2804).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_command_for_launch(
+    binary: &BinaryInfo,
+    resume: bool,
+    continue_session: bool,
+    skip_permissions: bool,
+    extra_args: &[String],
+    add_dir_override: Option<&Path>,
+    subprocess_safe: bool,
+    claude_config_dir: Option<&Path>,
+    contract_file: Option<&Path>,
+    hook_settings: Option<&Path>,
+    recipe_step: bool,
 ) -> Result<Command> {
     let mut cmd = Command::new(&binary.path);
 
@@ -151,7 +188,7 @@ pub(super) fn build_command_for_dir(
     // line about it, is made in `model_args`, which the tests call directly
     // with the environment set. Nothing here may add a condition of its own:
     // print what it returns, add what it returns, and nothing else.
-    let model = model_args(&binary.name, extra_args);
+    let model = model_args(&binary.name, extra_args, recipe_step);
     for line in &model.stderr {
         eprintln!("{line}");
     }
@@ -371,9 +408,12 @@ pub(super) struct ModelArgs {
 ///    `AMPLIHACK_LITELLM_MODEL` is set. No other `AMPLIHACK_LITELLM_*` variable
 ///    selects this path. The gateway routes on the model name and has no
 ///    default of its own.
-/// 3. `AMPLIHACK_DEFAULT_MODEL`, which pins every launch; an empty value means
-///    "pass nothing and let the CLI decide". A dotted Claude id (Copilot's
-///    spelling) is rewritten to the hyphenated id (#1527).
+/// 3. `AMPLIHACK_DEFAULT_MODEL`, which pins every launch that is not a recipe
+///    agent step; an empty value means "pass nothing and let the CLI decide".
+///    A dotted Claude id (Copilot's spelling) is rewritten to the hyphenated
+///    id (#1527). When `recipe_step` is true the variable is not read at all,
+///    blank included (issue #2804): a value the run inherited from the shell
+///    that started it would otherwise replace every step's model.
 /// 4. [`DEFAULT_MODEL`].
 ///
 /// This still outranks a `"model"` set in `~/.claude/settings.json`, which is
@@ -381,7 +421,7 @@ pub(super) struct ModelArgs {
 /// deliberate, documented precedence, and the stderr line names both the value
 /// and where it came from, so the id in any later error traces straight back
 /// to this decision instead of looking like a secret inside the binary.
-pub(super) fn model_args(binary_name: &str, extra_args: &[String]) -> ModelArgs {
+pub(super) fn model_args(binary_name: &str, extra_args: &[String], recipe_step: bool) -> ModelArgs {
     let is_claude_compatible = is_claude_compatible_tool(binary_name);
     let through_gateway = is_claude_compatible && amplihack_utils::litellm_proxy::proxy_requested();
     let mut out = ModelArgs {
@@ -403,6 +443,16 @@ pub(super) fn model_args(binary_name: &str, extra_args: &[String]) -> ModelArgs 
             model: std::env::var(amplihack_utils::litellm_proxy::MODEL_ENV)
                 .unwrap_or_else(|_| "amplihack-default".to_string()),
             source: ModelSource::LiteLlmGateway,
+            normalised_from: None,
+        })
+    } else if recipe_step {
+        // Issue #2804: the tier fell back, or the step named no tier, so
+        // amplihack's own default runs. `model.force` has already put a
+        // `--model` on the tail where it applies, and this branch is not
+        // reached then.
+        Some(ModelSelection {
+            model: DEFAULT_MODEL.to_string(),
+            source: ModelSource::RecipeStepDefault,
             normalised_from: None,
         })
     } else {
@@ -488,6 +538,10 @@ pub(crate) enum ModelSource {
     /// [`DEFAULT_MODEL`], because `AMPLIHACK_DEFAULT_MODEL` is unset or is not
     /// valid UTF-8.
     BuiltInDefault,
+    /// [`DEFAULT_MODEL`], on a recipe agent step whose tier gave it no model or
+    /// that named no tier. `AMPLIHACK_DEFAULT_MODEL` is not read there (issue
+    /// #2804).
+    RecipeStepDefault,
 }
 
 impl ModelSource {
@@ -497,6 +551,7 @@ impl ModelSource {
             Self::LiteLlmGateway => amplihack_utils::litellm_proxy::MODEL_ENV,
             Self::DefaultModelEnv => "AMPLIHACK_DEFAULT_MODEL",
             Self::BuiltInDefault => "amplihack's built-in default",
+            Self::RecipeStepDefault => "amplihack's built-in default for a recipe agent step",
         }
     }
 }
@@ -624,6 +679,10 @@ pub(super) fn model_selection_notice(selection: &ModelSelection, binary_name: &s
             "Set AMPLIHACK_DEFAULT_MODEL to override it, or to an empty value to \
              let {binary_name} choose its own default model."
         ),
+        ModelSource::RecipeStepDefault => "AMPLIHACK_DEFAULT_MODEL is not read for a recipe \
+             agent step. Set AMPLIHACK_FORCE_MODEL or model.force to pin one model for \
+             every step, or map the tier in model-tiers.toml."
+            .to_string(),
     };
     format!("amplihack: passing `--model {model}` to `{binary_name}` (from {provenance}). {advice}")
 }

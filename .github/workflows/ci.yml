@@ -824,6 +824,13 @@ jobs:
       - name: "Outside-in: model tiers per harness (issue #1619)"
         shell: bash
         run: AMPLIHACK_1619_QA_REQUIRE_ALL=1 AMPLIHACK_1619_QA_BIN="$(command -v amplihack)" bash tests/gadugi/run-issue-1619-tier-scenario.sh
+      # Issue #2804: a recipe's fast and strong steps keep their tiers' models
+      # with AMPLIHACK_DEFAULT_MODEL inherited, and AMPLIHACK_FORCE_MODEL pins
+      # both, through the pinned runner installed above. REQUIRE_ALL turns a
+      # case that could not run into a failure.
+      - name: "Outside-in: recipe steps keep their tier with an inherited default model (issue #2804)"
+        shell: bash
+        run: AMPLIHACK_2804_QA_REQUIRE_ALL=1 AMPLIHACK_2804_QA_BIN="$(command -v amplihack)" bash tests/gadugi/run-issue-2804-inherited-default-model-scenario.sh
       # Issue #1582: two launches that start together on one home with missing
       # framework assets re-stage once, against the binary installed above.
       - name: "Outside-in: concurrent launches re-stage once (issue #1582)"

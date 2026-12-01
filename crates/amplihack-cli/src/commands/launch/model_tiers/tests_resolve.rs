@@ -12,7 +12,7 @@
 //! - **G4** a concrete id is never read or rewritten (issue #1527).
 
 use super::notice::Notice;
-use super::record::Fallback;
+use super::record::{Fallback, ModelSetBy};
 use super::resolve::{Request, Resolution, resolve};
 use super::table::{Effort, Table, Tier};
 
@@ -374,7 +374,7 @@ fn a_forced_model_replaces_a_tier_and_keeps_the_tiers_effort() {
             harness: "codex",
             argv: &args,
             table,
-            force: Some("gpt-6.1-mini"),
+            force: Some(("gpt-6.1-mini", ModelSetBy::ForceConfig)),
             default_model: None,
             through_gateway: false,
             local_model: false,
@@ -396,12 +396,35 @@ fn a_forced_model_supplies_one_where_the_command_has_none() {
         harness: "claude",
         argv: &args,
         table,
-        force: Some("claude-haiku-5-5"),
+        force: Some(("claude-haiku-5-5", ModelSetBy::ForceConfig)),
         default_model: None,
         through_gateway: false,
         local_model: false,
     });
     assert_eq!(model_of(&out), Some("claude-haiku-5-5"), "{:?}", out.argv);
+}
+
+/// Issue #2804: the record says which setting forced the model, so the run
+/// summary can say it too. A tier the table resolved records no setting.
+#[test]
+fn the_record_names_the_setting_that_chose_the_model() {
+    let table = Table::shipped();
+    for set_by in [ModelSetBy::ForceConfig, ModelSetBy::ForceEnv] {
+        for words in [&["--model", "strong", "-p"][..], &["-p"][..]] {
+            let args = argv(words);
+            let out = resolve(&Request {
+                force: Some(("claude-haiku-5-5", set_by)),
+                ..request("claude", &args, table)
+            });
+            let record = out.record.expect("a forced launch records one line");
+            assert_eq!(record.model_set_by, Some(set_by), "{words:?}");
+            assert_eq!(record.effective_model.as_deref(), Some("claude-haiku-5-5"));
+        }
+    }
+    let args = argv(&["--model", "strong", "-p"]);
+    let out = resolve(&request("claude", &args, table));
+    let record = out.record.expect("a tiered launch records one line");
+    assert_eq!(record.model_set_by, None, "the table chose this one");
 }
 
 #[test]
@@ -420,7 +443,7 @@ fn a_forced_model_lands_before_the_end_of_options_marker() {
             harness: "claude",
             argv: &args,
             table,
-            force: Some("claude-haiku-5-5"),
+            force: Some(("claude-haiku-5-5", ModelSetBy::ForceConfig)),
             default_model: None,
             through_gateway: false,
             local_model: false,
@@ -456,7 +479,7 @@ fn a_forced_model_does_not_make_a_second_prompt_in_print_mode() {
         harness: "claude",
         argv: &args,
         table,
-        force: Some("claude-haiku-5-5"),
+        force: Some(("claude-haiku-5-5", ModelSetBy::ForceConfig)),
         default_model: None,
         through_gateway: false,
         local_model: false,
@@ -476,7 +499,7 @@ fn a_forced_model_with_no_marker_is_appended_as_before() {
         harness: "claude",
         argv: &args,
         table,
-        force: Some("claude-haiku-5-5"),
+        force: Some(("claude-haiku-5-5", ModelSetBy::ForceConfig)),
         default_model: None,
         through_gateway: false,
         local_model: false,
@@ -498,7 +521,7 @@ fn a_forced_model_outranks_an_explicit_concrete_id() {
         harness: "claude",
         argv: &args,
         table,
-        force: Some("claude-haiku-5-5"),
+        force: Some(("claude-haiku-5-5", ModelSetBy::ForceConfig)),
         default_model: None,
         through_gateway: false,
         local_model: false,
@@ -521,7 +544,7 @@ fn a_forced_model_does_not_route_past_the_gateway() {
         harness: "claude",
         argv: &args,
         table,
-        force: Some("claude-haiku-5-5"),
+        force: Some(("claude-haiku-5-5", ModelSetBy::ForceConfig)),
         default_model: None,
         through_gateway: true,
         local_model: false,
@@ -543,7 +566,7 @@ fn a_forced_model_that_does_not_validate_is_refused_and_the_tier_applies() {
         harness: "claude",
         argv: &args,
         table,
-        force: Some("--dangerously-skip-permissions"),
+        force: Some(("--dangerously-skip-permissions", ModelSetBy::ForceConfig)),
         default_model: None,
         through_gateway: false,
         local_model: false,
@@ -701,7 +724,7 @@ fn a_column_with_no_effort_control_still_gets_no_effort() {
 
 fn local<'a>(args: &'a [String], table: &'a Table, force: Option<&'a str>) -> Request<'a> {
     Request {
-        force,
+        force: force.map(|model| (model, ModelSetBy::ForceConfig)),
         local_model: true,
         ..request("codex", args, table)
     }

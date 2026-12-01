@@ -28,7 +28,7 @@
 //! `--model`.
 
 use super::notice::Notice;
-use super::record::Fallback;
+use super::record::{Fallback, ModelSetBy};
 use super::resolve::{Request, resolve};
 use super::table::{Effort, Table, Tier};
 
@@ -311,7 +311,7 @@ fn a_forced_model_still_reaches_codex_with_an_operator_default_set() {
         harness: "codex",
         argv: &args,
         table,
-        force: Some("gpt-6.1-mini"),
+        force: Some(("gpt-6.1-mini", ModelSetBy::ForceConfig)),
         default_model: Some(CLAUDE_ID),
         through_gateway: false,
         local_model: false,
@@ -354,6 +354,11 @@ fn the_record_names_the_operator_default_as_the_effective_model() {
         "and what actually went on the command line"
     );
     assert_eq!(record.fallback, None);
+    assert_eq!(
+        record.model_set_by,
+        Some(ModelSetBy::DefaultModelEnv),
+        "issue #2804: and which setting replaced the tier's model"
+    );
 }
 
 // -------------------------------------------------------------------------
@@ -368,7 +373,7 @@ fn a_forced_model_outranks_an_operator_default() {
         harness: "claude",
         argv: &args,
         table,
-        force: Some("forced-model"),
+        force: Some(("forced-model", ModelSetBy::ForceConfig)),
         default_model: Some("house-model"),
         through_gateway: false,
         local_model: false,

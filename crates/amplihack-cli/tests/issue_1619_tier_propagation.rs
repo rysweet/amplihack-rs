@@ -593,11 +593,12 @@ fn every_launch_appends_one_record_with_the_documented_fields() {
         "requested_effort",
         "effective_effort",
         "fallback",
+        "model_set_by",
     ];
     expected.sort_unstable();
     assert_eq!(
         keys, expected,
-        "the record schema is exactly these eleven scalars. Run artefacts are pasted \
+        "the record schema is exactly these twelve scalars. Run artefacts are pasted \
          into issues and PRs, so no argv, environment, prompt, working directory or \
          path field may be added here."
     );
@@ -616,6 +617,11 @@ fn every_launch_appends_one_record_with_the_documented_fields() {
     );
     assert_eq!(record["run_id"], serde_json::json!("20261116-000000-test"));
     assert_eq!(record["seq"], serde_json::json!(1));
+    assert_eq!(
+        record["model_set_by"],
+        serde_json::Value::Null,
+        "issue #2804: the table chose this model, not a setting"
+    );
 }
 
 #[test]

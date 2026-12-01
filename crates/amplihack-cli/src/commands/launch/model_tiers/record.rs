@@ -1,7 +1,7 @@
 //! Issue #1619: the measurement record — one line per launch, so the saving
 //! can be counted.
 //!
-//! The schema is a closed set of eleven named scalars with no argv,
+//! The schema is a closed set of twelve named scalars with no argv,
 //! environment, prompt, working-directory or path field, pinned by
 //! `tests_record.rs`: this file is a run artefact that people paste into
 //! issues.
@@ -42,6 +42,38 @@ pub(crate) enum Fallback {
     LocalModel,
 }
 
+/// The setting that chose a launch's model in place of its tier's mapping
+/// (issue #2804).
+///
+/// Recorded whenever one of these settings decided the model, including when
+/// it happens to name the model the tier maps to, so the record says why a
+/// run's launches all went to one model rather than leaving it to be guessed
+/// from the environment the run inherited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelSetBy {
+    /// `model.force` in the user's own config file.
+    ForceConfig,
+    /// `AMPLIHACK_FORCE_MODEL`.
+    ForceEnv,
+    /// `AMPLIHACK_DEFAULT_MODEL`, on a launch that is not a recipe agent step.
+    /// A recipe agent step does not read it.
+    DefaultModelEnv,
+}
+
+impl ModelSetBy {
+    /// The words the run summary adds to a launch's line. Fixed text that
+    /// says which setting chose the model; never a value, a path or anything
+    /// read from the environment.
+    pub fn summary_text(self) -> &'static str {
+        match self {
+            Self::ForceConfig => "set by model.force in the user config file",
+            Self::ForceEnv => "set by AMPLIHACK_FORCE_MODEL",
+            Self::DefaultModelEnv => "set by AMPLIHACK_DEFAULT_MODEL",
+        }
+    }
+}
+
 /// One launch's tier decision.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Record {
@@ -64,6 +96,11 @@ pub(crate) struct Record {
     /// control for it.
     pub(crate) effective_effort: Option<Effort>,
     pub(crate) fallback: Option<Fallback>,
+    /// The setting that chose `effective_model`, when one did rather than
+    /// the tier mapping. A line written before the field existed reads back
+    /// as `None`.
+    #[serde(default)]
+    pub(crate) model_set_by: Option<ModelSetBy>,
 }
 
 /// Append one record to `run_dir`'s file, assigning its sequence number.

@@ -5,6 +5,30 @@ Unreleased changes appear at the top under `[Unreleased]`.
 
 ---
 
+## [Unreleased] Recipe agent steps keep their tier's model
+
+### Changed
+
+- A recipe agent step no longer reads `AMPLIHACK_DEFAULT_MODEL` (issue
+  #2804). Each step of `amplihack recipe run` launches on the model its tier
+  maps to, even when the variable is set in the environment the run
+  inherited. A step whose tier gives it no model, or that declares no tier, gets
+  amplihack's built-in `claude-opus-5[1m]`, and a blank value no longer
+  removes its `--model`. A launch is a recipe agent step when
+  `AMPLIHACK_RECIPE_RUN_ID` is set and not empty, as the recipe runner sets
+  it. Launches you start yourself, such as `amplihack claude`, are unchanged.
+- To pin one model for every step of a run, set `AMPLIHACK_FORCE_MODEL` or
+  `model.force`, which apply on every harness. To change the Claude models
+  alone, write `[claude.<tier>]` cells in `model-tiers.toml`.
+- When a setting chooses a launch's model in place of its tier's mapping, the
+  `Model tiers:` summary line says which one, for example
+  `(requested: claude-sonnet-5-5; set by AMPLIHACK_FORCE_MODEL)`. Each line of
+  `model-tiers.jsonl` has a new field, `model_set_by`: `force_config`,
+  `force_env`, `default_model_env` or `null`. An older line without the field
+  still reads back.
+
+---
+
 ## [Unreleased] Guidance reaches an agent step that is already running
 
 ### Changed

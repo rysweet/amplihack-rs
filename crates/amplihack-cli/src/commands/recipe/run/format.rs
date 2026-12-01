@@ -368,6 +368,12 @@ fn describe(record: &Record) -> String {
     {
         asides.push(format!("requested: {}", safe(requested)));
     }
+    // Issue #2804: which setting chose the model, when one did rather than
+    // the tier mapping, so a run log says why its launches went where they
+    // did instead of leaving it to be guessed from the inherited environment.
+    if let Some(set_by) = record.model_set_by {
+        asides.push(set_by.summary_text().to_string());
+    }
     if let Some(reason) = record.fallback {
         asides.push(reason_text(reason, &safe(&record.column)));
     }

@@ -706,7 +706,10 @@ fn model_args_with(env: &[(&str, &str)], binary_name: &str, extra: &[&str]) -> M
         unsafe { std::env::set_var(name, value) };
     }
     let extra: Vec<String> = extra.iter().map(|arg| arg.to_string()).collect();
-    let got = model_args(binary_name, &extra);
+    // An interactive launch: a recipe agent step does not read
+    // `AMPLIHACK_DEFAULT_MODEL` (issue #2804), and these tests are about the
+    // launches that do.
+    let got = model_args(binary_name, &extra, false);
     drop(restore);
     got
 }

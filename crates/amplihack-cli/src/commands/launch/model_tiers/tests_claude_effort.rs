@@ -385,6 +385,7 @@ fn a_launch_that_returns_before_finish_records_the_requested_effort() {
             requested_effort: Some(effort("xhigh")),
             effective_effort: None,
             fallback: None,
+            model_set_by: None,
         }),
         effort: outcome,
     }));

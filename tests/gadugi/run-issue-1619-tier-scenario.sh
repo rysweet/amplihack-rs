@@ -19,7 +19,8 @@
 #   codex-strong-claude-default    AMPLIHACK_DEFAULT_MODEL=claude-sonnet-5-5:
 #                                  no Claude id reaches Codex, effort high
 #   claude-strong-claude-default   AMPLIHACK_DEFAULT_MODEL=claude-sonnet-5-5:
-#                                  --model claude-sonnet-5-5
+#                                  --model claude-opus-5[1m]; a recipe agent
+#                                  step does not read it (issue #2804)
 #
 # Run by hand: bash tests/gadugi/run-issue-1619-tier-scenario.sh
 # It builds amplihack with cargo first. Set AMPLIHACK_1619_QA_BIN to an
@@ -256,7 +257,7 @@ if [ -n "$RUNNER" ] && [ -x "$RUNNER" ]; then
   tier_case codex-strong codex - high
   tier_case copilot-strong copilot - -
   tier_case codex-strong-claude-default codex - high AMPLIHACK_DEFAULT_MODEL=claude-sonnet-5-5
-  tier_case claude-strong-claude-default claude claude-sonnet-5-5 - AMPLIHACK_DEFAULT_MODEL=claude-sonnet-5-5
+  tier_case claude-strong-claude-default claude 'claude-opus-5[1m]' - AMPLIHACK_DEFAULT_MODEL=claude-sonnet-5-5
 else
   skip "claude-strong, codex-strong, copilot-strong, codex-strong-claude-default, claude-strong-claude-default" "no recipe-runner-rs"
 fi

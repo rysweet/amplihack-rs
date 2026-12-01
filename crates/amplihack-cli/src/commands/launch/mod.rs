@@ -81,12 +81,16 @@ pub(crate) use command::{
     pin_profile_for_descendants, resolve_no_reflection, resolve_subprocess_safe,
     validate_routed_copilot_workspace,
 };
+/// Issue #2804: the setting that chose a launch's model, as its tier record
+/// states it, and the words the run summary prints for it. Public so the
+/// behaviour tests build their expected text from the same function.
+pub use model_tiers::record::ModelSetBy;
 pub(crate) use power_steering::maybe_prompt_re_enable_power_steering;
 
 // Internal imports from submodules used by run_launch.
 use blarify::maybe_run_blarify_indexing_prompt;
 use command::{
-    augment_claude_launch_env, build_command_for_dir, build_docker_launcher_args,
+    augment_claude_launch_env, build_command_for_launch, build_docker_launcher_args,
     isolate_routed_copilot_home,
 };
 use context::persist_launcher_context;
@@ -106,7 +110,7 @@ use blarify::{
 #[cfg(test)]
 use checkout::{parse_github_repo_uri, resolve_checkout_repo_in_with};
 #[cfg(test)]
-use command::{COPILOT_HOME_ENV, build_command};
+use command::{COPILOT_HOME_ENV, build_command, build_command_for_dir};
 #[cfg(test)]
 use context::{persist_launcher_context_with, render_launcher_command};
 #[cfg(test)]
@@ -334,8 +338,14 @@ fn run_launch_core(
     // `proxy_target` names which harnesses the gateway routes, and is handed
     // down rather than re-derived: Copilot CLI is a gateway target that
     // `is_claude_compatible_tool` excludes.
+    //
+    // Issue #2804: whether this is a recipe agent step is read once, here, and
+    // handed to both places that choose a model. A recipe agent step does not
+    // read `AMPLIHACK_DEFAULT_MODEL`, so a value the run inherited cannot
+    // replace the tier each step declares.
+    let recipe_step = model_tiers::recipe_agent_step();
     let (extra_args, tier_launch) =
-        model_tiers::resolve_passthrough(tool, &extra_args, proxy_target.is_some());
+        model_tiers::resolve_passthrough(tool, &extra_args, proxy_target.is_some(), recipe_step);
     let proxy_config = amplihack_utils::litellm_proxy::ProxyConfig::from_env()
         .context("invalid external LiteLLM proxy configuration")?;
     let proxy_enabled = proxy_config.is_some();
@@ -750,7 +760,7 @@ fn run_launch_core(
         if let GuidanceRoute::Undeliverable(reason) = settle_route(guidance_route, step_hooked) {
             report_guidance_drop(&guidance, &guidance_label, reason);
         }
-        let mut cmd = build_command_for_dir(
+        let mut cmd = build_command_for_launch(
             &binary,
             resume,
             continue_session,
@@ -761,6 +771,7 @@ fn run_launch_core(
             claude_config_dir.as_deref(),
             contract_file.as_deref(),
             hook_settings,
+            recipe_step,
         )?;
         cmd.current_dir(&execution_dir);
         // Issue #2030, step 6: a rewritten `-p <text>` reaches the child on a

@@ -1,0 +1,59 @@
+name: issue-2804-inherited-default-model
+description: >
+  Outside-in QA for issue #2804: a recipe agent step launches on the model its
+  tier maps to, even when AMPLIHACK_DEFAULT_MODEL is set in the environment
+  the run inherited, and AMPLIHACK_FORCE_MODEL still pins every step. The
+  scenario runs the real amplihack binary (via
+  tests/gadugi/run-issue-2804-inherited-default-model-scenario.sh) through
+  `amplihack recipe run` and the pinned recipe runner, under env -i with a
+  fresh HOME and a fresh git project directory per case. The tool is a stub
+  claude executable that records its argv and stdin. The recipe has one agent
+  step declaring `model: "fast"` and one declaring `model: "strong"`. With
+  AMPLIHACK_DEFAULT_MODEL set to claude-sonnet-5-5, the fast step receives
+  `--model claude-haiku-5-5` and the strong step `--model claude-opus-5[1m]`.
+  With AMPLIHACK_FORCE_MODEL set to claude-sonnet-5-5, both receive
+  `--model claude-sonnet-5-5`. The cases need recipe-runner-rs
+  (RECIPE_RUNNER_RS_PATH or on PATH). The step runs the script with
+  AMPLIHACK_2804_QA_REQUIRE_ALL=1, so a case that could not run fails the
+  scenario through the exit code. CI's Install Smoke Test job installs the
+  pinned runner and runs the script directly, with
+  AMPLIHACK_2804_QA_REQUIRE_ALL=1, against the binary it installs.
+  Execute only in CI; do not run Gadugi scenarios on a factory host.
+version: "1.0"
+environment:
+  requires: [amplihack, recipe-runner-rs, git]
+agents:
+  - name: cli-agent
+    type: cli
+    config: {}
+metadata:
+  tags: [cli, qa-team, recipe-run, model-selection, regression]
+  priority: high
+  issues: ["2804"]
+steps:
+  - name: run-issue-2804-cases
+    agent: cli-agent
+    action: execute
+    params:
+      command: env AMPLIHACK_2804_QA_REQUIRE_ALL=1 tests/gadugi/run-issue-2804-inherited-default-model-scenario.sh
+  - name: all-cases-pass
+    agent: cli-agent
+    action: validate_exit_code
+    params:
+      expected: 0
+assertions:
+  - name: all-cases-passed
+    type: output_contains
+    params:
+      target: stdout
+      expected: ALL_CASES_PASSED
+  - name: an-inherited-default-model-leaves-each-step-on-its-tier
+    type: output_contains
+    params:
+      target: stdout
+      expected: "PASS: default-model-inherited "
+  - name: a-forced-model-pins-every-step
+    type: output_contains
+    params:
+      target: stdout
+      expected: "PASS: force-model-set "

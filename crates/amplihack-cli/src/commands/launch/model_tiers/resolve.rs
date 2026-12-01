@@ -26,7 +26,7 @@
 
 use super::argv_scan::{ModelOccurrence, find_model_options, options_end};
 use super::notice::Notice;
-use super::record::{Fallback, Record};
+use super::record::{Fallback, ModelSetBy, Record};
 use super::table::{Effort, Entry, Table, Tier, column_for, validate_model_id};
 
 /// Everything the resolver needs about one launch.
@@ -37,12 +37,15 @@ pub(crate) struct Request<'a> {
     pub(crate) argv: &'a [String],
     /// The shipped mapping with any instance override already merged in.
     pub(crate) table: &'a Table,
-    /// `model.force` or `AMPLIHACK_FORCE_MODEL`, unvalidated.
-    pub(crate) force: Option<&'a str>,
+    /// `model.force` or `AMPLIHACK_FORCE_MODEL`, unvalidated, with the
+    /// setting it came from, which the record keeps (issue #2804).
+    pub(crate) force: Option<(&'a str, ModelSetBy)>,
     /// A set, non-blank `AMPLIHACK_DEFAULT_MODEL`, unvalidated. Read on the
     /// Claude column only, where it outranks the shipped tier model: before
     /// this feature it chose the model of every Claude-compatible launch and
-    /// was never read for Codex or Copilot, which it still is not.
+    /// was never read for Codex or Copilot, which it still is not. The caller
+    /// passes `None` for a recipe agent step, which does not read the
+    /// variable (issue #2804).
     pub(crate) default_model: Option<&'a str>,
     /// Whether this launch is routed through the LiteLLM gateway.
     pub(crate) through_gateway: bool,
@@ -91,8 +94,8 @@ pub(crate) fn resolve(request: &Request<'_>) -> Resolution {
         request.force
     };
     let (force, force_notice) = match force {
-        Some(raw) => match validate_model_id(raw) {
-            Ok(()) => (Some(raw), None),
+        Some((raw, set_by)) => match validate_model_id(raw) {
+            Ok(()) => (Some((raw, set_by)), None),
             Err(reason) => (None, Some(Notice::ForcedRefused { reason })),
         },
         None => (None, None),
@@ -147,7 +150,7 @@ pub(crate) fn resolve(request: &Request<'_>) -> Resolution {
 
     // `model.force` is the documented exception to issue #1527: it replaces
     // even a concrete id, and supplies one where the command line has none.
-    if let Some(model) = force {
+    if let Some((model, _)) = force {
         out.notices.push(Notice::Forced {
             harness: request.harness.to_string(),
             model: model.to_string(),
@@ -170,7 +173,7 @@ pub(crate) fn resolve(request: &Request<'_>) -> Resolution {
     }
 
     out.argv = rewrite(request.argv, &actions);
-    if let Some(model) = force
+    if let Some((model, _)) = force
         && occurrences.is_empty()
     {
         // The pair goes inside amplihack's own region of the command line,
@@ -210,13 +213,16 @@ pub(crate) fn resolve(request: &Request<'_>) -> Resolution {
             requested_effort: seen.requested_effort,
             effective_effort: effort,
             fallback: seen.decision.fallback(),
+            model_set_by: seen.decision.set_by(),
             ..blank_record(request.harness, column)
         });
-    } else if let Some(model) = force {
+    } else if let Some((model, set_by)) = force {
         // No tier was asked for, so every tier field stays empty and the one
-        // thing this launch has to report is the model it was forced onto.
+        // thing this launch has to report is the model it was forced onto,
+        // and the setting that forced it.
         out.record = Some(Record {
             effective_model: Some(model.to_string()),
+            model_set_by: Some(set_by),
             ..blank_record(request.harness, column)
         });
     }
@@ -239,6 +245,7 @@ fn blank_record(harness: &str, column: String) -> Record {
         requested_effort: None,
         effective_effort: None,
         fallback: None,
+        model_set_by: None,
     }
 }
 
@@ -255,8 +262,9 @@ struct Seen {
 enum Decision {
     /// Not a tier, and no force: forwarded exactly as typed (issue #1527).
     AsTyped,
-    /// Replaced with this model.
-    Model(String),
+    /// Replaced with this model, and the setting that chose it when a
+    /// setting did rather than the tier mapping (issue #2804).
+    Model(String, Option<ModelSetBy>),
     /// The pair is removed and the harness's own default model runs.
     Removed(Fallback),
 }
@@ -264,7 +272,14 @@ enum Decision {
 impl Decision {
     fn model(&self) -> Option<String> {
         match self {
-            Decision::Model(model) => Some(model.clone()),
+            Decision::Model(model, _) => Some(model.clone()),
+            _ => None,
+        }
+    }
+
+    fn set_by(&self) -> Option<ModelSetBy> {
+        match self {
+            Decision::Model(_, set_by) => *set_by,
             _ => None,
         }
     }
@@ -299,7 +314,7 @@ impl Decision {
             }),
             Decision::Removed(Fallback::Gateway) => Some(Notice::Gateway { harness, tier }),
             Decision::Removed(Fallback::LocalModel) => Some(Notice::LocalModel { harness, tier }),
-            Decision::AsTyped | Decision::Model(_) => None,
+            Decision::AsTyped | Decision::Model(..) => None,
         }
     }
 }
@@ -310,13 +325,13 @@ fn decide(
     request: &Request<'_>,
     column: &str,
     tier: Option<Tier>,
-    force: Option<&str>,
+    force: Option<(&str, ModelSetBy)>,
     default_model: Option<&str>,
 ) -> Decision {
     let Some(tier) = tier else {
         // A concrete id. Only a forced model touches it.
         return match force {
-            Some(model) => Decision::Model(model.to_string()),
+            Some((model, set_by)) => Decision::Model(model.to_string(), Some(set_by)),
             None => Decision::AsTyped,
         };
     };
@@ -326,22 +341,23 @@ fn decide(
     if request.through_gateway {
         return Decision::Removed(Fallback::Gateway);
     }
-    if let Some(model) = force {
-        return Decision::Model(model.to_string());
+    if let Some((model, set_by)) = force {
+        return Decision::Model(model.to_string(), Some(set_by));
     }
-    // Rank 3, Claude column only (`resolve` passes `None` elsewhere): below
+    // Rank 3, Claude column only (`resolve` passes `None` elsewhere), and not on
+    // a recipe agent step, whose caller passes `None` (issue #2804): below
     // `model.force` and the concrete id handled above, and above the table.
     // It chooses the model only: the tier's own effort still applies, because
     // the variable names a model and says nothing about reasoning effort.
     if let Some(model) = default_model {
-        return Decision::Model(model.to_string());
+        return Decision::Model(model.to_string(), Some(ModelSetBy::DefaultModelEnv));
     }
     match request.table.entry(column, tier) {
         None if request.table.has_column(column) => Decision::Removed(Fallback::NoMapping),
         None => Decision::Removed(Fallback::NoColumn),
         Some(Entry {
             model: Some(model), ..
-        }) => Decision::Model(model.clone()),
+        }) => Decision::Model(model.clone(), None),
         // A cell that names an effort and no model is still a fall-back for
         // the model: the harness's own runs. Every shipped Codex cell is one.
         Some(_) => Decision::Removed(Fallback::NoModel),
@@ -403,7 +419,7 @@ fn told_by_the_applied_line(decision: &Decision, effort: Option<Effort>) -> bool
 fn apply(actions: &mut [Action], occurrence: &ModelOccurrence, decision: &Decision) {
     match decision {
         Decision::AsTyped => {}
-        Decision::Model(model) => {
+        Decision::Model(model, _) => {
             if occurrence.attached() {
                 actions[occurrence.flag_index] = Action::Replace(format!("--model={model}"));
             } else if let Some(index) = occurrence.value_index {
