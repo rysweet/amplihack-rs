@@ -46,6 +46,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use notice::Notice;
+use record::ModelSetBy;
 use resolve::{Request, Resolution};
 use table::{Table, Tier};
 
@@ -61,6 +62,24 @@ const RUN_DIR_ENV: &str = "AMPLIHACK_RUN_DIR";
 /// The run this launch belongs to, when it has one.
 const RUN_ID_ENV: &str = "AMPLIHACK_RUN_ID";
 
+/// Set, and not empty, on every agent step the recipe runner starts. A launch
+/// that sees it is a recipe agent step (issue #2804).
+const RECIPE_RUN_ENV: &str = "AMPLIHACK_RECIPE_RUN_ID";
+
+/// Whether this launch is a recipe agent step: `AMPLIHACK_RECIPE_RUN_ID` is set
+/// and not empty, as the recipe runner sets it on every step it starts.
+///
+/// Read once, where the launch begins, and passed down as data to the two
+/// places that would otherwise read `AMPLIHACK_DEFAULT_MODEL`: the tier
+/// resolution here and `model_args` in `command.rs`. A recipe agent step does
+/// not read that variable (issue #2804): a value exported in the shell that
+/// started the run used to replace every step's tier without a word in the run
+/// log. A run pins one model for its steps with `model.force` or
+/// `AMPLIHACK_FORCE_MODEL`, which still apply.
+pub(crate) fn recipe_agent_step() -> bool {
+    std::env::var_os(RECIPE_RUN_ENV).is_some_and(|id| !id.is_empty())
+}
+
 /// Resolve every model tier on one launch's passthrough tail, and add the
 /// reasoning effort the tier asks for where the harness has a control for it.
 ///
@@ -75,6 +94,9 @@ const RUN_ID_ENV: &str = "AMPLIHACK_RUN_ID";
 /// `is_claude_compatible_tool` excludes, so deriving it twice put a `--model`
 /// the gateway rejects on every tiered Copilot step.
 ///
+/// `recipe_step` is [`recipe_agent_step`], read once by the caller: a recipe
+/// agent step does not read `AMPLIHACK_DEFAULT_MODEL` (issue #2804).
+///
 /// The returned [`TierLaunch`] is finished with [`TierLaunch::finish`] once
 /// the binary is resolved: only then can a Claude effort be checked against
 /// the Claude Code that will run, and the record and the applied line say
@@ -85,8 +107,9 @@ pub(crate) fn resolve_passthrough(
     tool: &str,
     extra_args: &[String],
     gateway_target: bool,
+    recipe_step: bool,
 ) -> (Vec<String>, TierLaunch) {
-    let resolved = resolve_for_launch(tool, extra_args, gateway_target);
+    let resolved = resolve_for_launch(tool, extra_args, gateway_target, recipe_step);
     let (argv, effort) = reasoning_effort(tool, resolved.argv, resolved.effort);
     for notice in &resolved.notices {
         eprintln!("{}", notice.render());
@@ -297,17 +320,26 @@ fn reasoning_effort(
 
 /// Resolve every tier on one launch's passthrough tail.
 ///
-/// Reads the instance mapping, `model.force`, `AMPLIHACK_DEFAULT_MODEL`, the
-/// gateway variables and whether a local-model Codex launch is in scope,
-/// then calls [`resolve::resolve`]. It decides nothing itself.
+/// Reads the instance mapping, `model.force`, `AMPLIHACK_DEFAULT_MODEL` (not on
+/// a recipe agent step), the gateway variables and whether a local-model Codex
+/// launch is in scope, then calls [`resolve::resolve`]. It decides nothing
+/// itself.
 fn resolve_for_launch(
     binary_name: &str,
     extra_args: &[String],
     gateway_target: bool,
+    recipe_step: bool,
 ) -> Resolution {
     let loaded = loaded_table();
     let force = forced_model();
-    let default_model = operator_default_model();
+    // Issue #2804: a recipe agent step keeps its tier's model whatever
+    // `AMPLIHACK_DEFAULT_MODEL` the run inherited. The variable is not read at
+    // all, so a blank or rejected value leaves no notice either.
+    let default_model = if recipe_step {
+        None
+    } else {
+        operator_default_model()
+    };
     // One source of truth for which harnesses the gateway routes: the target
     // the caller already resolved. The environment read stays here, in the
     // module that owns every syscall.
@@ -316,7 +348,9 @@ fn resolve_for_launch(
         harness: binary_name,
         argv: extra_args,
         table: &loaded.table,
-        force: force.as_deref(),
+        force: force
+            .as_ref()
+            .map(|(model, set_by)| (model.as_str(), *set_by)),
         default_model: default_model.as_deref(),
         through_gateway,
         local_model: crate::commands::launch::codex_local_model::current(binary_name).is_some(),
@@ -425,13 +459,19 @@ fn configured_path() -> Option<PathBuf> {
 /// A value from the environment is held to the same validation as one in the
 /// file, by the same code, so no path can put a token on the command line
 /// that the other would refuse.
-fn forced_model() -> Option<String> {
-    user_only()
-        .entry("model.force")
-        .value
-        .as_ref()
-        .and_then(Value::as_text)
-        .map(str::to_string)
+///
+/// The setting it came from goes with it, for the record and the run summary
+/// (issue #2804). Only `AMPLIHACK_FORCE_MODEL` itself counts as the
+/// environment: when that variable is set but invalid, the value is the
+/// file's.
+fn forced_model() -> Option<(String, ModelSetBy)> {
+    let entry = user_only().entry("model.force");
+    let model = entry.value.as_ref().and_then(Value::as_text)?.to_string();
+    let set_by = match entry.origin {
+        user_config::Origin::Env(_) => ModelSetBy::ForceEnv,
+        _ => ModelSetBy::ForceConfig,
+    };
+    Some((model, set_by))
 }
 
 /// The operator's own `AMPLIHACK_DEFAULT_MODEL`, when they set one.

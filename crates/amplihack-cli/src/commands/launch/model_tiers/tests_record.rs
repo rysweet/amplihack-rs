@@ -1,7 +1,7 @@
 //! Issue #1619 (TDD): the measurement record.
 //!
 //! The record is what makes the saving measurable, and it is also the file
-//! people paste into issues and PRs. Its schema is a closed set of eleven
+//! people paste into issues and PRs. Its schema is a closed set of twelve
 //! named scalars with no argv, environment, prompt, working-directory or path
 //! field, pinned below — that is what stops a later "just add argv for
 //! debugging" commit from putting command-line-grade content into a run
@@ -9,7 +9,7 @@
 //!
 //! Homes are tempfile homes only; nothing here touches a real `~/.amplihack`.
 
-use super::record::{Fallback, RECORD_FILE, Record, append, read_all};
+use super::record::{Fallback, ModelSetBy, RECORD_FILE, Record, append, read_all};
 use super::table::{Effort, Tier};
 use std::fs;
 
@@ -26,6 +26,7 @@ fn sample() -> Record {
         requested_effort: None,
         effective_effort: None,
         fallback: None,
+        model_set_by: None,
     }
 }
 
@@ -44,7 +45,7 @@ fn lines(dir: &std::path::Path) -> Vec<String> {
 // -------------------------------------------------------------------------
 
 #[test]
-fn the_serialised_key_set_is_exactly_eleven_scalars() {
+fn the_serialised_key_set_is_exactly_twelve_scalars() {
     let json = serde_json::to_value(sample()).expect("a record serialises");
     let object = json.as_object().expect("an object");
     let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
@@ -61,6 +62,7 @@ fn the_serialised_key_set_is_exactly_eleven_scalars() {
         "requested_effort",
         "effective_effort",
         "fallback",
+        "model_set_by",
     ];
     expected.sort_unstable();
     assert_eq!(
@@ -100,6 +102,36 @@ fn the_fall_back_reasons_have_stable_names() {
             serde_json::json!(name)
         );
     }
+}
+
+#[test]
+fn the_settings_that_choose_a_model_have_stable_names() {
+    for (value, name) in [
+        (ModelSetBy::ForceConfig, "force_config"),
+        (ModelSetBy::ForceEnv, "force_env"),
+        (ModelSetBy::DefaultModelEnv, "default_model_env"),
+    ] {
+        assert_eq!(
+            serde_json::to_value(value).unwrap(),
+            serde_json::json!(name)
+        );
+        let mut record = sample();
+        record.model_set_by = Some(value);
+        let line = serde_json::to_string(&record).unwrap();
+        let back: Record = serde_json::from_str(&line).expect("a record reads back");
+        assert_eq!(back.model_set_by, Some(value), "{line}");
+    }
+}
+
+/// Issue #2804 added `model_set_by`. A run directory written by an earlier
+/// release has lines without it, and the run summary still reads them.
+#[test]
+fn a_line_written_before_model_set_by_existed_reads_back() {
+    let mut json = serde_json::to_value(sample()).unwrap();
+    json.as_object_mut().unwrap().remove("model_set_by");
+    let back: Record = serde_json::from_value(json).expect("an older line reads back");
+    assert_eq!(back.model_set_by, None);
+    assert_eq!(back, sample());
 }
 
 #[test]

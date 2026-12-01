@@ -9,8 +9,9 @@ description: >
   case runs one agent step declaring `model: "strong"`. Claude receives
   `--model claude-opus-5[1m]`. Codex receives no --model and
   `-c model_reasoning_effort=high`. Copilot receives no --model. With
-  AMPLIHACK_DEFAULT_MODEL set to a Claude id, Claude receives that id and
-  Codex still receives no Claude id and effort high. The cases need
+  AMPLIHACK_DEFAULT_MODEL set to a Claude id, Claude still receives its
+  tier's model, because a recipe agent step does not read that variable
+  (issue #2804), and Codex receives no Claude id and effort high. The cases need
   recipe-runner-rs (RECIPE_RUNNER_RS_PATH or on PATH). The step runs the
   script with AMPLIHACK_1619_QA_REQUIRE_ALL=1, so a case that could not run
   fails the scenario through the exit code. CI's Install Smoke Test job
@@ -29,7 +30,7 @@ agents:
 metadata:
   tags: [cli, qa-team, recipe-run, model-selection, regression]
   priority: high
-  issues: ["1619"]
+  issues: ["1619", "2804"]
 steps:
   - name: run-issue-1619-tier-cases
     agent: cli-agent
@@ -73,7 +74,7 @@ assertions:
     params:
       target: stdout
       expected: "PASS: codex-strong-claude-default "
-  - name: a-claude-default-still-chooses-the-claude-model
+  - name: a-claude-default-leaves-a-recipe-step-on-its-tier-model
     type: output_contains
     params:
       target: stdout

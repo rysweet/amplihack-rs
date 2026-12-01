@@ -278,6 +278,7 @@ fn record(requested: Option<Effort>, effective: Option<Effort>) -> super::record
         requested_effort: requested,
         effective_effort: effective,
         fallback: None,
+        model_set_by: None,
     }
 }
 

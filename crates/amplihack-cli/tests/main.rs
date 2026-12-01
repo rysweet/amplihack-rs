@@ -638,6 +638,11 @@ mod issue_1619_step_tier_diagnostics;
 mod issue_1619_effort_ceiling;
 #[path = "issue_1619_operator_default_model.rs"]
 mod issue_1619_operator_default_model;
+// Issue #2804: a recipe agent step keeps its tier's model with
+// AMPLIHACK_DEFAULT_MODEL inherited, and the run summary says which setting
+// chose a forced launch's model.
+#[path = "issue_2804_inherited_default_model.rs"]
+mod issue_2804_inherited_default_model;
 // Issue #2916: a tier's reasoning effort reaches Claude Code as `--effort`.
 #[path = "issue_2916_claude_effort.rs"]
 mod issue_2916_claude_effort;

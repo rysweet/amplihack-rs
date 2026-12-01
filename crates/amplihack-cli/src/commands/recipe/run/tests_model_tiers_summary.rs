@@ -13,7 +13,7 @@
 //! parallel group does not, so it is refused by name rather than by count.
 
 use super::super::*;
-use crate::commands::launch::model_tiers::record::{Fallback, Record};
+use crate::commands::launch::model_tiers::record::{Fallback, ModelSetBy, Record};
 use crate::commands::launch::model_tiers::table::{Effort, Tier};
 use crate::commands::recipe::run::format::model_tier_lines;
 
@@ -30,6 +30,7 @@ fn record(seq: u64, tier: Tier, model: Option<&str>) -> Record {
         requested_effort: None,
         effective_effort: None,
         fallback: None,
+        model_set_by: None,
     }
 }
 
@@ -141,6 +142,69 @@ fn a_forced_model_names_its_origin() {
         "requested and effective are distinguished, so a substitution is visible \
          rather than silent: {text}"
     );
+}
+
+/// Issue #2804: a launch whose model a setting chose says which setting, on
+/// its own line in the run log, for each of the three. The requested model
+/// is still shown beside it.
+#[test]
+fn a_replaced_launch_says_which_setting_replaced_it() {
+    for set_by in [
+        ModelSetBy::ForceConfig,
+        ModelSetBy::ForceEnv,
+        ModelSetBy::DefaultModelEnv,
+    ] {
+        let mut r = record(1, Tier::Standard, Some("claude-opus-5[1m]"));
+        r.requested_model = Some("claude-sonnet-5-5".to_string());
+        r.model_set_by = Some(set_by);
+        let lines = model_tier_lines(&[r], &[step("step-10-pre-commit-review")]);
+        let line = lines
+            .iter()
+            .find(|line| line.contains("step-10-pre-commit-review"))
+            .expect("the launch has a line");
+        assert!(line.contains(set_by.summary_text()), "{set_by:?}: {line}");
+        assert!(line.contains("claude-sonnet-5-5"), "{set_by:?}: {line}");
+    }
+    let plain = record(1, Tier::Standard, Some("claude-sonnet-5-5"));
+    let text = joined(&model_tier_lines(&[plain], &[step("step-01")]));
+    for set_by in [
+        ModelSetBy::ForceConfig,
+        ModelSetBy::ForceEnv,
+        ModelSetBy::DefaultModelEnv,
+    ] {
+        assert!(
+            !text.contains(set_by.summary_text()),
+            "a tier the table resolved shows no setting: {text}"
+        );
+    }
+}
+
+/// Issue #2804: the line shows the setting whenever one decided the model,
+/// including when the setting is the model the tier maps to. The model then
+/// appears once, with no requested model beside it, because nothing differs,
+/// but the setting is still shown, so a run whose launches all went to one
+/// model says why.
+#[test]
+fn a_setting_equal_to_the_tiers_own_model_is_still_shown() {
+    for set_by in [
+        ModelSetBy::ForceConfig,
+        ModelSetBy::ForceEnv,
+        ModelSetBy::DefaultModelEnv,
+    ] {
+        let mut r = record(1, Tier::Standard, Some("claude-sonnet-5-5"));
+        r.model_set_by = Some(set_by);
+        let lines = model_tier_lines(&[r], &[step("step-07-tests")]);
+        let line = lines
+            .iter()
+            .find(|line| line.contains("step-07-tests"))
+            .expect("the launch has a line");
+        assert!(line.contains(set_by.summary_text()), "{set_by:?}: {line}");
+        assert_eq!(
+            line.matches("claude-sonnet-5-5").count(),
+            1,
+            "no requested model is shown beside the same model: {set_by:?}: {line}"
+        );
+    }
 }
 
 // -------------------------------------------------------------------------

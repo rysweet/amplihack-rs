@@ -115,6 +115,12 @@ Highest precedence first:
 | `AMPLIHACK_DEFAULT_MODEL` is set to an id | `--model` with that id, trimmed; a dotted Claude id is rewritten to hyphens |
 | `AMPLIHACK_DEFAULT_MODEL` is unset | `--model claude-opus-5[1m]`, amplihack's built-in default |
 
+A recipe agent step, a launch with `AMPLIHACK_RECIPE_RUN_ID` set as the recipe
+runner sets it, skips the three `AMPLIHACK_DEFAULT_MODEL` rows: with no
+`--model` it receives `--model claude-opus-5[1m]` whatever the variable is set to,
+blank included (issue #2804). `model.force` and `AMPLIHACK_FORCE_MODEL` still
+apply there; see [Model Tiers: Precedence](./model-tiers.md#precedence).
+
 ### Default: a concrete model id
 
 With neither `--model` on the command line nor `AMPLIHACK_DEFAULT_MODEL` in the

@@ -117,12 +117,17 @@ MODEL SELECTION (issues #1421, #1527)
   the model and where it came from on stderr. That outranks the \"model\" in
   ~/.claude/settings.json.
 
-  AMPLIHACK_DEFAULT_MODEL=<id>   pin a model for every launch
-                                 (e.g. `claude-sonnet-4-5`). A dotted Claude id
-                                 such as `claude-opus-5.5` is rewritten to
-                                 `claude-opus-5-5`. Empty or whitespace-only
-                                 passes no `--model`, so Claude Code and
-                                 ~/.claude/settings.json decide.
+  AMPLIHACK_DEFAULT_MODEL=<id>   pin a model for every launch that is not a
+                                 recipe agent step (e.g. `claude-sonnet-4-5`).
+                                 A dotted Claude id such as `claude-opus-5.5`
+                                 is rewritten to `claude-opus-5-5`. Empty or
+                                 whitespace-only passes no `--model`, so
+                                 Claude Code and ~/.claude/settings.json
+                                 decide. A recipe agent step
+                                 (AMPLIHACK_RECIPE_RUN_ID set) does not read
+                                 it and runs on its tier's model; set
+                                 AMPLIHACK_FORCE_MODEL or model.force to pin
+                                 every step of a run.
   --model <id>                   pin a model for this launch; takes priority
                                  over AMPLIHACK_DEFAULT_MODEL and is forwarded
                                  to Claude Code unchanged. A dotted Claude id is

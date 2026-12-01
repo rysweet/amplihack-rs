@@ -193,19 +193,31 @@ model = "gpt-6.1"
 model = "gpt-6.1-mini"
 ```
 
-For one model across every tier on Claude-compatible tools, without editing a
-file, set `AMPLIHACK_DEFAULT_MODEL` instead:
+On an account without Sonnet or Haiku, the fix for recipe runs is the same
+kind of file: name a model the account has in each `[claude.<tier>]` cell.
 
-```sh
-AMPLIHACK_DEFAULT_MODEL='claude-opus-5[1m]' amplihack recipe run default-workflow ...
+```toml
+# ~/.amplihack/model-tiers.toml
+version = 1
+
+[claude.standard]
+model = "claude-opus-5[1m]"
+
+[claude.fast]
+model = "claude-opus-5[1m]"
 ```
 
-That replaces whatever each tier maps to on the `claude` column, which is the
-quickest fix on an account without Sonnet or Haiku. Codex and Copilot CLI do
-not read it, so a Claude id set here never reaches them; give them a model with
-a `[codex.<tier>]` or `[copilot.<tier>]` cell as in section 2, where a Codex
-cell names its `effort` alongside the `model`. It leaves a concrete `--model` a
-recipe pinned alone; to displace those too, use `model.force` below.
+That changes the Claude column only. Codex and Copilot CLI keep their own
+cells; give them a model with a `[codex.<tier>]` or `[copilot.<tier>]` cell as
+in section 2, where a Codex cell sets its `effort` alongside the `model`. To
+put every step of one run on one model without editing a file, use
+`AMPLIHACK_FORCE_MODEL` (section 7). It applies on every harness, Codex and
+Copilot CLI included, and replaces a concrete `--model` a recipe pinned as well.
+
+`AMPLIHACK_DEFAULT_MODEL` does not do this for a recipe run. A recipe agent
+step does not read it, so a value exported in your shell cannot move a run's
+steps off their tiers. It still chooses the model of an `amplihack claude` you
+start yourself.
 
 ## 7. Force one model for every step
 
@@ -264,7 +276,8 @@ column's `max_effort`.
 | The whole file is ignored, and a line says so | It does not declare `version = 1` | Add `version = 1` as the first line |
 | `model.tier_map` will not be set | The key takes an absolute path with no `..` component | Give the full path, not `~/...` or a relative one |
 | A line about permissions, and the file is ignored | It is writable by group or others, or owned by another user | `chmod 600 ~/.amplihack/model-tiers.toml` |
-| Steps all run one model you did not ask for | `model.force`, `AMPLIHACK_FORCE_MODEL` or `AMPLIHACK_DEFAULT_MODEL` is set | `amplihack config get model.force --show-origin`, and check your environment |
+| Steps all run one model you did not ask for | `model.force` or `AMPLIHACK_FORCE_MODEL` is set; the `Model tiers:` summary line ends with `set by ...` and says which | `amplihack config get model.force --show-origin`, and check your environment |
+| `AMPLIHACK_DEFAULT_MODEL` no longer changes a recipe run's steps | A recipe agent step does not read it | Use `AMPLIHACK_FORCE_MODEL` or `model.force` for one model across a run, or `[claude.<tier>]` cells for the Claude column alone |
 | Tiers have no effect at all | The launch goes through the LiteLLM gateway | Unset `AMPLIHACK_LITELLM_ENDPOINT`, `AMPLIHACK_LITELLM_API_KEY` and `AMPLIHACK_LITELLM_MODEL`, or set the gateway's model |
 | One step ran on `auto`, with no tier effort | `AMPLIHACK_RATELIMIT_FALLBACK_AUTO_MODEL` made the runner replace that step's model before amplihack saw a tier | Unset it, or accept that the last retry of a rate-limited step is untiered |
 | An effort value is dropped | It is outside its column's list: `low`, `medium`, `high`, `xhigh`, `max` for Claude, or `minimal`, `low`, `medium`, `high`, `xhigh` for Codex | Use an accepted value; the model applied anyway |
@@ -274,7 +287,7 @@ column's `max_effort`.
 | A Codex or Copilot CLI step ignores `AMPLIHACK_DEFAULT_MODEL`, with no line about it | The variable applies to Claude-compatible tools only | Write a `[codex.<tier>]` cell with `model` and `effort`, or a `[copilot.<tier>]` cell with `model`, in your `model-tiers.toml` |
 | A Codex step lost its tier effort after you gave it a model | Your cell replaces the shipped cell whole and names no `effort` | Add `effort = "high"`, or the value you want, to that `[codex.<tier>]` cell |
 | A Claude-compatible step ignores `AMPLIHACK_DEFAULT_MODEL`, and a line says so | The value could act as another argument: it starts with `-`, is over 128 bytes, or uses a character outside the model-id set | Use a plain model id |
-| A removed `[claude.*]` model still launches with `--model` | The tier falls back to amplihack's own default chain on Claude-compatible tools | Set `AMPLIHACK_DEFAULT_MODEL` empty, or to the id you want |
+| A removed `[claude.*]` model still launches with `--model` | The tier falls back to amplihack's own default chain on Claude-compatible tools; a recipe agent step then gets the built-in `claude-opus-5[1m]` | On an `amplihack claude` you start yourself, set `AMPLIHACK_DEFAULT_MODEL` empty, or to the id you want; for a recipe step, name the model in the cell |
 | The summary says `launch 1` instead of a step id | The launch count does not match the agent-step count: a parallel group, a rate-limit retry or a resumed run | Read `model-tiers.jsonl`, which carries the same data per launch |
 | `model.tier_map` in a project file is ignored | Path-valued keys are user-only, so a cloned repository cannot name the file that rewrites recipe YAML | Set it in your user config |
 | A line says a patched recipe copy was dropped | The rewritten file no longer parsed as YAML, so the original ran instead | Report it: a `model:` line is the only edit made, and it should always parse |

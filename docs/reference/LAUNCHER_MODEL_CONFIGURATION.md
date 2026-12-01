@@ -44,6 +44,9 @@ order:
 3. **AMPLIHACK_DEFAULT_MODEL Environment Variable**
    - Set in your shell environment
    - Example: `export AMPLIHACK_DEFAULT_MODEL=claude-sonnet-4-5`
+   - Not read by a recipe agent step (a launch with `AMPLIHACK_RECIPE_RUN_ID`
+     set): each step of `amplihack recipe run` keeps its tier's model. Use
+     `AMPLIHACK_FORCE_MODEL` to pin every step of a run
    - An empty or whitespace-only value passes no `--model`, so Claude Code and
      `~/.claude/settings.json` decide
    - A dotted Claude id (`claude-opus-5.5`, the spelling GitHub Copilot CLI

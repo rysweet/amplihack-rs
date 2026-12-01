@@ -97,7 +97,7 @@ Highest first:
 | 0 | The runner's `AMPLIHACK_RATELIMIT_FALLBACK_AUTO_MODEL` final attempt | Rewrites the step's model to the literal `auto` before amplihack runs |
 | 1 | `model.force` / `AMPLIHACK_FORCE_MODEL` | Replaces a tier word or a concrete id, and supplies a model where the command has none |
 | 2 | An explicit concrete `--model <id>` on the launched command | Forwarded verbatim, unless a model is forced |
-| 3 | A set, non-blank `AMPLIHACK_DEFAULT_MODEL` | Replaces a tier word, on the `claude` column only |
+| 3 | A set, non-blank `AMPLIHACK_DEFAULT_MODEL`, on a launch that is not a recipe agent step | Replaces a tier word, on the `claude` column only |
 | 4 | A per-step tier override (`[step_tiers]`) | Rewrites the tier the named step declares, before the run starts |
 | 5 | Override-file cells | Replace the matching cells of the shipped mapping |
 | 6 | The shipped mapping | The table above |
@@ -113,13 +113,25 @@ line: a line is written for a launch that carried a tier word or a forced
 model, and `auto` is neither.
 
 Rank 3 keeps the lever an operator had before tiers existed, on the launches it
-reached then: Claude-compatible tools, the `claude` column. On an account
-without Sonnet or Haiku it is the simplest way to keep every step on a model the
-account has. It replaces a tier word and only a tier word, so a concrete
-`--model` you typed is still forwarded as typed, and no `--model` pair is ever
-inserted where the command line had none. Codex and Copilot CLI launches do
-not read it. The value is held to the same model-id check as `model.force`. See
+reached then: Claude-compatible tools, the `claude` column, launched by hand.
+It replaces a tier word and only a tier word, so a concrete `--model` you typed
+is still forwarded as typed, and no `--model` pair is ever inserted where the
+command line had none. Codex and Copilot CLI launches do not read it. The value
+is held to the same model-id check as `model.force`. See
 [where `AMPLIHACK_DEFAULT_MODEL` applies](#where-amplihack_default_model-applies).
+
+A recipe agent step does not read rank 3 at all, whether the variable is set,
+blank or invalid (issue #2804). A launch is a recipe agent step when
+`AMPLIHACK_RECIPE_RUN_ID` is set and not empty in its environment, which the
+recipe runner does for every step it starts. The variable is usually exported
+in the shell or terminal session that started the run, and it used to replace
+every step's tier with nothing in the run log to say so. Each step now runs on
+the model its tier maps to. To pin one model for every step of a run, use rank
+1, `model.force` or `AMPLIHACK_FORCE_MODEL`. To change the Claude models alone,
+write `[claude.<tier>]` cells in your own
+[override file](#the-override-file). An `amplihack claude` typed in a terminal
+whose environment still has `AMPLIHACK_RECIPE_RUN_ID` set counts as a recipe
+agent step too.
 
 Rank 2 sits above rank 3, so a recipe that pins a concrete `--model` on a step
 keeps it whatever you set. If that is not what you want, use `model.force`.
@@ -169,8 +181,11 @@ Claude-compatible launch amplihack's existing chain then applies, exactly as
 for a launch that never mentioned a model: `AMPLIHACK_LITELLM_MODEL` on a
 gateway launch, else `AMPLIHACK_DEFAULT_MODEL`, else the built-in
 `claude-opus-5[1m]`, with an empty `AMPLIHACK_DEFAULT_MODEL` giving no
-`--model` at all. On Codex and Copilot CLI nothing is passed, so the CLI uses
-its own default; `AMPLIHACK_DEFAULT_MODEL` is not consulted there.
+`--model` at all. A recipe agent step skips `AMPLIHACK_DEFAULT_MODEL`, so a
+step whose tier falls back, or that declares no tier, gets the built-in
+`claude-opus-5[1m]` whatever the variable is set to, blank included. On Codex and
+Copilot CLI nothing is passed, so the CLI uses its own default;
+`AMPLIHACK_DEFAULT_MODEL` is not consulted there.
 
 The step never fails because of a fall-back, and there is no probe:
 availability is a statement in the mapping, not a question asked over the
@@ -523,13 +538,18 @@ an override file reaches a prompt or a shell body.
 
 Before tiers existed, `AMPLIHACK_DEFAULT_MODEL` chose the model for every
 Claude-compatible launch and was never read by Codex or Copilot CLI. It keeps
-that scope. Set to a non-blank value, it replaces the model a tier maps to on
-the `claude` column:
+that scope on a launch you start yourself. Set to a non-blank value, it
+replaces the model a tier maps to on the `claude` column:
 
 ```sh
-AMPLIHACK_DEFAULT_MODEL='claude-opus-5[1m]' amplihack recipe run default-workflow ...
+AMPLIHACK_DEFAULT_MODEL='claude-opus-5[1m]' amplihack claude -- --model strong
 ```
 
+- **A recipe agent step does not read it** (issue #2804). Each step of
+  `amplihack recipe run` runs on its tier's model whatever the run inherited,
+  and a step with no tier, or whose tier falls back, runs on the built-in
+  `claude-opus-5[1m]`. Use `model.force` or `AMPLIHACK_FORCE_MODEL`, below, to
+  pin every step of a run.
 - **It applies to the `claude` column only**: `amplihack claude`, `rusty`,
   `rustyclawd` and `amplifier`. A Codex or Copilot CLI launch does not read it
   and prints no line about it, so a Claude id set for Claude Code never reaches
@@ -549,7 +569,8 @@ AMPLIHACK_DEFAULT_MODEL='claude-opus-5[1m]' amplihack recipe run default-workflo
 It is not read at all while a LiteLLM gateway variable is set. To displace a
 concrete `--model` as well, use `model.force` below.
 
-With `AMPLIHACK_DEFAULT_MODEL=claude-sonnet-5-5` set, a `strong` step receives:
+With `AMPLIHACK_DEFAULT_MODEL=claude-sonnet-5-5` set, a `strong` launch that is
+not a recipe agent step receives:
 
 | Harness | `--model` | Effort argument |
 |---------|-----------|-----------------|
@@ -584,7 +605,10 @@ AMPLIHACK_FORCE_MODEL=claude-sonnet-5-5 amplihack recipe run default-workflow
 Every launch then asks for that model, on every harness, whatever tier the step
 declared, including a launch whose command line carries a concrete `--model` of
 its own. That is the difference from `AMPLIHACK_DEFAULT_MODEL`, which leaves a
-concrete id alone and applies to the `claude` column only. The tier's reasoning
+concrete id alone, applies to the `claude` column only and is not read by a
+recipe agent step. This is the setting for pinning one model across a run's
+steps, and the run summary and the record say which of the two forms set it
+(see [the record file](#the-record-file)). The tier's reasoning
 effort still applies, so on Codex a `fast` step keeps `low`, and on Claude a
 `strong` step keeps `xhigh`, while running the forced model. The value is validated exactly as an override-file model id is,
 and `amplihack config list --show-origin` names its origin. Where the command
@@ -603,6 +627,29 @@ Model tiers:
   step-04-design: strong → claude-opus-5[1m], effort xhigh
   step-05-architecture: strong → codex default model, effort high (the `codex` entry names no model)
   step-06-documentation: standard → copilot default model (no entry in the `copilot` column)
+```
+
+When a setting chose a launch's model in place of the mapping, the line says
+which one, beside the model the tier asked for. With
+`AMPLIHACK_FORCE_MODEL=claude-opus-5-5` set for a run, a `standard` step reads:
+
+```text
+  step-07-tests: standard → claude-opus-5-5 (requested: claude-sonnet-5-5; set by AMPLIHACK_FORCE_MODEL)
+```
+
+The other two forms are `set by model.force in the user config file` and, on a
+launch that is not a recipe agent step, `set by AMPLIHACK_DEFAULT_MODEL`. The
+record's `model_set_by` field records the same fact.
+
+The `set by` text appears whenever one of those three settings decided the
+model, not only when the model differs from the one the tier maps to. A setting
+that happens to be set to the tier's own model still chose it, and sent the
+run's other tiers to the same model, so the line says so. Nothing differs, so
+there is no `requested:` aside. With `AMPLIHACK_FORCE_MODEL=claude-sonnet-5-5` the
+same `standard` step reads:
+
+```text
+  step-07-tests: standard → claude-sonnet-5-5 (set by AMPLIHACK_FORCE_MODEL)
 ```
 
 The step status line and its `    Output: ` line are untouched, and the section
@@ -624,17 +671,24 @@ by sequence number, with one line saying why.
 Each launch appends one JSON line to `$AMPLIHACK_RUN_DIR/model-tiers.jsonl`:
 
 ```json
-{"v":1,"seq":3,"run_id":"20261116-052900-ab12","harness":"codex","column":"codex","tier":"strong","requested_model":null,"effective_model":null,"requested_effort":"high","effective_effort":"high","fallback":"no_model"}
+{"v":1,"seq":3,"run_id":"20261116-052900-ab12","harness":"codex","column":"codex","tier":"strong","requested_model":null,"effective_model":null,"requested_effort":"high","effective_effort":"high","fallback":"no_model","model_set_by":null}
 ```
 
-The eleven fields are the whole schema, pinned by a test: `v`, the schema
+The twelve fields are the whole schema, pinned by a test: `v`, the schema
 version; `seq`, the launch sequence within the run, from 1; `run_id`, from
 `AMPLIHACK_RUN_ID`; `harness`, the launch command; `column`, the mapping column
 used; `tier`, one of the three words or `null`; `requested_model` and
 `requested_effort`, what the mapping or an override asked for;
 `effective_model` and `effective_effort`, what reached the command line, each
-`null` when it carries none; and `fallback`, one of `no_column`, `no_mapping`,
-`no_model`, `gateway`, `local_model`, or `null`. The line above is a `strong` Codex step on
+`null` when it has none; `fallback`, one of `no_column`, `no_mapping`,
+`no_model`, `gateway`, `local_model`, or `null`; and `model_set_by`, the
+setting that chose `effective_model` in place of the mapping: `force_config`
+for `model.force` in your config file, `force_env` for `AMPLIHACK_FORCE_MODEL`,
+`default_model_env` for `AMPLIHACK_DEFAULT_MODEL` on a launch that is not a
+recipe agent step, or `null` when the mapping or no model at all decided. It is
+set whenever one of those settings chose the model, even when it is the model
+the tier maps to. A line written before the field existed reads back as
+`null`. The line above is a `strong` Codex step on
 the shipped mapping: the cell names an effort and no model, so the model falls
 back with `no_model` while the effort is passed. A launch that the contract
 gate refuses still records its effort as `null` when the version rule withholds
@@ -722,21 +776,26 @@ amplihack: model tier `strong` on `claude`: the installed Claude Code reports ve
 amplihack: model tier `strong` has no entry in the `copilot` column, so `copilot` runs on its own default model. See `amplihack config get model.tier_map` and docs/reference/model-tiers.md.
 amplihack: model tiers: step_tiers.step-99-polish: amplihack staged no recipe declaring a step with that id, so nothing is overridden and every step keeps the tier its recipe declares. Usually the id is mistyped; a recipe amplihack could not read, one larger than the size bound, and one past the candidate cap all look the same from here. See `amplihack config get model.tier_map` and docs/reference/model-tiers.md.
 amplihack: AMPLIHACK_DEFAULT_MODEL is set, so `claude` is launched with `--model claude-sonnet-5-5` in place of the model its tier maps to. Unset it to restore the mapping. See `amplihack config get model.tier_map` and docs/reference/model-tiers.md.
+amplihack: passing `--model claude-opus-5[1m]` to `claude` (from amplihack's built-in default for a recipe agent step). AMPLIHACK_DEFAULT_MODEL is not read for a recipe agent step. Set AMPLIHACK_FORCE_MODEL or model.force to pin one model for every step, or map the tier in model-tiers.toml.
 amplihack: model tier `strong` on `codex`: passing `-c model_reasoning_effort=medium`; the model stays `codex`'s own. The tier asks for `high`; the column's `max_effort` lowered it. See `amplihack config get model.tier_map` and docs/reference/model-tiers.md.
 ```
 
 One launch gets at most two lines about its tier, each naming a distinct fact,
 and names the launch rather than the step. The `[step_tiers]` lines are printed
-once per run by `amplihack recipe run`, before anything is staged. Every
-diagnostic here leaves the run going. amplihack does not verify that a mapped
+once per run by `amplihack recipe run`, before anything is staged. The
+`AMPLIHACK_DEFAULT_MODEL is set` line is printed only by a launch that is not a
+recipe agent step; a recipe agent step whose tier gives it no model prints the
+built-in default line after it instead. Every diagnostic here leaves the run
+going. amplihack does not verify that a mapped
 model is available to your account, your plan or your harness install; a
 harness that does not have it says so in its own output.
 
 Under `amplihack recipe run` the per-launch lines come from each step's child
 launch, and the pinned runner keeps an agent step's stderr only when that step
 fails. For a run whose steps succeed, the `Model tiers:` section and the record
-file are where the tier, the model, the effort and any fall-back appear; the
-record also keeps a lowered effort's `requested_effort`.
+file are where the tier, the model, the effort, any fall-back and the setting
+that chose a model appear; the record also keeps a lowered effort's
+`requested_effort`.
 
 ## Related
 

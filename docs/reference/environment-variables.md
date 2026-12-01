@@ -1311,9 +1311,14 @@ Sets the `--model` amplihack passes to Claude-compatible tools: `claude`,
 `rusty`, `rustyclawd` and `amplifier`. `amplihack copilot` and `amplihack codex`
 ignore it.
 
-A set, non-blank value also replaces the model a recipe step's tier maps to on
-the `claude` column; see rank 3 in
-[Model Tiers: Precedence](./model-tiers.md#precedence).
+A set, non-blank value also replaces the model a tier maps to on the `claude`
+column, on a launch that is not a recipe agent step; see rank 3 in
+[Model Tiers: Precedence](./model-tiers.md#precedence). A recipe agent step,
+which is a launch with `AMPLIHACK_RECIPE_RUN_ID` set as the recipe runner sets
+it, does not read this variable at all (issue #2804): a value exported in the
+shell that started `amplihack recipe run` leaves every step on its tier's model,
+and a step with no tier gets `--model claude-opus-5[1m]`. To pin one model for
+every step of a run, set `AMPLIHACK_FORCE_MODEL` or `model.force`.
 
 | `AMPLIHACK_DEFAULT_MODEL` | What amplihack adds |
 |---|---|
