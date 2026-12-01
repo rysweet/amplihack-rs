@@ -1,4 +1,4 @@
-//! Issue #3538: a plan login whose probe was refused (HTTP 429) is not
+//! Issue #3538: a plan login whose probe was rejected (HTTP 429) is not
 //! unknown when its stored reading shows a window at 100% whose stated reset
 //! is still ahead, so it no longer holds the move onto a credit login.
 //!
@@ -6,7 +6,7 @@
 //! private HOME and profile root in a temporary folder, `work` live with no
 //! room (its session full, resetting in three days), `credit` a credit login
 //! marked in `overflow=` with a usable probe, and `held` a plan login whose
-//! probe came back refused. `held`'s stored reading is written to the
+//! probe came back rejected. `held`'s stored reading is written to the
 //! profile root's own `usage.json`. The fixture's stand-in usage source runs
 //! the real decision on the fixture's synthetic clock; no real login,
 //! rotator or usage request is used.
@@ -125,7 +125,7 @@ fn stored(f: &Fleet, week: f64, week_reset: i64) {
     state.save_usage(&file).unwrap();
 }
 
-/// One cycle: `work` live with no room, `credit` usable, `held` refused.
+/// One cycle: `work` live with no room, `credit` usable, `held` rejected.
 fn cycle(f: &Fleet, s: crate::commands::profile::rotate::settings::Settings) -> CycleOutcome {
     f.mark_overflow("credit");
     let far = clock() + 3 * DAY;
@@ -141,7 +141,7 @@ fn seen() -> Seen {
 }
 
 #[test]
-fn a_refused_plan_login_whose_stored_week_is_full_does_not_hold_the_move() {
+fn a_rejected_plan_login_whose_stored_week_is_full_does_not_hold_the_move() {
     for (label, s) in BOTH {
         let f = fleet(&["held", "credit"], &[]);
         stored(&f, 100.0, clock() + 3 * DAY);
@@ -184,7 +184,7 @@ fn assert_held(f: &Fleet, label: &str, out: CycleOutcome) {
 }
 
 #[test]
-fn a_refused_plan_login_whose_stored_reading_has_room_still_holds_the_move() {
+fn a_rejected_plan_login_whose_stored_reading_has_room_still_holds_the_move() {
     for (label, s) in BOTH {
         let f = fleet(&["held", "credit"], &[]);
         stored(&f, 60.0, clock() + 3 * DAY);
@@ -194,7 +194,7 @@ fn a_refused_plan_login_whose_stored_reading_has_room_still_holds_the_move() {
 }
 
 #[test]
-fn a_refused_plan_login_with_no_stored_reading_still_holds_the_move() {
+fn a_rejected_plan_login_with_no_stored_reading_still_holds_the_move() {
     for (label, s) in BOTH {
         let f = fleet(&["held", "credit"], &[]);
         let out = cycle(&f, s());
@@ -203,7 +203,7 @@ fn a_refused_plan_login_with_no_stored_reading_still_holds_the_move() {
 }
 
 #[test]
-fn a_refused_plan_login_whose_full_week_has_reset_still_holds_the_move() {
+fn a_rejected_plan_login_whose_full_week_has_reset_still_holds_the_move() {
     for (label, s) in BOTH {
         let f = fleet(&["held", "credit"], &[]);
         stored(&f, 100.0, clock() - 60);

@@ -164,6 +164,16 @@ login the attempt ran under, before the wait is planned
 (`note_limit_block` in `crates/amplihack-cli/src/commands/profile/rotate/step_block.rs`).
 It returns nothing, so the record can never delay, refuse or end a step.
 
+Two limits write no record, each with one `note:` line on stderr and in the
+rotate log:
+
+- a limit met on a credit login, an entry of the overflow order that is not
+  an API-key profile. The rotator's own probe of that login decides whether
+  it can serve. When the settings or the profile kinds cannot be read, the
+  record is written as before;
+- a limit on one model, a message about the Fable, Opus or Sonnet
+  limit. The login can still serve every other model.
+
 ```json
 "overflow_blocked": {
   "work": { "at": 1792826100, "until": 1792843200, "reason": "spend_limit", "kind": "session_limit" }
@@ -180,6 +190,7 @@ It returns nothing, so the record can never delay, refuse or end a step.
 Rules the writer keeps:
 
 1. The ledger must already exist; a host with no rotator gains no file.
+   A credit login is then asked about, before the reset is read.
 2. The span must satisfy the ledger's rule (`until` after `at`, at most 62
    days), or nothing is written (`stated reset out of range`).
 3. A `session` record ends at most five hours after `at` and a `weekly`
@@ -202,11 +213,19 @@ the rotator reads that login after `at` and the reading shows the window has
 reset: that window resets more than five hours (session) or seven days (week)
 after `at`, and both its figure and the reading's figure for it are below
 100%. The cycle then treats the login by the ordinary rules and removes the
-record, writing one `unblock:` line in the rotate log. A `spend_limit` or
-`credit_limit` record, and one without `kind`, stands until its `until`: the
-usage probe cannot see an individual spend limit. A rotator from an older
-binary that saves the ledger drops `kind`, and the record then stands until
-its `until`. See
+record, writing one `unblock:` line in the rotate log.
+
+On a plan login, a record of any of the four kinds also ends as soon as a
+reading of that login taken after `at` shows both its session and its week
+below 100%, and the probe saw no spend limit: a plan login spends credit
+only once a window is full, so with room in both no spend limit can reject
+it. The cycle removes it with one `unblock:` line. Auto-switch applies the
+same test to the login's entry in `usage.json`, read-only, so its takeover
+check, its selection and the earliest-reset deadline below treat the record
+as ended even on a host with no running rotator; there the record stays in
+the ledger until its `until`. A record without `kind` stands until its
+`until`. A rotator from an older binary that saves the ledger drops `kind`,
+and the record then stands until its `until`. See
 [A spend limit blocks the login the step ran under](./profile-command.md#a-spend-limit-blocks-the-login-the-step-ran-under).
 
 ```
@@ -449,6 +468,10 @@ The logins whose blocks count are:
   (never an overflow or API-key profile, whose spend the overflow gate
   decides), not excluded, not holding another account's login nor leased to
   another directory, and holding its own login.
+
+A step's record on a plan login that the login's stored reading shows has
+ended ([The limit record](#the-limit-record)) is not read here: the login can
+take the step now, through the selection, so its block does not time a wait.
 
 The inherited login is never one: its own reset already times the wait. In
 the reported run the step had run on one login of 23, so the second list is

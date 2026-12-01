@@ -304,7 +304,7 @@ pub(crate) struct Limited {
     /// `rotate::step_block::note_limit_block`. `None` only when the output
     /// carried no limit message at all.
     pub(crate) block: Option<(LimitKind, Option<i64>)>,
-    /// Issue #3537: the one model whose limit the message names, such as the
+    /// Issue #3537: the one model whose limit the message states, such as the
     /// Fable limit. Such a limit writes no block on the login.
     pub(crate) model: Option<LimitModel>,
 }

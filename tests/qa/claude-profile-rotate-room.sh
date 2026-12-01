@@ -50,8 +50,11 @@
 #      limit (`kind: session_limit`), met three hours ago and stating a reset
 #      two hours ahead, and its reading shows a new session window with room.
 #      The one-shot cycle at 95/98 moves ~/.claude to login-ar and the block
-#      is gone from the ledger. The same reading with a step-written spend
-#      block (`kind: spend_limit`) moves to login-bh and keeps the block.
+#      is gone from the ledger. Issue #3537: the same reading with a
+#      step-written spend block (`kind: spend_limit`) on that plan login ends
+#      it too, since both windows are below 100%: the cycle moves to login-ar,
+#      the ledger no longer has the block and the log has one `unblock:`
+#      line.
 #
 # Needs socat and GNU `date -d` (Linux); the handler itself avoids bash 4 only
 # expansions. Runs locally and is not part of CI.
@@ -739,8 +742,9 @@ evidence '^(would (swap|stay|alert)|reject: )' <<< "$week_out"
 # reading now shows a new session window: it resets in four hours, more than
 # one window after the limit was met, and is at 88%. The block ends on that
 # reading, so the one-shot cycle moves ~/.claude to login-ar and the ledger it
-# saves no longer holds the block. With a spend block written the same way the
-# usage reading cannot end it: the cycle moves to login-bh and keeps the block.
+# saves no longer has the block. Issue #3537: a spend block written the same
+# way on this plan login ends on the same reading, because both its windows are
+# below 100%, so the cycle moves to login-ar too, with one `unblock:` line.
 now=$(date +%s)
 printf '{"five_hour":{"utilization":88,"resets_at":"%s"},"seven_day":{"utilization":20,"resets_at":"%s"}}' \
   "$(rfc3339 $((now + 4 * 3600)))" "$RESET_WEEK" > "$FX/usage/login-ar.json"
@@ -756,20 +760,21 @@ run_cli profile rotate "${DEPLOYED[@]}"
   || fail "case 12: the ledger the cycle saved still holds a block on login-ar until $(login_ar_until)"
 reset_log="$(rotate_log)"
 
-new_home spend-stands
+new_home spend-ends
 write_block login-ar 10800 7200 spend_limit spend_limit
 ledger="$ROOT/.auto-switch.d/rotate/ledger.json"
-until_before="$(login_ar_until)"
-[[ -n "$until_before" ]] || fail "case 12: the setup left no spend block on login-ar in the ledger"
+[[ -n "$(login_ar_until)" ]] || fail "case 12: the setup left no spend block on login-ar in the ledger"
 run_cli profile rotate "${DEPLOYED[@]}"
 [[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; cat "$WORK/stdout" >&2; fail "case 12: the spend-blocked cycle exited $STATUS"; }
-[[ "$(live_token)" == "qa-login-bh" ]] \
-  || { rotate_log >&2 || true; fail "case 12: ~/.claude holds $(live_token), not qa-login-bh"; }
-[[ "$(login_ar_until)" == "$until_before" ]] \
-  || fail "case 12: the ledger the cycle saved holds '$(login_ar_until)' for login-ar's spend block, not $until_before"
+[[ "$(live_token)" == "qa-login-ar" ]] \
+  || { rotate_log >&2 || true; fail "case 12: ~/.claude has $(live_token), not qa-login-ar"; }
+[[ -z "$(login_ar_until)" ]] \
+  || fail "case 12: the ledger the cycle saved still has login-ar's spend block until $(login_ar_until)"
 spend_log="$(rotate_log)"
+unblocks=$(grep -c ' unblock: ' <<< "$spend_log" || true)
+[[ "$unblocks" -eq 1 ]] || fail "case 12: the spend block's cycle wrote $unblocks unblock lines, not 1"
 write_usage login-ar 88 20
-echo "PASS: case 12: a step-written session block ends once a reading shows a new window with room; a spend block stands"
+echo "PASS: case 12: a step-written session block ends once a reading shows a new window with room, and so does a spend block on a plan login"
 evidence ' (unblock:|reject:|swap) ' <<< "$reset_log"
 evidence ' (unblock:|reject:|swap) ' <<< "$spend_log"
 

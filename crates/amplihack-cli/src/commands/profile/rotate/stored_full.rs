@@ -1,4 +1,4 @@
-//! Issue #3538: a plan login whose probe failed or was refused, and whose
+//! Issue #3538: a plan login whose probe failed or was rejected, and whose
 //! newest stored reading shows a window full with its stated reset still
 //! ahead, counts as measured and full for the overflow decision.
 //!
@@ -191,7 +191,7 @@ fn usage<'a>(
     }
 }
 
-/// Counts full each candidate in `measured` that `full` names, whose probe
+/// Counts full each candidate in `measured` that `full` lists, whose probe
 /// failed or was unknown and that `skip` (an active block, an overflow
 /// profile, the live login) does not leave out. Returns those logins.
 pub(in crate::commands::profile::rotate) fn apply(

@@ -8456,7 +8456,10 @@ first step that gives a swap ends the decision:
    `per-token` line gives the count as `N not measured`. Neither tier is used
    while any plan candidate's probe is [unknown](#rotate-unknown-readings),
    whatever its last good reading shows, or a plan profile is skipped as
-   `directory refused`. The API key waits for every unmeasured plan login.
+   `directory refused`. A plan candidate whose newest stored reading shows a
+   window full until a reset still ahead is not unknown: it is
+   [counted full](#a-rejected-plan-login-counted-full). The API key waits for
+   every unmeasured plan login.
 3. Otherwise the [no-target line](#rotate-no-target) or a stay note, or, when
    only unmeasured plan logins kept the API key out, `ALERT: API key not used
    live=<name>: no measured plan login has room, but these were not measured
@@ -8640,6 +8643,7 @@ overflow:
 | A plan login, the live one included, has room below 100% on both windows | No overflow. The [plan-room swap](#rotate-plan-room-swap) moves to the first-ranked target, or the cycle stays with a stay note or the [no-target line](#rotate-no-target) when no login qualifies or the only candidates are above `--target-week-max`. Neither credits nor the API key are used while a plan login has room. |
 | A plan candidate's probe in this cycle was [unknown](#rotate-unknown-readings) (rate-limited, failed in transport, identity unavailable, timed out, still running, or `claude` could not be started, written to, read or waited for, or the profile directory was refused just before the spawn), whatever its last good reading shows | As without overflow: the ALERT, or the swap onto the plan candidate that qualifies. That login might have capacity, so such a probe never moves work onto credits or the API key, with or without a last good reading. It is probed again on the next cycle. The [plan-room swap](#rotate-plan-room-swap) is not held when the live login has no room: it costs nothing. |
 | A plan candidate's probe was unknown, and its last good reading shows room | The same as the row above, with a second reason: the login counts as a plan login with room. The [plan-room swap](#rotate-plan-room-swap) can rank it, but swaps to it only after a fresh reading confirms it. |
+| A plan candidate's probe failed or was unknown, it has no active block, and its newest [stored reading](#a-rejected-plan-login-counted-full) shows its session or its all-models week at 100% or more with a stated reset still ahead | The login counts as measured and full: it does not hold a credit tier or the API-key tier, and its stated reset counts towards the [earliest plan reset](#earliest-plan-reset). The `per-token` line, and an `API key not used` or `overflow marked but held` ALERT, end with `; counted full from a stored reading: <names>`. |
 | A plan profile is skipped as [`directory refused`](#rotate-candidates) | As without overflow. Its login cannot be checked and might have capacity. The skip, and so the hold, comes back on every cycle until the directory is fixed. |
 | An [unmeasured plan login](#rotate-plan-room-swap), and the only usable overflow profile is the API key | No move onto the key. `ALERT: API key not used` names the logins. |
 | No plan login has room, `earliest plan reset - now > overflow-wait`, and an overflow candidate is eligible | Swap to the first eligible one by tier, `reason=overflow-in`: credit tiers 1 to 9, then the marked API-key profile at tier 10 if its [login check](#api-key-login-check) passes. The `--hold` does not apply. |
@@ -8680,6 +8684,30 @@ directory refused`) in the cycle and blocks the move in the same way.
 directory is refused. An overflow profile skipped as `directory refused`
 blocks nothing, and an excluded profile is skipped as `excluded` whatever
 its directory.
+
+##### A rejected plan login counted full
+
+A plan login whose probe failed or was rejected, for example with HTTP 429,
+might have capacity, so it holds the move onto credits. It does not when its
+newest stored reading shows that it has none. The stored readings are the
+ones the rotator already keeps: the reading this watch last took of the
+login, the login's newest point in the usage history, and its entry in
+`usage.json`, which Claude's status line and `profile usage` record. Only
+the newest of them counts, by when it was observed. It counts the login full
+when its session or its all-models week is at 100% or more and the reset it
+states for that window is later than the cycle's clock. The usage history
+states no session reset, so only its week can count, and in a usage-limit
+failure only the week counts, because its five-hour window was set from a
+step's message. A model's own week does not count. No age limit applies:
+use only rises within a window until it resets, so the stated reset bounds
+the reading.
+
+A login counted full is decided on as one with no room, with the stored
+windows, so its reset still enters the overflow gate. Nothing is written back
+to the history, the capacity file or the ledger, and the next cycle probes
+the login again. A login with no stored reading, one whose newest stored
+reading shows both windows below 100%, and one whose full window's reset has
+passed or is not stated stay unknown and hold the move.
 
 An unknown plan probe stops only a move from a plan login onto an overflow
 profile. It does not stop these moves:
@@ -8806,12 +8834,12 @@ that profile:
 3. A blocked profile is not an overflow candidate. If it was live, the
    cycle moves away as in the table above.
 
-The individual spend limit on a credit login is seen in two other ways. A
-failed agent step writes a block for the login it ran under, as described
-above. And a live credit-backed overflow profile whose session window reads
+The individual spend limit on a credit login is seen in one other way. A
+live credit-backed overflow profile whose session window reads
 100% or more, while no plan login is eligible, is blocked by the cycle that
 reads it, in the same ledger, with the same `spend_limit` reason, and moved
-away in that cycle. That block ends at the session window's stated reset,
+away in that cycle. A failed agent step writes no block on a credit login;
+see [A spend limit blocks the login the step ran under](#a-spend-limit-blocks-the-login-the-step-ran-under). That block ends at the session window's stated reset,
 or five hours after it is recorded if that comes first or no reset is
 stated, and its ALERT is
 `ALERT: overflow profile <name> is at 100% of its session window; blocked until <time>`.
@@ -8878,7 +8906,21 @@ rotator would read such a login as having room while every step on it fails.
 The step that meets the limit therefore records it. The same record is
 written for every limit a step meets (session,
 weekly, spend and credits), by one function, `note_limit_block`; see
-[Usage-limit waits](./usage-limit-waits.md#the-limit-record). The `reason` is
+[Usage-limit waits](./usage-limit-waits.md#the-limit-record). Two limits
+write no record:
+
+- A limit met on a credit login, a profile in the
+  [overflow order](#overflow-commands) that is not an API-key profile. The
+  rotator's own probe of that login already blocks it on a `spend_limit`
+  reading, and a full window is its normal state while it serves overflow,
+  so whether it can serve is the probe's to decide. An API-key profile keeps
+  its block, even when `overflow=` marks it. When the settings or the profile
+  kinds cannot be read, the block is written.
+- A limit on one model: a message about the Fable, Opus or Sonnet
+  limit, such as `You've hit your org's monthly spend limit … your Fable
+  limit resets Dec 6, 5pm (UTC)`. The login can still serve every other
+  model. A login whose own week for one model is full is still read as such
+  by the cycle's figures. The `reason` is
 `spend_limit` for every kind, because a rotator from an older binary refuses a
 whole ledger whose entry has another reason. The kind of limit is stated in a
 separate `kind` field (`session_limit`, `week_limit`, `spend_limit` or
@@ -8909,6 +8951,8 @@ differently. The record is made once per message, before the wait is planned.
 
 | Situation | What the step does |
 |-----------|--------------------|
+| The login is a credit login | Writes nothing and prints `note: login <name> <kind> not blocked (credit login; its own probe decides)` on stderr and in the rotate log. This is asked before the reset, so a message with no stated reset gives this line too. |
+| The message is about one model's limit | Writes nothing and prints `note: login <name> <model> limit not blocked (one model's limit)`, where `<model>` is `Fable`, `Opus` or `Sonnet`. |
 | The message states a reset ahead of now and no more than 62 days away | Writes the block, prints `ALERT: login <name> hit its <kind>; blocked until <time>` on stderr and in the rotate log once, and plans the wait. `<kind>` is `session limit`, `weekly limit`, `spend limit` or `credit limit`; the spend-limit line is the one 1.2.193 wrote. |
 | The login already has an active block | Writes nothing and prints no second ALERT; the existing `until` is not extended. |
 | The message states no reset | A spend limit is recorded until the rotator's own spend reset (00:00 UTC on the 1st of the next month). A session, weekly or credits limit writes nothing and prints one line with the fixed reason `no stated reset`. The wait is a [login-change wait](#login-change-wait) for a spend limit and a [capacity wait](#capacity-wait) for the others. |
@@ -8926,7 +8970,9 @@ A rotate cycle applies each waiting hand-off after the ledger has loaded and
 before it reads the logins, so the same cycle reads the login as blocked. It
 prunes expired blocks at the cycle's time, keeps an active block as it is,
 and drops a hand-off whose end has passed, whose span is outside the rule or
-that would exceed 256 blocks, with the `not blocked` line. A file in the
+that would exceed 256 blocks, with the `not blocked` line. A hand-off for a
+credit login, which an earlier binary may have written, is removed with the
+credit-login line and never applied. A file in the
 folder that is not a readable hand-off of this user's is removed, without
 following a symlink. While the ledger cannot be read, hand-offs stay in the
 folder. `profile switch` does not apply them. The ALERT lines carry the profile
@@ -8942,7 +8988,8 @@ While the block is recorded:
   ALERT follows.
 - `profile switch`, auto-switch and the wake condition of a
   [capacity wait](#capacity-wait) do not choose it, so a waiting step resumes
-  on another login.
+  on another login. Auto-switch reads a plan login's step block as ended once
+  the login's stored reading shows room, as described below.
 - [`rotate status`](#rotate-status) and [`profile usage`](#marks) show it as
   `blocked until <time>`, in one line of the existing output.
 
@@ -8971,11 +9018,10 @@ the rotate log gets one line:
 A reading that does not count: one taken at or before `at`, a failed or
 unknown probe, a last good reading standing in for one, and a reading that
 shows the old window or a full new one. A `spend_limit` or `credit_limit`
-block, a block with no `kind` (every block written before this field, and
-every block the rotator writes itself) and a block of a kind the binary does
-not know are never ended by this rule, because the usage probe cannot see an
-individual spend limit; the rule for overflow profiles below is the one
-exception. A session block ends whatever the week reading shows;
+block is not ended by this rule, which reads one window's reset; the two
+rules below end it. A block with no `kind` (every block written before this
+field, and every block the rotator writes itself) and a block of a kind the
+binary does not know are never ended by a reading. A session block ends whatever the week reading shows;
 the ordinary week rules then decide whether the login is a target. No timer
 or retry is involved: the block ends on the cycle that reads the evidence.
 
@@ -8999,13 +9045,46 @@ and logs it as for a session or week block above, with this line:
 2026-11-30T14:15:37Z unblock: block on login-c ended; a later reading of it shows room
 ```
 
-A plan login's `spend_limit` or `credit_limit` block is not ended by a reading,
-for the reason above.
+A block a step wrote on a plan login, of any of the four kinds, ends as soon
+as a reading of that login, taken after the block's `at`, shows both its
+session and its week below 100%, in the window figures and in the reading's
+own figures, and the probe saw no spend limit. A plan login spends credit
+only once one of its windows is full, so while both have room no spend
+limit can reject it. A reading taken at or before `at`, a failed or unknown
+probe, a last good reading standing in for one, a reading with either window
+at 100% and a probe that saw a spend limit keep the block. No live-login
+condition applies, so the block can end while that login is live. The
+rules run in the order above, and a block one rule has ended is not read by
+the next, so each block ended gets one line:
+
+```
+2026-12-01T05:20:11Z unblock: step block on plan login login-b ended; a later reading shows both windows below 100%
+```
+
+Auto-switch applies the same test where it reads blocks: the
+[takeover check](#capacity-wait), the selection's list of blocked profiles,
+and the earliest block end that times a step's wait. It reads the login's
+entry in `usage.json`, which Claude's status line and `profile usage`
+record. The entry ends the block for auto-switch's own decision when its
+source is the status line or a direct read (a usage-limit failure never
+counts), it was observed after the block's `at` and not after the present
+time, and both its five-hour and its seven-day windows are present and
+below 100%. The week is the larger of the seven-day window and any model's
+week whose reset is still ahead, as the cycle reads a week. Auto-switch
+writes nothing: it does not change the ledger and logs no line. Where a
+rotator runs, its next cycle removes the block with the line above. On a
+host with no running rotator, the block stays in the ledger, and in
+`profile status` and `profile overflow list`, until its `until`, while
+auto-switch, its selection and the step's wait planning already treat it
+as ended. A settings file, ledger or `usage.json` that cannot be read leaves
+every block standing.
 
 Limitations: the [`no-capacity` ALERT's](#rotate-cycle) list of logins does
 not name a login that only a step has blocked. A rotator from an older
 amplihack binary that saves the ledger drops `kind`, and the block then stands
-until its `until`, as it did before.
+until its `until`, as it did before. A step block that an older binary wrote
+on a credit login is left to the overflow-profile rule above, to its
+`until`, and to `profile overflow clear`.
 
 #### Stopping credit use
 
@@ -11003,7 +11082,7 @@ run and prints their `reread:` lines; see
 |---------|---------|
 | `cycle live=<name\|-> <name>:s=<n>%,w=<n>% ...` | One per cycle: every measured profile, live first, then by name. Percentages are rounded down and come from the windows read. The line is written after the [live reading freshness](#freshest-live-reading) step, so the live entry shows the figures the cycle decided on, and carries `,cached=<n>s` (whole seconds) when those figures were read before this cycle's measurement began, for example `work:s=5%,w=95%,cached=612s`. Candidate entries show their figures as measured when the probe succeeds. An exhausted profile (`session_exhausted` or `weekly_exhausted`) shows the figures read, with the window that ran out never below `100%`, for example `team:s=100%,w=55%` or `team:s=30%,w=100%`; see [Exhausted figures](#rotate-exhausted-figures). `w=?` means no weekly window was read. A profile whose probe did not read it shows `<name>:unknown, <label>` when the cause is one of the [labelled kinds](#rotate-unknown-readings) (`HTTP 429`, `transport`, `timeout`, `still running`, `probe error`; a login whose identity could not be read is not probed, so it is not on this line and is counted in the [no-target line](#rotate-no-target)), and `<name>:failed` for every other cause, never a percentage: its usage is unknown, and it is probed again on the next cycle. For a labelled failure, a last good reading up to 300 seconds old adds its figures and age, for example `login-al:unknown, HTTP 429, last s=78%,w=92%,cached=41s`. A profile whose read had not finished when the cycle stopped waiting shows `<name>:unknown, still running`; its result is used by the next cycle. `spend_limit`, `not_logged_in` and `unparsed` without a failure label also show `<name>:failed`. A measured profile that the [target rule](#rotate-target-choice) leaves out carries its reason after its figures: `above ceiling <n>%` when its week is above `--target-week-max`, or `blocked until <YYYY-MM-DDTHH:MMZ> (<kind>)` while it has a recorded block, where `<kind>` is the block's fixed label (`spend limit`, `session limit`, `week limit`, `credit limit`, `API key exhausted`, `API key revoked`, `API key rate limited`, or `a recorded limit` for any other recorded kind), for example `y:s=10%,w=40% blocked until 2026-11-26T00:00Z (week limit)`. A profile with [no session limit](#no-session-limit) shows `s=0%`. A skipped profile is not listed. A live profile in the auto-switch `exclude` list shows `<name>:excluded (not probed)`; see [Rotate excluded live profile](#rotate-excluded-live-profile). A login no profile owns is shown as `-`. An API-key profile is never probed. A marked one shows as `<name>:per-token`, live or not. An unmarked one is listed, as `<name>:per-token`, only while it is live; otherwise it is not listed. |
 | `swap <from>-><to> live s=<n>% w=<n>% target s=<n>% w=<n>% reason=threshold\|projected\|upgrade\|failed-probe\|plan-room\|overflow-in\|overflow-out` | A completed swap. The readings are formatted as in the `cycle` line, with a space in place of the comma, so an exhausted target can show `target s=100% w=55%`. The live figures carry ` cached=<n>s` under the same rule as the `cycle` line, for example `live s=5% w=95% cached=612s`; the target figures never do. For an adopted login, `<from>` is the new profile's name. A failed live probe shows `live failed`, one still running shows `live unknown, still running`, and an excluded live profile shows `live excluded (not probed)`. `reason=failed-probe` is a swap made after three consecutive failed live probes; see [Failed live probes](#rotate-failed-live-probes). `reason=projected` is a swap made because the live login's [projected session use](#projected-swap) reached `--session-at`, or because its last known reading was near `--session-at` when the live read failed or was stale and the stale reading would not itself have needed a swap (see [Failed or stale reading near the threshold](#failed-or-stale-reading-near-the-threshold)); the `live` figures are those the cycle decided on, as described in [Freshest live reading](#freshest-live-reading). A cycle that decides on a held reading at or above `--session-at` needs a swap on the reading itself, so it is labelled `reason=threshold`, not `reason=projected`. `reason=threshold` means the target is below both `--session-at` and `--week-at`; `reason=plan-room` is a [plan-room swap](#rotate-plan-room-swap), onto a target that has room but is at or above one of them. A `swap` line reports an `unconfirmed` suffix when blocked-login recovery used a recent reading; see [Rotate confirmation](#rotate-confirmation). `overflow-in` and `overflow-out` are swaps onto and off an [overflow](#rotate-overflow) profile. |
-| `per-token <name>: no measured plan login below 100%, 0 not measured; <gate>; marked overflow tier <N>; <check>` | Written before the `swap` line of every move onto a per-token profile, credit or API key, by the rotator or by auto-switch. Auto-switch writes it before it swaps a session's login or starts a launch or a rerun on the profile, also prints it on stderr, and ends the line with `; auto-switch from <profile>`; the rotate log is created if no rotator has run. `<gate>` is `earliest reset <time> beyond overflow_wait`, with `--overflow-unknown-reset 1` `reset unknown`, or `leaving the API key, credits cost less` for a move off the API key, which passes no gate. `<N>` is the profile's [tier](#overflow-tiers), `10` for an API-key profile. `<check>` is `login check passed (<detail>)` for an API-key profile, with `<detail>` from [API-key login check](#api-key-login-check), or `probe ok, no spend limit` for a credit profile the rotator probed. Auto-switch runs no probe, so for a credit profile `<check>` is `no spend block`. The line never holds a key value. |
+| `per-token <name>: no measured plan login below 100%, 0 not measured; <gate>; marked overflow tier <N>; <check>` | Written before the `swap` line of every move onto a per-token profile, credit or API key, by the rotator or by auto-switch. Auto-switch writes it before it swaps a session's login or starts a launch or a rerun on the profile, also prints it on stderr, and ends the line with `; auto-switch from <profile>`; the rotate log is created if no rotator has run. `<gate>` is `earliest reset <time> beyond overflow_wait`, with `--overflow-unknown-reset 1` `reset unknown`, or `leaving the API key, credits cost less` for a move off the API key, which passes no gate. `<N>` is the profile's [tier](#overflow-tiers), `10` for an API-key profile. `<check>` is `login check passed (<detail>)` for an API-key profile, with `<detail>` from [API-key login check](#api-key-login-check), or `probe ok, no spend limit` for a credit profile the rotator probed. Auto-switch runs no probe, so for a credit profile `<check>` is `no spend block`. When the rotator [counted a plan login full](#a-rejected-plan-login-counted-full) from a stored reading, its line ends with `; counted full from a stored reading: <names>`, and so do its `API key not used` and `overflow marked but held` ALERTs. The line never holds a key value. |
 | `key_check_refused <name>: <reason>` | The [API-key login check](#api-key-login-check) failed for the target `<name>`; no swap was made. |
 | `ALERT: home_key (<detail>): <effect>` | A key is in `~/.claude.json` or `~/.claude/settings.json` while a plan login is live, so sessions bill per token. Written once, and again if the setting changes; see [API-key login check](#api-key-login-check). The cycle carries on. |
 | `auto-switch: profile <name> was passed over: it has no login file and the macOS Keychain could not be read (<cause>)` | macOS only. This cycle's [capacity file](#capacity-writers) write left overflow profile `<name>` out because its [Keychain could not be read](#keychain-unreadable). Written once while that lasts, and again when the Keychain is unreadable again after a cycle in which it answered, or after the rotator restarts. An excluded profile gets no line. The cycle goes on. |
@@ -11029,6 +11108,9 @@ run and prints their `reread:` lines; see
 | `reject: <name> blocked until <utc_minute> (<kind>)` | A plan login with a standing block, ruled out of the target choice. One line per blocked login in each cycle whose decision looks for a target; no read, so it does not use the target confirmation probe. See [Block reject lines](#block-reject-lines). |
 | `reject: <name> reading <n>s older than one already held` | A confirming read was older than the newest reading held for the login, so it was not used. No swap is made on this confirmation. |
 | `unblock: <name> <kind> block ended; a later reading shows its window has reset` | A session or weekly block a step wrote ended because a reading taken after it shows that window has reset. Written once, by the cycle that removes the entry. See [A spend limit blocks the login the step ran under](#a-spend-limit-blocks-the-login-the-step-ran-under). |
+| `unblock: step block on plan login <name> ended; a later reading shows both windows below 100%` | A block a step wrote on a plan login, of any kind, ended because a reading taken after it shows both windows below 100%. Written once, by the cycle that removes the entry. Auto-switch writes no line for the same reading. See [A spend limit blocks the login the step ran under](#a-spend-limit-blocks-the-login-the-step-ran-under). |
+| `note: login <name> <kind> not blocked (credit login; its own probe decides)` | A step met a limit on a credit login, or the rotator found a hand-off for one. No block is written. Also printed on the step's stderr. |
+| `note: login <name> <model> limit not blocked (one model's limit)` | A step met a limit on one model (`Fable`, `Opus` or `Sonnet`). No block is written. Also printed on the step's stderr. |
 | `ALERT: live profile <name> is excluded; no eligible candidate` | ALERT `excluded-live`: the live profile is in the auto-switch `exclude` list and no move off it is possible. The login stays in `~/.claude`, unprobed and unrefreshed. Written once per key. See [Rotate excluded live profile](#rotate-excluded-live-profile). |
 | `note: live profile <name> is excluded; moving off it` | Written before the `swap` line of a move off an excluded live profile. |
 | `refresh: live profile <name> is excluded; token not refreshed` | The [expired-login refresh](#an-expired-live-login) was skipped because a rule under [Local proof of an excluded live login](#local-proof-of-an-excluded-live-login) named `<name>` as the live profile. |

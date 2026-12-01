@@ -129,7 +129,7 @@ fn a_handed_on_block_for_a_credit_login_is_not_applied() {
 
 // --- (e) and (f) A plan login -------------------------------------------------------------
 
-/// The 30 November message, a spend limit that names the Fable limit.
+/// The 30 November message, a spend limit that states the Fable limit.
 const FABLE: &str = "You\u{2019}ve hit your org\u{2019}s monthly spend limit \u{b7} 5 of 5 used \u{b7} your Fable limit resets Dec 6, 5pm (UTC). Switch to another model to continue.";
 
 #[test]

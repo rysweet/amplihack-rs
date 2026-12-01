@@ -56,7 +56,7 @@
 //! a reading of that login taken after the block's `at` shows both windows
 //! below 100%, by the same test ([`room_seen`], [`plan_room`]). A plan login
 //! spends credit only once a window is full (#3504), so while both windows
-//! have room no spend limit can refuse it. A reading with a full window, a
+//! have room no spend limit can reject it. A reading with a full window, a
 //! reading taken at or before `at`, a failed probe, a last good reading
 //! standing in for one and a probe that saw a spend limit keep the block.
 //! No live-login condition applies, so the block may end while that login is

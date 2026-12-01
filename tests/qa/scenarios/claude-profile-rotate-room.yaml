@@ -37,9 +37,10 @@ description: >
   over for login-ar, with one "(week limit)" reject line; and a step-written
   session block (issue #3505) on login-ar, met three hours earlier, whose
   reading shows a new session window with room: the one-shot cycle at 95/98
-  moves to login-ar and the block is gone from the ledger, while a spend block
-  written the same way, with the same reading, stands and the cycle moves to
-  login-bh.
+  moves to login-ar and the block is gone from the ledger, and (issue #3537)
+  a spend block written the same way on that plan login, with the same
+  reading, ends too: the cycle moves to login-ar, the block is gone and the
+  log has one "unblock:" line.
   Needs socat; runs locally and is not part of CI.
 version: "1.0"
 environment:

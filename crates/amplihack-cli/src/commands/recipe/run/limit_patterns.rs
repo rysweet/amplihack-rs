@@ -387,10 +387,10 @@ pub(crate) fn limit_message(stderr: &[u8], stdout: &[u8], now: i64) -> Option<Li
     })
 }
 
-/// One model whose own limit a Claude message names (issue #3537): the
+/// One model whose own limit a Claude message states (issue #3537): the
 /// per-model names in Claude Code's limit table (see [`CLAUDE`]). A closed
 /// set read from the message's words and never a copy of them, so the line
-/// that names the model takes its fixed noun from here.
+/// that states the model takes its fixed noun from here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LimitModel {
     Fable,

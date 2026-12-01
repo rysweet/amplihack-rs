@@ -190,7 +190,7 @@ pub fn note_limit_block(
 
 /// Issue #3537: a limit a step met on one model, `model`, such as the Fable
 /// limit. It writes no block: the login can still serve every other model.
-/// One line on stderr and in the rotate log names the model, and a host with
+/// One line on stderr and in the rotate log states the model, and a host with
 /// no rotate ledger says nothing, as [`note_limit_block`] does.
 pub fn note_model_limit(root: &Path, login: &ProfileName, at: i64, model: LimitModel) {
     let rs = RotateState::new(root);

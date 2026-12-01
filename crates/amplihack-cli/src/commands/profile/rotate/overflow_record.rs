@@ -163,7 +163,7 @@ pub fn refuse_key(out: &mut Sink, l: &mut RotateLedger, to: &ProfileName, why: &
 /// profile is `Tag::Out` and still bills per token. Nothing for any other
 /// move. The tuple is the earliest plan reset, how many plan logins the
 /// cycle could not measure, and the plan logins a stored reading counted
-/// full (issue #3538), which the line names.
+/// full (issue #3538), which the line lists.
 pub fn note_per_token(
     out: &mut Sink,
     snap: &Snap,

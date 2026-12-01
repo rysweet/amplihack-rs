@@ -52,10 +52,10 @@
 //!   ALERT. Credit tiers do not wait for a busy login or a probe that read
 //!   a state such as `not_logged_in`: they have a spend limit and a marked
 //!   account behind them, and the `per-token` line gives the count. Credit
-//!   tiers do wait, off a plan login, for a probe that is
-//!   [`Measured::unknown`] and for a plan profile skipped as
-//!   `directory refused` (issue #1698): that login might have capacity. An
-//!   excluded login is the operator's choice and counts as neither.
+//!   tiers do wait, off a plan login, for a [`Measured::unknown`] probe (not
+//!   one counted full from a stored reading, #3538, `stored_full`) and for a
+//!   plan profile skipped as `directory refused` (#1698): that login might
+//!   have capacity. An excluded login is the operator's choice: neither.
 //! - A key in the `$HOME` files can make the live reading `Failed`
 //!   (`key_check` says which), and then the per-token tier is not tried off
 //!   a plan login. Nothing is lost: Claude is already using that key, a
