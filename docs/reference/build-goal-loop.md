@@ -112,7 +112,7 @@ Four more fields record whether the build delivered. See
 
 | Field | Value |
 | --- | --- |
-| `delivered` | `true` when a pull request that counts was found: one that is open, draft or merged, or a closed one this run recorded itself or the loop ended `closed` on (see [A build that delivered nothing](#a-build-that-delivered-nothing)), or when the run allows a no-op and the worktree holds no change and no unpushed commit. `false` otherwise, including when the only pull request found is a closed one found by branch or context, and when the run recorded no pull request of its own (no `pr.json`) and the lookup by branch failed or the repository is unknown; `errors` then holds the failed lookup. `null` only when a pull request found by branch or context has a state that could not be read, so the report cannot tell whether it counts |
+| `delivered` | `true` when a pull request that counts was found: one that is open, draft or merged, or a closed one this run recorded itself or the loop ended `closed` on (see [A build that delivered nothing](#a-build-that-delivered-nothing)), or when the run allows a no-op, the worktree holds no change and no unpushed commit, and the build made no commit (HEAD is still the head recorded when the loop started). `false` otherwise, including when the only pull request found is a closed one found by branch or context, and when the run recorded no pull request of its own (no `pr.json`) and the lookup by branch failed or the repository is unknown; `errors` then holds the failed lookup. `null` only when a pull request found by branch or context has a state that could not be read, so the report cannot tell whether it counts |
 | `allow_no_op` | `true` when the run's `allow_no_op` setting is `true`, `1` or `yes` |
 | `last_turn` | `{number, outcome, class, detail, retryable}` from the newest turn's `result.json`, or `null` when no turn left one. `class`, `detail` and `retryable` are the runner's failure marker for a failed turn, kept when the same turn then waits for the owner or hands off, and `null` for a turn that did not fail |
 | `undelivered` | Present when `delivered` is `false` or `null`: `branch`, `worktree` and `base` from the state folder's `identity.json`, `unpushed_commits` (a list of `{sha, subject}`), and `staged`, `unstaged` and `untracked` (lists of paths) |
@@ -541,9 +541,15 @@ to an `auto-drive-to-merge` run.
 ## A build that delivered nothing
 
 A build delivers when its report finds a pull request that counts, or when
-the run's settings allow a no-op and the worktree holds no staged, unstaged or
-untracked file and no unpushed commit. A build that does neither has delivered
-nothing, whatever the loop's end, the summary or any later step says.
+the run's settings allow a no-op, the worktree holds no staged, unstaged or
+untracked file and no unpushed commit, and the build made no commit: HEAD is
+still the head that `identity.json` recorded when the loop started. A build
+that committed and pushed but opened no pull request is therefore not a
+no-op: nothing is left unpushed, but nobody will review the work. A commit the
+branch held before the run does not count against it. When no start head was
+recorded, HEAD must hold no commit beyond `origin/<base>`; when that cannot be
+read either, the no-op is not confirmed and `errors` says so. A build that does neither has delivered nothing, whatever
+the loop's end, the summary or any later step says.
 
 | Pull request the report finds | Counts as delivery |
 | --- | --- |

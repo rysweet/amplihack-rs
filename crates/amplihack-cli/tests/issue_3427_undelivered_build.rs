@@ -59,6 +59,17 @@ const NOTHING_TO_DO: &str = r#"
 echo '{"action":"ready","args":{"text":"Nothing needed changing."},"outcomes":[],"why":"The task needs no change."}'
 "#;
 
+/// The agent commits a change, pushes its branch, opens no pull request and
+/// ends the build as though nothing needed changing.
+const COMMIT_PUSH_AND_CALL_IT_A_NO_OP: &str = r#"
+wt="$(jq -r '.goal.run.worktree.path // empty' "$TURN/reading.json")"
+cd "$wt" || exit 1
+printf 'line four\n' >> widget.txt
+git commit -qam "pushed with no pull request" || exit 1
+git push -q origin HEAD >&2 || exit 1
+echo '{"action":"ready","args":{"text":"Nothing needed changing."},"outcomes":[],"why":"The task needs no change."}'
+"#;
+
 struct Ended {
     h: Harness,
     out: Output,
@@ -390,6 +401,26 @@ fn an_allowed_no_op_that_changed_nothing_ends_the_run_successful() {
         !e.h.calls().iter().any(|c| c.starts_with("pr create")),
         "{:?}",
         e.h.calls()
+    );
+}
+
+#[test]
+fn an_allowed_no_op_that_pushed_a_commit_without_a_pull_request_ends_the_run_failed() {
+    let h = prepare(ORIGIN);
+    h.policy(COMMIT_PUSH_AND_CALL_IT_A_NO_OP);
+    let e = build(h, "default-workflow", &["allow_no_op=true"]);
+    assert_failed(&e);
+    assert_eq!(e.build_report["delivered"], false, "{}", e.build_report);
+    assert_eq!(e.build_report["allow_no_op"], true, "{}", e.build_report);
+    // The commit is on the remote, so nothing is listed as unpushed; the run
+    // fails because the build committed and no pull request carries it.
+    let undelivered = &e.report["undelivered"];
+    assert_eq!(undelivered["branch"], PR_BRANCH, "{undelivered}");
+    assert_eq!(undelivered["unpushed_commits"], json!([]), "{undelivered}");
+    let wt = worktree_of(&e);
+    assert_eq!(
+        git(&wt, &["log", "-1", "--format=%s"]).trim(),
+        "pushed with no pull request"
     );
 }
 

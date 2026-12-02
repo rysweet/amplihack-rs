@@ -2,7 +2,8 @@
 //! under `step-recovery run`. A build that delivered nothing makes that
 //! process exit non-zero. The step's body reports it (exit 0 and a
 //! `build_delivery=undelivered` line) so that step-recovery does not count it
-//! as a failed attempt and start another build. Any other failure keeps its
+//! as a failed attempt and start another build. The build's stderr passes
+//! through whole; the body keeps only its log pointer lines to read. Any other failure keeps its
 //! exit status, and a stopped build is still passed on as a signal.
 //!
 //! The body is taken from the recipe and run by bash with a stand-in
@@ -92,6 +93,7 @@ fn an_undelivered_build_is_reported_and_not_counted_as_a_failed_attempt() {
     let (out, ran) = run_body(
         &[
             early_pointer(),
+            "a line of the build's own log".to_string(),
             final_pointer(
                 "failure",
                 ",\"delivery\":\"undelivered\",\"reason\":\"no pull request\"",
@@ -113,11 +115,11 @@ fn an_undelivered_build_is_reported_and_not_counted_as_a_failed_attempt() {
         !stdout.contains("step_recovery"),
         "step-03 must still run: {stdout}"
     );
-    // stderr still reaches the caller.
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("\"delivery\":\"undelivered\""),
-        "{out:?}"
-    );
+    // stderr still reaches the caller whole: only the copy the body reads
+    // is filtered down to the log pointer lines.
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("\"delivery\":\"undelivered\""), "{out:?}");
+    assert!(stderr.contains("a line of the build's own log"), "{out:?}");
 }
 
 #[test]

@@ -109,7 +109,8 @@ steps:
       # #3427: an undelivered build exits non-zero. It is an outcome to report,
       # not a failed attempt, so it ends this body with exit 0 and a
       # build_delivery line for step-03 rather than starting another build.
-      # stderr is copied to a file only to read the final log pointer.
+      # stderr passes through unchanged; only its log pointer lines are kept
+      # in a file, to read the final one.
       ERRLOG="$(mktemp)" || { echo "ERROR: cannot create a temporary file" >&2; exit 1; }
       trap 'rm -f -- "$ERRLOG"' EXIT
       exec 3>&1
@@ -120,7 +121,7 @@ steps:
         -c "repo_path=${RECIPE_VAR_repo_path:-.}" -c "branch_prefix=${RECIPE_VAR_branch_prefix:-feat}" \
         -c "existing_branch=${BRANCH}" -c "step_recovery_dir=${RECIPE_VAR_step_recovery_dir:-}" \
         -c no_merge=true -c should_merge=false -c finalization_handoff=true \
-        2>&1 >&3 3>&- | tee -- "$ERRLOG" >&2
+        2>&1 >&3 3>&- | tee -- >(cat >&2) | { grep -a '^amplihack\.recipe\.log_pointer ' > "$ERRLOG" || :; }
       RC="${PIPESTATUS[0]}"
       exec 3>&-
       [ "$RC" -eq 0 ] && exit 0

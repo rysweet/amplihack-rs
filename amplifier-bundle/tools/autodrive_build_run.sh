@@ -306,6 +306,29 @@ undelivered_json() {
       unpushed_commits:$c, staged:$s, unstaged:$u, untracked:$t}')"
 }
 
+# no_commit_since_start <worktree> <start head> <base>: succeeds only when the
+# build made no commit. An allowed no-op must change nothing, and a commit the
+# build pushed with no pull request is undelivered work, not a no-op, though
+# nothing is left unpushed (#3427). HEAD is compared with the head recorded
+# when the loop's state was set up (identity.json `head`), so a commit the
+# branch held before the run does not count against it. Without a recorded
+# head, HEAD must hold no commit beyond origin/<base>. When neither can be
+# read the no-op is not confirmed and the reason is kept in `errors`.
+no_commit_since_start() {
+  local wt="$1" start="$2" base="$3" h n
+  if [ -n "$start" ]; then
+    h="$(git -C "$wt" rev-parse --verify -q 'HEAD^{commit}' 2>/dev/null)" \
+      || { addr "the no-op cannot be confirmed: HEAD cannot be read in ${wt}"; return 1; }
+    [ "$h" = "$start" ]; return
+  fi
+  if [ -z "$base" ] || ! git -C "$wt" rev-parse --verify -q "refs/remotes/origin/$base" >/dev/null 2>&1; then
+    addr "the no-op cannot be confirmed: no start head was recorded and origin/${base:-?} cannot be read in ${wt}"; return 1
+  fi
+  n="$(git -C "$wt" rev-list --count "refs/remotes/origin/$base..HEAD" -- 2>/dev/null)" \
+    || { addr "git rev-list origin/${base}..HEAD failed in ${wt}"; return 1; }
+  [ "$n" = 0 ]
+}
+
 do_report() {
   local STATE="${1%/}" end="none" detail="" turn=null errs='[]' n="" how="" v rc url="" pstate="" draft=null ts success outcomes delivered=null allow=false last undel=null counts
   case "$STATE" in /*) ;; *) echo "usage: autodrive_build_run.sh report <absolute state folder>" >&2; exit 2 ;; esac
@@ -370,7 +393,9 @@ do_report() {
   # so it is read as no pull request. A pull request whose state could not be
   # read counts when this run recorded it and is unknown otherwise. With no
   # pull request that counts, a run whose settings allow a no-op and whose
-  # worktree holds no change and no unpushed commit is a delivery too; any
+  # worktree holds no change, no unpushed commit and no commit made since
+  # the loop started (a pushed commit with no pull request is not a no-op) is
+  # a delivery too; any
   # other run is not, and `undelivered` lists what it left. A failed lookup
   # (`gh pr list --head` failed, or the repository is unknown) shows no pull
   # request: with no pr.json the loop's own record holds none, so the run is
@@ -396,7 +421,7 @@ do_report() {
     if [ "$counts" = unknown ]; then
       delivered=null
     elif [ "$allow" = true ] && jq -e '[.unpushed_commits, .staged, .unstaged, .untracked] | all(length == 0)' <<<"$undel" >/dev/null 2>&1 \
-       && [ -n "$ID_WORKTREE" ] && [ -d "$ID_WORKTREE" ]; then
+       && [ -n "$ID_WORKTREE" ] && [ -d "$ID_WORKTREE" ] && no_commit_since_start "$ID_WORKTREE" "$ID_HEAD" "$ID_BASE"; then
       delivered=true; undel=null
     else
       delivered=false
