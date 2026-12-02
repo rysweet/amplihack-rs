@@ -142,6 +142,8 @@ steps:
       - [ ] No experimental code
       - [ ] No "while I'm here" improvements
 
+      Never generate CPU, memory or disk load on the host to check a claim. Use a test seam (a fake or injected load reading, or a stand-in that pauses at the point in question), or confine the stress to a cgroup or container with a small CPU limit that you create for that one check. Where a claim cannot be checked that way, say what you did not check.
+
       Provide review summary with issues and recommendations.
     output: "pre_commit_review"
 
@@ -163,6 +165,8 @@ steps:
       - [ ] Sensitive data handling
       - [ ] No hardcoded secrets
       - [ ] Proper error messages (no info leakage)
+
+      Never generate CPU, memory or disk load on the host to check a claim. Use a test seam (a fake or injected load reading, or a stand-in that pauses at the point in question), or confine the stress to a cgroup or container with a small CPU limit that you create for that one check. Where a claim cannot be checked that way, say what you did not check.
 
       Report any security issues found.
     output: "security_review"
@@ -255,6 +259,8 @@ steps:
             silent retry, no success that has not been shown
       - [ ] Judgement: no script pattern-matches where an agent step with
             guidance should decide
+
+      Never generate CPU, memory or disk load on the host to check a claim. Use a test seam (a fake or injected load reading, or a stand-in that pauses at the point in question), or confine the stress to a cgroup or container with a small CPU limit that you create for that one check. Where a claim cannot be checked that way, say what you did not check.
 
       End with the issues found and what you recommend for each.
     output: "combined_review"

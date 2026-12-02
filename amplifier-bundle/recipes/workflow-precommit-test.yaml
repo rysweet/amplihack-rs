@@ -115,6 +115,7 @@ steps:
       agentic and toolchain-aware: detect the affected languages, manifests,
       lockfiles, package managers, entry points, changed files, and documented
       project commands before you choose a validation strategy.
+      Never generate CPU, memory or disk load on the host to check a claim. Use a test seam (a fake or injected load reading, or a stand-in that pauses at the point in question), or confine the stress to a cgroup or container with a small CPU limit that you create for that one check. Where a claim cannot be checked that way, say what you did not check.
 
       ## Required Actions
 

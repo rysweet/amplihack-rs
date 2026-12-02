@@ -31,6 +31,8 @@ This skill helps you create **agentic outside-in tests** that verify application
 
 **Key Principle**: Tests describe WHAT should happen, not HOW it's implemented. Agents figure out the execution details.
 
+**Host load**: Never generate CPU, memory or disk load on the host to check a claim. Use a test seam (a fake or injected load reading, or a stand-in that pauses at the point in question), or confine the stress to a cgroup or container with a small CPU limit that you create for that one check. Where a claim cannot be checked that way, say what you did not check.
+
 ## When to Use This Skill [LEVEL 1]
 
 ### Perfect For

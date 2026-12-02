@@ -132,6 +132,11 @@ Record the fields of `docs/reference/step-failure-recovery.md`:
   `-S <private socket>`.
 - Stop only processes this run started, by PID. Never `pkill` or `killall`.
 - Install nothing: no global package installs, no `curl … | sh`, no `sudo`.
+- Never generate CPU, memory or disk load on the host to check a claim. Use a
+  test seam (a fake or injected load reading, or a stand-in that pauses at the
+  point in question), or confine the stress to a cgroup or container with a
+  small CPU limit that you create for that one check. Where a claim cannot be
+  checked that way, record what you did not check.
 
 `gadugi-test --scenario` matches a substring of the scenario's `name:`, and
 scenarios sharing one directory share one runner (gadugi-agentic-test #207).
