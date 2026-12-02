@@ -279,3 +279,26 @@ fn on_a_blocked_credit_login_a_passed_reset_is_named_for_a_re_read() {
     assert_eq!(v.passed, vec![n("p6")]);
     assert!(v.next_plan_reset.is_none_or(|t| t > NOW));
 }
+
+#[test]
+fn with_only_the_api_key_marked_nothing_is_named_and_the_decision_is_the_plan_rule() {
+    let mut c = Case::issue(0, -4 * MINUTE);
+    c.candidates.retain(|m| m.name != n("credit"));
+    c.candidates
+        .push(Measured::new(n("console"), &Probed::platform()));
+    c.overflow = vec![OverflowEntry::platform(n("console"))];
+    let v = c.verdict();
+    assert!(v.passed.is_empty());
+    assert_eq!(v.decision, c.plan_decision());
+}
+
+#[test]
+fn with_a_credit_login_and_the_api_key_marked_a_passed_reset_is_named() {
+    let mut c = Case::issue(0, -4 * MINUTE);
+    c.candidates
+        .push(Measured::new(n("console"), &Probed::platform()));
+    c.overflow.push(OverflowEntry::platform(n("console")));
+    let v = c.verdict();
+    assert_eq!(v.passed, vec![n("p6")]);
+    assert_ne!(v.decision, overflow_in("console"));
+}

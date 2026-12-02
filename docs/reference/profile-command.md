@@ -8542,9 +8542,9 @@ Credits cost money and plan capacity does not, so the rotator:
   started, read or waited for), and the next plan reset is **known** and more
   than `--overflow-wait` seconds away (an unknown reset spends money only with
   `--overflow-unknown-reset 1`). A stored reset that has already passed is
-  not a known reset: the rotator reads that login again in the same cycle and
-  decides on the fresh reading; see
-  [Earliest plan reset](#earliest-plan-reset);
+  not a known reset. When a usable credit profile waits on that login, the
+  rotator reads it again in the same cycle and decides on the fresh reading;
+  see [A stored reset that has passed](#a-stored-reset-that-has-passed);
 - moves back to a plan profile in the first cycle in which a plan login is
   room. A login at or above `--session-at` is a way back only off the API
   key, or off a credit profile that cannot spend.
@@ -8619,13 +8619,14 @@ profile:
   stands as before: some room is better than none. A plan login whose stored
   reset has passed does not stop the credit move by itself: the cycle reads
   it again first, and only a read that fails leaves it unknown; see
-  [Earliest plan reset](#earliest-plan-reset).
+  [A stored reset that has passed](#a-stored-reset-that-has-passed).
 - Organisations do not change this. While the credit move can be made, plan
   logins at or above `--session-at` in the live login's organisation do not
-  keep a credit login the rotator may reach under the
-  [organisation order](#organisations) out of it. When no credit login can be
-  reached, for example one in another organisation while the live login still
-  has room, the swap onto the plan login stands.
+  keep a credit profile the rotator may reach under the
+  [organisation order](#organisations) out of it. They still keep the API key
+  unused. When no credit profile can be reached, for example one in another
+  organisation while the live login still has room, the swap onto the plan
+  login stands.
 - On a credit profile, such a login is not a way back, so the rotator does
   not leave credits for a login it would leave again a cycle later. It is the
   way off a credit profile that cannot spend, when no other credit profile can
@@ -8717,10 +8718,10 @@ earliest plan reset, and the login counts as
 [unknown](#rotate-unknown-readings), so it holds a move onto credits or the
 API key as an unknown probe does.
 
-When a usable overflow profile is marked and the move onto it waits on such
-a login, off a live plan login with no plan login below `--session-at`, or
-off a credit profile that cannot spend, the cycle reads that login again
-before it settles its decision. The read is the one the rotator makes to
+When a usable credit profile is marked and the move onto it waits on such a
+login, off a live plan login with no plan login below `--session-at`, or off
+a credit profile that cannot spend, the cycle reads that login again before
+it settles its decision. The read is the one the rotator makes to
 [confirm a target](#rotate-reading-freshness-and-swap-back-damping): the
 user's probe method with passive readings off, within the same time limit.
 The cycle then decides on the fresh reading, in the same cycle:
@@ -8728,17 +8729,22 @@ The cycle then decides on the fresh reading, in the same cycle:
 | Fresh reading | Outcome |
 |---------------|---------|
 | Room below `--session-at` | The login is a target, as any login with room is. The rotator moves onto it in that cycle, and this reading confirms it as the target, so it is not read twice. |
+| Room, but a model's week at or above `--week-at` | The login is rejected as a target, as a target whose confirming read shows that is, with the same `reject:` line. It is not read twice. |
 | Still at a threshold, with a reset ahead | That reset counts. The login holds the credit move only when the reset is within `--overflow-wait`; otherwise the move onto credits goes ahead. |
 | The read fails, or still shows a reset that has passed | The login stays unknown and holds the move, as a failed probe does. |
 
 Each such login is read at most once a cycle, and these reads are not counted
-in the limit of three confirmation reads. The fresh reading replaces the
+in the limit of three confirmation reads. They do share its time limit: a slow
+read leaves less time to confirm the target, and a read that uses all of it can
+leave the target unconfirmed for that cycle. The fresh reading replaces the
 stored one, so a later cycle that reuses it reads the login again only if its
 new reset has passed too. No read is made under the lock, after `rotate stop`,
-once that time limit is spent, with no usable overflow profile, or when a plan
-login below `--session-at` decides the move. The live login is not read by
-this step: a live reading whose reset has passed holds the move onto credits
-for that cycle.
+once that time limit is spent, or when a plan login below `--session-at`
+decides the move. Nor is one made when no credit profile is usable: with the
+API key the only usable overflow profile, or none, the decision is the one it
+was before, and such a login keeps the API key unused as an unknown login
+does. The live login is not read by this step: a live reading whose reset has
+passed holds the move onto credits for that cycle.
 
 #### Overflow decision
 

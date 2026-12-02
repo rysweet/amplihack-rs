@@ -7,7 +7,8 @@
 
 use super::super::cycle::Ctx;
 use super::super::decide::last_good::{LAST_GOOD_MAX_AGE_SECS, LastGood};
-use super::super::decide::target_confirm::{self, Facts, Step, Unconfirmed};
+use super::super::decide::target_confirm::{self, Facts, Step, Unconfirmed, Why};
+use super::super::decide::target_msg::reject;
 use super::super::decide::target_seen::Extra;
 use super::super::decide::{Probed, Reading};
 use super::super::fresh_msg;
@@ -141,11 +142,14 @@ type Probes = Vec<(ProfileName, Probed)>;
 /// of the confirmation's one time limit (`budget` less `spent`). No read is
 /// started once nothing is left, on a stop request, under the lock
 /// ([`Reread::Never`]) or with no reader. A read that fails leaves the login
-/// unknown, as a failed probe is; so does a fresh reading that still shows a
-/// passed reset. Neither is read again in the cycle. A good reading replaces
-/// the stored one in the probes the cycle keeps, and the login counts as
-/// confirmed, so the confirmation takes that reading if the login becomes the
-/// target. These reads are not counted in `MAX_REREADS_PER_CYCLE`.
+/// unknown, as a failed probe is, with the read's label; so does a fresh
+/// reading that still shows a passed reset. Neither is read again in the
+/// cycle. A good reading replaces the stored one in the probes the cycle
+/// keeps, and the login counts as confirmed, so the confirmation takes that
+/// reading if the login becomes the target. One with a model's week at
+/// `--week-at` is rejected as the confirmation rejects a target (#3347), so
+/// it is not a target and is not read a second time. These reads share the
+/// confirmation's time limit and are not counted in `MAX_REREADS_PER_CYCLE`.
 pub(super) fn passed(
     ctx: &Ctx,
     mut m: Measurement,
@@ -172,11 +176,19 @@ pub(super) fn passed(
             break;
         }
         let mut lines = std::mem::take(&mut m.fresh_lines);
-        let (p, _) = read(ctx, &to, left);
+        let (p, label) = read(ctx, &to, left);
         let p = fresh_probe(ctx, &to, &probes[i].1, p, false, &mut lines);
         let mut extra = m.seen.extra.clone();
-        // A model week at its limit is left to the confirmation's own rule.
-        if p != Probed::failed() && !probe_full(ctx, &p) {
+        if p == Probed::failed() {
+            // Unknown, as a probe that said nothing in the measurement is.
+            if let Some(l) = label {
+                extra.labels.insert(to.clone(), l);
+            }
+        } else if probe_full(ctx, &p) {
+            let s = &ctx.settings;
+            lines.push(reject(&to, &Why::ModelWeek(s.week_at), s.target_week_max));
+            extra.rejected.insert(to.clone());
+        } else {
             extra.confirmed.insert(to.clone());
         }
         probes[i].1 = p;

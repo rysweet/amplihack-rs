@@ -243,9 +243,10 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         overflow_held: overflow_held.clone(),
     };
     // Issue #3558: `v` naming the passed logins for the cycle to read again,
-    // when a usable marked overflow profile waits on them.
+    // when a usable credit login waits on them. With the API key the only
+    // usable overflow profile, nothing is read and the decision is as before.
     let reread = |v: Verdict| Verdict {
-        passed: next_in(false).map_or_else(Vec::new, |_| passed.clone()),
+        passed: next_in(true).map_or_else(Vec::new, |_| passed.clone()),
         ..v
     };
     // The next per-token profile; the API key only with every plan login known

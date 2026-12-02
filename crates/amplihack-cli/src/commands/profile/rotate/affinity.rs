@@ -20,6 +20,7 @@ use super::super::settings::Settings;
 use super::Snap;
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::overflow::PLATFORM_TIER;
 use amplihack_utils::organisation_affinity::{Affinity, Candidate, preference_permitted};
 use std::path::Path;
 
@@ -90,12 +91,18 @@ pub(in super::super) fn decide(
     let mut pool = affinity_pool::pool(snap.source_org(), may_cross, &candidates);
     // Issue #3558: a move onto credits passes over the plan logins at or
     // above `--session-at` (#3538; no plan login is below it then), so they
-    // do not keep a credit login the pool can reach out of it. With none it
-    // can reach, the pool is as before.
+    // do not keep a credit login the pool can reach out of it. Only credit
+    // logins: those plan logins still keep the API key unused. With no credit
+    // login it can reach, the pool is as before.
     if paid_allowed {
+        let credit_login = |n: &ProfileName| {
+            overflow
+                .iter()
+                .any(|e| &e.name == n && e.tier != PLATFORM_TIER)
+        };
         let credit: Vec<Candidate<'_>> = (candidates.iter().zip(measured))
             .map(|(c, m)| Candidate {
-                capacity: c.capacity && is_overflow(&m.name),
+                capacity: c.capacity && credit_login(&m.name),
                 ..*c
             })
             .collect();

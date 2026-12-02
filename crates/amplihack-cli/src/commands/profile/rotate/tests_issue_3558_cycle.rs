@@ -20,16 +20,23 @@
 //!
 //! Wired from `overflow_capacity.rs`.
 
+use crate::commands::profile::ProfileError;
+use crate::commands::profile::auto_switch::kit::State;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::cycle::{Ctx, CycleOutcome, Mode};
+use crate::commands::profile::rotate::decide::target_seen::Extra;
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
-    Fleet, clock, fleet, reporter, run_full, stub, unread,
+    Fleet, clock, fleet, name, reporter, run_full, run_tuned, stub, unread,
 };
-use crate::commands::profile::rotate::decide::{Probed, Reading, Win, Windows};
+use crate::commands::profile::rotate::decide::{Decision, Probed, Reading, Reason, Win, Windows};
+use crate::commands::profile::rotate::fresh::{self, Reread};
 use crate::commands::profile::rotate::measure::ProbeLabel;
+use crate::commands::profile::rotate::observe::{Measurement, Snap, decide_with, snapshot};
 use crate::commands::profile::rotate::settings::Settings;
-use crate::commands::profile::rotate::tests_revalidate_cause::confirm_fixture;
-use std::cell::RefCell;
+use crate::commands::profile::rotate::tests_revalidate_cause::{confirm_fixture, ctx_with};
+use crate::commands::profile::rotate::tests_swap::{CREDS, private};
+use crate::commands::profile::usage_parse::UsageWindow;
+use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
 const MINUTE: i64 = 60;
@@ -368,4 +375,217 @@ fn a_credit_login_the_live_login_may_not_cross_to_leaves_the_near_move_as_it_is(
     assert_eq!(out, CycleOutcome::Swapped, "{log}");
     assert!(f.live_is("p2"), "{log}");
     assert_ne!(tag(&f).as_deref(), Some("in"), "{log}");
+}
+
+// --- Review round: the API key, a model's week, a stop and the time limit ------------
+
+thread_local! {
+    /// The decision the cycle's measurement returned, before the re-read.
+    static DECIDED: RefCell<Option<Decision>> = const { RefCell::new(None) };
+}
+
+/// The fixture's stand-in, recording the decision it returned.
+fn recorded(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    let m = stub(ctx, snap)?;
+    DECIDED.with(|d| *d.borrow_mut() = Some(m.decision.clone()));
+    Ok(m)
+}
+
+/// `who` made an API-key profile: no OAuth login, as a key profile has.
+fn make_key(f: &Fleet, who: &str) {
+    private(
+        &f.e.root.join(who).join(".claude.json"),
+        r#"{"numStartups":3}"#,
+    );
+    private(&f.e.root.join(who).join(CREDS), "{}");
+}
+
+#[test]
+fn off_a_blocked_credit_login_plan_logins_near_their_limit_give_way_to_a_credit_login_not_the_api_key()
+ {
+    // `work` is a credit login with a spend block, in `org-a` with `p2`, a
+    // plan login near its limit. `c2` is a usable credit login in `org-b`,
+    // and `key` a marked API key with no organisation.
+    let f = fleet(
+        &["p2", "c2", "key"],
+        &[("work", "org-a"), ("p2", "org-a"), ("c2", "org-b")],
+    );
+    make_key(&f, "key");
+    f.mark_overflow("work");
+    f.mark_overflow("c2");
+    f.mark_overflow("key");
+    f.block("work", "spend_limit", clock() + DAY);
+    READS.with(|r| r.borrow_mut().clear());
+    FRESH.with(|g| g.borrow_mut().clear());
+    let table = [
+        ("p2", near(97.0, 11.0)),
+        ("c2", credit()),
+        ("key", Probed::platform()),
+    ];
+    let out = run_full(
+        &f,
+        settings(),
+        credit(),
+        &table,
+        &[],
+        Mode::Watch,
+        Some(reader),
+        recorded,
+    );
+    let log = f.log();
+    let to_c2 = Decision::Swap {
+        to: name("c2"),
+        reason: Reason::OverflowIn,
+    };
+    assert_eq!(DECIDED.with(|d| d.borrow().clone()), Some(to_c2), "{log}");
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert!(f.live_is("c2"), "{log}");
+}
+
+#[test]
+fn with_only_an_api_key_marked_a_passed_reset_is_not_read_and_the_move_is_as_before() {
+    let f = fleet(&["p2", "p3", "p4", "p6", "key"], &[]);
+    make_key(&f, "key");
+    f.mark_overflow("key");
+    let mut table = near_table();
+    table.push(("p6", passed()));
+    table.push(("key", Probed::platform()));
+    let out = cycle(&f, &table, &[("p6", roomy())]);
+    let log = f.log();
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert!(f.live_is("p2"), "{log}");
+    assert_eq!(reads_of("p6"), 0, "{log}");
+}
+
+#[test]
+fn a_fresh_reading_with_a_model_week_at_its_limit_is_read_once_and_not_moved_to() {
+    let f = issue_fleet(&[]);
+    let mut fresh = roomy();
+    fresh.windows.week_models = vec![UsageWindow {
+        label: "a model".into(),
+        used_percentage: 99.0,
+        resets_text: None,
+        resets_at: Some(clock() + 3 * DAY),
+        observed_at: None,
+    }];
+    let out = cycle(&f, &issue_table(), &[("p6", fresh)]);
+    let log = f.log();
+    assert_eq!(reads_of("p6"), 1, "{log}");
+    assert!(!f.live_is("p6"), "{log}");
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert!(f.live_is("credit"), "{log}");
+}
+
+#[test]
+fn a_stop_request_makes_no_read_and_spends_no_credit() {
+    let f = issue_fleet(&[]);
+    READS.with(|r| r.borrow_mut().clear());
+    FRESH.with(|g| *g.borrow_mut() = vec![("p6".to_string(), roomy())]);
+    let out = run_tuned(
+        &f,
+        settings(),
+        live(),
+        &issue_table(),
+        &[],
+        Mode::Watch,
+        &|ctx| {
+            ctx.reread = Some(reader);
+            ctx.measure = Some(stub);
+            ctx.stop = Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+                true,
+            )));
+        },
+    );
+    let log = f.log();
+    assert!(reads().is_empty(), "{log}");
+    assert!(!f.live_is("credit"), "{log}");
+    assert_ne!(out, CycleOutcome::Swapped, "{log}");
+}
+
+thread_local! {
+    /// The time the confirmation has spent, as `fresh::settle_timed` asks.
+    static SPENT: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+}
+
+/// The stub re-reader, with a read that uses the whole time limit.
+fn slow_reader(ctx: &Ctx, who: &ProfileName, left: Duration) -> (Probed, Option<ProbeLabel>) {
+    SPENT.with(|s| s.set(s.get() + left));
+    reader(ctx, who, left)
+}
+
+/// The issue's measurement, decided by the real decision, then settled by
+/// the target confirmation in `mode` with `budget`, the stub re-reader
+/// returning `fresh` and each read using the whole time limit.
+fn settled(mode: Reread, budget: Duration, fresh: &[(&str, Probed)]) -> Measurement {
+    let f = issue_fleet(&[]);
+    READS.with(|r| r.borrow_mut().clear());
+    FRESH.with(|g| {
+        *g.borrow_mut() = fresh
+            .iter()
+            .map(|(n, p)| (n.to_string(), p.clone()))
+            .collect();
+    });
+    SPENT.with(|s| s.set(Duration::ZERO));
+    let mut ctx = ctx_with(&f.e, stub);
+    ctx.now = clock;
+    ctx.settings = settings();
+    ctx.reread = Some(slow_reader);
+    let snap = snapshot(&ctx, &State::new(ctx.store.root()).unwrap()).unwrap();
+    let probes: Vec<(ProfileName, Probed)> = issue_table()
+        .into_iter()
+        .map(|(n, p)| (name(n), p))
+        .collect();
+    let m = decide_with(&ctx, &snap, live(), probes, clock(), &Extra::default()).unwrap();
+    assert_eq!(m.seen.passed, vec![name("p6")], "the decision lists p6");
+    fresh::settle_timed(
+        &ctx,
+        m,
+        mode,
+        budget,
+        || SPENT.with(Cell::get),
+        |live, probes, extra, at| decide_with(&ctx, &snap, live, probes, at, extra),
+    )
+    .unwrap()
+}
+
+fn overflow_in(m: &Measurement) -> bool {
+    matches!(
+        m.decision,
+        Decision::Swap {
+            reason: Reason::OverflowIn,
+            ..
+        }
+    )
+}
+
+#[test]
+fn under_the_lock_a_passed_reset_is_not_read_and_spends_no_credit() {
+    let m = settled(Reread::Never, Duration::from_secs(120), &[("p6", roomy())]);
+    assert!(reads().is_empty());
+    assert!(!overflow_in(&m), "{:?}", m.decision);
+}
+
+#[test]
+fn with_no_time_left_a_passed_reset_is_not_read_and_spends_no_credit() {
+    let m = settled(Reread::Allowed, Duration::ZERO, &[("p6", roomy())]);
+    assert!(reads().is_empty());
+    assert!(!overflow_in(&m), "{:?}", m.decision);
+}
+
+#[test]
+fn a_read_that_uses_the_whole_time_limit_leaves_no_time_to_confirm_a_target() {
+    // `p6`'s read fails after using all the time, so the move onto `p2`
+    // stands and needs a confirming read, which is not started.
+    let m = settled(
+        Reread::Allowed,
+        Duration::from_secs(120),
+        &[("p6", Probed::failed())],
+    );
+    assert_eq!(reads(), vec!["p6".to_string()]);
+    assert!(!overflow_in(&m), "{:?}", m.decision);
+    assert!(
+        !matches!(&m.decision, Decision::Swap { to, .. } if *to == name("p2")),
+        "{:?}",
+        m.decision
+    );
 }
