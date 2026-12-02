@@ -3487,10 +3487,19 @@ mod issue_1570_nested_environment {
             "kept",
             "other AMPLIHACK_* names are kept"
         );
+        let binary_dir = std::env::current_exe()
+            .unwrap()
+            .canonicalize()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let mut expected_path = vec![binary_dir.clone()];
+        expected_path.extend(std::env::split_paths(&parent_path).filter(|p| p != &binary_dir));
         assert_eq!(
-            got("path"),
-            parent_path,
-            "PATH must survive RECIPE_VAR_path"
+            std::env::split_paths(&got("path")).collect::<Vec<_>>(),
+            expected_path,
+            "PATH must preserve its entries after the selected binary directory"
         );
         assert_eq!(
             got("home"),
