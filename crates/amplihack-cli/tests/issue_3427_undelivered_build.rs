@@ -156,6 +156,12 @@ fn assert_failed(e: &Ended) {
         e.report
     );
     assert!(e.report["undelivered"].is_object(), "{}", e.report);
+    assert_eq!(
+        e.report["undelivered"]["delivered"],
+        json!(false),
+        "{}",
+        e.report
+    );
     assert_eq!(e.pointer["status"], "failure", "{}", e.pointer);
     assert!(
         e.pointer["reason"].as_str().is_some_and(|r| !r.is_empty()),
@@ -263,6 +269,46 @@ fn a_pull_request_closed_before_the_run_is_not_a_delivery() {
         !e.h.calls().iter().any(|c| c.starts_with("pr create")),
         "{:?}",
         e.h.calls()
+    );
+}
+
+#[test]
+fn a_failed_pull_request_lookup_keeps_the_outcome_and_records_that_delivery_is_unconfirmed() {
+    let h = prepare(ORIGIN);
+    // The report's pull request lookup fails, so it cannot tell whether the
+    // build delivered.
+    fs::write(h.gh.join("list-fails"), "").unwrap();
+    h.policy(STAGE_AND_HAND_OFF);
+    let e = build(h, "default-workflow", &["allow_no_op=false"]);
+    assert_eq!(
+        e.build_report["delivered"],
+        Value::Null,
+        "{}",
+        e.build_report
+    );
+    // The outcome is what it would be without the rule.
+    assert!(e.out.status.success(), "{}", describe(&e.out));
+    assert_eq!(e.report["outcome"], "success", "{}", e.report);
+    assert_eq!(e.pointer["status"], "success", "{}", e.pointer);
+    // The end record says that delivery was not shown, and lists the work.
+    assert!(
+        e.report["reason"].as_str().is_some_and(|r| !r.is_empty()),
+        "{}",
+        e.report
+    );
+    assert_eq!(e.pointer["reason"], e.report["reason"], "{}", e.pointer);
+    let undelivered = &e.report["undelivered"];
+    assert_eq!(undelivered["delivered"], Value::Null, "{undelivered}");
+    assert!(
+        undelivered["errors"]
+            .as_array()
+            .is_some_and(|v| !v.is_empty()),
+        "{undelivered}"
+    );
+    assert_eq!(
+        paths(&undelivered["staged"]),
+        ["staged-new.txt", "widget.txt"],
+        "{undelivered}"
     );
 }
 

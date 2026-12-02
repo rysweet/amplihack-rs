@@ -187,7 +187,8 @@ pub(crate) struct RecipeLogPointerSummary {
     #[serde(default, skip_serializing_if = "is_json_map_empty")]
     pub(crate) log_paths: JsonMap<String, JsonValue>,
     /// Issue #3427: why a run that is not a success ended so, when the run
-    /// records one (an orphan stop, or a build that delivered nothing).
+    /// records one (an orphan stop, or a build that delivered nothing), or,
+    /// whatever the status, that a build's delivery could not be confirmed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) reason: Option<String>,
 }

@@ -672,11 +672,13 @@ pub(crate) struct RunReport {
     #[serde(default)]
     pub log_path: Option<String>,
     /// Issue #3427: why a run that is not a success ended so, when the run
-    /// records one.
+    /// records one, or, whatever the outcome, that a build's delivery could
+    /// not be confirmed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// Issue #3427: a build that delivered nothing: how its loop ended, its
-    /// last turn, its branch, and the commits and files it left.
+    /// Issue #3427: a build that delivered nothing, or whose delivery could
+    /// not be confirmed: how its loop ended, its last turn, its branch, and
+    /// the commits and files it left.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undelivered: Option<serde_json::Value>,
 }

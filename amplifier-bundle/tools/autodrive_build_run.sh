@@ -373,7 +373,9 @@ do_report() {
   # worktree holds no change and no unpushed commit is a delivery too; any
   # other run is not, and `undelivered` lists what it left. When a lookup
   # failed, delivered is null: the report cannot tell, and the run's outcome
-  # stays as it is. Read-only: nothing here changes the worktree.
+  # stays as it is, but `undelivered` still lists what the worktree holds so
+  # the end record shows that delivery was not confirmed. Read-only: nothing
+  # here changes the worktree.
   case "${RECIPE_VAR_allow_no_op:-}" in true|True|TRUE|1|yes) allow=true ;; esac
   last="$(last_turn_json "$STATE")"
   counts=none
@@ -386,12 +388,12 @@ do_report() {
   fi
   if [ "$counts" = yes ]; then
     delivered=true
-  elif [ "$counts" = unknown ]; then
-    delivered=null
-  elif [ "$looked" = true ]; then
+  else
     build_identity_load >/dev/null 2>&1 || :
     undelivered_json "$ID_WORKTREE" "${ID_BRANCH:-$BUILD_BRANCH}" "$ID_BASE"; undel="$UNDEL"
-    if [ "$allow" = true ] && jq -e '[.unpushed_commits, .staged, .unstaged, .untracked] | all(length == 0)' <<<"$undel" >/dev/null 2>&1 \
+    if [ "$counts" = unknown ] || [ "$looked" != true ]; then
+      delivered=null
+    elif [ "$allow" = true ] && jq -e '[.unpushed_commits, .staged, .unstaged, .untracked] | all(length == 0)' <<<"$undel" >/dev/null 2>&1 \
        && [ -n "$ID_WORKTREE" ] && [ -d "$ID_WORKTREE" ]; then
       delivered=true; undel=null
     else

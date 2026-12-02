@@ -1681,8 +1681,8 @@ fn finish_workspace(
         }
         Err(_) => (Outcome::Failure, Vec::new(), None),
     };
-    // #3427: the reason a build that delivered nothing ended so, and the work
-    // it left, go into run.json.
+    // #3427: the reason a build that delivered nothing ended so, or that its
+    // delivery could not be confirmed, and the work it left, go into run.json.
     if let Ok(run_result) = result
         && let Some((reason, record)) = super::delivery::recorded(run_result)
     {
@@ -1954,7 +1954,8 @@ fn spawn_with_streaming_stderr(
             // #3427: a build whose own report says it delivered nothing is not
             // a success, whatever a later step or the summary said. Decided
             // here, before the final record, so the log pointer, run.json and
-            // the printed status agree.
+            // the printed status agree. A report that could not tell leaves the
+            // outcome as it is but still yields a reason for the pointer.
             let undelivered = super::delivery::apply_build_delivery(&mut result);
             let final_status = if status.success() && result.success {
                 RecipeRunFinalStatus::Success

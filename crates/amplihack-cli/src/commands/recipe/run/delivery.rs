@@ -12,9 +12,13 @@
 //! This module reads that record, never the summary's words. When the final
 //! context holds a build report whose `delivered` is `false`, the run's
 //! result is not a success, and the reason and the undelivered work go into
-//! the end record (`run.json`) and the log pointer. Any other value, and a
-//! run with no build report, leaves the result exactly as it was. Nothing
-//! here stops or changes the work. A result that failed only on this rule is
+//! the end record (`run.json`) and the log pointer. When `delivered` is
+//! `null`, the result is left as it was, but a reason saying that delivery
+//! could not be confirmed, and what the worktree holds, go into the same
+//! places, so a success whose delivery was not shown is visible in the end
+//! record. `true`, any other value, and a run with no build report leave the
+//! result and the end record exactly as they were. Nothing here stops or
+//! changes the work. A result that failed only on this rule is
 //! not classified or retried; one whose runner also failed is classified and
 //! retried as before ([`failed_only_on_delivery`]).
 //!
@@ -24,8 +28,11 @@ use super::super::RecipeRunResult;
 use serde_json::{Map as JsonMap, Value as JsonValue, json};
 
 /// The key in [`RecipeRunResult::extra`] that holds the record of an
-/// undelivered build: `{reason, end, last_turn, branch, worktree, base,
-/// unpushed_commits, staged, unstaged, untracked, runner_succeeded}`.
+/// undelivered build, or of one whose delivery could not be confirmed:
+/// `{delivered, reason, end, last_turn, branch, worktree, base,
+/// unpushed_commits, staged, unstaged, untracked, errors, runner_succeeded}`.
+/// `delivered` is `false` for a build that delivered nothing and `null` for
+/// one whose delivery could not be confirmed; only `false` changes the result.
 /// `runner_succeeded` is the runner's own verdict before this rule applied:
 /// `false` means a step of the run failed as well, and that failure is
 /// classified and retried as any other.
@@ -34,18 +41,41 @@ pub(crate) const BUILD_DELIVERY_KEY: &str = "build_delivery";
 /// The context key that holds the build report.
 const WORKFLOW_RESULT_KEY: &str = "workflow_result";
 
-/// The record of a build that delivered nothing, read from the build report
-/// in `context`, or `None` when the context holds no report, or one whose
-/// `delivered` is anything but `false`.
-pub(crate) fn undelivered_build(context: &JsonMap<String, JsonValue>) -> Option<JsonValue> {
+/// The build report in `context`, when there is one that is a JSON object.
+fn build_report(context: &JsonMap<String, JsonValue>) -> Option<JsonValue> {
     let report = match context.get(WORKFLOW_RESULT_KEY)? {
         JsonValue::String(text) => serde_json::from_str::<JsonValue>(text.trim()).ok()?,
         JsonValue::Object(map) => JsonValue::Object(map.clone()),
         _ => return None,
     };
+    report.is_object().then_some(report)
+}
+
+/// The record of a build that delivered nothing, read from the build report
+/// in `context`, or `None` when the context holds no report, or one whose
+/// `delivered` is anything but `false`.
+pub(crate) fn undelivered_build(context: &JsonMap<String, JsonValue>) -> Option<JsonValue> {
+    let report = build_report(context)?;
     if report.get("delivered") != Some(&JsonValue::Bool(false)) {
         return None;
     }
+    Some(record_from(&report))
+}
+
+/// The record of a build whose delivery could not be confirmed: the report
+/// holds `delivered` with the value `null` (the pull request lookup failed,
+/// the repository is unknown, or a pull request found by branch had a state
+/// that could not be read). `None` when the field is absent or has any other
+/// value, so a run with no build report is never annotated.
+pub(crate) fn unconfirmed_delivery(context: &JsonMap<String, JsonValue>) -> Option<JsonValue> {
+    let report = build_report(context)?;
+    if report.get("delivered") != Some(&JsonValue::Null) {
+        return None;
+    }
+    Some(record_from(&report))
+}
+
+fn record_from(report: &JsonValue) -> JsonValue {
     let undelivered = report
         .get("undelivered")
         .and_then(JsonValue::as_object)
@@ -56,7 +86,12 @@ pub(crate) fn undelivered_build(context: &JsonMap<String, JsonValue>) -> Option<
         Some(JsonValue::Array(items)) => JsonValue::Array(items.clone()),
         _ => JsonValue::Array(Vec::new()),
     };
+    let errors = match report.get("errors") {
+        Some(JsonValue::Array(items)) => JsonValue::Array(items.clone()),
+        _ => JsonValue::Array(Vec::new()),
+    };
     let mut record = json!({
+        "delivered": report.get("delivered").cloned().unwrap_or(JsonValue::Null),
         "end": report.get("end").cloned().unwrap_or(JsonValue::Null),
         "last_turn": report.get("last_turn").cloned().unwrap_or(JsonValue::Null),
         "branch": field("branch"),
@@ -66,10 +101,11 @@ pub(crate) fn undelivered_build(context: &JsonMap<String, JsonValue>) -> Option<
         "staged": list("staged"),
         "unstaged": list("unstaged"),
         "untracked": list("untracked"),
+        "errors": errors,
     });
     let reason = reason_from(&record);
     record["reason"] = JsonValue::String(reason);
-    Some(record)
+    record
 }
 
 /// Applies the rule to a parsed run result: when its context holds a build
@@ -77,7 +113,9 @@ pub(crate) fn undelivered_build(context: &JsonMap<String, JsonValue>) -> Option<
 /// success and [`BUILD_DELIVERY_KEY`] records why. Returns the reason, or
 /// `None` when the result is left as it was.
 pub(crate) fn apply_build_delivery(result: &mut RecipeRunResult) -> Option<String> {
-    let record = undelivered_build(&result.context)?;
+    let Some(record) = undelivered_build(&result.context) else {
+        return note_unconfirmed_delivery(result);
+    };
     let reason = record
         .get("reason")
         .and_then(JsonValue::as_str)
@@ -93,18 +131,40 @@ pub(crate) fn apply_build_delivery(result: &mut RecipeRunResult) -> Option<Strin
     Some(reason)
 }
 
+/// A build report whose `delivered` is `null`: the result keeps its success
+/// or failure, and the record (with its reason) goes into
+/// [`BUILD_DELIVERY_KEY`] so the end record and the log pointer show that
+/// delivery was not confirmed. Returns the reason, or `None` when the report
+/// does not say `null`.
+fn note_unconfirmed_delivery(result: &mut RecipeRunResult) -> Option<String> {
+    let mut record = unconfirmed_delivery(&result.context)?;
+    let reason = record
+        .get("reason")
+        .and_then(JsonValue::as_str)
+        .unwrap_or_default()
+        .to_string();
+    eprintln!(
+        "WARNING: the build's delivery could not be confirmed; the run's outcome is unchanged: {reason} [#3427]"
+    );
+    record["runner_succeeded"] = JsonValue::Bool(result.success);
+    result.extra.insert(BUILD_DELIVERY_KEY.to_string(), record);
+    Some(reason)
+}
+
 /// Whether a result failed only because its build delivered nothing: the
 /// rule applied and the runner itself reported success. Such a result is a
 /// reported outcome, not a fault, so it is not classified or retried. A
 /// result whose runner also failed is not, and its failure is classified as
 /// any other.
 pub(crate) fn failed_only_on_delivery(result: &RecipeRunResult) -> bool {
-    result
-        .extra
-        .get(BUILD_DELIVERY_KEY)
-        .and_then(|record| record.get("runner_succeeded"))
-        .and_then(JsonValue::as_bool)
-        .unwrap_or(false)
+    let Some(record) = result.extra.get(BUILD_DELIVERY_KEY) else {
+        return false;
+    };
+    record.get("delivered") == Some(&JsonValue::Bool(false))
+        && record
+            .get("runner_succeeded")
+            .and_then(JsonValue::as_bool)
+            .unwrap_or(false)
 }
 
 /// The reason and the undelivered work recorded in a result, for the end
@@ -120,10 +180,21 @@ pub(crate) fn recorded(result: &RecipeRunResult) -> Option<(String, JsonValue)> 
 fn reason_from(record: &JsonValue) -> String {
     let text = |value: &JsonValue| value.as_str().map(str::to_string);
     let count = |name: &str| record[name].as_array().map_or(0, Vec::len);
-    let mut parts = vec![format!(
-        "the build loop ended {} with no pull request",
-        text(&record["end"]).unwrap_or_else(|| "without an end record".to_string())
-    )];
+    let end = text(&record["end"]).unwrap_or_else(|| "without an end record".to_string());
+    let mut parts = if record["delivered"].is_null() {
+        let mut parts = vec![format!(
+            "delivery could not be confirmed: the build loop ended {end} and the report could not tell whether a pull request delivered it; the run's outcome is unchanged"
+        )];
+        if let Some(errors) = record["errors"].as_array()
+            && !errors.is_empty()
+        {
+            let errors: Vec<&str> = errors.iter().filter_map(JsonValue::as_str).collect();
+            parts.push(format!("errors: {}", errors.join(" | ")));
+        }
+        parts
+    } else {
+        vec![format!("the build loop ended {end} with no pull request")]
+    };
     let turn = &record["last_turn"];
     if turn.is_object() {
         let mut line = format!(
@@ -246,6 +317,52 @@ mod tests {
         let mut delivered = result_with(false, json!({"delivered": true}));
         assert!(apply_build_delivery(&mut delivered).is_none());
         assert!(!failed_only_on_delivery(&delivered));
+    }
+
+    fn unconfirmed_report() -> JsonValue {
+        let mut report = undelivered_report();
+        report["delivered"] = JsonValue::Null;
+        report["end"] = json!("handoff");
+        report["errors"] = json!(["gh pr list --head exited 1"]);
+        report
+    }
+
+    #[test]
+    fn delivery_null_keeps_the_outcome_and_records_why() {
+        for runner_ok in [true, false] {
+            let mut result = result_with(runner_ok, unconfirmed_report());
+            let reason = apply_build_delivery(&mut result).expect("a reason");
+            assert_eq!(result.success, runner_ok, "the outcome is unchanged");
+            assert!(!failed_only_on_delivery(&result));
+            let (recorded_reason, record) = recorded(&result).expect("recorded");
+            assert_eq!(recorded_reason, reason);
+            assert_eq!(record["delivered"], JsonValue::Null);
+            assert_eq!(record["staged"], json!(["a.txt"]));
+            assert_eq!(record["errors"], json!(["gh pr list --head exited 1"]));
+            assert!(
+                reason.starts_with("delivery could not be confirmed"),
+                "{reason}"
+            );
+            assert!(reason.contains("gh pr list --head exited 1"), "{reason}");
+        }
+    }
+
+    #[test]
+    fn only_an_explicit_null_is_unconfirmed() {
+        for report in [
+            json!({"delivered": true}),
+            json!({"delivered": false}),
+            json!({"end": "ready"}),
+            JsonValue::Null,
+        ] {
+            assert!(
+                unconfirmed_delivery(&context(report.clone())).is_none(),
+                "{report}"
+            );
+        }
+        let mut result = result_with(true, json!({"end": "ready"}));
+        assert!(apply_build_delivery(&mut result).is_none());
+        assert!(result.extra.get(BUILD_DELIVERY_KEY).is_none());
     }
 
     #[test]

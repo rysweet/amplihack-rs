@@ -46,7 +46,10 @@ case "${1:-} ${2:-}" in
     log "$@"
     case " $* " in
       *" --head "*)
-        if [ -e "$G/created" ]; then
+        if [ -e "$G/list-fails" ] && [[ " $* " == *" --state all "* ]]; then
+          # The report's lookup in every state fails (#3427).
+          echo "stand-in gh: pr list failed" >&2; exit 1
+        elif [ -e "$G/created" ]; then
           jq -cn --arg b "$GH_PR_BRANCH" '[{number:7,url:"https://github.com/o/r/pull/7",state:"OPEN",isDraft:true,headRefName:$b,
             headRefOid:"",baseRefName:"main",isCrossRepository:false,title:"t",body:"b",createdAt:"2026-11-23T00:00:00Z"}]'
         elif [ -e "$G/prior-closed" ]; then
