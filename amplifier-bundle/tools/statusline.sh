@@ -123,6 +123,12 @@ fi
 # Two panes refreshing the same transcript may both read the new bytes; each
 # writes a whole state file and renames it into place, so neither leaves a wrong
 # total.
+#
+# State files are pruned whenever a new one is started (a transcript seen for
+# the first time, or counted again from the start). A state file not written for
+# more than 30 days is removed, and so is a temporary file more than 60 minutes
+# old, which a save killed between mktemp and mv leaves behind. Removing a state
+# file costs only a full recount if that transcript is shown again.
 
 # Succeeds when $1 is a non-empty string of at most 18 digits (fits in 64 bits).
 statusline_is_count() {
@@ -235,6 +241,7 @@ calculate_tokens() {
     # Write only when something changed, so an idle refresh writes nothing.
     if [ -n "$state_file" ] && { [ "$bytes" -gt 0 ] || [ "$have_state" -eq 0 ]; }; then
         statusline_save_state "$state_dir" "$state_file" "$dev $ino $((offset + bytes)) $new_total"
+        [ "$have_state" -eq 0 ] && statusline_prune_state "$state_dir"
     fi
 
     echo "$new_total"
@@ -253,6 +260,17 @@ statusline_save_state() {
         return 0
     fi
     rm -f "$tmp" 2>/dev/null
+    return 0
+}
+
+# Removes from state directory $1 the state files not written for more than 30
+# days and the temporary files more than 60 minutes old. The age limit on
+# temporary files leaves alone those another pane is still writing.
+statusline_prune_state() {
+    [ -d "$1" ] || return 0
+    find "$1" -maxdepth 1 -type f \
+        \( -name '.tmp.*' -mmin +60 -o ! -name '.*' -mtime +30 \) \
+        -exec rm -f {} + 2>/dev/null
     return 0
 }
 

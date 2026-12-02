@@ -6,8 +6,9 @@
 # (device, inode, byte offset reached, running total) and reads only the bytes
 # after the offset on each refresh. This test runs the whole script on
 # transcripts it writes itself, with a private HOME and XDG_CACHE_HOME, and
-# checks the totals and offsets in the state file and the file modes. It checks
-# no printed text.
+# checks the totals and offsets in the state file and the file modes. Where no
+# state file is kept (no usable stat) or the count fails, it checks the total
+# the status line prints, taken as a number from its output.
 #
 # Every total is checked two ways: against the sum of the numbers the test
 # wrote, and against the four-grep count the script used before #1921, run over
@@ -84,15 +85,30 @@ complete_bytes() {
     echo $((size - partial))
 }
 
-# Runs the status line for transcript $1 in a private environment.
+# Runs the status line for transcript $1 in a private environment, with
+# directory $2 (if given) first on PATH. Its output is kept in $WORK/out.
 refresh() {
+    local path="$PATH"
+    [ -n "${2:-}" ] && path="$2:$PATH"
     env -u AMPLIHACK_HOME -u CODEX_HOME \
-        HOME="$WORK/home" XDG_CACHE_HOME="$WORK/cache" \
-        "$BASH_BIN" "$SCRIPT" > /dev/null 2>&1 <<EOF
+        HOME="$WORK/home" XDG_CACHE_HOME="$WORK/cache" PATH="$path" \
+        "$BASH_BIN" "$SCRIPT" > "$WORK/out" 2>/dev/null <<EOF
 {"cwd":"$WORK/home","model":{"id":"test-model","display_name":"Test"},"transcript_path":"$1","cost":{"total_cost_usd":0,"total_duration_ms":0}}
 EOF
     local rc=$?
     check_eq "status line exit status" "$rc" "0"
+}
+
+# Prints the token total from the last refresh's output: the first whole number
+# once colour codes and the decimal cost are removed, or 0 when there is none
+# (the status line shows no figure for 0). The directory shows as "~" and the
+# model name holds no digits, so this is the token figure. Totals below 1000
+# are printed exactly; the tests that use this keep to them.
+printed_total() {
+    local n
+    n=$(LC_ALL=C sed -e "s/$(printf '\033')\\[[0-9;]*m//g" -e 's/[0-9]*\.[0-9]*//g' "$WORK/out" |
+        grep -o '[0-9][0-9]*' | head -n 1)
+    echo "${n:-0}"
 }
 
 STATE_DIR="$WORK/cache/amplihack/statusline-tokens"
@@ -254,6 +270,92 @@ check_eq "empty transcript: offset" "$(state_field 3)" "0"
 # 7. No temporary files are left in the state directory.
 LEFT=$(ls -A "$STATE_DIR" | grep -c '^\.tmp\.' || true)
 check_eq "no temporary files left" "$LEFT" "0"
+
+# 8. With no usable stat the whole file is counted once and no state is kept.
+# A stat that prints nothing comes first on PATH.
+reset_state
+NOSTAT="$WORK/nostat-bin"
+mkdir -p "$NOSTAT"
+printf '#!/bin/sh\nexit 0\n' > "$NOSTAT/stat"
+chmod 755 "$NOSTAT/stat"
+check_eq "stub stat prints nothing" "$(PATH="$NOSTAT:$PATH" stat -c '%i' "$T" 2>&1)" ""
+printf '%s\n%s\n%s\n' "$LINE2" "$LINE4" "$LINE4" > "$T"
+printf '%s' '{"input_tokens": 700' >> "$T"
+NOSTAT_SUM=$((SUM2 + 2 * SUM4))
+refresh "$T" "$NOSTAT"
+check_eq "no stat: printed total equals the numbers written" "$(printed_total)" "$NOSTAT_SUM"
+check_eq "no stat: printed total equals the four-grep count" "$(printed_total)" "$(four_grep_count "$T")"
+check_eq "no stat: no state directory" "$([ -e "$STATE_DIR" ] && echo present || echo absent)" "absent"
+refresh "$T" "$NOSTAT"
+check_eq "no stat: second refresh prints the same total" "$(printed_total)" "$NOSTAT_SUM"
+# The same transcript with stat available prints and stores the same total.
+refresh "$T"
+check_eq "with stat: printed total equals the no-stat total" "$(printed_total)" "$NOSTAT_SUM"
+check_total "with stat after the no-stat runs" "$T" "$NOSTAT_SUM"
+
+# 9. When the count fails, the previous total is printed and the state is kept.
+# An awk that fails only for the counting program (the one given limit=) comes
+# first on PATH; every other awk call goes to the real awk.
+REAL_AWK="$(command -v awk)"
+FAILAWK="$WORK/failawk-bin"
+mkdir -p "$FAILAWK"
+{
+    echo '#!/bin/sh'
+    echo 'for a in "$@"; do'
+    echo '    case "$a" in limit=*) exit 1 ;; esac'
+    echo 'done'
+    echo "exec '$REAL_AWK' \"\$@\""
+} > "$FAILAWK/awk"
+chmod 755 "$FAILAWK/awk"
+BEFORE_FAIL_OFFSET=$(state_field 3)
+BEFORE_FAIL_TOTAL=$(state_field 4)
+check_eq "previous total is below 1000 and not 0" "$([ "$BEFORE_FAIL_TOTAL" -gt 0 ] && [ "$BEFORE_FAIL_TOTAL" -lt 1000 ] && echo yes)" "yes"
+# Complete the partial line left by section 8 (700) and add one more line.
+printf '}\n%s\n' "$LINE4" >> "$T"
+FAIL_ADDED=$((700 + SUM4))
+refresh "$T" "$FAILAWK"
+check_eq "count fails: printed total is the previous total" "$(printed_total)" "$BEFORE_FAIL_TOTAL"
+check_eq "count fails: state total unchanged" "$(state_field 4)" "$BEFORE_FAIL_TOTAL"
+check_eq "count fails: state offset unchanged" "$(state_field 3)" "$BEFORE_FAIL_OFFSET"
+refresh "$T"
+check_eq "after the failure: printed total includes the new lines" "$(printed_total)" $((BEFORE_FAIL_TOTAL + FAIL_ADDED))
+check_total "after the failure" "$T" $((BEFORE_FAIL_TOTAL + FAIL_ADDED))
+# With no state, a failed count prints no total and writes no state.
+reset_state
+refresh "$T" "$FAILAWK"
+check_eq "count fails with no state: printed total" "$(printed_total)" "0"
+check_eq "count fails with no state: no state file" "$(state_file)" ""
+
+# 10. Starting a new state file prunes old ones: state files not written for
+# more than 30 days and temporary files more than 60 minutes old are removed,
+# newer ones are kept.
+reset_state
+printf '%s\n' "$LINE4" > "$T"
+refresh "$T"
+CURRENT="$(state_file)"
+touch -t 202001010000 "$STATE_DIR/1-1" "$STATE_DIR/.tmp.old"
+touch "$STATE_DIR/2-2" "$STATE_DIR/.tmp.new"
+touch -t 202001010000 "$CURRENT"
+# An idle refresh starts no state file, so it prunes nothing.
+refresh "$T"
+check_eq "idle refresh: old state file kept" "$([ -e "$STATE_DIR/1-1" ] && echo kept || echo removed)" "kept"
+OTHER="$WORK/session/other.jsonl"
+printf '%s\n' "$LINE2" > "$OTHER"
+refresh "$OTHER"
+check_eq "old state file removed" "$([ -e "$STATE_DIR/1-1" ] && echo kept || echo removed)" "removed"
+check_eq "old temporary file removed" "$([ -e "$STATE_DIR/.tmp.old" ] && echo kept || echo removed)" "removed"
+check_eq "recent state file kept" "$([ -e "$STATE_DIR/2-2" ] && echo kept || echo removed)" "kept"
+check_eq "recent temporary file kept" "$([ -e "$STATE_DIR/.tmp.new" ] && echo kept || echo removed)" "kept"
+check_eq "old state file of an idle transcript removed" "$([ -e "$CURRENT" ] && echo kept || echo removed)" "removed"
+NEW_STATE_FILES=0
+for f in "$STATE_DIR"/*; do
+    case "${f##*/}" in 1-1|2-2) ;; *) [ -f "$f" ] && NEW_STATE_FILES=$((NEW_STATE_FILES + 1)) ;; esac
+done
+check_eq "the new transcript has a state file" "$NEW_STATE_FILES" "1"
+# A pruned transcript is counted again from the start, with the right total.
+printf '%s\n' "$LINE4" >> "$T"
+refresh "$T"
+check_eq "pruned transcript recounted: printed total" "$(printed_total)" $((2 * SUM4))
 
 if [ "$FAILURES" -ne 0 ]; then
     echo "issue #1921 statusline incremental tokens: $FAILURES of $CHECKS checks failed" >&2
