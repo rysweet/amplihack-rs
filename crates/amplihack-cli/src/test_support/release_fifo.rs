@@ -8,15 +8,44 @@
 //! without blocking fails with `ENXIO` exactly when no process the stand-in
 //! started still holds it. That decides "the tree was stopped" from the
 //! state of the processes, with no timer.
+//!
+//! That verdict proves something only if the stand-in got as far as
+//! starting its processes. A stand-in started through
+//! [`ignore_sigterm_from_exec`] cannot be stopped by the first SIGTERM
+//! before its own first line has run, and one that touches
+//! [`ReleaseFifo::ready_sh_word`] from its innermost process lets the test
+//! check, through [`ReleaseFifo::assert_stand_in_was_set_up`], that the
+//! whole tree existed.
 
 use std::ffi::CString;
 use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 pub(crate) struct ReleaseFifo {
     path: PathBuf,
+    ready: PathBuf,
+}
+
+/// Starts `cmd` with SIGTERM already ignored, a disposition that survives
+/// `exec` and that every process it forks inherits. A shell stand-in that
+/// ignored SIGTERM only through its own `trap` line could be stopped by a
+/// SIGTERM that arrived before that line ran, and would then never open the
+/// FIFO or fork, so the test would pass without having tested anything.
+pub(crate) fn ignore_sigterm_from_exec(cmd: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: the closure runs in the forked child before `exec` and calls
+    // only `signal`, which is async-signal-safe.
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::signal(libc::SIGTERM, libc::SIG_IGN) == libc::SIG_ERR {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
 }
 
 impl ReleaseFifo {
@@ -33,7 +62,8 @@ impl ReleaseFifo {
             path.display(),
             io::Error::last_os_error()
         );
-        Self { path }
+        let ready = dir.join(format!("{name}.ready"));
+        Self { path, ready }
     }
 
     pub(crate) fn path(&self) -> &Path {
@@ -43,6 +73,28 @@ impl ReleaseFifo {
     /// The FIFO's path as one word of shell text.
     pub(crate) fn sh_word(&self) -> String {
         super::sh_quote(self.path.to_str().expect("temporary paths are UTF-8"))
+    }
+
+    /// The path the stand-in's innermost process creates once it exists.
+    pub(crate) fn ready_path(&self) -> &Path {
+        &self.ready
+    }
+
+    /// [`ReleaseFifo::ready_path`] as one word of shell text.
+    pub(crate) fn ready_sh_word(&self) -> String {
+        super::sh_quote(self.ready.to_str().expect("temporary paths are UTF-8"))
+    }
+
+    /// Asserts that the stand-in's innermost process was started, so the
+    /// whole tree held the FIFO open at some point and a later
+    /// [`ReleaseFifo::assert_no_holder_left`] shows that it was stopped,
+    /// rather than that it never existed.
+    pub(crate) fn assert_stand_in_was_set_up(&self) {
+        assert!(
+            self.ready.exists(),
+            "the stand-in was stopped before its innermost process started, \
+             so the test proved nothing about stopping a tree"
+        );
     }
 
     /// Asserts that no process holds the FIFO open. If one does, writes one

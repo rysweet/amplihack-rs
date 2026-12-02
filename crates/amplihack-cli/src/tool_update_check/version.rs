@@ -236,11 +236,14 @@ mod tests {
     /// them still holds the FIFO once the call has returned. No step of the
     /// test waits on a clock.
     ///
-    /// The stand-in ignores SIGTERM, which its child inherits, so the tree
+    /// The stand-in is started with SIGTERM already ignored, which its child
+    /// inherits, so no SIGTERM can stop it before it has set up, and the tree
     /// is still there to be walked through the whole grace period and is
     /// stopped by SIGKILL. A shell that died at the first SIGTERM could have
     /// started its child just after the first walk, and that child is
-    /// beyond any walk from a dead parent.
+    /// beyond any walk from a dead parent. The child creates a file once it
+    /// exists, and the test checks it, so a pass shows that a tree was there
+    /// to stop.
     #[cfg(target_os = "linux")]
     #[test]
     fn run_npm_with_timeout_terminates_child_after_timeout() {
@@ -249,19 +252,25 @@ mod tests {
         crate::test_support::write_executable(
             &temp.path().join("npm"),
             &format!(
-                "#!/bin/sh\ntrap '' TERM\nexec 3<>{fifo}\n( read -r _ <&3 ) &\nread -r _ <&3\n",
-                fifo = fifo.sh_word()
+                "#!/bin/sh\nexec 3<>{fifo}\n( : > {ready}; read -r _ <&3 ) &\nread -r _ <&3\n",
+                fifo = fifo.sh_word(),
+                ready = fifo.ready_sh_word()
             ),
         );
 
+        let hermetic = hermetic_npm(temp.path());
         let result = run_npm_with_timeout(
             &["--version"],
             Duration::from_millis(50),
-            &hermetic_npm(temp.path()),
+            &|cmd: &mut Command| {
+                hermetic(cmd);
+                crate::test_support::release_fifo::ignore_sigterm_from_exec(cmd);
+            },
         );
         let returned_none = result.is_none();
 
         fifo.assert_no_holder_left(2, "the timed-out npm stand-in or its child");
+        fifo.assert_stand_in_was_set_up();
         assert!(returned_none, "a timed-out npm must return no output");
     }
 
