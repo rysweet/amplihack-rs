@@ -106,24 +106,154 @@ if git rev-parse --is-inside-work-tree &>/dev/null; then
     fi
 fi
 
-# Calculate tokens from transcript
+# Calculate tokens from transcript.
+#
+# A transcript only grows, so the count is kept per transcript in a small state
+# file and each refresh reads only the bytes added since the last one. The state
+# file is one line of four numbers: device, inode, byte offset reached and the
+# running total. It lives under ${XDG_CACHE_HOME:-$HOME/.cache}/amplihack/
+# statusline-tokens/, named by the cksum of the transcript path, in a 0700
+# directory with 0600 files, and holds no transcript content.
+#
+# Only complete lines are counted: the bytes after the last newline are a line
+# still being written, and are read again on the next refresh. A transcript with
+# a different device or inode, or shorter than the stored offset, is counted
+# again from the start, as is one whose state file is missing or malformed. The
+# total equals a full count of the four fields over the file's complete lines.
+# Two panes refreshing the same transcript may both read the new bytes; each
+# writes a whole state file and renames it into place, so neither leaves a wrong
+# total.
+
+# Succeeds when $1 is a non-empty string of at most 18 digits (fits in 64 bits).
+statusline_is_count() {
+    case "$1" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    [ ${#1} -le 18 ]
+}
+
+# Prints "device inode size" for file $1, or nothing. GNU stat is tried first
+# because GNU `stat -f` succeeds but describes the file system, not the file.
+statusline_file_identity() {
+    local out
+    for out in "$(stat -c '%d %i %s' "$1" 2>/dev/null)" "$(stat -f '%d %i %z' "$1" 2>/dev/null)"; do
+        set -- $out
+        if [ $# -eq 3 ] && statusline_is_count "$1" && statusline_is_count "$2" && statusline_is_count "$3"; then
+            echo "$1 $2 $3"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Reads at most $3 bytes of file $1 from byte offset $2 in one pass and prints
+# "bytes total": the bytes up to and including the last newline, and $4 plus the
+# sum of the four token fields on those complete lines. Each field is matched
+# as `grep -o '"<field>"[[:space:]]*:[[:space:]]*[0-9]*'` matches it, left to
+# right and several per line; a field with no digits counts as 0.
+statusline_count_from() {
+    local file="$1" offset="$2" limit="$3" base="$4"
+    if [ "$limit" -le 0 ]; then
+        echo "0 $base"
+        return 0
+    fi
+    tail -c +$((offset + 1)) "$file" 2>/dev/null | head -c "$limit" 2>/dev/null |
+        LC_ALL=C awk -v limit="$limit" -v base="$base" '
+            BEGIN { seen = 0; done = 0; sum = 0 }
+            {
+                seen += length($0) + 1
+                # The last record has no newline when seen passes limit: it is a
+                # line still being written, so it is left for the next refresh.
+                if (seen > limit) exit
+                done = seen
+                line = $0
+                while (match(line, /"(input_tokens|output_tokens|cache_read_input_tokens|cache_creation_input_tokens)"[[:space:]]*:[[:space:]]*[0-9]*/)) {
+                    field = substr(line, RSTART, RLENGTH)
+                    sub(/^[^:]*:[[:space:]]*/, "", field)
+                    sum += field
+                    line = substr(line, RSTART + RLENGTH)
+                }
+            }
+            END { printf "%.0f %.0f\n", done, base + sum }
+        '
+}
+
 calculate_tokens() {
     local transcript="$1"
 
-    # Return 0 if transcript doesn't exist or is empty
+    # Return 0 if transcript doesn't exist or is not a regular file
     if [ -z "$transcript" ] || [ ! -f "$transcript" ]; then
         echo "0"
         return
     fi
 
-    # Extract all token values from transcript using grep/awk
-    local input_tokens=$(grep -o '"input_tokens"[[:space:]]*:[[:space:]]*[0-9]*' "$transcript" 2>/dev/null | grep -o '[0-9]*$' | awk '{s+=$1} END {print s+0}')
-    local output_tokens=$(grep -o '"output_tokens"[[:space:]]*:[[:space:]]*[0-9]*' "$transcript" 2>/dev/null | grep -o '[0-9]*$' | awk '{s+=$1} END {print s+0}')
-    local cache_read=$(grep -o '"cache_read_input_tokens"[[:space:]]*:[[:space:]]*[0-9]*' "$transcript" 2>/dev/null | grep -o '[0-9]*$' | awk '{s+=$1} END {print s+0}')
-    local cache_write=$(grep -o '"cache_creation_input_tokens"[[:space:]]*:[[:space:]]*[0-9]*' "$transcript" 2>/dev/null | grep -o '[0-9]*$' | awk '{s+=$1} END {print s+0}')
+    local identity dev="" ino="" size
+    if identity=$(statusline_file_identity "$transcript"); then
+        set -- $identity
+        dev="$1" ino="$2" size="$3"
+    else
+        # No usable stat: count the whole file once and keep no state.
+        size=$(wc -c < "$transcript" 2>/dev/null | tr -d ' ')
+        statusline_is_count "$size" || size=0
+    fi
 
-    # Sum all token types
-    echo $((input_tokens + output_tokens + cache_read + cache_write))
+    local state_dir="" state_file="" key
+    if [ -n "$dev" ]; then
+        state_dir="${XDG_CACHE_HOME:-$HOME/.cache}/amplihack/statusline-tokens"
+        key=$(printf '%s' "$transcript" | cksum 2>/dev/null)
+        set -- $key
+        if statusline_is_count "$1" && statusline_is_count "$2"; then
+            state_file="$state_dir/$1-$2"
+        fi
+    fi
+
+    # A missing, unreadable or malformed state file, a different device or
+    # inode, or a file shorter than the offset all mean: count from the start.
+    local offset=0 total=0 have_state=0 s_dev s_ino s_off s_total s_rest
+    if [ -n "$state_file" ] && [ -f "$state_file" ] &&
+        read -r s_dev s_ino s_off s_total s_rest < "$state_file" 2>/dev/null &&
+        [ -z "$s_rest" ] &&
+        statusline_is_count "$s_dev" && statusline_is_count "$s_ino" &&
+        statusline_is_count "$s_off" && statusline_is_count "$s_total" &&
+        [ "$s_dev" = "$dev" ] && [ "$s_ino" = "$ino" ] && [ "$s_off" -le "$size" ]; then
+        offset="$s_off"
+        total="$s_total"
+        have_state=1
+    fi
+
+    local counted bytes new_total
+    counted=$(statusline_count_from "$transcript" "$offset" $((size - offset)) "$total")
+    set -- $counted
+    if [ $# -eq 2 ] && statusline_is_count "$1" && statusline_is_count "$2"; then
+        bytes="$1"
+        new_total="$2"
+    else
+        echo "$total"
+        return
+    fi
+
+    # Write only when something changed, so an idle refresh writes nothing.
+    if [ -n "$state_file" ] && { [ "$bytes" -gt 0 ] || [ "$have_state" -eq 0 ]; }; then
+        statusline_save_state "$state_dir" "$state_file" "$dev $ino $((offset + bytes)) $new_total"
+    fi
+
+    echo "$new_total"
+}
+
+# Writes line $3 to state file $2 in directory $1: a private temporary file in
+# the same directory, renamed into place. Any failure leaves the old state.
+statusline_save_state() {
+    local dir="$1" file="$2" line="$3" tmp
+    if [ ! -d "$dir" ]; then
+        (umask 077 && mkdir -p "$dir") 2>/dev/null || return 0
+        chmod 700 "$dir" 2>/dev/null
+    fi
+    tmp=$(mktemp "$dir/.tmp.XXXXXX" 2>/dev/null) || return 0
+    if printf '%s\n' "$line" > "$tmp" 2>/dev/null && mv -f "$tmp" "$file" 2>/dev/null; then
+        return 0
+    fi
+    rm -f "$tmp" 2>/dev/null
+    return 0
 }
 
 # Format tokens for display
