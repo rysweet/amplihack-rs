@@ -306,11 +306,15 @@ check_eq "no stat: printed total equals the numbers written" "$(printed_total)" 
 check_eq "no stat: printed total equals the four-grep count" "$(printed_total)" "$(four_grep_count "$T")"
 check_eq "no stat: no state directory" "$([ -e "$STATE_DIR" ] && echo present || echo absent)" "absent"
 # The full read on every refresh is silent unless AMPLIHACK_STATUSLINE_DEBUG is
-# set, when it is reported on stderr.
-DEBUG_ERR=$(printf '{"cwd":"%s","model":{"id":"m","display_name":"Test"},"transcript_path":"%s"}\n' "$WORK/home" "$T" |
-    env -u AMPLIHACK_HOME -u CODEX_HOME HOME="$WORK/home" XDG_CACHE_HOME="$WORK/cache" \
-        PATH="$NOSTAT:$PATH" AMPLIHACK_STATUSLINE_DEBUG=1 "$BASH_BIN" "$SCRIPT" 2>&1 >/dev/null)
-check_eq "no stat: debug run reports the full read" "$(printf '%s' "$DEBUG_ERR" | grep -c 'reading the whole transcript')" "1"
+# set, when it is reported on stderr. Only the presence of stderr output is
+# checked, never its wording, so the message can be reworded freely.
+nostat_stderr() {
+    printf '{"cwd":"%s","model":{"id":"m","display_name":"Test"},"transcript_path":"%s"}\n' "$WORK/home" "$T" |
+        env -u AMPLIHACK_HOME -u CODEX_HOME -u AMPLIHACK_STATUSLINE_DEBUG HOME="$WORK/home" XDG_CACHE_HOME="$WORK/cache" \
+            PATH="$NOSTAT:$PATH" "$@" "$BASH_BIN" "$SCRIPT" 2>&1 >/dev/null
+}
+check_eq "no stat: debug unset leaves stderr empty" "$([ -z "$(nostat_stderr)" ] && echo empty || echo non-empty)" "empty"
+check_eq "no stat: debug set writes to stderr" "$([ -n "$(nostat_stderr env AMPLIHACK_STATUSLINE_DEBUG=1)" ] && echo non-empty || echo empty)" "non-empty"
 refresh "$T" "$NOSTAT"
 check_eq "no stat: second refresh prints the same total" "$(printed_total)" "$NOSTAT_SUM"
 # The same transcript with stat available prints and stores the same total.
