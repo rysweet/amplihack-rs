@@ -397,8 +397,19 @@ fn terminate_timed_out_child(child: &mut Child) -> Result<()> {
     // reaches the root-owned command only because sudo relays the signal it
     // receives; a non-root caller cannot SIGKILL that command directly
     // (EPERM).
+    //
+    // A SIGKILLed process closes its files only when it next runs its exit,
+    // so on a busy host it can still hold them after the signal is sent.
+    // Each descendant that gets SIGKILL is therefore signalled through a
+    // pidfd and waited on through the same pidfd after the child is reaped
+    // (issue #3559): when this returns, every process it killed has exited
+    // and closed its files. The exceptions are a kernel without pidfds
+    // (before Linux 5.3), where the signal is sent without the wait; a
+    // process the caller may not signal (EPERM above), which is not waited
+    // on; and a process stuck in uninterruptible sleep, which the wait
+    // gives up on after [`KILLED_EXIT_BOUND`] so the caller cannot hang.
     let survivors = terminate_tree_gracefully(child);
-    kill_hard(&survivors);
+    let killed = kill_hard(&survivors);
     match child.kill() {
         Ok(()) => {}
         Err(kill_error) => match child.try_wait() {
@@ -418,6 +429,7 @@ fn terminate_timed_out_child(child: &mut Child) -> Result<()> {
     child
         .wait()
         .with_context(|| format!("failed to wait for timed-out subprocess pid {pid}"))?;
+    killed.wait_for_exit();
     Ok(())
 }
 
@@ -481,13 +493,135 @@ fn signal(pid: u32, signal: libc::c_int) {
     }
 }
 
-/// SIGKILL the given descendants.
-fn kill_hard(pids: &[u32]) {
-    for target in pids {
-        #[cfg(unix)]
-        signal(*target, libc::SIGKILL);
-        #[cfg(not(unix))]
-        let _ = target;
+/// The longest [`KilledDescendants::wait_for_exit`] waits. It is a safety
+/// bound for a process stuck in uninterruptible sleep; a SIGKILLed process
+/// that can run exits long before it, and the wait returns on that exit.
+#[cfg(target_os = "linux")]
+const KILLED_EXIT_BOUND: Duration = Duration::from_secs(5);
+
+/// Descendants that were sent SIGKILL, each held by a pidfd that becomes
+/// readable once the process has exited (closed its files and become a
+/// zombie, or been reaped).
+struct KilledDescendants {
+    #[cfg(target_os = "linux")]
+    pidfds: Vec<std::os::fd::OwnedFd>,
+}
+
+impl KilledDescendants {
+    /// Waits until every held descendant has exited, or for at most
+    /// [`KILLED_EXIT_BOUND`] (Linux only; elsewhere there is nothing held).
+    fn wait_for_exit(self) {
+        #[cfg(target_os = "linux")]
+        wait_for_pidfds(self.pidfds, KILLED_EXIT_BOUND);
+    }
+}
+
+/// SIGKILL the given descendants. On Linux each is signalled through a
+/// pidfd opened first, so the signal reaches exactly the process the
+/// returned pidfd waits on, even if its pid is reused afterwards.
+fn kill_hard(pids: &[u32]) -> KilledDescendants {
+    #[cfg(target_os = "linux")]
+    {
+        let mut pidfds = Vec::new();
+        for target in pids {
+            match pidfd_open(*target) {
+                Ok(pidfd) => {
+                    if pidfd_send_sigkill(&pidfd) {
+                        pidfds.push(pidfd);
+                    }
+                }
+                // Before Linux 5.3: signal by pid, with no wait.
+                Err(error) if error.raw_os_error() == Some(libc::ENOSYS) => {
+                    signal(*target, libc::SIGKILL);
+                }
+                // ESRCH: already gone. Anything else: nothing to wait on.
+                Err(_) => {}
+            }
+        }
+        KilledDescendants { pidfds }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        for target in pids {
+            #[cfg(unix)]
+            signal(*target, libc::SIGKILL);
+            #[cfg(not(unix))]
+            let _ = target;
+        }
+        KilledDescendants {}
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn pidfd_open(pid: u32) -> io::Result<std::os::fd::OwnedFd> {
+    use std::os::fd::FromRawFd;
+    // SAFETY: `pidfd_open(pid, 0)` takes no pointers.
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the kernel just returned this descriptor, and nothing else
+    // owns it.
+    Ok(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd as libc::c_int) })
+}
+
+/// Sends SIGKILL through `pidfd`; true when the signal was delivered.
+#[cfg(target_os = "linux")]
+fn pidfd_send_sigkill(pidfd: &std::os::fd::OwnedFd) -> bool {
+    use std::os::fd::AsRawFd;
+    // SAFETY: a null `siginfo` is allowed and the flags are zero.
+    let sent = unsafe {
+        libc::syscall(
+            libc::SYS_pidfd_send_signal,
+            pidfd.as_raw_fd(),
+            libc::SIGKILL,
+            std::ptr::null::<libc::siginfo_t>(),
+            0,
+        )
+    };
+    sent == 0
+}
+
+/// Polls `pidfds` until each has become readable (its process has exited)
+/// or `bound` has passed.
+#[cfg(target_os = "linux")]
+fn wait_for_pidfds(mut pidfds: Vec<std::os::fd::OwnedFd>, bound: Duration) {
+    use std::os::fd::AsRawFd;
+    let started = Instant::now();
+    while !pidfds.is_empty() {
+        let remaining = bound.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            return;
+        }
+        let mut polled: Vec<libc::pollfd> = pidfds
+            .iter()
+            .map(|pidfd| libc::pollfd {
+                fd: pidfd.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            })
+            .collect();
+        let timeout_ms = remaining.as_millis().clamp(1, libc::c_int::MAX as u128) as libc::c_int;
+        // SAFETY: `polled` is a live, correctly sized array of pollfd.
+        let ready = unsafe {
+            libc::poll(
+                polled.as_mut_ptr(),
+                polled.len() as libc::nfds_t,
+                timeout_ms,
+            )
+        };
+        if ready < 0 {
+            if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return;
+        }
+        let mut index = 0;
+        pidfds.retain(|_| {
+            let exited = polled[index].revents != 0;
+            index += 1;
+            !exited
+        });
     }
 }
 
@@ -985,6 +1119,58 @@ mod tests {
 
         fifo.assert_no_holder_left(3, "the wrapper, its child or its grandchild");
         assert!(timed_out, "the blocked wrapper must time out");
+    }
+
+    /// Issue #3559: the full `/proc` walk, used only where the kernel does
+    /// not list each task's children, finds the same descendants as the
+    /// per-task walk. Every kernel the tests run on lists them, so this is
+    /// the only test that runs the fallback. The innermost process prints a
+    /// line once it exists, so the whole tree is in place when the two walks
+    /// run, and every process is blocked on the FIFO until the test frees it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_proc_walk_fallback_finds_the_same_descendants() {
+        use std::io::BufRead;
+        let temp = tempfile::tempdir().unwrap();
+        let fifo = crate::test_support::release_fifo::ReleaseFifo::new(temp.path(), "release");
+        let mut child = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(concat!(
+                "exec 3<>\"$1\"; ",
+                "( ( echo ready; read -r _ <&3 ) & read -r _ <&3 ) & ",
+                "read -r _ <&3",
+            ))
+            .arg("sh")
+            .arg(fifo.path())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        assert_eq!(line, "ready\n");
+
+        let root = child.id();
+        let mut per_task = live_descendants(true, [root]);
+        let mut fallback = live_descendants(false, [root]);
+        per_task.sort_unstable();
+        fallback.sort_unstable();
+
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(fifo.path())
+            .unwrap()
+            .write_all(b"\n\n\n")
+            .unwrap();
+        child.wait().unwrap();
+
+        assert_eq!(
+            per_task.len(),
+            2,
+            "the subshell and its child: {per_task:?}"
+        );
+        assert_eq!(fallback, per_task);
     }
 
     /// A tree that ignores SIGTERM is still gone after the grace period.
