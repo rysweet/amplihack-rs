@@ -232,29 +232,35 @@ mod tests {
     /// A timed-out `npm` returns no output, and neither the stand-in nor a
     /// process it started is left running (issues #1506 and #3559). The
     /// stand-in and its child block on a FIFO that only the test could
-    /// release, so neither ends by itself, and the verdict is whether any of
-    /// them still holds the FIFO once the call has returned. No step of the
-    /// test waits on a clock.
+    /// release, so neither ends by itself. No step of the test waits on a
+    /// clock.
     ///
     /// The stand-in is started with SIGTERM already ignored, which its child
-    /// inherits, so no SIGTERM can stop it before it has set up, and the tree
-    /// is still there to be walked through the whole grace period and is
-    /// stopped by SIGKILL. A shell that died at the first SIGTERM could have
-    /// started its child just after the first walk, and that child is
-    /// beyond any walk from a dead parent. The child creates a file once it
-    /// exists, and the test checks it, so a pass shows that a tree was there
-    /// to stop.
+    /// inherits, so the tree is still there to be walked through the whole
+    /// grace period and can only be ended by SIGKILL. Each process reports
+    /// on a second FIFO once it exists and again if the test ever releases
+    /// it, and the test reads those reports until every process has exited. A pass
+    /// shows that both processes existed and that the stop ended both.
     #[cfg(target_os = "linux")]
     #[test]
     fn run_npm_with_timeout_terminates_child_after_timeout() {
+        use crate::test_support::release_fifo::{ReleaseFifo, StandInReports};
         let temp = tempfile::tempdir().unwrap();
-        let fifo = crate::test_support::release_fifo::ReleaseFifo::new(temp.path(), "release");
+        let fifo = ReleaseFifo::new(temp.path(), "release");
+        let reports = StandInReports::new(temp.path(), "reports");
         crate::test_support::write_executable(
             &temp.path().join("npm"),
             &format!(
-                "#!/bin/sh\nexec 3<>{fifo}\n( : > {ready}; read -r _ <&3 ) &\nread -r _ <&3\n",
+                concat!(
+                    "#!/bin/sh\n",
+                    "exec 3<>{fifo} 4>{reports}\n",
+                    "echo ready >&4\n",
+                    "( echo ready >&4; read -r _ <&3; echo released >&4 ) &\n",
+                    "read -r _ <&3\n",
+                    "echo released >&4\n",
+                ),
                 fifo = fifo.sh_word(),
-                ready = fifo.ready_sh_word()
+                reports = reports.sh_word()
             ),
         );
 
@@ -264,13 +270,12 @@ mod tests {
             Duration::from_millis(50),
             &|cmd: &mut Command| {
                 hermetic(cmd);
-                crate::test_support::release_fifo::ignore_sigterm_from_exec(cmd);
+                reports.pass_to(cmd);
             },
         );
         let returned_none = result.is_none();
 
-        fifo.assert_no_holder_left(2, "the timed-out npm stand-in or its child");
-        fifo.assert_stand_in_was_set_up();
+        reports.assert_tree_was_stopped(&fifo, 2, "the timed-out npm stand-in or its child");
         assert!(returned_none, "a timed-out npm must return no output");
     }
 

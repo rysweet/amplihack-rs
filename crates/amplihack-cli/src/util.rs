@@ -397,22 +397,8 @@ fn terminate_timed_out_child(child: &mut Child) -> Result<()> {
     // reaches the root-owned command only because sudo relays the signal it
     // receives; a non-root caller cannot SIGKILL that command directly
     // (EPERM).
-    //
-    // A SIGKILLed process closes its files only when it next runs its exit,
-    // so on a busy host it can still hold them after the signal is sent.
-    // Each descendant that gets SIGKILL is therefore signalled through a
-    // pidfd and waited on through the same pidfd after the child is reaped
-    // (issue #3559): when this returns, every process it killed has exited
-    // and closed its files. Where no pidfd can be had (a kernel before
-    // Linux 5.3, or EMFILE, ENFILE or ENOMEM from `pidfd_open`) or the
-    // pidfd signal fails (EPERM above, for one), the process is still sent
-    // SIGKILL by pid, but is not waited on. The wait has no time limit,
-    // like the `child.wait()` before it: it returns on each process's exit
-    // event, so a descendant stuck in uninterruptible sleep after SIGKILL
-    // (a hung network filesystem, say) keeps the call from returning. A
-    // second limit would be a new timer, which this stop does not add.
     let survivors = terminate_tree_gracefully(child);
-    let killed = kill_hard(&survivors);
+    kill_hard(&survivors);
     match child.kill() {
         Ok(()) => {}
         Err(kill_error) => match child.try_wait() {
@@ -432,7 +418,6 @@ fn terminate_timed_out_child(child: &mut Child) -> Result<()> {
     child
         .wait()
         .with_context(|| format!("failed to wait for timed-out subprocess pid {pid}"))?;
-    killed.wait_for_exit();
     Ok(())
 }
 
@@ -496,134 +481,13 @@ fn signal(pid: u32, signal: libc::c_int) {
     }
 }
 
-/// Descendants that were sent SIGKILL, each held by a pidfd that becomes
-/// readable once the process has exited (closed its files and become a
-/// zombie, or been reaped).
-struct KilledDescendants {
-    #[cfg(target_os = "linux")]
-    pidfds: Vec<std::os::fd::OwnedFd>,
-}
-
-impl KilledDescendants {
-    /// Waits until every held descendant has exited (Linux only; elsewhere
-    /// there is nothing held).
-    fn wait_for_exit(self) {
-        #[cfg(target_os = "linux")]
-        wait_for_pidfds(self.pidfds);
-    }
-}
-
-/// SIGKILL the given descendants. On Linux each is signalled through a
-/// pidfd opened first, so the signal reaches exactly the process the
-/// returned pidfd waits on, even if its pid is reused afterwards.
-fn kill_hard(pids: &[u32]) -> KilledDescendants {
-    #[cfg(target_os = "linux")]
-    {
-        let mut pidfds = Vec::new();
-        for target in pids {
-            match pidfd_open(*target) {
-                Ok(pidfd) => match pidfd_send_sigkill(&pidfd) {
-                    Ok(()) => pidfds.push(pidfd),
-                    // Already exited: nothing to kill and nothing to wait on.
-                    Err(error) if error.raw_os_error() == Some(libc::ESRCH) => {}
-                    // EPERM or anything else: signal by pid, with no wait, as
-                    // the stop did before pidfds were used.
-                    Err(_) => signal(*target, libc::SIGKILL),
-                },
-                // Already gone.
-                Err(error) if error.raw_os_error() == Some(libc::ESRCH) => {}
-                // No pidfd (ENOSYS before Linux 5.3, or EMFILE, ENFILE or
-                // ENOMEM on a loaded host): the process is still killed, by
-                // pid, but not waited on.
-                Err(_) => signal(*target, libc::SIGKILL),
-            }
-        }
-        KilledDescendants { pidfds }
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        for target in pids {
-            #[cfg(unix)]
-            signal(*target, libc::SIGKILL);
-            #[cfg(not(unix))]
-            let _ = target;
-        }
-        KilledDescendants {}
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn pidfd_open(pid: u32) -> io::Result<std::os::fd::OwnedFd> {
-    use std::os::fd::FromRawFd;
-    // SAFETY: `pidfd_open(pid, 0)` takes no pointers.
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: the kernel just returned this descriptor, and nothing else
-    // owns it.
-    Ok(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd as libc::c_int) })
-}
-
-/// Sends SIGKILL through `pidfd`.
-#[cfg(target_os = "linux")]
-fn pidfd_send_sigkill(pidfd: &std::os::fd::OwnedFd) -> io::Result<()> {
-    use std::os::fd::AsRawFd;
-    // SAFETY: a null `siginfo` is allowed and the flags are zero.
-    let sent = unsafe {
-        libc::syscall(
-            libc::SYS_pidfd_send_signal,
-            pidfd.as_raw_fd(),
-            libc::SIGKILL,
-            std::ptr::null::<libc::siginfo_t>(),
-            0,
-        )
-    };
-    if sent == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
-}
-
-/// Blocks until each of `pidfds` has become readable, that is, until its
-/// process has exited. If `poll` fails for a reason other than EINTR, a
-/// warning is logged and the wait ends without that being shown.
-#[cfg(target_os = "linux")]
-fn wait_for_pidfds(mut pidfds: Vec<std::os::fd::OwnedFd>) {
-    use std::os::fd::AsRawFd;
-    while !pidfds.is_empty() {
-        let mut polled: Vec<libc::pollfd> = pidfds
-            .iter()
-            .map(|pidfd| libc::pollfd {
-                fd: pidfd.as_raw_fd(),
-                events: libc::POLLIN,
-                revents: 0,
-            })
-            .collect();
-        // SAFETY: `polled` is a live, correctly sized array of pollfd. A
-        // timeout of -1 waits for an event with no time limit.
-        let ready = unsafe { libc::poll(polled.as_mut_ptr(), polled.len() as libc::nfds_t, -1) };
-        if ready < 0 {
-            let error = io::Error::last_os_error();
-            if error.kind() == io::ErrorKind::Interrupted {
-                continue;
-            }
-            // EINVAL or ENOMEM: the exits cannot be observed, so say so
-            // rather than return as though they had been.
-            tracing::warn!(
-                %error,
-                remaining = pidfds.len(),
-                "could not wait for SIGKILLed descendants of a timed-out subprocess to exit"
-            );
-            return;
-        }
-        let mut index = 0;
-        pidfds.retain(|_| {
-            let exited = polled[index].revents != 0;
-            index += 1;
-            !exited
-        });
+/// SIGKILL the given descendants.
+fn kill_hard(pids: &[u32]) {
+    for target in pids {
+        #[cfg(unix)]
+        signal(*target, libc::SIGKILL);
+        #[cfg(not(unix))]
+        let _ = target;
     }
 }
 
@@ -1100,31 +964,35 @@ mod tests {
     /// is stopped after a timeout. The wrapper, its child and its grandchild
     /// all block on a FIFO only the test could release, and ignore SIGTERM
     /// from the moment the wrapper is executed, so that each is still below
-    /// the wrapper whenever the walk runs. The verdict is whether any of them
-    /// still holds the FIFO once the call has returned, and the grandchild
-    /// leaves a file showing that the tree was in place; no step waits on a
-    /// clock.
+    /// the wrapper whenever the walk runs and can only be ended by SIGKILL.
+    /// Each reports on a second FIFO once it exists and again if the test
+    /// ever releases it, and the test reads those reports until every
+    /// process has exited; no step waits on a clock.
     #[cfg(target_os = "linux")]
     #[test]
     fn run_output_with_timeout_stops_a_wrappers_grandchild() {
+        use crate::test_support::release_fifo::{ReleaseFifo, StandInReports};
         let temp = tempfile::tempdir().unwrap();
-        let fifo = crate::test_support::release_fifo::ReleaseFifo::new(temp.path(), "release");
+        let fifo = ReleaseFifo::new(temp.path(), "release");
+        let reports = StandInReports::new(temp.path(), "reports");
         let mut cmd = std::process::Command::new("/bin/sh");
         cmd.arg("-c")
             .arg(concat!(
-                "exec 3<>\"$1\"; ",
-                "( ( : > \"$2\"; read -r _ <&3 ) & read -r _ <&3 ) & ",
-                "read -r _ <&3",
+                "exec 3<>\"$1\" 4>\"$2\"; echo ready >&4; ",
+                "( ",
+                "( echo ready >&4; read -r _ <&3; echo released >&4 ) & ",
+                "echo ready >&4; read -r _ <&3; echo released >&4 ",
+                ") & ",
+                "read -r _ <&3; echo released >&4",
             ))
             .arg("sh")
             .arg(fifo.path())
-            .arg(fifo.ready_path());
-        crate::test_support::release_fifo::ignore_sigterm_from_exec(&mut cmd);
+            .arg(reports.path());
+        reports.pass_to(&mut cmd);
 
         let timed_out = run_output_with_timeout(cmd, Duration::from_millis(50)).is_err();
 
-        fifo.assert_no_holder_left(3, "the wrapper, its child or its grandchild");
-        fifo.assert_stand_in_was_set_up();
+        reports.assert_tree_was_stopped(&fifo, 3, "the wrapper, its child or its grandchild");
         assert!(timed_out, "the blocked wrapper must time out");
     }
 

@@ -707,7 +707,8 @@ pub(crate) mod test_gate;
 #[path = "test_support/pidfd_wait.rs"]
 pub(crate) mod pidfd_wait;
 
-/// A FIFO a stand-in blocks on and only the test can release (issue #3559).
+/// A stand-in tree that blocks on a FIFO only the test can release and
+/// reports on a second FIFO (issue #3559).
 #[cfg(target_os = "linux")]
 #[path = "test_support/release_fifo.rs"]
 pub(crate) mod release_fifo;
