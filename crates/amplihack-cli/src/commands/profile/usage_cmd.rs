@@ -1968,7 +1968,8 @@ const CALL_CHECK_PROMPT: &str = "Reply with the single word ok.";
 /// `~/.claude` when `live`, is accepted: `claude -p` with a fixed prompt,
 /// one turn, no tools and no session log, through the probe's own spawn
 /// ([`probe_sandbox::wrap`], [`attempt`]) and within `timeout`. No `--model`
-/// is passed, so the call uses the model the login's sessions use.
+/// is passed, so the call uses the model the login's own settings select;
+/// a session started with another model can still be declined.
 ///
 /// Accepted ([`accepted`]): a clean exit with status 0 and an answer that
 /// is not a limit message. A limit message, an error, a refused profile

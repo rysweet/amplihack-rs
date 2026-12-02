@@ -9177,7 +9177,8 @@ while it measures and without the ledger lock. The call is `claude -p` with a
 fixed one-word prompt, one turn, no tools and no session log, under that
 login, through the probe's own process start and within the probe deadline
 (`AMPLIHACK_PROFILE_USAGE_TIMEOUT_SECS`). It passes no `--model`, so it uses
-the model the login's sessions use.
+the model that the login's own settings select. A session started with another
+model can still be declined while this call is accepted.
 
 The call is accepted when it exits with status 0, its answer is not empty and
 its output holds no limit message. The block then ends in the same cycle: the
