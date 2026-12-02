@@ -64,7 +64,7 @@ steps:
       - [ ] Logic correctness
       - [ ] Edge case handling
       **Actions:**
-      1. Perform comprehensive code review
+      1. Perform comprehensive code review. Never generate CPU, memory or disk load on the host to check a claim. Use a test seam (a fake or injected load reading, or a stand-in that pauses at the point in question), or confine the stress to a cgroup or container with a small CPU limit that you create for that one check. Where a claim cannot be checked that way, say what you did not check.
       2. Identify issues and improvements
       3. **POST review comments on PR** (this is required evidence)
       **Output:** Review findings and confirmation posted to PR.
