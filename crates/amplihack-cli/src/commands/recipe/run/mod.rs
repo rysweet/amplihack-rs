@@ -9,6 +9,8 @@ pub(crate) mod context_sources;
 /// Issue #2582: recipe context reaches the runner in a 0600 file when it can.
 mod context_transport;
 mod correlation;
+/// Issue #3427: a build that delivered nothing does not end as a success.
+pub(crate) mod delivery;
 pub(crate) mod execute;
 /// Issue #1267 — transient vs terminal classification of a failed run.
 mod failure_class;

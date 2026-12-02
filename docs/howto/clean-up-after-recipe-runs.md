@@ -220,6 +220,14 @@ or step output:
 This run had one transient retry, so it lists two attempt ids; each is an
 independent UUID. `log_path` is the log of the last attempt.
 
+A build that delivered nothing also has `reason`, one line saying why it
+failed, and `undelivered`, its branch, worktree, last turn, unpushed commits
+and staged, unstaged and untracked files. A build that found a pull request
+whose state could not be read has both fields as well, with its `outcome`
+unchanged and `undelivered.delivered` `null`. Read the fields, not the words
+of `reason`. Other runs have neither field. See
+[A build that delivered nothing](../reference/build-goal-loop.md#a-build-that-delivered-nothing).
+
 `outcome` is `success`, `failure` or `interrupted`. A run that was killed
 before it could finalise the report keeps `ended_at` empty and reads as
 interrupted. For cleanup, such a run is dated by the modification time of

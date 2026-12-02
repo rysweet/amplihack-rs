@@ -46,9 +46,18 @@ case "${1:-} ${2:-}" in
     log "$@"
     case " $* " in
       *" --head "*)
-        if [ -e "$G/created" ]; then
+        if [ -e "$G/list-fails" ] && [[ " $* " == *" --state all "* ]]; then
+          # The report's lookup in every state fails (#3427).
+          echo "stand-in gh: pr list failed" >&2; exit 1
+        elif [ -e "$G/created" ]; then
           jq -cn --arg b "$GH_PR_BRANCH" '[{number:7,url:"https://github.com/o/r/pull/7",state:"OPEN",isDraft:true,headRefName:$b,
             headRefOid:"",baseRefName:"main",isCrossRepository:false,title:"t",body:"b",createdAt:"2026-11-23T00:00:00Z"}]'
+        elif [ -e "$G/prior-closed" ]; then
+          # A pull request on the branch closed unmerged before the run began;
+          # only a lookup in every state lists it.
+          [[ " $* " == *" --state all "* ]] || { echo '[]'; exit 0; }
+          jq -cn --arg b "$GH_PR_BRANCH" '[{number:7,url:"https://github.com/o/r/pull/7",state:"CLOSED",isDraft:false,headRefName:$b,
+            headRefOid:"",baseRefName:"main",isCrossRepository:false,title:"t",body:"b",createdAt:"2026-01-01T00:00:00Z"}]'
         else echo '[]'; fi ;;
       *" --repo "*" --state open "*) cat "$G/claims.json" 2>/dev/null || echo '[]' ;;
       *) echo '[]' ;;
@@ -72,6 +81,10 @@ case "${1:-} ${2:-}" in
     done ;;
   "pr view")
     case " $* " in
+      *" number,url,state,isDraft,isCrossRepository "*)
+        # The report's read of a pull request's state fails (#3427).
+        [ -e "$G/state-read-fails" ] && { log "$@"; echo "stand-in gh: pr view failed" >&2; exit 1; }
+        exec "$G/../bin/gh-harness" "$@" ;;
       *" title,body "*) log "$@"
         jq -cn --rawfile t "$G/live-title" --rawfile b "$G/live-body" '{title:$t, body:$b}' ;;
       *) exec "$G/../bin/gh-harness" "$@" ;;
@@ -86,7 +99,7 @@ esac
 "##;
 
 /// The turn's agent, from the live reading.
-const POLICY: &str = r#"
+pub(crate) const POLICY: &str = r#"
 r() { jq -r "$1" "$TURN/reading.json"; }
 own="$(r '.goal.prs.own // empty')"
 prev="$(r '.previous.outcome // "none"')"
@@ -190,7 +203,7 @@ fn build_state_folders(root: &Path) -> Vec<PathBuf> {
 
 /// Sets up the harness for a build: the GitHub-named origin, the wrapper, the
 /// policy and the task's PR text. `origin_url` names the repository.
-fn prepare(origin_url: &str) -> Harness {
+pub(crate) fn prepare(origin_url: &str) -> Harness {
     let h = Harness::new();
     let origin = h.origin.to_str().unwrap().to_owned();
     git(&h.repo, &["config", "remote.origin.url", origin_url]);

@@ -186,6 +186,17 @@ pub(crate) struct RecipeLogPointerSummary {
     pub(crate) runner_path: Option<String>,
     #[serde(default, skip_serializing_if = "is_json_map_empty")]
     pub(crate) log_paths: JsonMap<String, JsonValue>,
+    /// Issue #3427: why a run that is not a success ended so, when the run
+    /// records one (an orphan stop, or a build that delivered nothing), or,
+    /// whatever the status, that a build's delivery could not be confirmed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reason: Option<String>,
+    /// Issue #3427: `undelivered` when the build report said `delivered`
+    /// `false`, `unconfirmed` when it said `null` (a pull request was found
+    /// but its state could not be read); absent otherwise. A reader tells
+    /// the cases apart from this field and `status`, not from `reason`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) delivery: Option<String>,
 }
 
 fn deserialize_optional_string<'de, D>(

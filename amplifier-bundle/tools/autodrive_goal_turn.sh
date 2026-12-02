@@ -72,9 +72,16 @@ ledger_read() { # prints the ledger's outcomes array, or fails
 }
 
 result() { # result <outcome> <summary> [extra json object]
-  local extra="${3:-}"
+  local extra="${3:-}" kept='{}'
   [ -n "$extra" ] || extra='{}'
-  jq -cn --arg o "$1" --arg s "$2" --argjson x "$extra" '{outcome:$o, summary:$s} + $x' | goal_atomic_write "$TD/result.json"
+  # #3427: a turn that failed keeps its failure (class, detail, retryable)
+  # when a later step of the same turn, the owner wait or its hand-off,
+  # writes the turn's result, so the build report can name the class.
+  if [ -f "$TD/result.json" ] && [ ! -L "$TD/result.json" ]; then
+    kept="$(jq -c 'if .outcome == "turn-failed" and (.failure | type) == "object" then {failure} else {} end' "$TD/result.json" 2>/dev/null)" || kept='{}'
+    [ -n "$kept" ] || kept='{}'
+  fi
+  jq -cn --arg o "$1" --arg s "$2" --argjson k "$kept" --argjson x "$extra" '{outcome:$o, summary:$s} + $k + $x' | goal_atomic_write "$TD/result.json"
 }
 # arg <name>: one string argument of the decision (or of ARGS_FILE).
 ARGS_FILE=""

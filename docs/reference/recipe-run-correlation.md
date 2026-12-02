@@ -103,11 +103,12 @@ additive; consumers must ignore fields they do not understand.
 | `agent_binary_source` | string | early, final | no | Resolver layer that chose `agent_binary`: `env`, `user_config`, `session_marker`, `launcher_context` or `default`. See [Active Agent Binary](./active-agent-binary.md#resolution-precedence). |
 | `amplihack_home` | string | early, final | no | `AMPLIHACK_HOME` handed to the runner. Omitted when no home resolved. |
 | `child_pid` | integer | final | no | Child `recipe-runner-rs` process ID when the child spawned. |
-| `exit_code` | integer | final | no | Child exit code when available. |
+| `exit_code` | integer | final | no | The runner child's own exit code when available, not the exit code of `amplihack recipe run`. A build that delivered nothing has `exit_code` `0` beside `status` `failure`: the runner exited cleanly and the wrapper then ended the run as failed, so `amplihack recipe run` itself exits non-zero. |
 | `status` | string | final | yes | Lowercase terminal wrapper status. See [Final statuses](#final-statuses). |
 | `parent_pid` | integer | final | no | PID of the parent `amplihack recipe run` that exited. Present only when `status` is `orphaned`. |
 | `tree_id` | string | final | no | Value of `AMPLIHACK_TREE_ID` when set. Present only when `status` is `orphaned`. |
-| `reason` | string | final | no | Fixed text `parent recipe run exited`. Present only when `status` is `orphaned`. |
+| `reason` | string | final | no | Why the run ended as it did. Fixed text `parent recipe run exited` when `status` is `orphaned`. When `status` is `failure` because the build delivered nothing, one line built from the build report. When the build report could not tell whether the build delivered (`delivered` `null`), a line built the same way, whatever the `status`. Its wording is for people and is not a contract; read `status` and `delivery`. See [A build that delivered nothing](./build-goal-loop.md#a-build-that-delivered-nothing). Absent otherwise. |
+| `delivery` | string | final | no | `undelivered` when the build report said `delivered` `false` (then `status` is `failure`); `unconfirmed` when it said `null`, that is, a pull request was found by branch or context but its state could not be read (`status` unchanged). See [A build that delivered nothing](./build-goal-loop.md#a-build-that-delivered-nothing). Absent otherwise. |
 | `log_paths` | object | final | no | Known child log locations, such as `jsonl`. Omitted when no path is known. |
 | `timestamp` | string | early, final | yes | RFC 3339 timestamp for the pointer event. |
 
@@ -116,7 +117,7 @@ additive; consumers must ignore fields they do not understand.
 | Status | Meaning |
 | --- | --- |
 | `success` | The child exited successfully and the final result was formatted. |
-| `failure` | The child spawned and exited nonzero. |
+| `failure` | The child spawned and exited nonzero, or exited zero with a build report that says the build delivered nothing (`reason` says why). |
 | `spawn_failure` | The wrapper could not spawn `recipe-runner-rs`. |
 | `parse_failure` | The child exited but stdout could not be parsed as the expected recipe result. |
 | `orphaned` | A nested run stopped because its parent `amplihack recipe run` exited. The runner's process group was torn down and the wrapper exited `75`. See [Nested runs and orphan stops](./recipe-cli-reference.md#nested-runs-and-orphan-stops). |
@@ -124,6 +125,10 @@ additive; consumers must ignore fields they do not understand.
 A stop by signal is recorded as `failure`. The status is `orphaned` only when
 the orphan stop was the first stop reason; a signal received before it keeps
 `failure` and exit `128+n`.
+
+The one-line form of the final pointer printed after a run (`status=... branch=...`)
+writes `reason` last, as a JSON string (`reason="..."`), because it holds
+spaces and semicolons. The JSON pointer holds it as an ordinary string field.
 
 An orphaned final pointer has no `exit_code` field. That field holds the
 runner child's own exit code, and the child was torn down, so it has none. The

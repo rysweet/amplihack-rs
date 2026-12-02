@@ -245,8 +245,92 @@ fallback_line() {
     '{end:null, exit:$x, turn:$t, error:$e}'
 }
 
+# last_turn_json <state>: the newest turn's result.json as {number, outcome,
+# class, detail, retryable}, or null when no turn left one. class, detail and
+# retryable are the runner's own failure marker that the loop copied into a
+# failed turn's result; they are null for a turn that did not fail.
+last_turn_json() {
+  local n last=""
+  for n in $(goal_turn_numbers "$1/turns"); do
+    goal_json_file "$1/turns/$n/result.json" 65536 && last="$n"
+  done
+  [ -n "$last" ] || { printf 'null'; return 0; }
+  jq -c --argjson n "$((10#$last))" '
+    def s: if type == "string" and . != "" then . else null end;
+    {number:$n, outcome:(.outcome | s), class:(.failure.class? | s), detail:(.failure.detail? | s),
+     retryable:(.failure.retryable? | if . == true or . == "true" then true elif . == false or . == "false" then false else null end)}' \
+    "$1/turns/$last/result.json" 2>/dev/null || printf 'null'
+}
+
+# undelivered_json <worktree> <branch> <base>: sets UNDEL to what a build
+# that delivered nothing left in its worktree, read with read-only git only. Commits not on
+# the branch's upstream (or, without one, on origin/<branch>, then
+# origin/<base>), and staged, unstaged and untracked paths. A git read that
+# fails is added to the report's errors and its list stays empty. It runs
+# in the report's own shell, not a subshell, so those errors are kept.
+undelivered_json() {
+  local wt="$1" br="$2" base="$3" range="" commits='[]' st='[]' un='[]' ut='[]' raw v
+  if [ -n "$wt" ] && [ -d "$wt" ] && git -C "$wt" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    if git -C "$wt" rev-parse --verify -q '@{upstream}' >/dev/null 2>&1; then range='@{upstream}..HEAD'
+    elif [ -n "$br" ] && git -C "$wt" rev-parse --verify -q "refs/remotes/origin/$br" >/dev/null 2>&1; then range="refs/remotes/origin/$br..HEAD"
+    elif [ -n "$base" ] && git -C "$wt" rev-parse --verify -q "refs/remotes/origin/$base" >/dev/null 2>&1; then range="refs/remotes/origin/$base..HEAD"
+    else addr "the unpushed commits in ${wt} could not be listed: no upstream, origin/${br:-?} or origin/${base:-?}"; fi
+    if [ -n "$range" ]; then
+      if raw="$(git -C "$wt" log --format='%H%x09%s' "$range" -- 2>/dev/null)"; then
+        commits="$(printf '%s' "$raw" | jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {sha:.[0], subject:(.[1:] | join("\t"))})')"
+      else addr "git log ${range} failed in ${wt}"; fi
+    fi
+    # Entries are "XY path", NUL-ended (here 0x1E-ended); a rename or copy
+    # adds its source as the next field, which is skipped.
+    if raw="$(git -C "$wt" status --porcelain=v1 -z --untracked-files=all 2>/dev/null | tr '\000' '\036')" \
+       && v="$(printf '%s' "$raw" | jq -Rsc '
+        split("\u001e") as $f
+        | reduce range(0; $f | length) as $i ({skip:false, s:[], u:[], t:[]};
+            if .skip then .skip = false
+            elif ($f[$i] | length) < 4 then .
+            else ($f[$i][0:1]) as $x | ($f[$i][1:2]) as $y | ($f[$i][3:]) as $p
+              | if $x == "?" then .t += [$p]
+                else (if $x != " " then .s += [$p] else . end)
+                   | (if $y != " " then .u += [$p] else . end)
+                   | (if $x == "R" or $x == "C" then .skip = true else . end)
+                end
+            end)
+        | {staged:.s, unstaged:.u, untracked:.t}')" && [ -n "$v" ]; then
+      st="$(jq -c .staged <<<"$v")"; un="$(jq -c .unstaged <<<"$v")"; ut="$(jq -c .untracked <<<"$v")"
+    else addr "git status failed in ${wt}"; fi
+  else
+    addr "the worktree ${wt:-(unknown)} cannot be read, so the undelivered work is not listed"
+  fi
+  UNDEL="$(jq -cn --arg b "$br" --arg w "$wt" --arg base "$base" --argjson c "$commits" --argjson s "$st" --argjson u "$un" --argjson t "$ut" \
+    '{branch:(if $b == "" then null else $b end), worktree:(if $w == "" then null else $w end), base:(if $base == "" then null else $base end),
+      unpushed_commits:$c, staged:$s, unstaged:$u, untracked:$t}')"
+}
+
+# no_commit_since_start <worktree> <start head> <base>: succeeds only when the
+# build made no commit. An allowed no-op must change nothing, and a commit the
+# build pushed with no pull request is undelivered work, not a no-op, though
+# nothing is left unpushed (#3427). HEAD is compared with the head recorded
+# when the loop's state was set up (identity.json `head`), so a commit the
+# branch held before the run does not count against it. Without a recorded
+# head, HEAD must hold no commit beyond origin/<base>. When neither can be
+# read the no-op is not confirmed and the reason is kept in `errors`.
+no_commit_since_start() {
+  local wt="$1" start="$2" base="$3" h n
+  if [ -n "$start" ]; then
+    h="$(git -C "$wt" rev-parse --verify -q 'HEAD^{commit}' 2>/dev/null)" \
+      || { addr "the no-op cannot be confirmed: HEAD cannot be read in ${wt}"; return 1; }
+    [ "$h" = "$start" ]; return
+  fi
+  if [ -z "$base" ] || ! git -C "$wt" rev-parse --verify -q "refs/remotes/origin/$base" >/dev/null 2>&1; then
+    addr "the no-op cannot be confirmed: no start head was recorded and origin/${base:-?} cannot be read in ${wt}"; return 1
+  fi
+  n="$(git -C "$wt" rev-list --count "refs/remotes/origin/$base..HEAD" -- 2>/dev/null)" \
+    || { addr "git rev-list origin/${base}..HEAD failed in ${wt}"; return 1; }
+  [ "$n" = 0 ]
+}
+
 do_report() {
-  local STATE="${1%/}" end="none" detail="" turn=null errs='[]' n="" how="" v rc url="" pstate="" draft=null ts success outcomes
+  local STATE="${1%/}" end="none" detail="" turn=null errs='[]' n="" how="" v rc url="" pstate="" draft=null ts success outcomes delivered=null allow=false last undel=null counts
   case "$STATE" in /*) ;; *) echo "usage: autodrive_build_run.sh report <absolute state folder>" >&2; exit 2 ;; esac
   addr() { errs="$(jq -cn --argjson e "$errs" --arg m "$(printf '%s' "$1" | goal_clean_line 300)" '$e + [$m]')"; }
   if goal_json_file "$STATE/loop-end.json" 65536; then
@@ -302,12 +386,55 @@ do_report() {
     OPEN:true:ready) ts=EXISTING_OPEN_PR; success=true ;;
     *) ts=INCOMPLETE; success=false ;;
   esac
+  # #3427: whether the build delivered. An open, draft or merged pull request
+  # is a delivery. A closed one is a delivery only when this run recorded it
+  # itself (pr.json, found_by "state") or the loop itself ended `closed`; a
+  # closed pull request found only by branch or context may predate this run,
+  # so it is read as no pull request. A pull request whose state could not be
+  # read counts when this run recorded it and is unknown otherwise. With no
+  # pull request that counts, a run whose settings allow a no-op and whose
+  # worktree holds no change, no unpushed commit and no commit made since
+  # the loop started (a pushed commit with no pull request is not a no-op) is
+  # a delivery too; any
+  # other run is not, and `undelivered` lists what it left. A failed lookup
+  # (`gh pr list --head` failed, or the repository is unknown) shows no pull
+  # request: with no pr.json the loop's own record holds none, so the run is
+  # not delivered and `errors` holds the failed lookup. delivered is null only
+  # when a pull request was found by branch or context and its state could
+  # not be read: one exists, but the report cannot tell whether it counts.
+  # Read-only: nothing here changes the worktree.
+  case "${RECIPE_VAR_allow_no_op:-}" in true|True|TRUE|1|yes) allow=true ;; esac
+  last="$(last_turn_json "$STATE")"
+  counts=none
+  if goal_is_pr "$n"; then
+    case "$pstate" in
+      CLOSED) if [ "$how" = state ] || [ "$end" = closed ]; then counts=yes; fi ;;
+      "") if [ "$how" = state ]; then counts=yes; else counts=unknown; fi ;;
+      *) counts=yes ;;
+    esac
+  fi
+  if [ "$counts" = yes ]; then
+    delivered=true
+  else
+    build_identity_load >/dev/null 2>&1 || :
+    undelivered_json "$ID_WORKTREE" "${ID_BRANCH:-$BUILD_BRANCH}" "$ID_BASE"; undel="$UNDEL"
+    if [ "$counts" = unknown ]; then
+      delivered=null
+    elif [ "$allow" = true ] && jq -e '[.unpushed_commits, .staged, .unstaged, .untracked] | all(length == 0)' <<<"$undel" >/dev/null 2>&1 \
+       && [ -n "$ID_WORKTREE" ] && [ -d "$ID_WORKTREE" ] && no_commit_since_start "$ID_WORKTREE" "$ID_HEAD" "$ID_BASE"; then
+      delivered=true; undel=null
+    else
+      delivered=false
+    fi
+  fi
   jq -cn --arg end "$end" --arg d "$detail" --argjson turn "$turn" --arg n "$n" --arg how "$how" --arg u "$url" --arg ps "$pstate" \
-    --argjson draft "$draft" --arg ts "$ts" --arg ok "$success" --argjson errs "$errs" --arg st "$STATE" --argjson outcomes "$outcomes" '
+    --argjson draft "$draft" --arg ts "$ts" --arg ok "$success" --argjson errs "$errs" --arg st "$STATE" --argjson outcomes "$outcomes" \
+    --argjson delivered "$delivered" --argjson allow "$allow" --argjson last "$last" --argjson undel "$undel" '
     {schema_version:1, end:$end, detail:$d, turn:$turn, pr_number:$n, pr_url:$u, pr_found_by:$how,
      pr_state:(if $ps == "" then null else $ps end), pr_draft:$draft, terminal_state:$ts, terminal_success:$ok,
      terminal_reason:("the build loop ended " + $end + (if $d == "" then "" else ": " + $d end)), handoff:"false",
-     state_dir:$st, outcomes:$outcomes, errors:$errs}'
+     state_dir:$st, outcomes:$outcomes, errors:$errs, delivered:$delivered, allow_no_op:$allow, last_turn:$last}
+    + (if $undel == null then {} else {undelivered:$undel} end)'
   return 0
 }
 
