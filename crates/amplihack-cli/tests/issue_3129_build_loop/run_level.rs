@@ -49,6 +49,12 @@ case "${1:-} ${2:-}" in
         if [ -e "$G/created" ]; then
           jq -cn --arg b "$GH_PR_BRANCH" '[{number:7,url:"https://github.com/o/r/pull/7",state:"OPEN",isDraft:true,headRefName:$b,
             headRefOid:"",baseRefName:"main",isCrossRepository:false,title:"t",body:"b",createdAt:"2026-11-23T00:00:00Z"}]'
+        elif [ -e "$G/prior-closed" ]; then
+          # A pull request on the branch closed unmerged before the run began;
+          # only a lookup in every state lists it.
+          [[ " $* " == *" --state all "* ]] || { echo '[]'; exit 0; }
+          jq -cn --arg b "$GH_PR_BRANCH" '[{number:7,url:"https://github.com/o/r/pull/7",state:"CLOSED",isDraft:false,headRefName:$b,
+            headRefOid:"",baseRefName:"main",isCrossRepository:false,title:"t",body:"b",createdAt:"2026-01-01T00:00:00Z"}]'
         else echo '[]'; fi ;;
       *" --repo "*" --state open "*) cat "$G/claims.json" 2>/dev/null || echo '[]' ;;
       *) echo '[]' ;;

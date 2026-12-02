@@ -307,7 +307,7 @@ undelivered_json() {
 }
 
 do_report() {
-  local STATE="${1%/}" end="none" detail="" turn=null errs='[]' n="" how="" v rc url="" pstate="" draft=null ts success outcomes looked=true delivered=null allow=false last undel=null
+  local STATE="${1%/}" end="none" detail="" turn=null errs='[]' n="" how="" v rc url="" pstate="" draft=null ts success outcomes looked=true delivered=null allow=false last undel=null counts
   case "$STATE" in /*) ;; *) echo "usage: autodrive_build_run.sh report <absolute state folder>" >&2; exit 2 ;; esac
   addr() { errs="$(jq -cn --argjson e "$errs" --arg m "$(printf '%s' "$1" | goal_clean_line 300)" '$e + [$m]')"; }
   if goal_json_file "$STATE/loop-end.json" 65536; then
@@ -363,16 +363,31 @@ do_report() {
     OPEN:true:ready) ts=EXISTING_OPEN_PR; success=true ;;
     *) ts=INCOMPLETE; success=false ;;
   esac
-  # #3427: whether the build delivered. A pull request found in any state is
-  # a delivery. With none, a run whose settings allow a no-op and whose
+  # #3427: whether the build delivered. An open, draft or merged pull request
+  # is a delivery. A closed one is a delivery only when this run recorded it
+  # itself (pr.json, found_by "state") or the loop itself ended `closed`; a
+  # closed pull request found only by branch or context may predate this run,
+  # so it is read as no pull request. A pull request whose state could not be
+  # read counts when this run recorded it and is unknown otherwise. With no
+  # pull request that counts, a run whose settings allow a no-op and whose
   # worktree holds no change and no unpushed commit is a delivery too; any
-  # other run is not, and `undelivered` lists what it left. When the lookup
-  # itself failed, delivered is null: the report cannot tell, and the run's
-  # outcome stays as it is. Read-only: nothing here changes the worktree.
+  # other run is not, and `undelivered` lists what it left. When a lookup
+  # failed, delivered is null: the report cannot tell, and the run's outcome
+  # stays as it is. Read-only: nothing here changes the worktree.
   case "${RECIPE_VAR_allow_no_op:-}" in true|True|TRUE|1|yes) allow=true ;; esac
   last="$(last_turn_json "$STATE")"
+  counts=none
   if goal_is_pr "$n"; then
+    case "$pstate" in
+      CLOSED) if [ "$how" = state ] || [ "$end" = closed ]; then counts=yes; fi ;;
+      "") if [ "$how" = state ]; then counts=yes; else counts=unknown; fi ;;
+      *) counts=yes ;;
+    esac
+  fi
+  if [ "$counts" = yes ]; then
     delivered=true
+  elif [ "$counts" = unknown ]; then
+    delivered=null
   elif [ "$looked" = true ]; then
     build_identity_load >/dev/null 2>&1 || :
     undelivered_json "$ID_WORKTREE" "${ID_BRANCH:-$BUILD_BRANCH}" "$ID_BASE"; undel="$UNDEL"

@@ -193,6 +193,23 @@ fn test_format_recipe_run_result_table_shows_run_id_and_log_pointer_summary() {
 }
 
 #[test]
+fn log_pointer_summary_writes_a_free_text_reason_as_one_json_string() {
+    // #3427: the reason holds spaces, semicolons and quotes; a key=value
+    // reader of the line must get it whole.
+    let reason =
+        r#"the build loop ended handoff with no pull request; branch feat/x; detail="a b""#;
+    let mut result = make_correlated_result();
+    let pointer = result.log_pointer.as_mut().expect("pointer");
+    pointer.status = "failure".to_string();
+    pointer.reason = Some(reason.to_string());
+    let line = format::format_log_pointer_summary(pointer);
+    let (_, tail) = line.split_once(" reason=").expect("reason written");
+    let parsed: String = serde_json::from_str(tail).expect("reason is one JSON string at the end");
+    assert_eq!(parsed, reason, "{line}");
+    assert!(line.starts_with("status=failure "), "{line}");
+}
+
+#[test]
 fn test_format_recipe_run_result_json_preserves_run_id_and_log_pointer_fields() {
     let result = make_correlated_result();
     let json_str = format::format_recipe_run_result(&result, OutputFormat::Json, false)

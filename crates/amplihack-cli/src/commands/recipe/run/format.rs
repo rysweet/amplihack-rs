@@ -198,7 +198,10 @@ pub(super) fn format_log_pointer_summary(log_pointer: &RecipeLogPointerSummary) 
     if let Some(reason) = &log_pointer.reason
         && !reason.is_empty()
     {
-        parts.push(format!("reason={reason}"));
+        // Free text with spaces and semicolons: written as a JSON string so a
+        // key=value reader of this line keeps it whole (#3427).
+        let quoted = serde_json::to_string(reason).unwrap_or_else(|_| format!("{reason:?}"));
+        parts.push(format!("reason={quoted}"));
     }
     parts.join(" ")
 }

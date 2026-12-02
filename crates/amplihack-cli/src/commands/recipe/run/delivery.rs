@@ -2,9 +2,10 @@
 //!
 //! The build goal loop's report (`autodrive_build_run.sh report`, the
 //! `workflow_result` output of default-workflow's `build-report` step)
-//! records whether the build delivered: `delivered` is `true` when a pull
-//! request was found in any state, or when the run's settings allow a no-op
-//! and the worktree holds no change; `false` when neither holds; `null` when
+//! records whether the build delivered: `delivered` is `true` when an open,
+//! draft or merged pull request was found, or a closed one this run recorded
+//! itself or the loop ended `closed` on, or when the run's settings allow a
+//! no-op and the worktree holds no change; `false` when neither holds; `null` when
 //! the report could not tell. With `false`, the report also records the last
 //! turn and the work left in the worktree (`undelivered`).
 //!
@@ -13,8 +14,9 @@
 //! result is not a success, and the reason and the undelivered work go into
 //! the end record (`run.json`) and the log pointer. Any other value, and a
 //! run with no build report, leaves the result exactly as it was. Nothing
-//! here stops, retries or changes the work: it changes only what the run
-//! reports when it ends.
+//! here stops or changes the work. A result that failed only on this rule is
+//! not classified or retried; one whose runner also failed is classified and
+//! retried as before ([`failed_only_on_delivery`]).
 //!
 //! docs/reference/build-goal-loop.md#a-build-that-delivered-nothing
 
@@ -23,7 +25,10 @@ use serde_json::{Map as JsonMap, Value as JsonValue, json};
 
 /// The key in [`RecipeRunResult::extra`] that holds the record of an
 /// undelivered build: `{reason, end, last_turn, branch, worktree, base,
-/// unpushed_commits, staged, unstaged, untracked}`.
+/// unpushed_commits, staged, unstaged, untracked, runner_succeeded}`.
+/// `runner_succeeded` is the runner's own verdict before this rule applied:
+/// `false` means a step of the run failed as well, and that failure is
+/// classified and retried as any other.
 pub(crate) const BUILD_DELIVERY_KEY: &str = "build_delivery";
 
 /// The context key that holds the build report.
@@ -81,9 +86,25 @@ pub(crate) fn apply_build_delivery(result: &mut RecipeRunResult) -> Option<Strin
     eprintln!(
         "ERROR: the build delivered no pull request; the run ends as failed: {reason} [#3427]"
     );
+    let mut record = record;
+    record["runner_succeeded"] = JsonValue::Bool(result.success);
     result.success = false;
     result.extra.insert(BUILD_DELIVERY_KEY.to_string(), record);
     Some(reason)
+}
+
+/// Whether a result failed only because its build delivered nothing: the
+/// rule applied and the runner itself reported success. Such a result is a
+/// reported outcome, not a fault, so it is not classified or retried. A
+/// result whose runner also failed is not, and its failure is classified as
+/// any other.
+pub(crate) fn failed_only_on_delivery(result: &RecipeRunResult) -> bool {
+    result
+        .extra
+        .get(BUILD_DELIVERY_KEY)
+        .and_then(|record| record.get("runner_succeeded"))
+        .and_then(JsonValue::as_bool)
+        .unwrap_or(false)
 }
 
 /// The reason and the undelivered work recorded in a result, for the end
@@ -195,6 +216,36 @@ mod tests {
             );
         }
         assert!(undelivered_build(&JsonMap::new()).is_none());
+    }
+
+    fn result_with(success: bool, report: JsonValue) -> RecipeRunResult {
+        RecipeRunResult {
+            success,
+            context: context(report),
+            ..RecipeRunResult::default()
+        }
+    }
+
+    #[test]
+    fn only_a_runner_success_failed_on_delivery_skips_classification() {
+        let mut ok_runner = result_with(true, undelivered_report());
+        assert!(apply_build_delivery(&mut ok_runner).is_some());
+        assert!(!ok_runner.success);
+        assert_eq!(
+            ok_runner.extra[BUILD_DELIVERY_KEY]["runner_succeeded"],
+            json!(true)
+        );
+        assert!(failed_only_on_delivery(&ok_runner));
+
+        // A step failed as well: that failure is classified as any other.
+        let mut failed_runner = result_with(false, undelivered_report());
+        assert!(apply_build_delivery(&mut failed_runner).is_some());
+        assert!(!failed_only_on_delivery(&failed_runner));
+
+        // No undelivered build: nothing to skip.
+        let mut delivered = result_with(false, json!({"delivered": true}));
+        assert!(apply_build_delivery(&mut delivered).is_none());
+        assert!(!failed_only_on_delivery(&delivered));
     }
 
     #[test]

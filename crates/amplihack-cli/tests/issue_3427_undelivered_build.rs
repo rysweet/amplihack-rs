@@ -236,6 +236,37 @@ fn staged_changes_with_no_pull_request_end_the_run_failed_and_keep_the_files() {
 }
 
 #[test]
+fn a_pull_request_closed_before_the_run_is_not_a_delivery() {
+    let h = prepare(ORIGIN);
+    // The branch already has pull request #7, closed unmerged before this
+    // run; this run opens none.
+    fs::write(h.gh.join("prior-closed"), "").unwrap();
+    fs::write(h.gh.join("closed"), "").unwrap();
+    h.policy(STAGE_AND_HAND_OFF);
+    let e = build(h, "default-workflow", &["allow_no_op=false"]);
+    assert_failed(&e);
+    assert_eq!(e.build_report["pr_number"], "7", "{}", e.build_report);
+    assert_eq!(e.build_report["pr_state"], "CLOSED", "{}", e.build_report);
+    assert_ne!(e.build_report["pr_found_by"], "state", "{}", e.build_report);
+    assert_eq!(
+        e.build_report["terminal_success"], "false",
+        "{}",
+        e.build_report
+    );
+    assert_eq!(
+        paths(&e.report["undelivered"]["staged"]),
+        ["staged-new.txt", "widget.txt"],
+        "{}",
+        e.report
+    );
+    assert!(
+        !e.h.calls().iter().any(|c| c.starts_with("pr create")),
+        "{:?}",
+        e.h.calls()
+    );
+}
+
+#[test]
 fn a_delivered_pull_request_ends_the_run_successful_whatever_the_summary_says() {
     let h = prepare(ORIGIN);
     h.policy(POLICY);

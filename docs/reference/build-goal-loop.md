@@ -540,11 +540,19 @@ to an `auto-drive-to-merge` run.
 
 ## A build that delivered nothing
 
-A build delivers when its report finds a pull request in any state (open,
-draft, merged or closed), or when the run's settings allow a no-op and the
-worktree holds no staged, unstaged or untracked file and no unpushed commit.
-A build that does neither has delivered nothing, whatever the loop's end, the
-summary or any later step says.
+A build delivers when its report finds a pull request that counts, or when
+the run's settings allow a no-op and the worktree holds no staged, unstaged or
+untracked file and no unpushed commit. A build that does neither has delivered
+nothing, whatever the loop's end, the summary or any later step says.
+
+| Pull request the report finds | Counts as delivery |
+| --- | --- |
+| Open, draft or merged | Yes |
+| Closed, recorded by this run (`pr_found_by` `state`, from the run's `pr.json`), or the loop itself ended `closed` | Yes |
+| Closed, found only by branch (`gh pr list --head`) or by the context's `pr_number` | No. It may predate this run, so the build is read as having no pull request: `delivered` is `false` and `undelivered` lists the work left |
+| Its state could not be read, recorded by this run | Yes |
+| Its state could not be read, found only by branch or context | Unknown: `delivered` is `null` |
+| None | No |
 
 `amplihack recipe run` reads `delivered` from the last `workflow_result` in
 the run's final context. It never reads the summary's or a step's words.
@@ -561,11 +569,23 @@ in `run.json` holds `end`, `last_turn`, `branch`, `worktree`, `base`,
 `unpushed_commits`, `staged`, `unstaged`, `untracked` and `reason`, so a
 continuation can take the work up from the end record alone.
 
-This changes only what the run reports when it ends. No step deletes, resets
-or stashes the work left in the worktree. The outcome is not a failure class:
-it starts no retry and no re-route, and the run's failure-class marker is not
-written for it. A build route with no build report, such as an investigation,
-ends as before.
+No step deletes, resets or stashes the work left in the worktree. When the
+runner itself reported success and only the build report makes the run a
+failure, the outcome is not a failure class: it starts no retry and no
+re-route, and the run's failure-class marker is not written for it. When a
+step of the same run also failed (`runner_succeeded` `false` in the record),
+that failure is classified and retried exactly as it would be without this
+rule. A build route with no build report, such as an investigation, ends as
+before.
+
+The rule reads `workflow_result` from the run's final context. A
+smart-orchestrator run reaches it because default-workflow's context is merged
+back into its caller's. That holds on the single-workstream route: a task
+the orchestrator does not split, or any task with `force_single_workstream`
+set to `true`. The parallel-workstream route does not pass each workstream's
+`workflow_result` up, so a build split into workstreams is not covered by
+this rule; set `force_single_workstream` to `true` where it must be. The behaviour tests run default-workflow directly;
+no test yet drives smart-orchestrator end to end through this rule.
 
 ### Finding and marking the run's own pull request (#2787)
 

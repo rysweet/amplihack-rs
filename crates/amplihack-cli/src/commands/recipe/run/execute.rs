@@ -1387,12 +1387,13 @@ pub(super) fn execute_recipe_via_rust_fresh(
             {
                 return AttemptOutcome::Final(attempt_result);
             }
-            // #3427: a build that delivered nothing is a reported outcome, not a
-            // fault: it is never classified, retried or given a failure class.
+            // #3427: a build that delivered nothing, in a run whose runner
+            // otherwise succeeded, is a reported outcome, not a fault: it is
+            // not classified, retried or given a failure class. When a step
+            // of the same run also failed, that failure is classified and
+            // retried below as any other.
             if let Ok(run_result) = &attempt_result
-                && run_result
-                    .extra
-                    .contains_key(super::delivery::BUILD_DELIVERY_KEY)
+                && super::delivery::failed_only_on_delivery(run_result)
             {
                 *last_verdict.borrow_mut() = None;
                 return AttemptOutcome::Final(attempt_result);
