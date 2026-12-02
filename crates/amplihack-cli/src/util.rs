@@ -421,7 +421,7 @@ fn terminate_timed_out_child(child: &mut Child) -> Result<()> {
     Ok(())
 }
 
-/// SIGTERM the child and every live descendant, wait up to
+/// SIGTERM the child, then every live descendant, wait up to
 /// [`TERMINATE_GRACE`] for them to go, and return the descendants still alive
 /// for the caller to SIGKILL. Each poll walks down from the child and from
 /// every descendant seen so far, so children spawned after the first pass by
@@ -442,8 +442,20 @@ fn terminate_timed_out_child(child: &mut Child) -> Result<()> {
 fn terminate_tree_gracefully(child: &mut Child) -> Vec<u32> {
     let pid = child.id();
     let per_task_children = kernel_lists_task_children();
-    let mut targets: Vec<u32> = Vec::new();
-    let mut seen: HashSet<u32> = HashSet::new();
+    // Walk before signalling the child: a wrapper that dies on SIGTERM
+    // reparents its children at once, and then they are no longer below it.
+    // Signal the child before what the walk found (issue #3559): a wrapper
+    // whose running command died first would go on to its next command
+    // (`cmd1; cmd2`) if it ran before its own SIGTERM arrived, and that
+    // command could outlive the wrapper. A child that leaves SIGTERM at its
+    // default action is ended as soon as it next runs, so once it has been
+    // signalled it cannot start another command.
+    let mut targets: Vec<u32> = live_descendants(per_task_children, [pid]);
+    let mut seen: HashSet<u32> = targets.iter().copied().collect();
+    signal(pid, libc::SIGTERM);
+    for target in &targets {
+        signal(*target, libc::SIGTERM);
+    }
     let mut walk_and_signal = |targets: &mut Vec<u32>| {
         let roots = std::iter::once(pid).chain(targets.iter().copied());
         for found in live_descendants(per_task_children, roots) {
@@ -453,10 +465,6 @@ fn terminate_tree_gracefully(child: &mut Child) -> Vec<u32> {
             }
         }
     };
-    // Walk before signalling the child: a wrapper that dies on SIGTERM
-    // reparents its children at once, and then they are no longer below it.
-    walk_and_signal(&mut targets);
-    signal(pid, libc::SIGTERM);
     let started = Instant::now();
     loop {
         walk_and_signal(&mut targets);
@@ -990,10 +998,64 @@ mod tests {
             .arg(reports.path());
         reports.start_tree_below(&mut cmd, &fifo, 2);
 
-        let timed_out = run_output_with_timeout(cmd, Duration::from_millis(50)).is_err();
+        let result = run_output_with_timeout(cmd, Duration::from_millis(50));
 
+        // A failed spawn, including a failed set-up of the tree, carries the
+        // spawn's I/O error; the timeout does not.
+        if let Err(error) = &result {
+            assert!(
+                !error.chain().any(|cause| cause.is::<io::Error>()),
+                "the call failed before it could time out: {error:#}"
+            );
+        }
         reports.assert_tree_was_stopped(&fifo, 3, "the wrapper, its child or its grandchild");
-        assert!(timed_out, "the blocked wrapper must time out");
+        assert!(result.is_err(), "the blocked wrapper must time out");
+    }
+
+    /// Issue #3559: the stop signals a wrapper before the command it is
+    /// running, so the wrapper cannot go on to its next command when that
+    /// one dies. The wrapper runs a subshell and then writes `released`;
+    /// the subshell, which keeps SIGTERM at its default action like the
+    /// wrapper, blocks on a FIFO only the test could release. The test reads
+    /// `ready` from the subshell before it starts the stop, so the subshell
+    /// is in place without any clock, and it calls the stop that a timeout
+    /// runs, [`terminate_timed_out_child`], directly. It then waits for every
+    /// process of the tree to exit (end of file on the reports) and checks
+    /// that the wrapper never wrote. Signalled in the old order, the
+    /// subshell died first and the wrapper wrote whenever the stopping
+    /// thread was descheduled between the two signals.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_stop_signals_a_wrapper_before_the_command_it_runs() {
+        use crate::test_support::release_fifo::{ReleaseFifo, StandInReports};
+        use std::io::BufRead;
+        let temp = tempfile::tempdir().unwrap();
+        let fifo = ReleaseFifo::new(temp.path(), "release");
+        let reports = StandInReports::new(temp.path(), "reports");
+        let mut child = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(concat!(
+                "exec 3<>\"$1\" 4>\"$2\"; ",
+                "( echo started >&4; echo ready; read -r _ <&3; echo released >&4 ); ",
+                "echo released >&4",
+            ))
+            .arg("sh")
+            .arg(fifo.path())
+            .arg(reports.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let _release = fifo.release_on_drop(4);
+        let mut line = String::new();
+        std::io::BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        assert_eq!(line, "ready\n");
+
+        terminate_timed_out_child(&mut child).unwrap();
+
+        reports.assert_tree_was_stopped(&fifo, 2, "the wrapper or the command it was running");
     }
 
     /// Issue #3559: the full `/proc` walk, used only where the kernel does
@@ -1020,6 +1082,8 @@ mod tests {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
+        // Frees the tree when dropped, also if an assertion below panics.
+        let release = fifo.release_on_drop(3);
         let mut line = String::new();
         std::io::BufReader::new(child.stdout.take().unwrap())
             .read_line(&mut line)
@@ -1032,12 +1096,7 @@ mod tests {
         per_task.sort_unstable();
         fallback.sort_unstable();
 
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(fifo.path())
-            .unwrap()
-            .write_all(b"\n\n\n")
-            .unwrap();
+        drop(release);
         child.wait().unwrap();
 
         assert_eq!(

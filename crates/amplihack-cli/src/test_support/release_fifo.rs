@@ -16,10 +16,12 @@
 //! delay on a busy host can leave a process of the tree unstarted when the
 //! stop runs. As every process of the tree ignores SIGTERM, the only way one
 //! ends without writing `released` is a signal it cannot ignore, that is,
-//! the SIGKILL of the stop under test. After the call under test has
-//! returned, [`StandInReports::assert_tree_was_stopped`] releases any process
-//! still blocked on the FIFO and then reads the reports to their end, which
-//! comes when the last process holding them has exited. No step waits on a
+//! the SIGKILL of the stop under test. Once the chain is in place, `started`
+//! is written to the reports. After the call under test has returned,
+//! [`StandInReports::assert_tree_was_stopped`] releases any process still
+//! blocked on the FIFO and then reads the reports to their end, which comes
+//! when the last process holding them has exited. A missing `started` is
+//! reported as a failed set-up, not as a process the stop left running. No step waits on a
 //! clock, and a stop that leaves a process running makes the test fail
 //! rather than hang.
 
@@ -65,19 +67,48 @@ impl ReleaseFifo {
 
     /// Writes `lines` newlines to the FIFO if any process still holds it
     /// open, without blocking. The test never opens the FIFO for reading,
-    /// so the open fails with `ENXIO` exactly when no process holds it.
-    fn release(&self, lines: usize) {
+    /// so the open fails with `ENXIO` exactly when no process holds it, and
+    /// the write fails with `EPIPE` when the last process that held it
+    /// exited after the open (a SIGKILLed process can still be closing its
+    /// descriptors). Both mean that nothing is left to release.
+    pub(crate) fn release(&self, lines: usize) {
+        if let Err(error) = self.try_release(lines) {
+            panic!("releasing the FIFO failed unexpectedly: {error}");
+        }
+    }
+
+    fn try_release(&self, lines: usize) -> io::Result<()> {
         match std::fs::OpenOptions::new()
             .write(true)
             .custom_flags(libc::O_NONBLOCK)
             .open(&self.path)
         {
-            Err(error) if error.raw_os_error() == Some(libc::ENXIO) => {}
-            Err(error) => panic!("opening the FIFO for writing failed unexpectedly: {error}"),
-            Ok(mut writer) => writer
-                .write_all(&b"\n".repeat(lines))
-                .expect("the FIFO has room for the release lines"),
+            Err(error) if error.raw_os_error() == Some(libc::ENXIO) => Ok(()),
+            Err(error) => Err(error),
+            Ok(mut writer) => match writer.write_all(&b"\n".repeat(lines)) {
+                Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+                written => written,
+            },
         }
+    }
+
+    /// Releases `lines` lines when the guard is dropped, including when the
+    /// test panics, so no process the test started is left blocked on the
+    /// FIFO. Errors are ignored there: a drop during a panic must not panic.
+    pub(crate) fn release_on_drop(&self, lines: usize) -> ReleaseOnDrop<'_> {
+        ReleaseOnDrop { fifo: self, lines }
+    }
+}
+
+/// See [`ReleaseFifo::release_on_drop`].
+pub(crate) struct ReleaseOnDrop<'a> {
+    fifo: &'a ReleaseFifo,
+    lines: usize,
+}
+
+impl Drop for ReleaseOnDrop<'_> {
+    fn drop(&mut self) {
+        let _ = self.fifo.try_release(self.lines);
     }
 }
 
@@ -118,8 +149,10 @@ impl StandInReports {
     /// `released` to these reports if its read returns. The child is
     /// executed only once the deepest process exists, so `spawn` returns
     /// with the whole chain in place, and the SIGTERM disposition passes to
-    /// the executed program. If the chain cannot be made, every process of
-    /// it that exists is released and `spawn` fails.
+    /// the executed program. Once the chain is in place, `started` is
+    /// written to these reports. If the chain cannot be made, every process
+    /// of it that exists is released, nothing is reported as started and
+    /// `spawn` fails.
     pub(crate) fn start_tree_below(
         &self,
         cmd: &mut Command,
@@ -146,10 +179,13 @@ impl StandInReports {
 
     /// Call once the call under test has returned. Releases any of the
     /// stand-in's `processes` still blocked on `fifo`, waits until every
-    /// one of them has exited, and then asserts that none was released,
-    /// that is, that the stop ended each one. The descendants made by
-    /// [`Self::start_tree_below`] existed before the call started, so this
-    /// cannot pass unless the stop reached them.
+    /// one of them has exited, and then asserts, in this order, that the
+    /// tree reported `started` (so a failed set-up is reported as one, not
+    /// as a leak) and that no process was released, that is, that the stop
+    /// ended each one. The descendants made by [`Self::start_tree_below`]
+    /// existed before the call started, so this cannot pass unless the stop
+    /// reached them. A tree not made by [`Self::start_tree_below`] writes
+    /// `started` itself once it is in place.
     ///
     /// The release writes two lines per process: a process that was sent
     /// SIGKILL while blocked in its read can still take one line before it
@@ -164,6 +200,10 @@ impl StandInReports {
         let mut reports = String::new();
         read.read_to_string(&mut reports)
             .expect("the reports FIFO can be read");
+        assert!(
+            reports.lines().any(|line| line == "started"),
+            "{what}: the stand-in tree was never set up, so the stop was not exercised; reports: {reports:?}"
+        );
         let released = reports.lines().filter(|line| *line == "released").count();
         assert_eq!(
             released, 0,
@@ -194,7 +234,12 @@ unsafe fn start_chain(release: &CString, reports: &CString, descendants: usize) 
     // chain failed to fork and closed its end.
     let acknowledged = forked && unsafe { read_one(ack[0]) } == 1;
     unsafe { libc::close(ack[0]) };
-    if !acknowledged {
+    // Reported only once the whole chain is in place, so a missing report
+    // tells the test that the set-up failed.
+    let line = b"started\n";
+    let reported = acknowledged
+        && unsafe { libc::write(reports, line.as_ptr().cast(), line.len()) } == line.len() as isize;
+    if !reported {
         // Release whatever part of the chain exists, so nothing is left
         // blocked when `spawn` fails.
         let lines = [b'\n'; 64];
