@@ -8,6 +8,11 @@ description: |
   run is going. A goal supplies a goal tool and a goal text under goal
   contract v1. auto-drive-to-merge and auto-drive-light run it with the
   pull request goal. Specification: docs/reference/autodrive-goal-loop.md.
+  The turn recipe assesses an authorized ready decision before dispatch. When
+  the reading proves the existing merge conditions met, its agent changes the
+  decision to continue with the reason in why. The driver's ordinary turn
+  record supplies that feedback to the next turn, which decides again. An
+  unreadable, partial or inconclusive reading leaves the submitted action intact.
 version: "1.0.0"
 author: "Amplihack Team"
 tags:

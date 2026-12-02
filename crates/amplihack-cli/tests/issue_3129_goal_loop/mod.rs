@@ -19,6 +19,7 @@ mod drive;
 mod goal_tool;
 mod guidance_cli;
 mod kept_description;
+mod merge_authority;
 mod minor_findings;
 mod minor_issues;
 mod reading_cache;

@@ -40,8 +40,16 @@ input, carry out a later task step), then pick one action: the goal's
 - Install a missing host input by the repository's own instructions, from
   `origin/<base>`. No sudo, no system package manager, never touch `~/.claude`
   or `~/.amplihack`.
-- Merge authority comes only from `no_merge` and the captured invocation. Only
-  the loop's merge action merges, with `--match-head-commit`.
+- Merge authority comes from the drive's top-level captured invocation,
+  narrowed by its context and recorded as `goal.merge_authority.effective` in
+  the loop's `reading.json`. A nested goal turn's own command line does not
+  decide permission. `no_merge` and dry run still turn merging off. When
+  effective authority is true and the owner's merge conditions are met,
+  choose `merge`. Only the loop's merge action merges, with `--match-head-commit`.
+- When an authorized turn chooses `ready` and the reading proves the existing
+  merge conditions met, the loop answers with the reason and starts another
+  turn, which decides again. An unreadable, partial or inconclusive reading
+  leaves the submitted action intact. The correction does not end the run.
 - With merging off, carry out the task's later steps, then take `ready`.
 - Write a PR comment or other message to a person only when the reader has
   something to act on: a push and what changed; the final check result before
