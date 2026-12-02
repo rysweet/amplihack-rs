@@ -462,7 +462,7 @@ amplihack recipe run auto-drive-to-merge -c pr_number=3129 -c autodrive_minor_fi
 | `each` (default) | Each finding is its own `follow-up` issue, as in [Filing a follow-up issue](#filing-a-follow-up-issue). |
 | `one_per_pr` | Every finding of the PR is one checklist item in a single `follow-up` issue for that PR. |
 
-An empty, blank or absent value means `each`. An unknown value is not refused:
+An empty, blank or absent value means `each`. An unknown value is not rejected:
 the run goes on with `each`, the reading sets `goal.autodrive_minor_issues` to
 `each` and gives `goal.autodrive_minor_issues_error` a message that quotes the
 value given, cleaned and cut to 80 characters, and the goal text tells the

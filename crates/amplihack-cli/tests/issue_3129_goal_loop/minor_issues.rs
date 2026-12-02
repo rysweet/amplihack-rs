@@ -5,7 +5,7 @@
 //! stand-in gh and a stub agent whose policy imitates what rule 6 tells an
 //! agent to do under `one_per_pr`: it writes the open findings to a file and
 //! runs the bundle's `autodrive_followups.sh group`. The tests show that every
-//! entry point carries the setting into the reading, that a resumed run keeps
+//! entry point passes the setting into the reading, that a resumed run keeps
 //! it, and that the grouped issue is created once and then reused. They do
 //! not show that a real model follows rule 6.
 //!

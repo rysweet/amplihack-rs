@@ -49,7 +49,7 @@ Guidance can narrow what you do. It never widens merge authority.
    How the filed findings become issues is `goal.autodrive_minor_issues`:
    - `each`: file each finding as its own issue with `gh issue create --repo
      <this PR's repository> --label follow-up --body-file <file>`, with a
-     complete plain-words title and no task id. The body names this PR and
+     complete plain-words title and no task id. The body links this PR and
      puts the finding's text in a fenced block, with no bare `@` mentions.
    - `one_per_pr`: write the findings to a file, one JSON object per line with
      `id`, `summary`, `evidence` and `reason`, and run `bash

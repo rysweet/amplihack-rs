@@ -106,7 +106,7 @@ case "$scenario" in
     check "group exits 0 and prints the issue URL" test "$rc:$url" = "0:https://github.com/o/r/issues/101"
     check "one issue is created" test "$(creates)" = 1
     check "the issue has three checklist items" test "$(items 101)" = 3
-    check "the body holds the marker line once" test "$(jq -r .body "$log/issues/101.json" | grep -cxF "$marker")" = 1
+    check "the body has the marker line once" test "$(jq -r .body "$log/issues/101.json" | grep -cxF "$marker")" = 1
     check "no search and no GraphQL call" test "$(grep -c -e 'search/' -e graphql "$log/gh.log")" = 0 ;;
   rounds)
     findings "$fixture/r1.jsonl" naming-1 docs-2 style-3
@@ -134,7 +134,7 @@ case "$scenario" in
     check "file exits 0 and reports followups-ok 3" test "$rc:$out" = "0:followups-ok 3"
     check "one issue is created" test "$(creates)" = 1
     check "the issue has three checklist items" test "$(items 101)" = 3
-    check "every followups.tsv row names that issue" test "$(cut -f 2 "$state/followups.tsv" | sort -u)" = 101
+    check "every followups.tsv row points at that issue" test "$(cut -f 2 "$state/followups.tsv" | sort -u)" = 101
     check "check passes" run_tool check --state-dir "$state" --pr 7 ;;
 esac
 echo "$fails failure(s)"

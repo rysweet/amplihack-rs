@@ -562,3 +562,81 @@ fn group_needs_a_repository_a_pull_request_and_a_findings_file() {
     }
     assert!(d.calls().is_empty());
 }
+
+/// `autodrive_crusty_finalize.sh` files the Crusty round's minor findings
+/// through `file`, and passes the recipe's `autodrive_minor_issues` on: under
+/// `one_per_pr` one issue is created for the three findings; with the value
+/// unset each finding is its own issue.
+#[test]
+fn the_crusty_finaliser_passes_the_minor_issues_setting_on() {
+    if skip() {
+        return;
+    }
+    for (value, creates) in [(Some("one_per_pr"), 1), (None, 3)] {
+        let d = Drive::new();
+        let sha = "a".repeat(40);
+        let rec = format!(
+            "{{\"crusty_verdict\":\"MINOR_ONLY\",\"concern_count\":3,\"commits_this_round\":0,\"head_sha\":\"{sha}\",\"reviewed_head_sha\":\"{sha}\",\"round_label\":\"round-1\",\"test_signal\":\"\",\"ci_signal\":\"\"}}\n"
+        );
+        let record = d.state.join("crusty-round-1.json");
+        private_file(&record, &rec);
+        private_file(&d.state.join("crusty-latest.json"), &rec);
+        let hash = amplihack_git::command_in(&d.state)
+            .args(["hash-object", "--no-filters"])
+            .arg(&record)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(hash.status.success(), "{}", show(&hash));
+        let hash = String::from_utf8(hash.stdout).unwrap();
+        private_file(
+            &d.state.join("crusty-records.tsv"),
+            &format!("round-1\tcrusty-round-1.json\t{}\n", hash.trim()),
+        );
+        let minor: String = ["naming-1", "docs-2", "style-3"]
+            .iter()
+            .map(|id| {
+                format!(
+                    "{}\n",
+                    json!({"id": id, "summary": format!("Tidy {id}"), "evidence": "a.rs line 2"})
+                )
+            })
+            .collect();
+        private_file(&d.state.join("crusty-round-1.json.minor"), &minor);
+        let task = d.tmp.path().join("task.txt");
+        private_file(&task, "Implement the thing");
+
+        let path = std::env::join_paths(std::iter::once(d.bin.clone()).chain(
+            std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+        ))
+        .unwrap();
+        let mut c = crate::isolated_amplihack::isolated("bash");
+        c.arg(tools_dir().join("autodrive_crusty_finalize.sh"))
+            .arg(&d.state)
+            .arg(PR)
+            .arg("3564")
+            .arg(&task)
+            .current_dir(d.tmp.path())
+            .env("HOME", &d.home)
+            .env("PATH", path)
+            .env("FAKE_LOG", &d.log)
+            .env("TMPDIR", &d.tmpdir)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env_remove("AMPLIHACK_HOME")
+            .env_remove("CODEX_HOME")
+            .env_remove("GH_TOKEN")
+            .env_remove("GITHUB_TOKEN")
+            .env_remove("RECIPE_VAR_autodrive_minor_issues")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if let Some(v) = value {
+            c.env("RECIPE_VAR_autodrive_minor_issues", v);
+        }
+        let o = c.output().expect("run autodrive_crusty_finalize.sh");
+        assert_eq!(o.status.code(), Some(0), "{value:?}: {}", show(&o));
+        assert_eq!(d.creates(), creates, "{value:?}: {:?}", d.calls());
+        assert_eq!(d.tsv_rows().len(), 3, "{value:?}");
+        d.assert_rest_only();
+    }
+}
