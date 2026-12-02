@@ -107,7 +107,7 @@ additive; consumers must ignore fields they do not understand.
 | `status` | string | final | yes | Lowercase terminal wrapper status. See [Final statuses](#final-statuses). |
 | `parent_pid` | integer | final | no | PID of the parent `amplihack recipe run` that exited. Present only when `status` is `orphaned`. |
 | `tree_id` | string | final | no | Value of `AMPLIHACK_TREE_ID` when set. Present only when `status` is `orphaned`. |
-| `reason` | string | final | no | Fixed text `parent recipe run exited`. Present only when `status` is `orphaned`. |
+| `reason` | string | final | no | Why the run ended as it did. Fixed text `parent recipe run exited` when `status` is `orphaned`. When `status` is `failure` because the build delivered nothing, one line built from the build report; see [A build that delivered nothing](./build-goal-loop.md#a-build-that-delivered-nothing). Absent otherwise. |
 | `log_paths` | object | final | no | Known child log locations, such as `jsonl`. Omitted when no path is known. |
 | `timestamp` | string | early, final | yes | RFC 3339 timestamp for the pointer event. |
 

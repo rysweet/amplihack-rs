@@ -86,7 +86,7 @@ esac
 "##;
 
 /// The turn's agent, from the live reading.
-const POLICY: &str = r#"
+pub(crate) const POLICY: &str = r#"
 r() { jq -r "$1" "$TURN/reading.json"; }
 own="$(r '.goal.prs.own // empty')"
 prev="$(r '.previous.outcome // "none"')"
@@ -190,7 +190,7 @@ fn build_state_folders(root: &Path) -> Vec<PathBuf> {
 
 /// Sets up the harness for a build: the GitHub-named origin, the wrapper, the
 /// policy and the task's PR text. `origin_url` names the repository.
-fn prepare(origin_url: &str) -> Harness {
+pub(crate) fn prepare(origin_url: &str) -> Harness {
     let h = Harness::new();
     let origin = h.origin.to_str().unwrap().to_owned();
     git(&h.repo, &["config", "remote.origin.url", origin_url]);

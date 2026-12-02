@@ -138,3 +138,73 @@ fn reason_from(record: &JsonValue) -> String {
         None => line,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn context(report: JsonValue) -> JsonMap<String, JsonValue> {
+        let mut map = JsonMap::new();
+        map.insert(WORKFLOW_RESULT_KEY.to_string(), report);
+        map
+    }
+
+    fn undelivered_report() -> JsonValue {
+        json!({
+            "end": "handoff",
+            "delivered": false,
+            "last_turn": {"number": 2, "outcome": "ended", "class": "environmental",
+                          "detail": "api error: 401", "retryable": false},
+            "undelivered": {"branch": "feat/x", "worktree": "/w", "base": "main",
+                            "unpushed_commits": [{"sha": "abc", "subject": "s"}],
+                            "staged": ["a.txt"], "unstaged": [], "untracked": ["b.txt"]}
+        })
+    }
+
+    #[test]
+    fn a_report_that_delivered_nothing_yields_its_record() {
+        let record = undelivered_build(&context(undelivered_report())).expect("a record");
+        assert_eq!(record["branch"], "feat/x");
+        assert_eq!(record["staged"], json!(["a.txt"]));
+        assert_eq!(record["untracked"], json!(["b.txt"]));
+        assert_eq!(record["unpushed_commits"][0]["sha"], "abc");
+        assert_eq!(record["last_turn"]["class"], "environmental");
+        assert_eq!(record["end"], "handoff");
+        assert!(record["reason"].as_str().is_some_and(|r| !r.is_empty()));
+    }
+
+    #[test]
+    fn the_report_may_be_a_json_string() {
+        let text = JsonValue::String(undelivered_report().to_string());
+        assert!(undelivered_build(&context(text)).is_some());
+    }
+
+    #[test]
+    fn delivered_true_null_absent_or_unreadable_leave_the_result_alone() {
+        for report in [
+            json!({"delivered": true, "end": "ready"}),
+            json!({"delivered": null}),
+            json!({"end": "ready"}),
+            json!({"delivered": "false"}),
+            JsonValue::String("not json".into()),
+            JsonValue::Null,
+        ] {
+            assert!(
+                undelivered_build(&context(report.clone())).is_none(),
+                "{report}"
+            );
+        }
+        assert!(undelivered_build(&JsonMap::new()).is_none());
+    }
+
+    #[test]
+    fn a_record_with_missing_lists_has_empty_lists() {
+        let record =
+            undelivered_build(&context(json!({"delivered": false, "end": "none"}))).unwrap();
+        for name in ["unpushed_commits", "staged", "unstaged", "untracked"] {
+            assert_eq!(record[name], json!([]), "{name}");
+        }
+        assert_eq!(record["branch"], JsonValue::Null);
+        assert_eq!(record["last_turn"], JsonValue::Null);
+    }
+}
