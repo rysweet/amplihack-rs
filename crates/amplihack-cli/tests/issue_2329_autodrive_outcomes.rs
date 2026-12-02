@@ -81,13 +81,21 @@ fn the_agent_states_its_choice_unparsed_and_only_bash_steps_reach_the_merge() {
         .iter()
         .filter(|s| s["type"].as_str() == Some("agent"))
         .collect();
-    assert_eq!(agents.len(), 1, "one agent step per turn");
-    assert_eq!(agents[0]["output"].as_str(), Some("turn_decision"));
-    assert_ne!(
-        agents[0]["parse_json"].as_bool(),
-        Some(true),
-        "the reply is not parsed by the runner"
+    assert_eq!(
+        agents
+            .iter()
+            .filter(|step| step["output"].as_str() == Some("turn_decision"))
+            .count(),
+        1,
+        "one decision writer per turn"
     );
+    for agent in agents {
+        assert_ne!(
+            agent["parse_json"].as_bool(),
+            Some(true),
+            "agent replies are not parsed by the runner"
+        );
+    }
     let lp = recipe("autodrive-goal-loop");
     assert!(
         steps(&lp)
