@@ -8624,7 +8624,7 @@ profile:
   would make onto such a login gives way to that credit move. When the credit
   move cannot be made, because no credit profile is usable, a plan probe is
   unknown or a plan reset is within `--overflow-wait`, the swap onto the login
-  stands as before: some room is better than none. A plan login whose stored
+  still stands: some room is better than none. A plan login whose stored
   reset has passed does not stop the credit move by itself: the cycle reads
   it again first, and only a read that fails leaves it unknown; see
   [A stored reset that has passed](#a-stored-reset-that-has-passed).
@@ -8750,11 +8750,11 @@ leave the target unconfirmed for that cycle. The fresh reading replaces the
 stored one, so a later cycle that reuses it reads the login again only if its
 new reset has passed too. No read is made under the lock, after `rotate stop`,
 once that time limit is spent, or when a plan login below `--session-at`
-decides the move. Nor is one made when no credit profile is usable: with the
-API key the only usable overflow profile, or none, the decision is the one it
-was before, and such a login keeps the API key unused as an unknown login
-does. The live login is not read by this step: a live reading whose reset has
-passed holds the move onto credits for that cycle.
+decides the move. Nor is one made when no credit profile is usable, with the
+API key the only usable overflow profile or none: such a login then counts
+as unknown and keeps the API key unused, as an unknown login does. The live
+login is not read by this step: a live reading whose reset has passed holds
+the move onto credits for that cycle.
 
 #### Overflow decision
 
