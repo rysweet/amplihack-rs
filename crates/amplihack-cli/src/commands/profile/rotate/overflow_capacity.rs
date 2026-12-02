@@ -1,6 +1,13 @@
 //! The plan-capacity gate of the overflow policy, split from
 //! [`super`]: when a plan login regains capacity, and the shared [`Gate`]
 //! built from the rotator's settings (which auto-switch also reads).
+//!
+//! Issue #3558: a stored reset at or before the cycle's clock is not a time
+//! the login regains capacity. The reading was taken in a window that has
+//! since ended, so it says nothing about the login's room now. Such a login
+//! ([`passed`]) is unknown to the decision, and its reset is left out of the
+//! earliest plan reset. The cycle reads it again before it settles its
+//! decision (`fresh_reread::passed`). [`Gate::far`] itself is unchanged.
 use super::super::decide::{Measured, Reading, Windows, target};
 use super::super::settings::Settings;
 use super::Hold;
@@ -29,14 +36,38 @@ pub fn regains(s: &Settings, r: &Reading, w: &Windows) -> Option<i64> {
     }
 }
 
-/// The earliest known time any of `pool` regains capacity. Unknown resets
-/// are left out, so they never shorten the wait; `None` when no reset in
-/// `pool` is known, which [`Gate::far`] treats as far only by opt-in.
+/// Issue #3558: whether the reset at which a login regains capacity
+/// ([`regains`]) is at or before `now`.
+pub fn reset_passed(s: &Settings, r: &Reading, w: &Windows, now: i64) -> bool {
+    regains(s, r, w).is_some_and(|t| t <= now)
+}
+
+/// Issue #3558: the plan logins of `plan` with a reading, not a target below
+/// `--session-at` now, whose stored reset has passed ([`reset_passed`]), in
+/// the order given. The decision counts each as unknown.
+pub fn passed(s: &Settings, plan: &[Measured], now: i64) -> Vec<ProfileName> {
+    plan.iter()
+        .filter(|c| !c.unknown && c.reading != Reading::Failed)
+        .filter(|c| !target::room_below_at(c, s))
+        .filter(|c| reset_passed(s, &c.reading, &c.windows, now))
+        .map(|c| c.name.clone())
+        .collect()
+}
+
+/// The earliest known time any of `pool` regains capacity after `now`.
+/// Unknown resets are left out, so they never shorten the wait, and so are
+/// resets at or before `now` (issue #3558): those readings are out of date.
+/// `None` when no such reset in `pool` is known, which [`Gate::far`] treats
+/// as far only by opt-in.
 pub fn earliest_plan_reset<'a>(
     s: &Settings,
     pool: impl IntoIterator<Item = (&'a Reading, &'a Windows)>,
+    now: i64,
 ) -> Option<i64> {
-    pool.into_iter().filter_map(|(r, w)| regains(s, r, w)).min()
+    pool.into_iter()
+        .filter_map(|(r, w)| regains(s, r, w))
+        .filter(|t| *t > now)
+        .min()
 }
 
 /// The rotator's [`Gate`]: `--overflow-wait`, `--overflow-unknown-reset`,
@@ -57,7 +88,8 @@ pub fn gate(s: &Settings) -> Gate {
 /// state is unknown. A login above the week ceiling or with a recorded block
 /// is not room and holds nothing by itself. One at or above `--session-at`
 /// holds only the API key: it is a usable target when `key_only`, the API key
-/// being the one usable overflow profile.
+/// being the one usable overflow profile. Issue #3558: a reset at or before
+/// `now` is never within the wait; a login with one is in `unknown`.
 pub fn holders(
     s: &Settings,
     plan: &[Measured],
@@ -67,11 +99,12 @@ pub fn holders(
 ) -> Vec<(ProfileName, Hold)> {
     let wait = i64::try_from(s.overflow_wait).unwrap_or(i64::MAX);
     let soon = |c: &Measured| {
-        regains(s, &c.reading, &c.windows).is_some_and(|t| t.saturating_sub(now) <= wait)
+        regains(s, &c.reading, &c.windows).is_some_and(|t| t > now && t.saturating_sub(now) <= wait)
     };
     let mut held: Vec<(ProfileName, Hold)> = plan
         .iter()
         .filter(|c| !c.unknown && c.reading != Reading::Failed)
+        .filter(|c| !unknown.contains(&c.name))
         .filter_map(|c| {
             let near = key_only && target::fit(c, s.target_week_max).is_ok();
             if near || target::room_below_at(c, s) {
@@ -84,3 +117,10 @@ pub fn holders(
     held.extend(unknown.iter().map(|n| (n.clone(), Hold::NotMeasured)));
     held
 }
+
+#[cfg(test)]
+#[path = "tests_issue_3558.rs"]
+mod tests_issue_3558;
+#[cfg(test)]
+#[path = "tests_issue_3558_cycle.rs"]
+mod tests_issue_3558_cycle;

@@ -43,7 +43,7 @@ pub use reread::{reread_as_configured, reread_live_as_configured};
 /// passive reading accepted by default is never too old on age alone.
 pub const MAX_READING_AGE_SECS: i64 = 300;
 
-/// The most re-reads one cycle makes.
+/// The most re-reads one cycle makes to confirm a target (not #3558's).
 pub const MAX_REREADS_PER_CYCLE: usize = 3;
 
 /// Reads one candidate again, within the given deadline;
@@ -187,6 +187,7 @@ pub(super) fn settle_timed(
     mut spent: impl FnMut() -> Duration,
     mut decide: impl FnMut(Probed, Probes, &Extra, i64) -> Result<Measurement, ProfileError>,
 ) -> Result<Measurement, ProfileError> {
+    m = reread::passed(ctx, m, mode, budget, &mut spent, &mut decide)?; // Issue #3558.
     if gated_target(&m.decision).is_none() {
         return Ok(m);
     }
