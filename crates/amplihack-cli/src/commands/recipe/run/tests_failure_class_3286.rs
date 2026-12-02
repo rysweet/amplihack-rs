@@ -7,9 +7,10 @@
 //! error's type, so text that merely reads the same is not classed this way.
 
 use super::failure_class::{
-    FAILURE_CLASS_MARKER_PREFIX, FailureClass, UNTRUSTED_BUNDLE_SIGNAL, classify_error, marker_line,
+    FAILURE_CLASS_MARKER_PREFIX, FailureClass, MISSING_BUNDLE_ASSET_SIGNAL,
+    UNTRUSTED_BUNDLE_SIGNAL, classify_error, marker_line,
 };
-use crate::commands::orch::autodrive::trusted::pin_bundle;
+use crate::commands::orch::autodrive::trusted::{BundleAssetError, pin_bundle};
 use serde_json::Value as JsonValue;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -56,4 +57,30 @@ fn text_alone_does_not_class_a_failure_as_an_untrusted_bundle() {
     let copy = anyhow::anyhow!("{error:#}");
     assert_ne!(classify_error(&copy).signal, Some(UNTRUSTED_BUNDLE_SIGNAL));
     assert_eq!(classify_error(&error).signal, Some(UNTRUSTED_BUNDLE_SIGNAL));
+}
+
+/// #3580: a pinned bundle that lacks a required file is classed by the
+/// error's type, with a signal of its own, under whatever context wraps it.
+#[test]
+fn a_missing_bundle_asset_is_environmental_with_its_own_signal() {
+    for cause in [
+        BundleAssetError::Missing("/bundle/tools/absent.sh".into()),
+        BundleAssetError::EmptyList("/bundle/required-assets.txt".into()),
+    ] {
+        let error = anyhow::Error::from(cause).context("the auto-drive launch failed");
+        let verdict = classify_error(&error);
+        assert_eq!(verdict.class, FailureClass::Environmental, "{error:#}");
+        assert_eq!(
+            verdict.signal,
+            Some(MISSING_BUNDLE_ASSET_SIGNAL),
+            "{error:#}"
+        );
+        assert!(!verdict.class.is_mechanically_retryable());
+        assert!(!verdict.is_structural_refusal());
+        let copy = anyhow::anyhow!("{error:#}");
+        assert_ne!(
+            classify_error(&copy).signal,
+            Some(MISSING_BUNDLE_ASSET_SIGNAL)
+        );
+    }
 }

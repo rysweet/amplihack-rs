@@ -29,6 +29,7 @@ mod recovery;
 pub(crate) mod removed_keys;
 /// Issue #1267 — bounded mechanical retry for transient transport faults.
 mod retry;
+mod run_binary;
 /// Issue #1619 — an instance overrides the model tier of one named step.
 pub(crate) mod step_tiers;
 /// Issue #1606: SIGHUP/SIGINT/SIGTERM stop the whole recipe tree.
@@ -369,7 +370,11 @@ fn run_recipe_with_options(
             // marker, so a supervising loop reads it as not retryable rather
             // than `unknown`. The marker goes first and the error line last,
             // so the log's last line is the error itself.
-            if failure_class::is_untrusted_bundle(&error) {
+            // Issue #3580: so does a pinned bundle that lacks a required
+            // file, which a goal loop then reports under its own signal.
+            if failure_class::is_untrusted_bundle(&error)
+                || failure_class::is_missing_bundle_asset(&error)
+            {
                 failure_class::emit_failure_class_marker(
                     &failure_class::classify_error(&error),
                     1,

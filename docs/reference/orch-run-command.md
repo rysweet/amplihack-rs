@@ -155,10 +155,20 @@ subcommand-specific variables are read. Variables consumed by the underlying
 multitask engine (e.g. `AMPLIHACK_HOME`, `AMPLIHACK_AGENT_BINARY`) apply
 transparently.
 
-`AMPLIHACK_BIN` is a recipe-level convention (not read by this binary): recipe
-authors use it to override which `amplihack` executable the recipe invokes —
-e.g. `"${AMPLIHACK_BIN:-amplihack}" orch run …`. It has no effect when set
-inside `orch run` itself.
+`AMPLIHACK_BIN` names the `amplihack` executable a recipe invokes, as in
+`"${AMPLIHACK_BIN:-amplihack}" orch run …`. `amplihack recipe run` sets it for
+every step to the binary the run started with, and puts that binary's folder
+first on `PATH`, so a release installed during the run does not change which
+`amplihack` the run's steps start. A run started inside another run keeps the
+value it inherited. A run that no run started sets its own executable, whatever
+value the shell has. A run that cannot name its own executable sets no value and
+leaves `PATH` as it is. `orch run` itself does not read the variable.
+
+Binary selection does not pin an ordinary recipe run's entire bundle. An
+install switches the published bundle link, so later reads through that link
+use the new bundle. Auto-drive runs use a private bundle copy. Ordinary recipe
+runs pin the stage-changes helper separately. Installing a release does not
+change the behaviour of an older binary already running.
 
 ## Relationship to Other Subcommands
 

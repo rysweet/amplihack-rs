@@ -1,0 +1,45 @@
+name: issue-3580-install-keeps-runs-in-flight
+description: >
+  A recipe started with release A keeps its selected binary after release B
+  is published and stamped. Its agent step applies extra hooks, and its
+  shell step starts release A by name. A drive with a bundle that has its
+  own required-assets manifest starts its next turn even when that bundle
+  lacks an asset in the checking binary's compiled fallback list.
+
+  Missing assets listed by the bundle, and missing assets from the fallback
+  list when there is no manifest, prevent the turn from starting and produce
+  the environmental class and missing bundle asset signal.
+
+  The native CLI integration tests execute the real binary and pinned recipe
+  runner with private homes, scratch work roots and a stand-in agent.
+  AMPLIHACK_HOME and CODEX_HOME are unset. A FIFO coordinates the release
+  switch without a timer. Assertions inspect exit statuses, recorded binary
+  paths, agent arguments, step records and structured failure fields.
+
+  The workspace CI job executes these four native cases. This descriptor
+  selects the same cases through the native Rust test harness. Run this QA
+  scenario in CI only.
+version: "1.0"
+environment:
+  requires: []
+agents:
+  - name: cli-agent
+    type: cli
+    config: {}
+metadata:
+  tags: [cli, qa-team, recipe-run, install, regression]
+  priority: high
+  issues: ["3580"]
+steps:
+  - name: run-release-transition-and-bundle-validation-cases
+    agent: cli-agent
+    action: execute
+    params:
+      command: >-
+        cargo test --locked -p amplihack-cli --test cli_integration
+        issue_3580_install_keeps_runs_in_flight:: -- --test-threads=1
+  - name: all-native-cases-pass
+    agent: cli-agent
+    action: validate_exit_code
+    params:
+      expected: 0

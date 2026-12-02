@@ -193,6 +193,15 @@ impl FailureVerdict {
                     way until its owner or modes are changed."
                 .to_owned();
         }
+        // Issue #3580: decided by the error's type, as above.
+        if self.signal == Some(MISSING_BUNDLE_ASSET_SIGNAL) {
+            return "classified `environmental`: the bundle this launch pins does not meet \
+                    its own required-asset list (a listed file is missing, or the list is \
+                    empty or names a path outside the bundle). Retrying cannot help, because \
+                    the same bundle fails the same way until it is replaced or repaired. \
+                    The error line names the file."
+                .to_owned();
+        }
         // Issue #1390: a usage limit states its own reset time. Quoting it is
         // the difference between "something went wrong" and "come back at
         // 9:20am"; the operator should not have to re-read the raw log.
@@ -409,6 +418,12 @@ pub(crate) fn classify_error(error: &anyhow::Error) -> FailureVerdict {
     // never its text, and ahead of the text tables.
     let (class, signal) = if is_untrusted_bundle(error) {
         (FailureClass::Environmental, Some(UNTRUSTED_BUNDLE_SIGNAL))
+    } else if is_missing_bundle_asset(error) {
+        // #3580: the same bundle lacks the same file on every attempt.
+        (
+            FailureClass::Environmental,
+            Some(MISSING_BUNDLE_ASSET_SIGNAL),
+        )
     } else {
         veto_retry_on_quoted_guard(classify_failure_text(&evidence), quotes_guard)
     };
@@ -432,6 +447,18 @@ pub(crate) fn is_untrusted_bundle(error: &anyhow::Error) -> bool {
     error
         .chain()
         .any(|cause| cause.is::<crate::commands::orch::autodrive::trusted::UntrustedBundle>())
+}
+
+/// The signal a verdict names when the bundle a launch pins lacks a file its
+/// required-asset list names (#3580).
+pub(crate) const MISSING_BUNDLE_ASSET_SIGNAL: &str = "missing bundle asset";
+
+/// Whether the pinned bundle failed its required-asset list anywhere in
+/// `error`'s chain, under whatever context the launch path added (#3580).
+pub(crate) fn is_missing_bundle_asset(error: &anyhow::Error) -> bool {
+    error
+        .chain()
+        .any(|cause| cause.is::<crate::commands::orch::autodrive::trusted::BundleAssetError>())
 }
 
 /// Text cannot decide a refusal, but it can stop a retry (#1437 review).

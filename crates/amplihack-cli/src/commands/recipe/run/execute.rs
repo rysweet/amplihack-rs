@@ -787,6 +787,8 @@ pub(super) fn execute_recipe_via_rust_fresh(
     let binary = super::binary::find_recipe_runner_binary()?
         .canonicalize()
         .context("resolve recipe runner before changing its launch directory")?;
+    // Issue #3580: decided once, before anything of this run exists.
+    let run_binary = super::run_binary::resolve();
     // The trusted launch copy below does not change a recipe's `name:`, so
     // the name read from the requested recipe is the pinned copy's name too.
     let recipe_name = recipe_name_for_correlation(recipe_path);
@@ -1186,18 +1188,23 @@ pub(super) fn execute_recipe_via_rust_fresh(
             .set("AMPLIHACK_NONINTERACTIVE", "1")
             .with_project_graph_db(working_dir)?;
 
+        // Issue #3580: every step and sub-recipe of this run uses the binary
+        // the run started with, whatever an install publishes meanwhile.
+        // A run that cannot name its executable continues with `PATH` as it
+        // is; an auto-drive launch needs the binary and stops, as before.
+        let env_builder = match &run_binary {
+            Some(run_binary) => env_builder.prepend_path(run_binary.dir()?).set(
+                super::run_binary::RUN_BINARY_ENV,
+                run_binary.path.to_string_lossy().into_owned(),
+            ),
+            None if launch.is_some() => {
+                anyhow::bail!("cannot resolve the auto-drive helper executable")
+            }
+            None => env_builder,
+        };
         let env_builder = match &launch {
             Some(launch) => {
-                let executable = std::env::current_exe()
-                    .context("resolve current auto-drive helper executable")?;
-                env_builder
-                    .prepend_path(
-                        executable
-                            .parent()
-                            .context("auto-drive helper executable has no parent")?,
-                    )
-                    .set("AMPLIHACK_BIN", executable.to_string_lossy().into_owned())
-                    .set("AMPLIHACK_HOME", launch.home.to_string_lossy().into_owned())
+                env_builder.set("AMPLIHACK_HOME", launch.home.to_string_lossy().into_owned())
             }
             None => match &stage_helper_pin {
                 Some(pin) => env_builder.set(STAGE_HELPER_PIN_ENV, pin.clone()),

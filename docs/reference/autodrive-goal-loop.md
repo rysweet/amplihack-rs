@@ -845,7 +845,22 @@ they were:
   authorisation helper passes up.
 - The pinned launch bundle. Tools, recipes and goal text resolve only inside
   the bundle, as regular files and not symlinks. Edits in the worktree are
-  ignored.
+  ignored. A launch checks that the bundle has every file in the bundle's own
+  list, `skills/auto-drive-to-merge/required-assets.txt`. A bundle with no
+  such list is checked against the list compiled into the binary, which is
+  closed: a file a release starts to need is added to that release's own list.
+  A bundle with its own list is validated against that list even when a later
+  release's binary checks it. A bundle without a list must contain every file
+  in the compiled fallback; an older bundle can still fail that check.
+  A bundle that lacks a listed file, or whose own list is
+  empty or names a path outside the bundle, does not launch, and the runner's
+  marker has class `environmental` and signal `missing bundle asset`.
+- The run's binary. Every step and sub-recipe of a run starts the `amplihack`
+  the run started with (`AMPLIHACK_BIN`, and that binary's folder first on
+  `PATH`), so an install during the run changes neither the binary nor the
+  private auto-drive bundle the run uses. A run started after the install uses
+  the new release. Installing a release does not change the behaviour of an
+  older binary already running.
 - `--match-head-commit` with an allowed merge method. The merge action requires
   the head the agent names to equal this turn's reading and to be 40 or 64
   lowercase hex characters. Required checks must be green.
