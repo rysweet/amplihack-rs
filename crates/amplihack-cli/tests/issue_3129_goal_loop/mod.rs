@@ -6,7 +6,8 @@
 //! `required_outcomes` (R2: outcomes checked by name before a merge) and
 //! `kept_description` (the evidence goes in a comment when the task keeps the
 //! description, and the run merges). `reading_cache` (#3551: readings in
-//! one run ask for what does not change without an ETag at most once). They
+//! one run ask for what does not change without an ETag at most once).
+//! `minor_issues` (#3564: one grouped follow-up issue per pull request). They
 //! share `support`. Linux only; no sleeps, timers or timeouts.
 
 mod checks_watch_interval;
@@ -19,6 +20,7 @@ mod goal_tool;
 mod guidance_cli;
 mod kept_description;
 mod minor_findings;
+mod minor_issues;
 mod reading_cache;
 mod required_outcomes;
 pub(crate) mod support;

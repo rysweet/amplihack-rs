@@ -102,8 +102,18 @@ number of rounds or elapsed time.
 ## Minor review findings
 
 A Crusty round sorts its findings by severity (`autodrive_followups.sh
-classify`). The reading lists each round's minor findings, and the agent files
-each as its own issue with the `follow-up` label before it merges.
+classify`). The reading lists each round's minor findings. The agent fixes them,
+or files them with the `follow-up` label before it merges, as the settings
+`autodrive_minor_findings` and `autodrive_minor_issues` say (see
+[Minor review findings](autodrive-goal-loop.md#minor-review-findings)).
+
+`autodrive_followups.sh file` files the follow-up set of the crusty loop. With
+`--minor-issues one_per_pr` it adds every unfiled finding as an
+item of the pull request's one grouped issue, through the same code as
+`autodrive_followups.sh group`, and writes a `followups.tsv` row for each
+finding with that issue's number. `check` then passes as it does for one issue
+per finding. With `each`, an empty value or no value it files one issue per
+finding. An unknown value is reported on stderr and `each` applies.
 
 #### Cell sanitising
 

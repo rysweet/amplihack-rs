@@ -110,7 +110,7 @@ readings unchanged.
 | `guidance` | Name, time, caller, source, new flag and size of each entry; `guidance_error` when guidance could not be read |
 | `outcomes` | Every required outcome an agent has named in this run, from the run's ledger, with its latest status, evidence, reason, the turn that last judged it and whether a rejection was answered; `outcomes_error` when the ledger could not be read |
 | `previous` | The last turn's number, action and mechanical result; after a failed turn run also its `recovery` and `failure` (the runner's class and whether it was retryable, whether the agent finished deciding, the completed and failed steps, the operator's limit-wait setting for a usage limit, and the turn log's path; see [Failures inside a turn](#failures-inside-a-turn)) |
-| `goal` | `autodrive_minor_findings`, the effective treatment of minor findings (`fix_all`, `judge` or `file_all`), and `autodrive_minor_findings_error`, which is `null` unless the value given was unknown (see [Minor review findings](#minor-review-findings)) |
+| `goal` | `autodrive_minor_findings`, the effective treatment of minor findings (`fix_all`, `judge` or `file_all`), and `autodrive_minor_findings_error`, which is `null` unless the value given was unknown; `autodrive_minor_judge_rule`, which is `fix_if_few_lines` under `judge` and `null` otherwise; `autodrive_minor_issues`, how filed findings are grouped (`each` or `one_per_pr`), and `autodrive_minor_issues_error`, which is `null` unless the value given was unknown (see [Minor review findings](#minor-review-findings)) |
 | `goal_file` | Path to the goal text |
 | `turns_dir` | Path to the turn records |
 
@@ -355,12 +355,16 @@ amplihack recipe run auto-drive-light -c pr_number=3129 -c autodrive_minor_findi
 | Value | What the agent does with each minor finding |
 |-------|---------------------------------------------|
 | `fix_all` (default) | Fixes it in the PR before the merge. Files no issue. |
-| `judge` | Judges it. It is either fixed in the PR, or filed as a `follow-up` issue linked to the PR with the reason for not fixing it. None is dropped, and the merge waits until each is fixed or filed. |
+| `judge` | Judges it by one rule: a finding whose fix is a few lines is fixed in the PR. Any other finding is either fixed in the PR, or filed as a `follow-up` issue linked to the PR with the reason for not fixing it. None is dropped, and the merge waits until each is fixed or filed. |
 | `file_all` | Files it as a `follow-up` issue linked to the PR and fixes none of them in the PR. |
 
 The name and the values are matched exactly and are case-sensitive, after
 surrounding whitespace is trimmed. An empty or absent value means `fix_all`.
 `FIX_ALL` is an unknown value.
+
+A second setting, `autodrive_minor_issues`, sets how the filed findings
+become issues. It is accepted by the same three entry points and passed on in
+the same way. See [Grouping filed findings](#grouping-filed-findings).
 
 ### An unknown value
 
@@ -387,6 +391,11 @@ PR comment, so the value given is visible on the PR as well as in the reading.
 `goal.autodrive_minor_findings` is always one of the three values. It is read
 on every turn from the run's context, so it is present after a resume. The
 reading's summary line also ends with the setting.
+
+`goal.autodrive_minor_judge_rule` is `fix_if_few_lines` when the setting is
+`judge` and `null` otherwise. It identifies the rule the goal text states
+for `judge`. `goal.autodrive_minor_issues` and `goal.autodrive_minor_issues_error`
+are described in [Grouping filed findings](#grouping-filed-findings).
 
 Each entry in `reviews.crusty[].minor_findings` has:
 
@@ -435,6 +444,70 @@ Under `judge` and `file_all` the agent files each issue with
 - `evidence` holds only a commit SHA or an issue URL or number.
 - The decision's `why` names the issues filed. A PR comment is not required.
 
+This is the filing under `autodrive_minor_issues=each`, the default.
+
+### Grouping filed findings
+
+`autodrive_minor_issues` is a recipe context value on `auto-drive-to-merge`,
+`auto-drive-light` and `autodrive-goal-loop`. The two pull request recipes pass
+it to the goal loop, and the reading reads it from the run's context on every
+turn, so a resumed run keeps it.
+
+```bash
+amplihack recipe run auto-drive-to-merge -c pr_number=3129 -c autodrive_minor_findings=judge -c autodrive_minor_issues=one_per_pr
+```
+
+| Value | What becomes of the filed findings |
+|-------|------------------------------------|
+| `each` (default) | Each finding is its own `follow-up` issue, as in [Filing a follow-up issue](#filing-a-follow-up-issue). |
+| `one_per_pr` | Every finding of the PR is one checklist item in a single `follow-up` issue for that PR. |
+
+An empty, blank or absent value means `each`. An unknown value is not rejected:
+the run goes on with `each`, the reading sets `goal.autodrive_minor_issues` to
+`each` and gives `goal.autodrive_minor_issues_error` a message that quotes the
+value given, cleaned and cut to 80 characters, and the goal text tells the
+agent to quote it in a PR comment.
+
+The setting matters only where findings are filed. Under `fix_all` nothing is
+filed, so `one_per_pr` changes nothing; the reading still shows the value.
+Under `judge` and `file_all` it sets how the filed findings are grouped. The
+meanings of the `autodrive_minor_findings` values do not change.
+
+Under `one_per_pr` the agent writes the findings to a file, one JSON object per
+line with `id`, `summary`, `evidence` and `reason`, and runs
+
+```bash
+bash "$AMPLIHACK_HOME/amplifier-bundle/tools/autodrive_followups.sh" group --repo <owner/repo> --pr <n> --findings <file> [--task-id <id>]
+```
+
+The command uses REST only, with no search and no GraphQL:
+
+- It lists the repository's open `follow-up` issues and finds the one whose
+  body contains the line `<!-- autodrive-minor-issue repo=<owner/repo> pr=<n> -->`.
+  Pull requests in the list are skipped. When several issues hold the line,
+  the one with the lowest number is used. The title is never matched. A
+  closed issue is not reused: later findings go into a new issue.
+- When there is no such issue it creates one with the `follow-up` label, the
+  title `Minor review findings left from pull request #<n>` followed by the
+  PR's title, and a body that refers to the PR, the task when `--task-id` is given,
+  the marker line and the checklist.
+- Each item is `- [ ] <summary> <!-- finding=<id> -->` with two nested
+  lines, `Evidence:` and `Reason:`. A finding with no reason still gets an
+  item, whose reason line says that none was given. Text is sanitised as in the issues of the follow-up set.
+- When the issue exists, the command adds an item for each id the body does
+  not list yet, and for each id only once within the file, with one `PATCH` of
+  the whole body. When every id is listed it changes nothing.
+- It prints the issue's URL. The agent gives that URL as the `evidence` of
+  each `minor:<id>` outcome, with `treatment: filed`.
+- A body above 65,000 characters is not written; the command exits non-zero
+  with the reason, and the agent files the remaining findings another way.
+
+Later rounds of the same PR, a resumed run and the follow-up set of
+`autodrive_followups.sh file` (see
+[auto-drive-to-merge](auto-drive-to-merge.md)) all find the same issue by its
+marker. The merge waits as before: each `minor:<id>` stays `unmet` until it is
+an item of that issue.
+
 ### Limits
 
 - `outcome` is what the agent reported. The loop does not check it against
@@ -447,6 +520,10 @@ Under `judge` and `file_all` the agent files each issue with
 - A drive that began on an earlier release has no key in its context or state.
   It resumes as `fix_all`, and its existing findings read `open` until the
   agent records them.
+- `group` reads the issue and then writes its whole body, with no lock. A
+  checkbox ticked on GitHub between the read and the write is lost, and two
+  paths that run `group` for the same PR at the same moment can each create
+  an issue. Run one `group` at a time for a PR.
 
 ## Waiting
 

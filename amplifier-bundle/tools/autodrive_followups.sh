@@ -5,7 +5,8 @@
 # Usage:
 #   autodrive_followups.sh classify --record <abs path> --state-dir <dir>   (exactly one concerns JSON array on stdin)
 #   autodrive_followups.sh collect  --state-dir <dir>
-#   autodrive_followups.sh file     --state-dir <dir> --pr <N> [--task-id <id>] [--task-text-file <file>]
+#   autodrive_followups.sh file     --state-dir <dir> --pr <N> [--task-id <id>] [--task-text-file <file>] [--minor-issues each|one_per_pr]
+#   autodrive_followups.sh group    --repo <owner/repo> --pr <N> --findings <jsonl file> [--task-id <id>]
 #   autodrive_followups.sh check    --state-dir <dir> --pr <N>
 #   autodrive_followups.sh gate     --state-dir <dir> --pr <N>
 #   autodrive_followups.sh resolve-task --task-id <id>
@@ -29,6 +30,14 @@
 #           listing them on the plan task (autodrive_followups_file.sh). The
 #           task id: --task-id, else the first Closes/Fixes/Resolves #N in the
 #           PR body, else in --task-text-file; an empty set needs none.
+#           --minor-issues one_per_pr files the unfiled findings as items of
+#           the PR's one grouped issue instead (#3564); absent or empty is
+#           each, and an unknown value is reported on stderr as each applies.
+# group     The PR's one grouped follow-up issue (#3564): finds the open
+#           follow-up issue whose body contains the marker line for this repo and
+#           PR (lowest number when several do), or creates it, and adds one
+#           checklist item per finding id it does not list yet (id, summary,
+#           evidence, reason per JSONL line). Prints the issue URL. REST only.
 # check     No network: is every finding filed, and the parent comment posted?
 # gate      check as one evidence or blocker line (autodrive_followups_check.sh).
 # resolve-task  The one task-id rule (#1982): prints the id `file` uses for --task-id
@@ -66,7 +75,7 @@ LABEL_DESC='Follow-up work filed by auto-drive from a review'
 
 usage() {
   echo "ERROR: autodrive_followups: $1" >&2
-  echo "usage: autodrive_followups.sh classify|collect|file|check|gate|resolve-task [--state-dir <dir>] [--record <abs path>] [--pr <N>] [--task-id <id>] [--task-text-file <file>]" >&2
+  echo "usage: autodrive_followups.sh classify|collect|file|group|check|gate|resolve-task [--state-dir <dir>] [--record <abs path>] [--pr <N>] [--task-id <id>] [--task-text-file <file>] [--minor-issues <v>] [--repo <owner/repo>] [--findings <file>]" >&2
   exit 2
 }
 # resolve_task <value>: the normalised task id (#N for an issue reference).
@@ -81,11 +90,11 @@ resolve_task() {
 
 # --- arguments -----------------------------------------------------------------
 CMD="${1:-}"
-case "$CMD" in classify|collect|file|check|gate|resolve-task) shift ;; *) usage "the command must be classify, collect, file, check, gate or resolve-task" ;; esac
-RECORD=""; STATE=""; PR=""; TASK_ID=""; TASK_FILE=""
+case "$CMD" in classify|collect|file|group|check|gate|resolve-task) shift ;; *) usage "the command must be classify, collect, file, group, check, gate or resolve-task" ;; esac
+RECORD=""; STATE=""; PR=""; TASK_ID=""; TASK_FILE=""; REPO=""; FINDINGS=""; MINOR_ISSUES=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --record|--state-dir|--pr|--task-id|--task-text-file) [ $# -ge 2 ] || usage "$1 needs a value" ;;
+    --record|--state-dir|--pr|--task-id|--task-text-file|--minor-issues|--repo|--findings) [ $# -ge 2 ] || usage "$1 needs a value" ;;
     *) usage "unknown option '$(printf '%s' "$1" | LC_ALL=C tr -cd 'A-Za-z0-9_-' | cut -c 1-40)'" ;;
   esac
   case "$1" in
@@ -94,12 +103,21 @@ while [ $# -gt 0 ]; do
     --pr) PR="$2" ;;
     --task-id) TASK_ID="$2" ;;
     --task-text-file) TASK_FILE="$2" ;;
+    --minor-issues) MINOR_ISSUES="$2" ;;
+    --repo) REPO="$2" ;;
+    --findings) FINDINGS="$2" ;;
   esac
   shift 2
 done
 if [ "$CMD" = resolve-task ]; then # no state, no network
   [ -z "$STATE$RECORD$PR$TASK_FILE" ] && resolve_task "$TASK_ID" && exit 0
   usage "resolve-task takes only --task-id, as #N or 1 to 64 characters from A-Za-z0-9._:/-"; fi
+if [ "$CMD" = group ]; then # no state folder: the issue on GitHub is the record
+  [ -z "$STATE$RECORD$TASK_FILE" ] || usage "group takes only --repo, --pr, --findings and --task-id"
+  [[ "$REPO" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || usage "--repo must be <owner>/<repo>"
+  [[ "$PR" =~ ^[1-9][0-9]{0,9}$ ]] || usage "--pr must be a positive number of 1 to 10 digits"
+  [ -f "$FINDINGS" ] || usage "--findings must name a file of JSON lines"
+else
 [ -n "$STATE" ] || usage "--state-dir is required"
 [[ "$STATE" =~ [[:cntrl:]] ]] && usage "--state-dir contains a control character"
 STATE="${STATE%/}"; [ -n "$STATE" ] || usage "--state-dir must not be /"
@@ -111,6 +129,7 @@ case "$CMD" in
     [[ "${RECORD##*/}" =~ ^[A-Za-z0-9._-]+\.json$ ]] || usage "--record must name a .json round record"
     [ "${RECORD%/*}" = "$STATE" ] || usage "--record must be in --state-dir" ;;
 esac
+fi
 
 # --- helpers -------------------------------------------------------------------
 for h in autodrive_finding_rules.sh autodrive_state.sh; do
@@ -299,18 +318,18 @@ cmd_collect() {
 }
 
 # --- file ------------------------------------------------------------------------
-fail() { # fail <token> <detail> [exit code]: records the token in followups.error, except on 79
-  [ "${3:-1}" = 79 ] || printf '%s\n' "$1" | write_state followups.error || echo "ERROR: followups.error could not be written" >&2
+fail() { # fail <token> <detail> [exit code]: records the token in followups.error, except on 79 and for group
+  [ "${3:-1}" = 79 ] || [ "$CMD" = group ] || printf '%s\n' "$1" | write_state followups.error || echo "ERROR: followups.error could not be written" >&2
   echo "ERROR: $1: $2" >&2
   exit "${3:-1}"
 }
 gh_line() { clip_line "$(cat -- "$1" 2>/dev/null)"; } # the first line of a gh stderr file
 
-# --- file, check, gate -----------------------------------------------------
+# --- file, group, check, gate -----------------------------------------------------
 # Each command that outgrew this brick lives in its own file beside it, loaded
 # only when that command runs. A missing file is an error, never a fallback.
 case "$CMD" in
-  file) SUB=autodrive_followups_file.sh ;;
+  file|group) SUB=autodrive_followups_file.sh ;;
   check|gate) SUB=autodrive_followups_check.sh ;;
   *) SUB="" ;;
 esac

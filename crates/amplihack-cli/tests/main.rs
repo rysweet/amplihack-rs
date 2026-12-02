@@ -406,6 +406,8 @@ mod issue_1985_codex_agent_step_flags;
 mod issue_3301_model_weeks;
 #[path = "issue_3391_recipe_profile.rs"]
 mod issue_3391_recipe_profile;
+#[path = "issue_3564_minor_issues_followups.rs"]
+mod issue_3564_minor_issues_followups;
 // Local-model launches of `amplihack codex`: the generated Codex home and
 // AMPLIHACK_HOOK_TEXT=none for the child.
 #[path = "codex_local_model_launch/mod.rs"]

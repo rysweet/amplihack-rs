@@ -27,7 +27,10 @@
 //! what classic branch protection's required status checks return; without
 //! it they answer 404 "Branch not protected", or "Required status checks not
 //! enabled" with `checks-not-enabled`. `policy403` makes all policy endpoints
-//! answer 403. REST answers with an ETag (the repository record `repos/o/r`
+//! answer 403. The open `follow-up` issues list (one page per issue, from
+//! `issues.jsonl`) and `PATCH repos/o/r/issues/<n>` (the body replaced, the
+//! request saved in `patches.jsonl`) serve the grouped issue of #3564.
+//! REST answers with an ETag (the repository record `repos/o/r`
 //! among them) become 304 for a matching `If-None-Match`, and
 //! `responses.log` records each answer's code and endpoint. A declined core
 //! read is a secondary 429 with requests remaining; with `primary-reset` it
@@ -219,13 +222,15 @@ case "${1:-} ${2:-}" in
   "auth status") exit 0 ;;
   api*)
     shift
-    include=false; validator=""; endpoint=""; link=""
+    include=false; validator=""; endpoint=""; link=""; method=GET; input=""
     args=("$@")
     while [ "$#" -gt 0 ]; do
       case "$1" in
         --include|-i) include=true; shift ;;
         -H) validator="${2#If-None-Match: }"; shift 2 ;;
-        --jq|-q|-X|--method|--raw-field|-f|--field|-F) shift 2 ;;
+        -X|--method) method="$2"; shift 2 ;;
+        --input) input="$2"; shift 2 ;;
+        --jq|-q|--raw-field|-f|--field|-F) shift 2 ;;
         -*) shift ;;
         *) endpoint="$1"; shift ;;
       esac
@@ -327,6 +332,18 @@ case "${1:-} ${2:-}" in
         if [ -e "$G/policy403" ]; then http 403 "Resource not accessible by integration"
         elif [ -e "$G/branch.json" ]; then http 200 "$(cat "$G/branch.json")"
         else http 404 "Not Found"; fi ;;
+      repos/o/r/issues\?labels=follow-up\&state=open\&per_page=100)
+        # One page per issue, as gh api --paginate prints pages one after another.
+        [ "$method" = GET ] || { echo "stand-in gh: unexpected $method $endpoint" >&2; exit 1; }
+        jq -c 'select(.state != "closed" and any(.labels[]; . == "follow-up"))
+          | [{number:.n, title, body, state:"open", labels:(.labels | map({name:.}))} + (if .pr then {pull_request:{}} else {} end)]' \
+          "$G/issues.jsonl" 2>/dev/null || echo '[]' ;;
+      repos/o/r/issues/[0-9]*)
+        [ "$method" = PATCH ] && [ -f "$input" ] || { echo "stand-in gh: unexpected $method $endpoint" >&2; exit 1; }
+        n="${endpoint##*/}"; jq -c --argjson n "$n" '{n:$n} + .' "$input" >> "$G/patches.jsonl"
+        jq -c --argjson n "$n" --slurpfile p "$input" 'if .n == $n then .body = $p[0].body else . end' "$G/issues.jsonl" > "$G/issues.tmp" \
+          && mv "$G/issues.tmp" "$G/issues.jsonl"
+        jq -c --argjson n "$n" 'select(.n == $n) | {number:.n, body}' "$G/issues.jsonl" ;;
       repos/o/r) conditional=true; http 200 "$(settings)" "${args[@]}" ;;
       repos/*) http 200 "$(settings)" "${args[@]}" ;;
       *) echo "stand-in gh: unexpected api call: ${args[*]}" >&2; exit 1 ;;
