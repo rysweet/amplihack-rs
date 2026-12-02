@@ -567,8 +567,7 @@ A reader of the end status, such as a queue, must read `reason` as well as
 `outcome` or `status`. A run whose pull request lookup failed at report time
 (`delivered` `null`) keeps `outcome` `success` while its worktree may hold
 staged or unpushed work; only `reason`, which then begins `delivery could not
-be confirmed`, and `undelivered` show it. Whether such a run should end as
-failed is tracked in #3588.
+be confirmed`, and `undelivered` show it.
 
 `reason` is one line built from the record: the loop's end, the last turn's
 outcome, class, retryable flag and detail, the branch, and the number of
@@ -594,17 +593,7 @@ the orchestrator does not split, or any task with `force_single_workstream`
 set to `true`. The parallel-workstream route does not pass each workstream's
 `workflow_result` up, so a build split into workstreams is not covered by
 this rule: such a build that delivers nothing still ends with `success`. Set
-`force_single_workstream` to `true` where the rule must hold. The parallel
-route is tracked in #3588.
-
-The single-workstream route is tested end to end in
-`crates/amplihack-cli/tests/issue_3427_undelivered_build.rs`. The
-`smart_orchestrator_*` tests run smart-orchestrator whole, through
-smart-execute-routing, the nested default-workflow, smart-reflect-loop and
-smart-validate-summarize: a build whose every turn fails on an environmental
-fault ends with `failure` and the class in the top-level run's final log
-pointer and `run.json`, and a build that delivered its pull request ends with
-`success` although the `summarize` step answered `NOT_ACHIEVED`.
+`force_single_workstream` to `true` where the rule must hold.
 
 ### Callers that run default-workflow as their own process
 
@@ -613,11 +602,11 @@ holds the build report. A recipe that calls default-workflow as a sub-recipe
 step (`type: recipe`) runs it inside the same runner, so the rule applies once,
 to the outer run. A caller that starts `amplihack recipe run default-workflow`
 as a separate process sees the rule in that process's exit code: an
-undelivered build exits non-zero, where it used to exit 0.
+undelivered build exits non-zero.
 
 | Caller | Effect of an undelivered build |
 | --- | --- |
-| `autodrive-build` step-02r, the recovery of a failed step-02 build (`step-recovery run --already-failed --essential`) | The attempt counts as failed. step-recovery retries or tries its alternative, each of which runs default-workflow again on the first attempt's branch, and, when every attempt fails, ends with its handoff line. Before this rule such an attempt exited 0 and recovery reported success. The work left in the worktree is kept and listed in that attempt's `run.json` |
+| `autodrive-build` step-02r, the recovery of a failed step-02 build (`step-recovery run --already-failed --essential`) | The attempt counts as failed. step-recovery retries or tries its alternative, each of which runs default-workflow again on the first attempt's branch, and, when every attempt fails, ends with its handoff line. The work left in the worktree is kept and listed in that attempt's `run.json` |
 | `quality-loop` and other callers that pass `pr_number` | An open pull request counts as delivery, so a build on an existing open pull request ends as before |
 | Any other script that runs it and reads the exit code | A non-zero exit, with `reason` in the final log pointer and `run.json` |
 
