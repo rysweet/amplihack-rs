@@ -11,8 +11,8 @@
 //! own confirmation hook. Nothing here reads a
 //! login, starts `claude`, uses the network or a tmux server, or inherits a
 //! profile root. The environment is guarded: `HOME` and the profile root point
-//! at the test's folder, and `CLAUDE_CONFIG_DIR` and every credential variable
-//! are removed for the run (#2922).
+//! at the test's folder, and `CLAUDE_CONFIG_DIR`, `AMPLIHACK_HOME`,
+//! `CODEX_HOME` and every credential variable are removed for the run (#2922).
 //!
 //! The decision clock is synthetic (`Ctx::now`), so a hold of 600 seconds is
 //! exactly 600 seconds and a block ends exactly when a test says.
@@ -448,6 +448,9 @@ pub(in crate::commands::profile::rotate) fn run_tuned(
         ("AMPLIHACK_CLAUDE_PROFILE_ROOT", f.e.root.to_str().unwrap()),
     ]);
     g.clear("CLAUDE_CONFIG_DIR");
+    // No amplihack or Codex home of the host reaches the cycle.
+    g.clear("AMPLIHACK_HOME");
+    g.clear("CODEX_HOME");
     for var in ENV_CREDENTIAL_VARS {
         g.clear(var);
     }

@@ -168,7 +168,7 @@ pub fn private_file(p: &Path, body: impl AsRef<[u8]>) {
 }
 
 /// The version the binary under test reports, as `crate::VERSION` builds it.
-const BINARY_VERSION: &str = match option_env!("AMPLIHACK_RELEASE_VERSION") {
+pub const BINARY_VERSION: &str = match option_env!("AMPLIHACK_RELEASE_VERSION") {
     Some(v) => v,
     None => env!("CARGO_PKG_VERSION"),
 };

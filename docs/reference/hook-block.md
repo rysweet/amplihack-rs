@@ -314,6 +314,11 @@ Claude Code runs a handler once when the same handler is defined in more than
 one settings file (<https://code.claude.com/docs/en/hooks>), so the session
 runs each amplihack hook once.
 
+A Claude step with extra command hooks whose `amplihack` is older than the
+install stamp builds its launch file from its own release's hook list, with
+the installed `amplihack-hooks`. A hook whose command is the same in both
+releases still runs once.
+
 ### Extra command hooks for agent steps
 
 Set `AMPLIHACK_EXTRA_HOOKS_FILE` to the path of a Claude Code settings file
@@ -345,6 +350,15 @@ If the merged file is larger than the 2 MiB Claude Code accepts, the launch
 stops with an error that names the extra hooks file and the reason. No hook is
 dropped silently. With the setting unset, launches use the shared settings
 file and behave as they did before.
+
+A recipe run keeps the `amplihack` it started with, so after a newer install
+its binary is older than the install stamp. Its Claude steps still start with
+the extra hooks. The launch writes only its own settings file, and amplihack's
+hooks in that file run from the installed release, through the same
+`amplihack-hooks` as the user's Claude settings. The shared launch settings
+file, the user's Claude settings and profile seeding are left to the installed
+release. If no `amplihack-hooks` binary is found, the launch stops with an
+error that gives the path of the extra hooks file.
 
 The `if` field is supported on `PreToolUse`, `PostToolUse`,
 `PostToolUseFailure`, `PermissionRequest`, `PermissionDenied`, and
@@ -381,7 +395,7 @@ continues without `--settings`.
 | The agent binary is not `claude`                                             | Nothing written                                  |
 | The LiteLLM proxy or safe mode is in use (it passes `--setting-sources ""`)  | Nothing written                                  |
 | You passed `--settings <x>` or `--settings=<x>` and supplied no extra hooks | One notice line; the home-file repair still runs |
-| The running binary is older than the install stamp                           | Nothing written                                  |
+| The running binary is older than the install stamp                           | Nothing written, unless extra command hooks are configured: then only the launch's own file |
 | No `amplihack-hooks` binary is found, or its path contains unsafe characters | Nothing written                                  |
 | The resolved runtime home is not owned by you, or is writable by group or others     | Nothing written                                  |
 | `runtime/` is a symlink, is not owned by you, or cannot be made `0700`       | Nothing written                                  |
