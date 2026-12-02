@@ -406,8 +406,8 @@ fn terminate_timed_out_child(child: &mut Child) -> Result<()> {
     // and closed its files. The exceptions are a kernel without pidfds
     // (before Linux 5.3), where the signal is sent without the wait; a
     // process the caller may not signal (EPERM above), which is not waited
-    // on; and a process stuck in uninterruptible sleep, which the wait
-    // gives up on after [`KILLED_EXIT_BOUND`] so the caller cannot hang.
+    // on. The wait has no time limit, like the `child.wait()` before it: it
+    // returns on each process's exit event.
     let survivors = terminate_tree_gracefully(child);
     let killed = kill_hard(&survivors);
     match child.kill() {
@@ -493,12 +493,6 @@ fn signal(pid: u32, signal: libc::c_int) {
     }
 }
 
-/// The longest [`KilledDescendants::wait_for_exit`] waits. It is a safety
-/// bound for a process stuck in uninterruptible sleep; a SIGKILLed process
-/// that can run exits long before it, and the wait returns on that exit.
-#[cfg(target_os = "linux")]
-const KILLED_EXIT_BOUND: Duration = Duration::from_secs(5);
-
 /// Descendants that were sent SIGKILL, each held by a pidfd that becomes
 /// readable once the process has exited (closed its files and become a
 /// zombie, or been reaped).
@@ -508,11 +502,11 @@ struct KilledDescendants {
 }
 
 impl KilledDescendants {
-    /// Waits until every held descendant has exited, or for at most
-    /// [`KILLED_EXIT_BOUND`] (Linux only; elsewhere there is nothing held).
+    /// Waits until every held descendant has exited (Linux only; elsewhere
+    /// there is nothing held).
     fn wait_for_exit(self) {
         #[cfg(target_os = "linux")]
-        wait_for_pidfds(self.pidfds, KILLED_EXIT_BOUND);
+        wait_for_pidfds(self.pidfds);
     }
 }
 
@@ -582,17 +576,12 @@ fn pidfd_send_sigkill(pidfd: &std::os::fd::OwnedFd) -> bool {
     sent == 0
 }
 
-/// Polls `pidfds` until each has become readable (its process has exited)
-/// or `bound` has passed.
+/// Blocks until each of `pidfds` has become readable, that is, until its
+/// process has exited.
 #[cfg(target_os = "linux")]
-fn wait_for_pidfds(mut pidfds: Vec<std::os::fd::OwnedFd>, bound: Duration) {
+fn wait_for_pidfds(mut pidfds: Vec<std::os::fd::OwnedFd>) {
     use std::os::fd::AsRawFd;
-    let started = Instant::now();
     while !pidfds.is_empty() {
-        let remaining = bound.saturating_sub(started.elapsed());
-        if remaining.is_zero() {
-            return;
-        }
         let mut polled: Vec<libc::pollfd> = pidfds
             .iter()
             .map(|pidfd| libc::pollfd {
@@ -601,15 +590,9 @@ fn wait_for_pidfds(mut pidfds: Vec<std::os::fd::OwnedFd>, bound: Duration) {
                 revents: 0,
             })
             .collect();
-        let timeout_ms = remaining.as_millis().clamp(1, libc::c_int::MAX as u128) as libc::c_int;
-        // SAFETY: `polled` is a live, correctly sized array of pollfd.
-        let ready = unsafe {
-            libc::poll(
-                polled.as_mut_ptr(),
-                polled.len() as libc::nfds_t,
-                timeout_ms,
-            )
-        };
+        // SAFETY: `polled` is a live, correctly sized array of pollfd. A
+        // timeout of -1 waits for an event with no time limit.
+        let ready = unsafe { libc::poll(polled.as_mut_ptr(), polled.len() as libc::nfds_t, -1) };
         if ready < 0 {
             if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
                 continue;
