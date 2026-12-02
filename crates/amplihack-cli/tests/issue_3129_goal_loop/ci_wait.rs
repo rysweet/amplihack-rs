@@ -1149,6 +1149,146 @@ fn a_declined_read_without_a_deadline_delivers_guidance_to_the_same_turn() {
     assert!(sleeps(&h).is_empty());
 }
 
+// Issue #3550. The wait's check read is declined with a 403, no requests
+// remaining and a header reset `offset` seconds after the answer, `count`
+// times in a row. An offset of 0 is a limit window that has already ended.
+fn decline_primary_check_read(h: &Harness, count: u32, offset: u32) {
+    read_and_decide(h, false);
+    fs::remove_file(h.gh.join("calls.log")).unwrap();
+    fs::write(h.gh.join("decline-core-check-runs"), format!("{count}\n")).unwrap();
+    fs::write(h.gh.join("primary-reset"), format!("{offset}\n")).unwrap();
+}
+
+// A wait for guidance fails at once, so a test that expects none ends.
+fn fail_any_guidance_wait(h: &Harness) {
+    write_executable(&h.bin.join("mkfifo"), "#!/bin/bash\nexit 1\n", 0o755);
+}
+
+// A wait for guidance blocks on the release FIFO until the test lets it go.
+fn block_any_guidance_wait(h: &Harness) {
+    write_executable(
+        &h.bin.join("mkfifo"),
+        "#!/bin/bash\nset -eu\n/usr/bin/mkfifo \"$@\"\nread -r _ < \"$GH_STATE/release.fifo\"\n",
+        0o755,
+    );
+}
+
+// Each sleep also goes in the call log, so its order with the reads shows.
+fn log_sleeps_with_calls(h: &Harness) {
+    fake_sleep(h, r#"printf 'sleep %s\n' "$1" >> "$GH_STATE/calls.log""#);
+}
+
+// The check-run reads, rate-limit lookups and logged sleeps, in order.
+fn check_reads_lookups_and_sleeps(h: &Harness) -> Vec<&'static str> {
+    h.calls()
+        .iter()
+        .filter_map(|call| {
+            if call.contains("/check-runs?") {
+                Some("check-runs")
+            } else if call == "api rate_limit" {
+                Some("rate_limit")
+            } else if call.starts_with("sleep ") {
+                Some("sleep")
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+fn wait_until_guided(h: &Harness, what: &str) {
+    fake_sleep(h, "exit 2");
+    let mut live = fifo_release::start(goal(h, &["act", "wait"]), &h.gh.join("release.fifo"), what);
+    h.guide("Review the GitHub limit before continuing.");
+    let out = live.finish();
+    assert!(out.status.success(), "{}", describe(&out));
+    assert_eq!(h.result("001")["outcome"], "guidance-arrived");
+    assert!(sleeps(h).is_empty(), "{:?}", sleeps(h));
+}
+
+#[test]
+fn an_ended_limit_window_with_requests_remaining_reads_again_at_once() {
+    let h = Harness::new();
+    decline_primary_check_read(&h, 1, 0);
+    fail_any_guidance_wait(&h);
+    log_sleeps_with_calls(&h);
+    let result = wait(&h, "");
+    assert_eq!(result["outcome"], "checks-complete", "{result}");
+    assert_eq!(result["checks_state"], "passed", "{result}");
+    let calls = check_reads_lookups_and_sleeps(&h);
+    assert!(
+        calls.starts_with(&["check-runs", "rate_limit", "check-runs"]),
+        "{calls:?}"
+    );
+    assert_eq!(calls.iter().filter(|c| **c == "rate_limit").count(), 1);
+    assert!(sleeps(&h).is_empty(), "{:?}", sleeps(&h));
+}
+
+#[test]
+fn an_ended_limit_window_with_none_remaining_waits_until_the_lookups_reset() {
+    let h = Harness::new();
+    decline_primary_check_read(&h, 1, 0);
+    fs::write(h.gh.join("rate-limit-exhausted"), "").unwrap();
+    fail_any_guidance_wait(&h);
+    log_sleeps_with_calls(&h);
+    let result = wait(&h, "");
+    assert_eq!(result["outcome"], "checks-complete", "{result}");
+    let sleeps = sleeps(&h);
+    assert_eq!(sleeps.len(), 1, "{sleeps:?}");
+    assert!((26..=30).contains(&sleeps[0]), "{sleeps:?}");
+    let calls = check_reads_lookups_and_sleeps(&h);
+    assert!(
+        calls.starts_with(&["check-runs", "rate_limit", "sleep", "check-runs"]),
+        "{calls:?}"
+    );
+    assert_eq!(calls.iter().filter(|c| **c == "rate_limit").count(), 1);
+}
+
+#[test]
+fn a_second_decline_after_an_ended_window_waits_for_guidance() {
+    let h = Harness::new();
+    decline_primary_check_read(&h, 2, 0);
+    block_any_guidance_wait(&h);
+    wait_until_guided(&h, "the wait for guidance after a second decline");
+    assert_eq!(
+        check_reads_lookups_and_sleeps(&h),
+        ["check-runs", "rate_limit", "check-runs", "rate_limit"]
+    );
+}
+
+#[test]
+fn a_failed_lookup_after_an_ended_window_waits_for_guidance() {
+    let h = Harness::new();
+    decline_primary_check_read(&h, 1, 0);
+    fs::write(h.gh.join("rate-limit-fails"), "").unwrap();
+    block_any_guidance_wait(&h);
+    wait_until_guided(&h, "the wait for guidance after a failed lookup");
+    assert_eq!(
+        check_reads_lookups_and_sleeps(&h),
+        ["check-runs", "rate_limit"]
+    );
+}
+
+#[test]
+fn a_future_header_reset_waits_until_that_reset_before_reading_again() {
+    let h = Harness::new();
+    // The lookup has requests remaining, and the header deadline still governs.
+    decline_primary_check_read(&h, 1, 20);
+    fail_any_guidance_wait(&h);
+    log_sleeps_with_calls(&h);
+    let result = wait(&h, "");
+    assert_eq!(result["outcome"], "checks-complete", "{result}");
+    let sleeps = sleeps(&h);
+    assert_eq!(sleeps.len(), 1, "{sleeps:?}");
+    assert!((16..=20).contains(&sleeps[0]), "{sleeps:?}");
+    let calls = check_reads_lookups_and_sleeps(&h);
+    assert!(
+        calls.starts_with(&["check-runs", "rate_limit", "sleep", "check-runs"]),
+        "{calls:?}"
+    );
+    assert_eq!(calls.iter().filter(|c| **c == "rate_limit").count(), 1);
+}
+
 #[test]
 fn legacy_commit_statuses_can_complete_the_wait_with_success() {
     let h = Harness::new();

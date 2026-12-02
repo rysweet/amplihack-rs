@@ -32,7 +32,12 @@
 //! request saved in `patches.jsonl`) serve the grouped issue of #3564.
 //! REST answers with an ETag (the repository record `repos/o/r`
 //! among them) become 304 for a matching `If-None-Match`, and
-//! `responses.log` records each answer's code and endpoint. Tests that
+//! `responses.log` records each answer's code and endpoint. A declined core
+//! read is a secondary 429 with requests remaining; with `primary-reset` it
+//! is a 403 with none remaining and a reset that many seconds after the
+//! stand-in's clock. The `api rate_limit` lookup shows the declined resource
+//! with requests remaining (GraphQL at 0), `rate-limit-exhausted` shows it at
+//! 0, and `rate-limit-fails` makes the lookup fail. Tests that
 //! pause a CI wait block the stand-in sleep on `$GH_STATE/release.fifo`.
 //! A test releases it (`fifo_release`), and if the
 //! run exits early the harness's watcher opens the FIFO itself, so nothing
@@ -124,7 +129,11 @@ decline() {
   [ "$count" -gt 0 ] || return 0
   printf '%s\n' "$((count - 1))" > "$counter"
   printf '%s\n' "$resource" > "$G/declined"
-  if [ "$resource" = core ]; then
+  if [ "$resource" = core ] && [ -f "$G/primary-reset" ]; then
+    printf 'HTTP/2.0 403\r\nX-RateLimit-Remaining: 0\r\n'
+    printf 'X-RateLimit-Reset: %s\r\n\r\n' "$(( $(date +%s) + $(cat "$G/primary-reset") ))"
+    echo 'gh: API rate limit exceeded (HTTP 403)' >&2
+  elif [ "$resource" = core ]; then
     printf 'HTTP/2.0 429\r\n'
     [ -e "$G/no-retry-after" ] || printf 'Retry-After: 25\r\n'
     printf 'X-RateLimit-Remaining: 10\r\n\r\n'
@@ -232,9 +241,11 @@ case "${1:-} ${2:-}" in
           read -r _ < "$G/release.fifo"
           rm -f -- "$G/hold-rate-limit" "$G/no-retry-after"
         fi
+        if [ -e "$G/rate-limit-fails" ]; then echo 'stand-in gh: rate-limit lookup failed' >&2; exit 1; fi
         resource="$(cat "$G/declined")"
         remaining=10
         if [ "$resource" = graphql ] && [ ! -e "$G/graphql-secondary" ]; then remaining=0; fi
+        if [ -e "$G/rate-limit-exhausted" ]; then remaining=0; fi
         jq -cn --arg resource "$resource" --argjson remaining "$remaining" --argjson reset "$(( $(date +%s) + 30 ))" \
           '{resources:{($resource):{remaining:$remaining, reset:$reset}}}' ;;
       repos/o/r/pulls/7)
