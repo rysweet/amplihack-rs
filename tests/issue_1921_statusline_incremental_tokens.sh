@@ -157,20 +157,28 @@ LINE3='{"usage":{"cache_read_input_tokens":3000000000,"input_tokens":"x"}}'
 SUM3=3000000000
 LINE4='{"a":{"input_tokens":1},"b":{"input_tokens":2,"output_tokens":3}}'
 SUM4=6
+# Non-ASCII text, as Claude transcripts carry: two-, three- and four-byte UTF-8
+# characters. awk's length() is not used for bytes, so an awk that counts
+# characters must still store the byte offset (see section 11).
+LINE5='{"text":"café ✓ naïve — 日本語 🚀","usage":{"input_tokens":11,"output_tokens":22}}'
+SUM5=33
 
 # 1. Several appends: the incremental total equals a full recount.
 reset_state
 printf '%s\n' "$LINE1" > "$T"
 refresh "$T"
 check_total "first refresh" "$T" "$SUM1"
+check_eq "LINE5 has more bytes than characters" "$([ "$(printf '%s' "$LINE5" | wc -c | tr -d ' ')" -gt 80 ] && echo yes)" "yes"
 check_eq "state directory is private" "$(file_mode "$STATE_DIR")" "700"
 check_eq "state file is private" "$(file_mode "$(state_file)")" "600"
-printf '%s\n' "$LINE2" >> "$T"
+printf '%s\n%s\n' "$LINE5" "$LINE2" >> "$T"
 refresh "$T"
-check_total "after second append" "$T" $((SUM1 + SUM2))
+check_total "after second append (non-ASCII line)" "$T" $((SUM1 + SUM5 + SUM2))
+refresh "$T"
+check_total "idle refresh after a non-ASCII line" "$T" $((SUM1 + SUM5 + SUM2))
 printf '%s\n%s\n' "$LINE3" "$LINE4" >> "$T"
 refresh "$T"
-check_total "after third append" "$T" $((SUM1 + SUM2 + SUM3 + SUM4))
+check_total "after third append" "$T" $((SUM1 + SUM5 + SUM2 + SUM3 + SUM4))
 
 # State holds numbers only: exactly four numeric fields.
 STATE_LINE="$(cat "$(state_file)")"
@@ -180,14 +188,25 @@ esac
 check_eq "state has four fields" "$(awk '{print NF}' "$(state_file)")" "4"
 check_eq "state has one line" "$(wc -l < "$(state_file)" | tr -d ' ')" "1"
 
-# 2. A partial last line is not counted until it is complete.
+# 2. A partial last line is not counted until it is complete, including one
+# that ends part-way through a multibyte character.
+BASE2=$((SUM1 + SUM5 + SUM2 + SUM3 + SUM4))
 printf '%s' '{"input_tokens": 5' >> "$T"
 refresh "$T"
-check_total "with a partial last line" "$T" $((SUM1 + SUM2 + SUM3 + SUM4))
+check_total "with a partial last line" "$T" "$BASE2"
 printf '%s\n' '0}' >> "$T"
 refresh "$T"
-check_total "after the partial line is completed" "$T" $((SUM1 + SUM2 + SUM3 + SUM4 + 50))
-BEFORE_REPLACE_TOTAL=$((SUM1 + SUM2 + SUM3 + SUM4 + 50))
+check_total "after the partial line is completed" "$T" $((BASE2 + 50))
+# "✓" is e2 9c 93: write the first two bytes, then the rest of the line.
+printf '{"t":"ok \342\234' >> "$T"
+refresh "$T"
+check_total "with a partial last line cut inside a character" "$T" $((BASE2 + 50))
+printf '\223 é","output_tokens":9}\n' >> "$T"
+refresh "$T"
+check_total "after the cut character is completed" "$T" $((BASE2 + 50 + 9))
+printf '%s\n%s\n' "$LINE5" "$LINE5" >> "$T"
+refresh "$T"
+check_total "after two more non-ASCII lines" "$T" $((BASE2 + 50 + 9 + 2 * SUM5))
 
 # 3a. A replaced transcript (new inode) is counted again from zero. The new file
 # is longer than the stored offset, so only the inode shows the change.
@@ -286,6 +305,12 @@ refresh "$T" "$NOSTAT"
 check_eq "no stat: printed total equals the numbers written" "$(printed_total)" "$NOSTAT_SUM"
 check_eq "no stat: printed total equals the four-grep count" "$(printed_total)" "$(four_grep_count "$T")"
 check_eq "no stat: no state directory" "$([ -e "$STATE_DIR" ] && echo present || echo absent)" "absent"
+# The full read on every refresh is silent unless AMPLIHACK_STATUSLINE_DEBUG is
+# set, when it is reported on stderr.
+DEBUG_ERR=$(printf '{"cwd":"%s","model":{"id":"m","display_name":"Test"},"transcript_path":"%s"}\n' "$WORK/home" "$T" |
+    env -u AMPLIHACK_HOME -u CODEX_HOME HOME="$WORK/home" XDG_CACHE_HOME="$WORK/cache" \
+        PATH="$NOSTAT:$PATH" AMPLIHACK_STATUSLINE_DEBUG=1 "$BASH_BIN" "$SCRIPT" 2>&1 >/dev/null)
+check_eq "no stat: debug run reports the full read" "$(printf '%s' "$DEBUG_ERR" | grep -c 'reading the whole transcript')" "1"
 refresh "$T" "$NOSTAT"
 check_eq "no stat: second refresh prints the same total" "$(printed_total)" "$NOSTAT_SUM"
 # The same transcript with stat available prints and stores the same total.
@@ -294,7 +319,7 @@ check_eq "with stat: printed total equals the no-stat total" "$(printed_total)" 
 check_total "with stat after the no-stat runs" "$T" "$NOSTAT_SUM"
 
 # 9. When the count fails, the previous total is printed and the state is kept.
-# An awk that fails only for the counting program (the one given limit=) comes
+# An awk that fails only for the counting program (the one given base=) comes
 # first on PATH; every other awk call goes to the real awk.
 REAL_AWK="$(command -v awk)"
 FAILAWK="$WORK/failawk-bin"
@@ -302,7 +327,7 @@ mkdir -p "$FAILAWK"
 {
     echo '#!/bin/sh'
     echo 'for a in "$@"; do'
-    echo '    case "$a" in limit=*) exit 1 ;; esac'
+    echo '    case "$a" in base=*) exit 1 ;; esac'
     echo 'done'
     echo "exec '$REAL_AWK' \"\$@\""
 } > "$FAILAWK/awk"
@@ -356,6 +381,45 @@ check_eq "the new transcript has a state file" "$NEW_STATE_FILES" "1"
 printf '%s\n' "$LINE4" >> "$T"
 refresh "$T"
 check_eq "pruned transcript recounted: printed total" "$(printed_total)" $((2 * SUM4))
+
+# 11. An awk whose length() counts characters, not bytes, gives the same totals
+# and byte offsets. gawk or the BSD awk under a UTF-8 locale stands in for one:
+# a wrapper on PATH runs the real awk with LC_ALL set to such a locale, which
+# overrides the script's LC_ALL=C. Skipped, with a note, when no locale on this
+# host makes the real awk count characters.
+CHARAWK="$WORK/charawk-bin"
+mkdir -p "$CHARAWK"
+CHAR_LOCALE=""
+for loc in C.UTF-8 C.utf8 en_US.UTF-8 en_US.utf8; do
+    if [ "$(printf 'é\n' | LC_ALL="$loc" "$REAL_AWK" '{ print length($0) }' 2>/dev/null)" = "1" ]; then
+        CHAR_LOCALE="$loc"
+        break
+    fi
+done
+if [ -n "$CHAR_LOCALE" ]; then
+    {
+        echo '#!/bin/sh'
+        echo "LC_ALL='$CHAR_LOCALE'; export LC_ALL"
+        echo "exec '$REAL_AWK' \"\$@\""
+    } > "$CHARAWK/awk"
+    chmod 755 "$CHARAWK/awk"
+    check_eq "wrapper awk counts characters" "$(printf 'é\n' | LC_ALL=C "$CHARAWK/awk" '{ print length($0) }')" "1"
+    reset_state
+    printf '%s\n%s\n' "$LINE5" "$LINE1" > "$T"
+    refresh "$T" "$CHARAWK"
+    check_total "character awk: first refresh" "$T" $((SUM5 + SUM1))
+    printf '%s\n' "$LINE5" >> "$T"
+    printf '{"t":"\342\234' >> "$T"
+    refresh "$T" "$CHARAWK"
+    check_total "character awk: append and partial line" "$T" $((2 * SUM5 + SUM1))
+    refresh "$T" "$CHARAWK"
+    check_total "character awk: idle refresh counts nothing twice" "$T" $((2 * SUM5 + SUM1))
+    printf '\223","input_tokens":4}\n' >> "$T"
+    refresh "$T" "$CHARAWK"
+    check_total "character awk: partial line completed" "$T" $((2 * SUM5 + SUM1 + 4))
+else
+    echo "note: no UTF-8 locale makes $REAL_AWK count characters; section 11 skipped" >&2
+fi
 
 if [ "$FAILURES" -ne 0 ]; then
     echo "issue #1921 statusline incremental tokens: $FAILURES of $CHECKS checks failed" >&2

@@ -152,26 +152,49 @@ statusline_file_identity() {
     return 1
 }
 
-# Reads at most $3 bytes of file $1 from byte offset $2 in one pass and prints
-# "bytes total": the bytes up to and including the last newline, and $4 plus the
-# sum of the four token fields on those complete lines. Each field is matched
-# as `grep -o '"<field>"[[:space:]]*:[[:space:]]*[0-9]*'` matches it, left to
-# right and several per line; a field with no digits counts as 0.
+# Reads at most $3 bytes of file $1 from byte offset $2 and prints "bytes
+# total": the bytes up to and including the last newline, and $4 plus the sum of
+# the four token fields on those complete lines. Each field is matched as
+# `grep -o '"<field>"[[:space:]]*:[[:space:]]*[0-9]*'` matches it, left to right
+# and several per line; a field with no digits counts as 0.
+#
+# The byte figure is never taken from awk. POSIX defines awk's length() in
+# characters, and some awk versions (the second edition of the original BSD awk,
+# for one) count UTF-8 characters whatever LC_ALL says, so a byte offset summed
+# from length() would fall short on any non-ASCII line and the next refresh
+# would count lines again. The bytes are measured with tail, head, od, sed and
+# wc, which work in bytes, and awk only sums the fields.
+#
+# When the last byte read is a newline, which is the usual case, every byte read
+# is a complete line and the window is read once. Otherwise the last line is
+# still being written: sed drops it and wc measures what is left, which reads
+# the window a second time.
 statusline_count_from() {
-    local file="$1" offset="$2" limit="$3" base="$4"
+    local file="$1" offset="$2" limit="$3" base="$4" last complete sum
     if [ "$limit" -le 0 ]; then
         echo "0 $base"
         return 0
     fi
-    tail -c +$((offset + 1)) "$file" 2>/dev/null | head -c "$limit" 2>/dev/null |
-        LC_ALL=C awk -v limit="$limit" -v base="$base" '
-            BEGIN { seen = 0; done = 0; sum = 0 }
+    last=$(tail -c +$((offset + limit)) "$file" 2>/dev/null | head -c 1 2>/dev/null |
+        od -An -c 2>/dev/null | tr -d ' \n')
+    if [ "$last" = '\n' ]; then
+        complete="$limit"
+    else
+        # sed '$d' removes the last line, which here has no newline. A read
+        # that fails measures 0 bytes, so nothing is counted and the offset
+        # stays where it was.
+        complete=$(tail -c +$((offset + 1)) "$file" 2>/dev/null | head -c "$limit" 2>/dev/null |
+            LC_ALL=C sed '$d' 2>/dev/null | wc -c | tr -d ' ')
+        statusline_is_count "$complete" && [ "$complete" -le "$limit" ] || return 1
+    fi
+    if [ "$complete" -eq 0 ]; then
+        echo "0 $base"
+        return 0
+    fi
+    sum=$(tail -c +$((offset + 1)) "$file" 2>/dev/null | head -c "$complete" 2>/dev/null |
+        LC_ALL=C awk -v base="$base" '
+            BEGIN { sum = 0 }
             {
-                seen += length($0) + 1
-                # The last record has no newline when seen passes limit: it is a
-                # line still being written, so it is left for the next refresh.
-                if (seen > limit) exit
-                done = seen
                 line = $0
                 while (match(line, /"(input_tokens|output_tokens|cache_read_input_tokens|cache_creation_input_tokens)"[[:space:]]*:[[:space:]]*[0-9]*/)) {
                     field = substr(line, RSTART, RLENGTH)
@@ -180,8 +203,10 @@ statusline_count_from() {
                     line = substr(line, RSTART + RLENGTH)
                 }
             }
-            END { printf "%.0f %.0f\n", done, base + sum }
-        '
+            END { printf "%.0f\n", base + sum }
+        ')
+    statusline_is_count "$sum" || return 1
+    echo "$complete $sum"
 }
 
 calculate_tokens() {
@@ -198,7 +223,13 @@ calculate_tokens() {
         set -- $identity
         dev="$1" ino="$2" size="$3"
     else
-        # No usable stat: count the whole file once and keep no state.
+        # No usable stat: count the whole file and keep no state. Without a
+        # device and inode a stored offset cannot be trusted, so every refresh
+        # on such a host reads the whole transcript, as the status line did
+        # before #1921 (in one pass instead of four). Nothing is printed to say
+        # so; set AMPLIHACK_STATUSLINE_DEBUG=1 to have it written to stderr.
+        [ -n "${AMPLIHACK_STATUSLINE_DEBUG:-}" ] &&
+            echo "statusline: stat gave no device, inode and size for $transcript; reading the whole transcript" >&2
         size=$(wc -c < "$transcript" 2>/dev/null | tr -d ' ')
         statusline_is_count "$size" || size=0
     fi
