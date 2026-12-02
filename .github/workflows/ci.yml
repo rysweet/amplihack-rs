@@ -199,6 +199,9 @@ jobs:
       - name: Shipped shell — bash 3.2 portable, no bash-4-only constructs (issue #1423)
         shell: bash
         run: bash tests/issue_1423_bash4_constructs.sh
+      - name: Status line token count reads only new transcript lines (issue #1921)
+        shell: bash
+        run: bash tests/issue_1921_statusline_incremental_tokens.sh
       - name: Workflows — PR runs must not cancel each other (issue #1372)
         shell: bash
         run: bash tests/issue_1372_pr_workflows_scope_concurrency.sh
@@ -937,6 +940,11 @@ jobs:
             gnu_cross_toolchain: false
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # Issue #1921: the status line's token count runs on macOS's own bash 3.2
+      # and BSD stat, tail and head, which the Linux jobs do not have.
+      - name: Status line incremental token count on macOS bash 3.2 (issue #1921)
+        if: runner.os == 'macOS'
+        run: /bin/bash tests/issue_1921_statusline_incremental_tokens.sh
       - uses: dtolnay/rust-toolchain@35a842e360814583e976785eeda0bd0655cb8e83 # 1.97.0
         with:
           targets: ${{ matrix.target }}
