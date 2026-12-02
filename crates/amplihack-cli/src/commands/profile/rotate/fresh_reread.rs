@@ -1,17 +1,23 @@
 //! The production re-reads of the freshness gate (issue #1870) and of the
 //! live step (issue #2211): one read by the user's probe method with passive
 //! readings off. Issue #2910: each returns the label of a read that said
-//! nothing about its login (`measure::label_of`).
+//! nothing about its login (`measure::label_of`). Issue #3558: the first
+//! step of the target confirmation, which reads again the plan logins whose
+//! stored reset has passed ([`passed`]).
 
 use super::super::cycle::Ctx;
 use super::super::decide::last_good::{LAST_GOOD_MAX_AGE_SECS, LastGood};
-use super::super::decide::target_confirm::{self, Facts, Step, Unconfirmed};
+use super::super::decide::target_confirm::{self, Facts, Step, Unconfirmed, Why};
+use super::super::decide::target_msg::reject;
 use super::super::decide::target_seen::Extra;
 use super::super::decide::{Probed, Reading};
 use super::super::fresh_msg;
 use super::super::log::Shown;
 use super::super::measure::{self, ProbeLabel};
+use super::super::observe::Measurement;
 use super::super::swap_back;
+use super::Reread;
+use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::probe_limits::ProbeMode;
@@ -120,6 +126,82 @@ pub(super) fn fresh_probe(
         lines.push(fresh_msg::still_damped(to));
     }
     p
+}
+
+/// The other logins' probes, by name.
+type Probes = Vec<(ProfileName, Probed)>;
+
+/// Issue #3558: the first step of the target confirmation. It reads again,
+/// once each, the plan logins whose stored reset has passed that the
+/// decision waits on (`Seen::passed`), and decides again on each fresh
+/// reading.
+///
+/// A stored reset at or before now says nothing about the login's room, so
+/// the decision counts that login as unknown until it is read. Each read is
+/// `ctx.reread` ([`reread_as_configured`] outside tests), within what is left
+/// of the confirmation's one time limit (`budget` less `spent`). No read is
+/// started once nothing is left, on a stop request, under the lock
+/// ([`Reread::Never`]) or with no reader. A read that fails leaves the login
+/// unknown, as a failed probe is, with the read's label; so does a fresh
+/// reading that still shows a passed reset. Neither is read again in the
+/// cycle. A good reading replaces the stored one in the probes the cycle
+/// keeps, and the login counts as confirmed, so the confirmation takes that
+/// reading if the login becomes the target. One with a model's week at
+/// `--week-at` is rejected as the confirmation rejects a target (#3347), so
+/// it is not a target and is not read a second time. These reads share the
+/// confirmation's time limit and are not counted in `MAX_REREADS_PER_CYCLE`.
+pub(super) fn passed(
+    ctx: &Ctx,
+    mut m: Measurement,
+    mode: Reread,
+    budget: Duration,
+    spent: &mut impl FnMut() -> Duration,
+    decide: &mut impl FnMut(Probed, Probes, &Extra, i64) -> Result<Measurement, ProfileError>,
+) -> Result<Measurement, ProfileError> {
+    let Some(read) = ctx.reread.filter(|_| mode == Reread::Allowed) else {
+        return Ok(m);
+    };
+    let mut tried: Vec<ProfileName> = Vec::new();
+    while let Some(to) = m.seen.passed.iter().find(|n| !tried.contains(*n)).cloned() {
+        tried.push(to.clone());
+        // A stub that built the measurement by hand kept no probes.
+        let Some((live, mut probes)) = m.probed.clone() else {
+            break;
+        };
+        let Some(i) = probes.iter().position(|(n, _)| n == &to) else {
+            continue;
+        };
+        if ctx.stopping() {
+            break;
+        }
+        let left = budget.saturating_sub(spent());
+        if left.is_zero() {
+            // The time limit is spent: unknown for this cycle, with the line
+            // a target the confirmation could not read for time is given.
+            m.fresh_lines.push(fresh_msg::time_limit(&to));
+            continue;
+        }
+        let mut lines = std::mem::take(&mut m.fresh_lines);
+        let (p, label) = read(ctx, &to, left);
+        let p = fresh_probe(ctx, &to, &probes[i].1, p, false, &mut lines);
+        let mut extra = m.seen.extra.clone();
+        if p == Probed::failed() {
+            // Unknown, as a probe that said nothing in the measurement is.
+            if let Some(l) = label {
+                extra.labels.insert(to.clone(), l);
+            }
+        } else if probe_full(ctx, &p) {
+            let s = &ctx.settings;
+            lines.push(reject(&to, &Why::ModelWeek(s.week_at), s.target_week_max));
+            extra.rejected.insert(to.clone());
+        } else {
+            extra.confirmed.insert(to.clone());
+        }
+        probes[i].1 = p;
+        m = decide(live, probes, &extra, m.measured_at)?;
+        m.fresh_lines = lines;
+    }
+    Ok(m)
 }
 
 /// Issue #2820: when the reading the decision used for a target was taken.

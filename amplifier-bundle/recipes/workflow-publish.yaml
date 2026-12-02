@@ -364,7 +364,7 @@ steps:
     prompt: |
        # Step 16b: Outside-In Testing and Fix Loop (MANDATORY)
 
-       Test from the PR branch as a user would, fix failures, and update the PR.
+       Test from the PR branch as a user would, fix failures, and update the PR. Never generate CPU, memory or disk load on the host to check a claim. Use a test seam (a fake or injected load reading, or a stand-in that pauses at the point in question), or confine the stress to a cgroup or container with a small CPU limit that you create for that one check. Where a claim cannot be checked that way, say what you did not check.
 
        **Task:** {{task_description}}
        **PR URL:** {{pr_publish_result.pr_url}}

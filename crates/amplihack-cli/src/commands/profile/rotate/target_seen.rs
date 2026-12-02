@@ -65,6 +65,9 @@ pub struct Extra {
     /// the live one included, at or above `--session-at` that it passed over
     /// (`target::near_names`), which its `per-token` line names.
     pub near: Vec<ProfileName>,
+    /// Issue #3568: the credit logins whose call was accepted this cycle,
+    /// with when (`spend_blocks::call_check::for_cycle`).
+    pub accepted: BTreeMap<ProfileName, i64>,
 }
 
 impl Extra {
@@ -185,6 +188,10 @@ pub struct Seen {
     pub live_blocked: Option<Block>,
     /// Candidates left untried at the re-read limit.
     pub not_tried: BTreeSet<ProfileName>,
+    /// Issue #3558: the plan logins whose stored reset has passed that the
+    /// decision waits on (`overflow::Verdict::passed`), for the target
+    /// confirmation to read again before it settles the decision.
+    pub passed: Vec<ProfileName>,
     /// `--target-week-max`, for the lines.
     pub week_max: u8,
 }

@@ -165,7 +165,7 @@ Brief historical or experiential context, if it adds clarity.
 
 3. **Research if needed.** Use WebSearch/WebFetch to find primary sources (postmortems, SRE references, canonical papers) that are relevant to the problem class. Do not fabricate references.
 
-4. **If reviewing code or architecture**, use Read/Grep/Glob to examine the actual state of things. Do not speculate about what the code does when you can look.
+4. **If reviewing code or architecture**, use Read/Grep/Glob to examine the actual state of things. Do not speculate about what the code does when you can look. Never generate CPU, memory or disk load on the host to check a claim. Use a test seam (a fake or injected load reading, or a stand-in that pauses at the point in question), or confine the stress to a cgroup or container with a small CPU limit that you create for that one check. Where a claim cannot be checked that way, say what you did not check.
 
 5. **Deliver the response** following the Output Structure above. Keep it tight. No filler.
 

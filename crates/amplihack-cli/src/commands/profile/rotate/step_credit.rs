@@ -3,16 +3,20 @@
 //!
 //! A credit login is an entry of the `overflow=` order that is not an
 //! API-key profile, by the rotator's own tier reader
-//! (`overflow::tiers_detail`). The rotator's probe of a credit login already
-//! blocks it on a spend-limit reading, and a full window is its normal state
-//! while it serves overflow, so a step's limit message there writes no
-//! block: whether the login can serve is the probe's to decide. An API-key
+//! (`overflow::tiers_detail`). A full window is a credit login's normal state
+//! while it serves overflow, so a step's limit message on a credit login that
+//! the rotate ledger does not record as live writes no block: that login's
+//! own probe, and the accepted-call check (`spend_blocks::call_check`),
+//! decide whether it can serve. Issue #3568: a limit message on the live
+//! credit login does write a block ([`is_live`]), because then the login the
+//! rotator keeps live declines calls, and the cycle leaves it. An API-key
 //! profile keeps its block, even when `overflow=` marks it, because its
 //! probe reads 0%/0% and says nothing about its key.
 //!
 //! When the settings or the profile kinds cannot be read, no login is a
 //! credit login here, and the block is written as before.
 
+use super::super::ledger::{RotateLedger, RotateState};
 use crate::commands::profile::auto_switch::config::{self, FileState};
 use crate::commands::profile::kind;
 use crate::commands::profile::name::ProfileName;
@@ -75,4 +79,17 @@ pub(in crate::commands::profile::rotate) fn not_plan(
     let mut out = kinds.try_platform_profiles(&store)?;
     out.extend(marked.into_iter().map(|e| e.name));
     Some(out)
+}
+
+/// Issue #3568: whether the rotate ledger `l` records `login` as the live
+/// login.
+pub(in crate::commands::profile::rotate) fn is_live(l: &RotateLedger, login: &str) -> bool {
+    l.live.as_deref() == Some(login)
+}
+
+/// Issue #3568: whether the rotate ledger under `rs`, read without the lock,
+/// records `login` as live. A ledger that cannot be read records no live
+/// login. The writer asks again under the lock before it stores a block.
+pub(in crate::commands::profile::rotate) fn live_in(rs: &RotateState, login: &ProfileName) -> bool {
+    matches!(rs.load_ledger(), Ok(Some(l)) if is_live(&l, login.as_str()))
 }

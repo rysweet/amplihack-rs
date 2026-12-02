@@ -64,7 +64,7 @@ steps:
       - [ ] Logic correctness
       - [ ] Edge case handling
       **Actions:**
-      1. Perform comprehensive code review
+      1. Perform comprehensive code review. Never generate CPU, memory or disk load on the host to check a claim. Use a test seam (a fake or injected load reading, or a stand-in that pauses at the point in question), or confine the stress to a cgroup or container with a small CPU limit that you create for that one check. Where a claim cannot be checked that way, say what you did not check.
       2. Identify issues and improvements
       3. **POST review comments on PR** (this is required evidence)
       **Output:** Review findings and confirmation posted to PR.
@@ -85,7 +85,7 @@ steps:
       - [ ] Review authentication/authorization if applicable
       - [ ] Check for injection vulnerabilities
       **Actions:**
-      1. Perform security analysis
+      1. Perform security analysis. Never generate CPU, memory or disk load on the host to check a claim. Use a test seam (a fake or injected load reading, or a stand-in that pauses at the point in question), or confine the stress to a cgroup or container with a small CPU limit that you create for that one check. Where a claim cannot be checked that way, say what you did not check.
       2. **POST security findings as PR comments** (this is required evidence)
       **Output:** Security findings and confirmation posted to PR.
     output: "pr_security_review"
@@ -323,6 +323,7 @@ steps:
       - [ ] No Forbidden Pattern violations (FORBIDDEN_PATTERNS.md): no error swallowing, no silent fallbacks, no data loss, no shell anti-patterns (|| true, >/dev/null), no async misuse, no config divergence, no validation gaps
       - [ ] All tests passing
       - [ ] Documentation complete and accurate
+      Never generate CPU, memory or disk load on the host to check a claim. Use a test seam (a fake or injected load reading, or a stand-in that pauses at the point in question), or confine the stress to a cgroup or container with a small CPU limit that you create for that one check. Where a claim cannot be checked that way, say what you did not check.
       **Output:** Detailed philosophy compliance findings.
     output: "philosophy_check"
   - id: "step-19b-patterns-check"

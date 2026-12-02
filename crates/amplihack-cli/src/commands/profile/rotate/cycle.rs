@@ -238,7 +238,9 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
         seen: saw,
         ..
     } = m;
-    let (mut l, lifted) = lift_locked(ctx, &mut out, &first, probed.as_ref(), measured_at, t)?;
+    let accepted = &saw.extra.accepted; // Issue #3568.
+    let probes = probed.as_ref();
+    let (mut l, lifted) = lift_locked(ctx, &mut out, &first, probes, accepted, measured_at, t)?;
     let blocked = capacity::spend_blocked(&l, live_name(&first.live), &new_blocks, t);
     let room = Room::live(probed.as_ref(), &live, first.platform_live(), tag, blocked);
     let at = (next_plan_reset, &saw.extra.near[..]); // Issue #3538: names for the lines.

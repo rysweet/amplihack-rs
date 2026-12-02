@@ -27,6 +27,10 @@ use std::collections::BTreeMap;
 #[path = "window_reset.rs"]
 pub(super) mod window_reset;
 
+/// Issue #3568: the accepted-call check on a blocked credit login.
+#[path = "call_check.rs"]
+pub(super) mod call_check;
+
 /// A login not used from `at` until `until`, or until `profile overflow
 /// clear`: an overflow profile that reported the organisation's spend limit
 /// (until the 1st of the next month, 00:00 UTC), an API-key block, or a

@@ -35,9 +35,11 @@
 //!
 //! Issue #3537: two limits write no block. A limit met on a credit login (a
 //! login in the overflow order that is not an API-key profile,
-//! [`credit::is_credit_login`]) is the rotator's own probe's to judge: it
-//! already blocks such a login on a spend-limit reading, and a full window is
-//! its normal state while it serves overflow. A limit on one model, such as
+//! [`credit::is_credit_login`]) that the ledger does not record as live is
+//! that login's own probe's to judge: a full window is its normal state while
+//! it serves overflow. Issue #3568: on the live credit login the limit writes
+//! a block, as on a plan login, so the cycle leaves a login that declines
+//! calls; the ledger's `live` is read again under the lock. A limit on one model, such as
 //! the Fable limit ([`note_model_limit`]), leaves the login free for every
 //! other model. Each gives one line, on stderr and in the rotate log. A
 //! step's block on a plan login ends once a reading taken after its `at`
@@ -54,9 +56,9 @@
 //! 0. **The ledger exists.** A step never creates the rotator's state, and a
 //!    host with no rotator says nothing at all. It is asked before the reset
 //!    is resolved, so an unresolvable reset on such a host is silent too.
-//!    Then, issue #3537: a credit login writes nothing, with one line. It is
-//!    asked before the reset, so a credit login's message that states none
-//!    gets that line and not the no-reset one.
+//!    Then, issue #3537: a credit login that is not live writes nothing,
+//!    with one line. It is asked before the reset, so such a login's message
+//!    that states none gets that line and not the no-reset one.
 //! 1. **The reset resolves** ([`resolved_until`]). A spend limit that states
 //!    none falls back to the monthly reset the rotator already assumes; any
 //!    other kind with no stated reset writes nothing, because a block with
@@ -132,6 +134,9 @@ const BUSY: &str = "rotator busy";
 const UNREADABLE: &str = "ledger unreadable";
 const NOT_WRITTEN: &str = "ledger not written";
 const TOO_MANY: &str = "too many blocks";
+/// Issue #3568: under the lock, the credit login was no longer live. Never
+/// logged: it gives the credit login's own line.
+const NOT_LIVE: &str = "credit login not live";
 /// Records `login` as blocked from `at` until `until` in the rotate ledger
 /// under `root`, with one ALERT naming `kind`.
 ///
@@ -157,8 +162,10 @@ pub fn note_limit_block(
     if !exists(&rs.ledger) {
         return;
     }
-    // Issue #3537: a credit login's own probe decides whether it can serve.
-    if credit::is_credit_login(root, home_dir().as_deref(), login) {
+    // Issue #3537: a credit login that is not live is its own probe's to
+    // judge. Issue #3568: the live one is blocked, as a plan login is.
+    let credit = credit::is_credit_login(root, home_dir().as_deref(), login);
+    if credit && !credit::live_in(&rs, login) {
         return report(&rs, at, &msg::step_limit_on_credit_login(login, kind));
     }
     let until = match resolved_until(until, at, kind)
@@ -171,9 +178,10 @@ pub fn note_limit_block(
             return report(&rs, at, &line);
         }
     };
-    match store(&rs, login, at, until, kind) {
+    match store(&rs, login, at, until, kind, credit) {
         Ok(Some(until)) => report(&rs, at, &msg::alert_step_limit_block(login, kind, until)),
         Ok(None) => {}
+        Err(NOT_LIVE) => report(&rs, at, &msg::step_limit_on_credit_login(login, kind)),
         // Issue #3515: the rotator held the lock. The block is handed to it
         // and is not lost, so the rotate log gets no ALERT now; the rotator
         // writes one line when it applies the block.
@@ -292,12 +300,14 @@ fn kind_token(kind: LimitKind) -> &'static str {
 /// `Ok(Some(until))` stored a block, `Ok(None)` found nothing to do,
 /// `Err(why)` is one of the fixed reasons above. The lock is released on
 /// every path before this returns, so the log append never holds it.
+/// `credit`: `login` is a credit login, stored only while it is live.
 fn store(
     rs: &RotateState,
     login: &ProfileName,
     at: i64,
     until: i64,
     kind: LimitKind,
+    credit: bool,
 ) -> Result<Option<i64>, &'static str> {
     // 3. The rotate state lock, as `profile overflow clear` takes it. No
     //    retry loop: a rotator that holds it longer is handed the block
@@ -324,6 +334,10 @@ fn store(
             return Err(UNREADABLE);
         }
     };
+    // Issue #3568: the rotator may have left the credit login meanwhile.
+    if credit && !credit::is_live(&l, login.as_str()) {
+        return Err(NOT_LIVE);
+    }
     // 5. and 6., shared with the rotator's hand-off path.
     if !apply(&mut l, login.as_str(), at, until, kind, at)? {
         return Ok(None);
