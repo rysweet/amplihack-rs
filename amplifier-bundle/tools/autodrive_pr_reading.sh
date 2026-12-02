@@ -32,6 +32,10 @@
 #                    replaces the policy (#3141)
 #   autodrive_minor_findings        fix_all, judge or file_all (#3160), with
 #   autodrive_minor_findings_error  null, or why an unknown value became fix_all
+#   autodrive_minor_judge_rule      fix_if_few_lines under judge, else null: the
+#                                   rule goal-merge-pr.md states for judge
+#   autodrive_minor_issues          each or one_per_pr (#3564), with
+#   autodrive_minor_issues_error    null, or why an unknown value became each
 #
 # Fetching the base and head refs is allowed (refspec fetches only); nothing
 # here changes the worktree. A read that fails records its error. Exit 75
@@ -335,15 +339,28 @@ case "$MF" in
   *) MF_ERR="autodrive_minor_findings must be fix_all, judge or file_all (got '$(printf '%s' "$MF" | LC_ALL=C tr -cd '[:print:]' | head -c 80)'); fix_all applies"
      MF=fix_all ;;
 esac
+# #3564: how filed minor findings are grouped, read the same way: each when
+# empty or absent, and an unknown value is reported while each applies.
+MI="${RECIPE_VAR_autodrive_minor_issues:-}"
+MI="${MI#"${MI%%[![:space:]]*}"}"; MI="${MI%"${MI##*[![:space:]]}"}"
+MI_ERR=""
+case "$MI" in
+  ""|each) MI=each ;;
+  one_per_pr) ;;
+  *) MI_ERR="autodrive_minor_issues must be each or one_per_pr (got '$(printf '%s' "$MI" | LC_ALL=C tr -cd '[:print:]' | head -c 80)'); each applies"
+     MI=each ;;
+esac
 
 # --- goal.json ----------------------------------------------------------------
 jq -n --slurpfile repo "$S/repo.json" --slurpfile ma "$S/merge_authority.json" --slurpfile pr "$S/pr.json" \
   --slurpfile checks "$S/checks.json" --slurpfile reviews "$S/reviews.json" --slurpfile base "$S/base.json" \
-  --slurpfile repository "$S/repository.json" --arg prn "$PR" --arg url "$URL" --arg work "$WORK" --arg mf "$MF" --arg mferr "$MF_ERR" '
+  --slurpfile repository "$S/repository.json" --arg prn "$PR" --arg url "$URL" --arg work "$WORK" --arg mf "$MF" --arg mferr "$MF_ERR" --arg mi "$MI" --arg mierr "$MI_ERR" '
   ($pr[0]) as $p | ($checks[0].counts // {}) as $c | ($base[0]) as $b |
   {schema_version:1, subject:("pull request #" + $prn), guidance_target:(if ($url | test("^https://github\\.com/[^/]+/[^/]+/pull/[0-9]+$")) then $url else null end),
    worktree:$work, repo:$repo[0], merge_authority:$ma[0], pr:$p, checks:$checks[0], reviews:$reviews[0], base:$b, repository:$repository[0],
    autodrive_minor_findings:$mf, autodrive_minor_findings_error:(if $mferr == "" then null else $mferr end),
+   autodrive_minor_judge_rule:(if $mf == "judge" then "fix_if_few_lines" else null end),
+   autodrive_minor_issues:$mi, autodrive_minor_issues_error:(if $mierr == "" then null else $mierr end),
    summary:((if $p.error then "PR #" + $prn + ": the pull request could not be read (" + $p.error + ")" else
      "PR #" + $prn + " " + ($p.state // "?") + " at " + (($p.head // "?")[0:12]) + " (" + ($p.head_branch // "?") + " into " + ($p.base // "?") + "), mergeStateStatus " + ($p.merge_state // "?")
      + "; checks: " + (if $checks[0].error then "unreadable" elif $c.total == 0 then "pending (no checks reported)"

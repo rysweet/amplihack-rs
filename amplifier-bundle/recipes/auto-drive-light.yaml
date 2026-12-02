@@ -57,6 +57,9 @@ context:
   # judge or file_all. An unknown value runs as fix_all and the reading
   # reports it.
   autodrive_minor_findings: ""
+  # #3564: as in auto-drive-to-merge: each (the default, also when empty)
+  # or one_per_pr. An unknown value runs as each and the reading reports it.
+  autodrive_minor_issues: ""
   light_prereqs: ""
   autodrive_pr_input: ""
   light_task_id: ""
@@ -472,6 +475,7 @@ steps:
       no_merge: "{{no_merge}}"
       merge_method: "{{merge_method}}"
       autodrive_minor_findings: "{{autodrive_minor_findings}}"
+      autodrive_minor_issues: "{{autodrive_minor_issues}}"
       plan_task_id: "{{light_task_id}}"
   - id: "light-report"
     type: "bash"

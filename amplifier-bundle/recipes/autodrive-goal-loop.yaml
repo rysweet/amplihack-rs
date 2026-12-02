@@ -41,6 +41,9 @@ context:
   # reading carries it to the agent each turn; an unknown value is reported
   # there and fix_all applies, from every entry point.
   autodrive_minor_findings: ""
+  # #3564: each (the default, also when empty) or one_per_pr, read and
+  # reported by the reading each turn as autodrive_minor_findings is.
+  autodrive_minor_issues: ""
   # Retired (#3129): accepted for one release and ignored. Nothing reads them.
   autodrive_budget_loop_rounds: ""
   autodrive_budget_total_rounds: ""

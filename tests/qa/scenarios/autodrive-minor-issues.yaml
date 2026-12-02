@@ -1,0 +1,32 @@
+name: Auto-drive groups a pull request's unfixed minor findings into one follow-up issue
+description: Drive autodrive_followups.sh group and file --minor-issues one_per_pr against a stand-in gh, as the goal loop and the crusty loop do (#3564).
+version: "1.0.0"
+config:
+  timeout: 300000
+  retries: 0
+  parallel: false
+environment:
+  requires: []
+agents:
+  - name: cli-agent
+    type: cli
+steps:
+  - name: Three findings of one pull request become one follow-up issue with three checklist items and the marker line
+    agent: cli-agent
+    action: execute_command
+    target: bash tests/qa/autodrive-minor-issues.sh group
+    timeout: 100000
+  - name: A second round adds only its new finding to the same issue, and a closed grouped issue is not reused
+    agent: cli-agent
+    action: execute_command
+    target: bash tests/qa/autodrive-minor-issues.sh rounds
+    timeout: 100000
+  - name: The crusty loop's follow-up set filed with one_per_pr becomes one issue, and check passes
+    agent: cli-agent
+    action: execute_command
+    target: bash tests/qa/autodrive-minor-issues.sh file
+    timeout: 100000
+assertions: []
+metadata:
+  tags: [cli, auto-drive, follow-up, regression]
+  priority: high

@@ -75,5 +75,14 @@ The `autodrive_budget_*` keys are accepted and ignored.
 amplihack recipe run auto-drive-to-merge -c pr_number=3129 -c autodrive_minor_findings=judge
 ```
 
+`autodrive_minor_issues` sets how the filed findings become issues: `each`
+(the default, one issue per finding) or `one_per_pr` (one checklist issue per
+pull request, found again by a marker in its body). Any other value runs as
+`each`, and the reading reports it. See [Grouping filed findings](../../../docs/reference/autodrive-goal-loop.md#grouping-filed-findings).
+
+```bash
+amplihack recipe run auto-drive-to-merge -c pr_number=3129 -c autodrive_minor_findings=judge -c autodrive_minor_issues=one_per_pr
+```
+
 Set `checks_watch_interval` at launch to change the 120-second interval
 between CI reads during `wait`. Give a positive whole number of seconds.

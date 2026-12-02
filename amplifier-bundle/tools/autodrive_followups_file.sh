@@ -22,6 +22,10 @@
 #       followups.parent records the list posted, and a changed list is posted
 #       again. On failure: followups.error, exit 1 (gh's 79 is final and
 #       passed through); a full run removes it.
+#       With --minor-issues one_per_pr (#3564) the unfiled findings become
+#       items of the PR's one grouped issue (group_issue below) instead, and
+#       each gets a row with that issue's number.
+# group The grouped issue on its own, for the goal loop's agent (cmd_group).
 
 # crusty_round: the label of the last loop-written crusty round, or nothing
 # when no manifest row names a readable record. The follow-up set spans
@@ -63,7 +67,7 @@ post_parent() {
 
 cmd_file() {
   local fset total filed n task="" prj url body repo out rc num re title id summary evidence created=0 tf
-  local round="not recorded" lab
+  local round="not recorded" lab mode=each unfiled
   [ -z "${JQ_MISSING:-}" ] || { echo "ERROR: followup-create-failed: jq is not on PATH" >&2; exit 1; }
   state_ok || { echo "ERROR: followup-state-unsafe: the state dir is not private to this user" >&2; exit 1; }
   for n in followups.jsonl followups.tsv followups.error followups.parent; do
@@ -80,19 +84,21 @@ cmd_file() {
     printf 'followups-ok %s\n' "$total"
     exit 0
   fi
+  [ "$n" = 0 ] || mode="$(minor_issues_mode)"
   if [ "$n" != 0 ] && [ -n "$TASK_ID" ]; then
     task="$(resolve_task "$TASK_ID")" || fail followup-task-unresolved "the plan task id is neither #N nor 1 to 64 of A-Za-z0-9._:/-"
   fi
   . "$HERE/workflow_issue_tracking.sh" 2>/dev/null && declare -F sanitize_cli_output >/dev/null \
     || fail followup-create-failed "workflow_issue_tracking.sh is missing beside autodrive_followups.sh"
   priv_dir || fail followup-create-failed "no private temporary directory"
-  prj="$(gh pr view "$PR" --json url,body < /dev/null 2>"$PRIV/gh.err")"; rc=$?
+  prj="$(gh pr view "$PR" --json url,body,title < /dev/null 2>"$PRIV/gh.err")"; rc=$?
   [ "$rc" -ne 79 ] || fail followup-repo-unresolved "gh exited 79 reading PR #${PR}; that code is final and is not retried" 79
   [ "$rc" -eq 0 ] || fail followup-repo-unresolved "gh pr view ${PR} exited ${rc}: $(gh_line "$PRIV/gh.err")"
   url="$(printf '%s' "$prj" | jq -r '.url // "" | strings' 2>/dev/null)"
   re="^https://github\\.com/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/pull/${PR}\$"
   [[ "$url" =~ $re ]] || fail followup-repo-unresolved "the URL of PR #${PR} is not https://github.com/<owner>/<repo>/pull/${PR}"
   repo="${BASH_REMATCH[1]}"
+  PR_TITLE="$(printf '%s' "$prj" | jq -r '.title // "" | strings' 2>/dev/null)"
   if [ "$n" != 0 ]; then
     if [ -z "$task" ]; then
       body="$(printf '%s' "$prj" | jq -r '.body // "" | strings' 2>/dev/null)"
@@ -101,7 +107,7 @@ cmd_file() {
       [ -n "$num" ] && task="$(resolve_task "$num")" \
         || fail followup-task-unresolved "no plan task id, and neither the PR body nor the task names Closes/Fixes/Resolves #N"
     fi
-    echo "INFO: followups: filing ${n} follow-up issue(s) in ${repo} for task ${task}, PR #${PR}" >&2
+    echo "INFO: followups: filing ${n} follow-up(s) in ${repo} for task ${task}, PR #${PR} (${mode})" >&2
     # The label, once per run and before the first issue (#2915). Advisory: a
     # refusal is logged with gh's own message and the drive goes on, because
     # every create below carries --label and reports a refusal of its own.
@@ -112,8 +118,20 @@ cmd_file() {
     fi
     lab="$(crusty_round)"; [ -z "$lab" ] || round="$lab"
   fi
+  if [ "$mode" = one_per_pr ]; then
+    unfiled="$(printf '%s' "$fset" | jq -c --argjson d "$filed" '[.[] | select(.id as $i | $d | index([$i]) | not)]')"
+    REASON_DEFAULT="Filed from the follow-up set of the crusty loop, which fixes no minor finding in the pull request."
+    group_issue "$repo" "$task" "$unfiled"
+    while read -r id; do
+      [[ "$id" =~ $ID_RE ]] || fail followup-set-invalid "a finding id is not valid"
+      { safe_file "$TSV" && printf '%s\t%s\t%s\t%s\n' "$id" "$GROUP_NUM" "$task" "$PR" >> "$TSV"; } \
+        || fail followup-state-unsafe "#${GROUP_NUM} lists ${id} but its followups.tsv row could not be written; a rerun adds nothing to it"
+      created=$((created + 1))
+      echo "INFO: followup ${id} -> #${GROUP_NUM} (task ${task}, PR #${PR})" >&2
+    done < <(printf '%s' "$unfiled" | jq -r '.[].id')
+  fi
   tf="$PRIV/body.md"
-  while IFS=$'\x1f' read -r id summary evidence; do
+  [ "$mode" = one_per_pr ] || while IFS=$'\x1f' read -r id summary evidence; do
     [[ "$id" =~ $ID_RE ]] || fail followup-set-invalid "a finding id is not valid"
     # The finding in plain words, with no task id: the fallback keeps a finding
     # whose summary is empty from reaching gh as an empty title (#2915).
@@ -140,4 +158,119 @@ cmd_file() {
   post_parent
   rm -f -- "$ERR_FILE"
   printf 'followups-ok %s\n' "$total"
+}
+
+# --- the PR's one grouped follow-up issue (#3564) ------------------------------
+# minor_issues_mode: each or one_per_pr, from MINOR_ISSUES. Empty or blank is
+# each; an unknown value is reported on stderr, as the reading reports it, and
+# each applies.
+minor_issues_mode() {
+  local v="$MINOR_ISSUES"
+  v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"
+  case "$v" in
+    ""|each) printf each ;;
+    one_per_pr) printf one_per_pr ;;
+    *) echo "ERROR: autodrive_minor_issues must be each or one_per_pr (got '$(printf '%s' "$v" | LC_ALL=C tr -cd '[:print:]' | head -c 80)'); each applies" >&2
+       printf each ;;
+  esac
+}
+
+# The marker line the grouped issue's body holds; the issue is found again by
+# it, never by its title. Each item holds `<!-- finding=<id> -->`.
+group_marker() { printf '<!-- autodrive-minor-issue repo=%s pr=%s -->' "$1" "$PR"; }
+GROUP_MAX=65000 # characters; GitHub's limit for an issue body is 65536
+
+# group_issue <repo> <task or empty> <findings JSON array>: sets GROUP_NUM to
+# the PR's grouped follow-up issue. One paginated REST list of the repo's open
+# follow-up issues finds it by its marker (the lowest number when several
+# hold it; a closed one is not reused). Ids it lists, and repeats within the
+# batch, are not added again. One create, or one PATCH of the whole body, or
+# nothing when every id is listed. A new title ends with PR_TITLE, read once
+# with gh pr view when it is unset.
+group_issue() {
+  local repo="$1" task="$2" set="$3" marker list rc found have items n body tf title out re
+  marker="$(group_marker "$repo")"
+  list="$(gh api --paginate "repos/${repo}/issues?labels=${LABEL}&state=open&per_page=100" < /dev/null 2>"$PRIV/gh.err")"; rc=$?
+  [ "$rc" -ne 79 ] || fail followup-create-failed "gh api listing the open ${LABEL} issues of ${repo} exited 79; that code is final and is not retried" 79
+  [ "$rc" -eq 0 ] || fail followup-create-failed "gh api listing the open ${LABEL} issues of ${repo} exited ${rc}: $(gh_line "$PRIV/gh.err")"
+  found="$(printf '%s' "$list" | jq -cs --arg m "$marker" '
+    [.[] | if type == "array" then .[] else . end
+     | select(type == "object" and (has("pull_request") | not) and (.number | type) == "number")
+     | select((.body // "") | split("\n") | any(.[]; sub("\r\\z"; "") == $m))]
+    | sort_by(.number) | first // empty | {number, body: (.body // "")}' 2>/dev/null)" \
+    || fail followup-create-failed "the list of open ${LABEL} issues of ${repo} could not be read"
+  have='[]'
+  [ -z "$found" ] || have="$(printf '%s' "$found" | jq -c '[.body | scan("<!-- finding=([A-Za-z0-9._-]{1,64}) -->") | .[0]]')"
+  items=""; n=0
+  while IFS=$'\x1f' read -r id summary evidence reason; do
+    [[ "$id" =~ $ID_RE ]] || fail followup-set-invalid "a finding id is not valid"
+    [ -n "$summary" ] || summary="Minor finding ${id}"
+    [ -n "$reason" ] || reason="$REASON_DEFAULT"
+    items+="- [ ] $(cell "$summary") <!-- finding=${id} -->"$'\n'"  - Evidence: $(cell "$evidence")"$'\n'"  - Reason: $(cell "$reason")"$'\n'
+    n=$((n + 1))
+  done < <(printf '%s' "$set" | jq -r --argjson have "$have" '
+    reduce .[] as $x ([]; if any(.[]; .id == $x.id) then . else . + [$x] end)
+    | .[] | select(.id as $i | $have | index([$i]) | not)
+    | [.id, .summary, .evidence, (.reason // "")] | join("\u001f")')
+  if [ -n "$found" ]; then
+    GROUP_NUM="$(printf '%s' "$found" | jq -r .number)"
+    if [ "$n" = 0 ]; then
+      echo "INFO: followups: every finding is already an item of #${GROUP_NUM} in ${repo}" >&2; return 0
+    fi
+    body="$(printf '%s' "$found" | jq -r .body)"
+    body="${body%$'\n'}"$'\n'"${items}"
+  else
+    [ "$n" != 0 ] || return 0
+    body="Minor review findings from pull request #${PR} that were not fixed in it: one item per finding, with its evidence and the reason it was not fixed."$'\n\n'"Pull request: #${PR}"$'\n'
+    [ -z "$task" ] || body+="Task: ${task}"$'\n'
+    body+="${marker}"$'\n\n'"${items}"
+  fi
+  [ "${#body}" -le "$GROUP_MAX" ] \
+    || fail followup-create-failed "the grouped issue body for PR #${PR} would be ${#body} characters, above ${GROUP_MAX}; file the remaining findings another way"
+  tf="$PRIV/group.md"
+  printf '%s' "$body" > "$tf" || fail followup-create-failed "the grouped issue body could not be written"
+  if [ -n "$found" ]; then
+    jq -n --rawfile b "$tf" '{body: $b}' > "$PRIV/patch.json" \
+      || fail followup-create-failed "the update of #${GROUP_NUM} could not be written"
+    gh api -X PATCH "repos/${repo}/issues/${GROUP_NUM}" --input "$PRIV/patch.json" < /dev/null > /dev/null 2>"$PRIV/gh.err"; rc=$?
+    [ "$rc" -ne 79 ] || fail followup-create-failed "gh api updating #${GROUP_NUM} exited 79; that code is final and is not retried" 79
+    [ "$rc" -eq 0 ] || fail followup-create-failed "gh api updating #${GROUP_NUM} exited ${rc}: $(gh_line "$PRIV/gh.err")"
+    echo "INFO: followups: ${n} item(s) added to #${GROUP_NUM} in ${repo} (PR #${PR})" >&2
+    return 0
+  fi
+  [ -n "${PR_TITLE+x}" ] || PR_TITLE="$(gh pr view "$PR" --repo "$repo" --json title --jq .title < /dev/null 2>/dev/null)" || PR_TITLE=""
+  title="Minor review findings left from pull request #${PR}"
+  out="$(issue_title "${PR_TITLE:-}" "")"; [ -z "$out" ] || title="${title}: ${out}"
+  title="$(jq -rn --arg t "$title" '$t[0:256]')"
+  out="$(gh issue create --repo "$repo" --title "$title" --label "$LABEL" --body-file "$tf" < /dev/null 2>"$PRIV/gh.err")"; rc=$?
+  [ "$rc" -ne 79 ] || fail followup-create-failed "gh issue create for PR #${PR}'s grouped issue exited 79; that code is final and is not retried" 79
+  [ "$rc" -eq 0 ] || fail followup-create-failed "gh issue create for PR #${PR}'s grouped issue exited ${rc}: $(gh_line "$PRIV/gh.err")"
+  out="${out%$'\n'}"; out="${out##*$'\n'}"
+  re="^https://github\\.com/${repo//./\\.}/issues/([1-9][0-9]{0,9})\$"
+  [[ "$out" =~ $re ]] || fail followup-create-failed "gh issue create for PR #${PR}'s grouped issue printed no issue URL of ${repo}"
+  GROUP_NUM="${BASH_REMATCH[1]}"
+  echo "INFO: followups: #${GROUP_NUM} in ${repo} groups ${n} finding(s) of PR #${PR}" >&2
+}
+
+# group: the command. Prints the grouped issue's URL, or nothing when the
+# findings file holds no finding. A bad line fails; it is never dropped.
+cmd_group() {
+  local set task=""
+  [ -z "${JQ_MISSING:-}" ] || { echo "ERROR: followup-create-failed: jq is not on PATH" >&2; exit 1; }
+  if [ -n "$TASK_ID" ]; then task="$(resolve_task "$TASK_ID")" || usage "--task-id must be #N or 1 to 64 characters from A-Za-z0-9._:/-"; fi
+  set="$(jq -sc "$AUTODRIVE_FINDING_JQ"'
+    if all(.[]; type == "object" and (.id | type) == "string" and (.id | test("\\A[A-Za-z0-9._-]{1,64}\\z"))
+                and all(.summary, .evidence, .reason; . == null or type == "string"))
+    then map({id, summary: (.summary // "" | summary_text), evidence: (.evidence // "" | clean), reason: (.reason // "" | clean)})
+    else error("bad finding line") end' < "$FINDINGS" 2>/dev/null)" \
+    || fail followup-set-invalid "a line of --findings is not an object with an id (1 to 64 of A-Za-z0-9._-) and string summary, evidence and reason"
+  if [ "$(printf '%s' "$set" | jq length)" = 0 ]; then
+    echo "INFO: followups: --findings holds no finding; nothing to group" >&2; exit 0
+  fi
+  . "$HERE/workflow_issue_tracking.sh" 2>/dev/null && declare -F sanitize_cli_output >/dev/null \
+    || fail followup-create-failed "workflow_issue_tracking.sh is missing beside autodrive_followups.sh"
+  priv_dir || fail followup-create-failed "no private temporary directory"
+  REASON_DEFAULT="No reason was given."
+  group_issue "$REPO" "$task" "$set"
+  printf 'https://github.com/%s/issues/%s\n' "$REPO" "$GROUP_NUM"
 }

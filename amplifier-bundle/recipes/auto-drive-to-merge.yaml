@@ -38,6 +38,11 @@ context:
   # when empty), judge or file_all. An unknown value runs as fix_all and the
   # reading reports it in goal.autodrive_minor_findings_error.
   autodrive_minor_findings: ""
+  # #3564: how filed minor findings are grouped: each (the default, also
+  # when empty; one issue per finding) or one_per_pr (one checklist issue per
+  # pull request). An unknown value runs as each and the reading reports it
+  # in goal.autodrive_minor_issues_error.
+  autodrive_minor_issues: ""
   autodrive_pr_input: ""
   # Retired (#3129): accepted for one release and ignored; the loop has no
   # round or time budget.
@@ -116,6 +121,7 @@ steps:
       no_merge: "{{no_merge}}"
       merge_method: "{{merge_method}}"
       autodrive_minor_findings: "{{autodrive_minor_findings}}"
+      autodrive_minor_issues: "{{autodrive_minor_issues}}"
       step_recovery_dir: "{{step_recovery_dir}}"
   # The run's outcome is the runner's report (report.rs), built from the
   # driver's loop-end.json and the merge action's merge-result.json; this step
