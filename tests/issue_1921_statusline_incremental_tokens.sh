@@ -108,7 +108,7 @@ EOF
 printed_total() {
     local n
     n=$(LC_ALL=C sed -e "s/$(printf '\033')\\[[0-9;]*m//g" -e 's/[0-9]*\.[0-9]*//g' "$WORK/out" |
-        grep -o '[0-9][0-9]*' | head -n 1)
+        awk '!done && match($0, /[0-9][0-9]*/) { print substr($0, RSTART, RLENGTH); done = 1 }')
     echo "${n:-0}"
 }
 
