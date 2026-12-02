@@ -595,8 +595,7 @@ the orchestrator does not split, or any task with `force_single_workstream`
 set to `true`. The parallel-workstream route does not pass each workstream's
 `workflow_result` up, so a build split into workstreams is not covered by
 this rule: such a build that delivers nothing still ends with `success`. Set
-`force_single_workstream` to `true` where the rule must hold. Covering this
-route is tracked in #3589.
+`force_single_workstream` to `true` where the rule must hold.
 
 ### Callers that run default-workflow as their own process
 
@@ -609,7 +608,7 @@ undelivered build exits non-zero.
 
 | Caller | Effect of an undelivered build |
 | --- | --- |
-| `autodrive-build` step-02r, the recovery of a failed step-02 build (`step-recovery run --already-failed --essential`) | The attempt counts as failed. step-recovery retries or tries its alternative, each of which runs default-workflow again on the first attempt's branch, and, when every attempt fails, ends with its handoff line. The work left in the worktree is kept and listed in that attempt's `run.json`. These retries are step-recovery's existing ones, now reached by an undelivered build; whether they should run for it is an open decision tracked in #3589 |
+| `autodrive-build` step-02r, the recovery of a failed step-02 build (`step-recovery run --already-failed --essential`) | Reported, not retried. The step reads the final log pointer of the default-workflow process it started; when that pointer has `delivery` `undelivered`, the step exits 0 and prints `build_delivery=undelivered run_id=<id> reason=<reason>`, so step-recovery does not count the build as a failed attempt and starts no other build. step-03 reads that line as an undelivered build, not a success. The work left in the worktree is kept and listed in that run's `run.json`. Any other failure keeps its exit status and is recovered as before |
 | `quality-loop` and other callers that pass `pr_number` | An open pull request counts as delivery, so a build on an existing open pull request ends as before |
 | Any other script that runs it and reads the exit code | A non-zero exit, with `reason` in the final log pointer and `run.json` |
 

@@ -94,6 +94,8 @@ mod issue_3547_install_keeps_runs;
 mod issue_3129_build_loop;
 // #3427: a build that delivered nothing ends as failed.
 mod issue_3427_undelivered_build;
+// #3427: autodrive-build step-02r reports an undelivered build, not a failed attempt.
+mod issue_3427_step02r_delivery;
 // #1888: the merge method, through `amplihack recipe run` and the real runner.
 mod issue_1888_merge_method_recipe_run;
 #[path = "issue_2582_context_off_argv.rs"]
