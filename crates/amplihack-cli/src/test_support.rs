@@ -707,6 +707,11 @@ pub(crate) mod test_gate;
 #[path = "test_support/pidfd_wait.rs"]
 pub(crate) mod pidfd_wait;
 
+/// A FIFO a stand-in blocks on and only the test can release (issue #3559).
+#[cfg(target_os = "linux")]
+#[path = "test_support/release_fifo.rs"]
+pub(crate) mod release_fifo;
+
 // Issue #2019: contracts of the event-wait helpers (`test_gate`, `wait`,
 // `pidfd_wait`) and of the stub writer's mode check.
 #[cfg(unix)]
