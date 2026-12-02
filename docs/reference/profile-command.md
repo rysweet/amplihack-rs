@@ -6753,6 +6753,14 @@ first group that has a qualifying login:
    login has no room now, has its week use at or above `--week-at`, is an
    overflow profile, or its probe failed.
 
+While a move onto a credit profile can be made, a plan login at or above
+`--session-at` does not stop the rotator from reaching a credit profile in a
+later group of this order. When the third group is available, the rotator
+moves onto a credit profile in another organisation, a confirmed crossing
+with the `affinity:` warning, in place of such a plan login in the live
+login's organisation. Such a plan login still keeps the API key unused. See
+[Plan logins near their session limit](#plan-logins-near-their-session-limit).
+
 The crossing test counts a live login whose week use is at or above
 `--week-at` as having no room, because its week does not reset within hours.
 An upgrade never crosses, and a live login that still has room and whose week
@@ -8623,10 +8631,12 @@ profile:
 - Organisations do not change this. While the credit move can be made, plan
   logins at or above `--session-at` in the live login's organisation do not
   keep a credit profile the rotator may reach under the
-  [organisation order](#organisations) out of it. They still keep the API key
-  unused. When no credit profile can be reached, for example one in another
-  organisation while the live login still has room, the swap onto the plan
-  login stands.
+  [organisation order](#organisations) out of it. When the live login may
+  cross organisations, that includes a credit profile in another
+  organisation, which the rotator moves onto by a confirmed crossing with the
+  `affinity:` warning. They still keep the API key unused. When no credit
+  profile can be reached, for example one in another organisation while the
+  live login still has room, the swap onto the plan login stands.
 - On a credit profile, such a login is not a way back, so the rotator does
   not leave credits for a login it would leave again a cycle later. It is the
   way off a credit profile that cannot spend, when no other credit profile can

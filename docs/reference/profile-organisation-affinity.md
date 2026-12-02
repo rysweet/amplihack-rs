@@ -150,8 +150,14 @@ Unresolved warning. `organisation_affinity` is not changed by this rule, so
 auto-switch is unaffected.
 
 A better headroom score in another organisation does not override available
-same-organisation capacity. Missing metadata never keeps a session where it
-is: a session on a paid overflow login whose organisation is unknown still
+same-organisation capacity. A plan login at or above `--session-at` is not
+such capacity while a move onto a credit profile can be made: it does not
+stop the rotator from reaching a credit profile whose organisation is
+unresolved or, when the third group is available, one in another
+organisation, so the rotator moves onto that credit profile with the matching
+warning. Such a plan login still keeps the API key unused; see
+[Plan logins near their session limit](./profile-command.md#plan-logins-near-their-session-limit).
+Missing metadata never keeps a session where it is: a session on a paid overflow login whose organisation is unknown still
 returns to a plan login once one recovers. Before this policy existed it did,
 and an unknown organisation does not change that. Such a swap carries the
 Unresolved warning.
@@ -192,6 +198,7 @@ These are policy examples, using profile names from the rotation guide:
 | Rotator: `work` (A) has room and is past `--session-at`; only `third` (B) qualifies | Stay, with a stay note; a login with room never crosses |
 | Rotator: `work` (A) is at 100% of its session; `spare` (A) and `third` (B) are eligible | Move to `spare`, even if `third` has more room; no crossing |
 | Rotator: `work` (A) is at 100% of its session; `spare` (A) is above its week ceiling and `third` (B) is eligible | Move to `third`, with a confirmed-crossing warning |
+| Rotator: `work` (A) is at 100% of its session; `spare` (A) is a plan login at or above `--session-at`, no plan login is below it, and `credit` (B) is a usable credit profile | Move to `credit`, with a confirmed-crossing warning; a plan login near its session limit is not room for a credit profile |
 | Rotator: `work` (A) reads 63%, projected to 76%; `spare` (A) has room on the projection; `third` (B) has more room | Projected swap to `spare` |
 | Rotator: `work` (A) reads 63%, projected to 76%; only `third` (B) has room | Stay: a projected move never crosses. The move to `third` is made in the cycle in which `work` has no room |
 
