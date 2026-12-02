@@ -1387,6 +1387,16 @@ pub(super) fn execute_recipe_via_rust_fresh(
             {
                 return AttemptOutcome::Final(attempt_result);
             }
+            // #3427: a build that delivered nothing is a reported outcome, not a
+            // fault: it is never classified, retried or given a failure class.
+            if let Ok(run_result) = &attempt_result
+                && run_result
+                    .extra
+                    .contains_key(super::delivery::BUILD_DELIVERY_KEY)
+            {
+                *last_verdict.borrow_mut() = None;
+                return AttemptOutcome::Final(attempt_result);
+            }
             if !failed {
                 return AttemptOutcome::Final(attempt_result);
             }
@@ -1636,7 +1646,7 @@ fn fail_before_execution(
 /// statuses and log path, and runs the end-of-run sweep unless the run was a
 /// dry run (a dry run must not remove anything).
 fn finish_workspace(
-    workspace: crate::commands::cleanup::run_dir::RunWorkspace,
+    mut workspace: crate::commands::cleanup::run_dir::RunWorkspace,
     result: &Result<RecipeRunResult>,
     dry_run: bool,
 ) -> Result<()> {
@@ -1670,6 +1680,13 @@ fn finish_workspace(
         }
         Err(_) => (Outcome::Failure, Vec::new(), None),
     };
+    // #3427: the reason a build that delivered nothing ended so, and the work
+    // it left, go into run.json.
+    if let Ok(run_result) = result
+        && let Some((reason, record)) = super::delivery::recorded(run_result)
+    {
+        workspace.record_end_reason(reason, record);
+    }
     workspace.finish_checked(outcome, steps, log_path, !dry_run)
 }
 
@@ -1933,16 +1950,22 @@ fn spawn_with_streaming_stderr(
         dropped,
     ) {
         Ok(mut result) => {
+            // #3427: a build whose own report says it delivered nothing is not
+            // a success, whatever a later step or the summary said. Decided
+            // here, before the final record, so the log pointer, run.json and
+            // the printed status agree.
+            let undelivered = super::delivery::apply_build_delivery(&mut result);
             let final_status = if status.success() && result.success {
                 RecipeRunFinalStatus::Success
             } else {
                 RecipeRunFinalStatus::Failure
             };
-            let summary = correlation.emit_final(
+            let summary = correlation.emit_final_with_reason(
                 final_status,
                 child_pid,
                 status.code(),
                 known_log_paths(Some(&result)),
+                undelivered.as_deref(),
             );
             result.run_id = Some(summary.run_id.clone());
             result.log_pointer = Some(summary);

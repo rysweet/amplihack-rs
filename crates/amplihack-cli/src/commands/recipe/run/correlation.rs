@@ -206,7 +206,19 @@ impl RecipeRunCorrelation {
         exit_code: Option<i32>,
         log_paths: JsonMap<String, JsonValue>,
     ) -> RecipeLogPointerSummary {
-        self.emit_final_with(status, child_pid, exit_code, log_paths, None)
+        self.emit_final_with(status, child_pid, exit_code, log_paths, None, None)
+    }
+
+    /// Issue #3427: a final record that says why the run ended as it did.
+    pub(super) fn emit_final_with_reason(
+        &self,
+        status: RecipeRunFinalStatus,
+        child_pid: Option<u32>,
+        exit_code: Option<i32>,
+        log_paths: JsonMap<String, JsonValue>,
+        reason: Option<&str>,
+    ) -> RecipeLogPointerSummary {
+        self.emit_final_with(status, child_pid, exit_code, log_paths, None, reason)
     }
 
     /// Issue #1976: the final record of an orphaned nested run. It has no
@@ -223,6 +235,7 @@ impl RecipeRunCorrelation {
             None,
             known_log_paths(None),
             Some(orphan),
+            Some(ORPHAN_REASON),
         )
     }
 
@@ -233,6 +246,7 @@ impl RecipeRunCorrelation {
         exit_code: Option<i32>,
         log_paths: JsonMap<String, JsonValue>,
         orphan: Option<OrphanFields<'_>>,
+        reason: Option<&str>,
     ) -> RecipeLogPointerSummary {
         let log_paths_ref = if log_paths.is_empty() {
             None
@@ -265,11 +279,11 @@ impl RecipeRunCorrelation {
             log_paths: log_paths_ref,
             parent_pid: orphan.map(|o| o.parent_pid),
             tree_id: orphan.map(|o| o.tree_id),
-            reason: orphan.map(|_| ORPHAN_REASON),
+            reason: reason.and_then(bounded_value).as_deref(),
             timestamp: timestamp(),
         });
 
-        self.summary(status, child_pid, exit_code, log_paths)
+        self.summary(status, child_pid, exit_code, log_paths, reason)
     }
 
     fn summary(
@@ -278,6 +292,7 @@ impl RecipeRunCorrelation {
         child_pid: Option<u32>,
         exit_code: Option<i32>,
         log_paths: JsonMap<String, JsonValue>,
+        reason: Option<&str>,
     ) -> RecipeLogPointerSummary {
         RecipeLogPointerSummary {
             run_id: self.run_id.clone(),
@@ -289,6 +304,7 @@ impl RecipeRunCorrelation {
             exit_code,
             runner_path: Some(self.runner_path.clone()),
             log_paths,
+            reason: reason.map(str::to_string),
         }
     }
 

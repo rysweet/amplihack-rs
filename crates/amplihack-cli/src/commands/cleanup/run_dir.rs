@@ -671,6 +671,14 @@ pub(crate) struct RunReport {
     pub steps: Vec<StepStatus>,
     #[serde(default)]
     pub log_path: Option<String>,
+    /// Issue #3427: why a run that is not a success ended so, when the run
+    /// records one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Issue #3427: a build that delivered nothing: how its loop ended, its
+    /// last turn, its branch, and the commits and files it left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undelivered: Option<serde_json::Value>,
 }
 
 impl RunReport {
@@ -790,6 +798,8 @@ impl RunScope {
             attempts: Vec::new(),
             steps: Vec::new(),
             log_path: None,
+            reason: None,
+            undelivered: None,
         };
         let runtime_dir = runtime_dir_for(&work_root.path, &run_id);
         let scope = Self {
@@ -847,6 +857,16 @@ impl RunWorkspace {
         scope.write_report()
     }
     /// Production finalization propagates report publication failures.
+    /// Issue #3427: records why the run ended as it did, and the work a build
+    /// left undelivered, in the run.json that [`Self::finish_checked`] writes.
+    /// A workspace with no run folder has no run.json and keeps nothing.
+    pub(crate) fn record_end_reason(&mut self, reason: String, undelivered: serde_json::Value) {
+        if let Self::Scoped { scope, .. } = self {
+            scope.report.reason = Some(reason);
+            scope.report.undelivered = Some(undelivered);
+        }
+    }
+
     pub(crate) fn finish_checked(
         self,
         outcome: Outcome,

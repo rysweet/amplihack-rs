@@ -1,0 +1,140 @@
+//! Issue #3427: a build that delivered nothing does not end as a success.
+//!
+//! The build goal loop's report (`autodrive_build_run.sh report`, the
+//! `workflow_result` output of default-workflow's `build-report` step)
+//! records whether the build delivered: `delivered` is `true` when a pull
+//! request was found in any state, or when the run's settings allow a no-op
+//! and the worktree holds no change; `false` when neither holds; `null` when
+//! the report could not tell. With `false`, the report also records the last
+//! turn and the work left in the worktree (`undelivered`).
+//!
+//! This module reads that record, never the summary's words. When the final
+//! context holds a build report whose `delivered` is `false`, the run's
+//! result is not a success, and the reason and the undelivered work go into
+//! the end record (`run.json`) and the log pointer. Any other value, and a
+//! run with no build report, leaves the result exactly as it was. Nothing
+//! here stops, retries or changes the work: it changes only what the run
+//! reports when it ends.
+//!
+//! docs/reference/build-goal-loop.md#a-build-that-delivered-nothing
+
+use super::super::RecipeRunResult;
+use serde_json::{Map as JsonMap, Value as JsonValue, json};
+
+/// The key in [`RecipeRunResult::extra`] that holds the record of an
+/// undelivered build: `{reason, end, last_turn, branch, worktree, base,
+/// unpushed_commits, staged, unstaged, untracked}`.
+pub(crate) const BUILD_DELIVERY_KEY: &str = "build_delivery";
+
+/// The context key that holds the build report.
+const WORKFLOW_RESULT_KEY: &str = "workflow_result";
+
+/// The record of a build that delivered nothing, read from the build report
+/// in `context`, or `None` when the context holds no report, or one whose
+/// `delivered` is anything but `false`.
+pub(crate) fn undelivered_build(context: &JsonMap<String, JsonValue>) -> Option<JsonValue> {
+    let report = match context.get(WORKFLOW_RESULT_KEY)? {
+        JsonValue::String(text) => serde_json::from_str::<JsonValue>(text.trim()).ok()?,
+        JsonValue::Object(map) => JsonValue::Object(map.clone()),
+        _ => return None,
+    };
+    if report.get("delivered") != Some(&JsonValue::Bool(false)) {
+        return None;
+    }
+    let undelivered = report
+        .get("undelivered")
+        .and_then(JsonValue::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let field = |name: &str| undelivered.get(name).cloned().unwrap_or(JsonValue::Null);
+    let list = |name: &str| match undelivered.get(name) {
+        Some(JsonValue::Array(items)) => JsonValue::Array(items.clone()),
+        _ => JsonValue::Array(Vec::new()),
+    };
+    let mut record = json!({
+        "end": report.get("end").cloned().unwrap_or(JsonValue::Null),
+        "last_turn": report.get("last_turn").cloned().unwrap_or(JsonValue::Null),
+        "branch": field("branch"),
+        "worktree": field("worktree"),
+        "base": field("base"),
+        "unpushed_commits": list("unpushed_commits"),
+        "staged": list("staged"),
+        "unstaged": list("unstaged"),
+        "untracked": list("untracked"),
+    });
+    let reason = reason_from(&record);
+    record["reason"] = JsonValue::String(reason);
+    Some(record)
+}
+
+/// Applies the rule to a parsed run result: when its context holds a build
+/// report that says the build delivered nothing, the result is not a
+/// success and [`BUILD_DELIVERY_KEY`] records why. Returns the reason, or
+/// `None` when the result is left as it was.
+pub(crate) fn apply_build_delivery(result: &mut RecipeRunResult) -> Option<String> {
+    let record = undelivered_build(&result.context)?;
+    let reason = record
+        .get("reason")
+        .and_then(JsonValue::as_str)
+        .unwrap_or_default()
+        .to_string();
+    eprintln!(
+        "ERROR: the build delivered no pull request; the run ends as failed: {reason} [#3427]"
+    );
+    result.success = false;
+    result.extra.insert(BUILD_DELIVERY_KEY.to_string(), record);
+    Some(reason)
+}
+
+/// The reason and the undelivered work recorded in a result, for the end
+/// record.
+pub(crate) fn recorded(result: &RecipeRunResult) -> Option<(String, JsonValue)> {
+    let record = result.extra.get(BUILD_DELIVERY_KEY)?;
+    let reason = record.get("reason")?.as_str()?.to_string();
+    Some((reason, record.clone()))
+}
+
+/// One line built from the record's fields: how the loop ended, the last
+/// turn's class and detail, the branch and the counts of what is left.
+fn reason_from(record: &JsonValue) -> String {
+    let text = |value: &JsonValue| value.as_str().map(str::to_string);
+    let count = |name: &str| record[name].as_array().map_or(0, Vec::len);
+    let mut parts = vec![format!(
+        "the build loop ended {} with no pull request",
+        text(&record["end"]).unwrap_or_else(|| "without an end record".to_string())
+    )];
+    let turn = &record["last_turn"];
+    if turn.is_object() {
+        let mut line = format!(
+            "last turn {} {}",
+            turn["number"],
+            text(&turn["outcome"]).unwrap_or_else(|| "unknown".to_string())
+        );
+        if let Some(class) = text(&turn["class"]) {
+            line.push_str(&format!(" class={class}"));
+            if let Some(retryable) = turn["retryable"].as_bool() {
+                line.push_str(&format!(" retryable={retryable}"));
+            }
+        }
+        if let Some(detail) = text(&turn["detail"]) {
+            line.push_str(&format!(" detail={detail}"));
+        }
+        parts.push(line);
+    }
+    if let Some(branch) = text(&record["branch"]) {
+        parts.push(format!("branch {branch}"));
+    }
+    parts.push(format!(
+        "{} unpushed commits, {} staged, {} unstaged and {} untracked files left in the worktree",
+        count("unpushed_commits"),
+        count("staged"),
+        count("unstaged"),
+        count("untracked")
+    ));
+    let line = parts.join("; ");
+    // The pointer bounds each value; keep the reason well inside it.
+    match line.char_indices().nth(900) {
+        Some((cut, _)) => format!("{}...", &line[..cut]),
+        None => line,
+    }
+}

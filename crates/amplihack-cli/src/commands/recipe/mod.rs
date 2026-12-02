@@ -186,6 +186,10 @@ pub(crate) struct RecipeLogPointerSummary {
     pub(crate) runner_path: Option<String>,
     #[serde(default, skip_serializing_if = "is_json_map_empty")]
     pub(crate) log_paths: JsonMap<String, JsonValue>,
+    /// Issue #3427: why a run that is not a success ended so, when the run
+    /// records one (an orphan stop, or a build that delivered nothing).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reason: Option<String>,
 }
 
 fn deserialize_optional_string<'de, D>(
