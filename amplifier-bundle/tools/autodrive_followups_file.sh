@@ -175,8 +175,8 @@ minor_issues_mode() {
   esac
 }
 
-# The marker line the grouped issue's body holds; the issue is found again by
-# it, never by its title. Each item holds `<!-- finding=<id> -->`.
+# The marker line in the grouped issue's body; the issue is found again by
+# it, never by its title. Each item contains `<!-- finding=<id> -->`.
 group_marker() { printf '<!-- autodrive-minor-issue repo=%s pr=%s -->' "$1" "$PR"; }
 GROUP_MAX=65000 # characters; GitHub's limit for an issue body is 65536
 
@@ -253,7 +253,7 @@ group_issue() {
 }
 
 # group: the command. Prints the grouped issue's URL, or nothing when the
-# findings file holds no finding. A bad line fails; it is never dropped.
+# findings file contains no finding. A bad line fails; it is never dropped.
 cmd_group() {
   local set task=""
   [ -z "${JQ_MISSING:-}" ] || { echo "ERROR: followup-create-failed: jq is not on PATH" >&2; exit 1; }
@@ -265,7 +265,7 @@ cmd_group() {
     else error("bad finding line") end' < "$FINDINGS" 2>/dev/null)" \
     || fail followup-set-invalid "a line of --findings is not an object with an id (1 to 64 of A-Za-z0-9._-) and string summary, evidence and reason"
   if [ "$(printf '%s' "$set" | jq length)" = 0 ]; then
-    echo "INFO: followups: --findings holds no finding; nothing to group" >&2; exit 0
+    echo "INFO: followups: --findings contains no finding; nothing to group" >&2; exit 0
   fi
   . "$HERE/workflow_issue_tracking.sh" 2>/dev/null && declare -F sanitize_cli_output >/dev/null \
     || fail followup-create-failed "workflow_issue_tracking.sh is missing beside autodrive_followups.sh"

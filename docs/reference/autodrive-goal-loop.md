@@ -393,8 +393,8 @@ on every turn from the run's context, so it is present after a resume. The
 reading's summary line also ends with the setting.
 
 `goal.autodrive_minor_judge_rule` is `fix_if_few_lines` when the setting is
-`judge` and `null` otherwise. It names the rule the goal text states for
-`judge`. `goal.autodrive_minor_issues` and `goal.autodrive_minor_issues_error`
+`judge` and `null` otherwise. It identifies the rule the goal text states
+for `judge`. `goal.autodrive_minor_issues` and `goal.autodrive_minor_issues_error`
 are described in [Grouping filed findings](#grouping-filed-findings).
 
 Each entry in `reviews.crusty[].minor_findings` has:
@@ -483,13 +483,13 @@ bash "$AMPLIHACK_HOME/amplifier-bundle/tools/autodrive_followups.sh" group --rep
 The command uses REST only, with no search and no GraphQL:
 
 - It lists the repository's open `follow-up` issues and finds the one whose
-  body holds the line `<!-- autodrive-minor-issue repo=<owner/repo> pr=<n> -->`.
+  body contains the line `<!-- autodrive-minor-issue repo=<owner/repo> pr=<n> -->`.
   Pull requests in the list are skipped. When several issues hold the line,
   the one with the lowest number is used. The title is never matched. A
   closed issue is not reused: later findings go into a new issue.
 - When there is no such issue it creates one with the `follow-up` label, the
   title `Minor review findings left from pull request #<n>` followed by the
-  PR's title, and a body that names the PR, the task when `--task-id` is given,
+  PR's title, and a body that refers to the PR, the task when `--task-id` is given,
   the marker line and the checklist.
 - Each item is `- [ ] <summary> <!-- finding=<id> -->` with two nested
   lines, `Evidence:` and `Reason:`. A finding with no reason still gets an

@@ -34,7 +34,7 @@
 #           the PR's one grouped issue instead (#3564); absent or empty is
 #           each, and an unknown value is reported on stderr as each applies.
 # group     The PR's one grouped follow-up issue (#3564): finds the open
-#           follow-up issue whose body holds the marker line for this repo and
+#           follow-up issue whose body contains the marker line for this repo and
 #           PR (lowest number when several do), or creates it, and adds one
 #           checklist item per finding id it does not list yet (id, summary,
 #           evidence, reason per JSONL line). Prints the issue URL. REST only.
