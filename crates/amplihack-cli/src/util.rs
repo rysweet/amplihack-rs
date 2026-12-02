@@ -431,7 +431,13 @@ fn terminate_timed_out_child(child: &mut Child) -> Result<()> {
 /// Where the kernel lists each task's children (issue #3559), the walk reads
 /// only the tree's own `/proc/<pid>/task/<tid>/children` files, so its cost
 /// does not grow with the number of processes on the host. Elsewhere it
-/// reads every process's `/proc/<pid>/stat`.
+/// reads every process's `/proc/<pid>/stat`. proc(5) documents the
+/// children file as reliable only while the children are stopped or frozen:
+/// the kernel reads the list by position, so a live child can be skipped if
+/// a sibling exits during the read. Later polls make up for that, except on
+/// the first walk, made before the child is signalled: a grandchild skipped
+/// there whose parent then dies on SIGTERM is reparented and is not found
+/// again.
 #[cfg(target_os = "linux")]
 fn terminate_tree_gracefully(child: &mut Child) -> Vec<u32> {
     let pid = child.id();
@@ -961,13 +967,14 @@ mod tests {
     }
 
     /// Issue #1506 through the walk of issue #3559: a wrapper's grandchild
-    /// is stopped after a timeout. The wrapper, its child and its grandchild
-    /// all block on a FIFO only the test could release, and ignore SIGTERM
-    /// from the moment the wrapper is executed, so that each is still below
-    /// the wrapper whenever the walk runs and can only be ended by SIGKILL.
-    /// Each reports on a second FIFO once it exists and again if the test
-    /// ever releases it, and the test reads those reports until every
-    /// process has exited; no step waits on a clock.
+    /// is stopped after a timeout. The wrapper's child and grandchild are
+    /// forked before the wrapper is executed, so both exist before the
+    /// timeout clock starts. All three ignore SIGTERM and block on a FIFO
+    /// only the test could release, so each is still below the wrapper
+    /// whenever the walk runs and can only be ended by SIGKILL. Each reports
+    /// on a second FIFO if the test ever releases it, and the test reads
+    /// those reports until every process has exited; no step waits on a
+    /// clock.
     #[cfg(target_os = "linux")]
     #[test]
     fn run_output_with_timeout_stops_a_wrappers_grandchild() {
@@ -977,18 +984,11 @@ mod tests {
         let reports = StandInReports::new(temp.path(), "reports");
         let mut cmd = std::process::Command::new("/bin/sh");
         cmd.arg("-c")
-            .arg(concat!(
-                "exec 3<>\"$1\" 4>\"$2\"; echo ready >&4; ",
-                "( ",
-                "( echo ready >&4; read -r _ <&3; echo released >&4 ) & ",
-                "echo ready >&4; read -r _ <&3; echo released >&4 ",
-                ") & ",
-                "read -r _ <&3; echo released >&4",
-            ))
+            .arg("exec 3<>\"$1\" 4>\"$2\"; read -r _ <&3; echo released >&4")
             .arg("sh")
             .arg(fifo.path())
             .arg(reports.path());
-        reports.pass_to(&mut cmd);
+        reports.start_tree_below(&mut cmd, &fifo, 2);
 
         let timed_out = run_output_with_timeout(cmd, Duration::from_millis(50)).is_err();
 

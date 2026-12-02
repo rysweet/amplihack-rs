@@ -230,17 +230,17 @@ mod tests {
     }
 
     /// A timed-out `npm` returns no output, and neither the stand-in nor a
-    /// process it started is left running (issues #1506 and #3559). The
-    /// stand-in and its child block on a FIFO that only the test could
-    /// release, so neither ends by itself. No step of the test waits on a
-    /// clock.
+    /// process below it is left running (issues #1506 and #3559). The
+    /// stand-in's child is forked before the stand-in is executed, so it
+    /// exists before the timeout clock starts. Both block on a FIFO that
+    /// only the test could release, so neither ends by itself. No step of
+    /// the test waits on a clock.
     ///
-    /// The stand-in is started with SIGTERM already ignored, which its child
-    /// inherits, so the tree is still there to be walked through the whole
-    /// grace period and can only be ended by SIGKILL. Each process reports
-    /// on a second FIFO once it exists and again if the test ever releases
-    /// it, and the test reads those reports until every process has exited. A pass
-    /// shows that both processes existed and that the stop ended both.
+    /// Both ignore SIGTERM, so the tree is still there to be walked through
+    /// the whole grace period and can only be ended by SIGKILL. Each process
+    /// reports on a second FIFO if the test ever releases it, and the test
+    /// reads those reports until every process has exited. A pass shows
+    /// that the stop ended both.
     #[cfg(target_os = "linux")]
     #[test]
     fn run_npm_with_timeout_terminates_child_after_timeout() {
@@ -254,8 +254,6 @@ mod tests {
                 concat!(
                     "#!/bin/sh\n",
                     "exec 3<>{fifo} 4>{reports}\n",
-                    "echo ready >&4\n",
-                    "( echo ready >&4; read -r _ <&3; echo released >&4 ) &\n",
                     "read -r _ <&3\n",
                     "echo released >&4\n",
                 ),
@@ -270,7 +268,7 @@ mod tests {
             Duration::from_millis(50),
             &|cmd: &mut Command| {
                 hermetic(cmd);
-                reports.pass_to(cmd);
+                reports.start_tree_below(cmd, &fifo, 1);
             },
         );
         let returned_none = result.is_none();
