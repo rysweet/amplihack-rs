@@ -520,6 +520,10 @@ an item of that issue.
 - A drive that began on an earlier release has no key in its context or state.
   It resumes as `fix_all`, and its existing findings read `open` until the
   agent records them.
+- `group` reads the issue and then writes its whole body, with no lock. A
+  checkbox ticked on GitHub between the read and the write is lost, and two
+  paths that run `group` for the same PR at the same moment can each create
+  an issue. Run one `group` at a time for a PR.
 
 ## Waiting
 
