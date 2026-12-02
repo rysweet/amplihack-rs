@@ -9261,9 +9261,11 @@ missing `claude`, a start failure or the deadline) leaves the block standing.
 The check runs at most once per login and cycle, only while such a block
 stands, and never in a [`--dry-run`](#one-shot-and-dry-run) cycle. There is no
 timer, interval or retry beyond the cycle the rotator already runs. Each
-cycle while the block stands costs one process start and one request. A
-declined request uses no credit; an accepted one is billed once, a few tokens
-and the cached system prompt, and ends the block, so no further call is made.
+cycle while the block stands costs one process start and one request. Cycles
+also start on events, such as a step's limit notice, so a burst of events while
+the block stands makes one call for each cycle it starts. A declined request is
+not expected to be billed; an accepted one is billed once, a few tokens and the
+cached system prompt, and ends the block, so no further call is made.
 A block the rotator wrote itself (a `spend_limit` reading or a full session
 window) is not read by this check.
 

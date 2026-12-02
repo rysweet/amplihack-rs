@@ -20,9 +20,11 @@
 //!
 //! The call is made by [`check`] (`usage_cmd::call_accepted`), one
 //! `claude -p` run with a fixed one-word prompt under that login, through
-//! the probe's own spawn and deadline. A declined call uses no credit; an
-//! accepted one is billed once, a few tokens, and ends the block, so no
-//! further call is made. Tests install a stub (`Ctx::call_check`).
+//! the probe's own spawn and deadline. A declined call is not expected to
+//! be billed; an accepted one is billed once, a few tokens, and ends the
+//! block, so no further call is made. Cycles that events start each make
+//! their own call while the block stands. Tests install a stub
+//! (`Ctx::call_check`).
 //!
 //! The decision ends the block on the ledger it loads
 //! (`observe::decide_with`), and the cycle ends it again under the lock on
