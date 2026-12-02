@@ -86,13 +86,14 @@ complete_bytes() {
 }
 
 # Runs the status line for transcript $1 in a private environment, with
-# directory $2 (if given) first on PATH. Its output is kept in $WORK/out.
+# directory $2 (if given) first on PATH. Its output is kept in $WORK/out and
+# its stderr in $WORK/err.
 refresh() {
     local path="$PATH"
     [ -n "${2:-}" ] && path="$2:$PATH"
     env -u AMPLIHACK_HOME -u CODEX_HOME \
         HOME="$WORK/home" XDG_CACHE_HOME="$WORK/cache" PATH="$path" \
-        "$BASH_BIN" "$SCRIPT" > "$WORK/out" 2>/dev/null <<EOF
+        "$BASH_BIN" "$SCRIPT" > "$WORK/out" 2> "$WORK/err" <<EOF
 {"cwd":"$WORK/home","model":{"id":"test-model","display_name":"Test"},"transcript_path":"$1","cost":{"total_cost_usd":0,"total_duration_ms":0}}
 EOF
     local rc=$?
@@ -252,6 +253,7 @@ if [ "$(id -u)" != "0" ]; then
     refresh "$T"
     chmod 600 "$SF" 2>/dev/null
     check_total "with an unreadable state file" "$T" "$FULL"
+    check_eq "unreadable state file: stderr empty" "$(cat "$WORK/err")" ""
 fi
 
 # 5. The second refresh of an unchanged transcript reads none of its bytes.

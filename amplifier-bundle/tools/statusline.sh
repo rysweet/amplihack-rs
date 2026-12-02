@@ -138,18 +138,20 @@ statusline_is_count() {
     [ ${#1} -le 18 ]
 }
 
+# Succeeds when $1 holds exactly three counts, and prints them.
+statusline_identity_fields() {
+    set -- $1
+    [ $# -eq 3 ] && statusline_is_count "$1" && statusline_is_count "$2" && statusline_is_count "$3" &&
+        echo "$1 $2 $3"
+}
+
 # Prints "device inode size" for file $1, or nothing. GNU stat is tried first
 # because GNU `stat -f` succeeds but describes the file system, not the file.
+# BSD stat runs only when the GNU form gives no usable answer, so a refresh on
+# Linux starts one stat process, not two.
 statusline_file_identity() {
-    local out
-    for out in "$(stat -c '%d %i %s' "$1" 2>/dev/null)" "$(stat -f '%d %i %z' "$1" 2>/dev/null)"; do
-        set -- $out
-        if [ $# -eq 3 ] && statusline_is_count "$1" && statusline_is_count "$2" && statusline_is_count "$3"; then
-            echo "$1 $2 $3"
-            return 0
-        fi
-    done
-    return 1
+    statusline_identity_fields "$(stat -c '%d %i %s' "$1" 2>/dev/null)" ||
+        statusline_identity_fields "$(stat -f '%d %i %z' "$1" 2>/dev/null)"
 }
 
 # Reads at most $3 bytes of file $1 from byte offset $2 and prints "bytes
@@ -230,7 +232,7 @@ calculate_tokens() {
         # so; set AMPLIHACK_STATUSLINE_DEBUG=1 to have it written to stderr.
         [ -n "${AMPLIHACK_STATUSLINE_DEBUG:-}" ] &&
             echo "statusline: stat gave no device, inode and size for $transcript; reading the whole transcript" >&2
-        size=$(wc -c < "$transcript" 2>/dev/null | tr -d ' ')
+        size=$(wc -c 2>/dev/null < "$transcript" | tr -d ' ')
         statusline_is_count "$size" || size=0
     fi
 
@@ -246,9 +248,12 @@ calculate_tokens() {
 
     # A missing, unreadable or malformed state file, a different device or
     # inode, or a file shorter than the offset all mean: count from the start.
+    # 2>/dev/null comes before < "$state_file": redirections apply left to
+    # right, so in the other order an unreadable file's open error would reach
+    # the original stderr.
     local offset=0 total=0 have_state=0 s_dev s_ino s_off s_total s_rest
     if [ -n "$state_file" ] && [ -f "$state_file" ] &&
-        read -r s_dev s_ino s_off s_total s_rest < "$state_file" 2>/dev/null &&
+        read -r s_dev s_ino s_off s_total s_rest 2>/dev/null < "$state_file" &&
         [ -z "$s_rest" ] &&
         statusline_is_count "$s_dev" && statusline_is_count "$s_ino" &&
         statusline_is_count "$s_off" && statusline_is_count "$s_total" &&
