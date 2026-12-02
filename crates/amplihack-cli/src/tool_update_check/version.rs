@@ -229,51 +229,52 @@ mod tests {
         assert_eq!(NPM_TIMEOUT, Duration::from_secs(3));
     }
 
+    /// A timed-out `npm` returns no output, and neither the stand-in nor a
+    /// process below it is left running (issues #1506 and #3559). The
+    /// stand-in's child is forked before the stand-in is executed, so it
+    /// exists before the timeout clock starts. Both block on a FIFO that
+    /// only the test could release, so neither ends by itself. No step of
+    /// the test waits on a clock.
+    ///
+    /// Both ignore SIGTERM, so the tree is still there to be walked through
+    /// the whole grace period and can only be ended by SIGKILL. Each process
+    /// reports on a second FIFO if the test ever releases it, and the test
+    /// reads those reports until every process has exited. A pass shows
+    /// that the stop ended both.
     #[cfg(target_os = "linux")]
     #[test]
     fn run_npm_with_timeout_terminates_child_after_timeout() {
+        use crate::test_support::release_fifo::{ReleaseFifo, StandInReports};
         let temp = tempfile::tempdir().unwrap();
-        let marker = temp.path().join("npm-finished");
-        let marker_text = marker.to_str().expect("temporary paths are UTF-8");
-        assert!(
-            !marker_text.contains(['\'', '\n']),
-            "cannot single-quote {marker_text:?} for /bin/sh"
+        let fifo = ReleaseFifo::new(temp.path(), "release");
+        let reports = StandInReports::new(temp.path(), "reports");
+        crate::test_support::write_executable(
+            &temp.path().join("npm"),
+            &format!(
+                concat!(
+                    "#!/bin/sh\n",
+                    "exec 3<>{fifo} 4>{reports}\n",
+                    "read -r _ <&3\n",
+                    "echo released >&4\n",
+                ),
+                fifo = fifo.sh_word(),
+                reports = reports.sh_word()
+            ),
         );
-        // The fake npm writes a marker 5 s after it starts, far beyond the
-        // 50 ms timeout and longer than a thread descheduled on a loaded host
-        // stalls. The marker is written by the fake's own shell, so it
-        // appears only if that process was left running past the timeout.
-        // Checking a marker instead of probing a recorded pid means the test
-        // never signals a pid the kernel may have given to another process,
-        // and it does not depend on the shell starting before the timeout.
-        let fake_npm = temp.path().join("npm");
-        std::fs::write(
-            &fake_npm,
-            format!("#!/bin/sh\n/bin/sleep 5\nprintf done > '{marker_text}'\n"),
-        )
-        .unwrap();
-        let mut perms = std::fs::metadata(&fake_npm).unwrap().permissions();
-        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
-        std::fs::set_permissions(&fake_npm, perms).unwrap();
-        let start = std::time::Instant::now();
 
+        let hermetic = hermetic_npm(temp.path());
         let result = run_npm_with_timeout(
             &["--version"],
             Duration::from_millis(50),
-            &hermetic_npm(temp.path()),
+            &|cmd: &mut Command| {
+                hermetic(cmd);
+                reports.start_tree_below(cmd, &fifo, 1);
+            },
         );
-        assert!(result.is_none(), "timeout should return no npm output");
+        let returned_none = result.is_none();
 
-        // Wait until a fake left running would have written its marker.
-        let check_at = start + Duration::from_secs(7);
-        let now = std::time::Instant::now();
-        if check_at > now {
-            std::thread::sleep(check_at - now);
-        }
-        assert!(
-            !marker.exists(),
-            "timed-out npm subprocess must be terminated, not left running in a background thread"
-        );
+        reports.assert_tree_was_stopped(&fifo, 2, "the timed-out npm stand-in or its child");
+        assert!(returned_none, "a timed-out npm must return no output");
     }
 
     /// One launch asks the registry twice — the advisory notice, then the

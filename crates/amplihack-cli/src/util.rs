@@ -421,32 +421,50 @@ fn terminate_timed_out_child(child: &mut Child) -> Result<()> {
     Ok(())
 }
 
-/// SIGTERM the child and every live descendant, wait up to
+/// SIGTERM the child, then every live descendant, wait up to
 /// [`TERMINATE_GRACE`] for them to go, and return the descendants still alive
-/// for the caller to SIGKILL. Each poll takes one `/proc` snapshot and walks
-/// it from the child and from every descendant seen so far, so children
-/// spawned after the first pass by a still-live (possibly already reparented)
-/// node are picked up and SIGTERMed too. The child is left for the caller to
-/// reap.
+/// for the caller to SIGKILL. Each poll walks down from the child and from
+/// every descendant seen so far, so children spawned after the first pass by
+/// a still-live (possibly already reparented) node are picked up and
+/// SIGTERMed too. The child is left for the caller to reap.
+///
+/// Where the kernel lists each task's children (issue #3559), the walk reads
+/// only the tree's own `/proc/<pid>/task/<tid>/children` files, so its cost
+/// does not grow with the number of processes on the host. Elsewhere it
+/// reads every process's `/proc/<pid>/stat`. proc(5) documents the
+/// children file as reliable only while the children are stopped or frozen:
+/// the kernel reads the list by position, so a live child can be skipped if
+/// a sibling exits during the read. Later polls make up for that, except on
+/// the first walk, made before the child is signalled: a grandchild skipped
+/// there whose parent then dies on SIGTERM is reparented and is not found
+/// again.
 #[cfg(target_os = "linux")]
 fn terminate_tree_gracefully(child: &mut Child) -> Vec<u32> {
     let pid = child.id();
-    let mut targets: Vec<u32> = Vec::new();
-    let mut seen: HashSet<u32> = HashSet::new();
+    let per_task_children = kernel_lists_task_children();
+    // Walk before signalling the child: a wrapper that dies on SIGTERM
+    // reparents its children at once, and then they are no longer below it.
+    // Signal the child before what the walk found (issue #3559): a wrapper
+    // whose running command died first would go on to its next command
+    // (`cmd1; cmd2`) if it ran before its own SIGTERM arrived, and that
+    // command could outlive the wrapper. A child that leaves SIGTERM at its
+    // default action is ended as soon as it next runs, so once it has been
+    // signalled it cannot start another command.
+    let mut targets: Vec<u32> = live_descendants(per_task_children, [pid]);
+    let mut seen: HashSet<u32> = targets.iter().copied().collect();
+    signal(pid, libc::SIGTERM);
+    for target in &targets {
+        signal(*target, libc::SIGTERM);
+    }
     let mut walk_and_signal = |targets: &mut Vec<u32>| {
-        let snapshot = proc_children();
         let roots = std::iter::once(pid).chain(targets.iter().copied());
-        for found in descendants_in(&snapshot, roots) {
+        for found in live_descendants(per_task_children, roots) {
             if seen.insert(found) {
                 signal(found, libc::SIGTERM);
                 targets.push(found);
             }
         }
     };
-    // Walk before signalling the child: a wrapper that dies on SIGTERM
-    // reparents its children at once, and then they are no longer below it.
-    walk_and_signal(&mut targets);
-    signal(pid, libc::SIGTERM);
     let started = Instant::now();
     loop {
         walk_and_signal(&mut targets);
@@ -488,7 +506,8 @@ fn kill_hard(pids: &[u32]) {
 }
 
 /// One snapshot of the live process tree from `/proc`: parent pid to child
-/// pids. Best effort: an unreadable entry is skipped.
+/// pids. Best effort: an unreadable entry is skipped. Used only where the
+/// kernel does not list each task's children.
 ///
 /// Always the real `/proc`, never `procfs::proc_root()` (issue #2042): the
 /// tree it finds is signalled, so a fake tree would leave real descendants
@@ -517,23 +536,71 @@ fn proc_children() -> HashMap<u32, Vec<u32>> {
     children
 }
 
-/// Every process below any of `roots` in a [`proc_children`] snapshot, each
+/// Whether this kernel lists each task's children in
+/// `/proc/<pid>/task/<tid>/children` (`CONFIG_PROC_CHILDREN`). Checked on the
+/// calling thread's own entry, which exists whenever the feature does.
+#[cfg(target_os = "linux")]
+fn kernel_lists_task_children() -> bool {
+    std::path::Path::new("/proc/thread-self/children").exists()
+}
+
+/// Every live process below any of `roots`, each reported once. With
+/// `per_task_children` the walk reads the children files of the tree's own
+/// tasks; otherwise it takes one [`proc_children`] snapshot of the host.
+#[cfg(target_os = "linux")]
+fn live_descendants(per_task_children: bool, roots: impl IntoIterator<Item = u32>) -> Vec<u32> {
+    if per_task_children {
+        descendants_of(roots, |parent| {
+            let mut kids = task_children(parent);
+            kids.retain(|kid| pid_is_live(*kid));
+            kids
+        })
+    } else {
+        let snapshot = proc_children();
+        descendants_of(roots, |parent| {
+            snapshot.get(&parent).cloned().unwrap_or_default()
+        })
+    }
+}
+
+/// The children of every thread of `pid`, from
+/// `/proc/<pid>/task/<tid>/children`. A child stays listed under the thread
+/// that started it, so every thread is read. Best effort: a process that has
+/// gone, or an unreadable entry, adds nothing.
+#[cfg(target_os = "linux")]
+fn task_children(pid: u32) -> Vec<u32> {
+    let mut kids = Vec::new();
+    let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
+        return kids;
+    };
+    for task in tasks.flatten() {
+        let Ok(listed) = std::fs::read_to_string(task.path().join("children")) else {
+            continue;
+        };
+        kids.extend(
+            listed
+                .split_whitespace()
+                .filter_map(|kid| kid.parse::<u32>().ok()),
+        );
+    }
+    kids
+}
+
+/// Every process below any of `roots`, found through `children_of`, each
 /// reported once.
 #[cfg(target_os = "linux")]
-fn descendants_in(
-    children: &HashMap<u32, Vec<u32>>,
+fn descendants_of(
     roots: impl IntoIterator<Item = u32>,
+    mut children_of: impl FnMut(u32) -> Vec<u32>,
 ) -> Vec<u32> {
     let mut found = Vec::new();
     let mut visited = HashSet::new();
     let mut queue: Vec<u32> = roots.into_iter().collect();
     while let Some(parent) = queue.pop() {
-        if let Some(kids) = children.get(&parent) {
-            for kid in kids {
-                if visited.insert(*kid) {
-                    found.push(*kid);
-                    queue.push(*kid);
-                }
+        for kid in children_of(parent) {
+            if visited.insert(kid) {
+                found.push(kid);
+                queue.push(kid);
             }
         }
     }
@@ -905,6 +972,139 @@ mod tests {
             exited,
             "the orphaned `sleep` (pid {grandchild}) must be terminated"
         );
+    }
+
+    /// Issue #1506 through the walk of issue #3559: a wrapper's grandchild
+    /// is stopped after a timeout. The wrapper's child and grandchild are
+    /// forked before the wrapper is executed, so both exist before the
+    /// timeout clock starts. All three ignore SIGTERM and block on a FIFO
+    /// only the test could release, so each is still below the wrapper
+    /// whenever the walk runs and can only be ended by SIGKILL. Each reports
+    /// on a second FIFO if the test ever releases it, and the test reads
+    /// those reports until every process has exited; no step waits on a
+    /// clock.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn run_output_with_timeout_stops_a_wrappers_grandchild() {
+        use crate::test_support::release_fifo::{ReleaseFifo, StandInReports};
+        let temp = tempfile::tempdir().unwrap();
+        let fifo = ReleaseFifo::new(temp.path(), "release");
+        let reports = StandInReports::new(temp.path(), "reports");
+        let mut cmd = std::process::Command::new("/bin/sh");
+        cmd.arg("-c")
+            .arg("exec 3<>\"$1\" 4>\"$2\"; read -r _ <&3; echo released >&4")
+            .arg("sh")
+            .arg(fifo.path())
+            .arg(reports.path());
+        reports.start_tree_below(&mut cmd, &fifo, 2);
+
+        let result = run_output_with_timeout(cmd, Duration::from_millis(50));
+
+        // A failed spawn, including a failed set-up of the tree, carries the
+        // spawn's I/O error; the timeout does not.
+        if let Err(error) = &result {
+            assert!(
+                !error.chain().any(|cause| cause.is::<io::Error>()),
+                "the call failed before it could time out: {error:#}"
+            );
+        }
+        reports.assert_tree_was_stopped(&fifo, 3, "the wrapper, its child or its grandchild");
+        assert!(result.is_err(), "the blocked wrapper must time out");
+    }
+
+    /// Issue #3559: the stop signals a wrapper before the command it is
+    /// running, so the wrapper cannot go on to its next command when that
+    /// one dies. The wrapper runs a subshell and then writes `released`;
+    /// the subshell, which keeps SIGTERM at its default action like the
+    /// wrapper, blocks on a FIFO only the test could release. The test reads
+    /// `ready` from the subshell before it starts the stop, so the subshell
+    /// is in place without any clock, and it calls the stop that a timeout
+    /// runs, [`terminate_timed_out_child`], directly. It then waits for every
+    /// process of the tree to exit (end of file on the reports) and checks
+    /// that the wrapper never wrote. Signalled in the old order, the
+    /// subshell died first and the wrapper wrote whenever the stopping
+    /// thread was descheduled between the two signals.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_stop_signals_a_wrapper_before_the_command_it_runs() {
+        use crate::test_support::release_fifo::{ReleaseFifo, StandInReports};
+        use std::io::BufRead;
+        let temp = tempfile::tempdir().unwrap();
+        let fifo = ReleaseFifo::new(temp.path(), "release");
+        let reports = StandInReports::new(temp.path(), "reports");
+        let mut child = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(concat!(
+                "exec 3<>\"$1\" 4>\"$2\"; ",
+                "( echo started >&4; echo ready; read -r _ <&3; echo released >&4 ); ",
+                "echo released >&4",
+            ))
+            .arg("sh")
+            .arg(fifo.path())
+            .arg(reports.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let _release = fifo.release_on_drop(4);
+        let mut line = String::new();
+        std::io::BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        assert_eq!(line, "ready\n");
+
+        terminate_timed_out_child(&mut child).unwrap();
+
+        reports.assert_tree_was_stopped(&fifo, 2, "the wrapper or the command it was running");
+    }
+
+    /// Issue #3559: the full `/proc` walk, used only where the kernel does
+    /// not list each task's children, finds the same descendants as the
+    /// per-task walk. Every kernel the tests run on lists them, so this is
+    /// the only test that runs the fallback. The innermost process prints a
+    /// line once it exists, so the whole tree is in place when the two walks
+    /// run, and every process is blocked on the FIFO until the test frees it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_proc_walk_fallback_finds_the_same_descendants() {
+        use std::io::BufRead;
+        let temp = tempfile::tempdir().unwrap();
+        let fifo = crate::test_support::release_fifo::ReleaseFifo::new(temp.path(), "release");
+        let mut child = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(concat!(
+                "exec 3<>\"$1\"; ",
+                "( ( echo ready; read -r _ <&3 ) & read -r _ <&3 ) & ",
+                "read -r _ <&3",
+            ))
+            .arg("sh")
+            .arg(fifo.path())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Frees the tree when dropped, also if an assertion below panics.
+        let release = fifo.release_on_drop(3);
+        let mut line = String::new();
+        std::io::BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        assert_eq!(line, "ready\n");
+
+        let root = child.id();
+        let mut per_task = live_descendants(true, [root]);
+        let mut fallback = live_descendants(false, [root]);
+        per_task.sort_unstable();
+        fallback.sort_unstable();
+
+        drop(release);
+        child.wait().unwrap();
+
+        assert_eq!(
+            per_task.len(),
+            2,
+            "the subshell and its child: {per_task:?}"
+        );
+        assert_eq!(fallback, per_task);
     }
 
     /// A tree that ignores SIGTERM is still gone after the grace period.
