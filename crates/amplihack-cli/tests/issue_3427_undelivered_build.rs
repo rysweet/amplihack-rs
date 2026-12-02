@@ -7,6 +7,9 @@
 //! child environment is cleared, so `AMPLIHACK_HOME` and `CODEX_HOME` reach
 //! it only as the harness sets them (its own bundle copy, and none).
 //!
+//! The `smart_orchestrator_*` tests run smart-orchestrator whole, the route
+//! the #3427 incident took; the others run default-workflow directly.
+//!
 //! Results are read from the run's end record (`run.json`), the final log
 //! pointer line, the build report's fields, the exit status and git, never
 //! from message wording. Nothing sleeps, polls or times out.
@@ -147,7 +150,10 @@ fn paths(v: &Value) -> Vec<String> {
     p
 }
 
-fn assert_failed(e: &Ended) {
+/// The run's end status, as its reader sees it: the exit status, the end
+/// record (`run.json`) and the final log pointer all say failure, with a
+/// reason and the record of the work the build left.
+fn assert_ended_failed(e: &Ended) {
     assert!(!e.out.status.success(), "{}", describe(&e.out));
     assert_eq!(e.report["outcome"], "failure", "{}", e.report);
     assert!(
@@ -168,6 +174,12 @@ fn assert_failed(e: &Ended) {
         "{}",
         e.pointer
     );
+}
+
+/// [`assert_ended_failed`], and the build report (a top-level step of
+/// default-workflow) says the build delivered nothing.
+fn assert_failed(e: &Ended) {
+    assert_ended_failed(e);
     assert_eq!(
         e.build_report["delivered"],
         json!(false),
@@ -176,12 +188,20 @@ fn assert_failed(e: &Ended) {
     );
 }
 
-fn assert_succeeded(e: &Ended) {
+/// The run's end status says success, with no reason and no record of
+/// undelivered work.
+fn assert_ended_successful(e: &Ended) {
     assert!(e.out.status.success(), "{}", describe(&e.out));
     assert_eq!(e.report["outcome"], "success", "{}", e.report);
     assert!(e.report.get("undelivered").is_none(), "{}", e.report);
     assert!(e.report.get("reason").is_none(), "{}", e.report);
     assert_eq!(e.pointer["status"], "success", "{}", e.pointer);
+}
+
+/// [`assert_ended_successful`], and the build report (a top-level step of
+/// default-workflow) says the build delivered.
+fn assert_succeeded(e: &Ended) {
+    assert_ended_successful(e);
     assert_eq!(
         e.build_report["delivered"],
         json!(true),
@@ -317,7 +337,10 @@ fn a_delivered_pull_request_ends_the_run_successful_whatever_the_summary_says() 
     let h = prepare(ORIGIN);
     h.policy(POLICY);
     // Every agent step other than a turn's answers that the goal was not
-    // achieved; the rule reads the build's record, not these words.
+    // achieved. default-workflow has no summary step after its build loop,
+    // so this shows only that those answers do not fail a delivered build;
+    // the smart-orchestrator test below shows that a summary answering
+    // NOT_ACHIEVED is not read.
     h.default_reply(&json!({"status": "NOT_ACHIEVED", "summary": "NOT_ACHIEVED"}));
     let e = build(h, "default-workflow", &[]);
     assert_succeeded(&e);
@@ -336,4 +359,150 @@ fn an_allowed_no_op_that_changed_nothing_ends_the_run_successful() {
         "{:?}",
         e.h.calls()
     );
+}
+
+// ── smart-orchestrator, the route the #3427 incident took ────────────────
+//
+// smart-orchestrator runs the build two recipe calls down:
+// smart-execute-routing -> execute-single-round-1-development ->
+// default-workflow. The build report (`workflow_result`) has to come back up
+// through both before the rule can read it in the top-level context, and
+// smart-reflect-loop and smart-validate-summarize run after it. These tests
+// run that whole path. The build report is a step of the nested
+// default-workflow, so it is not among the top-level step results; the
+// tests read the end status and the build's own records instead.
+
+/// What every agent step other than a turn's answers: a one-workstream
+/// development task for default-workflow, and a goal that was not achieved.
+/// The same reply reaches classify-and-decompose, the reflection steps and
+/// `summarize`.
+fn smart_reply() -> Value {
+    json!({
+        "task_type": "Development",
+        "goal": "Build the widget.",
+        "workstreams": [{"name": "widget", "description": "Build the widget.", "recipe": "default-workflow"}],
+        "recommended_workflow": "default-workflow",
+        "workflow_reason": "A change on an existing branch.",
+        "no_merge": false,
+        "goal_status": "NOT_ACHIEVED",
+        "status": "NOT_ACHIEVED",
+        "summary": "NOT_ACHIEVED"
+    })
+}
+
+/// Prepares a harness for smart-orchestrator. Its pre-flight requires
+/// `recipe-runner-rs` on PATH, and the harness's PATH holds only its own
+/// `bin`, so the pinned runner the harness already uses is linked there.
+fn prepare_smart() -> Harness {
+    let h = prepare(ORIGIN);
+    std::os::unix::fs::symlink(
+        crate::issue_2539_step_recovery_fixture::real_runner(),
+        h.bin.join("recipe-runner-rs"),
+    )
+    .unwrap();
+    h.default_reply(&smart_reply());
+    h
+}
+
+/// The status the runner recorded for `step` inside the sub-recipe whose
+/// top-level step is `parent`, from that step's output (one
+/// `[status] step-id (duration)` line per step).
+fn nested_status(e: &Ended, parent: &str, step: &str) -> Option<String> {
+    let result: Value = serde_json::from_slice(&e.out.stdout).ok()?;
+    let output = result["step_results"]
+        .as_array()?
+        .iter()
+        .find(|s| s["step_id"] == parent)?["output"]
+        .as_str()?
+        .to_owned();
+    output.lines().find_map(|l| {
+        let (status, rest) = l.trim().strip_prefix('[')?.split_once("] ")?;
+        (rest.split_whitespace().next()? == step).then(|| status.to_owned())
+    })
+}
+
+/// The build loop's state folders this run made.
+fn build_states(e: &Ended) -> Vec<PathBuf> {
+    let runs = e.h.base.join("work").join("runs");
+    let mut found = Vec::new();
+    for run in fs::read_dir(&runs).into_iter().flatten().flatten() {
+        let goal = run.path().join("build-goal");
+        for d in fs::read_dir(&goal).into_iter().flatten().flatten() {
+            if d.file_name().to_string_lossy().starts_with("build.") {
+                found.push(d.path());
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn smart_orchestrator_with_every_turn_failing_on_an_environmental_fault_ends_failed_with_the_class()
+{
+    let h = prepare_smart();
+    h.policy(ALWAYS_ENVIRONMENTAL);
+    let e = build(h, "smart-orchestrator", &[]);
+    // The build ran as smart-orchestrator's nested default-workflow.
+    assert_eq!(
+        nested_status(
+            &e,
+            "smart-execute-routing",
+            "execute-single-round-1-development"
+        )
+        .as_deref(),
+        Some("completed"),
+        "{}",
+        describe(&e.out)
+    );
+    // The final status, the end record and the log pointer of the
+    // top-level smart-orchestrator run all say failure.
+    assert_ended_failed(&e);
+    assert_eq!(
+        e.pointer["recipe_name"], "smart-orchestrator",
+        "{}",
+        e.pointer
+    );
+    assert_eq!(e.report["recipe"], "smart-orchestrator", "{}", e.report);
+    assert_eq!(e.pointer["reason"], e.report["reason"], "{}", e.pointer);
+    let last = &e.report["undelivered"]["last_turn"];
+    assert_eq!(e.report["undelivered"]["end"], "handoff", "{}", e.report);
+    assert_eq!(last["class"], "environmental", "{}", e.report);
+    assert_eq!(last["retryable"], json!(false), "{}", e.report);
+    assert!(
+        last["detail"].as_str().is_some_and(|d| !d.is_empty()),
+        "{last}"
+    );
+    assert!(
+        !e.h.calls().iter().any(|c| c.starts_with("pr create")),
+        "{:?}",
+        e.h.calls()
+    );
+}
+
+#[test]
+fn smart_orchestrator_with_a_delivered_pull_request_ends_successful_though_the_summary_says_not_achieved()
+ {
+    let h = prepare_smart();
+    h.policy(POLICY);
+    let e = build(h, "smart-orchestrator", &[]);
+    // The summary step ran after the build and answered NOT_ACHIEVED
+    // (smart_reply); the rule reads the build's record, not that answer.
+    assert_eq!(
+        nested_status(&e, "smart-validate-summarize", "summarize").as_deref(),
+        Some("completed"),
+        "{}",
+        describe(&e.out)
+    );
+    assert_ended_successful(&e);
+    assert_eq!(
+        e.pointer["recipe_name"], "smart-orchestrator",
+        "{}",
+        e.pointer
+    );
+    // The build opened its pull request, and its own record holds it.
+    let states = build_states(&e);
+    assert_eq!(states.len(), 1, "{states:?}");
+    let pr: Value =
+        serde_json::from_str(&fs::read_to_string(states[0].join("pr.json")).unwrap()).unwrap();
+    assert_eq!(pr["number"].to_string().trim_matches('"'), "7", "{pr}");
 }

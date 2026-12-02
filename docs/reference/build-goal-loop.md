@@ -563,6 +563,13 @@ the run's final context. It never reads the summary's or a step's words.
 | `null` | Unchanged outcome and exit code. The final log pointer and `run.json` still carry `reason`, which begins `delivery could not be confirmed` and quotes the report's `errors`, and `run.json` carries `undelivered`, so a success whose delivery was not shown can be told apart from one that was. A `WARNING` line goes to stderr |
 | `true`, absent, or no `workflow_result` at all | Unchanged, with no `reason` or `undelivered` |
 
+A reader of the end status, such as a queue, must read `reason` as well as
+`outcome` or `status`. A run whose pull request lookup failed at report time
+(`delivered` `null`) keeps `outcome` `success` while its worktree may hold
+staged or unpushed work; only `reason`, which then begins `delivery could not
+be confirmed`, and `undelivered` show it. Whether such a run should end as
+failed is tracked in #3588.
+
 `reason` is one line built from the record: the loop's end, the last turn's
 outcome, class, retryable flag and detail, the branch, and the number of
 unpushed commits and of staged, unstaged and untracked files. `undelivered`
@@ -586,7 +593,18 @@ back into its caller's. That holds on the single-workstream route: a task
 the orchestrator does not split, or any task with `force_single_workstream`
 set to `true`. The parallel-workstream route does not pass each workstream's
 `workflow_result` up, so a build split into workstreams is not covered by
-this rule; set `force_single_workstream` to `true` where it must be.
+this rule: such a build that delivers nothing still ends with `success`. Set
+`force_single_workstream` to `true` where the rule must hold. The parallel
+route is tracked in #3588.
+
+The single-workstream route is tested end to end in
+`crates/amplihack-cli/tests/issue_3427_undelivered_build.rs`. The
+`smart_orchestrator_*` tests run smart-orchestrator whole, through
+smart-execute-routing, the nested default-workflow, smart-reflect-loop and
+smart-validate-summarize: a build whose every turn fails on an environmental
+fault ends with `failure` and the class in the top-level run's final log
+pointer and `run.json`, and a build that delivered its pull request ends with
+`success` although the `summarize` step answered `NOT_ACHIEVED`.
 
 ### Callers that run default-workflow as their own process
 
