@@ -520,6 +520,12 @@ _gh_header() {
     }' "$1"
 }
 
+# A declined read waits here when it has no future retry deadline. A
+# secondary decline (requests remaining in its headers) without Retry-After
+# waits here. A primary decline waits here when neither its headers nor the
+# rate-limit lookup give a future reset. When its header reset is not after
+# the time of the answer, the window has ended, and a lookup with requests
+# remaining first allows one immediate re-read per read.
 # The reading can supply gh_rate_limit_guidance to wait for a new entry.
 # A CI wait is already under guidance wait. With no deadline, block until
 # the enclosing guidance wake or a cancellation interrupts the shell.
@@ -535,7 +541,8 @@ _gh_goal_wait_for_guidance() {
 
 _gh_goal_wait_for_reset() {
   local resource="$1" headers="$2" reported_at="$3"
-  local retry remaining reset deadline=0 rc=0 now
+  local retry remaining reset deadline=0 rc=0 now window_ended=false
+  local lookup_remaining lookup_reset
   retry="$(_gh_header "$headers" retry-after)"
   remaining="$(_gh_header "$headers" x-ratelimit-remaining)"
   reset="$(_gh_header "$headers" x-ratelimit-reset)"
@@ -554,10 +561,37 @@ _gh_goal_wait_for_reset() {
     fi
   elif [ "$remaining" != 0 ]; then
     reset=""
+  elif [ "$((10#$reset))" -le "$reported_at" ]; then
+    window_ended=true
   fi
   if [[ "$reset" =~ ^[0-9]{1,12}$ ]]; then deadline=$((10#$reset)); fi
   if [[ "$retry" =~ ^[0-9]{1,9}$ ]] && [ "$((reported_at + 10#$retry))" -gt "$deadline" ]; then
     deadline=$((reported_at + 10#$retry))
+  fi
+  # A header reset at or before the time of the answer means the limit window
+  # has ended. The lookup shows the new window: read again at once when it has
+  # requests remaining, or wait until its reset when it has none. GH_READ_REREAD
+  # belongs to the calling gh_goal_read and allows one immediate re-read per read.
+  if [ "$deadline" -le "$reported_at" ] && [ "$window_ended" = true ]; then
+    lookup_remaining=""
+    lookup_reset=""
+    if [ "$rc" -eq 0 ]; then
+      lookup_remaining="$(jq -r --arg resource "$resource" '.resources[$resource].remaining | numbers' "$GH_READ_DIR/rate-limit.json" 2>/dev/null)" || lookup_remaining=""
+      lookup_reset="$(jq -r --arg resource "$resource" '.resources[$resource].reset | numbers' "$GH_READ_DIR/rate-limit.json" 2>/dev/null)" || lookup_reset=""
+    else
+      printf 'WARNING: GitHub rate-limit lookup failed: %s\n' "$(gh_safe_stderr "$GH_READ_DIR/rate-limit.err")" >&2
+    fi
+    now="$(date +%s)" || return 1
+    if [[ "$lookup_remaining" =~ ^[0-9]{1,12}$ ]] && [ "$((10#$lookup_remaining))" -gt 0 ] &&
+      [ "${GH_READ_REREAD:-}" = allowed ]; then
+      GH_READ_REREAD=used
+      printf 'GitHub declined a %s read after its rate-limit window ended. The new window has requests remaining. Reading again.\n' "$resource" >&2
+      return 0
+    fi
+    if [ "$lookup_remaining" = 0 ] && [[ "$lookup_reset" =~ ^[0-9]{1,12}$ ]] &&
+      [ "$((10#$lookup_reset))" -gt "$now" ]; then
+      deadline=$((10#$lookup_reset))
+    fi
   fi
   if [ "$deadline" -le "$reported_at" ]; then
     printf 'GitHub declined a %s read and supplied no future retry deadline. The read is pending.\n' "$resource" >&2
@@ -603,6 +637,8 @@ _gh_goal_trace_response() {
 # GH_READ_RETRIED lets callers invalidate evidence across a retry.
 gh_goal_read() {
   local resource="$1" header_mode="$2" rc headers diagnostic reported_at
+  # _gh_goal_wait_for_reset may use this once, after a limit window ended.
+  local GH_READ_REREAD=allowed
   shift 2
   local raw="$GH_READ_DIR/gh.raw" err="$GH_READ_DIR/gh.err"
   local -a command=(gh "$@")
