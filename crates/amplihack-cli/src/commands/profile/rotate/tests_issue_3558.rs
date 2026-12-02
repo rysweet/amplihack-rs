@@ -249,10 +249,13 @@ fn a_plan_login_below_session_at_is_chosen_and_nothing_is_named() {
 }
 
 #[test]
-fn a_passed_reset_on_the_live_login_holds_the_credit_move_and_is_not_named() {
+fn a_passed_reset_on_the_live_login_keeps_the_plan_decision_and_is_not_named() {
+    // The live login is not read again by this step, so its passed reset
+    // stops the credit move and the plan decision stands, as before.
     let mut c = Case::issue(0, 5 * HOUR);
     c.live = probe((100.0, NOW - 4 * MINUTE), (63.0, NOW + 3 * DAY));
     let v = c.verdict();
+    assert_eq!(v.decision, c.plan_decision());
     assert_ne!(v.decision, overflow_in("credit"));
     assert!(v.passed.is_empty());
 }

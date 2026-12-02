@@ -377,7 +377,7 @@ fn a_credit_login_the_live_login_may_not_cross_to_leaves_the_near_move_as_it_is(
     assert_ne!(tag(&f).as_deref(), Some("in"), "{log}");
 }
 
-// --- Review round: the API key, a model's week, a stop and the time limit ------------
+// --- The API key, a model's week, a stop and the time limit ---------------------------
 
 thread_local! {
     /// The decision the cycle's measurement returned, before the re-read.

@@ -171,9 +171,15 @@ pub(super) fn passed(
         let Some(i) = probes.iter().position(|(n, _)| n == &to) else {
             continue;
         };
-        let left = budget.saturating_sub(spent());
-        if left.is_zero() || ctx.stopping() {
+        if ctx.stopping() {
             break;
+        }
+        let left = budget.saturating_sub(spent());
+        if left.is_zero() {
+            // The time limit is spent: unknown for this cycle, with the line
+            // a target the confirmation could not read for time is given.
+            m.fresh_lines.push(fresh_msg::time_limit(&to));
+            continue;
         }
         let mut lines = std::mem::take(&mut m.fresh_lines);
         let (p, label) = read(ctx, &to, left);
