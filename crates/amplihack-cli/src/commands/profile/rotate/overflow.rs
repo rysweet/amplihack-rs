@@ -22,9 +22,8 @@
 //! - Off overflow as soon as a plan login is room, the first of the one
 //!   ranking, ignoring `--hold` and both margins (P2); onto a login at or
 //!   above `--session-at` only off the API key or a blocked credit login.
-//! - A `profile switch` pin (`rotate::pin`, #1691) wins over every rule
-//!   here: the cycle stops on it before measuring, so this function never
-//!   runs while one is in force (`tests_pin_overflow`).
+//! - A `profile switch` pin (`rotate::pin`, #1691) wins over every rule here:
+//!   the cycle stops on it before measuring, so none runs (`tests_pin_overflow`).
 //! - A spend-limit reading on an overflow profile blocks it, once per block.
 //!   Issue #3504: so does a full session window on the live credit login
 //!   while no plan login is room; it then moves as any blocked one does.
@@ -380,13 +379,15 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
     }
     if i.live_name.is_some_and(blocked) {
         // The live overflow cannot spend and no plan login is room: the next
-        // per-token profile by tier if the wait still holds, else `last`.
+        // per-token tier if the wait holds, else `last`, else (#3568) the
+        // plan login that regains first.
         if gate.far(earliest, i.now)
             && let Some(to) = next_paid(near_out.is_some())
         {
             return verdict(swap(to, Reason::OverflowIn), Some(Tag::In), earliest);
         }
-        return last(no_move(Decision::Alert, earliest));
+        let off = near::way_off_blocked(s, &targets);
+        return off.map_or_else(|| no_move(Decision::Alert, earliest), out);
     }
     // A failed live probe: the failed-probe rules with plan candidates as
     // the only targets (`damp` then applies); otherwise stay on overflow.

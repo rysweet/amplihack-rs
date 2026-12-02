@@ -1843,6 +1843,9 @@ enum Ended {
 struct Attempt {
     ended: Ended,
     output: Option<Raw>,
+    /// Issue #3568: the process exited with status 0. Read only by the
+    /// accepted-call check ([`call_accepted`]); the probes ignore it.
+    success: bool,
 }
 
 /// Runs `cmd` until it exits or `deadline` passes, reading up to 64 KiB of
@@ -1881,6 +1884,7 @@ fn run_attempt(mut cmd: Command, input: Option<&[u8]>, deadline: Instant) -> Att
     let failed = |reason, output| Attempt {
         ended: Ended::Failed(reason),
         output,
+        success: false,
     };
     let Ok(mut child) = cmd.spawn() else {
         return failed(ErrorReason::StartFailed, None);
@@ -1913,6 +1917,7 @@ fn run_attempt(mut cmd: Command, input: Option<&[u8]>, deadline: Instant) -> Att
         }
     }
 
+    let success;
     loop {
         let ended = match exited(&mut child) {
             Ok(true) => {
@@ -1920,7 +1925,7 @@ fn run_attempt(mut cmd: Command, input: Option<&[u8]>, deadline: Instant) -> Att
                 // cannot have been reused: anything it left in its group
                 // goes too, then it is reaped.
                 kill_group(&child);
-                let _ = child.wait();
+                success = child.wait().is_ok_and(|s| s.success());
                 break;
             }
             Ok(false) if PROBE_CANCEL.load(Ordering::Relaxed) => Ended::Cancelled,
@@ -1935,6 +1940,7 @@ fn run_attempt(mut cmd: Command, input: Option<&[u8]>, deadline: Instant) -> Att
         return Attempt {
             ended,
             output: output(&out, &err),
+            success: false,
         };
     }
     let exited = Instant::now();
@@ -1950,7 +1956,70 @@ fn run_attempt(mut cmd: Command, input: Option<&[u8]>, deadline: Instant) -> Att
     Attempt {
         ended,
         output: output(&out, &err),
+        success,
     }
+}
+
+/// Issue #3568: the prompt of the accepted-call check, fixed and one word
+/// long in its answer.
+const CALL_CHECK_PROMPT: &str = "Reply with the single word ok.";
+
+/// Issue #3568: whether one short call under `name`'s login, against
+/// `~/.claude` when `live`, is accepted: `claude -p` with a fixed prompt,
+/// one turn, no tools and no session log, through the probe's own spawn
+/// ([`probe_sandbox::wrap`], [`attempt`]) and within `timeout`. No `--model`
+/// is passed, so the call uses the model the login's sessions use.
+///
+/// Accepted ([`accepted`]): a clean exit with status 0 and an answer that
+/// is not a limit message. A limit message, an error, a refused profile
+/// directory, a missing `claude`, a start failure and the deadline are all
+/// not accepted. Never retried.
+pub(super) fn call_accepted(
+    store: &ProfileStore,
+    name: &ProfileName,
+    live: bool,
+    timeout: Duration,
+) -> bool {
+    let Ok(binary) = run::resolve_claude_binary() else {
+        return false;
+    };
+    let build = if live {
+        run::build_default_dir_command
+    } else {
+        run::build_profile_command
+    };
+    let args = [
+        "-p",
+        CALL_CHECK_PROMPT,
+        "--max-turns",
+        "1",
+        "--tools",
+        "",
+        NO_PERSIST,
+    ];
+    let args = args.map(String::from);
+    let Ok(cmd) = build(&binary, store, name, &args) else {
+        return false;
+    };
+    let home = home_dir().unwrap_or_default();
+    let (cmd, fallback) = probe_sandbox::wrap(cmd, probe_sandbox::detected(), &home);
+    if let Some(f) = fallback {
+        probe_sandbox::NOTICE.note(f);
+    }
+    accepted(&attempt(cmd, None, Instant::now() + timeout), now_secs())
+}
+
+/// Issue #3568: whether a run of the accepted-call check shows the call
+/// accepted: it exited cleanly with status 0, its answer is not empty, and
+/// its output holds no limit message (`limit_patterns::limit_message`).
+fn accepted(a: &Attempt, now: i64) -> bool {
+    use crate::commands::recipe::run::limit_patterns::limit_message;
+    let Some(o) = a.output.as_ref().filter(|_| a.success) else {
+        return false;
+    };
+    matches!(a.ended, Ended::Exited)
+        && !o.stdout.trim().is_empty()
+        && limit_message(o.stderr.as_bytes(), o.stdout.as_bytes(), now).is_none()
 }
 
 /// Kills the child's process group, then kills and reaps the child. These
@@ -2732,3 +2801,7 @@ fn persist<'a>(
         eprintln!("{m}");
     }
 }
+
+#[cfg(test)]
+#[path = "tests_call_check.rs"]
+mod tests_call_check;

@@ -318,13 +318,15 @@ pub(in crate::commands::profile::rotate) fn readings<'a>(
 /// The ledger a cycle saves, loaded under the lock at `t`, with every block
 /// that the readings the cycle acts on (`probed`, measured from
 /// `measured_at`, the live login's being `snap`'s) show has reset ended and
-/// pruned, and one log line for each. `true` when one was ended, so the
+/// pruned, with each block whose login's call `accepted` records (issue
+/// #3568), and one log line for each. `true` when one was ended, so the
 /// cycle saves the ledger before any swap.
 pub(in crate::commands::profile::rotate) fn lift_locked(
     ctx: &Ctx,
     out: &mut Sink,
     snap: &Snap,
     probed: Option<&Probes>,
+    accepted: &BTreeMap<ProfileName, i64>,
     measured_at: i64,
     t: i64,
 ) -> Result<(RotateLedger, bool), ProfileError> {
@@ -356,7 +358,12 @@ pub(in crate::commands::profile::rotate) fn lift_locked(
     for name in &plan {
         out.emit(t, &msg::block_room_seen(name));
     }
-    if ended.is_empty() && contra.is_empty() && plan.is_empty() {
+    // Issue #3568: a step's block on a credit login whose call was accepted.
+    let call = super::call_check::lift_accepted(&mut l.overflow_blocked, accepted, &credit, t);
+    for name in &call {
+        out.emit(t, &msg::block_call_accepted(name));
+    }
+    if ended.is_empty() && contra.is_empty() && plan.is_empty() && call.is_empty() {
         return Ok((l, false));
     }
     prune_blocks(&mut l, t);

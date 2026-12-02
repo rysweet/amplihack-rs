@@ -13,6 +13,7 @@ use super::super::decide::target_seen::{self, Extra, reading_used, stored_full};
 use super::super::decide::{Decision, Measured, Probed, Reading, Reason, needs_swap};
 use super::super::key_check;
 use super::super::overflow::{OverflowInput, Tag};
+use super::super::spend_blocks::call_check::lift_accepted;
 use super::super::spend_blocks::kind_label;
 use super::super::spend_blocks::window_reset::{
     credit_logins, lift, lift_contradicted, lift_plan, readings,
@@ -76,6 +77,8 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         // Issue #3537: a step's block on a plan login with room in both.
         let read = readings(live, &probe, &probes);
         lift_plan(&mut l.overflow_blocked, read, &credit, measured_at, t);
+        // Issue #3568: a step's block on a credit login whose call was accepted.
+        lift_accepted(&mut l.overflow_blocked, &extra.accepted, &credit, t);
     }
     // Issue #3181: a measured reading below the highest one taken in its
     // window is decided on at that highest figure; the probes stay as read.

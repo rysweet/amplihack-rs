@@ -19,6 +19,12 @@
 //!   credit login can take the work, and the way off the API key when no
 //!   credit login is usable: it still beats an ALERT, and it costs nothing.
 //!
+//! - Issue #3568: off a credit login that cannot spend, when no plan login is
+//!   eligible at all and no credit login can take the work, the move is to
+//!   the plan login that regains capacity first ([`first_to_regain`]). A
+//!   login that declines every call is no better than one that regains
+//!   capacity at a known time. With no known regain time, the ALERT stays.
+//!
 //! The rule reads the readings the decision already has and the settings;
 //! it reads no clock and does no I/O.
 
@@ -73,6 +79,28 @@ pub(super) fn last_way_off(s: &Settings, targets: &[Measured]) -> Option<Decisio
         .first()
         .map(|(to, _)| Decision::Swap {
             to: (*to).clone(),
+            reason: Reason::OverflowOut,
+        })
+}
+
+/// Issue #3568: the way off a credit login that cannot spend when no credit
+/// login can take the work: [`last_way_off`], else [`first_to_regain`].
+pub(super) fn way_off_blocked(s: &Settings, targets: &[Measured]) -> Option<Decision> {
+    last_way_off(s, targets).or_else(|| first_to_regain(s, targets))
+}
+
+/// Issue #3568: the way off a credit login that cannot spend when
+/// [`last_way_off`] finds no eligible plan login: the plan login of `targets`
+/// that regains capacity first (`capacity::regains`). Logins with no known
+/// regain time, a blocked one included, are left out, and a tie goes to the
+/// first in `targets`. `None` when no regain time is known.
+pub(super) fn first_to_regain(s: &Settings, targets: &[Measured]) -> Option<Decision> {
+    targets
+        .iter()
+        .filter_map(|c| super::capacity::regains(s, &c.reading, &c.windows).map(|t| (t, c)))
+        .min_by_key(|(t, _)| *t)
+        .map(|(_, c)| Decision::Swap {
+            to: c.name.clone(),
             reason: Reason::OverflowOut,
         })
 }

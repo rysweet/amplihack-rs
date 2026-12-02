@@ -117,6 +117,9 @@ pub(in crate::commands::profile::rotate) fn stub(
     let kept = |n: &ProfileName| ctx.stored.kept(n);
     let s = &ctx.settings;
     extra.full = super::stored_full::for_cycle(root, s, &probes, &overflow, live, kept, at);
+    // Issue #3568: the accepted calls, by the context's check.
+    extra.accepted =
+        crate::commands::profile::rotate::spend_blocks::call_check::for_cycle(ctx, snap);
     decide_with(
         ctx,
         snap,

@@ -18,10 +18,11 @@
 //! The watch loop wakes for a new hand-off (`daemon::wake`), so a rotator
 //! that is waiting applies it at once.
 //!
-//! Issue #3537: a hand-off for a credit login is removed with one line and
+//! Issue #3537: a hand-off for a credit login that the ledger does not
+//! record as live when the hand-off is applied is removed with one line and
 //! never applied, by the rule the step itself follows
-//! (`credit::is_credit_login`), so a hand-off written by an earlier binary
-//! cannot store such a block either.
+//! (`credit::is_credit_login`, `credit::is_live`). Issue #3568: a hand-off
+//! for the live credit login is applied as any other.
 //!
 //! A file is removed only once its outcome is settled: after the ledger
 //! that holds its block is saved, or once it is dropped. A rotator that
@@ -32,7 +33,7 @@
 
 use super::super::ledger::{RotateLedger, RotateState, trusted};
 use super::super::log::{Sink, msg};
-use super::credit::credit_logins;
+use super::credit::{credit_logins, is_live};
 use super::{ALREADY_PASSED, apply, bounded};
 use crate::commands::profile::auto_switch::kit::{
     ensure_private_dir, read_bounded_nofollow, write_private_atomic,
@@ -150,7 +151,7 @@ pub fn apply_pending(rs: &RotateState, now: i64, out: &mut Sink) {
                 remove(rs, &name);
                 out.emit(now, msg::HANDOFF_REMOVED);
             }
-            Some((_, login, kind)) if credit.contains(&login) => {
+            Some((_, login, kind)) if credit.contains(&login) && !is_live(&l, login.as_str()) => {
                 remove(rs, &name);
                 out.emit(now, &msg::step_limit_on_credit_login(&login, kind));
             }
