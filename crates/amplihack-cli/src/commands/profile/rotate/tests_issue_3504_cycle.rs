@@ -2,7 +2,8 @@
 //! whose session window is full, is blocked in the rotate ledger, and the
 //! same cycle follows the rule for a blocked live overflow login: the next
 //! overflow tier when the earliest plan reset is beyond `--overflow-wait`,
-//! otherwise the ALERT.
+//! otherwise an eligible plan login or, issue #3568, the plan login that
+//! regains capacity first.
 //!
 //! The real `run_cycle` runs on the #1804 cycle fixture: a private HOME and
 //! profile root under the test's temporary folder. The invented credit
@@ -27,14 +28,14 @@ use crate::commands::profile::auto_switch::kit::now;
 use std::sync::Mutex;
 
 /// Tier 1 of the overflow order.
-const TIER1: &str = "first-credits";
+pub(super) const TIER1: &str = "first-credits";
 /// When the plan login and tier 1's windows reset, from the cycle's start.
-const RESET_IN: i64 = 4 * 3600;
+pub(super) const RESET_IN: i64 = 4 * 3600;
 
 /// The decision of the test that records it, so that it can assert a stay.
 static STAY_DECISION: Mutex<Option<Decision>> = Mutex::new(None);
 
-fn probed(reading: Reading, session: f64, week: f64) -> Probed {
+pub(super) fn probed(reading: Reading, session: f64, week: f64) -> Probed {
     let reset = Some(now() + RESET_IN);
     Probed {
         reading,
@@ -122,7 +123,7 @@ fn tier1_below_kept(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError>
 
 /// The fixture with tier 1 added, marked as `overflow`, and made live by the
 /// real swap off the plan login.
-fn tier1_live(overflow: &str) -> (Fx, Ctx) {
+pub(super) fn tier1_live(overflow: &str) -> (Fx, Ctx) {
     let f = fx_credits();
     f.store.add(&n(TIER1)).unwrap();
     let account = serde_json::json!({"oauthAccount": {
@@ -156,12 +157,20 @@ fn run(f: &Fx, c: &mut Ctx, measure: MeasureFn) -> (CycleOutcome, Vec<String>) {
     (got, f.logged())
 }
 
+/// Dates the swap onto tier 1 ten minutes before the cycle, so a target read
+/// in the cycle is later than the swap whatever second the test runs in.
+pub(super) fn swapped_earlier(f: &Fx) {
+    let mut l = f.rs.load_ledger().unwrap().unwrap();
+    l.swapped_at = Some(now() - 600);
+    f.rs.save_ledger(&l).unwrap();
+}
+
 /// The end of the block `profile overflow list` shows on `name`, if any.
-fn listed(f: &Fx, name: &str) -> Option<i64> {
+pub(super) fn listed(f: &Fx, name: &str) -> Option<i64> {
     overflow_blocks(&f.root, now()).unwrap().get(name).copied()
 }
 
-fn live_login(f: &Fx, name: &str) -> Option<u64> {
+pub(super) fn live_login(f: &Fx, name: &str) -> Option<u64> {
     ino_at(&f.root.join(name).join(CREDS))
 }
 
@@ -199,14 +208,20 @@ fn a_credit_login_with_a_full_session_window_moves_to_tier_2_within_one_cycle() 
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_credit_login_with_a_full_session_window_and_no_other_tier_raises_the_alert() {
+fn a_credit_login_with_a_full_session_window_and_no_other_tier_moves_to_the_plan_login_that_regains_first()
+ {
     // Only tier 1 is marked: `team-credits` is a plan login, out of room,
-    // and the API key is not marked.
+    // and the API key is not marked. Issue #3568: with no eligible plan
+    // login, the blocked credit login is left for the plan login that
+    // regains capacity first; both reset together, so the first one, `work`.
     let (f, mut c) = tier1_live(&format!("{TIER1}:1"));
-    let tier1 = f.home_login();
+    let work = live_login(&f, WORK);
+    // The freshness gate reads the target again, and finds it as measured.
+    c.reread = Some(|_, _, _| (plan_out(), None));
+    swapped_earlier(&f);
     let (got, log) = run(&f, &mut c, tier1_full_alone);
-    assert_eq!(got, CycleOutcome::Alerted, "{log:?}");
-    assert_eq!(f.home_login(), tier1, "tier 1 stays live: {log:?}");
+    assert_eq!(got, CycleOutcome::Swapped, "{log:?}");
+    assert_eq!(f.home_login(), work, "the plan login is live: {log:?}");
     assert!(listed(&f, TIER1).is_some(), "tier 1 is listed as blocked");
 }
 

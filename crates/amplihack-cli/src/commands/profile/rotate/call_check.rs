@@ -1,0 +1,103 @@
+//! Issue #3568: the accepted-call check, which ends a step's block on a
+//! credit login before its stated reset once a call on that login is
+//! accepted.
+//!
+//! A step's usage-limit message on the live credit login blocks it until the
+//! reset the message stated (`step_block`), which for a weekly limit can be
+//! days away. The cycle's probe of a credit login reads its windows and its
+//! spend state only: it cannot tell a login that accepts calls from one that
+//! declines every call, so it cannot end such a block early. A short-lived
+//! notice would then keep a usable credit login out until the stated reset.
+//!
+//! So, once a cycle, while measuring and without the lock, the cycle makes
+//! one short call on each credit login that has a standing block a step
+//! wrote ([`for_cycle`]). A call that is accepted ends that block
+//! ([`lift_accepted`]); anything else (a limit message, an error, a start
+//! failure or the deadline) leaves it standing. No timer, interval or retry
+//! is added: the check runs inside the cycle the rotator already runs, at
+//! most once per login and cycle, and only while such a block stands. A
+//! read-only cycle (`--dry-run`) makes no call.
+//!
+//! The call is made by [`check`] (`usage_cmd::call_accepted`), one
+//! `claude -p` run with a fixed one-word prompt under that login, through
+//! the probe's own spawn and deadline. A declined call is not expected to
+//! be billed; an accepted one is billed once, a few tokens, and ends the
+//! block, so no further call is made. Cycles that events start each make
+//! their own call while the block stands. Tests install a stub
+//! (`Ctx::call_check`).
+//!
+//! The decision ends the block on the ledger it loads
+//! (`observe::decide_with`), and the cycle ends it again under the lock on
+//! the ledger it saves, with one log line (`window_reset::lift_locked`).
+
+use super::super::cycle::Ctx;
+use super::super::measure::timeout_quiet;
+use super::super::observe::Snap;
+use super::window_reset::{credit_logins, step_written};
+use super::{OverflowBlock, active_blocks};
+use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::usage_cmd;
+use std::collections::BTreeMap;
+
+/// The accepted-call check: whether one call on the login is accepted.
+/// `live` says the login is the one in `~/.claude`.
+pub(in crate::commands::profile::rotate) type CallCheckFn = fn(&Ctx, &ProfileName, bool) -> bool;
+
+/// The production check: one short `claude -p` call under `name`'s login,
+/// within the probe deadline.
+pub(in crate::commands::profile::rotate) fn check(
+    ctx: &Ctx,
+    name: &ProfileName,
+    live: bool,
+) -> bool {
+    usage_cmd::call_accepted(&ctx.store, name, live, timeout_quiet())
+}
+
+/// The credit logins of `snap` whose call was accepted this cycle, each
+/// with the time the call ended: one call on each credit login that has a
+/// standing block a step wrote in the ledger. Empty for a read-only cycle,
+/// with no check installed, or when the ledger cannot be read.
+pub(in crate::commands::profile::rotate) fn for_cycle(
+    ctx: &Ctx,
+    snap: &Snap,
+) -> BTreeMap<ProfileName, i64> {
+    let Some(call) = ctx.call_check.filter(|_| !ctx.read_only) else {
+        return BTreeMap::new();
+    };
+    let Ok(Some(l)) = ctx.rs.load_ledger() else {
+        return BTreeMap::new();
+    };
+    let blocks = active_blocks(&l, (ctx.now)());
+    let live = snap.measured_live();
+    credit_logins(snap)
+        .into_iter()
+        .filter(|n| blocks.get(n.as_str()).is_some_and(step_written))
+        .filter(|n| call(ctx, n, live == Some(n)))
+        .map(|n| (n, (ctx.now)()))
+        .collect()
+}
+
+/// Ends each standing block a step wrote on one of the credit logins
+/// `credit` whose call `accepted` records after the block's `at`, at the
+/// cycle's clock `now`, as `window_reset::lift` ends a block, and returns
+/// those logins. A block an earlier rule ended this cycle is skipped.
+pub(in crate::commands::profile::rotate) fn lift_accepted(
+    blocks: &mut BTreeMap<String, OverflowBlock>,
+    accepted: &BTreeMap<ProfileName, i64>,
+    credit: &[ProfileName],
+    now: i64,
+) -> Vec<ProfileName> {
+    let mut ended = Vec::new();
+    for (name, &at) in accepted {
+        let Some(b) = blocks.get_mut(name.as_str()) else {
+            continue;
+        };
+        if !credit.contains(name) || !step_written(b) || now >= b.until || b.at >= now || at <= b.at
+        {
+            continue;
+        }
+        b.until = at.min(now).max(b.at.saturating_add(1));
+        ended.push(name.clone());
+    }
+    ended
+}

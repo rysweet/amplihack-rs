@@ -362,9 +362,14 @@ pub fn block_room_seen(name: &ProfileName) -> String {
     )
 }
 
-/// Issue #3537: a limit a step met on a credit login (a login in the
-/// overflow order). No block is written: the rotator's own probe of the
-/// login decides whether it can serve.
+/// Issue #3568: a step's block on a credit login ended, because a call on
+/// that login was accepted.
+pub fn block_call_accepted(name: &ProfileName) -> String {
+    format!("unblock: block on credit login {name} ended; a call on it was accepted")
+}
+
+/// Issue #3537: a limit a step met on a credit login that is not live. No
+/// block is written: the login's own probe decides whether it can serve.
 pub fn step_limit_on_credit_login(name: &ProfileName, kind: LimitKind) -> String {
     format!(
         "note: login {name} {} not blocked (credit login; its own probe decides)",

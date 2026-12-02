@@ -53,6 +53,7 @@ use super::super::identify::{LiveId, Skip};
 use super::super::log::wake_msg;
 use super::super::measure::{self, Gathered, Live};
 use super::super::observe::{Measurement, Probes, Snap, decide_with};
+use super::super::spend_blocks::call_check;
 use super::Ctx;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
@@ -240,6 +241,8 @@ pub fn measure_and_decide(ctx: &Ctx, snap: &Snap) -> Result<Measurement, Profile
         kept,
         measured_at,
     );
+    // Issue #3568: one call on each credit login a step's block stands on.
+    extra.accepted = call_check::for_cycle(ctx, snap);
     let mut m = decide_with(ctx, snap, probe, probes, measured_at, &extra)?;
     // Written after the cycle line, before the freshness gate's lines.
     m.fresh_lines.extend(line);

@@ -87,6 +87,10 @@ pub struct Ctx {
     pub(in crate::commands::profile::rotate) stored: super::event_read::Stored,
     /// The clock of the decision; tests set a synthetic one.
     pub(in crate::commands::profile::rotate) now: fn() -> i64,
+    /// Issue #3568: the accepted-call check on a blocked credit login; None
+    /// makes no call, and the block stands until its reset.
+    pub(in crate::commands::profile::rotate) call_check:
+        Option<super::super::spend_blocks::call_check::CallCheckFn>,
 }
 
 impl Ctx {
@@ -124,14 +128,17 @@ impl Ctx {
             event: false,
             stored: super::event_read::Stored::default(),
             now: crate::commands::profile::auto_switch::kit::now,
+            call_check: None,
         }
     }
 
     /// Installs the configured re-read hooks for the profile copies (issue
-    /// #1870) and for the live login (issue #2211).
+    /// #1870) and for the live login (issue #2211), and the accepted-call
+    /// check (issue #3568).
     pub(in crate::commands::profile::rotate) fn with_rereads(mut self) -> Self {
         self.reread = Some(super::super::fresh::reread_as_configured);
         self.reread_live = Some(super::super::fresh::reread_live_as_configured);
+        self.call_check = Some(super::super::spend_blocks::call_check::check);
         self
     }
 

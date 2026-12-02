@@ -65,6 +65,9 @@ pub struct Extra {
     /// the live one included, at or above `--session-at` that it passed over
     /// (`target::near_names`), which its `per-token` line names.
     pub near: Vec<ProfileName>,
+    /// Issue #3568: the credit logins whose call was accepted this cycle,
+    /// with when (`spend_blocks::call_check::for_cycle`).
+    pub accepted: BTreeMap<ProfileName, i64>,
 }
 
 impl Extra {
