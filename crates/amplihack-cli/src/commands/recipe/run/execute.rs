@@ -1957,6 +1957,7 @@ fn spawn_with_streaming_stderr(
             // the printed status agree. A report that could not tell leaves the
             // outcome as it is but still yields a reason for the pointer.
             let undelivered = super::delivery::apply_build_delivery(&mut result);
+            let delivery = super::delivery::pointer_delivery(&result);
             let final_status = if status.success() && result.success {
                 RecipeRunFinalStatus::Success
             } else {
@@ -1968,6 +1969,7 @@ fn spawn_with_streaming_stderr(
                 status.code(),
                 known_log_paths(Some(&result)),
                 undelivered.as_deref(),
+                delivery,
             );
             result.run_id = Some(summary.run_id.clone());
             result.log_pointer = Some(summary);

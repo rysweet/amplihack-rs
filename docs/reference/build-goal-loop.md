@@ -112,7 +112,7 @@ Four more fields record whether the build delivered. See
 
 | Field | Value |
 | --- | --- |
-| `delivered` | `true` when a pull request that counts was found: one that is open, draft or merged, or a closed one this run recorded itself or the loop ended `closed` on (see [A build that delivered nothing](#a-build-that-delivered-nothing)), or when the run allows a no-op and the worktree holds no change and no unpushed commit. `false` otherwise, including when the only pull request found is a closed one found by branch or context. `null` when the pull request lookup failed, the repository is unknown, or a pull request found by branch or context has a state that could not be read, so the report cannot tell |
+| `delivered` | `true` when a pull request that counts was found: one that is open, draft or merged, or a closed one this run recorded itself or the loop ended `closed` on (see [A build that delivered nothing](#a-build-that-delivered-nothing)), or when the run allows a no-op and the worktree holds no change and no unpushed commit. `false` otherwise, including when the only pull request found is a closed one found by branch or context, and when the run recorded no pull request of its own (no `pr.json`) and the lookup by branch failed or the repository is unknown; `errors` then holds the failed lookup. `null` only when a pull request found by branch or context has a state that could not be read, so the report cannot tell whether it counts |
 | `allow_no_op` | `true` when the run's `allow_no_op` setting is `true`, `1` or `yes` |
 | `last_turn` | `{number, outcome, class, detail, retryable}` from the newest turn's `result.json`, or `null` when no turn left one. `class`, `detail` and `retryable` are the runner's failure marker for a failed turn, kept when the same turn then waits for the owner or hands off, and `null` for a turn that did not fail |
 | `undelivered` | Present when `delivered` is `false` or `null`: `branch`, `worktree` and `base` from the state folder's `identity.json`, `unpushed_commits` (a list of `{sha, subject}`), and `staged`, `unstaged` and `untracked` (lists of paths) |
@@ -552,22 +552,24 @@ nothing, whatever the loop's end, the summary or any later step says.
 | Closed, found only by branch (`gh pr list --head`) or by the context's `pr_number` | No. It may predate this run, so the build is read as having no pull request: `delivered` is `false` and `undelivered` lists the work left |
 | Its state could not be read, recorded by this run | Yes |
 | Its state could not be read, found only by branch or context | Unknown: `delivered` is `null` |
-| None | No |
+| None, including when the run recorded none and the lookup by branch failed or the repository is unknown | No. A failed lookup shows no pull request; `errors` records it |
 
 `amplihack recipe run` reads `delivered` from the last `workflow_result` in
 the run's final context. It never reads the summary's or a step's words.
 
 | `workflow_result.delivered` | Run result |
 | --- | --- |
-| `false` | Failure. The run exits with the usual failed-run code. The printed status, the final log pointer (`status` `failure`, with `reason`) and `run.json` (`outcome` `failure`, with `reason` and `undelivered`) agree |
-| `null` | Unchanged outcome and exit code. The final log pointer and `run.json` still carry `reason`, which begins `delivery could not be confirmed` and quotes the report's `errors`, and `run.json` carries `undelivered`, so a success whose delivery was not shown can be told apart from one that was. A `WARNING` line goes to stderr |
-| `true`, absent, or no `workflow_result` at all | Unchanged, with no `reason` or `undelivered` |
+| `false` | Failure. The run exits with the usual failed-run code. The printed status, the final log pointer (`status` `failure`, `delivery` `undelivered`, with `reason`) and `run.json` (`outcome` `failure`, with `reason` and `undelivered`) agree |
+| `null` | Unchanged outcome and exit code. The final log pointer carries `delivery` `unconfirmed` and `reason`; `run.json` carries `reason` and `undelivered`, whose `delivered` is `null` and whose `errors` holds the failed read. A `WARNING` line goes to stderr |
+| `true`, absent, or no `workflow_result` at all | Unchanged, with no `delivery`, `reason` or `undelivered` |
 
-A reader of the end status, such as a queue, must read `reason` as well as
-`outcome` or `status`. A run whose pull request lookup failed at report time
-(`delivered` `null`) keeps `outcome` `success` while its worktree may hold
-staged or unpushed work; only `reason`, which then begins `delivery could not
-be confirmed`, and `undelivered` show it.
+A reader of the end status, such as a queue, tells the cases apart from
+fields, never from the words of `reason`: in the log pointer from `status` and
+`delivery`, and in `run.json` from `outcome` and `undelivered.delivered`. Only
+a run that found a pull request whose state it could not read keeps `success`
+with `delivery` `unconfirmed`; a run that found no pull request, whether or
+not its lookup succeeded, ends as failed. `reason` is a summary for people and
+its wording is not a contract.
 
 `reason` is one line built from the record: the loop's end, the last turn's
 outcome, class, retryable flag and detail, the branch, and the number of
@@ -593,7 +595,8 @@ the orchestrator does not split, or any task with `force_single_workstream`
 set to `true`. The parallel-workstream route does not pass each workstream's
 `workflow_result` up, so a build split into workstreams is not covered by
 this rule: such a build that delivers nothing still ends with `success`. Set
-`force_single_workstream` to `true` where the rule must hold.
+`force_single_workstream` to `true` where the rule must hold. Covering this
+route is tracked in #3589.
 
 ### Callers that run default-workflow as their own process
 
@@ -606,7 +609,7 @@ undelivered build exits non-zero.
 
 | Caller | Effect of an undelivered build |
 | --- | --- |
-| `autodrive-build` step-02r, the recovery of a failed step-02 build (`step-recovery run --already-failed --essential`) | The attempt counts as failed. step-recovery retries or tries its alternative, each of which runs default-workflow again on the first attempt's branch, and, when every attempt fails, ends with its handoff line. The work left in the worktree is kept and listed in that attempt's `run.json` |
+| `autodrive-build` step-02r, the recovery of a failed step-02 build (`step-recovery run --already-failed --essential`) | The attempt counts as failed. step-recovery retries or tries its alternative, each of which runs default-workflow again on the first attempt's branch, and, when every attempt fails, ends with its handoff line. The work left in the worktree is kept and listed in that attempt's `run.json`. These retries are step-recovery's existing ones, now reached by an undelivered build; whether they should run for it is an open decision tracked in #3589 |
 | `quality-loop` and other callers that pass `pr_number` | An open pull request counts as delivery, so a build on an existing open pull request ends as before |
 | Any other script that runs it and reads the exit code | A non-zero exit, with `reason` in the final log pointer and `run.json` |
 

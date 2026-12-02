@@ -5,18 +5,21 @@
 //! records whether the build delivered: `delivered` is `true` when an open,
 //! draft or merged pull request was found, or a closed one this run recorded
 //! itself or the loop ended `closed` on, or when the run's settings allow a
-//! no-op and the worktree holds no change; `false` when neither holds; `null` when
-//! the report could not tell. With `false`, the report also records the last
-//! turn and the work left in the worktree (`undelivered`).
+//! no-op and the worktree holds no change; `false` when neither holds,
+//! including when the pull request lookup failed or the repository is unknown
+//! and the loop recorded no pull request of its own; `null` only when a pull
+//! request was found by branch or context and its state could not be read.
+//! With `false` or `null`, the report also records the last turn and the work
+//! left in the worktree (`undelivered`).
 //!
 //! This module reads that record, never the summary's words. When the final
 //! context holds a build report whose `delivered` is `false`, the run's
 //! result is not a success, and the reason and the undelivered work go into
 //! the end record (`run.json`) and the log pointer. When `delivered` is
-//! `null`, the result is left as it was, but a reason saying that delivery
-//! could not be confirmed, and what the worktree holds, go into the same
-//! places, so a success whose delivery was not shown is visible in the end
-//! record. `true`, any other value, and a run with no build report leave the
+//! `null`, the result is left as it was, but the record, with its reason and
+//! what the worktree holds, goes into the same places, and the log pointer's
+//! `delivery` field reads `unconfirmed` ([`pointer_delivery`]), so a reader
+//! tells the cases apart from fields, never from the reason's words. `true`, any other value, and a run with no build report leave the
 //! result and the end record exactly as they were. Nothing here stops or
 //! changes the work. A result that failed only on this rule is
 //! not classified or retried; one whose runner also failed is classified and
@@ -63,9 +66,8 @@ pub(crate) fn undelivered_build(context: &JsonMap<String, JsonValue>) -> Option<
 }
 
 /// The record of a build whose delivery could not be confirmed: the report
-/// holds `delivered` with the value `null` (the pull request lookup failed,
-/// the repository is unknown, or a pull request found by branch had a state
-/// that could not be read). `None` when the field is absent or has any other
+/// holds `delivered` with the value `null` (a pull request was found by
+/// branch or context and its state could not be read). `None` when the field is absent or has any other
 /// value, so a run with no build report is never annotated.
 pub(crate) fn unconfirmed_delivery(context: &JsonMap<String, JsonValue>) -> Option<JsonValue> {
     let report = build_report(context)?;
@@ -175,6 +177,17 @@ pub(crate) fn recorded(result: &RecipeRunResult) -> Option<(String, JsonValue)> 
     Some((reason, record.clone()))
 }
 
+/// The log pointer's `delivery` field for a result: `undelivered` when the
+/// build report said `delivered` `false`, `unconfirmed` when it said `null`,
+/// and `None` otherwise.
+pub(crate) fn pointer_delivery(result: &RecipeRunResult) -> Option<&'static str> {
+    match result.extra.get(BUILD_DELIVERY_KEY)?.get("delivered")? {
+        JsonValue::Bool(false) => Some("undelivered"),
+        JsonValue::Null => Some("unconfirmed"),
+        _ => None,
+    }
+}
+
 /// One line built from the record's fields: how the loop ended, the last
 /// turn's class and detail, the branch and the counts of what is left.
 fn reason_from(record: &JsonValue) -> String {
@@ -182,19 +195,18 @@ fn reason_from(record: &JsonValue) -> String {
     let count = |name: &str| record[name].as_array().map_or(0, Vec::len);
     let end = text(&record["end"]).unwrap_or_else(|| "without an end record".to_string());
     let mut parts = if record["delivered"].is_null() {
-        let mut parts = vec![format!(
-            "delivery could not be confirmed: the build loop ended {end} and the report could not tell whether a pull request delivered it; the run's outcome is unchanged"
-        )];
-        if let Some(errors) = record["errors"].as_array()
-            && !errors.is_empty()
-        {
-            let errors: Vec<&str> = errors.iter().filter_map(JsonValue::as_str).collect();
-            parts.push(format!("errors: {}", errors.join(" | ")));
-        }
-        parts
+        vec![format!(
+            "delivery could not be confirmed: the build loop ended {end} and the state of the pull request found could not be read; the run's outcome is unchanged"
+        )]
     } else {
         vec![format!("the build loop ended {end} with no pull request")]
     };
+    if let Some(errors) = record["errors"].as_array()
+        && !errors.is_empty()
+    {
+        let errors: Vec<&str> = errors.iter().filter_map(JsonValue::as_str).collect();
+        parts.push(format!("errors: {}", errors.join(" | ")));
+    }
     let turn = &record["last_turn"];
     if turn.is_object() {
         let mut line = format!(
@@ -307,6 +319,7 @@ mod tests {
             json!(true)
         );
         assert!(failed_only_on_delivery(&ok_runner));
+        assert_eq!(pointer_delivery(&ok_runner), Some("undelivered"));
 
         // A step failed as well: that failure is classified as any other.
         let mut failed_runner = result_with(false, undelivered_report());
@@ -323,7 +336,7 @@ mod tests {
         let mut report = undelivered_report();
         report["delivered"] = JsonValue::Null;
         report["end"] = json!("handoff");
-        report["errors"] = json!(["gh pr list --head exited 1"]);
+        report["errors"] = json!(["pull request #7 could not be read (gh pr view exit 1)"]);
         report
     }
 
@@ -338,12 +351,12 @@ mod tests {
             assert_eq!(recorded_reason, reason);
             assert_eq!(record["delivered"], JsonValue::Null);
             assert_eq!(record["staged"], json!(["a.txt"]));
-            assert_eq!(record["errors"], json!(["gh pr list --head exited 1"]));
-            assert!(
-                reason.starts_with("delivery could not be confirmed"),
-                "{reason}"
+            assert_eq!(
+                record["errors"],
+                json!(["pull request #7 could not be read (gh pr view exit 1)"])
             );
-            assert!(reason.contains("gh pr list --head exited 1"), "{reason}");
+            assert!(!reason.is_empty());
+            assert_eq!(pointer_delivery(&result), Some("unconfirmed"));
         }
     }
 
@@ -363,6 +376,7 @@ mod tests {
         let mut result = result_with(true, json!({"end": "ready"}));
         assert!(apply_build_delivery(&mut result).is_none());
         assert!(result.extra.get(BUILD_DELIVERY_KEY).is_none());
+        assert_eq!(pointer_delivery(&result), None);
     }
 
     #[test]

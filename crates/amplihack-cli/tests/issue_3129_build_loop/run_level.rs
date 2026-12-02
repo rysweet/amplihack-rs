@@ -81,6 +81,10 @@ case "${1:-} ${2:-}" in
     done ;;
   "pr view")
     case " $* " in
+      *" number,url,state,isDraft,isCrossRepository "*)
+        # The report's read of a pull request's state fails (#3427).
+        [ -e "$G/state-read-fails" ] && { log "$@"; echo "stand-in gh: pr view failed" >&2; exit 1; }
+        exec "$G/../bin/gh-harness" "$@" ;;
       *" title,body "*) log "$@"
         jq -cn --rawfile t "$G/live-title" --rawfile b "$G/live-body" '{title:$t, body:$b}' ;;
       *) exec "$G/../bin/gh-harness" "$@" ;;

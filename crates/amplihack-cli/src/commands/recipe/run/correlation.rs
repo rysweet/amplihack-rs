@@ -195,6 +195,7 @@ impl RecipeRunCorrelation {
             parent_pid: None,
             tree_id: None,
             reason: None,
+            delivery: None,
             timestamp: timestamp(),
         }
     }
@@ -206,10 +207,19 @@ impl RecipeRunCorrelation {
         exit_code: Option<i32>,
         log_paths: JsonMap<String, JsonValue>,
     ) -> RecipeLogPointerSummary {
-        self.emit_final_with(status, child_pid, exit_code, log_paths, None, None)
+        self.emit_final_with(
+            status,
+            child_pid,
+            exit_code,
+            log_paths,
+            None,
+            EndNote::default(),
+        )
     }
 
-    /// Issue #3427: a final record that says why the run ended as it did.
+    /// Issue #3427: a final record that says why the run ended as it did,
+    /// and, for a build, whether its delivery was `undelivered` or
+    /// `unconfirmed`.
     pub(super) fn emit_final_with_reason(
         &self,
         status: RecipeRunFinalStatus,
@@ -217,8 +227,16 @@ impl RecipeRunCorrelation {
         exit_code: Option<i32>,
         log_paths: JsonMap<String, JsonValue>,
         reason: Option<&str>,
+        delivery: Option<&str>,
     ) -> RecipeLogPointerSummary {
-        self.emit_final_with(status, child_pid, exit_code, log_paths, None, reason)
+        self.emit_final_with(
+            status,
+            child_pid,
+            exit_code,
+            log_paths,
+            None,
+            EndNote { reason, delivery },
+        )
     }
 
     /// Issue #1976: the final record of an orphaned nested run. It has no
@@ -235,7 +253,10 @@ impl RecipeRunCorrelation {
             None,
             known_log_paths(None),
             Some(orphan),
-            Some(ORPHAN_REASON),
+            EndNote {
+                reason: Some(ORPHAN_REASON),
+                delivery: None,
+            },
         )
     }
 
@@ -246,8 +267,9 @@ impl RecipeRunCorrelation {
         exit_code: Option<i32>,
         log_paths: JsonMap<String, JsonValue>,
         orphan: Option<OrphanFields<'_>>,
-        reason: Option<&str>,
+        note: EndNote<'_>,
     ) -> RecipeLogPointerSummary {
+        let EndNote { reason, delivery } = note;
         let log_paths_ref = if log_paths.is_empty() {
             None
         } else {
@@ -280,10 +302,11 @@ impl RecipeRunCorrelation {
             parent_pid: orphan.map(|o| o.parent_pid),
             tree_id: orphan.map(|o| o.tree_id),
             reason: reason.and_then(bounded_value).as_deref(),
+            delivery,
             timestamp: timestamp(),
         });
 
-        self.summary(status, child_pid, exit_code, log_paths, reason)
+        self.summary(status, child_pid, exit_code, log_paths, note)
     }
 
     fn summary(
@@ -292,8 +315,9 @@ impl RecipeRunCorrelation {
         child_pid: Option<u32>,
         exit_code: Option<i32>,
         log_paths: JsonMap<String, JsonValue>,
-        reason: Option<&str>,
+        note: EndNote<'_>,
     ) -> RecipeLogPointerSummary {
+        let EndNote { reason, delivery } = note;
         RecipeLogPointerSummary {
             run_id: self.run_id.clone(),
             recipe_name: self.recipe_name.clone(),
@@ -305,6 +329,7 @@ impl RecipeRunCorrelation {
             runner_path: Some(self.runner_path.clone()),
             log_paths,
             reason: reason.map(str::to_string),
+            delivery: delivery.map(str::to_string),
         }
     }
 
@@ -314,6 +339,14 @@ impl RecipeRunCorrelation {
             let _ = writeln!(io::stderr(), "{line}");
         }
     }
+}
+
+/// What a final record says about how the run ended: `reason`, and, for a
+/// build (#3427), `delivery` (`undelivered` or `unconfirmed`).
+#[derive(Clone, Copy, Default)]
+struct EndNote<'a> {
+    reason: Option<&'a str>,
+    delivery: Option<&'a str>,
 }
 
 /// One `amplihack.recipe.log_pointer` line, without its newline. `None` when
@@ -422,6 +455,10 @@ struct LogPointerEvent<'a> {
     tree_id: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<&'a str>,
+    /// Issue #3427: `undelivered` or `unconfirmed` for a build whose report
+    /// said `delivered` `false` or `null`; absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    delivery: Option<&'a str>,
     timestamp: String,
 }
 

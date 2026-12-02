@@ -195,6 +195,11 @@ pub(super) fn format_log_pointer_summary(log_pointer: &RecipeLogPointerSummary) 
             parts.push(format!("log_paths.{name}={path}"));
         }
     }
+    if let Some(delivery) = &log_pointer.delivery
+        && !delivery.is_empty()
+    {
+        parts.push(format!("delivery={delivery}"));
+    }
     if let Some(reason) = &log_pointer.reason
         && !reason.is_empty()
     {

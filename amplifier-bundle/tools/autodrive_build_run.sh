@@ -307,7 +307,7 @@ undelivered_json() {
 }
 
 do_report() {
-  local STATE="${1%/}" end="none" detail="" turn=null errs='[]' n="" how="" v rc url="" pstate="" draft=null ts success outcomes looked=true delivered=null allow=false last undel=null counts
+  local STATE="${1%/}" end="none" detail="" turn=null errs='[]' n="" how="" v rc url="" pstate="" draft=null ts success outcomes delivered=null allow=false last undel=null counts
   case "$STATE" in /*) ;; *) echo "usage: autodrive_build_run.sh report <absolute state folder>" >&2; exit 2 ;; esac
   addr() { errs="$(jq -cn --argjson e "$errs" --arg m "$(printf '%s' "$1" | goal_clean_line 300)" '$e + [$m]')"; }
   if goal_json_file "$STATE/loop-end.json" 65536; then
@@ -325,7 +325,7 @@ do_report() {
       v="$(gh pr list --head "$BUILD_BRANCH" --state all --limit 30 --json number,headRefName,isCrossRepository 2>/dev/null)"; rc=$?
       if [ "$rc" -eq 0 ]; then
         n="$(printf '%s' "$v" | jq -r --arg b "$BUILD_BRANCH" '[.[]? | select(.headRefName == $b and .isCrossRepository == false) | .number] | max // empty' 2>/dev/null)"; how=branch
-      else addr "gh pr list --head exited ${rc}"; looked=false; fi
+      else addr "gh pr list --head exited ${rc}"; fi
     fi
     goal_is_pr "$n" || { n="${RECIPE_VAR_pr_number:-}"; how=context; }
     if goal_is_pr "$n"; then
@@ -336,7 +336,7 @@ do_report() {
       else addr "pull request #${n} could not be read (gh pr view exit ${rc})"; fi
     else n=""; how=none; fi
   else
-    addr "the repository is unknown: ${BUILD_REPO_ERR}"; looked=false
+    addr "the repository is unknown: ${BUILD_REPO_ERR}"
   fi
   # The required outcomes, by name and status only, in ledger order. No ledger
   # is an empty list; a ledger that cannot be read is null and one error.
@@ -371,11 +371,13 @@ do_report() {
   # read counts when this run recorded it and is unknown otherwise. With no
   # pull request that counts, a run whose settings allow a no-op and whose
   # worktree holds no change and no unpushed commit is a delivery too; any
-  # other run is not, and `undelivered` lists what it left. When a lookup
-  # failed, delivered is null: the report cannot tell, and the run's outcome
-  # stays as it is, but `undelivered` still lists what the worktree holds so
-  # the end record shows that delivery was not confirmed. Read-only: nothing
-  # here changes the worktree.
+  # other run is not, and `undelivered` lists what it left. A failed lookup
+  # (`gh pr list --head` failed, or the repository is unknown) shows no pull
+  # request: with no pr.json the loop's own record holds none, so the run is
+  # not delivered and `errors` holds the failed lookup. delivered is null only
+  # when a pull request was found by branch or context and its state could
+  # not be read: one exists, but the report cannot tell whether it counts.
+  # Read-only: nothing here changes the worktree.
   case "${RECIPE_VAR_allow_no_op:-}" in true|True|TRUE|1|yes) allow=true ;; esac
   last="$(last_turn_json "$STATE")"
   counts=none
@@ -391,7 +393,7 @@ do_report() {
   else
     build_identity_load >/dev/null 2>&1 || :
     undelivered_json "$ID_WORKTREE" "${ID_BRANCH:-$BUILD_BRANCH}" "$ID_BASE"; undel="$UNDEL"
-    if [ "$counts" = unknown ] || [ "$looked" != true ]; then
+    if [ "$counts" = unknown ]; then
       delivered=null
     elif [ "$allow" = true ] && jq -e '[.unpushed_commits, .staged, .unstaged, .untracked] | all(length == 0)' <<<"$undel" >/dev/null 2>&1 \
        && [ -n "$ID_WORKTREE" ] && [ -d "$ID_WORKTREE" ]; then

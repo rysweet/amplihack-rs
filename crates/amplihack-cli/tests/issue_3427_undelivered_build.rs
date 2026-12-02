@@ -169,6 +169,7 @@ fn assert_ended_failed(e: &Ended) {
         e.report
     );
     assert_eq!(e.pointer["status"], "failure", "{}", e.pointer);
+    assert_eq!(e.pointer["delivery"], "undelivered", "{}", e.pointer);
     assert!(
         e.pointer["reason"].as_str().is_some_and(|r| !r.is_empty()),
         "{}",
@@ -196,6 +197,7 @@ fn assert_ended_successful(e: &Ended) {
     assert!(e.report.get("undelivered").is_none(), "{}", e.report);
     assert!(e.report.get("reason").is_none(), "{}", e.report);
     assert_eq!(e.pointer["status"], "success", "{}", e.pointer);
+    assert!(e.pointer.get("delivery").is_none(), "{}", e.pointer);
 }
 
 /// [`assert_ended_successful`], and the build report (a top-level step of
@@ -293,11 +295,38 @@ fn a_pull_request_closed_before_the_run_is_not_a_delivery() {
 }
 
 #[test]
-fn a_failed_pull_request_lookup_keeps_the_outcome_and_records_that_delivery_is_unconfirmed() {
+fn a_failed_pull_request_lookup_with_no_pull_request_recorded_ends_the_run_failed() {
     let h = prepare(ORIGIN);
-    // The report's pull request lookup fails, so it cannot tell whether the
-    // build delivered.
+    // The loop opens no pull request, so it records none (no pr.json), and
+    // the report's lookup by branch fails: no pull request is shown.
     fs::write(h.gh.join("list-fails"), "").unwrap();
+    h.policy(STAGE_AND_HAND_OFF);
+    let e = build(h, "default-workflow", &["allow_no_op=false"]);
+    assert_failed(&e);
+    assert_eq!(e.pointer["delivery"], "undelivered", "{}", e.pointer);
+    // The failed lookup is in the report's errors and the end record's.
+    let errors = &e.report["undelivered"]["errors"];
+    assert!(
+        errors.as_array().is_some_and(|v| !v.is_empty()),
+        "{}",
+        e.report
+    );
+    assert_eq!(*errors, e.build_report["errors"], "{}", e.build_report);
+    assert_eq!(
+        paths(&e.report["undelivered"]["staged"]),
+        ["staged-new.txt", "widget.txt"],
+        "{}",
+        e.report
+    );
+}
+
+#[test]
+fn a_pull_request_whose_state_cannot_be_read_keeps_the_outcome_and_marks_delivery_unconfirmed() {
+    let h = prepare(ORIGIN);
+    // The lookup by branch finds pull request #7, but reading its state
+    // fails, so the report cannot tell whether it counts.
+    fs::write(h.gh.join("prior-closed"), "").unwrap();
+    fs::write(h.gh.join("state-read-fails"), "").unwrap();
     h.policy(STAGE_AND_HAND_OFF);
     let e = build(h, "default-workflow", &["allow_no_op=false"]);
     assert_eq!(
@@ -306,16 +335,19 @@ fn a_failed_pull_request_lookup_keeps_the_outcome_and_records_that_delivery_is_u
         "{}",
         e.build_report
     );
-    // The outcome is what it would be without the rule.
+    assert_eq!(e.build_report["pr_number"], "7", "{}", e.build_report);
+    assert_eq!(
+        e.build_report["pr_state"],
+        Value::Null,
+        "{}",
+        e.build_report
+    );
+    // The outcome is what it would be without the rule; the pointer's
+    // `delivery` field, not the reason's words, marks it unconfirmed.
     assert!(e.out.status.success(), "{}", describe(&e.out));
     assert_eq!(e.report["outcome"], "success", "{}", e.report);
     assert_eq!(e.pointer["status"], "success", "{}", e.pointer);
-    // The end record says that delivery was not shown, and lists the work.
-    assert!(
-        e.report["reason"].as_str().is_some_and(|r| !r.is_empty()),
-        "{}",
-        e.report
-    );
+    assert_eq!(e.pointer["delivery"], "unconfirmed", "{}", e.pointer);
     assert_eq!(e.pointer["reason"], e.report["reason"], "{}", e.pointer);
     let undelivered = &e.report["undelivered"];
     assert_eq!(undelivered["delivered"], Value::Null, "{undelivered}");
