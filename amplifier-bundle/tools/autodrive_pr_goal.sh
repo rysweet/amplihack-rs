@@ -52,17 +52,12 @@ need_pr() { goal_is_pr "$PR" || { result no-pr "no pull request number reached t
 do_final() {
   local out rc slug
   goal_is_pr "$PR" || { echo "no pull request number (pr_number); no final reading" >&2; return 0; }
-  # shellcheck source=workflow_gh_retry.sh
-  . "$HERE/workflow_gh_retry.sh" || return 2
-  # shellcheck source=workflow_github_repo.sh
-  . "$HERE/workflow_github_repo.sh" || return 2
+  # shellcheck source=/dev/null
+  { . "$HERE/workflow_gh_retry.sh" && . "$HERE/workflow_github_repo.sh"; } || return 2
   slug="$(goal_github_pr_repo "${AUTODRIVE_GUIDANCE_TARGET:-}" "$PR")" || slug=""
   out="$(goal_rest_pr_view "$PR" "$STATE" "$slug" 2>/dev/null)"; rc=$?
   case "$rc" in 79|75) return "$rc" ;; 0) ;; *) echo "PR read exited ${rc}; no final reading this time" >&2; return 0 ;; esac
-  case "$(printf '%s' "$out" | jq -r '.state // empty')" in
-    MERGED) echo merged; return 0 ;;
-    CLOSED) echo closed; return 0 ;;
-  esac
+  case "$(printf '%s' "$out" | jq -r '.state // empty')" in MERGED) echo merged; return 0 ;; CLOSED) echo closed; return 0 ;; esac
   # A cross-repository PR, or one whose field is missing or null, is refused.
   [ "$(printf '%s' "$out" | jq -r '.isCrossRepository | tostring')" = false ] || echo refused
 }
