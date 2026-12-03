@@ -43,13 +43,16 @@ input, carry out a later task step), then pick one action: the goal's
 - Merge authority comes from the drive's top-level captured invocation,
   narrowed by its context and recorded as `goal.merge_authority.effective` in
   the loop's `reading.json`. A nested goal turn's own command line does not
-  decide permission. `no_merge` and dry run still turn merging off. When
+  decide permission; the loop gives each turn run the drive's own authority, so
+  the turn run's captured invocation agrees with the reading. `no_merge` and dry run still turn merging off. When
   effective authority is true and the owner's merge conditions are met,
   choose `merge`. Only the loop's merge action merges, with `--match-head-commit`.
-- When an authorized turn chooses `ready` and the reading proves the existing
-  merge conditions met, the loop answers with the reason and starts another
-  turn, which decides again. An unreadable, partial or inconclusive reading
-  leaves the submitted action intact. The correction does not end the run.
+- When an authorized turn chooses `ready` and the reading shows the existing
+  merge conditions and required outcomes met, the turn's action becomes `merge`
+  at the assessed head, and the merge action checks every condition again. When
+  GitHub has not settled a condition yet (mergeability `UNKNOWN`, say), the
+  action becomes `continue` and the next turn reads again. An unreadable or
+  partial reading, or an unmet condition, leaves the submitted action intact.
 - With merging off, carry out the task's later steps, then take `ready`.
 - Write a PR comment or other message to a person only when the reader has
   something to act on: a push and what changed; the final check result before

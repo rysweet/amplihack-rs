@@ -23,6 +23,8 @@
 //! merge and squash are allowed and rebase is not; `allow_methods` changes
 //! that). A merge that goes ahead saves its `--subject` and the `--body-file -`
 //! it was piped as `merge-subject` and `merge-body` ([`Harness::merge_message`]).
+//! `unsettled-turn` makes mergeability and merge state `UNKNOWN` while the
+//! named turn folder is the newest one ([`Harness::unsettled_on_turn`]).
 //! `mss` overrides the merge state GitHub reports, `protection.json` is
 //! what classic branch protection's required status checks return; without
 //! it they answer 404 "Branch not protected", or "Required status checks not
@@ -88,12 +90,16 @@ gitO() { git --git-dir="$O" "$@"; }
 head() { gitO rev-parse "refs/heads/$BR"; }
 base_head() { gitO rev-parse "refs/heads/$BASE"; }
 state() { if [ -e "$G/merged" ]; then echo MERGED; elif [ -e "$G/closed" ]; then echo CLOSED; else echo OPEN; fi; }
-mergeable() { if gitO merge-tree --write-tree "refs/heads/$BASE" "refs/heads/$BR" >/dev/null 2>&1; then echo MERGEABLE; else echo CONFLICTING; fi; }
+# #3587: `unsettled-turn` names one turn folder; while it is the newest turn,
+# GitHub has not computed mergeability, as it reports just after a push.
+unsettled() { [ -e "$G/unsettled-turn" ] && [ "$(ls -1 "${STUB_STATE_DIR:-/nonexistent}/turns" 2>/dev/null | tail -n 1)" = "$(cat "$G/unsettled-turn")" ]; }
+mergeable() { if unsettled; then echo UNKNOWN; return; fi; if gitO merge-tree --write-tree "refs/heads/$BASE" "refs/heads/$BR" >/dev/null 2>&1; then echo MERGEABLE; else echo CONFLICTING; fi; }
 behind() { [ "$(gitO rev-list --count "refs/heads/$BR..refs/heads/$BASE")" != 0 ]; }
 pending() { grep -q $'\tpending' "$G/checks" 2>/dev/null; }
 failing() { grep -q $'\tfail' "$G/checks" 2>/dev/null; }
 mss() {
   if [ -e "$G/mss" ]; then cat "$G/mss"; return; fi
+  if unsettled; then echo UNKNOWN; return; fi
   if [ "$(mergeable)" = CONFLICTING ]; then echo DIRTY
   elif pending || failing; then echo BLOCKED
   elif [ -e "$G/strict" ] && behind; then echo BEHIND
@@ -612,6 +618,12 @@ impl Harness {
 
     pub fn strict(&self) {
         fs::write(self.gh.join("strict"), "").unwrap();
+    }
+
+    /// #3587: mergeability and merge state read `UNKNOWN` while `turn` (for
+    /// example `001`) is the newest turn folder, and settle after it.
+    pub fn unsettled_on_turn(&self, turn: &str) {
+        fs::write(self.gh.join("unsettled-turn"), turn).unwrap();
     }
 
     /// Makes the stand-in report this `mergeStateStatus` whatever the branches hold.

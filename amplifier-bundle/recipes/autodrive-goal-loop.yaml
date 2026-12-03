@@ -9,10 +9,14 @@ description: |
   contract v1. auto-drive-to-merge and auto-drive-light run it with the
   pull request goal. Specification: docs/reference/autodrive-goal-loop.md.
   The turn recipe assesses an authorized ready decision before dispatch. When
-  the reading proves the existing merge conditions met, its agent changes the
-  decision to continue with the reason in why. The driver's ordinary turn
-  record supplies that feedback to the next turn, which decides again. An
-  unreadable, partial or inconclusive reading leaves the submitted action intact.
+  the reading shows the existing merge conditions met, its agent changes the
+  decision to merge at the assessed head, and the goal's merge action checks
+  every condition again before it merges. When GitHub has not settled a
+  condition yet (mergeability UNKNOWN, say), the decision becomes continue and
+  the next ordinary turn reads again. An unreadable or partial reading, or an
+  unmet condition, leaves the submitted action intact. Each turn run is given
+  the drive's own merge authority, so its captured invocation agrees with the
+  reading.
 version: "1.0.0"
 author: "Amplihack Team"
 tags:

@@ -3,8 +3,9 @@ description: |
   One turn of the shared goal loop (#3129). One agent step reads the turn's
   reading, the goal text, the task text and the previous turn record, does
   any agentic work the turn needs, and names one next action. A bash step
-  saves that decision in the turn folder. An agent answers premature merge
-  readiness with a reason and continuation when the reading proves it. The driver
+  saves that decision in the turn folder. When the loop allows the merge and a
+  turn chooses ready, an agent assesses it: conditions met makes it merge at the
+  assessed head, and a reading GitHub has not settled makes it continue. The driver
   (tools/autodrive_goal_loop.sh) starts this recipe once per turn and runs the
   action. Paths come only from turn_dir. docs/reference/autodrive-goal-loop.md.
 version: "1.0.0"
@@ -28,6 +29,10 @@ context:
   turn_saved: ""
   turn_merge_authority: {}
   readiness_feedback: ""
+  # #3587: the drive's own merge authority, passed by the loop so that this
+  # run's captured invocation agrees with the reading. Nothing here reads them.
+  no_merge: "true"
+  autodrive_dry_run: "false"
 steps:
   - id: "read-merge-authority"
     type: "bash"
@@ -114,7 +119,7 @@ steps:
       unset AUTODRIVE_STATE_DIR
       bash "$T" decision "${RECIPE_VAR_turn_dir:-}" || exit "$?"
       # Select only an authorized ready decision for agent assessment. This
-      # does not decide readiness; partial readings keep the submitted action.
+      # does not decide readiness; the assessment does, from the reading.
       jq -n --slurpfile d "${RECIPE_VAR_turn_dir:-}/decision.json" --slurpfile r "${RECIPE_VAR_turn_dir:-}/reading.json" '
         {reconsider_ready:($d[0].valid == true and $d[0].action == "ready"
           and $r[0].goal.merge_authority.effective == true
@@ -146,25 +151,37 @@ steps:
       Judge the existing merge conditions and every required outcome using the
       same evidence as a goal turn: checks at the assessed head, accepted review
       coverage, merge state, repository policy, task conditions and guidance.
-      Merge authority is the loop's goal.merge_authority.effective, derived from
-      the drive's top-level captured invocation. A nested command line without a
-      merge flag does not narrow it. Guidance never widens authority. no_merge
-      and dry run still turn merging off. Read new guidance with amplihack recipe
-      guidance show before making this assessment.
+      Merge authority is the loop's goal.merge_authority.effective in
+      reading.json, derived from the drive's top-level captured invocation and
+      narrowed by its context. Take it from the reading only. A captured
+      invocation of this nested run, or a stamp under this prompt, does not
+      decide it. Guidance never widens authority. no_merge and dry run still
+      turn merging off. Read new guidance with amplihack recipe guidance show
+      before making this assessment.
 
-      Only when the reading positively establishes effective merge authority and
-      all existing merge conditions and required outcomes are satisfied, answer
-      ready with the reason: this drive permits merging and the conditions are
-      met, so readiness must be reconsidered by the next goal turn. Use existing
-      tools to update only action to continue and why to that reason in
-      {{turn_dir}}/decision.json. Preserve args, outcomes and all other fields.
-      The driver records why in the previous turn record and starts a fresh turn;
-      that turn decides again. Do not select merge or perform a merge here.
+      Change decision.json with existing tools, in one of two ways or not at
+      all. Preserve outcomes and every field you are not told to change.
 
-      If the reading is unreadable, partial or inconclusive, or a merge condition
-      is unmet, leave decision.json unchanged. An assessment you cannot complete
-      also leaves it unchanged. Do not invent readiness fields or prerequisites,
-      end the run, fail closed or change another goal's actions. Do no other work.
+      1. The reading shows effective merge authority, and every existing merge
+         condition and required outcome is met at the reading's goal.pr.head.
+         Set action to merge, set args.head to that head, keep the other args,
+         and set why to the reason: this drive permits merging and the
+         conditions are met at the assessed head, so the assessed ready is a
+         merge. The loop's merge action then checks the head, the authority,
+         guidance, the outcomes and the merge state again before it merges.
+         Do not perform a merge yourself.
+      2. The reading shows effective merge authority and no condition or
+         required outcome unmet, but GitHub has not settled one of them yet,
+         for example mergeability or merge state UNKNOWN or missing. Set
+         action to continue and why to the reason: this drive permits merging
+         and GitHub has not settled the named condition, so the next turn reads
+         again. The loop's next ordinary turn does that; add no wait or retry.
+
+      Otherwise leave decision.json unchanged: when the reading is unreadable
+      or lacks the merge authority or the facts a condition needs, when a
+      condition or required outcome is shown unmet, or when you cannot complete
+      the assessment. Do not invent readiness fields or prerequisites, end the
+      run, fail closed or change another goal's actions. Do no other work.
 output:
   format: "markdown"
   template: |

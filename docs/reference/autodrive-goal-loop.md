@@ -205,6 +205,32 @@ who decides the merge.
 With merging on, the run ends at merged. The report lists any task steps written
 for after the merge.
 
+### A ready decision with merging on
+
+Each turn runs as a nested `autodrive-goal-turn` recipe run, and the runner
+adds that run's own captured invocation to every agent prompt in it. The
+driver passes the drive's merge authority to the turn run (`no_merge` and
+`autodrive_dry_run`, narrowed by the drive's context as the merge action
+narrows it), so that record agrees with `goal.merge_authority.effective` in
+the reading. The merge action still reads only the drive's own invocation.
+
+When a turn chooses `ready` while the reading shows effective authority and the
+goal has a `merge` action, the turn recipe's `reconsider-ready` agent step
+assesses it before the driver dispatches it:
+
+- every merge condition and required outcome met at the reading's head: the
+  action becomes `merge`, with that head in `args.head`. The merge action
+  checks the head, the authority, guidance, the outcomes and the merge state
+  again before it merges;
+- nothing shown unmet, but GitHub has not settled a condition yet (mergeability
+  or merge state `UNKNOWN` or missing): the action becomes `continue`, and the
+  next ordinary turn reads again;
+- otherwise (an unreadable or partial reading, an unmet condition, or an
+  assessment that fails): the turn's own action stands.
+
+The step adds no wait, retry or end of its own. `no_merge`, a dry run and a
+goal without a `merge` action skip it.
+
 ## Guidance
 
 Guidance is what an operator sends with
@@ -221,7 +247,8 @@ Later guidance governs over earlier guidance and over the task text.
 
 Guidance can narrow what the run does, for example "hold", "do not merge" or
 "stop". It can never widen merge authority or relax a trust boundary. Merge
-authority comes only from `no_merge` and the captured invocation.
+authority comes only from `no_merge` and the drive's top-level captured
+invocation.
 
 Guidance that arrives between the turn's reading and the action makes the action
 skip, with outcome `skipped-guidance`. The next turn decides again.
