@@ -1,10 +1,13 @@
-//! Target-choice diagnostics include alerts, rejection reasons, stay notes
-//! and annotations for the cycle line. See "Rotate no target" and "Rotate
-//! confirmation" in docs/reference/profile-command.md.
+//! The lines of target choice (issue #2910, D9 to D11): the ALERT a cycle
+//! with no move writes (the no-target line, in one of two wordings, or a stay
+//! note), the `reject:` lines (issue #3105: also one for each plan login
+//! with a standing block), and the reason a login carries on the `cycle`
+//! line. See "Rotate no target" and "Rotate confirmation" in
+//! docs/reference/profile-command.md.
 //!
-//! Text uses fixed phrases, profile names, whole numbers, minute-resolution
-//! times and binary-defined labels. Server text, authentication contents and
-//! stored reasons are excluded.
+//! Every text is fixed or built from a profile name, a whole number, a time
+//! to the minute or a label this binary owns. None carries what a server, a
+//! credentials file or a stored reason chose.
 
 use super::super::alert::NO_CAPACITY;
 use super::super::fresh::MAX_REREADS_PER_CYCLE;
@@ -210,8 +213,13 @@ pub fn summary(live: &str, reading: &Reading, seen: &Seen) -> (&'static str, Str
     (key_kind, text)
 }
 
-/// An alert for an excluded or blocked login, unavailable overflow,
-/// a stay with room, or no eligible target.
+/// The line of a cycle that ends on [`super::Decision::Alert`]: the
+/// excluded live login, the plan logins that kept work off the API key and
+/// the blocked API key as before; then a stay note when the live login has
+/// room and a reason not to move; else the no-target line. Issue #3601: a
+/// session on a credit login adds [`credit::suffix`] to the hold and
+/// platform-blocked lines, and [`credit::session_alert`] replaces the
+/// no-target line.
 pub fn alert_line(
     snap: &Snap,
     tag: Option<Tag>,
@@ -236,13 +244,7 @@ pub fn alert_line(
     }
     let name = live_name(&snap.live).map_or("-", ProfileName::as_str);
     // Issue #3538: the hold lines name the logins a stored reading counted full.
-    let occupied = snap.credit_sessions();
-    let mut full = msg::counted_full(seen.extra.full.keys());
-    if !occupied.is_empty() {
-        full.push_str(&format!(
-            "; credit logins unavailable (session running): {occupied}"
-        ));
-    }
+    let full = msg::counted_full(seen.extra.full.keys()) + &credit::suffix(snap);
     if !key_held.is_empty() {
         return other("key-held", msg::alert_key_held(name, key_held) + &full);
     }
@@ -282,16 +284,8 @@ pub fn alert_line(
             stay: true,
         };
     }
-    if !occupied.is_empty() {
-        let (counts, _) = counts(seen);
-        return Line {
-            kind: NO_CAPACITY,
-            key_kind: KEY_CREDIT_SESSION,
-            text: format!(
-                "ALERT: credit logins unavailable (session running): {occupied}; staying on {name} (candidates: {counts})"
-            ),
-            stay: false,
-        };
+    if let Some(line) = credit::session_alert(snap, name, seen) {
+        return line;
     }
     let (key_kind, text) = summary(name, live, seen);
     Line {
@@ -302,8 +296,9 @@ pub fn alert_line(
     }
 }
 
-/// Adds an unknown-reading label, last good reading, active block or
-/// weekly ceiling to the login's figures on the cycle line.
+/// The reason `name` carries on the `cycle` line (D11): an unknown reading
+/// with its label and any last good reading, or, after the figures, an
+/// active block with its fixed kind label, or a week above the ceiling.
 pub fn annotate(seen: &Seen, name: &ProfileName, shown: &mut Shown) {
     let Some(st) = seen.logins.get(name) else {
         return;
@@ -335,9 +330,17 @@ pub fn annotate(seen: &Seen, name: &ProfileName, shown: &mut Shown) {
     }
 }
 
-/// Formats a swap with target figures, credit availability and high-use
-/// evidence. Unconfirmed targets include the probe result and live block.
-/// Dry runs prefix this same line with `would `.
+/// The whole `swap` line (F8): the target figures of [`swap_target`] and
+/// the shared `swap` text. A cycle emits it as it stands and `--dry-run`
+/// prefixes it with `would `, so the two cannot drift apart. A swap is made
+/// on a fresh reading (issue #3105). A failed-probe swap during the hold,
+/// and a swap after a failed live re-read (issue #3489), also log the
+/// high-use evidence. Issue
+/// #2820: a move off a live login with a standing block onto a target
+/// accepted without a fresh reading ends with the [`unconfirmed`] suffix
+/// and which block the live login has and until when. Issue #3601: a
+/// fallback onto a plan login at or above `--session-at` adds
+/// [`credit::fallback`].
 pub fn swap_line(
     seen: &Seen,
     from: &ProfileName,
@@ -347,15 +350,9 @@ pub fn swap_line(
     reason: super::Reason,
     (snap, settings): (&Snap, &Settings),
 ) -> String {
-    let fallback = seen.logins.contains_key(to)
-        && target
-            .session
-            .is_some_and(|v| v >= f64::from(settings.session_at))
-        && (seen.live_blocked.is_some() || reason == super::Reason::OverflowOut);
+    let credit = credit::fallback((seen, snap, settings), to, target.session, reason);
     let mut line = msg::swap(from, to, live, &swap_target(seen, to, target), reason);
-    if fallback {
-        credit::fallback(&mut line, seen, snap);
-    }
+    line.push_str(&credit);
     if let Some(evidence) = &seen.failed_probe_use {
         line.push_str(&format!("; {evidence}"));
     }
@@ -369,8 +366,11 @@ pub fn swap_line(
     line
 }
 
-/// Target figures for a swap include the age of a last good or unread
-/// reading. Fresh readings have no cycle-line annotation.
+/// The target figures of a `swap` line: a target chosen on its last good
+/// reading shows that reading and its age; one accepted unread at a limit
+/// (#2820) shows its figures and how old they are; any other shows its
+/// figures as read, with no `cycle`-line reason. Only [`swap_line`] builds
+/// the line.
 fn swap_target(seen: &Seen, to: &ProfileName, shown: Shown) -> Shown {
     match seen.logins.get(to).map(|st| &st.basis) {
         Some(Basis::LastGood { reading, age, .. }) => Shown {

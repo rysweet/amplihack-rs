@@ -272,6 +272,15 @@ pub fn scan_counted(proc_root: &Path, root: &Path, self_pid: u32, uid: u32) -> L
                 == Some(b"=1")
         });
         drop(environ);
+        // Issue #3601: a probe child is not a session. The rotator's own
+        // reads and `profile usage` start one on a login they read, and a
+        // read can outlast a cycle, so counting it could keep a credit login
+        // out of the next cycle. A probe child ends, or its process
+        // group is killed, by the probe deadline. A swap declines while a
+        // refresh lock exists in its target folder and takes that lock for
+        // the exchange, so no refresh runs during the exchange itself. A
+        // probe child still running after the exchange could refresh the
+        // moved login until its deadline; a session could do so for hours.
         if probe {
             continue;
         }
