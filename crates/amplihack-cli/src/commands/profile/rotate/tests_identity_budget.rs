@@ -74,6 +74,111 @@ fn a_slow_transport_failure_leaves_allowance_for_the_next_login() {
 }
 
 #[test]
+fn hand_change_assessment_reads_later_profiles_after_a_slow_transport_failure() {
+    use crate::commands::profile::rotate::cred_identity::{Finding, assess_with_budget};
+    use crate::commands::profile::rotate::tests_revalidate_cause::add_stored;
+    use crate::commands::profile::rotate::tests_swap::n;
+
+    let e = env();
+    add_stored(&e, "alpha");
+    let shared = budget();
+    advance(Duration::from_secs(2));
+    let allowance = budget();
+    let calls = RefCell::new(Vec::new());
+    let read = |dir: &std::path::Path| {
+        calls.borrow_mut().push(dir.to_path_buf());
+        if dir == e.root.join("alpha") {
+            advance(identity_budget() * 2);
+            Err(reason::TRANSPORT)
+        } else {
+            advance(Duration::from_secs(1));
+            // Simulate a hand change: home now holds spare's account.
+            tests_fixture_identity::read(&e.root.join("spare"))
+        }
+    };
+    let reader = Reader {
+        read: &read,
+        budget: &shared,
+    };
+    assert_eq!(
+        assess_with_budget(
+            &e.store,
+            &e.home,
+            &n("work"),
+            &|dir| reader.oauth(dir),
+            identity_budget(),
+            &allowance,
+        ),
+        Finding::Suspect(n("spare"))
+    );
+    assert_eq!(
+        *calls.borrow(),
+        [
+            e.home.join(".claude"),
+            e.root.join("alpha"),
+            e.root.join("spare")
+        ]
+    );
+    assert_eq!(
+        charged(&allowance),
+        Duration::from_secs(2) + identity_read_timeout()
+    );
+    assert_eq!(
+        charged(&shared),
+        Duration::from_secs(4) + identity_read_timeout()
+    );
+    assert!(shared.available());
+    e.assert_unchanged();
+}
+
+#[test]
+fn hand_change_assessment_still_stops_after_its_charged_allowance() {
+    use crate::commands::profile::rotate::cred_identity::{Finding, Why, assess_with_budget};
+    use crate::commands::profile::rotate::tests_revalidate_cause::add_stored;
+    use crate::commands::profile::rotate::tests_swap::n;
+
+    for cause in [reason::TRANSPORT, reason::TIMEOUT, reason::UNPARSEABLE] {
+        let e = env();
+        add_stored(&e, "alpha");
+        let shared = budget();
+        let allowance = budget();
+        let calls = RefCell::new(Vec::new());
+        let read = |dir: &std::path::Path| {
+            calls.borrow_mut().push(dir.to_path_buf());
+            if dir == e.root.join("alpha") {
+                advance(identity_budget() * 2);
+                Err(cause)
+            } else {
+                advance(identity_budget() - identity_read_timeout());
+                tests_fixture_identity::read(dir)
+            }
+        };
+        let reader = Reader {
+            read: &read,
+            budget: &shared,
+        };
+        assert_eq!(
+            assess_with_budget(
+                &e.store,
+                &e.home,
+                &n("work"),
+                &|dir| reader.oauth(dir),
+                identity_budget(),
+                &allowance,
+            ),
+            Finding::Unsure(Why::OutOfTime),
+            "{cause}"
+        );
+        assert_eq!(
+            *calls.borrow(),
+            [e.home.join(".claude"), e.root.join("alpha")]
+        );
+        assert!(!shared.available());
+        e.assert_unchanged();
+    }
+}
+
+#[test]
 fn a_fast_transport_failure_costs_only_its_measured_time() {
     let e = env();
     let budget = budget();

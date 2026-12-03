@@ -21,7 +21,12 @@ fn read(dir: &Path) -> Result<crate::commands::profile::rotate::identify::Accoun
 
 fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, crate::commands::profile::ProfileError> {
     let probes = probes_for(snap, &[("spare", rd(10.0, 10.0, None))]);
-    decide_measured(ctx, snap, rd(10.0, 10.0, None), probes, (ctx.now)())
+    let live = if snap.live_excluded {
+        crate::commands::profile::rotate::decide::Probed::excluded()
+    } else {
+        rd(10.0, 10.0, None)
+    };
+    decide_measured(ctx, snap, live, probes, (ctx.now)())
 }
 
 #[test]
@@ -141,6 +146,87 @@ fn live_missing_token_is_reported_once_without_a_duplicate_live_alert() {
             profile: n("work"),
             state: State::Missing
         }
+    );
+}
+
+#[test]
+fn an_excluded_live_login_without_a_token_still_moves_using_local_identity() {
+    use crate::commands::profile::auto_switch::config::{self, ReadMode};
+    use crate::commands::profile::auto_switch::kit::State as ProfileState;
+    use crate::commands::profile::expected;
+    use crate::commands::profile::rotate::identify::excluded_offline::may_write_back;
+    use crate::commands::profile::rotate::tests_swap::ino_at;
+
+    let e = env();
+    // The existing local-only move requires the live account to agree
+    // with work's ownership record, as well as the ledger naming work.
+    expected::record(
+        &ProfileState::new(&e.root).unwrap(),
+        &n("work"),
+        &tests_fixture_identity::read(&e.home.join(".claude")).unwrap(),
+    )
+    .unwrap();
+    config::update(&e.root, ReadMode::Editable, |config| {
+        config.exclude.push(n("work"));
+        Ok(())
+    })
+    .unwrap();
+    private(&e.live(), r#"{"claudeAiOauth":{}}"#);
+    assert!(may_write_back(&e.store, &e.rs, &e.home, &n("work")));
+    let mut ctx = ctx_with(&e, measure);
+    ctx.pause = |_| {};
+    ctx.identity = read;
+    READS.with(|reads| reads.borrow_mut().clear());
+    assert_eq!(
+        run_cycle(&mut ctx, Mode::Watch).unwrap(),
+        CycleOutcome::Swapped,
+        "{}",
+        std::fs::read_to_string(&e.rs.log).unwrap_or_default()
+    );
+    assert_eq!(ino_at(&e.live()), Some(e.t));
+    assert_eq!(ino_at(&e.slot("work")), Some(e.l));
+    assert_eq!(ino_at(&e.slot("spare")), None);
+    assert_eq!(
+        e.rs.load_ledger().unwrap().unwrap().live.as_deref(),
+        Some("spare")
+    );
+    READS.with(|reads| {
+        assert!(!reads.borrow().is_empty());
+        assert!(
+            reads
+                .borrow()
+                .iter()
+                .all(|dir| dir == &e.root.join("spare"))
+        );
+    });
+    // Reporting the missing token neither stops the move nor reports a
+    // recovery merely because work is no longer live or a candidate.
+    run_cycle(&mut ctx, Mode::Watch).unwrap();
+    assert_eq!(
+        ctx.token_reports.records,
+        [Record {
+            profile: n("work"),
+            state: State::Missing,
+        }]
+    );
+    let bytes = std::fs::read(e.slot("work")).unwrap();
+    assert_eq!(bytes, br#"{"claudeAiOauth":{}}"#);
+    login(&e.slot("work"));
+    for _ in 0..2 {
+        run_cycle(&mut ctx, Mode::Watch).unwrap();
+    }
+    assert_eq!(
+        ctx.token_reports.records,
+        [
+            Record {
+                profile: n("work"),
+                state: State::Missing,
+            },
+            Record {
+                profile: n("work"),
+                state: State::Present,
+            }
+        ]
     );
 }
 

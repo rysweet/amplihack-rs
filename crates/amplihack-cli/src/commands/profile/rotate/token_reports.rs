@@ -84,9 +84,15 @@ impl Reports {
 /// profile is no longer a candidate. An unreadable or absent file, or an
 /// absent profile, cannot establish recovery.
 pub(super) fn report(ctx: &mut Ctx, out: &mut Sink, snap: &Snap) {
-    if live_missing(snap)
+    // Local-only excluded logins may have valid identity evidence without a
+    // token. Observe presence without turning it into an authorization gate.
+    if snap.identity_refusal.is_none()
+        && !snap.home_no_oauth
         && let Some(profile) = live_name(&snap.live)
-        && let Some(record) = ctx.token_reports.observe(profile, Err(reason::NO_TOKEN))
+        && let Some(record) = ctx.token_reports.observe(
+            profile,
+            super::login_identity::trusted_token_present(&ctx.home.join(".claude")),
+        )
     {
         out.emit(now(), &record.line());
     }

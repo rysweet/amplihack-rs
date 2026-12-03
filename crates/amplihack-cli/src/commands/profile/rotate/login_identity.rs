@@ -147,8 +147,7 @@ pub(super) fn trusted_token_present(dir: &Path) -> Result<(), &'static str> {
 }
 
 /// Shared identity-work budget; unrelated usage measurement is excluded.
-/// Issue #2218: it also holds this cycle's local-only folders, whose
-/// identity [`Reader::bound`] takes from local files, never a request.
+/// Holds this cycle's local-only folders: [`Reader::bound`] reads their local identity.
 pub struct Budget {
     started: Cell<Instant>,
     now: fn() -> Instant,
@@ -182,8 +181,11 @@ impl Budget {
     }
     /// Whether another bounded identity read may start.
     pub fn available(&self) -> bool {
-        self.waived.get()
-            || (self.now)().saturating_duration_since(self.started.get()) < identity_budget()
+        self.waived.get() || self.elapsed() < identity_budget()
+    }
+    /// Charged identity work, excluding usage measurement and excess transport time.
+    pub(super) fn elapsed(&self) -> Duration {
+        (self.now)().saturating_duration_since(self.started.get())
     }
     /// Test only: leave the allowance used up without waiting for it.
     #[cfg(test)]
@@ -200,7 +202,7 @@ impl Budget {
     }
     /// A transport failure costs at most this read's existing time bound.
     /// Only its excess time is excluded; earlier work stays charged.
-    fn read(
+    pub(super) fn read(
         &self,
         read: &dyn Fn(&Path) -> Result<Account, &'static str>,
         dir: &Path,
@@ -221,11 +223,8 @@ impl Budget {
             self.started.set(origin);
         }
     }
-    /// Issue #2218: replaces the local-only folders. `home` is `$HOME`, so
-    /// that `~/.claude`'s account is read from `~/.claude.json`.
-    ///
-    /// Paths are kept as given and canonicalised, so a caller passing the
-    /// resolved path of a folder under a symlinked ancestor still matches.
+    /// Replace local-only folders. `home` is `$HOME`: `~/.claude` uses `~/.claude.json`.
+    /// Keep raw and canonical paths so symlinked ancestors still match.
     pub fn set_local_only(&self, home: &Path, dirs: Vec<PathBuf>) {
         *self.home.borrow_mut() = Some(home.to_path_buf());
         *self.local_only.borrow_mut() = dirs.iter().flat_map(|d| both_forms(d)).collect();
@@ -333,7 +332,9 @@ impl Reader<'_> {
         if kind == LoginKind::NoOAuth && !platform {
             return Err(reason::NO_TOKEN);
         }
-        if kind == LoginKind::OAuth {
+        // Excluded logins use local identity even with an empty OAuth block;
+        // token reporting observes presence separately from authorization.
+        if kind == LoginKind::OAuth && !self.budget.is_local_only(dir) {
             crate::commands::profile::usage_direct::token_present(dir)?;
         }
         if !self.budget.available() {

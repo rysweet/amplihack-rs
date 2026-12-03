@@ -10048,12 +10048,18 @@ spent is declined with `identity read budget used up`.
   A read that fails with `transport` spends the lesser of its measured
   duration and its existing 5-second bound. Earlier work remains charged,
   and later profiles can be read while allowance remains.
+  The hand-change assessment applies this same charge to its own time
+  allowance, so excess transport time cannot stop its later profile reads.
 - **What does not spend it.** The usage measurement and its
   [re-reads](#re-reads), including `stale live reading; re-read` and
   `reread: <name>`. The time they take is taken out of the allowance, so a
   cycle that logs re-reads has the same allowance as one that does not.
-  A missing OAuth token is detected locally before an identity read is
-  admitted, even when the allowance is spent. It makes no identity request.
+  For logins read through the identity endpoint, a missing OAuth token is
+  detected locally before an identity read is admitted, even when the
+  allowance is spent. It makes no identity request. Excluded logins retain
+  their local-only account checks: an empty OAuth block does not prevent
+  moving off an excluded live login with valid local identity evidence.
+  Token presence is observed separately for transition reporting.
 - **What refills it.** The start of the next cycle. Nothing else does: there
   is no timer, retry or background refill. A dry run starts with a full
   allowance in the same way.
