@@ -7725,8 +7725,8 @@ time, so recording them from a stale reading could replace a current figure
 with an older one. The same rule applies to a Claude fallback after an
 HTTP 429 response. If the rotate ledger cannot be read, the recorder warns
 on stderr and keeps the stored model windows while recording usable session
-and all-models week figures. In either case, a probe with no usable session
-or all-models week window leaves the stored observation time intact.
+and all-models week figures. In either case, a probe with zero usable windows
+after stale-model filtering leaves the stored observation time intact.
 
 The field holds profile names, percentages and whole epoch seconds, never an
 e-mail address, account ID or token. The map holds at most 16 entries, the
