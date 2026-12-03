@@ -182,6 +182,9 @@ run_marker_case() {
 }
 
 run_marker_case failed_decide_same environmental "workspace unavailable" "workspace unavailable" "" 1
+# #3599: a login refusal the runner keeps as authentication (the account has
+# room) is a question for a person, so the repeat keeps the owner wait.
+run_marker_case failed_decide_authentication authentication "codex: authentication rejected" "codex: authentication rejected" "" 1
 run_marker_case failed_decide_different environmental "workspace unavailable" "different workspace failure" "" 0
 run_marker_case failed_decide_unmarked environmental "workspace unavailable" "" "workspace unavailable" 0
 
