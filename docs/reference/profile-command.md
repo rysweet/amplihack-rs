@@ -9989,8 +9989,10 @@ Identity reads differ from the reads `profile usage` makes:
 - each read has a 5-second timeout, and all reads in one cycle share a
   30-second identity-work limit, excluding usage measurement; reads not
   started when the limit runs out are not made.
-  A read started just before the limit may still take its full 5 seconds,
-  so that assessment ends within 35 seconds. Rotation ownership checks
+  A read started just before the limit may still take its full 5 seconds.
+  A read that fails with `transport` spends its measured duration up to
+  that 5-second bound. Any excess time is excluded from the allowance.
+  Rotation ownership checks
   share the existing bounded assessment budget rather than starting
   unbounded duplicate scans. Final rechecks retain their existing limits
   (see [Checks before the move](#checks-before-the-move));
@@ -10035,18 +10037,29 @@ A cause never holds a token, an account or server text.
 ##### Identity read budget
 
 Each cycle has one identity-read allowance of 30 seconds. It is a time
-allowance, not a count of reads: a read that starts after the 30 seconds have
-passed is refused with `identity read budget used up`.
+allowance, not a count of reads: a read attempted after the allowance is
+spent is declined with `identity read budget used up`.
 
 - **What spends it.** Every bound identity read that the cycle makes with its
   allowance, wherever in the cycle it falls: the checks of a login's file and
   account before they are trusted, whether they come from recovery, seeding,
   the [revalidation](#rotate-revalidation) snapshot or a swap. A read checks the
   allowance before it starts, so one that has started is not cut short by it.
+  A read that fails with `transport` spends the lesser of its measured
+  duration and its existing 5-second bound. Earlier work remains charged,
+  and later profiles can be read while allowance remains.
+  The hand-change assessment applies this same charge to its own time
+  allowance, so excess transport time cannot stop its later profile reads.
 - **What does not spend it.** The usage measurement and its
   [re-reads](#re-reads), including `stale live reading; re-read` and
   `reread: <name>`. The time they take is taken out of the allowance, so a
   cycle that logs re-reads has the same allowance as one that does not.
+  For logins read through the identity endpoint, a missing OAuth token is
+  detected locally before an identity read is admitted, even when the
+  allowance is spent. It makes no identity request. Excluded logins retain
+  their local-only account checks: an empty OAuth block does not prevent
+  moving off an excluded live login with valid local identity evidence.
+  Token presence is observed separately for transition reporting.
 - **What refills it.** The start of the next cycle. Nothing else does: there
   is no timer, retry or background refill. A dry run starts with a full
   allowance in the same way.
@@ -10075,8 +10088,14 @@ allowance is spent by the reads at the start of the cycle. The swap goes ahead:
 2026-11-24T20:03:18Z swap work->spare live s=91% w=14% target s=71% w=25% reason=threshold
 ```
 
-With `reason=upgrade` in the same state, the cycle stays and writes
-`ALERT: swap refused: trusted login identity unavailable: identity read budget used up`.
+An optional swap (`upgrade` or `plan-room`) declined for this allowance
+writes a note with its selected reason and target:
+
+```text
+note: swap declined reason=<reason> target=<profile>: swap refused: trusted login identity unavailable: identity read budget used up
+```
+
+The cycle stays, and the ledger still records the declined swap.
 
 The ALERT for the live login is:
 
@@ -10084,11 +10103,18 @@ The ALERT for the live login is:
 ALERT: trusted login identity unavailable: <cause>
 ```
 
-This ALERT is written on every cycle it applies to, with the cause that cycle
-found, whether or not the cause changed. So is the candidate form,
-`ALERT: trusted login identity unavailable for profile <name>: <cause>`, the
+These identity ALERTs repeat on every affected cycle, with that cycle's cause,
+except for `no oauth token`. The candidate form is
+`ALERT: trusted login identity unavailable for profile <name>: <cause>`,
+and the missing-token form is the same for live and candidate profiles.
+The missing-token state produces one ALERT when first observed. A trusted,
+unchanged credentials file with a token then produces one
+`note: OAuth token present for profile <name>` line. Stable
+cycles write neither transition again. Removing a candidate, or finding
+missing, unreadable or malformed credentials, does not establish recovery.
+These transitions are retained for the running rotator's lifetime. The
 [unreadable-ledger ALERT](#unreadable-ledger-stop) and the
-[same-account ALERT](#seeding-a-record).
+[same-account ALERT](#seeding-a-record) still repeat on each affected cycle.
 
 `profile switch` refuses with the same text when the read of the login in
 `~/.claude` fails. Swap authorization does too, in `profile switch` and after

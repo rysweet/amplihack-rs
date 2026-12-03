@@ -1,7 +1,7 @@
 //! Short-lived credential identity bound to non-secret file metadata.
 //! A refresh invalidates the binding; only a fresh reading can authorize it.
 
-use super::cred_identity::{ReadFn, identity_budget};
+use super::cred_identity::{ReadFn, identity_budget, identity_read_timeout};
 use super::identify::{Account, LoginKind, login_kind};
 use crate::commands::profile::auto_switch::kit::{CREDS, dir_writable_by_others, euid};
 use crate::commands::profile::usage_direct::reason;
@@ -136,11 +136,21 @@ fn stamp(dir: &Path) -> Result<Stamp, &'static str> {
     })
 }
 
+/// Local token presence from an unchanged trusted file, without a request.
+pub(super) fn trusted_token_present(dir: &Path) -> Result<(), &'static str> {
+    let before = stamp(dir)?;
+    crate::commands::profile::usage_direct::token_present(dir)?;
+    if stamp(dir)? != before {
+        return Err(LOGIN_CHANGED);
+    }
+    Ok(())
+}
+
 /// Shared identity-work budget; unrelated usage measurement is excluded.
-/// Issue #2218: it also holds this cycle's local-only folders, whose
-/// identity [`Reader::bound`] takes from local files, never a request.
+/// Holds this cycle's local-only folders: [`Reader::bound`] reads their local identity.
 pub struct Budget {
     started: Cell<Instant>,
+    now: fn() -> Instant,
     /// Issue #3181: set for the rest of a cycle that has decided on a swap
     /// the live login needs, so that swap is never refused for the budget.
     waived: Cell<bool>,
@@ -152,6 +162,7 @@ impl Budget {
     pub fn new() -> Self {
         Self {
             started: Cell::new(Instant::now()),
+            now: Instant::now,
             waived: Cell::new(false),
             local_only: RefCell::new(Vec::new()),
             home: RefCell::new(None),
@@ -159,7 +170,7 @@ impl Budget {
     }
     /// Begin the next cycle's identity work: a full allowance, no waiver.
     pub fn reset(&self) {
-        self.started.set(Instant::now());
+        self.started.set((self.now)());
         self.waived.set(false);
     }
     /// Issue #3181: the rest of this cycle's identity reads are not bound
@@ -170,19 +181,41 @@ impl Budget {
     }
     /// Whether another bounded identity read may start.
     pub fn available(&self) -> bool {
-        self.waived.get() || self.started.get().elapsed() < identity_budget()
+        self.waived.get() || self.elapsed() < identity_budget()
+    }
+    /// Charged identity work, excluding usage measurement and excess transport time.
+    pub(super) fn elapsed(&self) -> Duration {
+        (self.now)().saturating_duration_since(self.started.get())
     }
     /// Test only: leave the allowance used up without waiting for it.
     #[cfg(test)]
     pub fn spend(&self) {
         let back = identity_budget() * 2;
-        let origin = Instant::now()
+        let origin = (self.now)()
             .checked_sub(back)
             .expect("the monotonic clock is far enough from its origin");
         self.started.set(origin);
     }
     /// Exclude time spent measuring usage from the identity-work deadline.
     pub fn exclude_measurement(&self, elapsed: Duration) {
+        self.exclude(elapsed);
+    }
+    /// A transport failure costs at most this read's existing time bound.
+    /// Only its excess time is excluded; earlier work stays charged.
+    pub(super) fn read(
+        &self,
+        read: &dyn Fn(&Path) -> Result<Account, &'static str>,
+        dir: &Path,
+    ) -> Result<Account, &'static str> {
+        let started = (self.now)();
+        let result = read(dir);
+        if matches!(result, Err(reason::TRANSPORT)) {
+            let elapsed = (self.now)().saturating_duration_since(started);
+            self.exclude(elapsed.saturating_sub(identity_read_timeout()));
+        }
+        result
+    }
+    fn exclude(&self, elapsed: Duration) {
         // The measured interval starts after this budget, so shifting its
         // origin cannot exceed the current monotonic time. On an impossible
         // overflow retain the expired budget rather than grant more time.
@@ -190,11 +223,8 @@ impl Budget {
             self.started.set(origin);
         }
     }
-    /// Issue #2218: replaces the local-only folders. `home` is `$HOME`, so
-    /// that `~/.claude`'s account is read from `~/.claude.json`.
-    ///
-    /// Paths are kept as given and canonicalised, so a caller passing the
-    /// resolved path of a folder under a symlinked ancestor still matches.
+    /// Replace local-only folders. `home` is `$HOME`: `~/.claude` uses `~/.claude.json`.
+    /// Keep raw and canonical paths so symlinked ancestors still match.
     pub fn set_local_only(&self, home: &Path, dirs: Vec<PathBuf>) {
         *self.home.borrow_mut() = Some(home.to_path_buf());
         *self.local_only.borrow_mut() = dirs.iter().flat_map(|d| both_forms(d)).collect();
@@ -297,17 +327,25 @@ impl Reader<'_> {
     /// be explicitly permitted by the caller's existing kind policy. The
     /// error is the cause, one of "Identity read causes".
     pub fn bound(&self, dir: &Path, platform: bool) -> Result<Bound, &'static str> {
+        let before = stamp(dir)?;
+        let kind = login_kind(&dir.join(CREDS));
+        if kind == LoginKind::NoOAuth && !platform {
+            return Err(reason::NO_TOKEN);
+        }
+        // Excluded logins use local identity even with an empty OAuth block;
+        // token reporting observes presence separately from authorization.
+        if kind == LoginKind::OAuth && !self.budget.is_local_only(dir) {
+            crate::commands::profile::usage_direct::token_present(dir)?;
+        }
         if !self.budget.available() {
             return Err(BUDGET_SPENT);
         }
-        let before = stamp(dir)?;
-        let account = match login_kind(&dir.join(CREDS)) {
+        let account = match kind {
             LoginKind::OAuth if self.budget.is_local_only(dir) => {
                 Some(self.budget.local_account(dir)?)
             }
-            LoginKind::OAuth => Some((self.read)(dir)?),
-            LoginKind::NoOAuth if platform => None,
-            LoginKind::NoOAuth => return Err(reason::NO_TOKEN),
+            LoginKind::OAuth => Some(self.budget.read(self.read, dir)?),
+            LoginKind::NoOAuth => None,
             LoginKind::Unreadable | LoginKind::Missing => return Err(LOGIN_UNTRUSTED),
         };
         if !stamp(dir).is_ok_and(|now| now == before) {
@@ -356,3 +394,7 @@ impl super::cycle::Ctx {
 #[cfg(test)]
 #[path = "tests_bound_identity.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests_identity_budget.rs"]
+mod budget_tests;

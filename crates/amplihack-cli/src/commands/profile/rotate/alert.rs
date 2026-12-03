@@ -4,6 +4,7 @@
 //! stored in `ledger.advisory_alert` instead, which does not block a resume.
 
 use super::cycle::{Ctx, CycleOutcome, save};
+use super::decide::Reason;
 use super::ledger::{RotateLedger, safe_account};
 use super::log::Sink;
 use crate::commands::profile::ProfileError;
@@ -13,6 +14,66 @@ use crate::commands::profile::name::ProfileName;
 /// The ALERT kind for "no profile has capacity". The only kind that may be
 /// advisory (issue #1907, `capacity::Room::alert`).
 pub const NO_CAPACITY: &str = "no-capacity";
+
+/// Severity of a structured identity-budget decline report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Severity {
+    Note,
+    Alert,
+}
+
+/// The selected move that the existing identity allowance prevented.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct BudgetDecline {
+    pub severity: Severity,
+    pub reason: Reason,
+    pub target: ProfileName,
+}
+
+impl BudgetDecline {
+    fn line(&self, error: &ProfileError) -> String {
+        let severity = match self.severity {
+            Severity::Note => "note",
+            Severity::Alert => "ALERT",
+        };
+        format!(
+            "{severity}: swap declined reason={} target={}: {error}",
+            self.reason.as_str(),
+            self.target
+        )
+    }
+}
+
+/// Recognises the fixed identity-budget cause for reporting only.
+pub(super) fn is_budget_decline(error: &ProfileError) -> bool {
+    matches!(error, ProfileError::RotateRefused(cause)
+        if cause == &super::login_identity::unavailable_line(super::login_identity::BUDGET_SPENT))
+}
+
+/// Reports the selected reason and target without changing the decline's
+/// ledger state, cycle outcome or one-shot error behaviour.
+pub(super) fn budget_declined(
+    ctx: &mut Ctx,
+    out: &mut Sink,
+    error: &ProfileError,
+    live: Option<&ProfileName>,
+    reason: Reason,
+    target: &ProfileName,
+) -> Result<(), ProfileError> {
+    let report = BudgetDecline {
+        severity: if reason.live_needs_it() {
+            Severity::Alert
+        } else {
+            Severity::Note
+        },
+        reason,
+        target: target.clone(),
+    };
+    alert(ctx, out, &refusal_kind(error), live, &report.line(error))?;
+    #[cfg(test)]
+    ctx.budget_declines.push(report);
+    Ok(())
+}
 
 pub fn alert_key(kind: &str, live: Option<&ProfileName>) -> String {
     format!("{kind}:{}", live.map_or("-", ProfileName::as_str))
@@ -76,7 +137,11 @@ pub(super) fn alert(
 ) -> Result<(), ProfileError> {
     let t = now();
     let mut l = ctx.rs.load_ledger()?.unwrap_or_default();
-    if kind == "trusted-identity"
+    if kind == super::token_reports::LIVE_MISSING {
+        // Preserve the live identity alert and cycle outcome in the ledger.
+        // The transition reporter emitted this token state already.
+        should_alert(&mut l, &alert_key("trusted-identity", live));
+    } else if kind == "trusted-identity"
         || kind == "account_mismatch"
         || kind == super::seed::SAME_ACCOUNT
         || line.contains("trusted login identity")

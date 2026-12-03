@@ -514,6 +514,12 @@ fn load(dir: &Path) -> Result<Creds, &'static str> {
     }
 }
 
+/// Check local OAuth token presence with the same validation as a request.
+/// No credential value leaves this function and no request is made.
+pub(super) fn token_present(dir: &Path) -> Result<(), &'static str> {
+    load(dir).map(|_| ())
+}
+
 // ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------

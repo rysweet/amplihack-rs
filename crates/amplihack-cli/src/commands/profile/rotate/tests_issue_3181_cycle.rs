@@ -209,9 +209,9 @@ lane!(s2a);
 
 #[test]
 fn a_swap_at_the_swap_point_still_happens_with_the_budget_spent() {
-    let (e, _, got) = spent_cycle!(s2a, Live::Direct(92.0, 14.0));
-    let log = log_of(&e);
-    assert_eq!(got, CycleOutcome::Swapped, "refused for the budget: {log}");
+    let (e, c, got) = spent_cycle!(s2a, Live::Direct(92.0, 14.0));
+    assert_eq!(got, CycleOutcome::Swapped);
+    assert!(c.budget_declines.is_empty());
     assert_eq!(ino_at(&e.live()), Some(e.t), "spare's login is live");
 }
 
@@ -219,10 +219,10 @@ lane!(s2b);
 
 #[test]
 fn an_optional_upgrade_still_respects_the_spent_budget() {
-    let (e, _, got) = spent_cycle!(s2b, Live::Direct(60.0, 14.0));
-    assert_ne!(got, CycleOutcome::Swapped, "{}", log_of(&e));
-    assert_eq!(swaps(&log_of(&e)), 0);
-    assert_eq!(ino_at(&e.live()), Some(e.l), "work's login stays live");
+    let (e, c, got) = spent_cycle!(s2b, Live::Direct(60.0, 14.0));
+    assert_eq!(got, CycleOutcome::Skipped);
+    assert!(c.budget_declines.is_empty());
+    e.assert_unchanged();
 }
 
 lane!(s2c);
