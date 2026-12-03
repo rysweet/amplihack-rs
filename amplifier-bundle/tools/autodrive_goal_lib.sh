@@ -60,7 +60,8 @@ goal_github_pr_repo() {
 # it, and the run log gets one line, so `amplihack recipe waiting` lists the
 # run. The record is removed when the wait returns; a reading that exits on a
 # signal removes it in its EXIT trap with goal_read_waiting_clear. Writing
-# the record or the line is best effort and changes nothing else.
+# the record or the line is best effort and changes nothing else; a record
+# that is not written is reported on standard error.
 goal_read_guidance() {
   local rc=0 entry response="$GH_READ_DIR/rate-limit-guidance.json"
   local resource="${GH_READ_DECLINED_RESOURCE:-}" waiting=""
@@ -74,6 +75,8 @@ goal_read_guidance() {
       '{kind:"waiting", run_id:$r, target:$t, owner:"", question:$q, turn:$n, started_at:$s, class:$c, resource:$res}' \
       | goal_atomic_write "$waiting" 2>/dev/null && GOAL_READ_WAITING="$waiting"
   fi
+  [ -n "${GOAL_READ_WAITING:-}" ] ||
+    echo "goal loop reading: no waiting record was written for this guidance wait (run folder '${AMPLIHACK_RUN_DIR:-}'); recipe waiting does not list it" >&2
   goal_run_log_line "goal loop reading: GitHub declined a ${resource:-GitHub} read with no retry deadline; the run waits for guidance"
   gh_goal_command "${AMPLIHACK_BIN:-amplihack}" recipe guidance wait "--since=$GUIDANCE_SINCE" \
     ${GUIDANCE_TARGET:+"$GUIDANCE_TARGET"} >"$response" || rc=$?
