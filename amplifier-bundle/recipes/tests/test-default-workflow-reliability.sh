@@ -822,6 +822,7 @@ run_worktree_case() {
     expected_sha="$(git -C "${case_dir}" rev-parse "${expected_ref}")"
 
     (
+        export AMPLIHACK_HOME="${REPO_ROOT}"
         export REPO_PATH="${case_dir}"
         export TASK_DESCRIPTION="reliability base branch ${label}"
         export ISSUE_NUMBER="573"
@@ -877,6 +878,7 @@ run_worktree_json_escape_case() {
     git -C "${case_dir}" branch "${branch_name}"
 
     (
+        export AMPLIHACK_HOME="${REPO_ROOT}"
         export REPO_PATH="${case_dir}"
         export TASK_DESCRIPTION="reliability json escaping"
         export ISSUE_NUMBER="573"
