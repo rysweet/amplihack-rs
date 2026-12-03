@@ -37,6 +37,19 @@ impl BinaryFinder {
     ///
     /// Errors if the binary is not found. No fallbacks.
     pub fn find(tool: &str) -> Result<BinaryInfo> {
+        let path = Self::locate(tool)?;
+        let version = detect_version(&path);
+        Ok(BinaryInfo {
+            name: tool.to_string(),
+            path,
+            version,
+        })
+    }
+
+    /// Where [`BinaryFinder::find`] finds `tool`, by the same search, without
+    /// running it: no `--version` probe is started (issue #1621). Errors
+    /// exactly where `find` does.
+    pub fn locate(tool: &str) -> Result<PathBuf> {
         let tool_upper = tool.to_uppercase();
 
         // Check explicit override env var (amplihack-prefixed)
@@ -44,12 +57,7 @@ impl BinaryFinder {
         if let Ok(explicit_path) = env::var(&env_key) {
             let path = PathBuf::from(&explicit_path);
             if path.exists() {
-                let version = detect_version(&path);
-                return Ok(BinaryInfo {
-                    name: tool.to_string(),
-                    path,
-                    version,
-                });
+                return Ok(path);
             }
             bail!("{env_key}={explicit_path} does not exist");
         }
@@ -59,12 +67,7 @@ impl BinaryFinder {
         if let Ok(explicit_path) = env::var(&native_env_key) {
             let path = PathBuf::from(&explicit_path);
             if path.exists() {
-                let version = detect_version(&path);
-                return Ok(BinaryInfo {
-                    name: tool.to_string(),
-                    path,
-                    version,
-                });
+                return Ok(path);
             }
             bail!("{native_env_key}={explicit_path} does not exist");
         }
@@ -88,12 +91,7 @@ impl BinaryFinder {
             for dir in &search_dirs {
                 let full_path = dir.join(candidate);
                 if full_path.is_file() && is_executable(&full_path) {
-                    let version = detect_version(&full_path);
-                    return Ok(BinaryInfo {
-                        name: tool.to_string(),
-                        path: full_path,
-                        version,
-                    });
+                    return Ok(full_path);
                 }
             }
         }

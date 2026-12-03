@@ -48,6 +48,38 @@ pub(crate) struct Fingerprint {
     creds: bool,
 }
 
+impl Fingerprint {
+    /// A SHA-256 of this fingerprint, in hex, compared only for equality
+    /// (issue #1621). A step that ran on an overflow harness keeps it in the
+    /// run's overflow state, so a later step can tell that the login changed
+    /// without any login value being written down.
+    pub(crate) fn digest(&self) -> String {
+        use sha2::Digest;
+        let mut hasher = sha2::Sha256::new();
+        match &self.ledger {
+            Some(name) => {
+                hasher.update([1u8]);
+                hasher.update(name.as_bytes());
+            }
+            None => hasher.update([0u8]),
+        }
+        hasher.update([0u8]);
+        match &self.identity {
+            Some(account) => {
+                hasher.update([1u8]);
+                account.hash_into(&mut hasher);
+            }
+            None => hasher.update([0u8]),
+        }
+        hasher.update([u8::from(self.creds)]);
+        hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+}
+
 enum Kind {
     /// `<root>/<name>`, with the auto-switch ledger under `root`.
     Profile { root: PathBuf, name: String },

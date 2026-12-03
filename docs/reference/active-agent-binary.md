@@ -302,6 +302,29 @@ raw `copilot` started in a pane of a server whose environment holds
 with the server's `CLAUDE_CODE_ENTRYPOINT`. `amplihack copilot` started there
 resolves to copilot, because it removes Claude's markers and replaces the tag.
 
+### Explicit choices and harness overflow
+
+[Harness overflow](./usage-limit-waits.md#harness-overflow) runs a recipe
+agent step on another harness when its own harness cannot run it. It never
+does so for a harness that was chosen explicitly. Whether a value is a
+choice depends on the tag beside `AMPLIHACK_AGENT_BINARY`:
+
+| What the step inherited | Explicit choice |
+|-------------------------|-----------------|
+| An untagged value, a tag amplihack does not recognise, or a tag naming another binary | yes |
+| A value tagged `user_config:<same binary>` | yes |
+| `agent.binary` set in the user config | yes |
+| A value tagged `session:<same binary>` | no |
+| A value tagged `tmux_server:<marker>` | no |
+| A value tagged `default:<same binary>` | no |
+| No value | no |
+
+The recipe runner hands each step the run's binary and keeps the tag, so a
+run resolved from the session or the default may overflow and a run you
+pinned may not. A recipe step that sets its own harness exports an untagged
+value, which is a choice. When overflow runs a step on Codex, the attempt is
+started with `AMPLIHACK_AGENT_BINARY=codex` tagged `session:codex`.
+
 ### Handing the binary to a detached launch
 
 Resolving once at the top only helps if the top can see the session. A
