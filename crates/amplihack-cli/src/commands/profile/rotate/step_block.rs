@@ -23,23 +23,24 @@
 //! an older rotator that saves the ledger drops the field, and the block then
 //! stands until its end, as before.
 //!
-//! Issue #3277: for a `$HOME/.claude` step, the block is written against the
-//! login whose credentials were refused, which is the login in `~/.claude`
-//! when the attempt ended, not the login it was launched on. The rotator can
-//! swap `~/.claude` while a step runs, and the running session then sends
-//! the new login's credentials. [`refused_login`] decides which login that
-//! was, from the login read before the attempt, the login read after it and
-//! the rotator's swap record. When it cannot tell, nothing is written and
-//! the reason is `live login unknown`, because a block on the wrong login
-//! keeps a login with room out of rotation while the full one stays live.
+//! Issues #3277 and #3627: for a `$HOME/.claude` step, the block is written
+//! for the login the attempt started on, read in `~/.claude` at its launch
+//! ([`refused_login`]). A limit the attempt meets after the rotator swapped
+//! `~/.claude` is still that login's, so a block for the login live at the
+//! end would be written for the wrong login. When the starting login cannot
+//! be told, nothing is written and the reason is `live login unknown`,
+//! because a block on the wrong login keeps a login with room out of
+//! rotation while the full one stays live.
 //!
-//! Issue #3537: two limits write no block. A limit met on a credit login (a
-//! login in the overflow order that is not an API-key profile,
-//! [`credit::is_credit_login`]) that the ledger does not record as live is
-//! that login's own probe's to judge: a full window is its normal state while
-//! it serves overflow. Issue #3568: on the live credit login the limit writes
-//! a block, as on a plan login, so the cycle leaves a login that declines
-//! calls; the ledger's `live` is read again under the lock. A limit on one model, such as
+//! Issue #3537: two limits write no block. A session, week or credits limit
+//! met on a credit login (a login in the overflow order that is not an
+//! API-key profile, [`credit::is_credit_login`]) that the ledger does not
+//! record as live is that login's own probe's to judge: a full window is its
+//! normal state while it serves overflow. Issue #3568: on the live credit
+//! login such a limit writes a block, as on a plan login, so the cycle leaves
+//! a login that declines calls; `live` is read again under the lock. Issue
+//! #3627: a spend limit writes a block on any credit login, live or not,
+//! because the probe cannot see one. A limit on one model, such as
 //! the Fable limit ([`note_model_limit`]), leaves the login free for every
 //! other model. Each gives one line, on stderr and in the rotate log. A
 //! step's block on a plan login ends once a reading taken after its `at`
@@ -56,8 +57,8 @@
 //! 0. **The ledger exists.** A step never creates the rotator's state, and a
 //!    host with no rotator says nothing at all. It is asked before the reset
 //!    is resolved, so an unresolvable reset on such a host is silent too.
-//!    Then, issue #3537: a credit login that is not live writes nothing,
-//!    with one line. It is asked before the reset, so such a login's message
+//!    Then, issue #3537: a credit login that is not live writes nothing
+//!    for a limit other than a spend limit (#3627), with one line. It is asked before the reset, so such a login's message
 //!    that states none gets that line and not the no-reset one.
 //! 1. **The reset resolves** ([`resolved_until`]). A spend limit that states
 //!    none falls back to the monthly reset the rotator already assumes; any
@@ -134,8 +135,7 @@ const BUSY: &str = "rotator busy";
 const UNREADABLE: &str = "ledger unreadable";
 const NOT_WRITTEN: &str = "ledger not written";
 const TOO_MANY: &str = "too many blocks";
-/// Issue #3568: under the lock, the credit login was no longer live. Never
-/// logged: it gives the credit login's own line.
+/// Issue #3568: under the lock, the credit login was not live; it gives its own line.
 const NOT_LIVE: &str = "credit login not live";
 /// Records `login` as blocked from `at` until `until` in the rotate ledger
 /// under `root`, with one ALERT naming `kind`.
@@ -162,9 +162,10 @@ pub fn note_limit_block(
     if !exists(&rs.ledger) {
         return;
     }
-    // Issue #3537: a credit login that is not live is its own probe's to
-    // judge. Issue #3568: the live one is blocked, as a plan login is.
-    let credit = credit::is_credit_login(root, home_dir().as_deref(), login);
+    // Issues #3537 and #3568: a credit login is blocked only while it is live.
+    // Issue #3627: for a spend limit it is blocked whether live or not.
+    let home = home_dir();
+    let credit = kind != LimitKind::Spend && credit::is_credit_login(root, home.as_deref(), login);
     if credit && !credit::live_in(&rs, login) {
         return report(&rs, at, &msg::step_limit_on_credit_login(login, kind));
     }

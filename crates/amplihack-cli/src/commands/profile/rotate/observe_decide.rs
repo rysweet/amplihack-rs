@@ -14,10 +14,10 @@ use super::super::decide::{Decision, Measured, Probed, Reading, Reason, needs_sw
 use super::super::key_check;
 use super::super::overflow::{OverflowInput, Tag};
 use super::super::spend_blocks::call_check::lift_accepted;
-use super::super::spend_blocks::kind_label;
 use super::super::spend_blocks::window_reset::{
     credit_logins, lift, lift_contradicted, lift_plan, readings,
 };
+use super::super::spend_blocks::{OverflowBlock, kind_label};
 use super::{Measurement, Snap, affinity, live_name};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
@@ -156,17 +156,24 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     };
     let eligible: Vec<bool> = measured
         .iter()
-        .map(|c| !c.spend_limit && !blocked(&c.name))
+        .map(|c| !c.spend_limit && !blocked(&c.name) && !extra.declined.contains(&c.name))
         .collect();
     // A ledger that cannot be read ends the cycle here, before any move onto
     // credits: its spend blocks are unknown. Only a missing ledger means no
     // blocks.
     let swapped_at = ledger.as_ref().and_then(|l| l.swapped_at);
     let platform_block = ledger.as_ref().and_then(|l| l.platform_block.clone());
-    let blocks = ledger
+    let mut blocks = ledger
         .as_ref()
         .map(|l| l.overflow_blocked.clone())
         .unwrap_or_default();
+    // Issue #3627: a credit login whose call before a move to it was not
+    // accepted this cycle has no room for the rest of the cycle. In memory
+    // only: the ledger is not changed.
+    for n in &extra.declined {
+        let none = OverflowBlock::spend_limit_until(t, t.saturating_add(1));
+        blocks.entry(n.to_string()).or_insert(none);
+    }
     let unmeasured_plan = snap.unmeasured_plan();
     let refused = snap.refused_plan();
     // Every rule runs on the live reading as measured, at no less than its

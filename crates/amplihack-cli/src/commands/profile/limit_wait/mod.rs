@@ -132,12 +132,10 @@ mod tests_wait_mid_pass;
 mod tests_wait_room;
 
 use super::attempt::Signals;
-use super::fsx;
 use super::name::ProfileName;
 use super::rotate;
 use super::store::ProfileStore;
 use amplihack_utils::rotator_status::Ledger;
-use amplihack_utils::rotator_status::swap_record;
 use anyhow::Result;
 use clock::Clock;
 use ending::the_prompt_was_lost;
@@ -319,10 +317,6 @@ pub(crate) struct Waiter {
     /// its recipe-log lines. `None` only where no name can be read: a host
     /// with no profile store, or a `$CLAUDE_CONFIG_DIR` step.
     attempt_name: Option<String>,
-    /// When `attempt_login` was read, on the real clock (issue #3277): the
-    /// time a swap record is compared with to tell whether the rotator
-    /// swapped `~/.claude` while the attempt ran.
-    attempt_started: i64,
     clock: Clock,
     watch: Watch,
     /// The process that started this step, read before any attempt runs.
@@ -381,7 +375,6 @@ impl Waiter {
             marks: Marks::new(),
             attempt_login: None,
             attempt_name: None,
-            attempt_started: 0,
             clock: Clock::new(),
             watch,
             // SAFETY: getppid(2) has no preconditions.
@@ -462,7 +455,6 @@ impl Waiter {
     /// Before #2967 only a `$HOME/.claude` step had a name: every profile
     /// step shared the one unnamed mark and logged `account=unknown`.
     pub(crate) fn note_attempt_login(&mut self, profile: Option<&ProfileName>) {
-        self.attempt_started = fsx::now();
         self.attempt_login = self.watch.login();
         self.attempt_name = self
             .attempt_profile(profile)
@@ -499,38 +491,28 @@ impl Waiter {
             .and_then(|(_, name)| ProfileName::parse(name).ok())
     }
 
-    /// Which login a limit the attempt met at `ended_at` (the real clock) was
-    /// met on (issue #3277). `Some(Ok(login))` is the login to block;
-    /// `Some(Err(began))` means the login cannot be told, and `began` is the
-    /// login the attempt was launched on, for the line that says so; `None`
-    /// when there is no login to name at all.
+    /// Which login a limit the attempt met was met on (issues #3277 and
+    /// #3627). `Some(Ok(login))` is the login to block; `Some(Err(began))`
+    /// means the login cannot be told, and `began` is the login the attempt
+    /// was launched on, for the line that reports it; `None` when there is no
+    /// login to name at all.
     ///
     /// A step under an explicit or inherited profile keeps that profile: the
     /// rotator never swaps those folders. A `$HOME/.claude` step is
-    /// attributed to the login in `~/.claude` when the attempt ended
-    /// ([`rotate::step_block::refused_login`]), because the running session
-    /// sends whatever credentials are there when it makes a request.
+    /// attributed to the login in `~/.claude` when the attempt started
+    /// ([`rotate::step_block::refused_login`]), as
+    /// [`Waiter::note_attempt_login`] recorded it, whatever swap the rotator
+    /// made while the attempt ran.
     pub(crate) fn refused_profile(
         &self,
         profile: Option<&ProfileName>,
-        ended_at: i64,
     ) -> Option<Result<ProfileName, ProfileName>> {
         let began = self.attempt_profile(profile)?;
         if profile.is_some() || self.watch.inherited_profile().is_some() {
             return Some(Ok(began));
         }
-        let root = self.watch.store_root()?;
-        let swap = swap_record::read_swap(root, ended_at);
-        Some(
-            rotate::step_block::refused_login(
-                self.attempt_login.as_ref(),
-                self.watch.login().as_ref(),
-                swap.as_ref(),
-                self.attempt_started,
-                ended_at,
-            )
-            .map_err(|_| began),
-        )
+        let login = rotate::step_block::refused_login(self.attempt_login.as_ref());
+        Some(login.map_err(|_| began))
     }
 
     /// Never wait for this step, for `why`. `cause` is the static sentence

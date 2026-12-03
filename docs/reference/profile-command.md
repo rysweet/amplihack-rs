@@ -9079,26 +9079,20 @@ spend limit … your weekly limit resets Nov 24, 2pm (America/Los_Angeles)`), it
 adds `{"at": <now>, "until": <reset>, "reason": "spend_limit", "kind":
 "spend_limit"}` to
 `overflow_blocked` in the [ledger](#rotate-state-directory), keyed on the login
-whose credentials were rejected: the profile of a named-profile step, or, for a
-step on `~/.claude`, the profile in `~/.claude` when the attempt ended. The
-rotator can swap `~/.claude` while a step runs, and the running session then
-sends the new login's credentials. The step reads the live login before the
-attempt and again at its end, and reads the rotator's swap record:
-
-1. A swap that finished within one second of the attempt's end: the login
-   cannot be told, and no block is written.
-2. A swap that finished after the attempt started: the login that swap made
-   live.
-3. Otherwise, when both readings came from the same file, the login read at
-   the end.
-4. Anything else: the login cannot be told, and no block is written.
+the attempt started on: the profile of a named-profile step, or, for a step on
+`~/.claude`, the profile in `~/.claude` when the attempt was launched. The step
+reads the live login from the rotate ledger, or from the rotator's swap record
+when the ledger records none, just before it launches the attempt. A swap the
+rotator makes while the attempt runs does not change the login the block is
+written for. When the step read no live login, or a name that the profile
+rules reject, the login cannot be told, and no block is written.
 
 This is the record described above, so nothing else reads or expires it
 differently. The record is made once per message, before the wait is planned.
 
 | Situation | What the step does |
 |-----------|--------------------|
-| The login is a credit login that the rotate ledger does not record as live | Writes nothing and prints `note: login <name> <kind> not blocked (credit login; its own probe decides)` on stderr and in the rotate log. This is asked before the reset, so a message with no stated reset gives this line too. The live credit login follows the rows below, as a plan login does. |
+| The login is a credit login that the rotate ledger does not record as live, and the limit is a session, weekly or credits limit | Writes nothing and prints `note: login <name> <kind> not blocked (credit login; its own probe decides)` on stderr and in the rotate log. This is asked before the reset, so a message with no stated reset gives this line too. The live credit login follows the rows below, as a plan login does, and so does a spend limit on any credit login, because the rotator's probe cannot read a spend limit. |
 | The message is about one model's limit | Writes nothing and prints `note: login <name> <model> limit not blocked (one model's limit)`, where `<model>` is `Fable`, `Opus` or `Sonnet`. |
 | The message states a reset ahead of now and no more than 62 days away | Writes the block, prints `ALERT: login <name> hit its <kind>; blocked until <time>` on stderr and in the rotate log once, and plans the wait. `<kind>` is `session limit`, `weekly limit`, `spend limit` or `credit limit`; the spend-limit line is the one 1.2.193 wrote. |
 | The login already has an active block | Writes nothing and prints no second ALERT; the existing `until` is not extended. |
@@ -9106,7 +9100,7 @@ differently. The record is made once per message, before the wait is planned.
 | The stated reset has already passed | Writes nothing and prints `ALERT: login <name> <kind> not blocked (stated reset already passed)`. |
 | The stated reset is more than 62 days away | Writes nothing and prints `ALERT: login <name> <kind> not blocked (stated reset out of range)`. |
 | The rotator holds the ledger lock for more than 10 seconds | Hands the block to the rotator: writes it, already checked and held to its kind's window, as one file in `.auto-switch.d/rotate/handoff/`, prints one line on stderr and nothing in the rotate log. The rotator applies it under the lock at its next cycle, or at once when it is waiting, by the rules in this table, and logs `ALERT: login <name> hit its <kind>; blocked until <time> (handed on by a step)` once. A hand-off that cannot be written is reported as below with the reason `rotator busy`. |
-| A step on `~/.claude` cannot tell which login was live when its attempt ended | Writes nothing and prints `ALERT: login <name> <kind> not blocked (live login unknown)`, where `<name>` is the login the attempt was launched on. |
+| A step on `~/.claude` cannot tell which login was live when its attempt started | Writes nothing and prints `ALERT: login <name> <kind> not blocked (live login unknown)`, where `<name>` is the login the attempt was launched on. |
 | The ledger cannot be read or written, or it already holds 256 blocks, or a hand-off cannot be written | Writes nothing and prints `ALERT: login <name> <kind> not blocked (<reason>)`, where `<reason>` is `rotator busy`, `ledger unreadable`, `ledger not written` or `too many blocks`. The login is then not recorded, so the wake condition of the wait is unchanged. |
 | There is no rotate ledger | Writes nothing, and does not create one. |
 
@@ -9118,8 +9112,10 @@ before it reads the logins, so the same cycle reads the login as blocked. It
 prunes expired blocks at the cycle's time, keeps an active block as it is,
 and drops a hand-off whose end has passed, whose span is outside the rule or
 that would exceed 256 blocks, with the `not blocked` line. A hand-off for a
-credit login that the ledger does not record as live when the hand-off is
-applied is removed with the credit-login line and never applied. A file in the
+session, weekly or credits limit on a credit login that the ledger does not
+record as live when the hand-off is applied is removed with the credit-login
+line and never applied. A hand-off for a spend limit is applied whatever the
+login. A file in the
 folder that is not a readable hand-off of this user's is removed, without
 following a symlink. While the ledger cannot be read, hand-offs stay in the
 folder. `profile switch` does not apply them. The ALERT lines carry the profile
@@ -9172,14 +9168,14 @@ binary does not know are never ended by a reading. A session block ends whatever
 the ordinary week rules then decide whether the login is a target. No timer
 or retry is involved: the block ends on the cycle that reads the evidence.
 
-A `spend_limit` or `credit_limit` block that a step wrote on an
+A `credit_limit` block that a step wrote on an
 [overflow profile](#overflow-commands) ends as soon as a reading of that
 profile, taken after the block's `at`, shows both its session and its week
 below 100%, in the window figures and in the reading's own figures, the
 probe saw no spend limit, and the profile was not live when the block was
 written: the ledger's `live` names another login, live since the block's `at`
 or before. An overflow profile spends credits only once one of
-its windows is full, so while both have room no spend or credit limit can have
+its windows is full, so while both have room no credit limit can have
 rejected it: the block was written against the wrong login. No reset time is
 compared, because overflow profiles of one organisation can share a reset. An
 overflow profile with a full window keeps its block. So does one that was live
@@ -9191,6 +9187,12 @@ and logs it as for a session or week block above, with this line:
 ```
 2026-11-30T14:15:37Z unblock: block on login-c ended; a later reading of it shows room
 ```
+
+A `spend_limit` block on an overflow profile is not ended by a reading: the
+probe cannot read a spend limit, so a reading with room in both windows does
+not show that calls are accepted. Such a block ends at its `until`, with
+`profile overflow clear`, or once a call on the login is accepted
+([The accepted-call check](#the-accepted-call-check)).
 
 A block a step wrote on a plan login, of any of the four kinds, ends as soon
 as a reading of that login, taken after the block's `at`, shows both its
@@ -9267,7 +9269,42 @@ the block stands makes one call for each cycle it starts. A declined request is
 not expected to be billed; an accepted one is billed once, a few tokens and the
 cached system prompt, and ends the block, so no further call is made.
 A block the rotator wrote itself (a `spend_limit` reading or a full session
-window) is not read by this check.
+window) is not read by this check. Only an accepted call ends a block here: a
+spend-limit answer to this call leaves the block as it is.
+
+#### Entering a credit login
+
+A cycle moves to a credit login only after a call on that login is accepted.
+When a cycle decides to move to a credit login, by any rule, it makes the
+same call on that login before it takes the ledger lock. When and where to
+move are decided as before; the call only confirms the target.
+
+- An accepted call: the cycle moves to the login. A login whose call was
+  already accepted in the same cycle, to end its block, is not called again.
+- Any other answer: the cycle does not move to that login. The decision counts
+  it as a login without room for the rest of the cycle and decides again on
+  the same readings. A later candidate is called in the same way, so a cycle
+  makes at most one call on each credit login. The rotate log gets one line
+  for each call that is not accepted:
+
+  ```
+  2026-12-03T21:02:14Z overflow: credit login login-c not entered this cycle; a call on it was declined
+  ```
+
+- A spend-limit answer: the line ends `a call on it was answered with a spend
+  limit`, and the cycle also writes a spend block on the login, as a step
+  does, with the reset the answer states or the rotator's own spend reset. The
+  block stands until a later call on the login is accepted, until its
+  `until`, or until `profile overflow clear`. A reading of the login with room
+  does not end it.
+
+No call is made for a move to a plan login or to the API-key profile, by a
+cycle that does not reach a move, or by a [`--dry-run`](#one-shot-and-dry-run)
+cycle, which reports the move it would make. Each cycle that reaches a move to
+a credit login makes one short call on each credit login it considers. When
+the check under the lock changes the target to a credit login with no
+accepted call in the same cycle, the cycle stays, and the next cycle decides
+again.
 
 #### Stopping credit use
 
@@ -11318,8 +11355,9 @@ run and prints their `reread:` lines; see
 | `reject: <name> reading <n>s older than one already held` | A confirming read was older than the newest reading held for the login, so it was not used. No swap is made on this confirmation. |
 | `unblock: <name> <kind> block ended; a later reading shows its window has reset` | A session or weekly block a step wrote ended because a reading taken after it shows that window has reset. Written once, by the cycle that removes the entry. See [A spend limit blocks the login the step ran under](#a-spend-limit-blocks-the-login-the-step-ran-under). |
 | `unblock: step block on plan login <name> ended; a later reading shows both windows below 100%` | A block a step wrote on a plan login, of any kind, ended because a reading taken after it shows both windows below 100%. Written once, by the cycle that removes the entry. Auto-switch writes no line for the same reading. See [A spend limit blocks the login the step ran under](#a-spend-limit-blocks-the-login-the-step-ran-under). |
-| `note: login <name> <kind> not blocked (credit login; its own probe decides)` | A step met a limit on a credit login that the rotate ledger does not record as live, or the rotator found a hand-off for one. No block is written. Also printed on the step's stderr. |
+| `note: login <name> <kind> not blocked (credit login; its own probe decides)` | A step met a session, weekly or credits limit on a credit login that the rotate ledger does not record as live, or the rotator found a hand-off for one. No block is written. Also printed on the step's stderr. A spend limit on a credit login writes a block and its ALERT line instead. |
 | `unblock: block on credit login <name> ended; a call on it was accepted` | A block a step wrote on a credit login ended because the [accepted-call check](#the-accepted-call-check) found a call on that login accepted. Written once, by the cycle that removes the entry. |
+| `overflow: credit login <name> not entered this cycle; a call on it was declined` | A cycle decided to move to the credit login, and the call on it before the move was not accepted ([Entering a credit login](#entering-a-credit-login)). The cycle decides again without that login. With `answered with a spend limit` in place of `declined`, the cycle also wrote a spend block on the login. |
 | `note: login <name> <model> limit not blocked (one model's limit)` | A step met a limit on one model (`Fable`, `Opus` or `Sonnet`). No block is written. Also printed on the step's stderr. |
 | `ALERT: live profile <name> is excluded; no eligible candidate` | ALERT `excluded-live`: the live profile is in the auto-switch `exclude` list and no move off it is possible. The login stays in `~/.claude`, unprobed and unrefreshed. Written once per key. See [Rotate excluded live profile](#rotate-excluded-live-profile). |
 | `note: live profile <name> is excluded; moving off it` | Written before the `swap` line of a move off an excluded live profile. |

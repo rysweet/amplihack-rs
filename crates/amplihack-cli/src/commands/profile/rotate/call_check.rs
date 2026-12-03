@@ -29,6 +29,11 @@
 //! The decision ends the block on the ledger it loads
 //! (`observe::decide_with`), and the cycle ends it again under the lock on
 //! the ledger it saves, with one log line (`window_reset::lift_locked`).
+//!
+//! Issue #3627: the same check is made on a credit login before the cycle
+//! moves to it (`credit_entry`). Here only an accepted call counts: a
+//! spend-limit answer to a call made for a standing block leaves that block
+//! as it is.
 
 use super::super::cycle::Ctx;
 use super::super::measure::timeout_quiet;
@@ -36,12 +41,14 @@ use super::super::observe::Snap;
 use super::window_reset::{credit_logins, step_written};
 use super::{OverflowBlock, active_blocks};
 use crate::commands::profile::name::ProfileName;
-use crate::commands::profile::usage_cmd;
+use crate::commands::profile::usage_cmd::{self, CallAnswer};
 use std::collections::BTreeMap;
 
-/// The accepted-call check: whether one call on the login is accepted.
+/// The accepted-call check: what one call on the login showed (issue
+/// #3627: accepted, a spend limit, or declined).
 /// `live` says the login is the one in `~/.claude`.
-pub(in crate::commands::profile::rotate) type CallCheckFn = fn(&Ctx, &ProfileName, bool) -> bool;
+pub(in crate::commands::profile::rotate) type CallCheckFn =
+    fn(&Ctx, &ProfileName, bool) -> CallAnswer;
 
 /// The production check: one short `claude -p` call under `name`'s login,
 /// within the probe deadline.
@@ -49,7 +56,7 @@ pub(in crate::commands::profile::rotate) fn check(
     ctx: &Ctx,
     name: &ProfileName,
     live: bool,
-) -> bool {
+) -> CallAnswer {
     usage_cmd::call_accepted(&ctx.store, name, live, timeout_quiet())
 }
 
@@ -72,7 +79,7 @@ pub(in crate::commands::profile::rotate) fn for_cycle(
     credit_logins(snap)
         .into_iter()
         .filter(|n| blocks.get(n.as_str()).is_some_and(step_written))
-        .filter(|n| call(ctx, n, live == Some(n)))
+        .filter(|n| call(ctx, n, live == Some(n)) == CallAnswer::Accepted)
         .map(|n| (n, (ctx.now)()))
         .collect()
 }

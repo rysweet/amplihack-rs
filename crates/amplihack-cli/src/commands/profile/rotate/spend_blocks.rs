@@ -31,6 +31,10 @@ pub(super) mod window_reset;
 #[path = "call_check.rs"]
 pub(super) mod call_check;
 
+/// Issue #3627: the accepted-call check before a move to a credit login.
+#[path = "credit_entry.rs"]
+pub(super) mod credit_entry;
+
 /// A login not used from `at` until `until`, or until `profile overflow
 /// clear`: an overflow profile that reported the organisation's spend limit
 /// (until the 1st of the next month, 00:00 UTC), an API-key block, or a

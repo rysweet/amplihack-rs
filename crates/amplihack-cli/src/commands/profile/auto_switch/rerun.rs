@@ -853,8 +853,8 @@ fn attempts(
             // emitter logs them. A plan login's step block ends once a
             // reading taken after it shows both windows below 100%.
             //
-            // Issue #3277: the login is the one whose credentials were
-            // refused, read when the attempt ended (`refused_profile`). A
+            // Issues #3277 and #3627: the login is the one the attempt
+            // started on (`refused_profile`). A
             // `$HOME/.claude` step whose login cannot be told writes nothing.
             if let Some((kind, reset)) = lim.block
                 && let Some(root) = waiter.store_root()
@@ -866,7 +866,7 @@ fn attempts(
                 // decides what, if anything, that means for the kind.
                 let at = fsx::now();
                 let until = reset.map(|r| at.saturating_add(r.saturating_sub(now)));
-                match waiter.refused_profile(profile.as_ref(), at) {
+                match waiter.refused_profile(profile.as_ref()) {
                     // Issue #3537: a limit on one model, such as the Fable
                     // limit, is not the login's: it is logged and blocks
                     // nothing.

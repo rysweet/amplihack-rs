@@ -1972,17 +1972,19 @@ const CALL_CHECK_PROMPT: &str = "Reply with the single word ok.";
 /// a session started with another model can still be declined.
 ///
 /// Accepted ([`accepted`]): a clean exit with status 0 and an answer that
-/// is not a limit message. A limit message, an error, a refused profile
-/// directory, a missing `claude`, a start failure and the deadline are all
-/// not accepted. Never retried.
+/// is not a limit message. Issue #3627: a spend-limit message in the output
+/// of a run that exited is [`CallAnswer::SpendLimit`], with the reset it
+/// states. Any other limit message, an error, a refused profile directory,
+/// a missing `claude`, a start failure and the deadline are
+/// [`CallAnswer::Declined`]. Never retried.
 pub(super) fn call_accepted(
     store: &ProfileStore,
     name: &ProfileName,
     live: bool,
     timeout: Duration,
-) -> bool {
+) -> CallAnswer {
     let Ok(binary) = run::resolve_claude_binary() else {
-        return false;
+        return CallAnswer::Declined;
     };
     let build = if live {
         run::build_default_dir_command
@@ -2000,7 +2002,7 @@ pub(super) fn call_accepted(
     ];
     let args = args.map(String::from);
     let Ok(cmd) = build(&binary, store, name, &args) else {
-        return false;
+        return CallAnswer::Declined;
     };
     let home = home_dir().unwrap_or_default();
     let (cmd, fallback) = probe_sandbox::wrap(cmd, probe_sandbox::detected(), &home);
@@ -2010,17 +2012,34 @@ pub(super) fn call_accepted(
     accepted(&attempt(cmd, None, Instant::now() + timeout), now_secs())
 }
 
-/// Issue #3568: whether a run of the accepted-call check shows the call
-/// accepted: it exited cleanly with status 0, its answer is not empty, and
-/// its output holds no limit message (`limit_patterns::limit_message`).
-fn accepted(a: &Attempt, now: i64) -> bool {
-    use crate::commands::recipe::run::limit_patterns::limit_message;
-    let Some(o) = a.output.as_ref().filter(|_| a.success) else {
-        return false;
+/// Issue #3627: what one run of the accepted-call check showed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CallAnswer {
+    /// The call was accepted.
+    Accepted,
+    /// The output holds a spend-limit message, with the reset it states.
+    SpendLimit { reset: Option<i64> },
+    /// Anything else: another limit message, an error, a start failure or
+    /// the deadline.
+    Declined,
+}
+
+/// Issue #3568: what a run of the accepted-call check shows. Accepted: it
+/// exited cleanly with status 0, its answer is not empty, and its output
+/// holds no limit message (`limit_patterns::limit_message`). Issue #3627: a
+/// run that exited, with any status, whose output holds a spend-limit
+/// message is [`CallAnswer::SpendLimit`]. Anything else is declined.
+fn accepted(a: &Attempt, now: i64) -> CallAnswer {
+    use crate::commands::recipe::run::limit_patterns::{LimitKind, limit_message};
+    let exited = matches!(a.ended, Ended::Exited);
+    let Some(o) = a.output.as_ref().filter(|_| exited) else {
+        return CallAnswer::Declined;
     };
-    matches!(a.ended, Ended::Exited)
-        && !o.stdout.trim().is_empty()
-        && limit_message(o.stderr.as_bytes(), o.stdout.as_bytes(), now).is_none()
+    match limit_message(o.stderr.as_bytes(), o.stdout.as_bytes(), now) {
+        Some(m) if m.kind == LimitKind::Spend => CallAnswer::SpendLimit { reset: m.reset },
+        None if a.success && !o.stdout.trim().is_empty() => CallAnswer::Accepted,
+        _ => CallAnswer::Declined,
+    }
 }
 
 /// Kills the child's process group, then kills and reaps the child. These

@@ -22,7 +22,8 @@
 //! record as live when the hand-off is applied is removed with one line and
 //! never applied, by the rule the step itself follows
 //! (`credit::is_credit_login`, `credit::is_live`). Issue #3568: a hand-off
-//! for the live credit login is applied as any other.
+//! for the live credit login is applied as any other. Issue #3627: so is a
+//! hand-off for a spend limit on any credit login.
 //!
 //! A file is removed only once its outcome is settled: after the ledger
 //! that holds its block is saved, or once it is dropped. A rotator that
@@ -151,7 +152,11 @@ pub fn apply_pending(rs: &RotateState, now: i64, out: &mut Sink) {
                 remove(rs, &name);
                 out.emit(now, msg::HANDOFF_REMOVED);
             }
-            Some((_, login, kind)) if credit.contains(&login) && !is_live(&l, login.as_str()) => {
+            Some((_, login, kind))
+                if kind != LimitKind::Spend
+                    && credit.contains(&login)
+                    && !is_live(&l, login.as_str()) =>
+            {
                 remove(rs, &name);
                 out.emit(now, &msg::step_limit_on_credit_login(&login, kind));
             }

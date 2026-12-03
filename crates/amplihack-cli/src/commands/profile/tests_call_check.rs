@@ -1,8 +1,9 @@
 //! Issue #3568: which run of the accepted-call check shows a call accepted
-//! (`usage_cmd::accepted`). The runs are written by the test; no `claude`
-//! starts. Each case asserts the boolean only.
+//! (`usage_cmd::accepted`). Issue #3627: which shows a spend limit, with
+//! the reset it states. The runs are written by the test; no `claude`
+//! starts. Each case asserts the answer only.
 
-use super::{Attempt, Ended, ErrorReason, Raw, accepted};
+use super::{Attempt, CallAnswer, Ended, ErrorReason, Raw, accepted};
 
 const NOW: i64 = 1_800_000_000;
 
@@ -19,30 +20,57 @@ fn run(ended: Ended, success: bool, stdout: &str, stderr: &str) -> Attempt {
 
 #[test]
 fn a_clean_answer_with_status_zero_is_accepted() {
-    assert!(accepted(&run(Ended::Exited, true, "ok\n", ""), NOW));
+    let got = accepted(&run(Ended::Exited, true, "ok\n", ""), NOW);
+    assert_eq!(got, CallAnswer::Accepted);
 }
 
 #[test]
-fn a_weekly_limit_message_is_not_accepted_whatever_the_status() {
+fn a_weekly_limit_message_is_declined_whatever_the_status() {
     let notice = "You've hit your weekly limit \u{b7} resets Dec 5, 11pm (UTC)\n";
     for success in [true, false] {
-        assert!(!accepted(&run(Ended::Exited, success, notice, ""), NOW));
-        assert!(!accepted(&run(Ended::Exited, success, "", notice), NOW));
+        let out = accepted(&run(Ended::Exited, success, notice, ""), NOW);
+        let err = accepted(&run(Ended::Exited, success, "", notice), NOW);
+        assert_eq!(out, CallAnswer::Declined);
+        assert_eq!(err, CallAnswer::Declined);
     }
 }
 
 #[test]
-fn a_failed_exit_an_empty_answer_or_an_unfinished_run_is_not_accepted() {
-    assert!(!accepted(&run(Ended::Exited, false, "ok\n", ""), NOW));
-    assert!(!accepted(&run(Ended::Exited, true, "  \n", ""), NOW));
-    assert!(!accepted(&run(Ended::Deadline, false, "ok\n", ""), NOW));
-    assert!(!accepted(&run(Ended::Cancelled, false, "ok\n", ""), NOW));
+fn a_spend_limit_message_is_a_spend_limit_whatever_the_status() {
+    let notice =
+        "You've hit your org's monthly spend limit \u{b7} run /usage-credits to raise it\n";
+    for success in [true, false] {
+        for (stdout, stderr) in [(notice, ""), ("", notice)] {
+            let got = accepted(&run(Ended::Exited, success, stdout, stderr), NOW);
+            assert!(
+                matches!(got, CallAnswer::SpendLimit { .. }),
+                "success {success}: {got:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_spend_limit_message_after_the_deadline_is_declined() {
+    let notice =
+        "You've hit your org's monthly spend limit \u{b7} run /usage-credits to raise it\n";
+    let got = accepted(&run(Ended::Deadline, false, notice, ""), NOW);
+    assert_eq!(got, CallAnswer::Declined);
+}
+
+#[test]
+fn a_failed_exit_an_empty_answer_or_an_unfinished_run_is_declined() {
+    let declined = |a: &Attempt| accepted(a, NOW) == CallAnswer::Declined;
+    assert!(declined(&run(Ended::Exited, false, "ok\n", "")));
+    assert!(declined(&run(Ended::Exited, true, "  \n", "")));
+    assert!(declined(&run(Ended::Deadline, false, "ok\n", "")));
+    assert!(declined(&run(Ended::Cancelled, false, "ok\n", "")));
     let start = Ended::Failed(ErrorReason::StartFailed);
-    assert!(!accepted(&run(start, false, "", ""), NOW));
+    assert!(declined(&run(start, false, "", "")));
     let none = Attempt {
         ended: Ended::Exited,
         output: None,
         success: true,
     };
-    assert!(!accepted(&none, NOW));
+    assert!(declined(&none));
 }

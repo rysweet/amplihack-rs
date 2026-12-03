@@ -2674,37 +2674,51 @@ overflow: cleared the spend block on login-aw
 
 An agent step that meets a spend or credit limit also blocks a login (see
 [the reference](../reference/profile-command.md#a-spend-limit-blocks-the-login-the-step-ran-under)),
-unless that login is a credit login (a profile in the overflow order that
-is not an API-key profile) or the message is about one model's limit, such as
-the Fable limit. Then it writes no block and logs one line:
+unless the message is about one model's limit, such as the Fable limit, or it
+is a session, weekly or credits limit on a credit login (a profile in the
+overflow order that is not an API-key profile) that is not live. Then it
+writes no block and logs one line:
 
 ```
 2026-12-01T05:07:12Z note: login team-credits weekly limit not blocked (credit login; its own probe decides)
 2026-11-30T16:02:40Z note: login login-b Fable limit not blocked (one model's limit)
 ```
 
-The rotator's own probe of a credit login still blocks it when it reads a
-spend limit, and a login whose own week for one model is full is still read
-as full for that model.
+A spend limit on a credit login writes a block whether the login is live or
+not, because the rotator's probe cannot read a spend limit. A login whose own
+week for one model is full is still read as full for that model.
 For a step that runs on `~/.claude`, the block goes on the login that was in
-`~/.claude` when the step's attempt ended, because that is the login whose
-credentials were rejected. The rotator may have swapped logins while the step
-ran. When a swap finished within one second of the end, or the step cannot
-tell which login was live, it writes no block and logs:
+`~/.claude` when the step's attempt started. A swap the rotator makes while
+the attempt runs does not change it. When the step read no live login before
+the attempt, it writes no block and logs:
 
 ```
 2026-11-30T14:08:03Z ALERT: login login-a spend limit not blocked (live login unknown)
 ```
 
-A spend or credit block that a step wrote on an overflow profile ends at the
-next cycle whose reading of that profile shows its session and its week both
+A credit block that a step wrote on an overflow profile ends at the next
+cycle whose reading of that profile shows its session and its week both
 below 100%, when another login has been live since before the block was
 written. An overflow profile spends credits only once one of its windows is
-full, so with room in both it cannot have hit a spend or credit limit. The
-rotator then logs one line and can move onto the profile in the same cycle:
+full, so with room in both it cannot have hit a credit limit. The rotator
+then logs one line and can move onto the profile in the same cycle:
 
 ```
 2026-11-30T14:15:37Z unblock: block on login-c ended; a later reading of it shows room
+```
+
+A spend block on an overflow profile does not end on a reading. It ends once
+a call on the login is accepted (see
+[the accepted-call check](../reference/profile-command.md#the-accepted-call-check)),
+at its end, or with `profile overflow clear`. Before the rotator moves to a
+credit login, it makes one short call on that login, and it moves only when
+the call is accepted (see
+[Entering a credit login](../reference/profile-command.md#entering-a-credit-login)).
+A call that is not accepted logs one line, and the rotator moves elsewhere or
+stays:
+
+```
+2026-12-03T21:02:14Z overflow: credit login login-c not entered this cycle; a call on it was declined
 ```
 
 A block a step wrote on a plan login, of any kind, ends at the next cycle

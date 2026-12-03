@@ -169,6 +169,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
         &msg::cycle(name, &live_shown, &others_shown, platform),
     );
     let m = fresh::gate(ctx, &first, m, Reread::Allowed)?;
+    let m = super::spend_blocks::credit_entry::check(ctx, &first, m, &mut out)?; // #3627
     // Issue #2909: what a later event cycle may take figures from.
     ctx.stored
         .keep(first.measured_live(), m.probed.as_ref(), m.measured_at);
@@ -205,7 +206,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
         Verdict::Reconsidered { m, fresh, line } => {
             out.emit(t, &line);
             first = *fresh;
-            *m
+            *super::spend_blocks::credit_entry::hold(ctx, m)
         }
         Verdict::Skip(why) => {
             out.emit(t, &msg::changed(&why));

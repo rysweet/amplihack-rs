@@ -1,0 +1,353 @@
+//! Issue #3627: the rotator enters a credit login only after a call on it is
+//! accepted, a spend-limit answer keeps a credit login out until a later
+//! call on it is accepted, and a step's limit block is written for the login
+//! the attempt started on.
+//!
+//! The real `run_cycle` runs on the #3504 cycle fixture: a private HOME and
+//! profile root under the test's temporary folder, with the stand-in credit
+//! logins `first-credits` (tier 1) and `team-credits` (tier 2), and
+//! `first-credits` made live by the real swap. `HOME` points at the
+//! fixture's home, and `AMPLIHACK_HOME`, `CODEX_HOME` and every credential
+//! variable are removed. The usage source is a stand-in (`Ctx.measure`) that
+//! hands the test's readings to the real decision, and the accepted-call
+//! check is a stub (`Ctx.call_check`) that counts its calls: no login is
+//! read, no `claude` starts and no request is made.
+//!
+//! The tests assert on the outcome, the live login, the blocks `profile
+//! overflow list` reads, the swap record and the stub's calls. None reads a
+//! log line.
+
+use super::super::cycle::{Ctx, CycleOutcome, MeasureFn, Mode, run_cycle};
+use super::super::decide::Probed;
+use super::super::decide::Reading;
+use super::super::decide::target_seen::Extra;
+use super::super::observe::{Measurement, Snap, decide_with, live_name};
+use super::super::spend_blocks::call_check;
+use super::super::step_block::note_limit_block;
+use super::super::tests_issue_1804_cycle::{CREDITS, Fx, WORK, n};
+use super::tests_issue_3504_cycle::{TIER1, listed, live_login, probed, tier1_live};
+use crate::commands::profile::ProfileError;
+use crate::commands::profile::auto_switch::kit::now;
+use crate::commands::profile::limit_wait::Waiter;
+use crate::commands::profile::limit_wait::claude_args::ClaudeArgs;
+use crate::commands::profile::limit_wait::fingerprint::Watch;
+use crate::commands::profile::limit_wait::settings::WaitSettings;
+use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::usage_cmd::{CallAnswer, ENV_CREDENTIAL_VARS};
+use crate::commands::recipe::run::limit_patterns::LimitKind;
+use crate::test_support::{EnvGuard, env_lock};
+use amplihack_utils::rotator_status::swap_record::{
+    SWAP_FILE, SwapReading, SwapRecord, read_swap, rotate_dir,
+};
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::sync::Mutex;
+
+/// What the stub check answers, and the logins it was asked about.
+static ANSWER: Mutex<CallAnswer> = Mutex::new(CallAnswer::Declined);
+static CHECKED: Mutex<Vec<ProfileName>> = Mutex::new(Vec::new());
+
+fn stub(_: &Ctx, who: &ProfileName, _live: bool) -> CallAnswer {
+    CHECKED.lock().unwrap().push(who.clone());
+    *ANSWER.lock().unwrap()
+}
+
+fn answer(a: CallAnswer) {
+    *ANSWER.lock().unwrap() = a;
+}
+
+fn checked() -> Vec<ProfileName> {
+    std::mem::take(&mut *CHECKED.lock().unwrap())
+}
+
+/// A login with `session` percent used and the week at 40%.
+fn below(session: f64) -> Probed {
+    let reading = Reading::Measured {
+        session,
+        week: 40.0,
+    };
+    probed(reading, session, 40.0)
+}
+
+/// A login at 100% of both windows.
+fn out() -> Probed {
+    probed(Reading::EXHAUSTED, 100.0, 100.0)
+}
+
+/// Tier 1 at 100% of its session window, with no spend limit seen.
+fn full() -> Probed {
+    let reading = Reading::Measured {
+        session: 100.0,
+        week: 95.0,
+    };
+    probed(reading, 100.0, 95.0)
+}
+
+/// The real decision with tier 1 read as `tier1`, tier 2 as `tier2` and
+/// every other login out of room, whichever login is live, and with the
+/// cycle's accepted calls as `measure_and_decide` gathers them.
+fn decide_on(
+    ctx: &Ctx,
+    snap: &Snap,
+    tier1: Probed,
+    tier2: Probed,
+) -> Result<Measurement, ProfileError> {
+    let pick = |who: &ProfileName| {
+        if who.as_str() == TIER1 {
+            tier1.clone()
+        } else if who.as_str() == CREDITS {
+            tier2.clone()
+        } else {
+            out()
+        }
+    };
+    let live = live_name(&snap.live).map_or_else(out, pick);
+    let others = snap
+        .candidates
+        .iter()
+        .map(|c| (c.clone(), pick(c)))
+        .collect();
+    let extra = Extra {
+        accepted: call_check::for_cycle(ctx, snap),
+        ..Extra::default()
+    };
+    decide_with(ctx, snap, live, others, now(), &extra)
+}
+
+/// Tier 1 full, tier 2 with room: the cycle reaches the swap point and
+/// moves to tier 2.
+fn tier1_full(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    decide_on(ctx, snap, full(), below(10.0))
+}
+
+/// Tier 1 below its session limit: the cycle stays.
+fn tier1_below(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    decide_on(ctx, snap, below(40.0), below(10.0))
+}
+
+/// The private environment of every test here.
+fn private_env(f: &Fx, c: &Ctx) -> EnvGuard {
+    let mut g = EnvGuard::set([
+        ("HOME", c.home.to_str().unwrap()),
+        ("AMPLIHACK_CLAUDE_PROFILE_ROOT", f.root.to_str().unwrap()),
+    ]);
+    for var in ["AMPLIHACK_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR"] {
+        g.clear(var);
+    }
+    for var in ENV_CREDENTIAL_VARS {
+        g.clear(var);
+    }
+    g
+}
+
+/// The fixture with both credit logins marked, tier 1 live, and the stub
+/// check installed with `a` as its answer.
+fn start(a: CallAnswer) -> (Fx, Ctx) {
+    let (f, mut c) = tier1_live(&format!("{TIER1}:1,{CREDITS}:2"));
+    c.call_check = Some(stub);
+    answer(a);
+    checked();
+    (f, c)
+}
+
+fn cycle(c: &mut Ctx, measure: MeasureFn, mode: Mode) -> CycleOutcome {
+    c.measure = Some(measure);
+    c.settings.overflow_wait = 300;
+    run_cycle(c, mode).unwrap()
+}
+
+/// Whether tier 2, whose login file was `tier2` before the cycles, is the
+/// login in `~/.claude`.
+fn tier2_live(f: &Fx, tier2: Option<u64>) -> bool {
+    f.home_login() == tier2
+}
+
+/// Dates the block on `who` two minutes back, as if the cycles after it ran
+/// minutes later.
+fn written_earlier(f: &Fx, who: &str) {
+    let mut l = f.rs.load_ledger().unwrap().unwrap();
+    let b = l.overflow_blocked.get_mut(who).expect("a block");
+    b.at -= 120;
+    f.rs.save_ledger(&l).unwrap();
+}
+
+/// The login the rotator's swap record shows live.
+fn swapped_to(f: &Fx) -> Option<String> {
+    read_swap(&f.root, now()).map(|r| r.live_login)
+}
+
+#[test]
+fn a_credit_login_whose_entry_call_is_declined_is_not_entered() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = start(CallAnswer::Declined);
+    let _env = private_env(&f, &c);
+    let tier2 = live_login(&f, CREDITS);
+    cycle(&mut c, tier1_full, Mode::Watch);
+    assert_eq!(checked(), vec![n(CREDITS)], "one call, on tier 2");
+    assert!(!tier2_live(&f, tier2), "tier 2 is not entered");
+    assert_ne!(swapped_to(&f).as_deref(), Some(CREDITS));
+    assert_eq!(listed(&f, CREDITS), None, "a declined call writes no block");
+}
+
+#[test]
+fn a_credit_login_whose_entry_call_is_accepted_is_entered() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = start(CallAnswer::Accepted);
+    let _env = private_env(&f, &c);
+    let tier2 = live_login(&f, CREDITS);
+    let got = cycle(&mut c, tier1_full, Mode::Watch);
+    assert_eq!(got, CycleOutcome::Swapped);
+    assert_eq!(checked(), vec![n(CREDITS)], "one call, on tier 2");
+    assert!(tier2_live(&f, tier2), "tier 2 is live");
+    assert_eq!(swapped_to(&f).as_deref(), Some(CREDITS));
+}
+
+#[test]
+fn a_spend_limit_answer_keeps_a_credit_login_out_until_a_call_on_it_is_accepted() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = start(CallAnswer::SpendLimit { reset: None });
+    let _env = private_env(&f, &c);
+    let tier2 = live_login(&f, CREDITS);
+    cycle(&mut c, tier1_full, Mode::Watch);
+    assert_eq!(checked(), vec![n(CREDITS)]);
+    assert!(listed(&f, CREDITS).is_some(), "the spend limit is blocked");
+    assert!(!tier2_live(&f, tier2));
+    // The cycles below run minutes later; the test runs them in one second.
+    written_earlier(&f, CREDITS);
+    // Later cycles read tier 2 with room, and its calls are declined.
+    answer(CallAnswer::Declined);
+    for _ in 0..2 {
+        cycle(&mut c, tier1_full, Mode::Watch);
+        assert_eq!(checked(), vec![n(CREDITS)], "one call for the block");
+        assert!(listed(&f, CREDITS).is_some(), "the block stands");
+        assert!(!tier2_live(&f, tier2), "tier 2 is not entered");
+    }
+    // A call on it is accepted: the block ends and the cycle enters it,
+    // with no second call.
+    answer(CallAnswer::Accepted);
+    let got = cycle(&mut c, tier1_full, Mode::Watch);
+    assert_eq!(checked(), vec![n(CREDITS)], "one call in the cycle");
+    assert_eq!(listed(&f, CREDITS), None, "the block ended");
+    assert_eq!(got, CycleOutcome::Swapped);
+    assert!(tier2_live(&f, tier2));
+    assert_eq!(swapped_to(&f).as_deref(), Some(CREDITS));
+}
+
+#[test]
+fn a_step_spend_limit_on_a_credit_login_that_is_not_live_blocks_it() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = start(CallAnswer::Declined);
+    let _env = private_env(&f, &c);
+    let tier2 = live_login(&f, CREDITS);
+    c.call_check = None;
+    note_limit_block(&f.root, &n(CREDITS), now() - 60, None, LimitKind::Spend);
+    let until = listed(&f, CREDITS);
+    assert!(until.is_some(), "written although tier 2 is not live");
+    // Tier 2's probe shows room in both windows; that does not end it.
+    cycle(&mut c, tier1_full, Mode::Watch);
+    assert_eq!(listed(&f, CREDITS), until, "the block stands");
+    assert!(!tier2_live(&f, tier2));
+}
+
+#[test]
+fn a_cycle_below_the_swap_point_or_a_dry_run_makes_no_call() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = start(CallAnswer::Accepted);
+    let _env = private_env(&f, &c);
+    let tier1 = f.home_login();
+    let got = cycle(&mut c, tier1_below, Mode::Watch);
+    assert_eq!(got, CycleOutcome::Stayed);
+    assert!(checked().is_empty(), "no call below the swap point");
+    cycle(&mut c, tier1_full, Mode::DryRun);
+    assert!(checked().is_empty(), "no call in a dry run");
+    assert_eq!(f.home_login(), tier1, "nothing moved");
+}
+
+// --- Which login a step's block is written for ---------------------------------------
+
+fn record(from: &str, to: &str, at: i64) -> SwapRecord {
+    SwapRecord {
+        from_org: None,
+        to_org: None,
+        affinity: None,
+        seq: 1,
+        live_login: to.into(),
+        from_login: from.into(),
+        swapped_at: at,
+        reading: SwapReading {
+            session: 10,
+            week: 10,
+            measured_at: at - 30,
+        },
+        overflow: None,
+    }
+}
+
+/// Writes the rotator's swap record under `root`, private, as it does.
+fn write_record(root: &std::path::Path, rec: &SwapRecord) {
+    let dir = rotate_dir(root);
+    fs::create_dir_all(&dir).unwrap();
+    for d in [root.join(".auto-switch.d"), dir.clone()] {
+        fs::set_permissions(&d, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let file = dir.join(SWAP_FILE);
+    fs::write(&file, serde_json::to_vec(rec).unwrap()).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+/// A `$HOME/.claude` step's waiter on the profile root of `f`, with `home`
+/// as its HOME.
+fn home_waiter(f: &Fx, home: &std::path::Path) -> Waiter {
+    let watch = Watch::new(Some(&f.store), None, None, Some(home));
+    Waiter::new(
+        Some(WaitSettings { enabled: true }),
+        watch,
+        ClaudeArgs {
+            print: true,
+            prompt: true,
+        },
+        Box::new(|| false),
+    )
+}
+
+#[test]
+fn an_attempt_that_ends_after_a_swap_blocks_the_login_it_started_on() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, c) = start(CallAnswer::Declined);
+    let _env = private_env(&f, &c);
+    let mut l = f.rs.load_ledger().unwrap().unwrap();
+    l.last_cycle = None;
+    f.rs.save_ledger(&l).unwrap();
+    let t = now();
+    write_record(&f.root, &record(WORK, TIER1, t - 600));
+    let mut w = home_waiter(&f, &c.home);
+    w.note_attempt_login(None);
+    // The rotator swaps to `work` while the attempt runs; the attempt then
+    // meets a limit.
+    write_record(&f.root, &record(TIER1, WORK, t - 1));
+    let login = w.refused_profile(None);
+    assert_eq!(login, Some(Ok(n(TIER1))), "the starting login");
+    let Some(Ok(login)) = login else {
+        unreachable!()
+    };
+    note_limit_block(&f.root, &login, t, Some(t + 3600), LimitKind::Session);
+    assert!(listed(&f, TIER1).is_some(), "the starting login is blocked");
+    assert_eq!(listed(&f, WORK), None, "the login swapped in is not");
+}
+
+#[test]
+fn an_attempt_whose_starting_login_cannot_be_told_blocks_nothing() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, c) = start(CallAnswer::Declined);
+    let _env = private_env(&f, &c);
+    let mut l = f.rs.load_ledger().unwrap().unwrap();
+    l.last_cycle = None;
+    l.live = None;
+    f.rs.save_ledger(&l).unwrap();
+    // Neither the ledger nor a swap record shows the live login.
+    let _ = fs::remove_file(rotate_dir(&f.root).join(SWAP_FILE));
+    let mut w = home_waiter(&f, &c.home);
+    w.note_attempt_login(None);
+    write_record(&f.root, &record(TIER1, WORK, now() - 1));
+    assert_eq!(w.refused_profile(None), None, "no login to block");
+}
