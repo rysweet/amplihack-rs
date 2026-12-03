@@ -126,6 +126,8 @@ mod swap_finish;
 mod swap_record;
 #[cfg(unix)]
 mod switch;
+#[cfg(unix)]
+mod token_reports;
 #[cfg(all(test, unix))]
 pub(super) use swap::DOCUMENTED as DOCUMENTED_REFUSALS;
 
@@ -236,9 +238,8 @@ fn foreign_note_for(
     })
 }
 
-/// After a successful `profile switch NAME`: one line on stderr when the
-/// running rotator would ignore the hold. The switch itself succeeded, so
-/// this never changes the exit code.
+/// After a successful switch: warn on stderr if the rotator would ignore
+/// the hold. The warning never changes the exit code.
 #[cfg(unix)]
 fn warn_switch_hold(root: &std::path::Path) {
     let exe = std::env::current_exe().ok();
@@ -378,9 +379,8 @@ pub struct Released {
     pub default: bool,
 }
 
-/// `profile switch --none`: removes the rotation pin and the default
-/// pointer as one operation under the rotate lock; what was there. Off Unix
-/// there is no rotator and so no pin, and only the pointer is removed.
+/// `profile switch --none`: remove the pin and default under the rotate lock.
+/// Off Unix, remove only the default pointer because there is no rotator.
 pub(in crate::commands::profile) fn release(
     store: &ProfileStore,
 ) -> Result<Released, super::ProfileError> {

@@ -6,7 +6,12 @@
 //! - `waiting.json`, written by the goal loop's turn tool
 //!   (`autodrive_goal_turn.sh wait-owner`) before it starts
 //!   `recipe guidance wait`, and removed when that wait returns. It holds
-//!   `run_id`, `target`, `owner`, `question`, `turn` and `started_at`. It is
+//!   `run_id`, `target`, `owner`, `question`, `turn` and `started_at`. The
+//!   goal loop also writes one for a wait that no owner answers (#3599). It
+//!   holds `class` (`service_connection` or `usage_limit`), `service` (the
+//!   harness) and, for a usage limit, `account` (the label of the harness's
+//!   home folder), and no `owner` or `question`. A record with no `class` is
+//!   an owner wait. It is
 //!   listed only for a live run, found from the session pointers as
 //!   `recipe guide <PR URL>` finds live runs ([`scan_runs`]), so a record left
 //!   behind by a run that has ended is never listed.
@@ -109,8 +114,16 @@ fn waiting_items(found: &[FoundRun], now: DateTime<Utc>) -> Vec<Value> {
         .filter_map(|dir| {
             let record = read_record(dir, WAITING_FILE)?;
             let started = field(&record, "started_at");
+            let class = match field(&record, "class") {
+                "" => "owner",
+                c => c,
+            };
+            let optional = |key: &str| record.get(key).and_then(Value::as_str);
             Some(json!({
                 "kind": "waiting",
+                "class": class,
+                "service": optional("service"),
+                "account": optional("account"),
                 "run_id": run_id_of(&record, dir),
                 "run_dir": dir.display().to_string(),
                 "target": field(&record, "target"),
@@ -265,8 +278,20 @@ fn compact_age(seconds: Option<i64>) -> String {
     }
 }
 
-/// One tab-separated line: kind, age, owner, question, run id. Every field
-/// is sanitised and holds no tab; an empty one is `-`.
+/// The event that ends a wait of `class` that no owner answers.
+fn class_event(class: &str) -> &'static str {
+    match class {
+        "service_connection" => "an agent step on this service makes a tool call",
+        "usage_limit" => "a login change or the limit's stated reset",
+        _ => "",
+    }
+}
+
+/// One tab-separated line: kind, class, age, owner, question, run id. For a
+/// wait that no owner answers (#3599), the owner column shows the service
+/// and account, and the question column the event that ends the wait, or
+/// guidance or the owner's stop. Every field is sanitised and holds no tab;
+/// an empty one is `-`.
 fn text_line(item: &Value) -> String {
     let cell = |s: &str| {
         let s = sanitize_line(s).replace('\t', " ");
@@ -285,10 +310,23 @@ fn text_line(item: &Value) -> String {
     } else {
         field(item, "question").to_string()
     };
+    let class = field(item, "class");
+    let (owner, question) = match class_event(class) {
+        "" => (field(item, "owner").to_string(), question),
+        event => {
+            let service = match (field(item, "service"), field(item, "account")) {
+                ("", _) => "unknown service".to_string(),
+                (s, "") => s.to_string(),
+                (s, a) => format!("{s} (account {a})"),
+            };
+            (service, format!("{event}, guidance or the owner's stop"))
+        }
+    };
     [
         cell(field(item, "kind")),
+        cell(class),
         compact_age(item["age_seconds"].as_i64()),
-        cell(field(item, "owner")),
+        cell(&owner),
         cell(&question),
         cell(field(item, "run_id")),
     ]
@@ -322,13 +360,32 @@ mod tests {
     }
 
     #[test]
-    fn a_text_line_has_five_tab_separated_fields() {
-        let item = json!({"kind": "waiting", "age_seconds": 60, "owner": "o\tx",
-            "question": "q", "run_id": "r"});
-        assert_eq!(text_line(&item).split('\t').count(), 5);
+    fn a_text_line_has_six_tab_separated_fields() {
+        let item = json!({"kind": "waiting", "class": "owner", "age_seconds": 60,
+            "owner": "o\tx", "question": "q", "run_id": "r"});
+        let line = text_line(&item);
+        assert_eq!(line.split('\t').count(), 6);
+        assert_eq!(line.split('\t').nth(1), Some("owner"));
+        assert_eq!(line.split('\t').nth(4), Some("q"));
         let open = json!({"kind": "open-decisions", "questions": ["a", "b"], "run_id": "r"});
         let line = text_line(&open);
         assert_eq!(line.split('\t').nth(1), Some("-"));
         assert_eq!(line.split('\t').nth(2), Some("-"));
+        assert_eq!(line.split('\t').nth(3), Some("-"));
+    }
+
+    #[test]
+    fn a_class_wait_shows_its_service_and_account_and_no_owner() {
+        for class in ["service_connection", "usage_limit"] {
+            let item = json!({"kind": "waiting", "class": class, "service": "codex",
+                "account": "acct-b", "owner": "stale", "question": "stale", "run_id": "r"});
+            let line = text_line(&item);
+            let fields: Vec<&str> = line.split('\t').collect();
+            assert_eq!(fields.len(), 6, "{line}");
+            assert_eq!(fields[1], class);
+            assert!(fields[3].starts_with("codex"), "{line}");
+            assert!(fields[3].contains("acct-b"), "{line}");
+            assert!(!fields.contains(&"stale"), "{line}");
+        }
     }
 }

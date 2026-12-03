@@ -192,7 +192,7 @@ fn the_precedence_doc_names_agent_api() {
     let source = include_str!("failure_class.rs");
     assert!(
         source.contains(
-            "`Work` > `Environmental` > `UsageLimit` > `AgentApi` > `TransientTransport` > `Indeterminate`"
+            "`Work` > `Environmental` > `UsageLimit` > `Authentication` > `ServiceConnection` > `AgentApi` > `TransientTransport` > `Indeterminate`"
         ),
         "the precedence doc comment must list every class in order, AgentApi included"
     );

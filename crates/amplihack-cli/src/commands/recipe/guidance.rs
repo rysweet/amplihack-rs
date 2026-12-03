@@ -63,6 +63,8 @@ pub fn run_guidance(command: GuidanceCommands) -> Result<()> {
             command,
         } => wait(&folder, &since, &command),
         GuidanceCommands::Deliver => deliver().map(|()| 0),
+        GuidanceCommands::HarnessWait { harness } => harness_wait(&harness).map(|()| 0),
+        GuidanceCommands::LimitWait { harness } => limit_wait(&harness).map(|()| 0),
     };
     match result {
         Ok(0) => Ok(()),
@@ -91,6 +93,7 @@ fn deliver() -> Result<(), GuideError> {
     let Some(step_id) = std::env::var(STEP_ID_ENV).ok().filter(|v| !v.is_empty()) else {
         return Ok(());
     };
+    record_harness_answer();
     let Some(value) = std::env::var_os(GUIDANCE_DIRS_ENV).filter(|v| !v.is_empty()) else {
         return Ok(());
     };
@@ -123,6 +126,62 @@ fn deliver() -> Result<(), GuideError> {
             })
         }
     }
+}
+
+/// Issue #3599: a PostToolUse hook of an agent step shows that its
+/// harness's model service answered, so it wakes every goal-loop run in the
+/// same work root that waits for that service. Best effort: a problem is one
+/// stderr line and changes nothing else the hook does.
+fn record_harness_answer() {
+    use crate::run_guidance::harness_event::{ANSWER_EVENT, HOOK_EVENT_ENV, record_answer};
+    if std::env::var(HOOK_EVENT_ENV).as_deref() != Ok(ANSWER_EVENT) {
+        return;
+    }
+    let harness = hook_tool();
+    let problem = match crate::commands::cleanup::work_root::resolve_from_env() {
+        Ok(root) => record_answer(&root.path, &harness),
+        Err(error) => Some(format!(
+            "runs waiting for the {harness} service were not woken: {error}"
+        )),
+    };
+    if let Some(problem) = problem {
+        eprintln!(
+            "{}",
+            sanitize_line(&format!("recipe guidance: warning: {problem}"))
+        );
+    }
+}
+
+/// `recipe guidance harness-wait` (issue #3599): blocks until a step on
+/// `harness` in this work root makes a tool call.
+fn harness_wait(harness: &str) -> Result<(), GuideError> {
+    let root = crate::commands::cleanup::work_root::resolve_from_env()
+        .map_err(|e| GuideError::NotFound(format!("no work root to wait in: {e}")))?;
+    crate::run_guidance::harness_event::arm_answer_wait(&root.path, harness)?.wait()?;
+    print_json(&Event {
+        event: "harness-answered",
+        ..Event::default()
+    })
+}
+
+/// `recipe guidance limit-wait` (issue #3599): blocks until `harness`'s
+/// login file changes, or the reset its account reading states comes. Only
+/// Codex has a reading; it is taken once, when the wait starts.
+fn limit_wait(harness: &str) -> Result<(), GuideError> {
+    use crate::run_guidance::login_event::{arm_limit_wait, codex_reset, login_file};
+    let (dir, name) = login_file(harness, |k| std::env::var(k).ok()).ok_or_else(|| {
+        GuideError::NotFound(format!("no login folder for {harness}: HOME is not set"))
+    })?;
+    let now = chrono::Utc::now().timestamp();
+    let reset = (harness == "codex")
+        .then(|| codex_reset(&dir))
+        .flatten()
+        .filter(|r| *r > now);
+    let ended = arm_limit_wait(&dir, name, reset, std::os::unix::process::parent_id())?.wait()?;
+    print_json(&Event {
+        event: ended.as_str(),
+        ..Event::default()
+    })
 }
 
 /// The tool a hook runs under, from the closed set the launcher writes.

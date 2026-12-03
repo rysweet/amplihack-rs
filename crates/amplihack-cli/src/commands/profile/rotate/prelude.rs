@@ -127,7 +127,12 @@ pub fn locked_prelude(
     }
     let first = snapshot(ctx, &state)?;
     log_skips(ctx, &mut out, &first);
-    for (name, cause) in &first.candidate_refusals {
+    super::token_reports::report(ctx, &mut out, &first);
+    for (name, cause) in first
+        .candidate_refusals
+        .iter()
+        .filter(|(_, cause)| *cause != crate::commands::profile::usage_direct::reason::NO_TOKEN)
+    {
         out.emit(
             now(),
             &format!("ALERT: trusted login identity unavailable for profile {name}: {cause}"),
@@ -144,6 +149,11 @@ pub fn locked_prelude(
         return Ok((out, Prelude::LiveUnusable { kind, live, line }));
     }
     if let Some((kind, line)) = live_alert(&first) {
+        let kind = if super::token_reports::live_missing(&first) {
+            super::token_reports::LIVE_MISSING
+        } else {
+            kind
+        };
         let live = live_name(&first.live).cloned();
         return Ok((out, Prelude::LiveUnusable { kind, live, line }));
     }
