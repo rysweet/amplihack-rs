@@ -3402,21 +3402,21 @@ mod issue_1570_nested_environment {
         let recipe = temp.path().join("recipe.yaml");
         std::fs::write(&recipe, "name: nested-env\nsteps: []\n").unwrap();
 
-        // The child drops a retired gh-merge-guard PATH entry by design
-        // (`clean_retired_environment`); a parent launched by an older
-        // auto-drive still carries one, so expect PATH without it.
-        let parent_path = std::env::var_os("PATH")
-            .map(|path| {
-                std::env::join_paths(
-                    std::env::split_paths(&path)
-                        .filter(|p| !p.ends_with("amplifier-bundle/tools/gh-merge-guard")),
-                )
-                .expect("PATH entries rejoin")
-                .to_string_lossy()
-                .into_owned()
-            })
-            .unwrap_or_default();
+        // Use repeated entries on every host. The child also removes the
+        // retired helper directory through `clean_retired_environment`.
+        let tools = temp.path().join("tools");
+        let retired_helper = temp.path().join("amplifier-bundle/tools/gh-merge-guard");
+        let parent_path = std::env::join_paths([
+            tools.as_path(),
+            std::path::Path::new("/usr/bin"),
+            retired_helper.as_path(),
+            std::path::Path::new("/bin"),
+            tools.as_path(),
+            std::path::Path::new("/usr/bin"),
+        ])
+        .expect("PATH entries rejoin");
         let parent_home = std::env::var("HOME").unwrap_or_default();
+        fixture_env.assign("PATH", &parent_path);
         fixture_env.assign("RECIPE_RUNNER_RS_PATH", &runner);
         fixture_env.assign("AMPLIHACK_HOME", &amplihack_home);
         fixture_env.assign("RECIPE_VAR_issue1570_parent", "parent");
@@ -3487,10 +3487,23 @@ mod issue_1570_nested_environment {
             "kept",
             "other AMPLIHACK_* names are kept"
         );
+        let binary_dir = std::env::current_exe()
+            .unwrap()
+            .canonicalize()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let mut expected_path = vec![binary_dir.clone()];
+        for entry in std::env::split_paths(&parent_path) {
+            if entry != retired_helper && !expected_path.contains(&entry) {
+                expected_path.push(entry);
+            }
+        }
         assert_eq!(
-            got("path"),
-            parent_path,
-            "PATH must survive RECIPE_VAR_path"
+            std::env::split_paths(&got("path")).collect::<Vec<_>>(),
+            expected_path,
+            "PATH must preserve its entries after the selected binary directory"
         );
         assert_eq!(
             got("home"),

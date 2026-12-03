@@ -1,0 +1,32 @@
+# The files an auto-drive launch needs from this bundle, one path per line,
+# relative to the bundle. The launch checks this list before any loop runs,
+# so a bundle without one of these files fails at launch and not mid-run.
+#
+# A file a release starts to need is added here, in the same change.
+skills/merge-ready/SKILL.md
+skills/crusty-old-engineer/SKILL.md
+skills/merge-ready/pr-description-template.md
+skills/merge-ready/criterion-1-qa-judgement.md
+recipes/loop-health-evaluator.yaml
+recipes/autodrive-finalize.yaml
+skills/auto-drive-to-merge/evidence-contract.md
+tools/autodrive_loop.sh
+tools/autodrive_merge_message.sh
+tools/autodrive_expected_checks.sh
+tools/autodrive_merge.sh
+tools/autodrive_round_word.sh
+recipes/autodrive-handoff.yaml
+recipes/autodrive-goal-loop.yaml
+recipes/autodrive-goal-turn.yaml
+recipes/autodrive-crusty-round.yaml
+tools/autodrive_goal_loop.sh
+tools/autodrive_goal_turn.sh
+tools/autodrive_goal_lib.sh
+tools/autodrive_pr_goal.sh
+tools/autodrive_pr_reading.sh
+tools/autodrive_pr_worktree.sh
+tools/workflow_worktree_lock.sh
+tools/autodrive_refusal.sh
+tools/autodrive_state.sh
+tools/recipe_context_value.sh
+skills/auto-drive-to-merge/goal-merge-pr.md

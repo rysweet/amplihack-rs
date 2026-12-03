@@ -38,12 +38,22 @@ pub fn is_top_level_drive(name: &str) -> bool {
     name == "auto-drive-to-merge" || name == "auto-drive-light"
 }
 
-/// Assets a launch bundle must hold before any loop runs, so a bundle without
-/// one fails at launch rather than mid-run. The goal loop's files (#3129) and
-/// the merge action's (`autodrive_merge.sh`, which sources
-/// `autodrive_merge_message.sh`) are here; so is every file a one-release
-/// alias still names (#3049). Listing them here puts them under the
-/// launch-bundle digest (#2575).
+/// The bundle's own list of the assets a launch needs, one path per line
+/// relative to the bundle. A line that is blank or starts with `#` is not an
+/// entry.
+///
+/// #3580: a bundle that has this file is checked against it and not against
+/// the list compiled into the checking binary, so a run whose bundle is from
+/// one release passes the check of a binary from a later one.
+pub const REQUIRED_ASSETS_FILE: &str = "skills/auto-drive-to-merge/required-assets.txt";
+
+/// The list for a bundle that has no [`REQUIRED_ASSETS_FILE`], which is every
+/// bundle released before that file. A bundle without one of these fails at
+/// launch rather than mid-run.
+///
+/// #3580: this list is closed. A file a later release needs goes into that
+/// release's [`REQUIRED_ASSETS_FILE`], never here: an entry added here is
+/// demanded of every older bundle a run in flight still uses.
 pub const REQUIRED_ASSETS: &[&str] = &[
     "skills/merge-ready/SKILL.md",
     "skills/crusty-old-engineer/SKILL.md",
@@ -135,13 +145,11 @@ impl LaunchBundle {
             parent.display()
         );
         let bundle = pin_bundle(home)?;
-        for relative in REQUIRED_ASSETS {
+        for relative in required_assets(&bundle)? {
             let path = bundle.join(relative);
-            ensure!(
-                path.is_file(),
-                "missing trusted auto-drive asset: {}",
-                path.display()
-            );
+            if !path.is_file() {
+                return Err(BundleAssetError::Missing(path).into());
+            }
         }
         // tempfile applies a mode only when one is set; otherwise the folder
         // is 0777 minus the umask (0755 under 022), and the private read in
@@ -293,6 +301,86 @@ fn set_mode(path: &Path, mode: u32) -> Result<()> {
     let _ = (path, mode);
     Ok(())
 }
+
+/// The assets `bundle` must hold: its own [`REQUIRED_ASSETS_FILE`] when it has
+/// one, and [`REQUIRED_ASSETS`] when it has none.
+///
+/// A list with no entries, or an entry that is absolute or has a `..`
+/// component, is a [`BundleAssetError`]: the list names files inside the
+/// bundle only, and an empty or damaged list never stands in for the compiled
+/// one.
+fn required_assets(bundle: &Path) -> Result<Vec<PathBuf>> {
+    let file = bundle.join(REQUIRED_ASSETS_FILE);
+    let text = match fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(REQUIRED_ASSETS.iter().map(PathBuf::from).collect());
+        }
+        Err(e) => {
+            return Err(e).with_context(|| format!("cannot read {}", file.display()));
+        }
+    };
+    let mut assets = vec![PathBuf::from(REQUIRED_ASSETS_FILE)];
+    for line in text.lines() {
+        let entry = line.trim();
+        if entry.is_empty() || entry.starts_with('#') {
+            continue;
+        }
+        let relative = Path::new(entry);
+        let inside = relative
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)));
+        if !inside {
+            return Err(BundleAssetError::NotInBundle {
+                list: file,
+                entry: entry.to_owned(),
+            }
+            .into());
+        }
+        assets.push(relative.to_path_buf());
+    }
+    if assets.len() == 1 {
+        return Err(BundleAssetError::EmptyList(file).into());
+    }
+    Ok(assets)
+}
+
+/// The bundle a launch pins does not meet its own required-asset list
+/// (#3580): a listed file is missing, or the list names nothing or names a
+/// path outside the bundle.
+///
+/// A typed error so the runner can class it without reading its text: the
+/// same bundle fails the same way on every attempt until it is replaced or
+/// repaired, so it is `environmental` and never retried.
+#[derive(Debug)]
+pub enum BundleAssetError {
+    /// A file the list names is not in the bundle.
+    Missing(PathBuf),
+    /// The list names a path that is not inside the bundle.
+    NotInBundle { list: PathBuf, entry: String },
+    /// The list file exists and names no file.
+    EmptyList(PathBuf),
+}
+
+impl std::fmt::Display for BundleAssetError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Missing(path) => {
+                write!(f, "missing trusted auto-drive asset: {}", path.display())
+            }
+            Self::NotInBundle { list, entry } => write!(
+                f,
+                "{} lists {entry:?}, which is not a path inside the bundle",
+                list.display()
+            ),
+            Self::EmptyList(list) => {
+                write!(f, "{} lists no trusted auto-drive asset", list.display())
+            }
+        }
+    }
+}
+
+impl std::error::Error for BundleAssetError {}
 
 pub fn pin_bundle(home: &Path) -> Result<PathBuf> {
     use crate::commands::install::release_layout;
@@ -497,7 +585,89 @@ mod invocation_name_tests {
 
 #[cfg(test)]
 mod required_assets_tests {
-    use super::REQUIRED_ASSETS;
+    use super::{BundleAssetError, REQUIRED_ASSETS, REQUIRED_ASSETS_FILE, required_assets};
+    use std::path::{Path, PathBuf};
+
+    fn bundle_with_list(list: &str) -> tempfile::TempDir {
+        let bundle = tempfile::tempdir().unwrap();
+        let file = bundle.path().join(REQUIRED_ASSETS_FILE);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, list).unwrap();
+        bundle
+    }
+
+    /// #3580: every file the shipped bundle's own list names is in the bundle.
+    #[test]
+    fn the_shipped_list_names_only_shipped_files() {
+        let bundle = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../amplifier-bundle");
+        let assets = required_assets(&bundle).unwrap();
+        assert!(assets.len() > 1, "the shipped list has no entries");
+        for relative in assets {
+            assert!(
+                bundle.join(&relative).is_file(),
+                "{} is listed and not in amplifier-bundle",
+                relative.display()
+            );
+        }
+    }
+
+    /// #3580: a bundle's own list decides, and the compiled list does not.
+    #[test]
+    fn a_bundle_with_its_own_list_is_checked_against_that_list() {
+        let bundle = bundle_with_list("# a comment\n\nrecipes/one.yaml\n  tools/two.sh  \n");
+        assert_eq!(
+            required_assets(bundle.path()).unwrap(),
+            [REQUIRED_ASSETS_FILE, "recipes/one.yaml", "tools/two.sh"].map(PathBuf::from)
+        );
+    }
+
+    #[test]
+    fn a_bundle_without_a_list_is_checked_against_the_compiled_list() {
+        let bundle = tempfile::tempdir().unwrap();
+        assert_eq!(
+            required_assets(bundle.path()).unwrap(),
+            REQUIRED_ASSETS
+                .iter()
+                .map(PathBuf::from)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    fn bundle_asset_error(bundle: &Path) -> BundleAssetError {
+        required_assets(bundle)
+            .unwrap_err()
+            .downcast::<BundleAssetError>()
+            .expect("a typed bundle-asset error")
+    }
+
+    #[test]
+    fn a_list_entry_outside_the_bundle_is_a_bundle_asset_error() {
+        for entry in ["../outside.sh", "/absolute.sh", "tools/../../outside.sh"] {
+            let bundle = bundle_with_list(&format!("recipes/one.yaml\n{entry}\n"));
+            assert!(
+                matches!(
+                    bundle_asset_error(bundle.path()),
+                    BundleAssetError::NotInBundle { .. }
+                ),
+                "{entry}"
+            );
+        }
+    }
+
+    /// An empty or damaged list never replaces the compiled list.
+    #[test]
+    fn a_list_with_no_entries_is_a_bundle_asset_error() {
+        for list in ["", "\n", "# only a comment\n\n   \n"] {
+            let bundle = bundle_with_list(list);
+            assert!(
+                matches!(
+                    bundle_asset_error(bundle.path()),
+                    BundleAssetError::EmptyList(_)
+                ),
+                "{list:?}"
+            );
+        }
+    }
 
     #[test]
     fn finalize_helpers_are_required_and_shipped() {
