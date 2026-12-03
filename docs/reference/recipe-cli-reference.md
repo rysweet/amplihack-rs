@@ -1597,7 +1597,7 @@ A run keeps each record in its own run folder, `AMPLIHACK_RUN_DIR`.
 
 | File | Written by | Fields | Listed while |
 | --- | --- | --- | --- |
-| `waiting.json` | The goal loop's turn tool, `autodrive_goal_turn.sh wait-owner`, before it starts `amplihack recipe guidance wait`. The tool removes it when the wait returns, whatever the exit. | `kind` (`waiting`), `run_id`, `target` (the guidance target, or empty), `owner`, `question`, `turn`, `started_at` (RFC 3339, UTC) | The run is live. A record left behind by a run that has ended is not listed. |
+| `waiting.json` | The goal loop's turn tool, `autodrive_goal_turn.sh wait-owner`, before it starts `amplihack recipe guidance wait`, or a goal reading (build reading, PR reading or issue claim check) whose GitHub read was declined with no retry deadline, before it waits for guidance. The writer removes it when the wait returns, whatever the exit. | `kind` (`waiting`), `run_id`, `target` (the guidance target, or empty), `owner` (empty for a reading), `question`, `turn` (empty for the issue claim check), `started_at` (RFC 3339, UTC); a reading's record also has `class` (`github-rate-limit`) and `resource` (the declined GitHub resource, `core` or `graphql`) | The run is live. A record left behind by a run that has ended is not listed. |
 | `open-decisions.json` | The agent of `step-18b-implement-feedback` in `workflow-pr-review.yaml`, when a disagreement or design question stays open after its comments are posted. | `kind` (`open-decisions`), `run_id`, `target` (the pull request URL), `questions` (array), `where` (array of comment URLs), `created_at` (RFC 3339, UTC) | No guidance entry newer than `created_at` is in the run's guidance folder or the pull request's, and `gh pr view` does not report the pull request `MERGED` or `CLOSED`. |
 
 ### How runs are found
@@ -1622,8 +1622,8 @@ waiting	2h13m	the operator	Merge now, or wait for the second review?	5b9d0f6e-77
 ```
 
 With `--json`, an array of objects with `kind`, `run_id`, `run_dir`, `target`
-and `age_seconds`, then, for a waiting run, `owner`, `question`, `turn` and
-`started_at`, and for open decisions, `questions`, `where`, `created_at` and
+and `age_seconds`, then, for a waiting run, `owner`, `question`, `turn`,
+`started_at`, `class` and `resource` (each empty when the record has none), and for open decisions, `questions`, `where`, `created_at` and
 `pr_state` (`OPEN`, or `unknown` when `gh` could not report it, or `null` when
 the target is not a pull request URL). With nothing to list, nothing is
 printed, or `[]` with `--json`.

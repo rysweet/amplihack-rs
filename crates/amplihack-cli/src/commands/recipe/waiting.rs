@@ -4,9 +4,12 @@
 //! Two records, both written into a run's own folder (`AMPLIHACK_RUN_DIR`):
 //!
 //! - `waiting.json`, written by the goal loop's turn tool
-//!   (`autodrive_goal_turn.sh wait-owner`) before it starts
-//!   `recipe guidance wait`, and removed when that wait returns. It holds
-//!   `run_id`, `target`, `owner`, `question`, `turn` and `started_at`. It is
+//!   (`autodrive_goal_turn.sh wait-owner`), or by a goal reading whose GitHub
+//!   read was declined with no retry deadline (`goal_read_guidance`), before
+//!   it starts `recipe guidance wait`, and removed when that wait returns. It
+//!   has `run_id`, `target`, `owner`, `question`, `turn` and `started_at`;
+//!   a reading's record also has `class` (`github-rate-limit`) and
+//!   `resource` (the declined GitHub resource). It is
 //!   listed only for a live run, found from the session pointers as
 //!   `recipe guide <PR URL>` finds live runs ([`scan_runs`]), so a record left
 //!   behind by a run that has ended is never listed.
@@ -119,6 +122,8 @@ fn waiting_items(found: &[FoundRun], now: DateTime<Utc>) -> Vec<Value> {
                 "turn": field(&record, "turn"),
                 "started_at": started,
                 "age_seconds": age_seconds(started, now),
+                "class": field(&record, "class"),
+                "resource": field(&record, "resource"),
             }))
         })
         .collect()

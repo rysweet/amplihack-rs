@@ -636,7 +636,14 @@ after the time of the answer means that the limit window has ended. When
 `Retry-After` gives no later deadline, the turn uses the lookup. If the lookup
 shows the declined resource with requests remaining, the turn makes the call
 again at once, once per call. If the lookup shows the resource at 0 with a
-future reset, the turn sleeps until that reset and retries the call.
+reset after the time of the comparison, the turn sleeps until that reset and
+retries the call. If the lookup shows the resource at 0 with a reset at or
+before that time, that window has ended too, and the turn makes the call again
+at once, under the same one retry per call. The same applies when the response
+has no usable reset and the lookup shows the resource at 0 with a reset at or
+before the time of the answer. These rules hold for every call made through
+the shared read helper: the build and PR readings, the issue claim check, the
+CI wait and the merge.
 
 With no future deadline, the read waits for guidance or cancellation without
 retrying. This happens in these cases:
@@ -646,13 +653,21 @@ retrying. This happens in these cases:
 - The response has no rate-limit headers or no usable reset, and the lookup
   shows no exhausted counter with a future reset.
 - The limit window has ended, and the lookup failed or shows neither requests
-  remaining nor a future reset.
+  remaining nor the resource at 0 with a reset.
 - The call is declined again after its immediate retry.
 
 The lookup can show a counter with room even though the request was declined,
 so the guidance wait can be long. Guidance returns the declined read as
 unresolved, and the agent sees it in that turn. For a CI wait, guidance ends
 the wait, and the agent sees it on the next turn.
+
+While a reading (the build reading, the PR reading or the issue claim check)
+waits for guidance this way, the run folder has `waiting.json` with `class`
+`github-rate-limit` and `resource` set to the declined resource (`core` or
+`graphql`), and the run log gets one line. `amplihack recipe waiting` lists the
+run while it waits. The record is removed when the wait returns, or when the
+reading exits on a signal. A CI wait writes no record of its own here, because
+it runs inside a wait that the loop already shows.
 
 ### CI check interval
 
