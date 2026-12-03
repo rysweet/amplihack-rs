@@ -694,9 +694,9 @@ pub fn record_usage(root: &Path, observed: &[Observation]) -> Result<RecordOutco
 /// for a bounded wait, never runs swap recovery, re-checks each profile's
 /// live account under the lock, applies the status-line bounds, keeps a
 /// stored window that has not reset when only the other one was read, and
-/// writes `usage.json` at most once. A reading below the rotator's peak
-/// leaves stored model windows intact. Issue #3486: a direct read is stored as
-/// `direct`, at the time it was read.
+/// writes `usage.json` at most once. A reading below the rotator's peak or
+/// taken with an unreadable rotate ledger leaves stored model windows intact.
+/// Issue #3486: a direct read is stored as `direct`, at the time it was read.
 pub fn record_taken<'a>(
     root: &Path,
     observed: impl IntoIterator<Item = (&'a Observation, Taken)>,
@@ -739,13 +739,12 @@ fn record_taken_at<'a>(
         return Ok(RecordOutcome::SwapInProgress);
     }
     let ledger = state.load_ledger()?;
-    let high_water = match RotateState::new(root).load_ledger() {
-        Ok(ledger) => ledger.map(|ledger| ledger.high_water),
-        Err(e) => {
-            tracing::warn!("could not read the rotate ledger for usage recording: {e}");
-            None
-        }
-    };
+    let high_water = RotateState::new(root)
+        .load_ledger()
+        .map(|ledger| ledger.map(|ledger| ledger.high_water));
+    if let Err(e) = &high_water {
+        eprintln!("warning: could not read the rotate ledger for usage recording ({e})");
+    }
     let bounded = |w: &UsageWindow| usage::plausible(w.used_percentage, w.resets_at?, now);
     let still_valid = |w: Option<Window>| w.filter(|w| w.resets_at > now);
     let mut file = None;
@@ -759,15 +758,17 @@ fn record_taken_at<'a>(
         // bounds and the reset checks stay at the time of recording.
         let observed_at = taken.at.map_or(now, |at| at.min(now));
         let report = &o.report;
-        let stale = high_water
-            .as_ref()
-            .is_some_and(|high| high.below(&o.profile, &Probed::from_report(report), now));
+        let preserve_models = match &high_water {
+            Ok(Some(high)) => high.below(&o.profile, &Probed::from_report(report), now),
+            Ok(None) => false,
+            Err(_) => true,
+        };
         let five_hour = report.session.as_ref().and_then(bounded);
         let seven_day = report.week_all.as_ref().and_then(bounded);
         let week_models: Vec<_> = report
             .week_models
             .iter()
-            .filter(|w| w.used_percentage.is_finite())
+            .filter(|w| !preserve_models && w.used_percentage.is_finite())
             .map(|w| usage::ModelWeek {
                 label: w.label.clone(),
                 used_percentage: w.used_percentage.clamp(0.0, 100.0),
@@ -802,7 +803,7 @@ fn record_taken_at<'a>(
                 ReadingSource::Statusline
             },
         };
-        let merged = if stale {
+        let merged = if preserve_models {
             usage::merge_preserving_models(old, reading)
         } else {
             usage::merge(old, reading)

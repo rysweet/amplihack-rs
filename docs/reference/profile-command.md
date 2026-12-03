@@ -2854,7 +2854,7 @@ Each row has these keys:
 | `session_limit` | bool | `false` only when a reading showed no session window; `true` otherwise, including rows that could not be read. See [No session limit](#no-session-limit). Always present, immediately after `session`. |
 | `week_all` | window or `null` | The all-models week: `seven_day`, or the `Current week (all models)` line. Kept as reported when the session is exhausted. Always `null` for `timeout` and `error`. |
 | `week_models` | array of windows | Each usable `rate_limits.model_scoped` entry, or every other `Current week (<model>)` line, in the order given. Empty if none, and always empty for passive and direct rows. |
-| `stale` | bool | `true` when the reading is below the rotator's [highest reading in a window](#highest-reading-in-a-window) before the displayed figures are raised. Otherwise `false`. Always present, including in `--summary-json`'s `profiles` rows. |
+| `stale` | bool | `true` only when a measured reading falls below the rotator's [highest reading in a window](#highest-reading-in-a-window) before the displayed figures are raised. Exhausted and failed readings give `false`. Always present, including in `--summary-json`'s `profiles` rows. |
 | `error` | string or `null` | The [reason](#states) for an `error` row; otherwise `null`, including a `not_logged_in` row whose direct read found [no login to use](#logins-with-no-token). |
 | `raw` | object | Only with `--raw`: `{"stdout": "...", "stderr": "..."}` from the attempt that gave the row, both empty for passive and direct rows; see [Raw output](#raw-output). The key is absent, not `null`, without `--raw`. |
 
@@ -7711,9 +7711,11 @@ The `stale` field in [JSON output](#json-output) and in
 [`--summary-json`](#summary-json)'s `profiles` rows reports whether the
 original measurement fell below an applicable session or weekly peak. The
 weekly comparison uses the highest percentage among the all-models week
-and the individual model windows. For example, a 76% reading in a week
-with a peak of 97% shows 97% in `week_all` and `true` in `stale` when each
-model window is below 97%.
+and the individual model windows. For example, a measured reading with a
+76% all-models week and every model window below 97% shows 97% in
+`week_all` and `true` in `stale` when the open weekly peak is 97% for
+that window. A session-exhausted row with those weekly figures has
+`stale: false`.
 
 When `profile usage` or the rotator records a stale reading, it keeps the
 stored model windows and their observation times. Session and all-models
@@ -7721,7 +7723,10 @@ week figures are still recorded as read because the display and the rotator's
 decisions use the peaks separately. Model windows are replaced by observation
 time, so recording them from a stale reading could replace a current figure
 with an older one. The same rule applies to a Claude fallback after an
-HTTP 429 response.
+HTTP 429 response. If the rotate ledger cannot be read, the recorder warns
+on stderr and keeps the stored model windows while recording usable session
+and all-models week figures. In either case, a probe with no usable session
+or all-models week window leaves the stored observation time intact.
 
 The field holds profile names, percentages and whole epoch seconds, never an
 e-mail address, account ID or token. The map holds at most 16 entries, the

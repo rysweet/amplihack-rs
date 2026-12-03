@@ -95,19 +95,26 @@ fn answer_usage(f: &Fixture, reset: i64, week: u32, model: u32) {
     let reset = chrono::DateTime::from_timestamp(reset, 0)
         .unwrap()
         .to_rfc3339();
+    answer_rate_limits(
+        f,
+        json!({
+            "five_hour": {"utilization": 15, "resets_at": reset},
+            "seven_day": {"utilization": week, "resets_at": reset},
+            "model_scoped": [
+                {"display_name": "Model A", "utilization": model, "resets_at": reset},
+                {"display_name": "Model B", "utilization": 12, "resets_at": reset}
+            ]
+        }),
+    );
+}
+
+fn answer_rate_limits(f: &Fixture, rate_limits: Value) {
     fs::write(
         f.canned.join(format!("{}.json", email("spare"))),
         json!({"type": "control_response", "response": {
             "request_id": "amplihack-usage", "subtype": "success", "response": {
                 "rate_limits_available": true,
-                "rate_limits": {
-                    "five_hour": {"utilization": 15, "resets_at": reset},
-                    "seven_day": {"utilization": week, "resets_at": reset},
-                    "model_scoped": [
-                        {"display_name": "Model A", "utilization": model, "resets_at": reset},
-                        {"display_name": "Model B", "utilization": 12, "resets_at": reset}
-                    ]
-                }
+                "rate_limits": rate_limits
             }
         }})
         .to_string(),
@@ -196,6 +203,65 @@ fn usage_preserves_the_entire_stale_model_list_and_merges_current_models() {
         ])
     );
     assert!(current["week_models"][0]["observed_at"].as_i64().unwrap() >= now);
+}
+
+#[test]
+fn usage_preserves_models_when_the_rotate_ledger_is_unreadable() {
+    let f = Fixture::new();
+    let now = chrono::Utc::now().timestamp();
+    let reset = now + 3 * 3600;
+    let seeded = seed_model_windows(&f, now, reset);
+    let ledger_path = f.rotate_dir().join("ledger.json");
+    private_file(&ledger_path, "{");
+    answer_usage(&f, reset, 76, 20);
+
+    let out = f.ok(&["profile", "usage", "--json", "spare"]);
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains("could not read the rotate ledger for usage recording"),
+        "{stderr}"
+    );
+    let stored = stored_usage(&f);
+    assert_eq!(stored["five_hour"]["used_percentage"], 15.0);
+    assert_eq!(stored["seven_day"]["used_percentage"], 76.0);
+    assert_eq!(stored["week_models"], seeded);
+
+    fs::remove_file(ledger_path).unwrap();
+    let out = f.ok(&["profile", "usage", "--json", "spare"]);
+    assert!(!text(&out.stderr).contains("could not read the rotate ledger"));
+    let stored = stored_usage(&f);
+    assert_eq!(stored["week_models"][0]["label"], "Model A");
+    assert_eq!(stored["week_models"][0]["used_percentage"], 20.0);
+}
+
+#[test]
+fn a_stale_probe_with_no_usable_windows_preserves_the_stored_observation() {
+    let f = Fixture::new();
+    let now = chrono::Utc::now().timestamp();
+    let reset = now + 3 * 3600;
+    seed_week_peak(&f, reset);
+    seed_model_windows(&f, now, reset);
+    let before = stored_usage(&f);
+    let model_reset = chrono::DateTime::from_timestamp(reset, 0)
+        .unwrap()
+        .to_rfc3339();
+    answer_rate_limits(
+        &f,
+        json!({
+            "seven_day": {"utilization": 76},
+            "model_scoped": [
+                {"display_name": "Model A", "utilization": 20, "resets_at": model_reset}
+            ]
+        }),
+    );
+
+    let out = f.ok(&["profile", "usage", "--json", "spare"]);
+    let rows: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(rows[0]["stale"], true);
+    assert_eq!(rows[0]["session"], Value::Null);
+    assert_eq!(rows[0]["week_all"]["resets_at"], Value::Null);
+    assert_eq!(rows[0]["week_models"][0]["resets_at"], reset);
+    assert_eq!(stored_usage(&f), before);
 }
 
 #[test]
