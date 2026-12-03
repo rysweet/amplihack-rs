@@ -68,6 +68,9 @@ mod issue_3203_bundle_memory_files;
 #[cfg(unix)]
 mod issue_3416_process_isolation;
 mod issue_3416_release_preflight;
+// Issue #3529: the release-tag fetch transfers only what the install reads.
+#[cfg(unix)]
+mod issue_3529_narrow_fetch;
 mod issue_911_durable_hooks_path;
 #[cfg(unix)]
 mod limit_resume_install;

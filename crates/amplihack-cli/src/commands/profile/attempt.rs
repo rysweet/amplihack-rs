@@ -9,6 +9,7 @@
 use super::PROFILE_ENV;
 use super::auto_switch::SUPERVISED_ENV;
 use super::fsx;
+use super::harness_overflow::form::Launch;
 use super::limit_wait::plan::{self, WaitFor};
 use super::limit_wait::scratch::RerunStdin;
 use super::name::ProfileName;
@@ -46,6 +47,28 @@ impl Attempt {
         drop(out);
         let _ = fs::remove_file(&self.stdout_path);
         Ok(Some(code.unwrap_or(self.code)))
+    }
+
+    /// Prints `out` in place of the buffered stdout and returns the exit
+    /// code, or `code` when given: an overflow attempt's result is its final
+    /// message, as the recipe runner reads a Codex step's (issue #1621).
+    pub(crate) fn finish_with(self, out: &[u8], code: Option<i32>) -> Result<Option<i32>> {
+        let mut stdout = std::io::stdout().lock();
+        stdout.write_all(out)?;
+        stdout.flush()?;
+        let own = self.code;
+        self.discard();
+        Ok(Some(code.unwrap_or(own)))
+    }
+
+    /// Whether the attempt was stopped by a signal.
+    pub(crate) fn signalled(&self) -> bool {
+        self.signalled
+    }
+
+    /// Whether the attempt exited 0 on its own.
+    pub(crate) fn succeeded(&self) -> bool {
+        !self.signalled && self.code == 0
     }
 
     /// Drops the buffered stdout of an attempt that is run again.
@@ -179,8 +202,21 @@ fn forced_attempt_failure(_n: u32) -> Option<std::io::Error> {
     None
 }
 
-/// Runs attempt `n`. `env` is a profile to switch to and its directory;
-/// `None` keeps the inherited environment.
+/// What an attempt runs.
+pub(crate) enum Program<'a> {
+    /// The step's own command line. `env` is a profile to switch to and its
+    /// directory; `None` keeps the inherited environment.
+    Step {
+        args: &'a [std::ffi::OsString],
+        env: Option<(&'a ProfileName, &'a Path)>,
+    },
+    /// The step on an overflow harness (issue #1621): its own command line
+    /// and a prefix to its prompt, under that harness's agent-binary
+    /// setting and with no Claude profile.
+    Overflow(&'a Launch),
+}
+
+/// Runs attempt `n` of `program`.
 ///
 /// `stdin` is the step's stdin policy rather than a ready-made `Stdio`
 /// because the two are not one step (issue #2816): this asks it for the
@@ -192,9 +228,8 @@ fn forced_attempt_failure(_n: u32) -> Option<std::io::Error> {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_attempt_with_recovery(
     exe: &Path,
-    args: &[std::ffi::OsString],
+    program: Program<'_>,
     rerun_dir: &Path,
-    env: Option<(&ProfileName, &Path)>,
     stdin: &mut RerunStdin,
     n: u32,
     signals: &Signals,
@@ -220,15 +255,32 @@ pub(crate) fn run_attempt_with_recovery(
             client.environment()?,
         );
     }
-    let spawned = stdin.for_attempt(n).and_then(|input| {
-        cmd.args(args)
-            .env(SUPERVISED_ENV, "1")
+    let input = match &program {
+        Program::Step { .. } => stdin.for_attempt(n),
+        Program::Overflow(launch) => stdin.for_attempt_prefixed(n, launch.prefix.clone()),
+    };
+    let spawned = input.and_then(|input| {
+        cmd.env(SUPERVISED_ENV, "1")
             .stdin(input)
             .stdout(stdout.try_clone()?)
             .stderr(Stdio::piped());
-        if let Some((profile, dir)) = env {
-            cmd.env(PROFILE_ENV, profile.as_str())
-                .env("CLAUDE_CONFIG_DIR", dir);
+        match program {
+            Program::Step { args, env } => {
+                cmd.args(args);
+                if let Some((profile, dir)) = env {
+                    cmd.env(PROFILE_ENV, profile.as_str())
+                        .env("CLAUDE_CONFIG_DIR", dir);
+                }
+            }
+            Program::Overflow(launch) => {
+                use amplihack_utils::agent_binary::{BINARY_ENV, SOURCE_ENV, session_tag};
+                let harness = launch.harness.as_str();
+                cmd.args(&launch.args)
+                    .env(BINARY_ENV, harness)
+                    .env(SOURCE_ENV, session_tag(harness))
+                    .env_remove(PROFILE_ENV)
+                    .env_remove("CLAUDE_CONFIG_DIR");
+            }
         }
         cmd.spawn()
     });
@@ -356,6 +408,27 @@ impl Output {
         self.failed && limit_patterns::rate_limit(&self.stderr, &self.stdout)
     }
 
+    /// Whether this output is the harness's own report that it rejected the
+    /// login (issue #1621): a failed attempt with a [`login_line`] where a
+    /// usage-limit message is read ([`limit_patterns::positioned`]), on a
+    /// line of the stderr tail or as the last non-empty line of the stdout
+    /// tail.
+    ///
+    /// The position and the shape are the guard. In `-p` mode stdout is the
+    /// model's answer, and a step answered by a rejected login is run again
+    /// from the start on another harness, repeating whatever it already did.
+    /// So a step that works on login code, or quotes such an error part way
+    /// through its answer, and then fails for its own reasons, is not read
+    /// as a rejected login. The bytes are matched and dropped.
+    pub(crate) fn login_rejected(&self) -> bool {
+        if !self.failed {
+            return false;
+        }
+        let err = String::from_utf8_lossy(&self.stderr);
+        let out = String::from_utf8_lossy(&self.stdout);
+        limit_patterns::positioned(&err, &out, login_line).is_some()
+    }
+
     /// `Some` when this output is a usage limit. `now` is the wait's clock.
     pub(crate) fn usage_limited(&self, now: i64) -> Option<Limited> {
         if !self.failed {
@@ -372,6 +445,36 @@ impl Output {
             model: limit_patterns::limit_model(err, out),
         })
     }
+}
+
+/// Whether `line`, one trimmed line, has the shape of a harness's own report
+/// of a rejected login (issue #1621). Matched without regard to case, in one
+/// of two shapes:
+///
+/// - after at most one log-level prefix such as Codex's `ERROR: `, the line
+///   opens with one of the [`NOT_LOGGED_IN`] phrases, and what follows the
+///   phrase is nothing or punctuation: `Not logged in · Please run /login`,
+///   `OAuth token has expired. Run /login to sign in again.`;
+/// - the line carries Claude's middle dot and ends with `run /login`, as
+///   Claude's API errors do: `Error: Invalid API key · Please run /login`,
+///   `API Error: 401 {…"authentication_error"…} · Please run /login`.
+///
+/// A sentence with a phrase part way through it ("a user who is not logged
+/// in is sent to the sign-in page") is neither, and nor is one that goes on
+/// from the phrase in words ("Not logged in users are redirected").
+///
+/// [`NOT_LOGGED_IN`]: super::usage_parse::NOT_LOGGED_IN
+fn login_line(line: &str) -> bool {
+    let lower = limit_patterns::without_log_level(line).to_lowercase();
+    let opens = super::usage_parse::NOT_LOGGED_IN.iter().any(|phrase| {
+        lower.strip_prefix(phrase).is_some_and(|rest| {
+            rest.trim_start()
+                .chars()
+                .next()
+                .is_none_or(|c| !c.is_alphanumeric())
+        })
+    });
+    opens || (lower.contains('\u{b7}') && lower.trim_end().ends_with("run /login"))
 }
 
 /// Issue #1700: when a failed attempt ran on an API-key profile (`profile`,
@@ -496,3 +599,7 @@ fn tail(file: &fs::File) -> std::io::Result<Vec<u8>> {
 #[cfg(test)]
 #[path = "tests_limited_spend_reset.rs"]
 mod tests_limited_spend_reset;
+
+#[cfg(test)]
+#[path = "tests_login_rejected.rs"]
+mod tests_login_rejected;

@@ -31,6 +31,16 @@ pub(super) fn versioned_tree(root: &Path, version: &str) -> PathBuf {
     root.to_path_buf()
 }
 
+/// A tree as a release tag has it: [`versioned_tree`] with the slash commands,
+/// which the release-tag fetch also requires (issue #3529).
+pub(super) fn release_tree(root: &Path, version: &str) -> PathBuf {
+    versioned_tree(root, version);
+    let commands = root.join("docs/claude/commands/amplihack");
+    fs::create_dir_all(&commands).unwrap();
+    fs::write(commands.join("fixture-command.md"), "# fixture command\n").unwrap();
+    root.to_path_buf()
+}
+
 /// A source tree that declares no version and isn't a git repository.
 pub(super) fn unversioned_tree(root: &Path) -> PathBuf {
     create_source_repo(root);

@@ -254,9 +254,16 @@ fn git_never_clones_or_touches_a_branch_or_a_remote() {
 
     let argv = log(temp.path(), "argv.log");
     assert!(!argv.is_empty(), "git was not run");
-    for forbidden in ["clone", "refs/heads", " main", "remote add", "origin"] {
+    for forbidden in ["clone", "refs/heads", "remote add", "origin"] {
         assert!(!argv.contains(forbidden), "{forbidden:?} in:\n{argv}");
     }
+    // A word, because `maintenance.auto=false` is a setting, not a branch.
+    assert!(
+        !argv
+            .split_whitespace()
+            .any(|word| word == "main" || word.ends_with("/main")),
+        "a branch named main in:\n{argv}"
+    );
 }
 
 #[test]
@@ -415,7 +422,7 @@ fn the_real_git_route_gets_the_tag_even_when_a_branch_has_the_same_name() {
     };
     fs::create_dir_all(&upstream).unwrap();
     git(&upstream, &["init", "--quiet"]);
-    versioned_tree(&upstream, "1.2.99");
+    release_tree(&upstream, "1.2.99");
     git(&upstream, &["add", "-A"]);
     git(
         &upstream,
@@ -475,7 +482,7 @@ fn the_real_git_route_gets_the_tag_even_when_a_branch_has_the_same_name() {
 fn tag_tarball(version: &str) -> Vec<u8> {
     let temp = crate::test_support::tempdir_outside_framework_roots();
     let tree = temp.path().join(format!("amplihack-rs-{version}"));
-    versioned_tree(&tree, version);
+    release_tree(&tree, version);
     std::os::unix::fs::symlink(
         "marker.txt",
         tree.join("amplifier-bundle/agents/link-to-marker"),

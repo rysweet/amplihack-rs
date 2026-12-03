@@ -449,8 +449,13 @@ pub(crate) fn limit_model(stderr: &[u8], stdout: &[u8]) -> Option<LimitModel> {
 /// so a phrase inside a sentence, or in a line the model wrote before its
 /// closing one, is the model talking about a limit and not the harness
 /// reporting one. Shared by [`limit_message`] and [`rate_limit`] so the two
-/// readings cannot drift apart.
-fn positioned<'a>(err: &'a str, out: &'a str, is_it: impl Fn(&str) -> bool) -> Option<&'a str> {
+/// readings cannot drift apart, and by the rejected-login reading of harness
+/// overflow (issue #1621) for the same reason.
+pub(crate) fn positioned<'a>(
+    err: &'a str,
+    out: &'a str,
+    is_it: impl Fn(&str) -> bool,
+) -> Option<&'a str> {
     err.lines().map(str::trim).rfind(|l| is_it(l)).or_else(|| {
         out.lines()
             .map(str::trim)
@@ -487,6 +492,14 @@ fn whole_line_kind(p: &Patterns, line: &str) -> Option<LimitKind> {
         .map(|w| w.kind)
 }
 
+/// `line` without the one [`LOG_LEVELS`] prefix it may open with.
+pub(crate) fn without_log_level(line: &str) -> &str {
+    LOG_LEVELS
+        .iter()
+        .find_map(|level| line.strip_prefix(level))
+        .unwrap_or(line)
+}
+
 /// Whether `line` is the whole-line message `w`.
 ///
 /// The line, already trimmed by [`positioned`], may start with one
@@ -500,10 +513,7 @@ fn whole_line_kind(p: &Patterns, line: &str) -> Option<LimitKind> {
 /// comparison is case-insensitive, as every other reading here is, and a
 /// curly apostrophe reads as a straight one.
 fn whole_line(line: &str, w: &WholeLine) -> bool {
-    let line = LOG_LEVELS
-        .iter()
-        .find_map(|level| line.strip_prefix(level))
-        .unwrap_or(line);
+    let line = without_log_level(line);
     let lower = line.to_ascii_lowercase().replace('\u{2019}', "'");
     w.opens.iter().any(|phrase| {
         let Some(rest) = lower.strip_prefix(phrase) else {

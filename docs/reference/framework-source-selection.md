@@ -116,10 +116,33 @@ make no network request and tell you to use `amplihack install --local`.
 **Routes:**
 
 1. `git init` in an empty directory, then
-   `git fetch --depth 1 https://github.com/rysweet/amplihack-rs refs/tags/v<version>`.
-   No remote is configured, and the URL is fixed in the binary.
+   `git fetch --depth 1 --filter=blob:none https://github.com/rysweet/amplihack-rs refs/tags/v<version>`,
+   then a sparse checkout of the paths the install reads. The URL is fixed in
+   the binary.
 2. If git fails or isn't installed, download
    `https://github.com/rysweet/amplihack-rs/archive/refs/tags/v<version>.tar.gz`.
+
+The install reads three paths of a release tree: `amplifier-bundle/`, the root
+`Cargo.toml` and `docs/claude/commands/amplihack/`. One list in the code,
+`RELEASE_INPUTS`, defines them for the fetch and for the check of the fetched
+tree.
+
+The git fetch downloads the tag's commit and its directory listings, but no
+file contents. The checkout then writes only the paths the install reads, and
+git downloads the contents of those files from the same URL. For a recent
+release this is about 4 MB, against about 18 MB for the whole repository. The
+tarball route downloads the whole repository, about 18 MB compressed.
+
+The sparse-checkout patterns are anchored at the root of the tree:
+`/amplifier-bundle/`, `/Cargo.toml` and `/docs/claude/commands/amplihack/`.
+Git records the fixed URL as a promisor remote, the source of the missing file
+contents, in the temporary repository's own configuration. No named remote is
+added.
+
+Either route rejects a tree that lacks one of the paths the install reads, or
+that has a symlink or the wrong kind of entry at one of them. A rejected git
+tree is removed and the tarball route runs; a rejected tarball fails the
+fetch. A tree is never installed in part.
 
 **Time limits**, shared across both routes:
 
@@ -151,6 +174,10 @@ Exceeding a limit counts as a failed fetch and leaves the bundle unchanged.
   removed. It also runs with hooks and `core.fsmonitor` turned off, no credential
   helper, no prompts and no standard input. These settings apply to every git
   call install makes, including `git describe`.
+- Every git call of the release tag fetch also turns off automatic maintenance
+  and `gc`, so no background git process outlives the fetch. The download git
+  starts during the checkout runs with the same settings, and the time limit
+  stops it with the rest of the route.
 - Relative `PATH` entries are skipped when looking for `git`.
 
 ## Staging order
@@ -409,6 +436,10 @@ Install never prints `Bundled framework source not found`.
   Its version is checked, and its copy is checked against itself.
 - **Git route limits:** the git route is limited by time only. The size and
   entry limits apply to the tarball route.
+- On a slow connection, the git route needs about 22 KB/s to finish inside the
+  180-second limit of an explicit `install` or `update`, and about 66 KB/s
+  inside the 60-second limit of self-heal and the launch bootstrap. The tarball
+  route needs about 98 KB/s inside 180 seconds.
 - **Hung networks:** a hung network can add up to 60 seconds to a launch. The
   [fetch backoff](#fetch-backoff) limits this to one launch per 10 minutes: the
   launches queued behind a failed fetch skip it. A launch that starts after the
@@ -461,6 +492,7 @@ All paths are under `crates/amplihack-cli/src/`.
 | `read_source_version` | `commands/install/framework_source.rs` | Reads a source's version as described above. |
 | `acquire_framework_source`, `AcquiredSource` | `commands/install/framework_source.rs` | Decides the source. All inputs are parameters. |
 | `TagFetcher` | `commands/install/tag_fetch.rs` | Fetches one exact release tag. Injected in tests, with no production env var. |
+| `RELEASE_INPUTS` | `commands/install/types.rs` | The paths of a release tree that the install reads. The git route checks out only these, and both routes reject a tree that lacks one. |
 | `SourceFetchFailed` | `commands/install/tag_fetch.rs` | The only error self-heal may continue past, and only with a compatible bundle. |
 | `recent_failure`, `record_failure`, `clear` | `commands/install/fetch_backoff.rs` | The [fetch backoff](#fetch-backoff) marker. |
 | `of_source`, `of_staged`, `compare` | `commands/install/bundle_manifest.rs` | Builds and compares manifests. `compare` is pure. |
@@ -473,6 +505,7 @@ Focused tests:
 
 ```sh
 cargo test -p amplihack-cli issue_1955
+cargo test -p amplihack-cli issue_3529
 ```
 
 ### Testing the walk-ups
