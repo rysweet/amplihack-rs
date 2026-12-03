@@ -206,7 +206,7 @@ build_follow_read() {
 # directory for diagnosis; it grants no permission to follow or write.
 BUILD_OBSERVED_BRANCH=""; BUILD_FOLLOW_WHY=""; BUILD_PREVIOUS_BRANCH=""; BUILD_RECOVERY_WORKTREE=""
 build_follow_worktree() {
-  local launch="${LAUNCH:-${AUTODRIVE_REPO:-${RECIPE_VAR_repo_path:-.}}}"
+  local launch="${LAUNCH:-.}"
   local wt="${ID_WORKTREE:-$(build_ws_field worktree_path)}" effective def remote prot merged rc encoded identity
   BUILD_OBSERVED_BRANCH=""; BUILD_FOLLOW_WHY=""; BUILD_PREVIOUS_BRANCH=""
   BUILD_RECOVERY_WORKTREE=""
@@ -215,7 +215,9 @@ build_follow_worktree() {
   fi
   [ -d "$wt" ] && [ ! -L "$wt" ] || return 0
   BUILD_OBSERVED_BRANCH="$(git -C "$wt" symbolic-ref -q --short HEAD 2>/dev/null || true)"
-  effective="$(bash "$_BUILD_LIB_HOME/workflow_remote_branch.sh" "$wt")" || effective=""
+  effective="$(build_worktree_branch "$wt")" || {
+    BUILD_FOLLOW_WHY="the worktree's branch could not be resolved"; return 0
+  }
   [ "$effective" != "$BUILD_BRANCH" ] || return 0
   if ! build_worktree_check "$wt" "$effective" "$launch"; then
     BUILD_FOLLOW_WHY="$BUILD_WT_WHY"; return 0
@@ -274,6 +276,15 @@ build_follow_worktree() {
   BUILD_BRANCH_SOURCE=followed; ID_SOURCE=followed
 }
 
+# Resolve the branch through the same helper for following and validation.
+build_worktree_branch() {
+  local path="$1" resolved
+  [ -d "$path" ] && [ ! -L "$path" ] || return 1
+  [ -f "$_BUILD_LIB_HOME/workflow_remote_branch.sh" ] || return 1
+  resolved="$(bash "$_BUILD_LIB_HOME/workflow_remote_branch.sh" "$path")" || return 1
+  printf '%s\n' "$resolved"
+}
+
 # A linked worktree is on <branch> when Git lists refs/heads/<branch>, or when
 # workflow_remote_branch.sh resolves a valid <branch>--wt-<n> alias that tracks
 # origin/<branch>. An alias with another upstream is never a match.
@@ -284,9 +295,7 @@ build_worktree_branch_matches() {
     "refs/heads/$branch--wt-"[1-9]*) ;;
     *) return 1 ;;
   esac
-  [ -d "$path" ] && [ ! -L "$path" ] || return 1
-  [ -f "$_BUILD_LIB_HOME/workflow_remote_branch.sh" ] || return 1
-  resolved="$(bash "$_BUILD_LIB_HOME/workflow_remote_branch.sh" "$path")" || return 1
+  resolved="$(build_worktree_branch "$path")" || return 1
   [ "$resolved" = "$branch" ]
 }
 
