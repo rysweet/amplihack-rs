@@ -27,7 +27,7 @@ const NOW: i64 = 1_792_335_600;
 const SPEND: &str = "You've hit your org's monthly spend limit · run /usage-credits to raise it, or visit claude.ai/admin-settings/usage";
 
 fn p() -> super::plan::Plan {
-    plan_login_change()
+    plan_login_change(None)
 }
 
 // --- the deadline ---------------------------------------------------------
@@ -38,6 +38,25 @@ fn p() -> super::plan::Plan {
 fn issue_2911_a_login_change_wait_has_no_deadline() {
     let plan = p();
     assert_eq!((plan.until, plan.bound), (None, Bound::Unbounded));
+}
+
+/// Issue #3627: a spend limit that states a reset more than five hours
+/// ahead is a login-change wait that also ends at that reset plus the
+/// margin, and never on a reading of room.
+#[test]
+fn issue_3627_a_login_change_wait_with_a_reset_ends_there() {
+    let reset = NOW + 2 * 86_400;
+    let plan = plan_login_change(Some(reset));
+    assert_eq!(
+        (plan.until, plan.bound, plan.reset),
+        (
+            Some(reset + super::plan::MARGIN),
+            Bound::ResetMargin,
+            Some(reset)
+        )
+    );
+    assert!(plan.is_login_change());
+    assert!(!plan.capacity_may_end());
 }
 
 // --- the plan's shape -----------------------------------------------------
@@ -67,7 +86,8 @@ fn a_spend_limit_stating_no_reset_is_a_login_change_wait() {
     assert_eq!(
         wait_for_message(message, NOW),
         WaitFor::LoginChange {
-            harness: Harness::Claude
+            harness: Harness::Claude,
+            reset: None,
         }
     );
 }

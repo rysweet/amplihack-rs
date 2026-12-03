@@ -684,7 +684,11 @@ impl Waiter {
             WaitFor::Capacity { harness, reset, .. } => {
                 (harness, plan_capacity(now, reset), Shape::Capacity)
             }
-            WaitFor::LoginChange { harness } => (harness, plan_login_change(), Shape::LoginChange),
+            WaitFor::LoginChange { harness, reset } => (
+                harness,
+                plan_login_change(reset.filter(|r| *r > now)),
+                Shape::LoginChange,
+            ),
             WaitFor::Skip(NoWait::PromptCutShort) => {
                 // The step ends because its prompt was lost, not because of
                 // the limit. Its attempt was given part of its task, so it

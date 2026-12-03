@@ -55,8 +55,10 @@ fn issue_3627_a_far_spend_reset_waits_for_the_login_to_change() {
     assert_eq!(
         wait_for_message(Some(m), NOW),
         WaitFor::LoginChange {
-            harness: Harness::Claude
-        }
+            harness: Harness::Claude,
+            reset: m.reset,
+        },
+        "the stated reset, two days ahead, is kept as the wait's end"
     );
 }
 
@@ -81,7 +83,8 @@ fn issue_3627_a_spend_reset_already_behind_the_clock_waits_for_the_login_to_chan
     assert_eq!(
         wait_for_message(Some(m), late),
         WaitFor::LoginChange {
-            harness: Harness::Claude
+            harness: Harness::Claude,
+            reset: None,
         }
     );
 }
@@ -93,7 +96,8 @@ fn a_spend_limit_with_no_reset_still_waits_for_the_login_to_change() {
     assert_eq!(
         wait_for_message(Some(none), NOW),
         WaitFor::LoginChange {
-            harness: Harness::Claude
+            harness: Harness::Claude,
+            reset: None,
         },
         "no usage window's reset lifts a spend limit, so no reading can"
     );
@@ -137,7 +141,8 @@ fn issue_3627_an_individual_spend_cap_with_a_far_reset_waits_for_the_login_to_ch
     assert_eq!(
         wait_for_message(Some(m), NOW),
         WaitFor::LoginChange {
-            harness: Harness::Claude
+            harness: Harness::Claude,
+            reset: m.reset,
         }
     );
 }

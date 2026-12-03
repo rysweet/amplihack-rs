@@ -473,7 +473,7 @@ fn a_reset_that_has_already_passed_with_no_login_to_take_over_still_waits_and_th
 }
 
 #[test]
-fn an_organisation_spend_limit_that_states_a_passed_session_reset_waits_for_capacity_too() {
+fn an_organisation_spend_limit_that_states_a_passed_session_reset_waits_for_the_login_to_change() {
     // Renamed and inverted. It used to assert `skipped reason=already_waited`
     // and `failed reason=already_waited`: a spend limit was held back from the
     // passed-reset rule, because another login of the same organisation does
@@ -485,10 +485,12 @@ fn an_organisation_spend_limit_that_states_a_passed_session_reset_waits_for_capa
     // the same `passed_reset` row every other limit takes, so it is a capacity
     // wait and the step goes on. `wait_for_message` has no spend case for a
     // reset it can read, which is what
-    // `tests_spend_reset::issue_2911_a_spend_reset_already_behind_the_clock_waits_for_capacity`
-    // pins in the planner. A reading may end such a wait and send the retry
-    // back at the same spent credit; under #2911 that costs an attempt and
-    // another wait rather than the run.
+    // `tests_spend_reset::issue_3627_a_spend_reset_already_behind_the_clock_waits_for_the_login_to_change`
+    // pins in the planner.
+    //
+    // Issue #3627: a spend limit whose stated reset is already behind the
+    // clock is the login's own limit, so the retry's wait is a login-change
+    // wait. A reading of room does not end it; the login change does.
     let f = with_profiles();
     let _rotator = rotator_running(&f);
     let mut c = home_step(&f);
@@ -502,7 +504,7 @@ fn an_organisation_spend_limit_that_states_a_passed_session_reset_waits_for_capa
     );
     assert_eq!(f.count("0"), 3, "limit, re-entered limit, success");
     let ev = events(&out);
-    let waiting = waiting_for("passed_reset", "none");
+    let waiting = waiting_for("spend_limit", "none");
     assert_eq!(
         ev,
         [
@@ -512,12 +514,12 @@ fn an_organisation_spend_limit_that_states_a_passed_session_reset_waits_for_capa
             "resume attempt=2",
             REENTERED_USAGE,
             waiting.as_str(),
-            "start reason=usage_limit wait=capacity harness=claude \
-             reset=2026-10-18 08:30:00 -07:00 until=none bound=none",
+            "start reason=spend_limit wait=login_change harness=claude \
+             reset=none until=none bound=none",
             "end reason=login changed",
             "resume attempt=3",
         ],
-        "a spend limit with a passed session reset is a capacity wait: {ev:?}"
+        "a spend limit with a passed session reset is a login-change wait: {ev:?}"
     );
     assert_eq!(count(&ev, "skipped "), 0, "{ev:?}");
     assert_eq!(count(&ev, "failed "), 0, "{ev:?}");

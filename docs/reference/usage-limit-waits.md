@@ -247,19 +247,23 @@ and the record then stands until its `until`. See
 | Reset not readable | capacity wait | a login with room, or a login change | none (`none`) |
 | Reset already behind the clock, not a spend limit | capacity wait | a login with room, or a login change | none (`none`) |
 | A bare `429` that another login could take over | capacity wait | a login with room, or a login change | none (`none`) |
-| Spend limit stating no reset, a reset more than five hours away, or a reset already behind the clock | login-change wait | the login in `~/.claude` changing from the one the attempt started on | none (`none`) |
+| Spend limit stating no reset, or a reset already behind the clock | login-change wait | the login in `~/.claude` changing from the one the attempt started on | none (`none`) |
+| Spend limit stating a reset more than five hours away | login-change wait | the login in `~/.claude` changing from the one the attempt started on, or the reset plus 120 s, held to the 62-day span | the held reset plus 120 s (`reset+margin`) |
 | Credits (Codex) reaching the Claude supervisor | capacity wait | a login with room, or a login change | none (`none`) |
 
 Every wait also ends on a stop signal or the end of the step's session, which
 end the step rather than retry it.
 
 A spend limit that states a reset within five hours is a reset wait. Any
-other spend limit is a login-change wait: other logins can answer calls while
-their usage readings show 100%, so the step does not wait for the date in the
-message or for a reading that shows room.
+other spend limit is a login-change wait. Other logins can answer calls while
+their usage readings show 100%, so a reading that shows room does not end the
+wait. A login change ends it as soon as the rotator moves another login in. A
+stated reset still ahead ends it only when no login change comes first, so a
+host with one login runs the step again at that reset.
 
 A stated reset is held to its kind's window, as the limit record holds it:
-five hours for `session` and seven days for `weekly`. A weekly limit days away is therefore waited for once, to its reset,
+five hours for `session`, seven days for `weekly`, and the 62-day span for
+`spend`. A weekly limit days away is therefore waited for once, to its reset,
 and the agent runs again there. The step cannot tell the harness's message
 from a model that printed one, and the hold bounds how long a forged message
 can hold it.
@@ -347,7 +351,7 @@ amplihack.recipe.usage_limit_wait waiting_for_capacity reason=no_reset account=w
 |-----------|------------------------------|----------|
 | `reset_too_far` | The stated reset is more than five hours away; the wait still ends at it. | the held reset plus 120 s |
 | `no_reset` | The message states no readable reset, or a bare `429` that another login could take over. | `none` |
-| `spend_limit` | A spend limit stating no reset, a reset more than five hours away, or a reset already behind the clock. | `none` |
+| `spend_limit` | A spend limit stating no reset within the next five hours. | the held reset plus 120 s, or `none` when no reset is ahead |
 | `credits` | A credit-exhaustion message. | `none` |
 | `passed_reset` | The stated reset is already behind the clock. | `none` |
 
@@ -364,7 +368,7 @@ grep 'usage_limit_wait waiting_for_capacity' "$AMPLIHACK_RECIPE_LOG"
 A limit that states no usable reset gives its wait no deadline. That covers a
 message stating no readable reset, Codex credit exhaustion, a stated reset
 already behind the clock, a bare `429` that another login could take over,
-and a spend limit stating no reset within the next five hours (the
+and a spend limit stating no reset or one already behind the clock (the
 login-change wait). Nothing records
 when such a limit lifts, so the wait waits for the events it can see: a login
 with room, or a login change. It does not end on a timer.
@@ -385,12 +389,20 @@ amplihack.recipe.usage_limit_wait progress remaining=none
 ```
 
 A passed reset keeps the stated time in `reset=` and reads
-`reason=passed_reset`. A spend limit stating no reset, or none within the next
-five hours, starts a login-change wait:
+`reason=passed_reset`. A spend limit stating no reset starts a login-change
+wait with no deadline:
 
 ```
 amplihack.recipe.usage_limit_wait waiting_for_capacity reason=spend_limit harness=claude until=none
 amplihack.recipe.usage_limit_wait start reason=spend_limit wait=login_change harness=claude reset=none until=none bound=none
+```
+
+A spend limit stating a reset more than five hours away starts a login-change
+wait that also ends at that reset:
+
+```
+amplihack.recipe.usage_limit_wait waiting_for_capacity reason=spend_limit harness=claude until=2026-10-20 14:02:00 -07:00
+amplihack.recipe.usage_limit_wait start reason=spend_limit wait=login_change harness=claude reset=2026-10-20 14:00:00 -07:00 until=2026-10-20 14:02:00 -07:00 bound=reset+margin
 ```
 
 In the recipe log `account=<login>` replaces `harness=`. On standard error

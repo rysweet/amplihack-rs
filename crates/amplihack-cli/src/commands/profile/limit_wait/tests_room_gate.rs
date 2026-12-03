@@ -465,6 +465,7 @@ fn capacity() -> WaitFor {
 fn login_change() -> WaitFor {
     WaitFor::LoginChange {
         harness: Harness::Claude,
+        reset: None,
     }
 }
 

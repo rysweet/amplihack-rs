@@ -102,11 +102,17 @@ fn replace(path: &Path, body: &str) {
 /// for a login below its own thresholds: a wait wakes on the rotator's capacity
 /// only with it (`issue_2857_wakes_only_on_room.rs` covers a cycle without).
 pub(crate) fn write_cycle(profiles: &Path, live: &str, at: i64) {
+    write_swap(profiles, live, at, true);
+}
+
+/// A swap cycle that makes `live` the live login, with `room` as the
+/// reading of that login.
+fn write_swap(profiles: &Path, live: &str, at: i64, room: bool) {
     private_dirs(profiles);
     replace(
         &rotate_ledger(profiles),
         &format!(
-            r#"{{"version":1,"live":"{live}","alert":null,"last_cycle":{{"at":{at},"measured_at":{at},"outcome":"swapped","live_room":true}}}}"#
+            r#"{{"version":1,"live":"{live}","alert":null,"last_cycle":{{"at":{at},"measured_at":{at},"outcome":"swapped","live_room":{room}}}}}"#
         ),
     );
 }
@@ -240,6 +246,19 @@ fn run_during_wait(f: &Fixture, c: &mut Command, then: impl FnOnce() + Send + 's
         std::panic::resume_unwind(panic);
     }
     out
+}
+
+/// Runs the step `c` and, once its wait has started, has the rotator swap
+/// `live` in with no room on it.
+pub(crate) fn run_with_a_swap_without_room_during_wait(
+    f: &Fixture,
+    c: &mut Command,
+    live: &'static str,
+) -> Output {
+    let profiles = f.profiles.clone();
+    run_during_wait(f, c, move || {
+        write_swap(&profiles, live, real_now(), false);
+    })
 }
 
 pub(crate) fn run_with_rotator_cycle_during_wait(f: &Fixture, c: &mut Command) -> Output {
@@ -949,8 +968,9 @@ fn ac3_one_stored_login_with_no_reset_still_waits() {
 /// it now takes #2731's login-change wait whether one runs or not, which has
 /// no deadline and ends when the login changes. A spend limit
 /// that states a far reset used to end the step with
-/// `skipped reason=reset_too_far`; it now takes the capacity wait any other
-/// far reset takes (issue #2882).
+/// `skipped reason=reset_too_far`; it then took the capacity wait any other
+/// far reset takes (issue #2882). It is now a login-change wait that also
+/// ends at its stated reset (issue #3627).
 #[test]
 fn ac3_a_spend_limit_with_no_reset_waits_for_a_login_change_not_capacity() {
     // No rotator runs in either half, so nothing moves another login in: the
@@ -975,13 +995,29 @@ fn ac3_a_spend_limit_with_no_reset_waits_for_a_login_change_not_capacity() {
         describe(&out)
     );
 
-    // A stated reset far away is a capacity wait, as any far reset is.
+    // A stated reset far away is a login-change wait that also ends at that
+    // reset. No login changes here, so the reset ends it.
     let h = with_profiles();
     x_is_live(&h);
     let mut c = home_step(&h);
     c.env("LIMIT_MESSAGE", SPEND_WEEKLY_TEXT);
     let out = h.run(&mut c);
-    assert_waited_then_retried(&h, &out, "reset_too_far", 2);
+    assert!(out.status.success(), "{}", describe(&out));
+    assert_eq!(h.count("0"), 2, "one wait, then the retry");
+    assert_eq!(
+        events(&out),
+        [
+            "waiting_for_capacity reason=spend_limit harness=claude \
+             until=2026-12-19 07:02:00 -08:00",
+            "start reason=spend_limit wait=login_change harness=claude \
+             reset=2026-12-19 07:00:00 -08:00 until=2026-12-19 07:02:00 -08:00 \
+             bound=reset+margin",
+            "end reason=reset reached",
+            "resume attempt=2",
+        ],
+        "{}",
+        describe(&out)
+    );
 }
 
 /// No profile root at all: there is no store to read, so no login could have
