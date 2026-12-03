@@ -461,17 +461,40 @@ fn mark_ready_on_the_runs_own_open_pr_marks_it_and_reads_back_the_draft_flag() {
     let s = setup();
     git(&s.w.repo, &["checkout", "-q", "-b", "feat/x"]);
     let pr = json!({"number": 7, "url": "https://github.com/o/r/pull/7", "state": "OPEN",
-        "headRefName": "feat/x", "baseRefName": "main", "isCrossRepository": false, "isDraft": false});
+        "headRefName": "feat/x", "baseRefName": "main", "isCrossRepository": false, "isDraft": true});
     s.w.prs(&json!([pr.clone()]));
     s.w.pr_view(&pr);
+    s.w.flag("ready-changes-draft");
     decide(&s.turn, &json!({"action": "mark-ready", "args": {}}));
-    cmd(&s, &["act", "mark-ready", s.turn.to_str().unwrap()])
-        .env("RECIPE_VAR_existing_branch", "feat/x")
-        .output()
-        .unwrap();
-    assert!(s.w.gh.join("ready-called").exists(), "{:?}", s.w.calls());
-    assert!(
-        ["marked-ready", "already-ready"].contains(&result(&s.turn)["outcome"].as_str().unwrap())
+    for outcome in ["marked-ready", "already-ready"] {
+        let out = cmd(&s, &["act", "mark-ready", s.turn.to_str().unwrap()])
+            .env("RECIPE_VAR_existing_branch", "feat/x")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", text(&out));
+        assert_eq!(result(&s.turn)["outcome"], outcome);
+    }
+    let calls: Vec<String> =
+        s.w.calls()
+            .into_iter()
+            .filter(|c| c.ends_with("repos/o/r/pulls/7") || c == "pr ready 7")
+            .collect();
+    assert_eq!(calls.len(), 6, "{calls:?}");
+    assert!(!calls[0].contains("If-None-Match"));
+    for call in [&calls[2], &calls[3], &calls[5]] {
+        assert!(call.contains("If-None-Match"), "{calls:?}");
+    }
+    assert_eq!(calls[1], "pr ready 7");
+    assert_eq!(calls[4], "pr ready 7");
+    let responses = fs::read_to_string(s.w.gh.join("responses.log")).unwrap();
+    assert_eq!(
+        responses.lines().collect::<Vec<_>>(),
+        [
+            "200 repos/o/r/pulls/7",
+            "200 repos/o/r/pulls/7",
+            "304 repos/o/r/pulls/7",
+            "304 repos/o/r/pulls/7",
+        ]
     );
 }
 

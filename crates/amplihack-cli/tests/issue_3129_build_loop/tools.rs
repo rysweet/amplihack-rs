@@ -50,6 +50,32 @@ case "${1:-} ${2:-}" in
   "issue view") echo '{"state":"OPEN","url":"https://github.com/o/r/issues/463"}' | jqf "$@" ;;
   "repo view") echo '{"nameWithOwner":"o/r","defaultBranchRef":{"name":"main"}}' | jqf "$@" ;;
   "auth status") exit 0 ;;
+  "api --include")
+    endpoint="${*: -1}"
+    case "$endpoint" in
+      repos/o/r/pulls/[0-9]*)
+        [ ! -e "$G/view-fails" ] || { echo "HTTP 502" >&2; exit 1; }
+        draft_ready=false
+        [ ! -e "$G/ready-changes-draft" ] || [ ! -e "$G/ready-called" ] || draft_ready=true
+        body="$(jq -ce --argjson ready "$draft_ready" '
+          {number, html_url:.url, state:(if .state == "OPEN" then "open" else "closed" end),
+           merged:(.state == "MERGED"), draft:(if $ready then false else .isDraft end),
+           head:{ref:.headRefName, sha:.headRefOid, repo:{full_name:(if .isCrossRepository == false then "o/r" else "fork/r" end)}},
+           base:{ref:.baseRefName, repo:{full_name:"o/r"}}, title, body, user:{login:.author.login}}
+        ' "$G/pr-view.json")" || exit 1 ;;
+      repos/o/r) body='{"default_branch":"main"}' ;;
+      repos/o/r/branches/*) body='{"protected":false}' ;;
+      repos/o/r/pulls\?*) body='[]' ;;
+      *) echo "stand-in gh: unexpected call: $*" >&2; exit 1 ;;
+    esac
+    etag="\"$(printf '%s' "$body" | git hash-object --stdin)\""
+    if [[ " $* " == *" If-None-Match: $etag "* ]]; then
+      printf '304 %s\n' "$endpoint" >> "$G/responses.log"
+      printf 'HTTP/2.0 304\r\n\r\n'
+      exit 1
+    fi
+    printf '200 %s\n' "$endpoint" >> "$G/responses.log"
+    printf 'HTTP/2.0 200\r\nETag: %s\r\n\r\n%s\n' "$etag" "$body" ;;
   api*) echo '{}' ;;
   *) echo "stand-in gh: unexpected call: $*" >&2; exit 1 ;;
 esac
@@ -130,6 +156,8 @@ impl World {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env_remove("GH_TOKEN")
             .env_remove("GITHUB_TOKEN")
+            .env_remove("AMPLIHACK_HOME")
+            .env_remove("CODEX_HOME")
             .env_remove("AMPLIHACK_SKIP_ISSUE_CLAIM_CHECK")
             .env_remove("ALLOW_EXISTING_PR")
             .env_remove("AMPLIHACK_ALLOW_EXISTING_PR")

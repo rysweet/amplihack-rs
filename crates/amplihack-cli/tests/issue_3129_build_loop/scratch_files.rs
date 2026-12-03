@@ -132,13 +132,13 @@ fn open_pr_keeps_gh_error_text_and_the_read_back_inside_the_state_folder() {
         serde_json::from_str(&fs::read_to_string(s.turn.join("result.json")).unwrap()).unwrap();
     assert_eq!(r["outcome"], "already-open", "{r}");
     assert_eq!(r["text"]["result"], "same", "the text was read back: {r}");
-    // build_own_pr, build_verify_pr, then pr_text_apply's read-back.
+    // build_own_pr, then the numbered PR verification and text read-back.
     assert_nothing_outside(
         &s,
         &[
             "pr list --head feat/x",
-            "pr view 7 --json number",
-            "pr view 7 --json title",
+            "repos/o/r/pulls/7",
+            "If-None-Match:",
         ],
     );
 }
@@ -156,10 +156,6 @@ fn publish_keeps_gh_error_text_inside_the_state_folder() {
     // publish has no turn folder, so the state folder holds the files.
     assert_nothing_outside(
         &s,
-        &[
-            "pr list --head feat/x",
-            "pr view 7 --json number",
-            "pr comment 7",
-        ],
+        &["pr list --head feat/x", "repos/o/r/pulls/7", "pr comment 7"],
     );
 }

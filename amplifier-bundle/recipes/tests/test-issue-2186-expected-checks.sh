@@ -48,6 +48,7 @@ check() { # check <id> <description> <command...>
 
 WORK="$(mktemp -d)" || { echo "HARNESS-ERROR: mktemp -d failed" >&2; exit 2; }
 trap 'rm -rf "${WORK}"' EXIT
+mkdir -m 700 "${WORK}/home"
 STUB_BIN="${WORK}/bin"; mkdir -p "${STUB_BIN}"
 ROUTE="${WORK}/ci-api-route"; ec_write_route "${ROUTE}"
 
@@ -87,7 +88,9 @@ run_helper() {
   # RH_NOARGS=1 runs it with no arguments at all (the usage case).
   local -a a=("$@"); [ ${#a[@]} -gt 0 ] || [ "${RH_NOARGS:-0}" = 1 ] || a=("$HEAD" main)
   CALLS="$(mktemp "${WORK}/calls.XXXXXX")"
-  (cd "${WORK}" && env -u BASH_ENV -u ENV GH_CI_FIX="$fx" GH_CI_ROUTE="${ROUTE}" GH_HEAD="$HEAD" \
+  (cd "${WORK}" && env -u BASH_ENV -u ENV -u AMPLIHACK_HOME -u CODEX_HOME \
+     -u AMPLIHACK_AUTODRIVE_STATE_DIR HOME="${WORK}/home" AUTODRIVE_STATE_DIR="${SCAN_STATE:-}" \
+     GH_REPO=example/project GH_CI_FIX="$fx" GH_CI_ROUTE="${ROUTE}" GH_HEAD="$HEAD" \
      GH_CALLS="${CALLS}" GH_FAIL_RE="${GH_FAIL_RE:-}" PATH="${RUN_PATH:-${STUB_BIN}:${PATH}}" \
      /bin/bash -p "${HELPER}" ${a[@]+"${a[@]}"} >"${WORK}/out" 2>"${WORK}/err" </dev/null)
   RC=$?
@@ -153,7 +156,10 @@ fi
 no_bash4() { ! grep -nE 'declare -[A]|local -[A]|typeset -[A]|mapfile|readarray|\$\{[A-Za-z_][A-Za-z0-9_]*(,,|\^\^)|local -[n]|declare -[n]|&>[>]|\|[&]' "${HELPER}" | grep -vE '^[0-9]+:[[:space:]]*#' | grep -q .; }
 [ -f "${HELPER}" ] && check "EC-bash32" "the helper uses no bash-4 features (runs on macOS /bin/bash 3.2)" no_bash4 \
   || fail "EC-bash32" "the helper uses no bash-4 features (helper missing)"
-no_wait() { ! grep -nE '(^|[^A-Za-z_])(sleep|until|wait)([^A-Za-z_]|$)|retry|retries' "${HELPER}" | grep -vE '^[0-9]+:[[:space:]]*#' | grep -q .; }
+no_wait() {
+  ! grep -nE '(^|[^A-Za-z_])(sleep|until|wait)([^A-Za-z_]|$)|retry|retries' "${HELPER}" \
+    | grep -vE '^[0-9]+:[[:space:]]*(#|\. "\$HERE/workflow_gh_retry\.sh"$)' | grep -q .
+}
 [ -f "${HELPER}" ] && check "EC-no-timer" "the helper has no sleep, until, wait or retry" no_wait \
   || fail "EC-no-timer" "the helper has no sleep, until, wait or retry (helper missing)"
 FORBIDDEN_RE='(--no-verify|--admin|--bypass|gh[^|;&]*api[^|;&]*/merge|pr[[:space:]]+merge)'
@@ -202,7 +208,7 @@ bad_arg four-args "$HEAD" main job extra  # #2458: a third argument is the optio
 # A good nested base passes validation (and reads branches/release/1.x).
 FXR="$(new_fx)"
 run_helper "$FXR" "$HEAD" release/1.x
-if [ "$RC" != 2 ] && grep -qF 'rules/branches/release/1.x' "${CALLS}"; then
+if [ "$RC" != 2 ] && grep -qF 'rules/branches/release%2F1.x' "${CALLS}"; then
   pass "EC-args-nested-base" "a nested base ref like release/1.x is accepted"
 else
   fail "EC-args-nested-base" "a nested base ref like release/1.x was refused"; explain
@@ -246,12 +252,35 @@ ran_check "EC-AC6c-no-admin-endpoint" "branches/<base>/protection/required_statu
 check "EC-reads-at-head" "check-runs, status, runs and workflow contents are read at the head SHA" \
   bash -c 'grep -qF "commits/$2/check-runs" "$1" && grep -qF "commits/$2/status" "$1" && grep -qF "head_sha=$2" "$1" && grep -qE "contents/\.github/workflows.*ref=$2" "$1"' _ "${CALLS}" "$HEAD"
 check "EC-runs-event-pr" "workflow runs are read for event=pull_request" grep -qF 'event=pull_request' "${CALLS}"
-check "EC-paginate" "check-runs, runs and jobs are read with --paginate" \
-  bash -c 'for e in check-runs actions/runs\? /jobs rules/branches; do grep -E "$e" "$1" | grep -q -- --paginate || exit 1; done' _ "${CALLS}"
+check "EC-paginate" "list requests start at page 1 with 100 items per page" \
+  bash -c 'for e in check-runs /status actions/workflows actions/runs\? /jobs rules/branches; do grep -E "$e" "$1" | grep -qF "per_page=100&page=1" || exit 1; done' _ "${CALLS}"
 check "EC-check-runs-filter-all" "check-runs are requested with filter=all, not GitHub's default latest" \
-  grep -qF "commits/${HEAD}/check-runs?per_page=100&filter=all" "${CALLS}"
+  grep -qF "commits/${HEAD}/check-runs?filter=all&" "${CALLS}"
 ran_check "EC-no-other-sha" "nothing is read at any SHA other than the head" \
   bash -c '! grep -oE "[0-9a-f]{40}" "$1" | grep -vxF "$2" | grep -q .' _ "${CALLS}" "$HEAD"
+
+FX="$(new_fx)"
+SCAN_CACHE="${WORK}/scan-state"; mkdir -m 700 "$SCAN_CACHE"
+cold="${WORK}/requests-cold"; unchanged="${WORK}/requests-unchanged"; changed="${WORK}/requests-changed"
+page_two="repos/example/project/commits/${HEAD}/check-runs?filter=all&per_page=100&page=2"
+echo '{"total_count":0,"check_runs":[]}' > "$FX/check-runs.page2.json"
+SCAN_STATE="$SCAN_CACHE" GH_HTTP_CALLS="$cold" run_helper "$FX"
+cold_verdict="$LAST"
+check "EC-cold-page" "the first scan follows the Link to page 2" \
+  awk -F '\t' -v ep="$page_two" '$1 == ep && $2 == "" && $3 == 200 {found=1} END {exit !found}' "$cold"
+SCAN_STATE="$SCAN_CACHE" GH_HTTP_CALLS="$unchanged" run_helper "$FX"
+check "EC-unchanged-verdict" "the unchanged scan records the same green verdict" \
+  test "$RC:$LAST" = "0:$cold_verdict"
+check "EC-unchanged-requests" "every unchanged request sends a validator and returns 304, including page 2" \
+  awk -F '\t' 'NR == FNR {cold[NR]=$1; count=NR; next}
+    $1 != cold[FNR] || $2 == "" || $3 != 304 {bad=1}
+    END {exit (bad || !count || FNR != count || NR != 2 * count)}' "$cold" "$unchanged"
+echo '{"total_count":1,"check_runs":[{"id":1,"name":"Extra validation","head_sha":"__HEAD__","status":"completed","conclusion":"failure","check_suite":{"id":1}}]}' \
+  > "$FX/check-runs.page2.json"
+SCAN_STATE="$SCAN_CACHE" GH_HTTP_CALLS="$changed" run_helper "$FX"
+check "EC-changed-page" "the changed second page sends a validator and returns 200" \
+  awk -F '\t' -v ep="$page_two" '$1 == ep && $2 != "" && $3 == 200 {found=1} END {exit !found}' "$changed"
+check "EC-changed-verdict" "the failed check on the new page changes the verdict" verdict_is RED 1
 
 # The repository's real workflows: the default green set built from the files
 # in .github/workflows must be readable (not UNREADABLE) by the scanner.

@@ -1,28 +1,18 @@
 #!/bin/bash -p
-# autodrive_expected_checks.sh — "CI green" for one head SHA (issue #2186).
+# shellcheck source-path=SCRIPTDIR
 #   /bin/bash -p autodrive_expected_checks.sh <HEAD_SHA> <BASE_REF> [JOB]
-# CI green means every EXPECTED check exists at HEAD_SHA and passed: the required checks of BASE_REF
-# (rulesets plus classic protection as the branch object reports it), and every job of each active
-# workflow at HEAD_SHA that runs on pull_request for BASE_REF. A missing, pending or failing check,
-# any other pending or failing check at the head, zero checks, and anything that cannot be read all
-# block. `neutral` passes, as GitHub passes it. JOB (#2458: qa.toml's scenarios_ci_job) must also be
-# a check-run at the head with exactly that name, every one success or neutral (skipped is RED); a
-# commit status of that name does not count; absent is MISSING.
-# Output (stdout): `evidence:` lines, `blocker:` lines, then ONE final JSON line
-# {"ci_status":"GREEN|RED|PENDING|MISSING|UNREADABLE","missing":[..],"blockers":N}; callers read
-# only that line. Exit 0 only when GREEN, 1 otherwise, 2 for bad arguments (before any gh call).
-# Read-only `gh api` GETs; it never sleeps, loops to wait or repeats a request. Untrusted text is
-# data: cleaned before it is printed, never evaluated. Needs jq 1.6 (@base64d).
-# See docs/reference/auto-drive-to-merge.md ("Expected checks at the head").
-
-# The jq and awk programs below are single-quoted on purpose.
+# CI green requires passing branch requirements and jobs of active pull_request workflows at the head.
+# Missing, pending, failing, zero or unreadable checks block readiness. Neutral passes.
+# JOB (qa.toml's scenarios_ci_job) requires an exact-name check run. Only success or neutral passes.
+# After evidence and blockers, stdout ends with JSON fields ci_status, missing and blockers.
+# Exit 0 for GREEN, 1 for other verdicts, 2 for bad arguments before any GET.
+# One GET per page. Untrusted text is cleaned before printing and never evaluated.
 # shellcheck disable=SC2016
 set -uo pipefail
 # -p ignores exported functions and BASH_ENV; drop these functions anyway.
 builtin unset -f gh git jq awk tr
 export GH_PAGER=cat PAGER=cat GH_PROMPT_DISABLED=1
 umask 077
-
 usage() { echo "ERROR: autodrive_expected_checks.sh <HEAD_SHA> <BASE_REF> [JOB]: $1" >&2; exit 2; }
 [ $# -eq 2 ] || [ $# -eq 3 ] || usage "two or three arguments are required"
 SHA="$1"; BASE="$2"; JOB="${3-}"; HASJOB="$(( $# - 2 ))"
@@ -32,40 +22,54 @@ SHA="$1"; BASE="$2"; JOB="${3-}"; HASJOB="$(( $# - 2 ))"
 case "$SHA" in ''|*[!0-9a-f]*) usage "HEAD_SHA must be 40 lowercase hex characters" ;; esac
 [ "${#SHA}" -eq 40 ] || usage "HEAD_SHA must be 40 lowercase hex characters"
 case "$BASE" in ''|-*|/*|*/|*..*|*//*|*.lock|*[!A-Za-z0-9._/-]*) usage "BASE_REF is not a plain branch name" ;; esac
-
-# fatal: stop with an UNREADABLE verdict (a literal, so it works without jq).
 fatal() { echo "blocker: expected checks unreadable: $1"; printf '%s\n' '{"ci_status":"UNREADABLE","missing":[],"blockers":1}'; exit 1; }
 command -v jq >/dev/null 2>&1 || fatal "jq is not installed"
 [ "$(printf '%s' '"YQ=="' | jq -r '@base64d' 2>/dev/null)" = "a" ] || fatal "jq 1.6 or later is required (@base64d)"
-T="$(mktemp -d "${TMPDIR:-/tmp}/autodrive-ec.XXXXXX" 2>/dev/null)" || fatal "no private temporary directory"
-trap 'rm -rf -- "$T"' EXIT
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)" || fatal "tool directory unavailable"
+# shellcheck source=autodrive_goal_lib.sh
+. "$HERE/autodrive_goal_lib.sh"
+# shellcheck source=workflow_gh_retry.sh
+. "$HERE/workflow_gh_retry.sh"
+# shellcheck source=workflow_github_repo.sh
+. "$HERE/workflow_github_repo.sh"
+state="${AMPLIHACK_AUTODRIVE_STATE_DIR:-${AUTODRIVE_STATE_DIR:-}}"
+scratch="${TMPDIR:-/tmp}"; cache=""; repo='{owner}/{repo}'
+if goal_private_dir_ok "$state"; then scratch="$state"; else state=""; fi
+T="$(mktemp -d "$scratch/autodrive-ec.XXXXXX" 2>/dev/null)" || fatal "no private temporary directory"
+GH_READ_DIR="$T" GH_READ_ONCE=true GH_GOAL_PID="" GH_READ_DEFERRED_ERROR="" GH_REST_HOST=""
+trap 'gh_goal_cancel; rm -rf -- "$T"' EXIT
+trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+if [ -n "$state" ] && gh_rest_repo_context; then
+  repo="$GH_REST_REPO"
+  cache="$(goal_ci_cache_dir "$state")" || cache=""
+fi
+base_path="$(jq -nr --arg base "$BASE" '$base | @uri')"
 : > "${T}/unr"
 unr() { printf '%s\n' "$1" >> "${T}/unr"; }
-# get <paginate 0|1> <endpoint>: sets GOT to a file holding the answer's pages as one JSON array
-# (named by a counter, never by response data). Returns 0, 4 for a 404, 1 for any other failure.
-N=0; GOT=""
+# get <paginate 0|1> <resource>: slurp the pages for the scanner's existing filters.
+GOT="${T}/pages.json"
 get() {
-  local rc; N=$((N + 1)); GOT="${T}/r${N}"
-  if [ "$1" = 1 ]; then gh api --paginate "$2"; else gh api "$2"; fi > "${GOT}.raw" 2> "${GOT}.err"; rc=$?
-  if [ "$rc" -ne 0 ]; then grep -qF '(HTTP 404)' "${GOT}.err" && return 4; return 1; fi
-  # Only gh's 404 above may return 4, so a jq failure is always 1.
-  [ -s "${GOT}.raw" ] && jq -s . "${GOT}.raw" > "$GOT" 2>/dev/null || return 1
+  local endpoint="repos/$repo/$2" rc=0 pages="$T/pages.jsonl"
+  GH_READ_STATUS=""
+  if [ "$1" = 1 ]; then
+    gh_rest_pages "$endpoint" "$cache" 'true' '.' > "$pages" || rc=$?
+  elif gh_rest_get "$endpoint" "$cache" 'true'; then pages="$GH_READ_BODY"
+  else rc=$?; fi
+  if [ "$rc" -ne 0 ]; then [ "$GH_READ_STATUS" != 404 ] || return 4; return 1; fi
+  jq -s . "$pages" > "$GOT" 2>/dev/null
 }
-# read_into <out> <paginate> <endpoint> <jq filter over the pages>: writes the
-# filter's result, or records the endpoint as unreadable and writes [].
+# read_into <out> <paginate> <resource> <jq filter>: write the result or record an unreadable endpoint and write [].
 read_into() {
-  local out="$1" ep="$3" rc; get "$2" "repos/{owner}/{repo}/${ep}"; rc=$?
+  local out="$1" ep="$3" rc; get "$2" "$ep"; rc=$?
   [ "$rc" -eq 0 ] && jq -c --arg sha "$SHA" "$4" "$GOT" > "$out" 2>/dev/null && return 0
   case "$rc" in 4) unr "${ep%%\?*} (not found)" ;; 0) unr "${ep%%\?*} (unexpected answer)" ;; *) unr "${ep%%\?*} (gh failed)" ;; esac
   echo '[]' > "$out"; return 1
 }
-# --- Required checks (D12'): rulesets, then classic protection as the branch
-# object reports it. The admin-only protection endpoint is never called: a
-# non-admin token gets a 404 there that would look like "nothing required".
-read_into "${T}/rules.json" 1 "rules/branches/${BASE}?per_page=100" \
+# Rulesets and the branch object supply requirements. Admin-only protection can hide requirements behind a 404.
+read_into "${T}/rules.json" 1 "rules/branches/${base_path}" \
   'if all(.[]; type == "array") then [(add // [])[] | select(.type == "required_status_checks")
      | .parameters.required_status_checks[] | .context | strings] else error("shape") end'
-read_into "${T}/branch.json" 0 "branches/${BASE}" \
+read_into "${T}/branch.json" 0 "branches/${base_path}" \
   '.[0] | if type == "object" and (.protected | type) == "boolean" then
      (if .protected then [((.protection.required_status_checks.contexts // [])[]),
         ((.protection.required_status_checks.checks // [])[] | .context)] | map(strings) else [] end)
@@ -74,19 +78,17 @@ jq -cn --slurpfile a "${T}/rules.json" --slurpfile b "${T}/branch.json" \
   '($a[0] + $b[0]) | reduce .[] as $x ([]; if any(.[]; . == $x) then . else . + [$x] end)' > "${T}/req.json"
 
 # --- What exists at the head: check-runs (filter=all, so S1 sees every suite) and statuses.
-read_into "${T}/cr.json" 1 "commits/${SHA}/check-runs?per_page=100&filter=all" \
+read_into "${T}/cr.json" 1 "commits/${SHA}/check-runs?filter=all" \
   'if all(.[]; type == "object" and (.check_runs | type) == "array") then
      [.[].check_runs[] | {id, name, status, conclusion, suite: (.check_suite.id // null)}]
    else error("shape") end'
-read_into "${T}/st.json" 1 "commits/${SHA}/status?per_page=100" \
+read_into "${T}/st.json" 1 "commits/${SHA}/status" \
   'if all(.[]; type == "object" and (.statuses | type) == "array") then [.[].statuses[] | {context, state}] else error("shape") end'
-# --- Workflows: active ones (actions/workflows), files at the head, and the
-# pull_request runs at the head. A 404 on the workflows directory is the one
-# 404 that means "none"; every other unreadable answer blocks.
-read_into "${T}/active.json" 1 "actions/workflows?per_page=100" \
+# Active workflows, files and pull_request runs at the head. Only a workflow directory 404 means "none".
+read_into "${T}/active.json" 1 "actions/workflows" \
   'if all(.[]; type == "object" and (.workflows | type) == "array") then
      [.[].workflows[] | select(.state == "active") | .path | strings] else error("shape") end'
-get 0 "repos/{owner}/{repo}/contents/.github/workflows?ref=${SHA}"; rc=$?
+get 0 "contents/.github/workflows?ref=${SHA}"; rc=$?
 if [ "$rc" -eq 4 ]; then echo '[]' > "${T}/dir.json"
 elif [ "$rc" -ne 0 ] || ! jq -c '.[0] | if type == "array" then [.[] | .path | strings | select(test("\\.ya?ml$"))]
      else error("shape") end' "$GOT" > "${T}/dir.json" 2>/dev/null; then
@@ -98,14 +100,13 @@ WF_RE='^\\.github/workflows/[A-Za-z0-9._-]+\\.ya?ml$'
   || unr "a workflow path is not a plain file in .github/workflows"
 jq -r --slurpfile w "${T}/active.json" ".[] | select(test(\"${WF_RE}\") and (contains(\"..\") | not))
   | select(. as \$p | any(\$w[0][]; . == \$p))" "${T}/dir.json" > "${T}/paths"
-read_into "${T}/runs.json" 1 "actions/runs?head_sha=${SHA}&event=pull_request&per_page=100" \
+read_into "${T}/runs.json" 1 "actions/runs?head_sha=${SHA}&event=pull_request" \
   'if all(.[]; type == "object" and (.workflow_runs | type) == "array") then [.[].workflow_runs[]]
      | if all(.[]; ((.id | tostring) | test("^[0-9]+$")) and (.path | type) == "string")
        then [.[] | select(.head_sha == $sha) | {id: (.id | tonumber), path, status, conclusion, suite: (.check_suite_id // null)}]
        else error("run id or path") end
    else error("shape") end'
-# --- The YAML scanner (D1): the top-level `on:` (scalar, flow or block list, mapping; also "on",
-# 'on', true) with pull_request's child keys, and each top-level `jobs:` key with its own `name:`.
+# The YAML scanner (D1) reads top-level triggers, pull_request filters and each job key and name.
 # Tab-separated records: O trigger, B/I branches(-ignore) entry, P paths, Y types, T types entry,
 # J key name, E reason, X reason under jobs: (blocks only an expected workflow). No system(),
 # command getline or redirection: the YAML is data.
@@ -241,7 +242,7 @@ DECIDE='def re: "^" + (gsub("(?<c>[.(){}|^$\\\\])"; "\\\(.c)") | gsub("\\*\\*"; 
 : > "${T}/wfs.jsonl"; W=0
 while IFS= read -r P; do
   W=$((W + 1)); F="${T}/wf${W}"
-  if ! get 0 "repos/{owner}/{repo}/contents/${P}?ref=${SHA}" \
+  if ! get 0 "contents/${P}?ref=${SHA}" \
      || ! jq -r '.[0] | if .encoding == "base64" and (.content | type) == "string"
           then .content | gsub("\\s"; "") | @base64d else error("encoding") end' "$GOT" > "${F}.yml" 2>/dev/null; then
     unr "contents/${P} (unreadable)"; continue
@@ -259,7 +260,7 @@ while IFS= read -r P; do
   for R in $IDS; do
     [ -z "$RID" ] || SKIP="${SKIP}${SKIP:+,}${RID}"
     RID="$R"
-    read_into "${F}.j" 1 "actions/runs/${R}/jobs?per_page=100" \
+    read_into "${F}.j" 1 "actions/runs/${R}/jobs" \
       'if all(.[]; type == "object" and (.jobs | type) == "array") then
          [.[].jobs[] | {name: (.name | tostring), status, conclusion}] else error("shape") end' \
       || { echo null > "${F}.j"; ALL=0; break; }

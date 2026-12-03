@@ -32,6 +32,9 @@ G="$GH_STATE"
 jqf() { local f=""; while [ $# -gt 0 ]; do case "$1" in --jq|-q) f="$2"; shift 2 ;; *) shift ;; esac; done
   if [ -n "$f" ]; then jq -r "$f"; else cat; fi; }
 log() { printf '%s\n' "$*" >> "$G/calls.log"; }
+if [[ "${1:-} ${2:-}" = "api --include" && "${*: -1}" = repos/o/r/pulls/7 && -e "$G/state-read-fails" ]]; then
+  log "$@"; echo 'gh: Bad Gateway (HTTP 502)' >&2; exit 1
+fi
 case "${1:-} ${2:-}" in
   "api graphql")
     log "$@"
@@ -81,10 +84,6 @@ case "${1:-} ${2:-}" in
     done ;;
   "pr view")
     case " $* " in
-      *" number,url,state,isDraft,isCrossRepository "*)
-        # The report's read of a pull request's state fails (#3427).
-        [ -e "$G/state-read-fails" ] && { log "$@"; echo "stand-in gh: pr view failed" >&2; exit 1; }
-        exec "$G/../bin/gh-harness" "$@" ;;
       *" title,body "*) log "$@"
         jq -cn --rawfile t "$G/live-title" --rawfile b "$G/live-body" '{title:$t, body:$b}' ;;
       *) exec "$G/../bin/gh-harness" "$@" ;;

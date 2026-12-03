@@ -164,7 +164,7 @@ act_open_pr() {
   esac
   base="${RECIPE_VAR_base_branch:-}"; build_valid_branch "$base" || base="$ID_BASE"
   if ! build_valid_branch "$base"; then
-    base="$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name 2>/dev/null)"; rc=$?; passup "$rc"
+    base="$(build_default_branch 2>/dev/null)"; rc=$?; passup "$rc"
     build_valid_branch "$base" || { result failed "the base branch is not known from base_branch, the run identity or the repository default"; return 0; }
   fi
   out="$(cd "$LAUNCH" && gh pr create --draft --head "$BUILD_BRANCH" --base "$base" "--title=$(cat "$tf")" --body-file "$bf" 2>"$S/create.err")"; rc=$?
@@ -190,14 +190,14 @@ apply_text() { # apply_text <pr> <title file> <body file>: pr_text_apply's JSON 
   # shellcheck source=workflow_pr_text.sh
   . "$HERE/workflow_pr_text.sh" || { jq -cn '{result:"unread", differs:[], error:"workflow_pr_text.sh is missing"}'; return 0; }
   # The live text is read back into the action's scratch folder (S-D3).
-  line="$(TMPDIR="$S" pr_text_apply "$1" "$2" "$3")"; rc=$?
+  line="$(TMPDIR="$S" pr_text_apply "$1" "$2" "$3" build_pr_view)"; rc=$?
   passup "$rc"
   printf '%s' "$line" | jq -c 'select(type == "object")' 2>/dev/null || jq -cn '{result:"unread", differs:[], error:"the read-back gave no result"}'
 }
 
 # --- mark-ready ------------------------------------------------------------------
 act_mark_ready() {
-  local before after rc
+  local before after rc view
   identity_for_write || return 0
   own_verified true || return 0
   if [ "${AUTODRIVE_GUIDANCE_UNKNOWN:-false}" != false ]; then
@@ -208,8 +208,9 @@ act_mark_ready() {
   (cd "$LAUNCH" && gh pr ready "$OWN_PR") >/dev/null 2>"$S/ready.err"; rc=$?
   passup "$rc"
   [ "$rc" -eq 0 ] || { result failed "gh pr ready ${OWN_PR} exited ${rc}: $(build_redact_tail < "$S/ready.err"); the next turn reads the state again" "$(jq -cn --argjson n "$OWN_PR" '{pr:$n}')"; return 0; }
-  after="$(gh pr view "$OWN_PR" --json isDraft --jq .isDraft 2>/dev/null)"; rc=$?
+  view="$(build_pr_view "$OWN_PR" 2>/dev/null)"; rc=$?
   passup "$rc"
+  after="$(jq -r '.isDraft | booleans' <<< "$view")"
   case "$(printf '%s' "$after" | tr -d '[:space:]')" in
     false) if [ "$before" = false ]; then result already-ready "pull request #${OWN_PR} was already ready for review" "$(jq -cn --argjson n "$OWN_PR" '{pr:$n}')"
            else result marked-ready "pull request #${OWN_PR} is marked ready for review" "$(jq -cn --argjson n "$OWN_PR" '{pr:$n}')"; fi ;;
@@ -265,10 +266,10 @@ adoption_ok() {
   local b="$1" n="$2" v rc def prot login
   ADOPT_WHY=""; ADOPT_AUTHOR=""
   goal_is_pr "$n" || { ADOPT_WHY="no pull request number is known for ${b}"; return 1; }
-  def="$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name 2>/dev/null)"; rc=$?; passup "$rc"
+  def="$(build_default_branch 2>/dev/null)"; rc=$?; passup "$rc"
   if [ "$rc" -ne 0 ] || [ -z "$def" ]; then ADOPT_WHY="the default branch could not be read"; return 1; fi
   if [ "$b" = "$def" ] || [ "$b" = "${RECIPE_VAR_base_branch:-}" ] || [ "$b" = "$ID_BASE" ]; then ADOPT_WHY="${b} is the base or default branch"; return 1; fi
-  prot="$(gh api "repos/${BUILD_REPO_NAME}/branches/${b}" --jq .protected 2>/dev/null)"; rc=$?; passup "$rc"
+  prot="$(build_branch_protected "$b" 2>/dev/null)"; rc=$?; passup "$rc"
   case "$rc:$prot" in 0:false) ;; 0:true) ADOPT_WHY="${b} is a protected branch"; return 1 ;; *) ADOPT_WHY="whether ${b} is protected could not be read"; return 1 ;; esac
   build_verify_pr "$n" "$b" true; rc=$?; passup "$rc"
   [ "$VERIFY_CLASS" = ok ] || { ADOPT_WHY="$VERIFY_WHY"; return 1; }
@@ -365,7 +366,7 @@ do_final() {
   [ -z "$BUILD_FOLLOW_WHY" ] || return 0
   for n in "$(jq -r '.number // empty | tostring' "$STATE/pr.json" 2>/dev/null)" "${RECIPE_VAR_pr_number:-}"; do
     goal_is_pr "$n" || continue
-    v="$(gh pr view "$n" --json state,headRefName,isCrossRepository 2>/dev/null)"; rc=$?; passup "$rc"
+    v="$(build_pr_view "$n" 2>/dev/null)"; rc=$?; passup "$rc"
     [ "$rc" -eq 0 ] && printf '%s' "$v" | jq -e 'type == "object" and .isCrossRepository == false' >/dev/null 2>&1 || continue
     [ -z "$BUILD_BRANCH" ] || [ "$(printf '%s' "$v" | jq -r '.headRefName')" = "$BUILD_BRANCH" ] || continue
     case "$(printf '%s' "$v" | jq -r '.state')" in OPEN) return 0 ;; MERGED) echo merged; return 0 ;; CLOSED) echo closed; return 0 ;; esac

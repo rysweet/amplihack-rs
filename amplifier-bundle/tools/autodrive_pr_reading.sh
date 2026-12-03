@@ -47,6 +47,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)" || exit 2
 . "$HERE/autodrive_goal_lib.sh" || exit 2
 # shellcheck source=workflow_gh_retry.sh
 . "$HERE/workflow_gh_retry.sh" || exit 2
+# shellcheck source=workflow_github_repo.sh
+. "$HERE/workflow_github_repo.sh" || exit 2
 AMPLIHACK_BIN="${AMPLIHACK_BIN:-amplihack}"
 export GIT_PAGER=cat GH_PAGER=cat PAGER=cat GIT_TERMINAL_PROMPT=0
 umask 077
@@ -93,18 +95,40 @@ else
 fi
 
 # --- the pull request -------------------------------------------------------
-HEAD=""; BASE=""; BASE_SHA=""; BRANCH=""; URL=""; MSS=""; PR_READ=false
+cache="$(goal_ci_cache_dir "${STATE:-${TD%/turns/*}}")" || cache=""
+
+# Use the repository already identified by the build or the preceding turn.
+# On a cold read, a single GitHub origin without a configured gh override
+# suffices. Otherwise let gh resolve its checkout context using placeholders.
+HEAD=""; BASE=""; BASE_SHA=""; BRANCH=""; URL=""; MSS=""; PR_READ=false; PR_REPO=""
 if goal_is_pr "$PR"; then
-  gh_goal_read graphql trace pr view "$PR" --json number,state,headRefOid,headRefName,baseRefName,baseRefOid,mergeable,mergeStateStatus,isDraft,isCrossRepository,url,reviews
-  rc=$?; passup "$rc"
-  if [ "$rc" -eq 0 ] && jq -e 'type == "object"' "$GH_READ_BODY" >/dev/null 2>&1 && cp -- "$GH_READ_BODY" "$S/pr.raw"; then
+  # This snapshot has no head scope. A new head replaces the same cache entry.
+  gh_rest_repo_context "$(goal_github_pr_repo "$GUIDANCE_TARGET" "$PR")" "$REPO"; rc=$?; passup "$rc"
+  if [ "$rc" -eq 0 ]; then
+    PR_REPO="$GH_REST_REPO"
+    gh_rest_get "repos/$PR_REPO/pulls/$PR" "$cache" \
+      "type == \"object\" and .number == $PR and (.state | type == \"string\")"
+    rc=$?; passup "$rc"
+  fi
+  if [ "$rc" -eq 0 ] && jq -ce '
+    def repo_name: (.full_name // "") | ascii_downcase;
+    {number,
+     state:(if .merged == true then "MERGED" else (.state | ascii_upcase) end),
+     head:.head.sha, head_branch:.head.ref, base:.base.ref, base_sha:.base.sha,
+     mergeable:(if .mergeable == true then "MERGEABLE"
+                elif .mergeable == false then "CONFLICTING" else "UNKNOWN" end),
+     merge_state:((.mergeable_state // "unknown") | ascii_upcase),
+     draft:.draft,
+     cross_repository:((.head.repo | repo_name) as $head_repo
+       | $head_repo == "" or $head_repo != (.base.repo | repo_name)),
+     url:.html_url}
+  ' "$GH_READ_BODY" > "$S/pr.snapshot" 2>/dev/null; then
     PR_READ=true
-    put pr "$(jq -c '{number, state, head:.headRefOid, head_branch:.headRefName, base:.baseRefName, base_sha:.baseRefOid, mergeable,
-      merge_state:.mergeStateStatus, draft:.isDraft, cross_repository:.isCrossRepository, url}' "$S/pr.raw")" ""
-    HEAD="$(jq -r '.headRefOid // empty | strings' "$S/pr.raw")"; BASE="$(jq -r '.baseRefName // empty | strings' "$S/pr.raw")"
-    BASE_SHA="$(jq -r '.baseRefOid // empty | strings' "$S/pr.raw")"
-    BRANCH="$(jq -r '.headRefName // empty | strings' "$S/pr.raw")"; URL="$(jq -r '.url // empty | strings' "$S/pr.raw")"
-    MSS="$(jq -r '.mergeStateStatus // empty | strings' "$S/pr.raw")"
+    put pr "$(cat "$S/pr.snapshot")" ""
+    HEAD="$(jq -r '.head // empty | strings' "$S/pr.snapshot")"; BASE="$(jq -r '.base // empty | strings' "$S/pr.snapshot")"
+    BASE_SHA="$(jq -r '.base_sha // empty | strings' "$S/pr.snapshot")"
+    BRANCH="$(jq -r '.head_branch // empty | strings' "$S/pr.snapshot")"; URL="$(jq -r '.url // empty | strings' "$S/pr.snapshot")"
+    MSS="$(jq -r '.merge_state // empty | strings' "$S/pr.snapshot")"
   else
     put pr "" "the pull request could not be read (exit ${rc}): ${GH_READ_ERROR:-unreadable response}"
   fi
@@ -118,7 +142,7 @@ GH_READ_RETRIED=false
 # --- repo: the PR's own worktree, else the run's checkout --------------------
 WORK="$REPO"; WT_ERR=""
 if goal_is_pr "$PR"; then
-  if [ "$PR_READ" = true ] && jq -e '.isCrossRepository == false' "$S/pr.raw" >/dev/null && [ -n "$BRANCH" ]; then
+  if [ "$PR_READ" = true ] && jq -e '.cross_repository == false' "$S/pr.snapshot" >/dev/null && [ -n "$BRANCH" ]; then
     wt="$(bash "$HERE/autodrive_pr_worktree.sh" resolve --repo "$REPO" --head "$BRANCH" 2>"$S/wt.err")"; rc=$?; passup "$rc"
     if [ "$rc" -eq 0 ] && [[ "$wt" == /* ]] && [ -d "$wt" ]; then WORK="$wt"; else WT_ERR="the PR's linked worktree was not resolved, so the run's checkout is used: $(err "$S/wt.err")"; fi
   else
@@ -168,11 +192,16 @@ for f in "$STATE"/crusty-round-*.json; do
     concerns:.concern_count, minor_findings:$m} + (if $me == "" then {} else {error:$me} end)' "$f" >> "$S/crusty.jsonl" 2>/dev/null \
     || round_err "$f" "the round record could not be read"
 done
-# GitHub's reviews come from the pull request read: when that failed they are
-# unknown, not none, and the section says so.
+RV_RC=1
+if [ "$PR_READ" = true ]; then
+  gh_rest_pages "repos/$PR_REPO/pulls/$PR/reviews" "$cache" \
+    'type == "array" and all(.[]; type == "object" and (.state | type == "string"))' \
+    '.[] | {author:.user.login, state, submitted_at, head:.commit_id}' > "$S/reviews.jsonl"
+  RV_RC=$?; passup "$RV_RC"
+fi
 RVE="the pull request's GitHub reviews could not be read"
-if [ "$PR_READ" = true ] && RV="$(jq -cn --slurpfile cr "$S/crusty.jsonl" --slurpfile pr "$S/pr.raw" '{github:([($pr[0].reviews // [])[] | {author:(.author.login // null),
-    state, submitted_at:(.submittedAt // null), head:(.commit.oid // null)}]), crusty:$cr}' 2>/dev/null)"; then RVE=""
+if [ "$RV_RC" -eq 0 ] && RV="$(jq -cn --slurpfile cr "$S/crusty.jsonl" --slurpfile reviews "$S/reviews.jsonl" \
+  '{github:$reviews, crusty:$cr}' 2>/dev/null)"; then RVE=""
 else RV="$(jq -cn --slurpfile cr "$S/crusty.jsonl" '{github:[], crusty:$cr}')"; fi
 put reviews "$RV" "$RVE"
 
@@ -210,7 +239,6 @@ put base "$BJ" "$BE"
 # --- the repository's settings ----------------------------------------------
 RE=""; RJ='{}'
 REQUIRED='[]'; WHY="the required-check policy could not be read"
-cache="$(goal_ci_cache_dir "${STATE:-${TD%/turns/*}}")" || cache=""
 if [ -z "$SLUG" ]; then RE="the repository could not be identified from the PR URL"
 else
   # The record goes through the run's CI cache, so an unchanged one is a 304.

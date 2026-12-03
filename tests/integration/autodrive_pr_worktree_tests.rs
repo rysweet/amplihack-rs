@@ -96,36 +96,28 @@ fn describe(output: &Output) -> String {
 // ---------------------------------------------------------------------------
 
 /// A stub `gh` that never touches the network. It logs its argv and cwd, and
-/// answers `pr view` from files in `$STUB_GH_STATE`: `head` (the head branch),
-/// `fail` (exit 1), `cross` (a fork PR) and `crossnull` (a PR whose
-/// `isCrossRepository` is missing or `null`). For a fork PR it emulates a
-/// filter on the field: a query that applies one prints nothing; a query that
-/// does not prints the fork's branch name anyway. For `crossnull` only
-/// `select(.isCrossRepository == false)` drops the PR, as jq would: `null` is
-/// not `false`, but `null | not` is `true`.
+/// answers repository and pull request GETs from files in `$STUB_GH_STATE`.
+/// `head` holds the branch name, `fail` forces failure, `cross` selects a fork,
+/// and `crossnull` removes the head repository from the response.
 const STUB_GH: &str = r#"#!/usr/bin/env bash
 state="${STUB_GH_STATE:?}"
 printf '%s\n' "$*" >> "$state/argv.log"
 pwd -P >> "$state/cwd.log"
 if [ -e "$state/fail" ]; then echo "stub gh: failing as asked" >&2; exit 1; fi
-query=""
-prev=""
-for arg in "$@"; do
-  if [ "$prev" = "-q" ] || [ "$prev" = "--jq" ]; then query="$arg"; fi
-  prev="$arg"
-done
-if [ -e "$state/cross" ]; then
-  case "$query" in
-    *isCrossRepository*) exit 0 ;;
-  esac
-fi
-if [ -e "$state/crossnull" ]; then
-  case "$query" in
-    *"isCrossRepository == false"*) exit 0 ;;
-  esac
-fi
-if [ -e "$state/head" ]; then cat "$state/head"; printf '\n'; fi
-exit 0
+[ "$1 $2" = 'api --include' ] || exit 1
+case "${!#}" in
+  'repos/{owner}/{repo}')
+    printf 'HTTP/2 200 OK\r\n\r\n{"html_url":"https://github.com/o/r"}\n' ;;
+  repos/o/r/pulls/7)
+    head_repo=o/r
+    if [ -e "$state/cross" ]; then head_repo=fork/r; fi
+    if [ -e "$state/crossnull" ]; then head_repo=""; fi
+    printf 'HTTP/2 200 OK\r\n\r\n'
+    jq -cn --arg branch "$(cat "$state/head" 2>/dev/null)" --arg repo "$head_repo" '
+      {number:7, state:"open", base:{repo:{full_name:"o/r"}},
+       head:{ref:$branch, repo:(if $repo == "" then null else {full_name:$repo} end)}}' ;;
+  *) exit 1 ;;
+esac
 "#;
 
 struct Sandbox {
@@ -651,10 +643,10 @@ fn resolves_the_head_branch_through_gh_for_a_pr() {
     assert_eq!(path, canonical(&side));
     let calls = repo.sb.gh_calls();
     assert!(
-        calls.contains("pr view 7")
-            && calls.contains("headRefName")
-            && calls.contains("isCrossRepository"),
-        "gh must be asked for the head branch and whether the PR is a fork:\n{calls}"
+        calls
+            .lines()
+            .any(|call| call.ends_with("repos/o/r/pulls/7")),
+        "expected a numbered pull request GET:\n{calls}"
     );
     assert!(
         repo.sb
@@ -698,11 +690,6 @@ fn refuses_a_cross_repository_pr() {
 
     assert_refused(&repo.resolve_pr("7"), 1, "cross-repository PR");
 
-    assert!(
-        repo.sb.gh_calls().contains("isCrossRepository"),
-        "the gh query must filter out cross-repository PRs:\n{}",
-        repo.sb.gh_calls()
-    );
     assert_eq!(repo.worktree_records(), records);
     assert!(!repo.has_ref("refs/heads/feat/x"), "nothing created");
     assert!(
@@ -1647,24 +1634,11 @@ fn helper_hardens_its_environment_before_running_git() {
             "the fetch must contain `{required}` (SEC-D3): {fetch}"
         );
     }
-
-    assert!(
-        script.contains("--json headRefName,isCrossRepository"),
-        "gh is asked for the head branch and the fork flag together"
-    );
-    assert!(
-        script.contains("select(.isCrossRepository == false) | .headRefName"),
-        "SEC-A1: a missing or null fork flag must count as a fork"
-    );
-    assert!(
-        !script.contains("isCrossRepository | not") && !script.contains("isCrossRepository|not"),
-        "SEC-A1: `| not` reads a null fork flag as same-repository"
-    );
 }
 
 #[test]
 fn refuses_a_pr_whose_fork_flag_is_missing_or_null() {
-    // SEC-A1 behaviour: `null` is not `false`.
+    // SEC-A1: a missing head repository cannot establish same-repository identity.
     let repo = repo();
     repo.push_from_elsewhere("feat/x");
     repo.sb.gh_head("feat/x");

@@ -634,6 +634,7 @@ _gh_goal_trace_response() {
 # gh_goal_read <core|graphql> <header mode: true|false|trace> <gh args...>
 # GH_READ_DIR is the caller's private scratch. GH_READ_BODY points to a file
 # valid until the next read. Only a rate-limit response retries the command.
+# GH_READ_ONCE=true preserves single-attempt reads at their existing callers.
 # GH_READ_RETRIED lets callers invalidate evidence across a retry.
 gh_goal_read() {
   local resource="$1" header_mode="$2" rc headers diagnostic reported_at
@@ -677,11 +678,11 @@ gh_goal_read() {
       _gh_goal_trace_response "$err" "$headers" > "$diagnostic" || return 1
       GH_READ_STATUS="$(LC_ALL=C awk 'NR == 1 && /^HTTP\// { print $2 }' "$headers")"
     fi
-    if [ "$GH_READ_STATUS" = 429 ] ||
+    if [ "${GH_READ_ONCE:-false}" != true ] && { [ "$GH_READ_STATUS" = 429 ] ||
       { [ "$GH_READ_STATUS" = 403 ] &&
         { [ "$(_gh_header "$headers" x-ratelimit-remaining)" = 0 ] ||
           [ -n "$(_gh_header "$headers" retry-after)" ]; }; } ||
-      [ "$(classify_gh_error "$diagnostic" explicit)" = rate_limit ]; then
+      [ "$(classify_gh_error "$diagnostic" explicit)" = rate_limit ]; }; then
       reported_at="$(date +%s)" || return 1
       _gh_goal_wait_for_reset "$resource" "$headers" "$reported_at" || return $?
       GH_READ_RETRIED=true
@@ -694,14 +695,17 @@ gh_goal_read() {
 }
 
 _gh_rest_entry() {
-  local key
-  key="$(printf '%s\n%s' "$3" "$1" | git hash-object --stdin)" || return 1
+  local key scope="$3" host="${GH_REST_HOST:-${GH_HOST:-}}"
+  # Preserve existing GitHub.com entries. Keep other hosts' responses separate.
+  if [ -n "$host" ] && [ "$host" != github.com ]; then scope="$host"$'\n'"$scope"; fi
+  key="$(printf '%s\n%s' "$scope" "$1" | git hash-object --stdin)" || return 1
   printf '%s\n' "$2/$key.json"
 }
 
 # gh_rest_get <endpoint> <cache_dir> <jq validation> [<cache scope>]
 # The caller creates cache_dir in the run's private state folder, on the same
-# filesystem as GH_READ_DIR.
+# filesystem as GH_READ_DIR. An empty cache_dir reads live without keeping the
+# answer. Set GH_REST_HOST when the repository has an explicit API hostname.
 # Read a validated 200 or reuse the same entry on a 304. Snapshot the old
 # entry before the request so a concurrent writer cannot pair its ETag with
 # a different body. Publish the replacement with an atomic rename.
@@ -710,15 +714,16 @@ _gh_rest_entry() {
 # empty, GH_REST_KEPT is true and the return is 1, as for the live answer.
 # A deferred rate-limit error still fails the read before any cached answer.
 gh_rest_get() {
-  local endpoint="$1" cache="$2" validate="$3" scope="${4:-}" entry etag="" kept
+  local endpoint="$1" cache="$2" validate="$3" scope="${4:-}" entry="" etag="" kept
   local snapshot="$GH_READ_DIR/cache.previous" staged="$GH_READ_DIR/cache.next"
   # Keep the array nonempty for Bash 3.2 under set -u.
   local -a args=(api --include)
   GH_READ_ERROR=""
   GH_REST_LINK=""
   GH_REST_KEPT=false
-  entry="$(_gh_rest_entry "$endpoint" "$cache" "$scope")" || return 1
-  if [ -f "$entry" ] && [ ! -L "$entry" ] && cp -- "$entry" "$snapshot"; then
+  if [ -n "${GH_REST_HOST:-}" ]; then args+=(--hostname "$GH_REST_HOST"); fi
+  if [ -n "$cache" ]; then entry="$(_gh_rest_entry "$endpoint" "$cache" "$scope")" || return 1; fi
+  if [ -n "$entry" ] && [ -f "$entry" ] && [ ! -L "$entry" ] && cp -- "$entry" "$snapshot"; then
     if [ -z "${GH_READ_DEFERRED_ERROR:-}" ] && kept="$(jq -er '
         .kept | select(.status == "404") | .error | strings | select(length > 0)
       ' "$snapshot" 2>/dev/null)"; then
@@ -739,9 +744,11 @@ gh_rest_get() {
       return 1
     fi
     GH_READ_BODY="$GH_READ_DIR/gh.body"
-    GH_REST_LINK="$(jq -r '.link' "$snapshot")" &&
-      jq -c '.body' "$snapshot" > "$GH_READ_BODY"
-    return $?
+    if GH_REST_LINK="$(jq -r '.link' "$snapshot")" &&
+      jq -c '.body | if ('"$validate"') then . else error("unexpected response") end' \
+        "$snapshot" > "$GH_READ_BODY" 2>/dev/null; then return 0; fi
+    GH_READ_ERROR="GitHub returned 304 for an unreadable cached response for ${endpoint%%\?*}"
+    return 1
   fi
   etag="$(_gh_header "$GH_READ_DIR/gh.headers" etag)"
   GH_REST_LINK="$(_gh_header "$GH_READ_DIR/gh.headers" link)"
@@ -752,7 +759,7 @@ gh_rest_get() {
     GH_READ_ERROR="GitHub returned an unreadable response for ${endpoint%%\?*}"
     return 1
   fi
-  if ! mv -f -- "$staged" "$entry"; then
+  if [ -n "$entry" ] && ! mv -f -- "$staged" "$entry"; then
     GH_READ_ERROR="the conditional REST cache could not be updated"
     return 1
   fi
@@ -764,12 +771,44 @@ gh_rest_get() {
 # is written for an answer that was already kept, and only a 404 is kept.
 gh_rest_keep() {
   local entry staged="$GH_READ_DIR/cache.next"
+  [ -n "$2" ] || return 0
   [ "${GH_REST_KEPT:-false}" = false ] || return 0
   [ "${GH_READ_STATUS:-}" = 404 ] || return 1
   entry="$(_gh_rest_entry "$1" "$2" "${3:-}")" &&
     jq -cn --arg status "$GH_READ_STATUS" --arg error "$GH_READ_ERROR" \
       '{kept:{status:$status, error:$error}}' > "$staged" &&
     mv -f -- "$staged" "$entry"
+}
+
+# Resolve the repository the gh checkout context selects. The caller sources
+# workflow_github_repo.sh and provides GH_READ_DIR. Set GH_REST_HOST and
+# GH_REST_REPO for subsequent requests and cache keys.
+gh_rest_repo_context() {
+  local slug url checkout="${2:-.}"
+  if [ -n "${GH_REPO:-}" ]; then
+    case "$GH_REPO" in
+      */*/*) url="https://$GH_REPO" ;;
+      *) url="https://${GH_HOST:-github.com}/$GH_REPO" ;;
+    esac
+  elif [ -n "${1:-}" ]; then
+    url="https://github.com/$1"
+  elif [ "${GH_HOST:-github.com}" = github.com ] &&
+    [ "$(git -C "$checkout" remote 2>/dev/null)" = origin ] &&
+    ! git -C "$checkout" config --get remote.origin.gh-resolved >/dev/null 2>&1 &&
+    slug="$(parse_github_repo_identity "$(git -C "$checkout" remote get-url origin 2>/dev/null)")"; then
+    url="https://github.com/$slug"
+  else
+    gh_rest_get 'repos/{owner}/{repo}' "" '(.html_url | type == "string")' || return $?
+    url="$(jq -r '.html_url' "$GH_READ_BODY")"
+  fi
+  if [[ "$url" =~ ^https://([A-Za-z0-9.-]+)/([A-Za-z0-9_-]+)/([A-Za-z0-9._-]+)$ ]] &&
+    [[ "${BASH_REMATCH[3]}" != . && "${BASH_REMATCH[3]}" != .. ]]; then
+    GH_REST_HOST="${BASH_REMATCH[1]}"
+    GH_REST_REPO="${BASH_REMATCH[2]}/${BASH_REMATCH[3]}"
+  else
+    GH_READ_ERROR="the pull request repository could not be identified"
+    return 1
+  fi
 }
 
 # Each page has its own cache entry, including its Link header. Use only
