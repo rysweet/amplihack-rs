@@ -197,7 +197,7 @@ mkdir -p "$WORK/pr-bin"
 cat > "$WORK/pr-bin/gh" <<'SH'
 #!/usr/bin/env bash
 [[ "$1" == pr && "$2" == view ]] || exit 1
-printf 'work\n'
+case "$3" in 43) printf 'main\n' ;; *) printf 'work\n' ;; esac
 SH
 chmod +x "$WORK/pr-bin/gh"
 for pr in 41 42; do
@@ -210,8 +210,49 @@ for pr in 41 42; do
             PATH="$WORK/pr-bin:$PATH" run_consensus '' '' "$pr"
         fi
         [[ "$(git -C "$TREE" rev-parse HEAD)" == "$expected" ]]
-        refs_equal $'HEAD\nmain\nwork'
+        refs_equal $'HEAD\nmain'
+        [[ "$(git -C "$REPO" rev-parse "refs/amplihack/pull/$pr/head")" == "$expected" ]]
+        if git -C "$TREE" rev-parse --verify '@{upstream}' >/dev/null 2>&1; then exit 1; fi
     done
+done
+
+# A fork head named exactly like the selected default base must not move that
+# base, including when observed through another linked worktree's shared refs.
+git -C "$WORK/source" push -q "$WORK/fork.git" "$FORK_TIP:refs/heads/main"
+git --git-dir="$WORK/remote.git" fetch -q --no-tags --refmap= "$WORK/fork.git" \
+    refs/heads/main:refs/pull/43/head
+for recipe in main consensus; do
+    recipe_fixture "pr-same-base-$recipe" main
+    fetch main
+    git -C "$REPO" worktree add -q --no-track -b observer "$REPO/observer" origin/main
+    if [[ "$recipe" == main ]]; then
+        PATH="$WORK/pr-bin:$PATH" run_worktree '' '' 'selective fetch' 43
+    else
+        PATH="$WORK/pr-bin:$PATH" run_consensus '' '' 43
+    fi
+    [[ "$(git -C "$TREE" rev-parse HEAD)" == "$FORK_TIP" ]]
+    [[ "$(git -C "$REPO" rev-parse origin/main)" == "$BASE" ]]
+    [[ "$(git -C "$REPO/observer" rev-parse origin/main)" == "$BASE" ]]
+    [[ "$(git -C "$REPO" rev-parse refs/amplihack/pull/43/head)" == "$FORK_TIP" ]]
+    [[ "$(git -C "$TREE" rev-list --count origin/main..HEAD)" == 2 ]]
+    if git -C "$TREE" rev-parse --verify '@{upstream}' >/dev/null 2>&1; then exit 1; fi
+    refs_equal $'HEAD\nmain'
+done
+
+# Caller-branch aliases also start from the pull head and can be reused and
+# fast-forwarded without tracking the unrelated same-named origin branch.
+recipe_fixture pr-alias main
+fetch main work
+git -C "$REPO" switch -q -c work origin/work
+PATH="$WORK/pr-bin:$PATH" run_worktree '' '' 'selective fetch' 41
+ALIAS_TREE="$TREE"
+[[ "$TREE" != "$REPO" && "$(git -C "$TREE" rev-parse HEAD)" == "$TIP" ]]
+for pr in 42 42; do
+    PATH="$WORK/pr-bin:$PATH" run_worktree '' '' 'selective fetch' "$pr"
+    [[ "$TREE" == "$ALIAS_TREE" && "$(git -C "$TREE" rev-parse HEAD)" == "$FORK_TIP" ]]
+    [[ "$(git -C "$REPO" rev-parse origin/work)" == "$TIP" ]]
+    if git -C "$TREE" rev-parse --verify '@{upstream}' >/dev/null 2>&1; then exit 1; fi
+    refs_equal $'HEAD\nmain\nwork'
 done
 
 # A remote-only directive selects continuation without a preparatory fetch.

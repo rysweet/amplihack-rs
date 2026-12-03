@@ -154,9 +154,8 @@ steps:
           exit 1
         fi
         echo "INFO: Targeting existing branch '$BRANCH_NAME' (issue #342 path)." >&2
-        # Pull refs select fork heads even when origin has a same-named branch.
-        HEAD_REF="refs/heads/$BRANCH_NAME"; [ -n "$EXISTING_BRANCH" ] || HEAD_REF="refs/pull/$PR_NUMBER/head"
-        git fetch --no-tags origin "+${HEAD_REF}:refs/remotes/origin/${BRANCH_NAME}" >&2 2>/dev/null || true
+        # Pull heads use isolated refs; ordinary branches keep origin tracking refs.
+        TARGET_REF="$(bash "$TOOLS_DIR/workflow_pr_branch.sh" fetch "$BRANCH_NAME" "$PR_NUMBER" "$EXISTING_BRANCH")" || exit 1
         WORKTREE_PATH="$WORKTREE_DIR/$BRANCH_NAME"
         EXISTING_WT="$(git worktree list --porcelain | awk -v b="refs/heads/$BRANCH_NAME" '
           $1=="worktree" { wt=$2 }
@@ -189,14 +188,15 @@ steps:
           exit 1
         elif git show-ref --verify --quiet "refs/heads/$BRANCH_NAME"; then
           git worktree add -- "$WORKTREE_PATH" "$BRANCH_NAME" >&2
-        elif git show-ref --verify --quiet "refs/remotes/origin/$BRANCH_NAME"; then
-          git worktree add --track -b "$BRANCH_NAME" -- "$WORKTREE_PATH" "origin/$BRANCH_NAME" >&2
+        elif git show-ref --verify --quiet "$TARGET_REF"; then
+          if [ -n "$EXISTING_BRANCH" ]; then git worktree add --track -b "$BRANCH_NAME" -- "$WORKTREE_PATH" "$TARGET_REF" >&2
+          else git worktree add --no-track -b "$BRANCH_NAME" -- "$WORKTREE_PATH" "$TARGET_REF" >&2; fi
         else
           echo "ERROR: branch '$BRANCH_NAME' not found locally or on origin." >&2
           exit 1
         fi
         # MIRROR #1930: setup never pushes; link only a matching remote ref locally.
-        if git show-ref --verify --quiet "refs/remotes/origin/$BRANCH_NAME"; then
+        if [ -n "$EXISTING_BRANCH" ] && git show-ref --verify --quiet "refs/remotes/origin/$BRANCH_NAME"; then
           git -C "$WORKTREE_PATH" branch --set-upstream-to="origin/$BRANCH_NAME" "$BRANCH_NAME" >&2
         fi
         printf '{"branch_name": "%s", "worktree_path": "%s", "commands_executed": ["existing-branch path #342"], "setup_complete": true}\n' \
