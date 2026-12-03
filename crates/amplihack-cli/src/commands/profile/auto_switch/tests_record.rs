@@ -5,7 +5,8 @@
 
 use super::state::{HostEntry, Journal, Ledger, Op, State};
 use super::usage::{self, Reading, ReadingSource, Window};
-use super::{LeaseView, Observation, ObservedWindow, RecordOutcome, lease_view, record_usage};
+use super::{LeaseView, Observation, RecordOutcome, lease_view, record_usage};
+use crate::commands::profile::usage_parse::{UsageReport, UsageState, UsageWindow};
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -44,25 +45,30 @@ fn root(set_up: bool) -> Root {
     }
 }
 
-fn ow(pct: f64, resets_at: Option<i64>) -> Option<ObservedWindow> {
-    Some(ObservedWindow {
+fn ow(pct: f64, resets_at: Option<i64>) -> Option<UsageWindow> {
+    Some(UsageWindow {
+        label: String::new(),
         used_percentage: pct,
         resets_at,
+        resets_text: None,
+        observed_at: None,
     })
 }
 
 fn obs(
     profile: &str,
     account: &str,
-    session: Option<ObservedWindow>,
-    week: Option<ObservedWindow>,
+    session: Option<UsageWindow>,
+    week: Option<UsageWindow>,
 ) -> Observation {
     Observation {
-        week_models: Vec::new(),
         profile: profile.into(),
         account: account.into(),
-        session,
-        week,
+        report: UsageReport {
+            session,
+            week_all: week,
+            ..UsageReport::empty(UsageState::Ok)
+        },
     }
 }
 

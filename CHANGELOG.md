@@ -5,6 +5,17 @@ Unreleased changes appear at the top under `[Unreleased]`.
 
 ---
 
+## [Unreleased] Stale profile usage readings
+
+### Changed
+
+- `profile usage --json` and `--summary-json` add `stale` to each profile
+  row. Existing fields keep their meanings. A reading below the rotator's
+  highest reading for the window leaves stored model windows intact, including
+  when the rotator reads usage through Claude after an HTTP 429 response.
+
+---
+
 ## [Unreleased] Recipe agent steps keep their tier's model
 
 ### Changed
