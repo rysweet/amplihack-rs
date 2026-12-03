@@ -18,6 +18,7 @@ use super::tag_fetch::{
     EXPLICIT_FETCH_BUDGET, FetchedWrongVersion, IMPLICIT_FETCH_BUDGET, SourceFetchFailed,
     TagFetcher, fetch_allowed,
 };
+use super::types::WORKSPACE_MANIFEST;
 use super::version_stamp::{self, VersionRelation};
 use anyhow::{Context, Result};
 use std::fs;
@@ -93,7 +94,7 @@ pub(super) fn read_source_version_with_git(root: &Path, git: Option<&Path>) -> S
 
 /// SEC-10: a fetched tree's version comes from `Cargo.toml` only.
 pub(super) fn read_fetched_tree_version(root: &Path) -> SourceVersion {
-    read_small_regular_file(&root.join("Cargo.toml"))
+    read_small_regular_file(&root.join(WORKSPACE_MANIFEST))
         .filter(|text| text.contains(clone::AMPLIHACK_WORKSPACE_MARKER))
         .and_then(|text| {
             let parsed: toml::Table = text.parse().ok()?;

@@ -38,7 +38,7 @@ fn is_real_dir(p: &Path) -> bool {
 /// inside `copy_dir_recursive`). On no match, bails with a diagnostic naming
 /// every probed path so the user can fix the layout.
 pub(super) fn find_source_root(repo_root: &Path) -> Result<(PathBuf, SourceLayout)> {
-    let bundle = repo_root.join("amplifier-bundle");
+    let bundle = repo_root.join(BUNDLE_DIR);
     if is_real_dir(&bundle) {
         return Ok((bundle, SourceLayout::Bundle));
     }
@@ -485,7 +485,7 @@ pub(super) fn copy_amplifier_bundle_into(
     claude_dir: &Path,
     txn: &mut ReleaseTxn,
 ) -> Result<bool> {
-    let source_bundle = repo_root.join("amplifier-bundle");
+    let source_bundle = repo_root.join(BUNDLE_DIR);
     let source_meta = fs::symlink_metadata(&source_bundle).with_context(|| {
         format!(
             "amplifier-bundle not found at {} — required for dev-orchestrator \
