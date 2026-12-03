@@ -13,6 +13,7 @@
 
 #![cfg(unix)]
 
+use crate::isolated_amplihack::isolated;
 use crate::support::amplihack_bin::amplihack_bin;
 use crate::support::wait::{kill_and_reap, output_within, spawn_once, wait_child, wait_until};
 use std::fs;
@@ -44,7 +45,7 @@ impl Fixture {
     }
 
     fn cmd(&self, args: &[&str]) -> Command {
-        let mut cmd = Command::new(amplihack_bin());
+        let mut cmd = isolated(amplihack_bin());
         cmd.args(args)
             .env("HOME", &self.home)
             .env("AMPLIHACK_WORK_ROOT", &self.work_root)
@@ -119,8 +120,20 @@ fn finished_event(mut child: Child) -> String {
     let status = wait_child("harness-wait after the event", &mut child);
     let out = child.wait_with_output().expect("harness-wait output");
     assert!(status.success(), "harness-wait failed: {status}");
-    let json: serde_json::Value =
-        serde_json::from_slice(&out.stdout).expect("harness-wait prints JSON");
+    // A first run in a fresh HOME stages the framework and reports it on
+    // stdout first; the event is the last line, as the goal loop reads it.
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let last = stdout
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or_default();
+    let json: serde_json::Value = serde_json::from_str(last).unwrap_or_else(|e| {
+        panic!(
+            "harness-wait prints JSON last ({e}): last line {last:?}, stderr {:?}",
+            String::from_utf8_lossy(&out.stderr)
+        )
+    });
     json["event"].as_str().unwrap_or_default().to_string()
 }
 
