@@ -1,31 +1,38 @@
 //! Issue #3364: `amplihack recipe waiting [--json]`, the runs on this host
-//! that wait for their owner, and the runs that ended with open decisions.
+//! that wait for an owner, a service event or guidance, and the runs that
+//! ended with open decisions.
 //!
 //! Two records, both written into a run's own folder (`AMPLIHACK_RUN_DIR`):
 //!
-//! - `waiting.json`, written by the goal loop's turn tool
-//!   (`autodrive_goal_turn.sh wait-owner`) before it starts
-//!   `recipe guidance wait`, and removed when that wait returns. It holds
-//!   `run_id`, `target`, `owner`, `question`, `turn` and `started_at`. The
-//!   goal loop also writes one for a wait that no owner answers (#3599). It
-//!   holds `class` (`service_connection` or `usage_limit`), `service` (the
-//!   harness) and, for a usage limit, `account` (the label of the harness's
-//!   home folder), and no `owner` or `question`. A record with no `class` is
-//!   an owner wait. It is
-//!   listed only for a live run, found from the session pointers as
+//! - `waiting.json` has `run_id`, `target`, `turn` and `started_at`. The turn
+//!   tool writes an owner wait with `owner` and `question` before it starts
+//!   `recipe guidance wait`. A record with no `class` lists as `owner`. The
+//!   goal loop writes service waits with `class` `service_connection` or
+//!   `usage_limit`, `service` (the harness), and, for a usage limit, `account`
+//!   (the label of the harness's home folder). These have no `owner` or
+//!   `question`. A reading whose GitHub read was declined with no retry
+//!   deadline writes `class` `github-rate-limit` and `resource` (the declined
+//!   GitHub resource), with an empty `owner` and a `question`, before waiting
+//!   for guidance. Each writer removes its record when the wait returns.
+//!   JSON entries include `class`, `service`, `account` and `resource`; the
+//!   last three are null when absent. Text output has six columns: kind,
+//!   class, age, owner, question and run id. A GitHub wait shows GitHub and
+//!   the resource in the owner column, and guidance or the owner's stop in
+//!   the question column. Waiting records are listed only for live runs,
+//!   found from the session pointers as
 //!   `recipe guide <PR URL>` finds live runs ([`scan_runs`]), so a record left
 //!   behind by a run that has ended is never listed.
 //! - `open-decisions.json`, written by the review workflow's agent step when
-//!   disagreements or design questions stay open. It holds `run_id`,
+//!   disagreements or design questions stay open. It has `run_id`,
 //!   `target` (the pull request), `questions`, `where` and `created_at`. It
-//!   is read from the run folders the session pointers name and from the run
+//!   is read from the run folders in the session pointers and from the run
 //!   folders directly under the work root's `runs/` folder (a nested run has
 //!   no pointer of its own). It is listed until a guidance entry newer than
 //!   `created_at` is in the run's guidance folder or the pull request's, or
 //!   until `gh pr view` reports the pull request merged or closed.
 //!
 //! Nothing here writes, waits or retries. A record that exists but cannot be
-//! read is skipped with a warning on stderr that names its path. Exit 0
+//! read is skipped with a warning on stderr that includes its path. Exit 0
 //! whenever the listing ran.
 
 use super::guide::{RootChecks, accept_recorded};
@@ -41,7 +48,7 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-/// The record a run waiting for its owner keeps in its folder.
+/// The record of a run's owner, service, usage-limit or GitHub reading wait.
 pub(crate) const WAITING_FILE: &str = "waiting.json";
 /// The record a run that ended with open decisions keeps in its folder.
 pub(crate) const OPEN_DECISIONS_FILE: &str = "open-decisions.json";
@@ -124,6 +131,7 @@ fn waiting_items(found: &[FoundRun], now: DateTime<Utc>) -> Vec<Value> {
                 "class": class,
                 "service": optional("service"),
                 "account": optional("account"),
+                "resource": optional("resource"),
                 "run_id": run_id_of(&record, dir),
                 "run_dir": dir.display().to_string(),
                 "target": field(&record, "target"),
@@ -311,16 +319,25 @@ fn text_line(item: &Value) -> String {
         field(item, "question").to_string()
     };
     let class = field(item, "class");
-    let (owner, question) = match class_event(class) {
-        "" => (field(item, "owner").to_string(), question),
-        event => {
-            let service = match (field(item, "service"), field(item, "account")) {
-                ("", _) => "unknown service".to_string(),
-                (s, "") => s.to_string(),
-                (s, a) => format!("{s} (account {a})"),
-            };
-            (service, format!("{event}, guidance or the owner's stop"))
-        }
+    let (owner, question) = match class {
+        "github-rate-limit" => (
+            match field(item, "resource") {
+                "" => "GitHub".to_string(),
+                resource => format!("GitHub ({resource})"),
+            },
+            "guidance or the owner's stop".to_string(),
+        ),
+        _ => match class_event(class) {
+            "" => (field(item, "owner").to_string(), question),
+            event => {
+                let service = match (field(item, "service"), field(item, "account")) {
+                    ("", _) => "unknown service".to_string(),
+                    (s, "") => s.to_string(),
+                    (s, a) => format!("{s} (account {a})"),
+                };
+                (service, format!("{event}, guidance or the owner's stop"))
+            }
+        },
     };
     [
         cell(field(item, "kind")),
