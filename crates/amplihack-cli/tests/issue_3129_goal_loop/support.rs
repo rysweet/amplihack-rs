@@ -131,6 +131,12 @@ http() {
 decline() {
   local resource="$1" counter="$G/decline-$1${2:+-$2}" count
   [ -f "$counter" ] || return 0
+  # <counter>.skip: how many matching requests are answered before the first
+  # decline, so that a test can decline a later reader's request.
+  if [ -f "$counter.skip" ] && [ "$(cat "$counter.skip")" -gt 0 ]; then
+    printf '%s\n' "$(( $(cat "$counter.skip") - 1 ))" > "$counter.skip"
+    return 0
+  fi
   count="$(cat "$counter")"
   [ "$count" -gt 0 ] || return 0
   printf '%s\n' "$((count - 1))" > "$counter"
@@ -383,6 +389,17 @@ case "${1:-} ${2:-}" in
         fi
         conditional=true
         http 200 "$(settings)" "${args[@]}" ;;
+      repos/o/r/pulls\?state=open\&*)
+        # The build reading's open pull requests (build_own_pr): #7 once a
+        # build has created it, else none.
+        conditional=true
+        if [ -e "$G/created" ]; then
+          http 200 "$(jq -cn --arg b "$BR" '[{number:7, html_url:"https://github.com/o/r/pull/7", state:"open", draft:true,
+            head:{ref:$b, sha:"", repo:{full_name:"o/r"}}, base:{ref:"main", repo:{full_name:"o/r"}},
+            title:"t", body:"b", created_at:"2026-11-23T00:00:00Z"}]')" "${args[@]}"
+        else
+          http 200 '[]' "${args[@]}"
+        fi ;;
       repos/*) http 200 "$(settings)" "${args[@]}" ;;
       *) echo "stand-in gh: unexpected api call: ${args[*]}" >&2; exit 1 ;;
     esac ;;

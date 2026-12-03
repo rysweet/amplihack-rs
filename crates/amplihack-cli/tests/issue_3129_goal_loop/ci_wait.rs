@@ -1334,7 +1334,10 @@ fn the_opening_rest_snapshot_uses_the_response_deadline_with_quota_remaining() {
 #[test]
 fn rate_limit_deadlines_resume_the_reading_and_wait_without_extra_agent_turns() {
     let h = Harness::new();
+    // The run's one-shot head read before the first reading is answered; the
+    // reading's own first pull request read is declined.
     fs::write(h.gh.join("decline-core-pull"), "1\n").unwrap();
+    fs::write(h.gh.join("decline-core-pull.skip"), "1\n").unwrap();
     fake_sleep(&h, "exit 0");
     h.policy(
         r#"if [ "${TURN##*/}" = 001 ]; then
@@ -1379,6 +1382,9 @@ fi"#,
     assert_eq!(
         keys,
         [
+            // The one-shot head read before the reading.
+            "pull",
+            // The reading's declined read, the lookup and the read again.
             "pull",
             "rate_limit",
             "pull",
@@ -1387,11 +1393,13 @@ fi"#,
             "rate_limit",
             "pull",
             "rate_limit",
+            "pull",
             "pull",
             "pull",
             "pull",
             "pull"
-        ]
+        ],
+        "{calls:#?}"
     );
     let sleeps = sleeps(&h);
     assert_eq!(sleeps.len(), 3);

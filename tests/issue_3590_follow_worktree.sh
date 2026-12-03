@@ -105,6 +105,10 @@ case "${1:-} ${2:-}" in
       'repos/o/r/pulls?state=closed&head=o%3Achanged&per_page=100&page=2')
         [ "$MODE" != merged-partial-read-failure ] || fail_read
         http "$(merged_history | jq -c '.[100:]')" ;;
+      'repos/o/r/pulls?state=open&per_page=100&page=1')
+        if [ -e "$CASE/pr-open" ]; then
+          http '[{"number":9,"html_url":"https://github.com/o/r/pull/9","state":"open","draft":true,"head":{"ref":"changed","sha":"","repo":{"full_name":"o/r"}},"base":{"ref":"main","repo":{"full_name":"o/r"}}}]'
+        else http '[]'; fi ;;
       repos/o/r/pulls/9)
         http "$(jq -cn --arg h "$(git -C "$CASE/run" rev-parse HEAD)" \
           '{number:9,html_url:"https://github.com/o/r/pull/9",state:"open",draft:false,

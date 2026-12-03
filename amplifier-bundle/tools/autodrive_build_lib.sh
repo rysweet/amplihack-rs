@@ -139,10 +139,12 @@ build_repo_slug() {
 }
 
 # Keep the response files under the caller's scratch folder or run state.
-# Final, publish and report can also run outside a turn.
+# Final, publish and report can also run outside a turn. A read makes one
+# attempt unless the caller sets BUILD_READ_ONCE=false, as the reading does,
+# to wait for a rate-limit reset as its earlier gh reads did.
 build_rest_read() (
   local reader="$1" endpoint="repos/$BUILD_REPO_NAME$2" cache="" rc GH_REST_HOST=github.com
-  local GH_READ_ONCE=true GH_READ_DIR scratch="${S:-}" state="${STATE:-}"
+  local GH_READ_ONCE="${BUILD_READ_ONCE:-true}" GH_READ_DIR scratch="${S:-}" state="${STATE:-}"
   shift 2
   if [ "$BUILD_REPO" != "$BUILD_REPO_NAME" ]; then GH_REST_HOST="${BUILD_REPO%%/*}"; fi
   if [ -d "$state" ] && [ ! -L "$state" ] && [ -O "$state" ]; then
@@ -449,13 +451,16 @@ build_worktree_check() {
 }
 
 # build_own_pr: the run's own pull request, from the state (pr.json), then the
-# run branch (one `gh pr list --head`), then the context pr_number. A list that
-# fails is unknown, never "none": PR_LIST_FAILED tells a creator not to create.
-# The reading can supply gh_goal_read to handle rate-limit declines.
+# run branch (the open pull requests, read through gh_rest_pages with
+# If-None-Match and kept in the run's ci-rest cache), then the context
+# pr_number. Every open pull request is listed and matched on its head branch
+# name, so a pull request from another repository on a branch of the same name
+# is still seen (CROSS_PR). A list that fails is unknown, never "none":
+# PR_LIST_FAILED tells a creator not to create. The reading sets
+# BUILD_READ_ONCE=false to wait for a rate-limit reset.
 OWN_PR=""; OWN_HOW="none"; STATE_PR=""; BRANCH_PR=""; CROSS_PR=""; PR_LIST_FAILED=false; PR_LIST_ERR=""; BUILD_CANDIDATES='[]'
 build_own_pr() {
   local rec="${STATE:-}/pr.json" n out rc err base
-  local -a args
   OWN_PR=""; OWN_HOW="none"; STATE_PR=""; BRANCH_PR=""; CROSS_PR=""; PR_LIST_FAILED=false; PR_LIST_ERR=""; BUILD_CANDIDATES='[]'
   if [ -n "${STATE:-}" ] && goal_json_file "$rec" 65536; then
     n="$(jq -r '.number // empty | tostring' "$rec")"
@@ -463,19 +468,19 @@ build_own_pr() {
   fi
   if [ -n "${BUILD_BRANCH:-}" ]; then
     err="$(mktemp "${S:-${STATE:-${TMPDIR:-/tmp}}}/build-pr-list.XXXXXX")" || err=/dev/null
-    args=(pr list --head "$BUILD_BRANCH" --state open --limit 20
-      --json 'number,url,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,title,body,createdAt')
-    if [ "$#" -gt 0 ]; then
-      "$@" "${args[@]}"; rc=$?
-      if [ "$rc" -eq 0 ]; then out="$(<"$GH_READ_BODY")"
-      else printf '%s\n' "$GH_READ_ERROR" >"$err"; fi
-    else
-      out="$(gh "${args[@]}" 2>"$err")"; rc=$?
-    fi
+    # The same fields gh pr list --json gave, from the REST pull request.
+    out="$(build_rest_read gh_rest_pages "/pulls?state=open" 'type == "array"' '.[]' 2>"$err")"; rc=$?
     case "$rc" in 79|75) [ "$err" = /dev/null ] || rm -f -- "$err"; return "$rc" ;; esac
+    [ "$rc" -ne 0 ] || out="$(printf '%s' "$out" | jq -sc '
+      def repo_name: (.full_name // "") | ascii_downcase;
+      map(objects | {number, url:.html_url, state:((.state // "") | ascii_upcase), isDraft:.draft,
+        headRefName:.head.ref, headRefOid:.head.sha, baseRefName:.base.ref,
+        isCrossRepository:((.head.repo | repo_name) as $head_repo
+          | $head_repo == "" or $head_repo != (.base.repo | repo_name)),
+        title, body, createdAt:.created_at})' 2>>"$err")" || rc=1
     if [ "$rc" -ne 0 ] || ! printf '%s' "$out" | jq -e 'type == "array"' >/dev/null 2>&1; then
       PR_LIST_FAILED=true
-      PR_LIST_ERR="gh pr list --head failed (exit ${rc}): $(build_redact_tail < "$err")"
+      PR_LIST_ERR="the open pull requests could not be read (gh api exit ${rc}): $(build_redact_tail < "$err")"
     else
       base="${RECIPE_VAR_base_branch:-${ID_BASE:-}}"
       BUILD_CANDIDATES="$(printf '%s' "$out" | jq -c --arg b "$BUILD_BRANCH" '[.[] | objects | select(.headRefName == $b)

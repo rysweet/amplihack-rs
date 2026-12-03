@@ -147,7 +147,7 @@ if [ -z "$BRANCH" ]; then PRS_ERR="the run branch is not known, so no pull reque
 elif [ -n "$REPO_ERR" ]; then PRS_ERR="$REPO_ERR"; fi
 OWN_PR=""; OWN_HOW=none
 if [ -z "$REPO_ERR" ]; then
-  build_own_pr gh_goal_read graphql trace; rc=$?; passup "$rc"
+  BUILD_READ_ONCE=false build_own_pr; rc=$?; passup "$rc"
   [ "$PR_LIST_FAILED" = false ] || PRS_ERR="$PR_LIST_ERR"
 fi
 # Cache only: an own pull request found by branch is recorded for `final`.

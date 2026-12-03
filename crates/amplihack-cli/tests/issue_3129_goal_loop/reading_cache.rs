@@ -304,6 +304,44 @@ fi
     }
 }
 
+/// The merge action reads `mergeable_state` from the REST pull request in
+/// lower case. A `dirty` answer is refused as a conflict, as GraphQL's
+/// `DIRTY` was, and a `clean` answer at the same head merges.
+#[test]
+fn a_rest_dirty_pull_request_is_refused_by_the_merge_action() {
+    for state in ["clean", "dirty"] {
+        let h = Harness::new();
+        h.rest_mergeable(json!(state == "clean"), state);
+        h.policy(
+            r#"
+if [ "${TURN##*/}" = 001 ]; then
+  head=$(jq -r '.goal.pr.head' "$TURN/reading.json")
+  jq -cn --arg head "$head" '{action:"merge", args:{head:$head}, outcomes:[], why:"The head was reviewed."}'
+else
+  echo '{"action":"handoff","args":{"owner":"operator","decision":"Resolve the conflict","text":"The merge was refused."},"why":"The merge was refused."}'
+fi
+"#,
+        );
+        let out = h.drive("auto-drive-to-merge", &["no_merge=false"]);
+        let calls = h.calls();
+        let record = h.merge_result();
+        assert_eq!(record["expected_head"], h.initial_head, "{record}");
+        assert!(
+            calls
+                .iter()
+                .any(|call| call.starts_with("api ") && call.ends_with(&format!(" {PULL}"))),
+            "{calls:?}"
+        );
+        if state == "dirty" {
+            assert_eq!(record["result"], "refused", "{}\n{record}", describe(&out));
+            assert!(h.merge_calls().is_empty(), "{calls:?}");
+        } else {
+            assert_eq!(record["result"], "merged", "{}\n{record}", describe(&out));
+            assert_eq!(h.merge_calls().len(), 1, "{calls:?}");
+        }
+    }
+}
+
 #[test]
 fn readings_from_the_cache_give_the_same_fields_as_the_reading_that_filled_it() {
     for switch in NOT_PROTECTED {

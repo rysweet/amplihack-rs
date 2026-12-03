@@ -65,6 +65,11 @@ case "${1:-} ${2:-}" in
         ' "$G/pr-view.json")" || exit 1 ;;
       repos/o/r) body='{"default_branch":"main"}' ;;
       repos/o/r/branches/*) body='{"protected":false}' ;;
+      repos/o/r/pulls\?state=open\&*)
+        [ ! -e "$G/list-fails" ] || { echo "HTTP 502" >&2; exit 1; }
+        body="$(jq -ce '[.[] | {number, html_url:.url, state:(.state // "OPEN" | ascii_downcase), draft:.isDraft,
+           head:{ref:.headRefName, sha:.headRefOid, repo:{full_name:(if .isCrossRepository == false then "o/r" else "fork/r" end)}},
+           base:{ref:.baseRefName, repo:{full_name:"o/r"}}, title, body, created_at:.createdAt}]' "$G/prs.json" 2>/dev/null)" || body='[]' ;;
       repos/o/r/pulls\?*) body='[]' ;;
       *) echo "stand-in gh: unexpected call: $*" >&2; exit 1 ;;
     esac

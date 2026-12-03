@@ -111,7 +111,7 @@ fn the_reading_keeps_gh_error_text_inside_the_state_folder() {
         .unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
     // The lookup by branch (build_own_pr), then the claim check on #463.
-    assert_nothing_outside(&s, &["pr list --head feat/x", "pr list --repo o/r"]);
+    assert_nothing_outside(&s, &["repos/o/r/pulls?state=open&", "pr list --repo o/r"]);
 }
 
 #[test]
@@ -136,7 +136,7 @@ fn open_pr_keeps_gh_error_text_and_the_read_back_inside_the_state_folder() {
     assert_nothing_outside(
         &s,
         &[
-            "pr list --head feat/x",
+            "repos/o/r/pulls?state=open&",
             "repos/o/r/pulls/7",
             "If-None-Match:",
         ],
@@ -156,6 +156,10 @@ fn publish_keeps_gh_error_text_inside_the_state_folder() {
     // publish has no turn folder, so the state folder holds the files.
     assert_nothing_outside(
         &s,
-        &["pr list --head feat/x", "repos/o/r/pulls/7", "pr comment 7"],
+        &[
+            "repos/o/r/pulls?state=open&",
+            "repos/o/r/pulls/7",
+            "pr comment 7",
+        ],
     );
 }
