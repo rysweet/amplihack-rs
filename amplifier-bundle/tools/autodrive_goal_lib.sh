@@ -287,7 +287,10 @@ goal_class_wait() {
       --arg n "$(printf '%03d' "$TURN")" --arg s "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
       '{kind:"waiting", class:$c, service:(if $h == "" then null else $h end), run_id:$r, target:$t, turn:$n, started_at:$s}
        + (if $a == "" then {} else {account:$a} end)' \
-      | goal_atomic_write "$waiting" 2>/dev/null || waiting=""
+      | goal_atomic_write "$waiting" 2>"$TD/waiting-write.err" || {
+        say "the ${class} wait could not write ${waiting} ($(goal_clean_line 300 < "$TD/waiting-write.err")); recipe waiting does not list this wait"
+        waiting=""
+      }
   fi
   goal_run_log_line "goal loop turn $(printf '%03d' "$TURN"): the run waits under class ${class} for the ${harness:-unknown} service, not for its owner"
   if [ -n "$harness" ]; then
