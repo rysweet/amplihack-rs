@@ -522,6 +522,8 @@ fn scalar_to_context_value(value: &Value) -> String {
 }
 
 #[cfg(test)]
+mod tests_agent_harness_summary;
+#[cfg(test)]
 mod tests_autodrive_final_status;
 #[cfg(test)]
 mod tests_autodrive_health_log;

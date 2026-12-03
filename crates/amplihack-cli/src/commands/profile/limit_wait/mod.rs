@@ -177,6 +177,13 @@ pub(crate) enum AfterLimit {
     /// Run the step once more: under the inherited profile after a reset
     /// wait; the supervisor chooses the login after a capacity wait.
     Retry,
+    /// Run the step again from the start on the overflow harness the
+    /// supervisor offered, in place of a capacity wait for `why` that would
+    /// have ended by `until` (the wait's clock) at the latest (issue #1621).
+    Overflow {
+        why: plan::Waiting,
+        until: Option<i64>,
+    },
 }
 
 struct RealDeps<'a> {
@@ -353,6 +360,13 @@ pub(crate) struct Waiter {
     /// by a wait that ended on a positive signal (issue #2857). Read and
     /// consumed by the supervisor for the attempt that retry launches.
     said_try_now: bool,
+    /// Whether the supervisor has a harness this step may run on instead of
+    /// the capacity wait it is about to plan (issue #1621). Offered for one
+    /// call of [`Waiter::after_limit`] and taken by it, as `earliest_reset`.
+    overflow_offered: bool,
+    /// The step's overflow context, held here from the gate to the
+    /// supervisor (issue #1621); `None` while overflow is off.
+    overflow: Option<super::harness_overflow::Step>,
 }
 
 impl Waiter {
@@ -379,7 +393,42 @@ impl Waiter {
             earliest_reset: None,
             reached_earliest_reset: false,
             said_try_now: false,
+            overflow_offered: false,
+            overflow: None,
         }
+    }
+
+    /// Hands this step's overflow context to the supervisor (issue #1621).
+    pub(crate) fn with_overflow(mut self, step: Option<super::harness_overflow::Step>) -> Self {
+        self.overflow = step;
+        self
+    }
+
+    /// Takes this step's overflow context, once.
+    pub(crate) fn take_overflow(&mut self) -> Option<super::harness_overflow::Step> {
+        self.overflow.take()
+    }
+
+    /// Offers the wait about to be planned a harness to run the step on
+    /// instead (issue #1621). The next call to [`Waiter::after_limit`] takes
+    /// the offer whatever it does, and returns [`AfterLimit::Overflow`] only
+    /// where it would otherwise start a capacity wait.
+    pub(crate) fn offer_overflow(&mut self, offered: bool) {
+        self.overflow_offered = offered;
+    }
+
+    /// A digest of the login fingerprint now (issue #1621): what a later
+    /// step compares to tell that the login changed. `None` when no login
+    /// can be read.
+    pub(crate) fn login_digest(&self) -> Option<String> {
+        self.watch.probe().map(|f| f.digest())
+    }
+
+    /// Whether the rotator has recorded room on the login in `$HOME/.claude`
+    /// since `start`, on the wait's clock: the wait's own rotator-capacity
+    /// end (issue #1621).
+    pub(crate) fn rotator_room(&self, start: i64) -> bool {
+        self.watch.rotator_capacity(start)
     }
 
     /// Whether the attempt about to be judged is the retry a wait that said
@@ -616,6 +665,9 @@ impl Waiter {
         // Issue #2967: taken on every call, so an instant offered for this
         // wait can never time a later one.
         let other_reset = self.earliest_reset.take();
+        // Issue #1621: taken on every call too, so an offer made for this
+        // limit can never move a later one.
+        let overflow_offered = std::mem::take(&mut self.overflow_offered);
         let Some(settings) = self.settings else {
             return AfterLimit::Finish(None);
         };
@@ -673,6 +725,25 @@ impl Waiter {
         // moves the deadline earlier when it is sooner; the kind of wait,
         // and so what may end it, is unchanged.
         let p = plan::earliest(p, other_reset, now);
+        // Issue #1621: a capacity wait the supervisor can replace with a run
+        // on another harness is not started. A login that has already
+        // changed to one with room is the early exit below, as without
+        // overflow, so the step retries on its own harness first.
+        if overflow_offered
+            && let Some(why) = waiting.waiting_for_capacity()
+            && !(changed(&self.attempt_login, self.watch.login())
+                && change_may_end(&p, &self.watch))
+        {
+            if let Some(finish) = self.prompt_for_the_retry(replay, p.reset) {
+                return finish;
+            }
+            self.retry_move = None;
+            self.reached_earliest_reset = false;
+            return AfterLimit::Overflow {
+                why,
+                until: p.until,
+            };
+        }
         self.marks.record(mark.clone());
         let account = mark.as_deref();
         // Each wait chooses its own retry login and only its own. The
@@ -942,6 +1013,7 @@ pub(crate) fn supervise_unprofiled(
     store: Option<&ProfileStore>,
     default: Option<&super::name::ProfileName>,
     args: claude_args::ClaudeArgs,
+    overflow: Option<super::harness_overflow::Step>,
 ) -> Result<Option<i32>> {
     let path = |name: &str| {
         std::env::var_os(name)
@@ -959,6 +1031,6 @@ pub(crate) fn supervise_unprofiled(
     // length and the step retries; before, it ended the step instead.
     super::auto_switch::rerun::run(
         None,
-        Waiter::new(Some(settings), watch, args, home_takeover),
+        Waiter::new(Some(settings), watch, args, home_takeover).with_overflow(overflow),
     )
 }

@@ -56,6 +56,23 @@ impl Account {
         (a.uuid.is_some() || a.email.is_some()).then_some(a)
     }
 
+    /// Feeds the three fields into `hasher`, each with a presence byte and a
+    /// separator, so two accounts give the same input only when they are
+    /// equal (issue #1621). Only a digest of the result ever leaves amplihack.
+    pub(crate) fn hash_into(&self, hasher: &mut sha2::Sha256) {
+        use sha2::Digest;
+        for part in [&self.uuid, &self.org, &self.email] {
+            match part {
+                Some(text) => {
+                    hasher.update([1u8]);
+                    hasher.update(text.as_bytes());
+                }
+                None => hasher.update([0u8]),
+            }
+            hasher.update([0u8]);
+        }
+    }
+
     /// Issue #1947: whether a stored block is a well-formed identity. The block
     /// is a JSON object; each of `accountUuid`, `organizationUuid` and
     /// `emailAddress` is absent or a string that passes [`safe_account`]; an

@@ -28,7 +28,14 @@ use super::state::{Ledger, State};
 use super::takeover::{capacity_candidate, profile_check};
 use super::usage::{Reading, ReadingSource, Window};
 use crate::commands::profile::attempt::{
-    Attempt, Limited, Signals, note_key_error, run_attempt_with_recovery,
+    Attempt, Limited, Program, Signals, note_key_error, run_attempt_with_recovery,
+};
+use crate::commands::profile::harness_overflow::attempt::{
+    Ctx, Finished, Overflowed, overflow_attempt,
+};
+use crate::commands::profile::harness_overflow::record::Event as HarnessEvent;
+use crate::commands::profile::harness_overflow::{
+    self, Ran, Reason as OverflowReason, record as harness_record, state as overflow_state,
 };
 use crate::commands::profile::limit_wait::plan::{self, NoWait, WaitFor};
 use crate::commands::profile::limit_wait::scratch::{self, Replay, RerunStdin};
@@ -435,15 +442,20 @@ pub(crate) struct Switch<'a> {
 
 /// Runs a launch that inherited a profile under supervision. `None` when
 /// neither auto-switch nor the wait applies; otherwise as [`run`].
-pub fn supervise(
+///
+/// `overflow` reads the step's overflow context (issue #1621), and is called
+/// only for a step that is supervised.
+pub(crate) fn supervise(
     store: &ProfileStore,
     inherited: ProfileName,
     waiter: Waiter,
+    overflow: impl FnOnce() -> Option<harness_overflow::Step>,
 ) -> Result<Option<i32>> {
     let eff = config::effective(store.root());
     if !eff.on && !waiter.enabled() {
         return Ok(None);
     }
+    let waiter = waiter.with_overflow(overflow());
     // Auto-switch off creates nothing under the profile root (#1618).
     let switch = if eff.on {
         Some(Switch {
@@ -470,7 +482,28 @@ pub fn supervise(
 /// attempt goes through [`finish`], which refuses to report a success as
 /// the step's when the prompt that reached that attempt stopped short of
 /// the one that was sent (issue #2816).
+///
+/// Issue #1621: with the overflow list set, a step whose own harness cannot
+/// run it may run on an overflow harness instead ([`overflow_attempt`]), and
+/// the harness its result came from is recorded once it ends.
 pub(crate) fn run(switch: Option<Switch<'_>>, mut waiter: Waiter) -> Result<Option<i32>> {
+    let mut overflow = waiter.take_overflow();
+    let mut ran = Ran::Primary;
+    let result = attempts(switch, waiter, overflow.as_mut(), &mut ran);
+    if let (Some(step), Ok(_)) = (&overflow, &result) {
+        step.record(ran);
+    }
+    result
+}
+
+/// [`run`]'s attempts, with `ran` set to the harness the step's result came
+/// from.
+fn attempts(
+    switch: Option<Switch<'_>>,
+    mut waiter: Waiter,
+    mut overflow: Option<&mut harness_overflow::Step>,
+    ran: &mut Ran,
+) -> Result<Option<i32>> {
     let on = switch.is_some();
     // Looks at stdin without reading it, so nothing here can block. It is
     // taken before the scratch directory so that every path out of this
@@ -603,6 +636,57 @@ pub(crate) fn run(switch: Option<Switch<'_>>, mut waiter: Waiter) -> Result<Opti
     let mut tried: Vec<String> = Vec::new();
     let mut n = 0u32;
     let mut recovery = recipe_runner_rs::recovery::ipc::Client::from_environment()?;
+    // Issue #1621: an overflow attempt that met a limit or a rejected login
+    // ends overflow for this step, which then goes on as it would have
+    // without it and tries no other harness.
+    let mut overflow_spent = false;
+    let ctx = Ctx {
+        exe: &exe,
+        rerun_dir: &rerun_dir,
+        signals: &signals,
+    };
+    // Issue #1621: an earlier step of this run left the primary. This step
+    // goes back to it when the primary's limit wait would have ended, and
+    // otherwise starts on the overflow harness without launching the
+    // primary at all.
+    if let Some(step) = overflow.as_deref_mut().filter(|s| s.may_overflow())
+        && let Some(saved) = overflow_state::read(step.run_dir())
+    {
+        let real_now = fsx::now();
+        let login = waiter.login_digest();
+        let back = overflow_state::returns(&saved, real_now, login.as_deref(), |since| {
+            // `since` is on the real clock; the readings take the wait's.
+            let start = waiter.now().saturating_sub(real_now.saturating_sub(since));
+            probe(start, waiter.now()) || waiter.rotator_room(start)
+        });
+        if let Some(why) = back {
+            overflow_state::remove(step.run_dir());
+            harness_record::emit(&HarnessEvent::Returned {
+                to: step.primary(),
+                why,
+            });
+        } else if let Some(target) = step.target() {
+            n += 1;
+            match overflow_attempt(
+                &ctx,
+                step,
+                target,
+                saved.reason,
+                None,
+                &waiter,
+                &mut stdin,
+                n,
+                &mut recovery,
+            )? {
+                Overflowed::Done(done) => {
+                    *ran = Ran::Overflow(target.harness, saved.reason);
+                    return finish_overflow(done, &mut stdin);
+                }
+                Overflowed::Spent => overflow_spent = true,
+                Overflowed::NotRun => n -= 1,
+            }
+        }
+    }
     loop {
         n += 1;
         if n > 1
@@ -623,9 +707,8 @@ pub(crate) fn run(switch: Option<Switch<'_>>, mut waiter: Waiter) -> Result<Opti
         waiter.note_attempt_login(profile.as_ref());
         let attempt = match run_attempt_with_recovery(
             &exe,
-            &args,
+            Program::Step { args: &args, env },
             &rerun_dir,
-            env,
             &mut stdin,
             n,
             &signals,
@@ -668,6 +751,40 @@ pub(crate) fn run(switch: Option<Switch<'_>>, mut waiter: Waiter) -> Result<Opti
             (None, true) => output.rate_limited().then_some(Met::RateLimit),
         };
         if limited.is_none() && met.is_none() {
+            // Issue #1621: Claude rejected the login. Nothing moves such a
+            // step to another login of its own harness, so it runs on an
+            // overflow harness when one is listed and ready, and otherwise
+            // fails as it always has.
+            let rejected = overflow.is_some()
+                && !overflow_spent
+                && output.login_rejected()
+                && signals.received().is_none()
+                && !stdin.prompt_cut_short();
+            if rejected
+                && let Some(step) = overflow.as_deref_mut()
+                && let Some(target) = step.target()
+            {
+                n += 1;
+                let reason = OverflowReason::LoginRejected;
+                match overflow_attempt(
+                    &ctx,
+                    step,
+                    target,
+                    reason,
+                    Some(None),
+                    &waiter,
+                    &mut stdin,
+                    n,
+                    &mut recovery,
+                )? {
+                    Overflowed::Done(done) => {
+                        attempt.discard();
+                        *ran = Ran::Overflow(target.harness, reason);
+                        return finish_overflow(done, &mut stdin);
+                    }
+                    Overflowed::Spent | Overflowed::NotRun => {}
+                }
+            }
             return finish(attempt, None, &mut stdin);
         }
         // Issue #2816: the copier knows at once when the prompt could not be
@@ -871,33 +988,79 @@ pub(crate) fn run(switch: Option<Switch<'_>>, mut waiter: Waiter) -> Result<Opti
         let block = switch
             .as_ref()
             .and_then(|sw| earliest_block(sw, &waiter, &tried));
-        waiter.offer_earliest_reset(block.as_ref().map(|(_, at)| *at));
-        // Issue #2816: the retry the wait earns is announced only once its
-        // prompt is known not to be cut short. `replay` is asked at that
-        // moment and not before, so a source that failed during the wait is
-        // seen. It never waits: a prompt still arriving is fed to the retry
-        // as it arrives.
-        match waiter.after_limit(
-            wait,
-            n,
-            &signals,
-            &probe,
-            &mut || stdin.replay(),
-            match met {
-                Some(met) => Resumed::AfterASignal(met),
-                None => Resumed::Ordinarily,
-            },
-        ) {
-            AfterLimit::Finish(code) => return finish(attempt, code, &mut stdin),
-            AfterLimit::Retry => {
-                attempt.discard();
-                profile = match block.filter(|_| waiter.reached_earliest_reset()) {
-                    Some((login, _)) => block_ended_retry(switch.as_ref(), login),
-                    None => retry_profile(switch.as_ref(), &waiter),
-                };
+        let resumed = match met {
+            Some(met) => Resumed::AfterASignal(met),
+            None => Resumed::Ordinarily,
+        };
+        // Issue #1621: a capacity wait is offered an overflow harness, which
+        // is looked for only here, where one would start. An overflow
+        // attempt that meets a limit of its own sends the step back to this
+        // same wait, with no offer.
+        let mut target = None;
+        if !overflow_spent
+            && waiter.enabled()
+            && wait.waiting_for_capacity().is_some()
+            && let Some(step) = overflow.as_deref_mut()
+        {
+            target = step.target();
+        }
+        loop {
+            waiter.offer_earliest_reset(block.as_ref().map(|(_, at)| *at));
+            waiter.offer_overflow(target.is_some());
+            // Issue #2816: the retry the wait earns is announced only once
+            // its prompt is known not to be cut short. `replay` is asked at
+            // that moment and not before, so a source that failed during the
+            // wait is seen. It never waits: a prompt still arriving is fed
+            // to the retry as it arrives.
+            match waiter.after_limit(wait, n, &signals, &probe, &mut || stdin.replay(), resumed) {
+                AfterLimit::Finish(code) => return finish(attempt, code, &mut stdin),
+                AfterLimit::Retry => {
+                    attempt.discard();
+                    profile = match block.filter(|_| waiter.reached_earliest_reset()) {
+                        Some((login, _)) => block_ended_retry(switch.as_ref(), login),
+                        None => retry_profile(switch.as_ref(), &waiter),
+                    };
+                    break;
+                }
+                AfterLimit::Overflow { why, until } => {
+                    let (Some(t), Some(step)) = (target.take(), overflow.as_deref_mut()) else {
+                        continue;
+                    };
+                    let reason = OverflowReason::from_waiting(why);
+                    n += 1;
+                    match overflow_attempt(
+                        &ctx,
+                        step,
+                        t,
+                        reason,
+                        Some(until),
+                        &waiter,
+                        &mut stdin,
+                        n,
+                        &mut recovery,
+                    )? {
+                        Overflowed::Done(done) => {
+                            attempt.discard();
+                            *ran = Ran::Overflow(t.harness, reason);
+                            return finish_overflow(done, &mut stdin);
+                        }
+                        Overflowed::Spent => overflow_spent = true,
+                        Overflowed::NotRun => n -= 1,
+                    }
+                }
             }
         }
     }
+}
+
+/// [`finish`] for an overflow attempt (issue #1621): its final message is
+/// the step's output, as the recipe runner reads a Codex step's, and an
+/// attempt that exited 0 without one reports the failure its read set
+/// ([`Finished::code`]).
+fn finish_overflow(done: Finished, stdin: &mut RerunStdin) -> Result<Option<i32>> {
+    stdin.settle();
+    let code = done.attempt.finish_with(&done.out, done.code)?;
+    Ok(cut_short_result(code, stdin))
 }
 
 /// Why an auto-switch rerun cannot be given this step's prompt; `None` when
@@ -946,14 +1109,21 @@ fn rerun_refusal(cut_short: bool, stdin: &mut RerunStdin) -> Option<String> {
 fn finish(attempt: Attempt, code: Option<i32>, stdin: &mut RerunStdin) -> Result<Option<i32>> {
     stdin.settle();
     let out = attempt.finish(code)?;
+    Ok(cut_short_result(out, stdin))
+}
+
+/// The step's exit code for an attempt that exited with `out`: `out`, unless
+/// the prompt was cut short on its way to the attempt, which turns a success
+/// into a failure ([`finish`]).
+fn cut_short_result(out: Option<i32>, stdin: &RerunStdin) -> Option<i32> {
     if !stdin.prompt_cut_short() {
-        return Ok(out);
+        return out;
     }
     eprintln!(
         "amplihack: this step's prompt was cut short on its way to the attempt, so the \
          attempt was not given the whole task and its result is not this step's result"
     );
-    Ok(Some(out.filter(|c| *c != 0).unwrap_or(1)))
+    Some(out.filter(|c| *c != 0).unwrap_or(1))
 }
 
 /// The profile the retry after a wait runs under; `None` keeps the inherited

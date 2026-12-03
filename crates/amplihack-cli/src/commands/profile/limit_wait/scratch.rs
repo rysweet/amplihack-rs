@@ -203,6 +203,46 @@ impl RerunStdin {
         }
     }
 
+    /// The stdin for attempt `n` on an overflow harness (issue #1621):
+    /// `prefix`, then every byte [`RerunStdin::for_attempt`] would give the
+    /// attempt, in order. A relay thread writes both into a fresh pipe and
+    /// ends when the input ends or the attempt stops reading.
+    ///
+    /// Only a stdin that holds the step's prompt can be given whole after a
+    /// prefix: a captured prompt or a regular file. Any other kind is an
+    /// error, and the caller holds the step to its own harness.
+    pub(crate) fn for_attempt_prefixed(&mut self, n: u32, prefix: Vec<u8>) -> io::Result<Stdio> {
+        let source: fs::File = match self {
+            RerunStdin::Captured(c) => match (n, c.first.take()) {
+                // The first attempt's pipe, which the copier feeds: the relay
+                // drains it, so the copier sees a reader as it always does.
+                (1, Some(first)) => first,
+                (_, _) => match c.replay() {
+                    Replay::Ready => {
+                        c.replayed = true;
+                        fed_from_copy_file(Arc::clone(&c.state))?
+                    }
+                    Replay::Never(why) => {
+                        return Err(io::Error::other(format!(
+                            "{why}, so it cannot be given to attempt {n}"
+                        )));
+                    }
+                },
+            },
+            RerunStdin::File { file, start } => {
+                let mut f = reopen(file).map_or_else(|| file.try_clone(), Ok)?;
+                f.seek(SeekFrom::Start(*start))?;
+                f
+            }
+            RerunStdin::Inherit | RerunStdin::Pipe | RerunStdin::Null => {
+                return Err(io::Error::other(
+                    "this step's stdin holds no prompt that another harness can be given",
+                ));
+            }
+        };
+        prefixed(prefix, source)
+    }
+
     /// The first attempt's child exists and holds the other end of the
     /// prompt pipe, so the copier may start taking the prompt off this
     /// process's stdin (issue #2816).
@@ -677,6 +717,11 @@ impl Capture {
 /// only the descriptor `Command` puts on fd 0 reaches the child, as for the
 /// first attempt's pipe.
 fn fed_from_copy(state: Arc<CopyState>) -> io::Result<Stdio> {
+    fed_from_copy_file(state).map(Stdio::from)
+}
+
+/// [`fed_from_copy`]'s pipe as a file the caller reads.
+fn fed_from_copy_file(state: Arc<CopyState>) -> io::Result<fs::File> {
     let (read, mut write) = std::io::pipe()?;
     std::thread::Builder::new()
         .name("amplihack-prompt-replay".to_string())
@@ -687,6 +732,26 @@ fn fed_from_copy(state: Arc<CopyState>) -> io::Result<Stdio> {
                     return;
                 }
                 at = at.saturating_add(chunk.len());
+            }
+        })?;
+    Ok(fs::File::from(std::os::fd::OwnedFd::from(read)))
+}
+
+/// An overflow attempt's stdin (issue #1621): the read end of a fresh pipe,
+/// and a relay thread that writes `prefix` into the other end, then every
+/// byte of `source` until its end, and closes it.
+///
+/// The relay ends when `source` ends, fails or the attempt closes its end.
+/// A source that fails is a prompt cut short, which the copier has already
+/// published; the attempt then reads an end of file at the cut, as any
+/// attempt does. Both pipe ends are `O_CLOEXEC`.
+fn prefixed(prefix: Vec<u8>, mut source: fs::File) -> io::Result<Stdio> {
+    let (read, mut write) = std::io::pipe()?;
+    std::thread::Builder::new()
+        .name("amplihack-overflow-prompt".to_string())
+        .spawn(move || {
+            if write.write_all(&prefix).is_ok() {
+                let _ = io::copy(&mut source, &mut write);
             }
         })?;
     Ok(Stdio::from(fs::File::from(std::os::fd::OwnedFd::from(
