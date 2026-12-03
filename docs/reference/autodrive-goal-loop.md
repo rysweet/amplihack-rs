@@ -809,8 +809,11 @@ asks no owner decision.
 under another work root on the same machine does not end a service wait. A
 bare start of an agent step does not end it either: the connection failure
 comes after the harness process has started, so only a tool call shows that
-the model service answered. Nothing in either wait sets a timer, polls or
-retries.
+the model service answered. When every run in the work root waits on the same
+harness, no run makes a tool call, so no event ends the service wait. The
+runs then wait for guidance or the owner's stop: send guidance to each run
+once the service answers again, or start one agent step on that harness in
+the same work root. Nothing in either wait sets a timer, polls or retries.
 
 The runner classes the failures from the harness's own error, never from
 agent text:
