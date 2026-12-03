@@ -636,7 +636,14 @@ after the time of the answer means that the limit window has ended. When
 `Retry-After` gives no later deadline, the turn uses the lookup. If the lookup
 shows the declined resource with requests remaining, the turn makes the call
 again at once, once per call. If the lookup shows the resource at 0 with a
-future reset, the turn sleeps until that reset and retries the call.
+reset after the time of the comparison, the turn sleeps until that reset and
+retries the call. If the lookup shows the resource at 0 with a reset at or
+before that time, that window has ended too, and the turn makes the call again
+at once, under the same one retry per call. The same applies when the response
+has no usable reset and the lookup shows the resource at 0 with a reset at or
+before the time of the answer. These rules hold for every call made through
+the shared read helper: the build and PR readings, the issue claim check, the
+CI wait and the merge.
 
 With no future deadline, the read waits for guidance or cancellation without
 retrying. This happens in these cases:
@@ -646,13 +653,37 @@ retrying. This happens in these cases:
 - The response has no rate-limit headers or no usable reset, and the lookup
   shows no exhausted counter with a future reset.
 - The limit window has ended, and the lookup failed or shows neither requests
-  remaining nor a future reset.
+  remaining nor the resource at 0 with a reset.
 - The call is declined again after its immediate retry.
 
 The lookup can show a counter with room even though the request was declined,
 so the guidance wait can be long. Guidance returns the declined read as
 unresolved, and the agent sees it in that turn. For a CI wait, guidance ends
 the wait, and the agent sees it on the next turn.
+
+Each live wait uses `waiting.json` in the run folder, with `run_id`, `target`,
+`turn` and `started_at`. An owner wait adds `owner` and `question`; a record
+with no `class` lists as `owner`. A service or usage-limit wait adds `class`
+`service_connection` or `usage_limit`, `service` (the harness), and, for a
+usage limit, `account` (the last part of the harness's home folder path, or
+`default`), with no `owner` or `question`. A reading (the build reading, the
+PR reading or the issue claim check) waiting for guidance after a declined
+GitHub read adds `class` `github-rate-limit` and `resource` (`core` or
+`graphql`), with an empty `owner` and a `question`. Each writer removes its
+record when the wait returns. A reading also removes its record on exit,
+unless another wait has replaced it. The run log gets one line when the wait
+starts. A CI wait writes no record of its own here, because it runs inside a
+wait that the loop already shows.
+
+`amplihack recipe waiting --json` includes `class`, `service`, `account` and
+`resource`. The last three are `null` when absent or not strings. The text
+output has six columns: kind, class, age, owner, question and run id. For
+service and usage-limit waits, the owner column shows the service and
+account, and the question column shows the event that ends the wait,
+guidance or the owner's stop. For a GitHub reading wait, the owner column
+shows GitHub and the declined resource, and the question column shows
+guidance or the owner's stop. See
+[amplihack recipe waiting](recipe-cli-reference.md#amplihack-recipe-waiting).
 
 ### CI check interval
 
@@ -734,8 +765,10 @@ What runs before the next turn:
 | Case | What runs |
 |------|-----------|
 | Any failure, whether or not the agent had decided: a step after the agent failed, the agent step crashed, a setup or environment fault, a transport fault, `agent_api`, `work`, `indeterminate`, or a usage limit | The next turn starts at once, with the evidence above. |
-| Two consecutive failures before an agent made a decision, with a valid marker carrying the same structured class and detail | The driver publishes one hand-off naming the failure and the change that would clear it, then arms the existing owner wait. A guidance, pull-request, worktree or owner-stop event clears the comparison before another turn. This includes a marker whose `failed_steps` lists `decide` while `completed_steps` does not. |
+| Two consecutive failures before an agent made a decision, with a valid marker carrying the same structured class and detail (any class except `service_connection`, and `usage_limit` with the limit wait on) | The driver publishes one hand-off naming the failure and the change that would clear it, then arms the existing owner wait. A guidance, pull-request, worktree or owner-stop event clears the comparison before another turn. This includes a marker whose `failed_steps` lists `decide` while `completed_steps` does not. |
 | A failure the runner classed `usage_limit`, when the operator's own `recipe.usage_limit_wait` reads `false` | The run ends as `usage_limit` and the driver exits 1. See [The limit wait turned off](#the-limit-wait-turned-off). |
+| Two such failures classed `service_connection` | The service wait. See [Waits after a repeated pre-agent failure](#waits-after-a-repeated-pre-agent-failure). |
+| Two such failures classed `usage_limit`, when `recipe.usage_limit_wait` is unset or `true` | The usage-limit wait, described in the same section. |
 | The launch bundle no longer holds the turn recipe, the turn tool or the goal tool, as regular files | No turn can run, so the run waits for the owner's word (`amplihack recipe guidance wait`, an event with no timer), then starts the next turn. If no wake can be armed, the question goes to the operator in a hand-off, as `wait-owner` does. This is a fact the driver checks on disk, not a reading of the log. |
 | Any failure of a `--once` turn | The run ends, as `usage_limit` for a usage limit and as `failed` otherwise, and the driver exits 1. The caller asked for one turn. |
 
@@ -782,6 +815,61 @@ that marker never counts, the end rule depends on it;
 `crates/amplihack-cli/tests/issue_3286_untrusted_bundle_marker.rs` runs the
 real `amplihack recipe run` on a group-writable bundle and checks the marker,
 its empty step lists and the error line after it.
+
+### Waits after a repeated pre-agent failure
+
+For two classes, no answer from the owner changes the cause of a repeated
+pre-agent failure. The driver then waits for an event instead of the owner
+(#3599). It writes no `wait-owner` decision and publishes no hand-off.
+
+| Class | `recovery` | The wait ends when |
+|-------|------------|--------------------|
+| `service_connection`: the harness could not reach its model service | `service-wait` | An agent step of any recipe run in the same work root, on the same harness, makes a tool call. Its PostToolUse hook runs `amplihack recipe guidance deliver`, which wakes the waiters in `<work root>/events/harness/<harness>/`. |
+| `usage_limit`, when `recipe.usage_limit_wait` is unset or `true` | `usage-limit-wait` | The harness's login file changes (a login or a login rotation writes it), or, for Codex, the earliest reset that the account's own rate-limit reading states for a window at its limit. With no stated reset, only a login change ends this part of the wait. |
+
+Guidance and the owner's stop end either wait too. The driver runs the event
+command under `amplihack recipe guidance wait --`, so the first of the three
+events ends the wait, and the next turn reads the state again. The harness is
+the value of `AMPLIHACK_AGENT_BINARY` (`claude`, `codex` or `copilot`). With no
+known harness, or when the event command cannot watch for its event, the wait
+is for guidance and the owner's stop alone. A hand-off is published only when
+no wait can be armed at all. That hand-off gives the class and the service and
+asks no owner decision.
+
+"Same host" means the same work root (`AMPLIHACK_WORK_ROOT`). A step of a run
+under another work root on the same machine does not end a service wait. A
+bare start of an agent step does not end it either: the connection failure
+comes after the harness process has started, so only a tool call shows that
+the model service answered. When every run in the work root waits on the same
+harness, no run makes a tool call, so no event ends the service wait. The
+runs then wait for guidance or the owner's stop: send guidance to each run
+once the service answers again, or start one agent step on that harness in
+the same work root. Nothing in either wait sets a timer, polls or retries.
+
+The runner classes the failures from the harness's own error, never from
+agent text:
+
+- The Codex adapter's connection category is `service_connection`.
+- Claude Code's `Unable to connect to API (<code>)` and `Unable to connect to
+  API. Check your internet connection` are `service_connection`. Its
+  `Unable to connect to API: SSL ...` messages are not: a certificate fault
+  needs a person to change the trust store or proxy, so it keeps the owner
+  wait.
+- No fixed Copilot connection message is known, so a Copilot connection
+  failure classes as `transient_transport` or `indeterminate` and, when it
+  repeats, takes the owner wait. Issue #3607 tracks this.
+- The Codex adapter's login-refusal category is `authentication`. The runner
+  then reads the account's rate-limit windows, which takes no model call. A
+  window at or above its limit makes the class `usage_limit`. An account with
+  room, or a reading that fails, keeps `authentication`, and the repeated
+  failure takes the owner wait. A failed reading is added to the failure's
+  evidence. The runner does not guess a limit it could not read, so a spent
+  account whose reading fails still reaches the owner wait.
+- Claude and Copilot login refusals keep `authentication`, since amplihack has
+  no rate-limit reading for them.
+
+After the wait ends, a further failure with the same class and detail starts
+the same class wait again, never the owner wait.
 
 ### The limit wait turned off
 

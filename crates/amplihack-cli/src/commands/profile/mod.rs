@@ -20,6 +20,7 @@ mod duplicates;
 pub(in crate::commands::profile) mod expected;
 pub(crate) mod governor_view;
 #[cfg(unix)]
+pub(crate) mod harness_overflow;
 mod keychain;
 #[cfg(unix)]
 mod kind;

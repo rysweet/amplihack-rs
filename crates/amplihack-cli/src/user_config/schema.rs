@@ -16,6 +16,15 @@ use crate::commands::session_tree::state::MAX_DEPTH_CEILING;
 /// Longest accepted path value, in bytes.
 pub(crate) const MAX_PATH_BYTES: usize = 4096;
 
+/// The variable that outranks `agent.overflow_harnesses` (issue #1621).
+pub(crate) const OVERFLOW_HARNESSES_ENV: &str = "AMPLIHACK_OVERFLOW_HARNESSES";
+
+/// The harness names a [`ValueKind::HarnessList`] may hold.
+pub(crate) const HARNESS_NAMES: &[&str] = &["claude", "codex", "copilot"];
+
+/// The words that make a [`ValueKind::HarnessList`] the empty list.
+const HARNESS_LIST_OFF: &[&str] = &["off", "none"];
+
 /// Which files may set a key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Scope {
@@ -53,6 +62,11 @@ pub(crate) enum ValueKind {
     CommandList,
     /// Canonical skill and agent identities, supplied as a TOML array.
     EntryList,
+    /// An ordered list of agent harnesses (`claude`, `codex`, `copilot`),
+    /// each at most once, stored in lowercase (issue #1621). Typed on the
+    /// command line and in a variable as comma-separated names; `off` or
+    /// `none` is the empty list.
+    HarnessList,
 }
 
 /// Most dangerous-command entries one file may add (issue #2589). The
@@ -209,6 +223,20 @@ pub(crate) static KEYS: &[KeyDef] = &[
         scope: Scope::UserOnly,
         kind: ValueKind::AgentBinary,
         env: Some("AMPLIHACK_AGENT_BINARY"),
+        default: None,
+        lower_only: false,
+    },
+    KeyDef {
+        // Issue #1621: the harnesses, in order, an agent step may run again
+        // on when it meets a usage limit with no login of its own harness
+        // with room, or its harness rejects the login. Unset is off, and
+        // today's behaviour. User-only for the reason `agent.binary` is: a
+        // cloned repository must not choose the CLI its agent steps run
+        // under.
+        name: "agent.overflow_harnesses",
+        scope: Scope::UserOnly,
+        kind: ValueKind::HarnessList,
+        env: Some(OVERFLOW_HARNESSES_ENV),
         default: None,
         lower_only: false,
     },
@@ -534,6 +562,13 @@ pub(crate) fn parse_raw(kind: ValueKind, raw: &str) -> Result<Value, String> {
         ValueKind::EntryList => Err("is a list; use `amplihack directory enable` and \
              `amplihack directory disable` to change individual entries"
             .to_string()),
+        ValueKind::HarnessList => {
+            let raw = raw.trim();
+            if raw.is_empty() || HARNESS_LIST_OFF.iter().any(|w| raw.eq_ignore_ascii_case(w)) {
+                return Ok(Value::List(Vec::new()));
+            }
+            parse_harness_list(raw.split(','))
+        }
         ValueKind::Int { min, max } => {
             if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
                 return Err(kind_requirement(kind));
@@ -581,6 +616,13 @@ pub(crate) fn from_toml(kind: ValueKind, item: &toml_edit::Value) -> Result<Valu
             }
             Ok(Value::List(entries.into_iter().collect()))
         }
+        (ValueKind::HarnessList, toml_edit::Value::Array(array)) => {
+            let mut names = Vec::with_capacity(array.len());
+            for item in array.iter() {
+                names.push(item.as_str().ok_or_else(|| kind_requirement(kind))?);
+            }
+            parse_harness_list(names)
+        }
         (ValueKind::Bool, toml_edit::Value::Boolean(b)) => Ok(Value::Bool(*b.value())),
         (ValueKind::Int { .. }, toml_edit::Value::Integer(i)) => {
             let value = *i.value();
@@ -620,6 +662,11 @@ pub(crate) fn kind_requirement(kind: ValueKind) -> String {
             crate::policy::prefix::MAX_BYTES,
             crate::policy::prefix::MAX_TOKENS
         ),
+        ValueKind::HarnessList => format!(
+            "must be {} or a comma-separated list of {}, each at most once",
+            HARNESS_LIST_OFF.join(" or "),
+            HARNESS_NAMES.join(", ")
+        ),
         ValueKind::Choice(words) => format!("must be one of {}", words.join(", ")),
         ValueKind::SessionPattern => format!(
             "must be 1 to {MAX_SESSION_PATTERN_CHARS} characters of letters, digits, '-' and \
@@ -648,6 +695,22 @@ pub(crate) fn parse_command_list(entries: &[String]) -> Result<Value, String> {
         crate::policy::Prefix::try_from(entry.as_str()).map_err(|_| requirement())?;
     }
     Ok(Value::List(entries.to_vec()))
+}
+
+/// Validate the names of an `agent.overflow_harnesses` value (issue #1621):
+/// each one of [`HARNESS_NAMES`], matched without regard to case and stored
+/// in lowercase, none repeated, none empty. One bad name rejects the whole
+/// value, and the reason never quotes it.
+fn parse_harness_list<'a>(names: impl IntoIterator<Item = &'a str>) -> Result<Value, String> {
+    let mut out: Vec<String> = Vec::new();
+    for name in names {
+        let name = name.trim().to_ascii_lowercase();
+        if !HARNESS_NAMES.contains(&name.as_str()) || out.contains(&name) {
+            return Err(kind_requirement(ValueKind::HarnessList));
+        }
+        out.push(name);
+    }
+    Ok(Value::List(out))
 }
 
 /// The syntactic checks every path value passes: absolute, no `..`

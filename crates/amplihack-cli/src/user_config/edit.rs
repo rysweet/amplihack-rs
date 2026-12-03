@@ -112,7 +112,9 @@ fn set_value_with(path: &Path, key: &KeyDef, value: &Value, sync: bool) -> Resul
             })?)
         }
         Value::Text(s) => toml_edit::value(s.as_str()),
-        Value::List(entries) if key.kind == ValueKind::EntryList => {
+        Value::List(entries)
+            if matches!(key.kind, ValueKind::EntryList | ValueKind::HarnessList) =>
+        {
             toml_edit::value(entries.iter().collect::<toml_edit::Array>())
         }
         // Command policies retain their file-only editing interface.

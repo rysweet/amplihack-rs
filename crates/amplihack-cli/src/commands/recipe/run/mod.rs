@@ -1,6 +1,7 @@
 use super::*;
 use crate::commands::governor::{self, AdmitRequest, Denied, GovernorArgs};
 
+mod auth_limit;
 mod binary;
 /// Issues #964/#1903/#2814 — the named checkout's `core.bare`, before and after.
 mod checkout_bare;
@@ -520,6 +521,8 @@ fn scalar_to_context_value(value: &Value) -> String {
     }
 }
 
+#[cfg(test)]
+mod tests_agent_harness_summary;
 #[cfg(test)]
 mod tests_autodrive_final_status;
 #[cfg(test)]

@@ -26,6 +26,7 @@ pub fn maybe_supervise(
 #[cfg(unix)]
 mod unix {
     use super::super::auto_switch::{self, SUPERVISED_ENV};
+    use super::super::harness_overflow::Step as HarnessOverflow;
     use super::super::limit_wait::{self, Waiter, fingerprint::Watch};
     use super::super::name::ProfileName;
     use super::super::store::ProfileStore;
@@ -63,6 +64,12 @@ mod unix {
             limit_wait::settings::resolve(&cwd)
         });
         let wait_on = wait.is_some_and(|s| s.enabled);
+        // Issue #1621: read only for a step that is supervised; with the
+        // overflow list unset it reads nothing more.
+        let overflow = || {
+            let cwd = std::env::current_dir().unwrap_or_else(|_| "/".into());
+            HarnessOverflow::read(&cwd, claude_args)
+        };
         let inherited = std::env::var_os(PROFILE_ENV).filter(|v| !v.is_empty());
         let Some(inherited) = inherited else {
             let Some(settings) = wait.filter(|s| s.enabled) else {
@@ -86,6 +93,7 @@ mod unix {
                 store.as_ref(),
                 default.as_ref(),
                 parsed,
+                overflow(),
             );
         };
         let Some(inherited) = inherited.to_str().map(str::to_string) else {
@@ -121,7 +129,7 @@ mod unix {
         // The rotator never changes an inherited profile's login, so no
         // login-change wait applies to it either (issue #2731).
         let waiter = Waiter::new(wait, watch, parsed, Box::new(|| false));
-        auto_switch::rerun::supervise(&store, name, waiter)
+        auto_switch::rerun::supervise(&store, name, waiter, overflow)
     }
 }
 

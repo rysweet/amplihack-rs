@@ -173,6 +173,7 @@ fn a_wait_owner_turn_writes_the_record_before_it_blocks_and_the_listing_drops_it
     assert_eq!(mine.len(), 1, "{items:?}");
     assert_eq!(mine[0]["kind"], "waiting");
     assert_eq!(mine[0]["owner"], OWNER);
+    assert_eq!(mine[0]["class"], "owner");
     assert_eq!(mine[0]["question"], QUESTION);
     assert!(
         mine[0]["age_seconds"].as_i64().is_some_and(|a| a >= 0),
@@ -186,10 +187,11 @@ fn a_wait_owner_turn_writes_the_record_before_it_blocks_and_the_listing_drops_it
     let lines: Vec<String> = stdout(&text).lines().map(str::to_string).collect();
     assert_eq!(lines.len(), 1, "{lines:?}");
     let fields: Vec<&str> = lines[0].split('\t').collect();
-    assert_eq!(fields.len(), 5, "{lines:?}");
+    assert_eq!(fields.len(), 6, "{lines:?}");
     assert_eq!(fields[0], "waiting");
-    assert_eq!(fields[2], OWNER);
-    assert_eq!(fields[4], d.f.record("run_id.run").trim());
+    assert_eq!(fields[1], "owner");
+    assert_eq!(fields[3], OWNER);
+    assert_eq!(fields[5], d.f.record("run_id.run").trim());
 
     let o = d.f.guide_text(&[SESSION], "Merge it.");
     assert!(o.status.success(), "{}", show(&o));
@@ -243,6 +245,44 @@ fn a_run_waiting_for_its_owner_is_listed_once_though_two_turn_tools_wait() {
         );
     }
     assert!(!run_dir.join("waiting.json").exists());
+}
+
+/// #3599: the goal loop's record for a wait that no owner answers is listed
+/// with its class, service and account, and with no owner or question.
+#[test]
+fn a_class_wait_is_listed_with_its_class_service_and_account_and_no_owner() {
+    let d = drive();
+    let release = d.fifo("release.fifo");
+    let fifo_a = d.fifo("a.fifo");
+    let body = r#"printf '%s' '{"kind":"waiting","class":"usage_limit","service":"codex","account":"acct-b","target":"","turn":"002","started_at":"2026-11-26T09:00:00Z"}' > "$AMPLIHACK_RUN_DIR/waiting.json"
+read _ < "$RELEASE_FIFO"
+rm -f "$AMPLIHACK_RUN_DIR/waiting.json"
+"#;
+    let (mut live, run_dir) = d.start(body, &release, &fifo_a);
+
+    let items = listing(&d.f);
+    let mine = for_dir(&items, &run_dir);
+    assert_eq!(mine.len(), 1, "{items:?}");
+    assert_eq!(mine[0]["kind"], "waiting");
+    assert_eq!(mine[0]["class"], "usage_limit");
+    assert_eq!(mine[0]["service"], "codex");
+    assert_eq!(mine[0]["account"], "acct-b");
+    assert_eq!(mine[0]["owner"], "");
+    assert_eq!(mine[0]["question"], "");
+
+    let text =
+        d.f.run_with_stdin(d.f.amplihack(&["recipe", "waiting"]), None);
+    assert!(text.status.success(), "{}", show(&text));
+    let lines: Vec<String> = stdout(&text).lines().map(str::to_string).collect();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let fields: Vec<&str> = lines[0].split('\t').collect();
+    assert_eq!(fields.len(), 6, "{lines:?}");
+    assert_eq!(fields[1], "usage_limit");
+    assert!(fields[3].starts_with("codex"), "{lines:?}");
+    assert!(fields[3].contains("acct-b"), "{lines:?}");
+
+    let out = live.finish();
+    assert!(out.status.success(), "{}", show(&out));
 }
 
 #[test]
@@ -379,4 +419,187 @@ fn an_open_decisions_record_is_listed_until_guidance_answers_it_or_the_pull_requ
         "answered by guidance: {items:?}"
     );
     assert_eq!(for_dir(&items, &other).len(), 1, "{items:?}");
+}
+
+/// Issue #3600. A stand-in `gh` that declines the pull request read with a
+/// secondary limit and no `Retry-After`, and whose rate-limit lookup shows
+/// requests remaining, so neither gives a retry deadline. Each call is
+/// logged in `$RECORD_DIR/gh.calls`.
+const DECLINING_GH: &str = r#"#!/bin/bash
+printf '%s\n' "$*" >> "$RECORD_DIR/gh.calls"
+case "$*" in
+  "api rate_limit")
+    printf '{"resources":{"core":{"remaining":10,"reset":%s}}}\n' "$(( $(date +%s) + 30 ))" ;;
+  *repos/o/r/pulls/7*)
+    printf 'HTTP/2.0 429\r\nX-RateLimit-Remaining: 10\r\n\r\n'
+    echo 'gh: secondary rate limit (HTTP 429)' >&2
+    exit 1 ;;
+  *) echo "stand-in gh: unexpected call: $*" >&2; exit 1 ;;
+esac
+"#;
+
+const READING_CLOCK: &str = r#"#!/bin/sh
+if [ "$#" -eq 1 ] && [ "$1" = +%s ]; then echo 1796299200; exit 0; fi
+exec /usr/bin/date "$@"
+"#;
+
+/// A goal reading's GitHub read, through the bundle's own helpers, with the
+/// guidance wait every goal reading defines.
+const READING: &str = r#"set -uo pipefail
+. "$TOOLS_DIR/autodrive_goal_lib.sh" || exit 2
+. "$TOOLS_DIR/workflow_gh_retry.sh" || exit 2
+GH_READ_DIR="$(mktemp -d "$FIXTURE_DIR/reading.XXXXXX")" || exit 1
+trap 'gh_goal_cancel; goal_read_waiting_clear; rm -rf -- "$GH_READ_DIR"' EXIT
+GUIDANCE_SINCE=""
+GUIDANCE_TARGET=""
+gh_rate_limit_guidance() { goal_read_guidance; }
+gh_goal_read core true api --include repos/o/r/pulls/7
+echo "$?" > "$RECORD_DIR/reading.rc"
+"#;
+
+#[test]
+fn a_readings_guidance_wait_after_a_declined_read_is_listed_with_its_class_and_resource() {
+    let d = drive();
+    let release = d.fifo("release.fifo");
+    let reading = d.f.root.join("reading.sh");
+    fs::write(&reading, READING).unwrap();
+    crate::support::exec_stub::write_executable(&d.f.tools.join("gh"), DECLINING_GH, 0o755);
+    crate::support::exec_stub::write_executable(&d.f.tools.join("date"), READING_CLOCK, 0o755);
+    let tools = turn_tool().parent().unwrap().to_path_buf();
+    let wait_bin = d.f.tools.join("wait-amplihack");
+    let body = r#"unset AMPLIHACK_HOME CODEX_HOME
+AMPLIHACK_BIN="$WAIT_BIN" AMPLIHACK_RECIPE_LOG="$RUN_LOG" bash "$READING" 2> "$RECORD_DIR/reading.err"
+"#;
+    let mut command = d.f.recipe_run_command(
+        body,
+        &[],
+        &[
+            ("RUN_LOG", d.run_log.to_str().unwrap()),
+            ("TOOLS_DIR", tools.to_str().unwrap()),
+            ("WAIT_BIN", wait_bin.to_str().unwrap()),
+            ("READING", reading.to_str().unwrap()),
+            ("RELEASE_FIFO", release.to_str().unwrap()),
+        ],
+    );
+    command
+        .env_remove("AMPLIHACK_HOME")
+        .env_remove("CODEX_HOME");
+    let mut live = fifo_release::start(command, &release, "amplihack recipe run");
+    let run_dir = d.f.runs().join(d.f.record("run_id.run").trim());
+    let pointer = GuideFixture::pointer(d.f.record("corr_id.run").trim(), Some(&run_dir));
+    d.f.session_log_from_pointer(SESSION, &pointer);
+
+    // Everything is read while the wait is pending, and the wait is released
+    // before any assertion, so a failure cannot leave the run blocked.
+    let record: Option<Value> = fs::read_to_string(run_dir.join("waiting.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok());
+    let log_lines = fs::read_to_string(&d.run_log).unwrap().lines().count();
+    let mut json_command = d.f.amplihack(&["recipe", "waiting", "--json"]);
+    json_command
+        .env_remove("AMPLIHACK_HOME")
+        .env_remove("CODEX_HOME");
+    let json_out = d.f.run_with_stdin(json_command, None);
+    let items: Vec<Value> = serde_json::from_str(stdout(&json_out).trim()).unwrap();
+    let mut text_command = d.f.amplihack(&["recipe", "waiting"]);
+    text_command
+        .env_remove("AMPLIHACK_HOME")
+        .env_remove("CODEX_HOME");
+    let text = d.f.run_with_stdin(text_command, None);
+    let mut guide_command = d.f.amplihack(&["recipe", "guide", SESSION, "-"]);
+    guide_command
+        .env_remove("AMPLIHACK_HOME")
+        .env_remove("CODEX_HOME");
+    let o =
+        d.f.run_with_stdin(guide_command, Some(b"Read GitHub again later."));
+    let out = live.finish();
+    assert!(o.status.success(), "{}", show(&o));
+    assert!(out.status.success(), "{}", show(&out));
+
+    let record = record.expect("waiting.json while the reading waits for guidance");
+    assert_eq!(record["kind"], "waiting");
+    assert_eq!(record["class"], "github-rate-limit");
+    assert_eq!(record["resource"], "core");
+    assert_eq!(record["run_id"], d.f.record("run_id.run").trim());
+    assert_eq!(
+        log_lines, 1,
+        "the run log gains one line when the wait begins"
+    );
+    let mine = for_dir(&items, &run_dir);
+    assert_eq!(mine.len(), 1, "{items:?}");
+    assert_eq!(mine[0]["kind"], "waiting");
+    assert_eq!(mine[0]["class"], "github-rate-limit");
+    assert_eq!(mine[0]["resource"], "core");
+    assert!(mine[0]["service"].is_null());
+    assert!(mine[0]["account"].is_null());
+    assert!(text.status.success(), "{}", show(&text));
+    let line = stdout(&text);
+    let fields: Vec<&str> = line.trim_end().split('\t').collect();
+    assert_eq!(fields.len(), 6, "{line}");
+    assert_eq!(fields[1], "github-rate-limit");
+    assert!(fields[3].contains("core"), "{line}");
+    assert_ne!(fields[4], record["question"].as_str().unwrap());
+    assert!(
+        !run_dir.join("waiting.json").exists(),
+        "the record is removed when the wait returns"
+    );
+    // Guidance ends the wait, and the read reports the decline as unresolved.
+    assert_eq!(
+        d.f.record("reading.rc").trim(),
+        "1",
+        "{}",
+        d.f.record("reading.err")
+    );
+    let calls = d.f.record("gh.calls");
+    assert_eq!(calls.lines().filter(|c| c.contains("pulls/7")).count(), 1);
+    assert_eq!(calls.lines().filter(|c| *c == "api rate_limit").count(), 1);
+}
+
+#[test]
+fn reading_wait_cleanup_preserves_a_replacement_record() {
+    let f = GuideFixture::new();
+    crate::support::exec_stub::write_executable(&f.tools.join("date"), READING_CLOCK, 0o755);
+    let tools = turn_tool().parent().unwrap().to_path_buf();
+    let script = r#"
+set -euo pipefail
+. "$TOOLS_DIR/autodrive_goal_lib.sh"
+GH_READ_DIR="$FIXTURE_DIR"
+AMPLIHACK_RUN_DIR="$FIXTURE_DIR"
+GUIDANCE_SINCE=""
+GUIDANCE_TARGET=""
+GH_READ_DECLINED_RESOURCE=core
+gh_goal_command() {
+  if [ -n "$REPLACEMENT" ]; then
+    printf '%s\n' "$REPLACEMENT" | goal_atomic_write "$AMPLIHACK_RUN_DIR/waiting.json"
+  fi
+  printf '%s\n' '{"event":"guidance","entry":"20260101T000000.000000000Z-1-0.md"}'
+}
+goal_read_guidance
+"#;
+    for replacement in [
+        None,
+        Some(json!({"kind":"waiting", "owner":"the operator", "question":"Continue?"})),
+        Some(json!({"kind":"waiting", "class":"usage_limit", "service":"codex"})),
+        Some(json!({"kind":"waiting", "class":"github-rate-limit", "resource":"graphql"})),
+    ] {
+        let mut command = f.amplihack_at(Path::new("/bin/bash"), &["-c", script]);
+        command
+            .env_remove("AMPLIHACK_HOME")
+            .env_remove("CODEX_HOME")
+            .env("TOOLS_DIR", &tools)
+            .env(
+                "REPLACEMENT",
+                replacement
+                    .as_ref()
+                    .map(Value::to_string)
+                    .unwrap_or_default(),
+            );
+        let out = f.run_with_stdin(command, None);
+        assert!(out.status.success(), "{}", show(&out));
+        let path = f.root.join("waiting.json");
+        match replacement {
+            None => assert!(!path.exists()),
+            Some(expected) => assert_eq!(read_json(&path), expected),
+        }
+    }
 }

@@ -86,6 +86,9 @@ mod issue_3162_copilot_stdin_launcher;
 mod issue_3435_running_step_guidance;
 #[path = "issue_3457_extra_launch_hooks.rs"]
 mod issue_3457_extra_launch_hooks;
+// #3599: the event that ends a run's wait for its model service.
+#[path = "issue_3599_service_wait_event.rs"]
+mod issue_3599_service_wait_event;
 // #3547: an install does not stop runs in progress that set extra hooks.
 #[path = "issue_3547_install_keeps_runs.rs"]
 mod issue_3547_install_keeps_runs;
@@ -253,6 +256,8 @@ mod issue_1618_wait_stdin;
 mod issue_1618_wait_step;
 #[path = "issue_1618_wait_threshold.rs"]
 mod issue_1618_wait_threshold;
+#[path = "issue_1621_harness_overflow.rs"]
+mod issue_1621_harness_overflow;
 #[path = "issue_1634_shared_sessions.rs"]
 mod issue_1634_shared_sessions;
 #[path = "issue_1650_profile_identity.rs"]
