@@ -5,6 +5,7 @@
 # Writes <turn_dir>/goal.json, schema 1: `summary` (at most 600 bytes),
 # `subject`, `guidance_target` (the run's pull request URL, present only once
 # one exists), `worktree` (the run's worktree when it is present and valid,
+# including a verified recorded directory for diagnosis of branch-follow failure,
 # otherwise the empty private folder <state>/no-worktree, so the agent never
 # works in the launch checkout by accident), `untrusted` (the JSON paths that
 # carry third-party text), and these sections, each with its own `error`
@@ -321,7 +322,10 @@ put context "$(jq -cn --arg eb "${RECIPE_VAR_existing_branch:-}" --arg ae "${REC
     strict_delivery:$sd, allow_no_op:$an, pr_repository:$pr}')" ""
 
 # --- goal.json -----------------------------------------------------------------------
-OUT_WT="$STATE/no-worktree"; [ "$WT_OK" != true ] || OUT_WT="$WT"
+# Directory access for diagnosis is independent of accepted branch identity.
+# WT_OK remains false on a rejected/unreadable branch change, and every goal
+# write still checks identity_for_write before touching GitHub.
+OUT_WT="${BUILD_RECOVERY_WORKTREE:-$STATE/no-worktree}"; [ "$WT_OK" != true ] || OUT_WT="$WT"
 GT=""; [[ "$URL" =~ ^https://[A-Za-z0-9.-]+/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+$ ]] && GT="$URL"
 jq -n --slurpfile run "$S/run.json" --slurpfile prs "$S/prs.json" --slurpfile pr "$S/pr.json" --slurpfile checks "$S/checks.json" \
   --slurpfile reviews "$S/reviews.json" --slurpfile repository "$S/repository.json" --slurpfile base "$S/base.json" \

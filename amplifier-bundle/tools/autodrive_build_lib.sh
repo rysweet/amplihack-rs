@@ -184,14 +184,32 @@ build_run_branch() {
   return 0
 }
 
+# Capture eligibility-read errors privately and retain only their redacted tail.
+# Terminal GitHub statuses keep their existing pass-up semantics.
+BUILD_FOLLOW_REPLY=""; BUILD_FOLLOW_ERROR=""
+build_follow_read() {
+  local err rc
+  BUILD_FOLLOW_REPLY=""; BUILD_FOLLOW_ERROR=""
+  err="$(mktemp "${S:-${STATE:-${TMPDIR:-/tmp}}}/build-follow.XXXXXX")" || {
+    BUILD_FOLLOW_ERROR="a private eligibility-read error file could not be created"; return 1;
+  }
+  BUILD_FOLLOW_REPLY="$("$@" 2>"$err")"; rc=$?
+  BUILD_FOLLOW_ERROR="$(build_redact_tail < "$err")"
+  rm -f -- "$err"
+  case "$rc" in 75|79) exit "$rc" ;; esac
+  return "$rc"
+}
+
 # Resolve only the recorded worktree. A changed branch there does not require
 # adopting a different worktree or an existing PR. Keep the accepted branch
-# on an unreadable or ineligible change, so the agent can judge recovery.
-BUILD_OBSERVED_BRANCH=""; BUILD_FOLLOW_WHY=""; BUILD_PREVIOUS_BRANCH=""
+# on an unreadable or ineligible change. Independently retain the verified
+# directory for diagnosis; it grants no permission to follow or write.
+BUILD_OBSERVED_BRANCH=""; BUILD_FOLLOW_WHY=""; BUILD_PREVIOUS_BRANCH=""; BUILD_RECOVERY_WORKTREE=""
 build_follow_worktree() {
   local launch="${LAUNCH:-${AUTODRIVE_REPO:-${RECIPE_VAR_repo_path:-.}}}"
   local wt="${ID_WORKTREE:-$(build_ws_field worktree_path)}" effective def remote prot merged rc encoded identity
   BUILD_OBSERVED_BRANCH=""; BUILD_FOLLOW_WHY=""; BUILD_PREVIOUS_BRANCH=""
+  BUILD_RECOVERY_WORKTREE=""
   if [ -n "${STATE:-}" ] && goal_json_file "$STATE/identity.json" 65536; then
     BUILD_PREVIOUS_BRANCH="$(jq -r '.previous_branch // empty | strings' "$STATE/identity.json")"
   fi
@@ -202,34 +220,37 @@ build_follow_worktree() {
   if ! build_worktree_check "$wt" "$effective" "$launch"; then
     BUILD_FOLLOW_WHY="$BUILD_WT_WHY"; return 0
   fi
+  BUILD_RECOVERY_WORKTREE="$(cd "$wt" && pwd -P)"
   if ! build_repo_slug "$launch" || [ "$BUILD_REPO_MISMATCH" = true ]; then
     BUILD_FOLLOW_WHY="the worktree's repository could not be verified"; return 0
   fi
-  def="$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name 2>/dev/null)"; rc=$?
-  case "$rc" in 75|79) exit "$rc" ;; esac
+  build_follow_read gh repo view --json defaultBranchRef --jq .defaultBranchRef.name; rc=$?
+  def="$BUILD_FOLLOW_REPLY"
   if [ "$rc" -ne 0 ] || ! build_valid_branch "$def"; then
-    BUILD_FOLLOW_WHY="the default branch could not be read"; return 0
+    BUILD_FOLLOW_WHY="the default branch could not be read (gh repo view exit ${rc}: ${BUILD_FOLLOW_ERROR})"; return 0
   fi
   if [ "$effective" = "$def" ] || [ "$effective" = "${RECIPE_VAR_base_branch:-}" ] || [ "$effective" = "$ID_BASE" ]; then
     BUILD_FOLLOW_WHY="${effective} is the base or default branch"; return 0
   fi
-  remote="$(git -C "$launch" ls-remote --heads origin "refs/heads/$effective" 2>/dev/null)" || {
-    BUILD_FOLLOW_WHY="origin could not be asked for ${effective}"; return 0;
-  }
+  build_follow_read git -C "$launch" ls-remote --heads origin "refs/heads/$effective"; rc=$?
+  remote="$BUILD_FOLLOW_REPLY"
+  if [ "$rc" -ne 0 ]; then
+    BUILD_FOLLOW_WHY="origin could not be asked for ${effective} (git ls-remote exit ${rc}: ${BUILD_FOLLOW_ERROR})"; return 0
+  fi
   if [ -n "$remote" ]; then
     encoded="$(printf '%s' "$effective" | jq -sRr @uri)"
-    prot="$(gh api "repos/${BUILD_REPO_NAME}/branches/${encoded}" --jq .protected 2>/dev/null)"; rc=$?
-    case "$rc" in 75|79) exit "$rc" ;; esac
+    build_follow_read gh api "repos/${BUILD_REPO_NAME}/branches/${encoded}" --jq .protected; rc=$?
+    prot="$BUILD_FOLLOW_REPLY"
     case "$rc:$prot" in
       0:false) ;;
       0:true) BUILD_FOLLOW_WHY="${effective} is a protected branch"; return 0 ;;
-      *) BUILD_FOLLOW_WHY="whether ${effective} is protected could not be read"; return 0 ;;
+      *) BUILD_FOLLOW_WHY="whether ${effective} is protected could not be read (gh api exit ${rc}: ${BUILD_FOLLOW_ERROR})"; return 0 ;;
     esac
   fi
-  merged="$(gh pr list --head "$effective" --state merged --limit 1 --json headRefName,isCrossRepository 2>/dev/null)"; rc=$?
-  case "$rc" in 75|79) exit "$rc" ;; esac
+  build_follow_read gh pr list --head "$effective" --state merged --limit 1 --json headRefName,isCrossRepository; rc=$?
+  merged="$BUILD_FOLLOW_REPLY"
   if [ "$rc" -ne 0 ] || ! printf '%s' "$merged" | jq -e 'type == "array"' >/dev/null 2>&1; then
-    BUILD_FOLLOW_WHY="merged pull requests for ${effective} could not be read"; return 0
+    BUILD_FOLLOW_WHY="merged pull requests for ${effective} could not be read (gh pr list exit ${rc}: ${BUILD_FOLLOW_ERROR})"; return 0
   fi
   if printf '%s' "$merged" | jq -e --arg b "$effective" 'any(.[]; .headRefName == $b and .isCrossRepository == false)' >/dev/null; then
     BUILD_FOLLOW_WHY="${effective} has a merged pull request"; return 0

@@ -31,8 +31,14 @@ filter() {
   done
   if [ -n "$f" ]; then jq -r "$f"; else cat; fi
 }
+fail_read() {
+  printf 'eligibility service unavailable: https://fixture-user:fixture-password@example.invalid ghp_fixtureSecret123456\n' >&2
+  exit 1
+}
 case "${1:-} ${2:-}" in
-  'repo view') echo '{"defaultBranchRef":{"name":"main"}}' | filter "$@" ;;
+  'repo view')
+    [ "$MODE" != default-read-failure ] || fail_read
+    echo '{"defaultBranchRef":{"name":"main"}}' | filter "$@" ;;
   'pr list')
     branch=""; state=open; prev=""
     for a in "$@"; do
@@ -40,6 +46,7 @@ case "${1:-} ${2:-}" in
       prev="$a"
     done
     if [ "$state" = merged ]; then
+      [ "$MODE" != merged-read-failure ] || fail_read
       if [ "$MODE" = merged ] && [ "$branch" = changed ]; then
         echo '[{"headRefName":"changed","isCrossRepository":false}]'
       else echo '[]'; fi
@@ -55,6 +62,7 @@ case "${1:-} ${2:-}" in
   'api '*)
     case "$2" in
       repos/o/r/branches/changed)
+        [ "$MODE" != protection-read-failure ] || fail_read
         if [ "$MODE" = protected ]; then echo '{"protected":true}'; else echo '{"protected":false}'; fi | filter "$@" ;;
       *) echo '{}' ;;
     esac ;;
@@ -95,12 +103,15 @@ if [ "${turn##*/}" = 001 ]; then
         git push -q origin changed
         : > "$CASE/pr-open"
       fi ;;
-    new-branch|merged|protected) git checkout -q -b changed main ;;
+    new-branch|merged|protected|*-read-failure) git checkout -q -b changed main ;;
     removed) cd "$CASE/launch"; rm -rf -- "$CASE/run" ;;
     alias) git checkout -q -b changed--wt-1; git config branch.changed--wt-1.remote origin; git config branch.changed--wt-1.merge refs/heads/changed ;;
     default) git checkout -q main ;;
   esac
 elif [ "${turn##*/}" = 002 ] && [ "$MODE" = pull-request ]; then
+  action=mark-ready
+elif [ "${turn##*/}" = 002 ] && [[ "$MODE" = *-read-failure ]]; then
+  # Directory access must not grant permission to write on the changed branch.
   action=mark-ready
 else
   action=stop
@@ -128,12 +139,15 @@ run_case() {
   git -C "$CASE/launch" worktree add -qb original "$CASE/run"
   # Release main for the default-branch fixture without changing the run.
   git -C "$CASE/launch" checkout -q --detach
-  if [ "$MODE" = protected ]; then git -C "$CASE/launch" push -q origin main:changed; fi
+  if [ "$MODE" = protected ] || [ "$MODE" = protection-read-failure ]; then
+    git -C "$CASE/launch" push -q origin main:changed
+  fi
   local head started
   head="$(git -C "$CASE/run" rev-parse HEAD)"; started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   if [ "$MODE" != old-state ]; then
     jq -cn --arg w "$CASE/run" --arg h "$head" --arg t "$started" \
       '{schema_version:1,branch:"original",worktree:$w,source:"worktree_setup",base:"main",head:$h,started:$t}' > "$CASE/state/identity.json"
+    cp "$CASE/state/identity.json" "$CASE/identity.before"
   fi
   if [ "$MODE" = pull-request ]; then
     echo '{"number":7,"branch":"original"}' > "$CASE/state/pr.json"
@@ -170,11 +184,28 @@ run_case() {
     merged|protected|default)
       jq -e '.goal.run.branch == "original" and .goal.run.observed_branch != "original" and .goal.run.branch_follow.error != null' "$reading" >/dev/null
       jq -e '.branch == "original"' "$CASE/state/identity.json" >/dev/null ;;
+    *-read-failure)
+      jq -e --arg w "$CASE/run" '.goal.worktree == $w and .goal.run.branch == "original"
+        and .goal.run.observed_branch == "changed" and .goal.run.worktree.usable == false
+        and (.goal.run.branch_follow.error | contains("exit 1") and contains("eligibility service unavailable")
+          and contains("<redacted>@example.invalid") and contains("<redacted-token>"))' "$reading" >/dev/null
+      jq -se --arg w "$CASE/run" '.[1].worktree == $w and .[1].branch == "changed"' "$CASE/agent-calls" >/dev/null
+      cmp "$CASE/identity.before" "$CASE/state/identity.json"
+      jq -e '.outcome == "refused" and (.summary | contains("nothing was written"))' "$CASE/state/turns/002/result.json" >/dev/null
+      if rg -q 'fixture-user|fixture-password|ghp_fixtureSecret123456' "$CASE/state/turns/002/reading.json"; then
+        echo 'FAIL: unsanitised eligibility error reached the reading' >&2; return 1
+      fi
+      if rg -q '^pr (ready|create|edit|comment) ' "$CASE/gh-calls"; then
+        echo 'FAIL: eligibility failure permitted a GitHub write' >&2; return 1
+      fi ;;
   esac
   echo "PASS $MODE"
 }
 
-if [ "$#" -eq 0 ]; then set -- rename new-branch pull-request removed alias old-state merged protected default; fi
+if [ "$#" -eq 0 ]; then
+  set -- rename new-branch pull-request removed alias old-state merged protected default \
+    default-read-failure protection-read-failure merged-read-failure
+fi
 for scenario in "$@"; do
   run_case "$scenario"
 done

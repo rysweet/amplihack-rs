@@ -223,7 +223,15 @@ with a merged same-repository pull request cannot be followed. The last
 accepted branch remains recorded when a change cannot be followed; the
 reading identifies both branches and the reason. `run.worktree.present`
 reports whether the folder exists, while `run.worktree.usable` reports whether
-it passed worktree validation. A removed recorded folder remains missing.
+it passed validation against the accepted branch. Independently, when Git
+verifies that the recorded directory is a linked worktree of the launch
+repository on its observed branch, `worktree` still supplies that directory to
+the recovery agent. A failed eligibility read therefore leaves the accepted
+identity unchanged and `run.worktree.usable` false, while allowing diagnosis
+inside the recorded repository. Branch-dependent writes remain refused until
+eligibility succeeds. Eligibility errors retain the failed command, exit code
+and sanitised stderr tail in `run.branch_follow.error`. A removed or unverified
+recorded folder still uses the private `no-worktree` directory.
 
 Pull request discovery uses the accepted branch and replaces a cached pull
 request for an earlier branch when it finds the current head. The branch in
