@@ -1828,7 +1828,7 @@ section_h_static() {
             expect_eq "${label}: no guarded commit" "$(grep -c 'commit_with_pre_commit_guard' "${file}" || true)" "0"
             expect_file_contains "${label}: plain git commit inside hook_repair_run" "${file}" '-- git commit -m "$COMMIT_MSG"'
         else
-            expect_eq "${label}: exactly one guarded commit" "$(grep -c 'commit_with_pre_commit_guard -m' "${file}")" "1"
+            expect_eq "${label}: exactly one guarded commit" "$(grep -c 'commit_with_pre_commit_guard -F' "${file}")" "1"
         fi
         if grep -nE '^[[:space:]]*(PRE_COMMIT_ALLOW_NO_CONFIG=1[[:space:]]+)?git[[:space:]]+commit[[:space:]]+-m' "${file}" >/dev/null; then
             fail "${label}: a bare git commit -m remains"
@@ -1860,6 +1860,10 @@ section_h_static() {
 run_step() {
     local dir="$1" step="$2"
     shift 2
+    local message
+    for message in workflow-implementation workflow-review-checkpoint workflow-feedback; do
+        printf 'Preserve the fixture change\n' > "$(git -C "${dir}/repo" rev-parse --absolute-git-dir)/${message}-commit-message"
+    done
     mkdir -p "${dir}/home"
     if env "$@" \
         STUB_STATE="${dir}/stub" AMPLIHACK_BIN="${STUB_BIN}/amplihack" PATH="${STEP_PATH_PREFIX:-}${STUB_BIN}:${PATH}" \
@@ -1914,7 +1918,7 @@ section_h_dynamic() {
         STUB_AGENT_BODY='mkdir -p .claude/runtime .amplihack && echo s > .claude/runtime/sessions.jsonl && echo g > .amplihack/graph_db'
     expect_eq "H1: exit 0" "$(rc_of "${dir}")" "0"
     expect_eq "H1: one checkpoint commit" "$(git -C "${dir}/repo" rev-parse HEAD~1 2>/dev/null)" "${seed}"
-    expect_eq "H1: checkpoint message" "$(git -C "${dir}/repo" log -1 --format=%s)" "wip: checkpoint after implementation (steps 7-8)"
+    expect_eq "H1: checkpoint message" "$(git -C "${dir}/repo" log -1 --format=%s)" "Preserve the fixture change"
     expect_eq "H1: fixed content committed" "$(git -C "${dir}/repo" show HEAD:src.txt 2>/dev/null)" "formatted"
     expect_eq "H1: node_modules not committed" "$(git -C "${dir}/repo" ls-tree -r --name-only HEAD | grep -c node_modules || true)" "0"
     expect_eq "H1: egg-info not committed" "$(git -C "${dir}/repo" ls-tree -r --name-only HEAD | grep -c egg-info || true)" "0"
@@ -2147,7 +2151,7 @@ section_h_dynamic() {
     checkpoint_case "${dir}"
     run_step "${dir}" "${STEP_REFACTOR}" STUB_AGENT_ACTION=fix
     expect_eq "H6: exit 0" "$(rc_of "${dir}")" "0"
-    expect_eq "H6: checkpoint message" "$(git -C "${dir}/repo" log -1 --format=%s)" "wip: checkpoint after review feedback (steps 10-11)"
+    expect_eq "H6: checkpoint message" "$(git -C "${dir}/repo" log -1 --format=%s)" "Preserve the fixture change"
     dir="${WORK}/h6-refactor-refused"
     checkpoint_case "${dir}"
     run_step "${dir}" "${STEP_REFACTOR}" STUB_AGENT_ACTION=edit-pre-commit-config

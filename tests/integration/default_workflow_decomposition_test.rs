@@ -298,7 +298,7 @@ fn workflow_pr_review_scopes_pre_commit_allow_no_config_to_stale_hook_case() {
     assert!(
         command.contains("PRE_COMMIT_ALLOW_NO_CONFIG=1 git commit \"$@\"")
             && command.contains("elif git commit \"$@\"")
-            && command.contains("commit_with_pre_commit_guard -m \"address review feedback\""),
+            && command.contains("commit_with_pre_commit_guard -F"),
         "PRE_COMMIT_ALLOW_NO_CONFIG must be scoped to the single git commit invocation"
     );
 }

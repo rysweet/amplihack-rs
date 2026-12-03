@@ -127,6 +127,7 @@ setup() {
 # run_step <step> <label>: run a publish step body in WT as the runner would.
 run_step() {
     local rc=0
+    printf 'Preserve the feedback change\n' > "$("$REAL_GIT" -C "$WT" rev-parse --absolute-git-dir)/consensus-feedback-commit-message"
     (cd "$WT" && env AMPLIHACK_HOME="$SOURCE" \
         RECIPE_VAR_worktree_setup="$(cat "$CASE_ROOT/setup.json")" \
         RECIPE_VAR_task_description='first push publishes' RECIPE_VAR_is_critical_code=false \

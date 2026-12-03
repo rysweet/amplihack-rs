@@ -201,6 +201,12 @@ impl Remote {
     /// Stand-in for step-20 / step-20c: an edit left uncommitted.
     pub fn agent_edit(&self) {
         fs::write(self.wt.join("audit.txt"), "audit fix\n").expect("write");
+        let metadata = git(&self.wt, &["rev-parse", "--absolute-git-dir"]);
+        fs::write(
+            std::path::Path::new(metadata.trim()).join("workflow-cleanup-commit-message"),
+            "Preserve the cleanup change\n",
+        )
+        .expect("write message");
     }
 }
 

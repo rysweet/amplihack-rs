@@ -171,6 +171,7 @@ steps:
       **Security Review:** {{pr_security_review}}
       **Philosophy Review:** {{pr_philosophy_review}}
       **Current Implementation:** {{review_feedback}}
+      Before preparing the commit message, read the target repository's applicable agent instructions and contributing guide. In `{{worktree_setup.worktree_path}}`, write a summary and any additional content those rules require to `$(git rev-parse --git-path workflow-feedback-commit-message)`, replacing any earlier message. Keep it outside the committed paths for step-18c-push-feedback-changes.
       **Checklist:**
       - [ ] Address EVERY blocking issue
       - [ ] Address suggestions where appropriate
@@ -227,7 +228,7 @@ steps:
             return "$?"
           fi
         }
-        if commit_with_pre_commit_guard -m "address review feedback" -m "Implemented reviewer suggestions; fixed identified issues; updated per security review; addressed philosophy compliance items" >"$commit_output_file" 2>&1; then
+        if commit_with_pre_commit_guard -F "$(git rev-parse --git-path workflow-feedback-commit-message)" >"$commit_output_file" 2>&1; then
           commit_rc=0
         else
           commit_rc=$?

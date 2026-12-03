@@ -227,6 +227,7 @@ steps:
 
       Address ALL required changes (panel consensus).
       Consider optional improvements (evaluate cost/benefit).
+      Before preparing the commit message, read the target repository's applicable agent instructions and contributing guide. Write a summary and any additional content those rules require to `$(git rev-parse --git-path consensus-feedback-commit-message)` in this worktree, replacing any earlier message. Keep it outside the committed paths for step12-push-updates.
 
       Provide updated implementation and summary of changes.
     output: "refined_implementation"

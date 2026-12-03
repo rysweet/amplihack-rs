@@ -306,6 +306,7 @@ steps:
 
       Implement all required changes from the reviews.
       Update documentation as needed.
+      Before preparing the checkpoint commit message, read the target repository's applicable agent instructions and contributing guide. Write a summary and any additional content those rules require to `$(git rev-parse --git-path workflow-review-checkpoint-commit-message)` in this worktree, replacing any earlier message. Keep it outside the committed paths for checkpoint-after-review-feedback.
 
       Output the updated implementation.
     output: "review_feedback"
@@ -366,10 +367,7 @@ steps:
           fi
         }
         commit_output_file=$(mktemp -t checkpoint-review-feedback-commit-XXXXXX)
-        if hook_repair_run commit checkpoint-after-review-feedback --output "$commit_output_file" -- commit_with_pre_commit_guard -m "wip: checkpoint after review feedback (steps 10-11)
-
-      Automatic checkpoint to preserve review-addressed changes.
-      Saved before running pre-commit hooks and tests."; then
+        if hook_repair_run commit checkpoint-after-review-feedback --output "$commit_output_file" -- commit_with_pre_commit_guard -F "$(git rev-parse --git-path workflow-review-checkpoint-commit-message)"; then
           cat "$commit_output_file"
           rm -f "$commit_output_file"
           echo "Checkpoint commit created with $(wc -l <<< "$STAGED") file(s)"

@@ -61,6 +61,8 @@ git -C "$WORK/main" commit -qm initial
 git -C "$WORK/main" worktree add -qb task "$WORK/task"
 
 checkpoint() {
+  # Stand in for message preparation by the preceding implementation step.
+  printf 'Save the implementation checkpoint\n' > "$(git -C "$WORK/task" rev-parse --git-path workflow-implementation-commit-message)"
   # The step reads the run's own worktree_setup JSON, never a bare
   # WORKTREE_SETUP_WORKTREE_PATH (#1561); the path must be a resolved root.
   RECIPE_VAR_worktree_setup="$(jq -nc --arg p "$(realpath -- "$WORK/task")" '{worktree_path: $p}')" \

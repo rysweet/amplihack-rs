@@ -430,7 +430,7 @@ assert_commit_guard_static() {
     [[ "${allow_count}" == "1" ]] \
         || fail "${label} should contain exactly one PRE_COMMIT_ALLOW_NO_CONFIG=1 assignment, found ${allow_count}"
 
-    guarded_commit_count="$(grep -c 'commit_with_pre_commit_guard -m' "${step_file}" || true)"
+    guarded_commit_count="$(grep -c 'commit_with_pre_commit_guard -F' "${step_file}" || true)"
     [[ "${guarded_commit_count}" == "1" ]] \
         || fail "${label} should invoke the guarded commit helper exactly once, found ${guarded_commit_count}"
     if grep -nE '^[[:space:]]*(PRE_COMMIT_ALLOW_NO_CONFIG=1[[:space:]]+)?git[[:space:]]+commit[[:space:]]+-m' "${step_file}" >&2; then
@@ -527,10 +527,14 @@ run_commit_guard_case() {
     local commit_env_log="${case_dir}/commit-env.log"
     local real_git
     local actual_env
+    local message
 
     mkdir -p "${case_dir}"
     real_git="$(command -v git)"
     create_commit_guard_repo "${label}-${hook_state}-${config_state}" "${repo}" "${origin}"
+    for message in workflow-implementation workflow-review-checkpoint workflow-feedback workflow-cleanup; do
+        printf 'Preserve the fixture change\n' > "$(git -C "${repo}" rev-parse --absolute-git-dir)/${message}-commit-message"
+    done
     create_git_commit_probe "${bin_dir}" "${real_git}"
 
     if [[ "${hook_state}" == "hook" ]]; then
