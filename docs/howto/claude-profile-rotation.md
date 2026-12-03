@@ -2684,9 +2684,9 @@ writes no block and logs one line:
 2026-11-30T16:02:40Z note: login login-b Fable limit not blocked (one model's limit)
 ```
 
-A spend limit on a credit login writes a block whether the login is live or
-not, because the rotator's probe cannot read a spend limit. A login whose own
-week for one model is full is still read as full for that model.
+A step that meets a spend limit on a credit login writes a block whether the
+login is live or not, because the rotator's probe cannot read a spend limit.
+A login whose own week for one model is full is still read as full for that model.
 For a step that runs on `~/.claude`, the block goes on the login that was in
 `~/.claude` when the step's attempt started. A swap the rotator makes while
 the attempt runs does not change it. When the step read no live login before
