@@ -97,16 +97,15 @@ fn a_spend_limit_that_states_a_near_reset_waits_that_window_out() {
     );
 }
 
-/// A spend limit has no fixed window, so its stated reset is held to the
-/// rotate ledger's span rule, 62 days, and no further.
+/// A spend limit stating a far reset waits for the login to change, not for
+/// that reset (issue #3627).
 #[test]
-fn issue_2911_a_spend_limit_stating_a_far_reset_waits_for_capacity() {
-    let stated = limit_patterns::limit_message(SPEND_WEEKLY.as_bytes(), b"", NOW)
-        .and_then(|m| m.reset)
-        .expect("the line states a weekly reset");
+fn issue_3627_a_spend_limit_stating_a_far_reset_waits_for_the_login_to_change() {
     assert_eq!(
         wait_for(SPEND_WEEKLY.as_bytes(), b"", NOW),
-        capacity_wait(Some(stated.min(NOW + 62 * 86_400)), Waiting::ResetTooFar)
+        WaitFor::LoginChange {
+            harness: Harness::Claude
+        }
     );
 }
 

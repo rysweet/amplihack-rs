@@ -11,7 +11,7 @@
 //!
 //! Wired from `limit_wait/mod.rs` with `#[cfg(test)] mod tests_spend_reset;`.
 
-use super::plan::{WaitFor, Waiting, wait_for_message};
+use super::plan::{WaitFor, wait_for_message};
 use crate::commands::recipe::run::limit_patterns::{self, Harness, LimitKind};
 
 /// 2026-10-18 08:00:00 -07:00.
@@ -47,18 +47,15 @@ fn a_spend_limit_with_a_weekly_reset_reads_as_spend_with_a_far_reset() {
 }
 
 #[test]
-fn issue_2911_a_far_spend_reset_waits_for_capacity_with_nothing_asked_first() {
-    // Before #2911 this was a capacity wait only when another login had room
-    // at that instant, and `skipped reason=reset_too_far` otherwise. A login
-    // can gain room *during* a wait, and the wait's own wake conditions see
-    // that, so the question is not asked.
+fn issue_3627_a_far_spend_reset_waits_for_the_login_to_change() {
+    // Issue #3627: an individual spend limit is that login's own. Other
+    // logins still answer calls, so the step waits for the login it started
+    // on to stop being live, not for the date in the message.
     let m = message(SPEND_WEEKLY);
     assert_eq!(
         wait_for_message(Some(m), NOW),
-        WaitFor::Capacity {
-            harness: Harness::Claude,
-            reset: m.reset,
-            why: Waiting::ResetTooFar,
+        WaitFor::LoginChange {
+            harness: Harness::Claude
         }
     );
 }
@@ -78,19 +75,13 @@ fn a_spend_limit_stating_a_near_reset_waits_that_window_out() {
 }
 
 #[test]
-fn issue_2911_a_spend_reset_already_behind_the_clock_waits_for_capacity() {
-    // #2857 used to send this row to `skipped reason=already_waited` on a
-    // re-entry, which ended the step. A reset behind the clock shows that the
-    // stated reset cannot be relied on; it does not show that no wait is
-    // owed, so the step waits for a reading instead.
+fn issue_3627_a_spend_reset_already_behind_the_clock_waits_for_the_login_to_change() {
     let m = message(SPEND_SESSION);
     let late = m.reset.expect("a stated session reset") + 60;
     assert_eq!(
         wait_for_message(Some(m), late),
-        WaitFor::Capacity {
-            harness: Harness::Claude,
-            reset: m.reset,
-            why: Waiting::PassedReset,
+        WaitFor::LoginChange {
+            harness: Harness::Claude
         }
     );
 }
@@ -138,16 +129,15 @@ fn issue_2911_an_individual_spend_cap_states_its_five_hour_reset() {
 }
 
 /// The same line read before that reset is more than five hours away: still
-/// a wait, for capacity, and never an ending (#2911).
+/// a wait, and never an ending (#2911). The wait is for the login to change
+/// (#3627).
 #[test]
-fn issue_2911_an_individual_spend_cap_with_a_far_reset_waits_for_capacity() {
+fn issue_3627_an_individual_spend_cap_with_a_far_reset_waits_for_the_login_to_change() {
     let m = message(SPEND_FIVE_HOUR);
     assert_eq!(
         wait_for_message(Some(m), NOW),
-        WaitFor::Capacity {
-            harness: Harness::Claude,
-            reset: m.reset,
-            why: Waiting::ResetTooFar,
+        WaitFor::LoginChange {
+            harness: Harness::Claude
         }
     );
 }

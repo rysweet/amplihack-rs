@@ -526,6 +526,8 @@ mod issue_2911_weekly_limit_waits;
 mod issue_2952_codex_limit_texts;
 #[path = "issue_2967_other_logins.rs"]
 mod issue_2967_other_logins;
+#[path = "issue_3627_spend_limit_wait.rs"]
+mod issue_3627_spend_limit_wait;
 #[path = "issue_439_no_per_step_timeout.rs"]
 mod issue_439_no_per_step_timeout;
 #[path = "issue_507_routing_question_passthrough.rs"]

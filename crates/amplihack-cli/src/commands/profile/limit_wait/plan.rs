@@ -188,7 +188,7 @@ pub(crate) enum WaitFor {
         why: Waiting,
     },
     /// The login in `$HOME/.claude` changing (issue #2731): a spend limit
-    /// that states no reset. No reading reports an organisation's credit,
+    /// that states no reset, or none within five hours (issue #3627). No reading reports an organisation's credit,
     /// so such a wait is never ended by one ([`Plan::capacity_may_end`]).
     LoginChange {
         harness: Harness,
@@ -228,8 +228,8 @@ impl WaitFor {
 ///
 /// Every limit waits. A reset within five hours is a reset wait. A reset
 /// further away is a capacity wait that still ends at that reset, held to
-/// the limit's kind's window ([`held`]). A spend limit stating no reset
-/// waits for the login to change; Codex's credits, a message stating no
+/// the limit's kind's window ([`held`]). A spend limit waits for the login
+/// to change unless it states a reset within five hours; Codex's credits, a message stating no
 /// reset that parses and a reset already behind the clock each wait for
 /// capacity with no reset to end on. Each is named by its [`Waiting`].
 pub(crate) fn wait_for_message(message: Option<LimitMessage>, now: i64) -> WaitFor {
@@ -246,10 +246,19 @@ pub(crate) fn wait_for_message(message: Option<LimitMessage>, now: i64) -> WaitF
         // same organisation would either, so this waits for the login
         // itself to change (issue #2731).
         None if m.spend() => WaitFor::LoginChange { harness: m.harness },
+        // Issue #3627: a spend limit that states a reset more than five
+        // hours ahead, or one already behind the clock, belongs to the login
+        // the attempt started on. Other logins may still answer calls while
+        // their usage readings show 100%, so the step waits for that login
+        // to stop being live, as for a spend limit with no reset. It waits
+        // neither for the date in the message nor for a reading of room.
+        Some(r) if m.spend() && (r <= now || r > now.saturating_add(FIVE_HOURS)) => {
+            WaitFor::LoginChange { harness: m.harness }
+        }
         None if m.kind == LimitKind::Credits => capacity(Waiting::Credits),
         None => capacity(Waiting::NoReset),
-        // A spend-limit line that also says when the session or weekly
-        // window resets is waited out like any other: that window is what
+        // A spend-limit line that says the session window resets within
+        // five hours is waited out like any other: that window is what
         // stops work first.
         Some(r) if r > now.saturating_add(FIVE_HOURS) => WaitFor::Capacity {
             harness: m.harness,
