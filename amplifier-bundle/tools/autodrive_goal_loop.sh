@@ -170,6 +170,64 @@ bundle_whole() {
     goal_bundle_file "$BUNDLE_ROOT" "$f" >/dev/null 2>&1 || return 1
   done
 }
+# #3599: the harness the turns run on, from the closed set the launcher writes.
+case "${AMPLIHACK_AGENT_BINARY:-}" in claude|codex|copilot) HARNESS="$AMPLIHACK_AGENT_BINARY" ;; *) HARNESS="" ;; esac
+harness_account() { # the label of the harness's own home folder, or "default"; never a login
+  local v=""
+  case "$HARNESS" in codex) v="${CODEX_HOME:-}" ;; claude) v="${CLAUDE_CONFIG_DIR:-}" ;; copilot) v="${COPILOT_HOME:-}" ;; esac
+  [ -n "$v" ] && printf '%s' "${v%/}" | sed 's#.*/##' | goal_clean_line 100 || printf 'default'
+}
+# class_wait <class> <command> (#3599): a repeated pre-agent failure that no
+# answer from the owner changes waits for an event, not for the owner. The
+# event is the hidden `recipe guidance <command> --harness <harness>`, run
+# under `recipe guidance wait --`, so guidance and the owner's stop end the
+# wait too. With no known harness, or when that command fails, the wait is for
+# guidance alone. Nothing here sets a timer. The run's waiting.json gives the
+# class and the service (and, for a usage limit, the account label), and no
+# owner or question. Returns 0 for the next turn.
+class_wait() {
+  local class="$1" sub="$2" waiting="" account="" out="" wrc=1 event="" cexit=""
+  [ "$class" = usage_limit ] && [ -n "$HARNESS" ] && account="$(harness_account)"
+  case "${AMPLIHACK_RUN_DIR:-}" in
+    /*) [ -d "$AMPLIHACK_RUN_DIR" ] && [ ! -L "$AMPLIHACK_RUN_DIR" ] && waiting="${AMPLIHACK_RUN_DIR%/}/waiting.json" ;;
+  esac
+  if [ -n "$waiting" ]; then
+    jq -cn --arg r "${AMPLIHACK_RUN_ID:-}" --arg t "$GUIDE_TARGET" --arg c "$class" --arg h "$HARNESS" --arg a "$account" \
+      --arg n "$(printf '%03d' "$TURN")" --arg s "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+      '{kind:"waiting", class:$c, service:(if $h == "" then null else $h end), run_id:$r, target:$t, turn:$n, started_at:$s}
+       + (if $a == "" then {} else {account:$a} end)' \
+      | goal_atomic_write "$waiting" 2>/dev/null || waiting=""
+  fi
+  goal_run_log_line "goal loop turn $(printf '%03d' "$TURN"): the run waits under class ${class} for the ${HARNESS:-unknown} service, not for its owner"
+  if [ -n "$HARNESS" ]; then
+    out="$("$AMPLIHACK_BIN" recipe guidance wait "--since=$NEWEST" ${GUIDE_TARGET:+"$GUIDE_TARGET"} \
+      -- "$AMPLIHACK_BIN" recipe guidance "$sub" --harness "$HARNESS" 2>"$TD/class-wait.err")"; wrc=$?
+    printf '%s\n' "$out" > "$TD/class-wait.json"
+    event="$(printf '%s' "$out" | jq -r '.event // empty' 2>/dev/null)"; cexit="$(printf '%s' "$out" | jq -r '.exit // empty' 2>/dev/null)"
+    if [ "$wrc" -eq 0 ] && [ "$event" = command ] && [ "$cexit" != 0 ]; then
+      say "the ${class} wait could not watch for its event (exit ${cexit}: $(goal_clean_line 300 < "$TD/class-wait.err")); the run waits for guidance alone"
+      wrc=1
+    fi
+  fi
+  if [ "$wrc" -ne 0 ] && { [ -z "$HARNESS" ] || [ "$event" = command ]; }; then
+    out="$("$AMPLIHACK_BIN" recipe guidance wait "--since=$NEWEST" ${GUIDE_TARGET:+"$GUIDE_TARGET"} 2>>"$TD/class-wait.err")"; wrc=$?
+    printf '%s\n' "$out" >> "$TD/class-wait.json"
+  fi
+  [ -z "$waiting" ] || rm -f -- "$waiting"
+  passed_up "$wrc" "the ${class} wait after failed turn ${TURN}"
+  if [ "$wrc" -eq 0 ]; then say "the ${class} wait ended ($(printf '%s' "$out" | tail -n 1 | goal_clean_line 200)); the next turn reads the state"; return 0; fi
+  # No wake could be armed (3), or the wait failed: hand the run off, with the
+  # class and the service, and no decision asked of an owner.
+  { printf 'Turn %03d of the auto-drive goal loop failed twice before the agent started, under class %s, for the %s service%s.\n\n' \
+      "$TURN" "$class" "${HARNESS:-unknown}" "${account:+ (account ${account})}"
+    printf 'The run would wait for an event that ends this class, or for guidance, but that wait could not run here (exit %s: %s). The turn log is %s.\n' \
+      "$wrc" "$(goal_clean_line 300 < "$TD/class-wait.err")" "$TD/turn.log"
+  } | goal_neutralise | goal_atomic_write "$TD/end.md"
+  if goal_secret_screen "$TD/end.md"; then goal_call publish "$TD/end.md" >"$TD/publish.log" 2>&1 || say "WARNING: the hand-off comment could not be published; the text is in end.md"
+  else rm -f -- "$TD/end.md"; fi
+  end_run handoff "turn ${TURN} failed twice under class ${class} for the ${HARNESS:-unknown} service, and no wait for its event or for guidance could run (exit ${wrc})"
+  finish 0
+}
 failed_turn() {
   local rc="$1" summary judged=false limit=false lwait="" recovery=next-turn wrc err pre=false repeat=false nosteps=false marker_valid=false marker_sig=""
   local why="the next turn starts at once; its agent reads this failure and the turn log and decides"
@@ -204,6 +262,12 @@ failed_turn() {
   elif ! bundle_whole; then
     recovery=owner-wait
     why="the launch bundle no longer holds the turn recipe, the turn tool or the goal tool, so no turn can run until the owner restores it; the run waits for the owner's word"
+  elif [ "$repeat" = true ] && [ "$CHILD_FAILURE_CLASS" = service_connection ]; then
+    recovery=service-wait
+    why="the turn failed twice before the agent started because the ${HARNESS:-agent} model service could not be reached; the run waits until an agent step on that service in this work root makes a tool call, guidance arrives or the owner stops it"
+  elif [ "$repeat" = true ] && [ "$CHILD_FAILURE_CLASS" = usage_limit ]; then
+    recovery=usage-limit-wait
+    why="the turn failed twice before the agent started on the same usage limit; the run waits until the ${HARNESS:-agent} login changes, the limit's stated reset comes, guidance arrives or the owner stops it"
   elif [ "$repeat" = true ]; then
     recovery=owner-wait
     why="the turn failed before the agent started with the same structured failure class and detail as the previous turn; the owner wait is armed until guidance, a pull-request or worktree change, or the owner's stop"
@@ -224,6 +288,8 @@ failed_turn() {
     ended)
       if [ "$limit" = true ]; then end_run usage_limit "$why"; else end_run failed "the turn run failed (${summary}) and this was a --once turn"; fi
       finish 1 "$why" ;;
+    service-wait) class_wait service_connection harness-wait; return 0 ;;
+    usage-limit-wait) class_wait usage_limit limit-wait; return 0 ;;
   esac
   # owner-wait: an event, never a timer. Reuse the existing wait-owner action
   # for an unchanged pre-agent failure. Bundle loss keeps its older direct
