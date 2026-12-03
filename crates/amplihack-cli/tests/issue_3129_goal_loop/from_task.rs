@@ -175,6 +175,7 @@ fn assert_build_only(h: &Harness, out: &Output) {
     let loops = inputs(h);
     assert_eq!(loops.len(), 2, "{loops:?}");
     assert_eq!(loops[0]["goal"], "autodrive_build_goal.sh");
+    assert_eq!(loops[0]["no_merge"], "true");
     assert_eq!(loops[1]["goal"], "autodrive_pr_goal.sh");
 }
 
@@ -190,6 +191,7 @@ fn fresh_task_builds_and_merges_at_the_assessed_head() {
         .to_owned();
     assert!(h.merge_calls()[0].contains(&format!("--match-head-commit {head}")));
     assert_eq!(inputs(&h)[1]["no_merge"], "false");
+    assert_eq!(inputs(&h)[1]["dry_run"], "false");
 }
 
 #[test]

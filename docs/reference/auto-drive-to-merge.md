@@ -17,7 +17,7 @@ text and picks the next action. The loop's actions and records are specified in
 
 With a task and no pull request, the same run builds the change through
 `default-workflow`, opens a ready pull request and then drives it to merge
-under the owner's conditions. `default-workflow` remains build-only. The merge
+under the owner's conditions. `default-workflow` is build-only. The merge
 loop receives the operator's original task text and captured merge settings;
 the build's appended no-merge directive applies only to the build. An existing
 pull request proceeds directly to the merge loop.
@@ -27,12 +27,12 @@ pull request proceeds directly to the merge loop.
 - [Stages](#stages)
 - [Inputs](#inputs)
 - [Merge authority](#merge-authority)
-- [Agent decisions](#agent-decisions)
+- [What the agent decides](#what-the-agent-decides)
 - [Minor review findings](#minor-review-findings)
-- [Run endings](#run-endings)
+- [How a run ends](#how-a-run-ends)
 - [Crusty round fix evidence](#crusty-round-fix-evidence)
 - [Retired inputs](#retired-inputs)
-- [Commands](#commands)
+- [How to](#how-to)
 - [Related](#related)
 
 ## Stages
@@ -64,7 +64,7 @@ text and guidance cannot widen it. Guidance can narrow it, for example "do not
 merge". The merge action always passes `--match-head-commit` and an allowed
 merge method, and never rebases or force-pushes.
 
-## Agent decisions
+## What the agent decides
 
 Each turn the agent chooses one of: review the PR (a Crusty round), wait for an
 event, merge, hand off to a named owner, or report ready. Before it names the
@@ -88,7 +88,7 @@ install a host input.
   turn's agent reads the failure
   ([failures inside a turn](./autodrive-goal-loop.md#failures-inside-a-turn)).
 
-## Run endings
+## How a run ends
 
 | Ending | Report `stop_reason` |
 |--------|----------------------|
@@ -194,7 +194,7 @@ The `autodrive_budget_*` keys are accepted and ignored, so older launch commands
 keep working. The run prints one note that these inputs have no effect. See
 [Removed behaviour](./autodrive-goal-loop.md#removed-behaviour).
 
-## Commands
+## How to
 
 Build a task and drive its pull request to merge in one run. Run this from the
 checkout, or set `repo_path` to select one. Omit `pr_number`:
