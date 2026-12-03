@@ -1216,7 +1216,7 @@ value prints one warning and is ignored. See the
 **Config key:** [`agent.overflow_harnesses`](./user-config.md#agentoverflow_harnesses) in `config.toml`
 **Read by:** `amplihack claude -p` when it runs as a recipe agent step
 
-Lists the harnesses a recipe agent step may run on when its own harness
+The harnesses, in order, that a recipe agent step may run on when its own harness
 cannot run it: the step met a usage limit and no login of its harness has
 room, or its harness rejected the login. The step runs again from the start
 on the first listed harness that has an overflow adapter, is installed and is

@@ -753,7 +753,8 @@ fn attempts(
             // step to another login of its own harness, so it runs on an
             // overflow harness when one is listed and ready, and otherwise
             // fails as it always has.
-            let rejected = !overflow_spent
+            let rejected = overflow.is_some()
+                && !overflow_spent
                 && output.login_rejected()
                 && signals.received().is_none()
                 && !stdin.prompt_cut_short();

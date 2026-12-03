@@ -306,8 +306,8 @@ resolves to copilot, because it removes Claude's markers and replaces the tag.
 
 [Harness overflow](./usage-limit-waits.md#harness-overflow) runs a recipe
 agent step on another harness when its own harness cannot run it. It never
-does so for a harness that was chosen explicitly. The tag beside
-`AMPLIHACK_AGENT_BINARY` decides which values are choices:
+does so for a harness that was chosen explicitly. Whether a value is a
+choice depends on the tag beside `AMPLIHACK_AGENT_BINARY`:
 
 | What the step inherited | Explicit choice |
 |-------------------------|-----------------|

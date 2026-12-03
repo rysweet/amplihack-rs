@@ -807,6 +807,13 @@ jobs:
       - name: "Outside-in - Limit wait wakes only on room (issue #2857)"
         shell: bash
         run: AMPLIHACK_2857_QA_BIN="$(command -v amplihack)" bash tests/gadugi/run-issue-2857-wait-wakes-on-room-scenario.sh
+      # Issue #1621: a step whose own harness has no login with room, or
+      # rejects the login, runs on a configured overflow harness, and later
+      # steps return after a login change. Runs against the binary installed
+      # above, with a stub claude and a stub codex; no real account or network.
+      - name: "Outside-in - Harness overflow (issue #1621)"
+        shell: bash
+        run: AMPLIHACK_1621_QA_BIN="$(command -v amplihack)" bash tests/gadugi/run-issue-1621-harness-overflow-scenario.sh
       # Issue #2957: `amplihack update` looks releases up and downloads them
       # through a logged-in gh, keeps the checksum check, and reports a 403
       # with GitHub's message and the reset time. Stand-in gh; no network.

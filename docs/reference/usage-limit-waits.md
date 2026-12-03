@@ -628,7 +628,7 @@ A step runs on an overflow harness in two cases:
 | Case | When | `reason=` |
 |------|------|-----------|
 | No login with room | The step would start a capacity or login-change wait: the line before it would be `waiting_for_capacity`. | the `waiting_for_capacity` reason, such as `spend_limit` or `no_reset` |
-| Rejected login | The step failed with no limit message, and its output holds one of the not-logged-in phrases of the [profile command](./profile-command.md). | `login_rejected` |
+| Rejected login | The step failed with no limit message, and its output contains one of the not-logged-in phrases of the [profile command](./profile-command.md). | `login_rejected` |
 
 A reset wait within five hours does not overflow; the step waits for that
 reset. When the login changed to one with room while the step was failing,
@@ -687,7 +687,7 @@ overflow.
 ### Later steps of the run
 
 When a step leaves Claude, the supervisor writes the run's overflow state,
-`harness-overflow.json`, in the run folder. It holds what the Claude wait
+`harness-overflow.json`, in the run folder. It contains what the Claude wait
 would have waited for: its deadline, a digest of the login fingerprint (no
 login value), and when the step left. Each later step reads it once as it
 starts:
@@ -743,7 +743,7 @@ run folder:
 The run summary prints an `Agent harnesses:` section after `Model tiers:`,
 one line per record. It labels each line with its step id when the records
 and the steps that ran line up, as the tier section does, and by record
-number otherwise. The lines, the record and the state hold no harness
+number otherwise. The lines, the record and the state contain no harness
 output, login, host or path.
 
 ## Limits of this behaviour
