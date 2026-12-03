@@ -164,3 +164,5 @@ git -C "$WORK/task" diff --cached --name-only | grep -qx 'staged-stray.txt' \
   || fail 'staged-only scope failure discarded the staged file'
 
 echo 'PASS: checkpoint formats read-only and stages only captured paths'
+
+bash "${SCRIPT_DIR}/test-commit-message-files.sh"
