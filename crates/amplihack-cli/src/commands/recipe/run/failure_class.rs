@@ -43,8 +43,8 @@ use super::failure_evidence::{
     step_evidence, tail_lines, truncate_evidence,
 };
 use super::failure_markers::{
-    AGENT_API_MARKERS, ENVIRONMENTAL_MARKERS, REPO_SELECTION_MARKERS, STRUCTURAL_REFUSAL_MARKER,
-    TRANSIENT_MARKERS, WORK_MARKERS,
+    AGENT_API_MARKERS, AUTHENTICATION_MARKERS, ENVIRONMENTAL_MARKERS, REPO_SELECTION_MARKERS,
+    SERVICE_CONNECTION_MARKERS, STRUCTURAL_REFUSAL_MARKER, TRANSIENT_MARKERS, WORK_MARKERS,
 };
 use super::limit_patterns;
 use serde_json::{Value as JsonValue, json};
@@ -64,7 +64,7 @@ pub(crate) const FAILURE_CLASS_RESULT_KEY: &str = "failure_classification";
 /// What kind of failure this was.
 ///
 /// When evidence carries markers from more than one class, precedence is
-/// `Work` > `Environmental` > `UsageLimit` > `AgentApi` > `TransientTransport` > `Indeterminate`
+/// `Work` > `Environmental` > `UsageLimit` > `Authentication` > `ServiceConnection` > `AgentApi` > `TransientTransport` > `Indeterminate`
 /// (see `classify_failure_text`). A 404 that carries an environmental marker
 /// (`api error: 404`, `404 not found`, `not_found_error`, `model_not_found`)
 /// is therefore `Environmental` (#1421), never `AgentApi` (#1437).
@@ -105,7 +105,17 @@ pub(crate) enum FailureClass {
     /// declined to do the work, a call failed — so a loop is free to decide, on
     /// its own evidence, whether another round is worthwhile.
     AgentApi,
-    /// Nothing in the evidence identifies the failure. Treated as terminal —
+    /// The agent harness could not reach its model service (issue #3599), read
+    /// from the harness adapter's own fixed category. No answer from a person
+    /// changes it, and it ends when the service answers again. Not
+    /// mechanically retried: that would be a new retry against a service that
+    /// is down.
+    ServiceConnection,
+    /// The service rejected the harness's login (issue #3599), and the
+    /// account's own rate-limit reading does not show its limit reached. Only a
+    /// person can repair a login. Not mechanically retried.
+    Authentication,
+    /// Nothing in the evidence) identifies the failure. Treated as terminal —
     /// "we do not know" is not a licence to retry.
     Indeterminate,
 }
@@ -118,6 +128,8 @@ impl FailureClass {
             Self::Work => "work",
             Self::UsageLimit => "usage_limit",
             Self::AgentApi => "agent_api",
+            Self::ServiceConnection => "service_connection",
+            Self::Authentication => "authentication",
             Self::Indeterminate => "indeterminate",
         }
     }
@@ -283,8 +295,8 @@ impl FailureVerdict {
 
 /// Classify a blob of failure evidence. Pure: same text in, same verdict out.
 ///
-/// Precedence is `Work` > `Environmental` > `UsageLimit` > `AgentApi` >
-/// `TransientTransport`.
+/// Precedence is `Work` > `Environmental` > `UsageLimit` > `Authentication` >
+/// `ServiceConnection` > `AgentApi` > `TransientTransport`.
 /// Ambiguity therefore resolves toward NOT retrying, which is the cheap
 /// direction to be wrong in.
 pub(crate) fn classify_failure_text(text: &str) -> (FailureClass, Option<&'static str>) {
@@ -307,6 +319,14 @@ pub(crate) fn classify_failure_text(text: &str) -> (FailureClass, Option<&'stati
     // of it (#1390).
     if let Some(marker) = first_match(&haystack, &limit_patterns::all_markers()) {
         return (FailureClass::UsageLimit, Some(marker));
+    }
+    // Issue #3599: the harness adapter's own fixed categories. After the usage
+    // limit, so a limit named in the same evidence still wins.
+    if let Some(marker) = first_match(&haystack, AUTHENTICATION_MARKERS) {
+        return (FailureClass::Authentication, Some(marker));
+    }
+    if let Some(marker) = first_match(&haystack, SERVICE_CONNECTION_MARKERS) {
+        return (FailureClass::ServiceConnection, Some(marker));
     }
     // Before TRANSIENT_MARKERS: an agent-endpoint rejection is a stable answer,
     // not an overloaded one, and it must not be read as "retry in a moment"

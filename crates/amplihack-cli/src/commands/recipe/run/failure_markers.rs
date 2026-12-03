@@ -195,3 +195,20 @@ pub(super) const AGENT_API_MARKERS: &[&str] = &[
     "session not found",
     "conversation not found",
 ];
+
+/// The Codex adapter's fixed category when the harness could not reach its
+/// model service (issue #3599). The adapter of the pinned recipe runner
+/// replaces the harness's own stderr with one fixed category, so this is the
+/// harness's own error and never text an agent wrote. No marker is listed for
+/// Claude or Copilot: the runner passes their output through unchanged, and no
+/// fixed connection message of theirs is known. Their socket-level faults stay
+/// in [`TRANSIENT_MARKERS`].
+pub(super) const SERVICE_CONNECTION_MARKERS: &[&str] =
+    &["service connection failed; check connectivity and service availability"];
+
+/// The Codex adapter's fixed category when the service rejects the account's
+/// login (issue #3599). A spent account meets the same category, so the
+/// recipe runner reads the account's own rate-limit reading before it keeps
+/// this class (`auth_limit`).
+pub(super) const AUTHENTICATION_MARKERS: &[&str] =
+    &["authentication rejected; check codex login and credentials"];

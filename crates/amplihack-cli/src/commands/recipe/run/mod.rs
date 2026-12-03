@@ -1,6 +1,7 @@
 use super::*;
 use crate::commands::governor::{self, AdmitRequest, Denied, GovernorArgs};
 
+mod auth_limit;
 mod binary;
 /// Issues #964/#1903/#2814 — the named checkout's `core.bare`, before and after.
 mod checkout_bare;
