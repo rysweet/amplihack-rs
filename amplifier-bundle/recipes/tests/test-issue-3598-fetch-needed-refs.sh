@@ -216,6 +216,53 @@ for pr in 41 42; do
     done
 done
 
+# A failed PR refresh keeps recovery available, but reports the actual status,
+# sanitised diagnostics and the stale commit used by either recipe.
+mkdir "$WORK/failed-pr-bin"
+cat > "$WORK/failed-pr-bin/git" <<'SH'
+#!/usr/bin/env bash
+if [[ "$1" == fetch && "${*: -1}" == +refs/pull/41/head:refs/amplihack/pull/41/head ]]; then
+    printf 'fatal: unable to access https://fixture-user:fixture-password@example.invalid/repo?token=fixture-query-secret: connection refused\n' >&2
+    printf 'ghp_fixtureSecret1234567890\nAuthorization: Bearer fixture-bearer-secret\n' >&2
+    printf 'control:\001hidden\rnext\n' >&2
+    exit 73
+fi
+exec "$FETCH_REAL_GIT" "$@"
+SH
+chmod +x "$WORK/failed-pr-bin/git"
+FETCH_REAL_GIT="$(command -v git)"
+export FETCH_REAL_GIT
+for recipe in main consensus; do
+    recipe_fixture "pr-cached-failure-$recipe" main
+    # Cache the old PR head, then advance the remote so recovery is truly stale.
+    git --git-dir="$WORK/remote.git" update-ref refs/pull/41/head "$TIP"
+    (cd "$REPO" && bash "$TOOLS/workflow_pr_branch.sh" fetch work 41 '') \
+        > "$WORK/refresh-ref" 2> "$WORK/refresh.log"
+    [[ "$(cat "$WORK/refresh-ref")" == refs/amplihack/pull/41/head ]]
+    grep -F 'fetch_status=0 cached_ref=false' "$WORK/refresh.log" >/dev/null
+    git --git-dir="$WORK/remote.git" update-ref refs/pull/41/head "$FORK_TIP"
+    if [[ "$recipe" == main ]]; then
+        PATH="$WORK/failed-pr-bin:$WORK/pr-bin:$PATH" run_worktree '' '' 'selective fetch' 41 2> "$WORK/refresh.log"
+    else
+        PATH="$WORK/failed-pr-bin:$WORK/pr-bin:$PATH" run_consensus '' '' 41 2> "$WORK/refresh.log"
+    fi
+    [[ "$(git -C "$TREE" rev-parse HEAD)" == "$TIP" ]]
+    [[ "$(git -C "$REPO" rev-parse refs/amplihack/pull/41/head)" == "$TIP" ]]
+    grep -F "fetch_status=73 cached_ref=true cached_head=$TIP" "$WORK/refresh.log" >/dev/null
+    grep -F 'continuing with local refs for recovery' "$WORK/refresh.log" >/dev/null
+    grep -F 'https://REDACTED@example.invalid/repo?token=REDACTED' "$WORK/refresh.log" >/dev/null
+    grep -F 'connection refused' "$WORK/refresh.log" >/dev/null
+    grep -F 'control:hidden next' "$WORK/refresh.log" >/dev/null
+    if grep -E 'fixture-(user|password|query-secret|bearer-secret)|ghp_fixtureSecret' "$WORK/refresh.log"; then exit 1; fi
+done
+# Without a cached PR ref, report its absence and still leave recovery to callers.
+fixture pr-uncached-failure main
+(cd "$REPO" && PATH="$WORK/failed-pr-bin:$PATH" bash "$TOOLS/workflow_pr_branch.sh" fetch work 41 '') \
+    > "$WORK/refresh-ref" 2> "$WORK/refresh.log"
+[[ "$(cat "$WORK/refresh-ref")" == refs/amplihack/pull/41/head ]]
+grep -F 'fetch_status=73 cached_ref=false cached_head=unavailable' "$WORK/refresh.log" >/dev/null
+git --git-dir="$WORK/remote.git" update-ref refs/pull/41/head "$TIP"
+
 # A fork head named exactly like the selected default base must not move that
 # base, including when observed through another linked worktree's shared refs.
 git -C "$WORK/source" push -q "$WORK/fork.git" "$FORK_TIP:refs/heads/main"

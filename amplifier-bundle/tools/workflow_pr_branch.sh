@@ -13,8 +13,11 @@
 # Fetch mode preserves existing_branch precedence. Branch heads go into
 # refs/remotes/origin/<branch>; pull heads go into refs/amplihack/pull/<N>/head
 # so a fork's same-named head never changes the base shared by linked worktrees.
-# Fetch failures leave cached refs available, as in the recipes' recovery path.
-# exit 0 : resolved.
+# Fetch mode reports the actual fetch status and sanitised diagnostics on
+# stderr, including whether it returns a cached head (and its commit ID).
+# Fetch failures leave cached refs available, as in the recipes' recovery path;
+# exit zero in fetch mode means the ref was selected, not that it was refreshed.
+# exit 0 : resolved or fetch attempted (recovery remains available).
 # exit 1 : invalid arguments or branch, <pr_number> is not a positive integer,
 #          `gh` is not on PATH, or gh returned no branch name. Reason on stderr.
 #
@@ -40,7 +43,33 @@ if [ "${1:-}" = fetch ]; then
         fi
         head_ref="refs/pull/$pr/head"; target_ref="refs/amplihack/pull/$pr/head"
     fi
-    git fetch --no-tags --refmap= origin "+${head_ref}:${target_ref}" >&2 2>/dev/null || true
+    fetch_status=0
+    fetch_output="$(git fetch --no-tags --refmap= origin "+${head_ref}:${target_ref}" 2>&1)" || fetch_status=$?
+    if [ "$fetch_status" -eq 0 ]; then
+        printf 'INFO: head refresh: fetch_status=0 cached_ref=false target_ref=%s\n' "$target_ref" >&2
+    else
+        cached_ref=false; cached_head=unavailable
+        if cached_head="$(git rev-parse --verify --quiet "${target_ref}^{commit}")"; then
+            cached_ref=true
+        else
+            cached_head=unavailable
+        fi
+        printf 'WARNING: head refresh failed: fetch_status=%s cached_ref=%s cached_head=%s target_ref=%s; continuing with local refs for recovery.\n' \
+            "$fetch_status" "$cached_ref" "$cached_head" "$target_ref" >&2
+    fi
+    # Redact before truncating: cutting a credential first could hide its
+    # identifying prefix. Flatten controls so diagnostics cannot forge log lines.
+    diagnostics="$(
+        set -o pipefail
+        printf '%s' "$fetch_output" | LC_ALL=C tr '\r\t' '  ' | LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed -E \
+            -e 's#([A-Za-z][A-Za-z0-9+.-]*://)[^@/[:space:]]+@#\1REDACTED@#g' \
+            -e 's#(gh[pousr]_|github_pat_)[A-Za-z0-9_]+#REDACTED_TOKEN#g' \
+            -e 's#([Aa]uthorization:).*#\1 REDACTED#' \
+            -e 's#([Bb]earer[[:space:]]+)[^[:space:]]+#\1REDACTED#g' \
+            -e 's#([?&]([Tt][Oo][Kk][Ee][Nn]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Ss][Ii][Gg])=)[^&[:space:]]+#\1REDACTED#g' \
+            | tr '\n' ' ' | cut -c 1-2000
+    )" || diagnostics='(diagnostics could not be sanitised)'
+    [ -z "$diagnostics" ] || printf 'git fetch diagnostics: %s\n' "$diagnostics" >&2
     printf '%s\n' "$target_ref"
     exit 0
 fi
