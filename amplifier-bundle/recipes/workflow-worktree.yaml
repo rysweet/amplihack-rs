@@ -72,7 +72,7 @@ steps:
       # leaked by prior FAILED runs so a re-run converges instead of colliding. Never
       # aborts setup. Swept at the MAIN repo, where they now all live (#1134).
       if [ -f "$SWEEP_HELPER" ]; then
-        ( [ -z "${RECIPE_VAR_base_branch:-}" ] || export AMPLIHACK_WORKTREE_BASE_REF="origin/${RECIPE_VAR_base_branch}"; bash "$SWEEP_HELPER" sweep "$MAIN_REPO_PATH" >&2 ) || true
+        ( [ -z "${RECIPE_VAR_base_branch:-}" ] || AMPLIHACK_WORKTREE_BASE_REF="origin/${RECIPE_VAR_base_branch}"; export AMPLIHACK_WORKTREE_BASE_REF; bash "$SWEEP_HELPER" sweep "$MAIN_REPO_PATH" >&2 ) || true
       fi
 
       echo "=== Step 4: Creating Worktree and Branch ===" >&2
