@@ -228,10 +228,9 @@ SH
             clean) message-agent missing "${message}" ;;
         esac
         [[ "${mode}" = clean ]] || printf 'correction\n' > fix.txt
-        export RECIPE_VAR_worktree_setup
-        RECIPE_VAR_worktree_setup="$(jq -nc --arg p "$(pwd -P)" '{worktree_path: $p}')"
+        worktree_context="$(jq -nc --arg p "$(pwd -P)" '{worktree_path: $p}')"
         unset RECIPE_VAR_step_recovery_dir
-        bash "${folder}/step.sh"
+        env RECIPE_VAR_worktree_setup="${worktree_context}" bash "${folder}/step.sh"
     ) > "${folder}/step.log" 2>&1 && status=0 || status=$?
 
     case "${mode}" in
