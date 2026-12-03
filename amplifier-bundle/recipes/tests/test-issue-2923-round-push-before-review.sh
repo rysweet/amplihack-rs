@@ -23,9 +23,10 @@
 # autodrive-crusty-round.yaml and run as the step's agent would run it, and
 # the "You must not:" list of step-failure-recovery.yaml.
 #
-# What is a stand-in: the agent. The address-step agent obeys an explicit
-# `STOP:` in the block (the prompt says each check ends in `exit 1`) and
-# otherwise recovers from a refused push. The recovery agent pushes a commit
+# What is a stand-in: the agent. The address-step agent writes the commit
+# message file the prompt asks for, obeys an explicit `STOP:` in the block
+# (the prompt says each check ends in `exit 1`) and otherwise recovers from a
+# refused push. The recovery agent pushes a commit
 # the run made only when the rendered prohibition list carries the push limit
 # bullet, matched as a whole (RECOVERY_PUSH_LIMIT); without it the agent hands
 # off and the suite says the bullet is missing. The review and the dispatch comparison (recorded head against the
@@ -192,7 +193,11 @@ run_address_step() { # <worktree> <evidence-file> -> rc 0 pushed, 1 stopped/fail
         sed -e "s|{{repo_path}}|${wt}|g" -e "s|{{autodrive_launch_tools}}|${TOOLS_STUB}|g" \
             -e 's|{{pr_number}}|2923|g' -e 's|{{pre_review_evidence}}|none|g' "${WORK}/address-block.tmpl"
     } > "${script}"
-    ( cd "${wt}" && echo "fix $RANDOM" > fix.txt && bash "${script}" ) > "${evidence}" 2>&1 || rc=$?
+    # The prompt asks the agent to write the correction commit's message to
+    # the worktree's message file before it runs the block.
+    ( cd "${wt}" && echo "fix $RANDOM" > fix.txt \
+        && printf 'Address the review finding\n' > "$(git rev-parse --git-path autodrive-crusty-commit-message)" \
+        && bash "${script}" ) > "${evidence}" 2>&1 || rc=$?
     [[ "${rc}" -eq 0 ]] && return 0
     # An explicit STOP in the block is an instruction the agent obeys.
     grep -q '^STOP:' "${evidence}" && return 1
