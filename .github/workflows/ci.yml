@@ -360,6 +360,11 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: bash amplifier-bundle/recipes/tests/test-issue-2061-sweep-no-push.sh
+      - name: "Recipes: fetch only the selected base and working refs (issue #3598)"
+        shell: bash
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: bash amplifier-bundle/recipes/tests/test-issue-3598-fetch-needed-refs.sh
       - name: Recipes — worktree setup never pushes or runs pre-push hooks (issue #1930)
         shell: bash
         env:

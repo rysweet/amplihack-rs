@@ -231,7 +231,7 @@ echo "workflow_fetch_origin.sh"
 FETCHER="${REPO_ROOT}/amplifier-bundle/tools/workflow_fetch_origin.sh"
 NO_REMOTE="$WORK/no-remote"
 new_repo "$NO_REMOTE"
-out="$(cd "$NO_REMOTE" && bash "$FETCHER" 2>&1)"; rc=$?
+out="$(cd "$NO_REMOTE" && bash "$FETCHER" main 2>&1)"; rc=$?
 check F1 "a fetch that keeps failing retries three times and still exits 0" \
     bash -c '[[ "$1" = 0 ]] && [[ "$2" = *"retrying (2/3)"* ]] && [[ "$2" = *"after 3 attempts"* ]]' _ "$rc" "$out"
 git clone -q "$MAIN" "$WORK/cloned"

@@ -119,6 +119,13 @@ steps:
       [ -n "$WORKTREE_DIR" ] || WORKTREE_DIR="$(cd "$(git rev-parse --git-common-dir)/.." && pwd -P)/worktrees"
       EXISTING_BRANCH="${EXISTING_BRANCH:-}"
       PR_NUMBER="${PR_NUMBER:-}"
+      # Fetch before branch reuse as well as new worktree creation.
+      # This caller retains its main, master, develop fallback order.
+      if [ -f "$TOOLS_DIR/workflow_fetch_origin.sh" ]; then
+        bash "$TOOLS_DIR/workflow_fetch_origin.sh" "${RECIPE_VAR_base_branch:-}" "" "main master develop"
+      else
+        echo "WARNING: workflow_fetch_origin.sh not found; continuing with local refs." >&2
+      fi
       if [ -n "$EXISTING_BRANCH" ] || [ -n "$PR_NUMBER" ]; then
         if [ -n "$EXISTING_BRANCH" ] && [ -n "$PR_NUMBER" ]; then
           echo "WARNING: both 'existing_branch' and 'pr_number' set — using existing_branch ('$EXISTING_BRANCH'), ignoring pr_number ('$PR_NUMBER')." >&2
@@ -147,7 +154,9 @@ steps:
           exit 1
         fi
         echo "INFO: Targeting existing branch '$BRANCH_NAME' (issue #342 path)." >&2
-        git fetch origin "+refs/heads/${BRANCH_NAME}:refs/remotes/origin/${BRANCH_NAME}" >&2 2>/dev/null || true
+        # Pull refs select fork heads even when origin has a same-named branch.
+        HEAD_REF="refs/heads/$BRANCH_NAME"; [ -n "$EXISTING_BRANCH" ] || HEAD_REF="refs/pull/$PR_NUMBER/head"
+        git fetch --no-tags origin "+${HEAD_REF}:refs/remotes/origin/${BRANCH_NAME}" >&2 2>/dev/null || true
         WORKTREE_PATH="$WORKTREE_DIR/$BRANCH_NAME"
         EXISTING_WT="$(git worktree list --porcelain | awk -v b="refs/heads/$BRANCH_NAME" '
           $1=="worktree" { wt=$2 }
@@ -195,16 +204,16 @@ steps:
         exit 0
       fi
 
-      # --- #858: remote-only base-ref resolution (NO caller-HEAD fallback) ---
-      # A recipe task worktree must ALWAYS branch off a freshly-fetched remote
-      # base ref, never the caller checkout's (possibly dirty, non-main) HEAD.
-      # The old BASE_REF="HEAD" bootstrap fallback baked the caller's unrelated
-      # local commits + uncommitted tree into the task branch, tangling
-      # concurrent recipes. We now fetch origin and resolve a remote base ref;
-      # if none resolves we FAIL CLOSED and visibly rather than inherit caller
-      # state. Mirrors workflow-worktree.yaml step-04-setup-worktree.
+      # Resolve a fetched remote base without using the caller's HEAD (#858).
       resolve_base_ref() {
         local candidate
+
+        if [ -n "${RECIPE_VAR_base_branch:-}" ]; then
+          candidate="origin/$RECIPE_VAR_base_branch"
+          git rev-parse --verify --quiet "${candidate}^{commit}" >/dev/null || return 1
+          printf '%s\n' "$candidate"
+          return 0
+        fi
 
         candidate="$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null || true)"
         if [ -n "$candidate" ] && git rev-parse --verify --quiet "${candidate}^{commit}" >/dev/null; then
@@ -234,12 +243,6 @@ steps:
         echo "ERROR: no 'origin' remote configured — refusing to create a task worktree off the caller's HEAD (issue #858)." >&2
         echo "ERROR: a recipe task worktree must branch off a fetched remote base ref, never the caller checkout." >&2
         exit 1
-      fi
-      # Fetch with retries (tools/workflow_fetch_origin.sh); one plain fetch without it.
-      if [ -f "$TOOLS_DIR/workflow_fetch_origin.sh" ]; then
-        bash "$TOOLS_DIR/workflow_fetch_origin.sh"
-      else
-        git fetch origin --no-tags >&2 || echo "WARNING: git fetch origin failed; continuing with local refs." >&2
       fi
       if ! BASE_REF="$(resolve_base_ref)"; then
         echo "ERROR: could not resolve a remote base ref — refusing to fall back to caller HEAD (issue #858)." >&2

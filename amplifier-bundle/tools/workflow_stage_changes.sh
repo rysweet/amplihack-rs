@@ -182,7 +182,8 @@ unstage_root_run_reports_here() {
 # branch's published history and, on a conflict, leaves HEAD detached, which
 # every later step and push-failure-recovery treat as unsafe.
 #
-# Runs `git pull --no-rebase --ff --no-edit` once. --no-rebase overrides
+# Fetches only the configured upstream branch and merges it once.
+# Runs `git pull --no-tags --no-rebase --ff --no-edit REMOTE REF`. --no-rebase overrides
 # pull.rebase and --ff overrides pull.ff=only, which some gits apply to a
 # diverged branch even with --no-rebase, so the result is a fast-forward or a
 # merge commit whatever the user's configuration. merge.autoStash keeps the one
@@ -204,9 +205,12 @@ unstage_root_run_reports_here() {
 # caller shows it; the function writes nothing of its own unless the abort
 # itself fails. Returns the pull's exit status.
 workflow_pull_merge() {
-  local rc=0 merging_before=false
+  local rc=0 merging_before=false branch remote ref
+  branch="$(git "$@" symbolic-ref -q --short HEAD || true)"
+  remote="$(git "$@" config --get "branch.$branch.remote" || true)"
+  ref="$(git "$@" config --get "branch.$branch.merge" || true)"
   git "$@" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 && merging_before=true
-  git -c merge.autoStash=true "$@" pull --no-rebase --ff --no-edit >&2 || rc=$?
+  git -c merge.autoStash=true "$@" pull --no-tags --no-rebase --ff --no-edit "$remote" "$ref" >&2 || rc=$?
   if [ "$rc" -ne 0 ] && [ "$merging_before" = false ] \
     && git "$@" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1; then
     git "$@" merge --abort >&2 \

@@ -36,7 +36,7 @@
 #              empty value), or all bounded retries (<=5) were exhausted
 #              without finding a provably-free name.
 #
-# NON-DESTRUCTIVE INVARIANT (hard): this helper only READS git state. It
+# NON-DESTRUCTIVE INVARIANT (hard): this helper reads local and remote Git state. It
 #   performs no branch deletion, no worktree removal, no hard reset, no forced
 #   checkout, no force/delete push, and no filesystem removal. Status probes on
 #   another run's worktree use --no-optional-locks so they never take its
@@ -127,6 +127,13 @@ name_is_free() {
   if branch_is_checked_out_anywhere "$branch"; then
     return 1
   fi
+  local remote_status=0
+  git ls-remote --exit-code --heads origin "refs/heads/$branch" >/dev/null 2>&1 || remote_status=$?
+  case "$remote_status" in
+    0) return 1 ;;
+    2) ;;
+    *) log "WARNING: remote branch lookup failed; continuing with local branch state." ;;
+  esac
   return 0
 }
 

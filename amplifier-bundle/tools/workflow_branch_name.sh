@@ -125,6 +125,13 @@ decide() {
   printf '%s' "$ref"
   git -C "$repo" rev-parse --verify --quiet "refs/heads/$ref" >/dev/null 2>&1 && exit 0
   git -C "$repo" rev-parse --verify --quiet "refs/remotes/origin/$ref" >/dev/null 2>&1 && exit 0
+  local remote_status=0
+  git -C "$repo" ls-remote --exit-code --heads origin "refs/heads/$ref" >/dev/null 2>&1 || remote_status=$?
+  case "$remote_status" in
+    0) exit 0 ;;
+    2) ;;
+    *) echo "WARNING: remote branch lookup failed; continuing with local branch state." >&2 ;;
+  esac
   exit 10
 }
 

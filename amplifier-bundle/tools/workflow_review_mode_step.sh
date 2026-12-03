@@ -51,6 +51,12 @@ case "$LIMIT" in '' | *[!0-9]*) LIMIT=200 ;; esac
 
 BASE="${RECIPE_VAR_base_branch:-}"
 [ -n "$BASE" ] || BASE="origin/main"
+if ! git rev-parse --verify --quiet "${BASE}^{commit}" >/dev/null; then
+  # A sparse checkout may lack the review base. Preserve a valid local base;
+  # otherwise fetch only the selected branch before measuring its diff.
+  bash "$(dirname "${BASH_SOURCE[0]}")/workflow_fetch_origin.sh" "${BASE#origin/}" || true
+  BASE="origin/${BASE#origin/}"
+fi
 MB="$(git merge-base HEAD "$BASE" 2>/dev/null || true)"
 [ -n "$MB" ] || decide false "no merge base against $BASE"
 
