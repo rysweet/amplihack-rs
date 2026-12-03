@@ -294,13 +294,30 @@ git -C "$REPO" switch -q -c work origin/work
 PATH="$WORK/pr-bin:$PATH" run_worktree '' '' 'selective fetch' 41
 ALIAS_TREE="$TREE"
 [[ "$TREE" != "$REPO" && "$(git -C "$TREE" rev-parse HEAD)" == "$TIP" ]]
+ALIAS_BRANCH="$(git -C "$TREE" branch --show-current)"
+[[ "$(bash "$TOOLS/workflow_remote_branch.sh" "$TREE")" == work ]]
+# Reusing an alias from before destination metadata existed repairs it too.
+git -C "$REPO" config --local --unset "branch.$ALIAS_BRANCH.amplihack-publish-branch"
 for pr in 42 42; do
     PATH="$WORK/pr-bin:$PATH" run_worktree '' '' 'selective fetch' "$pr"
     [[ "$TREE" == "$ALIAS_TREE" && "$(git -C "$TREE" rev-parse HEAD)" == "$FORK_TIP" ]]
     [[ "$(git -C "$REPO" rev-parse origin/work)" == "$TIP" ]]
     if git -C "$TREE" rev-parse --verify '@{upstream}' >/dev/null 2>&1; then exit 1; fi
+    [[ "$(git -C "$TREE" config --local --get "branch.$ALIAS_BRANCH.amplihack-publish-branch")" == work ]]
+    [[ "$(bash "$TOOLS/workflow_remote_branch.sh" "$TREE")" == work ]]
     refs_equal $'HEAD\nmain\nwork'
 done
+PR_ALIAS_REPO="$REPO"
+PR_ALIAS_SETUP="$(cat "$WORK/result.json")"
+# Metadata must name the alias prefix and cannot override another upstream.
+git -C "$REPO" config --local "branch.$ALIAS_BRANCH.amplihack-publish-branch" other
+[[ "$(bash "$TOOLS/workflow_remote_branch.sh" "$TREE")" == "$ALIAS_BRANCH" ]]
+git -C "$REPO" config --local "branch.$ALIAS_BRANCH.amplihack-publish-branch" work
+git -C "$REPO" config "branch.$ALIAS_BRANCH.remote" upstream
+git -C "$REPO" config "branch.$ALIAS_BRANCH.merge" refs/heads/work
+[[ "$(bash "$TOOLS/workflow_remote_branch.sh" "$TREE")" == "$ALIAS_BRANCH" ]]
+git -C "$REPO" config --unset "branch.$ALIAS_BRANCH.remote"
+git -C "$REPO" config --unset "branch.$ALIAS_BRANCH.merge"
 
 # A remote-only directive selects continuation without a preparatory fetch.
 git -C "$WORK/source" push -q origin "$TIP:refs/heads/feat/remote-only"
@@ -368,12 +385,15 @@ printf 'push\n' >> "${FETCH_HOOK_LOG:?}"
 SH
 chmod +x "$REPO/.git/hooks/pre-push"
 export FETCH_HOOK_LOG="$WORK/push-hooks"
-publish() {
+run_publish() {
     (cd "$TREE" && env PATH="$WORK/pr-bin:$PATH" REPO_PATH="$REPO" \
         RECIPE_VAR_worktree_setup="$SETUP" RECIPE_VAR_task_description='selective publication' \
         TASK_DESCRIPTION='selective publication' ISSUE_NUMBER='' REMOTE_HOST_TYPE=other \
         bash "$WORK/publish.sh") > "$WORK/publish.json" || return $?
     jq -e '.pushed == "true"' "$WORK/publish.json" >/dev/null
+}
+publish() {
+    run_publish || return $?
     [[ "$(git --git-dir="$WORK/remote.git" rev-parse refs/heads/publication)" == "$(git -C "$TREE" rev-parse HEAD)" ]]
     refs_equal $'main\npublication'
 }
@@ -548,4 +568,46 @@ git -C "$REPO" update-ref refs/remotes/origin/unrelated "$BASE"
 fetch main work
 [[ "$(git -C "$REPO" rev-parse origin/unrelated)" == "$BASE" ]]
 refs_equal $'main\nunrelated\nwork'
+
+# Complete the PR alias path through the real commit/push step and PR lookup.
+# The pull ref remains isolated until publication, which updates work, never
+# work--wt-N, even under push.default=current. Hooks must still run.
+REPO="$PR_ALIAS_REPO" TREE="$ALIAS_TREE" SETUP="$PR_ALIAS_SETUP"
+git -C "$REPO" config push.default current
+cat > "$REPO/.git/hooks/pre-push" <<'SH'
+#!/usr/bin/env bash
+printf 'alias-push\n' >> "${FETCH_HOOK_LOG:?}"
+SH
+chmod +x "$REPO/.git/hooks/pre-push"
+if git -C "$TREE" rev-parse --verify '@{upstream}' >/dev/null 2>&1; then exit 1; fi
+[[ "$(git -C "$REPO" rev-parse origin/work)" == "$TIP" ]]
+printf 'published alias work\n' > "$TREE/alias-change"
+run_publish
+ALIAS_PUBLISHED_HEAD="$(git -C "$TREE" rev-parse HEAD)"
+[[ "$(git --git-dir="$WORK/remote.git" rev-parse refs/heads/work)" == "$ALIAS_PUBLISHED_HEAD" ]]
+[[ "$(git -C "$TREE" rev-parse --abbrev-ref '@{upstream}')" == origin/work ]]
+[[ "$(bash "$TOOLS/workflow_remote_branch.sh" "$TREE")" == work ]]
+[[ "$(git -C "$REPO" rev-parse refs/amplihack/pull/42/head)" == "$FORK_TIP" ]]
+[[ "$(tail -1 "$FETCH_HOOK_LOG")" == alias-push ]]
+if git --git-dir="$WORK/remote.git" show-ref --verify --quiet "refs/heads/$ALIAS_BRANCH"; then exit 1; fi
+refs_equal $'HEAD\nmain\nwork'
+mkdir "$WORK/alias-publish-bin"
+cat > "$WORK/alias-publish-bin/gh" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$ALIAS_PR_CALLS"
+[[ "$1 $2" == 'pr list' && " $* " == *' --head work '* ]] || exit 1
+jq -nc --arg oid "$ALIAS_PUBLISHED_HEAD" '[{number:42,url:"https://github.com/owner/repo/pull/42",
+  state:"OPEN",headRefName:"work",headRefOid:$oid,baseRefName:"main",
+  headRepositoryOwner:{login:"owner"},headRepository:{name:"repo"},isCrossRepository:false}]'
+SH
+chmod +x "$WORK/alias-publish-bin/gh"
+git -C "$REPO" remote set-url origin https://github.com/owner/repo.git
+git -C "$REPO" config "url.$WORK/remote.git.insteadOf" https://github.com/owner/repo.git
+(cd "$TREE" && env PATH="$WORK/alias-publish-bin:$WORK/base-bin:$PATH" \
+    ALIAS_PUBLISHED_HEAD="$ALIAS_PUBLISHED_HEAD" ALIAS_PR_CALLS="$WORK/alias-pr-calls" \
+    REMOTE_HOST_TYPE=github ISSUE_NUMBER='' RECIPE_VAR_base_branch=main \
+    bash "$TOOLS/workflow_publish_pr.sh") > "$WORK/alias-pr.json"
+jq -e '.pr_number == "42" and .state == "existing-open-pr" and .terminal_status == "success"' "$WORK/alias-pr.json" >/dev/null
+grep -F -- '--head work ' "$WORK/alias-pr-calls" >/dev/null
+if grep -F -- "$ALIAS_BRANCH" "$WORK/alias-pr-calls"; then exit 1; fi
 printf 'Selective fetch fixtures passed.\n'

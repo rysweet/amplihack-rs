@@ -226,11 +226,9 @@ steps:
           [ "$ALIAS_RC" -eq 0 ] && [ "${LOCAL_BRANCH#"$BRANCH_NAME--wt-"}" != "$LOCAL_BRANCH" ] && git check-ref-format --branch "$LOCAL_BRANCH" >/dev/null 2>&1 \
             || { echo "ERROR: cannot set up an alias worktree for '$BRANCH_NAME' (planner exit $ALIAS_RC; issue #1762)." >&2; exit 1; }
           WORKTREE_PATH="${MAIN_REPO_PATH}/worktrees/${LOCAL_BRANCH}"
-          # Reuse (workflow_alias_reuse.sh): only an alias checked out at its path (else another run is creating it), clean, with nothing beyond TARGET_REF, then fast-forwarded to it. A create is `worktree add -b`, so a concurrent create fails and removes nothing (#1762).
-          if git show-ref --verify --quiet "refs/heads/$LOCAL_BRANCH"; then bash "$TOOLS_DIR/workflow_alias_reuse.sh" "$WORKTREE_PATH" "$LOCAL_BRANCH" "$BRANCH_NAME" "$TARGET_REF" || { [ -f "$TOOLS_DIR/workflow_alias_reuse.sh" ] || echo "ERROR: $TOOLS_DIR/workflow_alias_reuse.sh not found; cannot check alias '$LOCAL_BRANCH' before reusing it (issue #1762)." >&2; exit 1; }
-          elif [ -f "$ROOT_HELPER" ] && ! bash "$ROOT_HELPER" assert-not-nested "$WORKTREE_PATH" "$MAIN_REPO_PATH"; then exit 1
-          elif [ -n "$EXISTING_BRANCH" ]; then git worktree add --track -b "$LOCAL_BRANCH" -- "$WORKTREE_PATH" "$TARGET_REF" >&2
-          else git worktree add --no-track -b "$LOCAL_BRANCH" -- "$WORKTREE_PATH" "$TARGET_REF" >&2; fi
+          # Create or safely reuse the alias, preserving its publication destination
+          # without tracking an unrelated origin branch for an isolated pull head.
+          bash "$TOOLS_DIR/workflow_alias_setup.sh" "$WORKTREE_PATH" "$LOCAL_BRANCH" "$BRANCH_NAME" "$TARGET_REF" "$MAIN_REPO_PATH" || exit 1
         fi
 
         CREATED=false  # the branch pre-existed (its worktree may still be new)
