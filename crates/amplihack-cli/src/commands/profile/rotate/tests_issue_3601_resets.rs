@@ -98,3 +98,94 @@ fn off_blocked_credit_without_another_credit_a_passed_reset_recovers_plan_capaci
     assert_eq!(tag(&f).as_deref(), Some("out"), "{log}");
     assert_live_block(&f);
 }
+
+#[test]
+fn a_failed_live_probe_rereads_a_passed_reset_before_alerting_without_credit() {
+    for (fresh, recovered) in [
+        (roomy(), true),
+        (Probed::failed(), false),
+        (still_full(), false),
+    ] {
+        let f = issue_fleet(&[]);
+        READS.with(|r| r.borrow_mut().clear());
+        FRESH.with(|g| *g.borrow_mut() = vec![("p6".to_string(), fresh)]);
+        let out = run_tuned(
+            &f,
+            settings(),
+            Probed::failed(),
+            &exhausted_table(passed()),
+            &[],
+            Mode::Watch,
+            &|ctx| {
+                ctx.scan = occupied_credit;
+                ctx.reread = Some(reader);
+                ctx.failed_live = 2;
+            },
+        );
+        let log = f.log();
+        assert_eq!(reads(), vec!["p6".to_string()], "{log}");
+        assert_eq!(
+            out,
+            if recovered {
+                CycleOutcome::Swapped
+            } else {
+                CycleOutcome::Alerted
+            },
+            "{log}"
+        );
+        assert!(f.live_is(if recovered { "p6" } else { "work" }), "{log}");
+        assert_ne!(tag(&f).as_deref(), Some("in"), "{log}");
+    }
+}
+
+#[test]
+fn recovering_a_passed_reset_does_not_bypass_failed_live_probe_damping() {
+    let f = issue_fleet(&[]);
+    READS.with(|r| r.borrow_mut().clear());
+    FRESH.with(|g| *g.borrow_mut() = vec![("p6".to_string(), roomy())]);
+    let out = run_tuned(
+        &f,
+        settings(),
+        Probed::failed(),
+        &exhausted_table(passed()),
+        &[],
+        Mode::Watch,
+        &|ctx| {
+            ctx.scan = occupied_credit;
+            ctx.reread = Some(reader);
+        },
+    );
+    let log = f.log();
+    assert_eq!(reads(), vec!["p6".to_string()], "{log}");
+    assert_eq!(out, CycleOutcome::StayedUnread, "{log}");
+    assert!(f.live_is("work"), "{log}");
+}
+
+#[test]
+fn the_fallback_keeps_the_decisions_credit_availability_when_a_reset_defers_credit() {
+    for blocked in [false, true] {
+        let f = issue_fleet(&[]);
+        f.block("work", "spend_limit", clock() + DAY);
+        if blocked {
+            f.block("credit", "spend_limit", clock() + DAY);
+        }
+        let mut ctx = ctx_with(&f.e, stub);
+        ctx.now = clock;
+        ctx.settings = Settings {
+            overflow_wait: 1800,
+            ..settings()
+        };
+        let snap = snapshot(&ctx, &State::new(ctx.store.root()).unwrap()).unwrap();
+        let mut table = issue_table();
+        table.retain(|(n, _)| *n != "p6");
+        table.push((
+            "p6",
+            probe((100.0, clock() + 10 * MINUTE), (2.0, clock() + DAY)),
+        ));
+        let probes = table.into_iter().map(|(n, p)| (name(n), p)).collect();
+        let m = decide_with(&ctx, &snap, live(), probes, clock(), &Extra::default()).unwrap();
+        assert!(matches!(m.decision, Decision::Swap { to, .. } if to == name("p2")));
+        assert_eq!(m.seen.credit_available, !blocked);
+        assert!(m.seen.passed.is_empty());
+    }
+}

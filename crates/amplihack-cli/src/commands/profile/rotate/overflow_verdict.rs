@@ -66,4 +66,7 @@ pub struct Verdict {
     /// The plan logins that keep a usable marked overflow profile unused
     /// this cycle, each with its reason; empty when none does.
     pub overflow_held: Vec<(ProfileName, Hold)>,
+    /// An eligible, unblocked credit candidate exists, even if the reset
+    /// wait or another overflow rule defers moving to it.
+    pub credit_available: bool,
 }

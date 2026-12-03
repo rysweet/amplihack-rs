@@ -240,6 +240,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         passed: Vec::new(),
         key_held: Vec::new(),
         overflow_held: overflow_held.clone(),
+        credit_available: next_in(true).is_some(),
     };
     // Read passed resets before an alert or fallback, even without usable
     // credit. Only a fresh reading establishes whether capacity has returned.
@@ -270,7 +271,14 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         // threshold, or a move onto a login at or above `--session-at`
         // (#3538), and never for a live login whose state is unknown.
         let onto_near = near::onto_near(s, &d, &targets);
-        if (d != Decision::Alert && !onto_near) || live.reading == Reading::Failed {
+        if live.reading == Reading::Failed {
+            // Recover expired candidate readings before an alert or near
+            // fallback. The caller still damps any failed-probe swap.
+            let needed = d == Decision::Alert || onto_near;
+            let v = verdict(d, None, None);
+            return if needed { reread(v) } else { v };
+        }
+        if d != Decision::Alert && !onto_near {
             return verdict(d, None, None);
         }
         // Per-token profiles only when no plan login, live included, is room

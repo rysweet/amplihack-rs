@@ -22,6 +22,9 @@ use super::{Decision, Reading};
 use crate::commands::profile::name::ProfileName;
 use std::collections::BTreeMap;
 
+#[path = "target_msg_credit.rs"]
+mod credit;
+
 /// The ALERT key kind of the no-target line when no login has capacity.
 pub const KEY_NO_CAPACITY: &str = NO_CAPACITY;
 /// The key kind of the no-target line in its `no capacity known` wording.
@@ -349,13 +352,7 @@ pub fn swap_line(
         && (seen.live_blocked.is_some() || reason == super::Reason::OverflowOut);
     let mut line = msg::swap(from, to, live, &swap_target(seen, to, target), reason);
     if fallback {
-        line.push_str("; no credit login was usable; plan target at or above --session-at");
-        let occupied = snap.credit_sessions();
-        if !occupied.is_empty() {
-            line.push_str(&format!(
-                "; credit logins unavailable (session running): {occupied}"
-            ));
-        }
+        credit::fallback(&mut line, seen, snap);
     }
     if let Some(evidence) = &seen.failed_probe_use {
         line.push_str(&format!("; {evidence}"));
