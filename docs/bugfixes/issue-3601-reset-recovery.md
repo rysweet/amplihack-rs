@@ -20,7 +20,7 @@ prevents concurrent recorders from competing for the same state lock and
 discarding successfully read usage as busy. Other processes still use the
 existing bounded file lock. Probe requests remain concurrent.
 
-## Historical process attribution remains unresolved
+## Limit of historical attribution
 
 The [issue report](https://github.com/rysweet/amplihack-rs/issues/3601)
 records observation times and executable names, with placeholders for the
@@ -32,9 +32,12 @@ the exited historical processes. Usage probes, control probes, accepted-call
 checks and recognised profile readers are demonstrated possible causes;
 none has been established as the cause of those particular observations.
 
-The designated decider has been asked to provide a permitted, sanitised
-retained capture or explicitly defer the historical attribution requirement.
-The question has been posted on PR #3615. A request for a decision does not
-resolve the requirement: historical attribution remains open until evidence
-or an explicit disposition is received. No real login, authentication file
-or running rotator was inspected.
+No process capture survives from the incident, and the processes have exited.
+The maintainer accepted deferring historical attribution for this change;
+the fixtures establish the helper causes they reproduce.
+
+The current session-exclusion record includes the process ID and executable,
+without its parent or start time. [Follow-up #3624](https://github.com/rysweet/amplihack-rs/issues/3624)
+tracks retaining that evidence for future observations. That work is separate
+from this change. No real login, authentication file or running rotator was
+inspected.
