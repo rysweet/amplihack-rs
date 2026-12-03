@@ -17,7 +17,7 @@ use super::log::{cycle_shown, msg, shown, shown_of};
 use super::observe::{Measurement, Snap, live_name, platform_block_reason};
 use super::overflow::Tag;
 use super::overflow_record::{
-    self, block_decided, note_home_key, note_live, note_move, note_per_token, refuse_key,
+    self, block_spend_limited, note_home_key, note_live, note_move, note_per_token, refuse_key,
     stay_note, target_check,
 };
 use super::pin::{self, Gate as PinGate}; // the switch-hold gate
@@ -248,8 +248,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
     let room = Room::live(probed.as_ref(), &live, first.platform_live(), tag, blocked);
     let at = (next_plan_reset, &saw.extra.near[..]); // Issue #3538: names for the lines.
     let stay_line = stay_note(&l, tag, live_name(&first.live), at);
-    let live_probe = live_name(&first.live).zip(probed.as_ref().map(|(p, _)| p));
-    if block_decided(&mut out, &mut l, &new_blocks, live_probe, t) || lifted {
+    if block_spend_limited(&mut out, &mut l, &new_blocks, t) || lifted {
         ctx.rs.save_ledger(&l)?; // Before any swap, which reloads the ledger.
     }
     let mut swapped = None;

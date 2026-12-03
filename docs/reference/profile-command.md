@@ -2245,7 +2245,7 @@ The [spend status](#spend-status) plays no part in the order.
 | `hosts:<account>` | This profile's directory currently holds the login of profile `<account>`, so the numbers on this row belong to `<account>`. |
 | `live in ~/.claude` | This profile's login is in the default directory `~/.claude`, and the numbers on this row were read from there. See [Logins in `~/.claude`](#logins-in-claude). |
 | `overflow` | The profile is marked as [credit-backed overflow](#rotate-overflow) in `<root>/.auto-switch`. |
-| `overflow, blocked until <time>` | As `overflow`, and the rotator has [blocked](#overflow-spend-limit-block) it after a spend-limit reading until `<time>` (UTC, `YYYY-MM-DDTHH:MM:SSZ`). |
+| `overflow, blocked until <time>` | As `overflow`, and the rotator has [blocked](#overflow-spend-limit-block) it after a spend limit until `<time>` (UTC, `YYYY-MM-DDTHH:MM:SSZ`). |
 | `blocked until <time>` | The profile is not marked as overflow, and a step has [blocked](#a-spend-limit-blocks-the-login-the-step-ran-under) it after a spend-limit failure until `<time>`, in the same format. |
 
 Several marks are separated by a space (`* live in ~/.claude`,
@@ -8862,17 +8862,19 @@ While the live login is an overflow profile, these rules apply in order:
 | Condition | Outcome |
 |-----------|---------|
 | A plan candidate is eligible under the [target rule](#rotate-target-choice) and its session is below `--session-at` | Swap to the plan login the [ranking](#rotate-target-choice) puts first, `reason=overflow-out`: the most room, then the lowest week use, then the name. The live login counts as having no room, so every such login qualifies. `--margin`, `--hold` and `--upgrade-margin` do not apply. A login above `--target-week-max`, with a recorded block, or at or above `--session-at` is not chosen here. |
-| The live reading is `spend_limit`, the live profile has an active block, or its session window reads 100% or more before its stated reset | [Block](#overflow-spend-limit-block) the live profile, then swap to the next eligible credit candidate if the wait rule above still holds, else to the first-ranked eligible plan login, which is at or above `--session-at`, else to the API key under the wait rule when no plan login is eligible, else to the plan login that regains capacity first (the earliest known reset of the window that keeps it full; a tie goes to the first candidate), else ALERT `no-capacity`. A plan login with no known reset, or with a recorded block, is not chosen by that last step. The API-key profile keeps its own rules. |
+| The live profile has an active block, or the live API-key profile reads `spend_limit` | [Block](#overflow-spend-limit-block) the live API-key profile on that reading, then swap to the next eligible credit candidate if the wait rule above still holds, else to the first-ranked eligible plan login, which is at or above `--session-at`, else to the API key under the wait rule when no plan login is eligible, else to the plan login that regains capacity first (the earliest known reset of the window that keeps it full; a tie goes to the first candidate), else ALERT `no-capacity`. A plan login with no known reset, or with a recorded block, is not chosen by that last step. The API-key profile keeps its own rules. |
 | Live probe failed | [Failed-probe rules](#rotate-failed-live-probes), with plan candidates as the only targets; otherwise stay on credits. |
 | Otherwise | Stay on credits. |
 
 `--session-at` and `--week-at` are never applied to a live overflow profile.
-A full session window is: a credit login that has used its whole session
-window meets its individual spend limit there, which the probe cannot see,
-so it is blocked as above. A full weekly window alone does not block it. An
-overflow profile is never swapped for another overflow profile except after
-a spend limit or a full session window, and never for a lower tier that
-becomes usable again.
+A credit login is never blocked or left out on its reading. A full session
+or week window is not a limit on a credit login, whose extra usage pays past
+the plan windows, and the probe's spend state does not show a member's
+individual spend limit. A credit login is blocked only by a declined call: a
+step's limit answer, or a spend-limit answer to the
+[entry call](#entering-a-credit-login). An overflow profile is never swapped
+for another overflow profile except after such a block, and never for a
+lower tier that becomes usable again.
 
 The rules do not flap. Off a credit profile that can spend, `overflow-out`
 moves only to a plan login below `--session-at`, and the rotator moves back
@@ -8959,8 +8961,9 @@ active block.) The probe cannot see an individual spend limit on a plan login, s
 case a failed agent step writes the block itself; see
 [A spend limit blocks the login the step ran under](#a-spend-limit-blocks-the-login-the-step-ran-under).
 The recipe-run classifier writes none. A probe that reads
-[`spend_limit`](#states) for an overflow profile, live or candidate, *blocks*
-that profile:
+[`spend_limit`](#states) for the API-key profile, live or candidate, *blocks*
+that profile. On a credit login the reading blocks nothing and leaves nothing
+out; see [Entering a credit login](#entering-a-credit-login):
 
 1. Under the lock taken in [step 6](#rotate-cycle), the rotator adds
    `{"at": <now>, "until": <reset>, "reason": "spend_limit"}` to
@@ -8975,18 +8978,16 @@ that profile:
 3. A blocked profile is not an overflow candidate. If it was live, the
    cycle moves away as in the table above.
 
-The individual spend limit on a credit login is seen in one other way. A
-live credit-backed overflow profile whose session window reads
-100% or more, while no plan login is eligible, is blocked by the cycle that
-reads it, in the same ledger, with the same `spend_limit` reason, and moved
-away in that cycle. A failed agent step that meets a usage limit (the weekly
-limit included) on the live credit login also blocks it, and the next cycle
-moves away by the same rule; a step writes no block on a credit login that is
-not live. See [A spend limit blocks the login the step ran under](#a-spend-limit-blocks-the-login-the-step-ran-under). The session-window block ends at the session window's stated reset,
-or five hours after it is recorded if that comes first or no reset is
-stated, and its ALERT is
-`ALERT: overflow profile <name> is at 100% of its session window; blocked until <time>`.
-`profile overflow list` shows it, and `profile overflow clear` removes it.
+The individual spend limit on a credit login is seen only by a call. A failed
+agent step that meets a spend limit on a credit login, live or not, blocks it
+in the same ledger with the same `spend_limit` reason, and the next cycle
+moves away by the same rule. A step that meets a session or week limit on the
+live credit login blocks it too; on a credit login that is not live it writes
+no block. See [A spend limit blocks the login the step ran under](#a-spend-limit-blocks-the-login-the-step-ran-under).
+A spend-limit answer to a cycle's [entry call](#entering-a-credit-login)
+blocks the login in the same way. A full session window on a credit login
+blocks nothing. `profile overflow list` shows these blocks, and
+`profile overflow clear` removes them.
 A spend limit that an interactive session meets below 100% of the session
 window writes no record, so the rotator does not see it.
 
@@ -9268,8 +9269,8 @@ also start on events, such as a step's limit notice, so a burst of events while
 the block stands makes one call for each cycle it starts. A declined request is
 not expected to be billed; an accepted one is billed once, a few tokens and the
 cached system prompt, and ends the block, so no further call is made.
-A block the rotator wrote itself (a `spend_limit` reading or a full session
-window) is not read by this check. Only an accepted call ends a block here: a
+A block with no kind on a credit login, which an older rotator wrote from a
+reading, is checked in the same way. A block on the API-key profile is not. Only an accepted call ends a block here: a
 spend-limit answer to this call leaves the block as it is.
 
 #### Entering a credit login

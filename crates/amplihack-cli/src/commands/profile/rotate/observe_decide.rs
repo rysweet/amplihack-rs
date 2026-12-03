@@ -21,6 +21,7 @@ use super::super::spend_blocks::{OverflowBlock, kind_label};
 use super::{Measurement, Snap, affinity, live_name};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::overflow::PLATFORM_TIER;
 use amplihack_utils::organisation_affinity::{Affinity, Need};
 
 /// Step 5 of a cycle: the overflow-aware decision on this cycle's probes,
@@ -154,9 +155,19 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         }
         Need::Upgrade => false,
     };
+    // Issue #3627: a spend-limit reading leaves out a plan login or the API
+    // key, never a credit login; only a declined call does that.
+    let credit = |n: &ProfileName| {
+        overflow
+            .iter()
+            .any(|e| &e.name == n && e.tier != PLATFORM_TIER)
+    };
     let eligible: Vec<bool> = measured
         .iter()
-        .map(|c| !c.spend_limit && !blocked(&c.name) && !extra.declined.contains(&c.name))
+        .map(|c| {
+            let spent = c.spend_limit && !credit(&c.name);
+            !spent && !blocked(&c.name) && !extra.declined.contains(&c.name)
+        })
         .collect();
     // A ledger that cannot be read ends the cycle here, before any move onto
     // credits: its spend blocks are unknown. Only a missing ledger means no

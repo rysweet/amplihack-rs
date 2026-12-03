@@ -39,7 +39,7 @@ use super::super::cycle::Ctx;
 use super::super::measure::timeout_quiet;
 use super::super::observe::Snap;
 use super::window_reset::{credit_logins, step_written};
-use super::{OverflowBlock, active_blocks};
+use super::{OverflowBlock, SPEND_LIMIT, active_blocks};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_cmd::{self, CallAnswer};
 use std::collections::BTreeMap;
@@ -62,8 +62,9 @@ pub(in crate::commands::profile::rotate) fn check(
 
 /// The credit logins of `snap` whose call was accepted this cycle, each
 /// with the time the call ended: one call on each credit login that has a
-/// standing block a step wrote in the ledger. Empty for a read-only cycle,
-/// with no check installed, or when the ledger cannot be read.
+/// standing block an accepted call ends ([`call_lifts`]). The API-key
+/// profile is called only for a block a step wrote. Empty for a read-only
+/// cycle, with no check installed, or when the ledger cannot be read.
 pub(in crate::commands::profile::rotate) fn for_cycle(
     ctx: &Ctx,
     snap: &Snap,
@@ -78,16 +79,29 @@ pub(in crate::commands::profile::rotate) fn for_cycle(
     let live = snap.measured_live();
     credit_logins(snap)
         .into_iter()
-        .filter(|n| blocks.get(n.as_str()).is_some_and(step_written))
+        .filter(|n| {
+            blocks
+                .get(n.as_str())
+                .is_some_and(|b| step_written(b) || (call_lifts(b) && snap.platform() != Some(n)))
+        })
         .filter(|n| call(ctx, n, live == Some(n)) == CallAnswer::Accepted)
         .map(|n| (n, (ctx.now)()))
         .collect()
 }
 
-/// Ends each standing block a step wrote on one of the credit logins
-/// `credit` whose call `accepted` records after the block's `at`, at the
-/// cycle's clock `now`, as `window_reset::lift` ends a block, and returns
-/// those logins. A block an earlier rule ended this cycle is skipped.
+/// Issue #3627: whether an accepted call ends `b`: a block a step wrote, or a
+/// spend-limit block with no kind, which a rotator before #3627 wrote from a
+/// reading of a credit login (a full session window or a spend-limit phrase
+/// on the usage page). A reading no longer writes such a block on a credit
+/// login, and an accepted call shows that the login takes calls.
+pub(in crate::commands::profile::rotate) fn call_lifts(b: &OverflowBlock) -> bool {
+    step_written(b) || (b.reason == SPEND_LIMIT && b.kind.is_none())
+}
+
+/// Ends each standing block an accepted call ends ([`call_lifts`]) on one of
+/// the credit logins `credit` whose call `accepted` records after the
+/// block's `at`, at the cycle's clock `now`, as `window_reset::lift` ends a
+/// block, and returns those logins. A block an earlier rule ended this cycle is skipped.
 pub(in crate::commands::profile::rotate) fn lift_accepted(
     blocks: &mut BTreeMap<String, OverflowBlock>,
     accepted: &BTreeMap<ProfileName, i64>,
@@ -99,8 +113,7 @@ pub(in crate::commands::profile::rotate) fn lift_accepted(
         let Some(b) = blocks.get_mut(name.as_str()) else {
             continue;
         };
-        if !credit.contains(name) || !step_written(b) || now >= b.until || b.at >= now || at <= b.at
-        {
+        if !credit.contains(name) || !call_lifts(b) || now >= b.until || b.at >= now || at <= b.at {
             continue;
         }
         b.until = at.min(now).max(b.at.saturating_add(1));

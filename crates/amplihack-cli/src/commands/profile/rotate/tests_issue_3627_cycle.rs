@@ -43,11 +43,16 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Mutex;
 
-/// What the stub check answers, and the logins it was asked about.
+/// What the stub check answers, and the logins other than tier 1 it was
+/// asked about. Tier 1 stands for a login that met its spend limit: its
+/// calls are declined and not counted.
 static ANSWER: Mutex<CallAnswer> = Mutex::new(CallAnswer::Declined);
 static CHECKED: Mutex<Vec<ProfileName>> = Mutex::new(Vec::new());
 
 fn stub(_: &Ctx, who: &ProfileName, _live: bool) -> CallAnswer {
+    if who.as_str() == TIER1 {
+        return CallAnswer::Declined;
+    }
     CHECKED.lock().unwrap().push(who.clone());
     *ANSWER.lock().unwrap()
 }
@@ -114,8 +119,9 @@ fn decide_on(
     decide_with(ctx, snap, live, others, now(), &extra)
 }
 
-/// Tier 1 full, tier 2 with room: the cycle reaches the swap point and
-/// moves to tier 2.
+/// Tier 1 full, tier 2 with room. A full session window alone is not a limit
+/// on a credit login; with tier 1 blocked ([`tier1_spent`]) the cycle reaches
+/// the swap point and moves to tier 2.
 fn tier1_full(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     decide_on(ctx, snap, full(), below(10.0))
 }
@@ -123,6 +129,11 @@ fn tier1_full(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
 /// Tier 1 below its session limit: the cycle stays.
 fn tier1_below(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     decide_on(ctx, snap, below(40.0), below(10.0))
+}
+
+/// A step on live tier 1 met its spend limit a minute ago: the swap point.
+fn tier1_spent(f: &Fx) {
+    note_limit_block(&f.root, &n(TIER1), now() - 60, None, LimitKind::Spend);
 }
 
 /// The private environment of every test here.
@@ -181,6 +192,7 @@ fn a_credit_login_whose_entry_call_is_declined_is_not_entered() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, mut c) = start(CallAnswer::Declined);
     let _env = private_env(&f, &c);
+    tier1_spent(&f);
     let tier2 = live_login(&f, CREDITS);
     cycle(&mut c, tier1_full, Mode::Watch);
     assert_eq!(checked(), vec![n(CREDITS)], "one call, on tier 2");
@@ -194,6 +206,7 @@ fn a_credit_login_whose_entry_call_is_accepted_is_entered() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, mut c) = start(CallAnswer::Accepted);
     let _env = private_env(&f, &c);
+    tier1_spent(&f);
     let tier2 = live_login(&f, CREDITS);
     let got = cycle(&mut c, tier1_full, Mode::Watch);
     assert_eq!(got, CycleOutcome::Swapped);
@@ -207,6 +220,7 @@ fn a_spend_limit_answer_keeps_a_credit_login_out_until_a_call_on_it_is_accepted(
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, mut c) = start(CallAnswer::SpendLimit { reset: None });
     let _env = private_env(&f, &c);
+    tier1_spent(&f);
     let tier2 = live_login(&f, CREDITS);
     cycle(&mut c, tier1_full, Mode::Watch);
     assert_eq!(checked(), vec![n(CREDITS)]);
@@ -238,6 +252,7 @@ fn a_step_spend_limit_on_a_credit_login_that_is_not_live_blocks_it() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, mut c) = start(CallAnswer::Declined);
     let _env = private_env(&f, &c);
+    tier1_spent(&f);
     let tier2 = live_login(&f, CREDITS);
     c.call_check = None;
     note_limit_block(&f.root, &n(CREDITS), now() - 60, None, LimitKind::Spend);
@@ -258,9 +273,90 @@ fn a_cycle_below_the_swap_point_or_a_dry_run_makes_no_call() {
     let got = cycle(&mut c, tier1_below, Mode::Watch);
     assert_eq!(got, CycleOutcome::Stayed);
     assert!(checked().is_empty(), "no call below the swap point");
+    tier1_spent(&f);
     cycle(&mut c, tier1_full, Mode::DryRun);
     assert!(checked().is_empty(), "no call in a dry run");
     assert_eq!(f.home_login(), tier1, "nothing moved");
+}
+
+// --- A credit login's reading neither blocks it nor leaves it out ---------------------
+
+/// Tier 1 full, tier 2 at 100% of both windows.
+fn tier2_full(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    decide_on(ctx, snap, full(), out())
+}
+
+/// Tier 1 full, tier 2's usage page matched a spend-limit phrase: the probe
+/// reports `spend_limit`, which reads as failed with the windows it saw.
+fn tier2_spend_page(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    let page = Probed {
+        reading: Reading::Failed,
+        spend_limit: true,
+        ..out()
+    };
+    decide_on(ctx, snap, full(), page)
+}
+
+/// The two readings of tier 2 that are not a limit on a credit login.
+const TIER2_READINGS: [MeasureFn; 2] = [tier2_full, tier2_spend_page];
+
+#[test]
+fn a_live_credit_login_at_a_full_session_window_is_not_blocked_and_stays() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = start(CallAnswer::Accepted);
+    let _env = private_env(&f, &c);
+    let tier1 = f.home_login();
+    let got = cycle(&mut c, tier1_full, Mode::Watch);
+    assert_eq!(got, CycleOutcome::Stayed);
+    assert_eq!(
+        listed(&f, TIER1),
+        None,
+        "a full session blocks no credit login"
+    );
+    assert!(checked().is_empty(), "no move, so no call");
+    assert_eq!(f.home_login(), tier1, "tier 1 stays live");
+}
+
+#[test]
+fn a_credit_login_read_as_full_or_spent_is_entered_when_its_call_is_accepted() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    for measure in TIER2_READINGS {
+        let (f, mut c) = start(CallAnswer::Accepted);
+        let _env = private_env(&f, &c);
+        tier1_spent(&f);
+        let tier2 = live_login(&f, CREDITS);
+        let got = cycle(&mut c, measure, Mode::Watch);
+        assert_eq!(got, CycleOutcome::Swapped);
+        assert_eq!(checked(), vec![n(CREDITS)], "one call, on tier 2");
+        assert!(tier2_live(&f, tier2), "tier 2 is live");
+        assert_eq!(swapped_to(&f).as_deref(), Some(CREDITS));
+        assert_eq!(
+            listed(&f, CREDITS),
+            None,
+            "a reading blocks no credit login"
+        );
+    }
+}
+
+#[test]
+fn a_credit_login_read_as_full_or_spent_is_kept_out_when_its_call_is_not_accepted() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    for measure in TIER2_READINGS {
+        let (f, mut c) = start(CallAnswer::Declined);
+        let _env = private_env(&f, &c);
+        tier1_spent(&f);
+        let tier2 = live_login(&f, CREDITS);
+        cycle(&mut c, measure, Mode::Watch);
+        assert_eq!(checked(), vec![n(CREDITS)], "one call, on tier 2");
+        assert!(!tier2_live(&f, tier2), "tier 2 is not entered");
+        assert_eq!(listed(&f, CREDITS), None, "the reading writes no block");
+        // A spend-limit answer to the call blocks it.
+        answer(CallAnswer::SpendLimit { reset: None });
+        cycle(&mut c, measure, Mode::Watch);
+        assert_eq!(checked(), vec![n(CREDITS)]);
+        assert!(listed(&f, CREDITS).is_some(), "the declined call blocks it");
+        assert!(!tier2_live(&f, tier2));
+    }
 }
 
 // --- Which login a step's block is written for ---------------------------------------

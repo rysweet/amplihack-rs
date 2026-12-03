@@ -15,7 +15,7 @@ use super::overflow_record::target_check;
 use super::pin::{self, Gate as PinGate};
 use super::prelude::ledger_stop;
 use super::seed;
-use super::spend_blocks::planned_block;
+use super::spend_blocks::spend_reset;
 use super::swap;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{State, exists, now};
@@ -145,22 +145,13 @@ pub fn dry_run(ctx: &mut Ctx) -> Result<CycleOutcome, ProfileError> {
         key_held,
         overflow_held,
         seen,
-        probed,
         ..
     } = m;
     let t = now();
-    // Issue #3504: the end and cause the cycle's writer would store.
-    let live_probe = name.zip(probed.as_ref().map(|(p, _)| p));
+    // The end the cycle's writer would store.
     for n in &new_blocks {
-        let (block, cause) = planned_block(n, live_probe, t);
-        out.emit(
-            0,
-            &format!(
-                "would block {n} ({}) until {}",
-                cause.label(),
-                timestamp(block.until)
-            ),
-        );
+        let until = timestamp(spend_reset(t));
+        out.emit(0, &format!("would block {n} (spend limit) until {until}"));
     }
     let outcome = would(&decision);
     // A stay note is printed as `would stay (<the note without its prefix>)`,
