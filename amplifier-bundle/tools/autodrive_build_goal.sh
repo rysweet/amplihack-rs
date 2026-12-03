@@ -66,6 +66,9 @@ identity_for_write() {
   if ! build_run_branch; then
     result refused "the run branch is not known from worktree_setup.branch_name or existing_branch; nothing was written"; return 1
   fi
+  if [ -n "$BUILD_FOLLOW_WHY" ]; then
+    result refused "recorded branch ${BUILD_BRANCH}; observed branch ${BUILD_OBSERVED_BRANCH:-detached HEAD}: ${BUILD_FOLLOW_WHY}; nothing was written"; return 1
+  fi
   if [ "$BUILD_BRANCH_SOURCE" = adopted ] && ! adoption_ok "$BUILD_BRANCH" "$(jq -r '.number // empty | tostring' "$STATE/pr.json" 2>/dev/null)"; then
     result refused "the adopted branch ${BUILD_BRANCH} no longer meets the adoption rule (${ADOPT_WHY}); nothing was written"; return 1
   fi
@@ -225,6 +228,7 @@ delegate() { # delegate <review|wait>
     if ! goal_is_pr "$OWN_PR"; then result no-pr "the reading has no pull request to wait for"; return 0; fi
     if ! build_repo_slug "$LAUNCH"; then result failed "the repository is unknown: ${BUILD_REPO_ERR}"; return 0; fi
     if ! build_run_branch; then result failed "the run branch is unknown"; return 0; fi
+    if [ -n "$BUILD_FOLLOW_WHY" ]; then result wait-error "$BUILD_FOLLOW_WHY"; return 0; fi
     slug="$(goal_github_pr_repo "$(jq -r '.goal.pr.url // empty | strings' "$TD/reading.json")" "$OWN_PR")"
     if [ "$BUILD_REPO_MISMATCH" = true ] ||
       [ "$(printf '%s' "$slug" | tr '[:upper:]' '[:lower:]')" != \
@@ -358,6 +362,7 @@ do_final() {
   local n v rc out word
   build_repo_slug "$LAUNCH" || return 0
   build_run_branch || :
+  [ -z "$BUILD_FOLLOW_WHY" ] || return 0
   for n in "$(jq -r '.number // empty | tostring' "$STATE/pr.json" 2>/dev/null)" "${RECIPE_VAR_pr_number:-}"; do
     goal_is_pr "$n" || continue
     v="$(gh pr view "$n" --json state,headRefName,isCrossRepository 2>/dev/null)"; rc=$?; passup "$rc"

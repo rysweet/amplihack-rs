@@ -5,6 +5,7 @@
 # Writes <turn_dir>/goal.json, schema 1: `summary` (at most 600 bytes),
 # `subject`, `guidance_target` (the run's pull request URL, present only once
 # one exists), `worktree` (the run's worktree when it is present and valid,
+# including a verified recorded directory for diagnosis of branch-follow failure,
 # otherwise the empty private folder <state>/no-worktree, so the agent never
 # works in the launch checkout by accident), `untrusted` (the JSON paths that
 # carry third-party text), and these sections, each with its own `error`
@@ -32,9 +33,10 @@
 #   context        the context keys the agent may need; never no_merge or
 #                  finalization_handoff, which a build ignores
 #
-# Only refs are fetched; nothing here changes a worktree or GitHub. The one
-# write is a cache in the state folder: an own pull request found by branch is
-# recorded in pr.json, so a later `final` reads it. Exits 75 and 79 pass up;
+# Only refs are fetched; nothing here changes a worktree or GitHub. The
+# writes update the state folder: an eligible branch change is recorded in
+# identity.json and an own pull request found by branch is recorded in
+# pr.json, so a later `final` reads it. Exits 75 and 79 pass up;
 # every other failure is recorded and the read exits 0.
 # docs/reference/build-goal-loop.md#the-reading.
 
@@ -82,6 +84,9 @@ WT="${ID_WORKTREE:-$(build_ws_field worktree_path)}"
 ID_CHECK=ok
 if build_worktree_check "$WT" "$BRANCH" "$LAUNCH"; then WT="$(cd "$WT" && pwd -P)"; WT_OK=true
 else ID_CHECK="$BUILD_WT_WHY"; WT_OK=false; fi
+if [ -n "$BUILD_FOLLOW_WHY" ]; then
+  ID_CHECK="recorded branch ${BRANCH}; observed branch ${BUILD_OBSERVED_BRANCH:-detached HEAD}: ${BUILD_FOLLOW_WHY}"
+fi
 [ -n "$BRANCH" ] || ID_CHECK="the run branch is not known from worktree_setup.branch_name or existing_branch"
 BASE_NAME="${RECIPE_VAR_base_branch:-}"; build_valid_branch "$BASE_NAME" || BASE_NAME="$ID_BASE"
 if ! build_valid_branch "$BASE_NAME"; then
@@ -121,11 +126,16 @@ if [ -n "$BRANCH" ] && [ "$HEAD_SRC" != launch-checkout ]; then
 fi
 [ -n "$REPO_ERR" ] && RUN_ERR="${RUN_ERR:+$RUN_ERR; }${REPO_ERR}"
 [ -z "$STATE" ] || { mkdir -p -- "$STATE/no-worktree" 2>/dev/null && chmod 700 "$STATE/no-worktree" 2>/dev/null; }
+WT_PRESENT=false; [ ! -d "$WT" ] || WT_PRESENT=true
 put run "$(jq -cn --arg b "$BRANCH" --arg bs "$BUILD_BRANCH_SOURCE" --arg base "$BASE_NAME" --arg wt "$WT" --argjson wok "$WT_OK" \
+  --argjson present "$WT_PRESENT" \
   --arg launch "$LAUNCH" --arg lh "$LOCAL_HEAD" --arg hs "$HEAD_SRC" --arg ph "$PUSHED" --argjson ahead "$AHEAD" \
+  --arg observed "$BUILD_OBSERVED_BRANCH" --arg previous "$BUILD_PREVIOUS_BRANCH" --arg follow_error "$BUILD_FOLLOW_WHY" \
   --argjson unc "$UNCOMMITTED" --argjson dl "$DIRTY_LIST" --argjson m "$MERGING" --arg idc "$ID_CHECK" --arg st "$STATE" --arg repo "$BUILD_REPO" '
   {branch:(if $b == "" then null else $b end), branch_source:$bs, base:(if $base == "" then null else $base end),
-   worktree:{path:(if $wt == "" then null else $wt end), present:$wok}, launch_checkout:$launch, repository:(if $repo == "" then null else $repo end),
+   observed_branch:(if $observed == "" then null else $observed end),
+   branch_follow:{previous:(if $previous == "" then null else $previous end), error:(if $follow_error == "" then null else $follow_error end)},
+   worktree:{path:(if $wt == "" then null else $wt end), present:$present, usable:$wok}, launch_checkout:$launch, repository:(if $repo == "" then null else $repo end),
    local_head:(if $lh == "" then null else $lh end), local_head_from:$hs, pushed_head:(if $ph == "" then null else $ph end),
    commits_not_pushed:$ahead, uncommitted_changes:$unc, uncommitted_files:$dl, merge_in_progress:$m, identity_check:$idc,
    state_dir:$st, checks_file:($st + "/checks.json")}')" "$RUN_ERR"
@@ -140,7 +150,7 @@ if [ -z "$REPO_ERR" ]; then
   [ "$PR_LIST_FAILED" = false ] || PRS_ERR="$PR_LIST_ERR"
 fi
 # Cache only: an own pull request found by branch is recorded for `final`.
-if [ "$OWN_HOW" = branch ] && [ -n "$STATE" ] && [ ! -e "$STATE/pr.json" ]; then
+if [ "$OWN_HOW" = branch ] && [ -n "$STATE" ]; then
   jq -cn --argjson n "$OWN_PR" --arg b "$BRANCH" --arg u "$(printf '%s' "$BUILD_CANDIDATES" | jq -r --argjson n "$OWN_PR" '.[] | select(.number == $n) | .url // empty')" \
     --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{schema_version:1, number:$n, url:$u, how:"branch", branch:$b, time:$t}' | goal_atomic_write "$STATE/pr.json" || :
 fi
@@ -312,7 +322,10 @@ put context "$(jq -cn --arg eb "${RECIPE_VAR_existing_branch:-}" --arg ae "${REC
     strict_delivery:$sd, allow_no_op:$an, pr_repository:$pr}')" ""
 
 # --- goal.json -----------------------------------------------------------------------
-OUT_WT="$STATE/no-worktree"; [ "$WT_OK" != true ] || OUT_WT="$WT"
+# Directory access for diagnosis is independent of accepted branch identity.
+# WT_OK remains false on a rejected/unreadable branch change, and every goal
+# write still checks identity_for_write before touching GitHub.
+OUT_WT="${BUILD_RECOVERY_WORKTREE:-$STATE/no-worktree}"; [ "$WT_OK" != true ] || OUT_WT="$WT"
 GT=""; [[ "$URL" =~ ^https://[A-Za-z0-9.-]+/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+$ ]] && GT="$URL"
 jq -n --slurpfile run "$S/run.json" --slurpfile prs "$S/prs.json" --slurpfile pr "$S/pr.json" --slurpfile checks "$S/checks.json" \
   --slurpfile reviews "$S/reviews.json" --slurpfile repository "$S/repository.json" --slurpfile base "$S/base.json" \
@@ -328,7 +341,9 @@ jq -n --slurpfile run "$S/run.json" --slurpfile prs "$S/prs.json" --slurpfile pr
    run:$r, prs:$prs[0], pr:$pr[0], checks:$checks[0], reviews:$reviews[0], repository:$repository[0], base:$base[0],
    issue:$i, host_inputs:$h, checks_passed:$cp[0], pr_text:$text[0], context:$ctx[0],
    summary:((if $r.branch then "branch " + $r.branch else "no run branch known" end)
-     + "; worktree " + (if $r.worktree.present then "present" else "missing (" + $r.identity_check + ")" end)
+     + (if $r.branch_follow.error then "; observed branch " + ($r.observed_branch // "detached HEAD") + ": " + $r.branch_follow.error
+        elif $r.branch_follow.previous then "; followed from " + $r.branch_follow.previous else "" end)
+     + "; worktree " + (if $r.worktree.usable then "present" elif $r.worktree.present then "unusable (" + $r.identity_check + ")" else "missing (" + $r.identity_check + ")" end)
      + "; local head " + (($r.local_head // "unknown")[0:12])
      + (if $r.commits_not_pushed != null then ", \($r.commits_not_pushed) commits not pushed" else "" end)
      + (if $r.uncommitted_changes != null then ", \($r.uncommitted_changes) uncommitted changes" else "" end)
