@@ -64,6 +64,41 @@ fn the_codex_connection_category_has_its_own_class() {
     assert!(!class.is_mechanically_retryable());
 }
 
+/// Claude Code's own messages once its retries are spent, as they reach the
+/// runner through the step's wrapper.
+#[test]
+fn the_claude_connection_messages_have_the_connection_class() {
+    for text in [
+        "amplihack claude failed (exit 1): API Error: Unable to connect to API (ECONNREFUSED)",
+        "amplihack claude failed (exit 1): Unable to connect to API (ConnectionRefused)",
+        "amplihack claude failed (exit 1): Unable to connect to API. Check your internet connection",
+    ] {
+        let (class, signal) = classify_failure_text(text);
+        assert_eq!(class, FailureClass::ServiceConnection, "{text}");
+        assert!(
+            signal.is_some_and(|m| m.starts_with("unable to connect to api")),
+            "{text}"
+        );
+    }
+}
+
+/// A certificate fault needs a person to change the trust store or proxy, so
+/// Claude's SSL messages must not take the service wait.
+#[test]
+fn a_claude_certificate_fault_is_not_a_connection_failure() {
+    for text in [
+        "Unable to connect to API: SSL certificate has expired",
+        "Unable to connect to API: SSL certificate verification failed (UNABLE_TO_GET_ISSUER_CERT)",
+        "Unable to connect to API: Self-signed certificate detected (SELF_SIGNED_CERT_IN_CHAIN)",
+    ] {
+        assert_ne!(
+            classify_failure_text(text).0,
+            FailureClass::ServiceConnection,
+            "{text}"
+        );
+    }
+}
+
 #[test]
 fn the_codex_login_category_has_its_own_class() {
     let (class, signal) = classify_failure_text(AUTH);

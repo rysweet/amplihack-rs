@@ -147,7 +147,8 @@ ok usage_limit_account_label jq -e '.account == "default"' "$WORK/usage_limit/st
 run_class_case usage_limit_no_harness usage_limit "$LIMIT_SIGNAL" "" usage-limit-wait none
 run_class_case service_connection service_connection "codex: service connection failed" codex service-wait "recipe guidance harness-wait --harness codex"
 ok service_connection_no_account jq -e 'has("account") | not' "$WORK/service_connection/stub/waiting.json" >/dev/null
-run_class_case service_connection_claude service_connection "claude: service connection failed" claude service-wait "recipe guidance harness-wait --harness claude"
+# The class is given here; tests_auth_limit.rs shows Claude's own message gets it.
+run_class_case service_connection_claude service_connection "Unable to connect to API (ECONNREFUSED)" claude service-wait "recipe guidance harness-wait --harness claude"
 
 run_marker_case() {
   local label="$1" class="$2" first="$3" second="$4" third="${5:-}" expected_wait="$6" marker1 marker2 marker3 second_detail third_detail

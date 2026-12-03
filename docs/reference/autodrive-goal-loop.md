@@ -816,11 +816,21 @@ The runner classes the failures from the harness's own error, never from
 agent text:
 
 - The Codex adapter's connection category is `service_connection`.
+- Claude Code's `Unable to connect to API (<code>)` and `Unable to connect to
+  API. Check your internet connection` are `service_connection`. Its
+  `Unable to connect to API: SSL ...` messages are not: a certificate fault
+  needs a person to change the trust store or proxy, so it keeps the owner
+  wait.
+- No fixed Copilot connection message is known, so a Copilot connection
+  failure classes as `transient_transport` or `indeterminate` and, when it
+  repeats, takes the owner wait. Issue #3607 tracks this.
 - The Codex adapter's login-refusal category is `authentication`. The runner
   then reads the account's rate-limit windows, which takes no model call. A
   window at or above its limit makes the class `usage_limit`. An account with
   room, or a reading that fails, keeps `authentication`, and the repeated
-  failure takes the owner wait.
+  failure takes the owner wait. A failed reading is added to the failure's
+  evidence. The runner does not guess a limit it could not read, so a spent
+  account whose reading fails still reaches the owner wait.
 - Claude and Copilot login refusals keep `authentication`, since amplihack has
   no rate-limit reading for them.
 
