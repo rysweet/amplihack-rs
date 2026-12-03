@@ -26,6 +26,8 @@ use std::process::{Command, Stdio};
 const STEP_ID_ENV: &str = "AMPLIHACK_GUIDANCE_STEP_ID";
 /// The guidance folders of the recipe run.
 const DIRS_ENV: &str = "AMPLIHACK_RUN_GUIDANCE_DIRS";
+/// The variable that tells `deliver` which hook event runs it (issue #3599).
+const HOOK_EVENT_ENV: &str = "AMPLIHACK_HOOK_EVENT";
 /// The override for the `amplihack` binary, as `BinaryFinder` reads it.
 const BINARY_OVERRIDE_ENV: &str = "AMPLIHACK_AMPLIHACK_BINARY_PATH";
 /// The exit status with which `deliver` says it recorded its own failure.
@@ -73,6 +75,8 @@ pub(crate) fn new_guidance(event: &str) -> Option<String> {
     };
     let output = Command::new(&binary)
         .args(["recipe", "guidance", "deliver"])
+        // Issue #3599: a PostToolUse run shows the model service answered.
+        .env(HOOK_EVENT_ENV, event)
         .stdin(Stdio::null())
         .stderr(Stdio::inherit())
         .output();

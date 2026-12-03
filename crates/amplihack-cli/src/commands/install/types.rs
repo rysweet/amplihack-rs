@@ -5,6 +5,52 @@ use serde::{Deserialize, Serialize};
 
 /// The repository a release tag is fetched from (issues #254, #249, #1955).
 pub(super) const REPO_GIT_URL: &str = "https://github.com/rysweet/amplihack-rs";
+
+/// The framework bundle, relative to a source tree's root.
+pub(super) const BUNDLE_DIR: &str = "amplifier-bundle";
+/// The workspace manifest whose `[workspace.package] version` is the tree's.
+pub(super) const WORKSPACE_MANIFEST: &str = "Cargo.toml";
+/// The amplihack slash commands, relative to a source tree's root.
+pub(super) const COMMANDS_DIR: &str = "docs/claude/commands/amplihack";
+
+/// Whether a path the install reads is a directory or a regular file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum InputKind {
+    Directory,
+    File,
+}
+
+/// A path of a release tree that the install reads, relative to its root.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ReleaseInput {
+    pub(super) path: &'static str,
+    pub(super) kind: InputKind,
+}
+
+/// Every path of a release tree that the install reads (issue #3529). The
+/// release-tag fetch checks out these paths and no others, and rejects a
+/// fetched tree that lacks one of them.
+pub(super) const RELEASE_INPUTS: [ReleaseInput; 3] = [
+    ReleaseInput {
+        path: BUNDLE_DIR,
+        kind: InputKind::Directory,
+    },
+    ReleaseInput {
+        path: WORKSPACE_MANIFEST,
+        kind: InputKind::File,
+    },
+    ReleaseInput {
+        path: COMMANDS_DIR,
+        kind: InputKind::Directory,
+    },
+];
+
+/// `relative` (`/`-separated) joined onto `root` one component at a time.
+pub(super) fn join_relative(root: &std::path::Path, relative: &str) -> std::path::PathBuf {
+    relative
+        .split('/')
+        .fold(root.to_path_buf(), |path, part| path.join(part))
+}
 /// Identifies which framework-asset source layout was found in the
 /// caller-supplied repository root.
 ///

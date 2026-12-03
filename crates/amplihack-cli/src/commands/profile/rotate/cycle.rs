@@ -2,7 +2,9 @@
 //! (unlocked), decide, revalidate under the lock and swap, record. See
 //! "Rotate cycle" in docs/reference/profile-command.md.
 
-use super::alert::{alert, alert_key, alert_once, refusal_kind};
+use super::alert::{
+    alert, alert_key, alert_once, budget_declined, is_budget_decline, refusal_kind,
+};
 use super::capacity::{self, Room};
 use super::decide::{Decision, target_msg};
 use super::dry_run::dry_run;
@@ -295,17 +297,19 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
                 Ok(from) => from,
                 // A refusal repeats each cycle: one ALERT per reason.
                 Err(e @ ProfileError::RotateRefused(_)) => {
-                    // Issue #1700: a login without OAuth is refused once per
-                    // profile, keyed by the profile it would have made live.
-                    let (kind, live) = if swap::is_no_oauth(&e) {
-                        ("no_oauth".to_string(), Some(&to))
-                    } else if swap::is_account_mismatch(&e) {
-                        // Keep the outgoing profile's label on repeated refusals.
-                        ("account_mismatch".to_string(), live_name(&first.live))
+                    if is_budget_decline(&e) {
+                        budget_declined(ctx, &mut out, &e, live_name(&first.live), reason, &to)?;
                     } else {
-                        (refusal_kind(&e), live_name(&first.live))
-                    };
-                    alert(ctx, &mut out, &kind, live, &format!("ALERT: {e}"))?;
+                        // A login without OAuth is reported once per target.
+                        let (kind, live) = if swap::is_no_oauth(&e) {
+                            ("no_oauth".to_string(), Some(&to))
+                        } else if swap::is_account_mismatch(&e) {
+                            ("account_mismatch".to_string(), live_name(&first.live))
+                        } else {
+                            (refusal_kind(&e), live_name(&first.live))
+                        };
+                        alert(ctx, &mut out, &kind, live, &format!("ALERT: {e}"))?;
+                    }
                     return match mode {
                         Mode::Watch => Ok(CycleOutcome::Alerted),
                         _ => Err(e),

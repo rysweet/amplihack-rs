@@ -1426,10 +1426,18 @@ changes. The one-shot `rotate` still prints it on every run. The ALERTs for a
 lines, refusals caused by missing or conflicting trusted identity, the
 `has no login anywhere` line and the
 [exhausted-while-off](#see-who-turned-rotation-off) ALERT are the exception:
-they are written on every cycle until the problem is resolved. The log
-holds profile names, percentages, fixed text and, in `recovered:` and `fix`
-lines, paths under your home directory and the profile root. `change:` lines
-also hold a redacted parent command line and run ids. It never holds
+they are written on every cycle until the problem is resolved. A profile's
+`no oauth token` state is an exception, whether live or a candidate:
+the log reports it once when first observed, then writes
+`note: OAuth token present for profile <name>` once
+a trusted file explicitly shows a token. An optional swap declined for the
+identity-read allowance writes a `note: swap declined` line with its reason
+and target. See [Identity read budget](../reference/profile-command.md#identity-read-budget).
+
+The log contains profile names, percentages, fixed text and, in `recovered:`
+and `fix` lines, paths under your home directory and the profile root.
+`change:` lines also contain a redacted parent command line and run ids.
+The log never contains
 account IDs, e-mail addresses, tokens or Claude's output.
 
 ### Hand-change notes and alerts

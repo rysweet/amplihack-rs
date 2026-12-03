@@ -37,6 +37,7 @@
 //!    does not itself provide is carried across the swap and reported.
 
 use super::release_layout::{self, InUse, Retired};
+use super::types::{COMMANDS_DIR, join_relative};
 use anyhow::{Context, Result, bail};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -99,11 +100,7 @@ pub(super) fn command_source_dir_excluding(
     exclude: Option<&Path>,
 ) -> Option<PathBuf> {
     [
-        repo_root
-            .join("docs")
-            .join("claude")
-            .join("commands")
-            .join("amplihack"),
+        join_relative(repo_root, COMMANDS_DIR),
         repo_root.join(".claude").join("commands").join("amplihack"),
         repo_root
             .parent()
