@@ -396,18 +396,3 @@ pub fn counted_full<'a>(names: impl IntoIterator<Item = &'a ProfileName>) -> Str
     }
     format!("; counted full from a stored reading: {}", names.join(", "))
 }
-
-/// Credit logins excluded because a session is using their configuration.
-pub fn credit_sessions(snap: &super::observe::Snap) -> String {
-    snap.overflow
-        .iter()
-        .filter(|e| e.tier != crate::commands::profile::overflow::PLATFORM_TIER)
-        .filter(|e| {
-            snap.skips
-                .iter()
-                .any(|(name, why)| name == &e.name && *why == super::identify::Skip::SessionRunning)
-        })
-        .map(|e| e.name.as_str())
-        .collect::<Vec<_>>()
-        .join(", ")
-}
