@@ -19,13 +19,23 @@ pub(crate) struct Ctx<'a> {
 
 /// How an overflow attempt ended (issue #1621).
 pub(crate) enum Overflowed {
-    /// Its result is the step's: the attempt, and its final message.
-    Done(Attempt, Vec<u8>),
+    /// Its result is the step's.
+    Done(Finished),
     /// It met a usage limit or a rejected login of its own, so the step goes
     /// on as it would have without overflow.
     Spent,
     /// It was not run: the step's system prompt could not be read.
     NotRun,
+}
+
+/// An overflow attempt whose result is the step's (issue #1621).
+pub(crate) struct Finished {
+    pub(crate) attempt: Attempt,
+    /// Its final message: the step's output.
+    pub(crate) out: Vec<u8>,
+    /// The exit code to report in place of the attempt's own: `Some(1)` for
+    /// an attempt that exited 0 but left no final message ([`final_result`]).
+    pub(crate) code: Option<i32>,
 }
 
 /// The largest final message an overflow attempt's result is read from.
@@ -133,10 +143,38 @@ pub(crate) fn overflow_attempt(
         let _ = std::fs::remove_file(&final_message);
         return Ok(Overflowed::Spent);
     }
-    let out = match fsx::read_bounded_nofollow(&final_message, MAX_FINAL_MESSAGE) {
-        Ok(Some((bytes, _))) => bytes,
-        _ => Vec::new(),
-    };
+    let read = fsx::read_bounded_nofollow(&final_message, MAX_FINAL_MESSAGE);
     let _ = std::fs::remove_file(&final_message);
-    Ok(Overflowed::Done(attempt, out))
+    let (out, missing) = final_result(read, attempt.succeeded());
+    let code = missing.and_then(|why| {
+        record::emit(&Event::NoFinalMessage {
+            harness: target.harness,
+            why,
+        });
+        attempt.succeeded().then_some(1)
+    });
+    Ok(Overflowed::Done(Finished { attempt, out, code }))
+}
+
+/// The step's output from the read of an overflow attempt's final message,
+/// and why there is none to report, when there is none (issue #1621).
+///
+/// The file is created empty before the attempt starts, so an attempt that
+/// never wrote its final message leaves it empty. An empty message is no
+/// result only for an attempt that exited 0: a failed attempt's exit code is
+/// already its result, and Codex writes no final message when it fails. A
+/// file that is gone or cannot be read (a symlink in its place, over
+/// [`MAX_FINAL_MESSAGE`], an I/O error) is reported whatever the exit code,
+/// so the error is never dropped. A success with no final message is not
+/// shown to be one, so the caller reports it as a failure.
+pub(crate) fn final_result(
+    read: std::io::Result<Option<(Vec<u8>, std::fs::Metadata)>>,
+    succeeded: bool,
+) -> (Vec<u8>, Option<&'static str>) {
+    match read {
+        Ok(Some((bytes, _))) if !bytes.is_empty() => (bytes, None),
+        Ok(Some(_)) => (Vec::new(), succeeded.then_some("empty")),
+        Ok(None) => (Vec::new(), Some("missing")),
+        Err(_) => (Vec::new(), Some("unreadable")),
+    }
 }

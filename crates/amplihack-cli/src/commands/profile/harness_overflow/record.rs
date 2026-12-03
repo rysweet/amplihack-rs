@@ -38,6 +38,11 @@ pub(crate) enum Event {
     /// `login_rejected`), so the step goes on as it would have without
     /// overflow, and tries no other harness.
     Ended { harness: Harness, why: &'static str },
+    /// The overflow attempt on `harness` left no final message to report:
+    /// `why` is `missing`, `unreadable`, or `empty` (only for an attempt
+    /// that exited 0). Such an attempt has no result, so a success becomes
+    /// the step's failure rather than an empty success.
+    NoFinalMessage { harness: Harness, why: &'static str },
     /// The step starts on the primary again, for `why`.
     Returned { to: Harness, why: Return },
     /// A listed harness, or overflow as a whole when `harness` is `None`,
@@ -70,6 +75,9 @@ pub(crate) fn line(e: &Event) -> String {
         ),
         Event::Ended { harness, why } => {
             format!("overflow_ended harness={} reason={why}", harness.as_str())
+        }
+        Event::NoFinalMessage { harness, why } => {
+            format!("no_final_message harness={} reason={why}", harness.as_str())
         }
         Event::Returned { to, why } => {
             format!("returned to={} reason={}", to.as_str(), why.as_str())

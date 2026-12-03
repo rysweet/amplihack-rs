@@ -66,6 +66,11 @@ impl Attempt {
         self.signalled
     }
 
+    /// Whether the attempt exited 0 on its own.
+    pub(crate) fn succeeded(&self) -> bool {
+        !self.signalled && self.code == 0
+    }
+
     /// Drops the buffered stdout of an attempt that is run again.
     pub(crate) fn discard(self) {
         drop(self.stdout);
@@ -403,22 +408,25 @@ impl Output {
         self.failed && limit_patterns::rate_limit(&self.stderr, &self.stdout)
     }
 
-    /// Whether this output says the harness rejected the login (issue
-    /// #1621): a failed attempt whose stderr tail or stdout tail holds one
-    /// of the [`NOT_LOGGED_IN`] phrases, matched without regard to case. The
-    /// bytes are matched and dropped.
+    /// Whether this output is the harness's own report that it rejected the
+    /// login (issue #1621): a failed attempt with a [`login_line`] where a
+    /// usage-limit message is read ([`limit_patterns::positioned`]), on a
+    /// line of the stderr tail or as the last non-empty line of the stdout
+    /// tail.
     ///
-    /// [`NOT_LOGGED_IN`]: super::usage_parse::NOT_LOGGED_IN
+    /// The position and the shape are the guard. In `-p` mode stdout is the
+    /// model's answer, and a step answered by a rejected login is run again
+    /// from the start on another harness, repeating whatever it already did.
+    /// So a step that works on login code, or quotes such an error part way
+    /// through its answer, and then fails for its own reasons, is not read
+    /// as a rejected login. The bytes are matched and dropped.
     pub(crate) fn login_rejected(&self) -> bool {
         if !self.failed {
             return false;
         }
-        [&self.stderr, &self.stdout].into_iter().any(|bytes| {
-            let text = String::from_utf8_lossy(bytes).to_lowercase();
-            super::usage_parse::NOT_LOGGED_IN
-                .iter()
-                .any(|phrase| text.contains(phrase))
-        })
+        let err = String::from_utf8_lossy(&self.stderr);
+        let out = String::from_utf8_lossy(&self.stdout);
+        limit_patterns::positioned(&err, &out, login_line).is_some()
     }
 
     /// `Some` when this output is a usage limit. `now` is the wait's clock.
@@ -437,6 +445,36 @@ impl Output {
             model: limit_patterns::limit_model(err, out),
         })
     }
+}
+
+/// Whether `line`, one trimmed line, has the shape of a harness's own report
+/// of a rejected login (issue #1621). Matched without regard to case, in one
+/// of two shapes:
+///
+/// - after at most one log-level prefix such as Codex's `ERROR: `, the line
+///   opens with one of the [`NOT_LOGGED_IN`] phrases, and what follows the
+///   phrase is nothing or punctuation: `Not logged in · Please run /login`,
+///   `OAuth token has expired. Run /login to sign in again.`;
+/// - the line carries Claude's middle dot and ends with `run /login`, as
+///   Claude's API errors do: `Error: Invalid API key · Please run /login`,
+///   `API Error: 401 {…"authentication_error"…} · Please run /login`.
+///
+/// A sentence with a phrase part way through it ("a user who is not logged
+/// in is sent to the sign-in page") is neither, and nor is one that goes on
+/// from the phrase in words ("Not logged in users are redirected").
+///
+/// [`NOT_LOGGED_IN`]: super::usage_parse::NOT_LOGGED_IN
+fn login_line(line: &str) -> bool {
+    let lower = limit_patterns::without_log_level(line).to_lowercase();
+    let opens = super::usage_parse::NOT_LOGGED_IN.iter().any(|phrase| {
+        lower.strip_prefix(phrase).is_some_and(|rest| {
+            rest.trim_start()
+                .chars()
+                .next()
+                .is_none_or(|c| !c.is_alphanumeric())
+        })
+    });
+    opens || (lower.contains('\u{b7}') && lower.trim_end().ends_with("run /login"))
 }
 
 /// Issue #1700: when a failed attempt ran on an API-key profile (`profile`,
@@ -561,3 +599,7 @@ fn tail(file: &fs::File) -> std::io::Result<Vec<u8>> {
 #[cfg(test)]
 #[path = "tests_limited_spend_reset.rs"]
 mod tests_limited_spend_reset;
+
+#[cfg(test)]
+#[path = "tests_login_rejected.rs"]
+mod tests_login_rejected;

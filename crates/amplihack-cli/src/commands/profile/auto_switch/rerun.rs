@@ -30,7 +30,9 @@ use super::usage::{Reading, ReadingSource, Window};
 use crate::commands::profile::attempt::{
     Attempt, Limited, Program, Signals, note_key_error, run_attempt_with_recovery,
 };
-use crate::commands::profile::harness_overflow::attempt::{Ctx, Overflowed, overflow_attempt};
+use crate::commands::profile::harness_overflow::attempt::{
+    Ctx, Finished, Overflowed, overflow_attempt,
+};
 use crate::commands::profile::harness_overflow::record::Event as HarnessEvent;
 use crate::commands::profile::harness_overflow::{
     self, Ran, Reason as OverflowReason, record as harness_record, state as overflow_state,
@@ -676,9 +678,9 @@ fn attempts(
                 n,
                 &mut recovery,
             )? {
-                Overflowed::Done(attempt, out) => {
+                Overflowed::Done(done) => {
                     *ran = Ran::Overflow(target.harness, saved.reason);
-                    return finish_overflow(attempt, &out, &mut stdin);
+                    return finish_overflow(done, &mut stdin);
                 }
                 Overflowed::Spent => overflow_spent = true,
                 Overflowed::NotRun => n -= 1,
@@ -775,10 +777,10 @@ fn attempts(
                     n,
                     &mut recovery,
                 )? {
-                    Overflowed::Done(over, out) => {
+                    Overflowed::Done(done) => {
                         attempt.discard();
                         *ran = Ran::Overflow(target.harness, reason);
-                        return finish_overflow(over, &out, &mut stdin);
+                        return finish_overflow(done, &mut stdin);
                     }
                     Overflowed::Spent | Overflowed::NotRun => {}
                 }
@@ -1037,10 +1039,10 @@ fn attempts(
                         n,
                         &mut recovery,
                     )? {
-                        Overflowed::Done(over, out) => {
+                        Overflowed::Done(done) => {
                             attempt.discard();
                             *ran = Ran::Overflow(t.harness, reason);
-                            return finish_overflow(over, &out, &mut stdin);
+                            return finish_overflow(done, &mut stdin);
                         }
                         Overflowed::Spent => overflow_spent = true,
                         Overflowed::NotRun => n -= 1,
@@ -1052,10 +1054,12 @@ fn attempts(
 }
 
 /// [`finish`] for an overflow attempt (issue #1621): its final message is
-/// the step's output, as the recipe runner reads a Codex step's.
-fn finish_overflow(attempt: Attempt, out: &[u8], stdin: &mut RerunStdin) -> Result<Option<i32>> {
+/// the step's output, as the recipe runner reads a Codex step's, and an
+/// attempt that exited 0 without one reports the failure its read set
+/// ([`Finished::code`]).
+fn finish_overflow(done: Finished, stdin: &mut RerunStdin) -> Result<Option<i32>> {
     stdin.settle();
-    let code = attempt.finish_with(out, None)?;
+    let code = done.attempt.finish_with(&done.out, done.code)?;
     Ok(cut_short_result(code, stdin))
 }
 

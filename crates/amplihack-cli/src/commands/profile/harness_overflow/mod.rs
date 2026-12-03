@@ -40,6 +40,8 @@ pub(crate) mod record;
 pub(crate) mod state;
 
 #[cfg(test)]
+mod tests_final;
+#[cfg(test)]
 mod tests_form;
 #[cfg(test)]
 mod tests_record;

@@ -628,7 +628,25 @@ A step runs on an overflow harness in two cases:
 | Case | When | `reason=` |
 |------|------|-----------|
 | No login with room | The step would start a capacity or login-change wait: the line before it would be `waiting_for_capacity`. | the `waiting_for_capacity` reason, such as `spend_limit` or `no_reset` |
-| Rejected login | The step failed with no limit message, and its output contains one of the not-logged-in phrases of the [profile command](./profile-command.md). | `login_rejected` |
+| Rejected login | The step failed with no limit message, and the harness reported the rejected login itself (see below). | `login_rejected` |
+
+The harness reports a rejected login on one line, read where a usage-limit
+message is read: any line of stderr, or the last non-empty line of stdout.
+In `-p` mode stdout is the model's answer, so text earlier in the answer is
+never read. The line must have the harness's own shape, ignoring case:
+
+- it opens with one of the not-logged-in phrases of the
+  [profile command](./profile-command.md), after at most one log-level prefix
+  such as `ERROR: `, and the phrase is followed by nothing or by
+  punctuation (`Not logged in · Please run /login`); or
+- it contains Claude's middle dot (`·`) and ends with `run /login`
+  (`API Error: 401 … · Please run /login`).
+
+An answer that mentions a login inside a sentence, as in "a user who is not
+logged in is sent to /login", or quotes the harness's line before its last
+line, does not count. This matters because an overflow attempt reruns the
+whole step, so anything the step had already done would be done twice. An
+answer whose last line is itself in one of these shapes still counts.
 
 A reset wait within five hours does not overflow; the step waits for that
 reset. When the login changed to one with room while the step was failing,
@@ -643,6 +661,14 @@ are given as the recipe runner gives them to a Codex step, and a tier word
 such as `fast` is mapped by Codex's own column of the
 [model tiers](./model-tiers.md). A concrete Claude model name is dropped. The
 step's output is Codex's final message, and its exit code is Codex's.
+
+A Codex attempt that exits 0 must leave a final message. If the message is
+empty, missing or unreadable (a symlink in its place, over 64 MiB, a read
+error), the step fails with exit code 1 and empty output. It never passes as
+a success with nothing in it. The supervisor writes
+`no_final_message harness=codex reason=<empty|missing|unreadable>`. A
+missing or unreadable message is reported in the same way after a failed
+attempt, which keeps its own exit code.
 
 These steps never overflow:
 
@@ -724,6 +750,7 @@ amplihack.recipe.agent_harness returned to=claude reason=login_changed
 amplihack.recipe.agent_harness step harness=claude
 amplihack.recipe.agent_harness skipped harness=codex reason=not_logged_in
 amplihack.recipe.agent_harness overflow_ended harness=codex reason=usage_limit
+amplihack.recipe.agent_harness no_final_message harness=codex reason=empty
 ```
 
 The `overflow` line takes the place of the `waiting_for_capacity` and `start`

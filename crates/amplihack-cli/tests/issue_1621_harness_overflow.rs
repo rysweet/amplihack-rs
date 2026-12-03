@@ -25,7 +25,9 @@ use std::process::Command;
 /// line in `codex.argv.<n>` and its stdin in `codex.stdin.<n>`, then either
 /// prints `$CODEX_LIMIT_MESSAGE` on stderr and exits 1, or writes
 /// `codex final <n>` to the `--output-last-message` file, prints a
-/// transcript line on stdout and exits 0.
+/// transcript line on stdout and exits 0. With `$CODEX_FINAL` set it exits 0
+/// without writing the final message: `skip` leaves the file as it found it,
+/// `remove` deletes it and `symlink` puts a symlink in its place.
 const STUB_CODEX: &str = r#"#!/bin/sh
 case "$1" in
   --version) echo 'codex-cli 0.166.0'; exit 0 ;;
@@ -51,7 +53,12 @@ if [ -n "$CODEX_LIMIT_MESSAGE" ]; then
   printf '%s\n' "$CODEX_LIMIT_MESSAGE" >&2
   exit 1
 fi
-printf 'codex final %s\n' "$n" > "$out"
+case "${CODEX_FINAL:-}" in
+  skip) ;;
+  remove) rm -f -- "$out" ;;
+  symlink) rm -f -- "$out"; ln -s "$RECORD_DIR/codex.count" "$out" ;;
+  *) printf 'codex final %s\n' "$n" > "$out" ;;
+esac
 echo "codex transcript $n"
 exit 0
 "#;
@@ -484,5 +491,72 @@ fn a_limit_on_codex_sends_the_step_back_to_the_claude_wait() {
             ("reason", "usage_limit")
         ]
     ));
+    assert_eq!(r.records()[0]["harness"], "claude");
+}
+
+#[test]
+fn a_codex_success_with_no_final_message_fails_the_step() {
+    for (how, why) in [
+        ("skip", "empty"),
+        ("remove", "missing"),
+        ("symlink", "unreadable"),
+    ] {
+        let r = Run::new();
+        let mut c = r.step("1");
+        c.env("AMPLIHACK_OVERFLOW_HARNESSES", "codex")
+            .env("CODEX_FINAL", how);
+        let out = r.fx.run(&mut c);
+        assert!(!out.status.success(), "{how}: {}", describe(&out));
+        assert_eq!(r.codex_count(), 1, "{how}: {}", describe(&out));
+        assert_eq!(
+            crate::issue_1618_fixture::claude_stdout(&out),
+            "",
+            "{how}: {}",
+            describe(&out)
+        );
+        let lines = r.log_lines();
+        assert!(
+            has(
+                &lines,
+                &[
+                    ("event", "no_final_message"),
+                    ("harness", "codex"),
+                    ("reason", why)
+                ]
+            ),
+            "{how}: {lines:?}"
+        );
+        assert_eq!(r.records()[0]["harness"], "codex", "{how}");
+        // A symlink in its place is removed, never followed.
+        assert_eq!(
+            fs::read_to_string(r.fx.records.join("codex.count")).unwrap(),
+            "1\n",
+            "{how}"
+        );
+    }
+}
+
+#[test]
+fn a_failed_step_whose_answer_mentions_a_login_does_not_overflow() {
+    // The model quotes Claude's own line part way through its answer and
+    // writes about logins in its closing line, then the step fails for its
+    // own reasons. Run again on Codex, it would repeat what it already did.
+    let r = Run::new();
+    let mut c = r.step("1");
+    c.env("AMPLIHACK_OVERFLOW_HARNESSES", "codex")
+        .env("LIMIT_MESSAGE", "Error: 3 of 40 tests failed")
+        .env(
+            "STDOUT_TEXT",
+            format!(
+                "The CLI printed:\n{NOT_LOGGED_IN}\nI changed the handler so a user who is \
+                 not logged in is sent to /login, but the tests still fail."
+            ),
+        );
+    let out = r.fx.run(&mut c);
+    assert!(!out.status.success(), "{}", describe(&out));
+    assert_eq!(r.fx.count("1"), 1, "{}", describe(&out));
+    assert_eq!(r.codex_count(), 0, "{}", describe(&out));
+    let lines = r.log_lines();
+    assert!(!has(&lines, &[("event", "overflow")]), "{lines:?}");
     assert_eq!(r.records()[0]["harness"], "claude");
 }
