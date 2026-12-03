@@ -1579,9 +1579,9 @@ exit codes are unchanged.
 
 ## amplihack recipe waiting
 
-List the runs on this host that wait for their owner or for an event that no
-owner answers, and the runs that ended with open decisions (issue #3364). The command is read-only: it writes,
-creates and waits for nothing, and it is allowed inside recipe runs.
+List the runs on this host that wait for an owner, a service event or
+guidance, and the runs that ended with open decisions (issue #3364). The
+command is read-only and is allowed inside recipe runs.
 
 ```bash
 amplihack recipe waiting [--json]
@@ -1597,13 +1597,13 @@ A run keeps each record in its own run folder, `AMPLIHACK_RUN_DIR`.
 
 | File | Written by | Fields | Listed while |
 | --- | --- | --- | --- |
-| `waiting.json` | The goal loop's turn tool, `autodrive_goal_turn.sh wait-owner`, before it starts `amplihack recipe guidance wait`, and the goal loop itself before a service wait or a usage-limit wait ([Waits after a repeated pre-agent failure](autodrive-goal-loop.md#waits-after-a-repeated-pre-agent-failure)). The writer removes it when the wait returns, whatever the exit. | `kind` (`waiting`), `run_id`, `target` (the guidance target, or empty), `turn`, `started_at` (RFC 3339, UTC). An owner wait adds `owner` and `question`. A class wait adds `class` (`service_connection` or `usage_limit`), `service` (`claude`, `codex` or `copilot`) and, for a usage limit, `account` (the last part of the harness's home folder path, or `default`). A record with no `class` is an owner wait. | The run is live. A record left behind by a run that has ended is not listed. |
+| `waiting.json` | The turn tool before an owner wait, the goal loop before a service or usage-limit wait ([Waits after a repeated pre-agent failure](autodrive-goal-loop.md#waits-after-a-repeated-pre-agent-failure)), or a goal reading before a guidance wait after GitHub declines a read with no retry deadline. Each writer removes its record when the wait returns. | `kind` (`waiting`), `run_id`, `target` (the guidance target, or empty), `turn` (empty for an issue claim check), `started_at` (RFC 3339, UTC). An owner wait adds `owner` and `question`. A service or usage-limit wait adds `class` (`service_connection` or `usage_limit`), `service` (`claude`, `codex` or `copilot`) and, for a usage limit, `account` (the last part of the harness's home folder path, or `default`), with no `owner` or `question`. A reading wait adds `class` (`github-rate-limit`) and `resource` (the declined GitHub resource, `core` or `graphql`), with an empty `owner` and a `question`. A record with no `class` lists as `owner`. | The run is live. A record left behind by a run that has ended is not listed. |
 | `open-decisions.json` | The agent of `step-18b-implement-feedback` in `workflow-pr-review.yaml`, when a disagreement or design question stays open after its comments are posted. | `kind` (`open-decisions`), `run_id`, `target` (the pull request URL), `questions` (array), `where` (array of comment URLs), `created_at` (RFC 3339, UTC) | No guidance entry newer than `created_at` is in the run's guidance folder or the pull request's, and `gh pr view` does not report the pull request `MERGED` or `CLOSED`. |
 
 ### How runs are found
 
 Waiting records are read from the run folders the session pointers in the
-recipe log folder name, the way `amplihack recipe guide <PR URL>` finds live
+recipe log folder refer to, the way `amplihack recipe guide <PR URL>` finds live
 runs ([Live runs for a pull request](#live-runs-for-a-pull-request)), and only
 for a run that is live. Open-decisions records are read from those run folders
 and from the run folders directly under the work root's `runs/` folder, since a
@@ -1613,11 +1613,15 @@ checks `recipe guide` applies to a recorded run folder, and is read once.
 ### Output
 
 One line per record, with six fields separated by tabs: the kind, the class
-(`owner`, `service_connection` or `usage_limit`; `-` for open decisions), the
-age (for example `2h13m`), the owner, the question and the run id. For open
+(`owner`, `service_connection`, `usage_limit` or `github-rate-limit`; `-` for
+open decisions), the age (for example `2h13m`), the owner, the question and
+the run id. For open
 decisions the owner is `-` and the question is the first question and how many
-are open. For a class wait the owner field shows the service and account, and
-the question field shows the event that ends the wait. An empty field is `-`.
+are open. For a service or usage-limit wait, the owner field shows the
+service and account, and the question field shows the event that ends the
+wait, guidance or the owner's stop. For a `github-rate-limit` wait, the owner
+field shows GitHub and the declined resource; the question field shows
+guidance or the owner's stop. An empty field is `-`.
 
 ```text
 waiting	owner	2h13m	the operator	Merge now, or wait for the second review?	5b9d0f6e-77a2-4f0b-b1c4-0e3a9d2c6f81
@@ -1625,9 +1629,11 @@ waiting	usage_limit	14m	codex (account work-b)	a login change or the limit's sta
 ```
 
 With `--json`, an array of objects with `kind`, `run_id`, `run_dir`, `target`
-and `age_seconds`, then, for a waiting run, `class`, `service` and `account`
-(each `null` when the record has none), `owner`, `question` (each empty for a
-class wait), `turn` and `started_at`, and for open decisions, `questions`, `where`, `created_at` and
+and `age_seconds`, then, for a waiting run, `class`, `service`, `account`,
+`resource`, `owner`, `question`, `turn` and `started_at`. A record with no
+`class` lists as `owner`; `service`, `account` and `resource` are `null` when
+absent or not strings. For service and usage-limit waits, `owner` and
+`question` are empty. Open decisions have `questions`, `where`, `created_at` and
 `pr_state` (`OPEN`, or `unknown` when `gh` could not report it, or `null` when
 the target is not a pull request URL). With nothing to list, nothing is
 printed, or `[]` with `--json`.

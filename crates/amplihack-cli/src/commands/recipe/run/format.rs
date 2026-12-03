@@ -2,6 +2,7 @@ use super::super::*;
 
 use crate::commands::launch::model_tiers::record::{Fallback, Record};
 use crate::commands::launch::model_tiers::table::{Effort, Tier};
+use crate::commands::profile::harness_overflow::record::Record as HarnessRecord;
 
 const MAX_OUTPUT_LENGTH: usize = 200;
 const MAX_RECENT_SNIPPET_LINES: usize = 5;
@@ -142,6 +143,14 @@ fn format_recipe_run_table(result: &RecipeRunResult, show_context: bool) -> Stri
     if !tiers.is_empty() {
         lines.push(String::new());
         lines.extend(tiers);
+    }
+    // Issue #1621: the harness each recorded step's result came from, after
+    // the tiers. Absent when no step recorded one, which is every run with
+    // the overflow list unset.
+    let harnesses = agent_harness_lines(&run_harness_records(), &result.step_results);
+    if !harnesses.is_empty() {
+        lines.push(String::new());
+        lines.extend(harnesses);
     }
 
     if show_context && !result.context.is_empty() {
@@ -352,6 +361,77 @@ pub(crate) fn model_tier_lines(
 
 /// How many launches the section names one by one.
 const MAX_TIER_LINES: usize = 50;
+
+/// The `Agent harnesses:` section for one run (issue #1621): the harness each
+/// supervised agent step's result came from, and for a step that ran on an
+/// overflow harness, the harness it left and why. No lines at all when no
+/// step recorded one.
+///
+/// Records pair with steps by the rule [`model_tier_lines`] uses, since no
+/// step id reaches a step either: by position when the counts agree and no
+/// parallel group is declared, and otherwise by record number.
+pub(crate) fn agent_harness_lines(
+    records: &[HarnessRecord],
+    step_results: &[RecipeRunStepResult],
+) -> Vec<String> {
+    if records.is_empty() {
+        return Vec::new();
+    }
+    let ran: Vec<&RecipeRunStepResult> = step_results
+        .iter()
+        .filter(|step| step.status != "skipped")
+        .collect();
+    let grouped = step_results.iter().any(declares_a_parallel_group);
+    let paired = !grouped && ran.len() == records.len();
+    let mut lines = vec!["Agent harnesses:".to_string()];
+    if !paired {
+        lines.push(format!(
+            "  {} recorded agent steps against {} recipe entries that ran: amplihack cannot \
+             tell which record belongs to which, so none is named here.",
+            records.len(),
+            ran.len()
+        ));
+    }
+    let shown = records.len().min(MAX_TIER_LINES);
+    for (index, record) in records.iter().take(shown).enumerate() {
+        let label = if paired {
+            ran[index].step_id.clone()
+        } else {
+            format!("record {}", record.seq)
+        };
+        // Read back by `record::read_all`, which keeps only the closed set
+        // of harness names and reasons.
+        let ran_on = match (&record.overflow_from, record.overflow_reason) {
+            (Some(from), Some(reason)) => format!(
+                "{} (overflow from {from}: {})",
+                record.harness,
+                reason.as_str()
+            ),
+            _ => record.harness.clone(),
+        };
+        lines.push(format!("  {label}: {ran_on}"));
+    }
+    if records.len() > shown {
+        lines.push(format!(
+            "  … and {} more steps; the full record is agent-harness.jsonl in the run \
+             directory.",
+            records.len() - shown
+        ));
+    }
+    lines
+}
+
+/// Every harness record of the run being summarised, in the order written.
+/// Empty when the run had no durable directory.
+fn run_harness_records() -> Vec<HarnessRecord> {
+    let Ok(slot) = RUN_DIR.lock() else {
+        return Vec::new();
+    };
+    match slot.as_deref() {
+        Some(dir) => crate::commands::profile::harness_overflow::record::read_all(dir),
+        None => Vec::new(),
+    }
+}
 
 /// What one launch ran on, in one line: the tier it asked for, the model and
 /// effort it got, and where they differ from what was asked.

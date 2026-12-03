@@ -636,7 +636,14 @@ after the time of the answer means that the limit window has ended. When
 `Retry-After` gives no later deadline, the turn uses the lookup. If the lookup
 shows the declined resource with requests remaining, the turn makes the call
 again at once, once per call. If the lookup shows the resource at 0 with a
-future reset, the turn sleeps until that reset and retries the call.
+reset after the time of the comparison, the turn sleeps until that reset and
+retries the call. If the lookup shows the resource at 0 with a reset at or
+before that time, that window has ended too, and the turn makes the call again
+at once, under the same one retry per call. The same applies when the response
+has no usable reset and the lookup shows the resource at 0 with a reset at or
+before the time of the answer. These rules hold for every call made through
+the shared read helper: the build and PR readings, the issue claim check, the
+CI wait and the merge.
 
 With no future deadline, the read waits for guidance or cancellation without
 retrying. This happens in these cases:
@@ -646,13 +653,37 @@ retrying. This happens in these cases:
 - The response has no rate-limit headers or no usable reset, and the lookup
   shows no exhausted counter with a future reset.
 - The limit window has ended, and the lookup failed or shows neither requests
-  remaining nor a future reset.
+  remaining nor the resource at 0 with a reset.
 - The call is declined again after its immediate retry.
 
 The lookup can show a counter with room even though the request was declined,
 so the guidance wait can be long. Guidance returns the declined read as
 unresolved, and the agent sees it in that turn. For a CI wait, guidance ends
 the wait, and the agent sees it on the next turn.
+
+Each live wait uses `waiting.json` in the run folder, with `run_id`, `target`,
+`turn` and `started_at`. An owner wait adds `owner` and `question`; a record
+with no `class` lists as `owner`. A service or usage-limit wait adds `class`
+`service_connection` or `usage_limit`, `service` (the harness), and, for a
+usage limit, `account` (the last part of the harness's home folder path, or
+`default`), with no `owner` or `question`. A reading (the build reading, the
+PR reading or the issue claim check) waiting for guidance after a declined
+GitHub read adds `class` `github-rate-limit` and `resource` (`core` or
+`graphql`), with an empty `owner` and a `question`. Each writer removes its
+record when the wait returns. A reading also removes its record on exit,
+unless another wait has replaced it. The run log gets one line when the wait
+starts. A CI wait writes no record of its own here, because it runs inside a
+wait that the loop already shows.
+
+`amplihack recipe waiting --json` includes `class`, `service`, `account` and
+`resource`. The last three are `null` when absent or not strings. The text
+output has six columns: kind, class, age, owner, question and run id. For
+service and usage-limit waits, the owner column shows the service and
+account, and the question column shows the event that ends the wait,
+guidance or the owner's stop. For a GitHub reading wait, the owner column
+shows GitHub and the declined resource, and the question column shows
+guidance or the owner's stop. See
+[amplihack recipe waiting](recipe-cli-reference.md#amplihack-recipe-waiting).
 
 ### CI check interval
 
@@ -837,11 +868,6 @@ agent text:
 - Claude and Copilot login refusals keep `authentication`, since amplihack has
   no rate-limit reading for them.
 
-While a class wait runs, `waiting.json` in the run folder holds `class`,
-`service` and, for a usage limit, `account` (the last part of the harness's
-home folder path, or `default`), and no `owner` or `question`. `amplihack
-recipe waiting` lists it under that class
-([amplihack recipe waiting](recipe-cli-reference.md#amplihack-recipe-waiting)).
 After the wait ends, a further failure with the same class and detail starts
 the same class wait again, never the owner wait.
 

@@ -439,7 +439,11 @@ pub(crate) fn sweep_rerun(dir: &Path) {
 /// and is left alone.
 pub fn rerun_owner(name: &std::ffi::OsStr) -> Option<u32> {
     let name = name.to_str()?;
-    let pid = match name.strip_suffix(".out") {
+    // Issue #1621: an overflow attempt's final message, `<pid>-<n>.final`.
+    let pid = match name
+        .strip_suffix(".out")
+        .or_else(|| name.strip_suffix(".final"))
+    {
         Some(stem) => {
             let (pid, n) = stem.split_once('-')?;
             n.parse::<u32>().ok()?;
