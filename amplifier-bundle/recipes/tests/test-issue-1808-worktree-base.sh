@@ -334,6 +334,7 @@ new_origin_repo() {
     git clone -q "$1.git" "$1" 2>/dev/null
     echo base > "$1/file.txt"; git -C "$1" add file.txt; git -C "$1" commit -q -m base
     git -C "$1" push -q origin main 2>/dev/null; git -C "$1" push -q origin main:feat/from-pr 2>/dev/null
+    git -C "$1" push -q origin main:refs/pull/342/head 2>/dev/null
     git -C "$1" remote set-head origin main
 }
 run_step04() {  # run_step04 <repo> [pr_number]; sets out, err, rc
