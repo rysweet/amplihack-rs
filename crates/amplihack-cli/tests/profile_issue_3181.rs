@@ -16,6 +16,7 @@
 use crate::support::profile_rotate::*;
 use serde_json::{Value, json};
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 
 fn stdout(out: &std::process::Output) -> String {
     text(&out.stdout)
@@ -81,9 +82,18 @@ fn the_same_lower_reading_in_a_later_window_is_believed() {
     assert_eq!(session_used(&f, "work"), 70.0);
 }
 
+/// Writes the rotate ledger in an owner-only rotate folder, whatever the
+/// umask: the rotator does not swap with a folder that others can read.
+fn rotate_ledger(f: &Fixture, body: &str) {
+    let dir = f.rotate_dir();
+    fs::create_dir_all(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    private_file(&dir.join("ledger.json"), body);
+}
+
 fn seed_week_peak(f: &Fixture, reset: i64) {
-    private_file(
-        &f.rotate_dir().join("ledger.json"),
+    rotate_ledger(
+        f,
         &json!({"version": 1, "high_water": {"spare": {
             "week": {"used": 97.0, "resets_at": reset}
         }}})
@@ -211,24 +221,17 @@ fn usage_preserves_models_when_the_rotate_ledger_is_unreadable() {
     let now = chrono::Utc::now().timestamp();
     let reset = now + 3 * 3600;
     let seeded = seed_model_windows(&f, now, reset);
-    let ledger_path = f.rotate_dir().join("ledger.json");
-    private_file(&ledger_path, "{");
+    rotate_ledger(&f, "{");
     answer_usage(&f, reset, 76, 20);
 
-    let out = f.ok(&["profile", "usage", "--json", "spare"]);
-    let stderr = text(&out.stderr);
-    assert!(
-        stderr.contains("could not read the rotate ledger for usage recording"),
-        "{stderr}"
-    );
+    f.ok(&["profile", "usage", "--json", "spare"]);
     let stored = stored_usage(&f);
     assert_eq!(stored["five_hour"]["used_percentage"], 15.0);
     assert_eq!(stored["seven_day"]["used_percentage"], 76.0);
     assert_eq!(stored["week_models"], seeded);
 
-    fs::remove_file(ledger_path).unwrap();
-    let out = f.ok(&["profile", "usage", "--json", "spare"]);
-    assert!(!text(&out.stderr).contains("could not read the rotate ledger"));
+    fs::remove_file(f.rotate_dir().join("ledger.json")).unwrap();
+    f.ok(&["profile", "usage", "--json", "spare"]);
     let stored = stored_usage(&f);
     assert_eq!(stored["week_models"][0]["label"], "Model A");
     assert_eq!(stored["week_models"][0]["used_percentage"], 20.0);

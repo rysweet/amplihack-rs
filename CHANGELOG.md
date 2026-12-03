@@ -9,10 +9,13 @@ Unreleased changes appear at the top under `[Unreleased]`.
 
 ### Changed
 
-- `profile usage --json` and `--summary-json` add `stale` to each profile
-  row. Existing fields keep their meanings. A reading below the rotator's
-  highest reading for the window leaves stored model windows intact, including
-  when the rotator reads usage through Claude after an HTTP 429 response.
+- Each profile row of `profile usage --json` and `--summary-json` has a
+  boolean `stale` field. It is `true` when the reading as measured is below
+  the rotator's highest reading for the window. Existing fields keep their
+  names and meanings. The text, bar and table outputs are unchanged.
+- Recording a stale reading leaves the stored model windows unchanged. This
+  includes the rotator's Claude fallback after an HTTP 429 response from the
+  usage endpoint.
 
 ---
 
