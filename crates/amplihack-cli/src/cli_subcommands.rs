@@ -783,6 +783,18 @@ pub enum GuidanceCommands {
         #[arg(long = "harness", value_name = "HARNESS", value_parser = ["claude", "codex", "copilot"])]
         harness: String,
     },
+    /// Wait until the login of HARNESS changes, or until the reset its
+    /// account reading states (Codex only)
+    ///
+    /// The goal loop runs it under `recipe guidance wait --` for a run whose
+    /// turns failed twice on a usage limit, so guidance or a stop signal
+    /// also ends it. It reads the login file only after a write to it.
+    #[command(hide = true)]
+    LimitWait {
+        /// claude, codex or copilot
+        #[arg(long = "harness", value_name = "HARNESS", value_parser = ["claude", "codex", "copilot"])]
+        harness: String,
+    },
 }
 
 #[derive(Subcommand, Debug)]

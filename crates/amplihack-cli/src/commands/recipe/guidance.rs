@@ -64,6 +64,7 @@ pub fn run_guidance(command: GuidanceCommands) -> Result<()> {
         } => wait(&folder, &since, &command),
         GuidanceCommands::Deliver => deliver().map(|()| 0),
         GuidanceCommands::HarnessWait { harness } => harness_wait(&harness).map(|()| 0),
+        GuidanceCommands::LimitWait { harness } => limit_wait(&harness).map(|()| 0),
     };
     match result {
         Ok(0) => Ok(()),
@@ -159,6 +160,26 @@ fn harness_wait(harness: &str) -> Result<(), GuideError> {
     crate::run_guidance::harness_event::arm_answer_wait(&root.path, harness)?.wait()?;
     print_json(&Event {
         event: "harness-answered",
+        ..Event::default()
+    })
+}
+
+/// `recipe guidance limit-wait` (issue #3599): blocks until `harness`'s
+/// login file changes, or the reset its account reading states comes. Only
+/// Codex has a reading; it is taken once, when the wait starts.
+fn limit_wait(harness: &str) -> Result<(), GuideError> {
+    use crate::run_guidance::login_event::{arm_limit_wait, codex_reset, login_file};
+    let (dir, name) = login_file(harness, |k| std::env::var(k).ok()).ok_or_else(|| {
+        GuideError::NotFound(format!("no login folder for {harness}: HOME is not set"))
+    })?;
+    let now = chrono::Utc::now().timestamp();
+    let reset = (harness == "codex")
+        .then(|| codex_reset(&dir))
+        .flatten()
+        .filter(|r| *r > now);
+    let ended = arm_limit_wait(&dir, name, reset, std::os::unix::process::parent_id())?.wait()?;
+    print_json(&Event {
+        event: ended.as_str(),
         ..Event::default()
     })
 }
