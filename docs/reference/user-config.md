@@ -294,7 +294,6 @@ unknown name or a name given twice is a usage error.
 
 ```console
 $ amplihack config set agent.overflow_harnesses codex
-set agent.overflow_harnesses = ["codex"] in /home/alice/.amplihack/config.toml
 $ amplihack config get agent.overflow_harnesses
 codex
 $ amplihack config unset agent.overflow_harnesses
