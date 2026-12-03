@@ -228,7 +228,7 @@ verifies that the recorded directory is a linked worktree of the launch
 repository on its observed branch, `worktree` still supplies that directory to
 the recovery agent. A failed eligibility read therefore leaves the accepted
 identity unchanged and `run.worktree.usable` false, while allowing diagnosis
-inside the recorded repository. Branch-dependent writes remain refused until
+inside the recorded repository. Branch-dependent writes remain blocked until
 eligibility succeeds. Eligibility errors retain the failed command, exit code
 and sanitised stderr tail in `run.branch_follow.error`. A removed or unverified
 recorded folder still uses the private `no-worktree` directory.
