@@ -7,12 +7,14 @@ TOOLS="$(cd -- "$SCRIPT_DIR/../../tools" && pwd -P)"
 . "$SCRIPT_DIR/recipe-test-env.sh"
 amplihack_clear_git_repo_env
 unset AMPLIHACK_HOME CODEX_HOME
+unset AMPLIHACK_CONFIG AMPLIHACK_GIT_AUTHOR_NAME AMPLIHACK_GIT_AUTHOR_EMAIL \
+    AMPLIHACK_GIT_COMMITTER_NAME AMPLIHACK_GIT_COMMITTER_EMAIL
 WORK="$(mktemp -d "${TMPDIR:?}/fetch-needed-refs.XXXXXX")"
 trap 'rm -rf -- "$WORK"' EXIT
 export HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file
-export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.invalid
-export GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.invalid
+export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com
+export GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.com
 mkdir -p "$HOME"
 
 git init -q --bare "$WORK/remote.git"
