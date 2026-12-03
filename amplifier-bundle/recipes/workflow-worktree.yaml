@@ -313,7 +313,7 @@ steps:
         # Fail loud on non-zero exit (retries exhausted / misconfig / old helper without
         # --base); never reuse a conflicting name (#200 S1/S2). V1: validate the output.
         if ! RESOLVED_BRANCH="$(bash "$DECONFLICT_HELPER" resolve --base "$BASE_REF" "$BRANCH_NAME" "$WORKTREE_PATH" "$MAIN_REPO_PATH")"; then
-          echo "ERROR: worktree branch deconfliction failed for '${BRANCH_NAME}' (retries exhausted, origin lookup failed or helper misconfig; see stderr). Aborting to avoid clobbering a concurrent foreign worktree." >&2
+          echo "ERROR: worktree branch deconfliction failed for '${BRANCH_NAME}' (retries exhausted or helper misconfig; see stderr). Aborting to avoid clobbering a concurrent foreign worktree." >&2
           exit 1
         fi
         git check-ref-format --branch "$RESOLVED_BRANCH" >/dev/null 2>&1 || { echo "ERROR: deconflict helper returned an invalid branch name" >&2; exit 1; }

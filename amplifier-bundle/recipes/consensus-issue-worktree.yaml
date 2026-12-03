@@ -276,7 +276,7 @@ steps:
       # Its answer is untrusted and validated before any ref or worktree changes.
       if [ -f "$DECONFLICT_HELPER" ]; then
         if ! RESOLVED_BRANCH="$(bash "$DECONFLICT_HELPER" resolve --base "$BASE_REF" "$BRANCH_NAME" "$WORKTREE_DIR/$BRANCH_NAME" "$(pwd)")"; then
-          echo "ERROR: worktree branch deconfliction failed for '$BRANCH_NAME' (retries exhausted, origin lookup failed or helper misconfig; see stderr). Aborting to avoid clobbering a concurrent foreign worktree or a branch that holds work." >&2
+          echo "ERROR: worktree branch deconfliction failed for '$BRANCH_NAME' (retries exhausted or helper misconfig; see stderr). Aborting to avoid clobbering a concurrent foreign worktree or a branch that holds work." >&2
           exit 1
         fi
         if ! git check-ref-format --branch "$RESOLVED_BRANCH" >/dev/null 2>&1; then

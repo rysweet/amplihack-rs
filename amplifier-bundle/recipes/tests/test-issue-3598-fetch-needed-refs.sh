@@ -311,7 +311,7 @@ resolved="$(PATH="$WORK/bin:$PATH" bash "$TOOLS/workflow_worktree_deconflict.sh"
 [[ "$resolved" == feat/collision-* ]]
 refs_equal ''
 
-# A failed one-name lookup is reported and stops; it never means "free".
+# A failed one-name lookup is reported with a redacted cause; local state decides.
 mkdir "$WORK/lookup-fail-bin"
 cat > "$WORK/lookup-fail-bin/git" <<'SH'
 #!/usr/bin/env bash
@@ -328,8 +328,8 @@ status=0
 (cd "$REPO" && PATH="$WORK/lookup-fail-bin:$PATH" TASK_DESCRIPTION='Branch: feat/absent' \
     bash "$TOOLS/workflow_branch_name.sh" explicit --repo-path "$REPO" --main-repo "$REPO") \
     > "$WORK/branch" 2> "$WORK/lookup.log" || status=$?
-[[ "$status" == 4 ]]
-grep -F "cannot tell whether branch 'feat/absent' exists on origin: git ls-remote exited 128" "$WORK/lookup.log" >/dev/null
+[[ "$status" == 10 && "$(cat "$WORK/branch")" == feat/absent ]]
+grep -F "WARNING: cannot tell whether branch 'feat/absent' exists on origin: git ls-remote exited 128" "$WORK/lookup.log" >/dev/null
 grep -F 'https://REDACTED@example.invalid/repo: connection refused' "$WORK/lookup.log" >/dev/null
 if grep -F fixture-password "$WORK/lookup.log"; then exit 1; fi
 git -C "$REPO" commit -q --allow-empty -m local
@@ -337,9 +337,8 @@ git -C "$REPO" worktree add -q -b feat/collision "$REPO/other"
 status=0
 PATH="$WORK/lookup-fail-bin:$PATH" bash "$TOOLS/workflow_worktree_deconflict.sh" \
     resolve feat/collision "$REPO/task" "$REPO" > "$WORK/resolved" 2> "$WORK/lookup.log" || status=$?
-[[ "$status" == 1 && ! -s "$WORK/resolved" ]]
-grep -F "exists on origin: git ls-remote exited 128" "$WORK/lookup.log" >/dev/null
-grep -F 'Not treating the name as free' "$WORK/lookup.log" >/dev/null
+[[ "$status" == 0 && "$(cat "$WORK/resolved")" == feat/collision-* ]]
+grep -F "WARNING: cannot tell whether branch 'feat/collision-" "$WORK/lookup.log" >/dev/null
 if grep -F fixture-password "$WORK/lookup.log"; then exit 1; fi
 refs_equal ''
 

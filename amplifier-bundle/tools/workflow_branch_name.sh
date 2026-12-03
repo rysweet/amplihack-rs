@@ -24,11 +24,11 @@
 #       worktree base cannot be worked out (the helper's reason is on stderr)
 #   3   the named branch is checked out in a worktree that is neither REPO nor
 #       <base>/<branch>: another session owns it; refuse, never share it
-#   4   the name exists in neither local ref, origin is configured, and the
-#       one-name lookup (`git ls-remote --heads origin refs/heads/<ref>`)
-#       failed, so whether to reuse or create cannot be decided. The
-#       sanitised cause is on stderr.
-#       The step stops rather than guess; the caller decides what to do.
+#
+# When the name is in neither local ref and the one-name lookup on origin
+# (`git ls-remote --heads origin refs/heads/<ref>`) fails, the helper prints a
+# WARNING with the sanitised cause and exits 10 from local state. The step
+# continues, and the warning stays in its log.
 #
 # Rules:
 #   * Only these directive forms count, case-insensitive, at the start of a line:
@@ -139,8 +139,8 @@ decide() {
     2) exit 10 ;;
   esac
   remote_err="$(printf '%s' "$remote_err" | sed -E -e 's#([A-Za-z][A-Za-z0-9+.-]*://)[^@/[:space:]]+@#\1REDACTED@#g' -e 's#(gh[pousr]_|github_pat_)[A-Za-z0-9_]+#REDACTED_TOKEN#g' | LC_ALL=C tr -d '\000-\010\013-\037\177' | tr '\n' ' ' | cut -c 1-500)"
-  echo "ERROR: cannot tell whether branch '$ref' exists on origin: git ls-remote exited $remote_status (${remote_err:-no output}). Not choosing between reuse and create on local state alone; check access to origin and re-run, or pass existing_branch (issue #3598)." >&2
-  exit 4
+  echo "WARNING: cannot tell whether branch '$ref' exists on origin: git ls-remote exited $remote_status (${remote_err:-no output}). Continuing with local branch state; check access to origin if the branch exists there (issue #3598)." >&2
+  exit 10
 }
 
 cmd_explicit() {

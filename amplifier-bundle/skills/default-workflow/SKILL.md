@@ -287,8 +287,8 @@ usual case.
 **Resilience**: A failed base fetch is retried, then reported as a WARNING, and the
 step continues with the cached `origin/<base>` if one exists; without one it stops
 because no remote base resolves. A failed one-name `git ls-remote` lookup when
-checking whether a branch name exists on origin stops the step with the sanitised
-cause rather than treating the name as free. The working-branch fetch and the
+checking whether a branch name exists on origin is reported as a WARNING with the
+sanitised cause, and the step continues from local branch state. The working-branch fetch and the
 lookup redact credentials in URLs from the diagnostics they print.
 
 ### Step 3 — Tracking Issue (local by default)

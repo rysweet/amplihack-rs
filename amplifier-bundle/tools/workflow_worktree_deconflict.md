@@ -88,8 +88,8 @@ by destroying the other run's branch or worktree.
 - Fresh names pass `git check-ref-format --branch`, have no local branch or
   remote-tracking ref, and are not checked out by any worktree. A one-name
   lookup checks each candidate on `origin` without fetching it. A failed
-  lookup is never read as "free": the helper prints the sanitised cause and
-  exits `1`, and the calling step stops with that error.
+  lookup prints a WARNING with the sanitised cause, and the candidate is
+  judged from local state.
 - **Bounded and loud.** At most `5` candidate suffixes are tried (a hard ceiling
   that `AMPLIHACK_DECONFLICT_MAX_RETRIES` may only *lower*, never raise); on
   exhaustion the helper exits non-zero with a diagnostic rather than looping or
@@ -131,7 +131,7 @@ NEW_BRANCH="$(bash workflow_worktree_deconflict.sh resolve \
 | Code | Meaning                                                                            |
 | ---- | ---------------------------------------------------------------------------------- |
 | `0`  | A usable branch name was resolved and printed to stdout.                            |
-| `1`  | Bad arguments (including `--base` with a missing or empty value), all bounded retries (`≤ 5`) were exhausted without a free name, or the one-name lookup on `origin` failed for a candidate (cause on stderr). |
+| `1`  | Bad arguments (including `--base` with a missing or empty value), or all bounded retries (`≤ 5`) were exhausted without a free name. |
 
 ## The `--base` flag
 
@@ -226,8 +226,8 @@ helper generates a new name with one shared, bounded loop (`fresh_name`):
    - no `refs/remotes/origin/<name>` (the local remote-tracking ref),
    - no matching branch from `git ls-remote --exit-code --heads origin
      refs/heads/<name>`; when that lookup fails (any exit other than `0` or
-     `2`), the helper logs the sanitised cause and exits `1` instead of
-     choosing a name it could not check,
+     `2`), the helper logs a WARNING with the sanitised cause and judges the
+     name from local state,
    - not checked out by **any** worktree.
 5. On the first candidate that passes all checks, print it to stdout and exit
    `0`.
