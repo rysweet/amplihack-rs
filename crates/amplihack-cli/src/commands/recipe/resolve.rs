@@ -268,7 +268,7 @@ pub(crate) fn select_bundle_root(working_dir: &Path) -> Result<Option<PathBuf>> 
     }
     for root in roots {
         let bundle = root.join("amplifier-bundle");
-        if bundle.is_dir() {
+        if bundle.join("recipes").is_dir() {
             let bundle = bundle.canonicalize().context("resolve starting bundle")?;
             return Ok(bundle.parent().map(Path::to_path_buf));
         }
@@ -364,6 +364,27 @@ pub(super) fn resolve_recipe_path_with_bundle(
 #[cfg(test)]
 mod bundle_tests {
     use super::*;
+
+    #[test]
+    fn discovery_skips_a_checkout_with_only_tools() {
+        let _lock = crate::test_support::env_lock()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let temp = tempfile::tempdir().unwrap();
+        let work = temp.path().join("work");
+        let installed = temp.path().join("installed");
+        std::fs::create_dir_all(work.join(".git")).unwrap();
+        std::fs::create_dir_all(work.join("amplifier-bundle/tools")).unwrap();
+        std::fs::create_dir_all(installed.join("amplifier-bundle/recipes")).unwrap();
+        let _env = crate::test_support::EnvGuard::set([
+            ("AMPLIHACK_HOME", installed.to_str().unwrap()),
+            ("AMPLIHACK_BUNDLE_ROOT", ""),
+        ]);
+        assert_eq!(
+            select_bundle_root(&work).unwrap(),
+            Some(installed.canonicalize().unwrap())
+        );
+    }
 
     #[test]
     fn selected_recipe_lookup_does_not_follow_a_republished_bundle() {
