@@ -212,3 +212,27 @@ goal_neutralise() {
     -e 's/<[Ii][Mm][Gg][^>]*>/[image removed]/g' \
     -e 's/(^|[^`A-Za-z0-9_])@([A-Za-z0-9][A-Za-z0-9-]*(\/[A-Za-z0-9._-]+)?)/\1`@\2`/g'
 }
+
+# goal_turn_no_merge <merge_allowed> and goal_turn_dry_run <authorisation
+# json>: the `-c` inputs that give a nested turn run the drive's own merge
+# authority (#3587). The turn run captures its own invocation, and the runner
+# adds that record to every agent prompt in the run; without these inputs it
+# says merging is off, whatever the drive allows. Merging stays off unless the
+# drive's captured invocation allows it and the drive's context leaves
+# no_merge and autodrive_dry_run exactly false, as the merge action narrows
+# it. This grants nothing: the merge action reads only the drive's own
+# invocation file.
+goal_turn_no_merge() {
+  if [ "${1:-}" = true ] && [ "${RECIPE_VAR_no_merge:-}" = false ] && [ "${RECIPE_VAR_autodrive_dry_run:-false}" = false ]; then
+    echo no_merge=false
+  else
+    echo no_merge=true
+  fi
+}
+goal_turn_dry_run() {
+  if [ "$(printf '%s' "${1:-}" | jq -r '.dry_run' 2>/dev/null)" = true ] || [ "${RECIPE_VAR_autodrive_dry_run:-false}" = true ]; then
+    echo autodrive_dry_run=true
+  else
+    echo autodrive_dry_run=false
+  fi
+}

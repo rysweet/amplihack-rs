@@ -142,26 +142,12 @@ final_check() {
   finish 0
 }
 
-# #3587: the nested turn run captures its own invocation, and the runner adds
-# that record to every agent prompt in the run. Without these inputs it says
-# merging is off, whatever the drive allows. The turn run is given the drive's
-# own merge authority, narrowed as the merge action narrows it, so the record
-# the turn agent reads agrees with goal.merge_authority.effective. This grants
-# nothing: the merge action reads only the drive's own invocation file.
-TURN_NO_MERGE=true; TURN_DRY_RUN=false
-if [ "$MERGE_ALLOWED" = true ] && [ "${RECIPE_VAR_no_merge:-}" = false ] && [ "${RECIPE_VAR_autodrive_dry_run:-false}" = false ]; then
-  TURN_NO_MERGE=false
-fi
-if [ "$(printf '%s' "${AUTH:-}" | jq -r '.dry_run' 2>/dev/null)" = true ] || [ "${RECIPE_VAR_autodrive_dry_run:-false}" = true ]; then
-  TURN_DRY_RUN=true
-fi
 run_turn() { # one fresh turn run, without the driver's AUTODRIVE_* state
   ( umask "$CALLER_UMASK"
     for v in $(compgen -e); do case "$v" in AUTODRIVE_*|AMPLIHACK_AUTODRIVE_*) unset "$v" ;; esac; done
     [ -z "$GUIDE_DIRS" ] || export AMPLIHACK_RUN_GUIDANCE_DIRS="$GUIDE_DIRS"
     exec "$AMPLIHACK_BIN" recipe run "$TURN_RECIPE" --working-dir "$WORK" \
-      -c "turn_dir=${TD}" -c "repo_path=${WORK}" \
-      -c "no_merge=${TURN_NO_MERGE}" -c "autodrive_dry_run=${TURN_DRY_RUN}" \
+      -c "turn_dir=${TD}" -c "repo_path=${WORK}" -c "$(goal_turn_no_merge "$MERGE_ALLOWED")" -c "$(goal_turn_dry_run "${AUTH:-}")" \
       --context-from-file "goal_text=$W/GOAL" --context-from-file "task_description=$W/TASK" \
       --context-from-file "goal_notes=$W/NOTES" --context-from-file "turn_reading=${TD}/reading.json" \
       --context-from-file "previous_record=$W/PREV" ) >"$TD/turn.log" 2>&1
