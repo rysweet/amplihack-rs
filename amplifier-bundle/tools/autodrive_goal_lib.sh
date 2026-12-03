@@ -32,6 +32,10 @@
 #   goal_last_line <log>         the last line that is neither blank nor a
 #                                failure_class marker, cleaned
 #   goal_run_log_line <text>     one line appended to $AMPLIHACK_RECIPE_LOG
+# Reading waits:
+#   goal_read_guidance           a reading's wait for guidance after a declined
+#                                GitHub read, listed by `recipe waiting`
+#   goal_read_waiting_clear      removes the waiting record that wait wrote
 # The driver's waits after a repeated pre-agent failure (#3599), at the end:
 #   goal_harness, goal_harness_account, goal_class_recovery <class>,
 #   goal_class_wait <class>
@@ -54,13 +58,47 @@ goal_github_pr_repo() {
 }
 
 # The driver delivers the entry from its own mark when the reading returns.
+# While it waits, the run's folder (AMPLIHACK_RUN_DIR) has waiting.json with
+# class github-rate-limit and the declined resource, as do_wait_owner writes
+# it, and the run log gets one line, so `amplihack recipe waiting` lists the
+# run. The record is removed when the wait returns; a reading that exits on a
+# signal removes it in its EXIT trap with goal_read_waiting_clear. Writing
+# the record or the line is best effort and changes nothing else; a record
+# that is not written is reported on standard error.
 goal_read_guidance() {
   local rc=0 entry response="$GH_READ_DIR/rate-limit-guidance.json"
+  local resource="${GH_READ_DECLINED_RESOURCE:-}" waiting=""
+  local record="$GH_READ_DIR/reading-waiting.json"
+  GOAL_READ_WAITING=""
+  case "${AMPLIHACK_RUN_DIR:-}" in
+    /*) [ -d "$AMPLIHACK_RUN_DIR" ] && [ ! -L "$AMPLIHACK_RUN_DIR" ] && waiting="${AMPLIHACK_RUN_DIR%/}/waiting.json" ;;
+  esac
+  if [ -n "$waiting" ]; then
+    jq -cn --arg r "${AMPLIHACK_RUN_ID:-}" --arg t "${GUIDANCE_TARGET:-}" \
+      --arg q "GitHub declined a ${resource:-GitHub} read and gave no retry deadline. The reading waits for guidance." \
+      --arg n "${TD:+${TD##*/}}" --arg s "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg c github-rate-limit --arg res "$resource" \
+      '{kind:"waiting", run_id:$r, target:$t, owner:"", question:$q, turn:$n, started_at:$s, class:$c, resource:$res}' \
+      | goal_atomic_write "$record" 2>/dev/null &&
+      goal_atomic_write "$waiting" < "$record" 2>/dev/null && GOAL_READ_WAITING="$waiting"
+  fi
+  [ -n "${GOAL_READ_WAITING:-}" ] ||
+    echo "goal loop reading: no waiting record was written for this guidance wait (run folder '${AMPLIHACK_RUN_DIR:-}'); recipe waiting does not list it" >&2
+  goal_run_log_line "goal loop reading: GitHub declined a ${resource:-GitHub} read with no retry deadline; the run waits for guidance"
   gh_goal_command "${AMPLIHACK_BIN:-amplihack}" recipe guidance wait "--since=$GUIDANCE_SINCE" \
     ${GUIDANCE_TARGET:+"$GUIDANCE_TARGET"} >"$response" || rc=$?
+  goal_read_waiting_clear
   [ "$rc" -eq 0 ] || return "$rc"
   entry="$(goal_guidance_wait_event < "$response" | jq -r 'select(.event == "guidance") | .entry | strings')" || return 1
   [ -n "$entry" ] && goal_is_entry "$entry"
+}
+
+# Removes the waiting record goal_read_guidance wrote, and no other file.
+goal_read_waiting_clear() {
+  if [ -n "${GOAL_READ_WAITING:-}" ] &&
+    cmp -s -- "$GOAL_READ_WAITING" "$GH_READ_DIR/reading-waiting.json"; then
+    rm -f -- "$GOAL_READ_WAITING"
+  fi
+  GOAL_READ_WAITING=""
 }
 
 # The CLI can print startup diagnostics before its final JSON event.

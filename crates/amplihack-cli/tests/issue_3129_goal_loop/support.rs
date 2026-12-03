@@ -39,7 +39,8 @@
 //! is a 403 with none remaining and a reset that many seconds after the
 //! stand-in's clock. The `api rate_limit` lookup shows the declined resource
 //! with requests remaining (GraphQL at 0), `rate-limit-exhausted` shows it at
-//! 0, and `rate-limit-fails` makes the lookup fail. Tests that
+//! 0, and `rate-limit-fails` makes the lookup fail. The lookup's reset is 30
+//! seconds after the stand-in's clock, or `lookup-reset` seconds. Tests that
 //! pause a CI wait block the stand-in sleep on `$GH_STATE/release.fifo`.
 //! A test releases it (`fifo_release`), and if the
 //! run exits early the harness's watcher opens the FIFO itself, so nothing
@@ -258,7 +259,7 @@ case "${1:-} ${2:-}" in
         remaining=10
         if [ "$resource" = graphql ] && [ ! -e "$G/graphql-secondary" ]; then remaining=0; fi
         if [ -e "$G/rate-limit-exhausted" ]; then remaining=0; fi
-        jq -cn --arg resource "$resource" --argjson remaining "$remaining" --argjson reset "$(( $(date +%s) + 30 ))" \
+        jq -cn --arg resource "$resource" --argjson remaining "$remaining" --argjson reset "$(( $(date +%s) + $(cat "$G/lookup-reset" 2>/dev/null || echo 30) ))" \
           '{resources:{($resource):{remaining:$remaining, reset:$reset}}}' ;;
       'repos/{owner}/{repo}')
         http 200 "$(settings | jq -c '. + {html_url:"https://github.com/o/r"}')" "${args[@]}" ;;
@@ -384,6 +385,7 @@ case "${1:-} ${2:-}" in
           && mv "$G/issues.tmp" "$G/issues.jsonl"
         jq -c --argjson n "$n" 'select(.n == $n) | {number:.n, body}' "$G/issues.jsonl" ;;
       repos/o/r)
+        decline core repo
         if [ -f "$G/moved-head-during-settings" ]; then
           mv "$G/moved-head-during-settings" "$G/moved-head"
         fi

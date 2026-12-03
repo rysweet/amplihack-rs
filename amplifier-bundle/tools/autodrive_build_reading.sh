@@ -56,7 +56,7 @@ if [ -z "$LAUNCH" ]; then LAUNCH="."; fi
 LAUNCH="$(cd "$LAUNCH" 2>/dev/null && pwd -P)" || LAUNCH="$PWD"
 S="$(mktemp -d "$TD/.reading.XXXXXX")" || exit 1
 GH_READ_DIR="$S"
-trap 'gh_goal_cancel; rm -rf -- "$S"' EXIT
+trap 'gh_goal_cancel; goal_read_waiting_clear; rm -rf -- "$S"' EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 passup() { case "$1" in 75|79) exit "$1" ;; esac; }
 GUIDANCE_SINCE="${AUTODRIVE_GUIDANCE_MARK:-}"

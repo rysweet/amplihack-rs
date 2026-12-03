@@ -1152,7 +1152,7 @@ fn a_declined_read_without_a_deadline_delivers_guidance_to_the_same_turn() {
 // Issue #3550. The wait's check read is declined with a 403, no requests
 // remaining and a header reset `offset` seconds after the answer, `count`
 // times in a row. An offset of 0 is a limit window that has already ended.
-fn decline_primary_check_read(h: &Harness, count: u32, offset: u32) {
+pub(super) fn decline_primary_check_read(h: &Harness, count: u32, offset: u32) {
     read_and_decide(h, false);
     fs::remove_file(h.gh.join("calls.log")).unwrap();
     fs::write(h.gh.join("decline-core-check-runs"), format!("{count}\n")).unwrap();
@@ -1160,12 +1160,12 @@ fn decline_primary_check_read(h: &Harness, count: u32, offset: u32) {
 }
 
 // A wait for guidance fails at once, so a test that expects none ends.
-fn fail_any_guidance_wait(h: &Harness) {
+pub(super) fn fail_any_guidance_wait(h: &Harness) {
     write_executable(&h.bin.join("mkfifo"), "#!/bin/bash\nexit 1\n", 0o755);
 }
 
 // A wait for guidance blocks on the release FIFO until the test lets it go.
-fn block_any_guidance_wait(h: &Harness) {
+pub(super) fn block_any_guidance_wait(h: &Harness) {
     write_executable(
         &h.bin.join("mkfifo"),
         "#!/bin/bash\nset -eu\n/usr/bin/mkfifo \"$@\"\nread -r _ < \"$GH_STATE/release.fifo\"\n",
@@ -1174,12 +1174,12 @@ fn block_any_guidance_wait(h: &Harness) {
 }
 
 // Each sleep also goes in the call log, so its order with the reads shows.
-fn log_sleeps_with_calls(h: &Harness) {
+pub(super) fn log_sleeps_with_calls(h: &Harness) {
     fake_sleep(h, r#"printf 'sleep %s\n' "$1" >> "$GH_STATE/calls.log""#);
 }
 
 // The check-run reads, rate-limit lookups and logged sleeps, in order.
-fn check_reads_lookups_and_sleeps(h: &Harness) -> Vec<&'static str> {
+pub(super) fn check_reads_lookups_and_sleeps(h: &Harness) -> Vec<&'static str> {
     h.calls()
         .iter()
         .filter_map(|call| {

@@ -525,8 +525,11 @@ _gh_header() {
 # waits here. A primary decline waits here when neither its headers nor the
 # rate-limit lookup give a future reset. When its header reset is not after
 # the time of the answer, the window has ended, and a lookup with requests
-# remaining first allows one immediate re-read per read.
+# remaining first allows one immediate re-read per read. A lookup with none
+# remaining whose reset is at or before the time of the comparison shows a
+# window that has ended too, and allows the same one re-read.
 # The reading can supply gh_rate_limit_guidance to wait for a new entry.
+# GH_READ_DECLINED_RESOURCE is the declined resource while it waits.
 # A CI wait is already under guidance wait. With no deadline, block until
 # the enclosing guidance wake or a cancellation interrupts the shell.
 _gh_goal_wait_for_guidance() {
@@ -556,6 +559,10 @@ _gh_goal_wait_for_reset() {
       reset="$(jq -r --arg resource "$resource" '
         .resources[$resource] | select(.remaining == 0) | .reset // empty
       ' "$GH_READ_DIR/rate-limit.json" 2>/dev/null)" || reset=""
+      # A lookup reset at or before the answer: that window has ended too.
+      if [[ "$reset" =~ ^[0-9]{1,12}$ ]] && [ "$((10#$reset))" -le "$reported_at" ]; then
+        window_ended=true
+      fi
     else
       printf 'WARNING: GitHub rate-limit lookup failed: %s\n' "$(gh_safe_stderr "$GH_READ_DIR/rate-limit.err")" >&2
     fi
@@ -570,8 +577,10 @@ _gh_goal_wait_for_reset() {
   fi
   # A header reset at or before the time of the answer means the limit window
   # has ended. The lookup shows the new window: read again at once when it has
-  # requests remaining, or wait until its reset when it has none. GH_READ_REREAD
-  # belongs to the calling gh_goal_read and allows one immediate re-read per read.
+  # requests remaining, or wait until its reset when it has none. A lookup reset
+  # at or before now is already due, so the read goes again at once, as for a
+  # window with requests remaining. GH_READ_REREAD belongs to the calling
+  # gh_goal_read and allows one immediate re-read per read.
   if [ "$deadline" -le "$reported_at" ] && [ "$window_ended" = true ]; then
     lookup_remaining=""
     lookup_reset=""
@@ -588,14 +597,20 @@ _gh_goal_wait_for_reset() {
       printf 'GitHub declined a %s read after its rate-limit window ended. The new window has requests remaining. Reading again.\n' "$resource" >&2
       return 0
     fi
-    if [ "$lookup_remaining" = 0 ] && [[ "$lookup_reset" =~ ^[0-9]{1,12}$ ]] &&
-      [ "$((10#$lookup_reset))" -gt "$now" ]; then
-      deadline=$((10#$lookup_reset))
+    if [ "$lookup_remaining" = 0 ] && [[ "$lookup_reset" =~ ^[0-9]{1,12}$ ]]; then
+      if [ "$((10#$lookup_reset))" -gt "$now" ]; then
+        deadline=$((10#$lookup_reset))
+      elif [ "${GH_READ_REREAD:-}" = allowed ]; then
+        GH_READ_REREAD=used
+        printf 'GitHub declined a %s read after its rate-limit window ended. The lookup reset is already due. Reading again.\n' "$resource" >&2
+        return 0
+      fi
     fi
   fi
   if [ "$deadline" -le "$reported_at" ]; then
     printf 'GitHub declined a %s read and supplied no future retry deadline. The read is pending.\n' "$resource" >&2
     rc=0
+    local GH_READ_DECLINED_RESOURCE="$resource"
     _gh_goal_wait_for_guidance || rc=$?
     case "$rc" in 75|79) return "$rc" ;; esac
     if [ "$rc" -eq 0 ]; then
