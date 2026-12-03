@@ -489,6 +489,7 @@ ERRFILE="$(mktemp "${TMPDIR:-/tmp}/issue-claim-check.XXXXXX")" || unknown "canno
 cleanup() {
   if [ "$GOAL_READING" = true ] && [ -n "${GH_READ_DIR:-}" ]; then
     gh_goal_cancel
+    goal_read_waiting_clear
     rm -rf -- "$GH_READ_DIR"
   fi
   rm -f "$ERRFILE"
