@@ -24,6 +24,11 @@
 #       worktree base cannot be worked out (the helper's reason is on stderr)
 #   3   the named branch is checked out in a worktree that is neither REPO nor
 #       <base>/<branch>: another session owns it; refuse, never share it
+#   4   the name exists in neither local ref, origin is configured, and the
+#       one-name lookup (`git ls-remote --heads origin refs/heads/<ref>`)
+#       failed, so whether to reuse or create cannot be decided. The
+#       sanitised cause is on stderr.
+#       The step stops rather than guess; the caller decides what to do.
 #
 # Rules:
 #   * Only these directive forms count, case-insensitive, at the start of a line:
@@ -125,14 +130,17 @@ decide() {
   printf '%s' "$ref"
   git -C "$repo" rev-parse --verify --quiet "refs/heads/$ref" >/dev/null 2>&1 && exit 0
   git -C "$repo" rev-parse --verify --quiet "refs/remotes/origin/$ref" >/dev/null 2>&1 && exit 0
-  local remote_status=0
-  git -C "$repo" ls-remote --exit-code --heads origin "refs/heads/$ref" >/dev/null 2>&1 || remote_status=$?
+  # With no origin configured there is no remote copy to find.
+  git -C "$repo" remote get-url origin >/dev/null 2>&1 || exit 10
+  local remote_status=0 remote_err
+  remote_err="$(git -C "$repo" ls-remote --exit-code --heads origin "refs/heads/$ref" 2>&1 >/dev/null)" || remote_status=$?
   case "$remote_status" in
     0) exit 0 ;;
-    2) ;;
-    *) echo "WARNING: remote branch lookup failed; continuing with local branch state." >&2 ;;
+    2) exit 10 ;;
   esac
-  exit 10
+  remote_err="$(printf '%s' "$remote_err" | sed -E -e 's#([A-Za-z][A-Za-z0-9+.-]*://)[^@/[:space:]]+@#\1REDACTED@#g' -e 's#(gh[pousr]_|github_pat_)[A-Za-z0-9_]+#REDACTED_TOKEN#g' | LC_ALL=C tr -d '\000-\010\013-\037\177' | tr '\n' ' ' | cut -c 1-500)"
+  echo "ERROR: cannot tell whether branch '$ref' exists on origin: git ls-remote exited $remote_status (${remote_err:-no output}). Not choosing between reuse and create on local state alone; check access to origin and re-run, or pass existing_branch (issue #3598)." >&2
+  exit 4
 }
 
 cmd_explicit() {

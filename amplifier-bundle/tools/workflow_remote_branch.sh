@@ -6,21 +6,17 @@
 #   workflow_remote_branch.sh [DIR]          DIR defaults to `.`
 #
 # When <B> is checked out in the caller's own checkout, default-workflow step 4
-# puts the task worktree on a local alias, <B>--wt-<n>. Ordinary aliases track
-# origin/<B>; isolated PR aliases record their destination without an upstream.
+# puts the task worktree on a local alias, <B>--wt-<n>, that tracks origin/<B>.
 # Every step that pushes, or looks up the PR by branch, must then use <B>. This
 # tool prints, for the checkout at DIR:
 #   - <P>, when the branch is <P>--wt-<n> with n matching ^[1-9][0-9]*$, <P> is
 #     not empty and not a default branch (main, master, the target of
 #     refs/remotes/origin/HEAD, or develop when origin/HEAD does not resolve),
-#     branch.<name>.remote is origin and branch.<name>.merge is refs/heads/<P>,
-#     or both are unset and branch.<name>.amplihack-publish-branch is <P>;
+#     branch.<name>.remote is origin and branch.<name>.merge is refs/heads/<P>;
 #   - the branch name unchanged, for any other branch;
 #   - nothing, on a detached HEAD, outside a repository or for a missing DIR.
-# Only the last `--wt-` suffix is parsed. Explicit destinations are read from
-# local repository configuration and never override a conflicting upstream.
-# Configuration is read rather than @{u}, so a missing
-# refs/remotes/origin/<P> does not matter.
+# Only the last `--wt-` suffix is parsed. The branch configuration is read
+# rather than @{u}, so a missing refs/remotes/origin/<P> does not matter.
 #
 # It only reads (`symbolic-ref`, `rev-parse`, `config --get`). Exit status is
 # 0, or 2 on a usage error.
@@ -64,8 +60,5 @@ fi
 
 remote="$(git -C "$dir" config --get "branch.$name.remote" 2>/dev/null || true)"
 merge="$(git -C "$dir" config --get "branch.$name.merge" 2>/dev/null || true)"
-if [ "$remote" != "origin" ] || [ "$merge" != "refs/heads/$prefix" ]; then
-  destination="$(git -C "$dir" config --local --get "branch.$name.amplihack-publish-branch" 2>/dev/null || true)"
-  [ -z "$remote" ] && [ -z "$merge" ] && [ "$destination" = "$prefix" ] || unchanged
-fi
+[ "$remote" = "origin" ] && [ "$merge" = "refs/heads/$prefix" ] || unchanged
 printf '%s\n' "$prefix"

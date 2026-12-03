@@ -4,14 +4,12 @@
 # (issue #1762).
 #
 # Usage (executed, never sourced):
-#   workflow_caller_branch_alias.sh <caller_path> <main_repo_path> <branch> [start_ref]
+#   workflow_caller_branch_alias.sh <caller_path> <main_repo_path> <branch>
 #
 # Git allows a branch in only one worktree, and #858 forbids using the caller's
 # checkout as the task worktree. default-workflow step 4 therefore puts the task
 # worktree on a local alias, <branch>--wt-<n>, tracking origin/<branch>. This
 # tool decides whether that is safe and which alias to use; step 4 creates it.
-# PR callers pass refs/amplihack/pull/<number>/head as start_ref; their aliases
-# start from that ref and have no origin branch upstream.
 #
 # Checks, in order; the first failure is the only one reported:
 #   1. <branch> is a default branch (main, master, the target of
@@ -19,13 +17,12 @@
 #      INFO line, exit 3. Step 4 then gives the #858 refusal.
 #   2. The caller has uncommitted changes to tracked files, or its status
 #      cannot be read: exit 1.
-#   3. start_ref (default refs/remotes/origin/<branch>) does not resolve: exit 1.
-#   4. refs/heads/<branch> has commits that are not on start_ref, or the
+#   3. refs/remotes/origin/<branch> does not resolve: exit 1.
+#   4. refs/heads/<branch> has commits that are not on origin/<branch>, or the
 #      count cannot be read: exit 1.
 # Then the alias:
 #   5. Reuse: the lowest n whose refs/heads/<branch>--wt-<n> tracks
-#      origin/<branch> (or has no upstream for a pull ref) and is checked out
-#      at <main_repo_path>/worktrees/<alias>
+#      origin/<branch> and is checked out at <main_repo_path>/worktrees/<alias>
 #      (compared as physical paths).
 #   6. Create: the lowest n for which no such ref, no file, directory or
 #      symlink at the path, and no registered worktree at the path exists.
@@ -46,18 +43,11 @@ set -euo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 
 usage() {
-  echo "usage: workflow_caller_branch_alias.sh <caller_path> <main_repo_path> <branch> [start_ref]" >&2
+  echo "usage: workflow_caller_branch_alias.sh <caller_path> <main_repo_path> <branch>" >&2
   exit 2
 }
-[ "$#" -eq 3 ] || [ "$#" -eq 4 ] || usage
+[ "$#" -eq 3 ] || usage
 caller="$1" main="$2" branch="$3"
-start_ref="${4:-refs/remotes/origin/$branch}"
-case "$start_ref" in
-  "refs/remotes/origin/$branch"|refs/amplihack/pull/*/head) ;;
-  *) usage ;;
-esac
-git check-ref-format "$start_ref" >/dev/null 2>&1 || usage
-ref_label="${start_ref#refs/remotes/}"
 [ -d "$caller" ] && [ -d "$main" ] || usage
 # S5: the name must come back unchanged; `--branch` expands @{-N}.
 [ "$(git -C "$caller" check-ref-format --branch "$branch" 2>/dev/null || true)" = "$branch" ] || usage
@@ -87,18 +77,18 @@ fi
 # caller's index as it is.
 dirty="$(git -C "$caller" --no-optional-locks status --porcelain --untracked-files=no 2>/dev/null)" \
   || stop "cannot read the status of the caller repository at $caller for branch '$branch'; refusing to choose an alias worktree"
-[ -z "$dirty" ] || stop "$at_caller and has uncommitted changes to tracked files. The task worktree starts from $ref_label and would not see those changes. Commit and push them, or discard them, then re-run"
+[ -z "$dirty" ] || stop "$at_caller and has uncommitted changes to tracked files. The task worktree starts from origin/$branch and would not see those changes. Commit and push them, or discard them, then re-run"
 
-# 3. The selected start ref must exist.
-git -C "$caller" rev-parse --verify -q "$start_ref^{commit}" >/dev/null 2>&1 \
-  || stop "$at_caller but $ref_label does not exist. The task worktree tracks $ref_label and would not see the branch's commits. Push the branch with 'git push -u origin $branch', or work from a checkout that is not on '$branch', then re-run"
+# 3. The branch must be on origin for the alias to track it.
+git -C "$caller" rev-parse --verify -q "refs/remotes/origin/$branch^{commit}" >/dev/null 2>&1 \
+  || stop "$at_caller but origin/$branch does not exist. The task worktree tracks origin/$branch and would not see the branch's commits. Push the branch with 'git push -u origin $branch', or work from a checkout that is not on '$branch', then re-run"
 
-# 4. Local commits missing from the selected start ref.
-ahead="$(git -C "$caller" rev-list --count "$start_ref..refs/heads/$branch" 2>/dev/null)" || ahead="" # empty or non-numeric stops at the case below
+# 4. Local commits missing from origin/<branch>.
+ahead="$(git -C "$caller" rev-list --count "refs/remotes/origin/$branch..refs/heads/$branch" 2>/dev/null)" || ahead="" # empty or non-numeric stops at the case below
 case "$ahead" in
-  ''|*[!0-9]*) stop "cannot compare branch '$branch' in the caller repository at $caller with $ref_label; refusing to choose an alias worktree" ;;
+  ''|*[!0-9]*) stop "cannot compare branch '$branch' in the caller repository at $caller with origin/$branch; refusing to choose an alias worktree" ;;
 esac
-[ "$ahead" -eq 0 ] || stop "$at_caller and has $ahead commit(s) that are not on $ref_label. The task worktree starts from $ref_label and would not see those commits. Push them with 'git push origin $branch' (run 'git pull --rebase' first if $ref_label has moved on), or discard them, then re-run"
+[ "$ahead" -eq 0 ] || stop "$at_caller and has $ahead commit(s) that are not on origin/$branch. The task worktree starts from origin/$branch and would not see those commits. Push them with 'git push origin $branch' (run 'git pull --rebase' first if origin/$branch has moved on), or discard them, then re-run"
 
 physical() { (cd -P -- "$1" 2>/dev/null && pwd -P); }
 # Git is asked through the caller: it shares refs, config and the worktree
@@ -131,9 +121,7 @@ EOF
   return 1
 }
 announce() {
-  local source="with upstream $ref_label"
-  [ "$start_ref" = "refs/remotes/origin/$branch" ] || source="from $ref_label without an upstream"
-  echo "INFO: $at_caller; the task worktree uses local branch '$1' $source (issue #1762)." >&2
+  echo "INFO: $at_caller; the task worktree uses local branch '$1' with upstream origin/$branch (issue #1762)." >&2
   printf '%s\n' "$1"
   exit 0
 }
@@ -152,13 +140,8 @@ $refs
 EOF
 for n in $(printf '%s' "$numbers" | LC_ALL=C sort -n); do
   alias_name="$branch--wt-$n"
-  if [ "$start_ref" = "refs/remotes/origin/$branch" ]; then
-    [ "$(git -C "$caller" config --get "branch.$alias_name.remote" 2>/dev/null || true)" = "origin" ] || continue
-    [ "$(git -C "$caller" config --get "branch.$alias_name.merge" 2>/dev/null || true)" = "refs/heads/$branch" ] || continue
-  else
-    [ -z "$(git -C "$caller" config --get "branch.$alias_name.remote" 2>/dev/null || true)" ] || continue
-    [ -z "$(git -C "$caller" config --get "branch.$alias_name.merge" 2>/dev/null || true)" ] || continue
-  fi
+  [ "$(git -C "$caller" config --get "branch.$alias_name.remote" 2>/dev/null || true)" = "origin" ] || continue
+  [ "$(git -C "$caller" config --get "branch.$alias_name.merge" 2>/dev/null || true)" = "refs/heads/$branch" ] || continue
   want="$(physical "$main_real/worktrees/$alias_name")" || continue
   have="$(checked_out_at "$alias_name")"
   [ -n "$have" ] && [ "$(physical "$have")" = "$want" ] || continue

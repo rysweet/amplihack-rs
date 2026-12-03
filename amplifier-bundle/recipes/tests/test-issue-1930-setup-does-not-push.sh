@@ -22,7 +22,7 @@ REAL_GIT="$(command -v git)"
 export REAL_GIT TEST_TMP
 mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$TEST_TMP/bin" "$TEST_TMP/bundle/amplifier-bundle/tools"
 TOOLS="$TEST_TMP/bundle/amplifier-bundle/tools"
-for name in workflow_worktree_sweep workflow_worktree_deconflict workflow_pr_branch workflow_caller_branch_alias workflow_alias_reuse workflow_alias_setup; do
+for name in workflow_worktree_sweep workflow_worktree_deconflict workflow_pr_branch workflow_caller_branch_alias workflow_alias_reuse; do
     cp "$SOURCE/amplifier-bundle/tools/$name.sh" "$TOOLS/"
 done
 export PATH="$TEST_TMP/bin:$PATH"

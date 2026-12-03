@@ -196,43 +196,34 @@ run_consensus release work
 refs_equal $'release\nwork'
 [[ "$(git -C "$TREE" rev-parse HEAD)" == "$TIP" ]]
 
-# Both recipes fetch the pull ref when its head differs from origin/work.
-# The second pull head comes from another bare repository.
-git --git-dir="$WORK/remote.git" update-ref refs/pull/41/head "$TIP"
-git init -q --bare "$WORK/fork.git"
-git -C "$WORK/source" push -q "$WORK/fork.git" HEAD:refs/heads/work
-FORK_TIP="$(git -C "$WORK/source" rev-parse HEAD)"
-git --git-dir="$WORK/remote.git" fetch -q --no-tags --refmap= "$WORK/fork.git" \
-    refs/heads/work:refs/pull/42/head
+# The pr_number path fetches only the PR's head branch into origin/<branch>, as
+# before #3598; it creates no refs/pull or other ref namespace.
 mkdir -p "$WORK/pr-bin"
 cat > "$WORK/pr-bin/gh" <<'SH'
 #!/usr/bin/env bash
 [[ "$1" == pr && "$2" == view ]] || exit 1
-case "$3" in 43) printf 'main\n' ;; *) printf 'work\n' ;; esac
+printf 'work\n'
 SH
 chmod +x "$WORK/pr-bin/gh"
-for pr in 41 42; do
-    expected="$TIP"; [[ "$pr" != 42 ]] || expected="$FORK_TIP"
-    for recipe in main consensus; do
-        recipe_fixture "pr-$recipe-$pr" main
-        if [[ "$recipe" == main ]]; then
-            PATH="$WORK/pr-bin:$PATH" run_worktree '' '' 'selective fetch' "$pr"
-        else
-            PATH="$WORK/pr-bin:$PATH" run_consensus '' '' "$pr"
-        fi
-        [[ "$(git -C "$TREE" rev-parse HEAD)" == "$expected" ]]
-        refs_equal $'HEAD\nmain'
-        [[ "$(git -C "$REPO" rev-parse "refs/amplihack/pull/$pr/head")" == "$expected" ]]
-        if git -C "$TREE" rev-parse --verify '@{upstream}' >/dev/null 2>&1; then exit 1; fi
-    done
+for recipe in main consensus; do
+    recipe_fixture "pr-$recipe" main
+    if [[ "$recipe" == main ]]; then
+        PATH="$WORK/pr-bin:$PATH" run_worktree '' '' 'selective fetch' 41
+    else
+        PATH="$WORK/pr-bin:$PATH" run_consensus '' '' 41
+    fi
+    [[ "$(git -C "$TREE" rev-parse HEAD)" == "$TIP" ]]
+    refs_equal $'HEAD\nmain\nwork'
+    [[ "$(git -C "$TREE" rev-parse --abbrev-ref '@{upstream}')" == origin/work ]]
+    [[ -z "$(git -C "$REPO" for-each-ref --format='%(refname)' refs/pull refs/amplihack)" ]]
 done
 
-# A failed PR refresh keeps recovery available, but reports the actual status,
-# sanitised diagnostics and the stale commit used by either recipe.
+# A failed branch refresh keeps recovery available, but reports the actual
+# status, sanitised diagnostics and the stale commit used by either recipe.
 mkdir "$WORK/failed-pr-bin"
 cat > "$WORK/failed-pr-bin/git" <<'SH'
 #!/usr/bin/env bash
-if [[ "$1" == fetch && "${*: -1}" == +refs/pull/41/head:refs/amplihack/pull/41/head ]]; then
+if [[ "$1" == fetch && "${*: -1}" == +refs/heads/work:refs/remotes/origin/work ]]; then
     printf 'fatal: unable to access https://fixture-user:fixture-password@example.invalid/repo?token=fixture-query-secret: connection refused\n' >&2
     printf 'ghp_fixtureSecret1234567890\nAuthorization: Bearer fixture-bearer-secret\n' >&2
     printf 'control:\001hidden\rnext\n' >&2
@@ -243,22 +234,23 @@ SH
 chmod +x "$WORK/failed-pr-bin/git"
 FETCH_REAL_GIT="$(command -v git)"
 export FETCH_REAL_GIT
+NEWER_TIP="$(git -C "$WORK/source" rev-parse HEAD)"
 for recipe in main consensus; do
     recipe_fixture "pr-cached-failure-$recipe" main
-    # Cache the old PR head, then advance the remote so recovery is truly stale.
-    git --git-dir="$WORK/remote.git" update-ref refs/pull/41/head "$TIP"
-    (cd "$REPO" && bash "$TOOLS/workflow_pr_branch.sh" fetch work 41 '') \
+    # Cache the current head, then advance the remote so recovery is truly stale.
+    (cd "$REPO" && bash "$TOOLS/workflow_pr_branch.sh" fetch work) \
         > "$WORK/refresh-ref" 2> "$WORK/refresh.log"
-    [[ "$(cat "$WORK/refresh-ref")" == refs/amplihack/pull/41/head ]]
+    [[ "$(cat "$WORK/refresh-ref")" == refs/remotes/origin/work ]]
     grep -F 'fetch_status=0 cached_ref=false' "$WORK/refresh.log" >/dev/null
-    git --git-dir="$WORK/remote.git" update-ref refs/pull/41/head "$FORK_TIP"
+    git --git-dir="$WORK/remote.git" update-ref refs/heads/work "$NEWER_TIP"
     if [[ "$recipe" == main ]]; then
         PATH="$WORK/failed-pr-bin:$WORK/pr-bin:$PATH" run_worktree '' '' 'selective fetch' 41 2> "$WORK/refresh.log"
     else
         PATH="$WORK/failed-pr-bin:$WORK/pr-bin:$PATH" run_consensus '' '' 41 2> "$WORK/refresh.log"
     fi
+    git --git-dir="$WORK/remote.git" update-ref refs/heads/work "$TIP"
     [[ "$(git -C "$TREE" rev-parse HEAD)" == "$TIP" ]]
-    [[ "$(git -C "$REPO" rev-parse refs/amplihack/pull/41/head)" == "$TIP" ]]
+    [[ "$(git -C "$REPO" rev-parse origin/work)" == "$TIP" ]]
     grep -F "fetch_status=73 cached_ref=true cached_head=$TIP" "$WORK/refresh.log" >/dev/null
     grep -F 'continuing with local refs for recovery' "$WORK/refresh.log" >/dev/null
     grep -F 'https://REDACTED@example.invalid/repo?token=REDACTED' "$WORK/refresh.log" >/dev/null
@@ -266,69 +258,12 @@ for recipe in main consensus; do
     grep -F 'control:hidden next' "$WORK/refresh.log" >/dev/null
     if grep -E 'fixture-(user|password|query-secret|bearer-secret)|ghp_fixtureSecret' "$WORK/refresh.log"; then exit 1; fi
 done
-# Without a cached PR ref, report its absence and still leave recovery to callers.
+# Without a cached ref, report its absence and still leave recovery to callers.
 fixture pr-uncached-failure main
-(cd "$REPO" && PATH="$WORK/failed-pr-bin:$PATH" bash "$TOOLS/workflow_pr_branch.sh" fetch work 41 '') \
+(cd "$REPO" && PATH="$WORK/failed-pr-bin:$PATH" bash "$TOOLS/workflow_pr_branch.sh" fetch work) \
     > "$WORK/refresh-ref" 2> "$WORK/refresh.log"
-[[ "$(cat "$WORK/refresh-ref")" == refs/amplihack/pull/41/head ]]
+[[ "$(cat "$WORK/refresh-ref")" == refs/remotes/origin/work ]]
 grep -F 'fetch_status=73 cached_ref=false cached_head=unavailable' "$WORK/refresh.log" >/dev/null
-git --git-dir="$WORK/remote.git" update-ref refs/pull/41/head "$TIP"
-
-# A fork head named exactly like the selected default base must not move that
-# base, including when observed through another linked worktree's shared refs.
-git -C "$WORK/source" push -q "$WORK/fork.git" "$FORK_TIP:refs/heads/main"
-git --git-dir="$WORK/remote.git" fetch -q --no-tags --refmap= "$WORK/fork.git" \
-    refs/heads/main:refs/pull/43/head
-for recipe in main consensus; do
-    recipe_fixture "pr-same-base-$recipe" main
-    fetch main
-    git -C "$REPO" worktree add -q --no-track -b observer "$REPO/observer" origin/main
-    if [[ "$recipe" == main ]]; then
-        PATH="$WORK/pr-bin:$PATH" run_worktree '' '' 'selective fetch' 43
-    else
-        PATH="$WORK/pr-bin:$PATH" run_consensus '' '' 43
-    fi
-    [[ "$(git -C "$TREE" rev-parse HEAD)" == "$FORK_TIP" ]]
-    [[ "$(git -C "$REPO" rev-parse origin/main)" == "$BASE" ]]
-    [[ "$(git -C "$REPO/observer" rev-parse origin/main)" == "$BASE" ]]
-    [[ "$(git -C "$REPO" rev-parse refs/amplihack/pull/43/head)" == "$FORK_TIP" ]]
-    [[ "$(git -C "$TREE" rev-list --count origin/main..HEAD)" == 2 ]]
-    if git -C "$TREE" rev-parse --verify '@{upstream}' >/dev/null 2>&1; then exit 1; fi
-    refs_equal $'HEAD\nmain'
-done
-
-# Caller-branch aliases also start from the pull head and can be reused and
-# fast-forwarded without tracking the unrelated same-named origin branch.
-recipe_fixture pr-alias main
-fetch main work
-git -C "$REPO" switch -q -c work origin/work
-PATH="$WORK/pr-bin:$PATH" run_worktree '' '' 'selective fetch' 41
-ALIAS_TREE="$TREE"
-[[ "$TREE" != "$REPO" && "$(git -C "$TREE" rev-parse HEAD)" == "$TIP" ]]
-ALIAS_BRANCH="$(git -C "$TREE" branch --show-current)"
-[[ "$(bash "$TOOLS/workflow_remote_branch.sh" "$TREE")" == work ]]
-# Reusing an alias from before destination metadata existed repairs it too.
-git -C "$REPO" config --local --unset "branch.$ALIAS_BRANCH.amplihack-publish-branch"
-for pr in 42 42; do
-    PATH="$WORK/pr-bin:$PATH" run_worktree '' '' 'selective fetch' "$pr"
-    [[ "$TREE" == "$ALIAS_TREE" && "$(git -C "$TREE" rev-parse HEAD)" == "$FORK_TIP" ]]
-    [[ "$(git -C "$REPO" rev-parse origin/work)" == "$TIP" ]]
-    if git -C "$TREE" rev-parse --verify '@{upstream}' >/dev/null 2>&1; then exit 1; fi
-    [[ "$(git -C "$TREE" config --local --get "branch.$ALIAS_BRANCH.amplihack-publish-branch")" == work ]]
-    [[ "$(bash "$TOOLS/workflow_remote_branch.sh" "$TREE")" == work ]]
-    refs_equal $'HEAD\nmain\nwork'
-done
-PR_ALIAS_REPO="$REPO"
-PR_ALIAS_SETUP="$(cat "$WORK/result.json")"
-# Metadata must name the alias prefix and cannot override another upstream.
-git -C "$REPO" config --local "branch.$ALIAS_BRANCH.amplihack-publish-branch" other
-[[ "$(bash "$TOOLS/workflow_remote_branch.sh" "$TREE")" == "$ALIAS_BRANCH" ]]
-git -C "$REPO" config --local "branch.$ALIAS_BRANCH.amplihack-publish-branch" work
-git -C "$REPO" config "branch.$ALIAS_BRANCH.remote" upstream
-git -C "$REPO" config "branch.$ALIAS_BRANCH.merge" refs/heads/work
-[[ "$(bash "$TOOLS/workflow_remote_branch.sh" "$TREE")" == "$ALIAS_BRANCH" ]]
-git -C "$REPO" config --unset "branch.$ALIAS_BRANCH.remote"
-git -C "$REPO" config --unset "branch.$ALIAS_BRANCH.merge"
 
 # A remote-only directive selects continuation without a preparatory fetch.
 git -C "$WORK/source" push -q origin "$TIP:refs/heads/feat/remote-only"
@@ -374,6 +309,38 @@ resolved="$(PATH="$WORK/bin:$PATH" bash "$TOOLS/workflow_worktree_deconflict.sh"
     resolve feat/collision "$REPO/task" "$REPO")"
 [[ -f "$COLLISION_FIRST" && "refs/heads/$resolved" != "$(cat "$COLLISION_FIRST")" ]]
 [[ "$resolved" == feat/collision-* ]]
+refs_equal ''
+
+# A failed one-name lookup is reported and stops; it never means "free".
+mkdir "$WORK/lookup-fail-bin"
+cat > "$WORK/lookup-fail-bin/git" <<'SH'
+#!/usr/bin/env bash
+case " $* " in
+    *" ls-remote "*)
+        printf 'fatal: unable to access https://fixture-user:fixture-password@example.invalid/repo: connection refused\n' >&2
+        exit 128 ;;
+esac
+exec "$REAL_GIT" "$@"
+SH
+chmod +x "$WORK/lookup-fail-bin/git"
+fixture lookup-failure main
+status=0
+(cd "$REPO" && PATH="$WORK/lookup-fail-bin:$PATH" TASK_DESCRIPTION='Branch: feat/absent' \
+    bash "$TOOLS/workflow_branch_name.sh" explicit --repo-path "$REPO" --main-repo "$REPO") \
+    > "$WORK/branch" 2> "$WORK/lookup.log" || status=$?
+[[ "$status" == 4 ]]
+grep -F "cannot tell whether branch 'feat/absent' exists on origin: git ls-remote exited 128" "$WORK/lookup.log" >/dev/null
+grep -F 'https://REDACTED@example.invalid/repo: connection refused' "$WORK/lookup.log" >/dev/null
+if grep -F fixture-password "$WORK/lookup.log"; then exit 1; fi
+git -C "$REPO" commit -q --allow-empty -m local
+git -C "$REPO" worktree add -q -b feat/collision "$REPO/other"
+status=0
+PATH="$WORK/lookup-fail-bin:$PATH" bash "$TOOLS/workflow_worktree_deconflict.sh" \
+    resolve feat/collision "$REPO/task" "$REPO" > "$WORK/resolved" 2> "$WORK/lookup.log" || status=$?
+[[ "$status" == 1 && ! -s "$WORK/resolved" ]]
+grep -F "exists on origin: git ls-remote exited 128" "$WORK/lookup.log" >/dev/null
+grep -F 'Not treating the name as free' "$WORK/lookup.log" >/dev/null
+if grep -F fixture-password "$WORK/lookup.log"; then exit 1; fi
 refs_equal ''
 
 # Publication refreshes only its upstream. A first push needs no upstream fetch.
@@ -580,45 +547,4 @@ fetch main work
 [[ "$(git -C "$REPO" rev-parse origin/unrelated)" == "$BASE" ]]
 refs_equal $'main\nunrelated\nwork'
 
-# Complete the PR alias path through the real commit/push step and PR lookup.
-# The pull ref remains isolated until publication, which updates work, never
-# work--wt-N, even under push.default=current. Hooks must still run.
-REPO="$PR_ALIAS_REPO" TREE="$ALIAS_TREE" SETUP="$PR_ALIAS_SETUP"
-git -C "$REPO" config push.default current
-cat > "$REPO/.git/hooks/pre-push" <<'SH'
-#!/usr/bin/env bash
-printf 'alias-push\n' >> "${FETCH_HOOK_LOG:?}"
-SH
-chmod +x "$REPO/.git/hooks/pre-push"
-if git -C "$TREE" rev-parse --verify '@{upstream}' >/dev/null 2>&1; then exit 1; fi
-[[ "$(git -C "$REPO" rev-parse origin/work)" == "$TIP" ]]
-printf 'published alias work\n' > "$TREE/alias-change"
-run_publish
-ALIAS_PUBLISHED_HEAD="$(git -C "$TREE" rev-parse HEAD)"
-[[ "$(git --git-dir="$WORK/remote.git" rev-parse refs/heads/work)" == "$ALIAS_PUBLISHED_HEAD" ]]
-[[ "$(git -C "$TREE" rev-parse --abbrev-ref '@{upstream}')" == origin/work ]]
-[[ "$(bash "$TOOLS/workflow_remote_branch.sh" "$TREE")" == work ]]
-[[ "$(git -C "$REPO" rev-parse refs/amplihack/pull/42/head)" == "$FORK_TIP" ]]
-[[ "$(tail -1 "$FETCH_HOOK_LOG")" == alias-push ]]
-if git --git-dir="$WORK/remote.git" show-ref --verify --quiet "refs/heads/$ALIAS_BRANCH"; then exit 1; fi
-refs_equal $'HEAD\nmain\nwork'
-mkdir "$WORK/alias-publish-bin"
-cat > "$WORK/alias-publish-bin/gh" <<'SH'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >> "$ALIAS_PR_CALLS"
-[[ "$1 $2" == 'pr list' && " $* " == *' --head work '* ]] || exit 1
-jq -nc --arg oid "$ALIAS_PUBLISHED_HEAD" '[{number:42,url:"https://github.com/owner/repo/pull/42",
-  state:"OPEN",headRefName:"work",headRefOid:$oid,baseRefName:"main",
-  headRepositoryOwner:{login:"owner"},headRepository:{name:"repo"},isCrossRepository:false}]'
-SH
-chmod +x "$WORK/alias-publish-bin/gh"
-git -C "$REPO" remote set-url origin https://github.com/owner/repo.git
-git -C "$REPO" config "url.$WORK/remote.git.insteadOf" https://github.com/owner/repo.git
-(cd "$TREE" && env PATH="$WORK/alias-publish-bin:$WORK/base-bin:$PATH" \
-    ALIAS_PUBLISHED_HEAD="$ALIAS_PUBLISHED_HEAD" ALIAS_PR_CALLS="$WORK/alias-pr-calls" \
-    REMOTE_HOST_TYPE=github ISSUE_NUMBER='' RECIPE_VAR_base_branch=main \
-    bash "$TOOLS/workflow_publish_pr.sh") > "$WORK/alias-pr.json"
-jq -e '.pr_number == "42" and .state == "existing-open-pr" and .terminal_status == "success"' "$WORK/alias-pr.json" >/dev/null
-grep -F -- '--head work ' "$WORK/alias-pr-calls" >/dev/null
-if grep -F -- "$ALIAS_BRANCH" "$WORK/alias-pr-calls"; then exit 1; fi
 printf 'Selective fetch fixtures passed.\n'
