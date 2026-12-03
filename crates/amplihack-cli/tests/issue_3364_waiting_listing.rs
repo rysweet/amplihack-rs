@@ -173,6 +173,7 @@ fn a_wait_owner_turn_writes_the_record_before_it_blocks_and_the_listing_drops_it
     assert_eq!(mine.len(), 1, "{items:?}");
     assert_eq!(mine[0]["kind"], "waiting");
     assert_eq!(mine[0]["owner"], OWNER);
+    assert_eq!(mine[0]["class"], "owner");
     assert_eq!(mine[0]["question"], QUESTION);
     assert!(
         mine[0]["age_seconds"].as_i64().is_some_and(|a| a >= 0),
@@ -186,10 +187,11 @@ fn a_wait_owner_turn_writes_the_record_before_it_blocks_and_the_listing_drops_it
     let lines: Vec<String> = stdout(&text).lines().map(str::to_string).collect();
     assert_eq!(lines.len(), 1, "{lines:?}");
     let fields: Vec<&str> = lines[0].split('\t').collect();
-    assert_eq!(fields.len(), 5, "{lines:?}");
+    assert_eq!(fields.len(), 6, "{lines:?}");
     assert_eq!(fields[0], "waiting");
-    assert_eq!(fields[2], OWNER);
-    assert_eq!(fields[4], d.f.record("run_id.run").trim());
+    assert_eq!(fields[1], "owner");
+    assert_eq!(fields[3], OWNER);
+    assert_eq!(fields[5], d.f.record("run_id.run").trim());
 
     let o = d.f.guide_text(&[SESSION], "Merge it.");
     assert!(o.status.success(), "{}", show(&o));
@@ -243,6 +245,44 @@ fn a_run_waiting_for_its_owner_is_listed_once_though_two_turn_tools_wait() {
         );
     }
     assert!(!run_dir.join("waiting.json").exists());
+}
+
+/// #3599: the goal loop's record for a wait that no owner answers is listed
+/// with its class, service and account, and with no owner or question.
+#[test]
+fn a_class_wait_is_listed_with_its_class_service_and_account_and_no_owner() {
+    let d = drive();
+    let release = d.fifo("release.fifo");
+    let fifo_a = d.fifo("a.fifo");
+    let body = r#"printf '%s' '{"kind":"waiting","class":"usage_limit","service":"codex","account":"acct-b","target":"","turn":"002","started_at":"2026-11-26T09:00:00Z"}' > "$AMPLIHACK_RUN_DIR/waiting.json"
+read _ < "$RELEASE_FIFO"
+rm -f "$AMPLIHACK_RUN_DIR/waiting.json"
+"#;
+    let (mut live, run_dir) = d.start(body, &release, &fifo_a);
+
+    let items = listing(&d.f);
+    let mine = for_dir(&items, &run_dir);
+    assert_eq!(mine.len(), 1, "{items:?}");
+    assert_eq!(mine[0]["kind"], "waiting");
+    assert_eq!(mine[0]["class"], "usage_limit");
+    assert_eq!(mine[0]["service"], "codex");
+    assert_eq!(mine[0]["account"], "acct-b");
+    assert_eq!(mine[0]["owner"], "");
+    assert_eq!(mine[0]["question"], "");
+
+    let text =
+        d.f.run_with_stdin(d.f.amplihack(&["recipe", "waiting"]), None);
+    assert!(text.status.success(), "{}", show(&text));
+    let lines: Vec<String> = stdout(&text).lines().map(str::to_string).collect();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let fields: Vec<&str> = lines[0].split('\t').collect();
+    assert_eq!(fields.len(), 6, "{lines:?}");
+    assert_eq!(fields[1], "usage_limit");
+    assert!(fields[3].starts_with("codex"), "{lines:?}");
+    assert!(fields[3].contains("acct-b"), "{lines:?}");
+
+    let out = live.finish();
+    assert!(out.status.success(), "{}", show(&out));
 }
 
 #[test]
