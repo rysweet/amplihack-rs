@@ -247,12 +247,16 @@ build_follow_worktree() {
       *) BUILD_FOLLOW_WHY="whether ${effective} is protected could not be read (gh api exit ${rc}: ${BUILD_FOLLOW_ERROR})"; return 0 ;;
     esac
   fi
-  build_follow_read gh pr list --head "$effective" --state merged --limit 1 --json headRefName,isCrossRepository; rc=$?
+  # A fork PR with the same branch name must not hide an older same-repository
+  # merge. Read every page before deciding that no matching merge exists.
+  build_follow_read gh api "repos/${BUILD_REPO_NAME}/pulls" --method GET \
+    -f state=closed -f "head=${BUILD_REPO_NAME%%/*}:$effective" -f per_page=100 --paginate --slurp; rc=$?
   merged="$BUILD_FOLLOW_REPLY"
-  if [ "$rc" -ne 0 ] || ! printf '%s' "$merged" | jq -e 'type == "array"' >/dev/null 2>&1; then
-    BUILD_FOLLOW_WHY="merged pull requests for ${effective} could not be read (gh pr list exit ${rc}: ${BUILD_FOLLOW_ERROR})"; return 0
+  if [ "$rc" -ne 0 ] || ! printf '%s' "$merged" | jq -e 'type == "array" and all(.[]; type == "array")' >/dev/null 2>&1; then
+    BUILD_FOLLOW_WHY="merged pull requests for ${effective} could not be read (gh api exit ${rc}: ${BUILD_FOLLOW_ERROR})"; return 0
   fi
-  if printf '%s' "$merged" | jq -e --arg b "$effective" 'any(.[]; .headRefName == $b and .isCrossRepository == false)' >/dev/null; then
+  if printf '%s' "$merged" | jq -e --arg b "$effective" --arg repo "$BUILD_REPO_NAME" \
+      'any(.[][]; .head.ref == $b and .merged_at != null and ((.head.repo.full_name // "" | ascii_downcase) == ($repo | ascii_downcase)))' >/dev/null; then
     BUILD_FOLLOW_WHY="${effective} has a merged pull request"; return 0
   fi
   if [ -z "${STATE:-}" ]; then BUILD_FOLLOW_WHY="no state folder is available to record ${effective}"; return 0; fi

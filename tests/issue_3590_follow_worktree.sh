@@ -35,20 +35,31 @@ fail_read() {
   printf 'eligibility service unavailable: https://fixture-user:fixture-password@example.invalid ghp_fixtureSecret123456\n' >&2
   exit 1
 }
+merged_history() {
+  jq -cn --arg mode "$MODE" '
+    {head:{ref:"changed",repo:{full_name:"o/r"}},merged_at:"2026-12-01T00:00:00Z"} as $merged |
+    ($merged | .head.repo.full_name = "o/fork") as $fork |
+    if $mode == "merged" then [$merged]
+    elif $mode == "fork-before-merged" then [range(100) | $fork] + [$merged]
+    elif $mode == "fork-only" then [$fork]
+    elif $mode == "closed-only" then [$merged | .merged_at = null]
+    else [] end'
+}
 case "${1:-} ${2:-}" in
   'repo view')
     [ "$MODE" != default-read-failure ] || fail_read
     echo '{"defaultBranchRef":{"name":"main"}}' | filter "$@" ;;
   'pr list')
-    branch=""; state=open; prev=""
+    branch=""; state=open; limit=30; prev=""
     for a in "$@"; do
-      case "$prev" in --head) branch="$a" ;; --state) state="$a" ;; esac
+      case "$prev" in --head) branch="$a" ;; --state) state="$a" ;; --limit) limit="$a" ;; esac
       prev="$a"
     done
     if [ "$state" = merged ]; then
       [ "$MODE" != merged-read-failure ] || fail_read
-      if [ "$MODE" = merged ] && [ "$branch" = changed ]; then
-        echo '[{"headRefName":"changed","isCrossRepository":false}]'
+      if [ "$branch" = changed ]; then
+        merged_history | jq --argjson limit "$limit" 'map(select(.merged_at != null)) | .[:$limit] |
+          map({headRefName:.head.ref,isCrossRepository:(.head.repo.full_name != "o/r")})'
       else echo '[]'; fi
     elif [ -e "$CASE/pr-open" ] && [ "$branch" = changed ]; then
       echo '[{"number":9,"url":"https://github.com/o/r/pull/9","state":"OPEN","isDraft":true,"headRefName":"changed","headRefOid":"","baseRefName":"main","isCrossRepository":false}]'
@@ -61,6 +72,23 @@ case "${1:-} ${2:-}" in
   'pr comment') : ;;
   'api '*)
     case "$2" in
+      repos/o/r/pulls)
+        [ "$MODE" != merged-read-failure ] || fail_read
+        case "$MODE" in
+          merged-invalid-read-failure) echo '[{}]'; exit 0 ;;
+          merged-partial-read-failure) echo '[[]]'; fail_read ;;
+        esac
+        # Model REST pages: without pagination, the older merge is omitted.
+        paginate=false; slurp=false
+        for a in "$@"; do
+          case "$a" in --paginate) paginate=true ;; --slurp) slurp=true ;; esac
+        done
+        [[ " $* " = *" --method GET "* && " $* " = *" -f state=closed "* &&
+          " $* " = *" -f head=o:changed "* && " $* " = *" -f per_page=100 "* ]] || exit 1
+        merged_history | jq --argjson paginate "$paginate" --argjson slurp "$slurp" '
+          (if $paginate then . else .[:100] end) |
+          (if length == 0 then [[]] else [range(0; length; 100) as $i | .[$i:$i+100]] end) |
+          if $slurp then . else .[] end' ;;
       repos/o/r/branches/changed)
         [ "$MODE" != protection-read-failure ] || fail_read
         if [ "$MODE" = protected ]; then echo '{"protected":true}'; else echo '{"protected":false}'; fi | filter "$@" ;;
@@ -103,7 +131,7 @@ if [ "${turn##*/}" = 001 ]; then
         git push -q origin changed
         : > "$CASE/pr-open"
       fi ;;
-    new-branch|merged|protected|*-read-failure) git checkout -q -b changed main ;;
+    new-branch|merged|fork-before-merged|fork-only|closed-only|protected|*-read-failure) git checkout -q -b changed main ;;
     removed) cd "$CASE/launch"; rm -rf -- "$CASE/run" ;;
     alias) git checkout -q -b changed--wt-1; git config branch.changed--wt-1.remote origin; git config branch.changed--wt-1.merge refs/heads/changed ;;
     default) git checkout -q main ;;
@@ -160,7 +188,7 @@ run_case() {
       </dev/null > "$CASE/out" 2> "$CASE/err" || { cat "$CASE/err" >&2; return 1; }
   local reading="$CASE/state/turns/002/reading.json"
   case "$MODE" in
-    rename|new-branch|pull-request|old-state|alias)
+    rename|new-branch|pull-request|old-state|alias|fork-only|closed-only)
       jq -e --arg w "$CASE/run" '.goal.worktree == $w and .goal.run.branch == "changed" and .goal.run.identity_check == "ok"' "$reading" >/dev/null
       jq -e '.branch == "changed" and .previous_branch == "original" and .source == "followed"' "$CASE/state/identity.json" >/dev/null
       jq -se --arg w "$CASE/run" '.[1].worktree == $w and (.[1].branch == "changed" or .[1].branch == "changed--wt-1")' "$CASE/agent-calls" >/dev/null
@@ -181,9 +209,12 @@ run_case() {
       jq -e --arg w "$CASE/state/no-worktree" '.goal.worktree == $w and .goal.run.worktree.present == false and .goal.run.local_head_from == "local-branch"' "$reading" >/dev/null
       jq -se --arg w "$CASE/state/no-worktree" '.[1].worktree == $w' "$CASE/agent-calls" >/dev/null
       test ! -d "$CASE/run" ;;
-    merged|protected|default)
+    merged|fork-before-merged|protected|default)
       jq -e '.goal.run.branch == "original" and .goal.run.observed_branch != "original" and .goal.run.branch_follow.error != null' "$reading" >/dev/null
-      jq -e '.branch == "original"' "$CASE/state/identity.json" >/dev/null ;;
+      cmp "$CASE/identity.before" "$CASE/state/identity.json"
+      if [ "$MODE" = merged ] || [ "$MODE" = fork-before-merged ]; then
+        jq -e '.goal.run.branch_follow.error == "changed has a merged pull request"' "$reading" >/dev/null
+      fi ;;
     *-read-failure)
       jq -e --arg w "$CASE/run" '.goal.worktree == $w and .goal.run.branch == "original"
         and .goal.run.observed_branch == "changed" and .goal.run.worktree.usable == false
@@ -202,8 +233,8 @@ run_case() {
 }
 
 if [ "$#" -eq 0 ]; then
-  set -- rename new-branch pull-request removed alias old-state merged protected default \
-    default-read-failure protection-read-failure merged-read-failure
+  set -- rename new-branch pull-request removed alias old-state merged fork-before-merged fork-only closed-only protected default \
+    default-read-failure protection-read-failure merged-read-failure merged-invalid-read-failure merged-partial-read-failure
 fi
 for scenario in "$@"; do
   run_case "$scenario"
