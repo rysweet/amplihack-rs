@@ -269,7 +269,14 @@ pub(crate) fn select_bundle_root(working_dir: &Path) -> Result<Option<PathBuf>> 
     for root in roots {
         let bundle = root.join("amplifier-bundle");
         if bundle.join("recipes").is_dir() {
-            let bundle = bundle.canonicalize().context("resolve starting bundle")?;
+            // Validate an installed publication before canonicalization loses
+            // its source. A link outside this installation's releases must
+            // never become an apparently ordinary development bundle.
+            let bundle = if std::fs::symlink_metadata(&bundle)?.file_type().is_symlink() {
+                crate::commands::orch::autodrive::trusted::pin_bundle(&root)?
+            } else {
+                bundle.canonicalize().context("resolve starting bundle")?
+            };
             return Ok(bundle.parent().map(Path::to_path_buf));
         }
     }
@@ -286,6 +293,35 @@ pub(super) fn resolve_recipe_path_with_bundle(
     let candidate = Path::new(input);
 
     if candidate.is_absolute() {
+        let pinned;
+        let candidate = if let Some(root) = selected {
+            // Match publication paths lexically: the published link may have
+            // moved since selection. Canonicalize other aliases only when
+            // they still resolve into the selected bundle. Custom entries
+            // outside framework directories keep their own search directory.
+            let bundle = root.join("amplifier-bundle");
+            pinned = relative_recipe_path_search_roots(&cwd, &working_dir)
+                .into_iter()
+                .find_map(|source| {
+                    let publication = source.join("amplifier-bundle");
+                    if !publication.is_symlink() {
+                        return None;
+                    }
+                    candidate
+                        .strip_prefix(publication)
+                        .ok()
+                        .map(|relative| bundle.join(relative))
+                })
+                .or_else(|| {
+                    candidate
+                        .canonicalize()
+                        .ok()
+                        .filter(|path| path.starts_with(&bundle))
+                });
+            pinned.as_deref().unwrap_or(candidate)
+        } else {
+            candidate
+        };
         if is_smart_orchestrator_input(input)
             && candidate.is_file()
             && is_incompatible_smart_orchestrator(candidate)?
@@ -463,6 +499,15 @@ mod bundle_tests {
             resolve_recipe_path_with_bundle("custom.yaml", temp.path(), Some(&root)).unwrap(),
             custom
         );
+        let project = temp.path().join("project");
+        let custom = project.join("amplifier-bundle/recipes/custom.yaml");
+        std::fs::create_dir_all(custom.parent().unwrap()).unwrap();
+        std::fs::write(&custom, "custom").unwrap();
+        assert_eq!(
+            resolve_recipe_path_with_bundle(custom.to_str().unwrap(), &project, Some(&root))
+                .unwrap(),
+            custom
+        );
     }
 
     #[cfg(unix)]
@@ -475,11 +520,12 @@ mod bundle_tests {
         let temp = tempfile::tempdir().unwrap();
         let base = temp.path().canonicalize().unwrap();
         let work = base.join("work");
-        let first = base.join("first");
-        let second = base.join("second");
+        let first = work.join("releases/first");
+        let second = work.join("releases/second");
         std::fs::create_dir(&work).unwrap();
         for root in [&first, &second] {
             std::fs::create_dir_all(root.join("amplifier-bundle/recipes")).unwrap();
+            std::fs::write(root.join(".complete"), "").unwrap();
         }
         let published = work.join("amplifier-bundle");
         symlink(first.join("amplifier-bundle"), &published).unwrap();
@@ -495,6 +541,11 @@ mod bundle_tests {
         std::fs::remove_file(&published).unwrap();
         symlink(second.join("amplifier-bundle"), &published).unwrap();
         assert_eq!(select_bundle_root(&work).unwrap(), Some(first));
+        let recipe = published.join("recipes/entry.yaml");
+        assert_eq!(
+            resolve_recipe_path(recipe.to_str().unwrap(), &work).unwrap(),
+            work.join("releases/first/amplifier-bundle/recipes/entry.yaml")
+        );
         drop(_inherited);
         assert_eq!(select_bundle_root(&work).unwrap(), Some(second));
     }

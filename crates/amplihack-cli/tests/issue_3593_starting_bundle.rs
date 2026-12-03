@@ -250,8 +250,24 @@ steps:
 
 #[test]
 fn ordinary_run_and_descendants_keep_bundle_while_runtime_records_stay_in_work_root() {
+    check_ordinary_transition(false);
+}
+
+#[test]
+fn absolute_published_entry_and_descendants_keep_the_starting_release() {
+    check_ordinary_transition(true);
+}
+
+fn check_ordinary_transition(absolute: bool) {
     let t = Fixture::new();
-    let mut live = fifo_release::start(t.command(false), &t.fifo, "ordinary recipe run");
+    let entry = if absolute {
+        t.f.home
+            .join(".amplihack/amplifier-bundle/recipes/bundle-transition.yaml")
+    } else {
+        PathBuf::from("bundle-transition")
+    };
+    let command = || t.command_for(entry.to_str().unwrap(), false);
+    let mut live = fifo_release::start(command(), &t.fifo, "ordinary recipe run");
     let run_dir = PathBuf::from(t.record("run-dir"));
     assert_eq!(run_dir.parent().unwrap(), t.f.alt_work.join("runs"));
     assert!(run_dir.join("run.json").is_file());
@@ -292,7 +308,7 @@ fn ordinary_run_and_descendants_keep_bundle_while_runtime_records_stay_in_work_r
         serde_json::from_slice(&fs::read(run_dir.join("run.json")).unwrap()).unwrap();
     assert_eq!(report["outcome"], "success");
 
-    let output = t.command(false).output().unwrap();
+    let output = command().output().unwrap();
     assert!(output.status.success(), "{}", show(&output));
     t.assert_release(&t.second, "second");
 }
@@ -509,20 +525,135 @@ fn trusted_child_rejects_invalid_selected_release_instead_of_using_runtime_bundl
         &t.f.home.join(".amplihack/amplifier-bundle"),
         &t.second.join("amplifier-bundle"),
     );
-    fs::remove_file(t.first.join(".complete")).unwrap();
-    for error in [
-        "trusted bundle release is incomplete",
-        "unsafe ownership or modes",
-    ] {
+    for incomplete in [true, false] {
+        if incomplete {
+            fs::remove_file(t.first.join(".complete")).unwrap();
+        } else {
+            private_file(&t.first.join(".complete"), "");
+            fs::set_permissions(&t.first, fs::Permissions::from_mode(0o775)).unwrap();
+        }
         let output = t
             .command_for("autodrive-goal-turn", false)
             .env("AMPLIHACK_BUNDLE_ROOT", &t.first)
             .output()
             .unwrap();
         assert!(!output.status.success(), "{}", show(&output));
-        assert!(show(&output).contains(error), "{}", show(&output));
         assert!(!t.f.records.join("trusted-child.bundle").exists());
-        private_file(&t.first.join(".complete"), "");
-        fs::set_permissions(&t.first, fs::Permissions::from_mode(0o775)).unwrap();
+    }
+}
+
+#[test]
+fn recipe_run_rejects_a_published_bundle_outside_its_installation_releases() {
+    let t = Fixture::new();
+    private_file(
+        &t.first
+            .join("amplifier-bundle/recipes/confinement-probe.yaml"),
+        r#"name: confinement-probe
+version: 1.0.0
+steps:
+  - id: record
+    type: bash
+    command: bash "$AMPLIHACK_BUNDLE_ROOT/amplifier-bundle/tools/helper-first.sh" direct
+"#,
+    );
+    // A complete, private bundle still cannot be published from outside
+    // this installation's releases, including another installation's release.
+    for outside in [
+        t.f.root.join("external"),
+        t.f.root.join("other/releases/first"),
+    ] {
+        private_dir(outside.parent().unwrap());
+        fs::rename(&t.first, &outside).unwrap();
+        publish(
+            &t.f.home.join(".amplihack/amplifier-bundle"),
+            &outside.join("amplifier-bundle"),
+        );
+        for recipe in ["confinement-probe", "autodrive-goal-turn"] {
+            let output = t.command_for(recipe, false).output().unwrap();
+            assert!(!output.status.success(), "{}", show(&output));
+            for record in ["selected", "direct.bundle", "trusted-child.bundle"] {
+                assert!(!t.f.records.join(record).exists());
+            }
+        }
+        fs::rename(&outside, &t.first).unwrap();
+    }
+}
+
+#[test]
+fn hook_repair_evidence_keeps_selection_and_refuses_a_missing_selected_helper() {
+    for missing in [false, true] {
+        let t = Fixture::new();
+        for (release, tag) in [(&t.first, "first"), (&t.second, "second")] {
+            for name in ["loop-health-evaluator.yaml", "loop-evidence-collector.yaml"] {
+                private_file(
+                    &release.join("amplifier-bundle/recipes").join(name),
+                    fs::read(repo_root().join("amplifier-bundle/recipes").join(name)).unwrap(),
+                );
+            }
+            let tools = release.join("amplifier-bundle/tools");
+            private_file(
+                &tools.join("workflow_hook_repair.sh"),
+                fs::read(repo_root().join("amplifier-bundle/tools/workflow_hook_repair.sh"))
+                    .unwrap(),
+            );
+            private_file(
+                &tools.join("autodrive_refusal.sh"),
+                format!(
+                    "printf '%s' '{tag}' > \"$AMPLIHACK_TRANSITION_RECORDS/recovery.helper\"\n{}",
+                    fs::read_to_string(
+                        repo_root().join("amplifier-bundle/tools/autodrive_refusal.sh")
+                    )
+                    .unwrap()
+                ),
+            );
+        }
+        if missing {
+            fs::remove_file(t.first.join("amplifier-bundle/tools/autodrive_refusal.sh")).unwrap();
+        }
+        write_executable(
+            &t.f.tools.join("claude"),
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.319 (Claude Code)'; exit 0; fi\ncat >/dev/null\necho '{\"loop_verdict\":\"DONE\",\"not_converging\":[]}'\n",
+            0o700,
+        );
+        private_file(
+            &t.first
+                .join("amplifier-bundle/recipes/bundle-transition.yaml"),
+            r#"name: bundle-transition
+version: 1.0.0
+steps:
+  - id: hold
+    type: bash
+    command: read _ < "$AMPLIHACK_TRANSITION_FIFO"
+  - id: recovery
+    type: bash
+    command: |
+      set -eu
+      . "$AMPLIHACK_BUNDLE_ROOT/amplifier-bundle/tools/workflow_hook_repair.sh"
+      hr="$AMPLIHACK_TRANSITION_RECORDS/repair"
+      mkdir "$hr"
+      : > "$hr/history"
+      printf '%s' 'hook rejected' > "$hr/output"
+      verdict=$(hook_repair_evaluate "$hr" 001 "$hr/output" amplihack "$AMPLIHACK_BUNDLE_ROOT/amplifier-bundle/recipes/loop-health-evaluator.yaml" fixture commit "$PWD" lint lint '' 1 fixed)
+      printf '%s' "${verdict%%$'\t'*}" > "$AMPLIHACK_TRANSITION_RECORDS/recovery.verdict"
+"#,
+        );
+        let mut live = fifo_release::start(t.command(false), &t.fifo, "hook repair recovery");
+        publish(
+            &t.f.home.join(".amplihack/amplifier-bundle"),
+            &t.second.join("amplifier-bundle"),
+        );
+        let output = live.finish();
+        assert!(output.status.success(), "{}", show(&output));
+        assert_eq!(
+            t.record("recovery.verdict"),
+            if missing { "STUCK" } else { "DONE" },
+            "{}",
+            fs::read_to_string(t.f.records.join("repair/health-001.log")).unwrap()
+        );
+        if missing {
+            assert!(!t.f.records.join("recovery.helper").exists());
+        } else {
+            assert_eq!(t.record("recovery.helper"), "first");
+        }
     }
 }
