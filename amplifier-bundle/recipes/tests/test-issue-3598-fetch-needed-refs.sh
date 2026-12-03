@@ -128,10 +128,18 @@ git -C "$REPO" worktree add -q "$REPO/worktrees/stale" stale
 git -C "$REPO" worktree add -q -b unfinished "$REPO/worktrees/unfinished" stale
 printf 'unfinished\n' >> "$REPO/worktrees/unfinished/file"
 git -C "$REPO/worktrees/unfinished" commit -qam unfinished
-AMPLIHACK_WORKTREE_STALE_SECS=0 run_worktree release
+AMPLIHACK_WORKTREE_BASE_REF=local AMPLIHACK_WORKTREE_STALE_SECS=0 run_worktree release
 [[ ! -d "$REPO/worktrees/stale" && -d "$REPO/worktrees/unfinished" ]]
 if git -C "$REPO" show-ref --verify --quiet refs/heads/stale; then exit 1; fi
 refs_equal release
+
+# Without an explicit recipe base, sweeping retains the supplied base ref.
+recipe_fixture recipe-inherited-sweep main
+git -C "$REPO" worktree add -q -b stale "$REPO/worktrees/stale" local
+AMPLIHACK_WORKTREE_BASE_REF=local AMPLIHACK_WORKTREE_STALE_SECS=0 run_worktree
+[[ ! -d "$REPO/worktrees/stale" ]]
+if git -C "$REPO" show-ref --verify --quiet refs/heads/stale; then exit 1; fi
+refs_equal $'HEAD\nmain'
 
 recipe_fixture recipe-existing main
 run_worktree release work

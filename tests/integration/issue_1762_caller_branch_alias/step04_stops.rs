@@ -197,7 +197,13 @@ fn missing_planner_warns_then_refuses() {
     let fx = Fx::new();
     fx.on_pushed_branch();
     let empty = fx.root.join("no-bundle");
-    fs::create_dir_all(&empty).unwrap();
+    let tools = empty.join("amplifier-bundle/tools");
+    fs::create_dir_all(&tools).unwrap();
+    fs::copy(
+        tool_path("workflow_pr_branch.sh"),
+        tools.join("workflow_pr_branch.sh"),
+    )
+    .unwrap();
 
     let run = fx.step4(BRANCH, &[("AMPLIHACK_HOME", empty.to_str().unwrap())]);
 

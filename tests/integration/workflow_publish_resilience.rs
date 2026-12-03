@@ -241,24 +241,22 @@ fn publish_treats_non_github_hosts_as_structured_successful_skip() {
 
 #[test]
 fn publish_commit_push_redacts_pull_and_push_failure_output() {
-    let recipe = load_publish_recipe();
-    let command = step_command(&recipe, "step-15-commit-push");
-
+    let fixture = crate::isolated_amplihack::private_env_in(std::env::temp_dir());
+    let output = fixture
+        .command("bash")
+        .arg(
+            workspace_root()
+                .join("amplifier-bundle/recipes/tests/test-publication-fetch-diagnostics.sh"),
+        )
+        .env_remove("AMPLIHACK_HOME")
+        .env_remove("CODEX_HOME")
+        .output()
+        .expect("run publication diagnostics fixture");
     assert!(
-        command.contains("redact_sensitive_file"),
-        "publish commit/push step must use a shared redaction helper"
-    );
-    assert!(
-        command.contains("git fetch origin >\"$fetch_output_file\" 2>&1"),
-        "publish commit/push step must capture fetch output before logging (issue #978)"
-    );
-    assert!(
-        !command.contains("cat \"$push_stderr_file\""),
-        "publish commit/push step must not print raw push stderr"
-    );
-    assert!(
-        command.contains("https?://"),
-        "publish redaction must cover both http:// and https:// credential-bearing URLs"
+        output.status.success(),
+        "publication diagnostics fixture failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
     );
 }
 
