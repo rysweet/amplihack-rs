@@ -35,6 +35,8 @@ pub const KEY_HELD: &str = "no-capacity/held";
 pub const KEY_UNCONFIRMED: &str = "no-capacity/unconfirmed";
 /// The key kind of the line for a marked overflow held by plan logins.
 pub const KEY_OVERFLOW_HELD: &str = "no-capacity/overflow-held";
+/// The key kind of the no-target line with a session on a credit login (#3601).
+pub const KEY_CREDIT_SESSION: &str = "no-capacity/credit-session";
 
 /// A time no calendar can show.
 const NO_TIME: &str = "an unknown time";
@@ -284,7 +286,7 @@ pub fn alert_line(
         let (counts, _) = counts(seen);
         return Line {
             kind: NO_CAPACITY,
-            key_kind: "no-capacity/credit-session",
+            key_kind: KEY_CREDIT_SESSION,
             text: format!(
                 "ALERT: credit logins unavailable (session running): {occupied}; staying on {name} (candidates: {counts})"
             ),

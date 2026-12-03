@@ -1,43 +1,65 @@
-# Reset recovery and process evidence for issue #3601
+---
+title: "Bug Fix #3601: passed resets and session evidence in the rotator"
+type: explanation
+issue: 3601
+files:
+  - crates/amplihack-cli/src/commands/profile/rotate/overflow.rs
+  - crates/amplihack-cli/src/commands/profile/rotate/affinity.rs
+  - crates/amplihack-cli/src/commands/profile/rotate/target_msg.rs
+  - crates/amplihack-cli/src/commands/profile/auto_switch/liveness.rs
+  - crates/amplihack-cli/src/commands/profile/auto_switch/unreadable.rs
+  - crates/amplihack-cli/src/commands/profile/usage_cmd.rs
+---
 
-Before a capacity alert or an above-threshold plan fallback, the rotator
-rereads plan logins whose stored reset has passed. This also applies when
-the live probe failed and no credit login is available. A successful reread
-can restore a target, but a move caused by a failed live probe remains
-subject to the consecutive-failure count, post-swap hold and home-key rule.
-A failed reread establishes no capacity and is attempted once per cycle.
+# Bug Fix #3601: passed resets and session evidence in the rotator
 
-The above-threshold fallback diagnostic uses credit availability from the
-overflow decision. Eligible credit deferred by the reset wait or another
-overflow rule produces `credit move deferred by overflow policy`.
-Unavailable credit produces `no credit login was usable`. Both are followed
-by `plan target at or above --session-at`. A session on a credit login also
-produces `credit logins unavailable (session running): <profiles>`.
-Restart running rotators after installation.
+## Logins whose stored reset has passed
 
-Parallel probes record their usage in sequence within the process. This
-prevents concurrent recorders from competing for the same state lock and
-discarding successfully read usage as busy. Other processes still use the
-existing bounded file lock. Probe requests remain concurrent.
+A plan login's stored reading can show a window at its threshold with a reset
+that has already passed. Such a reading shows nothing about the login's room.
+Before the rotator writes a capacity ALERT, or moves onto a plan login at or
+above `--session-at`, it reads each such login again. It does so whether or
+not a credit login is usable, when the live probe failed, and when the ALERT
+comes from the live login's outlook rather than its reading.
 
-## Limit of historical attribution
+Each login is read once a cycle. A read that fails leaves the login unknown
+for that cycle. A move that a failed live probe gives still waits for the
+failed-probe count, the hold after a swap and the home-key rule.
 
-The [issue report](https://github.com/rysweet/amplihack-rs/issues/3601)
-records observation times and executable names, with placeholders for the
-process IDs. It provides no command-line, parent-process or internal-marker
-capture tied to those observations. The
-[implementation report](https://github.com/rysweet/amplihack-rs/pull/3615#issuecomment-7380153082)
-explicitly distinguishes the synthetic fixtures from identification of
-the exited historical processes. Usage probes, control probes, accepted-call
-checks and recognised profile readers are demonstrated possible causes;
-none has been established as the cause of those particular observations.
+## Processes that are not sessions
 
-No process capture survives from the incident, and the processes have exited.
-The maintainer accepted deferring historical attribution for this change;
-the fixtures establish the helper causes they reproduce.
+A process with `CLAUDE_CONFIG_DIR` set to a profile's directory makes the
+profile `session running`, and the rotator does not move onto it. Two kinds
+of process do not count. One is a child that `amplihack` starts for a usage
+probe, a control request or an accepted-call check; each such child has
+`AMPLIHACK_PROFILE_PROBE_CHILD=1` in its environment. The other is an
+`amplihack profile usage`, `statusline`, `list` or `show` command, whether or
+not its environment can be read. A launcher, an unfamiliar command and other
+non-interactive work still make the profile `session running`.
 
-The current session-exclusion record includes the process ID and executable,
-without its parent or start time. [Follow-up #3624](https://github.com/rysweet/amplihack-rs/issues/3624)
-tracks retaining that evidence for future observations. That work is separate
-from this change. No real login, authentication file or running rotator was
-inspected.
+## A credit login with a running session
+
+A credit login with a running session is not a target. After a swap, the
+session and the live login would both use the same login, and either could
+refresh its token. When no other login can be used, the ALERT reads
+`credit logins unavailable (session running): <profiles>`. Other ALERTs end
+with the same text in that case.
+
+## A move onto a plan login near its limit
+
+With the live login blocked and no usable credit login, the rotator still
+moves onto a plan login at or above `--session-at`. The `swap` line ends with
+`no credit login was usable`, or with `credit move deferred by overflow
+policy` when an overflow rule kept the rotator off an eligible credit login.
+Either is followed by `plan target at or above --session-at`.
+
+## Usage records
+
+Parallel probes in one process record their usage one at a time, so one
+probe's record does not discard another's as busy. Other processes still
+use the bounded file lock. The probes run in parallel.
+
+## Installation
+
+Restart each running rotator. The lines are listed in the
+[profile command reference](../reference/profile-command.md).

@@ -4,6 +4,9 @@
 
 use super::*;
 use crate::commands::profile::auto_switch::kit::Liveness;
+use crate::commands::profile::rotate::alert::alert_key;
+use crate::commands::profile::rotate::decide::target_msg::KEY_CREDIT_SESSION;
+use crate::commands::profile::rotate::fresh::live::{Basis, Outlook};
 use std::path::Path;
 
 fn occupied_credit(_: &Path) -> Liveness {
@@ -58,6 +61,11 @@ fn occupied_credit_without_a_passed_reset_preserves_the_live_login_and_block() {
     assert!(reads().is_empty(), "{log}");
     assert_ne!(tag(&f).as_deref(), Some("in"), "{log}");
     assert_live_block(&f);
+    // The stored alert is the credit-session kind for the live login, so the
+    // record shows the credit login as held by a session.
+    let ledger = f.e.rs.load_ledger().unwrap().unwrap();
+    let key = alert_key(KEY_CREDIT_SESSION, Some(&name("work")));
+    assert_eq!(ledger.alert.as_deref(), Some(key.as_str()), "{log}");
 }
 
 #[test]
@@ -187,5 +195,74 @@ fn the_fallback_keeps_the_decisions_credit_availability_when_a_reset_defers_cred
         assert!(matches!(m.decision, Decision::Swap { to, .. } if to == name("p2")));
         assert_eq!(m.seen.credit_available, !blocked);
         assert!(m.seen.passed.is_empty());
+    }
+}
+
+/// The live login reads below both thresholds, so the decision on its
+/// reading is a stay; its outlook is at `--session-at`. The other plan logins
+/// are full, `p6`'s stored reset has passed and a session runs on the credit
+/// login. The ALERT the outlook gives waits for the re-read of `p6`, and the
+/// cycle moves to `p6` only when that reading has room.
+#[test]
+fn an_alert_from_the_live_outlook_rereads_a_passed_reset_first() {
+    for (fresh, recovered) in [
+        (roomy(), true),
+        (still_full(), false),
+        (Probed::failed(), false),
+    ] {
+        let f = issue_fleet(&[]);
+        READS.with(|r| r.borrow_mut().clear());
+        FRESH.with(|g| *g.borrow_mut() = vec![("p6".to_string(), fresh)]);
+        let mut ctx = ctx_with(&f.e, stub);
+        ctx.now = clock;
+        ctx.settings = settings();
+        ctx.scan = occupied_credit;
+        ctx.reread = Some(reader);
+        let snap = snapshot(&ctx, &State::new(ctx.store.root()).unwrap()).unwrap();
+        let probes: Vec<(ProfileName, Probed)> = exhausted_table(passed())
+            .into_iter()
+            .filter(|(n, _)| *n != "credit")
+            .map(|(n, p)| (name(n), p))
+            .collect();
+        let below = probe((80.0, clock() + 3 * HOUR), (63.0, clock() + 3 * DAY));
+        let decide = |ctx: &Ctx, live: Probed, probes, at, extra: &Extra| {
+            decide_with(ctx, &snap, live, probes, at, extra)
+        };
+        let measured = decide(
+            &ctx,
+            below.clone(),
+            probes.clone(),
+            clock(),
+            &Extra::default(),
+        );
+        assert_eq!(measured.unwrap().decision, Decision::Stay);
+        ctx.live_outlook = Some(Outlook {
+            name: name("work"),
+            session: 96.0,
+            week: 63.0,
+            basis: Basis::Projected,
+            evidence: None,
+        });
+        let m = decide(&ctx, below, probes, clock(), &Extra::default()).unwrap();
+        assert_eq!(m.decision, Decision::Alert);
+        let m = fresh::settle_timed(
+            &ctx,
+            m,
+            Reread::Allowed,
+            Duration::from_secs(120),
+            || Duration::ZERO,
+            |live, probes, extra, at| decide(&ctx, live, probes, at, extra),
+        )
+        .unwrap();
+        assert_eq!(reads(), vec!["p6".to_string()]);
+        if recovered {
+            assert!(
+                matches!(&m.decision, Decision::Swap { to, .. } if *to == name("p6")),
+                "{:?}",
+                m.decision
+            );
+        } else {
+            assert_eq!(m.decision, Decision::Alert);
+        }
     }
 }
