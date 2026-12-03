@@ -351,6 +351,8 @@ fn list_prints_every_key_in_schema_order_with_defaults() {
         rows,
         vec![
             "agent.binary = (unset)",
+            // Issue #1621: off unless the user lists overflow harnesses.
+            "agent.overflow_harnesses = (unset)",
             "paths.home = (unset)",
             "lists.set = \"default\"",
             "lists.enabled = []",

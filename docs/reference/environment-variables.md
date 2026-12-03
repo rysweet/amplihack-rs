@@ -47,6 +47,7 @@ Several of these variables have a persistent equivalent in the [user config file
   - [AMPLIHACK_MEMORY_BACKEND](#amplihack_memory_backend)
   - [AMPLIHACK_CODEX_LOCAL_MODEL](#amplihack_codex_local_model)
   - [AMPLIHACK_USAGE_LIMIT_WAIT](#amplihack_usage_limit_wait)
+  - [AMPLIHACK_OVERFLOW_HARNESSES](#amplihack_overflow_harnesses)
   - [AMPLIHACK_USAGE_LIMIT_MAX_WAIT_SECS](#amplihack_usage_limit_max_wait_secs)
   - [AMPLIHACK_GOVERNOR](#amplihack_governor)
   - [AMPLIHACK_GOVERNOR_WAIT](#amplihack_governor_wait)
@@ -1204,6 +1205,31 @@ lasts ([AMPLIHACK_USAGE_LIMIT_MAX_WAIT_SECS](#amplihack_usage_limit_max_wait_sec
 is no longer read). Overrides the config files; empty means unset; an invalid
 value prints one warning and is ignored. See the
 [usage-limit wait reference](./profile-command.md#usage-limit-wait).
+
+---
+
+### AMPLIHACK_OVERFLOW_HARNESSES
+
+**Type:** string (comma-separated list)
+**Values:** `claude`, `codex` and `copilot`, in order, each at most once, any case | `off` or `none` (overflow off)
+**Default:** unset (overflow off)
+**Config key:** [`agent.overflow_harnesses`](./user-config.md#agentoverflow_harnesses) in `config.toml`
+**Read by:** `amplihack claude -p` when it runs as a recipe agent step
+
+The harnesses, in order, that a recipe agent step may run on when its own harness
+cannot run it: the step met a usage limit and no login of its harness has
+room, or its harness rejected the login. The step runs again from the start
+on the first listed harness that has an overflow adapter, is installed and is
+logged in. Codex is the one harness with an adapter. `off` or `none` turns
+overflow off for one command, even when `agent.overflow_harnesses` is set.
+Overrides the config files; empty means unset; an invalid value prints one
+warning and is ignored. See
+[Harness overflow](./usage-limit-waits.md#harness-overflow).
+
+```sh
+AMPLIHACK_OVERFLOW_HARNESSES=codex amplihack recipe run default-workflow -c task_description="..."
+AMPLIHACK_OVERFLOW_HARNESSES=off amplihack recipe run default-workflow -c task_description="..."
+```
 
 ---
 
