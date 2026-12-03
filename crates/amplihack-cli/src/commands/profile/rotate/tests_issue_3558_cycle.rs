@@ -39,6 +39,9 @@ use crate::commands::profile::usage_parse::UsageWindow;
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
+#[path = "tests_issue_3601_resets.rs"]
+mod tests_issue_3601_resets;
+
 const MINUTE: i64 = 60;
 const HOUR: i64 = 3_600;
 const DAY: i64 = 86_400;
@@ -252,27 +255,27 @@ fn a_passed_reset_whose_re_read_fails_is_unknown_as_a_failed_probe_is() {
 }
 
 #[test]
-fn with_the_credit_login_spend_blocked_the_best_plan_login_is_chosen_and_nothing_is_re_read() {
+fn with_credit_blocked_the_plan_login_with_fresh_capacity_is_chosen() {
     let f = issue_fleet(&[]);
     f.block("credit", "spend_limit", clock() + DAY);
     let out = cycle(&f, &issue_table(), &[("p6", roomy())]);
     let log = f.log();
     assert_eq!(out, CycleOutcome::Swapped, "{log}");
-    assert!(f.live_is("p2"), "{log}");
-    assert_eq!(reads_of("p6"), 0, "{log}");
+    assert!(f.live_is("p6"), "{log}");
+    assert_eq!(reads_of("p6"), 1, "{log}");
     assert_ne!(tag(&f).as_deref(), Some("in"), "{log}");
 }
 
 #[test]
-fn with_no_credit_login_marked_the_best_plan_login_is_chosen_and_nothing_is_re_read() {
+fn without_credit_the_plan_login_with_fresh_capacity_is_chosen() {
     let f = fleet(&["p2", "p3", "p4", "p6"], &[]);
     let mut table = near_table();
     table.push(("p6", passed()));
     let out = cycle(&f, &table, &[("p6", roomy())]);
     let log = f.log();
     assert_eq!(out, CycleOutcome::Swapped, "{log}");
-    assert!(f.live_is("p2"), "{log}");
-    assert_eq!(reads_of("p6"), 0, "{log}");
+    assert!(f.live_is("p6"), "{log}");
+    assert_eq!(reads_of("p6"), 1, "{log}");
 }
 
 #[test]
@@ -443,7 +446,7 @@ fn off_a_blocked_credit_login_plan_logins_near_their_limit_give_way_to_a_credit_
 }
 
 #[test]
-fn with_only_an_api_key_marked_a_passed_reset_is_not_read_and_the_move_is_as_before() {
+fn with_only_an_api_key_the_plan_login_with_fresh_capacity_is_chosen() {
     let f = fleet(&["p2", "p3", "p4", "p6", "key"], &[]);
     make_key(&f, "key");
     f.mark_overflow("key");
@@ -453,8 +456,8 @@ fn with_only_an_api_key_marked_a_passed_reset_is_not_read_and_the_move_is_as_bef
     let out = cycle(&f, &table, &[("p6", roomy())]);
     let log = f.log();
     assert_eq!(out, CycleOutcome::Swapped, "{log}");
-    assert!(f.live_is("p2"), "{log}");
-    assert_eq!(reads_of("p6"), 0, "{log}");
+    assert!(f.live_is("p6"), "{log}");
+    assert_eq!(reads_of("p6"), 1, "{log}");
 }
 
 #[test]

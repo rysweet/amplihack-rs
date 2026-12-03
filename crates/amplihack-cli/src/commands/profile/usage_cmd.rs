@@ -1860,6 +1860,7 @@ struct Attempt {
 /// Each attempt gets its own private temporary folder (issue #3292), which
 /// is removed after the group has been ended, however the attempt ended.
 fn attempt(mut cmd: Command, input: Option<&[u8]>, deadline: Instant) -> Attempt {
+    cmd.env(probe_sandbox::PROBE_CHILD_ENV, "1");
     let tmp = ProbeTmp::give(&mut cmd);
     let a = run_attempt(cmd, input, deadline);
     tmp.close();

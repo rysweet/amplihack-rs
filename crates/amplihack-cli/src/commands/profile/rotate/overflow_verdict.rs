@@ -57,8 +57,8 @@ pub struct Verdict {
     /// Plan logins of unknown state: unmeasured, probe failed, refused, or
     /// with a stored reset that has passed (issue #3558).
     pub unknown_plan: Vec<ProfileName>,
-    /// Issue #3558: the plan logins whose stored reset has passed, when the
-    /// per-token move waits on them; the cycle reads each again once.
+    /// Plan logins whose stored reset has passed and could affect the
+    /// fallback decision. The cycle reads each again once.
     pub passed: Vec<ProfileName>,
     /// [`Self::unknown_plan`] when they alone kept work off the API key, for
     /// the ALERT; otherwise empty.

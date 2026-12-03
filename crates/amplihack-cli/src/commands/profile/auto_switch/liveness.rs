@@ -10,8 +10,8 @@
 //! `unreadable::claude_executable` applies to an unreadable one, or when the
 //! profile holds Claude Code's `sessions/<pid>.json` for it
 //! (`unreadable::session_file_names`). The host's view records, for each
-//! live profile, the process that made it live ([`Counter`]), so the rotate
-//! log can name it.
+//! live profile, the process that made it live ([`Counter`]). Probe children
+//! and recognised profile command helpers do not count as sessions.
 //!
 //! Issue #2820: the decision is per profile, on what is known. A process
 //! whose environment cannot be read is judged by `unreadable::judge` from its
@@ -267,9 +267,19 @@ pub fn scan_counted(proc_root: &Path, root: &Path, self_pid: u32, uid: u32) -> L
         else {
             continue;
         };
+        let probe = environ.split(|&b| b == 0).any(|e| {
+            e.strip_prefix(crate::commands::profile::probe_sandbox::PROBE_CHILD_ENV.as_bytes())
+                == Some(b"=1")
+        });
         drop(environ);
+        if probe {
+            continue;
+        }
         // Issue #3495: the variable alone is no evidence.
         let argv = unreadable::argv(&dir);
+        if unreadable::command_helper(&comm, &argv) {
+            continue;
+        }
         if !unreadable::claude_executable(&comm, &argv)
             && !unreadable::session_file_names(pid, root, &name)
         {

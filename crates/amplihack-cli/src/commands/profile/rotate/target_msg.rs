@@ -236,7 +236,13 @@ pub fn alert_line(
     }
     let name = live_name(&snap.live).map_or("-", ProfileName::as_str);
     // Issue #3538: the hold lines name the logins a stored reading counted full.
-    let full = msg::counted_full(seen.extra.full.keys());
+    let occupied = super::super::overflow_msg::credit_sessions(snap);
+    let mut full = msg::counted_full(seen.extra.full.keys());
+    if !occupied.is_empty() {
+        full.push_str(&format!(
+            "; credit logins unavailable (session running): {occupied}"
+        ));
+    }
     if !key_held.is_empty() {
         return other("key-held", msg::alert_key_held(name, key_held) + &full);
     }
@@ -256,7 +262,10 @@ pub fn alert_line(
         && tag == Some(Tag::On)
         && snap.platform_live()
     {
-        return other("platform-blocked", msg::alert_platform_stuck(&reason(), n));
+        return other(
+            "platform-blocked",
+            msg::alert_platform_stuck(&reason(), n) + &full,
+        );
     }
     if let Some(why) = &seen.why
         && let Some(text) = stay_note(why, s)
@@ -271,6 +280,17 @@ pub fn alert_line(
             key_kind,
             text,
             stay: true,
+        };
+    }
+    if !occupied.is_empty() {
+        let (counts, _) = counts(seen);
+        return Line {
+            kind: NO_CAPACITY,
+            key_kind: "no-capacity/credit-session",
+            text: format!(
+                "ALERT: credit logins unavailable (session running): {occupied}; staying on {name} (candidates: {counts})"
+            ),
+            stay: false,
         };
     }
     let (key_kind, text) = summary(name, live, seen);
@@ -332,8 +352,23 @@ pub fn swap_line(
     live: &Shown,
     target: Shown,
     reason: super::Reason,
+    (snap, settings): (&Snap, &Settings),
 ) -> String {
+    let fallback = seen.logins.contains_key(to)
+        && target
+            .session
+            .is_some_and(|v| v >= f64::from(settings.session_at))
+        && (seen.live_blocked.is_some() || reason == super::Reason::OverflowOut);
     let mut line = msg::swap(from, to, live, &swap_target(seen, to, target), reason);
+    if fallback {
+        line.push_str("; no credit login was usable; plan target at or above --session-at");
+        let occupied = super::super::overflow_msg::credit_sessions(snap);
+        if !occupied.is_empty() {
+            line.push_str(&format!(
+                "; credit logins unavailable (session running): {occupied}"
+            ));
+        }
+    }
     if let Some(evidence) = &seen.failed_probe_use {
         line.push_str(&format!("; {evidence}"));
     }

@@ -19,8 +19,8 @@
 //!   way to a credit tier. Auto-switch decides in this order, with its own room.
 //! - Issue #3558: a plan login whose stored reset has passed is unknown, not
 //!   capacity within the wait. Its reset is left out of the earliest plan
-//!   reset, and the verdict names it ([`Verdict::passed`]) when a per-token
-//!   move waits on it, so the cycle reads it again before it settles.
+//!   reset. Before an alert or an above-threshold fallback, the cycle reads
+//!   those logins again ([`Verdict::passed`]), regardless of credit availability.
 //! - The overflow profile chosen is the first usable one by tier, then by
 //!   file order within a tier.
 //! - Off overflow as soon as a plan login is room, the first of the one
@@ -241,11 +241,10 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         key_held: Vec::new(),
         overflow_held: overflow_held.clone(),
     };
-    // Issue #3558: `v` naming the passed logins for the cycle to read again,
-    // when a usable credit login waits on them. With the API key the only
-    // usable overflow profile, nothing is read and the decision is as before.
+    // Read passed resets before an alert or fallback, even without usable
+    // credit. Only a fresh reading establishes whether capacity has returned.
     let reread = |v: Verdict| Verdict {
-        passed: next_in(true).map_or_else(Vec::new, |_| passed.clone()),
+        passed: passed.clone(),
         ..v
     };
     // The next per-token profile; the API key only with every plan login known
@@ -337,9 +336,9 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
             return verdict(swap(to, Reason::OverflowOut), Some(Tag::Out), None);
         }
         if platform_blocked {
-            return last(verdict(Decision::Alert, Some(Tag::On), None));
+            return reread(last(verdict(Decision::Alert, Some(Tag::On), None)));
         }
-        return last(verdict(Decision::Stay, Some(Tag::On), earliest));
+        return reread(last(verdict(Decision::Stay, Some(Tag::On), earliest)));
     }
     if i.live_name.is_some_and(blocked) {
         // The live overflow cannot spend and no plan login is room: the next

@@ -9,6 +9,9 @@ use crate::commands::profile::name::ProfileName;
 use std::fs;
 use std::path::PathBuf;
 
+#[path = "tests_issue_3601_processes.rs"]
+mod tests_issue_3601_processes;
+
 const SELF_PID: u32 = 4242;
 const UID: u32 = 1000;
 
