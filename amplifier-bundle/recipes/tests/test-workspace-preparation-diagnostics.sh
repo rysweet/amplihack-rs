@@ -7,7 +7,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 . "$SCRIPT_DIR/recipe-test-env.sh"
 amplihack_clear_git_repo_env
 unset AMPLIHACK_HOME CODEX_HOME
-WORK="$(mktemp -d "${TMPDIR:?}/preparation-diagnostics.XXXXXX")"
+WORK="$(mktemp -d -t "preparation-diagnostics.XXXXXX")"
 trap 'rm -rf -- "$WORK"' EXIT
 export HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file

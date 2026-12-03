@@ -9,7 +9,7 @@ amplihack_clear_git_repo_env
 unset AMPLIHACK_HOME CODEX_HOME
 unset AMPLIHACK_CONFIG AMPLIHACK_GIT_AUTHOR_NAME AMPLIHACK_GIT_AUTHOR_EMAIL \
     AMPLIHACK_GIT_COMMITTER_NAME AMPLIHACK_GIT_COMMITTER_EMAIL
-WORK="$(mktemp -d "${TMPDIR:?}/publication-diagnostics.XXXXXX")"
+WORK="$(mktemp -d -t "publication-diagnostics.XXXXXX")"
 trap 'rm -rf -- "$WORK"' EXIT
 export HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file
