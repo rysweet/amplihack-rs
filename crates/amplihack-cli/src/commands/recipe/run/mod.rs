@@ -282,7 +282,12 @@ fn run_recipe_with_options(
             crate::user_config::recipe_step_timeout(&abs_working_dir)
         }
     });
-    let validated_path = resolve_recipe_path(recipe_path, &abs_working_dir)?;
+    let bundle_root = super::resolve::select_bundle_root(&abs_working_dir)?;
+    let validated_path = super::resolve::resolve_recipe_path_with_bundle(
+        recipe_path,
+        &abs_working_dir,
+        bundle_root.as_deref(),
+    )?;
     let recipe = parse_recipe_from_path(&validated_path)?;
     // Keep operator inputs separate from defaults for authorization. Auto-drive
     // expands context only after selecting its pinned trusted entrypoint.
@@ -343,7 +348,17 @@ fn run_recipe_with_options(
     let governed = preflight.governor.as_ref().filter(|_| !dry_run);
     let request = AdmitRequest::recipe(governed, &recipe.name);
     let _slot = governor::admit(request).map_err(Denied::report)?;
-    let search_dirs = build_search_dirs(&validated_path, &abs_working_dir)?;
+    let search_dirs = match &bundle_root {
+        Some(root) => {
+            let mut dirs = Vec::new();
+            if let Some(parent) = validated_path.parent() {
+                push_unique_path(&mut dirs, parent.to_path_buf());
+            }
+            push_unique_path(&mut dirs, root.join("amplifier-bundle/recipes"));
+            dirs
+        }
+        None => build_search_dirs(&validated_path, &abs_working_dir)?,
+    };
     let result = match execute::execute_recipe_via_rust_fresh(
         &validated_path,
         &merged_context,
@@ -355,6 +370,7 @@ fn run_recipe_with_options(
         step_timeout,
         agent_binary,
         fresh,
+        bundle_root.as_deref(),
     ) {
         Ok(result) => result,
         Err(error) => {
@@ -527,6 +543,8 @@ mod tests_autodrive_final_status;
 mod tests_autodrive_health_log;
 #[cfg(test)]
 mod tests_autodrive_success;
+#[cfg(test)]
+mod tests_bundle_helpers;
 #[cfg(test)]
 mod tests_context;
 #[cfg(test)]

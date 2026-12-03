@@ -106,6 +106,10 @@ pub(crate) fn recipe_search_dirs(
         return Ok(vec![resolve_path_from(&base_dir, dir)?]);
     }
 
+    if let Some(root) = amplihack_utils::bundle_selection::selected_root()? {
+        return Ok(vec![root.join("amplifier-bundle/recipes")]);
+    }
+
     let mut dirs = Vec::new();
     if let Some(repo_root) = repo_root_from(&base_dir) {
         push_unique_path(
@@ -238,6 +242,45 @@ fn looks_like_recipe_path(input: &str) -> bool {
 }
 
 pub(crate) fn resolve_recipe_path(input: &str, working_dir: impl AsRef<Path>) -> Result<PathBuf> {
+    let selected = amplihack_utils::bundle_selection::selected_root()?;
+    resolve_recipe_path_with_bundle(input, working_dir.as_ref(), selected.as_deref())
+}
+
+/// Select the framework bundle independently of an explicit custom recipe.
+/// Resolve the published link once, before reading the entry recipe.
+pub(crate) fn select_bundle_root(working_dir: &Path) -> Result<Option<PathBuf>> {
+    if let Some(root) = amplihack_utils::bundle_selection::selected_root()? {
+        return Ok(Some(root));
+    }
+    let mut roots = Vec::new();
+    for dir in recipe_search_dirs(None, working_dir)? {
+        if let Some(bundle) = dir.parent()
+            && bundle
+                .file_name()
+                .is_some_and(|name| name == "amplifier-bundle")
+            && let Some(root) = bundle.parent()
+        {
+            push_unique_path(&mut roots, root.to_path_buf());
+        }
+    }
+    for root in amplihack_utils::runtime_assets::iter_runtime_roots() {
+        push_unique_path(&mut roots, root);
+    }
+    for root in roots {
+        let bundle = root.join("amplifier-bundle");
+        if bundle.is_dir() {
+            let bundle = bundle.canonicalize().context("resolve starting bundle")?;
+            return Ok(bundle.parent().map(Path::to_path_buf));
+        }
+    }
+    Ok(None)
+}
+
+pub(super) fn resolve_recipe_path_with_bundle(
+    input: &str,
+    working_dir: &Path,
+    selected: Option<&Path>,
+) -> Result<PathBuf> {
     let cwd = std::env::current_dir().context("failed to read current directory")?;
     let working_dir = resolve_path_from(&cwd, working_dir)?;
     let candidate = Path::new(input);
@@ -250,6 +293,19 @@ pub(crate) fn resolve_recipe_path(input: &str, working_dir: impl AsRef<Path>) ->
             fail_if_only_stale_smart_orchestrators(input, &[candidate.to_path_buf()])?;
         }
         return Ok(candidate.to_path_buf());
+    }
+
+    if let Some(root) = selected {
+        // Framework-relative paths and bare names are exclusive to the selected
+        // release. Other explicit paths remain custom entry recipes.
+        if candidate.starts_with("amplifier-bundle") {
+            return Ok(root.join(candidate));
+        }
+        if !looks_like_recipe_path(input) {
+            let dirs = [root.join("amplifier-bundle/recipes")];
+            return find_compatible_recipe_path(input, &dirs)?
+                .with_context(|| format!("Recipe not found in selected bundle: {input}"));
+        }
     }
 
     if looks_like_recipe_path(input) {
@@ -303,4 +359,101 @@ pub(crate) fn resolve_recipe_path(input: &str, working_dir: impl AsRef<Path>) ->
             .collect::<Vec<_>>()
             .join(", ")
     )
+}
+
+#[cfg(test)]
+mod bundle_tests {
+    use super::*;
+
+    #[test]
+    fn selected_recipe_lookup_does_not_follow_a_republished_bundle() {
+        let _lock = crate::test_support::env_lock()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let temp = tempfile::tempdir().unwrap();
+        let first = temp.path().join("first");
+        let second = temp.path().join("second");
+        let work = temp.path().join("work");
+        std::fs::create_dir(&work).unwrap();
+        for root in [&first, &second] {
+            std::fs::create_dir_all(root.join("amplifier-bundle/recipes")).unwrap();
+        }
+        let recipe = "amplifier-bundle/recipes/entry.yaml";
+        std::fs::write(first.join(recipe), "first").unwrap();
+        std::fs::write(second.join(recipe), "second").unwrap();
+        std::fs::write(second.join("amplifier-bundle/recipes/new.yaml"), "new").unwrap();
+        let _env = crate::test_support::EnvGuard::set([
+            ("AMPLIHACK_HOME", second.to_str().unwrap()),
+            ("AMPLIHACK_BUNDLE_ROOT", first.to_str().unwrap()),
+        ]);
+        assert_eq!(select_bundle_root(&work).unwrap(), Some(first.clone()));
+        assert_eq!(
+            resolve_recipe_path("entry", &work).unwrap(),
+            first.join(recipe)
+        );
+        assert_eq!(
+            resolve_recipe_path(recipe, &work).unwrap(),
+            first.join(recipe)
+        );
+        assert_eq!(
+            recipe_search_dirs(None, &work).unwrap(),
+            vec![first.join("amplifier-bundle/recipes")]
+        );
+        assert!(resolve_recipe_path("new", &work).is_err());
+        std::fs::remove_file(first.join(recipe)).unwrap();
+        assert!(resolve_recipe_path("entry", &work).is_err());
+        assert!(!resolve_recipe_path(recipe, &work).unwrap().exists());
+    }
+
+    #[test]
+    fn explicit_custom_entry_keeps_the_framework_selection() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("selected");
+        std::fs::create_dir_all(root.join("amplifier-bundle/recipes")).unwrap();
+        let custom = temp.path().join("custom.yaml");
+        std::fs::write(&custom, "custom").unwrap();
+        assert_eq!(
+            resolve_recipe_path_with_bundle(custom.to_str().unwrap(), temp.path(), Some(&root))
+                .unwrap(),
+            custom
+        );
+        assert_eq!(
+            resolve_recipe_path_with_bundle("custom.yaml", temp.path(), Some(&root)).unwrap(),
+            custom
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn startup_resolves_the_published_link_and_preserves_inheritance() {
+        use std::os::unix::fs::symlink;
+        let _lock = crate::test_support::env_lock()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let work = base.join("work");
+        let first = base.join("first");
+        let second = base.join("second");
+        std::fs::create_dir(&work).unwrap();
+        for root in [&first, &second] {
+            std::fs::create_dir_all(root.join("amplifier-bundle/recipes")).unwrap();
+        }
+        let published = work.join("amplifier-bundle");
+        symlink(first.join("amplifier-bundle"), &published).unwrap();
+        let _env = crate::test_support::EnvGuard::set([
+            ("AMPLIHACK_HOME", work.to_str().unwrap()),
+            ("AMPLIHACK_BUNDLE_ROOT", ""),
+        ]);
+        assert_eq!(select_bundle_root(&work).unwrap(), Some(first.clone()));
+        let _inherited = crate::test_support::EnvGuard::set([(
+            "AMPLIHACK_BUNDLE_ROOT",
+            first.to_str().unwrap(),
+        )]);
+        std::fs::remove_file(&published).unwrap();
+        symlink(second.join("amplifier-bundle"), &published).unwrap();
+        assert_eq!(select_bundle_root(&work).unwrap(), Some(first));
+        drop(_inherited);
+        assert_eq!(select_bundle_root(&work).unwrap(), Some(second));
+    }
 }

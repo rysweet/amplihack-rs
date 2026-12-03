@@ -737,6 +737,7 @@ pub(super) fn execute_recipe_via_rust(
         step_timeout,
         agent_binary,
         false,
+        super::super::resolve::select_bundle_root(working_dir)?.as_deref(),
     )
 }
 
@@ -752,6 +753,7 @@ pub(super) fn execute_recipe_via_rust_fresh(
     step_timeout: Option<u64>,
     agent_binary: amplihack_utils::agent_binary::Resolution,
     fresh: bool,
+    bundle_root: Option<&Path>,
 ) -> Result<RecipeRunResult> {
     use crate::commands::orch::autodrive::{authorization::InvocationAuthorization, trusted};
     let invocation_name = recipe_name_for_correlation(recipe_path);
@@ -1203,13 +1205,23 @@ pub(super) fn execute_recipe_via_rust_fresh(
             None => env_builder,
         };
         let env_builder = match &launch {
-            Some(launch) => {
-                env_builder.set("AMPLIHACK_HOME", launch.home.to_string_lossy().into_owned())
-            }
+            Some(launch) => env_builder
+                .set("AMPLIHACK_HOME", launch.home.to_string_lossy().into_owned())
+                .set(
+                    amplihack_utils::bundle_selection::BUNDLE_ROOT_ENV,
+                    launch.home.to_string_lossy().into_owned(),
+                ),
             None => match &stage_helper_pin {
                 Some(pin) => env_builder.set(STAGE_HELPER_PIN_ENV, pin.clone()),
                 None => env_builder,
             },
+        };
+        let env_builder = match bundle_root.filter(|_| launch.is_none()) {
+            Some(root) => env_builder.set(
+                amplihack_utils::bundle_selection::BUNDLE_ROOT_ENV,
+                root.to_string_lossy().into_owned(),
+            ),
+            None => env_builder,
         };
         // Issue #439: propagate --step-timeout as AMPLIHACK_STEP_TIMEOUT env var.
         // When Some(n), the child process sees AMPLIHACK_STEP_TIMEOUT=n (0 = disable).

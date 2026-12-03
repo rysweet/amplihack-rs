@@ -28,7 +28,7 @@ steps:
       # Issue #1570: the task and requirement fields are read with
       # write_context_value (RECIPE_VAR_* or AMPLIHACK_CONTEXT_FILE) into private
       # files, and the body reaches gh with --body-file, never through argv.
-      H=""; for c in "${AMPLIHACK_HOME:-}" "${REPO_PATH:-}" "$(pwd)" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do [ -n "$c" ] && [ -f "$c/amplifier-bundle/tools/recipe_context_value.sh" ] && { H="$c/amplifier-bundle/tools"; break; }; done
+      H=""; for c in "${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-}}" "${REPO_PATH:-}" "$(pwd)" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do [ -n "$c" ] && [ -f "$c/amplifier-bundle/tools/recipe_context_value.sh" ] && { H="$c/amplifier-bundle/tools"; break; }; [ -z "${AMPLIHACK_BUNDLE_ROOT:-}" ] || break; done
       [ -n "$H" ] || { echo "ERROR: amplifier-bundle/tools/recipe_context_value.sh not found (searched AMPLIHACK_HOME, REPO_PATH, cwd, ~/.copilot, ~/.amplihack)" >&2; exit 2; }
       . "$H/recipe_context_value.sh" || exit 1
       . "$H/workflow_body_file.sh" || exit 1
@@ -84,7 +84,7 @@ steps:
       2. Create the worktree with the commands below; they place it under the worktree directory
       3. Configure matching upstreams locally; setup must never push (issue #1930)
       4. If `AMPLIHACK_WORKTREE_LOCK_FILE` is set and not empty, a host's cleanup needs a shared lock held while the worktree is created or reused (issue #3507): save the block below to a file in your temporary folder and run it as one command,
-         `bash "${AMPLIHACK_HOME:-$HOME/.amplihack}/amplifier-bundle/tools/workflow_worktree_lock.sh" run -- bash <that file>`. If the lock cannot be taken, report its error and do not create the worktree. If the variable is unset, run the block as it is.
+         `bash "${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-$HOME/.amplihack}}/amplifier-bundle/tools/workflow_worktree_lock.sh" run -- bash <that file>`. If the lock cannot be taken, report its error and do not create the worktree. If the variable is unset, run the block as it is.
 
       Commands to execute:
       ```bash
@@ -102,14 +102,14 @@ steps:
       # Lookup: step-04's 5-tier ladder, checking for the deconflict helper
       # (step3 never runs the sweep helper), then step-04's two DECONFLICT_HELPER
       # lines. Set AMPLIHACK_HOME to an installed bundle to make that copy win.
-      DECONFLICT_HELPER="${AMPLIHACK_HOME:-${REPO_PATH:-$(pwd)}}/amplifier-bundle/tools/workflow_worktree_deconflict.sh"
-      [ -f "$DECONFLICT_HELPER" ] || DECONFLICT_HELPER="${REPO_PATH:-$(pwd)}/amplifier-bundle/tools/workflow_worktree_deconflict.sh"
-      [ -f "$DECONFLICT_HELPER" ] || DECONFLICT_HELPER="$(pwd)/amplifier-bundle/tools/workflow_worktree_deconflict.sh"
-      [ -f "$DECONFLICT_HELPER" ] || DECONFLICT_HELPER="${HOME:-/root}/.copilot/amplifier-bundle/tools/workflow_worktree_deconflict.sh"
-      [ -f "$DECONFLICT_HELPER" ] || DECONFLICT_HELPER="${HOME:-/root}/.amplihack/amplifier-bundle/tools/workflow_worktree_deconflict.sh"
+      DECONFLICT_HELPER="${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-${REPO_PATH:-$(pwd)}}}/amplifier-bundle/tools/workflow_worktree_deconflict.sh"
+      [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$DECONFLICT_HELPER" ] || DECONFLICT_HELPER="${REPO_PATH:-$(pwd)}/amplifier-bundle/tools/workflow_worktree_deconflict.sh"
+      [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$DECONFLICT_HELPER" ] || DECONFLICT_HELPER="$(pwd)/amplifier-bundle/tools/workflow_worktree_deconflict.sh"
+      [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$DECONFLICT_HELPER" ] || DECONFLICT_HELPER="${HOME:-/root}/.copilot/amplifier-bundle/tools/workflow_worktree_deconflict.sh"
+      [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$DECONFLICT_HELPER" ] || DECONFLICT_HELPER="${HOME:-/root}/.amplihack/amplifier-bundle/tools/workflow_worktree_deconflict.sh"
       TOOLS_DIR="$(dirname "$DECONFLICT_HELPER")"
       DECONFLICT_HELPER="$TOOLS_DIR/workflow_worktree_deconflict.sh"
-      [ -f "$DECONFLICT_HELPER" ] || DECONFLICT_HELPER="${REPO_PATH:-$(pwd)}/amplifier-bundle/tools/workflow_worktree_deconflict.sh"
+      [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$DECONFLICT_HELPER" ] || DECONFLICT_HELPER="${REPO_PATH:-$(pwd)}/amplifier-bundle/tools/workflow_worktree_deconflict.sh"
       # Issue #1808: a caller-supplied worktree_dir wins; else `workflow_worktree_root.sh base`, asked only
       # with AMPLIHACK_WORK_ROOT_EXPLICIT=1 and a work root (older helpers lack `base`; otherwise it is <main>/worktrees).
       ROOT_HELPER="$TOOLS_DIR/workflow_worktree_root.sh"

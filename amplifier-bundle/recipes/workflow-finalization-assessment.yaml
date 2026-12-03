@@ -490,7 +490,7 @@ steps:
     type: "bash"
     parse_json: true
     command: |
-      H=""; for c in "${AMPLIHACK_HOME:-}" "${REPO_PATH:-}" "$(pwd)" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do [ -n "$c" ] && [ -f "$c/amplifier-bundle/tools/workflow_agentic_finalization.sh" ] && { H="$c/amplifier-bundle/tools/workflow_agentic_finalization.sh"; break; }; done
+      H=""; for c in "${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-}}" "${REPO_PATH:-}" "$(pwd)" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do [ -n "$c" ] && [ -f "$c/amplifier-bundle/tools/workflow_agentic_finalization.sh" ] && { H="$c/amplifier-bundle/tools/workflow_agentic_finalization.sh"; break; }; [ -z "${AMPLIHACK_BUNDLE_ROOT:-}" ] || break; done
       [ -n "$H" ] || { echo "ERROR: workflow_agentic_finalization.sh not found (searched AMPLIHACK_HOME, REPO_PATH, cwd, ~/.copilot, ~/.amplihack)" >&2; exit 2; }
       exec bash "$H" worktree
     output: "worktree_after_assessment"
@@ -505,7 +505,7 @@ steps:
     command: |
       IFS= read -r -d '' STEP_BODY <<'STEP_RECOVERY_BODY' || : # #2539: docs/reference/step-failure-recovery.md
       set -euo pipefail
-      H=""; for c in "${AMPLIHACK_HOME:-}" "${REPO_PATH:-}" "$(pwd)" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do [ -n "$c" ] && [ -f "$c/amplifier-bundle/tools/workflow_agentic_finalization.sh" ] && { H="$c/amplifier-bundle/tools/workflow_agentic_finalization.sh"; break; }; done
+      H=""; for c in "${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-}}" "${REPO_PATH:-}" "$(pwd)" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do [ -n "$c" ] && [ -f "$c/amplifier-bundle/tools/workflow_agentic_finalization.sh" ] && { H="$c/amplifier-bundle/tools/workflow_agentic_finalization.sh"; break; }; [ -z "${AMPLIHACK_BUNDLE_ROOT:-}" ] || break; done
       [ -n "$H" ] || { echo "ERROR: workflow_agentic_finalization.sh not found (searched AMPLIHACK_HOME, REPO_PATH, cwd, ~/.copilot, ~/.amplihack)" >&2; exit 2; }
       bash "$H" reassess
       STEP_RECOVERY_BODY
