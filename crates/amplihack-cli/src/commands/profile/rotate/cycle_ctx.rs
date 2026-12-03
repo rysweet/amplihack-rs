@@ -60,6 +60,12 @@ pub struct Ctx {
     /// Bounded login identity reader, injected by tests.
     pub(in crate::commands::profile::rotate) identity: ReadFn,
     pub(in crate::commands::profile::rotate) identity_budget: super::super::login_identity::Budget,
+    /// Missing-token transitions retained across watch cycles.
+    pub(in crate::commands::profile::rotate) token_reports: super::super::token_reports::Reports,
+    /// Structured reports observed by behaviour tests of real cycles.
+    #[cfg(test)]
+    pub(in crate::commands::profile::rotate) budget_declines:
+        Vec<super::super::alert::BudgetDecline>,
     /// Issue #1962: `--dry-run`. Every read is direct, with no refresh, so a
     /// token is never refreshed and `claude` never starts.
     pub(in crate::commands::profile::rotate) read_only: bool,
@@ -118,6 +124,9 @@ impl Ctx {
             in_flight: None,
             identity: DEFAULT_READ,
             identity_budget: super::super::login_identity::Budget::new(),
+            token_reports: super::super::token_reports::Reports::default(),
+            #[cfg(test)]
+            budget_declines: Vec::new(),
             read_only: false,
             last_seed_note: None,
             keychain_notes: Vec::new(),
