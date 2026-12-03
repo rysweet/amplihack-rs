@@ -467,7 +467,8 @@ fn a_readings_guidance_wait_after_a_declined_read_is_listed_with_its_class_and_r
     crate::support::exec_stub::write_executable(&d.f.tools.join("date"), READING_CLOCK, 0o755);
     let tools = turn_tool().parent().unwrap().to_path_buf();
     let wait_bin = d.f.tools.join("wait-amplihack");
-    let body = r#"AMPLIHACK_BIN="$WAIT_BIN" AMPLIHACK_RECIPE_LOG="$RUN_LOG" bash "$READING" 2> "$RECORD_DIR/reading.err"
+    let body = r#"unset AMPLIHACK_HOME CODEX_HOME
+AMPLIHACK_BIN="$WAIT_BIN" AMPLIHACK_RECIPE_LOG="$RUN_LOG" bash "$READING" 2> "$RECORD_DIR/reading.err"
 "#;
     let mut command = d.f.recipe_run_command(
         body,
@@ -505,7 +506,12 @@ fn a_readings_guidance_wait_after_a_declined_read_is_listed_with_its_class_and_r
         .env_remove("AMPLIHACK_HOME")
         .env_remove("CODEX_HOME");
     let text = d.f.run_with_stdin(text_command, None);
-    let o = d.f.guide_text(&[SESSION], "Read GitHub again later.");
+    let mut guide_command = d.f.amplihack(&["recipe", "guide", SESSION, "-"]);
+    guide_command
+        .env_remove("AMPLIHACK_HOME")
+        .env_remove("CODEX_HOME");
+    let o =
+        d.f.run_with_stdin(guide_command, Some(b"Read GitHub again later."));
     let out = live.finish();
     assert!(o.status.success(), "{}", show(&o));
     assert!(out.status.success(), "{}", show(&out));
