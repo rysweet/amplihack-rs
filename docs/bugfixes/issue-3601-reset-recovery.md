@@ -15,6 +15,11 @@ by `plan target at or above --session-at`. A session on a credit login also
 produces `credit logins unavailable (session running): <profiles>`.
 Restart running rotators after installation.
 
+Parallel probes record their usage in sequence within the process. This
+prevents concurrent recorders from competing for the same state lock and
+discarding successfully read usage as busy. Other processes still use the
+existing bounded file lock. Probe requests remain concurrent.
+
 ## Historical process attribution remains unresolved
 
 The [issue report](https://github.com/rysweet/amplihack-rs/issues/3601)

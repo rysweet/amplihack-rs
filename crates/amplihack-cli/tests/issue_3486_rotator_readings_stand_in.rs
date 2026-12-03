@@ -66,10 +66,17 @@ fn stored(f: &Fixture, account: &str) -> serde_json::Value {
 #[test]
 fn issue_3486_usage_reads_a_login_the_rotator_just_read_without_a_request() {
     let f = fixture();
-    run(&f, &["profile", "rotate"], "300");
+    let rotated = run(&f, &["profile", "rotate"], "300");
     let rotator_reads = f.direct_usage_requests("spare");
     assert!(rotator_reads > 0, "the rotator read spare directly");
-    assert_eq!(stored(&f, "spare")["source"], "direct");
+    let reading = stored(&f, "spare");
+    assert_eq!(
+        reading["source"],
+        "direct",
+        "stored reading: {reading}; rotate stdout: {}; stderr: {}",
+        text(&rotated.stdout),
+        text(&rotated.stderr)
+    );
 
     let row = spare_row(&run(&f, &["profile", "usage", "--json", "spare"], "300"));
     assert_eq!(row["source"], "passive", "{row}");
