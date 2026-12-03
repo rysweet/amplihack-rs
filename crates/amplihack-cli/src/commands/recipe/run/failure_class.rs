@@ -115,7 +115,7 @@ pub(crate) enum FailureClass {
     /// account's own rate-limit reading does not show its limit reached. Only a
     /// person can repair a login. Not mechanically retried.
     Authentication,
-    /// Nothing in the evidence) identifies the failure. Treated as terminal —
+    /// Nothing in the evidence identifies the failure. Treated as terminal —
     /// "we do not know" is not a licence to retry.
     Indeterminate,
 }
