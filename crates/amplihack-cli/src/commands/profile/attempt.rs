@@ -9,6 +9,7 @@
 use super::PROFILE_ENV;
 use super::auto_switch::SUPERVISED_ENV;
 use super::fsx;
+use super::harness_overflow::form::Launch;
 use super::limit_wait::plan::{self, WaitFor};
 use super::limit_wait::scratch::RerunStdin;
 use super::name::ProfileName;
@@ -46,6 +47,23 @@ impl Attempt {
         drop(out);
         let _ = fs::remove_file(&self.stdout_path);
         Ok(Some(code.unwrap_or(self.code)))
+    }
+
+    /// Prints `out` in place of the buffered stdout and returns the exit
+    /// code, or `code` when given: an overflow attempt's result is its final
+    /// message, as the recipe runner reads a Codex step's (issue #1621).
+    pub(crate) fn finish_with(self, out: &[u8], code: Option<i32>) -> Result<Option<i32>> {
+        let mut stdout = std::io::stdout().lock();
+        stdout.write_all(out)?;
+        stdout.flush()?;
+        let own = self.code;
+        self.discard();
+        Ok(Some(code.unwrap_or(own)))
+    }
+
+    /// Whether the attempt was stopped by a signal.
+    pub(crate) fn signalled(&self) -> bool {
+        self.signalled
     }
 
     /// Drops the buffered stdout of an attempt that is run again.
@@ -179,8 +197,21 @@ fn forced_attempt_failure(_n: u32) -> Option<std::io::Error> {
     None
 }
 
-/// Runs attempt `n`. `env` is a profile to switch to and its directory;
-/// `None` keeps the inherited environment.
+/// What an attempt runs.
+pub(crate) enum Program<'a> {
+    /// The step's own command line. `env` is a profile to switch to and its
+    /// directory; `None` keeps the inherited environment.
+    Step {
+        args: &'a [std::ffi::OsString],
+        env: Option<(&'a ProfileName, &'a Path)>,
+    },
+    /// The step on an overflow harness (issue #1621): its own command line
+    /// and a prefix to its prompt, under that harness's agent-binary
+    /// setting and with no Claude profile.
+    Overflow(&'a Launch),
+}
+
+/// Runs attempt `n` of `program`.
 ///
 /// `stdin` is the step's stdin policy rather than a ready-made `Stdio`
 /// because the two are not one step (issue #2816): this asks it for the
@@ -192,9 +223,8 @@ fn forced_attempt_failure(_n: u32) -> Option<std::io::Error> {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_attempt_with_recovery(
     exe: &Path,
-    args: &[std::ffi::OsString],
+    program: Program<'_>,
     rerun_dir: &Path,
-    env: Option<(&ProfileName, &Path)>,
     stdin: &mut RerunStdin,
     n: u32,
     signals: &Signals,
@@ -220,15 +250,32 @@ pub(crate) fn run_attempt_with_recovery(
             client.environment()?,
         );
     }
-    let spawned = stdin.for_attempt(n).and_then(|input| {
-        cmd.args(args)
-            .env(SUPERVISED_ENV, "1")
+    let input = match &program {
+        Program::Step { .. } => stdin.for_attempt(n),
+        Program::Overflow(launch) => stdin.for_attempt_prefixed(n, launch.prefix.clone()),
+    };
+    let spawned = input.and_then(|input| {
+        cmd.env(SUPERVISED_ENV, "1")
             .stdin(input)
             .stdout(stdout.try_clone()?)
             .stderr(Stdio::piped());
-        if let Some((profile, dir)) = env {
-            cmd.env(PROFILE_ENV, profile.as_str())
-                .env("CLAUDE_CONFIG_DIR", dir);
+        match program {
+            Program::Step { args, env } => {
+                cmd.args(args);
+                if let Some((profile, dir)) = env {
+                    cmd.env(PROFILE_ENV, profile.as_str())
+                        .env("CLAUDE_CONFIG_DIR", dir);
+                }
+            }
+            Program::Overflow(launch) => {
+                use amplihack_utils::agent_binary::{BINARY_ENV, SOURCE_ENV, session_tag};
+                let harness = launch.harness.as_str();
+                cmd.args(&launch.args)
+                    .env(BINARY_ENV, harness)
+                    .env(SOURCE_ENV, session_tag(harness))
+                    .env_remove(PROFILE_ENV)
+                    .env_remove("CLAUDE_CONFIG_DIR");
+            }
         }
         cmd.spawn()
     });
@@ -354,6 +401,24 @@ impl Output {
     /// that succeeded or was signalled never does.
     pub(crate) fn rate_limited(&self) -> bool {
         self.failed && limit_patterns::rate_limit(&self.stderr, &self.stdout)
+    }
+
+    /// Whether this output says the harness rejected the login (issue
+    /// #1621): a failed attempt whose stderr tail or stdout tail holds one
+    /// of the [`NOT_LOGGED_IN`] phrases, matched without regard to case. The
+    /// bytes are matched and dropped.
+    ///
+    /// [`NOT_LOGGED_IN`]: super::usage_parse::NOT_LOGGED_IN
+    pub(crate) fn login_rejected(&self) -> bool {
+        if !self.failed {
+            return false;
+        }
+        [&self.stderr, &self.stdout].into_iter().any(|bytes| {
+            let text = String::from_utf8_lossy(bytes).to_lowercase();
+            super::usage_parse::NOT_LOGGED_IN
+                .iter()
+                .any(|phrase| text.contains(phrase))
+        })
     }
 
     /// `Some` when this output is a usage limit. `now` is the wait's clock.

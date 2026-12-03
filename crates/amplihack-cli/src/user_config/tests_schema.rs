@@ -14,6 +14,8 @@ fn keys_are_in_documented_order() {
         names,
         [
             "agent.binary",
+            // Issue #1621: documented directly after `agent.binary`.
+            "agent.overflow_harnesses",
             "paths.home",
             "lists.set",
             "lists.enabled",
@@ -80,6 +82,8 @@ fn user_only_keys_are_agent_home_node_log_dir_policy_model_review_governor_and_s
         user_only,
         [
             "agent.binary",
+            // Issue #1621: documented directly after `agent.binary`.
+            "agent.overflow_harnesses",
             "paths.home",
             "lists.set",
             "lists.enabled",
@@ -201,6 +205,52 @@ fn invalid_values_are_usage_errors() {
         let err = parse_cli(key, raw).expect_err(&format!("{key}={raw:?} accepted"));
         assert_eq!(err.exit_code(), 2, "{key}={raw:?}");
     }
+}
+
+#[test]
+fn overflow_harnesses_is_a_user_only_ordered_list_with_its_variable() {
+    let def = key_def("agent.overflow_harnesses").unwrap();
+    assert_eq!(def.scope, Scope::UserOnly);
+    assert_eq!(def.kind, ValueKind::HarnessList);
+    assert_eq!(def.env, Some("AMPLIHACK_OVERFLOW_HARNESSES"));
+    assert_eq!(def.default_value(), None, "unset is today's behaviour");
+    let list = |raw: &str| parse_cli("agent.overflow_harnesses", raw).unwrap();
+    let names = |v: &[&str]| Value::List(v.iter().map(|s| s.to_string()).collect());
+    assert_eq!(list("codex"), names(&["codex"]));
+    assert_eq!(list(" Codex , COPILOT "), names(&["codex", "copilot"]));
+    assert_eq!(list("copilot,codex"), names(&["copilot", "codex"]));
+    for off in ["off", "none", "OFF", ""] {
+        assert_eq!(list(off), names(&[]), "{off:?}");
+    }
+}
+
+#[test]
+fn overflow_harnesses_rejects_unknown_repeated_and_empty_names() {
+    for raw in [
+        "gemini",
+        "codex,codex",
+        "codex,,claude",
+        "codex;id",
+        "codex,off",
+    ] {
+        let err =
+            parse_cli("agent.overflow_harnesses", raw).expect_err(&format!("{raw:?} accepted"));
+        assert_eq!(err.exit_code(), 2, "{raw:?}");
+    }
+}
+
+#[test]
+fn overflow_harnesses_is_read_from_a_toml_array() {
+    use super::schema::from_toml;
+    let read = |text: &str| from_toml(ValueKind::HarnessList, &text.parse().unwrap());
+    assert_eq!(
+        read(r#"["Codex", "copilot"]"#),
+        Ok(Value::List(vec!["codex".into(), "copilot".into()]))
+    );
+    assert_eq!(read("[]"), Ok(Value::List(Vec::new())));
+    assert!(read(r#"["codex", "codex"]"#).is_err());
+    assert!(read(r#""codex""#).is_err());
+    assert!(read("[1]").is_err());
 }
 
 #[test]

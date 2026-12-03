@@ -49,6 +49,12 @@ task-oriented guidance is in the
 - [A wait has no length setting](#a-wait-has-no-length-setting)
 - [Codex credit exhaustion](#codex-credit-exhaustion)
 - [Removed endings](#removed-endings)
+- [Harness overflow](#harness-overflow)
+    - [When a step overflows](#when-a-step-overflows)
+    - [Which harness runs it](#which-harness-runs-it)
+    - [Later steps of the run](#later-steps-of-the-run)
+    - [A limit on the overflow harness](#a-limit-on-the-overflow-harness)
+    - [What is recorded](#what-is-recorded)
 - [Limits of this behaviour](#limits-of-this-behaviour)
 
 ## What ends a step and what does not
@@ -597,6 +603,148 @@ its credit exhaustion is classed but does not wait
 
 `reset_too_far`, `no_reset` and `spend_limit` remain as the `reason=` of a
 `waiting_for_capacity` line.
+
+## Harness overflow
+
+With [`agent.overflow_harnesses`](./user-config.md#agentoverflow_harnesses)
+or `AMPLIHACK_OVERFLOW_HARNESSES` set, a step that would wait for capacity runs
+on another harness instead. It is off by default. With the list unset no
+overflow line, record or state file is written, and every step waits or fails
+as this page describes.
+
+```toml
+[agent]
+overflow_harnesses = ["codex"]
+```
+
+Harness overflow is not the profile overflow of
+[#1606](https://github.com/rysweet/amplihack-rs/issues/1606), which moves a
+Claude step to another Claude login.
+
+### When a step overflows
+
+A step runs on an overflow harness in two cases:
+
+| Case | When | `reason=` |
+|------|------|-----------|
+| No login with room | The step would start a capacity or login-change wait: the line before it would be `waiting_for_capacity`. | the `waiting_for_capacity` reason, such as `spend_limit` or `no_reset` |
+| Rejected login | The step failed with no limit message, and its output holds one of the not-logged-in phrases of the [profile command](./profile-command.md). | `login_rejected` |
+
+A reset wait within five hours does not overflow; the step waits for that
+reset. When the login changed to one with room while the step was failing,
+the step retries on its own harness first, as it does without overflow. With
+the wait turned off (`recipe.usage_limit_wait = false`) a step that meets a
+limit ends as it does without overflow, because there is no wait to replace.
+
+The overflow attempt is a new run of the whole step: the same prompt, the
+same tier and the same working directory, on the other harness. A step never
+changes harness part way through. For Codex the step's system prompt and task
+are given as the recipe runner gives them to a Codex step, and a tier word
+such as `fast` is mapped by Codex's own column of the
+[model tiers](./model-tiers.md). A concrete Claude model name is dropped. The
+step's output is Codex's final message, and its exit code is Codex's.
+
+These steps never overflow:
+
+- A step whose harness was chosen explicitly. The explicit sources are an
+  `AMPLIHACK_AGENT_BINARY` you set (untagged, or with a tag amplihack does not
+  recognise, or tagged for another binary), a value tagged as your own
+  `agent.binary` (`user_config:<binary>`), and a configured `agent.binary`. A
+  recipe step that sets its own harness does so through
+  `AMPLIHACK_AGENT_BINARY` and counts as explicit. A value tagged
+  `session:`, `tmux_server:` or `default:`, and no value at all, are not
+  choices ([Active Agent Binary](./active-agent-binary.md#explicit-choices-and-harness-overflow)).
+- A direct `amplihack claude -p` with no recipe run. Its harness was typed.
+- A recipe step with no run folder (`AMPLIHACK_RUN_DIR`).
+- A step not in the recipe runner's Claude form: `--system-prompt-file` with
+  a bare `-p` and the task on stdin. A prompt in the arguments, an
+  `--input-format` stream, or a system prompt file that cannot be read keeps
+  the step on Claude.
+- A Codex or Copilot step. Neither is supervised, so neither waits or
+  overflows ([#2005](https://github.com/rysweet/amplihack-rs/issues/2005)).
+
+An explicit choice writes `skipped reason=explicit_choice`, a step not in
+the runner's form `skipped reason=launch_form`, and a recipe step with no run
+folder `skipped reason=no_run_dir`, once per step.
+
+### Which harness runs it
+
+The step runs on the first listed harness that:
+
+1. has an overflow adapter. Codex is the one harness with one; `claude` and
+   `copilot` are skipped as `no_adapter`;
+2. is not the step's own harness (`primary`);
+3. is installed where amplihack looks for it: `AMPLIHACK_CODEX_BINARY_PATH`,
+   `CODEX_BINARY_PATH`, then `PATH` and the install folders. Nothing is
+   started to check;
+4. is logged in: Codex has `auth.json` in `$CODEX_HOME`, or in `~/.codex`
+   when `CODEX_HOME` is unset.
+
+Each entry passed over writes one `skipped harness=<name> reason=<why>` line
+per step. With no harness left, the step waits, or fails, as it does without
+overflow.
+
+### Later steps of the run
+
+When a step leaves Claude, the supervisor writes the run's overflow state,
+`harness-overflow.json`, in the run folder. It holds what the Claude wait
+would have waited for: its deadline, a digest of the login fingerprint (no
+login value), and when the step left. Each later step reads it once as it
+starts:
+
+| Event | `returned reason=` |
+|-------|--------------------|
+| The wait's deadline has passed. | `reset` |
+| The login fingerprint differs: the rotator swapped the login, `amplihack profile switch` ran, or the login was changed by hand. | `login_changed` |
+| A login of Claude has shown room since the step left: the rotator recorded room on the login in `~/.claude`, or, with auto-switch on, another stored login has room. | `login_room` |
+
+On any of these the step removes the state and runs on Claude. Otherwise it
+starts on the overflow harness without launching Claude. A rejected login
+returns on a login change only. Nothing watches the state between steps, and
+no timer reads it.
+
+### A limit on the overflow harness
+
+When the overflow attempt meets a usage limit or a rejected login of its own,
+the supervisor removes the state, writes `overflow_ended`, and the step goes
+on as it would have without overflow: after a limit it starts the Claude wait
+with its usual lines; after a rejected login it fails as it would have. It
+tries no second harness. A step that started on the overflow harness runs on
+Claude next.
+
+### What is recorded
+
+Every line has the prefix `amplihack.recipe.agent_harness` and is written to
+the step's stderr and to the recipe log (`AMPLIHACK_RECIPE_LOG`):
+
+```
+amplihack.recipe.agent_harness overflow from=claude to=codex reason=spend_limit
+amplihack.recipe.agent_harness step harness=codex overflow_from=claude overflow_reason=spend_limit
+amplihack.recipe.agent_harness returned to=claude reason=login_changed
+amplihack.recipe.agent_harness step harness=claude
+amplihack.recipe.agent_harness skipped harness=codex reason=not_logged_in
+amplihack.recipe.agent_harness overflow_ended harness=codex reason=usage_limit
+```
+
+The `overflow` line takes the place of the `waiting_for_capacity` and `start`
+lines of the wait the step did not make.
+
+Each supervised step also appends one record to `agent-harness.jsonl` in the
+run folder:
+
+| Field | Value |
+|-------|-------|
+| `v` | `1` |
+| `seq` | The record's position in the file, from 1. |
+| `harness` | The harness the step's result came from: `claude`, `codex` or `copilot`. |
+| `overflow_from` | The step's own harness, present only when `harness` is another. |
+| `overflow_reason` | Why, present only with `overflow_from`: a `waiting_for_capacity` reason or `login_rejected`. |
+
+The run summary prints an `Agent harnesses:` section after `Model tiers:`,
+one line per record. It labels each line with its step id when the records
+and the steps that ran line up, as the tier section does, and by record
+number otherwise. The lines, the record and the state hold no harness
+output, login, host or path.
 
 ## Limits of this behaviour
 

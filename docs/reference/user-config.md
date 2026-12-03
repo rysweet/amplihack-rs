@@ -12,6 +12,7 @@ files.
 - [Precedence](#precedence)
 - [Keys](#keys)
   - [agent.binary](#agentbinary)
+  - [agent.overflow_harnesses](#agentoverflow_harnesses)
   - [paths.home](#pathshome)
   - [lists.set and lists.enabled](#listsset-and-listsenabled)
   - [node.heap_consent and node.max_old_space_mb](#nodeheap_consent-and-nodemax_old_space_mb)
@@ -165,6 +166,7 @@ command, so it never prints `flag`.
 | Key | Type | Default | Env var | Flag | Files |
 |-----|------|---------|---------|------|-------|
 | `agent.binary` | `claude`, `copilot`, `codex` or `amplifier` | (unset) | `AMPLIHACK_AGENT_BINARY` | none | user only |
+| `agent.overflow_harnesses` | list of `claude`, `codex` and `copilot`, each at most once | (unset: off) | `AMPLIHACK_OVERFLOW_HARNESSES` | none | user only |
 | `paths.home` | absolute path to an existing directory | (unset) | `AMPLIHACK_HOME` | none | user only |
 | `lists.set` | `default` or `all` | `default` | none | none | user only |
 | `lists.enabled` | array of qualified skill and agent identities | `[]` | none | none | user only |
@@ -273,6 +275,42 @@ env -u CLAUDECODE -u CLAUDE_CODE -u CLAUDE_CODE_SESSION_ID -u CLAUDE_PROJECT_DIR
 ```
 
 The full resolver is described in [Active Agent Binary](./active-agent-binary.md).
+
+### agent.overflow_harnesses
+
+The harnesses a recipe agent step may run on when its own harness cannot run
+it, in order. Unset, overflow is off and steps behave as they do without this
+key. With a list, a supervised Claude step that meets a usage limit with no
+Claude login with room, or whose login Claude rejects, runs again from the
+start on the first listed harness that has an overflow adapter, is installed
+and is logged in. Codex is the one harness with an adapter; `claude` and
+`copilot` are accepted names and are skipped as `no_adapter`.
+[Harness overflow](./usage-limit-waits.md#harness-overflow) describes when a
+step overflows, how later steps return and what is recorded.
+
+`config set` takes a comma-separated list, matched without regard to case and
+stored in lowercase as a TOML array. `off` or `none` sets the empty list. An
+unknown name or a name given twice is a usage error.
+
+```console
+$ amplihack config set agent.overflow_harnesses codex
+set agent.overflow_harnesses = ["codex"] in /home/alice/.amplihack/config.toml
+$ amplihack config get agent.overflow_harnesses
+codex
+$ amplihack config unset agent.overflow_harnesses
+```
+
+```toml
+[agent]
+overflow_harnesses = ["codex"]
+```
+
+`AMPLIHACK_OVERFLOW_HARNESSES` outranks the key. `off` or `none` in the
+variable turns overflow off for one command while the key stays set.
+
+The key is user-only, for the reason `agent.binary` is: a cloned repository
+must not choose the CLI your agent steps run under. A project file's value is
+reported and ignored.
 
 ### paths.home
 
