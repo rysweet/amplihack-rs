@@ -296,15 +296,36 @@ pub(super) fn resolve_recipe_path_with_bundle(
     }
 
     if let Some(root) = selected {
-        // Framework-relative paths and bare names are exclusive to the selected
-        // release. Other explicit paths remain custom entry recipes.
+        // Framework entries take precedence in the selected release. Custom
+        // entry names remain discoverable in user and project directories;
+        // runner subrecipe search stays exclusive to the selected bundle.
         if candidate.starts_with("amplifier-bundle") {
             return Ok(root.join(candidate));
         }
         if !looks_like_recipe_path(input) {
-            let dirs = [root.join("amplifier-bundle/recipes")];
+            let selected_dirs = [root.join("amplifier-bundle/recipes")];
+            if let Some(recipe) = find_compatible_recipe_path(input, &selected_dirs)? {
+                return Ok(recipe);
+            }
+            let mut dirs = Vec::new();
+            // Do not search AMPLIHACK_HOME or another installation: publication
+            // may have changed since this run selected its framework bundle.
+            push_unique_path(
+                &mut dirs,
+                super::home_dir()?.join(".amplihack/.claude/recipes"),
+            );
+            if let Some(project) = repo_root_from(&working_dir) {
+                push_unique_path(&mut dirs, project.join("amplifier-bundle/recipes"));
+            }
+            for relative in [
+                "amplifier-bundle/recipes",
+                "src/amplihack/amplifier-bundle/recipes",
+                ".claude/recipes",
+            ] {
+                push_unique_path(&mut dirs, working_dir.join(relative));
+            }
             return find_compatible_recipe_path(input, &dirs)?
-                .with_context(|| format!("Recipe not found in selected bundle: {input}"));
+                .with_context(|| format!("Recipe not found by name: {input}"));
         }
     }
 

@@ -44,7 +44,9 @@ resolves the published bundle link once. It exports `AMPLIHACK_BUNDLE_ROOT`
 as the absolute, canonical directory containing `amplifier-bundle`. The bundle
 directory itself must also be canonical, with no unresolved symbolic links.
 An explicit custom entry recipe keeps its own path and does not change the
-framework bundle selection.
+framework bundle selection. Bare entry names try the selected framework first,
+then the existing user and project recipe directories. This custom entry lookup
+does not add other installations to the runner's subrecipe search.
 
 Nested command invocations preserve an inherited selection. The runner passes
 it to shell steps, agent processes and subrecipes. A detached launch saves the
@@ -66,9 +68,13 @@ including when that process uses an executable outside the release.
 
 Selection grants no trust. Trusted asset operations retain their ownership,
 permission, release confinement, completion-marker and required-asset checks.
-Auto-drive retains its validated private bundle. The retention guarantee
-covers a change to the published bundle link; it does not cover manual edits
-to an installed release or selection during a later `recipe resume` session.
+Nested auto-drive launches validate and copy the inherited selection into their
+private bundle. The staging-helper pin is derived from the effective selected
+bundle, including that private copy, and overrides an older inherited helper
+pin. Push-failure recovery searches only the selected bundle when one is set.
+The retention guarantee covers a change to the published bundle link; it does
+not cover manual edits to an installed release or selection during a later
+`recipe resume` session.
 
 Runs started with bundle selection retain their starting release through a
 later installation. Installing this implementation does not add that

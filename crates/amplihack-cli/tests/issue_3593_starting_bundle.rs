@@ -32,6 +32,9 @@ steps:
   - id: cli-child
     type: bash
     command: amplihack recipe run leaf-first -w . --no-detach
+  - id: trusted-child
+    type: bash
+    command: amplihack recipe run autodrive-goal-turn -w . --no-detach
   - id: agent
     type: agent
     agent: amplihack:core:builder
@@ -115,11 +118,36 @@ impl Fixture {
         let bundle = release.join("amplifier-bundle");
         private_file(&release.join(".complete"), "");
         private_file(&bundle.join("assets/value"), tag);
+        private_file(
+            &bundle.join("tools/workflow_stage_changes.sh"),
+            format!("AMPLIHACK_TRANSITION_STAGE_RELEASE='{tag}'\n"),
+        );
+        private_file(
+            &bundle.join("skills/auto-drive-to-merge/required-assets.txt"),
+            "recipes/autodrive-goal-turn.yaml\ntools/workflow_stage_changes.sh\n",
+        );
+        private_file(
+            &bundle.join("recipes/autodrive-goal-turn.yaml"),
+            format!(
+                r#"name: autodrive-goal-turn
+version: 1.0.0
+context: {{}}
+steps:
+  - id: trusted-record
+    type: bash
+    command: |
+      bash "$AMPLIHACK_BUNDLE_ROOT/amplifier-bundle/tools/helper-{tag}.sh" trusted-child
+      printf '%s' "$WORKFLOW_STAGE_CHANGES_HELPER" > "$AMPLIHACK_TRANSITION_RECORDS/trusted-pin"
+"#
+            ),
+        );
         // The second release renames both the helper and the nested recipes.
         private_file(
             &bundle.join(format!("tools/helper-{tag}.sh")),
             format!(
                 r#"set -eu
+. "$WORKFLOW_STAGE_CHANGES_HELPER"
+printf '%s' "$AMPLIHACK_TRANSITION_STAGE_RELEASE" > "$AMPLIHACK_TRANSITION_RECORDS/$1.stage"
 printf '%s' '{tag}' > "$AMPLIHACK_TRANSITION_RECORDS/$1.helper"
 asset=$(amplihack resolve-bundle-asset amplifier-bundle/assets/value)
 cat "$asset" > "$AMPLIHACK_TRANSITION_RECORDS/$1.asset"
@@ -156,8 +184,12 @@ steps:
     }
 
     fn command(&self, detached: bool) -> Command {
+        self.command_for("bundle-transition", detached)
+    }
+
+    fn command_for(&self, recipe: &str, detached: bool) -> Command {
         let runner = crate::pinned_runner::pinned_runner(&repo_root());
-        let mut command = self.f.amplihack(&["recipe", "run", "bundle-transition"]);
+        let mut command = self.f.amplihack(&["recipe", "run", recipe]);
         command
             .arg("-w")
             .arg(&self.project)
@@ -191,8 +223,18 @@ steps:
         for step in ["direct", "nested", "cli-child"] {
             assert_eq!(self.record(&format!("{step}.helper")), tag);
             assert_eq!(self.record(&format!("{step}.asset")), tag);
+            assert_eq!(self.record(&format!("{step}.stage")), tag);
             assert_eq!(PathBuf::from(self.record(&format!("{step}.bundle"))), root);
         }
+        assert_eq!(self.record("trusted-child.stage"), tag);
+        assert_eq!(self.record("trusted-child.helper"), tag);
+        assert_eq!(self.record("trusted-child.asset"), tag);
+        let trusted_root = PathBuf::from(self.record("trusted-child.bundle"));
+        assert!(trusted_root.starts_with(self.f.alt_work.join("runs")));
+        assert_eq!(
+            PathBuf::from(self.record("trusted-pin")),
+            trusted_root.join("amplifier-bundle/tools/workflow_stage_changes.sh")
+        );
         assert_eq!(PathBuf::from(self.record("agent-bundle")), root);
         assert_eq!(
             PathBuf::from(self.record("agent-runtime")),
@@ -301,8 +343,186 @@ esac
         if inherited {
             command.env("AMPLIHACK_BUNDLE_ROOT", &t.first);
         }
+        command.env(
+            "WORKFLOW_STAGE_CHANGES_HELPER",
+            t.second
+                .join("amplifier-bundle/tools/workflow_stage_changes.sh"),
+        );
         let output = command.output().unwrap();
         assert!(output.status.success(), "{}", show(&output));
         t.assert_release(&t.first, "first");
+    }
+}
+
+#[test]
+fn bare_custom_names_remain_discoverable_with_an_installed_framework() {
+    let t = Fixture::new();
+    private_file(
+        &t.f.home.join(".amplihack/.claude/recipes/leaf-first.yaml"),
+        "name: leaf-first\nversion: 1.0.0\nsteps:\n  - id: shadow\n    type: bash\n    command: exit 42\n",
+    );
+    let output = t
+        .command_for("leaf-first", false)
+        .env("AMPLIHACK_BUNDLE_ROOT", &t.first)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "the selected framework wins a name collision: {}",
+        show(&output)
+    );
+    assert_eq!(t.record("cli-child.asset"), "first");
+    for (directory, independent_root) in [
+        (t.f.home.join(".amplihack/.claude/recipes"), t.first.clone()),
+        (t.project.join(".claude/recipes"), t.first.clone()),
+        (
+            t.project.join("src/amplihack/amplifier-bundle/recipes"),
+            t.project.join("src/amplihack"),
+        ),
+        (
+            t.project.join("amplifier-bundle/recipes"),
+            t.project.clone(),
+        ),
+    ] {
+        private_file(
+            &directory.join("custom.yaml"),
+            "name: custom\nversion: 1.0.0\nsteps:\n  - id: custom\n    type: bash\n    command: |\n      printf '%s' custom > \"$AMPLIHACK_TRANSITION_RECORDS/custom\"\n      printf '%s' \"$AMPLIHACK_BUNDLE_ROOT\" > \"$AMPLIHACK_TRANSITION_RECORDS/custom-bundle\"\n",
+        );
+        for inherited in [false, true] {
+            let mut custom = t.command_for("custom", false);
+            if inherited {
+                custom.env("AMPLIHACK_BUNDLE_ROOT", &t.first);
+            }
+            let output = custom.output().unwrap();
+            assert!(
+                output.status.success(),
+                "{}: {}",
+                directory.display(),
+                show(&output)
+            );
+            assert_eq!(t.record("custom"), "custom");
+            // Without inheritance a project's own bundle is the framework
+            // selected by the established discovery order.
+            let expected = if inherited {
+                &t.first
+            } else {
+                &independent_root
+            };
+            assert_eq!(PathBuf::from(t.record("custom-bundle")), *expected);
+        }
+        fs::remove_file(directory.join("custom.yaml")).unwrap();
+    }
+}
+
+#[test]
+fn both_push_recovery_searches_use_only_the_selected_bundle() {
+    let t = Fixture::new();
+    let recipe: serde_yaml::Value = serde_yaml::from_slice(
+        &fs::read(repo_root().join("amplifier-bundle/recipes/push-failure-recovery.yaml")).unwrap(),
+    )
+    .unwrap();
+    let tools = t.first.join("amplifier-bundle/tools");
+    let other = t.second.join("amplifier-bundle/tools");
+    for name in ["worktree_setup_path.sh", "verify_pushed_ref.sh"] {
+        private_file(&tools.join(name), "# selected helper\n");
+        private_file(&other.join(name), "# other helper\n");
+    }
+    for id in ["push_recovery_snapshot", "push_recovery_result"] {
+        let step = recipe["steps"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .find(|step| step["id"].as_str() == Some(id))
+            .unwrap();
+        let command = step["command"].as_str().unwrap();
+        // Execute the actual lookup code from each gate without doing a push.
+        let start = command.find("TOOL_DIRS=()").unwrap();
+        let end = command[start..].find("\nWT_TOOL=").unwrap() + start;
+        let lookup = &command[start..end];
+        for missing in [false, true] {
+            if missing {
+                fs::remove_file(tools.join("verify_pushed_ref.sh")).unwrap();
+            }
+            let output = Command::new("bash")
+                .args(["-c", &format!("set -eu\n{lookup}\nfind_tool worktree_setup_path.sh\nprintf '\\n'\nfind_tool verify_pushed_ref.sh")])
+                .env_clear()
+                .env("AMPLIHACK_BUNDLE_ROOT", &t.first)
+                .env("AMPLIHACK_HOME", &t.second)
+                .env("REPO_PATH", &t.second)
+                .env("HOME", &t.f.home)
+                .env("WORKFLOW_RUNTIME_ARTIFACT_HELPER", other.join("runtime_artifact.sh"))
+                .output().unwrap();
+            let expected = if missing {
+                format!("{}\n", tools.join("worktree_setup_path.sh").display())
+            } else {
+                format!(
+                    "{}\n{}",
+                    tools.join("worktree_setup_path.sh").display(),
+                    tools.join("verify_pushed_ref.sh").display()
+                )
+            };
+            assert_eq!(output.status.success(), !missing, "{id}: {}", show(&output));
+            assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+            if missing {
+                private_file(&tools.join("verify_pushed_ref.sh"), "# selected helper\n");
+            }
+        }
+    }
+}
+
+#[test]
+fn selected_bundle_without_staging_helper_drops_a_stale_pin() {
+    let t = Fixture::new();
+    fs::remove_file(
+        t.first
+            .join("amplifier-bundle/tools/workflow_stage_changes.sh"),
+    )
+    .unwrap();
+    private_file(
+        &t.first.join("amplifier-bundle/recipes/pin-missing.yaml"),
+        r#"name: pin-missing
+version: 1.0.0
+steps:
+  - id: check
+    type: bash
+    command: test -z "${WORKFLOW_STAGE_CHANGES_HELPER:-}"
+"#,
+    );
+    let output = t
+        .command_for("pin-missing", false)
+        .env("AMPLIHACK_BUNDLE_ROOT", &t.first)
+        .env(
+            "WORKFLOW_STAGE_CHANGES_HELPER",
+            t.second
+                .join("amplifier-bundle/tools/workflow_stage_changes.sh"),
+        )
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", show(&output));
+}
+
+#[test]
+fn trusted_child_rejects_invalid_selected_release_instead_of_using_runtime_bundle() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = Fixture::new();
+    publish(
+        &t.f.home.join(".amplihack/amplifier-bundle"),
+        &t.second.join("amplifier-bundle"),
+    );
+    fs::remove_file(t.first.join(".complete")).unwrap();
+    for error in [
+        "trusted bundle release is incomplete",
+        "unsafe ownership or modes",
+    ] {
+        let output = t
+            .command_for("autodrive-goal-turn", false)
+            .env("AMPLIHACK_BUNDLE_ROOT", &t.first)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{}", show(&output));
+        assert!(show(&output).contains(error), "{}", show(&output));
+        assert!(!t.f.records.join("trusted-child.bundle").exists());
+        private_file(&t.first.join(".complete"), "");
+        fs::set_permissions(&t.first, fs::Permissions::from_mode(0o775)).unwrap();
     }
 }
