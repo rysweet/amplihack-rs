@@ -2,11 +2,15 @@
 //!
 //! The tree isn't checked against a published hash: its version is checked by
 //! the caller, and the git route is limited by time only.
+//!
+//! The git route transfers only the paths the install reads
+//! ([`RELEASE_INPUTS`], issue #3529). The tarball route transfers the whole
+//! tree. Both reject a tree that lacks one of those paths.
 
 use super::clone;
 use super::framework_source::SourceVersion;
 use super::paths::sanitize_text;
-use super::types::REPO_GIT_URL;
+use super::types::{InputKind, RELEASE_INPUTS, REPO_GIT_URL, join_relative};
 use anyhow::Result;
 use flate2::read::GzDecoder;
 use std::fs;
@@ -22,6 +26,20 @@ pub(super) const IMPLICIT_FETCH_BUDGET: Duration = Duration::from_secs(60);
 
 /// A failure reason ends up in a one-line warning on every launch.
 const REASON_LIMIT: usize = 300;
+
+/// Set on every git call of the git route (issue #3529). The sparse-checkout
+/// settings make the checkout write only the paths in the pattern file. With
+/// automatic maintenance and `gc` off, nothing git starts outlives the route.
+const GIT_ROUTE_CONFIG: [&str; 8] = [
+    "-c",
+    "core.sparseCheckout=true",
+    "-c",
+    "core.sparseCheckoutCone=false",
+    "-c",
+    "maintenance.auto=false",
+    "-c",
+    "gc.auto=0",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct TarballLimits {
@@ -194,7 +212,16 @@ fn clear_directory(dir: &Path) -> Result<(), String> {
 }
 
 /// D7: `git clone --branch` prefers a branch with the same name, so the tag is
-/// fetched by its full ref. No remote is configured and the URL is fixed.
+/// fetched by its full ref, from the fixed URL.
+///
+/// Issue #3529: the fetch takes the tag's commit and trees but no file contents
+/// (`--filter=blob:none`), and the checkout writes only [`RELEASE_INPUTS`]
+/// (a sparse checkout), so git then downloads only those files' contents, from
+/// the same URL. For that download git records the URL as a promisor remote in
+/// the temporary repository's own config; no named remote is added. The fetch
+/// git starts during the checkout inherits the checkout's `-c` settings, so
+/// hooks, fsmonitor and credential helpers stay off for it, and it runs in the
+/// route's process group, so the time limit stops it too.
 fn fetch_with_git(
     git: &Path,
     tag: &str,
@@ -204,41 +231,97 @@ fn fetch_with_git(
     let work = destination.join("repo");
     fs::create_dir_all(&work).map_err(|error| format!("could not create a directory: {error}"))?;
     let refspec = format!("refs/tags/{tag}");
-    let steps: [&[&str]; 3] = [
-        &["init", "--quiet", "--template="],
+    run_route_git(git, &work, deadline, &["init", "--quiet", "--template="])?;
+    write_sparse_patterns(&work)?;
+    run_route_git(
+        git,
+        &work,
+        deadline,
         &[
             "fetch",
             "--quiet",
             "--no-tags",
             "--depth",
             "1",
+            "--filter=blob:none",
             "--",
             REPO_GIT_URL,
             &refspec,
         ],
+    )?;
+    run_route_git(
+        git,
+        &work,
+        deadline,
         &["checkout", "--quiet", "--detach", "FETCH_HEAD"],
-    ];
-    for step in steps {
-        let name = step[0];
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Err(format!("the time limit ran out before git {name}"));
-        }
-        let output = clone::run_bounded_git(git, step, &work, remaining)
-            .map_err(|error| format!("could not run git {name}: {error:#}"))?;
-        match output.status {
-            None => return Err(format!("git {name} timed out")),
-            Some(status) if !status.success() => {
-                tracing::debug!("git {name} failed: {}", sanitize_text(output.stderr.trim()));
-                return Err(format!("git {name} failed ({status})"));
-            }
-            Some(_) => {}
-        }
-    }
-    if !work.join("amplifier-bundle").is_dir() {
-        return Err("the fetched tree has no amplifier-bundle".to_string());
-    }
+    )?;
+    check_release_inputs(&work)?;
     Ok(work)
+}
+
+/// One git call of the route, with [`GIT_ROUTE_CONFIG`] before `step`.
+fn run_route_git(git: &Path, work: &Path, deadline: Instant, step: &[&str]) -> Result<(), String> {
+    let name = step[0];
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err(format!("the time limit ran out before git {name}"));
+    }
+    let args: Vec<&str> = GIT_ROUTE_CONFIG.iter().chain(step).copied().collect();
+    let output = clone::run_bounded_git(git, &args, work, remaining)
+        .map_err(|error| format!("could not run git {name}: {error:#}"))?;
+    match output.status {
+        None => Err(format!("git {name} timed out")),
+        Some(status) if !status.success() => {
+            tracing::debug!("git {name} failed: {}", sanitize_text(output.stderr.trim()));
+            Err(format!("git {name} failed ({status})"))
+        }
+        Some(_) => Ok(()),
+    }
+}
+
+/// Non-cone patterns anchored at the root: `/<dir>/` for a directory and
+/// `/<file>` for a file. Cone mode isn't used, because it also checks out every
+/// file at the root and in each parent directory of a listed directory.
+fn sparse_patterns() -> String {
+    RELEASE_INPUTS
+        .iter()
+        .map(|input| match input.kind {
+            InputKind::Directory => format!("/{}/\n", input.path),
+            InputKind::File => format!("/{}\n", input.path),
+        })
+        .collect()
+}
+
+/// `init --template=` makes no `info` directory, and a sparse checkout with no
+/// pattern file writes the whole tree, so a failure here fails the route.
+fn write_sparse_patterns(work: &Path) -> Result<(), String> {
+    let failed =
+        |error: std::io::Error| format!("could not write the sparse-checkout patterns: {error}");
+    let info = work.join(".git").join("info");
+    fs::create_dir_all(&info).map_err(failed)?;
+    fs::write(info.join("sparse-checkout"), sparse_patterns()).map_err(failed)
+}
+
+/// Issue #3529: a tree that lacks a path the install reads fails the route, on
+/// both routes, so the next route runs or the fetch fails. It's never installed
+/// in part. A symlink at one of these paths doesn't count.
+fn check_release_inputs(root: &Path) -> Result<(), String> {
+    for input in RELEASE_INPUTS {
+        let present = fs::symlink_metadata(join_relative(root, input.path)).is_ok_and(|meta| {
+            match input.kind {
+                InputKind::Directory => meta.is_dir(),
+                InputKind::File => meta.is_file(),
+            }
+        });
+        if !present {
+            let kind = match input.kind {
+                InputKind::Directory => "directory",
+                InputKind::File => "regular file",
+            };
+            return Err(format!("the fetched tree has no {kind} {}", input.path));
+        }
+    }
+    Ok(())
 }
 
 fn fetch_tarball(
@@ -250,7 +333,10 @@ fn fetch_tarball(
     let url = format!("{REPO_GIT_URL}/archive/refs/tags/{tag}.tar.gz");
     let archive = http(&url, budget).map_err(|error| format!("{error:#}"))?;
     extract_tag_tarball(&archive, destination, &TARBALL_LIMITS)?;
-    clone::find_framework_repo_root(destination).map_err(|error| format!("{error:#}"))
+    let root =
+        clone::find_framework_repo_root(destination).map_err(|error| format!("{error:#}"))?;
+    check_release_inputs(&root)?;
+    Ok(root)
 }
 
 /// SEC-3: the bounded extractor used for the tag tarball.

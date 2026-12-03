@@ -60,6 +60,11 @@ if [ "${1:-} ${2:-} ${3:-}" = "recipe guidance show" ]; then
   exit 0
 fi
 if [ "${1:-} ${2:-} ${3:-}" = "recipe guidance wait" ]; then
+  # The command the wait would run after `--`, one line per wait (#3599).
+  shift 3; cmd=""
+  while [ "$#" -gt 0 ]; do [ "$1" = -- ] && { shift; cmd="${*:2}"; break; }; shift; done
+  printf '%s\n' "${cmd:-none}" >> "${STUB_STATE}/wait_commands"
+  [ -f "${AMPLIHACK_RUN_DIR:-/nonexistent}/waiting.json" ] && cp "$AMPLIHACK_RUN_DIR/waiting.json" "${STUB_STATE}/waiting.json"
   if [ -n "${AUTODRIVE_STATE_DIR:-}" ]; then
     n="$(cat "${STUB_STATE}/owner_waits" 2>/dev/null || echo 0)"
     printf '%s' "$((n + 1))" > "${STUB_STATE}/owner_waits"
@@ -102,27 +107,48 @@ ok wait_result_is_guidance jq -e '.outcome == "guidance-arrived"' "$LOOP_CASE/st
 ok each_failed_turn_is_logged log_names_failed_turns "$LOOP_CASE/run.log" 3 \
   '1|untrusted bundle' '2|untrusted bundle'
 
-# Usage-limit failures emitted before the decide step take the same pairwise
-# owner wait as every other structured pre-agent failure.
-IFS='|' read -r LIMIT_CASE LIMIT_BIN LIMIT_BASE < <(make_loop_case usage_limit)
-LIMIT_OUT='amplihack.recipe.failure_class {"class":"usage_limit","signal":"ERROR: Your workspace is out of credits. Add credits to continue.","retryable":false,"completed_steps":[],"failed_steps":[]}'
-export BASE_STUB="$LIMIT_BASE" STUB_STATE="$LIMIT_CASE/stub" STUB_RC_1=1 STUB_RC_2=1 STUB_OUT_1="$LIMIT_OUT" STUB_OUT_2="$LIMIT_OUT"
-mkdir -p "$STUB_STATE"
-touch "$LIMIT_CASE/run.log"
-set +e
-( cd "$LIMIT_CASE" && HOME="$WORK/home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 PATH="$WORK/bin:$PATH" \
-    AMPLIHACK_BIN="$LIMIT_BIN" AMPLIHACK_RECIPE_LOG="$LIMIT_CASE/run.log" bash "$LIMIT_CASE/bundle/tools/autodrive_goal_loop.sh" \
-      --goal-tool issue_3424_goal.sh --goal-file goal.md --repo "$LIMIT_CASE" --state-dir "$LIMIT_CASE/state" </dev/null ) \
-  > "$LIMIT_CASE/out" 2> "$LIMIT_CASE/err"
-LIMIT_RC=$?
-set -e
-ok usage_limit_pre_agent_wait test "$LIMIT_RC" -eq 0
-ok usage_limit_one_handoff test "$(cat "$STUB_STATE/publishes" 2>/dev/null || echo 0)" -eq 1
-ok usage_limit_one_owner_wait test "$(cat "$STUB_STATE/owner_waits" 2>/dev/null || echo 0)" -eq 1
-ok usage_limit_fresh_turn_after_guidance test "$(cat "$STUB_STATE/rounds" 2>/dev/null || echo 0)" -eq 3
-ok usage_limit_failed_turns_logged log_names_failed_turns "$LIMIT_CASE/run.log" 3 \
-  '1|ERROR: Your workspace is out of credits. Add credits to continue.' \
-  '2|ERROR: Your workspace is out of credits. Add credits to continue.'
+# #3599: a repeated pre-agent failure that no answer from the owner changes
+# waits under its own class. The run publishes nothing, writes no wait-owner
+# decision, and runs the class's event command under the guidance wait. With
+# no known harness the wait is for guidance alone. Guidance ends each wait.
+run_class_case() {
+  local label="$1" class="$2" signal="$3" harness="$4" recovery="$5" command="$6" out
+  IFS='|' read -r CASE BIN BASE < <(make_loop_case "$label")
+  out="amplihack.recipe.failure_class {\"class\":\"$class\",\"signal\":\"$signal\",\"retryable\":false,\"completed_steps\":[],\"failed_steps\":[]}"
+  export BASE_STUB="$BASE" STUB_STATE="$CASE/stub" STUB_RC_1=1 STUB_RC_2=1 STUB_OUT_1="$out" STUB_OUT_2="$out"
+  mkdir -p "$STUB_STATE" "$CASE/rundir"
+  touch "$CASE/run.log"
+  set +e
+  ( cd "$CASE" && env -u AUTODRIVE_STATE_DIR -u AMPLIHACK_AGENT_BINARY ${harness:+AMPLIHACK_AGENT_BINARY=$harness} \
+      HOME="$WORK/home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 PATH="$WORK/bin:$PATH" \
+      AMPLIHACK_BIN="$BIN" AMPLIHACK_RECIPE_LOG="$CASE/run.log" AMPLIHACK_RUN_DIR="$CASE/rundir" \
+      bash "$CASE/bundle/tools/autodrive_goal_loop.sh" \
+      --goal-tool issue_3424_goal.sh --goal-file goal.md --repo "$CASE" --state-dir "$CASE/state" </dev/null ) \
+    > "$CASE/out" 2> "$CASE/err"
+  rc=$?
+  set -e
+  ok "${label}_exit" test "$rc" -eq 0
+  ok "${label}_no_publish" test "$(cat "$STUB_STATE/publishes" 2>/dev/null || echo 0)" -eq 0
+  ok "${label}_no_owner_wait" test "$(cat "$STUB_STATE/owner_waits" 2>/dev/null || echo 0)" -eq 0
+  ok "${label}_one_class_wait" test "$(cat "$STUB_STATE/waits" 2>/dev/null || echo 0)" -eq 1
+  ok "${label}_first_turn_next" jq -e '.recovery == "next-turn"' "$CASE/state/turns/001/result.json" >/dev/null
+  ok "${label}_recovery" jq -e --arg r "$recovery" --arg c "$class" '.recovery == $r and .failure.class == $c' "$CASE/state/turns/002/result.json" >/dev/null
+  ok "${label}_no_owner_decision" test ! -e "$CASE/state/turns/002/decision.json"
+  ok "${label}_event_command" test "$(cat "$STUB_STATE/wait_commands" 2>/dev/null)" = "$command"
+  ok "${label}_waiting_record" jq -e --arg c "$class" --arg h "$harness" \
+    '.class == $c and (.service // "") == $h and (has("owner") | not) and (has("question") | not)' "$STUB_STATE/waiting.json" >/dev/null
+  ok "${label}_record_removed" test ! -e "$CASE/rundir/waiting.json"
+  ok "${label}_fresh_turn_after_guidance" test "$(cat "$STUB_STATE/rounds" 2>/dev/null || echo 0)" -eq 3
+}
+
+LIMIT_SIGNAL='ERROR: Your workspace is out of credits. Add credits to continue.'
+run_class_case usage_limit usage_limit "$LIMIT_SIGNAL" codex usage-limit-wait "recipe guidance limit-wait --harness codex"
+ok usage_limit_account_label jq -e '.account == "default"' "$WORK/usage_limit/stub/waiting.json" >/dev/null
+run_class_case usage_limit_no_harness usage_limit "$LIMIT_SIGNAL" "" usage-limit-wait none
+run_class_case service_connection service_connection "codex: service connection failed" codex service-wait "recipe guidance harness-wait --harness codex"
+ok service_connection_no_account jq -e 'has("account") | not' "$WORK/service_connection/stub/waiting.json" >/dev/null
+# The class is given here; tests_auth_limit.rs shows Claude's own message gets it.
+run_class_case service_connection_claude service_connection "Unable to connect to API (ECONNREFUSED)" claude service-wait "recipe guidance harness-wait --harness claude"
 
 run_marker_case() {
   local label="$1" class="$2" first="$3" second="$4" third="${5:-}" expected_wait="$6" marker1 marker2 marker3 second_detail third_detail
@@ -157,7 +183,9 @@ run_marker_case() {
 }
 
 run_marker_case failed_decide_same environmental "workspace unavailable" "workspace unavailable" "" 1
-run_marker_case failed_decide_usage_limit usage_limit "ERROR: Your workspace is out of credits. Add credits to continue." "ERROR: Your workspace is out of credits. Add credits to continue." "" 1
+# #3599: a login refusal the runner keeps as authentication (the account has
+# room) is a question for a person, so the repeat keeps the owner wait.
+run_marker_case failed_decide_authentication authentication "codex: authentication rejected" "codex: authentication rejected" "" 1
 run_marker_case failed_decide_different environmental "workspace unavailable" "different workspace failure" "" 0
 run_marker_case failed_decide_unmarked environmental "workspace unavailable" "" "workspace unavailable" 0
 

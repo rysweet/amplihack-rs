@@ -14,13 +14,14 @@
 //! `live_refresh`, apart from these reads.
 
 use super::identify::{Account, LoginKind, login_kind};
+use super::login_identity::Budget;
 use crate::commands::profile::auto_switch::kit::{CREDS, State};
 use crate::commands::profile::expected::{self, Record};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::store::ProfileStore;
 use crate::commands::profile::usage_direct::{self, Endpoints};
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Each identity read ends within this time.
 pub const IDENTITY_READ_TIMEOUT: Duration = Duration::from_secs(5);
@@ -162,9 +163,10 @@ fn candidates(store: &ProfileStore) -> Option<Vec<(ProfileName, std::path::PathB
 /// `live` is the profile the ledger names. Two logins are one account by
 /// [`Account::same`]: the same account uuid in the same organization.
 ///
-/// `budget` is checked before each read, and a read started inside it may
-/// still take a full [`IDENTITY_READ_TIMEOUT`]; so `assess` ends within
-/// `budget + IDENTITY_READ_TIMEOUT` (35 seconds for [`IDENTITY_BUDGET`]).
+/// `budget` is checked before each candidate read. A transport failure
+/// charges at most [`identity_read_timeout`], just as in the cycle's shared
+/// allowance; other work keeps its full charge. A read started inside the
+/// allowance may finish after it.
 pub fn assess(
     store: &ProfileStore,
     home: &Path,
@@ -172,8 +174,20 @@ pub fn assess(
     read: &dyn Fn(&Path) -> Result<Account, &'static str>,
     budget: Duration,
 ) -> Finding {
-    let start = Instant::now();
-    let here = match read(&home.join(".claude")) {
+    assess_with_budget(store, home, live, read, budget, &Budget::new())
+}
+
+/// The assessment's own allowance uses the same bounded transport accounting
+/// as its caller. Keeping it independent preserves the supplied duration.
+pub(super) fn assess_with_budget(
+    store: &ProfileStore,
+    home: &Path,
+    live: &ProfileName,
+    read: &dyn Fn(&Path) -> Result<Account, &'static str>,
+    budget: Duration,
+    allowance: &Budget,
+) -> Finding {
+    let here = match allowance.read(read, &home.join(".claude")) {
         Ok(here) => here,
         Err(cause) => return Finding::Unsure(Why::Home(cause)),
     };
@@ -187,11 +201,11 @@ pub fn assess(
     let (mut same, mut unread) = (Vec::new(), Vec::new());
     let mut out_of_time = false;
     for (name, dir) in profiles {
-        if start.elapsed() >= budget {
+        if allowance.elapsed() >= budget {
             out_of_time = true;
             break;
         }
-        match read(&dir) {
+        match allowance.read(read, &dir) {
             Ok(a) if a.same(&here) => same.push(name),
             Ok(_) => {}
             Err(cause) => unread.push((name, cause)),

@@ -1,7 +1,7 @@
 //! `rotate::handfix`: recovery after a manual `/login` in `~/.claude`
 //! replaced the live login (issues #1693 and #1886). Every assertion about a
-//! login is by inode; login fixtures hold an empty `claudeAiOauth` block and
-//! no token. Whose login is where comes from a fake credential reader keyed
+//! login is by inode; authenticated fixtures contain a synthetic OAuth
+//! token. Whose login is where comes from a fake credential reader keyed
 //! by directory, never from `.claude.json`. No daemon, no `claude`, no
 //! sleeps; the time is fixed.
 //!
@@ -227,12 +227,11 @@ fn fx_at(home_rel: &str, l_own: bool, m_own: bool, capacity: bool) -> Fx {
     f
 }
 
-/// A private OAuth login file with an empty `claudeAiOauth` block: it
-/// holds no token, and `login_kind` (which recovery uses to choose whom to
-/// read) must be able to read its keys. The fake reader decides what it
-/// answers.
+/// A private OAuth login file with a synthetic token so the production
+/// token-presence check admits the fake identity reader. The fake reader
+/// decides which account it answers with.
 fn oauth_login(p: &Path) -> u64 {
-    private(p, r#"{"claudeAiOauth":{}}"#);
+    private(p, r#"{"claudeAiOauth":{"accessToken":"synthetic-access"}}"#);
     ino_at(p).unwrap()
 }
 

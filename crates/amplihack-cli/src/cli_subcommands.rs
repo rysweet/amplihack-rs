@@ -772,6 +772,29 @@ pub enum GuidanceCommands {
     /// (AMPLIHACK_GUIDANCE_STEP_ID) has not been given yet, and records it.
     #[command(hide = true)]
     Deliver,
+    /// Wait until an agent step of any recipe run in this work root, on
+    /// HARNESS, makes a tool call, which shows its model service answers
+    ///
+    /// The goal loop runs it under `recipe guidance wait --`, so guidance
+    /// or a stop signal also ends it. There is no timeout.
+    #[command(hide = true)]
+    HarnessWait {
+        /// claude, codex or copilot
+        #[arg(long = "harness", value_name = "HARNESS", value_parser = ["claude", "codex", "copilot"])]
+        harness: String,
+    },
+    /// Wait until the login of HARNESS changes, or until the reset its
+    /// account reading states (Codex only)
+    ///
+    /// The goal loop runs it under `recipe guidance wait --` for a run whose
+    /// turns failed twice on a usage limit, so guidance or a stop signal
+    /// also ends it. It reads the login file only after a write to it.
+    #[command(hide = true)]
+    LimitWait {
+        /// claude, codex or copilot
+        #[arg(long = "harness", value_name = "HARNESS", value_parser = ["claude", "codex", "copilot"])]
+        harness: String,
+    },
 }
 
 #[derive(Subcommand, Debug)]

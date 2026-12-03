@@ -86,6 +86,9 @@ mod issue_3162_copilot_stdin_launcher;
 mod issue_3435_running_step_guidance;
 #[path = "issue_3457_extra_launch_hooks.rs"]
 mod issue_3457_extra_launch_hooks;
+// #3599: the event that ends a run's wait for its model service.
+#[path = "issue_3599_service_wait_event.rs"]
+mod issue_3599_service_wait_event;
 // #3547: an install does not stop runs in progress that set extra hooks.
 #[path = "issue_3547_install_keeps_runs.rs"]
 mod issue_3547_install_keeps_runs;

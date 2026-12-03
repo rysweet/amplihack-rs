@@ -1408,10 +1408,12 @@ pub(super) fn execute_recipe_via_rust_fresh(
             if !failed {
                 return AttemptOutcome::Final(attempt_result);
             }
-            let verdict = match &attempt_result {
+            let mut verdict = match &attempt_result {
                 Ok(run_result) => classify_run_failure(run_result, &stderr_tail),
                 Err(error) => classify_error(error),
             };
+            // Issue #3599: a Codex login refusal from a spent account is a limit.
+            super::auth_limit::reclass(&mut verdict);
             *last_verdict.borrow_mut() = Some(verdict.clone());
 
             if verdict.class.is_mechanically_retryable() {
