@@ -204,6 +204,7 @@ failed_turn() {
   elif ! bundle_whole; then
     recovery=owner-wait
     why="the launch bundle no longer holds the turn recipe, the turn tool or the goal tool, so no turn can run until the owner restores it; the run waits for the owner's word"
+  elif [ "$repeat" = true ] && goal_class_recovery "$CHILD_FAILURE_CLASS"; then : # #3599: sets recovery and why
   elif [ "$repeat" = true ]; then
     recovery=owner-wait
     why="the turn failed before the agent started with the same structured failure class and detail as the previous turn; the owner wait is armed until guidance, a pull-request or worktree change, or the owner's stop"
@@ -224,6 +225,7 @@ failed_turn() {
     ended)
       if [ "$limit" = true ]; then end_run usage_limit "$why"; else end_run failed "the turn run failed (${summary}) and this was a --once turn"; fi
       finish 1 "$why" ;;
+    service-wait|usage-limit-wait) goal_class_wait "$CHILD_FAILURE_CLASS"; return 0 ;;
   esac
   # owner-wait: an event, never a timer. Reuse the existing wait-owner action
   # for an unchanged pre-agent failure. Bundle loss keeps its older direct
@@ -232,11 +234,8 @@ failed_turn() {
     { printf 'The turn failed before the agent started twice with the same structured failure class and detail. The failure is %s. A changed guidance entry, pull request, worktree, or owner stop is required before another turn can start.\n\n' "$marker_sig"
       printf 'Hand-off from the auto-drive goal loop, turn %03d. Owner: the operator who started this run. Decision: provide a change that clears the repeated pre-agent failure or stop the run.\n' "$TURN"
     } | goal_neutralise | goal_atomic_write "$TD/end.md"
-    if goal_secret_screen "$TD/end.md"; then
-      goal_call publish "$TD/end.md" >"$TD/publish.log" 2>&1 || say "WARNING: the repeated-failure hand-off could not be published; the text is in end.md"
-    else
-      rm -f -- "$TD/end.md"
-    fi
+    if goal_secret_screen "$TD/end.md"; then goal_call publish "$TD/end.md" >"$TD/publish.log" 2>&1 || say "WARNING: the repeated-failure hand-off could not be published; the text is in end.md"
+    else rm -f -- "$TD/end.md"; fi
     jq -cn '{schema_version:1, valid:true, action:"wait-owner", args:{owner:"the operator who started this run", question:"the repeated pre-agent failure must change before another turn starts"}, why:"the repeated pre-agent failure is unchanged", problem:null}' \
       | goal_atomic_write "$TD/decision.json"
     turn_call wait-owner "$TD"; wrc=$?
