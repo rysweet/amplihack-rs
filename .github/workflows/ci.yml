@@ -235,6 +235,11 @@ jobs:
       - name: Test stubs — only a blob mode reads stdin (issue #2582)
         shell: bash
         run: bash tests/issue_2582_stub_stdin_contract.sh
+      - name: Goal loop follows its recorded worktree after a branch change (issue 3590)
+        shell: bash
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: bash tests/issue_3590_follow_worktree.sh
       - name: Recipes — every committing recipe prepares its identity (issue #1394)
         shell: bash
         run: bash tests/recipe_commit_identity_static_test.sh

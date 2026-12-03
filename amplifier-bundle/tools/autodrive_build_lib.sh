@@ -161,21 +161,92 @@ build_identity_load() {
 }
 
 # build_run_branch: a recovered or adopted identity names its own branch.
-# Otherwise use worktree_setup.branch_name, then existing_branch. The caller
-# checks the adoption rule again before any write.
+# Otherwise use worktree_setup.branch_name, then existing_branch. Follow an
+# eligible branch change inside the recorded worktree before returning. The
+# caller checks the adoption rule again before any write.
 BUILD_BRANCH=""; BUILD_BRANCH_SOURCE="none"
 build_run_branch() {
   local b
   BUILD_BRANCH=""; BUILD_BRANCH_SOURCE="none"
   build_identity_load >/dev/null 2>&1 || :
   if [ -n "$ID_SOURCE" ] && [ "$ID_SOURCE" != none ] && [ -n "$ID_BRANCH" ]; then
-    BUILD_BRANCH="$ID_BRANCH"; BUILD_BRANCH_SOURCE="$ID_SOURCE"; return 0
+    BUILD_BRANCH="$ID_BRANCH"; BUILD_BRANCH_SOURCE="$ID_SOURCE"
+  else
+    b="$(build_ws_field branch_name)"
+    if build_valid_branch "$b"; then BUILD_BRANCH="$b"; BUILD_BRANCH_SOURCE=worktree_setup
+    else
+      b="${RECIPE_VAR_existing_branch:-}"
+      if build_valid_branch "$b"; then BUILD_BRANCH="$b"; BUILD_BRANCH_SOURCE=existing_branch; fi
+    fi
   fi
-  b="$(build_ws_field branch_name)"
-  if build_valid_branch "$b"; then BUILD_BRANCH="$b"; BUILD_BRANCH_SOURCE=worktree_setup; return 0; fi
-  b="${RECIPE_VAR_existing_branch:-}"
-  if build_valid_branch "$b"; then BUILD_BRANCH="$b"; BUILD_BRANCH_SOURCE=existing_branch; return 0; fi
-  return 1
+  [ -n "$BUILD_BRANCH" ] || return 1
+  build_follow_worktree
+  return 0
+}
+
+# Resolve only the recorded worktree. A changed branch there does not require
+# adopting a different worktree or an existing PR. Keep the accepted branch
+# on an unreadable or ineligible change, so the agent can judge recovery.
+BUILD_OBSERVED_BRANCH=""; BUILD_FOLLOW_WHY=""; BUILD_PREVIOUS_BRANCH=""
+build_follow_worktree() {
+  local launch="${LAUNCH:-${AUTODRIVE_REPO:-${RECIPE_VAR_repo_path:-.}}}"
+  local wt="${ID_WORKTREE:-$(build_ws_field worktree_path)}" effective def remote prot merged rc encoded identity
+  BUILD_OBSERVED_BRANCH=""; BUILD_FOLLOW_WHY=""; BUILD_PREVIOUS_BRANCH=""
+  if [ -n "${STATE:-}" ] && goal_json_file "$STATE/identity.json" 65536; then
+    BUILD_PREVIOUS_BRANCH="$(jq -r '.previous_branch // empty | strings' "$STATE/identity.json")"
+  fi
+  [ -d "$wt" ] && [ ! -L "$wt" ] || return 0
+  BUILD_OBSERVED_BRANCH="$(git -C "$wt" symbolic-ref -q --short HEAD 2>/dev/null || true)"
+  effective="$(bash "$_BUILD_LIB_HOME/workflow_remote_branch.sh" "$wt")" || effective=""
+  [ "$effective" != "$BUILD_BRANCH" ] || return 0
+  if ! build_worktree_check "$wt" "$effective" "$launch"; then
+    BUILD_FOLLOW_WHY="$BUILD_WT_WHY"; return 0
+  fi
+  if ! build_repo_slug "$launch" || [ "$BUILD_REPO_MISMATCH" = true ]; then
+    BUILD_FOLLOW_WHY="the worktree's repository could not be verified"; return 0
+  fi
+  def="$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name 2>/dev/null)"; rc=$?
+  case "$rc" in 75|79) exit "$rc" ;; esac
+  if [ "$rc" -ne 0 ] || ! build_valid_branch "$def"; then
+    BUILD_FOLLOW_WHY="the default branch could not be read"; return 0
+  fi
+  if [ "$effective" = "$def" ] || [ "$effective" = "${RECIPE_VAR_base_branch:-}" ] || [ "$effective" = "$ID_BASE" ]; then
+    BUILD_FOLLOW_WHY="${effective} is the base or default branch"; return 0
+  fi
+  remote="$(git -C "$launch" ls-remote --heads origin "refs/heads/$effective" 2>/dev/null)" || {
+    BUILD_FOLLOW_WHY="origin could not be asked for ${effective}"; return 0;
+  }
+  if [ -n "$remote" ]; then
+    encoded="$(printf '%s' "$effective" | jq -sRr @uri)"
+    prot="$(gh api "repos/${BUILD_REPO_NAME}/branches/${encoded}" --jq .protected 2>/dev/null)"; rc=$?
+    case "$rc" in 75|79) exit "$rc" ;; esac
+    case "$rc:$prot" in
+      0:false) ;;
+      0:true) BUILD_FOLLOW_WHY="${effective} is a protected branch"; return 0 ;;
+      *) BUILD_FOLLOW_WHY="whether ${effective} is protected could not be read"; return 0 ;;
+    esac
+  fi
+  merged="$(gh pr list --head "$effective" --state merged --limit 1 --json headRefName,isCrossRepository 2>/dev/null)"; rc=$?
+  case "$rc" in 75|79) exit "$rc" ;; esac
+  if [ "$rc" -ne 0 ] || ! printf '%s' "$merged" | jq -e 'type == "array"' >/dev/null 2>&1; then
+    BUILD_FOLLOW_WHY="merged pull requests for ${effective} could not be read"; return 0
+  fi
+  if printf '%s' "$merged" | jq -e --arg b "$effective" 'any(.[]; .headRefName == $b and .isCrossRepository == false)' >/dev/null; then
+    BUILD_FOLLOW_WHY="${effective} has a merged pull request"; return 0
+  fi
+  if [ -z "${STATE:-}" ]; then BUILD_FOLLOW_WHY="no state folder is available to record ${effective}"; return 0; fi
+  if goal_json_file "$STATE/identity.json" 65536; then identity="$(cat "$STATE/identity.json")"
+  else
+    identity="$(jq -cn --arg b "$BUILD_BRANCH" --arg w "$wt" --arg s "$BUILD_BRANCH_SOURCE" \
+      --arg base "${RECIPE_VAR_base_branch:-$(build_ws_field base_branch)}" \
+      '{schema_version:1,branch:$b,worktree:$w,source:$s,base:$base}')"
+  fi
+  if ! printf '%s' "$identity" | jq -c --arg b "$effective" --arg old "$BUILD_BRANCH" \
+      '.branch = $b | .previous_branch = $old | .source = "followed"' | goal_atomic_write "$STATE/identity.json"; then
+    BUILD_FOLLOW_WHY="the followed branch ${effective} could not be recorded"; return 0
+  fi
+  BUILD_PREVIOUS_BRANCH="$BUILD_BRANCH"; BUILD_BRANCH="$effective"; ID_BRANCH="$effective"
+  BUILD_BRANCH_SOURCE=followed; ID_SOURCE=followed
 }
 
 # A linked worktree is on <branch> when Git lists refs/heads/<branch>, or when
