@@ -55,6 +55,7 @@
 pub(crate) mod env;
 pub(crate) mod folders;
 pub(crate) mod fs_safety;
+pub(crate) mod harness_event;
 pub(crate) mod log_state;
 pub(crate) mod pr_key;
 mod render;
