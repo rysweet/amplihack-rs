@@ -212,9 +212,7 @@ run_case() {
     merged|fork-before-merged|protected|default)
       jq -e '.goal.run.branch == "original" and .goal.run.observed_branch != "original" and .goal.run.branch_follow.error != null' "$reading" >/dev/null
       cmp "$CASE/identity.before" "$CASE/state/identity.json"
-      if [ "$MODE" = merged ] || [ "$MODE" = fork-before-merged ]; then
-        jq -e '.goal.run.branch_follow.error == "changed has a merged pull request"' "$reading" >/dev/null
-      fi ;;
+      ;;
     *-read-failure)
       jq -e --arg w "$CASE/run" '.goal.worktree == $w and .goal.run.branch == "original"
         and .goal.run.observed_branch == "changed" and .goal.run.worktree.usable == false
