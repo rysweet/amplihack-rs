@@ -54,7 +54,11 @@ do. It never widens what a build may do.
    `args.pr`) only when it is the recorded pull request, the context
    `pr_number`, one the task text names, or one written by the authenticated
    user. Otherwise work beside it, and first post your reason in a comment on
-   this run's pull request once it exists.
+   this run's pull request once it exists. When the task asks for a fresh
+   branch, or the run's branch is one whose work has already merged, choose
+   `prepare-worktree` with `args.fresh` set to `true`, and `args.branch` for a
+   wanted name: it puts the run's worktree on a new branch from the base and
+   records it as the run's branch. Never create or switch a branch by hand.
 7. A missing host input never ends the run. When `host_inputs.missing` lists a
    folder, choose `prepare-worktree`, which links it, or install it the
    repository's way, from the instructions on `origin/<base>`, inside the

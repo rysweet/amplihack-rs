@@ -90,6 +90,11 @@ by destroying the other run's branch or worktree.
   lookup checks each candidate on `origin` without fetching it. A failed
   lookup prints a WARNING with the sanitised cause, and the candidate is
   judged from local state.
+- With `--base`, a branch that the caller is about to create takes a name that
+  `origin` does not have. A candidate with no local branch is looked up on
+  `origin` by that one name. When `origin` has it, the helper returns a fresh
+  name and prints a NOTICE; the branch on `origin` is left as it is. When the
+  lookup fails, the local remote-tracking ref decides.
 - **Bounded and loud.** At most `5` candidate suffixes are tried (a hard ceiling
   that `AMPLIHACK_DECONFLICT_MAX_RETRIES` may only *lower*, never raise); on
   exhaustion the helper exits non-zero with a diagnostic rather than looping or
@@ -115,6 +120,17 @@ workflow_worktree_deconflict.sh resolve [--base <base_ref>] <candidate_branch> <
 | `candidate_branch`        | The branch name the recipe derived (e.g. `feat/issue-200-fix-bug`). |
 | `intended_worktree_path`  | The path this recipe intends to attach the worktree to.             |
 | `repo_path` (optional)    | Repository root. Defaults to the current working directory.         |
+
+A caller that is about to create a branch outside the setup step uses `free`:
+
+```bash
+workflow_worktree_deconflict.sh free <candidate_branch> [repo_path]
+```
+
+It prints the candidate when no local branch, no remote-tracking ref, no
+worktree and no branch on `origin` has that name. Otherwise it prints a fresh
+name made by the same loop. It exits `1` for a missing or invalid candidate,
+for a `repo_path` that is not a git repository, and when no free name is found.
 
 `stdout` carries **only** the resolved branch name (one line, no
 decoration) so it is safe to capture with command substitution. All human
@@ -183,7 +199,8 @@ freshness invariants at the moment of return. It is either:
    checked out by any worktree (a normal State-2 branch). With `--base`, the
    last two cases apply only when the branch holds no work; or
 2. a **new** deconflicted name — when the candidate is foreign-owned, or (with
-   `--base`) when it holds work.
+   `--base`) when it holds work, or (with `--base`) when it has no local branch
+   and `origin` has a branch of that name.
 
 The helper reads local Git state and queries `origin` for each fresh candidate.
 It changes no refs, files or worktrees.
@@ -202,15 +219,15 @@ logic) before comparison.
 
 | Situation                                                        | Classification | Action without `--base`                 | Action with `--base`                                   |
 | ---------------------------------------------------------------- | -------------- | --------------------------------------- | ------------------------------------------------------ |
-| Branch does not exist                                            | **absent**     | return unchanged                        | return unchanged                                       |
+| Branch does not exist                                            | **absent**     | return unchanged                        | new name if `origin` has a branch of that name, else unchanged |
 | Branch exists and is checked out by no worktree                  | **leftover**   | return unchanged                        | new name if ahead of base (or unprovable), else unchanged |
 | Branch is checked out at the **intended** path (after normalize) | **same-path**  | return unchanged (State-1 resume)       | new name if dirty or ahead (or unprovable), else unchanged |
 | Branch is checked out at a **different** normalized path         | **foreign**    | deconflict → return a new distinct name | deconflict → return a new distinct name                |
 
 ## Deconfliction algorithm
 
-When a branch is classified **foreign**, or holds work under `--base`, the
-helper generates a new name with one shared, bounded loop (`fresh_name`):
+When a branch is classified **foreign**, holds work under `--base`, or is
+absent locally under `--base` while `origin` has its name, the helper generates a new name with one shared, bounded loop (`fresh_name`):
 
 1. Build a short unique suffix `<epoch>-<attempt>-<pid>-<random>` from
    `date +%s`, the 1-based attempt number, the process id and `$RANDOM`
@@ -321,6 +338,7 @@ the step's structured output:
 {
   "worktree_path": "/repo/worktrees/feat/issue-200-fix-bug-1760781234-1-51007-20944",
   "branch_name": "feat/issue-200-fix-bug-1760781234-1-51007-20944",
+  "derived_branch_name": "feat/issue-200-fix-bug",
   "base_ref": "origin/main",
   "base_branch": "main",
   "runtime_root": "/tmp/amplihack-runtime/feat/issue-200-fix-bug-1760781234-1-51007-20944",
@@ -330,7 +348,16 @@ the step's structured output:
 
 Downstream steps (PR creation, runtime-artifact laddering, etc.) consume
 `branch_name` from this object, so they target the deconflicted branch with no
-further changes.
+further changes. `derived_branch_name` is the name before deconfliction. It
+equals `branch_name` when the helper returned the candidate unchanged.
+
+A branch that setup creates new from the base has no upstream until its first
+push (#3592). A branch that setup resumes keeps or gets its link to
+`origin/<branch>` when that remote-tracking ref exists. Setup resumes a branch
+in three cases: a clean branch reused with its worktree, a clean branch
+attached to a new worktree, and the `existing_branch` / `pr_number` path. A
+plain `git push` from a resumed branch then updates the branch of the same name
+on `origin`. The consensus setup step below links upstreams in the same way.
 
 ### `consensus-issue-worktree.yaml` — mirror (guidance)
 
