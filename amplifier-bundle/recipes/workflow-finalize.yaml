@@ -118,8 +118,9 @@ steps:
       3. Fix confirmed findings minimally, with tests where appropriate.
       4. Continue until at least cycle 3; after that stop only when no
          high/critical and at most three medium findings remain, or at cycle 6.
+
       Finish with a self-improvement pass for systemic critical issues. Never generate CPU, memory or disk load on the host to check a claim. Use a test seam (a fake or injected load reading, or a stand-in that pauses at the point in question), or confine the stress to a cgroup or container with a small CPU limit that you create for that one check. Where a claim cannot be checked that way, say what you did not check.
-      Before preparing the cleanup commit message, read the target repository's applicable agent instructions and contributing guide. In `{{worktree_setup.worktree_path}}`, write a summary and any additional content those rules require to `$(git rev-parse --path-format=absolute --git-path workflow-cleanup-commit-message)`, replacing any earlier message. Keep it outside the committed paths. step-20b-push-cleanup commits with this file and then removes it, and stops if the file is missing or blank, so a message is never reused.
+      Before preparing the cleanup commit message, read the target repository's applicable agent instructions and contributing guide. In `{{worktree_setup.worktree_path}}`, write a summary and any additional content those rules require to `$(git rev-parse --path-format=absolute --git-path workflow-cleanup-commit-message)`, replacing any earlier message. Keep it outside the committed paths. step-20b-push-cleanup commits with this file and then removes it, so a message is never reused. If the file is missing or blank, it commits under a fallback message that names the step and reports that it did so; that message may not meet the repository's rules.
       Output "QUALITY AUDIT: CLEAN" or list remaining findings and fixes.
     output: "quality_audit_results"
   - id: "step-20a-artifact-guard"

@@ -244,6 +244,8 @@ run_site_step() {
         [[ -z "${content}" ]] || printf '%s\n' "${content}" > fix.txt
         worktree_context="$(jq -nc --arg p "$(pwd -P)" '{worktree_path: $p}')"
         unset RECIPE_VAR_step_recovery_dir
+        mkdir -p "${folder}/tmp"
+        export TMPDIR="${folder}/tmp"
         env RECIPE_VAR_worktree_setup="${worktree_context}" bash "${folder}/step.sh"
     ) > "${folder}/step.log" 2>&1
 }
@@ -274,7 +276,7 @@ run_site_case() {
     before="$(git -C "${repo}" rev-parse HEAD)"
     export HOOK_LOG="${folder}/hooks.log"
     message_path="$(git -C "${repo}" rev-parse --path-format=absolute --git-path "${message}")"
-    if [[ "${mode}" = supplied || "${mode}" = summary || "${mode}" = stale ]]; then
+    if [[ "${mode}" != clean && "${mode}" != unused ]]; then
         hooks="$(git -C "${folder}/main" rev-parse --absolute-git-dir)/hooks"
         cat > "${hooks}/pre-commit" <<'SH'
 #!/usr/bin/env bash
@@ -289,7 +291,7 @@ SH
         empty|missing) run_site_step "${mode}" correction && status=0 || status=$? ;;
         stale)
             # The first commit consumes its message; a second commit whose
-            # message was never written must stop and name the file.
+            # message was never written must not reuse it.
             if ! run_site_step supplied 'earlier correction'; then
                 cat "${folder}/step.log" >&2
                 return 1
@@ -317,17 +319,39 @@ SH
             test ! -e "${message_path}"
             ;;
         empty|missing|stale)
-            test "${status}" != 0
-            test "$(git -C "${repo}" rev-parse HEAD)" = "${before}"
             if [[ "${kind}" = command ]]; then
-                # A bash step names the file before git runs, so no hook runs
-                # and hook repair never takes the failure for a hook's.
-                grep -qF "no commit message at ${message_path}" "${folder}/step.log"
+                # A bash step has no agent to write a forgotten message and
+                # adds no check that ends a run (#2809). It commits under a
+                # fallback message naming the step, through the hooks, and
+                # its output names the missing file. The earlier message is
+                # not reused and nothing is left for a later commit.
+                if [[ "${status}" != 0 ]]; then
+                    cat "${folder}/step.log" >&2
+                    return 1
+                fi
+                test "$(git -C "${repo}" rev-list --count "${before}..HEAD")" = 1
+                git -C "${repo}" log -1 --format=%B | grep -qF "${id}"
+                if git -C "${repo}" log -1 --format=%B | grep -qF "$(head -n 1 "${MESSAGE_INPUT}")"; then
+                    return 1
+                fi
+                test "$(git -C "${repo}" diff-tree --no-commit-id --name-only -r HEAD)" = fix.txt
+                test "$(git -C "${repo}" show HEAD:fix.txt)" = correction
+                grep -qF "${message_path}" "${folder}/step.log"
                 if grep -qF 'rejected by hook' "${folder}/step.log"; then return 1; fi
-                [[ "${mode}" != stale ]] || test "$(cat "${HOOK_LOG}")" = commit
+                if [[ "${mode}" = stale ]]; then
+                    test "$(cat "${HOOK_LOG}")" = "$(printf 'commit\ncommit')"
+                else
+                    test "$(cat "${HOOK_LOG}")" = commit
+                fi
+                test ! -e "${message_path}"
+                test -z "$(find "${folder}/tmp" -type f -print)"
             elif [[ "${mode}" = empty ]]; then
+                test "${status}" != 0
+                test "$(git -C "${repo}" rev-parse HEAD)" = "${before}"
                 grep -qF 'empty commit message' "${folder}/step.log"
             else
+                test "${status}" != 0
+                test "$(git -C "${repo}" rev-parse HEAD)" = "${before}"
                 grep -qF "could not read log file '${message_path}'" "${folder}/step.log"
             fi
             ;;

@@ -24,24 +24,30 @@ commit_with_pre_commit_guard() {
 # - The file is <name> in this worktree's git directory, named by an absolute
 #   path, so the writer and the committer reach the same file whatever their
 #   working directories.
-# - Once the command succeeds the file is removed. A later commit whose
-#   message was never written then stops here instead of reusing this one.
-# - A missing or blank message stops before git runs. The reason, naming the
-#   file and its writer, is a `fatal:` line, so hook_repair_run reads it as a
-#   failure of the commit itself and never as a hook's rejection.
+# - Once the command succeeds the file is removed, so a later commit never
+#   reuses this message.
+# - A missing or blank message does not end the step. The callers are bash
+#   steps, where no agent is present to write it, and #3595 adds no check
+#   that ends a run (#2809). The command commits under a fallback message
+#   naming <step> and <writer> instead, and a `warning:` line on stderr, which
+#   each step prints, names the file that was missing. The fallback is a
+#   temporary file outside the worktree and is removed once the command ends,
+#   so it never reaches a later commit either.
 with_commit_message_file() {
-  local step="$1" name="$2" writer="$3" file rc
+  local step="$1" name="$2" writer="$3" file fallback rc=0
   shift 3
   file="$(git rev-parse --path-format=absolute --git-path "$name")" || return 1
-  if ! grep -qs '[^[:space:]]' "$file"; then
-    echo "fatal: $step: no commit message at $file; $writer writes a summary of the staged changes there, and each commit removes the message it used, so an earlier message is never reused" >&2
-    return 128
-  fi
-  if "$@" "$file"; then
-    rm -f -- "$file"
-    return 0
-  else
-    rc=$?
+  if grep -qs '[^[:space:]]' "$file"; then
+    "$@" "$file" || rc=$?
+    [ "$rc" -ne 0 ] || rm -f -- "$file"
     return "$rc"
   fi
+  echo "warning: $step: no commit message at $file, where $writer writes a summary of the staged changes; committing under a fallback message that names this step, which may not meet the repository's commit-message rules" >&2
+  fallback="$(mktemp -t workflow-fallback-commit-message-XXXXXX)" || return 1
+  printf '%s\n\n%s\n' "Commit the changes staged at $step" \
+    "$writer wrote no commit message, so $step used this fallback. It may not meet the repository's commit-message rules." >"$fallback"
+  "$@" "$fallback" || rc=$?
+  rm -f -- "$fallback"
+  [ "$rc" -ne 0 ] || rm -f -- "$file"
+  return "$rc"
 }

@@ -306,7 +306,7 @@ steps:
 
       Implement all required changes from the reviews.
       Update documentation as needed.
-      Before preparing the checkpoint commit message, read the target repository's applicable agent instructions and contributing guide. Write a summary and any additional content those rules require to `$(git rev-parse --path-format=absolute --git-path workflow-review-checkpoint-commit-message)`, run in this worktree, replacing any earlier message. Keep it outside the committed paths. checkpoint-after-review-feedback commits with this file and then removes it, and stops if the file is missing or blank, so a message is never reused.
+      Before preparing the checkpoint commit message, read the target repository's applicable agent instructions and contributing guide. Write a summary and any additional content those rules require to `$(git rev-parse --path-format=absolute --git-path workflow-review-checkpoint-commit-message)`, run in this worktree, replacing any earlier message. Keep it outside the committed paths. checkpoint-after-review-feedback commits with this file and then removes it, so a message is never reused. If the file is missing or blank, it commits under a fallback message that names the step and reports that it did so; that message may not meet the repository's rules.
 
       Output the updated implementation.
     output: "review_feedback"

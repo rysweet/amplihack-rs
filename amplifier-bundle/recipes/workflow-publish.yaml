@@ -368,6 +368,7 @@ steps:
 
        **Task:** {{task_description}}
        **PR URL:** {{pr_publish_result.pr_url}}
+
        Required:
        1. Get the current branch with `git branch --show-current`.
        2. Detect affected languages, manifests, lockfiles, package managers,
@@ -379,8 +380,7 @@ steps:
           toolchain. Examples include local `cargo`, `npm`, `uv`/Python, `go`,
           or `dotnet` commands; `uvx` is only appropriate for Python/uv CLI
           distribution validation when that project shape warrants it.
-       5. If a test fails, diagnose, fix, commit, push, and retry up to 3 times:
-          Before each commit, read the target repository's applicable agent instructions and contributing guide. Write a summary and any additional content those rules require to `$(git rev-parse --path-format=absolute --git-path workflow-outside-in-commit-message)`, run in this worktree, replacing any earlier message. The example below commits with that file and then removes it, and stops if the file is missing or empty, so write it again before each commit; if you make no commit, remove it. Keep it outside the committed paths.
+       5. If a test fails, diagnose, fix, commit, push, and retry up to 3 times, committing as below. Before each commit, read the target repository's applicable agent instructions and contributing guide. Write a summary and any additional content those rules require to `$(git rev-parse --path-format=absolute --git-path workflow-outside-in-commit-message)`, run in this worktree, replacing any earlier message. The example below commits with that file and then removes it, and stops if the file is missing or empty, so write it again before each commit; if you make no commit, remove it. Keep it outside the committed paths.
           ```bash
           GIT_IDENTITY_HELPER="${AMPLIHACK_HOME:-${REPO_PATH:-$(git rev-parse --show-toplevel)}}/amplifier-bundle/tools/git-identity.sh"; [ -f "$GIT_IDENTITY_HELPER" ] || GIT_IDENTITY_HELPER="$(git rev-parse --show-toplevel)/amplifier-bundle/tools/git-identity.sh"; [ -f "$GIT_IDENTITY_HELPER" ] || GIT_IDENTITY_HELPER="$(pwd)/amplifier-bundle/tools/git-identity.sh"; [ -f "$GIT_IDENTITY_HELPER" ] || GIT_IDENTITY_HELPER="${HOME:-/root}/.copilot/amplifier-bundle/tools/git-identity.sh"; [ -f "$GIT_IDENTITY_HELPER" ] || GIT_IDENTITY_HELPER="${HOME:-/root}/.amplihack/amplifier-bundle/tools/git-identity.sh"
           . "$GIT_IDENTITY_HELPER"
