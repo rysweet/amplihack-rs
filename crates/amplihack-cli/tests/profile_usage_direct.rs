@@ -1268,6 +1268,7 @@ fn credits_off_rows_show_n_a_and_start_no_claude() {
                 "session_limit",
                 "source",
                 "spend",
+                "stale",
                 "state",
                 "week_all",
                 "week_models"

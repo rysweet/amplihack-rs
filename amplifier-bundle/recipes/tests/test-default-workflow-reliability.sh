@@ -820,6 +820,7 @@ run_worktree_case() {
     clone_case_repo "${expected_ref#origin/}" "${case_dir}" "${remove_origin_head}" "${add_master}"
 
     expected_sha="$(git -C "${case_dir}" rev-parse "${expected_ref}")"
+    ln -s "${REPO_ROOT}/amplifier-bundle" "${case_dir}/amplifier-bundle"
 
     (
         export REPO_PATH="${case_dir}"
@@ -875,6 +876,7 @@ run_worktree_json_escape_case() {
     git -C "${case_dir}" remote add origin "${origin_dir}"
     git -C "${case_dir}" push -u origin main >/dev/null 2>&1
     git -C "${case_dir}" branch "${branch_name}"
+    ln -s "${REPO_ROOT}/amplifier-bundle" "${case_dir}/amplifier-bundle"
 
     (
         export REPO_PATH="${case_dir}"

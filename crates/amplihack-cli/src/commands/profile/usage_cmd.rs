@@ -27,13 +27,15 @@
 //! Claude warnings on stderr and write the recording and the history. Only
 //! then is the Codex read joined, and its block printed last.
 
-use super::auto_switch::{self, Observation, ObservedWindow, RecordOutcome, Taken};
+use super::auto_switch::{self, Observation, RecordOutcome, Taken};
 use super::capacity_summary::{self, Summary};
 use super::capacity_weight;
 use super::name::ProfileName;
 use super::probe_limits::ProbeMode;
 use super::probe_sandbox::{self, NO_PERSIST, Notice, ProbeSandbox};
 use super::probe_tmp::ProbeTmp;
+#[cfg(unix)]
+use super::rotate::decide::Probed;
 use super::rotate::decide::Reading;
 use super::store::ProfileStore;
 use super::usage_codex::{self, CodexJsonRow, CodexView};
@@ -247,6 +249,8 @@ pub(super) struct Row {
     /// The API-key block on an API-key row: its reason and end.
     pub(super) api_key_blocked: Option<(String, i64)>,
     pub(super) report: UsageReport,
+    /// The original reading was below the rotator's high-water mark.
+    pub(super) stale: bool,
     pub(super) error: Option<ErrorReason>,
     pub(super) raw: Option<Raw>,
     /// Issue #1844: the step that gave the row; `None` for a row never read.
@@ -543,8 +547,8 @@ pub(super) fn run(store: &ProfileStore, names: &[String], opts: UsageOpts) -> Re
 
 /// Issue #3181: the rows as shown. Each login's session and week figures are
 /// at no less than the highest the rotator read of it in the same window,
-/// from the rotate ledger, since within a window use never falls. The
-/// history and the records keep the figures as read. Read only.
+/// from the rotate ledger, since within a window use never falls. The stale
+/// mark comes from the original reading. The original rows are unchanged.
 #[cfg(unix)]
 pub(super) fn shown_rows(store: &ProfileStore, rows: &[Row], at: i64) -> Vec<Row> {
     let mut shown = rows.to_vec();
@@ -558,6 +562,7 @@ pub(super) fn shown_rows(store: &ProfileStore, rows: &[Row], at: i64) -> Vec<Row
         }
     };
     for r in shown.iter_mut().filter(|r| r.is_login()) {
+        r.stale = high.below(&r.profile, &Probed::from_report(&r.report), at);
         high.floor_report(&r.profile, &mut r.report, at);
     }
     order(&mut shown, at);
@@ -1078,6 +1083,7 @@ impl ApiKeys {
                     api_key: true,
                     api_key_blocked: self.block.clone(),
                     report: UsageReport::empty(UsageState::Ok),
+                    stale: false,
                     error: None,
                     raw: None,
                     source: None,
@@ -1126,6 +1132,7 @@ fn build_rows(
                 api_key: false,
                 api_key_blocked: None,
                 report: p.report,
+                stale: false,
                 error: p.error,
                 raw: p.raw,
                 source: p.source,
@@ -2523,6 +2530,7 @@ struct JsonRow<'a> {
     session_limit: bool,
     week_all: Option<&'a UsageWindow>,
     week_models: &'a [UsageWindow],
+    stale: bool,
     error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     retry_until_ms: Option<i64>,
@@ -2617,6 +2625,7 @@ fn json_rows(rows: &[Row]) -> Vec<JsonRow<'_>> {
             session_limit: r.report.session_limit,
             week_all: r.report.week_all.as_ref(),
             week_models: &r.report.week_models,
+            stale: r.stale,
             error: r
                 .error
                 .and_then(ErrorReason::json_error)
@@ -2758,20 +2767,10 @@ fn recordable(report: &UsageReport) -> bool {
 }
 
 fn observation(profile: &str, account: &str, report: &UsageReport) -> Observation {
-    let observed = |w: &UsageWindow| ObservedWindow {
-        used_percentage: w.used_percentage,
-        resets_at: w.resets_at,
-    };
     Observation {
         profile: profile.to_string(),
         account: account.to_string(),
-        session: report.session.as_ref().map(observed),
-        week: report.week_all.as_ref().map(observed),
-        week_models: report
-            .week_models
-            .iter()
-            .map(|w| (w.label.clone(), observed(w)))
-            .collect(),
+        report: report.clone(),
     }
 }
 

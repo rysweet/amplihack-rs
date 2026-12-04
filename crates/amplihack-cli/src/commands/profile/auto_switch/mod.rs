@@ -93,6 +93,7 @@ mod tests_usage;
 use super::ProfileError;
 use super::name::ProfileName;
 use super::store::ProfileStore;
+use super::usage_parse::UsageReport;
 use std::path::Path;
 
 /// Set on a launch running under the rerun supervisor, so it does not
@@ -421,15 +422,6 @@ impl LeaseView {
     }
 }
 
-/// One window as `profile usage` read it.
-// Only the Unix recorder reads the fields.
-#[cfg_attr(not(unix), allow(dead_code))]
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ObservedWindow {
-    pub used_percentage: f64,
-    pub resets_at: Option<i64>,
-}
-
 /// What `profile usage` saw in one profile directory, and the account it
 /// believed was live there when it probed.
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -437,9 +429,7 @@ pub struct ObservedWindow {
 pub struct Observation {
     pub profile: String,
     pub account: String,
-    pub session: Option<ObservedWindow>,
-    pub week: Option<ObservedWindow>,
-    pub week_models: Vec<(String, ObservedWindow)>,
+    pub report: UsageReport,
 }
 
 /// Issue #3486: how and when an [`Observation`] was read. The default is a
@@ -704,8 +694,9 @@ pub fn record_usage(root: &Path, observed: &[Observation]) -> Result<RecordOutco
 /// for a bounded wait, never runs swap recovery, re-checks each profile's
 /// live account under the lock, applies the status-line bounds, keeps a
 /// stored window that has not reset when only the other one was read, and
-/// writes `usage.json` at most once. Issue #3486: a direct read is stored as
-/// `direct`, at the time it was read.
+/// writes `usage.json` at most once. A reading below the rotator's peak or
+/// taken with an unreadable rotate ledger leaves stored model windows intact.
+/// Issue #3486: a direct read is stored as `direct`, at the time it was read.
 pub fn record_taken<'a>(
     root: &Path,
     observed: impl IntoIterator<Item = (&'a Observation, Taken)>,
@@ -734,6 +725,8 @@ fn record_taken_at<'a>(
     observed: impl IntoIterator<Item = (&'a Observation, Taken)>,
     now: i64,
 ) -> Result<RecordOutcome, ProfileError> {
+    use super::rotate::{decide::Probed, ledger::RotateState};
+    use super::usage_parse::UsageWindow;
     use usage::{Reading, ReadingSource, Window};
     if !recording_enabled(root) {
         return Ok(RecordOutcome::NotSetUp);
@@ -746,9 +739,13 @@ fn record_taken_at<'a>(
         return Ok(RecordOutcome::SwapInProgress);
     }
     let ledger = state.load_ledger()?;
-    let bounded = |w: Option<ObservedWindow>| {
-        w.and_then(|w| usage::plausible(w.used_percentage, w.resets_at?, now))
-    };
+    let high_water = RotateState::new(root)
+        .load_ledger()
+        .map(|ledger| ledger.map(|ledger| ledger.high_water));
+    if let Err(e) = &high_water {
+        eprintln!("warning: could not read the rotate ledger for usage recording ({e})");
+    }
+    let bounded = |w: &UsageWindow| usage::plausible(w.used_percentage, w.resets_at?, now);
     let still_valid = |w: Option<Window>| w.filter(|w| w.resets_at > now);
     let mut file = None;
     let (mut written, mut moved) = (Vec::new(), Vec::new());
@@ -760,15 +757,22 @@ fn record_taken_at<'a>(
         // Issue #3486: the time it was read, never later than now. The
         // bounds and the reset checks stay at the time of recording.
         let observed_at = taken.at.map_or(now, |at| at.min(now));
-        let (five_hour, seven_day) = (bounded(o.session), bounded(o.week));
-        let week_models: Vec<_> = o
+        let report = &o.report;
+        let preserve_models = match &high_water {
+            Ok(Some(high)) => high.below(&o.profile, &Probed::from_report(report), now),
+            Ok(None) => false,
+            Err(_) => true,
+        };
+        let five_hour = report.session.as_ref().and_then(bounded);
+        let seven_day = report.week_all.as_ref().and_then(bounded);
+        let week_models: Vec<_> = report
             .week_models
             .iter()
-            .filter(|(_, w)| w.used_percentage.is_finite())
-            .map(|(label, w)| usage::ModelWeek {
-                label: label.clone(),
+            .filter(|w| !preserve_models && w.used_percentage.is_finite())
+            .map(|w| usage::ModelWeek {
+                label: w.label.clone(),
                 used_percentage: w.used_percentage.clamp(0.0, 100.0),
-                resets_at: bounded(Some(*w)).map(|w| w.resets_at),
+                resets_at: bounded(w).map(|w| w.resets_at),
                 observed_at,
             })
             .collect();
@@ -799,7 +803,11 @@ fn record_taken_at<'a>(
                 ReadingSource::Statusline
             },
         };
-        let merged = usage::merge(old, reading);
+        let merged = if preserve_models {
+            usage::merge_preserving_models(old, reading)
+        } else {
+            usage::merge(old, reading)
+        };
         file.accounts.insert(o.account.clone(), merged);
         written.push(o.account.clone());
     }
