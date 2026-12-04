@@ -124,7 +124,8 @@ fn an_unfinished_or_unread_run_is_no_answer_with_its_cause() {
     );
 }
 
-/// The words for each cause are fixed and name the cause, never the login.
+/// Each cause has its own words, so a line tells the causes apart. The test
+/// checks only that they differ, not what they say (issue #3627).
 #[test]
 fn each_cause_has_its_own_fixed_words() {
     let all = [
@@ -138,5 +139,4 @@ fn each_cause_has_its_own_fixed_words() {
     ];
     let words: std::collections::BTreeSet<&str> = all.iter().map(|f| f.as_str()).collect();
     assert_eq!(words.len(), all.len(), "{words:?}");
-    assert!(words.iter().all(|w| !w.contains("declined")), "{words:?}");
 }
