@@ -263,8 +263,15 @@ pub(crate) fn select_bundle_root(working_dir: &Path) -> Result<Option<PathBuf>> 
             push_unique_path(&mut roots, root.to_path_buf());
         }
     }
-    for root in amplihack_utils::runtime_assets::iter_runtime_roots() {
-        push_unique_path(&mut roots, root);
+    // Then the runtime home the runner gives its steps. The runtime asset
+    // roots are not candidates: they put the source checkout around the
+    // executable ahead of that home, so a binary built in a checkout would
+    // select the checkout for every project and skip the home's bundle.
+    if let Some(home) = crate::env_builder::EnvBuilder::new()
+        .with_amplihack_home_from(working_dir)
+        .var("AMPLIHACK_HOME")
+    {
+        push_unique_path(&mut roots, PathBuf::from(home));
     }
     for root in roots {
         let bundle = root.join("amplifier-bundle");

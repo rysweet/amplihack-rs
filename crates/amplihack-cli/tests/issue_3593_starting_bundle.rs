@@ -188,8 +188,12 @@ steps:
     }
 
     fn command_for(&self, recipe: &str, detached: bool) -> Command {
+        self.command_at(&amplihack_bin(), recipe, detached)
+    }
+
+    fn command_at(&self, bin: &Path, recipe: &str, detached: bool) -> Command {
         let runner = crate::pinned_runner::pinned_runner(&repo_root());
-        let mut command = self.f.amplihack(&["recipe", "run", recipe]);
+        let mut command = self.f.amplihack_at(bin, &["recipe", "run", recipe]);
         command
             .arg("-w")
             .arg(&self.project)
@@ -656,4 +660,45 @@ steps:
             assert_eq!(t.record("recovery.helper"), "first");
         }
     }
+}
+
+/// A binary built inside a source checkout and run for another project starts
+/// on the home's published release, not on the checkout around it. With an
+/// `AMPLIHACK_HOME` that has no bundle, the run selects no bundle.
+#[test]
+fn a_binary_inside_a_source_checkout_starts_on_the_home_release() {
+    let t = Fixture::new();
+    let probe = "name: which-bundle\nversion: 1.0.0\nsteps:\n  - id: record\n    type: bash\n    command: printf '%s' \"${AMPLIHACK_BUNDLE_ROOT:-none}\" > \"$AMPLIHACK_TRANSITION_RECORDS/probe\"\n";
+    let checkout = t.f.root.join("checkout");
+    private_dir(&checkout.join(".git"));
+    private_file(
+        &checkout.join("amplifier-bundle/recipes/which-bundle.yaml"),
+        probe,
+    );
+    private_file(
+        &t.first.join("amplifier-bundle/recipes/which-bundle.yaml"),
+        probe,
+    );
+    let bin = checkout.join("target/debug/amplihack");
+    private_dir(bin.parent().unwrap());
+    // A hard link keeps the path the process starts from inside the checkout.
+    fs::hard_link(amplihack_bin(), &bin)
+        .or_else(|_| fs::copy(amplihack_bin(), &bin).map(drop))
+        .unwrap();
+
+    let output = t.command_at(&bin, "which-bundle", false).output().unwrap();
+    assert!(output.status.success(), "{}", show(&output));
+    assert_eq!(PathBuf::from(t.record("probe")), t.first);
+
+    let bare_home = t.f.root.join("bare-home");
+    private_dir(&bare_home);
+    let custom = t.f.root.join("which-bundle.yaml");
+    private_file(&custom, probe);
+    let output = t
+        .command_at(&bin, custom.to_str().unwrap(), false)
+        .env("AMPLIHACK_HOME", &bare_home)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", show(&output));
+    assert_eq!(t.record("probe"), "none");
 }

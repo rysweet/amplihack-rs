@@ -39,9 +39,14 @@ inside the recipe receive the additional step-level variables described below.
 ## Bundle selection
 
 The outer `amplihack recipe run` invocation selects its framework bundle
-before loading the entry recipe. It uses the existing discovery order and
-resolves the published bundle link once. It exports `AMPLIHACK_BUNDLE_ROOT`
-as the absolute, canonical directory containing `amplifier-bundle`. The bundle
+before loading the entry recipe. The selected bundle is the first bundle with
+a `recipes` folder in the existing recipe directories, or else in the runtime
+home that the runner sets as `AMPLIHACK_HOME` for its steps. The location of
+the `amplihack` executable does not affect the selection. A binary built in a
+source checkout selects that checkout's bundle only when the working directory
+is inside it or the runtime home is that checkout. The invocation resolves the
+published bundle link once. It exports `AMPLIHACK_BUNDLE_ROOT` as the
+absolute, canonical directory containing `amplifier-bundle`. The bundle
 directory itself must also be canonical, with no unresolved symbolic links.
 An explicit custom entry recipe keeps its own path and does not change the
 framework bundle selection. Bare entry names try the selected framework first,

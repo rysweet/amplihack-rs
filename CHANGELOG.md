@@ -17,6 +17,10 @@ Unreleased changes appear at the top under `[Unreleased]`.
   locations retain their existing meaning. Trusted asset checks and active
   release cleanup protection remain in effect. See the
   [bundle selection contract](docs/reference/recipe-executor-environment.md#bundle-selection).
+- The selection comes from the recipe directories and then from the runtime
+  home that the runner sets for its steps. A binary built in a source checkout
+  selects that checkout's bundle only when the working directory is inside it
+  or the runtime home is that checkout.
 - The guarantee applies to runs started with this implementation. Installing
   it does not change a run already executing an earlier release.
 

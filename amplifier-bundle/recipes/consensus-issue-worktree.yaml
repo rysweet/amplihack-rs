@@ -100,16 +100,14 @@ steps:
       # ========================================================================
       # --- Bundle tools: TOOLS_DIR serves every helper below (#829/#840, #1808) ---
       # Lookup: step-04's 5-tier ladder, checking for the deconflict helper
-      # (step3 never runs the sweep helper), then step-04's two DECONFLICT_HELPER
-      # lines. Set AMPLIHACK_HOME to an installed bundle to make that copy win.
+      # (step3 never runs the sweep helper). TOOLS_DIR is the folder it finds.
+      # Set AMPLIHACK_HOME to an installed bundle to make that copy win.
       DECONFLICT_HELPER="${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-${REPO_PATH:-$(pwd)}}}/amplifier-bundle/tools/workflow_worktree_deconflict.sh"
       [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$DECONFLICT_HELPER" ] || DECONFLICT_HELPER="${REPO_PATH:-$(pwd)}/amplifier-bundle/tools/workflow_worktree_deconflict.sh"
       [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$DECONFLICT_HELPER" ] || DECONFLICT_HELPER="$(pwd)/amplifier-bundle/tools/workflow_worktree_deconflict.sh"
       [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$DECONFLICT_HELPER" ] || DECONFLICT_HELPER="${HOME:-/root}/.copilot/amplifier-bundle/tools/workflow_worktree_deconflict.sh"
       [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$DECONFLICT_HELPER" ] || DECONFLICT_HELPER="${HOME:-/root}/.amplihack/amplifier-bundle/tools/workflow_worktree_deconflict.sh"
       TOOLS_DIR="$(dirname "$DECONFLICT_HELPER")"
-      DECONFLICT_HELPER="$TOOLS_DIR/workflow_worktree_deconflict.sh"
-      [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$DECONFLICT_HELPER" ] || DECONFLICT_HELPER="${REPO_PATH:-$(pwd)}/amplifier-bundle/tools/workflow_worktree_deconflict.sh"
       # Issue #1808: a caller-supplied worktree_dir wins; else `workflow_worktree_root.sh base`, asked only
       # with AMPLIHACK_WORK_ROOT_EXPLICIT=1 and a work root (older helpers lack `base`; otherwise it is <main>/worktrees).
       ROOT_HELPER="$TOOLS_DIR/workflow_worktree_root.sh"

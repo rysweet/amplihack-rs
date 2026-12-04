@@ -19,10 +19,10 @@
 #   - The guard runs on the RESOLVED name: if the helper's suffixed answer
 #     itself holds work, the step refuses and nothing is pushed (S13, both
 #     states). Setup never pushes the resolved or the original branch (S1/S2, #1930).
-#   - The helper is located the way step-04 does it: the 5-place ladder
-#     (AMPLIHACK_HOME, else REPO_PATH, else $(pwd); REPO_PATH; $(pwd);
-#     ~/.copilot; ~/.amplihack), then TOOLS_DIR and step-04's two
-#     DECONFLICT_HELPER lines, gated by `if [ -f "$DECONFLICT_HELPER" ]` (A8).
+#   - The helper is located with step-04's 5-place ladder (AMPLIHACK_BUNDLE_ROOT,
+#     else AMPLIHACK_HOME, else REPO_PATH, else $(pwd); REPO_PATH; $(pwd);
+#     ~/.copilot; ~/.amplihack), in one lookup, and its use is gated by
+#     `if [ -f "$DECONFLICT_HELPER" ]` (A8).
 #     With AMPLIHACK_HOME empty, a helper in the repo is used, and its answer
 #     is still validated (S11b).
 #   - The slug path prints exactly one JSON line on stdout that carries the
@@ -339,17 +339,15 @@ else
     pass "A7-no-branch-list" "step3 does not use 'git branch --list'"
 fi
 
-# A8: the helper is located exactly the way workflow-worktree.yaml step-04
-# locates it, and the old installed-copies-first loop is gone.
+# A8: the helper is located with the tiers of workflow-worktree.yaml step-04's
+# ladder, and the old installed-copies-first loop is gone.
 A8_OK=1
 for _want in \
-    '${AMPLIHACK_HOME:-${REPO_PATH:-$(pwd)}}/amplifier-bundle/tools/workflow_worktree_deconflict.sh' \
+    '${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-${REPO_PATH:-$(pwd)}}}/amplifier-bundle/tools/workflow_worktree_deconflict.sh' \
     '${REPO_PATH:-$(pwd)}/amplifier-bundle/tools/workflow_worktree_deconflict.sh' \
     '$(pwd)/amplifier-bundle/tools/workflow_worktree_deconflict.sh' \
     '${HOME:-/root}/.copilot/amplifier-bundle/tools/workflow_worktree_deconflict.sh' \
     '${HOME:-/root}/.amplihack/amplifier-bundle/tools/workflow_worktree_deconflict.sh' \
-    'DECONFLICT_HELPER="$TOOLS_DIR/workflow_worktree_deconflict.sh"' \
-    '[ -f "$DECONFLICT_HELPER" ] || DECONFLICT_HELPER="${REPO_PATH:-$(pwd)}/amplifier-bundle/tools/workflow_worktree_deconflict.sh"' \
     'if [ -f "$DECONFLICT_HELPER" ]'; do
     if ! grep -qF -- "${_want}" <<<"${STEP3}"; then
         A8_OK=0; fail "A8-step04-lookup" "step3 lacks step-04 lookup text: ${_want}"
@@ -360,8 +358,8 @@ for _bad in '[ -n "$DECONFLICT_HELPER" ]' 'for _candidate' 'on purpose'; do
         A8_OK=0; fail "A8-step04-lookup" "step3 still contains the old lookup: ${_bad}"
     fi
 done
-# The ladder must be in step-04's order: AMPLIHACK_HOME tier first, ~/.amplihack last.
-_order="$(grep -nF -e '${AMPLIHACK_HOME:-${REPO_PATH:-$(pwd)}}/amplifier-bundle/tools/workflow_worktree_deconflict.sh' \
+# The ladder must be in step-04's order: the selected-bundle tier first, ~/.amplihack last.
+_order="$(grep -nF -e '${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-${REPO_PATH:-$(pwd)}}}/amplifier-bundle/tools/workflow_worktree_deconflict.sh' \
                  -e '/.copilot/amplifier-bundle/tools/workflow_worktree_deconflict.sh' \
                  -e '/.amplihack/amplifier-bundle/tools/workflow_worktree_deconflict.sh' <<<"${STEP3}" \
           | cut -d: -f1 | tr '\n' ' ')"
@@ -369,7 +367,7 @@ read -r _o1 _o2 _o3 _rest <<<"${_order}"
 if [[ -z "${_o3:-}" || -n "${_rest:-}" ]] || ! (( _o1 < _o2 && _o2 < _o3 )); then
     A8_OK=0; fail "A8-step04-lookup" "lookup tiers missing, repeated or out of step-04 order (lines: ${_order})"
 fi
-[[ ${A8_OK} -eq 1 ]] && pass "A8-step04-lookup" "step3 locates the helper with step-04's ladder and DECONFLICT_HELPER lines"
+[[ ${A8_OK} -eq 1 ]] && pass "A8-step04-lookup" "step3 locates the helper in one lookup with step-04's ladder"
 
 # ===========================================================================
 # Part S: the real step3 bash against scratch repos.
