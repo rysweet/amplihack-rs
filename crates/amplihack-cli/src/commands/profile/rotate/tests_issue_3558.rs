@@ -1,7 +1,7 @@
 //! Issue #3558, the overflow decision alone: a plan login whose stored reset
 //! has passed is unknown, never capacity regained within `--overflow-wait`.
-//! Its reset is left out of the earliest plan reset, and the verdict names it
-//! for the cycle to read again when a per-token move waits on it.
+//! Its reset is left out of the earliest plan reset. Before a fallback,
+//! the cycle reads it again regardless of credit availability.
 //!
 //! Pure tests of `overflow::decide_overflow` on readings, windows and
 //! settings written here, at a fixed clock. They check the verdict's values.
@@ -216,21 +216,21 @@ fn a_reset_ahead_beyond_the_wait_lets_the_credit_move_go_ahead() {
 }
 
 #[test]
-fn with_the_credit_login_spend_blocked_the_decision_is_the_plan_rule_and_nothing_is_named() {
+fn with_credit_blocked_a_passed_reset_is_read_before_the_plan_decision() {
     let mut c = Case::issue(0, -4 * MINUTE);
     c.blocks.insert("credit".into(), spend_block());
     let v = c.verdict();
-    assert!(v.passed.is_empty());
+    assert_eq!(v.passed, vec![n("p6")]);
     assert_eq!(v.decision, c.plan_decision());
 }
 
 #[test]
-fn with_no_overflow_profile_the_decision_is_the_plan_rule_and_nothing_is_named() {
+fn without_overflow_a_passed_reset_is_read_before_the_plan_decision() {
     let mut c = Case::issue(0, -4 * MINUTE);
     c.overflow.clear();
     c.candidates.retain(|m| m.name != n("credit"));
     let v = c.verdict();
-    assert!(v.passed.is_empty());
+    assert_eq!(v.passed, vec![n("p6")]);
     assert_eq!(v.decision, c.plan_decision());
 }
 
@@ -284,14 +284,14 @@ fn on_a_blocked_credit_login_a_passed_reset_is_named_for_a_re_read() {
 }
 
 #[test]
-fn with_only_the_api_key_marked_nothing_is_named_and_the_decision_is_the_plan_rule() {
+fn with_only_the_api_key_a_passed_reset_is_read_before_the_plan_decision() {
     let mut c = Case::issue(0, -4 * MINUTE);
     c.candidates.retain(|m| m.name != n("credit"));
     c.candidates
         .push(Measured::new(n("console"), &Probed::platform()));
     c.overflow = vec![OverflowEntry::platform(n("console"))];
     let v = c.verdict();
-    assert!(v.passed.is_empty());
+    assert_eq!(v.passed, vec![n("p6")]);
     assert_eq!(v.decision, c.plan_decision());
 }
 

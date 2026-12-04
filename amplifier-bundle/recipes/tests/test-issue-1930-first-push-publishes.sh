@@ -24,7 +24,7 @@ REAL_GIT="$(command -v git)"
 export REAL_GIT TEST_TMP
 mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$TEST_TMP/bin" "$TEST_TMP/bundle/amplifier-bundle/tools"
 # Setup runs with the same small bundle as test-issue-1930-setup-does-not-push.sh.
-for name in workflow_worktree_sweep workflow_pr_branch workflow_caller_branch_alias workflow_alias_reuse; do
+for name in workflow_worktree_sweep workflow_worktree_deconflict workflow_pr_branch workflow_caller_branch_alias workflow_alias_reuse; do
     cp "$SOURCE/amplifier-bundle/tools/$name.sh" "$TEST_TMP/bundle/amplifier-bundle/tools/"
 done
 export PATH="$TEST_TMP/bin:$PATH"

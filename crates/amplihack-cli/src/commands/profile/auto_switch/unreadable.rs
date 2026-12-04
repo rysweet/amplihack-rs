@@ -24,6 +24,8 @@
 //! - Any other process is no evidence ([`Verdict::NotClaude`]). It is noted
 //!   only when its command line mentions `claude` or `amplihack`, which is
 //!   what the rule before #2820 counted, so the log names what changed.
+//!   Recognised profile readers and status-line commands are helpers and
+//!   protect no login.
 //!
 //! A profile name taken from an argument is only ever a lookup key: it is
 //! never used to build a path that is opened. The session-file check only
@@ -85,6 +87,9 @@ pub enum Verdict {
 /// line does not mention either: it is neither evidence nor worth a line.
 pub fn judge(dir: &Path, pid: u32, comm: &str, root: &Path) -> Option<Unreadable> {
     let argv = argv(dir);
+    if command_helper(comm, &argv) {
+        return None;
+    }
     let verdict = if claude_executable(comm, &argv) {
         let mut names = named_profiles(&argv, root);
         names.extend(session_file_profiles(pid, root));
@@ -115,6 +120,21 @@ pub fn claude_executable(comm: &str, argv: &[String]) -> bool {
     procfs::is_claude(comm, argv)
         || amplihack(comm)
         || argv.first().is_some_and(|a| amplihack(base(a)))
+}
+
+/// Profile readers and status-line updates do not use a login as a session.
+/// An incomplete or unfamiliar command remains subject to the session checks.
+pub(super) fn command_helper(comm: &str, argv: &[String]) -> bool {
+    let Some(program) = argv.first().map(|a| base(a)) else {
+        return false;
+    };
+    if program != "amplihack" && comm != "amplihack" {
+        return false;
+    }
+    argv.get(1).is_some_and(|a| a == "profile")
+        && argv
+            .get(2)
+            .is_some_and(|a| matches!(a.as_str(), "usage" | "statusline" | "list" | "show"))
 }
 
 /// The arguments in `/proc/<pid>/cmdline`, lossily decoded. Empty when it

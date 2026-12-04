@@ -231,7 +231,7 @@ echo "workflow_fetch_origin.sh"
 FETCHER="${REPO_ROOT}/amplifier-bundle/tools/workflow_fetch_origin.sh"
 NO_REMOTE="$WORK/no-remote"
 new_repo "$NO_REMOTE"
-out="$(cd "$NO_REMOTE" && bash "$FETCHER" 2>&1)"; rc=$?
+out="$(cd "$NO_REMOTE" && bash "$FETCHER" main 2>&1)"; rc=$?
 check F1 "a fetch that keeps failing retries three times and still exits 0" \
     bash -c '[[ "$1" = 0 ]] && [[ "$2" = *"retrying (2/3)"* ]] && [[ "$2" = *"after 3 attempts"* ]]' _ "$rc" "$out"
 git clone -q "$MAIN" "$WORK/cloned"
@@ -334,6 +334,7 @@ new_origin_repo() {
     git clone -q "$1.git" "$1" 2>/dev/null
     echo base > "$1/file.txt"; git -C "$1" add file.txt; git -C "$1" commit -q -m base
     git -C "$1" push -q origin main 2>/dev/null; git -C "$1" push -q origin main:feat/from-pr 2>/dev/null
+    git -C "$1" push -q origin main:refs/pull/342/head 2>/dev/null
     git -C "$1" remote set-head origin main
 }
 run_step04() {  # run_step04 <repo> [pr_number]; sets out, err, rc

@@ -25,6 +25,9 @@ use super::{Decision, Reading};
 use crate::commands::profile::name::ProfileName;
 use std::collections::BTreeMap;
 
+#[path = "target_msg_credit.rs"]
+mod credit;
+
 /// The ALERT key kind of the no-target line when no login has capacity.
 pub const KEY_NO_CAPACITY: &str = NO_CAPACITY;
 /// The key kind of the no-target line in its `no capacity known` wording.
@@ -35,6 +38,8 @@ pub const KEY_HELD: &str = "no-capacity/held";
 pub const KEY_UNCONFIRMED: &str = "no-capacity/unconfirmed";
 /// The key kind of the line for a marked overflow held by plan logins.
 pub const KEY_OVERFLOW_HELD: &str = "no-capacity/overflow-held";
+/// The key kind of the no-target line with a session on a credit login (#3601).
+pub const KEY_CREDIT_SESSION: &str = "no-capacity/credit-session";
 
 /// A time no calendar can show.
 const NO_TIME: &str = "an unknown time";
@@ -211,7 +216,10 @@ pub fn summary(live: &str, reading: &Reading, seen: &Seen) -> (&'static str, Str
 /// The line of a cycle that ends on [`super::Decision::Alert`]: the
 /// excluded live login, the plan logins that kept work off the API key and
 /// the blocked API key as before; then a stay note when the live login has
-/// room and a reason not to move; else the no-target line.
+/// room and a reason not to move; else the no-target line. Issue #3601: a
+/// session on a credit login adds [`credit::suffix`] to the hold and
+/// platform-blocked lines, and [`credit::session_alert`] replaces the
+/// no-target line.
 pub fn alert_line(
     snap: &Snap,
     tag: Option<Tag>,
@@ -236,7 +244,7 @@ pub fn alert_line(
     }
     let name = live_name(&snap.live).map_or("-", ProfileName::as_str);
     // Issue #3538: the hold lines name the logins a stored reading counted full.
-    let full = msg::counted_full(seen.extra.full.keys());
+    let full = msg::counted_full(seen.extra.full.keys()) + &credit::suffix(snap);
     if !key_held.is_empty() {
         return other("key-held", msg::alert_key_held(name, key_held) + &full);
     }
@@ -256,7 +264,10 @@ pub fn alert_line(
         && tag == Some(Tag::On)
         && snap.platform_live()
     {
-        return other("platform-blocked", msg::alert_platform_stuck(&reason(), n));
+        return other(
+            "platform-blocked",
+            msg::alert_platform_stuck(&reason(), n) + &full,
+        );
     }
     if let Some(why) = &seen.why
         && let Some(text) = stay_note(why, s)
@@ -272,6 +283,9 @@ pub fn alert_line(
             text,
             stay: true,
         };
+    }
+    if let Some(line) = credit::session_alert(snap, name, seen) {
+        return line;
     }
     let (key_kind, text) = summary(name, live, seen);
     Line {
@@ -324,7 +338,9 @@ pub fn annotate(seen: &Seen, name: &ProfileName, shown: &mut Shown) {
 /// high-use evidence. Issue
 /// #2820: a move off a live login with a standing block onto a target
 /// accepted without a fresh reading ends with the [`unconfirmed`] suffix
-/// and which block the live login has and until when.
+/// and which block the live login has and until when. Issue #3601: a
+/// fallback onto a plan login at or above `--session-at` adds
+/// [`credit::fallback`].
 pub fn swap_line(
     seen: &Seen,
     from: &ProfileName,
@@ -332,8 +348,11 @@ pub fn swap_line(
     live: &Shown,
     target: Shown,
     reason: super::Reason,
+    (snap, settings): (&Snap, &Settings),
 ) -> String {
+    let credit = credit::fallback((seen, snap, settings), to, target.session, reason);
     let mut line = msg::swap(from, to, live, &swap_target(seen, to, target), reason);
+    line.push_str(&credit);
     if let Some(evidence) = &seen.failed_probe_use {
         line.push_str(&format!("; {evidence}"));
     }

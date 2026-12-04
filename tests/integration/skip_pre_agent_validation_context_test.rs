@@ -1,20 +1,5 @@
-//! Integration tests for issue #453 — skip_pre_agent_validation context variable.
-//!
-//! These tests are written FIRST (TDD red). They MUST fail until the implementation
-//! lands in the recipe YAML files:
-//!
-//!   * `smart-orchestrator.yaml` declares `skip_pre_agent_validation: "true"` in context
-//!   * `default-workflow.yaml` declares `skip_pre_agent_validation: "true"` in context
-//!   * `smart-execute-routing.yaml` forwards the variable in all context blocks that
-//!     already forward `worktree_setup` / `allow_no_op`
-//!   * `workflow-prep.yaml` step-01 contains a defensive guard that only runs
-//!     pre-agent validation when `SKIP_PRE_AGENT_VALIDATION` is `"false"`
-//!
-//! Test strategy (mirrors `existing_branch_context_test.rs`):
-//!   * Parse recipe YAML with `serde_yaml` to inspect `context:` maps and step bodies.
-//!   * Assert presence of the variable, correct default value, proper forwarding,
-//!     and guard strings in bash command bodies.
-//!   * No subprocess execution needed — all tests are structural/contract tests.
+//! Context propagation and workspace diagnostics for optional validation.
+//! Shell fixtures exercise preparation against a temporary bare remote.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -286,52 +271,33 @@ fn workflow_prep_step01_guard_uses_opt_in_pattern() {
     );
 }
 
-#[test]
-fn workflow_prep_step01_guard_appears_after_git_operations() {
-    // The guard must NOT wrap the existing git operations (status, fetch, branch).
-    // It must appear AFTER them, as a separate conditional block for future
-    // validation commands.
-    let recipe = load_recipe(&workflow_prep_yaml());
-    let body = extract_step_body(&recipe, "step-01-prepare-workspace");
-
-    // Find positions of key elements
-    let git_fetch_pos = body.find("git fetch");
-    let guard_pos = body.find("SKIP_PRE_AGENT_VALIDATION");
-
+fn run_preparation_diagnostics(skip_validation: &str) {
+    let output = std::process::Command::new("bash")
+        .arg(
+            workspace_root()
+                .join("amplifier-bundle/recipes/tests/test-workspace-preparation-diagnostics.sh"),
+        )
+        .arg(skip_validation)
+        .env_remove("AMPLIHACK_HOME")
+        .env_remove("CODEX_HOME")
+        .output()
+        .expect("run workspace diagnostics fixture");
     assert!(
-        git_fetch_pos.is_some(),
-        "step-01 must still contain 'git fetch' (existing git operations preserved)"
-    );
-    assert!(
-        guard_pos.is_some(),
-        "step-01 must contain SKIP_PRE_AGENT_VALIDATION guard"
-    );
-    assert!(
-        git_fetch_pos.unwrap() < guard_pos.unwrap(),
-        "SKIP_PRE_AGENT_VALIDATION guard must appear AFTER git fetch, not before. \
-         git fetch at byte {}, guard at byte {}. \
-         The guard must not wrap existing git operations.",
-        git_fetch_pos.unwrap(),
-        guard_pos.unwrap()
+        output.status.success(),
+        "workspace diagnostics failed; stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
     );
 }
 
 #[test]
-fn workflow_prep_step01_preserves_existing_git_operations() {
-    // Verify the implementation didn't accidentally remove or wrap
-    // the existing git status/fetch/branch operations.
-    let recipe = load_recipe(&workflow_prep_yaml());
-    let body = extract_step_body(&recipe, "step-01-prepare-workspace");
+fn workflow_prep_step01_keeps_diagnostics_with_validation_enabled() {
+    run_preparation_diagnostics("false");
+}
 
-    let required_commands = ["git status", "git fetch", "git branch --show-current"];
-    for cmd in &required_commands {
-        assert!(
-            body.contains(cmd),
-            "step-01-prepare-workspace must still contain '{cmd}' — \
-             existing git operations must not be removed or wrapped in conditionals. \
-             Command body:\n{body}"
-        );
-    }
+#[test]
+fn workflow_prep_step01_keeps_diagnostics_with_validation_disabled() {
+    run_preparation_diagnostics("true");
 }
 
 // ===========================================================================

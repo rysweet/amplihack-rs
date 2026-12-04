@@ -276,13 +276,16 @@ fn helper(armed: bool) {
         environ_has(pid, &[&home_entry(&f.home)]),
         "the pid file names this fixture's rotator"
     );
-    // `watch` writes its gate record after it has armed, naming itself.
+    // The gate is written before the lifetime pipe is armed. A recorded
+    // watch cycle establishes that arming has finished; the descriptor
+    // assertion below still detects an actual failure to arm.
     let gate = f.rotate_dir().join("gate.json");
-    wait_event(&f.rotate_dir(), &pidfd, "the gate record", || {
+    wait_event(&f.rotate_dir(), &pidfd, "the first watch cycle", || {
         fs::read(&gate)
             .ok()
             .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
             .is_some_and(|v| v["pid"].as_i64() == Some(i64::from(pid)))
+            && f.ledger().is_some_and(|l| !l["last_cycle"].is_null())
     });
     let mut out = std::io::stdout().lock();
     writeln!(out, "WATCHER {pid}").unwrap();

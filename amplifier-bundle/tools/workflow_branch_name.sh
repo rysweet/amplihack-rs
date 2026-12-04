@@ -25,6 +25,11 @@
 #   3   the named branch is checked out in a worktree that is neither REPO nor
 #       <base>/<branch>: another session owns it; refuse, never share it
 #
+# When the name is in neither local ref and the one-name lookup on origin
+# (`git ls-remote --heads origin refs/heads/<ref>`) fails, the helper prints a
+# WARNING with the sanitised cause and exits 10 from local state. The step
+# continues, and the warning stays in its log.
+#
 # Rules:
 #   * Only these directive forms count, case-insensitive, at the start of a line:
 #       Branch: <ref>          Branch name: <ref>        Branch ref: <ref>
@@ -125,6 +130,16 @@ decide() {
   printf '%s' "$ref"
   git -C "$repo" rev-parse --verify --quiet "refs/heads/$ref" >/dev/null 2>&1 && exit 0
   git -C "$repo" rev-parse --verify --quiet "refs/remotes/origin/$ref" >/dev/null 2>&1 && exit 0
+  # With no origin configured there is no remote copy to find.
+  git -C "$repo" remote get-url origin >/dev/null 2>&1 || exit 10
+  local remote_status=0 remote_err
+  remote_err="$(git -C "$repo" ls-remote --exit-code --heads origin "refs/heads/$ref" 2>&1 >/dev/null)" || remote_status=$?
+  case "$remote_status" in
+    0) exit 0 ;;
+    2) exit 10 ;;
+  esac
+  remote_err="$(printf '%s' "$remote_err" | sed -E -e 's#([A-Za-z][A-Za-z0-9+.-]*://)[^@/[:space:]]+@#\1REDACTED@#g' -e 's#(gh[pousr]_|github_pat_)[A-Za-z0-9_]+#REDACTED_TOKEN#g' | LC_ALL=C tr -d '\000-\010\013-\037\177' | tr '\n' ' ' | cut -c 1-500)"
+  echo "WARNING: cannot tell whether branch '$ref' exists on origin: git ls-remote exited $remote_status (${remote_err:-no output}). Continuing with local branch state; check access to origin if the branch exists there (issue #3598)." >&2
   exit 10
 }
 

@@ -1,0 +1,32 @@
+name: claude-profile-rotate-reset-and-session
+description: >
+  Native rotation scenarios use private login fixtures, stand-in readings
+  and process tables. A passed-reset plan login recovers capacity with
+  occupied or absent credit. Failed rereads leave capacity unknown. Genuine
+  sessions exclude credit throughout observation and swap revalidation;
+  recognised probes and profile command helpers leave credit available.
+  With no usable credit, a blocked live login can still move to a plan
+  login at or above the session threshold. Assertions check reread calls,
+  login exchanges and the ledger. CI runs these fixtures with the CLI
+  crate's native tests; this scenario runs only in CI.
+version: "1.0"
+agents:
+  - name: cli-agent
+    type: cli
+steps:
+  - name: exercise-reset-recovery-and-session-eligibility
+    agent: cli-agent
+    action: execute_command
+    target: >-
+      env -u AMPLIHACK_HOME -u CODEX_HOME
+      cargo test --locked -p amplihack-cli --lib tests_issue_3601 -- --test-threads=1
+  - name: exercise-reset-recovery-with-absent-or-blocked-credit
+    agent: cli-agent
+    action: execute_command
+    target: >-
+      env -u AMPLIHACK_HOME -u CODEX_HOME
+      cargo test --locked -p amplihack-cli --lib tests_issue_3558_cycle -- --test-threads=1
+assertions: []
+metadata:
+  tags: [cli, rotation, regression]
+  priority: high
