@@ -149,9 +149,9 @@ name_is_free() {
 }
 
 # origin_has_branch <branch> -> 0 when origin has a branch of that name, asked
-# for that one name only (#3598). 1 when it has none or no origin is
-# configured. 2 when the lookup fails: the failure is logged with its cause
-# and the caller goes on with local state.
+# for that one name only (the one-name lookup came from issue #3598). 1 when
+# it has none or no origin is configured. 2 when the lookup fails: the failure
+# is logged with its cause and the caller goes on with local state.
 origin_has_branch() {
   local branch="$1"
   git remote get-url origin >/dev/null 2>&1 || return 1

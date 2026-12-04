@@ -369,9 +369,10 @@ The derived name is the same for every part of an issue. When setup is about
 to create the branch and `origin` already has a branch of that name, for
 example the merged branch of an earlier part, setup creates
 `<name>-<suffix>` from the base instead. The new branch has no upstream until
-its first push, and the branch on `origin` is left as it is. The step's JSON
-has the chosen name in `branch_name` and the derived one in
-`derived_branch_name`. To continue the branch on `origin` instead, pass
+its first push, and the branch on `origin` is left as it is. The JSON of the
+`workflow-worktree` setup step has the chosen name in `branch_name` and the
+derived one in `derived_branch_name`. The `consensus-issue-worktree` setup step
+returns only `branch_name`. To continue the branch on `origin` instead, pass
 `existing_branch=<name>`. The rules are in
 [`workflow_worktree_deconflict.md`](../../amplifier-bundle/tools/workflow_worktree_deconflict.md).
 
