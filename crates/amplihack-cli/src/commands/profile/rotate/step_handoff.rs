@@ -37,7 +37,7 @@ use super::super::log::{Sink, msg};
 use super::credit::{credit_logins, is_live};
 use super::{ALREADY_PASSED, apply, bounded};
 use crate::commands::profile::auto_switch::kit::{
-    ensure_private_dir, read_bounded_nofollow, write_private_atomic,
+    ensure_private_dir, exists, read_bounded_nofollow, write_private_atomic,
 };
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_cmd::home_dir;
@@ -245,4 +245,25 @@ fn kind_of(word: &str) -> Option<LimitKind> {
         "credits" => LimitKind::Credits,
         _ => return None,
     })
+}
+
+/// Issue #3627: the block for a spend-limit answer to the rotator's own
+/// entry call on `login`. With a ledger it is written as a step's block is
+/// ([`super::note_limit_block`]). Before the rotator's first ledger exists
+/// it is handed on, and the next cycle applies it under the lock, so the
+/// answer is never lost on a first cycle.
+pub(in super::super) fn entry_block(
+    rs: &RotateState,
+    login: &ProfileName,
+    at: i64,
+    reset: Option<i64>,
+) {
+    let kind = LimitKind::Spend;
+    if exists(&rs.ledger) {
+        return super::note_limit_block(&rs.root, login, at, reset, kind);
+    }
+    let until = super::resolved_until(reset, at, kind).map(|u| bounded(at, u, kind));
+    if let Some(Ok(until)) = until {
+        hand_on(rs, login, at, until, kind);
+    }
 }

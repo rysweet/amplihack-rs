@@ -18,7 +18,8 @@
 //!   login is out (`reason=overflow-in`, `last_cycle.overflow = "in"`),
 //!   stays on it (`"on"`), and moves off as soon as a plan login has
 //!   capacity (`reason=overflow-out`, `"out"`).
-//! - A spend-limit reading on an overflow profile stores one block in
+//! - A spend-limit reading on a credit login writes no block (issue #3627).
+//!   A spend-limit answer to the call before a move onto it stores one block in
 //!   `overflow_blocked` with `reason: "spend_limit"` and writes one log line
 //!   containing `ALERT` and `spend limit`; Claude's own text is never logged.
 //! - With no plan reset known, nothing moves onto overflow unless
@@ -411,7 +412,10 @@ fn unmarking_mid_run_takes_effect_next_cycle() {
 }
 
 #[test]
-fn a_spend_limit_on_overflow_blocks_once_and_alerts_once() {
+fn a_spend_reading_on_the_live_credit_login_writes_no_block() {
+    // Issue #3627: the probe cannot see a member's individual spend limit,
+    // so a credit login is blocked only by a declined call, never by its
+    // reading.
     let f = Fixture::new();
     all_plan_logins_out(&f);
     f.ok(&["profile", "rotate"]);
@@ -422,23 +426,35 @@ fn a_spend_limit_on_overflow_blocks_once_and_alerts_once() {
         f.ok(&["profile", "rotate"]);
     }
     let ledger = f.ledger().unwrap();
-    let block = &ledger["overflow_blocked"]["extra"];
-    assert_eq!(block["reason"], "spend_limit", "{ledger}");
-    let (at, until) = (
-        block["at"].as_i64().unwrap(),
-        block["until"].as_i64().unwrap(),
-    );
-    assert!(until > at, "{ledger}");
+    assert!(ledger.get("overflow_blocked").is_none(), "{ledger}");
+    assert_eq!(ino(&f.home_login()), Some(f.extra_ino));
     let log = f.log();
-    let alerts = log
-        .lines()
-        .filter(|l| l.contains("ALERT") && l.contains("spend limit"))
-        .count();
-    assert_eq!(alerts, 1, "{log}");
     assert!(
         !log.contains("You've hit"),
         "Claude's text is never logged: {log}"
     );
+}
+
+#[test]
+fn a_spend_limit_answer_to_the_entry_call_keeps_the_rotator_off_a_candidate() {
+    // Issue #3627: the fake `claude` answers the entry call on `extra` with
+    // the spend-limit text. The first cycle has no ledger yet, so the block
+    // is handed on and the next cycle applies it.
+    let f = Fixture::new();
+    all_plan_logins_out(&f);
+    spend_limited(&f, "extra");
+    for _ in 0..2 {
+        let out = f.ok(&["profile", "rotate"]);
+        assert!(!stdout(&out).contains("swap "), "{}", stdout(&out));
+    }
+    assert_eq!(ino(&f.home_login()), Some(f.live_ino));
+    let ledger = f.ledger().unwrap();
+    assert_eq!(
+        ledger["overflow_blocked"]["extra"]["reason"], "spend_limit",
+        "{ledger}"
+    );
+    let block = &ledger["overflow_blocked"]["extra"];
+    assert!(block["until"].as_i64().unwrap() > block["at"].as_i64().unwrap());
 
     // list shows the block; clear lifts it.
     let s = stdout(&f.ok(&["profile", "overflow", "list"]));
@@ -446,20 +462,6 @@ fn a_spend_limit_on_overflow_blocks_once_and_alerts_once() {
     f.ok(&["profile", "overflow", "clear", "extra"]);
     let ledger = f.ledger().unwrap();
     assert!(ledger.get("overflow_blocked").is_none(), "{ledger}");
-}
-
-#[test]
-fn a_spend_limit_on_a_candidate_keeps_the_rotator_off_it() {
-    let f = Fixture::new();
-    all_plan_logins_out(&f);
-    spend_limited(&f, "extra");
-    let out = f.ok(&["profile", "rotate"]);
-    assert!(!stdout(&out).contains("swap "), "{}", stdout(&out));
-    assert_eq!(ino(&f.home_login()), Some(f.live_ino));
-    assert_eq!(
-        f.ledger().unwrap()["overflow_blocked"]["extra"]["reason"],
-        "spend_limit"
-    );
 }
 
 // --- Display ---------------------------------------------------------------

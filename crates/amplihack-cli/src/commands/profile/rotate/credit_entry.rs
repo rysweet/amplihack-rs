@@ -12,7 +12,7 @@
 //! the same readings, with the freshness gate. Each login is called at most
 //! once in a cycle, so this ends at an accepted login, a move to a plan
 //! login, or no move. A call that answers with a spend limit also writes
-//! the step's block on that login (`step_block::note_limit_block`), which
+//! the step's block on that login (`step_block::handoff::entry_block`), which
 //! stands until a later call on it is accepted (`call_check::for_cycle`).
 //!
 //! When to move, and which login is next, are decided as before. A login
@@ -27,11 +27,10 @@ use super::super::decide::Decision;
 use super::super::fresh::{self, Reread};
 use super::super::log::Sink;
 use super::super::observe::{Measurement, Snap, decide_with};
-use super::super::step_block::{credit::is_credit_login, note_limit_block};
+use super::super::step_block::{credit::is_credit_login, handoff};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_cmd::CallAnswer;
-use crate::commands::recipe::run::limit_patterns::LimitKind;
 
 /// The credit login `m` moves to, when it has no accepted call this cycle.
 fn unchecked<'a>(ctx: &Ctx, m: &'a Measurement) -> Option<&'a ProfileName> {
@@ -64,7 +63,7 @@ pub(in crate::commands::profile::rotate) fn check(
         }
         out.emit(t, &not_entered(&to, answer));
         if let CallAnswer::SpendLimit { reset } = answer {
-            note_limit_block(ctx.store.root(), &to, t, reset, LimitKind::Spend);
+            handoff::entry_block(&ctx.rs, &to, t, reset);
         }
         let Some((probe, probes)) = m.probed.clone() else {
             m.decision = Decision::Stay;
