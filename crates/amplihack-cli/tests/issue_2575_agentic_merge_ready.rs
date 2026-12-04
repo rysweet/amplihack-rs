@@ -529,6 +529,24 @@ fn the_all_check_fallback_refuses_a_failing_or_unreadable_commit_status() {
 }
 
 #[test]
+fn the_all_check_fallback_refuses_a_cancelled_check_run() {
+    // A cancelled check did not pass, so the fallback does not merge on it.
+    let Some(fx) = Fx::new() else { return };
+    fx.set("required", "none");
+    fx.set(
+        "check_runs",
+        r#"{"check_runs":[{"name":"build","status":"completed","conclusion":"success"},{"name":"test","status":"completed","conclusion":"cancelled"}]}"#,
+    );
+    let out = fx.merge_tool(PR, SHA_A);
+    assert_eq!(out.status.code(), Some(3), "{}", show(&out));
+    assert_eq!(
+        last_json(&out, "result")["result"],
+        json!("checks-not-green")
+    );
+    assert_no_merge_attempt(&fx);
+}
+
+#[test]
 fn the_pr_rollup_resolves_check_runs_with_a_shared_name_and_different_results() {
     let Some(fx) = Fx::new() else { return };
     fx.set("required", "none");

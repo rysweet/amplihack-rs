@@ -95,6 +95,8 @@ _autodrive_merge_pr() {
   ' "$GH_READ_BODY"
 }
 
+# A cancelled check run is failing, as in the workflow-run and expected-check
+# reads: it did not pass, so it does not let the merge through.
 # Only the fallback to all checks can use REST. GitHub answers which checks
 # are required in the context of the PR through the required-check query.
 _autodrive_merge_all_checks() {
@@ -107,8 +109,8 @@ _autodrive_merge_all_checks() {
   ' '
     .check_runs[] | {name, check_run:true, bucket:(
       if .status != "completed" then "pending"
-      elif .conclusion | . == "failure" or . == "timed_out" or . == "action_required" then "fail"
-      elif .conclusion | . == "success" or . == "skipped" or . == "neutral" or . == "cancelled" then "settled"
+      elif .conclusion | . == "failure" or . == "timed_out" or . == "action_required" or . == "cancelled" then "fail"
+      elif .conclusion | . == "success" or . == "skipped" or . == "neutral" then "settled"
       else "pending" end)}
   ' > "$rows" || return $?
   gh_rest_pages "$commit/status" "$cache" '
