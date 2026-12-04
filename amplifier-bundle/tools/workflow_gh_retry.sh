@@ -721,6 +721,8 @@ _gh_rest_entry() {
 # The caller creates cache_dir in the run's private state folder, on the same
 # filesystem as GH_READ_DIR. An empty cache_dir reads live without keeping the
 # answer. Set GH_REST_HOST when the repository has an explicit API hostname.
+# The request names the host only when it differs from the one gh uses by
+# default, so a github.com read is the same request as before.
 # Read a validated 200 or reuse the same entry on a 304. Snapshot the old
 # entry before the request so a concurrent writer cannot pair its ETag with
 # a different body. Publish the replacement with an atomic rename.
@@ -736,7 +738,9 @@ gh_rest_get() {
   GH_READ_ERROR=""
   GH_REST_LINK=""
   GH_REST_KEPT=false
-  if [ -n "${GH_REST_HOST:-}" ]; then args+=(--hostname "$GH_REST_HOST"); fi
+  if [ -n "${GH_REST_HOST:-}" ] && [ "$GH_REST_HOST" != "${GH_HOST:-github.com}" ]; then
+    args+=(--hostname "$GH_REST_HOST")
+  fi
   if [ -n "$cache" ]; then entry="$(_gh_rest_entry "$endpoint" "$cache" "$scope")" || return 1; fi
   if [ -n "$entry" ] && [ -f "$entry" ] && [ ! -L "$entry" ] && cp -- "$entry" "$snapshot"; then
     if [ -z "${GH_READ_DEFERRED_ERROR:-}" ] && kept="$(jq -er '

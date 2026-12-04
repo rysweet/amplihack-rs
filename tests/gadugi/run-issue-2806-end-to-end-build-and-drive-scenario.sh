@@ -22,7 +22,9 @@
 #           records every call in $WORK/gh-calls,
 #           and exits 96 on anything else, GraphQL included (recorded in
 #           $WORK/gh-unexpected). The pull request's checks start pending.
-#           They settle after the drive's first wait reads them again.
+#           They settle at the drive's first unchanged (304) read of the
+#           pending checks. The build reads the same pull request and checks,
+#           so the build's reads leave them pending.
 #   claude  answers the prompt. In part 1 it writes one fixed answer whatever
 #           step asked: one line holding one JSON object, the union of the keys
 #           the steps on that path parse, with values that steer one legitimate
@@ -425,6 +427,17 @@ pr_json() {
       headRepository:{name:"qa-repo",id:"qa-repo-id"},
       author:{login:"qa-owner"},labels:[],comments:[],reviews:[]}'
 }
+# rest_pr: the same pull request as pr_json, in the shape of GitHub's REST
+# pull request record, for the conditional REST reads (#3618).
+rest_pr() {
+  pr_json | jq -c '{number, html_url:.url, title, body,
+    state:(if .state == "OPEN" then "open" else "closed" end),
+    merged:(.state == "MERGED"), merged_at:.mergedAt, draft:.isDraft,
+    created_at:(.createdAt // "2026-11-20T00:00:00Z"), user:{login:.author.login},
+    mergeable:(.mergeable == "MERGEABLE"), mergeable_state:(.mergeStateStatus | ascii_downcase),
+    head:{ref:.headRefName, sha:.headRefOid, repo:{full_name:"qa-owner/qa-repo"}},
+    base:{ref:.baseRefName, sha:.baseRefOid, repo:{full_name:"qa-owner/qa-repo"}}}'
+}
 
 case "${1-} ${2-}" in
   "auth status") echo "Logged in to github.com as qa-owner"; exit 0 ;;
@@ -455,7 +468,7 @@ case "${1-} ${2-}" in
   # repository created on GitHub today, so the drive settles on squash and
   # records the merge this scenario has always recorded.
   "api repos/{owner}/{repo}"|"api repos/qa-owner/qa-repo")
-    emit '{"allow_merge_commit":true,"allow_squash_merge":true,"allow_rebase_merge":true}' "$@"
+    emit '{"full_name":"qa-owner/qa-repo","html_url":"https://github.com/qa-owner/qa-repo","default_branch":"main","allow_merge_commit":true,"allow_squash_merge":true,"allow_rebase_merge":true}' "$@"
     exit 0 ;;
   # The goal loop's reading (#3129) names the repository from the PR URL and
   # asks whether the base requires strict status checks: no ruleset, and no
@@ -466,10 +479,23 @@ case "${1-} ${2-}" in
     echo "gh: Branch not protected (HTTP 404)" >&2; exit 1 ;;
   "api repos/qa-owner/qa-repo/pulls/42")
     [ "$include" = true ] || exit 96
-    pr="$(pr_json)"
-    snapshot="$(jq -c '{head:{sha:.headRefOid},base:{ref:.baseRefName,sha:.baseRefOid}}' <<< "$pr")"
-    : > "$state/wait-read-head"
+    snapshot="$(rest_pr)"
     conditional "\"$(printf '%s' "$snapshot" | git hash-object --stdin)\"" "$snapshot"
+    exit $? ;;
+  "api repos/qa-owner/qa-repo/pulls/42/reviews?"*)
+    [ "$include" = true ] || exit 96
+    conditional '"no-reviews"' '[]'
+    exit $? ;;
+  # The build reads the open pull requests, and the branch follow reads the
+  # closed ones, through the conditional REST list (#3618).
+  "api repos/qa-owner/qa-repo/pulls?state="*)
+    [ "$include" = true ] || exit 96
+    list='[]'
+    case "$2" in
+      *state=closed*) [ ! -e "$state/merged" ] || list="[$(rest_pr)]" ;;
+      *) [ ! -e "$state/pr-created" ] || list="[$(rest_pr)]" ;;
+    esac
+    conditional "\"$(printf '%s' "$list" | git hash-object --stdin)\"" "$list"
     exit $? ;;
   "api repos/qa-owner/qa-repo/commits/"*"/check-runs?"*)
     if [ "$(cat "$state/checks")" = SUCCESS ]; then
@@ -478,8 +504,8 @@ case "${1-} ${2-}" in
     fi
     conditional '"pending"' '{"check_runs":[{"name":"ci","status":"in_progress","conclusion":null}]}'
     rc=$?
-    if [ -e "$state/wait-read-head" ]; then
-      if [ "$rc" -eq 1 ]; then : > "$state/wait-reused-pending"; fi
+    if [ "${QA_RUN_LABEL:-}" = drive ] && [ "$rc" -eq 1 ]; then
+      : > "$state/wait-reused-pending"
       printf 'SUCCESS\n' > "$state/checks"
     fi
     exit "$rc" ;;
