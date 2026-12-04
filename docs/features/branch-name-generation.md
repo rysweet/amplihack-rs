@@ -363,6 +363,18 @@ runs that would collide are separated by `tools/workflow_worktree_deconflict.sh`
 (issues #829/#840), and an issue already claimed by an open PR stops the second run
 (`tools/workflow_issue_claim_check.sh`, issue #1361).
 
+### A later part of an issue gets a name with a suffix
+
+The derived name is the same for every part of an issue. When setup is about
+to create the branch and `origin` already has a branch of that name, for
+example the merged branch of an earlier part, setup creates
+`<name>-<suffix>` from the base instead. The new branch has no upstream until
+its first push, and the branch on `origin` is left as it is. The step's JSON
+has the chosen name in `branch_name` and the derived one in
+`derived_branch_name`. To continue the branch on `origin` instead, pass
+`existing_branch=<name>`. The rules are in
+[`workflow_worktree_deconflict.md`](../../amplifier-bundle/tools/workflow_worktree_deconflict.md).
+
 ### The run stops with "cannot set up an alias worktree"
 
 The branch the task named is checked out in the directory passed to `-w`, and the

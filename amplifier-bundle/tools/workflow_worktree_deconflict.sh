@@ -25,6 +25,11 @@
 #   base does not resolve, a count is non-numeric) it renames too. Without
 #   --base the behaviour is exactly the pre-#1565 behaviour.
 #
+#   With --base, a candidate that has no local branch is a branch the caller
+#   creates new from the base. origin is asked for that one name, and when
+#   origin has it this run's branch is renamed too, so a new branch never
+#   shares its name with a branch already on origin (issue #3592).
+#
 # CONTRACT
 #   workflow_worktree_deconflict.sh resolve [--base <base_ref>] <candidate_branch> <intended_worktree_path> [repo_path]
 #     --base : optional, and only accepted as the FIRST argument after resolve.
@@ -37,6 +42,13 @@
 #              without finding a free name. A failed one-name lookup on
 #              origin is logged as a WARNING with the sanitised cause, and
 #              the candidate is judged from local state.
+#
+#   workflow_worktree_deconflict.sh free <candidate_branch> [repo_path]
+#     stdout : exactly one line: the candidate when no local branch, no
+#              worktree and no branch on origin has that name, else a fresh
+#              free name. For a caller about to create a branch (#3592).
+#     exit 0 : a free name was printed. exit 1 : bad arguments, repo_path is
+#              not a git repository, or no free name was found.
 #
 # NON-DESTRUCTIVE INVARIANT (hard): this helper reads local and remote Git state. It
 #   performs no branch deletion, no worktree removal, no hard reset, no forced
@@ -65,6 +77,7 @@ log() { printf '%s\n' "$*" >&2; }
 
 usage() {
   log "usage: workflow_worktree_deconflict.sh resolve [--base <base_ref>] <candidate_branch> <intended_worktree_path> [repo_path]"
+  log "       workflow_worktree_deconflict.sh free <candidate_branch> [repo_path]"
 }
 
 # normalize_path <path>
@@ -130,17 +143,68 @@ name_is_free() {
   if branch_is_checked_out_anywhere "$branch"; then
     return 1
   fi
-  # With no origin configured there is no remote copy to find.
-  git remote get-url origin >/dev/null 2>&1 || return 0
+  local on_origin=0
+  origin_has_branch "$branch" || on_origin=$?
+  [ "$on_origin" -ne 0 ]
+}
+
+# origin_has_branch <branch> -> 0 when origin has a branch of that name, asked
+# for that one name only (#3598). 1 when it has none or no origin is
+# configured. 2 when the lookup fails: the failure is logged with its cause
+# and the caller goes on with local state.
+origin_has_branch() {
+  local branch="$1"
+  git remote get-url origin >/dev/null 2>&1 || return 1
   local remote_status=0 remote_err
   remote_err="$(git ls-remote --exit-code --heads origin "refs/heads/$branch" 2>&1 >/dev/null)" || remote_status=$?
   case "$remote_status" in
-    0) return 1 ;;
-    2) return 0 ;;
+    0) return 0 ;;
+    2) return 1 ;;
   esac
   remote_err="$(printf '%s' "$remote_err" | sed -E -e 's#([A-Za-z][A-Za-z0-9+.-]*://)[^@/[:space:]]+@#\1REDACTED@#g' -e 's#(gh[pousr]_|github_pat_)[A-Za-z0-9_]+#REDACTED_TOKEN#g' | LC_ALL=C tr -d '\000-\010\013-\037\177' | tr '\n' ' ' | cut -c 1-500)"
   log "WARNING: cannot tell whether branch '${branch}' exists on origin: git ls-remote exited ${remote_status} (${remote_err:-no output}). Continuing with local branch state (issue #3598)."
-  return 0
+  return 2
+}
+
+# free_on_origin <candidate> -> print the candidate when origin has no branch
+# of that name, else a fresh free name, with a NOTICE that says which (#3592).
+free_on_origin() {
+  local candidate="$1" new on_origin=0
+  origin_has_branch "$candidate" || on_origin=$?
+  # A failed lookup leaves local state to decide: the remote-tracking ref.
+  if [ "$on_origin" -eq 2 ] && git show-ref --verify --quiet "refs/remotes/origin/${candidate}"; then
+    on_origin=0
+  fi
+  if [ "$on_origin" -ne 0 ]; then
+    printf '%s\n' "$candidate"
+    return 0
+  fi
+  new="$(fresh_name "$candidate")" || return 1
+  log "NOTICE: origin already has a branch named '${candidate}'; the new branch is '${new}' and '${candidate}' on origin is left as it is. To continue that branch, re-run with existing_branch=${candidate} (issue #3592)."
+  printf '%s\n' "$new"
+}
+
+# cmd_free <candidate> [repo_path]: a name for a branch that is about to be
+# created. The candidate when no local branch, worktree or branch on origin
+# has it, else a fresh free name.
+cmd_free() {
+  local candidate="${1:-}" repo="${2:-$(pwd)}" new
+  if [ -z "$candidate" ] || ! git check-ref-format --branch "$candidate" >/dev/null 2>&1; then
+    log "ERROR: free requires a valid <candidate_branch>."
+    usage
+    return 1
+  fi
+  if ! cd "$repo" 2>/dev/null || ! git rev-parse --git-dir >/dev/null 2>&1; then
+    log "ERROR: repo_path '$repo' is not a git repository."
+    return 1
+  fi
+  if name_is_free "$candidate"; then
+    printf '%s\n' "$candidate"
+    return 0
+  fi
+  new="$(fresh_name "$candidate")" || return 1
+  log "NOTICE: the name '${candidate}' is taken locally or on origin; the new branch is '${new}' (issue #3592)."
+  printf '%s\n' "$new"
 }
 
 # resolve_max_retries -> echo the effective, clamped retry bound.
@@ -280,6 +344,12 @@ cmd_resolve() {
       keep_work "$candidate" "(no worktree)" "no" "$(commits_ahead "$base" "$candidate")" "$base"
       return
     fi
+    # No local branch: with --base the caller creates the branch new from the
+    # base, so its name must not be one origin already has (#3592).
+    if [ "$has_base" -eq 1 ]; then
+      free_on_origin "$candidate"
+      return
+    fi
     printf '%s\n' "$candidate"
     return 0
   fi
@@ -314,6 +384,10 @@ main() {
     resolve)
       shift
       cmd_resolve "$@"
+      ;;
+    free)
+      shift
+      cmd_free "$@"
       ;;
     ""|-h|--help|help)
       usage

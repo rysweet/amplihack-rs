@@ -342,7 +342,7 @@ jq -n --slurpfile run "$S/run.json" --slurpfile prs "$S/prs.json" --slurpfile pr
    issue:$i, host_inputs:$h, checks_passed:$cp[0], pr_text:$text[0], context:$ctx[0],
    summary:((if $r.branch then "branch " + $r.branch else "no run branch known" end)
      + (if $r.branch_follow.error then "; observed branch " + ($r.observed_branch // "detached HEAD") + ": " + $r.branch_follow.error
-        elif $r.branch_follow.previous then "; followed from " + $r.branch_follow.previous else "" end)
+        elif $r.branch_follow.previous then (if $r.branch_source == "fresh" then "; fresh branch, earlier " else "; followed from " end) + $r.branch_follow.previous else "" end)
      + "; worktree " + (if $r.worktree.usable then "present" elif $r.worktree.present then "unusable (" + $r.identity_check + ")" else "missing (" + $r.identity_check + ")" end)
      + "; local head " + (($r.local_head // "unknown")[0:12])
      + (if $r.commits_not_pushed != null then ", \($r.commits_not_pushed) commits not pushed" else "" end)

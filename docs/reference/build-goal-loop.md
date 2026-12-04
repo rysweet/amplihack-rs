@@ -263,7 +263,7 @@ contract: exit 2 for a bad call, 75 and 79 passed up unchanged.
 | `mark-ready` | pull request | Runs `gh pr ready <n>` and reads back `isDraft`. Refuses a cross-repository pull request | `marked-ready`, `already-ready`, `still-draft`, `not-open`, `refused`, `refused-cross-repo`, `guidance-unknown`, `no-pr`, `failed` |
 | `review` | pull request | Runs one review round at the pushed head through the shared review entry point | the verdict, `no-pr`, `failed` |
 | `wait` | pull request | Uses the [shared conditional REST wait](./autodrive-goal-loop.md#waiting) at the configured interval | `checks-complete` with `checks_state` of `passed`, `failed`, or `unverified`, `head-changed`, `guidance-arrived`, `wait-error` |
-| `prepare-worktree` | recorded branch | Restores a missing worktree, or adopts one, and links host inputs. Never uses `-f`, never resets | Reports whether the worktree is usable and which host inputs were linked |
+| `prepare-worktree` | recorded branch | Restores a missing worktree, or adopts one, and links host inputs. With `args.fresh`, puts the run's worktree on a [fresh branch](#fresh-branch) from the base. Never uses `-f`, never resets | Reports whether the worktree is usable and which host inputs were linked, or the fresh branch and the base commit it starts at |
 
 How the agent commits and pushes: it runs `git commit` and `git push` in the
 worktree like any developer, through the repository's hooks and never with
@@ -324,6 +324,38 @@ identity, and logs the pull request number and the author's login. Under a
 GitHub App token, `gh api user` fails, so the author-based source cannot apply.
 The recorded pull request, the context `pr_number` and the pull request named in
 the task text still apply.
+
+### Fresh branch
+
+`prepare-worktree` with `args.fresh` set to `true` puts the run's recorded
+worktree on a new branch that starts at the base. A goal turn chooses it when
+the task asks for a fresh branch, or when the run's branch is one whose work
+has already merged.
+
+The action fetches the base branch from `origin` and creates the branch at
+`origin/<base>` with `git switch --no-track -c`, so the branch has no upstream
+until its first push. When the fetch fails and a cached `origin/<base>`
+exists, the branch starts there and the result has `base_fetched: false`.
+
+The name is `args.branch` when one is given, else the run's recorded branch.
+It is used as given when no local branch, no worktree and no branch on
+`origin` has it. Otherwise
+[`workflow_worktree_deconflict.sh free`](../../amplifier-bundle/tools/workflow_worktree_deconflict.md)
+returns a free name of the form `<name>-<suffix>`.
+
+The action writes `identity.json` with the new `branch`, `source: fresh` and
+`previous_branch`, so the next reading has the new branch as the run's branch.
+The earlier branch, its commits and its copy on `origin` are left as they are.
+The result has `fresh`, `branch`, `wanted`, `previous_branch`, `base`,
+`base_head` and `base_fetched`.
+
+The action never resets, stashes or forces a switch. Uncommitted changes that
+git can keep across the switch stay in the worktree. When git declines the
+switch, for example because a local change would be overwritten, the outcome
+is `failed` with git's message, the worktree stays on its branch and
+`identity.json` is not changed. The action needs the run's worktree to be
+present; a missing worktree is restored first by `prepare-worktree` without
+`args.fresh`.
 
 ## Pull request text
 

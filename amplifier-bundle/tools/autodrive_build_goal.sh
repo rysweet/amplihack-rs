@@ -15,7 +15,7 @@
 # The agent edits, commits and pushes in the worktree itself, through the
 # repository's hooks. Fixed code here opens and marks the pull request, runs a
 # review round or a check wait through PR 1's goal tool, and restores or adopts
-# a worktree. It never merges: there is no merge word, and nothing here calls
+# a worktree, or puts the run's worktree on a fresh branch from the base (#3592). It never merges: there is no merge word, and nothing here calls
 # `gh pr merge`. A build ends with its pull request open.
 #
 # AUTODRIVE_GOAL_CONTRACT must be 1, else exit 2. Inputs from the driver:
@@ -308,12 +308,12 @@ worktree_for() {
   WT_PATH="$(cd "$target" && pwd -P)"
 }
 
-write_identity() { # write_identity <branch> <worktree> <source> [previous json]
+write_identity() { # write_identity <branch> <worktree> <source> [previous json] [previous branch]
   local prev="${4:-}" head=""
   [ -n "$prev" ] || prev=null
   head="$(git -C "$2" rev-parse --verify -q 'HEAD^{commit}' 2>/dev/null || true)"
-  jq -cn --arg b "$1" --arg w "$2" --arg s "$3" --arg base "$ID_BASE" --arg st "$ID_STARTED" --arg h "$head" --argjson p "$prev" \
-    '{schema_version:1, branch:$b, worktree:$w, source:$s, base:$base, started:$st} + (if $h == "" then {} else {head:$h} end) + (if $p == null then {} else {previous:$p} end)' \
+  jq -cn --arg b "$1" --arg w "$2" --arg s "$3" --arg base "$ID_BASE" --arg st "$ID_STARTED" --arg h "$head" --argjson p "$prev" --arg pb "${5:-}" \
+    '{schema_version:1, branch:$b, worktree:$w, source:$s, base:$base, started:$st} + (if $h == "" then {} else {head:$h} end) + (if $p == null then {} else {previous:$p} end) + (if $pb == "" then {} else {previous_branch:$pb} end)' \
     | goal_atomic_write "$STATE/identity.json"
 }
 
@@ -323,6 +323,49 @@ linked_names() { # the host inputs that are links in the worktree, as a JSON arr
     | jq -c '[.worktree[]? | select(.kind == "link") | .name]' 2>/dev/null || echo '[]'
 }
 
+# fresh_branch <wanted name or empty> (#3592): switch the run's recorded
+# worktree to a new branch at origin/<base>, with no upstream, and record it as
+# the run's branch. The name is the wanted one when no local branch, worktree
+# or branch on origin has it, else a free name. The earlier branch is left as
+# it is. Never a reset, a stash or a forced switch: a switch git declines is
+# reported for the turn to judge.
+fresh_branch() {
+  local want="$1" wt real base old name start fetched=true rc
+  wt="${ID_WORKTREE:-$(build_ws_field worktree_path)}"
+  case "$wt" in /*) ;; *) wt="" ;; esac
+  if [ -z "$wt" ] || [ ! -d "$wt" ] || [ -L "$wt" ]; then
+    result failed "a fresh branch needs the run's worktree, and ${wt:-none} is not present; choose prepare-worktree without fresh to restore it first"; return 0
+  fi
+  real="$(cd "$wt" && pwd -P)" || { result failed "the run's worktree cannot be entered"; return 0; }
+  if [ "$real" = "$LAUNCH" ] || ! git -C "$LAUNCH" worktree list --porcelain 2>/dev/null | grep -Fxq "worktree ${real}"; then
+    result failed "a fresh branch is made only in the run's own linked worktree; ${real} is not one of the launch checkout's"; return 0
+  fi
+  base="${RECIPE_VAR_base_branch:-}"; build_valid_branch "$base" || base="$ID_BASE"
+  build_valid_branch "$base" || base="$(build_ws_field base_branch)"
+  build_valid_branch "$base" || { result failed "the base branch is not known from base_branch, the run identity or worktree_setup, so there is nothing to start a fresh branch from"; return 0; }
+  old="$(git -C "$real" symbolic-ref -q --short HEAD 2>/dev/null || true)"
+  [ -n "$want" ] || want="${BUILD_BRANCH:-$old}"
+  build_valid_branch "$want" || { result invalid-args "args.branch is not a valid branch name, and the run has no branch to derive one from"; return 0; }
+  # The base as origin has it now; a fetch that fails leaves the cached ref in use and says so.
+  git -C "$LAUNCH" fetch --quiet --no-tags origin "+refs/heads/${base}:refs/remotes/origin/${base}" >"$S/fresh.log" 2>&1 || fetched=false
+  start="$(git -C "$LAUNCH" rev-parse --verify -q "refs/remotes/origin/${base}^{commit}" 2>/dev/null)" \
+    || { result failed "origin/${base} could not be fetched or read: $(build_redact_tail < "$S/fresh.log")"; return 0; }
+  name="$(bash "$HERE/workflow_worktree_deconflict.sh" free "$want" "$real" 2>"$S/fresh.log")" && build_valid_branch "$name" \
+    || { result failed "no free branch name was found for ${want}: $(build_redact_tail < "$S/fresh.log")"; return 0; }
+  git -C "$real" switch --no-track -c "$name" "$start" >"$S/fresh.log" 2>&1; rc=$?
+  if [ "$rc" -ne 0 ]; then
+    result failed "git switch to a new branch ${name} at origin/${base} exited ${rc}: $(build_redact_tail < "$S/fresh.log"); nothing was reset, and the worktree is still on ${old:-a detached HEAD}" \
+      "$(jq -cn --arg w "$real" --arg o "$old" '{worktree:$w, branch:(if $o == "" then null else $o end), fresh:false}')"
+    return 0
+  fi
+  BUILD_BRANCH="$name"; ID_BASE="${ID_BASE:-$base}"
+  write_identity "$name" "$real" fresh "" "${old:-}" || { result failed "the worktree is on the new branch ${name}, but identity.json could not be written"; return 0; }
+  echo "autodrive_build_goal: fresh branch ${name} at origin/${base} (${start}); the earlier branch ${old:-none} is left as it is" >&2
+  result ready "the run's worktree at ${real} is on the new branch ${name}, started at origin/${base} with no upstream; it is recorded as the run's branch, and ${old:-the earlier branch} is left as it is" \
+    "$(jq -cn --arg w "$real" --arg b "$name" --arg want "$want" --arg o "$old" --arg base "$base" --arg h "$start" --argjson f "$fetched" \
+      '{worktree:$w, fresh:true, branch:$b, wanted:$want, previous_branch:(if $o == "" then null else $o end), base:$base, base_head:$h, base_fetched:$f}')"
+}
+
 act_prepare_worktree() {
   local want why linked prev n
   [ -n "$STATE" ] || { result failed "no state folder (AUTODRIVE_STATE_DIR)"; return 0; }
@@ -330,6 +373,7 @@ act_prepare_worktree() {
   if ! build_repo_slug "$LAUNCH"; then result failed "the repository is unknown: ${BUILD_REPO_ERR}"; return 0; fi
   build_run_branch || :
   build_identity_load || :
+  if jq -e '.args.fresh == true' "$TD/decision.json" >/dev/null 2>&1; then fresh_branch "$want"; return 0; fi
   if [ -n "$want" ] && [ "$want" != "$BUILD_BRANCH" ]; then
     build_valid_branch "$want" || { result invalid-args "args.branch is not a valid branch name"; return 0; }
     n="$(arg pr)"
