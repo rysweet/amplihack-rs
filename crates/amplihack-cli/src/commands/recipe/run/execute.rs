@@ -965,6 +965,18 @@ pub(super) fn execute_recipe_via_rust_fresh(
         launch.record_state_dir(auth)?;
         invocation_context.insert("no_merge".into(), auth.no_merge().to_string());
         invocation_context.insert("autodrive_dry_run".into(), auth.dry_run().to_string());
+        // Keep the effective task from this invocation, before the build can
+        // return its build-only directive through shared recipe context. This
+        // is task data, not part of the serialized authorization contract.
+        // Every authorized invocation writes it, so the launch bundle's
+        // rewrite of the drive's loop step always has a value to read.
+        invocation_context.insert(
+            "autodrive_task_input".into(),
+            invocation_context
+                .get("task_description")
+                .cloned()
+                .unwrap_or_default(),
+        );
         invocation_context.insert(
             "autodrive_authorization".into(),
             serde_json::to_string(auth)?,

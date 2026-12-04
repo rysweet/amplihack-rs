@@ -219,6 +219,15 @@ impl LaunchBundle {
                         step["context"]["autodrive_invocation_file"] =
                             auth_path.to_string_lossy().to_string().into();
                         step["context"]["autodrive_authorization"] = invocation.clone().into();
+                        // The build returns its context, including its appended
+                        // no-merge task directive. The merge loop uses the task
+                        // captured by the drive before any child ran instead.
+                        // Flags already come from the authorization above.
+                        if name == "auto-drive-to-merge"
+                            && step["recipe"].as_str() == Some("autodrive-goal-loop")
+                        {
+                            step["context"]["task_description"] = "{{autodrive_task_input}}".into();
+                        }
                     }
                 }
             }
