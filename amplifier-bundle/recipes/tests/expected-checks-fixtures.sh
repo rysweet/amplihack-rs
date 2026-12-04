@@ -5,8 +5,8 @@
 #
 #   ec_write_route <path>   writes an executable fake for the `gh api` GETs
 #                           that autodrive_expected_checks.sh makes. It serves
-#                           files from ${GH_CI_FIX}, answers 404 (exit 1) for a
-#                           missing file, and applies `--jq` when one is given.
+#                           files from ${GH_CI_FIX}, including numbered pages,
+#                           responds to validators and applies `--jq` when given.
 #   ec_fixture_green <dir> <head_sha>
 #                           writes the default GREEN fixture set, shaped like
 #                           this repository's own workflows (ci.yml with
@@ -29,13 +29,14 @@ ec_write_route() { # ec_write_route <path>
 # Fake `gh api` GET router for autodrive_expected_checks.sh (#2186 tests).
 [ "${1:-}" = "api" ] || exit 1
 shift
-JQ=""; EP=""; PAG=0; METHOD_FLAG=0
+JQ=""; EP=""; INCLUDE=0; VALIDATOR=""; METHOD_FLAG=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --jq|-q) JQ="$2"; shift 2 ;;
-    -H|--header|--hostname|-t|--template|--cache) shift 2 ;;
-    --paginate) PAG=1; shift ;;
-    --slurp|-i|--include|--silent|--verbose) shift ;;
+    -H|--header) case "$2" in 'If-None-Match: '*) VALIDATOR="${2#*: }" ;; esac; shift 2 ;;
+    --hostname|-t|--template|--cache) shift 2 ;;
+    -i|--include) INCLUDE=1; shift ;;
+    --paginate|--slurp|--silent|--verbose) shift ;;
     -X|--method|-f|-F|--field|--raw-field|--input) METHOD_FLAG=1; shift 2 ;;
     -*) shift ;;
     *) [ -z "$EP" ] && EP="$1"; shift ;;
@@ -49,22 +50,50 @@ case "$P" in *\?*) Q="${P#*\?}"; P="${P%%\?*}" ;; esac
 # repos/{owner}/{repo}/X, repos/:owner/:repo/X or repos/o/r/X -> X
 case "$P" in repos/*/*/*) P="${P#repos/*/*/}" ;; esac
 qv() { printf '%s' "$Q" | tr '&' '\n' | sed -n "s/^$1=//p" | head -n1; }
+PAGE="$(qv page)"; PAGE="${PAGE:-1}"
+respond() { # respond <status> <body> [next page]
+  local status="$1" body="$2" etag=""
+  if [ "$status" = 200 ] && [ "$INCLUDE" = 1 ]; then
+    etag="\"$(printf '%s' "$body" | git hash-object --stdin)\""
+    if [ "$VALIDATOR" = "$etag" ]; then status=304; body=""; fi
+  fi
+  if [ -n "${GH_HTTP_CALLS:-}" ]; then
+    printf '%s\t%s\t%s\n' "$EP" "$VALIDATOR" "$status" >> "$GH_HTTP_CALLS"
+  fi
+  if [ "$INCLUDE" = 1 ]; then
+    printf 'HTTP/2 %s\r\n' "$status"
+    [ -z "$etag" ] || printf 'ETag: %s\r\n' "$etag"
+    [ -z "${3:-}" ] || printf 'Link: <https://api.github.com/%s&page=%s>; rel="next"\r\n' "${EP%&page=*}" "$3"
+    printf '\r\n'
+  fi
+  if [ -n "$JQ" ]; then printf '%s' "$body" | jq -r "$JQ"; else printf '%s\n' "$body"; fi
+  case "$status" in
+    200) exit 0 ;;
+    404) echo "gh: Not Found (HTTP 404)" >&2 ;;
+    500) echo "gh: Server Error (HTTP 500)" >&2 ;;
+  esac
+  exit 1
+}
 # Forced failure for an endpoint (a 500, a broken page).
 if [ -n "${GH_FAIL_RE:-}" ] && printf '%s' "$P" | grep -qE "${GH_FAIL_RE}"; then
-  echo "gh: Server Error (HTTP 500)" >&2; exit 1
+  respond 500 '{"message":"Server Error"}'
 fi
-nf() { echo '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+nf() { respond 404 '{"message":"Not Found","status":"404"}'; }
 emit() { # emit <file> [jq filter applied before --jq]
-  local f="${FIX}/$1" body
+  local f="${FIX}/$1" body next="" next_page="$((PAGE + 1))"
+  [ "$PAGE" = 1 ] || f="${f%.json}.page${PAGE}.json"
+  [ ! -f "${FIX}/${1%.json}.page${next_page}.json" ] || next="$next_page"
   [ -f "$f" ] || nf
   body="$(sed "s/__HEAD__/${GH_HEAD:-__HEAD__}/g" "$f")"
-  if [ -n "${2:-}" ]; then body="$(printf '%s' "$body" | jq -c "$2" 2>/dev/null)" || { printf '%s' "$body"; exit 0; }; fi
-  if [ -n "$JQ" ]; then printf '%s' "$body" | jq -r "$JQ"; else printf '%s\n' "$body"; fi
-  exit 0
+  if [ -n "${2:-}" ]; then
+    local filtered
+    if filtered="$(printf '%s' "$body" | jq -c "$2" 2>/dev/null)"; then body="$filtered"; fi
+  fi
+  respond 200 "$body" "$next"
 }
 case "$P" in
   rules/branches/*) emit rules.json ;;
-  branches/*/protection*) echo '{"message":"Must have admin rights to Repository.","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+  branches/*/protection*) respond 404 '{"message":"Must have admin rights to Repository.","status":"404"}' ;;
   branches/*) emit branch.json ;;
   commits/*/check-runs)
     # The helper must ask for every run (filter=all), not GitHub's latest only.
@@ -75,7 +104,7 @@ case "$P" in
     S="${P#commits/}"; S="${S%%/*}"
     [ -f "${FIX}/status-${S}.json" ] && emit "status-${S}.json"
     [ "$S" = "${GH_HEAD:-}" ] && [ -f "${FIX}/status.json" ] && emit status.json
-    printf '{"state":"pending","sha":"%s","total_count":0,"statuses":[]}\n' "$S"; exit 0 ;;
+    respond 200 "$(printf '{"state":"pending","sha":"%s","total_count":0,"statuses":[]}' "$S")" ;;
   actions/workflows) emit workflows.json ;;
   contents/.github/workflows) emit wf-dir.json ;;
   contents/.github/workflows/*) emit "wf-${P#contents/.github/workflows/}.json" ;;

@@ -15,8 +15,8 @@
 #   autodrive_pr_worktree.sh resolve --repo DIR (--pr N | --head BRANCH)
 #     --repo : any checkout of the repository (main or linked).
 #     --pr   : a positive PR number; the head branch comes from
-#              `gh pr view`, run inside --repo. A fork PR (or one whose
-#              `isCrossRepository` is missing or null) is refused.
+#              a REST read inside --repo. A fork PR or one without a known
+#              head repository is refused.
 #     --head : an operator-supplied branch name; gh is never called.
 #     stdout : on success exactly one line — the absolute, symlink-free path of
 #              the one linked worktree that has the PR head branch checked out.
@@ -202,13 +202,15 @@ cmd_resolve() {
         usage_error "--pr must be a positive PR number"
     fi
 
+    local script_dir
+    script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" || refuse "cannot locate the worktree helpers"
     cd -P -- "$repo" || refuse "--repo is not an accessible directory"
     git rev-parse --is-inside-work-tree >/dev/null || refuse "--repo is not inside a git work tree"
     local common
     common="$(common_dir_of .)" || refuse "cannot read the repository's common git dir"
 
     local root_helper main_root
-    root_helper="$(dirname -- "${BASH_SOURCE[0]}")/workflow_worktree_root.sh"
+    root_helper="$script_dir/workflow_worktree_root.sh"
     [ -f "$root_helper" ] || refuse "workflow_worktree_root.sh not found next to this helper"
     main_root="$(bash "$root_helper" root "$PWD")" || refuse "cannot resolve the main repository work tree"
     main_root="$(canonical_dir "$main_root")" || refuse "the main repository work tree is not accessible"
@@ -226,10 +228,15 @@ cmd_resolve() {
     fi
 
     if [ "$seen_pr" = 1 ]; then
-        head="$(gh pr view "$pr" --json headRefName,isCrossRepository \
-            --jq 'select(.isCrossRepository == false) | .headRefName')" \
+        local snapshot lib
+        for lib in autodrive_goal_lib.sh workflow_gh_retry.sh workflow_github_repo.sh; do
+            # shellcheck source=/dev/null
+            . "$script_dir/$lib" || refuse "cannot load the PR reader"
+        done
+        snapshot="$(goal_rest_pr_view "$pr" "${AUTODRIVE_STATE_DIR:-}")" \
             || refuse "gh could not resolve the PR's head branch"
-        [ -n "$head" ] || refuse "gh reported no same-repository head branch (a fork PR, or the fork flag is missing)"
+        head="$(jq -r 'select(.isCrossRepository == false) | .headRefName // empty' <<< "$snapshot")"
+        [ -n "$head" ] || refuse "gh reported no same-repository head branch"
     fi
 
     # The name is attacker-controlled: allowlist first, then git's own rules.

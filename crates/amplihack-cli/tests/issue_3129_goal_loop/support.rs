@@ -132,6 +132,12 @@ http() {
 decline() {
   local resource="$1" counter="$G/decline-$1${2:+-$2}" count
   [ -f "$counter" ] || return 0
+  # <counter>.skip: how many matching requests are answered before the first
+  # decline, so that a test can decline a later reader's request.
+  if [ -f "$counter.skip" ] && [ "$(cat "$counter.skip")" -gt 0 ]; then
+    printf '%s\n' "$(( $(cat "$counter.skip") - 1 ))" > "$counter.skip"
+    return 0
+  fi
   count="$(cat "$counter")"
   [ "$count" -gt 0 ] || return 0
   printf '%s\n' "$((count - 1))" > "$counter"
@@ -174,7 +180,6 @@ TRACE
 }
 case "${1:-} ${2:-}" in
   "pr view")
-    case "$*" in *mergeStateStatus,isDraft*) decline graphql ;; esac
     jq -cn --arg h "$(head)" --arg s "$(state)" --arg m "$(mergeable)" --arg ms "$(mss)" --arg b "$BR" --arg x "$([ -e "$G/cross" ] && echo true || echo false)" \
       --arg bn "$(cat "$G/basename" 2>/dev/null || echo main)" --arg base "$(base_head)" \
       '{number:7,state:$s,headRefOid:$h,headRefName:$b,baseRefName:$bn,baseRefOid:$base,mergeable:$m,mergeStateStatus:$ms,
@@ -224,7 +229,8 @@ case "${1:-} ${2:-}" in
     jq -cn --argjson n "$n" --arg t "$t" --arg b "$b" --arg l "$labels" \
       '{n:$n,title:$t,body:$b,labels:($l | split("\n") | map(select(. != "")))}' >> "$G/issues.jsonl"
     echo "https://github.com/o/r/issues/$n" ;;
-  "pr ready"|"pr edit") exit 0 ;;
+  "pr ready") : > "$G/ready-called"; exit 0 ;;
+  "pr edit") exit 0 ;;
   "repo view") echo '{"nameWithOwner":"o/r","defaultBranchRef":{"name":"main"}}' | filter "$@" ;;
   "auth status") exit 0 ;;
   api*)
@@ -237,7 +243,7 @@ case "${1:-} ${2:-}" in
         -H) validator="${2#If-None-Match: }"; shift 2 ;;
         -X|--method) method="$2"; shift 2 ;;
         --input) input="$2"; shift 2 ;;
-        --jq|-q|--raw-field|-f|--field|-F) shift 2 ;;
+        --jq|-q|--raw-field|-f|--field|-F|--hostname) shift 2 ;;
         -*) shift ;;
         *) endpoint="$1"; shift ;;
       esac
@@ -255,16 +261,43 @@ case "${1:-} ${2:-}" in
         if [ -e "$G/rate-limit-exhausted" ]; then remaining=0; fi
         jq -cn --arg resource "$resource" --argjson remaining "$remaining" --argjson reset "$(( $(date +%s) + $(cat "$G/lookup-reset" 2>/dev/null || echo 30) ))" \
           '{resources:{($resource):{remaining:$remaining, reset:$reset}}}' ;;
+      'repos/{owner}/{repo}')
+        http 200 "$(settings | jq -c '. + {html_url:"https://github.com/o/r"}')" "${args[@]}" ;;
       repos/o/r/pulls/7)
         [ ! -e "$G/wait79" ] || exit 79
+        decline core pull
         decline core
         conditional=true
         api_head="$(cat "$G/moved-head" 2>/dev/null || head)"
         api_base="$(cat "$G/moved-base" 2>/dev/null || cat "$G/basename" 2>/dev/null || echo main)"
         api_base_sha="$(cat "$G/moved-base-sha" 2>/dev/null || base_head)"
+        api_head_repo=o/r
+        [ ! -e "$G/cross" ] || api_head_repo=other/r
+        draft=false
+        if [ -e "$G/created" ] && [ ! -e "$G/ready-called" ]; then draft=true; fi
+        text="$(cat "$G/pr-text.json" 2>/dev/null || echo '{"title":"Fixture","body":"Fixture body"}')"
+        if [ -f "$G/live-title" ] && [ -f "$G/live-body" ]; then
+          text="$(jq -cn --rawfile title "$G/live-title" --rawfile body "$G/live-body" '{title:$title, body:$body}')"
+        fi
         http 200 "$(jq -cn --arg head "$api_head" --arg branch "$BR" --arg base "$api_base" --arg tip "$api_base_sha" \
+          --arg head_repo "$api_head_repo" --arg state "$(state)" --arg mergeable "$(mergeable)" --arg merge_state "$(mss)" \
+          --argjson text "$text" --argjson draft "$draft" \
           --argjson extra "$(cat "$G/rest-mergeable" 2>/dev/null || echo '{}')" \
-          '{state:"open",head:{sha:$head,ref:$branch,repo:{full_name:"o/r"}},base:{ref:$base,sha:$tip}} + $extra')" ;;
+          '{number:7, state:(if $state == "OPEN" then "open" else "closed" end), merged:($state == "MERGED"), draft:$draft,
+            html_url:"https://github.com/o/r/pull/7", head:{sha:$head,ref:$branch,repo:{full_name:$head_repo}},
+            base:{ref:$base,sha:$tip,repo:{full_name:"o/r"}}, mergeable_state:($merge_state | ascii_downcase),
+            mergeable:(if $mergeable == "UNKNOWN" then null else $mergeable == "MERGEABLE" end)} + $text + $extra')" ;;
+      repos/o/r/pulls/7/reviews\?*)
+        conditional=true
+        if [[ "$endpoint" == *'&page=2' ]]; then
+          if [ -f "$G/reviews-page-2-error" ]; then http 403 "Resource not accessible by integration"; fi
+          http 200 "$(cat "$G/reviews-page-2.json")"
+        else
+          if [ -f "$G/reviews-page-2.json" ]; then
+            link="<https://api.github.com/${endpoint%&page=1}&page=2>; rel=\"next\""
+          fi
+          http 200 "$(cat "$G/reviews.json" 2>/dev/null || echo '[]')"
+        fi ;;
       repos/o/r/commits/*/check-runs\?*)
         decline core check-runs
         if [ -f "$G/decline-core-after-checks" ]; then
@@ -351,7 +384,24 @@ case "${1:-} ${2:-}" in
         jq -c --argjson n "$n" --slurpfile p "$input" 'if .n == $n then .body = $p[0].body else . end' "$G/issues.jsonl" > "$G/issues.tmp" \
           && mv "$G/issues.tmp" "$G/issues.jsonl"
         jq -c --argjson n "$n" 'select(.n == $n) | {number:.n, body}' "$G/issues.jsonl" ;;
-      repos/o/r) decline core repo; conditional=true; http 200 "$(settings)" "${args[@]}" ;;
+      repos/o/r)
+        decline core repo
+        if [ -f "$G/moved-head-during-settings" ]; then
+          mv "$G/moved-head-during-settings" "$G/moved-head"
+        fi
+        conditional=true
+        http 200 "$(settings)" "${args[@]}" ;;
+      repos/o/r/pulls\?state=open\&*)
+        # The build reading's open pull requests (build_own_pr): #7 once a
+        # build has created it, else none.
+        conditional=true
+        if [ -e "$G/created" ]; then
+          http 200 "$(jq -cn --arg b "$BR" '[{number:7, html_url:"https://github.com/o/r/pull/7", state:"open", draft:true,
+            head:{ref:$b, sha:"", repo:{full_name:"o/r"}}, base:{ref:"main", repo:{full_name:"o/r"}},
+            title:"t", body:"b", created_at:"2026-11-23T00:00:00Z"}]')" "${args[@]}"
+        else
+          http 200 '[]' "${args[@]}"
+        fi ;;
       repos/*) http 200 "$(settings)" "${args[@]}" ;;
       *) echo "stand-in gh: unexpected api call: ${args[*]}" >&2; exit 1 ;;
     esac ;;
@@ -604,11 +654,6 @@ impl Harness {
     pub fn rest_mergeable(&self, mergeable: Value, state: &str) {
         let v = serde_json::json!({"mergeable": mergeable, "mergeable_state": state});
         fs::write(self.gh.join("rest-mergeable"), v.to_string()).unwrap();
-    }
-
-    /// Makes the wait's pull request REST call exit 79.
-    pub fn ci_wait_exit_79(&self) {
-        fs::write(self.gh.join("wait79"), "").unwrap();
     }
 
     pub fn result(&self, turn: &str) -> serde_json::Value {

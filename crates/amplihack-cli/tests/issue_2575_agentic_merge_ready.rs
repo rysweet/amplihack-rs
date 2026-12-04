@@ -64,34 +64,62 @@ S="$FAKE_STATE"
 ( IFS=$'\037'; printf '%s\n' "$*" ) >> "$S/gh.log"
 [ -f "$S/rc79_on" ] && [ "$(cat "$S/rc79_on")" = "${2:-}" ] && { echo "HTTP 401: Bad credentials (fixture terminal refusal)" >&2; exit 79; }
 opt() { local want="$1" prev="" a; shift; for a in "$@"; do [ "$prev" = "$want" ] && { printf '%s' "$a"; return 0; }; prev="$a"; done; return 1; }
-# #1888: `gh api repos/{owner}/{repo} --jq '[...]|@tsv'` answers the three
-# allowed-method booleans (allow_merge_commit, allow_squash_merge,
-# allow_rebase_merge) from `allow_merge`, `allow_squash`, `allow_rebase`
-# (each default true). `api_rc` makes the call fail with that status, writing
-# `api_err` verbatim to standard error when it exists and a fixed line
-# otherwise; `api_out` replaces the answer verbatim. Keyed on $1: for `gh api`
-# the second word is the path, so `rc79_on` never matches it.
+pr_json() {
+  local ms
+  ms="$(cat "$S/merge_state" 2>/dev/null || echo CLEAN)"
+  [ -f "$S/merge-body" ] && [ -f "$S/merge_state_after" ] && ms="$(cat "$S/merge_state_after")"
+  jq -cn --arg state "$(cat "$S/state" 2>/dev/null || echo OPEN)" \
+    --arg title "$(cat "$S/title" 2>/dev/null || echo 'Retire the parsed record')" \
+    --rawfile body "$S/body" --arg head "$(cat "$S/server_head")" --arg ms "$ms" \
+    --arg base "$(cat "$S/base_ref" 2>/dev/null || echo main)" \
+    --arg headref "$(cat "$S/head_ref" 2>/dev/null || echo feat/issue-2575)" \
+    --argjson cross "$(cat "$S/cross" 2>/dev/null || echo false)" \
+    '{number:2575,state:$state,title:$title,body:$body,headRefOid:$head,isDraft:false,mergeStateStatus:$ms,baseRefName:$base,headRefName:$headref,isCrossRepository:$cross}'
+}
 if [ "${1:-}" = api ]; then
+  case "${!#}" in
+    'repos/{owner}/{repo}')
+      printf 'HTTP/2.0 200\r\n\r\n{"html_url":"https://github.com/org/repo"}\n'
+      exit 0 ;;
+    repos/org/repo/pulls/2575)
+      [ "$(cat "$S/rc79_on" 2>/dev/null)" != view ] || exit 79
+      printf 'HTTP/2.0 200\r\n\r\n'
+      pr_json | jq -c '{
+        number,title,body,merged:(.state=="MERGED"),
+        state:(if .state=="OPEN" then "open" else "closed" end),
+        mergeable_state:(.mergeStateStatus | ascii_downcase),
+        base:{repo:{full_name:"org/repo"}},
+        head:{sha:.headRefOid,repo:{full_name:(if .isCrossRepository then "fork/repo" else "org/repo" end)}}
+      }'
+      exit $? ;;
+    repos/org/repo/commits/*/check-runs\?*)
+      printf 'HTTP/2.0 200\r\n\r\n'
+      if [ -f "$S/check_runs" ]; then cat "$S/check_runs"; exit $?; fi
+      jq -cn --arg mode "$(cat "$S/all" 2>/dev/null || echo pass)" '
+        {check_runs:(if $mode=="none" then []
+         elif $mode=="pending" then [{name:"ci",status:"queued",conclusion:null}]
+         else [{name:"ci",status:"completed",conclusion:(if $mode=="pass" then "success" else "failure" end)}] end)}'
+      exit $? ;;
+    repos/org/repo/commits/*/status\?*)
+      printf 'HTTP/2.0 200\r\n\r\n'
+      if [ -f "$S/combined_status" ]; then cat "$S/combined_status"; else printf '{"statuses":[]}\n'; fi
+      exit 0 ;;
+  esac
   if [ -f "$S/api_rc" ]; then
     if [ -f "$S/api_err" ]; then cat "$S/api_err" >&2; else echo "fixture: gh api failed" >&2; fi
     exit "$(cat "$S/api_rc")"
   fi
   [ -f "$S/api_out" ] && { cat "$S/api_out"; exit 0; }
-  printf '%s\t%s\t%s\n' "$(cat "$S/allow_merge" 2>/dev/null || echo true)" \
-    "$(cat "$S/allow_squash" 2>/dev/null || echo true)" "$(cat "$S/allow_rebase" 2>/dev/null || echo true)"
-  exit 0
+  printf 'HTTP/2.0 200\r\n\r\n'
+  jq -cn --argjson m "$(cat "$S/allow_merge" 2>/dev/null || echo true)" \
+    --argjson s "$(cat "$S/allow_squash" 2>/dev/null || echo true)" \
+    --argjson r "$(cat "$S/allow_rebase" 2>/dev/null || echo true)" \
+    '{allow_merge_commit:$m,allow_squash_merge:$s,allow_rebase_merge:$r}'
+  exit $?
 fi
 case "${1:-} ${2:-}" in
   "pr view")
-    ms="$(cat "$S/merge_state" 2>/dev/null || echo CLEAN)"
-    [ -f "$S/merge-body" ] && [ -f "$S/merge_state_after" ] && ms="$(cat "$S/merge_state_after")"
-    obj="$(jq -cn --arg state "$(cat "$S/state" 2>/dev/null || echo OPEN)" \
-      --arg title "$(cat "$S/title" 2>/dev/null || echo 'Retire the parsed record')" \
-      --rawfile body "$S/body" --arg head "$(cat "$S/server_head")" --arg ms "$ms" \
-      --arg base "$(cat "$S/base_ref" 2>/dev/null || echo main)" \
-      --arg headref "$(cat "$S/head_ref" 2>/dev/null || echo feat/issue-2575)" \
-      --argjson cross "$(cat "$S/cross" 2>/dev/null || echo false)" \
-      '{number:2575,state:$state,title:$title,body:$body,headRefOid:$head,isDraft:false,mergeStateStatus:$ms,baseRefName:$base,headRefName:$headref,isCrossRepository:$cross}')"
+    obj="$(pr_json)"
     if q="$(opt --jq "$@")" || q="$(opt -q "$@")"; then printf '%s' "$obj" | jq -r "$q"
     elif f="$(opt --json "$@")"; then printf '%s' "$obj" | jq -c --arg f "$f" '. as $o | reduce ($f | split(","))[] as $k ({}; .[$k] = $o[$k])'
     else printf '%s\n' "$obj"; fi
@@ -115,6 +143,7 @@ case "${1:-} ${2:-}" in
   "pr merge")
     cat > "$S/merge-body"
     sha="$(opt --match-head-commit "$@")" || sha=""
+    if [ -f "$S/head_after_final_read" ]; then mv "$S/head_after_final_read" "$S/server_head"; fi
     if [ "$sha" != "$(cat "$S/server_head")" ]; then
       echo "GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)" >&2; exit 1
     fi
@@ -294,11 +323,11 @@ impl Fx {
         feed(c, b"")
     }
 
-    /// The `gh api` calls made so far.
+    /// The repository settings reads made so far.
     fn api_calls(&self) -> Vec<Vec<String>> {
         self.gh_calls()
             .into_iter()
-            .filter(|c| c.first().map(String::as_str) == Some("api"))
+            .filter(|c| c.last().map(String::as_str) == Some("repos/org/repo"))
             .collect()
     }
 
@@ -412,7 +441,10 @@ fn merge_goes_ahead_on_matching_head_and_green_checks() {
     );
     // The PR state is read again after the merge.
     let last = fx.gh_calls().last().cloned().unwrap();
-    assert_eq!(&last[..2], ["pr", "view"], "{last:?}");
+    assert_eq!(
+        last.last().map(String::as_str),
+        Some("repos/org/repo/pulls/2575")
+    );
 }
 
 #[test]
@@ -422,7 +454,7 @@ fn moved_head_is_refused_then_handoff() {
     let out = fx.merge_tool(PR, SHA_A);
     assert_eq!(out.status.code(), Some(4), "{}", show(&out));
     assert_eq!(last_json(&out, "result")["result"], json!("refused"));
-    assert_eq!(fx.merge_calls().len(), 1, "GitHub decides; no retry");
+    assert_no_merge_attempt(&fx);
 }
 
 #[test]
@@ -457,17 +489,14 @@ fn no_required_checks_falls_back_to_all_checks() {
     let out = fx.merge_tool(PR, SHA_A);
     assert_eq!(out.status.code(), Some(0), "{}", show(&out));
     assert_eq!(last_json(&out, "result")["result"], json!("merged"));
-    let checks: Vec<_> = fx
-        .gh_calls()
-        .into_iter()
-        .filter(|c| c.get(1).map(String::as_str) == Some("checks"))
-        .collect();
-    assert!(
-        checks
-            .iter()
-            .any(|c| !c.contains(&"--required".to_string())),
-        "the fallback reads all checks: {checks:?}"
-    );
+    let calls = fx.gh_calls();
+    for query in ["check-runs?filter=all&", "status?"] {
+        let endpoint = format!("repos/org/repo/commits/{SHA_A}/{query}per_page=100&page=1");
+        assert!(
+            calls.iter().any(|c| c.last() == Some(&endpoint)),
+            "{calls:?}"
+        );
+    }
 }
 
 #[test]
@@ -478,6 +507,61 @@ fn failing_checks_after_the_fallback_prevent_merge_attempt() {
     let out = fx.merge_tool(PR, SHA_A);
     assert_eq!(out.status.code(), Some(3), "{}", show(&out));
     assert_no_merge_attempt(&fx);
+}
+
+#[test]
+fn the_all_check_fallback_refuses_a_failing_or_unreadable_commit_status() {
+    for status in [
+        r#"{"statuses":[{"context":"build","state":"failure"}]}"#,
+        r#"{"statuses":null}"#,
+    ] {
+        let Some(fx) = Fx::new() else { return };
+        fx.set("required", "none");
+        fx.set("combined_status", status);
+        let out = fx.merge_tool(PR, SHA_A);
+        assert_eq!(out.status.code(), Some(3), "{}", show(&out));
+        assert_eq!(
+            last_json(&out, "result")["result"],
+            json!("checks-not-green")
+        );
+        assert_no_merge_attempt(&fx);
+    }
+}
+
+#[test]
+fn the_all_check_fallback_refuses_a_cancelled_check_run() {
+    // A cancelled check did not pass, so the fallback does not merge on it.
+    let Some(fx) = Fx::new() else { return };
+    fx.set("required", "none");
+    fx.set(
+        "check_runs",
+        r#"{"check_runs":[{"name":"build","status":"completed","conclusion":"success"},{"name":"test","status":"completed","conclusion":"cancelled"}]}"#,
+    );
+    let out = fx.merge_tool(PR, SHA_A);
+    assert_eq!(out.status.code(), Some(3), "{}", show(&out));
+    assert_eq!(
+        last_json(&out, "result")["result"],
+        json!("checks-not-green")
+    );
+    assert_no_merge_attempt(&fx);
+}
+
+#[test]
+fn the_pr_rollup_resolves_check_runs_with_a_shared_name_and_different_results() {
+    let Some(fx) = Fx::new() else { return };
+    fx.set("required", "none");
+    fx.set(
+        "check_runs",
+        r#"{"check_runs":[{"name":"build","status":"completed","conclusion":"failure"},{"name":"build","status":"completed","conclusion":"success"}]}"#,
+    );
+    let out = fx.merge_tool(PR, SHA_A);
+    assert_eq!(out.status.code(), Some(0), "{}", show(&out));
+    assert_eq!(last_json(&out, "result")["result"], json!("merged"));
+    assert!(
+        fx.gh_calls().iter().any(|c| c == &["pr", "checks", PR]),
+        "{:?}",
+        fx.gh_calls()
+    );
 }
 
 #[test]
@@ -525,7 +609,13 @@ fn gh_exit_79_passes_through_merge_tool() {
         let calls = fx.gh_calls();
         let idx = calls
             .iter()
-            .position(|c| c.get(1).map(String::as_str) == Some(at))
+            .position(|c| {
+                if at == "view" {
+                    c.last().map(String::as_str) == Some("repos/org/repo/pulls/2575")
+                } else {
+                    c.get(1).map(String::as_str) == Some(at)
+                }
+            })
             .expect("the refusing call was made");
         assert_eq!(
             idx + 1,
@@ -713,7 +803,7 @@ fn every_explicit_method_pins_the_head() {
 fn a_moved_head_is_still_refused_by_github_for_every_method() {
     for method in ["merge", "squash", "rebase"] {
         let Some(fx) = Fx::new() else { return };
-        fx.set("server_head", SHA_B);
+        fx.set("head_after_final_read", SHA_B);
         let out = fx.merge_tool_method(PR, SHA_A, method);
         assert_eq!(out.status.code(), Some(4), "{method}: {}", show(&out));
         assert_eq!(last_json(&out, "result")["result"], json!("refused"));
@@ -941,7 +1031,7 @@ fn the_repository_read_is_a_read_of_the_repository_and_nothing_else() {
     let api = fx.api_calls();
     assert_eq!(api.len(), 1, "{api:?}");
     let line = api[0].join(" ");
-    assert!(line.contains("repos/{owner}/{repo}"), "{line}");
+    assert_eq!(api[0].last().map(String::as_str), Some("repos/org/repo"));
     assert!(!line.contains("/merge"), "no merge through the API: {line}");
     for flag in ["--method", "-X", "--input", "-f", "-F", "--field"] {
         assert!(!api[0].contains(&flag.to_string()), "{flag}: {line}");
@@ -958,7 +1048,7 @@ fn the_repository_read_is_a_read_of_the_repository_and_nothing_else() {
     let merge = pos("pr", "merge").unwrap();
     let api_at = calls
         .iter()
-        .position(|c| c.first().map(String::as_str) == Some("api"))
+        .position(|c| c.last().map(String::as_str) == Some("repos/org/repo"))
         .unwrap();
     assert!(checks < api_at && api_at < merge, "{calls:?}");
 }

@@ -116,6 +116,35 @@ goal_ci_cache_dir() {
   fi
 }
 
+# Read a numbered PR in one request once the repository is known. A caller
+# outside the loop has no private state and reads without a cache. Source
+# workflow_gh_retry.sh and workflow_github_repo.sh before calling this helper.
+goal_rest_pr_view() (
+  local pr="$1" state="${2:-}" scratch="${TMPDIR:-/tmp}" cache=""
+  # The conditional reader consumes these dynamically scoped settings.
+  # shellcheck disable=SC2034
+  local GH_READ_DIR GH_READ_ONCE=true GH_GOAL_PID="" GH_REST_HOST="" GH_REST_REPO=""
+  umask 077
+  [[ "$pr" =~ ^[0-9]+$ ]] || return 1
+  if goal_private_dir_ok "$state"; then
+    scratch="$state"
+    cache="$(goal_ci_cache_dir "$state")" || cache=""
+  fi
+  GH_READ_DIR="$(mktemp -d "$scratch/pr-rest.XXXXXX")" || return 1
+  trap 'gh_goal_cancel; rm -rf -- "$GH_READ_DIR"' EXIT
+  trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+  gh_rest_repo_context "${3:-}" || return $?
+  gh_rest_get "repos/$GH_REST_REPO/pulls/$pr" "$cache" \
+    "type == \"object\" and .number == (\"$pr\" | tonumber)" || return $?
+  jq -c '
+    def repo_name: (.full_name // "") | ascii_downcase;
+    {state:(if .merged == true then "MERGED" else (.state // "" | ascii_upcase) end),
+     headRefOid:(.head.sha | strings // null), headRefName:(.head.ref | strings // null),
+     isCrossRepository:((.head.repo | repo_name) as $head_repo
+       | $head_repo == "" or $head_repo != (.base.repo | repo_name))}
+  ' "$GH_READ_BODY"
+)
+
 # goal_private_dir_ok <dir>: a real folder of this user with mode exactly 0700.
 goal_private_dir_ok() {
   [ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] \

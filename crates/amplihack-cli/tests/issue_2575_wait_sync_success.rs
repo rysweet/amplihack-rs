@@ -124,7 +124,7 @@ fn pending_check_names_are_cleaned_and_capped() {
 }
 
 #[test]
-fn merge_state_is_read_in_the_one_pr_view_before_the_merge() {
+fn a_single_pr_snapshot_precedes_the_required_check_query() {
     let Some(fx) = Fx::new() else { return };
     let out = fx.merge_tool(PR, SHA_A);
     assert_eq!(out.status.code(), Some(0), "{}", show(&out));
@@ -133,21 +133,14 @@ fn merge_state_is_read_in_the_one_pr_view_before_the_merge() {
         .iter()
         .position(|c| c.get(1).map(String::as_str) == Some("checks"))
         .expect("checks are read");
-    let views: Vec<_> = calls[..first_checks]
+    let snapshots: Vec<_> = calls[..first_checks]
         .iter()
-        .filter(|c| c.get(1).map(String::as_str) == Some("view"))
+        .filter(|c| {
+            c.first().map(String::as_str) == Some("api")
+                && c.last().map(String::as_str) == Some("repos/org/repo/pulls/2575")
+        })
         .collect();
-    assert_eq!(views.len(), 1, "one PR read before the checks: {calls:?}");
-    let fields = views[0]
-        .iter()
-        .position(|a| a == "--json")
-        .and_then(|i| views[0].get(i + 1))
-        .cloned()
-        .unwrap_or_default();
-    assert!(
-        fields.contains("mergeStateStatus") && fields.contains("state"),
-        "mergeStateStatus comes in the same read as the state: {fields:?}"
-    );
+    assert_eq!(snapshots.len(), 1, "{calls:?}");
 }
 
 #[test]
@@ -193,8 +186,8 @@ fn refusal_on_an_out_of_date_branch_is_base_behind() {
         assert_eq!(fx.merge_calls().len(), 1, "one request, no retry ({after})");
         let last = fx.gh_calls().last().cloned().unwrap();
         assert_eq!(
-            &last[..2],
-            ["pr", "view"],
+            last.last().map(String::as_str),
+            Some("repos/org/repo/pulls/2575"),
             "the state is read again: {last:?}"
         );
     }

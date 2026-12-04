@@ -3369,8 +3369,10 @@ fn the_pr_head_resolver_is_read_only() {
         offenders.join("\n")
     );
     assert!(
-        text.contains("pr view") && text.contains("headRefOid") && text.contains("headRefName"),
-        "the resolver must read the PR head from the platform (gh pr view headRefOid/headRefName)"
+        text.contains("goal_rest_pr_view")
+            && text.contains("headRefOid")
+            && text.contains("headRefName"),
+        "the resolver must read the PR head from the platform (the REST pull request read, headRefOid/headRefName)"
     );
     assert!(
         text.contains("worktree list --porcelain"),
