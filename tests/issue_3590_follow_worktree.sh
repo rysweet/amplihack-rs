@@ -246,11 +246,11 @@ run_case() {
         if [ "$MODE" = fork-before-merged ]; then
           endpoint='repos/o/r/pulls?state=closed&head=o%3Achanged&per_page=100&page=2'
         fi
-        rg -Fx "200 $endpoint" "$CASE/responses" >/dev/null
-        rg -Fx "304 $endpoint" "$CASE/responses" >/dev/null
-        rg -F "If-None-Match:" "$CASE/gh-calls" | rg -F "$endpoint" >/dev/null
-        rg -Fx '304 repos/o/r/rules/branches/main' "$CASE/responses" >/dev/null
-        rg -Fx '304 repos/o/r/branches/main/protection/required_status_checks' "$CASE/responses" >/dev/null
+        grep -Fqx -- "200 $endpoint" "$CASE/responses" >/dev/null
+        grep -Fqx -- "304 $endpoint" "$CASE/responses" >/dev/null
+        grep -F -- "If-None-Match:" "$CASE/gh-calls" | grep -F -- "$endpoint" >/dev/null
+        grep -Fqx -- '304 repos/o/r/rules/branches/main' "$CASE/responses" >/dev/null
+        grep -Fqx -- '304 repos/o/r/branches/main/protection/required_status_checks' "$CASE/responses" >/dev/null
       fi
       ;;
     *-read-failure)
@@ -260,10 +260,10 @@ run_case() {
       jq -se --arg w "$CASE/run" '.[1].worktree == $w and .[1].branch == "changed"' "$CASE/agent-calls" >/dev/null
       cmp "$CASE/identity.before" "$CASE/state/identity.json"
       jq -e '.outcome == "refused"' "$CASE/state/turns/002/result.json" >/dev/null
-      if rg -q 'fixture-user|fixture-password|ghp_fixtureSecret123456' "$CASE/state/turns/002/reading.json"; then
+      if grep -Eq -- 'fixture-user|fixture-password|ghp_fixtureSecret123456' "$CASE/state/turns/002/reading.json"; then
         echo 'FAIL: unsanitised eligibility error reached the reading' >&2; return 1
       fi
-      if rg -q '^pr (ready|create|edit|comment) ' "$CASE/gh-calls"; then
+      if grep -Eq -- '^pr (ready|create|edit|comment) ' "$CASE/gh-calls"; then
         echo 'FAIL: eligibility failure permitted a GitHub write' >&2; return 1
       fi ;;
   esac
