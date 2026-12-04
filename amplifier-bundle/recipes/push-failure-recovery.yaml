@@ -75,7 +75,7 @@ steps:
       RB=absent; RBS=absent
       if [ -n "$BRANCH" ] && [ "${BRANCH#-}" = "$BRANCH" ] && git check-ref-format --branch "$BRANCH" >/dev/null 2>&1; then
         TRACK="refs/remotes/origin/$BRANCH"
-        if GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never git -c core.hooksPath=/dev/null fetch --quiet origin -- "+refs/heads/$BRANCH:$TRACK" >/dev/null 2>&1; then
+        if GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never git -c core.hooksPath=/dev/null fetch --quiet --no-tags origin -- "+refs/heads/$BRANCH:$TRACK" >/dev/null 2>&1; then
           if RB="$(git rev-parse --verify -q "$TRACK^{commit}")"; then RBS=fetched; else RB=absent; fi
         else
           LS_RC=0; GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never git ls-remote --exit-code origin -- "refs/heads/$BRANCH" >/dev/null 2>&1 || LS_RC=$?
@@ -131,7 +131,7 @@ steps:
       ## Evidence to collect
 
       - `git status`, `git rev-parse --abbrev-ref @{u}`,
-        `git rev-list --count @{u}..HEAD` and, after `git fetch origin`,
+        `git rev-list --count @{u}..HEAD` and, after fetching only the run's branch,
         `git rev-list --count HEAD..@{u}`.
       - Hook-repair evidence files in the worktree's git directory, if any
         (`git rev-parse --git-dir`; see
@@ -166,7 +166,7 @@ steps:
       refused as non-fast-forward), merge them; never rewrite history. With
       the same `env -u` list as the push below, run:
 
-          env -u NAME1 ... GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never git fetch origin
+          env -u NAME1 ... GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never git fetch --no-tags origin refs/heads/<branch_name>:refs/remotes/origin/<branch_name>
           env -u NAME1 ... GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never git merge --no-edit origin/<branch_name>
 
       Merge only `origin/<branch_name>`, where `<branch_name>` is
@@ -387,7 +387,7 @@ steps:
       # Rule 10: ancestry, as the #978 refusal.
       if [ -n "$UP" ]; then
         # git's own error is kept in the message; fail() flattens, redacts and cuts it.
-        FOUT="$(GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never git -c core.hooksPath=/dev/null fetch --quiet origin 2>&1)" || fail push-unverified "$STEP: git fetch origin failed: $FOUT"
+        FOUT="$(GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never git -c core.hooksPath=/dev/null fetch --quiet --no-tags origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" 2>&1)" || fail push-unverified "$STEP: upstream fetch failed: $FOUT"
         # stdout (the count) and stderr (git's error) are kept apart, so a warning cannot corrupt the count.
         RL_ERR="$(mktemp)"; trap 'rm -f -- "$RL_ERR"' EXIT
         BEHIND="$(git rev-list --count 'HEAD..@{u}' 2>"$RL_ERR")" || fail push-unverified "$STEP: cannot compare HEAD with '$UP': $(cat -- "$RL_ERR")"

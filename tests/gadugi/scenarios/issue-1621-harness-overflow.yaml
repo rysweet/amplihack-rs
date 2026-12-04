@@ -1,0 +1,83 @@
+name: issue-1621-harness-overflow
+description: >
+  Outside-in QA for issue #1621. A recipe agent step on Claude that meets a
+  usage limit with no Claude login with room, or whose login Claude rejects,
+  runs again from the start on a configured overflow harness. The scenario
+  (via tests/gadugi/run-issue-1621-harness-overflow-scenario.sh) drives the
+  real binary's supervised launch in the recipe runner's Claude form against
+  a stub claude and a stub codex. With no overflow list a rejected login fails
+  the step and Codex never starts. With `agent.overflow_harnesses = ["codex"]`
+  a spend limit runs the step on Codex with the runner's Codex envelope, the
+  step's output is Codex's final message, and the step record and the recipe
+  log give codex, claude and spend_limit. The next step starts on Codex
+  without starting Claude, and after a login change the step after it runs on
+  Claude and the run's overflow state is gone. An untagged
+  AMPLIHACK_AGENT_BINARY, Codex with no auth.json, and Codex reporting its own
+  limit all leave the step on Claude. No case waits, so the scenario takes
+  seconds. Everything runs under `env -i` with a scratch HOME and
+  AMPLIHACK_HOME and CODEX_HOME unset, so the real ~/.claude, ~/.codex and
+  ~/.amplihack are never read or written, and no agent, account or network
+  call is made. CI's Install Smoke Test job runs the driver script directly
+  against the binary it installs; CI does not run gadugi-test, so this file is
+  for running the same cases through gadugi-test by hand.
+version: "1.0"
+config:
+  timeout: 600000
+environment:
+  requires: []
+agents:
+  - name: cli-agent
+    type: cli
+    config: {}
+metadata:
+  tags: [cli, qa-team, usage-limit, harness-overflow, regression]
+  priority: high
+  issues: ["1621"]
+steps:
+  - name: run-issue-1621-harness-overflow-cases
+    agent: cli-agent
+    action: execute
+    params:
+      command: tests/gadugi/run-issue-1621-harness-overflow-scenario.sh
+    timeout: 580000
+  - name: all-harness-overflow-cases-pass
+    agent: cli-agent
+    action: validate_exit_code
+    params:
+      expected: 0
+assertions:
+  - name: all-cases-passed
+    type: output_contains
+    params:
+      target: stdout
+      expected: ALL_CASES_PASSED
+  - name: switch-unset-keeps-claude
+    type: output_contains
+    params:
+      target: stdout
+      expected: "PASS: switch_unset_keeps_claude - "
+  - name: spend-limit-runs-on-codex
+    type: output_contains
+    params:
+      target: stdout
+      expected: "PASS: spend_limit_runs_on_codex - "
+  - name: later-step-stays-then-returns
+    type: output_contains
+    params:
+      target: stdout
+      expected: "PASS: later_step_stays_then_returns - "
+  - name: explicit-choice-is-kept
+    type: output_contains
+    params:
+      target: stdout
+      expected: "PASS: explicit_choice_is_kept - "
+  - name: codex-not-logged-in-keeps-claude
+    type: output_contains
+    params:
+      target: stdout
+      expected: "PASS: codex_not_logged_in_keeps_claude - "
+  - name: codex-limit-goes-back
+    type: output_contains
+    params:
+      target: stdout
+      expected: "PASS: codex_limit_goes_back - "

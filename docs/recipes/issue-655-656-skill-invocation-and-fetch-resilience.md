@@ -5,6 +5,11 @@ retroactive documentation of the Rust CLI invocation fix (already on `main`),
 and a new resilient `git fetch` in workspace preparation (the code change in
 this PR).
 
+> **Superseded for the fetch (issue #3598):** `step-01-prepare-workspace` no
+> longer runs `git fetch --all`. The worktree step fetches only the selected
+> base and working branch by explicit refspec. Section 2 describes the
+> behaviour before that change.
+
 ---
 
 ## 1. Rust CLI Invocation in SKILL.md (Issue #655) — Retroactive

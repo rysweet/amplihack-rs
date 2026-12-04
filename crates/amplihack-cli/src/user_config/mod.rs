@@ -362,6 +362,21 @@ pub(crate) fn configured_agent_binary(cwd: &Path) -> AgentBinaryConfig {
     }
 }
 
+/// The overflow harnesses for an agent step in `cwd`, in order (issue
+/// #1621): `AMPLIHACK_OVERFLOW_HARNESSES`, else `agent.overflow_harnesses`.
+/// Empty when neither is set, or either says `off` or `none`, which is
+/// today's behaviour. A value that fails validation is reported by the load
+/// and counts as unset.
+pub(crate) fn overflow_harnesses(cwd: &Path) -> Vec<String> {
+    load_for(cwd)
+        .entry("agent.overflow_harnesses")
+        .value
+        .as_ref()
+        .and_then(Value::as_list)
+        .map(<[String]>::to_vec)
+        .unwrap_or_default()
+}
+
 /// The configured `paths.home`, from the user file only. The caller checks
 /// that it is still an existing directory this user owns.
 pub(crate) fn configured_home() -> Option<PathBuf> {

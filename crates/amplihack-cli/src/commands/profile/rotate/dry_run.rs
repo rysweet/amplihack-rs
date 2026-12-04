@@ -211,7 +211,15 @@ pub fn dry_run(ctx: &mut Ctx) -> Result<CycleOutcome, ProfileError> {
                 return Ok(CycleOutcome::Alerted);
             }
             let shown = super::log::shown_of(&others_shown, &to);
-            let line = target_msg::swap_line(&seen, &from, &to, &live_shown, shown, reason);
+            let line = target_msg::swap_line(
+                &seen,
+                &from,
+                &to,
+                &live_shown,
+                shown,
+                reason,
+                (&snap, &ctx.settings),
+            );
             out.emit(0, &format!("would {line}"));
         }
     }

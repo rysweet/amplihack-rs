@@ -55,7 +55,7 @@ goal_check_turn_dir "$TD" || exit 2
 PR="${RECIPE_VAR_pr_number:-}"; STATE="${AUTODRIVE_STATE_DIR:-}"; REPO="${AUTODRIVE_REPO:-$PWD}"
 S="$(mktemp -d "$TD/.reading.XXXXXX")" || exit 1
 GH_READ_DIR="$S"
-trap 'gh_goal_cancel; rm -rf -- "$GH_READ_DIR"' EXIT
+trap 'gh_goal_cancel; goal_read_waiting_clear; rm -rf -- "$GH_READ_DIR"' EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 g() { git -c core.fsmonitor=false -C "$WORK" "$@"; }
 err() { goal_clean_line 300 < "$1" 2>/dev/null; }

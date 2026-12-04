@@ -180,7 +180,7 @@ JSON paths that carry third-party text).
 
 | Section | Fields |
 | --- | --- |
-| `run` | branch, base, worktree (path, present), launch checkout, local head, pushed head, commits ahead of the pushed head, uncommitted changes, merge in progress, `identity_check` |
+| `run` | branch, base, `observed_branch`, `branch_follow` (previous, error), worktree (path, present, usable), launch checkout, local head, pushed head, commits ahead of the pushed head, uncommitted changes, merge in progress, `identity_check` |
 | `prs` | how the run's pull request was found (`state`, `branch`, `context` or `none`); each candidate's number, URL, state, draft flag, head ref, head SHA, base, cross-repository flag, title and body |
 | `pr`, `checks`, `reviews`, `repository`, `base` | With one own open pull request: taken whole from `autodrive_pr_reading.sh`, as in the merge loop. Includes mergeable and mergeStateStatus, each check at the head, review verdicts, strict status checks and allowed merge methods |
 | `base` (no pull request yet) | commits behind, whether the base conflicts (from `git merge-tree`), files changed on both sides, the strict-policy reading |
@@ -200,18 +200,52 @@ excerpts at 2,000 bytes).
 
 In order:
 
-1. the number recorded in `pr.json` when `open-pr` ran;
+1. the number recorded in `pr.json` for the current run branch;
 2. `gh pr list --head <run branch> --state open` against the run's repository
    (same-repository pull requests only; the one whose base matches the context
    first, then the lowest number);
 3. the context `pr_number`.
 
-The run branch and worktree come from `worktree_setup`, recorded when the run
-starts. They never come from the branch checked out at `REPO_PATH`, which is
-often `main`. No head SHA filter applies. When more than one pull request
-matches, all of them are in the reading. Pull request reads and `mark-ready`
+The recorded worktree path is the stable reference for a build. Each reading
+and branch-dependent action checks the branch in that worktree. An eligible
+branch change is followed without requiring a pull request or a clean working
+directory. The loop resolves local tracking aliases through the existing
+remote-branch helper. It preserves the recorded commit, start time and
+uncommitted changes.
+
+Following a branch updates `identity.json.branch`, sets `source` to `followed`
+and records the last accepted branch in the optional `previous_branch` field.
+The reading reports the local branch in `run.observed_branch`, the previous
+accepted branch in `run.branch_follow.previous` and any eligibility error in
+`run.branch_follow.error`. Its summary identifies a followed branch change.
+The default branch, the base branch, protected remote branches and branches
+with a merged same-repository pull request cannot be followed. The last
+accepted branch remains recorded when a change cannot be followed; the
+reading identifies both branches and the reason. `run.worktree.present`
+reports whether the folder exists, while `run.worktree.usable` reports whether
+it passed validation against the accepted branch. Independently, when Git
+verifies that the recorded directory is a linked worktree of the launch
+repository on its observed branch, `worktree` still supplies that directory to
+the recovery agent. A failed eligibility read therefore leaves the accepted
+identity unchanged and `run.worktree.usable` false, while allowing diagnosis
+inside the recorded repository. Branch-dependent writes remain blocked until
+eligibility succeeds. Eligibility errors retain the failed command, exit code
+and sanitised stderr tail in `run.branch_follow.error`. A removed or unverified
+recorded folder still uses the private `no-worktree` directory.
+
+Pull request discovery uses the accepted branch and replaces a cached pull
+request for an earlier branch when it finds the current head. The branch in
+the launch checkout does not determine the run branch. Agents must not rename,
+delete or recreate the run's branch. No head SHA filter applies. When more than
+one pull request matches, all of them are in the reading. Pull request reads and `mark-ready`
 need no worktree. The repository is chosen as described under
 [Safety checks before a write](#safety-checks-before-a-write).
+
+Older state needs no migration. Updated tools use the existing recorded path
+or the supported `worktree_setup` fallback and accept state without the
+optional follow metadata. A run executing an older bundled tool version
+continues to use that version's branch lookup until it resumes with updated
+tools.
 
 ## Actions
 
@@ -252,8 +286,8 @@ actions do not, because only readiness changes what the owner sees.
 ### Safety checks before a write
 
 Before `open-pr`, `mark-ready`, `review`, adoption and `publish`, fixed code
-derives the run branch again from the context (`worktree_setup.branch_name`,
-then `existing_branch`) and reads the pull request live. The head must match,
+resolves the run branch from its recorded identity or context and the recorded
+worktree, then reads the pull request live. The head must match,
 the pull request must be same-repository, and, for every write except
 `publish`, open. Any mismatch gives `refused`.
 

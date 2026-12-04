@@ -378,6 +378,13 @@ fn new_task_env(fix: &GitFixture, home: &Path, xdg: &Path) -> HashMap<&'static s
 }
 
 fn existing_branch_env(fix: &GitFixture, home: &Path, xdg: &Path) -> HashMap<&'static str, String> {
+    let tools = home.join(".amplihack/amplifier-bundle/tools");
+    fs::create_dir_all(&tools).unwrap();
+    fs::copy(
+        workspace_root().join("amplifier-bundle/tools/workflow_pr_branch.sh"),
+        tools.join("workflow_pr_branch.sh"),
+    )
+    .unwrap();
     let mut env = new_task_env(fix, home, xdg);
     env.insert("EXISTING_BRANCH", fix.caller_branch.clone());
     env

@@ -352,7 +352,7 @@ agent_commands() { # <wt> <branch> <log>: run the prompt's fetch and merge
         read -r -a words <<<"${line}"
         [[ "${words[0]:-}" == env && "${words[6]:-}" == git ]] || continue
         case "${words[7]:-}" in fetch|merge) ;; *) continue ;; esac
-        [[ "${words[7]}" == fetch && "${line}" == *"git fetch origin" ]] \
+        [[ "${words[7]}" == fetch ]] \
             || [[ "${words[7]}" == merge && "${line}" == *"git merge --no-edit origin/<branch_name>" ]] || continue
         cmd=(env GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never)
         for word in "${words[@]:6}"; do cmd+=("${word//<branch_name>/${branch}}"); done
