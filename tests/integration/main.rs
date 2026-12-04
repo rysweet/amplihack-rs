@@ -277,6 +277,11 @@ mod clean_worktree_baseline;
 #[path = "workflow_worktree_caller_refusal_test.rs"]
 mod workflow_worktree_caller_refusal;
 
+// Issue #3592: a branch setup creates new from the base takes a name the
+// remote does not have and gets no upstream; existing_branch reuses as before.
+#[path = "issue_3592_new_branch_free_on_remote_test.rs"]
+mod issue_3592_new_branch_free_on_remote;
+
 // Issue #259: Documentation-vs-code drift detection tests.
 // Verify docs match source code for flag injection, completions,
 // memory index output format, and all new reference docs.

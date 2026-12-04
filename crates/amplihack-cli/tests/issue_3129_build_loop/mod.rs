@@ -10,6 +10,8 @@
 //! - `host_inputs`: git-ignored `.venv` folders reach a new worktree (#3102).
 //! - `pr_ready`: a finished run's own PR is marked ready (#2787).
 //! - `goal_tool`: goal contract v1 for `autodrive_build_goal.sh`.
+//! - `fresh_branch`: `prepare-worktree` puts the run on a fresh branch from the
+//!   base and records it (#3592).
 //! - `old_tools`: 1.2.213 callers of the changed tools still work (AC17).
 //! - `pr_text`: the read-back and single correction of PR text.
 //! - `quick_change`: quick-change keeps the task's PR lines (AC8).
@@ -24,6 +26,7 @@
 //!   folder while gh runs (S-D3).
 
 mod claim_check;
+mod fresh_branch;
 mod goal_tool;
 mod guidance;
 mod host_inputs;
