@@ -85,10 +85,11 @@ by destroying the other run's branch or worktree.
 - **Foreign-owned branches are left untouched.** When the desired branch is
   checked out by any worktree at a path other than the intended one, the
   original branch and its worktree are neither deleted nor reused.
-- **The chosen name is provably free.** Every returned name passes
-  `git check-ref-format --branch`, has **no** local ref (`refs/heads/*`), **no**
-  local remote-tracking ref (`refs/remotes/origin/*`; the helper does not
-  fetch), and is **not** checked out by **any** worktree.
+- Fresh names pass `git check-ref-format --branch`, have no local branch or
+  remote-tracking ref, and are not checked out by any worktree. A one-name
+  lookup checks each candidate on `origin` without fetching it. A failed
+  lookup prints a WARNING with the sanitised cause, and the candidate is
+  judged from local state.
 - **Bounded and loud.** At most `5` candidate suffixes are tried (a hard ceiling
   that `AMPLIHACK_DECONFLICT_MAX_RETRIES` may only *lower*, never raise); on
   exhaustion the helper exits non-zero with a diagnostic rather than looping or
@@ -184,7 +185,8 @@ freshness invariants at the moment of return. It is either:
 2. a **new** deconflicted name — when the candidate is foreign-owned, or (with
    `--base`) when it holds work.
 
-**Side effects:** none. The helper only reads git state.
+The helper reads local Git state and queries `origin` for each fresh candidate.
+It changes no refs, files or worktrees.
 
 The caller is responsible for recomputing `WORKTREE_PATH` from the returned
 branch and proceeding through its normal create path.
@@ -221,9 +223,11 @@ helper generates a new name with one shared, bounded loop (`fresh_name`):
 3. Validate the candidate with `git check-ref-format --branch`.
 4. Reject the candidate unless it is **free** on every axis:
    - no `refs/heads/<name>` (local branch),
-   - no `refs/remotes/origin/<name>` (the local remote-tracking ref; the
-     helper does not fetch or query the remote, so a branch pushed to
-     `origin` since the last fetch is not seen),
+   - no `refs/remotes/origin/<name>` (the local remote-tracking ref),
+   - no matching branch from `git ls-remote --exit-code --heads origin
+     refs/heads/<name>`; when that lookup fails (any exit other than `0` or
+     `2`), the helper logs a WARNING with the sanitised cause and judges the
+     name from local state,
    - not checked out by **any** worktree.
 5. On the first candidate that passes all checks, print it to stdout and exit
    `0`.
@@ -442,8 +446,8 @@ intact:
   so a symlinked path cannot masquerade as same-path.
 - **Denial of service:** retries are bounded (`≤ 5`) and the helper fails loud
   on exhaustion — it never loops unbounded.
-- **No network / auth / secret surface:** read-only local git introspection
-  only; no fetch/push/pull and no credential handling.
+- Remote checks use the repository's Git authentication configuration for a
+  one-name lookup. The helper runs no fetch, push or pull and changes no refs.
 - **Data minimization:** stdout carries the resolved branch name only;
   worktree-list detail stays on stderr.
 - The helper is **shellcheck-gated in CI** to catch unquoted-expansion and

@@ -46,12 +46,12 @@
 //! planner is reachable, step 4 checks the caller's checkout and, if it holds
 //! nothing the task worktree would miss, creates the task worktree on a local
 //! alias `<B>--wt-<n>` tracking origin/<B>. The caller's checkout is still
-//! never used as the task worktree. The Gate B and Gate C cases below set
-//! `AMPLIHACK_HOME` to this worktree so the planner is found; their branch was
+//! never used as the task worktree. The Gate B and Gate C fixtures provide
+//! the bundle tools through their private home directories; their branch was
 //! never pushed, so the planner stops at its second check: exit 1, no stdout,
 //! no worktree, the caller untouched, and stderr naming origin/<B> and #1762.
-//! Gate A and the other cases keep `AMPLIHACK_HOME` at the fixture. The alias
-//! path itself is covered by `issue_1762_caller_branch_alias_test.rs`.
+//! Gate A and the other fixtures provide only the branch-fetch helper. The
+//! alias path is covered by `issue_1762_caller_branch_alias_test.rs`.
 //!
 //! Test strategy mirrors `existing_branch_context_test.rs`: parse the recipe
 //! YAML, extract the `step-04-setup-worktree` `command:` block, and drive it as a
@@ -257,12 +257,13 @@ fn base_env(fix: &GitFixture) -> HashMap<&'static str, String> {
     );
     env.insert("EXISTING_BRANCH", String::new());
     env.insert("PR_NUMBER", String::new());
-    // Point AMPLIHACK_HOME at the tempdir repo so the best-effort sweep helper
-    // is not found and cannot touch anything outside the fixture.
-    env.insert(
-        "AMPLIHACK_HOME",
-        fix.repo_path.to_string_lossy().into_owned(),
-    );
+    let tools = fix.repo_path.join(".amplihack/amplifier-bundle/tools");
+    fs::create_dir_all(&tools).unwrap();
+    fs::copy(
+        workspace_root().join("amplifier-bundle/tools/workflow_pr_branch.sh"),
+        tools.join("workflow_pr_branch.sh"),
+    )
+    .unwrap();
     // Pin HOME to the fixture too: step-04's issue-#840 self-healing sweep also
     // probes $HOME/.copilot and $HOME/.amplihack for the sweep helper. Leaking
     // the real HOME would let that helper run `git worktree prune` on the
@@ -291,14 +292,16 @@ fn assert_refusal(r: &RunResult) {
     );
 }
 
-/// `base_env` with `AMPLIHACK_HOME` at this worktree, so step 4 finds the
-/// #1762 planner and reaches the alias path from Gates B and C.
+/// The alias fixtures provide the complete bundle in their private homes.
 fn alias_env(fix: &GitFixture) -> HashMap<&'static str, String> {
-    let mut env = base_env(fix);
-    env.insert(
-        "AMPLIHACK_HOME",
-        workspace_root().to_string_lossy().into_owned(),
-    );
+    let env = base_env(fix);
+    let tools = fix.repo_path.join(".amplihack/amplifier-bundle/tools");
+    for entry in fs::read_dir(workspace_root().join("amplifier-bundle/tools")).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_file() {
+            fs::copy(entry.path(), tools.join(entry.file_name())).unwrap();
+        }
+    }
     env
 }
 

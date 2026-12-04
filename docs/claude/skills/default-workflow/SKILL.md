@@ -273,16 +273,23 @@ In most cases, it will activate first and invoke this workflow as a sub-recipe.
 Steps that commonly fail during workflow execution. Agents executing this workflow
 MUST apply the documented resilience patterns when encountering these steps.
 
-### Step 1 — Git Fetch (credential failure)
+### Step 4 — Base and Branch Fetch (credential failure)
 
-**Failure**: `git fetch --all` fails with exit 128 when the remote requires credentials
-that are not configured — most commonly Azure DevOps remotes where only the GitHub
-credential helper (`gh auth git-credential`) is wired up.
-**Resilience**: Fetch failure is caught and downgraded to a WARNING. The step continues
-with local branch state. ADO remotes (`dev.azure.com`, `visualstudio.com`) receive
-specific remediation guidance (`az login`, GCM install, PAT setup). The remote URL is
-never echoed to avoid leaking embedded credentials. See
-`docs/recipes/issue-655-656-skill-invocation-and-fetch-resilience.md` for details.
+Step 1 (`workflow-prep` `step-01-prepare-workspace`) no longer fetches and
+leaves remote-tracking refs unchanged (issue #3598).
+
+**Failure**: The worktree step (step 4) fetches the selected base branch, and the
+working branch when it continues one, by explicit refspec through
+`tools/workflow_fetch_origin.sh` and `tools/workflow_pr_branch.sh fetch`. The `git fetch`
+fails, typically with exit 128, when the remote requires credentials that are not
+configured; Azure DevOps remotes with only the GitHub credential helper are the
+usual case.
+**Resilience**: A failed base fetch is retried, then reported as a WARNING, and the
+step continues with the cached `origin/<base>` if one exists; without one it stops
+because no remote base resolves. A failed one-name `git ls-remote` lookup when
+checking whether a branch name exists on origin is reported as a WARNING with the
+sanitised cause, and the step continues from local branch state. The working-branch fetch and the
+lookup redact credentials in URLs from the diagnostics they print.
 
 ### Step 3 — Tracking Issue (local by default)
 

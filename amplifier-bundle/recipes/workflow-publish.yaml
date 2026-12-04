@@ -235,7 +235,7 @@ steps:
       echo "--- Pushing to Remote ---" >&2
       # REL-002: Detect missing upstream tracking branch before rev-list. #1930: setup pushes nothing, so with an origin a new
       # branch's first push publishes it with -u through the same push below; the skip stays for no origin or a detached HEAD.
-      PUSH_RB="${REMOTE_BRANCH:-$(git branch --show-current)}"; FIRST_PUSH=false; git rev-parse --abbrev-ref '@{u}' >/dev/null 2>&1 || FIRST_PUSH=true
+      CURRENT_BRANCH=$(git branch --show-current); PUSH_RB="${REMOTE_BRANCH:-$CURRENT_BRANCH}"; FIRST_PUSH=false; git rev-parse --abbrev-ref '@{u}' >/dev/null 2>&1 || FIRST_PUSH=true
       if [ "$FIRST_PUSH" = true ] && { [ -z "$PUSH_RB" ] || ! git remote get-url origin >/dev/null 2>&1; }; then
         echo "WARNING: No upstream tracking branch, and no origin remote or no branch — skipping push" >&2
         reason="no-upstream"
@@ -243,16 +243,16 @@ steps:
       fi
       COMMITS_AHEAD=1; [ "$FIRST_PUSH" = true ] || COMMITS_AHEAD=$(git rev-list --count @{u}..HEAD)
       if [ "$COMMITS_AHEAD" -ne 0 ]; then
-        # FIX (#978): ancestry-aware integration — never blind `git pull --rebase`.
-        # Refresh upstream, then decide by ancestry: behind==0 -> fast-forward push
-        # (preserve tested commit identities); behind>0 -> fail closed with structured
-        # merge-base/ahead/behind evidence. Never auto-replay already-integrated history.
+        # Refresh only the upstream needed for the ancestry check (#978).
         UPSTREAM_REF=$(git rev-parse --abbrev-ref '@{u}' 2>/dev/null || echo "none")
+        FETCH_REMOTE=$(git config --get "branch.$CURRENT_BRANCH.remote" || true)
+        FETCH_REF=$(git config --get "branch.$CURRENT_BRANCH.merge" || true)
+        FETCH_TRACK=$(git rev-parse --symbolic-full-name '@{u}' 2>/dev/null || true)
         fetch_output_file=$(mktemp -t step15-fetch-XXXXXX)
-        if git fetch origin >"$fetch_output_file" 2>&1; then
+        if [ "$FIRST_PUSH" = true ] || git fetch --no-tags "$FETCH_REMOTE" "+${FETCH_REF}:${FETCH_TRACK}" >"$fetch_output_file" 2>&1; then
           redact_sensitive_file "$fetch_output_file" >&2
         else
-          echo "WARNING: git fetch origin failed before ancestry check; using cached upstream state" >&2
+          echo "WARNING: upstream fetch failed before ancestry check; using cached upstream state" >&2
           redact_sensitive_file "$fetch_output_file" >&2
         fi
         rm -f "$fetch_output_file"

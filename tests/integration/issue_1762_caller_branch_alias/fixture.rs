@@ -451,10 +451,21 @@ impl Fx {
         }
     }
 
-    /// Run workflow-worktree step 4 as default-workflow does, targeting
-    /// `branch` with `existing_branch`. `extra` overrides any variable.
+    /// Run worktree preparation for `branch` with a private bundle installation.
+    /// `extra` overrides variables; its `AMPLIHACK_HOME` entry selects the
+    /// installed bundle while that variable stays unset in the child process.
     pub fn step4(&self, branch: &str, extra: &[(&str, &str)]) -> Run {
         let mut command = self.bash(&self.caller);
+        let bundle = extra
+            .iter()
+            .find(|(key, _)| *key == "AMPLIHACK_HOME")
+            .map_or_else(workspace_root, |(_, value)| PathBuf::from(value));
+        let installed_bundle = self.root.join("home/.amplihack");
+        if installed_bundle.symlink_metadata().is_ok() {
+            fs::remove_file(&installed_bundle).unwrap();
+        }
+        std::os::unix::fs::symlink(bundle, installed_bundle).unwrap();
+        command.env_remove("AMPLIHACK_HOME");
         command
             .arg("-c")
             .arg(step_text(
@@ -472,7 +483,9 @@ impl Fx {
                 "continue the fixture branch for issue 1762",
             );
         for (key, value) in extra {
-            command.env(key, value);
+            if *key != "AMPLIHACK_HOME" {
+                command.env(key, value);
+            }
         }
         run(&mut command)
     }
