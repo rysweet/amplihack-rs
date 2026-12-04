@@ -34,9 +34,11 @@
 #     exit 0 : a usable branch name was resolved and printed.
 #     exit 1 : bad/insufficient arguments (including --base with a missing or
 #              empty value), or all bounded retries (<=5) were exhausted
-#              without finding a provably-free name.
+#              without finding a free name. A failed one-name lookup on
+#              origin is logged as a WARNING with the sanitised cause, and
+#              the candidate is judged from local state.
 #
-# NON-DESTRUCTIVE INVARIANT (hard): this helper only READS git state. It
+# NON-DESTRUCTIVE INVARIANT (hard): this helper reads local and remote Git state. It
 #   performs no branch deletion, no worktree removal, no hard reset, no forced
 #   checkout, no force/delete push, and no filesystem removal. Status probes on
 #   another run's worktree use --no-optional-locks so they never take its
@@ -115,7 +117,8 @@ branch_is_checked_out_anywhere() {
 }
 
 # name_is_free <branch> -> 0 when the name has no local ref, no remote ref, and
-# is not checked out by ANY worktree.
+# is not checked out by ANY worktree, and 1 when it is taken. A failed lookup on
+# origin is logged with its cause, and the local state decides.
 name_is_free() {
   local branch="$1"
   if git show-ref --verify --quiet "refs/heads/${branch}"; then
@@ -127,6 +130,16 @@ name_is_free() {
   if branch_is_checked_out_anywhere "$branch"; then
     return 1
   fi
+  # With no origin configured there is no remote copy to find.
+  git remote get-url origin >/dev/null 2>&1 || return 0
+  local remote_status=0 remote_err
+  remote_err="$(git ls-remote --exit-code --heads origin "refs/heads/$branch" 2>&1 >/dev/null)" || remote_status=$?
+  case "$remote_status" in
+    0) return 1 ;;
+    2) return 0 ;;
+  esac
+  remote_err="$(printf '%s' "$remote_err" | sed -E -e 's#([A-Za-z][A-Za-z0-9+.-]*://)[^@/[:space:]]+@#\1REDACTED@#g' -e 's#(gh[pousr]_|github_pat_)[A-Za-z0-9_]+#REDACTED_TOKEN#g' | LC_ALL=C tr -d '\000-\010\013-\037\177' | tr '\n' ' ' | cut -c 1-500)"
+  log "WARNING: cannot tell whether branch '${branch}' exists on origin: git ls-remote exited ${remote_status} (${remote_err:-no output}). Continuing with local branch state (issue #3598)."
   return 0
 }
 

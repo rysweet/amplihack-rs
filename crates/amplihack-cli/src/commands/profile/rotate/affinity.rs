@@ -139,6 +139,12 @@ pub(in super::super) fn decide(
 /// The outlook is decided by [`outlook`] for a measured reading, and by
 /// [`outlook_failed`] for a failed one; neither ever makes a confirmed
 /// crossing.
+///
+/// Issue #3601: when the outlook turns the measured verdict into the ALERT,
+/// the verdict lists the plan logins whose stored reset has passed
+/// ([`Verdict::passed`], from the decision on the outlook's figures), so the
+/// cycle reads them again before it alerts, as it does for an ALERT on the
+/// measured reading. A stay lists none.
 pub(in super::super) fn with_outlook(
     snap: &Snap,
     input: &OverflowInput<'_>,
@@ -148,8 +154,10 @@ pub(in super::super) fn with_outlook(
     eligible: &[bool],
 ) -> Verdict {
     let (s, real) = (input.settings, &input.live.reading);
-    let on_outlook = if *real == Reading::Failed {
-        outlook_failed(snap, s, &verdict.decision, &o.reading(), measured)
+    let alert_before = verdict.decision == Decision::Alert;
+    let (on_outlook, passed) = if *real == Reading::Failed {
+        let d = outlook_failed(snap, s, &verdict.decision, &o.reading(), measured);
+        (d, Vec::new())
     } else {
         let figures = Probed {
             reading: o.reading(),
@@ -164,7 +172,11 @@ pub(in super::super) fn with_outlook(
         };
         outlook(snap, &input, measured, eligible)
     };
-    live::with_outlook(verdict, on_outlook, o.basis, s, real)
+    let v = live::with_outlook(verdict, on_outlook, o.basis, s, real);
+    if v.decision == Decision::Alert && !alert_before {
+        return Verdict { passed, ..v };
+    }
+    v
 }
 
 /// Issue #2211: the decision on the outlook of a live plan login whose
@@ -186,12 +198,16 @@ pub(in super::super) fn with_outlook(
 /// - None either way: the ALERT, or its stay note when eligible logins exist.
 ///   No login qualifies on the outlook, and the overflow moves never run on
 ///   an outlook.
+///
+/// With the ALERT it returns the plan logins whose stored reset has passed,
+/// as the decision on the outlook's figures lists them (issue #3601); with
+/// a swap or a stay, none.
 fn outlook(
     snap: &Snap,
     input: &OverflowInput<'_>,
     measured: &[Measured],
     eligible: &[bool],
-) -> Decision {
+) -> (Decision, Vec<ProfileName>) {
     let threshold = |d: &Decision| {
         matches!(
             d,
@@ -201,13 +217,13 @@ fn outlook(
             }
         )
     };
-    let d = decide(snap, input, measured, eligible, false).decision;
-    if threshold(&d) {
-        d
+    let v = decide(snap, input, measured, eligible, false);
+    if threshold(&v.decision) {
+        (v.decision, Vec::new())
     } else if threshold(&decide_restricted(input, None).decision) {
-        Decision::Stay
+        (Decision::Stay, Vec::new())
     } else {
-        Decision::Alert
+        (Decision::Alert, v.passed)
     }
 }
 

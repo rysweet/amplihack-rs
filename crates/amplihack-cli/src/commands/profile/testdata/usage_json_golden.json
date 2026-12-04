@@ -33,6 +33,7 @@
         "resets_at": 1792324800
       }
     ],
+    "stale": false,
     "error": null
   },
   {
@@ -62,6 +63,7 @@
       "resets_at": null
     },
     "week_models": [],
+    "stale": false,
     "error": null
   },
   {
@@ -86,6 +88,7 @@
       "resets_at": 1792411200
     },
     "week_models": [],
+    "stale": false,
     "error": null
   },
   {
@@ -115,6 +118,7 @@
       "resets_at": 1792238400
     },
     "week_models": [],
+    "stale": false,
     "error": null
   },
   {
@@ -134,6 +138,7 @@
     "session_limit": true,
     "week_all": null,
     "week_models": [],
+    "stale": false,
     "error": "could not read claude output"
   },
   {
@@ -166,6 +171,7 @@
       "resets_at": null
     },
     "week_models": [],
+    "stale": false,
     "error": null
   },
   {
@@ -195,6 +201,7 @@
       "resets_at": null
     },
     "week_models": [],
+    "stale": false,
     "error": null
   }
 ]

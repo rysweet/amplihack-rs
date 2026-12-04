@@ -1307,10 +1307,9 @@ fn legacy_commit_statuses_can_complete_the_wait_with_success() {
 }
 
 #[test]
-fn graphql_secondary_decline_uses_the_response_deadline_with_quota_remaining() {
+fn the_opening_rest_snapshot_uses_the_response_deadline_with_quota_remaining() {
     let h = Harness::new();
-    fs::write(h.gh.join("decline-graphql"), "1\n").unwrap();
-    fs::write(h.gh.join("graphql-secondary"), "").unwrap();
+    fs::write(h.gh.join("decline-core-pull"), "1\n").unwrap();
     // If the deadline is missed, let the guidance fallback fail promptly.
     write_executable(&h.bin.join("mkfifo"), "#!/bin/bash\nexit 1\n", 0o755);
     fake_sleep(&h, "exit 0");
@@ -1320,16 +1319,25 @@ fn graphql_secondary_decline_uses_the_response_deadline_with_quota_remaining() {
     assert_eq!(reading["checks"]["state"], "passed");
     let sleeps = sleeps(&h);
     assert_eq!(sleeps.len(), 1);
-    assert!((13..=17).contains(&sleeps[0]), "{sleeps:?}");
+    assert!((21..=25).contains(&sleeps[0]), "{sleeps:?}");
     let calls = h.calls();
-    assert_eq!(calls.iter().filter(|c| c.starts_with("pr view")).count(), 2);
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c.starts_with("api --include ") && c.ends_with("repos/o/r/pulls/7"))
+            .count(),
+        3
+    );
     assert_eq!(calls.iter().filter(|c| *c == "api rate_limit").count(), 1);
 }
 
 #[test]
 fn rate_limit_deadlines_resume_the_reading_and_wait_without_extra_agent_turns() {
     let h = Harness::new();
-    fs::write(h.gh.join("decline-graphql"), "1\n").unwrap();
+    // The run's one-shot head read before the first reading is answered; the
+    // reading's own first pull request read is declined.
+    fs::write(h.gh.join("decline-core-pull"), "1\n").unwrap();
+    fs::write(h.gh.join("decline-core-pull.skip"), "1\n").unwrap();
     fake_sleep(&h, "exit 0");
     h.policy(
         r#"if [ "${TURN##*/}" = 001 ]; then
@@ -1357,17 +1365,13 @@ fi"#,
     assert_eq!(h.reading("001")["goal"]["checks"]["state"], "passed");
     assert_eq!(h.result("001")["checks_state"], "passed");
     let calls = h.calls();
-    let reading =
-        |call: &str| call.starts_with("pr view") && call.contains("mergeStateStatus,isDraft");
-    let head =
+    let pull =
         |call: &str| call.starts_with("api --include ") && call.ends_with("repos/o/r/pulls/7");
     let keys: Vec<&str> = calls
         .iter()
         .filter_map(|call| {
-            if reading(call) {
-                Some("reading")
-            } else if head(call) {
-                Some("head")
+            if pull(call) {
+                Some("pull")
             } else if call == "api rate_limit" {
                 Some("rate_limit")
             } else {
@@ -1378,25 +1382,26 @@ fi"#,
     assert_eq!(
         keys,
         [
-            "reading",
+            // The one-shot head read before the reading.
+            "pull",
+            // The reading's declined read, the lookup and the read again.
+            "pull",
             "rate_limit",
-            "reading",
-            "head",
-            "head",
+            "pull",
+            "pull",
+            "pull",
             "rate_limit",
-            "head",
+            "pull",
             "rate_limit",
-            "head",
-            "head",
-            "reading",
-            "head"
-        ]
+            "pull",
+            "pull",
+            "pull",
+            "pull",
+            "pull"
+        ],
+        "{calls:#?}"
     );
     let sleeps = sleeps(&h);
     assert_eq!(sleeps.len(), 3);
-    assert!((26..=30).contains(&sleeps[0]), "{sleeps:?}");
-    assert!(
-        sleeps[1..].iter().all(|s| (21..=25).contains(s)),
-        "{sleeps:?}"
-    );
+    assert!(sleeps.iter().all(|s| (21..=25).contains(s)), "{sleeps:?}");
 }

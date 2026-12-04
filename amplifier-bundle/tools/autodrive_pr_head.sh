@@ -5,7 +5,7 @@
 #
 #   autodrive_pr_head.sh --pr N [--branch B] [--repo R]
 #
-# The head comes from the platform (gh pr view headRefOid/headRefName). B,
+# The head comes from the numbered PR response. B,
 # when given, must equal headRefName: a different B would measure (and the
 # round would push from) a tree on the wrong branch, so the tool refuses. The
 # worktree for headRefName is searched in this order:
@@ -35,7 +35,7 @@
 #   Exit 0 — resolved.
 #   Exit 2 — usage error.
 #   Exit 3 — no-pr-worktree or ambiguous-pr-worktree.
-#   Exit 4 — pr-lookup-failed: gh pr view failed or returned an unusable head.
+#   Exit 4 — pr-lookup-failed: the PR read failed or returned an unusable head.
 #   Exit 5 — branch-mismatch: --branch is not the PR's headRefName.
 
 set -uo pipefail
@@ -78,11 +78,16 @@ COMMON="$(cd "$ROOT" && cd "$(git rev-parse --git-common-dir)" 2>/dev/null && pw
   || die 3 no-pr-worktree "cannot read the git common dir of '${ROOT}'"
 
 # --- the PR head, from the platform ------------------------------------------
-LINE="$(cd "$ROOT" && gh pr view "$PR" --json headRefOid,headRefName,state \
-  --jq '[.headRefOid, .headRefName, .state] | @tsv' 2>/dev/null)"
+TOOLS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)" || exit 4
+for lib in autodrive_goal_lib.sh workflow_gh_retry.sh workflow_github_repo.sh; do
+  # shellcheck source=/dev/null
+  . "$TOOLS/$lib" || exit 4
+done
+SNAPSHOT="$(cd "$ROOT" && goal_rest_pr_view "$PR" "${AUTODRIVE_STATE_DIR:-}" 2>/dev/null)"
 RC=$?
-[ "$RC" -eq 0 ] || die 4 pr-lookup-failed "gh pr view failed (rc=${RC}) for PR #${PR}"
-IFS=$'\t' read -r HEAD_SHA HEAD_REF _STATE <<<"$LINE"
+[ "$RC" -eq 0 ] || die 4 pr-lookup-failed "PR read failed (rc=${RC}) for PR #${PR}"
+HEAD_SHA="$(jq -r '.headRefOid // empty' <<< "$SNAPSHOT")"
+HEAD_REF="$(jq -r '.headRefName // empty' <<< "$SNAPSHOT")"
 [[ "${HEAD_SHA:-}" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] \
   || die 4 pr-lookup-failed "PR #${PR} headRefOid is not a 40- or 64-hex commit id"
 [ -n "${HEAD_REF:-}" ] || die 4 pr-lookup-failed "PR #${PR} has no headRefName"

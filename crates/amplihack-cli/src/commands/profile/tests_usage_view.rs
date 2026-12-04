@@ -88,6 +88,7 @@ fn row(name: &str, rep: UsageReport) -> Row {
         api_key: false,
         api_key_blocked: None,
         report: rep,
+        stale: false,
         error: None,
         raw: None,
         source: None,

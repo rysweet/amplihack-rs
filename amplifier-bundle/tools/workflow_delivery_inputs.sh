@@ -49,9 +49,11 @@
 #       Returns 2, with the reason on stderr, when rule 3 cannot read the
 #       base: gh pr view failed, printed output that is not JSON, or reported
 #       no baseRefName. Returns 1, with the reason on stderr, for every other
-#       failure, including a base that delivery_base_ref refuses. Only
+#       failure, including a base that delivery_base_ref rejects. Only
 #       step-22b (workflow_final_status.sh) tells 2 from 1; every other caller
-#       treats any non-zero status as failure. Never retries, never fetches.
+#       treats any non-zero status as failure. An uncached recorded or pull
+#       request base is fetched by refspec before validation. Fetch failures
+#       retain the helper's existing recovery behaviour.
 #   delivery_default_base
 #       Prints the repository's default branch (no `origin/`): the first of
 #       origin/HEAD's target, origin/main, origin/master, origin/develop that
@@ -188,6 +190,9 @@ delivery_run_base() {
     return 1
   fi
   # 4. A base worked out from data gets the same checks as an explicit one.
+  if ! git rev-parse --verify --quiet "refs/remotes/origin/${candidate}^{commit}" >/dev/null; then
+    bash "$(dirname "${BASH_SOURCE[0]}")/workflow_fetch_origin.sh" "$candidate"
+  fi
   ref="$(delivery_base_ref "$candidate" "$branch" "$forbidden")" || return 1
   printf '%s\n' "${ref#origin/}"
 }

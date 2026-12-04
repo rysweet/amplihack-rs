@@ -2,11 +2,11 @@
 
 use super::state::{HostEntry, Ledger, State};
 use super::usage::{self, ModelWeek, Reading, ReadingSource, Window};
-use super::{Observation, ObservedWindow, RecordOutcome, record_usage_at};
+use super::{Observation, RecordOutcome, record_usage_at};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::probe_limits::ProbeMode;
 use crate::commands::profile::usage_direct::Endpoints;
-use crate::commands::profile::usage_parse::UsageState;
+use crate::commands::profile::usage_parse::{UsageReport, UsageState, UsageWindow};
 use crate::commands::profile::usage_source::{self, Plan, Source, SourceEnv};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -16,29 +16,25 @@ const NOW: i64 = 1_793_534_400;
 const RESET: i64 = NOW + 3600;
 
 fn observation(models: &[(&str, f64, Option<i64>)]) -> Observation {
+    let window = |label: &str, used_percentage, resets_at| UsageWindow {
+        label: label.into(),
+        used_percentage,
+        resets_at,
+        resets_text: None,
+        observed_at: None,
+    };
     Observation {
         profile: "spare".into(),
         account: "spare".into(),
-        session: Some(ObservedWindow {
-            used_percentage: 10.0,
-            resets_at: Some(NOW + 7200),
-        }),
-        week: Some(ObservedWindow {
-            used_percentage: 20.0,
-            resets_at: Some(NOW + 86400),
-        }),
-        week_models: models
-            .iter()
-            .map(|(label, pct, reset)| {
-                (
-                    label.to_string(),
-                    ObservedWindow {
-                        used_percentage: *pct,
-                        resets_at: *reset,
-                    },
-                )
-            })
-            .collect(),
+        report: UsageReport {
+            session: Some(window("session", 10.0, Some(NOW + 7200))),
+            week_all: Some(window("all models", 20.0, Some(NOW + 86400))),
+            week_models: models
+                .iter()
+                .map(|(label, pct, reset)| window(label, *pct, *reset))
+                .collect(),
+            ..UsageReport::empty(UsageState::Ok)
+        },
     }
 }
 

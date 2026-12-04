@@ -228,6 +228,10 @@ select_strict_delivery_issue() {
   _strict_slug_ok "$repo" || { echo "ERROR: strict_delivery: repository must be the owner/repo that owns issue ${n}" >&2; return 2; }
   _strict_slug_ok "$pr_repo" || { echo "ERROR: strict_delivery: pr_repository must be the owner/repo that receives the pull request" >&2; return 2; }
   [ -n "$branch" ] || { echo "ERROR: strict_delivery=true requires existing_branch: a strict run works on the branch its caller assigned and never derives one" >&2; return 2; }
+  # Issue selection precedes worktree preparation, so its base may be uncached.
+  if [ -n "$base" ] && ! git rev-parse --verify --quiet "refs/remotes/origin/${base}^{commit}" >/dev/null; then
+    bash "$dir/workflow_fetch_origin.sh" "$base"
+  fi
   [ -z "$base" ] || delivery_base_ref "$base" "$branch" "$forbidden" >/dev/null || return 2
   origin="$(parse_github_repo_identity "$(git remote get-url origin 2>/dev/null)")" || origin=""
   same_github_repository "$pr_repo" "$origin" || { echo "ERROR: strict_delivery: pr_repository '${pr_repo}' is not this checkout's origin repository ('${origin:-unknown}')" >&2; return 2; }

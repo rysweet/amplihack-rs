@@ -904,6 +904,10 @@ if [ -n "$PR_URL_RESULT" ]; then
   # The scoped lookup matched this pull request with --base "$BASE_BRANCH" or,
   # with base_branch empty, as the one open pull request into another base.
   BASE_BRANCH_RESULT="${PR_BASE_REF:-$BASE_BRANCH}"
+  # An adopted pull request may target a base outside the prepared refs.
+  if [ "$BASE_BRANCH_RESULT" != "$BASE_BRANCH" ]; then
+    bash "$SCRIPT_DIR/workflow_fetch_origin.sh" "$BASE_BRANCH_RESULT"
+  fi
   case "$PR_STATE:$PR_MERGED_AT" in
     OPEN:*)
       OPEN_PR_MESSAGE="existing open PR found for branch"
