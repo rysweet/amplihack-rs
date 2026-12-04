@@ -16,11 +16,12 @@ text and picks the next action. The loop's actions and records are specified in
 [Auto-drive Goal Loop](./autodrive-goal-loop.md).
 
 With a task and no pull request, the same run builds the change through
-`default-workflow`, opens a ready pull request and then drives it to merge
-under the owner's conditions. `default-workflow` is build-only. The merge
-loop receives the operator's original task text and captured merge settings;
-the build's appended no-merge directive applies only to the build. An existing
-pull request proceeds directly to the merge loop.
+`default-workflow`, opens a ready pull request and then drives it to a merge
+under the owner's conditions. `default-workflow` builds and publishes the pull
+request and never merges. The merge loop receives the task text and the merge
+settings that the operator gave at launch. The no-merge directive that the
+build stage adds to the task text reaches only the build. A run on an existing
+pull request skips the build stage and starts the merge loop.
 
 ## Contents
 
@@ -52,7 +53,7 @@ pull request proceeds directly to the merge loop.
 | `task_description` | The task to build or the work to finish on an existing pull request. Later guidance governs over it where they differ. |
 | `no_merge` | `true` turns merging off. Defaults to `false` for this recipe. |
 | `merge_method` | `merge`, `squash` or `rebase`; empty takes the first of squash, merge commit and rebase the repository allows. A method the repository does not allow is never used. |
-| `autodrive_dry_run` | `true` prevents merging and follow-up issue writes by the merge loop. A task without a pull request still goes through the build stage, which can publish the pull request. |
+| `autodrive_dry_run` | `true` stops the merge loop from merging and from filing follow-up issues. A run from a task still goes through the build stage, which can publish a pull request. |
 | `checks_watch_interval` | Seconds between continuous integration (CI) reads during `wait`. Defaults to 120. See [CI check interval](./autodrive-goal-loop.md#ci-check-interval). |
 | `autodrive_budget_*` | Accepted and ignored. See [Retired inputs](#retired-inputs). |
 
@@ -105,9 +106,10 @@ on with the task's remaining steps, then posts a comment saying the PR is ready,
 merging is off, and who decides the merge. Nothing ends a run for slow progress,
 number of rounds or elapsed time.
 
-A task started with `no_merge=true` or `autodrive_dry_run=true` ends with its
-pull request ready and no merge call. These settings apply after the build as
-well as at launch.
+A run started from a task with `no_merge=true` or `autodrive_dry_run=true`
+ends with its pull request ready and makes no merge call. The merge loop takes
+both settings from the run's launch, so the values the build stage uses for its
+own work do not reach it.
 
 ## Minor review findings
 
@@ -196,8 +198,9 @@ keep working. The run prints one note that these inputs have no effect. See
 
 ## How to
 
-Build a task and drive its pull request to merge in one run. Run this from the
-checkout, or set `repo_path` to select one. Omit `pr_number`:
+Build the change a task describes and drive its pull request to a merge in one
+run. Omit `pr_number`. Run the command from the repository's checkout, or set
+`repo_path` to the checkout:
 
 ```bash
 amplihack recipe run auto-drive-to-merge \
@@ -205,9 +208,9 @@ amplihack recipe run auto-drive-to-merge \
   -c no_merge=false
 ```
 
-For the same build with a ready pull request as its final state, use
-`-c no_merge=true`. Use `-c autodrive_dry_run=true` to keep merge-loop writes
-off. A dry run from a task can still build and publish a pull request.
+Add `-c no_merge=true` to end the run with the pull request ready and not
+merged. With `-c autodrive_dry_run=true` the merge loop neither merges nor files
+follow-up issues, but the build stage still runs and can publish a pull request.
 
 Drive a pull request to merge:
 
