@@ -293,8 +293,8 @@ steps:
       # Select authoritative structured feedback; legacy-only callers retain
       # their raw scalar extraction. Feedback remains data.
       # An explicit framework root is authoritative, including missing assets.
-      if [ -n "${AMPLIHACK_HOME:-}" ]; then
-        CONTEXT_HELPER="$AMPLIHACK_HOME/amplifier-bundle/tools/workflow_context.sh"
+      if [ -n "${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-}}" ]; then
+        CONTEXT_HELPER="${AMPLIHACK_BUNDLE_ROOT:-$AMPLIHACK_HOME}/amplifier-bundle/tools/workflow_context.sh"
       else
         CONTEXT_HELPER="${REPO_PATH:-$(pwd)}/amplifier-bundle/tools/workflow_context.sh"
         [ -f "$CONTEXT_HELPER" ] || CONTEXT_HELPER="$(pwd)/amplifier-bundle/tools/workflow_context.sh"

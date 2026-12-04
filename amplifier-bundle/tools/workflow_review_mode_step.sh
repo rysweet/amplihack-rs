@@ -31,11 +31,12 @@ decide() {
 }
 
 WT_TOOL=""
-for c in "${AMPLIHACK_HOME:-}" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do
+for c in "${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-}}" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do
   if [ -n "$c" ] && [ -f "$c/amplifier-bundle/tools/worktree_setup_path.sh" ]; then
     WT_TOOL="$c/amplifier-bundle/tools/worktree_setup_path.sh"
     break
   fi
+  [ -z "${AMPLIHACK_BUNDLE_ROOT:-}" ] || break
 done
 WT=""
 [ -n "$WT_TOOL" ] && WT="$(bash "$WT_TOOL" review-mode 2>/dev/null || true)"

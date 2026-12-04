@@ -46,8 +46,9 @@ steps:
       # it happened to start in. Here an unset, malformed or rejected path, or
       # a missing helper, fails closed and runs no check.
       WT_TOOL=""
-      for c in "${AMPLIHACK_HOME:-}" "${REPO_PATH:-}" "$(pwd)" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do
+      for c in "${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-}}" "${REPO_PATH:-}" "$(pwd)" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do
         [ -n "$c" ] && [ -f "$c/amplifier-bundle/tools/worktree_setup_path.sh" ] && { WT_TOOL="$c/amplifier-bundle/tools/worktree_setup_path.sh"; break; }
+        [ -z "${AMPLIHACK_BUNDLE_ROOT:-}" ] || break
       done
       [ -n "$WT_TOOL" ] \
         || fail_closed "worktree_setup_path.sh not found under AMPLIHACK_HOME, REPO_PATH, cwd, ~/.copilot or ~/.amplihack, so the worktree to test is unknown"

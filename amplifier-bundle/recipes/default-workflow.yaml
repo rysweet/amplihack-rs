@@ -189,12 +189,13 @@ steps:
     parse_json: true
     command: |
       set -uo pipefail
-      case "${AMPLIHACK_HOME:-}" in /*) ;; *) echo "ERROR: default-workflow/build-goal-setup: AMPLIHACK_HOME must be the absolute launch-bundle home" >&2; exit 2 ;; esac
-      H="$(cd "$AMPLIHACK_HOME" 2>/dev/null && pwd -P)" || { echo "ERROR: default-workflow/build-goal-setup: AMPLIHACK_HOME cannot be entered" >&2; exit 2; }
+      H="${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-}}"
+      case "$H" in /*) ;; *) echo "ERROR: default-workflow/build-goal-setup: bundle root must be absolute" >&2; exit 2 ;; esac
+      H="$(cd "$H" 2>/dev/null && pwd -P)" || { echo "ERROR: default-workflow/build-goal-setup: bundle root cannot be entered" >&2; exit 2; }
       T="$H/amplifier-bundle/tools/autodrive_build_run.sh"
       [ -f "$T" ] && [ ! -L "$T" ] || { echo "ERROR: default-workflow/build-goal-setup: autodrive_build_run.sh is missing from the launch bundle" >&2; exit 2; }
       R="$(cd "${T%/*}" && pwd -P)/${T##*/}"
-      case "$R" in "$H"/*) ;; *) echo "ERROR: default-workflow/build-goal-setup: autodrive_build_run.sh resolves outside AMPLIHACK_HOME" >&2; exit 2 ;; esac
+      case "$R" in "$H"/*) ;; *) echo "ERROR: default-workflow/build-goal-setup: autodrive_build_run.sh resolves outside the bundle root" >&2; exit 2 ;; esac
       bash "$R" setup
     output: "build_goal_setup"
 
@@ -216,8 +217,9 @@ steps:
     condition: "remote_host_type != 'azdo'"
     command: |
       set -uo pipefail
-      case "${AMPLIHACK_HOME:-}" in /*) ;; *) echo "ERROR: default-workflow/build-loop: AMPLIHACK_HOME must be the absolute launch-bundle home" >&2; exit 2 ;; esac
-      H="$(cd "$AMPLIHACK_HOME" 2>/dev/null && pwd -P)" || { echo "ERROR: default-workflow/build-loop: AMPLIHACK_HOME cannot be entered" >&2; exit 2; }
+      H="${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-}}"
+      case "$H" in /*) ;; *) echo "ERROR: default-workflow/build-loop: bundle root must be absolute" >&2; exit 2 ;; esac
+      H="$(cd "$H" 2>/dev/null && pwd -P)" || { echo "ERROR: default-workflow/build-loop: bundle root cannot be entered" >&2; exit 2; }
       T="$H/amplifier-bundle/tools/autodrive_build_run.sh"
       [ -f "$T" ] && [ ! -L "$T" ] || { echo "ERROR: default-workflow/build-loop: autodrive_build_run.sh is missing from the launch bundle" >&2; exit 2; }
       SD="$(printf '%s' "${RECIPE_VAR_build_goal_setup:-}" | jq -r '.state_dir // empty | strings')"
@@ -232,8 +234,9 @@ steps:
     continue_on_error: true
     command: |
       set -uo pipefail
-      case "${AMPLIHACK_HOME:-}" in /*) ;; *) echo "WARNING: default-workflow/build-report: AMPLIHACK_HOME is not absolute; no report" >&2; exit 1 ;; esac
-      H="$(cd "$AMPLIHACK_HOME" 2>/dev/null && pwd -P)" || exit 1
+      H="${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-}}"
+      case "$H" in /*) ;; *) echo "WARNING: default-workflow/build-report: bundle root is not absolute; no report" >&2; exit 1 ;; esac
+      H="$(cd "$H" 2>/dev/null && pwd -P)" || exit 1
       T="$H/amplifier-bundle/tools/autodrive_build_run.sh"
       [ -f "$T" ] && [ ! -L "$T" ] || { echo "WARNING: default-workflow/build-report: autodrive_build_run.sh is missing; no report" >&2; exit 1; }
       SD="$(printf '%s' "${RECIPE_VAR_build_goal_setup:-}" | jq -r '.state_dir // empty | strings')"

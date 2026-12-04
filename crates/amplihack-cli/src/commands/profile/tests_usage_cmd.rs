@@ -55,6 +55,7 @@ fn row(name: &str, rep: UsageReport) -> Row {
         api_key: false,
         api_key_blocked: None,
         report: rep,
+        stale: false,
         error: None,
         raw: None,
         source: None,
@@ -793,6 +794,7 @@ fn json_claude_is_an_array_of_rows_with_the_exact_keys() {
                 "session_limit",
                 "source",
                 "spend",
+                "stale",
                 "state",
                 "week_all",
                 "week_models"
@@ -962,11 +964,14 @@ fn observations_cover_only_recordable_states_and_use_the_live_account() {
         .collect();
     assert_eq!(got, [("work", "personal"), ("b", "b"), ("w", "w")]);
     let work = &obs[0];
-    assert_eq!(work.session.unwrap().used_percentage, 20.0);
-    assert_eq!(work.session.unwrap().resets_at, Some(NOW + HOUR));
-    assert_eq!(work.week.unwrap().used_percentage, 30.0);
-    assert_eq!(work.week.unwrap().resets_at, None);
-    assert!(obs[1].week.is_none());
+    assert_eq!(work.report.session.as_ref().unwrap().used_percentage, 20.0);
+    assert_eq!(
+        work.report.session.as_ref().unwrap().resets_at,
+        Some(NOW + HOUR)
+    );
+    assert_eq!(work.report.week_all.as_ref().unwrap().used_percentage, 30.0);
+    assert_eq!(work.report.week_all.as_ref().unwrap().resets_at, None);
+    assert!(obs[1].report.week_all.is_none());
 }
 
 /// Issue #3486: a row from the usage endpoint is recorded as `direct`, a row
@@ -2714,10 +2719,13 @@ fn observations_of_no_session_limit_rows_have_no_session_window() {
     let obs = observations(&rows);
     let got: Vec<(&str, bool)> = obs
         .iter()
-        .map(|o| (o.profile.as_str(), o.session.is_some()))
+        .map(|o| (o.profile.as_str(), o.report.session.is_some()))
         .collect();
     assert_eq!(got, [("normal", true), ("free", false), ("full", false)]);
-    assert_eq!(obs[1].week.unwrap().used_percentage, 40.0);
+    assert_eq!(
+        obs[1].report.week_all.as_ref().unwrap().used_percentage,
+        40.0
+    );
 }
 
 // ---------------------------------------------------------------------------

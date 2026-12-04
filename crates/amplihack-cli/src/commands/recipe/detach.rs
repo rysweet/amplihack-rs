@@ -118,6 +118,7 @@ fn current_umask() -> libc::mode_t {
 
 /// Start the run in a new tmux session and print where it is.
 pub(crate) fn launch(request: Launch<'_>) -> Result<()> {
+    let bundle_root = super::resolve::select_bundle_root(request.working_dir)?;
     // Issue #2778: read before anything else, while this process has a
     // single thread; the pane applies it to the run.
     let umask = current_umask();
@@ -164,10 +165,17 @@ pub(crate) fn launch(request: Launch<'_>) -> Result<()> {
     let mut args = request.args;
     args.push("--context-file".into());
     args.push(secrets.context.to_string_lossy().into_owned());
+    let mut env = child_env(request.agent_binary, &log);
+    if let Some(root) = bundle_root {
+        env.insert(
+            amplihack_utils::bundle_selection::BUNDLE_ROOT_ENV.into(),
+            root.to_string_lossy().into_owned(),
+        );
+    }
     let spec = Spec {
         args,
         cwd,
-        env: child_env(request.agent_binary, &log),
+        env,
         log: log.clone(),
         context_file: secrets.context.clone(),
         umask: Some(umask),

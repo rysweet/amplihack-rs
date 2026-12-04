@@ -44,13 +44,8 @@
 #     to BLOCKED, so CLEAN/HAS_HOOKS/UNSTABLE still wins, and an agent-clearable
 #     blocker still wins over a named review rule (PENDING, not a person).
 #
-# HOW. autodrive_platform_facts.sh runs unmodified against a fake `gh` that
-# returns canned POST-`--jq` strings per endpoint, keyed by environment
-# variables, and IGNORES the `--jq` expression it is handed. Consequence: the
-# tool's own VIEW_JQ expression is NOT exercised here; that stays covered by
-# the `pf_expect` harness in test-auto-drive-to-merge.sh, which feeds a real
-# jq real GitHub-shaped JSON. Nothing here uses jq, and nothing here waits:
-# every assertion is an exit status or a string comparison.
+# The stand-in gh serves REST bodies and GraphQL review values. It records
+# the endpoint, request validator and response status for each REST request.
 #
 # Usage: bash amplifier-bundle/recipes/tests/test-issue-2219-approval-no-review-required.sh
 # Exit codes: 0 = pass, 1 = fail, 2 = test harness error.
@@ -84,42 +79,89 @@ SYSPATH="/usr/bin:/bin"
 HEAD_SHA="0123456789abcdef0123456789abcdef01234567"
 
 # --- the fake gh -----------------------------------------------------------
-# One canned answer per endpoint, already in the shape the tool's own `--jq`
-# would have produced. The `--jq` argument is deliberately ignored, so no jq
-# is needed and no jq expression is under test here. An endpoint this test
-# never set up exits 64 naming itself, so a silent empty answer can never be
-# mistaken for a measured value.
 cat > "${BIN}/gh" <<'GH'
 #!/usr/bin/env bash
-printf '%s\n' "$*" >> "${GH_CALLS:-/dev/null}"
-http_fail() { printf 'gh: %s (HTTP 404)\n' "${1:-Not Found}" >&2; exit 1; }
+IFS='|' read -r state draft mergeable merge_state decision head checks base <<<"${GH_VIEW:-}"
 case "$1 ${2:-}" in
   "pr view")
+    printf '%s\n' "$*" >> "$GH_CALLS"
     case " $* " in *" --json number "*) printf '%s\n' "${GH_PR_NUMBER:-42}"; exit 0 ;; esac
-    [ "${GH_VIEW:-}" = fail ] && { echo "gh: could not read the pull request" >&2; exit 1; }
-    printf '%s\n' "${GH_VIEW:-}"; exit 0 ;;
+    [ "$5" = reviewDecision ] || exit 64
+    printf '%s\n' "$decision"; exit 0 ;;
   "api graphql")
+    printf '%s\n' "$*" >> "$GH_CALLS"
     [ "${GH_THREADS:-0}" = fail ] && { echo "gh: graphql read failed" >&2; exit 1; }
     printf '%s\n' "${GH_THREADS:-0}"
     [ "${GH_THREADS_PARTIAL:-false}" = true ] && { echo "gh: later thread page refused" >&2; exit 1; }
     exit 0 ;;
 esac
 if [ "${1:-}" = api ]; then
-  p=""
-  for a in "$@"; do case "$a" in repos/*) p="$a" ;; esac; done
+  p="" validator="" link=""
+  for a in "$@"; do
+    case "$a" in repos/*) p="$a" ;; 'If-None-Match: '*) validator="${a#*: }" ;; esac
+  done
+  http_fail() {
+    printf '%s\t%s\t404\n' "$p" "$validator" >> "$GH_CALLS"
+    printf 'HTTP/2 404 Not Found\r\n\r\n{}\n'
+    printf 'gh: Not Found (HTTP 404)\n' >&2
+    exit 1
+  }
   case "$p" in
+    */pulls/42)
+      [ "$state" != fail ] || http_fail
+      case "$mergeable" in MERGEABLE) flag=true ;; CONFLICTING) flag=false ;; *) flag=null ;; esac
+      body="$(jq -cn --arg state "$state" --arg merge_state "$merge_state" --arg head "$head" \
+        --arg base "$base" --argjson draft "$draft" --argjson flag "$flag" '
+        {number:42, state:(if $state == "MERGED" then "closed" else ($state | ascii_downcase) end),
+         merged:($state == "MERGED"), draft:$draft, mergeable:$flag, mergeable_state:($merge_state | ascii_downcase),
+         head:{sha:$head}, base:{ref:$base}}')" ;;
+    */check-runs\?*)
+      case "$checks" in
+        pass) body='{"check_runs":[{"conclusion":"success"},{"conclusion":"skipped"},{"conclusion":"neutral"}]}' ;;
+        not-passed) body='{"check_runs":[{"conclusion":null}]}' ;;
+        none) body='{"check_runs":[]}' ;;
+        *) http_fail ;;
+      esac ;;
+    */commits/*/status\?*)
+      [ "${GH_STATUSES:-}" != fail ] || http_fail
+      body="{\"statuses\":${GH_STATUSES:-[]}}" ;;
     */protection/required_pull_request_reviews)
-      [ "${GH_CLASSIC:-fail}" = fail ] && http_fail "Not Found"
-      printf '%s\n' "${GH_CLASSIC}"; exit 0 ;;
+      case "${GH_CLASSIC:-fail}" in
+        fail) http_fail ;;
+        REVIEW_RULE) body='{"required_approving_review_count":0,"require_code_owner_reviews":true}' ;;
+        *) body="{\"required_approving_review_count\":$GH_CLASSIC}" ;;
+      esac ;;
     */rules/branches/*)
-      [ "${GH_RULES-0}" = fail ] && http_fail "Not Found"
-      printf '%s\n' "${GH_RULES-0}"
-      [ "${GH_RULES_PARTIAL:-false}" = true ] && { echo "gh: later rules page refused" >&2; exit 1; }
-      exit 0 ;;
+      rules="${GH_RULES:-0}"
+      case "$p" in
+        *'&page=1')
+          [ "$rules" != fail ] || http_fail
+          if [ "${GH_RULES_PARTIAL:-false}" = true ] || [ -n "${GH_RULES_PAGE_2:-}" ]; then
+            link='<https://api.github.com/fixture?per_page=100&page=2>; rel="next"'
+          fi ;;
+        *'&page=2')
+          [ "${GH_RULES_PARTIAL:-false}" != true ] || http_fail
+          rules="$GH_RULES_PAGE_2" ;;
+      esac
+      case "$rules" in
+        0) body='[]' ;;
+        *REVIEW_RULE*) body='[{"type":"pull_request","parameters":{"require_code_owner_review":true}}]' ;;
+        *) body="[{\"type\":\"pull_request\",\"parameters\":{\"required_approving_review_count\":$rules}}]" ;;
+      esac ;;
     */branches/*)
-      [ "${GH_PROTECTED:-true}" = fail ] && http_fail "Branch not found"
-      printf '%s\n' "${GH_PROTECTED:-true}"; exit 0 ;;
+      [ "${GH_PROTECTED:-true}" != fail ] || http_fail
+      body="{\"protected\":${GH_PROTECTED:-true}}" ;;
+    *) printf 'fake gh: unimplemented endpoint: %s\n' "$*" >&2; exit 64 ;;
   esac
+  etag="\"$(printf '%s\n%s' "$body" "$link" | git hash-object --stdin)\""
+  if [ "$validator" = "$etag" ]; then
+    printf '%s\t%s\t304\n' "$p" "$validator" >> "$GH_CALLS"
+    printf 'HTTP/2 304 Not Modified\r\n\r\n'
+    exit 1
+  fi
+  printf '%s\t%s\t200\n' "$p" "$validator" >> "$GH_CALLS"
+  printf 'HTTP/2 200 OK\r\nETag: %s\r\nLink: %s\r\n\r\n%s\n' "$etag" "$link" "$body"
+  exit 0
 fi
 printf 'fake gh: unimplemented endpoint: %s\n' "$*" >&2
 exit 64
@@ -127,7 +169,7 @@ GH
 chmod +x "${BIN}/gh"
 
 # view_line <merge_state> <decision> [checks] [mergeable] [state] [draft] [base]
-# The eight `|`-joined fields the tool's VIEW_JQ produces, in its order.
+# Inputs for the stand-in's PR, review decision and check-run responses.
 view_line() {
   printf '%s|%s|%s|%s|%s|%s|%s|%s' \
     "${5:-OPEN}" "${6:-false}" "${4:-MERGEABLE}" "$1" "$2" "${HEAD_SHA}" "${3:-pass}" "${7:-main}"
@@ -138,7 +180,7 @@ OUT=""; RC=0; ERRF=""
 run_pf() { # run_pf <GH_VAR=value>...: the tool for PR 42 with nothing but the fake gh
   N=$((N + 1)); ERRF="${WORK}/pf-${N}.err"
   OUT="$(env -i HOME="${TEST_HOME}" PATH="${BIN}:${SYSPATH}" \
-    GH_CONFIG_DIR="${WORK}/ghcfg" XDG_CONFIG_HOME="${WORK}/xdg" \
+    TMPDIR="$WORK" GH_CONFIG_DIR="${WORK}/ghcfg" XDG_CONFIG_HOME="${WORK}/xdg" \
     GH_CALLS="${WORK}/pf-${N}.calls" "$@" bash "${TOOL}" 42 2>"${ERRF}")"
   RC=$?
 }
@@ -202,6 +244,44 @@ run_pf GH_CLASSIC=0 GH_RULES=0 GH_VIEW="$(view_line CLEAN '')"
 expect AC1-classic-0-no-rule MET required-count 0 \
   "classic protection requires 0 approvals and no ruleset pull_request rule applies: criterion 6 is met" \
   pr=42 state=OPEN head_sha="${HEAD_SHA}" base_ref=main review_decision= unresolved_threads=0
+
+run_pf GH_CLASSIC=0 GH_RULES=0 GH_RULES_PAGE_2=2 GH_VIEW="$(view_line BLOCKED '')"
+expect PAGINATION-rules-later-count NOT_MET required-count 2 \
+  "the second rules page supplies the required count"
+
+mkdir -m 700 "$WORK/state"
+cache_env=(AMPLIHACK_AUTODRIVE_STATE_DIR="$WORK/state" GH_REPO=example/repository
+  GH_CLASSIC=fail GH_PROTECTED=true GH_RULES=0 GH_RULES_PAGE_2=0 GH_VIEW="$(view_line BLOCKED '')")
+run_pf "${cache_env[@]}"
+first="$OUT"
+run_pf "${cache_env[@]}"
+if [ "$RC" = 0 ] && [ "$OUT" = "$first" ] &&
+  awk -F '\t' -v head="$HEAD_SHA" '$2 != "" && $3 == 304 {seen[$1] = 1}
+    END {p="repos/example/repository"; exit !(seen[p "/pulls/42"] &&
+      seen[p "/branches/main"] && seen[p "/rules/branches/main?per_page=100&page=1"] &&
+      seen[p "/rules/branches/main?per_page=100&page=2"] &&
+      seen[p "/commits/" head "/check-runs?per_page=100&page=1"] &&
+      seen[p "/commits/" head "/status?per_page=100&page=1"])}' "$WORK/pf-$N.calls"; then
+  pass CACHE-unchanged "unchanged conditional responses preserve the facts record"
+else
+  fail CACHE-unchanged "the second round did not reuse the expected REST responses"
+fi
+run_pf "${cache_env[@]}" GH_STATUSES='[{"state":"failure"}]'
+expect CACHE-changed-status PENDING other-blockers "" "a failed status replaces the prior empty status list"
+if awk -F '\t' '$1 ~ /\/commits\/.*\/status\?/ && $2 != "" && $3 == 200 {found=1} END {exit !found}' "$WORK/pf-$N.calls"; then
+  pass CACHE-changed-response "the changed status returned a full response to a conditional request"
+else
+  fail CACHE-changed-response "the changed status request did not carry a validator and return 200"
+fi
+
+run_pf GH_CLASSIC=fail GH_RULES=0 GH_VIEW="$(view_line BLOCKED '' none)"
+expect ROLLUP-empty PENDING other-blockers "" "empty checks and statuses retain the no-checks outcome"
+
+run_pf GH_CLASSIC=0 GH_RULES=0 GH_STATUSES=fail GH_VIEW="$(view_line CLEAN '')"
+expect ROLLUP-unreadable UNREADABLE facts-unreadable "" "a failed status read leaves the rollup unreadable"
+
+run_pf GH_CLASSIC=0 GH_RULES=0 GH_VIEW="$(view_line CLEAN '' pass MERGEABLE MERGED)"
+expect PR-merged MET required-count 0 "a merged REST response preserves the merged state" state=MERGED
 
 run_pf GH_CLASSIC=0 GH_RULES=0 GH_VIEW="$(view_line BLOCKED '')"
 expect AC1-classic-0-outranks-merge-state MET required-count 0 \

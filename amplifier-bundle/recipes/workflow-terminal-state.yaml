@@ -233,8 +233,9 @@ steps:
       # #1561: worktree_setup is read only from its base key, checked by worktree_setup_path.sh. Unset
       # uses repo_path; anything else it rejects is invalid input. no_merge comes from recipe_var.sh.
       RV_TOOLS=""
-      for c in "${AMPLIHACK_HOME:-}" "${REPO_PATH:-}" "$(pwd)" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do
+      for c in "${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-}}" "${REPO_PATH:-}" "$(pwd)" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do
         [ -n "$c" ] && [ -f "$c/amplifier-bundle/tools/recipe_var.sh" ] && [ -f "$c/amplifier-bundle/tools/worktree_setup_path.sh" ] && { RV_TOOLS="$c/amplifier-bundle/tools"; break; }
+        [ -z "${AMPLIHACK_BUNDLE_ROOT:-}" ] || break
       done
       [ -n "$RV_TOOLS" ] || fail_terminal_state "FAILED_INVALID_INPUT" "recipe_var.sh and worktree_setup_path.sh not found under AMPLIHACK_HOME, REPO_PATH, cwd, ~/.copilot or ~/.amplihack"
       . "$RV_TOOLS/recipe_var.sh"
@@ -305,11 +306,11 @@ steps:
           fail_terminal_state "FAILED_INVALID_INPUT" "WORKFLOW_GITHUB_REPO_HELPER is set but is not a readable file: $GITHUB_REPO_HELPER"
         fi
       else
-        GITHUB_REPO_HELPER="${AMPLIHACK_HOME:-${REPO_PATH:-$(pwd)}}/amplifier-bundle/tools/workflow_github_repo.sh"
-        [ -f "$GITHUB_REPO_HELPER" ] || GITHUB_REPO_HELPER="${REPO_PATH:-$(pwd)}/amplifier-bundle/tools/workflow_github_repo.sh"
-        [ -f "$GITHUB_REPO_HELPER" ] || GITHUB_REPO_HELPER="$(pwd)/amplifier-bundle/tools/workflow_github_repo.sh"
-        [ -f "$GITHUB_REPO_HELPER" ] || GITHUB_REPO_HELPER="${HOME:-/root}/.copilot/amplifier-bundle/tools/workflow_github_repo.sh"
-        [ -f "$GITHUB_REPO_HELPER" ] || GITHUB_REPO_HELPER="${HOME:-/root}/.amplihack/amplifier-bundle/tools/workflow_github_repo.sh"
+        GITHUB_REPO_HELPER="${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-${REPO_PATH:-$(pwd)}}}/amplifier-bundle/tools/workflow_github_repo.sh"
+        [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$GITHUB_REPO_HELPER" ] || GITHUB_REPO_HELPER="${REPO_PATH:-$(pwd)}/amplifier-bundle/tools/workflow_github_repo.sh"
+        [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$GITHUB_REPO_HELPER" ] || GITHUB_REPO_HELPER="$(pwd)/amplifier-bundle/tools/workflow_github_repo.sh"
+        [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$GITHUB_REPO_HELPER" ] || GITHUB_REPO_HELPER="${HOME:-/root}/.copilot/amplifier-bundle/tools/workflow_github_repo.sh"
+        [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$GITHUB_REPO_HELPER" ] || GITHUB_REPO_HELPER="${HOME:-/root}/.amplihack/amplifier-bundle/tools/workflow_github_repo.sh"
         if [ ! -f "$GITHUB_REPO_HELPER" ] || [ ! -r "$GITHUB_REPO_HELPER" ]; then
           fail_terminal_state "FAILED_INVALID_INPUT" "workflow_github_repo.sh not found at any known location (AMPLIHACK_HOME, REPO_PATH, cwd, ~/.copilot, ~/.amplihack); run 'amplihack install' or set AMPLIHACK_HOME"
         fi
@@ -390,11 +391,11 @@ steps:
       # Canonical resolution ladder (issue #962) so the scope helper is found at
       # the install root even for a gitignored downstream-worktree bundle; the
       # WORKFLOW_PR_SCOPE_HELPER override still wins when it points at a real file.
-      PR_SCOPE_HELPER="${WORKFLOW_PR_SCOPE_HELPER:-${AMPLIHACK_HOME:-${REPO_PATH:-$(pwd)}}/amplifier-bundle/tools/workflow_pr_scope.sh}"
-      [ -f "$PR_SCOPE_HELPER" ] || PR_SCOPE_HELPER="${REPO_PATH:-$(pwd)}/amplifier-bundle/tools/workflow_pr_scope.sh"
-      [ -f "$PR_SCOPE_HELPER" ] || PR_SCOPE_HELPER="$(pwd)/amplifier-bundle/tools/workflow_pr_scope.sh"
-      [ -f "$PR_SCOPE_HELPER" ] || PR_SCOPE_HELPER="${HOME:-/root}/.copilot/amplifier-bundle/tools/workflow_pr_scope.sh"
-      [ -f "$PR_SCOPE_HELPER" ] || PR_SCOPE_HELPER="${HOME:-/root}/.amplihack/amplifier-bundle/tools/workflow_pr_scope.sh"
+      PR_SCOPE_HELPER="${WORKFLOW_PR_SCOPE_HELPER:-${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-${REPO_PATH:-$(pwd)}}}/amplifier-bundle/tools/workflow_pr_scope.sh}"
+      [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$PR_SCOPE_HELPER" ] || PR_SCOPE_HELPER="${REPO_PATH:-$(pwd)}/amplifier-bundle/tools/workflow_pr_scope.sh"
+      [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$PR_SCOPE_HELPER" ] || PR_SCOPE_HELPER="$(pwd)/amplifier-bundle/tools/workflow_pr_scope.sh"
+      [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$PR_SCOPE_HELPER" ] || PR_SCOPE_HELPER="${HOME:-/root}/.copilot/amplifier-bundle/tools/workflow_pr_scope.sh"
+      [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$PR_SCOPE_HELPER" ] || PR_SCOPE_HELPER="${HOME:-/root}/.amplihack/amplifier-bundle/tools/workflow_pr_scope.sh"
       # #1714: the fast-forward test lives next to the scope helper and is shared
       # with it and the open-PR check. Missing, the arm stays off: fail closed.
       PR_HEAD_FETCH_HELPER="$(dirname "$PR_SCOPE_HELPER")/workflow_pr_head_fetch.sh"
@@ -602,11 +603,11 @@ steps:
       # (exit 2) — but the ~/.copilot and ~/.amplihack tiers ensure it resolves at
       # the install root even for a gitignored downstream-worktree bundle, so the
       # fatal essentially never fires in a correctly installed amplihack.
-      helper="${AMPLIHACK_HOME:-${REPO_PATH:-$(pwd)}}/amplifier-bundle/tools/workflow_final_status.sh"
-      [ -f "$helper" ] || helper="${REPO_PATH:-$(pwd)}/amplifier-bundle/tools/workflow_final_status.sh"
-      [ -f "$helper" ] || helper="$(pwd)/amplifier-bundle/tools/workflow_final_status.sh"
-      [ -f "$helper" ] || helper="${HOME:-/root}/.copilot/amplifier-bundle/tools/workflow_final_status.sh"
-      [ -f "$helper" ] || helper="${HOME:-/root}/.amplihack/amplifier-bundle/tools/workflow_final_status.sh"
+      helper="${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-${REPO_PATH:-$(pwd)}}}/amplifier-bundle/tools/workflow_final_status.sh"
+      [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$helper" ] || helper="${REPO_PATH:-$(pwd)}/amplifier-bundle/tools/workflow_final_status.sh"
+      [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$helper" ] || helper="$(pwd)/amplifier-bundle/tools/workflow_final_status.sh"
+      [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$helper" ] || helper="${HOME:-/root}/.copilot/amplifier-bundle/tools/workflow_final_status.sh"
+      [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$helper" ] || helper="${HOME:-/root}/.amplihack/amplifier-bundle/tools/workflow_final_status.sh"
       [ -f "$helper" ] || { echo "ERROR: workflow terminal-state helper not found at any known location (AMPLIHACK_HOME, REPO_PATH, cwd, ~/.copilot, ~/.amplihack); set AMPLIHACK_HOME or run from an amplihack checkout; cwd=$(pwd)" >&2; exit 2; }
 
       : "${OBSERVED_PHASES:=workflow-prep,workflow-worktree,workflow-design,workflow-tdd,workflow-refactor-review,workflow-precommit-test,workflow-publish,workflow-pr-review,workflow-finalize}"

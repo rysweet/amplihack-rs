@@ -3,11 +3,11 @@
 use super::record_limit;
 use crate::commands::profile::auto_switch::kit::{State, now};
 use crate::commands::profile::auto_switch::usage::{ModelWeek, ReadingSource};
-use crate::commands::profile::auto_switch::{Observation, ObservedWindow, record_usage_at};
+use crate::commands::profile::auto_switch::{Observation, record_usage_at};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::probe_limits::ProbeMode;
 use crate::commands::profile::usage_direct::Endpoints;
-use crate::commands::profile::usage_parse::UsageState;
+use crate::commands::profile::usage_parse::{UsageReport, UsageState, UsageWindow};
 use crate::commands::profile::usage_source::{self, Plan, Source, SourceEnv};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -22,26 +22,24 @@ fn issue_3301_limit_recording_preserves_model_weeks_through_passive_reconstructi
     state.ensure().unwrap();
     let observed = now() - 60;
     let model_reset = observed + 7200;
+    let window = |label: &str, used_percentage, resets_at| UsageWindow {
+        label: label.into(),
+        used_percentage,
+        resets_at: Some(resets_at),
+        resets_text: None,
+        observed_at: None,
+    };
     record_usage_at(
         tmp.path(),
         &[Observation {
             profile: "spare".into(),
             account: "spare".into(),
-            session: Some(ObservedWindow {
-                used_percentage: 10.0,
-                resets_at: Some(observed + 3600),
-            }),
-            week: Some(ObservedWindow {
-                used_percentage: 20.0,
-                resets_at: Some(observed + 86400),
-            }),
-            week_models: vec![(
-                "Fable".into(),
-                ObservedWindow {
-                    used_percentage: 100.0,
-                    resets_at: Some(model_reset),
-                },
-            )],
+            report: UsageReport {
+                session: Some(window("session", 10.0, observed + 3600)),
+                week_all: Some(window("all models", 20.0, observed + 86400)),
+                week_models: vec![window("Fable", 100.0, model_reset)],
+                ..UsageReport::empty(UsageState::Ok)
+            },
         }],
         observed,
     )
@@ -104,12 +102,10 @@ fn issue_3301_limit_recording_preserves_model_weeks_through_passive_reconstructi
         &[Observation {
             profile: "spare".into(),
             account: "spare".into(),
-            session: Some(ObservedWindow {
-                used_percentage: 0.0,
-                resets_at: Some(model_reset),
-            }),
-            week: None,
-            week_models: vec![],
+            report: UsageReport {
+                session: Some(window("session", 0.0, model_reset)),
+                ..UsageReport::empty(UsageState::Ok)
+            },
         }],
         now() + 1,
     )

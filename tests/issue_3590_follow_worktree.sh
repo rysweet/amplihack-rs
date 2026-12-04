@@ -35,6 +35,19 @@ fail_read() {
   printf 'eligibility service unavailable: https://fixture-user:fixture-password@example.invalid ghp_fixtureSecret123456\n' >&2
   exit 1
 }
+http() {
+  local body="$1" link="${2:-}" etag
+  etag="\"$(printf '%s\n%s' "$body" "$link" | git hash-object --stdin)\""
+  if [ "$etag" = "$validator" ]; then
+    printf '304 %s\n' "$endpoint" >> "$CASE/responses"
+    printf 'HTTP/2.0 304\r\n\r\n'
+    exit 1
+  fi
+  printf '200 %s\n' "$endpoint" >> "$CASE/responses"
+  printf 'HTTP/2.0 200\r\nETag: %s\r\n' "$etag"
+  if [ -n "$link" ]; then printf 'Link: %s\r\n' "$link"; fi
+  printf '\r\n%s\n' "$body"
+}
 merged_history() {
   jq -cn --arg mode "$MODE" '
     {head:{ref:"changed",repo:{full_name:"o/r"}},merged_at:"2026-12-01T00:00:00Z"} as $merged |
@@ -46,9 +59,6 @@ merged_history() {
     else [] end'
 }
 case "${1:-} ${2:-}" in
-  'repo view')
-    [ "$MODE" != default-read-failure ] || fail_read
-    echo '{"defaultBranchRef":{"name":"main"}}' | filter "$@" ;;
   'pr list')
     branch=""; state=open; limit=30; prev=""
     for a in "$@"; do
@@ -70,30 +80,45 @@ case "${1:-} ${2:-}" in
       '{number:9,url:"https://github.com/o/r/pull/9",state:"OPEN",isDraft:false,headRefName:"changed",headRefOid:$h,baseRefName:"main",isCrossRepository:false}' | filter "$@" ;;
   'pr ready') [ "$3" = 9 ]; : > "$CASE/ready" ;;
   'pr comment') : ;;
-  'api '*)
-    case "$2" in
-      repos/o/r/pulls)
+  'api --include')
+    endpoint="${*: -1}"; validator=""
+    while [ "$#" -gt 1 ]; do
+      if [ "$1" = -H ]; then validator="${2#If-None-Match: }"; shift; fi
+      shift
+    done
+    case "$endpoint" in
+      repos/o/r)
+        [ "$MODE" != default-read-failure ] || fail_read
+        http '{"default_branch":"main"}' ;;
+      repos/o/r/rules/branches/main) http '[]' ;;
+      repos/o/r/branches/main/protection/required_status_checks) http '{"strict":false}' ;;
+      'repos/o/r/pulls?state=closed&head=o%3Achanged&per_page=100&page=1')
         [ "$MODE" != merged-read-failure ] || fail_read
         case "$MODE" in
-          merged-invalid-read-failure) echo '[{}]'; exit 0 ;;
-          merged-partial-read-failure) echo '[[]]'; fail_read ;;
+          merged-invalid-read-failure) http '{}' ;;
+          fork-before-merged|merged-partial-read-failure)
+            http "$(merged_history | jq -c '.[:100]')" \
+              "<https://api.github.com/${endpoint%&page=1}&page=2>; rel=\"next\"" ;;
+          *) http "$(merged_history)" ;;
         esac
-        # Model REST pages: without pagination, the older merge is omitted.
-        paginate=false; slurp=false
-        for a in "$@"; do
-          case "$a" in --paginate) paginate=true ;; --slurp) slurp=true ;; esac
-        done
-        [[ " $* " = *" --method GET "* && " $* " = *" -f state=closed "* &&
-          " $* " = *" -f head=o:changed "* && " $* " = *" -f per_page=100 "* ]] || exit 1
-        merged_history | jq --argjson paginate "$paginate" --argjson slurp "$slurp" '
-          (if $paginate then . else .[:100] end) |
-          (if length == 0 then [[]] else [range(0; length; 100) as $i | .[$i:$i+100]] end) |
-          if $slurp then . else .[] end' ;;
+        ;;
+      'repos/o/r/pulls?state=closed&head=o%3Achanged&per_page=100&page=2')
+        [ "$MODE" != merged-partial-read-failure ] || fail_read
+        http "$(merged_history | jq -c '.[100:]')" ;;
+      'repos/o/r/pulls?state=open&per_page=100&page=1')
+        if [ -e "$CASE/pr-open" ]; then
+          http '[{"number":9,"html_url":"https://github.com/o/r/pull/9","state":"open","draft":true,"head":{"ref":"changed","sha":"","repo":{"full_name":"o/r"}},"base":{"ref":"main","repo":{"full_name":"o/r"}}}]'
+        else http '[]'; fi ;;
+      repos/o/r/pulls/9)
+        http "$(jq -cn --arg h "$(git -C "$CASE/run" rev-parse HEAD)" \
+          '{number:9,html_url:"https://github.com/o/r/pull/9",state:"open",draft:false,
+            head:{ref:"changed",sha:$h,repo:{full_name:"o/r"}},base:{ref:"main",repo:{full_name:"o/r"}}}')" ;;
       repos/o/r/branches/changed)
         [ "$MODE" != protection-read-failure ] || fail_read
-        if [ "$MODE" = protected ]; then echo '{"protected":true}'; else echo '{"protected":false}'; fi | filter "$@" ;;
-      *) echo '{}' ;;
+        if [ "$MODE" = protected ]; then http '{"protected":true}'; else http '{"protected":false}'; fi ;;
+      *) exit 1 ;;
     esac ;;
+  'api '*) echo '{}' ;;
   *) exit 1 ;;
 esac
 GH
@@ -138,6 +163,8 @@ if [ "${turn##*/}" = 001 ]; then
   esac
 elif [ "${turn##*/}" = 002 ] && [ "$MODE" = pull-request ]; then
   action=mark-ready
+elif [ "${turn##*/}" = 002 ] && [[ "$MODE" = protected || "$MODE" = fork-before-merged ]]; then
+  action=continue
 elif [ "${turn##*/}" = 002 ] && [[ "$MODE" = *-read-failure ]]; then
   # Directory access must not grant permission to write on the changed branch.
   action=mark-ready
@@ -212,6 +239,19 @@ run_case() {
     merged|fork-before-merged|protected|default)
       jq -e '.goal.run.branch == "original" and .goal.run.observed_branch != "original" and .goal.run.branch_follow.error != null' "$reading" >/dev/null
       cmp "$CASE/identity.before" "$CASE/state/identity.json"
+      if [[ "$MODE" = protected || "$MODE" = fork-before-merged ]]; then
+        jq -e '.goal.run.branch == "original" and .goal.run.branch_follow.error != null' \
+          "$CASE/state/turns/003/reading.json" >/dev/null
+        local endpoint=repos/o/r/branches/changed
+        if [ "$MODE" = fork-before-merged ]; then
+          endpoint='repos/o/r/pulls?state=closed&head=o%3Achanged&per_page=100&page=2'
+        fi
+        grep -Fqx -- "200 $endpoint" "$CASE/responses" >/dev/null
+        grep -Fqx -- "304 $endpoint" "$CASE/responses" >/dev/null
+        grep -F -- "If-None-Match:" "$CASE/gh-calls" | grep -F -- "$endpoint" >/dev/null
+        grep -Fqx -- '304 repos/o/r/rules/branches/main' "$CASE/responses" >/dev/null
+        grep -Fqx -- '304 repos/o/r/branches/main/protection/required_status_checks' "$CASE/responses" >/dev/null
+      fi
       ;;
     *-read-failure)
       jq -e --arg w "$CASE/run" '.goal.worktree == $w and .goal.run.branch == "original"
@@ -220,10 +260,10 @@ run_case() {
       jq -se --arg w "$CASE/run" '.[1].worktree == $w and .[1].branch == "changed"' "$CASE/agent-calls" >/dev/null
       cmp "$CASE/identity.before" "$CASE/state/identity.json"
       jq -e '.outcome == "refused"' "$CASE/state/turns/002/result.json" >/dev/null
-      if rg -q 'fixture-user|fixture-password|ghp_fixtureSecret123456' "$CASE/state/turns/002/reading.json"; then
+      if grep -Eq -- 'fixture-user|fixture-password|ghp_fixtureSecret123456' "$CASE/state/turns/002/reading.json"; then
         echo 'FAIL: unsanitised eligibility error reached the reading' >&2; return 1
       fi
-      if rg -q '^pr (ready|create|edit|comment) ' "$CASE/gh-calls"; then
+      if grep -Eq -- '^pr (ready|create|edit|comment) ' "$CASE/gh-calls"; then
         echo 'FAIL: eligibility failure permitted a GitHub write' >&2; return 1
       fi ;;
   esac

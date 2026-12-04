@@ -10,8 +10,9 @@
 #   pr_text_same <title_a> <body_a> <title_b> <body_b>
 #                               0 when both fields are equal after
 #                               pr_text_norm, else 1 (four file paths)
-#   pr_text_apply <pr> <title_file> <body_file>
-#                               one read (`gh pr view <pr> --json title,body`),
+#   pr_text_apply <pr> <title_file> <body_file> [reader]
+#                               one read (reader <pr>, or `gh pr view <pr>
+#                               --json title,body` when no reader is supplied),
 #                               at most one `gh pr edit <pr> --title=<title>
 #                               --body-file <body_file>` when the text differs,
 #                               then one more read. Prints one JSON line:
@@ -37,11 +38,12 @@ pr_text_same() {
     && [ "$(pr_text_norm < "$2")" = "$(pr_text_norm < "$4")" ]
 }
 
-# _pr_text_read <pr> <dir>: the live title and body into <dir>/title and
+# _pr_text_read <pr> <dir> <reader>: the live title and body into <dir>/title and
 # <dir>/body. Returns gh's exit code, or 1 when the answer is not an object.
 _pr_text_read() {
   local out rc
-  out="$(gh pr view "$1" --json title,body 2>/dev/null)"; rc=$?
+  if [ -n "$3" ]; then out="$("$3" "$1" 2>/dev/null)"; rc=$?
+  else out="$(gh pr view "$1" --json title,body 2>/dev/null)"; rc=$?; fi
   [ "$rc" -eq 0 ] || return "$rc"
   printf '%s' "$out" | jq -e 'type == "object" and (.title | type) == "string" and (.body | type) == "string"' >/dev/null 2>&1 || return 1
   printf '%s' "$out" | jq -j '.title' > "$2/title" && printf '%s' "$out" | jq -j '.body' > "$2/body"
@@ -56,14 +58,15 @@ _pr_text_differs() {
 }
 
 pr_text_apply() {
-  local pr="${1:-}" tf="${2:-}" bf="${3:-}" live rc differs title erc
+  local pr="${1:-}" tf="${2:-}" bf="${3:-}" reader="${4:-}" live rc differs title erc label="gh pr view"
+  if [ -n "$reader" ]; then label="the pull request REST read"; fi
   live="$(mktemp -d "${TMPDIR:-/tmp}/pr-text.XXXXXX")" || {
     jq -cn '{result:"unread", differs:[], error:"no scratch folder for the read-back"}'; return 0; }
-  _pr_text_read "$pr" "$live"; rc=$?
+  _pr_text_read "$pr" "$live" "$reader"; rc=$?
   case "$rc" in 79|75) rm -rf -- "$live"; return "$rc" ;; esac
   if [ "$rc" -ne 0 ]; then
     rm -rf -- "$live"
-    jq -cn --arg e "gh pr view exited ${rc}, so the text was not read back" '{result:"unread", differs:[], error:$e}'
+    jq -cn --arg e "$label exited ${rc}, so the text was not read back" '{result:"unread", differs:[], error:$e}'
     return 0
   fi
   differs="$(_pr_text_differs "$tf" "$bf" "$live")"
@@ -78,11 +81,11 @@ pr_text_apply() {
     jq -cn --argjson d "$differs" --arg e "gh pr edit exited ${erc}, so the text was not restored" '{result:"differs", differs:$d, error:$e}'
     return 0
   fi
-  _pr_text_read "$pr" "$live"; rc=$?
+  _pr_text_read "$pr" "$live" "$reader"; rc=$?
   case "$rc" in 79|75) rm -rf -- "$live"; return "$rc" ;; esac
   if [ "$rc" -ne 0 ]; then
     rm -rf -- "$live"
-    jq -cn --argjson d "$differs" --arg e "the text was edited once, and the second read (gh pr view) exited ${rc}" '{result:"unread", differs:$d, error:$e}'
+    jq -cn --argjson d "$differs" --arg e "the text was edited once, and the second read ($label) exited ${rc}" '{result:"unread", differs:$d, error:$e}'
     return 0
   fi
   differs="$(_pr_text_differs "$tf" "$bf" "$live")"

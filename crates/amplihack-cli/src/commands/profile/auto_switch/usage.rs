@@ -215,7 +215,7 @@ pub fn reading_from(rl: &RateLimits, now: i64) -> Reading {
 }
 
 /// The newer reading wins; on a tie, the one with the higher usage.
-pub fn merge(old: Option<&Reading>, mut new: Reading) -> Reading {
+pub fn merge(old: Option<&Reading>, new: Reading) -> Reading {
     let mut models = std::collections::BTreeMap::<String, ModelWeek>::new();
     let now = old.map_or(new.observed_at, |o| o.observed_at.max(new.observed_at));
     for m in old
@@ -232,17 +232,31 @@ pub fn merge(old: Option<&Reading>, mut new: Reading) -> Reading {
             models.insert(m.label.clone(), m.clone());
         }
     }
-    if let Some(o) = old
-        && (o.observed_at > new.observed_at
-            || (o.observed_at == new.observed_at && o.worst() > new.worst()))
-    {
-        new = o.clone();
-    }
-    new.week_models = models
+    let mut merged = newest(old, new);
+    merged.week_models = models
         .into_values()
         .filter(|m| m.resets_at.is_some_and(|reset| reset > now))
         .collect();
-    new
+    merged
+}
+
+/// Merge the aggregate reading without updating or pruning any model window.
+pub(super) fn merge_preserving_models(old: Option<&Reading>, new: Reading) -> Reading {
+    let mut merged = newest(old, new);
+    merged.week_models = old.map_or_else(Vec::new, |old| old.week_models.clone());
+    merged
+}
+
+fn newest(old: Option<&Reading>, new: Reading) -> Reading {
+    match old {
+        Some(old)
+            if old.observed_at > new.observed_at
+                || (old.observed_at == new.observed_at && old.worst() > new.worst()) =>
+        {
+            old.clone()
+        }
+        _ => new,
+    }
 }
 
 /// The reset time Claude's own usage-limit message states, or `None` when no
