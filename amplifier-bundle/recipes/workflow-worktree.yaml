@@ -360,7 +360,10 @@ steps:
         wt_add_idempotent create "${WORKTREE_PATH}" "${BRANCH_NAME}" "${BASE_REF}"
         CREATED=true
       fi
-      # #1930, #3592: setup never pushes, and links no upstream here. A new branch gets its upstream from its first push; only the existing_branch / pr_number path above links one.
+      # #1930, #3592: setup never pushes. A resumed branch (states 1, 2) keeps or gets its link to a matching remote ref; a new branch has none until its first push.
+      if [ -n "$BRANCH_EXISTS" ] && git show-ref --verify --quiet "refs/remotes/origin/$BRANCH_NAME"; then
+        git -C "$WORKTREE_PATH" branch --set-upstream-to="origin/$BRANCH_NAME" "$BRANCH_NAME" >&2
+      fi
 
       # Per-branch runtime root and its folders: tools/workflow_runtime_root.sh, else made here (#1808).
       RUNTIME_HELPER="$TOOLS_DIR/workflow_runtime_root.sh"

@@ -1,7 +1,8 @@
 //! Issue #3592: a branch that build setup creates new from the base takes a
 //! name that no branch on the remote has, and gets no upstream until its
 //! first push. A branch the run was asked to continue (`existing_branch`)
-//! keeps its name and its upstream.
+//! keeps its name and its upstream, and a clean branch that setup resumes is
+//! linked to the remote branch of its name.
 //!
 //! Each test runs the setup step of a recipe as the runner runs it, against
 //! a bare remote and clones under the test's own temporary folder, with a
@@ -291,6 +292,68 @@ fn existing_branch_is_reused_with_its_upstream(recipe: Recipe) {
         Some(format!("refs/heads/{derived}"))
     );
     assert_eq!(w.remote_ref(&derived), merged_tip);
+}
+
+/// A clean branch that setup resumes, while the remote has a branch of its
+/// name, is linked to that branch, so a plain `git push` of a new commit
+/// goes there. With `drop_worktree` setup attaches the branch to a new
+/// worktree; without it, setup reuses the branch's worktree.
+fn a_resumed_branch_is_linked_to_its_remote_branch(recipe: Recipe, drop_worktree: bool) {
+    let w = World::new();
+    let repo = w.clone("only");
+    let made = w.setup(recipe, &repo, "");
+    let branch = made["branch_name"].as_str().unwrap().to_owned();
+    let wt = PathBuf::from(made["worktree_path"].as_str().unwrap());
+    // The branch goes to the remote at the base, and the push links nothing.
+    git(&wt, &["push", "-q", "origin", &branch]);
+    assert_eq!(config(&wt, &format!("branch.{branch}.remote")), None);
+    assert_eq!(config(&wt, &format!("branch.{branch}.merge")), None);
+    if drop_worktree {
+        git(&repo, &["worktree", "remove", wt.to_str().unwrap()]);
+    }
+
+    let again = w.setup(recipe, &repo, "");
+    assert_eq!(again["branch_name"].as_str(), Some(branch.as_str()));
+    let wt = PathBuf::from(again["worktree_path"].as_str().unwrap());
+    assert_eq!(
+        git(&wt, &["symbolic-ref", "HEAD"]),
+        format!("refs/heads/{branch}")
+    );
+    assert_eq!(
+        config(&wt, &format!("branch.{branch}.remote")).as_deref(),
+        Some("origin")
+    );
+    assert_eq!(
+        config(&wt, &format!("branch.{branch}.merge")),
+        Some(format!("refs/heads/{branch}"))
+    );
+
+    fs::write(wt.join("more.txt"), "more\n").unwrap();
+    git(&wt, &["add", "more.txt"]);
+    git(&wt, &["commit", "-qm", "more work"]);
+    // With push.default=simple a plain push needs an upstream of the same name.
+    git(&wt, &["-c", "push.default=simple", "push", "-q"]);
+    assert_eq!(w.remote_ref(&branch), git(&wt, &["rev-parse", "HEAD"]));
+}
+
+#[test]
+fn a_reused_clean_branch_is_linked_to_the_remote_branch_of_its_name() {
+    a_resumed_branch_is_linked_to_its_remote_branch(Recipe::Workflow, false);
+}
+
+#[test]
+fn a_reattached_clean_branch_is_linked_to_the_remote_branch_of_its_name() {
+    a_resumed_branch_is_linked_to_its_remote_branch(Recipe::Workflow, true);
+}
+
+#[test]
+fn a_consensus_build_links_a_reused_clean_branch_to_the_remote_branch() {
+    a_resumed_branch_is_linked_to_its_remote_branch(Recipe::Consensus, false);
+}
+
+#[test]
+fn a_consensus_build_links_a_reattached_clean_branch_to_the_remote_branch() {
+    a_resumed_branch_is_linked_to_its_remote_branch(Recipe::Consensus, true);
 }
 
 #[test]

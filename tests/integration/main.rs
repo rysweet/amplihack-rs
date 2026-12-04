@@ -278,7 +278,8 @@ mod clean_worktree_baseline;
 mod workflow_worktree_caller_refusal;
 
 // Issue #3592: a branch setup creates new from the base takes a name the
-// remote does not have and gets no upstream; existing_branch reuses as before.
+// remote does not have and gets no upstream; existing_branch reuses as before,
+// and a clean branch that setup resumes is linked to its remote branch.
 #[path = "issue_3592_new_branch_free_on_remote_test.rs"]
 mod issue_3592_new_branch_free_on_remote;
 

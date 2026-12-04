@@ -351,9 +351,13 @@ Downstream steps (PR creation, runtime-artifact laddering, etc.) consume
 further changes. `derived_branch_name` is the name before deconfliction. It
 equals `branch_name` when the helper returned the candidate unchanged.
 
-The new-branch path links no upstream. A new branch gets its upstream from its
-first push. Only the `existing_branch` / `pr_number` path links a branch to
-`origin/<branch>` during setup (#3592).
+A branch that setup creates new from the base has no upstream until its first
+push (#3592). A branch that setup resumes keeps or gets its link to
+`origin/<branch>` when that remote-tracking ref exists. Setup resumes a branch
+in three cases: a clean branch reused with its worktree, a clean branch
+attached to a new worktree, and the `existing_branch` / `pr_number` path. A
+plain `git push` from a resumed branch then updates the branch of the same name
+on `origin`. The consensus setup step below links upstreams in the same way.
 
 ### `consensus-issue-worktree.yaml` — mirror (guidance)
 
