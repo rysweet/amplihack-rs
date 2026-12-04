@@ -24,6 +24,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// The `claude` flag that stops it writing a session log.
 pub(super) const NO_PERSIST: &str = "--no-session-persistence";
 
+/// Internal child marker for usage probes and accepted-call checks.
+/// It distinguishes control requests from sessions with the same arguments.
+pub(super) const PROBE_CHILD_ENV: &str = "AMPLIHACK_PROFILE_PROBE_CHILD";
+
 /// Whether probes can run under `bwrap`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ProbeSandbox {

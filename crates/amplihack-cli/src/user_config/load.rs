@@ -378,6 +378,10 @@ fn env_reason(kind: ValueKind, var: &str, raw: &str) -> String {
         // unreachable in practice; it stays a plain sentence rather than a
         // panic, because an added variable must not crash a load.
         ValueKind::CommandList | ValueKind::EntryList => format!("{var} is not a valid value"),
+        ValueKind::HarnessList => format!(
+            "{var} is not off, none or a comma-separated list of claude, codex and copilot, \
+             each at most once"
+        ),
         ValueKind::AgentBinary => {
             format!("{var} is not one of amplifier, claude, codex or copilot")
         }

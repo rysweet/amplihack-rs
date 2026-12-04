@@ -6,6 +6,27 @@ use super::{Attempt, Ended, ErrorReason, Raw, accepted};
 
 const NOW: i64 = 1_800_000_000;
 
+#[test]
+fn probe_attempts_mark_only_the_child_as_non_session() {
+    use crate::commands::profile::probe_sandbox::PROBE_CHILD_ENV;
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    let before = std::env::var_os(PROBE_CHILD_ENV);
+    for input in [None, Some(b"control request\n".as_slice())] {
+        let mut cmd = Command::new("sh");
+        cmd.env_remove(PROBE_CHILD_ENV);
+        cmd.args([
+            "-c",
+            "cat >/dev/null; test \"$AMPLIHACK_PROFILE_PROBE_CHILD\" = 1",
+        ]);
+        let a = super::attempt(cmd, input, Instant::now() + Duration::from_secs(20));
+        assert!(a.success);
+        assert!(matches!(a.ended, Ended::Exited));
+    }
+    assert_eq!(std::env::var_os(PROBE_CHILD_ENV), before);
+}
+
 fn run(ended: Ended, success: bool, stdout: &str, stderr: &str) -> Attempt {
     Attempt {
         ended,
