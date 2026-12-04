@@ -66,6 +66,10 @@ const MAX_TEXT: usize = 64;
 /// Set by `profile rotate watch` on SIGTERM or SIGINT: running probes stop.
 pub(super) static PROBE_CANCEL: std::sync::LazyLock<Arc<AtomicBool>> =
     std::sync::LazyLock::new(Arc::default);
+/// Parallel probes share one recorder in this process. Serialize its writes
+/// before the bounded inter-process lock so sibling probes do not discard
+/// each other's readings as busy. Probe requests remain concurrent.
+static USAGE_RECORD: Mutex<()> = Mutex::new(());
 /// With one of these set, `claude` may report that credential's usage rather
 /// than the profile login's, so nothing is recorded.
 pub(super) const ENV_CREDENTIAL_VARS: [&str; 3] = [
@@ -1860,6 +1864,7 @@ struct Attempt {
 /// Each attempt gets its own private temporary folder (issue #3292), which
 /// is removed after the group has been ended, however the attempt ended.
 fn attempt(mut cmd: Command, input: Option<&[u8]>, deadline: Instant) -> Attempt {
+    cmd.env(probe_sandbox::PROBE_CHILD_ENV, "1");
     let tmp = ProbeTmp::give(&mut cmd);
     let a = run_attempt(cmd, input, deadline);
     tmp.close();
@@ -2790,6 +2795,7 @@ fn persist<'a>(
         eprintln!("auto-switch: {var} is set; usage record not updated");
         return;
     } else {
+        let _record = USAGE_RECORD.lock().unwrap_or_else(PoisonError::into_inner);
         match auto_switch::record_taken(root, observed) {
             Ok(outcome) => outcome,
             Err(e) => {

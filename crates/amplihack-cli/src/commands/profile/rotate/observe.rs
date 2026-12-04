@@ -69,6 +69,21 @@ pub struct Snap {
 }
 
 impl Snap {
+    /// Credit logins excluded because a session is using their configuration.
+    pub fn credit_sessions(&self) -> String {
+        self.overflow
+            .iter()
+            .filter(|e| e.tier != PLATFORM_TIER)
+            .filter(|e| {
+                self.skips
+                    .iter()
+                    .any(|(name, why)| name == &e.name && *why == Skip::SessionRunning)
+            })
+            .map(|e| e.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
     /// The API-key profile the tier uses, if any.
     pub fn platform(&self) -> Option<&ProfileName> {
         self.overflow
