@@ -3,11 +3,12 @@
 //! login's spend limit waits for the login to stop being live, or for an
 //! accepted call to lift the block on it, and for nothing else. A usage
 //! reading that shows room does not end the wait, and neither does the date
-//! in the message: the wait has no deadline. A plan login's spend limit is
-//! unchanged and keeps its capacity wait, which a reading of room ends. So
-//! does a step under an inherited profile that is a credit login: the
-//! rotator never swaps that profile's folder, so nothing could end a wait
-//! for a login change there.
+//! in the message: the wait has no deadline. A step under an inherited
+//! profile that is a credit login waits for the lift alone, because the
+//! rotator never swaps that profile's folder; with no rotate ledger, so no
+//! block that a call could lift, it keeps the capacity wait a plan login
+//! takes. A plan login's spend limit is unchanged and keeps its capacity
+//! wait, which a reading of room ends.
 //!
 //! The stub `claude` and the step on `$HOME/.claude` are those of the #2857
 //! tests; the inherited-profile step is the #1618 one. Call 1 runs on X and
@@ -21,17 +22,30 @@
 use crate::issue_1618_fixture::{Fixture, SPEND_TEXT, claude_stdout, describe, events};
 use crate::issue_1618_wait_profiles::with_profiles;
 use crate::issue_1801_capacity_wait::{
-    ROTATOR_ENDINGS, real_clock, real_now, rotator_running, run_during_wait,
-    run_with_a_swap_without_room_during_wait,
+    OLD_CYCLE, ROTATOR_ENDINGS, real_clock, real_now, rotator_running, run_during_wait,
+    run_with_a_swap_without_room_during_wait, write_cycle,
 };
 use crate::issue_2857_limit_after_a_wait::{home_step, room_on_login};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::process::Command;
 
 /// An individual spend limit whose weekly window resets two days after the
 /// fixture's clock (2026-10-18 08:00 -07:00).
 const SPEND_TWO_DAYS: &str = "You've hit your individual spend limit · run /usage-credits to ask your admin for a higher limit · your weekly limit resets Oct 20, 2pm (America/Los_Angeles)";
+/// An individual spend limit whose weekly window resets two hours from now
+/// on the real clock, stated in UTC. On the real clock the dated reset of
+/// [`SPEND_TWO_DAYS`] falls next year, beyond the span a block may cover, so
+/// it would write no block.
+fn spend_in_two_hours() -> String {
+    let at = real_now() + 2 * 3600;
+    let (h, m) = ((at % 86_400) / 3600, (at % 3600) / 60);
+    format!(
+        "You've hit your individual spend limit · run /usage-credits to ask your admin for a higher limit · your weekly limit resets {h:02}:{m:02} (UTC)"
+    )
+}
+
 /// A credit login's spend-limit wait: no deadline, and no reset read from
 /// the message.
 const SPEND_WAITING: &str = "waiting_for_capacity reason=spend_limit harness=claude until=none";
@@ -131,25 +145,75 @@ fn a_plan_logins_far_spend_reset_is_still_a_capacity_wait_that_room_ends() {
     assert_eq!(ev[3], "resume attempt=2", "{ev:?}");
 }
 
-/// Crusty's finding on #3634: a step under an inherited profile that is a
-/// credit login keeps the plan-login wait. The rotator never swaps that
-/// profile's folder, so a login-change wait there would have nothing to end
-/// it. The two-day reset is a capacity wait held to its reset, as for a plan
-/// login, and here, with auto-switch off and no other login, it runs to that
-/// reset on the virtual clock and the step retries under X. The run is
-/// bounded by the shared ceiling, so a wait with no deadline fails the test
-/// rather than hanging it.
-#[test]
-fn a_step_under_an_inherited_credit_profile_keeps_the_capacity_wait() {
-    let f = with_profiles();
-    x_is_a_credit_login(&f);
+/// A step under the inherited profile X, with auto-switch off, whose call 1
+/// meets `message`.
+fn inherited_x_step(f: &Fixture, message: &str) -> Command {
     let mut c = f.step();
     c.env("AMPLIHACK_CLAUDE_PROFILE", "X")
         .env("CLAUDE_CONFIG_DIR", f.profiles.join("X"))
         .env("AMPLIHACK_CLAUDE_AUTO_SWITCH", "0")
         .env("LIMIT_PROFILE", "X")
         .env("LIMIT_CALLS", "1")
-        .env("LIMIT_MESSAGE", SPEND_TWO_DAYS);
+        .env("LIMIT_MESSAGE", message);
+    c
+}
+
+/// Crusty's finding on #3634, with the maintainer's ruling that it is in
+/// scope: a step under an inherited profile that is a credit login waits for
+/// the block its spend limit wrote on X to be lifted, and not for the date
+/// in the message. The rotator runs, with Y live in `~/.claude`, and never
+/// swaps X's folder. Its lift, after an accepted call on X, ends the wait
+/// while the block still stands, and the step retries under X. Run once with
+/// a reset stated two hours ahead and once with no reset stated. The clock
+/// is real, so only the lift can end the wait; the run is bounded by the
+/// shared ceiling, so a wait the lift does not end fails the test rather
+/// than hanging it.
+#[test]
+fn a_step_under_an_inherited_credit_profile_waits_for_the_lift_and_not_the_date() {
+    for message in [spend_in_two_hours(), SPEND_TEXT.to_string()] {
+        let f = with_profiles();
+        x_is_a_credit_login(&f);
+        write_cycle(&f.profiles, "Y", OLD_CYCLE);
+        let _rotator = rotator_running(&f);
+        let mut c = inherited_x_step(&f, &message);
+        real_clock(&mut c);
+        let profiles = f.profiles.clone();
+        let out = run_during_wait(&f, &mut c, move || lift_the_block_on_x(&profiles, "Y"));
+        assert!(out.status.success(), "{message}: {}", describe(&out));
+        assert_eq!(
+            f.count("0"),
+            2,
+            "{message}: the limit on X, then the retry on X"
+        );
+        for n in [1, 2] {
+            assert_eq!(f.call("0", n)["PROFILE"], "X", "{message}: call {n}");
+        }
+        let ev = events(&out);
+        assert_eq!(
+            ev,
+            [
+                SPEND_WAITING,
+                SPEND_START,
+                "end reason=block lifted",
+                "resume attempt=2",
+            ],
+            "{message}: {ev:?}"
+        );
+    }
+}
+
+/// With no rotate ledger there is no block for a call to lift, so nothing
+/// could end a wait for the lift under an inherited profile. Such a step
+/// keeps the plan-login wait: the two-day reset is a capacity wait held to
+/// its reset, and here, with auto-switch off and no other login, it runs to
+/// that reset on the virtual clock and the step retries under X. The run is
+/// bounded by the shared ceiling, so a wait with no deadline fails the test
+/// rather than hanging it.
+#[test]
+fn a_step_under_an_inherited_credit_profile_with_no_rotator_keeps_the_capacity_wait() {
+    let f = with_profiles();
+    x_is_a_credit_login(&f);
+    let mut c = inherited_x_step(&f, SPEND_TWO_DAYS);
     let out = f.run_watching(&mut c, |_| {});
     assert!(out.status.success(), "{}", describe(&out));
     assert_eq!(f.count("0"), 2, "the limit on X, then the retry on X");
@@ -173,25 +237,34 @@ fn a_step_under_an_inherited_credit_profile_keeps_the_capacity_wait() {
 
 /// Rewrites the rotate ledger under `profiles` as the rotator saves it after
 /// an accepted call on X lifted the step's block: X still live, the cycle
-/// stayed, and no block on X. Every other field is kept as the step left it,
-/// and the file is replaced in one step, so the wait never reads half of it.
+/// stayed, and no block on X.
 fn x_stays_with_its_block_lifted(profiles: &Path) {
+    lift_the_block_on_x(profiles, "X");
+}
+
+/// Rewrites the rotate ledger under `profiles` as the rotator saves it after
+/// an accepted call on X lifted the step's block: `live` live, the cycle
+/// stayed, and no block on X. The block the step wrote must stand until
+/// then. Every other field is kept as the step left it, and the file is
+/// replaced in one step, so the wait never reads half of it.
+fn lift_the_block_on_x(profiles: &Path, live: &str) {
     let ledger = profiles
         .join(".auto-switch.d")
         .join("rotate")
         .join("ledger.json");
     let raw = fs::read_to_string(&ledger).expect("the rotate ledger");
     let mut l: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    let until = l["overflow_blocked"]["X"]["until"].as_i64();
     assert!(
-        l["overflow_blocked"]["X"].is_object(),
-        "the step's limit blocked X: {l}"
+        until.is_some_and(|u| u > real_now()),
+        "the step's limit blocked X, and the block stands: {l}"
     );
     l["overflow_blocked"].as_object_mut().unwrap().remove("X");
     let at = real_now();
     l["last_cycle"] = serde_json::json!({
         "at": at, "measured_at": at, "outcome": "stayed", "live_room": false,
     });
-    assert_eq!(l["live"], "X");
+    assert_eq!(l["live"], live);
     let tmp = ledger.with_extension("tmp");
     fs::write(&tmp, l.to_string()).unwrap();
     fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600)).unwrap();

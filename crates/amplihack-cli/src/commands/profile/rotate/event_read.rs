@@ -242,12 +242,14 @@ pub fn measure_and_decide(ctx: &Ctx, snap: &Snap) -> Result<Measurement, Profile
         measured_at,
     );
     // Issue #3568: one call on each credit login a step's block stands on.
-    let (accepted, call_lines) = call_check::for_cycle(ctx, snap);
-    extra.accepted = accepted;
+    let calls = call_check::for_cycle(ctx, snap);
+    extra.accepted = calls.accepted;
     let mut m = decide_with(ctx, snap, probe, probes, measured_at, &extra)?;
     // Written after the cycle line, before the freshness gate's lines.
     m.fresh_lines.extend(line);
-    m.fresh_lines.extend(call_lines);
+    let unanswered = calls.unanswered.iter();
+    m.fresh_lines
+        .extend(unanswered.map(|(n, fault)| call_check::not_lifted(n, *fault)));
     Ok(m)
 }
 

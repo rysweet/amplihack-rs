@@ -1,14 +1,17 @@
 //! Issue #3627: the end of a credit login's spend-limit wait that an
 //! accepted call makes.
 //!
-//! A `$HOME/.claude` step whose attempt started on a credit login and met a
-//! spend limit waits for the login to change (`plan::credit_login_wait`).
-//! Its limit writes a block on that login, and the rotator lifts the block
-//! when a later call on the login is accepted (`rotate::spend_blocks::
+//! A step whose attempt started on a credit login and met a spend limit
+//! waits for the login to change (`plan::credit_login_wait`). Its limit
+//! writes a block on that login, and the rotator lifts the block when a
+//! later call on the login is accepted (`rotate::spend_blocks::
 //! call_check`). When the rotator cannot move off the login, as on a host
 //! whose only logins are credit logins, the login never changes, so without
 //! this the step would go on waiting although its login answers calls
-//! again.
+//! again. A step under an inherited profile has no login change to wait
+//! for at all, because the rotator swaps no folder but `$HOME/.claude`, so
+//! for such a step this is the one end of the wait, and the step takes the
+//! wait only while the block stands ([`stands`]).
 //!
 //! So the wait also reads the rotate ledger's block on that login after
 //! each write to the ledger ([`CreditBlock::lifted`]). The first standing
@@ -29,7 +32,24 @@
 use crate::commands::profile::fsx;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::ledger::{OverflowBlock, RotateState};
-use std::path::PathBuf;
+use amplihack_utils::rotator_status::swap_record::rotate_dir;
+use std::path::{Path, PathBuf};
+
+/// The rotate ledger's file name, in the rotate directory.
+const LEDGER_FILE: &str = "ledger.json";
+
+/// Whether the rotate ledger under `root` holds a block on `login` that
+/// stands now, which a wait for its lift reads as its baseline. A ledger
+/// that is missing or cannot be read holds none.
+pub(super) fn stands(root: &Path, login: &ProfileName) -> bool {
+    let Ok(Some(l)) = RotateState::new(root).load_ledger() else {
+        return false;
+    };
+    let now = fsx::now();
+    l.overflow_blocked
+        .get(login.as_str())
+        .is_some_and(|b| now < b.until)
+}
 
 /// The standing block a wait read as its baseline: when it was written, and
 /// when it was due to end.
@@ -54,6 +74,12 @@ impl CreditBlock {
             login,
             seen: None,
         }
+    }
+
+    /// The rotate ledger this block is read from, as `(directory, name)`,
+    /// for the wait to watch.
+    pub(super) fn ledger_file(&self) -> (PathBuf, &'static str) {
+        (rotate_dir(&self.root), LEDGER_FILE)
     }
 
     /// Reads the rotate ledger now, and whether the block on the login has

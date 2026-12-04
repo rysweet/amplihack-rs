@@ -94,7 +94,7 @@ fn decide(
         "the credit login is live"
     );
     let extra = Extra {
-        accepted: call_check::for_cycle(ctx, snap).0,
+        accepted: call_check::for_cycle(ctx, snap).accepted,
         ..Extra::default()
     };
     let others = vec![(n(WORK), work), (n(CREDITS), other)];

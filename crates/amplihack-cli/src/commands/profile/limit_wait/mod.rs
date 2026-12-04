@@ -427,10 +427,10 @@ impl Waiter {
         self.overflow_offered = offered;
     }
 
-    /// Offers the wait about to be planned the credit login a `$HOME/.claude`
-    /// step's attempt started on, when that wait is the login's spend-limit
-    /// wait (issue #3627). Such a wait also ends when an accepted call lifts
-    /// the block on that login ([`credit_block`]). The next call to
+    /// Offers the wait about to be planned the credit login a step's
+    /// attempt started on, when that wait is the login's spend-limit wait
+    /// (issue #3627). Such a wait also ends when an accepted call lifts the
+    /// block on that login ([`credit_block`]). The next call to
     /// [`Waiter::after_limit`] takes the offer whatever it does.
     pub(crate) fn offer_credit_block(&mut self, login: Option<ProfileName>) {
         self.credit_block = login;
@@ -496,12 +496,20 @@ impl Waiter {
         self.watch.store_root()
     }
 
-    /// Whether this step runs on `$HOME/.claude`, the one directory the
-    /// rotator swaps logins into (issue #3627). A step under an explicit or
-    /// inherited profile, or an explicit `CLAUDE_CONFIG_DIR`, keeps its
-    /// login whatever the rotator does, so no swap can end a wait it makes.
-    pub(crate) fn on_home(&self) -> bool {
+    /// Issue #3627: whether a spend-limit wait for the credit login `login`
+    /// has something that can end it. On `$HOME/.claude`, the one directory
+    /// the rotator swaps logins into, a login change can. A step under an
+    /// explicit or inherited profile keeps its login whatever the rotator
+    /// does, so only a lift of the block on `login` can end its wait, and
+    /// that block must stand in the rotate ledger now
+    /// ([`credit_block::stands`]). Without one, as on a host with no
+    /// rotator, the step keeps the wait a plan login takes.
+    pub(crate) fn credit_wait_can_end(&self, login: &ProfileName) -> bool {
         self.watch.is_home()
+            || self
+                .watch
+                .store_root()
+                .is_some_and(|root| credit_block::stands(root, login))
     }
 
     /// Which login the attempt now running ran under (issue #2890), as a
@@ -809,9 +817,19 @@ impl Waiter {
             },
             account,
         );
+        // Issue #3627: only a credit login's login-change wait reads the
+        // block on that login, on `$HOME/.claude` or under an inherited
+        // profile; any other wait already ends on room or its reset. The
+        // block is in the rotate ledger, which the wait then also watches:
+        // a step under an inherited profile watches it for nothing else.
+        let credit_block = credit_login
+            .filter(|_| p.is_login_change())
+            .zip(self.watch.store_root())
+            .map(|(login, root)| CreditBlock::new(root.to_path_buf(), login));
+        let also = credit_block.as_ref().map(CreditBlock::ledger_file);
         // The watches are made before the login is read below, so a change
         // that lands after that reading wakes the wait.
-        let mut wake = Wake::new(&self.watch, self.parent, signals.interrupt());
+        let mut wake = Wake::new(&self.watch, also, self.parent, signals.interrupt());
         // The login may already have changed while the attempt was failing,
         // which on a shared-login host is the common case: there is then
         // nothing left to wait for. The comparison fails closed, so a ledger
@@ -846,13 +864,7 @@ impl Waiter {
             probe,
             attempt_login: &self.attempt_login,
             plan: &p,
-            // Issue #3627: only a login-change wait on `$HOME/.claude`
-            // reads the block; any other wait already ends on room or its
-            // reset.
-            credit_block: credit_login
-                .filter(|_| p.is_login_change() && self.watch.is_home())
-                .zip(self.watch.store_root())
-                .map(|(login, root)| CreditBlock::new(root.to_path_buf(), login)),
+            credit_block,
         };
         let waited_from = std::time::Instant::now();
         let end = wait::wait(&p, &mut deps);

@@ -13825,7 +13825,7 @@ probe or an agent; nothing is read on an interval. See
 | `login changed` | all | the login changed before the wait was planned, or a reading of the fingerprint after a write differs from the baseline (a `.claude.json` that does not parse is no reading). On a reset or capacity wait for a `$HOME/.claude` step, the change counts only when the login that arrived [has room](#waking-only-on-room) | yes |
 | `rotator capacity` | reset, capacity | the step uses `$HOME/.claude` and the [rotate ledger](#rotate-state-directory) records a cycle that meets the [rotator room rule](#rotator-room-rule): a cycle with capacity (`swapped`, `stayed` or `switched`, no alert; `stayed-unread` is not capacity) that says room (`live_room: true`, or a `switched` record that does not state `false`), whose `measured_at` is after the wait began, or, from a rotator that writes no `measured_at`, recorded more than 60 s after it | yes |
 | `login capacity` | reset, capacity | the step runs under an inherited profile with auto-switch on, and a [reading](#readings) taken after the wait began shows that another stored profile has capacity (see [Capacity for a profile step](#capacity-for-a-profile-step)) | yes, under that profile |
-| `block lifted` | login-change, for a spend limit met on a credit login by a `$HOME/.claude` step | the block that limit wrote on the credit login, read standing during the wait, ended before its own `until`: the rotator lifted it after a call on the login was accepted, or a person ran `amplihack profile overflow clear` (see [Login-change wait](#login-change-wait)) | yes, on the login now live |
+| `block lifted` | login-change, for a spend limit met on a credit login by a `$HOME/.claude` step or a step under an inherited credit profile | the block that limit wrote on the credit login, read standing during the wait, ended before its own `until`: the rotator lifted it after a call on the login was accepted, or a person ran `amplihack profile overflow clear` (see [Login-change wait](#login-change-wait)) | yes, on the login now live, or under the inherited profile |
 
 `max reached` and `capacity expired` are no longer written. They were the
 ends of a timed outer bound that has been removed; a wait whose limit stated
@@ -14373,22 +14373,26 @@ it waits for the login in `~/.claude` to change, and for nothing else.
 |-------|--------------|--------|
 | Spend limit, no readable reset | any step | login-change wait. It needs no running rotator to start, and it has no deadline |
 | Spend limit, any reset or none | a `$HOME/.claude` step whose attempt started on a credit login | login-change wait, with no deadline, which an accepted call lifting the block on that login also ends ([#3627](https://github.com/rysweet/amplihack-rs/issues/3627)) |
+| Spend limit, any reset or none | a step under an inherited profile that is a credit login, while the block on that login stands | login-change wait, with no deadline, which an accepted call lifting the block on that login ends |
 | Spend limit with a session reset | any other | reset wait, as before: the session limit is what stops work |
 | Spend limit with a weekly reset | any other | [capacity wait](#capacity-wait), as for a weekly limit |
 
-A step under an inherited profile that is a credit login is an "any other"
-step: the rotator never swaps that profile's folder, so a login-change wait
-there could not end, and the step keeps the reset or capacity wait.
+The rotator never swaps the folder of an inherited profile, so for a step
+under an inherited profile that is a credit login the lift of the block is
+the one end of the wait, and the wait watches the rotate ledger for it. Such
+a step takes the wait only while the block its limit wrote stands in the
+rotate ledger. With none, as on a host with no rotator, it is an "any other"
+step and keeps the reset or capacity wait.
 
-On a `$HOME/.claude` step whose attempt started on a credit login, the wait
-also reads the rotate ledger's block on that login after each write to the
-ledger. The first standing block it reads is its baseline. When a later
-reading shows that block ended before its own `until`, because the rotator
-lifted it after a call on the login was accepted or a person ran
+On a step whose attempt started on a credit login, the wait also reads the
+rotate ledger's block on that login after each write to the ledger. The
+first standing block it reads is its baseline. When a later reading shows
+that block ended before its own `until`, because the rotator lifted it after
+a call on the login was accepted or a person ran
 `amplihack profile overflow clear`, the wait ends `block lifted` and the step
-runs again on the login now live. A block that reaches its own `until`, the
-date in the limit message, ends nothing, and a ledger that cannot be read
-is no reading.
+runs again on the login now live, or under its inherited profile. A block
+that reaches its own `until`, the date in the limit message, ends nothing,
+and a ledger that cannot be read is no reading.
 
 Only a rotator, or a person with `amplihack profile switch`, moves a login
 into `~/.claude`. With no rotator running, nothing ends this wait on its own:
@@ -14457,7 +14461,7 @@ that must stop waiting.
 | `end reason=` | Retry |
 |---------------|-------|
 | `login changed` | yes, on the login now live in `~/.claude` |
-| `block lifted` | yes, on the login now live in `~/.claude`; a credit login's spend-limit wait only |
+| `block lifted` | yes, on the login now live in `~/.claude`, or under the inherited profile; a credit login's spend-limit wait only |
 | `signal` | no; exits `128` + signal |
 | `session ended` | no |
 

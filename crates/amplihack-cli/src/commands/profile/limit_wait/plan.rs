@@ -284,10 +284,12 @@ pub(crate) fn wait_for_message(message: Option<LimitMessage>, now: i64) -> WaitF
 /// stands lifts the block once one is accepted, and that ends the wait as
 /// well (`credit_block`, `End::BlockLifted`).
 ///
-/// Only a `$HOME/.claude` step takes this wait (`auto_switch::rerun`): the
-/// rotator swaps logins into that directory and no other, so for a step under
-/// an inherited profile nothing could end a wait for a login change, and such
-/// a step keeps [`wait_for_message`]'s wait whatever its login.
+/// A step under an inherited profile takes this wait too, but only while the
+/// block on its login stands (`auto_switch::rerun`, `Waiter::
+/// credit_wait_can_end`): the rotator swaps logins into `$HOME/.claude` and
+/// no other directory, so for that step the lift is the one end. With no
+/// block standing, as on a host with no rotator, such a step keeps
+/// [`wait_for_message`]'s wait.
 ///
 /// A host with no other login to move to, and no accepted call, has nothing
 /// that ends such a wait but a person (`amplihack profile switch`, a stop

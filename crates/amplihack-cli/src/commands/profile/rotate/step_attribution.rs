@@ -31,10 +31,10 @@ pub fn refused_login(start_key: Option<&(Source, String)>) -> Result<ProfileName
 /// Issue #3627: whether `login`, the login a step's attempt started on
 /// ([`refused_login`]), is a credit login under `root`: an entry of the
 /// `overflow=` order that is not an API-key profile. It decides only which
-/// wait a spend limit earns a `$HOME/.claude` step
-/// (`limit_wait::plan::credit_login_wait`); a step under an inherited
-/// profile is not asked. When the settings or the profile kinds cannot be
-/// read it is false, and the step takes the wait a plan login takes.
+/// wait a spend limit earns a step (`limit_wait::plan::credit_login_wait`),
+/// on `$HOME/.claude` or under an inherited profile. When the settings or
+/// the profile kinds cannot be read it is false, and the step takes the
+/// wait a plan login takes.
 pub fn started_on_credit_login(root: &Path, login: &ProfileName) -> bool {
     let home = crate::commands::profile::usage_cmd::home_dir();
     super::credit::is_credit_login(root, home.as_deref(), login)

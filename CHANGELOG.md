@@ -25,9 +25,11 @@ Unreleased changes appear at the top under `[Unreleased]`.
   spend limit waits for the login in `~/.claude` to change, or for an
   accepted call to lift the block on that login, whatever reset the message
   states. Its wait has no deadline and ends `login changed` or
-  `block lifted`. A step under an inherited profile keeps the reset or
-  capacity wait a plan login takes, even when the profile is a credit login,
-  because the rotator never swaps that profile's folder.
+  `block lifted`. A step under an inherited profile that is a credit login
+  takes the same wait while the block its limit wrote stands, and only the
+  lift ends it, because the rotator never swaps that profile's folder. With
+  no block standing, as on a host with no rotator, it keeps the reset or
+  capacity wait a plan login takes.
 - New rotate log line:
   `overflow: credit login <name> not entered this cycle; a call on it was declined`,
   with `answered with a spend limit` when the answer also wrote a block, or

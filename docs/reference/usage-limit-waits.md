@@ -249,6 +249,7 @@ and the record then stands until its `until`. See
 | A bare `429` that another login could take over | capacity wait | a login with room, or a login change | none (`none`) |
 | Spend limit stating no reset | login-change wait | the login in `~/.claude` changing | none (`none`) |
 | Spend limit met on a credit login by a step on `~/.claude`, whatever reset it states | login-change wait | the login in `~/.claude` changing, or an accepted call lifting the block on the credit login | none (`none`) |
+| Spend limit met by a step under an inherited profile that is a credit login, whatever reset it states, while the block on that login stands | login-change wait | an accepted call lifting the block on the credit login | none (`none`) |
 | Credits (Codex) reaching the Claude supervisor | capacity wait | a login with room, or a login change | none (`none`) |
 
 Every wait also ends on a stop signal or the end of the step's session, which
@@ -276,12 +277,17 @@ reason given in [A wait with no deadline](#a-wait-with-no-deadline). The step
 is attributed to the login it started on, so a credit login's limit never
 starts a wait keyed on a plan login moved in while the attempt ran.
 
-Only a step on `~/.claude` takes the credit-login wait. A step under an
-inherited profile, or an explicit `CLAUDE_CONFIG_DIR`, keeps its login
-whatever the rotator does, because the rotator swaps logins into `~/.claude`
-and no other directory. A spend limit met there takes the plan-login rows
-above, even when the profile is a credit login: a stated reset is waited for,
-held to the spend span, and a login with room ends the wait.
+A step under an inherited profile that is a credit login takes the
+credit-login wait as well. It keeps its login whatever the rotator does,
+because the rotator swaps logins into `~/.claude` and no other directory, so
+for that step the lift of the block is the one end of the wait. It does not
+wait for the date in the message either. The wait also watches the rotate
+ledger, where the block is kept. Such a step takes the wait only while the
+block on its login stands in the rotate ledger. With none, as on a host with
+no rotator, nothing could lift a block, and a spend limit met there takes the
+plan-login rows above: a stated reset is waited for, held to the spend span,
+and a login with room ends the wait. A step under an explicit
+`CLAUDE_CONFIG_DIR` takes the plan-login rows too.
 
 A stated reset is held to its kind's window, as the limit record holds it:
 five hours for `session`, seven days for `weekly`, and the 62-day span for
@@ -435,7 +441,7 @@ amplihack: nothing records when this limit lifts, so this step waits with no dea
 | The rotator records a cycle with room after the wait began (a step on `$HOME/.claude`) | `rotator capacity` | the step runs again on the live login |
 | A reading shows another stored login with room (a step under an inherited profile with auto-switch on) | `login capacity` | the step runs again under that profile |
 | The login in the step's directory changes | `login changed` | the step runs again on the login now live |
-| The block on the credit login the step started on ends before its own end: the rotator lifted it after a call on the login was accepted, or a person ran `amplihack profile overflow clear` (a credit login's spend-limit wait only) | `block lifted` | the step runs again on the login now live |
+| The block on the credit login the step started on ends before its own end: the rotator lifted it after a call on the login was accepted, or a person ran `amplihack profile overflow clear` (a credit login's spend-limit wait only) | `block lifted` | the step runs again on the login now live, or under its inherited profile |
 | A stop signal | `signal` | the step ends |
 | The process that started the step exits | `session ended` | the step ends |
 

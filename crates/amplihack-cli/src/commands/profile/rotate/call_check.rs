@@ -60,26 +60,31 @@ pub(in crate::commands::profile::rotate) fn check(
     usage_cmd::call_accepted(&ctx.store, name, live, timeout_quiet())
 }
 
-/// The credit logins of `snap` whose call was accepted this cycle, each
-/// with the time the call ended: one call on each credit login that has a
-/// standing block an accepted call ends ([`call_lifts`]). The API-key
-/// profile is called only for a block a step wrote. Empty for a read-only
-/// cycle, with no check installed, or when the ledger cannot be read.
+/// What the cycle's calls on credit logins with a standing block showed:
+/// the logins whose call was accepted, each with the time the call ended,
+/// and the logins whose call got no answer, each with its cause.
+#[derive(Debug, Default)]
+pub(in crate::commands::profile::rotate) struct Calls {
+    pub accepted: BTreeMap<ProfileName, i64>,
+    pub unanswered: Vec<(ProfileName, CallFault)>,
+}
+
+/// One call on each credit login of `snap` that has a standing block an
+/// accepted call ends ([`call_lifts`]). The API-key profile is called only
+/// for a block a step wrote. Nothing is called for a read-only cycle, with
+/// no check installed, or when the ledger cannot be read.
 ///
-/// With them, one log line for each call that got no answer from the login
-/// ([`not_lifted`]), so that a fault on this host that keeps every block
-/// standing is named in the rotate log. A declined call or a spend-limit
-/// answer leaves its block standing with no line, as expected.
-pub(in crate::commands::profile::rotate) fn for_cycle(
-    ctx: &Ctx,
-    snap: &Snap,
-) -> (BTreeMap<ProfileName, i64>, Vec<String>) {
-    let (mut accepted, mut lines) = (BTreeMap::new(), Vec::new());
+/// A call that got no answer from the login is kept with its cause, for one
+/// log line each ([`not_lifted`]), so that a fault on this host that keeps
+/// every block standing is named in the rotate log. A declined call or a
+/// spend-limit answer leaves its block standing, as expected, with no line.
+pub(in crate::commands::profile::rotate) fn for_cycle(ctx: &Ctx, snap: &Snap) -> Calls {
+    let mut calls = Calls::default();
     let Some(call) = ctx.call_check.filter(|_| !ctx.read_only) else {
-        return (accepted, lines);
+        return calls;
     };
     let Ok(Some(l)) = ctx.rs.load_ledger() else {
-        return (accepted, lines);
+        return calls;
     };
     let blocks = active_blocks(&l, (ctx.now)());
     let live = snap.measured_live();
@@ -91,13 +96,13 @@ pub(in crate::commands::profile::rotate) fn for_cycle(
     for n in called {
         match call(ctx, &n, live == Some(&n)) {
             CallAnswer::Accepted => {
-                accepted.insert(n, (ctx.now)());
+                calls.accepted.insert(n, (ctx.now)());
             }
-            CallAnswer::Unanswered(fault) => lines.push(not_lifted(&n, fault)),
+            CallAnswer::Unanswered(fault) => calls.unanswered.push((n, fault)),
             CallAnswer::Declined | CallAnswer::SpendLimit { .. } => {}
         }
     }
-    (accepted, lines)
+    calls
 }
 
 /// The line for a call on `name`, made for its standing block, that got no

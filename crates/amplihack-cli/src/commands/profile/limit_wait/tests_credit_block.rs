@@ -122,3 +122,21 @@ fn a_ledger_that_cannot_be_read_is_no_reading() {
     std::fs::remove_file(&ledger).unwrap();
     assert!(!w.lifted(), "nor does a missing one");
 }
+
+/// A step not on `$HOME/.claude` takes the credit-login wait only while the
+/// block on its login stands (`Waiter::credit_wait_can_end`).
+#[test]
+fn a_block_stands_only_while_the_ledger_holds_it_before_its_end() {
+    let now = crate::commands::profile::fsx::now();
+    let (_tmp, root) = root_with(&[(login().as_str(), spend(now - 60, now + 2 * DAY))]);
+    assert!(super::stands(&root, &login()), "a standing block");
+    let other = ProfileName::parse("other-credits").unwrap();
+    assert!(!super::stands(&root, &other), "no block on another login");
+    let (_ended_tmp, ended) = root_with(&[(login().as_str(), spend(now - DAY, now - 60))]);
+    assert!(!super::stands(&ended, &login()), "a block past its end");
+    let ledger = RotateState::new(&root).ledger;
+    std::fs::write(&ledger, "not json").unwrap();
+    assert!(!super::stands(&root, &login()), "an unreadable ledger");
+    std::fs::remove_file(&ledger).unwrap();
+    assert!(!super::stands(&root, &login()), "no ledger");
+}

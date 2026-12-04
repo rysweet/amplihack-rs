@@ -573,8 +573,8 @@ fn attempts(
     // that profile too, unless the wait ended on another login's capacity,
     // in which case it moves to that login (#1801, #2694).
     let mut inherited_wait: Option<WaitFor> = None;
-    // Issue #3627: the credit login a `$HOME/.claude` step's attempt started
-    // on, when `inherited_wait` is that login's spend-limit wait. Set and
+    // Issue #3627: the credit login a step's attempt started on, when
+    // `inherited_wait` is that login's spend-limit wait. Set and
     // cleared with `inherited_wait`, and offered to the wait, which also ends
     // when an accepted call lifts the block on this login.
     let mut credit_block: Option<ProfileName> = None;
@@ -896,21 +896,23 @@ fn attempts(
                 // another login being free now: a login can gain room during
                 // a wait, and the wait's own wake conditions see that.
                 //
-                // Issue #3627: a `$HOME/.claude` step whose attempt started
-                // on a credit login takes the credit-login wait, in which a
-                // spend limit waits for the login to change, or for an
-                // accepted call to lift the block on it, and not for the
-                // date in its message. Only on `$HOME/.claude`: the rotator
-                // swaps no other directory, so a step under an inherited
-                // profile, even a credit login, keeps the plan-login wait,
-                // which its stated reset or another login's room ends. A
-                // plan login's limit, and an attempt whose login cannot be
-                // told, keep the plan-login wait too.
+                // Issue #3627: a step whose attempt started on a credit
+                // login takes the credit-login wait, in which a spend limit
+                // waits for the login to change, or for an accepted call to
+                // lift the block on it, and not for the date in its message.
+                // The rotator swaps no directory but `$HOME/.claude`, so a
+                // step under an inherited profile takes that wait only while
+                // the block on its login stands, which the rotator's call
+                // lifts; with none, as on a host with no rotator, nothing
+                // could end the wait, and the step keeps the plan-login
+                // wait (`credit_wait_can_end`). A plan login's limit, and an
+                // attempt whose login cannot be told, keep the plan-login
+                // wait too.
                 credit_block = None;
-                if waiter.on_home()
-                    && matches!(lim.block, Some((LimitKind::Spend, _)))
+                if matches!(lim.block, Some((LimitKind::Spend, _)))
                     && let (Some(root), Some(Ok(login))) = (waiter.store_root(), &refused)
                     && rotate::step_block::started_on_credit_login(root, login)
+                    && waiter.credit_wait_can_end(login)
                 {
                     credit_block = Some(login.clone());
                 }
