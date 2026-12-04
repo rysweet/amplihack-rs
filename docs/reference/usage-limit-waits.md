@@ -248,7 +248,7 @@ and the record then stands until its `until`. See
 | Reset already behind the clock | capacity wait | a login with room, or a login change | none (`none`) |
 | A bare `429` that another login could take over | capacity wait | a login with room, or a login change | none (`none`) |
 | Spend limit stating no reset | login-change wait | the login in `~/.claude` changing | none (`none`) |
-| Spend limit met on a credit login, whatever reset it states | login-change wait | the login in `~/.claude` changing | none (`none`) |
+| Spend limit met on a credit login by a step on `~/.claude`, whatever reset it states | login-change wait | the login in `~/.claude` changing, or an accepted call lifting the block on the credit login | none (`none`) |
 | Credits (Codex) reaching the Claude supervisor | capacity wait | a login with room, or a login change | none (`none`) |
 
 Every wait also ends on a stop signal or the end of the step's session, which
@@ -258,17 +258,30 @@ The rows above the credit-login row are for a step whose attempt started on a
 plan login, and they are unchanged for plan logins. A credit login is an
 entry of the `overflow=` order that is not an API-key profile. A spend limit
 met on one is that login's own limit (a member's individual spend limit, for
-example), and other logins go on answering calls while it stands, so the step
-waits for the rotator to move another login in
+example), and other logins go on answering calls while it stands, so a step on
+`~/.claude` waits for the rotator to move another login in
 ([#3627](https://github.com/rysweet/amplihack-rs/issues/3627)). It does not
 wait for the date in the message, and a reading that shows room does not end
 the wait, because logins that answer calls can read 100%. The limit writes a
 block on the credit login, which keeps the rotator off it until a call on it
-is accepted. On a host with no other login to move to, nothing ends the wait
-except `amplihack profile switch` or a stop signal: no timed bound is added,
-for the reason given in [A wait with no deadline](#a-wait-with-no-deadline).
-The step is attributed to the login it started on, so a credit login's limit
-never starts a wait keyed on a plan login moved in while the attempt ran.
+is accepted. The rotator makes that call on each cycle while the block
+stands, and when it is accepted it lifts the block. The wait reads the block
+after each write to the rotate ledger, and it ends `block lifted` when the
+block it read standing has ended before its own end, so a step whose login
+stayed live runs again once that login answers calls. A block that runs out
+at its own end, the date in the message, ends no wait. On a host with no
+other login to move to and no accepted call, nothing ends the wait except
+`amplihack profile switch` or a stop signal: no timed bound is added, for the
+reason given in [A wait with no deadline](#a-wait-with-no-deadline). The step
+is attributed to the login it started on, so a credit login's limit never
+starts a wait keyed on a plan login moved in while the attempt ran.
+
+Only a step on `~/.claude` takes the credit-login wait. A step under an
+inherited profile, or an explicit `CLAUDE_CONFIG_DIR`, keeps its login
+whatever the rotator does, because the rotator swaps logins into `~/.claude`
+and no other directory. A spend limit met there takes the plan-login rows
+above, even when the profile is a credit login: a stated reset is waited for,
+held to the spend span, and a login with room ends the wait.
 
 A stated reset is held to its kind's window, as the limit record holds it:
 five hours for `session`, seven days for `weekly`, and the 62-day span for
@@ -360,7 +373,7 @@ amplihack.recipe.usage_limit_wait waiting_for_capacity reason=no_reset account=w
 |-----------|------------------------------|----------|
 | `reset_too_far` | The stated reset is more than five hours away; the wait still ends at it. | the held reset plus 120 s |
 | `no_reset` | The message states no readable reset, or a bare `429` that another login could take over. | `none` |
-| `spend_limit` | A spend limit stating no reset, or any spend limit met on a credit login. | `none` |
+| `spend_limit` | A spend limit stating no reset, or any spend limit met on a credit login by a step on `~/.claude`. | `none` |
 | `credits` | A credit-exhaustion message. | `none` |
 | `passed_reset` | The stated reset is already behind the clock. | `none` |
 
@@ -377,10 +390,11 @@ grep 'usage_limit_wait waiting_for_capacity' "$AMPLIHACK_RECIPE_LOG"
 A limit that states no usable reset gives its wait no deadline. That covers a
 message stating no readable reset, Codex credit exhaustion, a stated reset
 already behind the clock, a bare `429` that another login could take over,
-and a spend limit stating no reset or met on a credit login (the login-change
-wait). Nothing records
+and a spend limit stating no reset or met on a credit login by a step on
+`~/.claude` (the login-change wait). Nothing records
 when such a limit lifts, so the wait waits for the events it can see: a login
-with room, or a login change. It does not end on a timer.
+with room, a login change, or, for a credit login, an accepted call lifting
+its block. It does not end on a timer.
 
 This follows the rule in
 [#2911](https://github.com/rysweet/amplihack-rs/issues/2911): "When nothing
@@ -421,11 +435,14 @@ amplihack: nothing records when this limit lifts, so this step waits with no dea
 | The rotator records a cycle with room after the wait began (a step on `$HOME/.claude`) | `rotator capacity` | the step runs again on the live login |
 | A reading shows another stored login with room (a step under an inherited profile with auto-switch on) | `login capacity` | the step runs again under that profile |
 | The login in the step's directory changes | `login changed` | the step runs again on the login now live |
+| The block on the credit login the step started on ends before its own end: the rotator lifted it after a call on the login was accepted, or a person ran `amplihack profile overflow clear` (a credit login's spend-limit wait only) | `block lifted` | the step runs again on the login now live |
 | A stop signal | `signal` | the step ends |
 | The process that started the step exits | `session ended` | the step ends |
 
-A login-change wait takes only the last three: no capacity reading ends it
-([Login-change wait](./profile-command.md#login-change-wait)).
+A login-change wait takes only the last four: no capacity reading ends it
+([Login-change wait](./profile-command.md#login-change-wait)). Of those,
+`block lifted` ends only a credit login's spend-limit wait. A login change
+in the same write as the lift names the end `login changed`.
 
 One rotator write can both change the login and record room. Such a write
 ends the wait `rotator capacity`. Before a wait that reads capacity ends

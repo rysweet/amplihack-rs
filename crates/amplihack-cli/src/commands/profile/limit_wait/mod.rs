@@ -74,6 +74,7 @@
 
 pub(crate) mod claude_args;
 mod clock;
+mod credit_block;
 mod ending;
 mod events;
 pub(crate) mod fingerprint;
@@ -127,6 +128,8 @@ mod tests_wait;
 #[cfg(test)]
 mod tests_wait_ends;
 #[cfg(test)]
+mod tests_wait_lift;
+#[cfg(test)]
 mod tests_wait_mid_pass;
 #[cfg(test)]
 mod tests_wait_room;
@@ -138,6 +141,7 @@ use super::store::ProfileStore;
 use amplihack_utils::rotator_status::Ledger;
 use anyhow::Result;
 use clock::Clock;
+use credit_block::CreditBlock;
 use ending::the_prompt_was_lost;
 pub(crate) use events::Met;
 use events::{Event, Shape, Skip, log, recipe_line};
@@ -197,6 +201,9 @@ struct RealDeps<'a> {
     /// The wait being made, for the room gate (issue #2857): a login-change
     /// wait is exempt, and [`change_may_end`] reads that from the plan.
     plan: &'a plan::Plan,
+    /// Issue #3627: the block on the credit login a `$HOME/.claude` step's
+    /// spend-limit wait is for; `None` for every other wait.
+    credit_block: Option<CreditBlock>,
 }
 
 impl WaitDeps for RealDeps<'_> {
@@ -247,6 +254,10 @@ impl WaitDeps for RealDeps<'_> {
 
     fn change_may_end(&mut self) -> bool {
         change_may_end(self.plan, self.watch)
+    }
+
+    fn block_lifted(&mut self) -> bool {
+        self.credit_block.as_mut().is_some_and(CreditBlock::lifted)
     }
 
     fn log(&mut self, line: &str) {
@@ -361,6 +372,11 @@ pub(crate) struct Waiter {
     /// The step's overflow context, held here from the gate to the
     /// supervisor (issue #1621); `None` while overflow is off.
     overflow: Option<super::harness_overflow::Step>,
+    /// Issue #3627: the credit login whose spend limit the wait about to be
+    /// planned is for, on a `$HOME/.claude` step. Offered by the supervisor
+    /// for one call of [`Waiter::after_limit`] and taken by it, as
+    /// `earliest_reset`.
+    credit_block: Option<ProfileName>,
 }
 
 impl Waiter {
@@ -388,6 +404,7 @@ impl Waiter {
             said_try_now: false,
             overflow_offered: false,
             overflow: None,
+            credit_block: None,
         }
     }
 
@@ -408,6 +425,15 @@ impl Waiter {
     /// where it would otherwise start a capacity wait.
     pub(crate) fn offer_overflow(&mut self, offered: bool) {
         self.overflow_offered = offered;
+    }
+
+    /// Offers the wait about to be planned the credit login a `$HOME/.claude`
+    /// step's attempt started on, when that wait is the login's spend-limit
+    /// wait (issue #3627). Such a wait also ends when an accepted call lifts
+    /// the block on that login ([`credit_block`]). The next call to
+    /// [`Waiter::after_limit`] takes the offer whatever it does.
+    pub(crate) fn offer_credit_block(&mut self, login: Option<ProfileName>) {
+        self.credit_block = login;
     }
 
     /// A digest of the login fingerprint now (issue #1621): what a later
@@ -468,6 +494,14 @@ impl Waiter {
     /// in (issue #2890); `None` when the step has no store to record in.
     pub(crate) fn store_root(&self) -> Option<&std::path::Path> {
         self.watch.store_root()
+    }
+
+    /// Whether this step runs on `$HOME/.claude`, the one directory the
+    /// rotator swaps logins into (issue #3627). A step under an explicit or
+    /// inherited profile, or an explicit `CLAUDE_CONFIG_DIR`, keeps its
+    /// login whatever the rotator does, so no swap can end a wait it makes.
+    pub(crate) fn on_home(&self) -> bool {
+        self.watch.is_home()
     }
 
     /// Which login the attempt now running ran under (issue #2890), as a
@@ -650,6 +684,8 @@ impl Waiter {
         // Issue #1621: taken on every call too, so an offer made for this
         // limit can never move a later one.
         let overflow_offered = std::mem::take(&mut self.overflow_offered);
+        // Issue #3627: taken on every call too.
+        let credit_login = self.credit_block.take();
         let Some(settings) = self.settings else {
             return AfterLimit::Finish(None);
         };
@@ -810,6 +846,13 @@ impl Waiter {
             probe,
             attempt_login: &self.attempt_login,
             plan: &p,
+            // Issue #3627: only a login-change wait on `$HOME/.claude`
+            // reads the block; any other wait already ends on room or its
+            // reset.
+            credit_block: credit_login
+                .filter(|_| p.is_login_change() && self.watch.is_home())
+                .zip(self.watch.store_root())
+                .map(|(login, root)| CreditBlock::new(root.to_path_buf(), login)),
         };
         let waited_from = std::time::Instant::now();
         let end = wait::wait(&p, &mut deps);
@@ -833,7 +876,11 @@ impl Waiter {
             End::SessionEnded => AfterLimit::Finish(None),
             // Every other end is a limit event, and earns a retry. A limit on
             // that retry is another wait, not a failure (issue #2911).
-            End::ResetReached | End::LoginChanged | End::RotatorCapacity | End::OtherCapacity => {
+            End::ResetReached
+            | End::LoginChanged
+            | End::RotatorCapacity
+            | End::OtherCapacity
+            | End::BlockLifted => {
                 if let Some(finish) = self.prompt_for_the_retry(replay, p.reset) {
                     return finish;
                 }

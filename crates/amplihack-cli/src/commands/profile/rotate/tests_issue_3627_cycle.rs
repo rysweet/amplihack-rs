@@ -13,18 +13,26 @@
 //! check is a stub (`Ctx.call_check`) that counts its calls: no login is
 //! read, no `claude` starts and no request is made.
 //!
+//! Some tests add a third credit login, `more-credits` (tier 3), so that a
+//! declined call on tier 2 sends the decision on to another credit login. The check under the lock (`credit_entry::hold`) is called directly
+//! on a decision the real `decide_with` made, because the revalidation that
+//! reaches it needs the state to change while the cycle measures.
+//!
 //! The tests assert on the outcome, the live login, the blocks `profile
-//! overflow list` reads, the swap record and the stub's calls. None reads a
-//! log line.
+//! overflow list` reads, the swap record, the stub's calls and the text of
+//! the `not entered` line (`credit_entry::not_entered`). None reads the
+//! rotate log.
 
 use super::super::cycle::{Ctx, CycleOutcome, MeasureFn, Mode, run_cycle};
+use super::super::decide::Decision;
 use super::super::decide::Probed;
 use super::super::decide::Reading;
 use super::super::decide::target_seen::Extra;
 use super::super::observe::{Measurement, Snap, decide_with, live_name};
-use super::super::spend_blocks::call_check;
+use super::super::spend_blocks::{call_check, credit_entry};
 use super::super::step_block::note_limit_block;
-use super::super::tests_issue_1804_cycle::{CREDITS, Fx, WORK, n};
+use super::super::tests_issue_1804_cycle::{CREDITS, CREDS, Fx, WORK, n};
+use super::super::tests_swap::{login, private};
 use super::tests_issue_3504_cycle::{TIER1, listed, live_login, probed, tier1_live};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
@@ -33,7 +41,7 @@ use crate::commands::profile::limit_wait::claude_args::ClaudeArgs;
 use crate::commands::profile::limit_wait::fingerprint::Watch;
 use crate::commands::profile::limit_wait::settings::WaitSettings;
 use crate::commands::profile::name::ProfileName;
-use crate::commands::profile::usage_cmd::{CallAnswer, ENV_CREDENTIAL_VARS};
+use crate::commands::profile::usage_cmd::{CallAnswer, CallFault, ENV_CREDENTIAL_VARS};
 use crate::commands::recipe::run::limit_patterns::LimitKind;
 use crate::test_support::{EnvGuard, env_lock};
 use amplihack_utils::rotator_status::swap_record::{
@@ -45,8 +53,10 @@ use std::sync::Mutex;
 
 /// What the stub check answers, and the logins other than tier 1 it was
 /// asked about. Tier 1 stands for a login that met its spend limit: its
-/// calls are declined and not counted.
+/// calls are declined and not counted. `more-credits` answers
+/// `MORE_ANSWER` when that is set, and `ANSWER` otherwise.
 static ANSWER: Mutex<CallAnswer> = Mutex::new(CallAnswer::Declined);
+static MORE_ANSWER: Mutex<Option<CallAnswer>> = Mutex::new(None);
 static CHECKED: Mutex<Vec<ProfileName>> = Mutex::new(Vec::new());
 
 fn stub(_: &Ctx, who: &ProfileName, _live: bool) -> CallAnswer {
@@ -54,6 +64,11 @@ fn stub(_: &Ctx, who: &ProfileName, _live: bool) -> CallAnswer {
         return CallAnswer::Declined;
     }
     CHECKED.lock().unwrap().push(who.clone());
+    if who.as_str() == MORE
+        && let Some(a) = *MORE_ANSWER.lock().unwrap()
+    {
+        return a;
+    }
     *ANSWER.lock().unwrap()
 }
 
@@ -97,11 +112,24 @@ fn decide_on(
     tier1: Probed,
     tier2: Probed,
 ) -> Result<Measurement, ProfileError> {
+    decide_all(ctx, snap, tier1, tier2, out())
+}
+
+/// [`decide_on`], with tier 3 (`more-credits`) read as `tier3`.
+fn decide_all(
+    ctx: &Ctx,
+    snap: &Snap,
+    tier1: Probed,
+    tier2: Probed,
+    tier3: Probed,
+) -> Result<Measurement, ProfileError> {
     let pick = |who: &ProfileName| {
         if who.as_str() == TIER1 {
             tier1.clone()
         } else if who.as_str() == CREDITS {
             tier2.clone()
+        } else if who.as_str() == MORE {
+            tier3.clone()
         } else {
             out()
         }
@@ -154,9 +182,15 @@ fn private_env(f: &Fx, c: &Ctx) -> EnvGuard {
 /// The fixture with both credit logins marked, tier 1 live, and the stub
 /// check installed with `a` as its answer.
 fn start(a: CallAnswer) -> (Fx, Ctx) {
-    let (f, mut c) = tier1_live(&format!("{TIER1}:1,{CREDITS}:2"));
+    start_with(&format!("{TIER1}:1,{CREDITS}:2"), a)
+}
+
+/// [`start`], with `overflow` as the `overflow=` order.
+fn start_with(overflow: &str, a: CallAnswer) -> (Fx, Ctx) {
+    let (f, mut c) = tier1_live(overflow);
     c.call_check = Some(stub);
     answer(a);
+    *MORE_ANSWER.lock().unwrap() = None;
     checked();
     (f, c)
 }
@@ -446,4 +480,183 @@ fn an_attempt_whose_starting_login_cannot_be_told_blocks_nothing() {
     w.note_attempt_login(None);
     write_record(&f.root, &record(TIER1, WORK, now() - 1));
     assert_eq!(w.refused_profile(None), None, "no login to block");
+}
+
+// --- Two credit candidates, and the check under the lock -------------------------------
+
+/// A third credit login, marked at tier 3 by [`start_three`].
+const MORE: &str = "more-credits";
+
+/// Tier 1 full, tiers 2 and 3 with room.
+fn two_with_room(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    decide_all(ctx, snap, full(), below(10.0), below(20.0))
+}
+
+/// The fixture with `more-credits`, an OAuth login of its own, marked as a
+/// third credit login after tier 2. `work` stays the plan login, at 100%.
+fn start_three(a: CallAnswer) -> (Fx, Ctx) {
+    let (f, c) = start_with(&format!("{TIER1}:1,{CREDITS}:2,{MORE}:3"), a);
+    f.store.add(&n(MORE)).unwrap();
+    let account = serde_json::json!({"oauthAccount": {
+        "accountUuid": "u-more", "emailAddress": "more@example.com"}});
+    private(
+        &f.root.join(MORE).join(".claude.json"),
+        &account.to_string(),
+    );
+    login(&f.root.join(MORE).join(CREDS));
+    (f, c)
+}
+
+#[test]
+fn a_declined_credit_login_sends_the_decision_to_the_next_credit_login() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = start_three(CallAnswer::Declined);
+    *MORE_ANSWER.lock().unwrap() = Some(CallAnswer::Accepted);
+    let _env = private_env(&f, &c);
+    tier1_spent(&f);
+    let (tier2, tier3) = (live_login(&f, CREDITS), live_login(&f, MORE));
+    let got = cycle(&mut c, two_with_room, Mode::Watch);
+    assert_eq!(
+        checked(),
+        vec![n(CREDITS), n(MORE)],
+        "tier 2, declined, then tier 3, each once"
+    );
+    assert_eq!(got, CycleOutcome::Swapped);
+    assert!(!tier2_live(&f, tier2), "tier 2 is not entered");
+    assert_eq!(f.home_login(), tier3, "tier 3 is live");
+    assert_eq!(swapped_to(&f).as_deref(), Some(MORE));
+}
+
+#[test]
+fn each_credit_login_is_called_at_most_once_in_a_cycle() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    for a in [
+        CallAnswer::Declined,
+        CallAnswer::SpendLimit { reset: None },
+        CallAnswer::Unanswered(CallFault::Deadline),
+    ] {
+        let (f, mut c) = start_three(a);
+        let _env = private_env(&f, &c);
+        tier1_spent(&f);
+        let tier1 = f.home_login();
+        let got = cycle(&mut c, two_with_room, Mode::Watch);
+        assert_eq!(
+            checked(),
+            vec![n(CREDITS), n(MORE)],
+            "{a:?}: one call on each, and the cycle ends"
+        );
+        assert_ne!(got, CycleOutcome::Swapped, "{a:?}");
+        assert_eq!(f.home_login(), tier1, "{a:?}: nothing moved");
+    }
+}
+
+/// Issue #3627: which logins are credit logins is read from the snapshot
+/// the decision used. A settings file that reads as corrupt after the
+/// snapshot was taken does not let a move onto a credit login skip its call.
+fn settings_torn_then_tier1_full(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    let file = ctx.store.root().join(".auto-switch");
+    fs::write(&file, "this is not a setting\n").unwrap();
+    tier1_full(ctx, snap)
+}
+
+#[test]
+fn settings_that_turn_unreadable_during_the_cycle_do_not_skip_the_call() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = start(CallAnswer::Declined);
+    let _env = private_env(&f, &c);
+    tier1_spent(&f);
+    let tier2 = live_login(&f, CREDITS);
+    cycle(&mut c, settings_torn_then_tier1_full, Mode::Watch);
+    assert_eq!(checked(), vec![n(CREDITS)], "the call is still made");
+    assert!(!tier2_live(&f, tier2), "tier 2 is not entered");
+}
+
+/// The decision a cycle reaches with tier 1 spent: a move to tier 2.
+fn move_to_tier2(f: &Fx, c: &Ctx) -> (Snap, Measurement) {
+    let state = crate::commands::profile::auto_switch::kit::State::new(&f.root).unwrap();
+    let snap = super::super::observe::snapshot(c, &state).unwrap();
+    let m = tier1_full(c, &snap).unwrap();
+    assert!(
+        matches!(&m.decision, Decision::Swap { to, .. } if to.as_str() == CREDITS),
+        "{:?}",
+        m.decision
+    );
+    (snap, m)
+}
+
+#[test]
+fn a_move_reached_under_the_lock_onto_an_unchecked_credit_login_stays() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, c) = start(CallAnswer::Accepted);
+    let _env = private_env(&f, &c);
+    tier1_spent(&f);
+    let (snap, m) = move_to_tier2(&f, &c);
+    let held = credit_entry::hold(&c, &snap, Box::new(m));
+    assert_eq!(
+        held.decision,
+        Decision::Stay,
+        "no call is made under the lock"
+    );
+    assert!(held.tag.is_none());
+    assert!(checked().is_empty(), "and none was made");
+}
+
+#[test]
+fn a_move_under_the_lock_onto_an_accepted_credit_login_goes_ahead() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, c) = start(CallAnswer::Accepted);
+    let _env = private_env(&f, &c);
+    tier1_spent(&f);
+    let (snap, mut m) = move_to_tier2(&f, &c);
+    m.seen.extra.accepted.insert(n(CREDITS), now());
+    let before = m.decision.clone();
+    let held = credit_entry::hold(&c, &snap, Box::new(m));
+    assert_eq!(held.decision, before, "its call was accepted this cycle");
+}
+
+#[test]
+fn hold_changes_nothing_for_a_dry_run_or_without_a_check() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = start(CallAnswer::Accepted);
+    let _env = private_env(&f, &c);
+    tier1_spent(&f);
+    let (snap, m) = move_to_tier2(&f, &c);
+    let before = m.decision.clone();
+    c.read_only = true;
+    let m = credit_entry::hold(&c, &snap, Box::new(m));
+    assert_eq!(m.decision, before, "a dry run");
+    c.read_only = false;
+    c.call_check = None;
+    let m = credit_entry::hold(&c, &snap, m);
+    assert_eq!(m.decision, before, "no check installed");
+}
+
+// --- The line for a call that was not accepted ----------------------------------------
+
+#[test]
+fn the_line_names_the_cause_of_a_call_that_got_no_answer() {
+    let name = n(CREDITS);
+    let line = |a| credit_entry::not_entered(&name, a);
+    let head = format!("overflow: credit login {CREDITS} not entered this cycle;");
+    assert_eq!(
+        line(CallAnswer::Declined),
+        format!("{head} a call on it was declined")
+    );
+    assert_eq!(
+        line(CallAnswer::SpendLimit { reset: None }),
+        format!("{head} a call on it was answered with a spend limit")
+    );
+    assert_eq!(
+        line(CallAnswer::Unanswered(CallFault::NoClaude)),
+        format!("{head} no answer to a call on it: no claude was found")
+    );
+    for fault in [
+        CallFault::ProfileRefused,
+        CallFault::StartFailed,
+        CallFault::Deadline,
+    ] {
+        let l = line(CallAnswer::Unanswered(fault));
+        assert!(l.ends_with(fault.as_str()), "{l}");
+        assert!(!l.contains("declined"), "the login is not blamed: {l}");
+    }
 }

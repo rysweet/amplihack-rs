@@ -9325,6 +9325,20 @@ move are decided as before; the call only confirms the target.
   2026-12-03T21:02:14Z overflow: credit login login-c not entered this cycle; a call on it was declined
   ```
 
+- No answer from the login: `claude` was not found, the login's profile
+  directory was refused, `claude` could not be started, waited for or read,
+  or the call did not end within the probe deadline. The cycle does not move
+  to the login, as for a declined call, and the line names the cause on this
+  host instead of the login:
+
+  ```
+  2026-12-03T21:02:14Z overflow: credit login login-c not entered this cycle; no answer to a call on it: no claude was found
+  ```
+
+  Every move onto a credit login waits on this call, so a fault on the host
+  stops all moves onto credit logins until it is fixed. These lines say
+  which fault it is.
+
 - A spend-limit answer: the line ends `a call on it was answered with a spend
   limit`, and the cycle also writes a spend block on the login, as a step
   does, with the reset the answer states or the rotator's own spend reset. The
@@ -9338,7 +9352,9 @@ cycle, which reports the move it would make. Each cycle that reaches a move to
 a credit login makes one short call on each credit login it considers. When
 the check under the lock changes the target to a credit login with no
 accepted call in the same cycle, the cycle stays, and the next cycle decides
-again.
+again. Which logins are credit logins is read from the cycle's own snapshot
+of the `overflow=` order, the one the decision used, so a settings file that
+becomes unreadable while the cycle measures cannot let a move skip its call.
 
 #### Stopping credit use
 
@@ -11392,7 +11408,7 @@ run and prints their `reread:` lines; see
 | `unblock: step block on plan login <name> ended; a later reading shows both windows below 100%` | A block a step wrote on a plan login, of any kind, ended because a reading taken after it shows both windows below 100%. Written once, by the cycle that removes the entry. Auto-switch writes no line for the same reading. See [A spend limit blocks the login the step ran under](#a-spend-limit-blocks-the-login-the-step-ran-under). |
 | `note: login <name> <kind> not blocked (credit login; its own probe decides)` | A step met a session, weekly or credits limit on a credit login that the rotate ledger does not record as live, or the rotator found a hand-off for one. No block is written. Also printed on the step's stderr. A spend limit on a credit login gets a block and its ALERT line instead. |
 | `unblock: block on credit login <name> ended; a call on it was accepted` | A block a step wrote on a credit login ended because the [accepted-call check](#the-accepted-call-check) found a call on that login accepted. Written once, by the cycle that removes the entry. |
-| `overflow: credit login <name> not entered this cycle; a call on it was declined` | A cycle decided to move to the credit login, and the call on it before the move was not accepted ([Entering a credit login](#entering-a-credit-login)). The cycle decides again without that login. With `answered with a spend limit` in place of `declined`, the cycle also wrote a spend block on the login. |
+| `overflow: credit login <name> not entered this cycle; a call on it was declined` | A cycle decided to move to the credit login, and the call on it before the move was not accepted ([Entering a credit login](#entering-a-credit-login)). The cycle decides again without that login. With `answered with a spend limit` in place of `declined`, the cycle also wrote a spend block on the login. With `no answer to a call on it: <cause>`, the call got no answer for a cause on this host, which the line names: `no claude was found`, `its profile directory was refused`, `claude could not be started`, `claude's output could not be read`, `claude could not be waited for`, `the call did not end within the probe deadline` or `the call was cancelled`. |
 | `note: login <name> <model> limit not blocked (one model's limit)` | A step met a limit on one model (`Fable`, `Opus` or `Sonnet`). No block is written. Also printed on the step's stderr. |
 | `ALERT: live profile <name> is excluded; no eligible candidate` | ALERT `excluded-live`: the live profile is in the auto-switch `exclude` list and no move off it is possible. The login stays in `~/.claude`, unprobed and unrefreshed. Written once per key. See [Rotate excluded live profile](#rotate-excluded-live-profile). |
 | `note: live profile <name> is excluded; moving off it` | Written before the `swap` line of a move off an excluded live profile. |
@@ -13784,8 +13800,9 @@ arrives, the process that started the step exits, or, for a wait that has
 one, its deadline comes, and stops at the first of the reasons below that
 applies to it. No timer ends a wait: the only deadline is a stated reset. Signals and the
 session check come first, then the deadline, then, after a write, the file
-checks: `rotator capacity`, the login fingerprint, `login capacity`, then the
-login key. A wait that reads capacity checks `rotator capacity` again before it
+checks: `rotator capacity`, the login fingerprint, `login capacity`, the
+login key, then, on a credit login's spend-limit wait only, the block on that
+login (`block lifted`). A wait that reads capacity checks `rotator capacity` again before it
 ends `login changed`. A check reads files (the rotate ledger, the swap record, the
 readings, `.claude.json` and the credentials file) and never runs a `/usage`
 probe or an agent; nothing is read on an interval. See
@@ -13799,6 +13816,7 @@ probe or an agent; nothing is read on an interval. See
 | `login changed` | all | the login changed before the wait was planned, or a reading of the fingerprint after a write differs from the baseline (a `.claude.json` that does not parse is no reading). On a reset or capacity wait for a `$HOME/.claude` step, the change counts only when the login that arrived [has room](#waking-only-on-room) | yes |
 | `rotator capacity` | reset, capacity | the step uses `$HOME/.claude` and the [rotate ledger](#rotate-state-directory) records a cycle that meets the [rotator room rule](#rotator-room-rule): a cycle with capacity (`swapped`, `stayed` or `switched`, no alert; `stayed-unread` is not capacity) that says room (`live_room: true`, or a `switched` record that does not state `false`), whose `measured_at` is after the wait began, or, from a rotator that writes no `measured_at`, recorded more than 60 s after it | yes |
 | `login capacity` | reset, capacity | the step runs under an inherited profile with auto-switch on, and a [reading](#readings) taken after the wait began shows that another stored profile has capacity (see [Capacity for a profile step](#capacity-for-a-profile-step)) | yes, under that profile |
+| `block lifted` | login-change, for a spend limit met on a credit login by a `$HOME/.claude` step | the block that limit wrote on the credit login, read standing during the wait, ended before its own `until`: the rotator lifted it after a call on the login was accepted, or a person ran `amplihack profile overflow clear` (see [Login-change wait](#login-change-wait)) | yes, on the login now live |
 
 `max reached` and `capacity expired` are no longer written. They were the
 ends of a timed outer bound that has been removed; a wait whose limit stated
@@ -14345,8 +14363,23 @@ it waits for the login in `~/.claude` to change, and for nothing else.
 | Limit | Step's login | Result |
 |-------|--------------|--------|
 | Spend limit, no readable reset | any step | login-change wait. It needs no running rotator to start, and it has no deadline |
-| Spend limit with a session reset | any | reset wait, as before: the session limit is what stops work |
-| Spend limit with a weekly reset | any | [capacity wait](#capacity-wait), as for a weekly limit |
+| Spend limit, any reset or none | a `$HOME/.claude` step whose attempt started on a credit login | login-change wait, with no deadline, which an accepted call lifting the block on that login also ends ([#3627](https://github.com/rysweet/amplihack-rs/issues/3627)) |
+| Spend limit with a session reset | any other | reset wait, as before: the session limit is what stops work |
+| Spend limit with a weekly reset | any other | [capacity wait](#capacity-wait), as for a weekly limit |
+
+A step under an inherited profile that is a credit login is an "any other"
+step: the rotator never swaps that profile's folder, so a login-change wait
+there could not end, and the step keeps the reset or capacity wait.
+
+On a `$HOME/.claude` step whose attempt started on a credit login, the wait
+also reads the rotate ledger's block on that login after each write to the
+ledger. The first standing block it reads is its baseline. When a later
+reading shows that block ended before its own `until`, because the rotator
+lifted it after a call on the login was accepted or a person ran
+`amplihack profile overflow clear`, the wait ends `block lifted` and the step
+runs again on the login now live. A block that reaches its own `until`, the
+date in the limit message, ends nothing, and a ledger that cannot be read
+is no reading.
 
 Only a rotator, or a person with `amplihack profile switch`, moves a login
 into `~/.claude`. With no rotator running, nothing ends this wait on its own:
@@ -14415,6 +14448,7 @@ that must stop waiting.
 | `end reason=` | Retry |
 |---------------|-------|
 | `login changed` | yes, on the login now live in `~/.claude` |
+| `block lifted` | yes, on the login now live in `~/.claude`; a credit login's spend-limit wait only |
 | `signal` | no; exits `128` + signal |
 | `session ended` | no |
 

@@ -206,7 +206,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
         Verdict::Reconsidered { m, fresh, line } => {
             out.emit(t, &line);
             first = *fresh;
-            *super::spend_blocks::credit_entry::hold(ctx, m)
+            *super::spend_blocks::credit_entry::hold(ctx, &first, m)
         }
         Verdict::Skip(why) => {
             out.emit(t, &msg::changed(&why));

@@ -217,7 +217,11 @@ pub(crate) fn real_clock(c: &mut Command) {
 /// line, so what it stamps is after the wait's start. Waits on the line,
 /// not on a delay (issue #1973). A wait that never starts fails the test;
 /// the writer's panic is propagated.
-fn run_during_wait(f: &Fixture, c: &mut Command, then: impl FnOnce() + Send + 'static) -> Output {
+pub(crate) fn run_during_wait(
+    f: &Fixture,
+    c: &mut Command,
+    then: impl FnOnce() + Send + 'static,
+) -> Output {
     use std::sync::mpsc;
     let (started_tx, started_rx) = mpsc::channel::<i64>();
     let writer = std::thread::spawn(move || {

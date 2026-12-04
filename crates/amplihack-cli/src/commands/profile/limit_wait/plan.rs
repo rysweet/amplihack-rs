@@ -23,8 +23,8 @@
 //!   the window it names allows.
 //! - **A limit with no usable reset** (none stated, Codex credits, a reset
 //!   already behind the clock, a bare 429 another login could take over, or
-//!   a spend limit stating none, and any spend limit met on a credit login,
-//!   [`credit_login_wait`]) has no deadline ([`Plan::until`] is
+//!   a spend limit stating none, and any spend limit a `$HOME/.claude` step
+//!   met on a credit login, [`credit_login_wait`]) has no deadline ([`Plan::until`] is
 //!   `None`). Nothing records when such a limit lifts, so the wait waits for
 //!   the events that can be seen: a login with room or a login change. It
 //!   says so plainly as it starts (`waiting_for_capacity ... until=none`),
@@ -189,8 +189,9 @@ pub(crate) enum WaitFor {
         why: Waiting,
     },
     /// The login in `$HOME/.claude` changing (issue #2731): a spend limit
-    /// that states no reset, or any spend limit met on a credit login
-    /// ([`credit_login_wait`], issue #3627). No reading reports an organisation's credit,
+    /// that states no reset, or any spend limit a `$HOME/.claude` step met
+    /// on a credit login ([`credit_login_wait`], issue #3627), which an
+    /// accepted call lifting that login's block also ends. No reading reports an organisation's credit,
     /// so such a wait is never ended by one ([`Plan::capacity_may_end`]).
     LoginChange {
         harness: Harness,
@@ -266,9 +267,9 @@ pub(crate) fn wait_for_message(message: Option<LimitMessage>, now: i64) -> WaitF
     }
 }
 
-/// What the attempt's parsed limit message allows at `now` when the attempt
-/// started on a credit login (issue #3627): a login in the `overflow=` order
-/// that is not an API-key profile.
+/// What the attempt's parsed limit message allows at `now` when a
+/// `$HOME/.claude` step's attempt started on a credit login (issue #3627): a
+/// login in the `overflow=` order that is not an API-key profile.
 ///
 /// A spend limit on a credit login is that login's own limit (a member's
 /// individual spend limit, or its organisation's), and other logins go on
@@ -278,15 +279,23 @@ pub(crate) fn wait_for_message(message: Option<LimitMessage>, now: i64) -> WaitF
 /// room ends the wait, because logins that answer calls can read 100%. The
 /// limit writes a block on the credit login (`rotate::step_block`), which
 /// keeps the rotator off it until a call on it is accepted, so the rotator
-/// moves another login in and that change ends the wait.
+/// moves another login in and that change ends the wait. When the rotator
+/// cannot move and stays on the login, the call it makes while the block
+/// stands lifts the block once one is accepted, and that ends the wait as
+/// well (`credit_block`, `End::BlockLifted`).
 ///
-/// A host with no other login to move to has nothing that ends such a wait
-/// but a person (`amplihack profile switch`, a stop signal). That is
-/// intended. The owner's rule is that no step waits for the message's date,
-/// and #2911 rules out a timed bound, which would run the step again on a
-/// clock against a login that declines calls. The `waiting_for_capacity
-/// reason=spend_limit ... until=none` line says that the step is waiting and
-/// why.
+/// Only a `$HOME/.claude` step takes this wait (`auto_switch::rerun`): the
+/// rotator swaps logins into that directory and no other, so for a step under
+/// an inherited profile nothing could end a wait for a login change, and such
+/// a step keeps [`wait_for_message`]'s wait whatever its login.
+///
+/// A host with no other login to move to, and no accepted call, has nothing
+/// that ends such a wait but a person (`amplihack profile switch`, a stop
+/// signal). That is intended. The owner's rule is that no step waits for the
+/// message's date, and #2911 rules out a timed bound, which would run the
+/// step again on a clock against a login that declines calls. The
+/// `waiting_for_capacity reason=spend_limit ... until=none` line says that
+/// the step is waiting and why.
 ///
 /// Any other limit on a credit login, and every limit on a plan login, is
 /// routed by [`wait_for_message`] unchanged: plan logins keep their capacity

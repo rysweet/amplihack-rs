@@ -1986,9 +1986,12 @@ const CALL_CHECK_PROMPT: &str = "Reply with the single word ok.";
 /// Accepted ([`accepted`]): a clean exit with status 0 and an answer that
 /// is not a limit message. Issue #3627: a spend-limit message in the output
 /// of a run that exited is [`CallAnswer::SpendLimit`], with the reset it
-/// states. Any other limit message, an error, a refused profile directory,
-/// a missing `claude`, a start failure and the deadline are
-/// [`CallAnswer::Declined`]. Never retried.
+/// states. Any other limit message, a failed exit and an empty answer are
+/// [`CallAnswer::Declined`]: the login answered and did not accept the call.
+/// A missing `claude`, a refused profile directory, a start or read failure,
+/// the deadline and a cancelled probe are [`CallAnswer::Unanswered`], with
+/// the cause ([`CallFault`]): no answer came from the login, so the caller
+/// names the cause rather than the login. Never retried.
 pub(super) fn call_accepted(
     store: &ProfileStore,
     name: &ProfileName,
@@ -1996,7 +1999,7 @@ pub(super) fn call_accepted(
     timeout: Duration,
 ) -> CallAnswer {
     let Ok(binary) = run::resolve_claude_binary() else {
-        return CallAnswer::Declined;
+        return CallAnswer::Unanswered(CallFault::NoClaude);
     };
     let build = if live {
         run::build_default_dir_command
@@ -2014,7 +2017,7 @@ pub(super) fn call_accepted(
     ];
     let args = args.map(String::from);
     let Ok(cmd) = build(&binary, store, name, &args) else {
-        return CallAnswer::Declined;
+        return CallAnswer::Unanswered(CallFault::ProfileRefused);
     };
     let home = home_dir().unwrap_or_default();
     let (cmd, fallback) = probe_sandbox::wrap(cmd, probe_sandbox::detected(), &home);
@@ -2031,21 +2034,80 @@ pub(crate) enum CallAnswer {
     Accepted,
     /// The output holds a spend-limit message, with the reset it states.
     SpendLimit { reset: Option<i64> },
-    /// Anything else: another limit message, an error, a start failure or
-    /// the deadline.
+    /// The run exited and the login did not accept the call: another limit
+    /// message, a failed exit or an empty answer.
     Declined,
+    /// No answer came from the login, for the cause given. Only an accepted
+    /// call counts, so this is not one either.
+    Unanswered(CallFault),
+}
+
+/// Issue #3627: why the accepted-call check got no answer from the login.
+/// Each is a fault on this host or of the run, not the login's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CallFault {
+    /// No `claude` was found.
+    NoClaude,
+    /// The login's profile directory was refused, so no call was built.
+    ProfileRefused,
+    /// `claude` could not be started.
+    StartFailed,
+    /// The run's output could not be read whole.
+    ReadFailed,
+    /// The run could not be waited for.
+    WaitFailed,
+    /// The run did not end within the probe deadline.
+    Deadline,
+    /// The probe was cancelled while the run was going.
+    Cancelled,
+}
+
+impl CallFault {
+    /// Fixed words for the log line that reports the call.
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::NoClaude => "no claude was found",
+            Self::ProfileRefused => "its profile directory was refused",
+            Self::StartFailed => "claude could not be started",
+            Self::ReadFailed => "claude's output could not be read",
+            Self::WaitFailed => "claude could not be waited for",
+            Self::Deadline => "the call did not end within the probe deadline",
+            Self::Cancelled => "the call was cancelled",
+        }
+    }
+
+    /// The cause of a run that did not exit, read from how it ended; `None`
+    /// for a run that exited.
+    fn of(ended: &Ended) -> Option<Self> {
+        match ended {
+            Ended::Exited => None,
+            Ended::Deadline => Some(Self::Deadline),
+            Ended::Cancelled => Some(Self::Cancelled),
+            Ended::Failed(ErrorReason::ReadFailed) => Some(Self::ReadFailed),
+            Ended::Failed(ErrorReason::WaitFailed) => Some(Self::WaitFailed),
+            Ended::Failed(ErrorReason::NoClaude) => Some(Self::NoClaude),
+            Ended::Failed(ErrorReason::ProfileRefused) => Some(Self::ProfileRefused),
+            // `attempt` ends a run that could not be spawned this way, and
+            // no other reason reaches it.
+            Ended::Failed(_) => Some(Self::StartFailed),
+        }
+    }
 }
 
 /// Issue #3568: what a run of the accepted-call check shows. Accepted: it
 /// exited cleanly with status 0, its answer is not empty, and its output
 /// holds no limit message (`limit_patterns::limit_message`). Issue #3627: a
 /// run that exited, with any status, whose output holds a spend-limit
-/// message is [`CallAnswer::SpendLimit`]. Anything else is declined.
+/// message is [`CallAnswer::SpendLimit`]. A run that did not exit, or whose
+/// output was not read, is [`CallAnswer::Unanswered`] with its cause.
+/// Anything else is declined.
 fn accepted(a: &Attempt, now: i64) -> CallAnswer {
     use crate::commands::recipe::run::limit_patterns::{LimitKind, limit_message};
-    let exited = matches!(a.ended, Ended::Exited);
-    let Some(o) = a.output.as_ref().filter(|_| exited) else {
-        return CallAnswer::Declined;
+    if let Some(fault) = CallFault::of(&a.ended) {
+        return CallAnswer::Unanswered(fault);
+    }
+    let Some(o) = a.output.as_ref() else {
+        return CallAnswer::Unanswered(CallFault::ReadFailed);
     };
     match limit_message(o.stderr.as_bytes(), o.stdout.as_bytes(), now) {
         Some(m) if m.kind == LimitKind::Spend => CallAnswer::SpendLimit { reset: m.reset },

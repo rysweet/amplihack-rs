@@ -352,9 +352,11 @@ pub(crate) struct Limited {
     /// Whether, and until when, the usage-limit wait may wait, for an
     /// attempt that started on a plan login.
     pub(crate) wait: WaitFor,
-    /// The same for an attempt that started on a credit login (issue #3627):
-    /// a spend limit there waits for the login to change and for nothing
-    /// else (`plan::credit_login_wait`).
+    /// The same for a `$HOME/.claude` step's attempt that started on a
+    /// credit login (issue #3627): a spend limit there waits for the login to
+    /// change, or for an accepted call to lift its block, and for nothing
+    /// else (`plan::credit_login_wait`). A step under an inherited profile
+    /// takes `wait` whatever its login.
     pub(crate) credit_wait: WaitFor,
     /// What the limit says for the rotator's ledger (issues #2911, #2909):
     /// the kind of limit, and the reset the message stated, handed to

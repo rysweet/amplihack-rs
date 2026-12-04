@@ -65,6 +65,12 @@ pub(super) struct Fake {
     /// Virtual seconds at which a watched file is written without anything
     /// the checks read changing.
     pub(super) writes: Vec<i64>,
+    /// Virtual second from which the block on the credit login the wait is
+    /// for reads as lifted (issue #3627): the rotator's write after a call
+    /// on that login was accepted.
+    pub(super) lifted_from: Option<i64>,
+    /// The virtual second of each reading of that block.
+    pub(super) lift_probes: Vec<i64>,
 }
 
 impl Fake {
@@ -87,6 +93,8 @@ impl Fake {
             change_room_from: Some(0),
             change_probes: Vec::new(),
             writes: Vec::new(),
+            lifted_from: None,
+            lift_probes: Vec::new(),
         }
     }
 
@@ -95,14 +103,16 @@ impl Fake {
     }
 
     /// Every virtual second at which a watched file is written: a change of
-    /// fingerprint, of either capacity source, of the login key or of the
-    /// room the rotator records, and the bare writes.
+    /// fingerprint, of either capacity source, of the login key, of the
+    /// room the rotator records or of a credit login's block, and the bare
+    /// writes.
     fn file_writes(&self) -> Vec<i64> {
         let mut at: Vec<i64> = self.prints.iter().map(|(t, _)| *t).collect();
         at.extend(self.capacity_from);
         at.extend(self.other_from);
         at.extend(self.login_changed_from);
         at.extend(self.change_room_from);
+        at.extend(self.lifted_from);
         at.extend(self.writes.iter().copied());
         at
     }
@@ -189,6 +199,11 @@ impl WaitDeps for Fake {
         assert_eq!(start, T0, "capacity is judged from the wait's start");
         self.other_probes.push(self.elapsed());
         self.other_from.is_some_and(|t| self.elapsed() >= t)
+    }
+
+    fn block_lifted(&mut self) -> bool {
+        self.lift_probes.push(self.elapsed());
+        self.lifted_from.is_some_and(|t| self.elapsed() >= t)
     }
 
     fn log(&mut self, line: &str) {

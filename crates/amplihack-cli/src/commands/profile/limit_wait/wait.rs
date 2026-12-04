@@ -31,6 +31,12 @@
 //! reading reports credit. The plan says so with
 //! [`Plan::capacity_may_end`].
 //!
+//! Issue #3627: a login-change wait for a credit login's spend limit, on a
+//! `$HOME/.claude` step, also ends when the block that limit wrote on the
+//! login ends before its own end ([`WaitDeps::block_lifted`]): the rotator
+//! lifts it when a call on the login is accepted. That is checked last, so a
+//! login that changed in the same write ends the wait `login changed`.
+//!
 //! # The login fingerprint
 //!
 //! The baseline is the fingerprint read when the wait starts. A change is a
@@ -114,6 +120,13 @@ pub(crate) trait WaitDeps {
     /// would fail open, which is the one direction this must not fail in,
     /// so such an implementor does not compile.
     fn change_may_end(&mut self) -> bool;
+    /// Issue #3627: the block on the credit login this step's spend-limit
+    /// wait is for, read standing during the wait, has since ended before
+    /// its own end: the rotator lifted it after a call on the login was
+    /// accepted, or a person cleared it. Always false for any other wait,
+    /// and false whenever the block cannot be read, so a missed lift costs
+    /// the wait it was making anyway.
+    fn block_lifted(&mut self) -> bool;
     fn log(&mut self, line: &str);
 }
 
@@ -130,6 +143,9 @@ pub(crate) enum End {
     RotatorCapacity,
     /// A reading showed that another stored login has capacity.
     OtherCapacity,
+    /// Issue #3627: the block on the credit login the wait was for ended
+    /// before its own end, after a call on that login was accepted.
+    BlockLifted,
     SessionEnded,
     Signal(i32),
 }
@@ -141,6 +157,7 @@ impl End {
             End::LoginChanged => "login changed",
             End::RotatorCapacity => "rotator capacity",
             End::OtherCapacity => "login capacity",
+            End::BlockLifted => "block lifted",
             End::SessionEnded => "session ended",
             End::Signal(_) => "signal",
         }
@@ -149,19 +166,25 @@ impl End {
     /// Whether this end claimed the retry it earns should work, so a limit
     /// on that retry contradicts it (issue #2857).
     ///
-    /// A reset that arrived, the rotator's capacity, a login change and
-    /// another login's room each say *try now*. The session's end and a stop
-    /// signal claim nothing, and run no retry.
+    /// A reset that arrived, the rotator's capacity, a login change,
+    /// another login's room and an accepted call on the login each say *try
+    /// now*. The session's end and a stop signal claim nothing, and run no
+    /// retry.
     pub(crate) fn said_try_now(self) -> bool {
         matches!(
             self,
-            End::ResetReached | End::RotatorCapacity | End::LoginChanged | End::OtherCapacity
+            End::ResetReached
+                | End::RotatorCapacity
+                | End::LoginChanged
+                | End::OtherCapacity
+                | End::BlockLifted
         )
     }
 }
 
 /// Waits until `plan.until`, a login change, rotator capacity, another
-/// login's capacity, the end of the step's session or a stop signal. A plan
+/// login's capacity, the lift of a credit login's block (issue #3627), the
+/// end of the step's session or a stop signal. A plan
 /// with no `until` ends only on one of the others. Writes only `progress`
 /// lines; `start`, `end` and `resume` are the caller's.
 ///
@@ -239,6 +262,11 @@ fn read_files<D: WaitDeps>(
     // first, so a wait that sees no change asks nothing about room.
     if deps.login_changed() && deps.change_may_end() {
         return Some(login_change_end(capacity, start, deps));
+    }
+    // Issue #3627: last, so a change of login names the end. Only a credit
+    // login's spend-limit wait reads it; every other wait answers false.
+    if deps.block_lifted() {
+        return Some(End::BlockLifted);
     }
     None
 }

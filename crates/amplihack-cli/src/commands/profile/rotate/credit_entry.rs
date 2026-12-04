@@ -21,25 +21,41 @@
 //! or for a move to a plan login. No call is made under the lock: when the
 //! revalidation under the lock moves the target to a credit login that
 //! was not accepted in this cycle, the cycle stays ([`hold`]).
+//!
+//! Which logins are credit logins is read from the snapshot the decision
+//! used (`Snap::decision_overflow`), by the decision's own test: an entry
+//! whose tier is not the API key's. The settings are not read again here,
+//! so a settings file that turns unreadable during the cycle cannot let a
+//! move onto a credit login skip its call.
+//!
+//! A call that got no answer from the login, because `claude` is missing,
+//! the profile directory was refused, the run could not start or be read,
+//! or it reached the deadline, keeps the login out like a declined call,
+//! and its line names that cause rather than the login (`CallFault`).
 
 use super::super::cycle::Ctx;
 use super::super::decide::Decision;
 use super::super::fresh::{self, Reread};
 use super::super::log::Sink;
 use super::super::observe::{Measurement, Snap, decide_with};
-use super::super::step_block::{credit::is_credit_login, handoff};
+use super::super::step_block::handoff;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::overflow::PLATFORM_TIER;
 use crate::commands::profile::usage_cmd::CallAnswer;
 
 /// The credit login `m` moves to, when it has no accepted call this cycle.
-fn unchecked<'a>(ctx: &Ctx, m: &'a Measurement) -> Option<&'a ProfileName> {
+/// A credit login is an entry of `snap`'s decision order whose tier is not
+/// the API key's, as `decide_with` counts it.
+fn unchecked<'a>(snap: &Snap, m: &'a Measurement) -> Option<&'a ProfileName> {
     let Decision::Swap { to, .. } = &m.decision else {
         return None;
     };
-    let root = ctx.store.root();
-    (!m.seen.extra.accepted.contains_key(to) && is_credit_login(root, Some(&ctx.home), to))
-        .then_some(to)
+    let credit = snap
+        .decision_overflow()
+        .iter()
+        .any(|e| &e.name == to && e.tier != PLATFORM_TIER);
+    (credit && !m.seen.extra.accepted.contains_key(to)).then_some(to)
 }
 
 /// The decision `m`, after the accepted-call check on each credit login it
@@ -54,7 +70,7 @@ pub(in crate::commands::profile::rotate) fn check(
     let Some(call) = ctx.call_check.filter(|_| !ctx.read_only) else {
         return Ok(m);
     };
-    while let Some(to) = unchecked(ctx, &m).cloned() {
+    while let Some(to) = unchecked(snap, &m).cloned() {
         let answer = call(ctx, &to, false);
         let t = (ctx.now)();
         if answer == CallAnswer::Accepted {
@@ -79,14 +95,15 @@ pub(in crate::commands::profile::rotate) fn check(
     Ok(m)
 }
 
-/// The decision `m` reached under the lock, with a move to a credit login
-/// that has no accepted call this cycle turned into a stay. Unchanged for a
-/// read-only cycle and without a check installed.
+/// The decision `m` reached under the lock on the snapshot `snap`, with a
+/// move to a credit login that has no accepted call this cycle turned into
+/// a stay. Unchanged for a read-only cycle and without a check installed.
 pub(in crate::commands::profile::rotate) fn hold(
     ctx: &Ctx,
+    snap: &Snap,
     mut m: Box<Measurement>,
 ) -> Box<Measurement> {
-    if ctx.call_check.is_some() && !ctx.read_only && unchecked(ctx, &m).is_some() {
+    if ctx.call_check.is_some() && !ctx.read_only && unchecked(snap, &m).is_some() {
         m.decision = Decision::Stay;
         m.tag = None;
     }
@@ -94,11 +111,22 @@ pub(in crate::commands::profile::rotate) fn hold(
 }
 
 /// The line for a call on `name`, a credit login the cycle would move to,
-/// that was not accepted.
-fn not_entered(name: &ProfileName, answer: CallAnswer) -> String {
-    let what = match answer {
-        CallAnswer::SpendLimit { .. } => "answered with a spend limit",
-        _ => "declined",
-    };
-    format!("overflow: credit login {name} not entered this cycle; a call on it was {what}")
+/// that was not accepted. A call that got no answer names its cause, which
+/// is this host's or the run's, not the login's.
+pub(in crate::commands::profile::rotate) fn not_entered(
+    name: &ProfileName,
+    answer: CallAnswer,
+) -> String {
+    let head = format!("overflow: credit login {name} not entered this cycle;");
+    match answer {
+        CallAnswer::SpendLimit { .. } => {
+            format!("{head} a call on it was answered with a spend limit")
+        }
+        CallAnswer::Unanswered(fault) => {
+            format!("{head} no answer to a call on it: {}", fault.as_str())
+        }
+        CallAnswer::Declined | CallAnswer::Accepted => {
+            format!("{head} a call on it was declined")
+        }
+    }
 }
