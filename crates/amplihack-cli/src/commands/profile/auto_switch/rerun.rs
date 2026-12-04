@@ -44,7 +44,7 @@ use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate;
 use crate::commands::profile::store::ProfileStore;
 use crate::commands::profile::usage_cmd;
-use crate::commands::recipe::run::limit_patterns::Harness;
+use crate::commands::recipe::run::limit_patterns::{Harness, LimitKind};
 use anyhow::{Context, Result};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -856,6 +856,9 @@ fn attempts(
             // Issues #3277 and #3627: the login is the one the attempt
             // started on (`refused_profile`). A
             // `$HOME/.claude` step whose login cannot be told writes nothing.
+            let refused = waiter
+                .store_root()
+                .and_then(|_| waiter.refused_profile(profile.as_ref()));
             if let Some((kind, reset)) = lim.block
                 && let Some(root) = waiter.store_root()
             {
@@ -866,18 +869,16 @@ fn attempts(
                 // decides what, if anything, that means for the kind.
                 let at = fsx::now();
                 let until = reset.map(|r| at.saturating_add(r.saturating_sub(now)));
-                match waiter.refused_profile(profile.as_ref()) {
+                match &refused {
                     // Issue #3537: a limit on one model, such as the Fable
                     // limit, is not the login's: it is logged and blocks
                     // nothing.
                     Some(Ok(login)) => match lim.model {
-                        Some(model) => {
-                            rotate::step_block::note_model_limit(root, &login, at, model)
-                        }
-                        None => rotate::step_block::note_limit_block(root, &login, at, until, kind),
+                        Some(model) => rotate::step_block::note_model_limit(root, login, at, model),
+                        None => rotate::step_block::note_limit_block(root, login, at, until, kind),
                     },
                     Some(Err(began)) => {
-                        rotate::step_block::note_unattributed(root, &began, at, kind);
+                        rotate::step_block::note_unattributed(root, began, at, kind);
                     }
                     None => {}
                 }
@@ -888,7 +889,20 @@ fn attempts(
                 // decided which wait it earns (issue #2911). None is gated on
                 // another login being free now: a login can gain room during
                 // a wait, and the wait's own wake conditions see that.
-                inherited_wait = Some(lim.wait);
+                //
+                // Issue #3627: an attempt that started on a credit login
+                // takes the credit-login wait, in which a spend limit waits
+                // for the login to change and not for the date in its
+                // message. A plan login's limit, and an attempt whose login
+                // cannot be told, keep the plan-login wait.
+                let credit = if matches!(lim.block, Some((LimitKind::Spend, _)))
+                    && let (Some(root), Some(Ok(login))) = (waiter.store_root(), &refused)
+                {
+                    rotate::step_block::started_on_credit_login(root, login)
+                } else {
+                    false
+                };
+                inherited_wait = Some(if credit { lim.credit_wait } else { lim.wait });
             }
             if let Some(sw) = &switch {
                 let current = profile.as_ref().unwrap_or(&sw.inherited).clone();

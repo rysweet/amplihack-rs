@@ -349,8 +349,13 @@ pub(crate) fn run_attempt_with_recovery(
 pub(crate) struct Limited {
     /// For the auto-switch ledger: the stated reset or five hours from now.
     pub(crate) ledger_reset: i64,
-    /// Whether, and until when, the usage-limit wait may wait.
+    /// Whether, and until when, the usage-limit wait may wait, for an
+    /// attempt that started on a plan login.
     pub(crate) wait: WaitFor,
+    /// The same for an attempt that started on a credit login (issue #3627):
+    /// a spend limit there waits for the login to change and for nothing
+    /// else (`plan::credit_login_wait`).
+    pub(crate) credit_wait: WaitFor,
     /// What the limit says for the rotator's ledger (issues #2911, #2909):
     /// the kind of limit, and the reset the message stated, handed to
     /// `rotate::step_block::note_limit_block`. `None` only when the output
@@ -441,6 +446,7 @@ impl Output {
         Some(Limited {
             ledger_reset,
             wait: plan::wait_for_message(message, now),
+            credit_wait: plan::credit_login_wait(message, now),
             block: message.map(|m| (m.kind, m.reset)),
             model: limit_patterns::limit_model(err, out),
         })

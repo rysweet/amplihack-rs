@@ -28,6 +28,17 @@ pub fn refused_login(start_key: Option<&(Source, String)>) -> Result<ProfileName
     ProfileName::parse(name).map_err(|_| LIVE_UNKNOWN)
 }
 
+/// Issue #3627: whether `login`, the login a step's attempt started on
+/// ([`refused_login`]), is a credit login under `root`: an entry of the
+/// `overflow=` order that is not an API-key profile. It decides only which
+/// wait a spend limit earns (`limit_wait::plan::credit_login_wait`). When the
+/// settings or the profile kinds cannot be read it is false, and the step
+/// takes the wait a plan login takes.
+pub fn started_on_credit_login(root: &Path, login: &ProfileName) -> bool {
+    let home = crate::commands::profile::usage_cmd::home_dir();
+    super::credit::is_credit_login(root, home.as_deref(), login)
+}
+
 /// Issue #3277: reports a limit a `$HOME/.claude` step met when
 /// [`refused_login`] could not tell which login it was met on. `began` is
 /// the login the attempt was launched on, named only so the line says which

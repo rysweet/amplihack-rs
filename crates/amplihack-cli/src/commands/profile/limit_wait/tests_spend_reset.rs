@@ -11,7 +11,7 @@
 //!
 //! Wired from `limit_wait/mod.rs` with `#[cfg(test)] mod tests_spend_reset;`.
 
-use super::plan::{WaitFor, wait_for_message};
+use super::plan::{WaitFor, Waiting, credit_login_wait, wait_for_message};
 use crate::commands::recipe::run::limit_patterns::{self, Harness, LimitKind};
 
 /// 2026-10-18 08:00:00 -07:00.
@@ -47,18 +47,19 @@ fn a_spend_limit_with_a_weekly_reset_reads_as_spend_with_a_far_reset() {
 }
 
 #[test]
-fn issue_3627_a_far_spend_reset_waits_for_the_login_to_change() {
-    // Issue #3627: an individual spend limit is that login's own. Other
-    // logins still answer calls, so the step waits for the login it started
-    // on to stop being live, not for the date in the message.
+fn issue_2911_a_far_spend_reset_waits_for_capacity_with_nothing_asked_first() {
+    // Before #2911 this was a capacity wait only when another login had room
+    // at that instant, and `skipped reason=reset_too_far` otherwise. A login
+    // can gain room *during* a wait, and the wait's own wake conditions see
+    // that, so the question is not asked.
     let m = message(SPEND_WEEKLY);
     assert_eq!(
         wait_for_message(Some(m), NOW),
-        WaitFor::LoginChange {
+        WaitFor::Capacity {
             harness: Harness::Claude,
             reset: m.reset,
-        },
-        "the stated reset, two days ahead, is kept as the wait's end"
+            why: Waiting::ResetTooFar,
+        }
     );
 }
 
@@ -77,14 +78,19 @@ fn a_spend_limit_stating_a_near_reset_waits_that_window_out() {
 }
 
 #[test]
-fn issue_3627_a_spend_reset_already_behind_the_clock_waits_for_the_login_to_change() {
+fn issue_2911_a_spend_reset_already_behind_the_clock_waits_for_capacity() {
+    // #2857 used to send this row to `skipped reason=already_waited` on a
+    // re-entry, which ended the step. A reset behind the clock shows that the
+    // stated reset cannot be relied on; it does not show that no wait is
+    // owed, so the step waits for a reading instead.
     let m = message(SPEND_SESSION);
     let late = m.reset.expect("a stated session reset") + 60;
     assert_eq!(
         wait_for_message(Some(m), late),
-        WaitFor::LoginChange {
+        WaitFor::Capacity {
             harness: Harness::Claude,
-            reset: None,
+            reset: m.reset,
+            why: Waiting::PassedReset,
         }
     );
 }
@@ -96,8 +102,7 @@ fn a_spend_limit_with_no_reset_still_waits_for_the_login_to_change() {
     assert_eq!(
         wait_for_message(Some(none), NOW),
         WaitFor::LoginChange {
-            harness: Harness::Claude,
-            reset: None,
+            harness: Harness::Claude
         },
         "no usage window's reset lifts a spend limit, so no reading can"
     );
@@ -133,16 +138,16 @@ fn issue_2911_an_individual_spend_cap_states_its_five_hour_reset() {
 }
 
 /// The same line read before that reset is more than five hours away: still
-/// a wait, and never an ending (#2911). The wait is for the login to change
-/// (#3627).
+/// a wait, for capacity, and never an ending (#2911).
 #[test]
-fn issue_3627_an_individual_spend_cap_with_a_far_reset_waits_for_the_login_to_change() {
+fn issue_2911_an_individual_spend_cap_with_a_far_reset_waits_for_capacity() {
     let m = message(SPEND_FIVE_HOUR);
     assert_eq!(
         wait_for_message(Some(m), NOW),
-        WaitFor::LoginChange {
+        WaitFor::Capacity {
             harness: Harness::Claude,
             reset: m.reset,
+            why: Waiting::ResetTooFar,
         }
     );
 }
@@ -159,4 +164,78 @@ fn issue_2911_no_shape_of_spend_limit_ends_the_step() {
             );
         }
     }
+}
+
+// --- issue #3627: an attempt that started on a credit login ---------------
+
+/// The login-change wait a credit login's spend limit earns, with no
+/// deadline: the message's reset plays no part in it.
+fn login_change() -> WaitFor {
+    WaitFor::LoginChange {
+        harness: Harness::Claude,
+    }
+}
+
+/// Every spend limit met on a credit login waits for the login to change,
+/// whatever reset its message states: two days ahead, within five hours,
+/// already behind the clock, or none. No step waits for the date in the
+/// message, and no reading of room ends the wait.
+#[test]
+fn issue_3627_a_credit_logins_spend_limit_waits_for_the_login_to_change_whatever_its_reset() {
+    for text in [SPEND_WEEKLY, SPEND_FIVE_HOUR, SPEND_NO_RESET] {
+        assert_eq!(
+            credit_login_wait(Some(message(text)), NOW),
+            login_change(),
+            "{text}"
+        );
+    }
+    let m = message(SPEND_SESSION);
+    let late = m.reset.expect("a stated session reset") + 60;
+    assert_eq!(
+        credit_login_wait(Some(message_at(SPEND_SESSION, late)), late),
+        login_change(),
+        "a reset already behind the clock"
+    );
+    assert_eq!(
+        credit_login_wait(Some(m), NOW),
+        login_change(),
+        "a near reset"
+    );
+}
+
+/// The same lines met on a plan login keep their capacity and reset waits:
+/// plan logins are unchanged by #3627.
+#[test]
+fn issue_3627_a_plan_logins_spend_limit_keeps_its_capacity_wait() {
+    let m = message(SPEND_WEEKLY);
+    assert!(matches!(
+        wait_for_message(Some(m), NOW),
+        WaitFor::Capacity {
+            why: Waiting::ResetTooFar,
+            ..
+        }
+    ));
+}
+
+/// A limit that is not a spend limit is routed the same on a credit login as
+/// on a plan login.
+#[test]
+fn issue_3627_a_credit_logins_other_limits_are_routed_as_before() {
+    for text in [
+        "You've hit your limit · resets 1pm (America/Los_Angeles)",
+        "You've hit your weekly limit · resets Oct 24, 2pm (America/Los_Angeles)",
+    ] {
+        let m = limit_patterns::limit_message(text.as_bytes(), b"", NOW);
+        assert!(m.is_some_and(|m| !m.spend()), "{text}");
+        assert_eq!(
+            credit_login_wait(m, NOW),
+            wait_for_message(m, NOW),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        credit_login_wait(None, NOW),
+        wait_for_message(None, NOW),
+        "no limit message"
+    );
 }

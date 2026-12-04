@@ -743,16 +743,16 @@ fn a_spend_limit_on_a_config_dir_step_waits_too_and_retries() {
     );
 }
 
-/// Issue #3627 supersedes #2882's row: a spend limit that states a reset more
-/// than five hours away is the login's own limit, and its wait is a
-/// login-change wait. A reading of room does not end it.
+/// Issue #2882 supersedes the old row: a spend limit that states a reset is
+/// a capacity wait when another login could take over, not `reset_too_far`.
+/// Only a spend limit with no readable reset reaches a login-change wait.
 ///
-/// The reset here is a year out. The wait says so twice:
-/// `waiting_for_capacity reason=spend_limit` and then `wait=login_change` on
-/// the `start` line. Its deadline is that reset, held to the spend limit's
-/// span, and reaching it retries the step when no login change came first.
+/// The reset here is a year out, so the wait is a capacity one and says so
+/// twice: `waiting_for_capacity reason=reset_too_far` and then `wait=capacity`
+/// on the `start` line (issue #2911). Its deadline is that reset, held to
+/// the spend limit's span, and reaching it retries the step.
 #[test]
-fn a_spend_limit_with_a_weekly_reset_is_a_login_change_wait_that_ends_at_the_reset() {
+fn a_spend_limit_with_a_weekly_reset_is_a_capacity_wait_not_a_login_change_wait() {
     let f = with_profiles();
     x_is_live(&f);
     let _rotator = rotator_running(&f);
@@ -765,16 +765,20 @@ fn a_spend_limit_with_a_weekly_reset_is_a_login_change_wait_that_ends_at_the_res
     // deadline.
     assert_eq!(
         ev[0],
-        "waiting_for_capacity reason=spend_limit harness=claude \
+        "waiting_for_capacity reason=reset_too_far harness=claude \
          until=2026-12-19 07:02:00 -08:00",
         "{ev:?}: {}",
         describe(&out)
     );
     assert!(
-        ev[1].starts_with("start reason=spend_limit wait=login_change harness=claude reset=2")
+        ev[1].starts_with("start reason=usage_limit wait=capacity harness=claude reset=2")
             && ev[1].ends_with(" bound=reset+margin"),
         "{ev:?}: {}",
         describe(&out)
+    );
+    assert!(
+        !ev.iter().any(|l| l.contains("reason=spend_limit")),
+        "a stated reset is not a login-change wait: {ev:?}"
     );
     assert_eq!(
         ev[2..],

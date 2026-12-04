@@ -82,8 +82,7 @@ fn issue_2911_a_spend_limit_with_no_reset_waits_for_the_login_to_change() {
     assert_eq!(
         wait_for(SPEND.as_bytes(), b"", NOW),
         WaitFor::LoginChange {
-            harness: Harness::Claude,
-            reset: None,
+            harness: Harness::Claude
         },
         "no usage window's reset lifts a spend limit"
     );
@@ -98,14 +97,16 @@ fn a_spend_limit_that_states_a_near_reset_waits_that_window_out() {
     );
 }
 
-/// A spend limit stating a far reset waits for the login to change, and
-/// keeps that reset as its end (issue #3627).
+/// A spend limit has no fixed window, so its stated reset is held to the
+/// rotate ledger's span rule, 62 days, and no further.
 #[test]
-fn issue_3627_a_spend_limit_stating_a_far_reset_waits_for_the_login_to_change() {
-    let got = wait_for(SPEND_WEEKLY.as_bytes(), b"", NOW);
-    assert!(
-        matches!(got, WaitFor::LoginChange { harness: Harness::Claude, reset: Some(r) } if r > NOW + 5 * 3600),
-        "{got:?}"
+fn issue_2911_a_spend_limit_stating_a_far_reset_waits_for_capacity() {
+    let stated = limit_patterns::limit_message(SPEND_WEEKLY.as_bytes(), b"", NOW)
+        .and_then(|m| m.reset)
+        .expect("the line states a weekly reset");
+    assert_eq!(
+        wait_for(SPEND_WEEKLY.as_bytes(), b"", NOW),
+        capacity_wait(Some(stated.min(NOW + 62 * 86_400)), Waiting::ResetTooFar)
     );
 }
 
@@ -239,8 +240,7 @@ fn a_wait_says_whether_it_has_a_reset_to_end_on() {
     );
     assert_eq!(
         WaitFor::LoginChange {
-            harness: Harness::Claude,
-            reset: None,
+            harness: Harness::Claude
         }
         .waiting_for_capacity(),
         Some(Waiting::SpendLimit),
@@ -405,7 +405,7 @@ fn a_deadline_is_the_reset_or_there_is_none() {
     );
     let got = plan_capacity(NOW, None);
     assert_eq!((got.until, got.bound), (None, Bound::Unbounded));
-    let got = plan_login_change(None);
+    let got = plan_login_change();
     assert_eq!((got.until, got.bound), (None, Bound::Unbounded));
 }
 
@@ -473,7 +473,7 @@ fn issue_2911_every_plan_a_limit_produces_ends_after_now_or_only_on_an_event() {
             "capacity, reset {reset:?}: no deadline, so no timer runs the step again"
         );
     }
-    let got = plan_login_change(None);
+    let got = plan_login_change();
     assert_eq!((got.until, got.bound), (None, Bound::Unbounded));
     assert!(got.is_login_change());
 }
@@ -700,7 +700,7 @@ fn the_other_reset_is_held_to_the_weekly_window() {
 fn a_login_change_wait_is_returned_as_it_was() {
     // It waits for an organisation's credit, which no other login's window
     // restores (#2731).
-    let own = plan_login_change(None);
+    let own = plan_login_change();
     let p = earliest(own, Some(NOW + 600), NOW);
     assert_eq!(p, own);
     assert!(p.is_login_change());

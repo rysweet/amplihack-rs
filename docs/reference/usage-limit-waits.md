@@ -243,23 +243,32 @@ and the record then stands until its `until`. See
 | Limit | Wait | Ends on | Deadline (`bound=`) |
 |-------|------|---------|---------------------|
 | Reset within five hours | reset wait | the reset plus 120 s, a login with room, or a login change | the reset plus 120 s (`reset+margin`) |
-| Reset more than five hours away, not a spend limit | capacity wait | the reset plus 120 s, held to the kind's window, a login with room, or a login change | the held reset plus 120 s (`reset+margin`) |
+| Reset more than five hours away | capacity wait | the reset plus 120 s, held to the kind's window, a login with room, or a login change | the held reset plus 120 s (`reset+margin`) |
 | Reset not readable | capacity wait | a login with room, or a login change | none (`none`) |
-| Reset already behind the clock, not a spend limit | capacity wait | a login with room, or a login change | none (`none`) |
+| Reset already behind the clock | capacity wait | a login with room, or a login change | none (`none`) |
 | A bare `429` that another login could take over | capacity wait | a login with room, or a login change | none (`none`) |
-| Spend limit stating no reset, or a reset already behind the clock | login-change wait | the login in `~/.claude` changing from the one the attempt started on | none (`none`) |
-| Spend limit stating a reset more than five hours away | login-change wait | the login in `~/.claude` changing from the one the attempt started on, or the reset plus 120 s, held to the 62-day span | the held reset plus 120 s (`reset+margin`) |
+| Spend limit stating no reset | login-change wait | the login in `~/.claude` changing | none (`none`) |
+| Spend limit met on a credit login, whatever reset it states | login-change wait | the login in `~/.claude` changing | none (`none`) |
 | Credits (Codex) reaching the Claude supervisor | capacity wait | a login with room, or a login change | none (`none`) |
 
 Every wait also ends on a stop signal or the end of the step's session, which
 end the step rather than retry it.
 
-A spend limit that states a reset within five hours is a reset wait. Any
-other spend limit is a login-change wait. Other logins can answer calls while
-their usage readings show 100%, so a reading that shows room does not end the
-wait. A login change ends it as soon as the rotator moves another login in. A
-stated reset still ahead ends it only when no login change comes first, so a
-host with one login runs the step again at that reset.
+The rows above the credit-login row are for a step whose attempt started on a
+plan login, and they are unchanged for plan logins. A credit login is an
+entry of the `overflow=` order that is not an API-key profile. A spend limit
+met on one is that login's own limit (a member's individual spend limit, for
+example), and other logins go on answering calls while it stands, so the step
+waits for the rotator to move another login in
+([#3627](https://github.com/rysweet/amplihack-rs/issues/3627)). It does not
+wait for the date in the message, and a reading that shows room does not end
+the wait, because logins that answer calls can read 100%. The limit writes a
+block on the credit login, which keeps the rotator off it until a call on it
+is accepted. On a host with no other login to move to, nothing ends the wait
+except `amplihack profile switch` or a stop signal: no timed bound is added,
+for the reason given in [A wait with no deadline](#a-wait-with-no-deadline).
+The step is attributed to the login it started on, so a credit login's limit
+never starts a wait keyed on a plan login moved in while the attempt ran.
 
 A stated reset is held to its kind's window, as the limit record holds it:
 five hours for `session`, seven days for `weekly`, and the 62-day span for
@@ -351,7 +360,7 @@ amplihack.recipe.usage_limit_wait waiting_for_capacity reason=no_reset account=w
 |-----------|------------------------------|----------|
 | `reset_too_far` | The stated reset is more than five hours away; the wait still ends at it. | the held reset plus 120 s |
 | `no_reset` | The message states no readable reset, or a bare `429` that another login could take over. | `none` |
-| `spend_limit` | A spend limit stating no reset within the next five hours. | the held reset plus 120 s, or `none` when no reset is ahead |
+| `spend_limit` | A spend limit stating no reset, or any spend limit met on a credit login. | `none` |
 | `credits` | A credit-exhaustion message. | `none` |
 | `passed_reset` | The stated reset is already behind the clock. | `none` |
 
@@ -368,8 +377,8 @@ grep 'usage_limit_wait waiting_for_capacity' "$AMPLIHACK_RECIPE_LOG"
 A limit that states no usable reset gives its wait no deadline. That covers a
 message stating no readable reset, Codex credit exhaustion, a stated reset
 already behind the clock, a bare `429` that another login could take over,
-and a spend limit stating no reset or one already behind the clock (the
-login-change wait). Nothing records
+and a spend limit stating no reset or met on a credit login (the login-change
+wait). Nothing records
 when such a limit lifts, so the wait waits for the events it can see: a login
 with room, or a login change. It does not end on a timer.
 
@@ -390,19 +399,11 @@ amplihack.recipe.usage_limit_wait progress remaining=none
 
 A passed reset keeps the stated time in `reset=` and reads
 `reason=passed_reset`. A spend limit stating no reset starts a login-change
-wait with no deadline:
+wait:
 
 ```
 amplihack.recipe.usage_limit_wait waiting_for_capacity reason=spend_limit harness=claude until=none
 amplihack.recipe.usage_limit_wait start reason=spend_limit wait=login_change harness=claude reset=none until=none bound=none
-```
-
-A spend limit stating a reset more than five hours away starts a login-change
-wait that also ends at that reset:
-
-```
-amplihack.recipe.usage_limit_wait waiting_for_capacity reason=spend_limit harness=claude until=2026-10-20 14:02:00 -07:00
-amplihack.recipe.usage_limit_wait start reason=spend_limit wait=login_change harness=claude reset=2026-10-20 14:00:00 -07:00 until=2026-10-20 14:02:00 -07:00 bound=reset+margin
 ```
 
 In the recipe log `account=<login>` replaces `harness=`. On standard error

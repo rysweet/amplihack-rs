@@ -1,14 +1,13 @@
-//! Issue #2882, as issues #2911 and #3627 left it: a spend limit that states
-//! a far weekly reset waits instead of ending the run. The sequence of 20
-//! Nov: the live login hits an individual spend limit resetting days away,
-//! the rotator then moves a second login in, and the step continues on it.
+//! Issue #2882, as issue #2911 left it: a spend limit that states a far
+//! weekly reset waits for a login with room instead of ending the run. The
+//! sequence of 20 Nov: the live login hits an individual spend limit
+//! resetting days away, the rotator then reports a second login with room,
+//! and the step continues on it.
 //!
-//! - A home step says why it is waiting (`waiting_for_capacity
-//!   reason=spend_limit`), starts a login-change wait (`wait=login_change
-//!   harness=claude reset=<stated>`), ends when the login changes and
-//!   retries once. A reading of room does not end it (#3627): the limit is
-//!   the login's own, and other logins answer calls while their readings
-//!   show 100%.
+//! - A home step with a running rotator and a second login says why it is
+//!   waiting (`waiting_for_capacity reason=reset_too_far`), starts a
+//!   capacity wait (`wait=capacity harness=claude reset=<stated>`), ends on
+//!   the rotator's capacity and retries once.
 //! - With no running rotator, and with one stored login, the step waits all
 //!   the same, for the stated reset, which earns the retry; the configured
 //!   maximum does not cut that wait short. Both used to end
@@ -29,8 +28,8 @@
 use crate::issue_1618_fixture::{Fixture, SPEND_TEXT, claude_stdout, describe, events};
 use crate::issue_1618_wait_profiles::with_profiles;
 use crate::issue_1801_capacity_wait::{
-    assert_no_account_detail, real_clock, rotator_running, run_with_rotator_cycle_during_wait,
-    x_is_live,
+    ROTATOR_ENDINGS, assert_no_account_detail, real_clock, rotator_running,
+    run_with_rotator_cycle_during_wait, x_is_live,
 };
 use std::fs;
 use std::process::{Command, Output};
@@ -59,15 +58,15 @@ fn home_login(f: &Fixture) -> std::path::PathBuf {
     f.home.join(".claude")
 }
 
-/// The lines one `SPEND_FAR` wait writes when nothing ends it early: why it
-/// is waiting, the login-change wait itself, which ends at the stated reset,
-/// and the retry it earns. Until #2911 there was one line, `skipped
-/// reason=reset_too_far`, and no retry; until #3627 it was a capacity wait.
-fn spend_wait(attempt: u32) -> Vec<String> {
+/// The lines one `SPEND_FAR` capacity wait writes when nothing ends it
+/// early: why it is waiting, the wait itself, which ends at the stated
+/// reset, and the retry it earns. Until #2911
+/// there was one line, `skipped reason=reset_too_far`, and no retry.
+fn capacity_wait(attempt: u32) -> Vec<String> {
     vec![
-        format!("waiting_for_capacity reason=spend_limit harness=claude until={STATED_UNTIL}"),
+        format!("waiting_for_capacity reason=reset_too_far harness=claude until={STATED_UNTIL}"),
         format!(
-            "start reason=spend_limit wait=login_change harness=claude reset={STATED_RESET} \
+            "start reason=usage_limit wait=capacity harness=claude reset={STATED_RESET} \
              until={STATED_UNTIL} bound=reset+margin"
         ),
         "end reason=reset reached".to_string(),
@@ -84,15 +83,15 @@ fn assert_waited_then_retried(f: &Fixture, out: &Output) {
         "the wait earned one retry: {}",
         describe(out)
     );
-    assert_eq!(events(out), spend_wait(2), "{}", describe(out));
+    assert_eq!(events(out), capacity_wait(2), "{}", describe(out));
 }
 
-/// A far spend reset waits for the login to change, and the rotator's swap
-/// ends the wait, so the retry runs on the new login. The `waiting_for_capacity` line
-/// is new in #2911: a step that may wait a long time says on stderr and in
-/// the recipe log that it is waiting, and why.
+/// A far spend reset waits for capacity and the rotator's next cycle ends
+/// the wait, so the retry runs on the login that has room. The
+/// `waiting_for_capacity` line is new in #2911: a step that may wait a long
+/// time says on stderr and in the recipe log that it is waiting, and why.
 #[test]
-fn a_far_spend_reset_waits_for_the_login_to_change_and_resumes_on_the_new_login() {
+fn a_far_spend_reset_starts_a_capacity_wait_and_resumes_on_the_login_with_room() {
     let f = with_profiles();
     x_is_live(&f);
     let _rotator = rotator_running(&f);
@@ -104,21 +103,26 @@ fn a_far_spend_reset_waits_for_the_login_to_change_and_resumes_on_the_new_login(
     let ev = events(&out);
     assert_eq!(ev.len(), 4, "{ev:?}");
     assert!(
-        ev[0].starts_with("waiting_for_capacity reason=spend_limit harness=claude until=2"),
+        ev[0].starts_with("waiting_for_capacity reason=reset_too_far harness=claude until=2"),
         "{ev:?}"
     );
     assert!(
-        ev[1].starts_with("start reason=spend_limit wait=login_change harness=claude reset=2"),
+        ev[1].starts_with("start reason=usage_limit wait=capacity harness=claude reset=2"),
         "{ev:?}"
     );
-    assert_eq!(ev[2], "end reason=login changed", "{ev:?}");
+    // The rotator's one write ends the wait under either reason, as in
+    // `issue_1801_capacity_wait::ac1` (#3170).
+    assert!(
+        ROTATOR_ENDINGS.contains(&ev[2].as_str()),
+        "the wait ends on the rotator's write: {ev:?}"
+    );
     assert_eq!(ev[3], "resume attempt=2", "{ev:?}");
     assert_eq!(claude_stdout(&out), "attempt 2 output\n");
     assert_no_account_detail(&f, &out);
 }
 
 /// The `start` line names the reset the message stated, not the five-hour
-/// ceiling a reset wait is clamped to: a login-change wait has no such ceiling,
+/// ceiling a reset wait is clamped to: a capacity wait has no such ceiling,
 /// and the stated reset is the only reset it reports.
 #[test]
 fn the_wait_names_the_stated_reset_not_the_five_hour_default() {
@@ -128,7 +132,7 @@ fn the_wait_names_the_stated_reset_not_the_five_hour_default() {
     let mut c = home_step(&f, SPEND_FAR);
     let out = f.run(&mut c);
     let ev = events(&out);
-    let start = spend_wait(2).swap_remove(1);
+    let start = capacity_wait(2).swap_remove(1);
     assert_eq!(ev.get(1), Some(&start), "{ev:?}: {}", describe(&out));
     assert!(
         !ev.iter().any(|l| l.contains(FIVE_HOURS_ON)),
@@ -220,7 +224,7 @@ fn a_retry_that_meets_the_limit_again_waits_again() {
         describe(&out)
     );
     let ev = events(&out);
-    assert_eq!(ev[..4], spend_wait(2), "{}", describe(&out));
+    assert_eq!(ev[..4], capacity_wait(2), "{}", describe(&out));
     assert_eq!(
         ev.iter().filter(|l| l.starts_with("start ")).count(),
         2,

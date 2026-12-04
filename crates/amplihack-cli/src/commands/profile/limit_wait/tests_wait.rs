@@ -216,7 +216,7 @@ pub(super) fn open_capacity_plan() -> Plan {
 /// a test that could set it itself would stop proving that the constructor
 /// does.
 pub(super) fn login_change_plan() -> Plan {
-    super::plan::plan_login_change(None)
+    super::plan::plan_login_change()
 }
 
 #[test]

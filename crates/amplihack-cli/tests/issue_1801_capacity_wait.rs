@@ -968,9 +968,8 @@ fn ac3_one_stored_login_with_no_reset_still_waits() {
 /// it now takes #2731's login-change wait whether one runs or not, which has
 /// no deadline and ends when the login changes. A spend limit
 /// that states a far reset used to end the step with
-/// `skipped reason=reset_too_far`; it then took the capacity wait any other
-/// far reset takes (issue #2882). It is now a login-change wait that also
-/// ends at its stated reset (issue #3627).
+/// `skipped reason=reset_too_far`; it now takes the capacity wait any other
+/// far reset takes (issue #2882).
 #[test]
 fn ac3_a_spend_limit_with_no_reset_waits_for_a_login_change_not_capacity() {
     // No rotator runs in either half, so nothing moves another login in: the
@@ -995,29 +994,13 @@ fn ac3_a_spend_limit_with_no_reset_waits_for_a_login_change_not_capacity() {
         describe(&out)
     );
 
-    // A stated reset far away is a login-change wait that also ends at that
-    // reset. No login changes here, so the reset ends it.
+    // A stated reset far away is a capacity wait, as any far reset is.
     let h = with_profiles();
     x_is_live(&h);
     let mut c = home_step(&h);
     c.env("LIMIT_MESSAGE", SPEND_WEEKLY_TEXT);
     let out = h.run(&mut c);
-    assert!(out.status.success(), "{}", describe(&out));
-    assert_eq!(h.count("0"), 2, "one wait, then the retry");
-    assert_eq!(
-        events(&out),
-        [
-            "waiting_for_capacity reason=spend_limit harness=claude \
-             until=2026-12-19 07:02:00 -08:00",
-            "start reason=spend_limit wait=login_change harness=claude \
-             reset=2026-12-19 07:00:00 -08:00 until=2026-12-19 07:02:00 -08:00 \
-             bound=reset+margin",
-            "end reason=reset reached",
-            "resume attempt=2",
-        ],
-        "{}",
-        describe(&out)
-    );
+    assert_waited_then_retried(&h, &out, "reset_too_far", 2);
 }
 
 /// No profile root at all: there is no store to read, so no login could have

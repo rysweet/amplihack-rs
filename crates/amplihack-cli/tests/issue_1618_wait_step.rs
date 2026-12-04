@@ -163,13 +163,11 @@ fn limits_a_wait_cannot_outlast_are_waited_for_not_passed_up() {
             "none",
             "login changed",
         ),
-        // Next year's Oct 8, held to a spend limit's 62-day span. A spend
-        // limit waits for the login to change, and also ends at its stated
-        // reset (#3627).
+        // Next year's Oct 8, held to a spend limit's 62-day span.
         (
             SPEND_WEEKLY_TEXT,
-            "spend_limit",
-            "spend_limit wait=login_change",
+            "reset_too_far",
+            "usage_limit wait=capacity",
             "2026-12-19 07:00:00 -08:00",
             "2026-12-19 07:02:00 -08:00",
             "reset+margin",

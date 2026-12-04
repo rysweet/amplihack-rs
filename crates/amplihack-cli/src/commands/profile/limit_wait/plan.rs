@@ -23,7 +23,8 @@
 //!   the window it names allows.
 //! - **A limit with no usable reset** (none stated, Codex credits, a reset
 //!   already behind the clock, a bare 429 another login could take over, or
-//!   a spend limit stating none) has no deadline ([`Plan::until`] is
+//!   a spend limit stating none, and any spend limit met on a credit login,
+//!   [`credit_login_wait`]) has no deadline ([`Plan::until`] is
 //!   `None`). Nothing records when such a limit lifts, so the wait waits for
 //!   the events that can be seen: a login with room or a login change. It
 //!   says so plainly as it starts (`waiting_for_capacity ... until=none`),
@@ -188,13 +189,11 @@ pub(crate) enum WaitFor {
         why: Waiting,
     },
     /// The login in `$HOME/.claude` changing (issue #2731): a spend limit
-    /// that states no reset within five hours (issue #3627). No reading
-    /// reports a spend limit, so such a wait is never ended by one
-    /// ([`Plan::capacity_may_end`]). `reset` is the stated reset when it is
-    /// still ahead, held to the ledger's span: the wait also ends there.
+    /// that states no reset, or any spend limit met on a credit login
+    /// ([`credit_login_wait`], issue #3627). No reading reports an organisation's credit,
+    /// so such a wait is never ended by one ([`Plan::capacity_may_end`]).
     LoginChange {
         harness: Harness,
-        reset: Option<i64>,
     },
     Skip(NoWait),
 }
@@ -212,8 +211,7 @@ impl WaitFor {
         match self {
             WaitFor::Reset { reset, .. } => Some(reset),
             WaitFor::Capacity { reset, .. } => reset,
-            WaitFor::LoginChange { reset, .. } => reset,
-            WaitFor::Skip(_) => None,
+            WaitFor::LoginChange { .. } | WaitFor::Skip(_) => None,
         }
     }
 
@@ -232,11 +230,10 @@ impl WaitFor {
 ///
 /// Every limit waits. A reset within five hours is a reset wait. A reset
 /// further away is a capacity wait that still ends at that reset, held to
-/// the limit's kind's window ([`held`]). A spend limit waits for the login
-/// to change, or for a stated reset still ahead, unless it states a reset
-/// within five hours. Codex's credits, a message stating no reset that
-/// parses and a reset already behind the clock each wait for capacity
-/// with no reset to end on. Each is named by its [`Waiting`].
+/// the limit's kind's window ([`held`]). A spend limit stating no reset
+/// waits for the login to change; Codex's credits, a message stating no
+/// reset that parses and a reset already behind the clock each wait for
+/// capacity with no reset to end on. Each is named by its [`Waiting`].
 pub(crate) fn wait_for_message(message: Option<LimitMessage>, now: i64) -> WaitFor {
     let Some(m) = message else {
         return WaitFor::Skip(NoWait::NoLimitMessage);
@@ -250,26 +247,11 @@ pub(crate) fn wait_for_message(message: Option<LimitMessage>, now: i64) -> WaitF
         // No usage window's reset lifts a spend limit, and no login of the
         // same organisation would either, so this waits for the login
         // itself to change (issue #2731).
-        None if m.spend() => WaitFor::LoginChange {
-            harness: m.harness,
-            reset: None,
-        },
-        // Issue #3627: a spend limit that states a reset more than five
-        // hours ahead, or one already behind the clock, belongs to the login
-        // the attempt started on. Other logins may still answer calls while
-        // their usage readings show 100%, so the step waits for that login
-        // to stop being live. No reading of room ends the wait. A reset still
-        // ahead also ends it, so a host with no other login resumes there.
-        Some(r) if m.spend() && (r <= now || r > now.saturating_add(FIVE_HOURS)) => {
-            WaitFor::LoginChange {
-                harness: m.harness,
-                reset: (r > now).then(|| held(r, now, Some(m.kind))),
-            }
-        }
+        None if m.spend() => WaitFor::LoginChange { harness: m.harness },
         None if m.kind == LimitKind::Credits => capacity(Waiting::Credits),
         None => capacity(Waiting::NoReset),
-        // A spend-limit line that says the session window resets within
-        // five hours is waited out like any other: that window is what
+        // A spend-limit line that also says when the session or weekly
+        // window resets is waited out like any other: that window is what
         // stops work first.
         Some(r) if r > now.saturating_add(FIVE_HOURS) => WaitFor::Capacity {
             harness: m.harness,
@@ -281,6 +263,38 @@ pub(crate) fn wait_for_message(message: Option<LimitMessage>, now: i64) -> WaitF
             harness: m.harness,
             reset,
         },
+    }
+}
+
+/// What the attempt's parsed limit message allows at `now` when the attempt
+/// started on a credit login (issue #3627): a login in the `overflow=` order
+/// that is not an API-key profile.
+///
+/// A spend limit on a credit login is that login's own limit (a member's
+/// individual spend limit, or its organisation's), and other logins go on
+/// answering calls while it stands. So every spend limit met there is a
+/// login-change wait with no deadline, whatever reset the message states:
+/// the step does not wait for the date in the message, and no reading of
+/// room ends the wait, because logins that answer calls can read 100%. The
+/// limit writes a block on the credit login (`rotate::step_block`), which
+/// keeps the rotator off it until a call on it is accepted, so the rotator
+/// moves another login in and that change ends the wait.
+///
+/// A host with no other login to move to has nothing that ends such a wait
+/// but a person (`amplihack profile switch`, a stop signal). That is
+/// intended. The owner's rule is that no step waits for the message's date,
+/// and #2911 rules out a timed bound, which would run the step again on a
+/// clock against a login that declines calls. The `waiting_for_capacity
+/// reason=spend_limit ... until=none` line says that the step is waiting and
+/// why.
+///
+/// Any other limit on a credit login, and every limit on a plan login, is
+/// routed by [`wait_for_message`] unchanged: plan logins keep their capacity
+/// waits, which a reading of room ends.
+pub(crate) fn credit_login_wait(message: Option<LimitMessage>, now: i64) -> WaitFor {
+    match message {
+        Some(m) if m.spend() => WaitFor::LoginChange { harness: m.harness },
+        _ => wait_for_message(message, now),
     }
 }
 
@@ -466,11 +480,9 @@ pub(crate) fn plan_capacity(now: i64, reset: Option<i64>) -> Plan {
     }
 }
 
-/// The plan for a login-change wait. The login changing is the event this
-/// wait is for (issue #2911). With `reset`, a stated reset still ahead and
-/// already held, the wait also ends at that reset plus [`MARGIN`], as a
-/// reset wait does (issue #3627). With none it has no deadline and ends on
-/// nothing timed.
+/// The plan for a login-change wait: no deadline. The limit stated no
+/// reset, and the login changing is the event this wait is for, so it ends
+/// on that and on nothing timed (issue #2911).
 ///
 /// The plan's kind is [`PlanKind::Reset`] on purpose: the kind says what
 /// ending the wait means, and a login change retries the step under the
@@ -478,16 +490,12 @@ pub(crate) fn plan_capacity(now: i64, reset: Option<i64>) -> Plan {
 /// consult is carried by [`Plan::capacity_may_end`] instead: no reading
 /// says whether the next login's organisation has credit, and the rotator
 /// picks what goes into `~/.claude` in any case.
-pub(crate) fn plan_login_change(reset: Option<i64>) -> Plan {
-    let (until, bound) = match reset {
-        Some(r) => (Some(r.saturating_add(MARGIN)), Bound::ResetMargin),
-        None => (None, Bound::Unbounded),
-    };
+pub(crate) fn plan_login_change() -> Plan {
     Plan {
-        until,
-        bound,
+        until: None,
+        bound: Bound::Unbounded,
         kind: PlanKind::Reset,
-        reset,
+        reset: None,
         login_change: true,
     }
 }

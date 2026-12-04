@@ -148,7 +148,6 @@ fn reset_wait(w: &Waiter) -> WaitFor {
 fn login_change() -> WaitFor {
     WaitFor::LoginChange {
         harness: Harness::Claude,
-        reset: None,
     }
 }
 
