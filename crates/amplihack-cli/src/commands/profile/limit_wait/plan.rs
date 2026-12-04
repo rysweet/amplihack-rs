@@ -280,22 +280,28 @@ pub(crate) fn wait_for_message(message: Option<LimitMessage>, now: i64) -> WaitF
 /// limit writes a block on the credit login (`rotate::step_block`), which
 /// keeps the rotator off it until a call on it is accepted, so the rotator
 /// moves another login in and that change ends the wait. When the rotator
-/// cannot move and stays on the login, the call it makes while the block
-/// stands lifts the block once one is accepted, and that ends the wait as
-/// well (`credit_block`, `End::BlockLifted`).
+/// cannot move and stays on the login, the call it makes on each cycle while
+/// the block stands lifts the block once one is accepted, and that ends the
+/// wait as well (`credit_block`, `End::BlockLifted`).
 ///
-/// A step under an inherited profile takes this wait too, but only while the
-/// block on its login stands (`auto_switch::rerun`, `Waiter::
-/// credit_wait_can_end`): the rotator swaps logins into `$HOME/.claude` and
-/// no other directory, so for that step the lift is the one end. With no
-/// block standing, as on a host with no rotator, such a step keeps
-/// [`wait_for_message`]'s wait.
+/// The wait never outlives that block (the maintainer's ruling on #3634).
+/// When no call is accepted while it stands, the block ends by the
+/// rotator's own rule, at its `until`, and the rotator makes no more calls
+/// for it; the wait reads the rotator's save that drops it and ends too
+/// (`End::BlockEnded`). The wait is never timed on the message's date and
+/// no reading of room ends it; it ends on what the rotator records.
 ///
-/// A host with no other login to move to, and no accepted call, has nothing
-/// that ends such a wait but a person (`amplihack profile switch`, a stop
-/// signal). That is intended. The owner's rule is that no step waits for the
-/// message's date, and #2911 rules out a timed bound, which would run the
-/// step again on a clock against a login that declines calls. The
+/// A step under an inherited profile takes this wait too, but only while a
+/// rotator will make the calls that lift the block (`auto_switch::rerun`,
+/// `Waiter::credit_wait_can_end`): the rotator swaps logins into
+/// `$HOME/.claude` and no other directory, so for that step the block is the
+/// one end. With no running rotator, or one the settings leave idle, such a
+/// step keeps [`wait_for_message`]'s wait.
+///
+/// A `$HOME/.claude` step on a host with no running rotator has nothing that
+/// ends such a wait but a person (`amplihack profile switch`, a stop
+/// signal). That is intended: #2911 rules out a timed bound, which would run
+/// the step again on a clock against a login that declines calls. The
 /// `waiting_for_capacity reason=spend_limit ... until=none` line says that
 /// the step is waiting and why.
 ///

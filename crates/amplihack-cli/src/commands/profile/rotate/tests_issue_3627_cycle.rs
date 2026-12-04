@@ -11,17 +11,27 @@
 //! variable are removed. The usage source is a stand-in (`Ctx.measure`) that
 //! hands the test's readings to the real decision, and the accepted-call
 //! check is a stub (`Ctx.call_check`) that counts its calls: no login is
-//! read, no `claude` starts and no request is made.
+//! read, no `claude` starts and no request is made. One test runs the real
+//! measure step instead (`measure_and_decide`), reading usage directly,
+//! which never starts `claude`, with the test guard refusing every request.
 //!
 //! Some tests add a third credit login, `more-credits` (tier 3), so that a
-//! declined call on tier 2 sends the decision on to another credit login. The check under the lock (`credit_entry::hold`) is called directly
-//! on a decision the real `decide_with` made, because the revalidation that
+//! declined call on tier 2 sends the decision on to another credit login.
+//! The check under the lock (`credit_entry::hold`) is called directly on a
+//! decision the real `decide_with` made, because the revalidation that
 //! reaches it needs the state to change while the cycle measures.
 //!
+//! The last tests read, after real cycles, what ends a step's spend-limit
+//! wait on a credit login (`limit_wait::credit_block`): a block past its
+//! end, a step with no rotator running, and a block handed to a busy
+//! rotator.
+//!
 //! The tests assert on the outcome, the live login, the blocks `profile
-//! overflow list` reads, the swap record, the stub's calls and the login and
-//! cause kept for a call for a standing block that got no answer. None checks
-//! the wording of a line, and none reads the rotate log.
+//! overflow list` reads, the swap record, the stub's calls, the login and
+//! cause kept for a call for a standing block that got no answer, and how a
+//! step's wait reads the block. One test reads the rotate log, for the line
+//! the module itself makes for a call that got no answer; none checks the
+//! wording of a line.
 
 use super::super::cycle::{Ctx, CycleOutcome, MeasureFn, Mode, run_cycle};
 use super::super::decide::Decision;
@@ -30,7 +40,7 @@ use super::super::decide::Reading;
 use super::super::decide::target_seen::Extra;
 use super::super::observe::{Measurement, Snap, decide_with, live_name};
 use super::super::spend_blocks::{call_check, credit_entry};
-use super::super::step_block::note_limit_block;
+use super::super::step_block::{handoff, note_limit_block};
 use super::super::tests_issue_1804_cycle::{CREDITS, CREDS, Fx, WORK, n};
 use super::super::tests_swap::{login, private};
 use super::tests_issue_3504_cycle::{TIER1, listed, live_login, probed, tier1_live};
@@ -38,8 +48,10 @@ use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::limit_wait::Waiter;
 use crate::commands::profile::limit_wait::claude_args::ClaudeArgs;
+use crate::commands::profile::limit_wait::credit_block::CreditBlock;
 use crate::commands::profile::limit_wait::fingerprint::Watch;
 use crate::commands::profile::limit_wait::settings::WaitSettings;
+use crate::commands::profile::limit_wait::wait::BlockEnd;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_cmd::{CallAnswer, CallFault, ENV_CREDENTIAL_VARS};
 use crate::commands::recipe::run::limit_patterns::LimitKind;
@@ -655,6 +667,176 @@ fn a_call_for_a_standing_block_that_gets_no_answer_is_kept_with_its_cause() {
         assert_eq!(checked(), vec![n(CREDITS)], "{a:?}: one call for the block");
         assert!(calls.accepted.is_empty(), "{a:?}: no call was accepted");
         assert_eq!(calls.unanswered, want, "{a:?}: the login and the cause");
+        assert!(listed(&f, CREDITS).is_some(), "{a:?}: the block stands");
+    }
+}
+
+// --- What ends a credit login's spend-limit wait, read after real cycles ---------------
+
+const DAY: i64 = 86_400;
+
+/// The wait of a step under the inherited credit profile `team-credits`
+/// (tier 2), on the profile root of `f`, with `home` as its HOME.
+fn credit_waiter(f: &Fx, home: &std::path::Path) -> Waiter {
+    let watch = Watch::new(Some(&f.store), Some(&n(CREDITS)), None, Some(home));
+    Waiter::new(
+        Some(WaitSettings { enabled: true }),
+        watch,
+        ClaudeArgs {
+            print: true,
+            prompt: true,
+        },
+        Box::new(|| false),
+    )
+}
+
+/// Holds `.rotator/lock` under the profile root, as a running rotator does
+/// (`rotate::daemon::running`). A cycle refuses to run while the test holds
+/// it, so it is dropped before any cycle.
+fn rotator_running(f: &Fx) -> fs::File {
+    use std::os::fd::AsRawFd;
+    let lock = f.root.join(".rotator").join("lock");
+    private(&lock, "");
+    let holder = fs::File::open(&lock).unwrap();
+    // SAFETY: `holder` is an open descriptor for the life of this call.
+    let got = unsafe { libc::flock(holder.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    assert_eq!(got, 0, "the test holds the rotator's lock");
+    holder
+}
+
+/// The auto-switch settings file with rotation on or off, and the order
+/// [`start`] marks.
+fn rotation(f: &Fx, on: bool) {
+    let word = if on { "on" } else { "off" };
+    let body = format!("enabled={word}\noverflow={TIER1}:1,{CREDITS}:2\n");
+    private(&f.root.join(".auto-switch"), &body);
+}
+
+/// The wait for the block on tier 2, as a step's wait reads it.
+fn tier2_wait(f: &Fx) -> CreditBlock {
+    CreditBlock::new(f.root.clone(), n(CREDITS))
+}
+
+#[test]
+fn a_block_past_its_end_with_no_call_accepted_ends_the_wait_at_the_cycle() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = start(CallAnswer::Declined);
+    let _env = private_env(&f, &c);
+    let until = now() + 2;
+    note_limit_block(
+        &f.root,
+        &n(CREDITS),
+        now() - 60,
+        Some(until),
+        LimitKind::Spend,
+    );
+    assert_eq!(listed(&f, CREDITS), Some(until), "the step's block");
+    let mut wait = tier2_wait(&f);
+    assert_eq!(wait.ended(), None, "the wait's baseline");
+    // The block reaches its own end with no call on the login accepted.
+    while now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    cycle(&mut c, tier1_below, Mode::Watch);
+    assert!(checked().is_empty(), "no call for a block that has ended");
+    assert_eq!(listed(&f, CREDITS), None, "it no longer stands");
+    assert_eq!(wait.ended(), Some(BlockEnd::Ended), "the wait ends");
+}
+
+#[test]
+fn with_no_rotator_running_an_inherited_credit_step_takes_the_plan_login_wait() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, c) = start(CallAnswer::Declined);
+    let _env = private_env(&f, &c);
+    rotation(&f, true);
+    note_limit_block(&f.root, &n(CREDITS), now() - 60, None, LimitKind::Spend);
+    assert!(listed(&f, CREDITS).is_some(), "the step's block stands");
+    let w = credit_waiter(&f, &c.home);
+    assert!(!w.credit_wait_can_end(), "no rotator would lift it");
+    let held = rotator_running(&f);
+    assert!(w.credit_wait_can_end(), "a running rotator would");
+    drop(held);
+    assert!(!w.credit_wait_can_end(), "the rotator stopped");
+}
+
+#[test]
+fn a_block_handed_to_a_busy_rotator_ends_the_wait_when_a_call_lifts_it() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    // The rotator applies the hand-off in the cycle that lifts it, or in an
+    // earlier one whose call is declined.
+    for declined_first in [false, true] {
+        let (f, mut c) = start(CallAnswer::Declined);
+        let _env = private_env(&f, &c);
+        rotation(&f, true);
+        let held = rotator_running(&f);
+        assert!(credit_waiter(&f, &c.home).credit_wait_can_end());
+        // The rotator holds the lock past the step's wait for it, so the
+        // step hands its block on.
+        let at = now() - 60;
+        assert!(handoff::hand_on(
+            &f.rs,
+            &n(CREDITS),
+            at,
+            at + DAY,
+            LimitKind::Spend
+        ));
+        assert_eq!(listed(&f, CREDITS), None, "not yet in the ledger");
+        let mut wait = tier2_wait(&f);
+        assert_eq!(wait.ended(), None, "the wait's baseline: the hand-off");
+        drop(held);
+        rotation(&f, false);
+        if declined_first {
+            cycle(&mut c, tier1_below, Mode::Watch);
+            assert_eq!(checked(), vec![n(CREDITS)], "one call for the block");
+            assert!(listed(&f, CREDITS).is_some(), "applied, and it stands");
+            assert_eq!(wait.ended(), None, "the wait goes on");
+        }
+        answer(CallAnswer::Accepted);
+        cycle(&mut c, tier1_below, Mode::Watch);
+        assert_eq!(checked(), vec![n(CREDITS)], "one call for the block");
+        assert_eq!(listed(&f, CREDITS), None, "the accepted call lifted it");
+        let got = wait.ended();
+        assert_eq!(
+            got,
+            Some(BlockEnd::Lifted),
+            "declined first: {declined_first}"
+        );
+    }
+}
+
+#[test]
+fn a_real_cycle_logs_a_lift_call_that_got_no_answer() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let faults = [
+        CallFault::NoClaude,
+        CallFault::ProfileRefused,
+        CallFault::StartFailed,
+        CallFault::Deadline,
+    ];
+    let unanswered = faults.map(|f| (CallAnswer::Unanswered(f), Some(f)));
+    let answered =
+        [CallAnswer::Declined, CallAnswer::SpendLimit { reset: None }].map(|a| (a, None));
+    for (a, want) in unanswered.into_iter().chain(answered) {
+        let (f, mut c) = start(a);
+        let mut env = private_env(&f, &c);
+        // The real measure step reads usage directly, which never starts
+        // `claude`, and the test guard refuses every request it would make.
+        env.assign("AMPLIHACK_PROFILE_USAGE_PROBE", "direct");
+        env.assign("AMPLIHACK_TEST_HOME_GUARD", "1");
+        env.clear("AMPLIHACK_PROFILE_USAGE_API_BASE");
+        env.clear("AMPLIHACK_PROFILE_USAGE_TOKEN_URL");
+        note_limit_block(&f.root, &n(CREDITS), now() - 60, None, LimitKind::Spend);
+        c.measure = None;
+        c.settings.overflow_wait = 300;
+        run_cycle(&mut c, Mode::Watch).unwrap();
+        assert_eq!(checked(), vec![n(CREDITS)], "{a:?}: one call for the block");
+        let logged = f.logged();
+        for fault in faults {
+            let line = call_check::not_lifted(&n(CREDITS), fault);
+            let times = logged.iter().filter(|l| **l == line).count();
+            let expected = usize::from(want == Some(fault));
+            assert_eq!(times, expected, "{a:?}: the line for {fault:?}");
+        }
         assert!(listed(&f, CREDITS).is_some(), "{a:?}: the block stands");
     }
 }

@@ -184,6 +184,27 @@ pub fn apply_pending(rs: &RotateState, now: i64, out: &mut Sink) {
     }
 }
 
+/// Issue #3627: the finished hand-off for `login` still waiting in the
+/// folder that ends last, as `(at, until)`. Read without the lock by a
+/// step's spend-limit wait (`limit_wait::credit_block`), for which a block
+/// handed to a busy rotator stands from the moment it is handed on, so a
+/// cycle that applies it and lifts it before the wait next reads the ledger
+/// still ends that wait. Only a file this user wrote that parses as a
+/// hand-off for `login` counts; nothing is removed.
+pub(in crate::commands::profile) fn waiting_for(
+    rs: &RotateState,
+    login: &ProfileName,
+) -> Option<(i64, i64)> {
+    let prefix = format!("{login}.");
+    pending(rs)
+        .iter()
+        .filter(|n| n.starts_with(&prefix))
+        .filter_map(|n| read_one(rs, n))
+        .filter(|h| valid(h).is_some_and(|(l, _)| &l == login))
+        .map(|h| (h.at, h.until))
+        .max_by_key(|&(_, until)| until)
+}
+
 /// One hand-off against the ledger: the step's own span and window check,
 /// an end the cycle has already passed, then the step's own insert rules.
 fn one(

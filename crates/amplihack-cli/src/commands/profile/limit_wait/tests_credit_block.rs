@@ -1,13 +1,18 @@
 //! Issue #3627: which readings of the block on a credit login end that
-//! login's spend-limit wait (`CreditBlock`). Only a block read standing and
-//! then gone, or ended, before its own `until` does. The readings are
-//! written by the test, as the rotate ledger would hold them, and the last
-//! two cases read a real ledger in a private temporary profile root.
+//! login's spend-limit wait (`CreditBlock`), and when a step under an
+//! inherited profile may take that wait (`rotator_lifts`). Only a block read
+//! standing that then no longer stands ends the wait: before its own
+//! `until` it was lifted, at or after it it ended by the rotator's rule. The
+//! readings are written by the test, as the rotate ledger would hold them,
+//! and the later cases read a real ledger in a private temporary profile
+//! root. A real rotate cycle drives the same reading in
+//! `rotate/tests_issue_3627_cycle.rs`.
 
-use super::CreditBlock;
+use super::{CreditBlock, rotator_lifts};
+use crate::commands::profile::limit_wait::wait::BlockEnd;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::ledger::{OverflowBlock, RotateLedger, RotateState};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const NOW: i64 = 1_800_000_000;
 const DAY: i64 = 86_400;
@@ -31,48 +36,56 @@ fn spend(at: i64, until: i64) -> OverflowBlock {
 fn a_block_lifted_before_its_end_ends_the_wait() {
     let mut w = watch();
     let b = spend(NOW - 60, NOW + 2 * DAY);
-    assert!(!w.read(Some(&b), NOW), "the baseline");
-    assert!(!w.read(Some(&b), NOW + 300), "still standing");
+    assert_eq!(w.read(Some(&b), NOW), None, "the baseline");
+    assert_eq!(w.read(Some(&b), NOW + 300), None, "still standing");
     // The rotator's accepted call ends it, and the save prunes it.
-    assert!(w.read(None, NOW + 600), "gone before its end");
+    assert_eq!(w.read(None, NOW + 600), Some(BlockEnd::Lifted));
 }
 
 #[test]
 fn a_block_ended_in_place_before_its_end_ends_the_wait() {
     let mut w = watch();
-    assert!(!w.read(Some(&spend(NOW - 60, NOW + 2 * DAY)), NOW));
+    assert_eq!(w.read(Some(&spend(NOW - 60, NOW + 2 * DAY)), NOW), None);
     // Lifted to the accepted call's time and not yet pruned.
     let ended = spend(NOW - 60, NOW + 500);
-    assert!(w.read(Some(&ended), NOW + 600));
+    assert_eq!(w.read(Some(&ended), NOW + 600), Some(BlockEnd::Lifted));
 }
 
 #[test]
-fn a_block_that_runs_out_at_its_own_end_ends_nothing() {
-    let mut w = watch();
-    let b = spend(NOW - 60, NOW + 2 * DAY);
-    assert!(!w.read(Some(&b), NOW));
-    assert!(!w.read(None, NOW + 2 * DAY), "the date in the message");
-    assert!(!w.read(Some(&b), NOW + 3 * DAY), "nor after it");
+fn a_block_that_reaches_its_own_end_ends_the_wait() {
+    // The rotator's save at or after the block's end drops it, or keeps it
+    // past its end until the save prunes it: either way it no longer stands
+    // by the rotator's rule, and the wait does not outlive it.
+    for (label, block) in [
+        ("pruned", None),
+        ("kept past its end", Some(spend(NOW - 60, NOW + 2 * DAY))),
+    ] {
+        let mut w = watch();
+        let b = spend(NOW - 60, NOW + 2 * DAY);
+        assert_eq!(w.read(Some(&b), NOW), None, "{label}: the baseline");
+        let got = w.read(block.as_ref(), NOW + 2 * DAY);
+        assert_eq!(got, Some(BlockEnd::Ended), "{label}");
+    }
 }
 
 #[test]
 fn no_block_read_standing_ends_nothing() {
     let mut w = watch();
-    assert!(!w.read(None, NOW));
-    assert!(!w.read(None, NOW + 600));
+    assert_eq!(w.read(None, NOW), None);
+    assert_eq!(w.read(None, NOW + 600), None);
     let old = spend(NOW - 2 * DAY, NOW - DAY);
-    assert!(!w.read(Some(&old), NOW + 900), "one that had already ended");
+    assert_eq!(w.read(Some(&old), NOW + 900), None, "one already ended");
 }
 
 #[test]
 fn a_newer_block_becomes_the_baseline() {
     let mut w = watch();
-    assert!(!w.read(Some(&spend(NOW - 60, NOW + 2 * DAY)), NOW));
+    assert_eq!(w.read(Some(&spend(NOW - 60, NOW + 2 * DAY)), NOW), None);
     // The login declined again: a later spend limit wrote a new block.
     let newer = spend(NOW + 500, NOW + 500 + DAY);
-    assert!(!w.read(Some(&newer), NOW + 600));
+    assert_eq!(w.read(Some(&newer), NOW + 600), None);
     // That block is lifted: the wait ends.
-    assert!(w.read(None, NOW + 900));
+    assert_eq!(w.read(None, NOW + 900), Some(BlockEnd::Lifted));
 }
 
 /// A private profile root holding a rotate ledger with `blocks`.
@@ -101,12 +114,12 @@ fn the_ledger_is_read_for_the_login_and_a_lift_ends_the_wait() {
     let b = spend(now - 60, now + 2 * DAY);
     let (_tmp, root) = root_with(&[(login().as_str(), b)]);
     let mut w = CreditBlock::new(root.clone(), login());
-    assert!(!w.lifted(), "the baseline");
+    assert_eq!(w.ended(), None, "the baseline");
     let rs = RotateState::new(&root);
     let mut l = rs.load_ledger().unwrap().unwrap();
     l.overflow_blocked.clear();
     rs.save_ledger(&l).unwrap();
-    assert!(w.lifted(), "the block was lifted");
+    assert_eq!(w.ended(), Some(BlockEnd::Lifted), "the block was lifted");
 }
 
 #[test]
@@ -115,28 +128,53 @@ fn a_ledger_that_cannot_be_read_is_no_reading() {
     let b = spend(now - 60, now + 2 * DAY);
     let (_tmp, root) = root_with(&[(login().as_str(), b)]);
     let mut w = CreditBlock::new(root.clone(), login());
-    assert!(!w.lifted(), "the baseline");
+    assert_eq!(w.ended(), None, "the baseline");
     let ledger = RotateState::new(&root).ledger;
     std::fs::write(&ledger, "not json").unwrap();
-    assert!(!w.lifted(), "an unreadable ledger lifts nothing");
+    assert_eq!(w.ended(), None, "an unreadable ledger ends nothing");
     std::fs::remove_file(&ledger).unwrap();
-    assert!(!w.lifted(), "nor does a missing one");
+    assert_eq!(w.ended(), None, "nor does a missing one");
 }
 
-/// A step not on `$HOME/.claude` takes the credit-login wait only while the
-/// block on its login stands (`Waiter::credit_wait_can_end`).
+// --- When a step under an inherited profile may take the wait ---------------
+
+/// Holds `.rotator/lock` under `root`, as a running rotator does (the
+/// external rotator's lock, which `rotate::daemon::running` reads).
+fn rotator_running(root: &Path) -> std::fs::File {
+    use std::os::fd::AsRawFd;
+    let dir = root.join(".rotator");
+    std::fs::create_dir_all(&dir).unwrap();
+    let lock = dir.join("lock");
+    std::fs::write(&lock, "").unwrap();
+    let holder = std::fs::File::open(&lock).unwrap();
+    // SAFETY: `holder` is an open descriptor for the life of this call.
+    let got = unsafe { libc::flock(holder.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    assert_eq!(got, 0, "the test holds the rotator's lock");
+    holder
+}
+
+/// Writes the auto-switch settings file under `root`, privately.
+fn settings(root: &Path, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let file = root.join(".auto-switch");
+    std::fs::write(&file, body).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+}
+
 #[test]
-fn a_block_stands_only_while_the_ledger_holds_it_before_its_end() {
+fn the_wait_is_taken_only_while_a_rotator_will_lift_the_block() {
     let now = crate::commands::profile::fsx::now();
+    // The step's own block stands in the ledger in every case below: what
+    // decides is the rotator's state, never that block.
     let (_tmp, root) = root_with(&[(login().as_str(), spend(now - 60, now + 2 * DAY))]);
-    assert!(super::stands(&root, &login()), "a standing block");
-    let other = ProfileName::parse("other-credits").unwrap();
-    assert!(!super::stands(&root, &other), "no block on another login");
-    let (_ended_tmp, ended) = root_with(&[(login().as_str(), spend(now - DAY, now - 60))]);
-    assert!(!super::stands(&ended, &login()), "a block past its end");
-    let ledger = RotateState::new(&root).ledger;
-    std::fs::write(&ledger, "not json").unwrap();
-    assert!(!super::stands(&root, &login()), "an unreadable ledger");
-    std::fs::remove_file(&ledger).unwrap();
-    assert!(!super::stands(&root, &login()), "no ledger");
+    settings(&root, "enabled=on\noverflow=team-credits:1\n");
+    assert!(!rotator_lifts(&root), "no rotator running");
+    let held = rotator_running(&root);
+    assert!(rotator_lifts(&root), "a running rotator");
+    settings(&root, "enabled=off\noverflow=team-credits:1\n");
+    assert!(!rotator_lifts(&root), "a rotator the settings leave idle");
+    settings(&root, "enabled=on\noverflow=team-credits:1\n");
+    std::fs::remove_file(RotateState::new(&root).ledger).unwrap();
+    assert!(!rotator_lifts(&root), "no rotate ledger yet");
+    drop(held);
 }

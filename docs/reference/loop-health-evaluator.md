@@ -803,7 +803,8 @@ runner sees the failure:
    capacity reading says whether the next login's organisation has credit;
    its retry runs on whatever login is live in `~/.claude`. One started by a
    spend limit on a credit login also ends on `block lifted`, when the
-   rotator lifts that login's block after a call on it is accepted
+   rotator lifts that login's block after a call on it is accepted, and on
+   `block ended`, when that block reaches its own end with no call accepted
    ([#3627](https://github.com/rysweet/amplihack-rs/issues/3627)). On a
    host where every step shares one `~/.claude` login, the wait usually ends
    on `login changed` within seconds, because the rotator has already

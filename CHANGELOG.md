@@ -22,14 +22,18 @@ Unreleased changes appear at the top under `[Unreleased]`.
 - A step's limit block is written for the login its attempt started on. A
   swap during the attempt no longer moves the block to the next login.
 - A step on `~/.claude` whose attempt started on a credit login and met a
-  spend limit waits for the login in `~/.claude` to change, or for an
-  accepted call to lift the block on that login, whatever reset the message
-  states. Its wait has no deadline and ends `login changed` or
-  `block lifted`. A step under an inherited profile that is a credit login
-  takes the same wait while the block its limit wrote stands, and only the
-  lift ends it, because the rotator never swaps that profile's folder. With
-  no block standing, as on a host with no rotator, it keeps the reset or
-  capacity wait a plan login takes.
+  spend limit waits for the login in `~/.claude` to change, or for the
+  block on that login to stop standing, whatever reset the message states.
+  Its wait has no deadline and ends `login changed`, `block lifted` (an
+  accepted call lifted the block) or `block ended` (the block reached its
+  own end with no call accepted, read at the rotator's next write). A step
+  under an inherited profile that is a credit login takes the same wait
+  while a rotator is running for the profile root and the settings file does
+  not turn rotation off, and only the block's end ends it, because the
+  rotator never swaps that profile's folder. With no rotator running, it
+  keeps the reset or capacity wait a plan login takes, even though its block
+  stands. A block handed to a busy rotator counts from the moment it is
+  handed on.
 - New rotate log line:
   `overflow: credit login <name> not entered this cycle; a call on it was declined`,
   with `answered with a spend limit` when the answer also wrote a block, or

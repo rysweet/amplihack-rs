@@ -248,8 +248,8 @@ and the record then stands until its `until`. See
 | Reset already behind the clock | capacity wait | a login with room, or a login change | none (`none`) |
 | A bare `429` that another login could take over | capacity wait | a login with room, or a login change | none (`none`) |
 | Spend limit stating no reset | login-change wait | the login in `~/.claude` changing | none (`none`) |
-| Spend limit met on a credit login by a step on `~/.claude`, whatever reset it states | login-change wait | the login in `~/.claude` changing, or an accepted call lifting the block on the credit login | none (`none`) |
-| Spend limit met by a step under an inherited profile that is a credit login, whatever reset it states, while the block on that login stands | login-change wait | an accepted call lifting the block on the credit login | none (`none`) |
+| Spend limit met on a credit login by a step on `~/.claude`, whatever reset it states | login-change wait | the login in `~/.claude` changing, or the block on the credit login no longer standing | none (`none`) |
+| Spend limit met by a step under an inherited profile that is a credit login, whatever reset it states, while a rotator is running for the profile root | login-change wait | the block on the credit login no longer standing | none (`none`) |
 | Credits (Codex) reaching the Claude supervisor | capacity wait | a login with room, or a login change | none (`none`) |
 
 Every wait also ends on a stop signal or the end of the step's session, which
@@ -267,27 +267,44 @@ the wait, because logins that answer calls can read 100%. The limit writes a
 block on the credit login, which keeps the rotator off it until a call on it
 is accepted. The rotator makes that call on each cycle while the block
 stands, and when it is accepted it lifts the block. The wait reads the block
-after each write to the rotate ledger, and it ends `block lifted` when the
-block it read standing has ended before its own end, so a step whose login
-stayed live runs again once that login answers calls. A block that runs out
-at its own end, the date in the message, ends no wait. On a host with no
-other login to move to and no accepted call, nothing ends the wait except
-`amplihack profile switch` or a stop signal: no timed bound is added, for the
-reason given in [A wait with no deadline](#a-wait-with-no-deadline). The step
-is attributed to the login it started on, so a credit login's limit never
-starts a wait keyed on a plan login moved in while the attempt ran.
+after each write to the rotate ledger, by the rule the rotator itself uses
+(a block stands until its end), and it ends when the block it read standing
+no longer stands:
+
+- `block lifted` when it stopped standing before its own end, so a step
+  whose login stayed live runs again once that login answers calls;
+- `block ended` when it reached its own end with no call on the login
+  accepted. The rotator calls a login only while its block stands, so it
+  makes no more calls for this one, and the wait does not outlive the block.
+  The rotator's next write to the ledger wakes the wait; no timer is set.
+
+A block the step handed to a busy rotator, because the rotator held the
+state lock, is the wait's baseline from the moment it is handed on, so a
+cycle that applies it and lifts it before the wait next reads still ends the
+wait. On a host with no other login to move to, no accepted call and a block
+that has not reached its end, nothing ends the wait except
+`amplihack profile switch` or a stop signal: no other timed bound is added,
+for the reason given in [A wait with no deadline](#a-wait-with-no-deadline).
+The step is attributed to the login it started on, so a credit login's limit
+never starts a wait keyed on a plan login moved in while the attempt ran.
 
 A step under an inherited profile that is a credit login takes the
 credit-login wait as well. It keeps its login whatever the rotator does,
 because the rotator swaps logins into `~/.claude` and no other directory, so
-for that step the lift of the block is the one end of the wait. It does not
+for that step the end of the block is the one end of the wait. It does not
 wait for the date in the message either. The wait also watches the rotate
-ledger, where the block is kept. Such a step takes the wait only while the
-block on its login stands in the rotate ledger. With none, as on a host with
-no rotator, nothing could lift a block, and a spend limit met there takes the
-plan-login rows above: a stated reset is waited for, held to the spend span,
-and a login with room ends the wait. A step under an explicit
-`CLAUDE_CONFIG_DIR` takes the plan-login rows too.
+ledger, where the block is kept. Such a step takes the wait only while a
+rotator will make the calls that lift the block, which is read from the
+rotator's own state and never from the block the step has just written: a
+rotator is running for the profile root, the settings file does not turn
+rotation off, and the rotate ledger exists. The step's own
+`AMPLIHACK_CLAUDE_AUTO_SWITCH` is not read for this, because it says whether
+the step moves to another profile, not whether the rotator runs its cycles.
+With no rotator running, or one the settings file leaves idle, nothing would
+lift the block, and a spend limit met there takes the plan-login rows above
+even though the step's block stands: a stated reset is waited for, held to
+the spend span, and a login with room ends the wait. A step under an
+explicit `CLAUDE_CONFIG_DIR` takes the plan-login rows too.
 
 A stated reset is held to its kind's window, as the limit record holds it:
 five hours for `session`, seven days for `weekly`, and the 62-day span for
@@ -442,13 +459,16 @@ amplihack: nothing records when this limit lifts, so this step waits with no dea
 | A reading shows another stored login with room (a step under an inherited profile with auto-switch on) | `login capacity` | the step runs again under that profile |
 | The login in the step's directory changes | `login changed` | the step runs again on the login now live |
 | The block on the credit login the step started on ends before its own end: the rotator lifted it after a call on the login was accepted, or a person ran `amplihack profile overflow clear` (a credit login's spend-limit wait only) | `block lifted` | the step runs again on the login now live, or under its inherited profile |
+| The block on the credit login the step started on reaches its own end with no call on the login accepted, read at the rotator's next write to the ledger (a credit login's spend-limit wait only) | `block ended` | the step runs again on the login now live, or under its inherited profile |
 | A stop signal | `signal` | the step ends |
 | The process that started the step exits | `session ended` | the step ends |
 
-A login-change wait takes only the last four: no capacity reading ends it
+A login-change wait takes only the last five: no capacity reading ends it
 ([Login-change wait](./profile-command.md#login-change-wait)). Of those,
-`block lifted` ends only a credit login's spend-limit wait. A login change
-in the same write as the lift names the end `login changed`.
+`block lifted` and `block ended` end only a credit login's spend-limit wait.
+A login change in the same write as the block's end names the end
+`login changed`. A retry after `block ended` does not claim the login takes
+calls again, because no call on it was accepted.
 
 One rotator write can both change the login and record room. Such a write
 ends the wait `rotator capacity`. Before a wait that reads capacity ends

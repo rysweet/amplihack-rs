@@ -898,21 +898,22 @@ fn attempts(
                 //
                 // Issue #3627: a step whose attempt started on a credit
                 // login takes the credit-login wait, in which a spend limit
-                // waits for the login to change, or for an accepted call to
-                // lift the block on it, and not for the date in its message.
-                // The rotator swaps no directory but `$HOME/.claude`, so a
-                // step under an inherited profile takes that wait only while
-                // the block on its login stands, which the rotator's call
-                // lifts; with none, as on a host with no rotator, nothing
-                // could end the wait, and the step keeps the plan-login
-                // wait (`credit_wait_can_end`). A plan login's limit, and an
-                // attempt whose login cannot be told, keep the plan-login
-                // wait too.
+                // waits for the login to change, or for the block on it to
+                // stop standing, and not for the date in its message. The
+                // rotator swaps no directory but `$HOME/.claude`, so a step
+                // under an inherited profile takes that wait only while a
+                // rotator will make the calls that lift the block, read from
+                // the rotator's own state and not from the block this step
+                // has just written; with none, as on a host with no running
+                // rotator, nothing could end the wait, and the step keeps
+                // the plan-login wait (`credit_wait_can_end`). A plan
+                // login's limit, and an attempt whose login cannot be told,
+                // keep the plan-login wait too.
                 credit_block = None;
                 if matches!(lim.block, Some((LimitKind::Spend, _)))
                     && let (Some(root), Some(Ok(login))) = (waiter.store_root(), &refused)
                     && rotate::step_block::started_on_credit_login(root, login)
-                    && waiter.credit_wait_can_end(login)
+                    && waiter.credit_wait_can_end()
                 {
                     credit_block = Some(login.clone());
                 }

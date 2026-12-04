@@ -1,8 +1,10 @@
 //! Issue #3627: a credit login's spend-limit wait, a login-change wait,
-//! also ends when the block on that login is lifted after a call on it is
-//! accepted (`WaitDeps::block_lifted`). Driven by `tests_wait.rs`'s `Fake`.
-//! What counts as a lift, read from the rotate ledger, is in
-//! `tests_credit_block.rs`.
+//! also ends when the block on that login no longer stands: lifted after a
+//! call on it is accepted, or ended at its own end with none accepted
+//! (`WaitDeps::block_ended`). Driven by `tests_wait.rs`'s `Fake`. What
+//! counts as each, read from the rotate ledger, is in
+//! `tests_credit_block.rs`, and a real rotate cycle drives it in
+//! `rotate/tests_issue_3627_cycle.rs`.
 //!
 //! Wired from `limit_wait/mod.rs` with `#[cfg(test)] mod tests_wait_lift;`.
 
@@ -45,11 +47,24 @@ fn a_login_change_in_the_same_write_names_the_end() {
     assert_eq!(f.elapsed(), 90);
 }
 
-/// With nothing lifted, the wait goes on: a block that still stands, or one
-/// that ran out at its own end, ends nothing (`tests_credit_block.rs`), and
-/// the wait has no deadline.
+/// The block reaches its own end with no call accepted, and the rotator's
+/// save drops it: the wait does not outlive it and ends at that write. The
+/// retry claims nothing, because no call on the login was accepted.
 #[test]
-fn a_wait_whose_block_is_not_lifted_goes_on() {
+fn a_block_that_ends_at_its_own_end_ends_the_wait_at_the_rotators_write() {
+    let mut f = Fake::new();
+    f.ended_from = Some(7_200);
+    f.parent_gone_from = Some(172_800);
+    assert_eq!(wait(&login_change_plan(), &mut f), End::BlockEnded);
+    assert_eq!(f.elapsed(), 7_200, "at the write, not later");
+    assert!(!End::BlockEnded.said_try_now());
+    assert_eq!(End::BlockEnded.as_str(), "block ended");
+}
+
+/// While the block stands the wait goes on: the rotator's writes that keep
+/// it end nothing, and the wait has no deadline.
+#[test]
+fn a_wait_whose_block_still_stands_goes_on() {
     let mut f = Fake::new();
     f.writes = vec![60, 3_600, 86_400];
     f.parent_gone_from = Some(172_800);

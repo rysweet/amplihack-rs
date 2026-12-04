@@ -107,7 +107,7 @@ use std::path::Path;
 /// the lock, handed to the rotator to apply. Wired from here rather than
 /// from `rotate/mod.rs`, which is at its 400-line budget.
 #[path = "step_handoff.rs"]
-pub(super) mod handoff;
+pub(in crate::commands::profile) mod handoff;
 
 /// Issue #3277: which login a `$HOME/.claude` step's limit was met on.
 #[path = "step_attribution.rs"]

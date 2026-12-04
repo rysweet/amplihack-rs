@@ -12,7 +12,7 @@
 //! Wired from `limit_wait/mod.rs` with `#[cfg(test)] mod tests_wait;`.
 
 use super::plan::{Bound, Plan, PlanKind};
-use super::wait::{End, WaitDeps, wait};
+use super::wait::{BlockEnd, End, WaitDeps, wait};
 
 /// 2026-10-18 08:00:00 -07:00.
 pub(super) const T0: i64 = 1_792_335_600;
@@ -69,6 +69,10 @@ pub(super) struct Fake {
     /// for reads as lifted (issue #3627): the rotator's write after a call
     /// on that login was accepted.
     pub(super) lifted_from: Option<i64>,
+    /// Virtual second from which that block reads as ended at its own end
+    /// (issue #3627): the rotator's save that dropped it with no call
+    /// accepted.
+    pub(super) ended_from: Option<i64>,
     /// The virtual second of each reading of that block.
     pub(super) lift_probes: Vec<i64>,
 }
@@ -94,6 +98,7 @@ impl Fake {
             change_probes: Vec::new(),
             writes: Vec::new(),
             lifted_from: None,
+            ended_from: None,
             lift_probes: Vec::new(),
         }
     }
@@ -113,6 +118,7 @@ impl Fake {
         at.extend(self.login_changed_from);
         at.extend(self.change_room_from);
         at.extend(self.lifted_from);
+        at.extend(self.ended_from);
         at.extend(self.writes.iter().copied());
         at
     }
@@ -201,9 +207,16 @@ impl WaitDeps for Fake {
         self.other_from.is_some_and(|t| self.elapsed() >= t)
     }
 
-    fn block_lifted(&mut self) -> bool {
+    fn block_ended(&mut self) -> Option<BlockEnd> {
         self.lift_probes.push(self.elapsed());
-        self.lifted_from.is_some_and(|t| self.elapsed() >= t)
+        let from = |at: Option<i64>| at.is_some_and(|t| self.elapsed() >= t);
+        if from(self.lifted_from) {
+            Some(BlockEnd::Lifted)
+        } else if from(self.ended_from) {
+            Some(BlockEnd::Ended)
+        } else {
+            None
+        }
     }
 
     fn log(&mut self, line: &str) {
