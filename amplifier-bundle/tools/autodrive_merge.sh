@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
 # autodrive_merge.sh: the auto-drive merge request, under GitHub's own
 # conditions only (#2575, #3129). docs/reference/autodrive-goal-loop.md.
 #
@@ -25,12 +26,10 @@
 #       or an error repeats.
 #
 #   autodrive_merge <pr> <expected_sha> [merge_method]
-#       Calls gh once for each, in order: PR state, title, body,
-#       mergeStateStatus and isCrossRepository (one read), `checks
-#       --required` (falling back to all checks only when gh reports that no
-#       required checks exist), the repository's allowed merge methods, the
-#       merge, then either the PR state after the merge or, after a refusal,
-#       the PR once more.
+#       Reads the PR, required checks, and the allowed merge methods. If gh
+#       reports no required checks, reads all checks at the reviewed SHA.
+#       Revalidates the PR head before requesting a merge, then reads the
+#       PR again to confirm the outcome, even if the merge call fails.
 #       No retries and no waits: a pending check ends this call with
 #       checks-not-green naming the pending checks, and the loop's agent
 #       chooses to wait. A PR with no checks reported at all goes on to
@@ -78,11 +77,85 @@ autodrive_merge_printable() {
   printf '%s' "$1" | LC_ALL=C tr -c '\040-\176' '?' | head -c "$2"
 }
 
-autodrive_merge() {
+_autodrive_merge_pr() {
+  local pr="$1" cache="$2"
+  gh_rest_get "repos/$GH_REST_REPO/pulls/$pr" "$cache" \
+    "type == \"object\" and .number == $pr and (.state | type == \"string\")" || {
+      local rc=$?
+      [ -z "${GH_READ_ERROR:-}" ] || printf '%s\n' "$GH_READ_ERROR" >&2
+      return "$rc"
+    }
+  jq -c '
+    def repo_name: (.full_name // "") | ascii_downcase;
+    {state:(if .merged == true then "MERGED" else (.state | ascii_upcase) end),
+     headRefOid:.head.sha, mergeStateStatus:((.mergeable_state // "unknown") | ascii_upcase),
+     isCrossRepository:((.head.repo | repo_name) as $head_repo
+       | $head_repo == "" or $head_repo != (.base.repo | repo_name))}
+    + with_entries(select(.key == "title" or .key == "body"))
+  ' "$GH_READ_BODY"
+}
+
+# A cancelled check run is failing, as in the workflow-run and expected-check
+# reads: it did not pass, so it does not let the merge through.
+# Only the fallback to all checks can use REST. GitHub answers which checks
+# are required in the context of the PR through the required-check query.
+_autodrive_merge_all_checks() {
+  local pr="$1" commit="repos/$GH_REST_REPO/commits/$2" cache="$3"
+  local rows="$GH_READ_DIR/merge-checks.jsonl" buckets out rc
+  gh_rest_pages "$commit/check-runs?filter=all" "$cache" '
+    (.check_runs | type == "array") and all(.check_runs[];
+      (.name | type == "string" and length > 0) and (.status | type == "string") and
+      (.conclusion | . == null or type == "string"))
+  ' '
+    .check_runs[] | {name, check_run:true, bucket:(
+      if .status != "completed" then "pending"
+      elif .conclusion | . == "failure" or . == "timed_out" or . == "action_required" or . == "cancelled" then "fail"
+      elif .conclusion | . == "success" or . == "skipped" or . == "neutral" then "settled"
+      else "pending" end)}
+  ' > "$rows" || return $?
+  gh_rest_pages "$commit/status" "$cache" '
+    (.statuses | type == "array") and all(.statuses[];
+      (.context | type == "string" and length > 0) and
+      (.state | . == "success" or . == "pending" or . == "failure" or . == "error" or . == "expected"))
+  ' '
+    .statuses[] | {name:.context, bucket:(
+      if .state == "success" then "settled"
+      elif .state == "failure" or .state == "error" then "fail"
+      else "pending" end)}
+  ' >> "$rows" || return $?
+  buckets="$(jq -rs '
+    if ([.[] | select(.check_run)] | group_by(.name) | any(.[]; (map(.bucket) | unique | length) > 1))
+       then "ambiguous"
+    elif any(.[]; .bucket == "fail") then "failed"
+    elif any(.[]; .bucket == "pending") then "pending"
+    else "settled" end
+  ' "$rows")" || return 1
+  case "$buckets" in
+    ambiguous)
+      # The PR rollup distinguishes identical names by workflow and event,
+      # which the check-run response does not include.
+      out="$(gh pr checks "$pr" 2>"$GH_READ_DIR/merge-checks.err")"; rc=$?
+      printf '%s' "$out"
+      if [ "$rc" -eq 1 ] && [ -z "$out" ] &&
+        grep -qF 'no checks reported' "$GH_READ_DIR/merge-checks.err"; then return 0; fi
+      return "$rc" ;;
+    failed) return 1 ;;
+    pending)
+      jq -r 'select(.bucket == "pending") | [.name, .bucket] | @tsv' "$rows" || return 1
+      return 8 ;;
+    settled) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+autodrive_merge() (
   local -x LC_ALL=C
-  local pr="${1:-}" sha="${2:-}" given="${3:-}" mm state rc vrc out errf json subject ms
+  local pr="${1:-}" sha="${2:-}" given="${3:-}" mm state rc vrc out errf json="" subject ms
   local method="" method_reason="" allow_merge="" allow_squash="" allow_rebase="" allows=""
-  local api_out api_rc api_err parsed shown
+  local api_rc api_err parsed shown lib tools slug cache="" scratch="${TMPDIR:-/tmp}"
+  # The shared reader consumes these dynamically scoped settings.
+  # shellcheck disable=SC2034
+  local GH_READ_DIR GH_READ_ONCE=true GH_GOAL_PID="" GH_REST_HOST="" GH_REST_REPO=""
   _autodrive_merge_emit() { # <result> <reason>
     jq -cn --arg r "$1" --argjson pr "$pr" --arg sha "$sha" --arg why "$2" \
       --arg mm "$method" --arg mmr "$method_reason" \
@@ -117,15 +190,37 @@ autodrive_merge() {
   fi
   # shellcheck source=autodrive_merge_message.sh
   . "$mm" || { echo "ERROR: autodrive_merge: cannot load autodrive_merge_message.sh (#2056)" >&2; return 2; }
+  tools="${mm%/*}"
+  for lib in autodrive_goal_lib.sh workflow_github_repo.sh workflow_gh_retry.sh; do
+    if [ ! -f "$tools/$lib" ] || [ -L "$tools/$lib" ]; then
+      printf 'ERROR: autodrive_merge: cannot load %s from the launch bundle\n' "$lib" >&2
+      return 2
+    fi
+    # shellcheck source=/dev/null
+    . "$tools/$lib" || return 2
+  done
+  umask 077
+  if goal_private_dir_ok "${AUTODRIVE_STATE_DIR:-}"; then
+    scratch="$AUTODRIVE_STATE_DIR"
+    cache="$(goal_ci_cache_dir "$scratch")" || cache=""
+  fi
+  GH_READ_DIR="$(mktemp -d "$scratch/merge-rest.XXXXXX")" || return 2
+  trap 'gh_goal_cancel; rm -rf -- "$GH_READ_DIR"' EXIT
+  trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 
-  # _autodrive_merge_at_head <gh pr view JSON>: true only when GitHub reads
+  # _autodrive_merge_at_head <PR JSON>: true only when GitHub reads
   # the PR MERGED and its head is the expected head (#2663).
   _autodrive_merge_at_head() {
     [ "$(printf '%s' "$1" | jq -r 'select(.state == "MERGED") | .headRefOid // empty | strings' 2>/dev/null)" = "$sha" ]
   }
 
-  json="$(gh pr view "$pr" --json state,title,body,mergeStateStatus,headRefOid,isCrossRepository)"; rc=$?
-  [ "$rc" -eq 79 ] && return 79
+  slug="$(goal_github_pr_repo "${AUTODRIVE_GUIDANCE_TARGET:-}" "$pr")" || slug=""
+  gh_rest_repo_context "$slug"; rc=$?
+  if [ "$rc" -eq 0 ]; then
+    local -x GH_REPO="$GH_REST_HOST/$GH_REST_REPO"
+    json="$(_autodrive_merge_pr "$pr" "$cache")"; rc=$?
+  fi
+  case "$rc" in 75|79) return "$rc" ;; esac
   state=""
   [ "$rc" -eq 0 ] && state="$(printf '%s' "$json" | jq -r '.state // empty' 2>/dev/null)"
   if [ "$rc" -eq 0 ] && _autodrive_merge_at_head "$json"; then
@@ -148,17 +243,13 @@ autodrive_merge() {
   # gh's "no checks" message is read from stderr only, and only when stdout
   # lists no checks: check names come from the PR's own workflows, so a
   # failing check named "no checks reported" must stay a failing check.
-  errf="$(mktemp)" || { _autodrive_merge_emit checks-not-green "the checks could not be read (no temporary file)"; return 3; }
+  errf="$GH_READ_DIR/required-checks.err"
   out="$(gh pr checks "$pr" --required 2>"$errf")"; rc=$?
-  [ "$rc" -eq 79 ] && { rm -f "$errf"; return 79; }
+  [ "$rc" -eq 79 ] && return 79
   if [ "$rc" -ne 0 ] && [ "$rc" -ne 8 ] && [ -z "$out" ] && grep -qF 'no required checks reported' "$errf"; then
-    out="$(gh pr checks "$pr" 2>"$errf")"; rc=$?
-    [ "$rc" -eq 79 ] && { rm -f "$errf"; return 79; }
-    if [ "$rc" -ne 0 ] && [ "$rc" -ne 8 ] && [ -z "$out" ] && grep -qF 'no checks reported' "$errf"; then
-      rc=0
-    fi
+    out="$(_autodrive_merge_all_checks "$pr" "$sha" "$cache")"; rc=$?
+    case "$rc" in 75|79) return "$rc" ;; esac
   fi
-  rm -f "$errf"
   case "$rc" in
     0) ;;
     8) _autodrive_merge_pending "$out"; return 3 ;;
@@ -197,26 +288,25 @@ autodrive_merge() {
   # before; when the read fails, its first line that is not blank, made
   # printable and cut at 200 bytes, follows the exit status in the reason, so
   # the hand-off says why (a 403, a missing scope), not only that it failed.
-  errf="$(mktemp)" || { _autodrive_merge_unsettled "the repository's allowed methods could not be read (no temporary file)"; return 4; }
-  api_out="$(gh api "repos/{owner}/{repo}" --jq '[.allow_merge_commit,.allow_squash_merge,.allow_rebase_merge]|@tsv' 2>"$errf")"; api_rc=$?
-  cat -- "$errf" >&2
-  api_err="$(awk 'NF { print; exit }' "$errf")"
-  rm -f -- "$errf"
-  [ "$api_rc" -eq 79 ] && return 79
+  gh_rest_get "repos/$GH_REST_REPO" "$cache" 'type == "object"'; api_rc=$?
+  case "$api_rc" in 75|79) return "$api_rc" ;; esac
   if [ "$api_rc" -ne 0 ]; then
+    api_err="${GH_READ_ERROR:-}"
+    if [ -s "$GH_READ_DIR/gh.err" ]; then
+      printf '%s\n' "$api_err" >&2
+      awk 'NF { printf "%s", $0; exit }' "$GH_READ_DIR/gh.err" > "$GH_READ_DIR/merge-settings.err"
+      api_err="$(gh_sanitize_stderr "$GH_READ_DIR/merge-settings.err")"
+    elif [ "$GH_READ_STATUS" = 200 ] || [ "$GH_READ_STATUS" = 304 ]; then
+      printf '%s\n' "$api_err" >&2
+    else
+      api_err=""
+    fi
     shown="$(autodrive_merge_printable "$api_err" 200)"
     _autodrive_merge_unsettled "the repository's allowed methods could not be read (gh exit ${api_rc}${shown:+: ${shown}})"
     return 4
   fi
-  # One line of exactly three true/false fields, or nothing: a reading that is
-  # anything else is unsettled, never guessed at.
-  parsed="$(printf '%s' "$api_out" | awk -F '\t' '
-    NR > 1 { bad = 1 }
-    NR == 1 && NF == 3 \
-      && ($1 == "true" || $1 == "false") \
-      && ($2 == "true" || $2 == "false") \
-      && ($3 == "true" || $3 == "false") { ok = 1; m = $1; s = $2; r = $3 }
-    END { if (ok && !bad) printf "%s %s %s", m, s, r }')"
+  parsed="$(jq -r '[.allow_merge_commit, .allow_squash_merge, .allow_rebase_merge]
+    | select(all(.[]; type == "boolean")) | @tsv' "$GH_READ_BODY")"
   if [ -z "$parsed" ]; then
     _autodrive_merge_unsettled "the repository's allowed methods did not read as three true or false values"
     return 4
@@ -247,6 +337,15 @@ autodrive_merge() {
     method_reason="no merge method was given to the run, so '${method}' was taken: the first of squash, a merge commit and rebase that this repository allows (${allows})"
   fi
 
+  # Even an unchanged PR needs a request here. A 304 confirms the paired
+  # response, and --match-head-commit protects the gap after the GET.
+  json="$(_autodrive_merge_pr "$pr" "$cache")"; rc=$?
+  case "$rc" in 75|79) return "$rc" ;; esac
+  if [ "$rc" -ne 0 ] || ! jq -e --arg head "$sha" '.headRefOid == $head' <<< "$json" >/dev/null; then
+    _autodrive_merge_emit refused "the PR did not read at the expected head immediately before the merge"
+    return 4
+  fi
+
   # The flag is a literal of this file, chosen by the method settled above. A
   # merge commit takes the same cut message as a squash (#2056); a rebase
   # writes no commit of its own, so it takes neither and is piped no body.
@@ -262,8 +361,8 @@ autodrive_merge() {
     # non-zero; merged at the expected head is merged, whatever the base now
     # reads (#2663). Otherwise it is refused, with the merge state GitHub
     # reads as information for the loop's agent.
-    json="$(gh pr view "$pr" --json state,headRefOid,mergeStateStatus)"; vrc=$?
-    [ "$vrc" -eq 79 ] && return 79
+    json="$(_autodrive_merge_pr "$pr" "$cache")"; vrc=$?
+    case "$vrc" in 75|79) return "$vrc" ;; esac
     ms=""
     if [ "$vrc" -eq 0 ]; then
       if _autodrive_merge_at_head "$json"; then
@@ -276,8 +375,8 @@ autodrive_merge() {
     return 4
   fi
 
-  json="$(gh pr view "$pr" --json state,headRefOid)"; rc=$?
-  [ "$rc" -eq 79 ] && return 79
+  json="$(_autodrive_merge_pr "$pr" "$cache")"; rc=$?
+  case "$rc" in 75|79) return "$rc" ;; esac
   if [ "$rc" -ne 0 ] || ! _autodrive_merge_at_head "$json"; then
     state="$(printf '%s' "$json" | jq -r '.state // empty | strings' 2>/dev/null)"
     _autodrive_merge_emit refused "the merge request returned but the PR does not read MERGED at the expected head (state '${state:-unreadable}')"
@@ -285,4 +384,4 @@ autodrive_merge() {
   fi
   _autodrive_merge_emit merged "merged at the expected head; report cut from the merge body: ${MERGE_REPORT_CUT:-no}"
   return 0
-}
+)

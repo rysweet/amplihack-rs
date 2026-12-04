@@ -84,6 +84,8 @@ set -u
 _BUILD_LIB_HOME="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)" || return 2
 # shellcheck source=autodrive_goal_lib.sh
 . "$_BUILD_LIB_HOME/autodrive_goal_lib.sh" || { echo "ERROR: autodrive_goal_lib.sh is missing beside autodrive_build_lib.sh" >&2; return 2; }
+# shellcheck source=workflow_gh_retry.sh
+. "$_BUILD_LIB_HOME/workflow_gh_retry.sh" || return 2
 export GIT_PAGER=cat GH_PAGER=cat PAGER=cat GIT_TERMINAL_PROMPT=0
 
 build_turn_dir() {
@@ -134,6 +136,58 @@ build_repo_slug() {
     BUILD_REPO_MISMATCH=true
   fi
   export GH_REPO="$BUILD_REPO"
+}
+
+# Keep the response files under the caller's scratch folder or run state.
+# Final, publish and report can also run outside a turn. A read makes one
+# attempt unless the caller sets BUILD_READ_ONCE=false, as the reading does,
+# to wait for a rate-limit reset as its earlier gh reads did.
+build_rest_read() (
+  local reader="$1" endpoint="repos/$BUILD_REPO_NAME$2" cache="" rc GH_REST_HOST=github.com
+  local GH_READ_ONCE="${BUILD_READ_ONCE:-true}" GH_READ_DIR scratch="${S:-}" state="${STATE:-}"
+  shift 2
+  if [ "$BUILD_REPO" != "$BUILD_REPO_NAME" ]; then GH_REST_HOST="${BUILD_REPO%%/*}"; fi
+  if [ -d "$state" ] && [ ! -L "$state" ] && [ -O "$state" ]; then
+    scratch="${scratch:-$state}"
+    cache="$(goal_ci_cache_dir "$state")" || cache=""
+  fi
+  GH_READ_DIR="$(mktemp -d "${scratch:-${TMPDIR:-/tmp}}/build-rest.XXXXXX")" || return 1
+  trap 'gh_goal_cancel; rm -rf -- "$GH_READ_DIR"' EXIT
+  "$reader" "$endpoint" "$cache" "$@"; rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf '%s\n' "${GH_READ_ERROR:-unreadable response}" >&2
+    return "$rc"
+  fi
+  if [ "$reader" = gh_rest_get ]; then cat "$GH_READ_BODY"; fi
+)
+
+build_pr_view() {
+  local raw
+  goal_is_pr "$1" || return 1
+  raw="$(build_rest_read gh_rest_get "/pulls/$1" ".number == $1 and (.state == \"open\" or .state == \"closed\")")" || return $?
+  jq -c '
+    def repo_name: (.full_name // "") | ascii_downcase;
+    (if has("body") then {body:(if .body == null then "" else .body end)} else {} end) +
+    {number, url:.html_url, title,
+     state:(if .merged == true then "MERGED" else (.state | ascii_upcase) end),
+     isDraft:.draft, headRefName:.head.ref, headRefOid:.head.sha, baseRefName:.base.ref,
+     isCrossRepository:((.head.repo | repo_name) as $head_repo
+       | $head_repo == "" or $head_repo != (.base.repo | repo_name)),
+     author:{login:.user.login}}
+  ' <<< "$raw"
+}
+
+build_default_branch() {
+  local raw
+  raw="$(build_rest_read gh_rest_get "" '(.default_branch | type == "string" and length > 0)')" || return $?
+  jq -r '.default_branch' <<< "$raw"
+}
+
+build_branch_protected() {
+  local encoded raw
+  encoded="$(jq -rn --arg branch "$1" '$branch | @uri')" || return 1
+  raw="$(build_rest_read gh_rest_get "/branches/$encoded" '(.protected | type == "boolean")')" || return $?
+  jq -r '.protected' <<< "$raw"
 }
 
 build_ws_field() {
@@ -226,10 +280,10 @@ build_follow_worktree() {
   if ! build_repo_slug "$launch" || [ "$BUILD_REPO_MISMATCH" = true ]; then
     BUILD_FOLLOW_WHY="the worktree's repository could not be verified"; return 0
   fi
-  build_follow_read gh repo view --json defaultBranchRef --jq .defaultBranchRef.name; rc=$?
+  build_follow_read build_default_branch; rc=$?
   def="$BUILD_FOLLOW_REPLY"
   if [ "$rc" -ne 0 ] || ! build_valid_branch "$def"; then
-    BUILD_FOLLOW_WHY="the default branch could not be read (gh repo view exit ${rc}: ${BUILD_FOLLOW_ERROR})"; return 0
+    BUILD_FOLLOW_WHY="the default branch could not be read (REST exit ${rc}: ${BUILD_FOLLOW_ERROR})"; return 0
   fi
   if [ "$effective" = "$def" ] || [ "$effective" = "${RECIPE_VAR_base_branch:-}" ] || [ "$effective" = "$ID_BASE" ]; then
     BUILD_FOLLOW_WHY="${effective} is the base or default branch"; return 0
@@ -240,8 +294,7 @@ build_follow_worktree() {
     BUILD_FOLLOW_WHY="origin could not be asked for ${effective} (git ls-remote exit ${rc}: ${BUILD_FOLLOW_ERROR})"; return 0
   fi
   if [ -n "$remote" ]; then
-    encoded="$(printf '%s' "$effective" | jq -sRr @uri)"
-    build_follow_read gh api "repos/${BUILD_REPO_NAME}/branches/${encoded}" --jq .protected; rc=$?
+    build_follow_read build_branch_protected "$effective"; rc=$?
     prot="$BUILD_FOLLOW_REPLY"
     case "$rc:$prot" in
       0:false) ;;
@@ -251,14 +304,14 @@ build_follow_worktree() {
   fi
   # A fork PR with the same branch name must not hide an older same-repository
   # merge. Read every page before deciding that no matching merge exists.
-  build_follow_read gh api "repos/${BUILD_REPO_NAME}/pulls" --method GET \
-    -f state=closed -f "head=${BUILD_REPO_NAME%%/*}:$effective" -f per_page=100 --paginate --slurp; rc=$?
+  encoded="$(jq -rn --arg head "${BUILD_REPO_NAME%%/*}:$effective" '$head | @uri')"
+  build_follow_read build_rest_read gh_rest_pages "/pulls?state=closed&head=$encoded" 'type == "array"' '.'; rc=$?
   merged="$BUILD_FOLLOW_REPLY"
-  if [ "$rc" -ne 0 ] || ! printf '%s' "$merged" | jq -e 'type == "array" and all(.[]; type == "array")' >/dev/null 2>&1; then
+  if [ "$rc" -ne 0 ]; then
     BUILD_FOLLOW_WHY="merged pull requests for ${effective} could not be read (gh api exit ${rc}: ${BUILD_FOLLOW_ERROR})"; return 0
   fi
-  if printf '%s' "$merged" | jq -e --arg b "$effective" --arg repo "$BUILD_REPO_NAME" \
-      'any(.[][]; .head.ref == $b and .merged_at != null and ((.head.repo.full_name // "" | ascii_downcase) == ($repo | ascii_downcase)))' >/dev/null; then
+  if jq -es --arg b "$effective" --arg repo "$BUILD_REPO_NAME" \
+      'any(.[][]; .head.ref == $b and .merged_at != null and ((.head.repo.full_name // "" | ascii_downcase) == ($repo | ascii_downcase)))' <<< "$merged" >/dev/null; then
     BUILD_FOLLOW_WHY="${effective} has a merged pull request"; return 0
   fi
   if [ -z "${STATE:-}" ]; then BUILD_FOLLOW_WHY="no state folder is available to record ${effective}"; return 0; fi
@@ -398,13 +451,16 @@ build_worktree_check() {
 }
 
 # build_own_pr: the run's own pull request, from the state (pr.json), then the
-# run branch (one `gh pr list --head`), then the context pr_number. A list that
-# fails is unknown, never "none": PR_LIST_FAILED tells a creator not to create.
-# The reading can supply gh_goal_read to handle rate-limit declines.
+# run branch (the open pull requests, read through gh_rest_pages with
+# If-None-Match and kept in the run's ci-rest cache), then the context
+# pr_number. Every open pull request is listed and matched on its head branch
+# name, so a pull request from another repository on a branch of the same name
+# is still seen (CROSS_PR). A list that fails is unknown, never "none":
+# PR_LIST_FAILED tells a creator not to create. The reading sets
+# BUILD_READ_ONCE=false to wait for a rate-limit reset.
 OWN_PR=""; OWN_HOW="none"; STATE_PR=""; BRANCH_PR=""; CROSS_PR=""; PR_LIST_FAILED=false; PR_LIST_ERR=""; BUILD_CANDIDATES='[]'
 build_own_pr() {
   local rec="${STATE:-}/pr.json" n out rc err base
-  local -a args
   OWN_PR=""; OWN_HOW="none"; STATE_PR=""; BRANCH_PR=""; CROSS_PR=""; PR_LIST_FAILED=false; PR_LIST_ERR=""; BUILD_CANDIDATES='[]'
   if [ -n "${STATE:-}" ] && goal_json_file "$rec" 65536; then
     n="$(jq -r '.number // empty | tostring' "$rec")"
@@ -412,19 +468,19 @@ build_own_pr() {
   fi
   if [ -n "${BUILD_BRANCH:-}" ]; then
     err="$(mktemp "${S:-${STATE:-${TMPDIR:-/tmp}}}/build-pr-list.XXXXXX")" || err=/dev/null
-    args=(pr list --head "$BUILD_BRANCH" --state open --limit 20
-      --json 'number,url,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,title,body,createdAt')
-    if [ "$#" -gt 0 ]; then
-      "$@" "${args[@]}"; rc=$?
-      if [ "$rc" -eq 0 ]; then out="$(<"$GH_READ_BODY")"
-      else printf '%s\n' "$GH_READ_ERROR" >"$err"; fi
-    else
-      out="$(gh "${args[@]}" 2>"$err")"; rc=$?
-    fi
+    # The same fields gh pr list --json gave, from the REST pull request.
+    out="$(build_rest_read gh_rest_pages "/pulls?state=open" 'type == "array"' '.[]' 2>"$err")"; rc=$?
     case "$rc" in 79|75) [ "$err" = /dev/null ] || rm -f -- "$err"; return "$rc" ;; esac
+    [ "$rc" -ne 0 ] || out="$(printf '%s' "$out" | jq -sc '
+      def repo_name: (.full_name // "") | ascii_downcase;
+      map(objects | {number, url:.html_url, state:((.state // "") | ascii_upcase), isDraft:.draft,
+        headRefName:.head.ref, headRefOid:.head.sha, baseRefName:.base.ref,
+        isCrossRepository:((.head.repo | repo_name) as $head_repo
+          | $head_repo == "" or $head_repo != (.base.repo | repo_name)),
+        title, body, createdAt:.created_at})' 2>>"$err")" || rc=1
     if [ "$rc" -ne 0 ] || ! printf '%s' "$out" | jq -e 'type == "array"' >/dev/null 2>&1; then
       PR_LIST_FAILED=true
-      PR_LIST_ERR="gh pr list --head failed (exit ${rc}): $(build_redact_tail < "$err")"
+      PR_LIST_ERR="the open pull requests could not be read (gh api exit ${rc}): $(build_redact_tail < "$err")"
     else
       base="${RECIPE_VAR_base_branch:-${ID_BASE:-}}"
       BUILD_CANDIDATES="$(printf '%s' "$out" | jq -c --arg b "$BUILD_BRANCH" '[.[] | objects | select(.headRefName == $b)
@@ -451,10 +507,10 @@ build_verify_pr() {
   local n="$1" branch="$2" need_open="$3" err rc state head cross
   VERIFY_CLASS=failed; VERIFY_WHY=""; VERIFY_JSON=""
   err="$(mktemp "${S:-${STATE:-${TMPDIR:-/tmp}}}/build-pr-view.XXXXXX")" || err=/dev/null
-  VERIFY_JSON="$(gh pr view "$n" --json number,url,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,author 2>"$err")"; rc=$?
+  VERIFY_JSON="$(build_pr_view "$n" 2>"$err")"; rc=$?
   case "$rc" in 79|75) [ "$err" = /dev/null ] || rm -f -- "$err"; return "$rc" ;; esac
   if [ "$rc" -ne 0 ] || ! printf '%s' "$VERIFY_JSON" | jq -e 'type == "object"' >/dev/null 2>&1; then
-    VERIFY_WHY="pull request #${n} could not be read (gh pr view exit ${rc}: $(build_redact_tail < "$err"))"
+    VERIFY_WHY="pull request #${n} could not be read (REST exit ${rc}: $(build_redact_tail < "$err"))"
     VERIFY_JSON=""; [ "$err" = /dev/null ] || rm -f -- "$err"; return 0
   fi
   [ "$err" = /dev/null ] || rm -f -- "$err"

@@ -180,21 +180,13 @@ fn the_build_reading_retries_the_initial_pr_list_at_its_secondary_limit_deadline
         &s.w.bin.join("gh"),
         r#"#!/bin/bash
 case "$*" in
-  'pr list --head '*)
+  'api --include '*'repos/o/r/pulls?state=open&'*)
     if [ ! -e "$GH_STATE/declined" ]; then
       printf '%s\n' "$*" >> "$GH_STATE/calls.log"
       touch "$GH_STATE/declined"
-      if [ "${GH_DEBUG:-}" = api ]; then
-        cat >&2 <<'TRACE'
-* Request to https://api.github.com/graphql
-< HTTP/2.0 403 Forbidden
-< Retry-After: 17
-< X-Ratelimit-Remaining: 10
-
-* Request took 1ms
-TRACE
-      fi
-      echo 'HTTP 403: secondary rate limit (https://api.github.com/graphql)' >&2
+      printf 'HTTP/2.0 403 Forbidden\r\nRetry-After: 17\r\nX-Ratelimit-Remaining: 10\r\n\r\n'
+      echo '{"message":"You have exceeded a secondary rate limit"}'
+      echo 'HTTP 403: secondary rate limit (https://api.github.com/repos/o/r/pulls)' >&2
       exit 1
     fi ;;
   'api rate_limit')
@@ -223,16 +215,12 @@ exec fixture-gh "$@"
     assert_eq!(reading["prs"]["error"], Value::Null, "{reading}");
     assert_eq!(reading["prs"]["cross_repository_on_branch"], 7);
     let calls = s.w.calls();
-    assert!(calls[0].starts_with("pr list --head "));
+    let list =
+        |c: &String| c.starts_with("api --include ") && c.contains("repos/o/r/pulls?state=open&");
+    assert!(list(&calls[0]), "{calls:?}");
     assert_eq!(calls[1], "api rate_limit");
     assert_eq!(calls[2], calls[0]);
-    assert_eq!(
-        calls
-            .iter()
-            .filter(|c| c.starts_with("pr list --head "))
-            .count(),
-        2
-    );
+    assert_eq!(calls.iter().filter(|c| list(c)).count(), 2, "{calls:?}");
     let sleeps = fs::read_to_string(s.w.gh.join("sleeps")).unwrap();
     let delay: u32 = sleeps.trim_end().parse().unwrap();
     assert!((13..=17).contains(&delay), "{delay}");
@@ -461,18 +449,53 @@ fn mark_ready_on_the_runs_own_open_pr_marks_it_and_reads_back_the_draft_flag() {
     let s = setup();
     git(&s.w.repo, &["checkout", "-q", "-b", "feat/x"]);
     let pr = json!({"number": 7, "url": "https://github.com/o/r/pull/7", "state": "OPEN",
-        "headRefName": "feat/x", "baseRefName": "main", "isCrossRepository": false, "isDraft": false});
+        "headRefName": "feat/x", "baseRefName": "main", "isCrossRepository": false, "isDraft": true});
     s.w.prs(&json!([pr.clone()]));
     s.w.pr_view(&pr);
+    s.w.flag("ready-changes-draft");
     decide(&s.turn, &json!({"action": "mark-ready", "args": {}}));
-    cmd(&s, &["act", "mark-ready", s.turn.to_str().unwrap()])
-        .env("RECIPE_VAR_existing_branch", "feat/x")
-        .output()
-        .unwrap();
-    assert!(s.w.gh.join("ready-called").exists(), "{:?}", s.w.calls());
-    assert!(
-        ["marked-ready", "already-ready"].contains(&result(&s.turn)["outcome"].as_str().unwrap())
+    for outcome in ["marked-ready", "already-ready"] {
+        let out = cmd(&s, &["act", "mark-ready", s.turn.to_str().unwrap()])
+            .env("RECIPE_VAR_existing_branch", "feat/x")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", text(&out));
+        assert_eq!(result(&s.turn)["outcome"], outcome);
+    }
+    let calls: Vec<String> =
+        s.w.calls()
+            .into_iter()
+            .filter(|c| c.ends_with("repos/o/r/pulls/7") || c == "pr ready 7")
+            .collect();
+    assert_eq!(calls.len(), 6, "{calls:?}");
+    assert!(!calls[0].contains("If-None-Match"));
+    for call in [&calls[2], &calls[3], &calls[5]] {
+        assert!(call.contains("If-None-Match"), "{calls:?}");
+    }
+    assert_eq!(calls[1], "pr ready 7");
+    assert_eq!(calls[4], "pr ready 7");
+    let responses = fs::read_to_string(s.w.gh.join("responses.log")).unwrap();
+    assert_eq!(
+        responses.lines().collect::<Vec<_>>(),
+        [
+            "200 repos/o/r/pulls?state=open&per_page=100&page=1",
+            "200 repos/o/r/pulls/7",
+            "200 repos/o/r/pulls/7",
+            "304 repos/o/r/pulls?state=open&per_page=100&page=1",
+            "304 repos/o/r/pulls/7",
+            "304 repos/o/r/pulls/7",
+        ]
     );
+    // The second action's list of open pull requests (build_own_pr) asked
+    // with the first answer's ETag.
+    let lists: Vec<String> =
+        s.w.calls()
+            .into_iter()
+            .filter(|c| c.ends_with("repos/o/r/pulls?state=open&per_page=100&page=1"))
+            .collect();
+    assert_eq!(lists.len(), 2, "{lists:?}");
+    assert!(!lists[0].contains("If-None-Match"), "{lists:?}");
+    assert!(lists[1].contains("If-None-Match"), "{lists:?}");
 }
 
 #[test]

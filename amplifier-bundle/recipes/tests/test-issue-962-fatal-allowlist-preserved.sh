@@ -55,14 +55,15 @@ extract_step_command() {
 ENFORCE="$(extract_step_command "${RECIPES}/workflow-tdd.yaml" "step-08c-enforce-verdict")"
 ENFORCE_COMMAND="$ENFORCE"
 ENFORCE_HELPER="$REPO_ROOT/amplifier-bundle/tools/workflow_enforce_verdict.sh"
-if [[ -f "$ENFORCE_HELPER" ]] \
-   && printf '%s\n' "$ENFORCE_COMMAND" | grep -qxF '  CONTEXT_HELPER="$AMPLIHACK_HOME/amplifier-bundle/tools/workflow_context.sh"' \
-   && printf '%s\n' "$ENFORCE_COMMAND" | grep -qxF '. "$CONTEXT_HELPER"' \
-   && printf '%s\n' "$ENFORCE_COMMAND" | grep -qxF '. "$(dirname "$CONTEXT_HELPER")/workflow_enforce_verdict.sh"'; then
-    pass linkage "enforcer sources the exact fixed sibling of selected context helper"
-else fail linkage "canonical enforcer sourcing relationship is broken"; fi
+# The sourcing relationship (the context helper selected from the bundle root,
+# AMPLIHACK_BUNDLE_ROOT else AMPLIHACK_HOME, then workflow_enforce_verdict.sh
+# from that helper's own directory) is checked by running the step: see the
+# linkage-* scenarios below.
+if [[ -f "$ENFORCE_HELPER" ]]; then
+    pass linkage "canonical enforcer helper exists: workflow_enforce_verdict.sh"
+else fail linkage "canonical enforcer helper is missing: $ENFORCE_HELPER"; fi
 ENFORCE="$ENFORCE_COMMAND
-$(cat "$ENFORCE_HELPER")"
+$(cat "$ENFORCE_HELPER" 2>/dev/null || true)"
 if printf '%s\n' "${ENFORCE}" | grep -qF 'HOLLOW_SUCCESS' \
    && printf '%s\n' "${ENFORCE}" | grep -qE 'exit[[:space:]]+1'; then
     pass "FATAL:step-08c" "enforce-verdict keeps HOLLOW_SUCCESS -> exit 1"
@@ -136,7 +137,8 @@ done
 # Real canonical enforcer controls: HOLLOW_SUCCESS must reach fatal dispatch.
 RUNTIME="$(mktemp -d "${TMPDIR:-${RUNNER_TEMP:-/tmp}}/enforce-verdict.XXXXXX")"
 trap 'rm -rf "$RUNTIME"' EXIT
-mkdir -p "$RUNTIME/bin" "$RUNTIME/home" "$RUNTIME/empty" "$RUNTIME/context-only/amplifier-bundle/tools"
+mkdir -p "$RUNTIME/bin" "$RUNTIME/home" "$RUNTIME/empty" "$RUNTIME/context-only/amplifier-bundle/tools" \
+    "$RUNTIME/bundle/amplifier-bundle/tools"
 if [[ -n "${AMPLIHACK_BIN:-}" ]]; then TOOL="$AMPLIHACK_BIN"; else
     # The caller's RUSTC_WRAPPER, as test-bug-834-doc-review-non-fatal.sh builds it, so
     # that this finds that build current rather than rebuilding with another wrapper.
@@ -147,8 +149,19 @@ fi
 ln -s "$(cd "$(dirname "$TOOL")" && pwd)/$(basename "$TOOL")" "$RUNTIME/bin/amplihack"
 for tool in bash jq dirname grep tr; do ln -s "$(command -v "$tool")" "$RUNTIME/bin/$tool"; done
 cp "$REPO_ROOT/amplifier-bundle/tools/workflow_context.sh" "$RUNTIME/context-only/amplifier-bundle/tools/"
-for scenario in hollow verified insufficient unknown absent malformed hostile sentinel noop missing-context missing-helper; do
-    impl='Implemented concrete artifact'; noop=false; framework="$REPO_ROOT"
+cp "$REPO_ROOT/amplifier-bundle/tools/workflow_context.sh" "$ENFORCE_HELPER" "$RUNTIME/bundle/amplifier-bundle/tools/"
+# The linkage-* scenarios run the step where only the root under test has the
+# helpers: the working directory, REPO_PATH and HOME have none, so a pass shows
+# which root the step selected and that both helpers came from it.
+#   linkage-bundle-root   AMPLIHACK_BUNDLE_ROOT is selected over AMPLIHACK_HOME.
+#   linkage-home          AMPLIHACK_HOME is selected when no bundle root is set.
+#   linkage-bundle-only   a set bundle root without the helper is not replaced
+#                         by AMPLIHACK_HOME or REPO_PATH.
+#   linkage-sibling       workflow_enforce_verdict.sh comes from the directory of
+#                         the selected context helper, not from REPO_PATH.
+for scenario in hollow verified insufficient unknown absent malformed hostile sentinel noop missing-context missing-helper \
+                linkage-bundle-root linkage-home linkage-bundle-only linkage-sibling; do
+    impl='Implemented concrete artifact'; noop=false; framework="$REPO_ROOT"; bundle_root=''; repo_path="$REPO_ROOT"
     verdict='{"verdict":"HOLLOW_SUCCESS"}'; expected=0; diagnostic=WARN
     case "$scenario" in
         hollow) expected=1; diagnostic='rejected step-08-implement with HOLLOW_SUCCESS' ;;
@@ -169,10 +182,23 @@ HOSTILE
         noop) noop=true; diagnostic='ALLOW_NO_OP=true' ;;
         missing-context) framework="$RUNTIME/empty"; expected=2; diagnostic='workflow_context.sh not found' ;;
         missing-helper) framework="$RUNTIME/context-only"; expected=1; diagnostic=workflow_enforce_verdict.sh ;;
+        linkage-bundle-root)
+            bundle_root="$RUNTIME/bundle"; framework="$RUNTIME/empty"; repo_path="$RUNTIME/empty"
+            expected=1; diagnostic='rejected step-08-implement with HOLLOW_SUCCESS' ;;
+        linkage-home)
+            framework="$RUNTIME/bundle"; repo_path="$RUNTIME/empty"
+            expected=1; diagnostic='rejected step-08-implement with HOLLOW_SUCCESS' ;;
+        linkage-bundle-only)
+            bundle_root="$RUNTIME/empty"; expected=2; diagnostic='workflow_context.sh not found' ;;
+        linkage-sibling)
+            bundle_root="$RUNTIME/context-only"; verdict='{"verdict":"WORK_VERIFIED"}'
+            expected=1; diagnostic=workflow_enforce_verdict.sh ;;
     esac
+    root_env=("AMPLIHACK_HOME=$framework" "REPO_PATH=$repo_path")
+    if [[ -n "$bundle_root" ]]; then root_env+=("AMPLIHACK_BUNDLE_ROOT=$bundle_root"); fi
     set +e
     (cd "$RUNTIME" && env -i PATH="$RUNTIME/bin" HOME="$RUNTIME/home" TMPDIR="$RUNTIME" \
-        AMPLIHACK_HOME="$framework" REPO_PATH="$REPO_ROOT" \
+        "${root_env[@]}" \
         IMPLEMENTATION="$impl" ALLOW_NO_OP="$noop" VERDICT_JSON="$verdict" \
         bash -c "$ENFORCE_COMMAND") >"$RUNTIME/$scenario.out" 2>"$RUNTIME/$scenario.err"
     child_exit=$?

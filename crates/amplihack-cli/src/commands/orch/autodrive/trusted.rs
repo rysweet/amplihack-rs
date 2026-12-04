@@ -219,6 +219,15 @@ impl LaunchBundle {
                         step["context"]["autodrive_invocation_file"] =
                             auth_path.to_string_lossy().to_string().into();
                         step["context"]["autodrive_authorization"] = invocation.clone().into();
+                        // The build returns its context, including its appended
+                        // no-merge task directive. The merge loop uses the task
+                        // captured by the drive before any child ran instead.
+                        // Flags already come from the authorization above.
+                        if name == "auto-drive-to-merge"
+                            && step["recipe"].as_str() == Some("autodrive-goal-loop")
+                        {
+                            step["context"]["task_description"] = "{{autodrive_task_input}}".into();
+                        }
                     }
                 }
             }
@@ -396,9 +405,14 @@ impl std::error::Error for BundleAssetError {}
 pub fn pin_bundle(home: &Path) -> Result<PathBuf> {
     use crate::commands::install::release_layout;
     let link = home.join("amplifier-bundle");
-    if fs::symlink_metadata(&link)?.file_type().is_symlink() {
+    let published_link = fs::symlink_metadata(&link)?.file_type().is_symlink();
+    // Resolve once and check that exact source. Publication can change while
+    // we inspect it; checking the link and then resolving it again would
+    // allow the copy to use a different, unchecked bundle.
+    let pinned = fs::canonicalize(&link).context("cannot resolve trusted auto-drive bundle")?;
+    if published_link {
         let releases = release_layout::releases_dir(home);
-        let release = release_layout::release_root_of(&releases, &link)
+        let release = release_layout::release_root_of(&releases, &pinned)
             .context("trusted bundle links outside releases")?;
         ensure!(
             release.join(release_layout::COMPLETE_MARKER).is_file(),
@@ -408,7 +422,25 @@ pub fn pin_bundle(home: &Path) -> Result<PathBuf> {
             trusted_directory(path)?;
         }
     }
-    let pinned = fs::canonicalize(link).context("cannot resolve trusted auto-drive bundle")?;
+    // An inherited bundle selection already resolved the published link.
+    // Keep the installed release checks when the caller supplies that release
+    // directly, rather than treating it as an unrelated real bundle folder.
+    if let Some(release) = pinned.parent()
+        && let Some(releases) = release.parent()
+        && releases.file_name().is_some_and(|name| name == "releases")
+    {
+        ensure!(
+            release_layout::release_root_of(releases, &pinned).as_deref() == Some(release),
+            "trusted bundle links outside releases"
+        );
+        ensure!(
+            release.join(release_layout::COMPLETE_MARKER).is_file(),
+            "trusted bundle release is incomplete"
+        );
+        for path in [releases, release] {
+            trusted_directory(path)?;
+        }
+    }
     trusted_directory(&pinned)?;
     Ok(pinned)
 }

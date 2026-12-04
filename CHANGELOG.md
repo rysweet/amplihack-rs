@@ -5,6 +5,41 @@ Unreleased changes appear at the top under `[Unreleased]`.
 
 ---
 
+## [Unreleased] Stale profile usage readings
+
+### Changed
+
+- Each profile row of `profile usage --json` and `--summary-json` has a
+  boolean `stale` field. It is `true` when the reading as measured is below
+  the rotator's highest reading for the window. Existing fields keep their
+  names and meanings. The text, bar and table outputs are unchanged.
+- Recording a stale reading leaves the stored model windows unchanged. This
+  includes the rotator's Claude fallback after an HTTP 429 response from the
+  usage endpoint.
+
+---
+
+## [Unreleased] Ordinary recipe bundle selection
+
+### Changed
+
+- An ordinary recipe invocation exports `AMPLIHACK_BUNDLE_ROOT` before
+  loading its entry recipe. This absolute, canonical directory contains
+  `amplifier-bundle`. Recipe discovery, nested and detached invocations,
+  asset resolution and workflow helpers use the selected bundle through a
+  later installation. `AMPLIHACK_HOME` and configured runtime-state
+  locations retain their existing meaning. Trusted asset checks and active
+  release cleanup protection remain in effect. See the
+  [bundle selection contract](docs/reference/recipe-executor-environment.md#bundle-selection).
+- The selection comes from the recipe directories and then from the runtime
+  home that the runner sets for its steps. A binary built in a source checkout
+  selects that checkout's bundle only when the working directory is inside it
+  or the runtime home is that checkout.
+- The guarantee applies to runs started with this implementation. Installing
+  it does not change a run already executing an earlier release.
+
+---
+
 ## [Unreleased] Recipe agent steps keep their tier's model
 
 ### Changed

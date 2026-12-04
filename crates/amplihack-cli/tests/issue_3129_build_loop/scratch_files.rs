@@ -111,7 +111,7 @@ fn the_reading_keeps_gh_error_text_inside_the_state_folder() {
         .unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
     // The lookup by branch (build_own_pr), then the claim check on #463.
-    assert_nothing_outside(&s, &["pr list --head feat/x", "pr list --repo o/r"]);
+    assert_nothing_outside(&s, &["repos/o/r/pulls?state=open&", "pr list --repo o/r"]);
 }
 
 #[test]
@@ -132,13 +132,13 @@ fn open_pr_keeps_gh_error_text_and_the_read_back_inside_the_state_folder() {
         serde_json::from_str(&fs::read_to_string(s.turn.join("result.json")).unwrap()).unwrap();
     assert_eq!(r["outcome"], "already-open", "{r}");
     assert_eq!(r["text"]["result"], "same", "the text was read back: {r}");
-    // build_own_pr, build_verify_pr, then pr_text_apply's read-back.
+    // build_own_pr, then the numbered PR verification and text read-back.
     assert_nothing_outside(
         &s,
         &[
-            "pr list --head feat/x",
-            "pr view 7 --json number",
-            "pr view 7 --json title",
+            "repos/o/r/pulls?state=open&",
+            "repos/o/r/pulls/7",
+            "If-None-Match:",
         ],
     );
 }
@@ -157,8 +157,8 @@ fn publish_keeps_gh_error_text_inside_the_state_folder() {
     assert_nothing_outside(
         &s,
         &[
-            "pr list --head feat/x",
-            "pr view 7 --json number",
+            "repos/o/r/pulls?state=open&",
+            "repos/o/r/pulls/7",
             "pr comment 7",
         ],
     );

@@ -34,17 +34,17 @@ steps:
 
       # Canonical 5-tier helper ladder (#829/#840/#962). Lifecycle logic lives in
       # tools/ so this recipe stays < 400 lines; a missing helper is a no-op, except pr_number's and base_branch's.
-      SWEEP_HELPER="${AMPLIHACK_HOME:-${REPO_PATH:-$(pwd)}}/amplifier-bundle/tools/workflow_worktree_sweep.sh"
-      [ -f "$SWEEP_HELPER" ] || SWEEP_HELPER="${REPO_PATH:-$(pwd)}/amplifier-bundle/tools/workflow_worktree_sweep.sh"
-      [ -f "$SWEEP_HELPER" ] || SWEEP_HELPER="$(pwd)/amplifier-bundle/tools/workflow_worktree_sweep.sh"
-      [ -f "$SWEEP_HELPER" ] || SWEEP_HELPER="${HOME:-/root}/.copilot/amplifier-bundle/tools/workflow_worktree_sweep.sh"
-      [ -f "$SWEEP_HELPER" ] || SWEEP_HELPER="${HOME:-/root}/.amplihack/amplifier-bundle/tools/workflow_worktree_sweep.sh"
+      SWEEP_HELPER="${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-${REPO_PATH:-$(pwd)}}}/amplifier-bundle/tools/workflow_worktree_sweep.sh"
+      [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$SWEEP_HELPER" ] || SWEEP_HELPER="${REPO_PATH:-$(pwd)}/amplifier-bundle/tools/workflow_worktree_sweep.sh"
+      [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$SWEEP_HELPER" ] || SWEEP_HELPER="$(pwd)/amplifier-bundle/tools/workflow_worktree_sweep.sh"
+      [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$SWEEP_HELPER" ] || SWEEP_HELPER="${HOME:-/root}/.copilot/amplifier-bundle/tools/workflow_worktree_sweep.sh"
+      [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$SWEEP_HELPER" ] || SWEEP_HELPER="${HOME:-/root}/.amplihack/amplifier-bundle/tools/workflow_worktree_sweep.sh"
       TOOLS_DIR="$(dirname "$SWEEP_HELPER")"
       # An AMPLIHACK_HOME older than a checkout's recipe lacks newer helpers, so when that tier is
       # incomplete and the checkout holds every helper in STEP_TOOLS, use the checkout's (#1808).
       STEP_TOOLS="workflow_worktree_root.sh workflow_branch_name.sh workflow_pr_branch.sh workflow_caller_branch_alias.sh workflow_alias_reuse.sh workflow_worktree_deconflict.sh workflow_fetch_origin.sh amplihack_run_owned.sh workflow_runtime_root.sh workflow_delivery_inputs.sh workflow_worktree_lock.sh"
       tools_complete() { local t; for t in $STEP_TOOLS; do [ -f "$1/$t" ] || return 1; done; }
-      tools_complete "$TOOLS_DIR" || ! tools_complete "$REPO_PATH/amplifier-bundle/tools" || TOOLS_DIR="$REPO_PATH/amplifier-bundle/tools"
+      [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || tools_complete "$TOOLS_DIR" || ! tools_complete "$REPO_PATH/amplifier-bundle/tools" || TOOLS_DIR="$REPO_PATH/amplifier-bundle/tools"
       [ -z "${AMPLIHACK_WORKTREE_LOCK_FILE:-}" ] || { . "$TOOLS_DIR/workflow_worktree_lock.sh" && worktree_lock_acquire; } || exit 1  # #3507: a shared lock for a host's cleanup, held until this step ends
       # Worktree anchoring (#1134): nested recipe RUNNERS are legitimate, and a
       # nested run's cwd is normally a LINKED worktree (`.git` is a FILE pointing at
@@ -308,7 +308,7 @@ steps:
       # --- Deconfliction (#829/#840, #1565, #3592): a NEW free name if BRANCH_NAME is held by a
       # FOREIGN worktree, holds work (dirty, or ahead of BASE_REF), or would be created while origin has it; else unchanged.
       DECONFLICT_HELPER="$TOOLS_DIR/workflow_worktree_deconflict.sh"
-      [ -f "$DECONFLICT_HELPER" ] || DECONFLICT_HELPER="${REPO_PATH:-$(pwd)}/amplifier-bundle/tools/workflow_worktree_deconflict.sh"
+      [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$DECONFLICT_HELPER" ] || DECONFLICT_HELPER="${REPO_PATH:-$(pwd)}/amplifier-bundle/tools/workflow_worktree_deconflict.sh"
       if [ -f "$DECONFLICT_HELPER" ]; then
         # Fail loud on non-zero exit (retries exhausted / misconfig / old helper without
         # --base); never reuse a conflicting name (#200 S1/S2). V1: validate the output.

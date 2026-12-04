@@ -227,6 +227,7 @@ steps:
 
       Address ALL required changes (panel consensus).
       Consider optional improvements (evaluate cost/benefit).
+      Before preparing the commit message, read the target repository's applicable agent instructions and contributing guide. Write a summary and any additional content those rules require to `$(git --no-pager rev-parse --path-format=absolute --git-path consensus-feedback-commit-message)`, run in this worktree, replacing any earlier message. Keep it outside the committed paths. consensus-pr-feedback step12-push-updates commits with this file and then removes it, so a message is never reused. If the file is missing or blank, it commits under a fallback message that names the step and reports that it did so; that message may not meet the repository's rules.
 
       Provide updated implementation and summary of changes.
     output: "refined_implementation"

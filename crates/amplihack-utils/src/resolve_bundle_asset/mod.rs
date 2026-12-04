@@ -81,6 +81,10 @@ pub fn safe_join(base: &Path, relative: &str) -> Option<PathBuf> {
 pub fn resolve_asset(relative_path: &str) -> Result<PathBuf> {
     validate_relative_path(relative_path)?;
 
+    if let Some(root) = crate::bundle_selection::selected_root()? {
+        return resolve_selected_asset(&root, &[relative_path]);
+    }
+
     for base in search_bases() {
         if let Some(candidate) = safe_join(&base, relative_path)
             && candidate.exists()
@@ -91,6 +95,22 @@ pub fn resolve_asset(relative_path: &str) -> Result<PathBuf> {
 
     bail!(
         "Bundle asset not found: {relative_path}\nSet AMPLIHACK_HOME to your amplihack installation root."
+    )
+}
+
+/// Resolve only inside the selected bundle. A missing or escaping path never
+/// falls back to the published installation or the source checkout.
+pub(crate) fn resolve_selected_asset(root: &Path, relative_paths: &[&str]) -> Result<PathBuf> {
+    for relative in relative_paths {
+        if let Some(candidate) = safe_join(root, relative)
+            && candidate.exists()
+        {
+            return Ok(candidate);
+        }
+    }
+    bail!(
+        "Bundle asset not found in {}: {relative_paths:?}",
+        root.display()
     )
 }
 
@@ -136,6 +156,10 @@ pub fn resolve_named_asset(name: &str) -> Result<PathBuf> {
                 named_asset_names_csv()
             )
         })?;
+
+    if let Some(root) = crate::bundle_selection::selected_root()? {
+        return resolve_selected_asset(&root, rel_paths);
+    }
 
     for base in named_asset_search_bases() {
         for rel_path in rel_paths {

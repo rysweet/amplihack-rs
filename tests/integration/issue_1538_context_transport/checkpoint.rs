@@ -24,10 +24,7 @@ fn canonical_native_ordinary_target_checkpoint_commits_staged_changes() {
                 "1"
             })
         );
-        assert_eq!(
-            r.subject.trim(),
-            "wip: checkpoint after implementation (steps 7-8)"
-        );
+        assert_eq!(r.subject.trim(), "Preserve the fixture change");
     }
 }
 

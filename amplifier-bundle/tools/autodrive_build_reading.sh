@@ -44,8 +44,6 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)" || exit 2
 # shellcheck source=autodrive_build_lib.sh
 . "$HERE/autodrive_build_lib.sh" || exit 2
-# shellcheck source=workflow_gh_retry.sh
-. "$HERE/workflow_gh_retry.sh" || exit 2
 TD="${1:-}"
 build_turn_dir "$TD" || exit 2
 STATE="${AUTODRIVE_STATE_DIR:-}"; STATE="${STATE%/}"
@@ -77,6 +75,9 @@ put() { # put <section> <json object or empty> <error>
 
 # --- identity: the repository, the run branch and its worktree ----------------
 REPO_ERR=""; build_repo_slug "$LAUNCH" || REPO_ERR="$BUILD_REPO_ERR"
+cache="$(goal_ci_cache_dir "${STATE:-${TD%/turns/*}}")" || cache=""
+build_host=github.com
+if [ "$BUILD_REPO" != "$BUILD_REPO_NAME" ]; then build_host="${BUILD_REPO%%/*}"; fi
 build_run_branch || :
 build_identity_load || :
 BRANCH="$BUILD_BRANCH"
@@ -146,7 +147,7 @@ if [ -z "$BRANCH" ]; then PRS_ERR="the run branch is not known, so no pull reque
 elif [ -n "$REPO_ERR" ]; then PRS_ERR="$REPO_ERR"; fi
 OWN_PR=""; OWN_HOW=none
 if [ -z "$REPO_ERR" ]; then
-  build_own_pr gh_goal_read graphql trace; rc=$?; passup "$rc"
+  BUILD_READ_ONCE=false build_own_pr; rc=$?; passup "$rc"
   [ "$PR_LIST_FAILED" = false ] || PRS_ERR="$PR_LIST_ERR"
 fi
 # Cache only: an own pull request found by branch is recorded for `final`.
@@ -199,12 +200,15 @@ else
       STRICT=null; SWHY=""
       if [ -n "$BUILD_REPO_NAME" ]; then
         base_path="$(jq -nr --arg ref "$BASE_NAME" '$ref | @uri')"
-        gh_goal_read core true api --include "repos/${BUILD_REPO_NAME}/rules/branches/${base_path}"; rc=$?; passup "$rc"
-        if [ "$rc" -eq 0 ] && jq -e 'type == "array"' "$GH_READ_BODY" >/dev/null 2>&1; then
+        GH_REST_HOST="$build_host" gh_rest_get "repos/$BUILD_REPO_NAME/rules/branches/$base_path" \
+          "$cache" 'type == "array"'; rc=$?; passup "$rc"
+        if [ "$rc" -eq 0 ]; then
           if jq -e 'any(.[]; .type == "required_status_checks" and .parameters.strict_required_status_checks_policy == true)' "$GH_READ_BODY" >/dev/null; then STRICT=true; else STRICT=false; fi
         else SWHY="rules endpoint: ${GH_READ_ERROR:-unreadable response}"; fi
         if [ "$STRICT" != true ]; then
-          gh_goal_read core true api --include "repos/${BUILD_REPO_NAME}/branches/${base_path}/protection/required_status_checks"; rc=$?; passup "$rc"
+          # The before-PR reading treats a protection 404 as unreadable.
+          GH_REST_HOST="$build_host" gh_rest_get "repos/$BUILD_REPO_NAME/branches/$base_path/protection/required_status_checks" \
+            "$cache" 'type == "object"' build-base; rc=$?; passup "$rc"
           prot=""
           [ "$rc" -ne 0 ] || prot="$(jq -r '.strict | booleans' "$GH_READ_BODY" 2>/dev/null)"
           case "$prot" in true|false) STRICT="$prot" ;; *) SWHY="${SWHY:+$SWHY; }classic protection: ${GH_READ_ERROR:-unreadable response}" ;; esac
@@ -300,9 +304,11 @@ TJ=""; TE=""
 if [ -f "$STATE/pr-text/title" ] && [ -f "$STATE/pr-text/body" ]; then
   EQ=null
   if [ -n "$OWN_PR" ]; then
-    gh_goal_read graphql trace pr view "$OWN_PR" --json title,body; rc=$?; passup "$rc"
-    if [ "$rc" -eq 0 ] && jq -e '(.title | type) == "string" and (.body | type) == "string"' "$GH_READ_BODY" >/dev/null 2>&1; then
-      jq -j .title "$GH_READ_BODY" > "$S/lt"; jq -j .body "$GH_READ_BODY" > "$S/lb"
+    GH_REST_HOST="$build_host" gh_rest_get "repos/$BUILD_REPO_NAME/pulls/$OWN_PR" "$cache" \
+      '(.title | type == "string") and has("body") and (.body | . == null or type == "string")'
+    rc=$?; passup "$rc"
+    if [ "$rc" -eq 0 ]; then
+      jq -j .title "$GH_READ_BODY" > "$S/lt"; jq -j '.body // ""' "$GH_READ_BODY" > "$S/lb"
       # shellcheck source=workflow_pr_text.sh
       if . "$HERE/workflow_pr_text.sh" && pr_text_same "$STATE/pr-text/title" "$STATE/pr-text/body" "$S/lt" "$S/lb"; then EQ=true; else EQ=false; fi
     else TE="the live text could not be read: ${GH_READ_ERROR:-unreadable response}"; fi

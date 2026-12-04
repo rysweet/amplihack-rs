@@ -5,6 +5,7 @@ Complete reference for the environment variables, prerequisite checks, and conte
 ## Contents
 
 - [Recipe runner subprocess launch](#recipe-runner-subprocess-launch)
+- [Bundle selection](#bundle-selection)
 - [Recipe context environment export](#recipe-context-environment-export)
 - [Shell step environment injection](#shell-step-environment-injection)
 - [Agent step context augmentation](#agent-step-context-augmentation)
@@ -26,7 +27,8 @@ non-interactive nested execution before the runner receives any recipe context.
 | `AMPLIHACK_RECIPE_RUN_ID` | Generated UUID | Stable correlation identity for this `amplihack recipe run` invocation |
 | `CLAUDECODE` | *(removed)* | Explicitly unset so nested agents do not detect a parent Claude Code session |
 | `AMPLIHACK_AGENT_BINARY` | Active launcher binary | Propagates the current runtime selection, such as `copilot`, `claude`, `codex`, or `amplifier` |
-| `AMPLIHACK_HOME` | Resolved framework home | Gives the runner access to installed recipes, hooks, skills, and agents |
+| `AMPLIHACK_HOME` | Resolved framework home | Preserves the existing runtime-state location and supplies bundle discovery when no bundle selection is set |
+| `AMPLIHACK_BUNDLE_ROOT` | Selected bundle root | Selects read-only helpers, recipes and assets independently of mutable runtime state |
 | `AMPLIHACK_ASSET_RESOLVER` | Resolved native resolver path, when available | Lets nested tools resolve bundled assets without hardcoded paths |
 | `AMPLIHACK_GRAPH_DB_PATH` | Project-local graph DB path | Keeps launched hooks and memory/code-graph features on the same project store |
 | `PAGER` / pager-related defaults | Pager-safe values | Prevents child commands from blocking on interactive pagers |
@@ -34,7 +36,56 @@ non-interactive nested execution before the runner receives any recipe context.
 This contract applies to the runner subprocess itself. Shell and agent steps
 inside the recipe receive the additional step-level variables described below.
 
-### Example
+## Bundle selection
+
+The outer `amplihack recipe run` invocation selects its framework bundle
+before loading the entry recipe. The selected bundle is the first bundle with
+a `recipes` folder in the existing recipe directories, or else in the runtime
+home that the runner sets as `AMPLIHACK_HOME` for its steps. The location of
+the `amplihack` executable does not affect the selection. A binary built in a
+source checkout selects that checkout's bundle only when the working directory
+is inside it or the runtime home is that checkout. The invocation resolves the
+published bundle link once. It exports `AMPLIHACK_BUNDLE_ROOT` as the
+absolute, canonical directory containing `amplifier-bundle`. The bundle
+directory itself must also be canonical, with no unresolved symbolic links.
+An explicit custom entry recipe keeps its own path and does not change the
+framework bundle selection. Bare entry names try the selected framework first,
+then the existing user and project recipe directories. This custom entry lookup
+does not add other installations to the runner's subrecipe search.
+
+Nested command invocations preserve an inherited selection. The runner passes
+it to shell steps, agent processes and subrecipes. A detached launch saves the
+selection in its launch specification before starting the child. A separate
+invocation without an inherited selection discovers the published bundle at
+its own start.
+
+Recipe discovery, subrecipe search, bundle asset resolution and bundled
+workflow helper commands read the selected directory throughout execution.
+A missing selected recipe, helper or asset fails through the existing error
+path. It does not trigger discovery of a replacement installation. Custom
+entry recipes can still resolve their own sibling subrecipes.
+
+`AMPLIHACK_HOME` retains its existing meaning and configuration rules. Run
+records, guidance and waiting records use their configured runtime locations.
+The bundle selection does not redirect those writes. Existing cleanup
+protection retains a selected installed release while a process uses it,
+including when that process uses an executable outside the release.
+
+Selection grants no trust. Trusted asset operations retain their ownership,
+permission, release confinement, completion-marker and required-asset checks.
+Nested auto-drive launches validate and copy the inherited selection into their
+private bundle. The staging-helper pin is derived from the effective selected
+bundle, including that private copy, and overrides an older inherited helper
+pin. Push-failure recovery searches only the selected bundle when one is set.
+The retention guarantee covers a change to the published bundle link; it does
+not cover manual edits to an installed release or selection during a later
+`recipe resume` session.
+
+Runs started with bundle selection retain their starting release through a
+later installation. Installing this implementation does not add that
+guarantee to a run already executing an earlier version.
+
+## Subprocess launch example
 
 ```bash
 # Parent has Claude Code session state and no explicit non-interactive flag.

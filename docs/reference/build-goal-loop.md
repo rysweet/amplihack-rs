@@ -201,9 +201,12 @@ excerpts at 2,000 bytes).
 In order:
 
 1. the number recorded in `pr.json` for the current run branch;
-2. `gh pr list --head <run branch> --state open` against the run's repository
-   (same-repository pull requests only; the one whose base matches the context
-   first, then the lowest number);
+2. the run's repository's open pull requests whose head branch is the run
+   branch, read from `repos/<owner>/<repo>/pulls?state=open` with
+   `If-None-Match` and kept in the run's `ci-rest` folder (same-repository
+   pull requests only; the one whose base matches the context first, then the
+   lowest number). An open pull request from another repository on a branch of
+   the same name is reported as `cross_repository_on_branch`;
 3. the context `pr_number`.
 
 The recorded worktree path is the stable reference for a build. Each reading

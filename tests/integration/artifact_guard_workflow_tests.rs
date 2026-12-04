@@ -1056,7 +1056,7 @@ fn checkpoint_and_review_recheck_after_staging() {
     let scoped_add = shell_command_offset(command, SCOPED_TDD_ADD)
         .expect("TDD checkpoint must stage only captured paths");
     let commit = command
-        .find("commit_with_pre_commit_guard -m")
+        .find("commit_with_pre_commit_guard -F")
         .expect("TDD checkpoint must invoke the guarded commit helper");
     assert!(
         scoped_add < commit

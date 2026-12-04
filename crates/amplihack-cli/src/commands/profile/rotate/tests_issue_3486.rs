@@ -14,14 +14,14 @@ use super::cycle::Ctx;
 use super::measure::{self, probe_reading::NoDeadline};
 use super::{TuneFlags, settings};
 use crate::commands::profile::auto_switch::kit::{ReadingSource, State, USAGE};
-use crate::commands::profile::auto_switch::{self, Observation, ObservedWindow, Taken};
+use crate::commands::profile::auto_switch::{self, Observation, Taken};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::probe_limits::ProbeMode;
 use crate::commands::profile::store::ProfileStore;
 use crate::commands::profile::tests_fake_http::{FakeHttp, Reply};
 use crate::commands::profile::usage_cmd::{ENV_CREDENTIAL_VARS, Probe, RowReader};
 use crate::commands::profile::usage_direct::{USAGE_PATH, reason};
-use crate::commands::profile::usage_parse::{UsageReport, UsageState};
+use crate::commands::profile::usage_parse::{UsageReport, UsageState, UsageWindow};
 use crate::commands::profile::usage_source::{ClaudeGate, LazyBinary, Source, SourceEnv};
 use crate::test_support::{EnvGuard, env_lock};
 use serde_json::json;
@@ -168,16 +168,22 @@ fn issue_3486_a_read_is_stored_at_its_time_never_later_than_the_recording() {
     let _env = EnvGuard::unset(ENV_CREDENTIAL_VARS);
     let s = setup();
     let now = chrono::Utc::now().timestamp();
-    let window = |pct| ObservedWindow {
+    let window = |label: &str, pct| UsageWindow {
+        label: label.into(),
         used_percentage: pct,
         resets_at: Some(now + 3600),
+        resets_text: None,
+        observed_at: None,
     };
     let o = Observation {
         profile: NAME.into(),
         account: NAME.into(),
-        session: Some(window(10.0)),
-        week: Some(window(20.0)),
-        week_models: vec![("Fable".into(), window(30.0))],
+        report: UsageReport {
+            session: Some(window("session", 10.0)),
+            week_all: Some(window("all models", 20.0)),
+            week_models: vec![window("Fable", 30.0)],
+            ..UsageReport::empty(UsageState::Ok)
+        },
     };
     let load = || s.state.try_load_usage().unwrap().accounts[NAME].clone();
 
@@ -215,16 +221,21 @@ fn issue_3486_direct_keeps_version_1_and_an_unknown_source_rejects_the_whole_fil
     let s = setup();
     let root = s.ctx.store.root();
     let now = chrono::Utc::now().timestamp();
-    let window = |pct| ObservedWindow {
+    let window = |label: &str, pct| UsageWindow {
+        label: label.into(),
         used_percentage: pct,
         resets_at: Some(now + 3600),
+        resets_text: None,
+        observed_at: None,
     };
     let observation = |name: &str| Observation {
         profile: name.into(),
         account: name.into(),
-        session: Some(window(10.0)),
-        week: Some(window(20.0)),
-        week_models: Vec::new(),
+        report: UsageReport {
+            session: Some(window("session", 10.0)),
+            week_all: Some(window("all models", 20.0)),
+            ..UsageReport::empty(UsageState::Ok)
+        },
     };
     let (spare, other) = (observation(NAME), observation("other"));
     let direct = Taken {

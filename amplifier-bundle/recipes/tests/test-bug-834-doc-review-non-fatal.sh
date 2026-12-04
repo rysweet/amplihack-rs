@@ -99,7 +99,7 @@ CHECKPOINT_COMMAND="$(printf '%s\n' "$CHECKPOINT_BLOCK" | awk '
 ')"
 CHECKPOINT_HELPER="$REPO_ROOT/amplifier-bundle/tools/workflow_doc_review_checkpoint.sh"
 if [[ -f "$CHECKPOINT_HELPER" ]] \
-   && printf '%s\n' "$CHECKPOINT_COMMAND" | grep -qxF '  CONTEXT_HELPER="$AMPLIHACK_HOME/amplifier-bundle/tools/workflow_context.sh"' \
+   && printf '%s\n' "$CHECKPOINT_COMMAND" | grep -qxF '  CONTEXT_HELPER="${AMPLIHACK_BUNDLE_ROOT:-$AMPLIHACK_HOME}/amplifier-bundle/tools/workflow_context.sh"' \
    && printf '%s\n' "$CHECKPOINT_COMMAND" | grep -qxF 'DOC_CHECKPOINT_HELPER="$(dirname "$CONTEXT_HELPER")/workflow_doc_review_checkpoint.sh"' \
    && printf '%s\n' "$CHECKPOINT_COMMAND" | grep -qxF '  . "$DOC_CHECKPOINT_HELPER"'; then
     pass linkage "canonical command sources the fixed sibling of selected context helper"

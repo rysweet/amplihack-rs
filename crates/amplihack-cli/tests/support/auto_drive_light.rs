@@ -292,6 +292,16 @@ emit() { if [ -n "$jqf" ]; then printf '%s' "$1" | jq -r "$jqf"; else printf '%s
 login="${FAKE_GH_LOGIN:-me}"
 case "$1 ${2:-}" in
   "api user") emit "{\"login\":\"$login\"}" ;;
+  "api --include")
+    case "${!#}" in
+      'repos/{owner}/{repo}')
+        printf 'HTTP/2 200 OK\r\n\r\n{"html_url":"https://github.com/o/r"}\n' ;;
+      repos/o/r/pulls/7)
+        printf 'HTTP/2 200 OK\r\n\r\n'
+        jq -cn --arg head "${FAKE_GH_HEAD:-}" '{number:7, state:"open",
+          head:{sha:$head, ref:"quick/demo", repo:{full_name:"o/r"}}, base:{repo:{full_name:"o/r"}}}' ;;
+      *) exit 1 ;;
+    esac ;;
   "repo view") emit '{"nameWithOwner":"o/r","url":"https://github.com/o/r","owner":{"login":"o"},"name":"r"}' ;;
   "pr view") emit "{\"number\":7,\"url\":\"https://github.com/o/r/pull/7\",\"isCrossRepository\":false,\"headRefOid\":\"${FAKE_GH_HEAD:-}\",\"headRefName\":\"quick/demo\",\"baseRefName\":\"${FAKE_GH_BASE_NAME:-main}\",\"baseRefOid\":\"${FAKE_GH_BASE_OID:-}\",\"state\":\"OPEN\",\"headRepository\":{\"name\":\"r\"},\"headRepositoryOwner\":{\"login\":\"o\"}}" ;;
   "label list") emit "${FAKE_GH_LABELS:-[]}" ;;
