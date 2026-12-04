@@ -19,6 +19,27 @@ Unreleased changes appear at the top under `[Unreleased]`.
 
 ---
 
+## [Unreleased] Ordinary recipe bundle selection
+
+### Changed
+
+- An ordinary recipe invocation exports `AMPLIHACK_BUNDLE_ROOT` before
+  loading its entry recipe. This absolute, canonical directory contains
+  `amplifier-bundle`. Recipe discovery, nested and detached invocations,
+  asset resolution and workflow helpers use the selected bundle through a
+  later installation. `AMPLIHACK_HOME` and configured runtime-state
+  locations retain their existing meaning. Trusted asset checks and active
+  release cleanup protection remain in effect. See the
+  [bundle selection contract](docs/reference/recipe-executor-environment.md#bundle-selection).
+- The selection comes from the recipe directories and then from the runtime
+  home that the runner sets for its steps. A binary built in a source checkout
+  selects that checkout's bundle only when the working directory is inside it
+  or the runtime home is that checkout.
+- The guarantee applies to runs started with this implementation. Installing
+  it does not change a run already executing an earlier release.
+
+---
+
 ## [Unreleased] Recipe agent steps keep their tier's model
 
 ### Changed

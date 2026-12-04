@@ -1237,6 +1237,35 @@ fn the_scan_finds_a_child_with_an_open_fd_in_a_release() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn bundle_selection_retains_a_release_with_an_unrelated_executable() {
+    let fx = Fixture::new();
+    let selected = fs::canonicalize(fx.release("0.9.40")).unwrap();
+    let unused = fx.release("0.9.41");
+    // The executable, working directory and open file are outside both
+    // releases. Only the inherited read-only selection refers to this release.
+    let child = Holder::spawn(
+        &fx.home,
+        Path::new("/dev/null"),
+        &[
+            ("HOME", fx.home.to_str().unwrap()),
+            ("AMPLIHACK_BUNDLE_ROOT", selected.to_str().unwrap()),
+        ],
+    );
+    let pid = child.pid();
+    let report = cleanup_unused_with(&fx.amp, &[], |c| scan_pids(c, &[pid])).unwrap();
+    assert_eq!(report.kept_in_use, vec![(selected.clone(), vec![pid])]);
+    assert_eq!(report.removed, vec![unused.clone()]);
+    assert!(selected.join("amplifier-bundle/recipes/r.yaml").is_file());
+    assert!(!unused.exists());
+
+    drop(child);
+    let report = cleanup_unused_with(&fx.amp, &[], |c| scan_pids(c, &[pid])).unwrap();
+    assert_eq!(report.removed, vec![selected.clone()]);
+    assert!(!selected.exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn in_use_scan_never_returns_env_values() {
     let fx = Fixture::new();
     let r0 = fx.release("0.9.40");

@@ -68,6 +68,35 @@ fn pin_uses_a_real_bundle_dir_as_given() {
 }
 
 #[test]
+fn canonical_release_selection_preserves_trust_checks_after_publication_changes() {
+    let (_tmp, home, release) = linked_home();
+    let selected = fs::canonicalize(&release).unwrap();
+    let expected = selected.join("amplifier-bundle");
+    let next = home.join("releases/1.0.1");
+    write_bundle(&next.join("amplifier-bundle"));
+    fs::write(next.join(".complete"), "").unwrap();
+    fs::remove_file(home.join("amplifier-bundle")).unwrap();
+    symlink(next.join("amplifier-bundle"), home.join("amplifier-bundle")).unwrap();
+
+    assert_eq!(pin_bundle(&selected).unwrap(), expected);
+    fs::remove_file(selected.join(".complete")).unwrap();
+    assert!(pin_bundle(&selected).is_err());
+    fs::write(selected.join(".complete"), "").unwrap();
+
+    for path in [
+        &selected,
+        &selected.join("amplifier-bundle"),
+        &home.join("releases"),
+    ] {
+        let original = fs::metadata(path).unwrap().permissions();
+        set_mode(path, 0o775);
+        assert!(pin_bundle(&selected).is_err());
+        fs::set_permissions(path, original).unwrap();
+    }
+    assert_eq!(pin_bundle(&selected).unwrap(), expected);
+}
+
+#[test]
 fn pin_rejects_link_outside_releases() {
     let (tmp, home, _release) = linked_home();
     let outside = tmp.path().join("elsewhere/amplifier-bundle");

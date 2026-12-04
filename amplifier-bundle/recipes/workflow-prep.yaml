@@ -26,7 +26,7 @@ steps:
       # The body of this step lives in amplifier-bundle/tools/workflow_prep_banner_step.sh,
       # extracted for the brick budget (issue #1619). It is unchanged and
       # reads the same RECIPE_VAR_* variables the runner exports.
-      H=""; for c in "${AMPLIHACK_HOME:-}" "${REPO_PATH:-}" "$(pwd)" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do [ -n "$c" ] && [ -f "$c/amplifier-bundle/tools/workflow_prep_banner_step.sh" ] && { H="$c/amplifier-bundle/tools/workflow_prep_banner_step.sh"; break; }; done
+      H=""; for c in "${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-}}" "${REPO_PATH:-}" "$(pwd)" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do [ -n "$c" ] && [ -f "$c/amplifier-bundle/tools/workflow_prep_banner_step.sh" ] && { H="$c/amplifier-bundle/tools/workflow_prep_banner_step.sh"; break; }; [ -z "${AMPLIHACK_BUNDLE_ROOT:-}" ] || break; done
       [ -n "$H" ] || { echo "ERROR: workflow_prep_banner_step.sh not found (searched AMPLIHACK_HOME, REPO_PATH, cwd, ~/.copilot, ~/.amplihack)" >&2; exit 2; }
       bash "$H"
     output: "workflow_init"
@@ -42,7 +42,7 @@ steps:
     recovery: {"replay": "rebind"}
     type: "bash"
     command: |
-      P=""; for c in "${AMPLIHACK_HOME:-}" "${REPO_PATH:-}" "$(pwd)" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do [ -n "$c" ] && [ -f "$c/amplifier-bundle/tools/workflow_identity_preflight.sh" ] && { P="$c/amplifier-bundle/tools/workflow_identity_preflight.sh"; break; }; done
+      P=""; for c in "${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-}}" "${REPO_PATH:-}" "$(pwd)" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do [ -n "$c" ] && [ -f "$c/amplifier-bundle/tools/workflow_identity_preflight.sh" ] && { P="$c/amplifier-bundle/tools/workflow_identity_preflight.sh"; break; }; [ -z "${AMPLIHACK_BUNDLE_ROOT:-}" ] || break; done
       # A missing helper is not a verdict. Warn and continue rather than gate the run.
       [ -n "$P" ] || { echo "WARNING: identity preflight helper not found (searched AMPLIHACK_HOME, REPO_PATH, cwd, ~/.copilot, ~/.amplihack) — continuing without an identity check" >&2; printf 'identity_preflight: unknown reason=helper-not-found\n'; exit 0; }
       bash "$P" "${REPO_PATH:-.}"
@@ -243,7 +243,7 @@ steps:
       # They were extracted, not trimmed: this brick is at its 400-line budget and the rule's
       # remedy for a full brick is extraction (scripts/check-brick-budget.sh), which is how the
       # room for the #1361 claim check below was bought.
-      T=""; for c in "${AMPLIHACK_HOME:-}" "${REPO_PATH:-}" "$(pwd)" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do [ -n "$c" ] && [ -f "$c/amplifier-bundle/tools/workflow_issue_tracking.sh" ] && { T="$c/amplifier-bundle/tools/workflow_issue_tracking.sh"; break; }; done
+      T=""; for c in "${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-}}" "${REPO_PATH:-}" "$(pwd)" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do [ -n "$c" ] && [ -f "$c/amplifier-bundle/tools/workflow_issue_tracking.sh" ] && { T="$c/amplifier-bundle/tools/workflow_issue_tracking.sh"; break; }; [ -z "${AMPLIHACK_BUNDLE_ROOT:-}" ] || break; done
       [ -n "$T" ] || { echo "ERROR: issue tracking helper not found (searched AMPLIHACK_HOME, REPO_PATH, cwd, ~/.copilot, ~/.amplihack): amplifier-bundle/tools/workflow_issue_tracking.sh" >&2; exit 2; }
       . "$T"; . "$(dirname "$T")/workflow_body_file.sh"  # write_body_file: body to a file for --body-file (#1570)
       # Opt-in, exact-title reuse and bounded creation (#1881) live in workflow_issue_create.sh.
@@ -365,7 +365,7 @@ steps:
     type: "bash"
     command: |
       [ -n "${EXISTING_BRANCH:-}${PR_NUMBER:-}" ] && { echo "INFO: issue claim check skipped: the run explicitly targets an existing branch or PR" >&2; printf 'issue_claim_check: skipped reason=explicit-existing-branch-or-pr\n'; exit 0; }
-      C=""; for c in "${AMPLIHACK_HOME:-}" "${REPO_PATH:-}" "$(pwd)" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do [ -n "$c" ] && [ -f "$c/amplifier-bundle/tools/workflow_issue_claim_check.sh" ] && { C="$c/amplifier-bundle/tools/workflow_issue_claim_check.sh"; break; }; done
+      C=""; for c in "${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-}}" "${REPO_PATH:-}" "$(pwd)" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do [ -n "$c" ] && [ -f "$c/amplifier-bundle/tools/workflow_issue_claim_check.sh" ] && { C="$c/amplifier-bundle/tools/workflow_issue_claim_check.sh"; break; }; [ -z "${AMPLIHACK_BUNDLE_ROOT:-}" ] || break; done
       # A missing helper is not a verdict. Warn and continue rather than gate the run.
       [ -n "$C" ] || { echo "WARNING: issue claim check helper not found (searched AMPLIHACK_HOME, REPO_PATH, cwd, ~/.copilot, ~/.amplihack) — continuing without a claim check" >&2; printf 'issue_claim_check: unknown reason=helper-not-found\n'; exit 0; }
       bash "$C" --issue "${RECIPE_VAR_issue_number:-}" --repo-path "${REPO_PATH:-.}"

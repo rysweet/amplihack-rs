@@ -36,6 +36,7 @@ pub mod artifact_guard;
 pub mod backoff;
 pub mod binary_finder;
 pub mod bundle_generator;
+pub mod bundle_selection;
 pub mod claude_capacity;
 pub mod claude_md;
 /// Platform-package selection and native-binary materialization checks for
