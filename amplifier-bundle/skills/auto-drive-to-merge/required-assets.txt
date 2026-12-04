@@ -24,6 +24,8 @@ tools/autodrive_goal_turn.sh
 tools/autodrive_goal_lib.sh
 tools/autodrive_pr_goal.sh
 tools/autodrive_pr_reading.sh
+tools/workflow_github_repo.sh
+tools/workflow_gh_retry.sh
 tools/autodrive_pr_worktree.sh
 tools/workflow_worktree_lock.sh
 tools/autodrive_refusal.sh

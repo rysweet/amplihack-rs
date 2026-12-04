@@ -82,7 +82,13 @@ steps:
       # final failure-class marker with a JSON boolean structural_refusal.
       # History and quoted guard/exit text never establish current termination.
       H=""
-      for c in "${AMPLIHACK_HOME:-}" "${REPO_PATH:-}" "$(pwd)" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do
+      ROOTS=()
+      if [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ]; then
+        ROOTS=("$AMPLIHACK_BUNDLE_ROOT")
+      else
+        ROOTS=("${AMPLIHACK_HOME:-}" "${REPO_PATH:-}" "$(pwd)" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack")
+      fi
+      for c in "${ROOTS[@]}"; do
         [ -n "$c" ] && [ -f "$c/amplifier-bundle/tools/autodrive_refusal.sh" ] && { H="$c/amplifier-bundle/tools/autodrive_refusal.sh"; break; }
       done
       [ -n "$H" ] || { echo "ERROR: autodrive_refusal.sh not found; cannot classify child termination" >&2; exit 2; }

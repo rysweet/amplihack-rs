@@ -22,6 +22,14 @@ fn alias_with_work(fx: &Fx, push_default: Option<&str>) -> PathBuf {
     }
     let wt = fx.alias_worktree(&alias(1), BRANCH);
     fx.write_in(&wt, "alias-work.txt", "work done in the alias worktree\n");
+    let metadata = fx.git(&wt, &["rev-parse", "--absolute-git-dir"]);
+    for message in ["workflow-feedback", "workflow-cleanup"] {
+        std::fs::write(
+            Path::new(metadata.trim()).join(format!("{message}-commit-message")),
+            "Preserve the fixture change\n",
+        )
+        .expect("write message");
+    }
     wt
 }
 

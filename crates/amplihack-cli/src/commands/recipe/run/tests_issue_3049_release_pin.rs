@@ -1,5 +1,7 @@
 //! Issue #3049: a run sources the stage-changes helper from the release it
-//! started on. The runner sets `WORKFLOW_STAGE_CHANGES_HELPER` once per run, so
+//! started on. The fixture includes recipes so bundle discovery selects the
+//! fixture release, rather than the source checkout running these tests.
+//! The runner sets `WORKFLOW_STAGE_CHANGES_HELPER` once per run, so
 //! swapping the `amplifier-bundle` link mid-run does not change it, and a live
 //! process that carries the value keeps that release out of clean-up.
 
@@ -22,6 +24,7 @@ fn write_release(home: &Path, name: &str) -> PathBuf {
     let release = home.join("releases").join(name);
     let tools = release.join("amplifier-bundle/tools");
     fs::create_dir_all(&tools).unwrap();
+    fs::create_dir_all(release.join("amplifier-bundle/recipes")).unwrap();
     fs::write(
         tools.join("workflow_stage_changes.sh"),
         format!("# stand-in release {name}\n"),
@@ -104,6 +107,7 @@ fn fixture(swap: bool) -> Fixture {
     env.assign("RECIPE_RUNNER_RS_PATH", &runner);
     env.assign("AMPLIHACK_HOME", &home);
     env.clear(PIN_VAR);
+    env.clear("AMPLIHACK_BUNDLE_ROOT");
     let path = format!(
         "{}:{}",
         tmp.path().display(),
@@ -180,7 +184,7 @@ fn run_started_after_the_swap_gets_the_new_release() {
 }
 
 #[test]
-fn development_checkout_gets_no_pin() {
+fn development_checkout_pins_its_selected_helper() {
     let _guard = crate::test_support::home_env_lock()
         .lock()
         .unwrap_or_else(|p| p.into_inner());
@@ -189,8 +193,9 @@ fn development_checkout_gets_no_pin() {
     fs::remove_file(f.home.join("amplifier-bundle")).unwrap();
     let bundle = f.home.join("amplifier-bundle");
     fs::create_dir_all(bundle.join("tools")).unwrap();
+    fs::create_dir_all(bundle.join("recipes")).unwrap();
     fs::write(bundle.join(HELPER), "# checkout\n").unwrap();
-    assert_eq!(run_once(&f), "");
+    assert_eq!(run_once(&f), helper_of(&f.home));
 }
 
 #[test]
@@ -201,6 +206,7 @@ fn inherited_pin_is_kept() {
     let mut f = fixture(false);
     let inherited = helper_of(&f.n1);
     f._env.assign(PIN_VAR, &inherited);
+    f._env.assign("AMPLIHACK_BUNDLE_ROOT", &f.n1);
     assert_eq!(
         run_once(&f),
         inherited,
@@ -226,6 +232,7 @@ fn retry_after_a_swap_keeps_the_first_pin() {
         "the first attempt must have moved the link to N+1"
     );
     f._env.assign(PIN_VAR, &first);
+    f._env.assign("AMPLIHACK_BUNDLE_ROOT", &f.n);
     assert_eq!(
         run_once(&f),
         first,

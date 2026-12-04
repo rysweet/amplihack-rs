@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
 # autodrive_platform_facts.sh — the merge round's platform facts for one pull
 # request, measured here so that no agent decides them (#1517, #1518).
 #
@@ -55,8 +56,8 @@
 #                    says so by name rather than calling it unreadable.
 #                    Confined to BLOCKED: CLEAN, HAS_HOOKS and UNSTABLE still
 #                    win, and an agent-clearable blocker still gives PENDING.
-#   facts-unreadable this tool could not take the measurement: `gh pr view`
-#                    failed, reviewDecision came back as a token outside the
+#   facts-unreadable this tool could not take the measurement: a PR, review
+#                    decision or rollup read failed, reviewDecision was outside the
 #                    allow-list, or mergeStateStatus is UNKNOWN (GitHub has
 #                    not computed it) while the count cannot be read either.
 #                    UNREADABLE. A failed measurement is not a finding about
@@ -97,20 +98,40 @@
 # decision for it, and an empty decision beside it is NOT_MET.
 # A failed classic read, a 404 included, leaves the classic count unknown.
 # The response text is not parsed. GitHub answers 404 when the branch has no
-# review rule, and also when the token has no admin rights on the repository
-# (measured on rysweet/amplihack-rs with push but not admin: the protection
-# endpoint returns 404 "Not Found" while branches/main reports
-# "protected": true). Reading that 404 as zero would pass repositories that
+# review rule, and also when the token has no admin rights on the repository.
+# The protection endpoint can return 404 while the branch reports
+# "protected": true. Reading that 404 as zero would pass repositories that
 # do require approvals. When only one count can be read and it is above zero,
 # it is reported as a lower bound and the status is NOT_MET.
 
 set -uo pipefail
 export GIT_PAGER=cat GH_PAGER=cat PAGER=cat LESS=FRX
+umask 077
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=autodrive_goal_lib.sh
+. "$HERE/autodrive_goal_lib.sh"
+# shellcheck source=workflow_gh_retry.sh
+. "$HERE/workflow_gh_retry.sh"
+# shellcheck source=workflow_github_repo.sh
+. "$HERE/workflow_github_repo.sh"
+
+state_dir="${AMPLIHACK_AUTODRIVE_STATE_DIR:-${AUTODRIVE_STATE_DIR:-}}"
+scratch="${TMPDIR:-/tmp}"; cache=""; repo='{owner}/{repo}'
+if goal_private_dir_ok "$state_dir"; then scratch="$state_dir"; else state_dir=""; fi
+GH_READ_DIR="$(mktemp -d "$scratch/autodrive-platform.XXXXXX")" || GH_READ_DIR=""
+# The sourced REST reader uses these settings.
+# shellcheck disable=SC2034
+GH_READ_ONCE=true GH_GOAL_PID="" GH_REST_HOST=""
+if [ -n "$GH_READ_DIR" ]; then
+  trap 'gh_goal_cancel; rm -rf -- "$GH_READ_DIR"' EXIT
+  trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+  if [ -n "$state_dir" ] && gh_rest_repo_context; then
+    repo="$GH_REST_REPO"
+    cache="$(goal_ci_cache_dir "$state_dir")" || cache=""
+  fi
+fi
 
 digits() { case "${1:-}" in '' | *[!0-9]*) return 1 ;; esac; }
-# The highest of one number per line. Fails on no lines or on any line that is
-# not a number, so an error page from a paginated read is never a count.
-maxof() { awk 'NF==0{next} /^[0-9]+$/{if(!n||$1+0>m)m=$1+0;n++;next} {bad=1} END{if(bad||!n) exit 1; print m}'; }
 oneof() { # oneof <value> <default> <allowed>...: the value if allowed, else the default
   local v="$1" d="$2" a
   shift 2
@@ -122,23 +143,43 @@ PR="${1:-}"
 case "$PR" in '' | *[!0-9]*) PR="$(gh pr view --json number --jq .number 2>/dev/null || printf '')" ;; esac
 digits "$PR" || PR=""
 
-# One read of the pull request. gh's own jq joins the fields with `|`, so no
-# other JSON reader is needed. `|` is not whitespace, so an empty field (an
-# empty reviewDecision) stays in place instead of collapsing; the base ref
-# is last, so a `|` inside it lands in BASE and fails the check below.
-# CHECKS sums up the rollup as pass, not-passed or none (see the header).
-# CHECKS is advisory (approval and other-blockers advice); CI green is decided by autodrive_expected_checks.sh (#2186).
+# Use the latest check runs and the current status of each context at the
+# sampled head. CHECKS is advisory for approvals. autodrive_expected_checks.sh measures CI readiness.
+read_rollup() {
+  local commit="repos/$repo/commits/$1" rows="$GH_READ_DIR/platform-checks.jsonl"
+  gh_rest_pages "$commit/check-runs" "$cache" '
+    (.check_runs | type == "array") and all(.check_runs[];
+      (.conclusion | . == null or type == "string"))
+  ' '.check_runs[] | (.conclusion // "")' > "$rows" || return $?
+  gh_rest_pages "$commit/status" "$cache" '
+    (.statuses | type == "array") and all(.statuses[]; (.state | type == "string"))
+  ' '.statuses[].state' >> "$rows" || return $?
+  jq -rs '
+    if length == 0 then "none"
+    elif all(.[]; ascii_upcase | . == "SUCCESS" or . == "NEUTRAL" or . == "SKIPPED") then "pass"
+    else "not-passed" end
+  ' "$rows"
+}
+
 VIEW_OK="false"
 STATE=""; DRAFT=""; MERGEABLE=""; MSTATE=""; DECISION=""; HEAD=""; CHECKS=""; BASE=""
-VIEW_FIELDS="state,isDraft,mergeable,mergeStateStatus,reviewDecision,headRefOid,statusCheckRollup,baseRefName"
-VIEW_JQ='[.state, (.isDraft | tostring), .mergeable, .mergeStateStatus, (.reviewDecision // ""), .headRefOid,
-  ((.statusCheckRollup // []) as $c | [$c[] | ((.conclusion // .state // "") | tostring | ascii_upcase)
-    | select(. != "SUCCESS" and . != "NEUTRAL" and . != "SKIPPED")] as $open
-    | if ($c | length) == 0 then "none" elif ($open | length) == 0 then "pass" else "not-passed" end),
-  .baseRefName] | map(. // "" | tostring) | join("|")'
-if [ -n "$PR" ] && LINE="$(gh pr view "$PR" --json "$VIEW_FIELDS" --jq "$VIEW_JQ" 2>/dev/null)"; then
-  IFS='|' read -r STATE DRAFT MERGEABLE MSTATE DECISION HEAD CHECKS BASE <<<"$LINE"
-  [ -n "$STATE" ] && [ -n "$HEAD" ] && VIEW_OK="true"
+# REST lacks GitHub's rule-aware reviewDecision, so keep that field live.
+if [ -n "$PR" ] && [ -n "$GH_READ_DIR" ] &&
+  gh_rest_get "repos/$repo/pulls/$PR" "$cache" \
+    "type == \"object\" and .number == (\"$PR\" | tonumber) and (.state | type == \"string\")" &&
+  LINE="$(jq -r '
+    [ (if .merged == true then "MERGED" else (.state | ascii_upcase) end),
+      (.draft | tostring),
+      (if .mergeable == true then "MERGEABLE" elif .mergeable == false then "CONFLICTING" else "UNKNOWN" end),
+      (.mergeable_state // "unknown" | ascii_upcase), (.head.sha // ""), (.base.ref // "") ] | join("|")
+  ' "$GH_READ_BODY" 2>/dev/null)"; then
+  IFS='|' read -r pr_state pr_draft pr_mergeable pr_mstate pr_head pr_base <<<"$LINE"
+  if [ -n "$pr_state" ] && goal_is_sha "$pr_head" &&
+    rollup="$(read_rollup "$pr_head")" &&
+    decision="$(gh pr view "$PR" --json reviewDecision --jq '.reviewDecision // ""' 2>/dev/null)"; then
+    STATE="$pr_state"; DRAFT="$pr_draft"; MERGEABLE="$pr_mergeable"; MSTATE="$pr_mstate"
+    HEAD="$pr_head"; BASE="$pr_base"; CHECKS="$rollup"; DECISION="$decision"; VIEW_OK=true
+  fi
 fi
 CHECKS="$(oneof "$CHECKS" unreadable pass not-passed none)"
 STATE="$(oneof "$STATE" UNKNOWN OPEN CLOSED MERGED)"
@@ -146,7 +187,6 @@ DRAFT="$(oneof "$DRAFT" unknown true false)"
 MERGEABLE="$(oneof "$MERGEABLE" UNKNOWN MERGEABLE CONFLICTING)"
 MSTATE="$(oneof "$MSTATE" UNKNOWN BEHIND BLOCKED CLEAN DIRTY DRAFT HAS_HOOKS UNSTABLE)"
 case "$DECISION" in '' | APPROVED | CHANGES_REQUESTED | REVIEW_REQUIRED) ;; *) DECISION="UNKNOWN" ;; esac
-case "${#HEAD}:${HEAD}" in 40:*[!0123456789abcdef]* | 64:*[!0123456789abcdef]*) HEAD="" ;; 40:* | 64:*) ;; *) HEAD="" ;; esac
 case "$BASE" in '' | -* | /* | *..* | *//* | */ | *[!A-Za-z0-9._/-]*) BASE="" ;; esac
 
 # Review threads. PAGINATED: `first:100` alone truncates, so a PR whose only
@@ -173,25 +213,32 @@ THREADS="$(printf '%s\n' "$PAGES" | awk 'NF==0{next} /^[0-9]+$/{s+=$1;n++;next} 
 # rule is left empty and named in *_RULE; it is never recorded as 0.
 CLASSIC=""; RULES=""; CLASSIC_RULE=""; RULES_RULE=""
 if [ -n "$BASE" ]; then
-  V="$(gh api "repos/{owner}/{repo}/branches/${BASE}/protection/required_pull_request_reviews" \
-    --jq 'if ((.required_approving_review_count // 0) == 0) and (.require_code_owner_reviews == true or .require_last_push_approval == true)
-          then "REVIEW_RULE" else (.required_approving_review_count // 0) end' 2>/dev/null)" || V=""
+  base_path="$(jq -nr --arg base "$BASE" '$base | @uri')"
+  V=""
+  if gh_rest_get "repos/$repo/branches/$base_path/protection/required_pull_request_reviews" "$cache" 'type == "object"'; then
+    V="$(jq -r '
+      if ((.required_approving_review_count // 0) == 0) and (.require_code_owner_reviews == true or .require_last_push_approval == true)
+      then "REVIEW_RULE" else (.required_approving_review_count // 0) end
+    ' "$GH_READ_BODY" 2>/dev/null)" || V=""
+  fi
   if [ "$V" = "REVIEW_RULE" ]; then
     CLASSIC_RULE="code-owner-or-last-push"
   elif digits "$V"; then
     CLASSIC="$V"
   else
-    V="$(gh api "repos/{owner}/{repo}/branches/${BASE}" --jq '.protected' 2>/dev/null)" && [ "$V" = "false" ] && CLASSIC=0
+    if gh_rest_get "repos/$repo/branches/$base_path" "$cache" '(.protected | type) == "boolean"' &&
+      jq -e '.protected == false' "$GH_READ_BODY" >/dev/null; then CLASSIC=0; fi
   fi
-  # Per page: the page's highest count, then REVIEW_RULE when one of its
-  # pull_request rules requires a code-owner, last-push or listed reviewer.
-  if V="$(gh api --paginate "repos/{owner}/{repo}/rules/branches/${BASE}" \
-       --jq '[.[] | select(.type == "pull_request") | (.parameters // {})] as $r
-             | ([$r[] | .required_approving_review_count // 0] | max // 0),
-               (if any($r[]; .require_code_owner_review == true or .require_last_push_approval == true
-                             or ((.required_reviewers // []) | length) > 0) then "REVIEW_RULE" else empty end)' 2>/dev/null)" \
-     && N="$(printf '%s\n' "$V" | grep -vx 'REVIEW_RULE' | maxof)"; then
-    if [ "$N" = "0" ] && printf '%s\n' "$V" | grep -qx 'REVIEW_RULE'; then
+  # Use the highest count and any named review rule across all pages.
+  if gh_rest_pages "repos/$repo/rules/branches/$base_path" "$cache" 'type == "array"' \
+      '.[] | select(.type == "pull_request") | (.parameters // {})' > "$GH_READ_DIR/platform-rules.jsonl" &&
+    V="$(jq -rs '
+      ([.[] | .required_approving_review_count // 0] | max // 0) as $count
+      | [$count, any(.[]; .require_code_owner_review == true or .require_last_push_approval == true
+                     or ((.required_reviewers // []) | length) > 0)] | @tsv
+    ' "$GH_READ_DIR/platform-rules.jsonl" 2>/dev/null)" &&
+    IFS=$'\t' read -r N NAMED_RULE <<<"$V" && digits "$N"; then
+    if [ "$N" = "0" ] && [ "$NAMED_RULE" = true ]; then
       RULES_RULE="code-owner-last-push-or-reviewers"
     else
       RULES="$N"

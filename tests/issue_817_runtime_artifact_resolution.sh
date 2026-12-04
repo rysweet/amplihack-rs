@@ -59,6 +59,7 @@ extract_sites() {
       # test then reported a guard that is plainly there as missing.
       if (inblk && (t ~ /^#/ || t == "")) { next }
       if (inblk && t ~ /^\[ -f "\$RUNTIME_ARTIFACT_HELPER" \]/) { blk=blk "\n" t; next }
+      if (inblk && t ~ /^\[ -n "\$\{AMPLIHACK_BUNDLE_ROOT:-\}" \] \|\| \[ -f "\$RUNTIME_ARTIFACT_HELPER" \]/) { blk=blk "\n" t; next }
       # A site may end in either guard shape. The original extractor knew only
       # the `[ -f ... ] || { ...; exit 2; }` form, so a site using the
       # `if [ -f ... ]; then ...; else echo WARNING...; fi` form (#829/#836) was
@@ -95,10 +96,10 @@ run_snippet() {
   local script
   script=$(printf 'set -euo pipefail\n%s\nprintf "%%s" "$RUNTIME_ARTIFACT_HELPER"\n' "$snippet")
   if [ -n "$ahome" ]; then
-    env -u WORKFLOW_RUNTIME_ARTIFACT_HELPER AMPLIHACK_HOME="$ahome" REPO_PATH="$repo" HOME="$home" \
+    env -u WORKFLOW_RUNTIME_ARTIFACT_HELPER -u AMPLIHACK_BUNDLE_ROOT -u CODEX_HOME AMPLIHACK_HOME="$ahome" REPO_PATH="$repo" HOME="$home" \
       bash -c "cd '$repo' && $script" 2>>"$RUN_SNIPPET_STDERR"
   else
-    env -u WORKFLOW_RUNTIME_ARTIFACT_HELPER -u AMPLIHACK_HOME REPO_PATH="$repo" HOME="$home" \
+    env -u WORKFLOW_RUNTIME_ARTIFACT_HELPER -u AMPLIHACK_BUNDLE_ROOT -u CODEX_HOME -u AMPLIHACK_HOME REPO_PATH="$repo" HOME="$home" \
       bash -c "cd '$repo' && $script" 2>>"$RUN_SNIPPET_STDERR"
   fi
 }
@@ -121,11 +122,6 @@ for entry in "${RECIPE_SITES[@]}"; do
     SITE_FILES+=("$site_file")
     site="$(cat "$site_file")"
     site_label="$recipe site $n"
-    case "$site" in
-      *".amplihack/amplifier-bundle/tools/workflow_runtime_artifacts.sh"*) : ;;
-      *) echo "FAIL: $recipe site $n missing ~/.amplihack fallback candidate" >&2; exit 1 ;;
-    esac
-
     # Case 1: site falls back to the installed ~/.amplihack bundle.
     repo="$WORK/$recipe.$n-repo"          # deliberately has no amplifier-bundle/
     home="$WORK/$recipe.$n-home"

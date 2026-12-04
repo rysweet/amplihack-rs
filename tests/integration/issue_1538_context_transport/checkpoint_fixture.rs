@@ -61,6 +61,12 @@ impl NativeFixture {
             ],
         );
         let before = git(&target, &["rev-parse", "HEAD"]);
+        let metadata = git(&target, &["rev-parse", "--absolute-git-dir"]);
+        fs::write(
+            Path::new(metadata.trim()).join("workflow-implementation-commit-message"),
+            "Preserve the fixture change\n",
+        )
+        .unwrap();
         fs::write(target.join("tracked.txt"), "genuine staged change\n").unwrap();
         if variant == "hook-config" {
             fs::write(target.join(".pre-commit-config.yaml"), "repos: []\n").unwrap();

@@ -45,8 +45,13 @@ steps:
       # It decides nothing: with no linked worktree it prints {"linked":"false"} and the gate decides.
       command -v jq >/dev/null 2>&1 || { echo "push-failure-recovery: push-unverified: jq is required by the snapshot" >&2; exit 1; }
       # TOOL_DIRS and find_tool must match the copy in the push_recovery_result gate.
-      TOOL_DIRS=(); [ -z "${WORKFLOW_RUNTIME_ARTIFACT_HELPER:-}" ] || TOOL_DIRS+=("${WORKFLOW_RUNTIME_ARTIFACT_HELPER%/*}")
-      for c in "${AMPLIHACK_HOME:-}" "${REPO_PATH:-}" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do [ -z "$c" ] || TOOL_DIRS+=("$c/amplifier-bundle/tools"); done
+      TOOL_DIRS=()
+      if [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ]; then
+        TOOL_DIRS+=("$AMPLIHACK_BUNDLE_ROOT/amplifier-bundle/tools")
+      else
+        [ -z "${WORKFLOW_RUNTIME_ARTIFACT_HELPER:-}" ] || TOOL_DIRS+=("${WORKFLOW_RUNTIME_ARTIFACT_HELPER%/*}")
+        for c in "${AMPLIHACK_HOME:-}" "${REPO_PATH:-}" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do [ -z "$c" ] || TOOL_DIRS+=("$c/amplifier-bundle/tools"); done
+      fi
       find_tool() { local d; for d in "${TOOL_DIRS[@]}"; do [ -f "$d/$1" ] && { printf '%s' "$d/$1"; return 0; }; done; return 1; }
       WT_TOOL="$(find_tool worktree_setup_path.sh)" || WT_TOOL=""
       WT=""; [ -z "$WT_TOOL" ] || WT="$(bash "$WT_TOOL" push-failure-recovery-snapshot)" || WT=""
@@ -295,8 +300,13 @@ steps:
         '{pushed: $pushed, sha: $sha, branch: $branch, reason: $reason, recovery_attempted: "true", remote_before: $rb, remote_before_source: $rbs, new_untracked_count: $nu, untracked_truncated: $ut, recovery: $recovery}'; }
       # Rule 3: helpers from the bundle, never from the task worktree (a branch under test must not replace the check).
       # TOOL_DIRS and find_tool must match the copy in the push_recovery_snapshot step.
-      TOOL_DIRS=(); [ -z "${WORKFLOW_RUNTIME_ARTIFACT_HELPER:-}" ] || TOOL_DIRS+=("${WORKFLOW_RUNTIME_ARTIFACT_HELPER%/*}")
-      for c in "${AMPLIHACK_HOME:-}" "${REPO_PATH:-}" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do [ -z "$c" ] || TOOL_DIRS+=("$c/amplifier-bundle/tools"); done
+      TOOL_DIRS=()
+      if [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ]; then
+        TOOL_DIRS+=("$AMPLIHACK_BUNDLE_ROOT/amplifier-bundle/tools")
+      else
+        [ -z "${WORKFLOW_RUNTIME_ARTIFACT_HELPER:-}" ] || TOOL_DIRS+=("${WORKFLOW_RUNTIME_ARTIFACT_HELPER%/*}")
+        for c in "${AMPLIHACK_HOME:-}" "${REPO_PATH:-}" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do [ -z "$c" ] || TOOL_DIRS+=("$c/amplifier-bundle/tools"); done
+      fi
       find_tool() { local d; for d in "${TOOL_DIRS[@]}"; do [ -f "$d/$1" ] && { printf '%s' "$d/$1"; return 0; }; done; return 1; }
       WT_TOOL="$(find_tool worktree_setup_path.sh)" || WT_TOOL=""; VERIFY="$(find_tool verify_pushed_ref.sh)" || VERIFY=""
       # Rule 4: a linked task worktree. No step has an intended skip without one.

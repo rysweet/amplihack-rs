@@ -368,6 +368,17 @@ pr_json() {
       headRepository:{name:"qa-repo",id:"qa-repo-id"},
       author:{login:"qa-owner"},labels:[],comments:[],reviews:[]}'
 }
+# rest_pr: the same pull request as pr_json, in the shape of GitHub's REST
+# pull request record, for the conditional REST reads (#3618).
+rest_pr() {
+  pr_json | jq -c '{number, html_url:.url, title, body,
+    state:(if .state == "OPEN" then "open" else "closed" end),
+    merged:(.state == "MERGED"), merged_at:.mergedAt, draft:.isDraft,
+    created_at:(.createdAt // "2026-11-20T00:00:00Z"), user:{login:.author.login},
+    mergeable:(.mergeable == "MERGEABLE"), mergeable_state:(.mergeStateStatus | ascii_downcase),
+    head:{ref:.headRefName, sha:.headRefOid, repo:{full_name:"qa-owner/qa-repo"}},
+    base:{ref:.baseRefName, sha:.baseRefOid, repo:{full_name:"qa-owner/qa-repo"}}}'
+}
 
 case "${1-} ${2-}" in
   "api --include")
@@ -376,9 +387,12 @@ case "${1-} ${2-}" in
       repos/qa-owner/qa-repo/branches/main/protection/required_status_checks)
         printf 'HTTP/2 404\r\n\r\n'; echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1 ;;
       repos/qa-owner/qa-repo)
-        body='{"allow_merge_commit":true,"allow_squash_merge":true,"allow_rebase_merge":true}' ;;
-      repos/qa-owner/qa-repo/pulls/42)
-        body="$(pr_json | jq -c '{head:{sha:.headRefOid},base:{ref:.baseRefName,sha:.baseRefOid}}')" ;;
+        body='{"full_name":"qa-owner/qa-repo","html_url":"https://github.com/qa-owner/qa-repo","default_branch":"main","allow_merge_commit":true,"allow_squash_merge":true,"allow_rebase_merge":true}' ;;
+      repos/qa-owner/qa-repo/pulls/42) body="$(rest_pr)" ;;
+      repos/qa-owner/qa-repo/pulls/42/reviews\?*) body='[]' ;;
+      repos/qa-owner/qa-repo/pulls\?state=open*|repos/qa-owner/qa-repo/pulls\?state=all*)
+        if [ -e "$state/pr-created" ]; then body="[$(rest_pr)]"; else body='[]'; fi ;;
+      repos/qa-owner/qa-repo/pulls\?state=closed*) body='[]' ;;
       repos/qa-owner/qa-repo/commits/*/check-runs\?*)
         body='{"check_runs":[{"name":"ci","status":"completed","conclusion":"success"}]}' ;;
       repos/qa-owner/qa-repo/commits/*/status\?*) body='{"statuses":[]}' ;;
@@ -402,7 +416,7 @@ case "${1-} ${2-}" in
     emit '{"resources":{"core":{"limit":5000,"used":0,"remaining":5000,"reset":4102444800},"graphql":{"limit":5000,"used":0,"remaining":5000,"reset":4102444800}},"rate":{"limit":5000,"used":0,"remaining":5000,"reset":4102444800}}' "$@"
     exit 0 ;;
   "api repos/{owner}/{repo}"|"api repos/qa-owner/qa-repo")
-    emit '{"allow_merge_commit":true,"allow_squash_merge":true,"allow_rebase_merge":true}' "$@"
+    emit '{"full_name":"qa-owner/qa-repo","html_url":"https://github.com/qa-owner/qa-repo","default_branch":"main","allow_merge_commit":true,"allow_squash_merge":true,"allow_rebase_merge":true}' "$@"
     exit 0 ;;
   "api repos/{owner}/{repo}/issues/1"|"api repos/qa-owner/qa-repo/issues/1")
     emit '{"number":1,"state":"open","pull_request":null,"html_url":"https://github.com/qa-owner/qa-repo/issues/1"}' "$@"

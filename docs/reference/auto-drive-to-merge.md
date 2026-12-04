@@ -9,12 +9,19 @@ doc_type: reference
 
 # Auto Drive To Merge Reference
 
-`auto-drive-to-merge` builds a pull request if needed, then runs one
+`auto-drive-to-merge` builds a pull request (PR) if needed, then runs one
 goal-driven agent loop. The goal is to get the pull request merged under the
 owner's conditions. On each turn an agent reads the live state and the task
-text and picks the next action. The loop is specified in
-[Auto-drive Goal Loop](./autodrive-goal-loop.md); this page covers what an
-operator sets and sees.
+text and picks the next action. The loop's actions and records are specified in
+[Auto-drive Goal Loop](./autodrive-goal-loop.md).
+
+With a task and no pull request, the same run builds the change through
+`default-workflow`, opens a ready pull request and then drives it to a merge
+under the owner's conditions. `default-workflow` builds and publishes the pull
+request and never merges. The merge loop receives the task text and the merge
+settings that the operator gave at launch. The no-merge directive that the
+build stage adds to the task text reaches only the build. A run on an existing
+pull request skips the build stage and starts the merge loop.
 
 ## Contents
 
@@ -42,12 +49,12 @@ operator sets and sees.
 
 | Context key | Meaning |
 |-------------|---------|
-| `pr_number`, `repo_path` | The pull request and its checkout. A cross-repository PR is refused. |
-| `task_description` | The task text. Later guidance governs over it where they differ. |
+| `pr_number`, `repo_path` | The pull request and its checkout. Omit `pr_number` to start from a task. `repo_path` defaults to the current directory. A cross-repository PR is refused. |
+| `task_description` | The task to build or the work to finish on an existing pull request. Later guidance governs over it where they differ. |
 | `no_merge` | `true` turns merging off. Defaults to `false` for this recipe. |
 | `merge_method` | `merge`, `squash` or `rebase`; empty takes the first of squash, merge commit and rebase the repository allows. A method the repository does not allow is never used. |
-| `autodrive_dry_run` | `true` reads and decides but never merges or writes to GitHub. |
-| `checks_watch_interval` | Seconds between CI reads during `wait`. Defaults to 120. See [CI check interval](./autodrive-goal-loop.md#ci-check-interval). |
+| `autodrive_dry_run` | `true` stops the merge loop from merging and from filing follow-up issues. A run from a task still goes through the build stage, which can publish a pull request. |
+| `checks_watch_interval` | Seconds between continuous integration (CI) reads during `wait`. Defaults to 120. See [CI check interval](./autodrive-goal-loop.md#ci-check-interval). |
 | `autodrive_budget_*` | Accepted and ignored. See [Retired inputs](#retired-inputs). |
 
 ## Merge authority
@@ -65,7 +72,7 @@ event, merge, hand off to a named owner, or report ready. Before it names the
 action, it can fix findings and push through the hooks, bring the base in, or
 install a host input.
 
-- The base is brought in only when the PR conflicts, when the task text asks,
+- The base is brought in only when the PR conflicts, when the task requires it,
   or when the repository requires an up-to-date branch. It uses a merge commit.
   A branch that is only behind, with no strict checks, gets no base merge.
 - A required check that is still running means the run waits. It merges when
@@ -99,12 +106,17 @@ on with the task's remaining steps, then posts a comment saying the PR is ready,
 merging is off, and who decides the merge. Nothing ends a run for slow progress,
 number of rounds or elapsed time.
 
+A run started from a task with `no_merge=true` or `autodrive_dry_run=true`
+ends with its pull request ready and makes no merge call. The merge loop takes
+both settings from the run's launch, so the values the build stage uses for its
+own work do not reach it.
+
 ## Minor review findings
 
 A Crusty round sorts its findings by severity (`autodrive_followups.sh
 classify`). The reading lists each round's minor findings. The agent fixes them,
-or files them with the `follow-up` label before it merges, as the settings
-`autodrive_minor_findings` and `autodrive_minor_issues` say (see
+or files them with the `follow-up` label before it merges, according to
+`autodrive_minor_findings` and `autodrive_minor_issues` (see
 [Minor review findings](autodrive-goal-loop.md#minor-review-findings)).
 
 `autodrive_followups.sh file` files the follow-up set of the crusty loop. With
@@ -180,12 +192,25 @@ path with the real script.
 
 ## Retired inputs
 
-The `autodrive_budget_*` keys are still accepted, so older launch commands keep
-working. They have no effect and the run log says so once. The loop-health STUCK
-stop, the no-progress stop, `checks-pending` and the automatic base merge are
-removed. See [Removed behaviour](./autodrive-goal-loop.md#removed-behaviour).
+The `autodrive_budget_*` keys are accepted and ignored, so older launch commands
+keep working. The run prints one note that these inputs have no effect. See
+[Removed behaviour](./autodrive-goal-loop.md#removed-behaviour).
 
 ## How to
+
+Build the change a task describes and drive its pull request to a merge in one
+run. Omit `pr_number`. Run the command from the repository's checkout, or set
+`repo_path` to the checkout:
+
+```bash
+amplihack recipe run auto-drive-to-merge \
+  -c task_description="Add the widget and its behaviour tests." \
+  -c no_merge=false
+```
+
+Add `-c no_merge=true` to end the run with the pull request ready and not
+merged. With `-c autodrive_dry_run=true` the merge loop neither merges nor files
+follow-up issues, but the build stage still runs and can publish a pull request.
 
 Drive a pull request to merge:
 
@@ -205,8 +230,8 @@ Send guidance while it runs. The next turn reads it:
 
 ```bash
 echo "Hold: wait for the owner's answer on #3109." \
-  | amplihack recipe guide https://github.com/rysweet/amplihack-rs/pull/3129 -
-amplihack recipe guidance show --pr 3129 --pr-repo rysweet/amplihack-rs
+  | amplihack recipe guide https://github.com/owner/repo/pull/3129 -
+amplihack recipe guidance show --pr 3129 --pr-repo owner/repo
 ```
 
 Stop it gracefully: send guidance asking it to stop (the agent commits, pushes

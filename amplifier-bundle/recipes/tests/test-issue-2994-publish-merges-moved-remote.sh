@@ -139,15 +139,18 @@ put("step-18c.sh", steps("workflow-pr-review")["step-18c-push-feedback-changes"]
 put("step-20b.sh", steps("workflow-finalize")["step-20b-push-cleanup"]["command"])
 put("step-9.sh", steps("consensus-publish")["step9-commit"]["command"])
 put("step-12.sh", steps("consensus-pr-feedback")["step12-push-updates"]["command"])
-prompt = steps("workflow-publish")["step-16b-outside-in-fix-loop"]["prompt"]
-blocks = [b for b in re.findall(r"```bash\n(.*?)```", prompt, re.S) if "git commit -m" in b]
-if len(blocks) != 1:
-    sys.exit("step-16b: expected one bash block that commits, found %d" % len(blocks))
-put("step-16b.sh", blocks[0])
 rec = yaml.safe_load(open(f"{recipes}/push-failure-recovery.yaml"))["steps"]
 text = next(s["prompt"] for s in rec if s.get("prompt") and "Remote has commits HEAD lacks" in s["prompt"])
 put("recovery-prompt.txt", text)
 PY
+awk '
+  /^  - id: "step-16b-outside-in-fix-loop"$/ { step = 1; next }
+  step && /^  - id: / { exit }
+  step && /^[[:space:]]+```bash$/ { block = 1; next }
+  block && /^[[:space:]]+```$/ { exit }
+  block { sub(/^          /, ""); print }
+' "${RECIPES}/workflow-publish.yaml" > "${WORK}/step-16b.sh"
+test -s "${WORK}/step-16b.sh"
 
 # --- fixture ---------------------------------------------------------------
 ORIGIN="${WORK}/origin.git"
@@ -202,6 +205,10 @@ prep_local() { # <site> <wt> <file> <content>: the change the step publishes
 RC=0; OUT=""; ERR=""
 run_site() { # <site> <wt> <label>
     local site="$1" wt="$2" label="$3" script
+    local message
+    for message in workflow-feedback workflow-cleanup workflow-outside-in consensus-feedback; do
+        printf 'Preserve the fixture change\n' > "$(rg -C "${wt}" rev-parse --absolute-git-dir)/${message}-commit-message"
+    done
     case "${site}" in
         18c) script="${WORK}/step-18c.sh" ;;
         20b) script="${WORK}/step-20b.sh" ;;

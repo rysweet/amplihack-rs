@@ -5,11 +5,8 @@
 #
 # Runs the SHIPPED amplifier-bundle/tools/autodrive_platform_facts.sh, as a
 # black box, against a stand-in `gh` that answers the way GitHub does: the
-# pull request through `gh pr view --json ... --jq ...`, branch protection and
-# rulesets through `gh api`, and an HTTP error as a JSON body on stdout, a
-# message on stderr and exit 1. A token without admin rights gets 404 from the
-# protection endpoint (measured on rysweet/amplihack-rs), so a 404 must never
-# read as "0 approvals required".
+# PR and branch policy through REST, and GitHub's review decision and threads
+# through GraphQL. A 404 from branch protection leaves the approval count unknown.
 #
 # Launched by the gadugi `execute` action with no arguments; prints one PASS or
 # FAIL line per case and ALL_CASES_PASSED when every case holds. Needs bash,
@@ -31,29 +28,33 @@ HEAD_SHA="0123456789abcdef0123456789abcdef01234567"
 cat > "$WORK/bin/gh" <<'GH'
 #!/usr/bin/env bash
 JQ=""; prev=""; for a in "$@"; do [ "$prev" = "--jq" ] && JQ="$a"; prev="$a"; done
-out() { if [ -n "$JQ" ]; then printf '%s' "$1" | jq -r "$JQ"; else printf '%s\n' "$1"; fi; }
-http404() { printf '{"message":"%s","documentation_url":"https://docs.github.com/rest","status":"404"}' "$1"; echo "gh: $1 (HTTP 404)" >&2; exit 1; }
+rest() { printf 'HTTP/2 200 OK\r\n\r\n%s\n' "$1"; exit 0; }
+http404() { printf 'HTTP/2 404 Not Found\r\n\r\n{}\n'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
 case "$1 ${2:-}" in
   "pr view")
-    PASSED='[{"__typename":"CheckRun","name":"Test","status":"COMPLETED","conclusion":"SUCCESS"}]'
-    out "$(jq -cn --arg m "${PF_MSTATE:-CLEAN}" --arg d "${PF_DECISION-}" --arg h "$PF_HEAD" \
-      --argjson c "${PF_CHECKS:-$PASSED}" \
-      '{state:"OPEN",isDraft:false,mergeable:"MERGEABLE",mergeStateStatus:$m,
-        reviewDecision:(if $d == "" then null else $d end),headRefOid:$h,statusCheckRollup:$c,baseRefName:"main"}')"
+    [ "$5" = reviewDecision ] || exit 64
+    printf '%s\n' "${PF_DECISION:-}"
     exit 0 ;;
   "api graphql") # one page of review threads, through the tool's own --jq
-    out "$(jq -cn --argjson n "${PF_THREAD_NODES:-[]}" \
-      '{data:{repository:{pullRequest:{reviewThreads:{pageInfo:{hasNextPage:false,endCursor:null},nodes:$n}}}}}')"
+    jq -nr --argjson n "${PF_THREAD_NODES:-[]}" \
+      '{data:{repository:{pullRequest:{reviewThreads:{pageInfo:{hasNextPage:false,endCursor:null},nodes:$n}}}}} | '"$JQ"
     exit 0 ;;
 esac
 if [ "${1:-}" = api ]; then
   path=""; for a in "$@"; do case "$a" in repos/*) path="$a" ;; esac; done
   case "$path" in
+    */pulls/42)
+      rest "$(jq -cn --arg m "${PF_MSTATE:-CLEAN}" --arg h "$PF_HEAD" '
+        {number:42,state:"open",merged:false,draft:false,mergeable:true,
+         mergeable_state:($m | ascii_downcase),head:{sha:$h},base:{ref:"main"}}')" ;;
+    */check-runs\?*)
+      rest "{\"check_runs\":[{\"conclusion\":\"${PF_CONCLUSION:-success}\"}]}" ;;
+    */commits/*/status\?*) rest '{"statuses":[]}' ;;
     */protection/required_pull_request_reviews)
-      [ "${PF_CLASSIC:-404}" = 404 ] && http404 "Not Found"
-      out "{\"url\":\"u\",${PF_CLASSIC_FLAGS:+${PF_CLASSIC_FLAGS},}\"required_approving_review_count\":${PF_CLASSIC}}"; exit 0 ;;
-    */rules/branches/*) out "${PF_RULES:-[]}"; exit 0 ;;
-    */branches/*) out "{\"name\":\"main\",\"protected\":${PF_PROTECTED:-true}}"; exit 0 ;;
+      [ "${PF_CLASSIC:-404}" = 404 ] && http404
+      rest "{\"url\":\"u\",${PF_CLASSIC_FLAGS:+${PF_CLASSIC_FLAGS},}\"required_approving_review_count\":${PF_CLASSIC}}" ;;
+    */rules/branches/*) rest "${PF_RULES:-[]}" ;;
+    */branches/*) rest "{\"name\":\"main\",\"protected\":${PF_PROTECTED:-true}}" ;;
   esac
 fi
 exit 1
@@ -67,7 +68,7 @@ check() {
   local token="$1" status="$2" source="$3" req="$4" why="$5" out got
   shift 5
   N=$((N + 1))
-  out="$(env -i HOME="$WORK/home" PATH="$WORK/bin:$JQ_DIR:/usr/bin:/bin" PF_HEAD="$HEAD_SHA" "$@" \
+  out="$(env -i HOME="$WORK/home" TMPDIR="$WORK" PATH="$WORK/bin:$JQ_DIR:/usr/bin:/bin" PF_HEAD="$HEAD_SHA" "$@" \
     bash "$TOOL" 42 2>"$WORK/err.$N")"
   got="$(printf '%s' "$out" | jq -r '[.approval_status, .approval_source, .required_approvals] | join(" ")' 2>/dev/null)"
   if [ "$got" = "$status $source $req" ] && [ "$(printf '%s' "$out" | jq -r .head_sha 2>/dev/null)" = "$HEAD_SHA" ]; then
@@ -78,7 +79,6 @@ check() {
   fi
 }
 
-FAILING='[{"__typename":"CheckRun","name":"Test","status":"COMPLETED","conclusion":"FAILURE"}]'
 RULE2='[{"type":"deletion"},{"type":"pull_request","parameters":{"required_approving_review_count":2}}]'
 
 check approval_count_0_is_met MET required-count 0 \
@@ -98,7 +98,7 @@ check approval_404_blocked_is_unreadable UNREADABLE unreadable "" \
   PF_CLASSIC=404 PF_PROTECTED=true PF_DECISION= PF_MSTATE=BLOCKED
 check approval_404_blocked_failing_check_is_pending PENDING other-blockers "" \
   "a failing check hides whether a review is missing; clear it first" \
-  PF_CLASSIC=404 PF_PROTECTED=true PF_DECISION= PF_MSTATE=BLOCKED PF_CHECKS="$FAILING"
+  PF_CLASSIC=404 PF_PROTECTED=true PF_DECISION= PF_MSTATE=BLOCKED PF_CONCLUSION=failure
 check approval_404_blocked_outdated_thread_is_pending PENDING other-blockers "" \
   "an unresolved thread that went outdated is still unresolved; an agent resolves it before a person is asked" \
   PF_CLASSIC=404 PF_PROTECTED=true PF_DECISION= PF_MSTATE=BLOCKED \

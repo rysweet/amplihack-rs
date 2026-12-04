@@ -46,6 +46,16 @@ fn relative_paths_for(asset_name: &str) -> Option<&'static [&'static str]> {
 /// binary has no checkout markers next to it, so it keeps the historical
 /// ordering: `~/.amplihack` ahead of the install root.
 pub fn iter_runtime_roots() -> Vec<PathBuf> {
+    match crate::bundle_selection::selected_root() {
+        Ok(Some(root)) => return vec![root],
+        // This enumeration API cannot return an error. Report the invalid
+        // selection and leave no roots rather than discover another release.
+        Err(error) => {
+            warn!(%error, "invalid selected bundle");
+            return Vec::new();
+        }
+        Ok(None) => {}
+    }
     runtime_roots_from(
         std::env::var("AMPLIHACK_HOME").ok(),
         home_dir(),
@@ -178,6 +188,10 @@ fn dedupe_preserving_order(roots: Vec<PathBuf>) -> Vec<PathBuf> {
 pub fn resolve_asset_path(asset_name: &str, search_roots: &[PathBuf]) -> Result<PathBuf> {
     let rel_paths = relative_paths_for(asset_name)
         .with_context(|| format!("unknown asset name: {asset_name}"))?;
+
+    if let Some(root) = crate::bundle_selection::selected_root()? {
+        return resolve_bundle_asset::resolve_selected_asset(&root, rel_paths);
+    }
 
     for (idx, root) in search_roots.iter().enumerate() {
         for rel in rel_paths {

@@ -46,7 +46,7 @@ cmd_loop_preflight() {
 }
 
 cmd_commit_dir() {
-  local pr="${1:-}" gd cd pr_head
+  local pr="${1:-}" gd cd pr_head snapshot tools lib
   case "$pr" in ''|*[!0-9]*) stop "commit-dir needs the PR number" ;; esac
   # In the main checkout the git dir and the common dir are the same directory.
   gd="$(git rev-parse --absolute-git-dir)" && cd="$(git rev-parse --path-format=absolute --git-common-dir)" \
@@ -54,7 +54,13 @@ cmd_commit_dir() {
     && case "$cd" in /*) [ "$gd" != "$cd" ] ;; *) false ;; esac \
     || stop "not a linked worktree; never stage or commit in the main checkout or another checkout"
   # An empty answer never matches.
-  pr_head="$(gh pr view "$pr" --json headRefName --jq .headRefName)" && [ -n "$pr_head" ] \
+  tools="$(dirname -- "${BASH_SOURCE[0]}")"
+  for lib in autodrive_goal_lib.sh workflow_gh_retry.sh workflow_github_repo.sh; do
+    # shellcheck source=/dev/null
+    . "$tools/$lib" || stop "cannot load the PR reader"
+  done
+  snapshot="$(goal_rest_pr_view "$pr" "${AMPLIHACK_AUTODRIVE_STATE_DIR:-${AUTODRIVE_STATE_DIR:-}}")" \
+    && pr_head="$(jq -r '.headRefName // empty' <<< "$snapshot")" && [ -n "$pr_head" ] \
     && [ "$(git branch --show-current)" = "$pr_head" ] \
     || stop "this worktree is not on the PR head branch"
 }

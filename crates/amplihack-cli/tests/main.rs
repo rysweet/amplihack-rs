@@ -95,6 +95,8 @@ mod issue_3547_install_keeps_runs;
 // #3580: an install does not change what a run in flight uses.
 #[path = "issue_3580_install_keeps_runs_in_flight.rs"]
 mod issue_3580_install_keeps_runs_in_flight;
+#[path = "issue_3593_starting_bundle.rs"]
+mod issue_3593_starting_bundle;
 // #3129 PR 2: the build goal loop and the old tools it keeps alive.
 #[path = "issue_3129_build_loop/mod.rs"]
 mod issue_3129_build_loop;

@@ -25,7 +25,7 @@
 # composed recipe, went with them. The PR's own worktree is resolved for the
 # goal loop's reading by autodrive_pr_worktree.sh, which its own tests cover.
 #
-# The stub gh refuses everything but `pr view`; every case asserts that no
+# The stub gh permits only reads; every case asserts that no
 # merge was ever attempted. Tests never touch the real checkout.
 #
 # Usage: bash amplifier-bundle/recipes/tests/test-issue-1543-pr-head-worktree.sh
@@ -50,7 +50,6 @@ for r in autodrive-goal-loop autodrive-goal-turn; do
 done
 command -v git >/dev/null 2>&1 || harness_error "git is required"
 command -v jq >/dev/null 2>&1 || harness_error "jq is required (the gh stub honours --jq with it)"
-command -v python3 >/dev/null 2>&1 || harness_error "python3 is required to validate JSON strictly"
 
 # Same helper discovery as test-auto-drive-to-merge.sh: prefer a binary built
 # from THIS tree, and require the --require-field pipeline the steps use.
@@ -124,15 +123,28 @@ done < <(compgen -e)
 unset _inherited
 
 # --- stubs -------------------------------------------------------------------
-# gh: answers only `pr view` from STUB_* env, honouring --json/--jq; logs every
-# call; refuses (97) anything else, so an attempted merge cannot succeed.
+# gh answers PR and repository reads from STUB_* env and logs each call.
 cat > "$STUB_BIN/gh" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "${GH_LOG:-/dev/null}"
+[ "${STUB_GH_FAIL:-0}" = "1" ] && { echo "stub gh: lookup failed" >&2; exit 1; }
+if [ "${1:-}" = api ]; then
+  case "${!#}" in
+    'repos/{owner}/{repo}')
+      printf 'HTTP/2 200 OK\r\n\r\n{"html_url":"https://github.com/o/r"}\n' ;;
+    "repos/o/r/pulls/${STUB_PR:-7}")
+      printf 'HTTP/2 200 OK\r\n\r\n'
+      jq -cn --argjson n "${STUB_PR:-7}" --arg oid "${STUB_HEAD_OID:-}" --arg ref "${STUB_HEAD_REF:-}" \
+        --arg state "${STUB_STATE:-OPEN}" '{number:$n, state:($state|ascii_downcase),
+        merged:($state == "MERGED"), head:{sha:$oid,ref:$ref,repo:{full_name:"o/r"}},
+        base:{repo:{full_name:"o/r"}}}' ;;
+    *) exit 97 ;;
+  esac
+  exit $?
+fi
 if [ "${1:-}" != "pr" ] || { [ "${2:-}" != "view" ] && [ "${2:-}" != "list" ]; }; then
   echo "stub gh: refusing '$*'" >&2; exit 97
 fi
-[ "${STUB_GH_FAIL:-0}" = "1" ] && { echo "stub gh: lookup failed" >&2; exit 1; }
 SUB="$2"; shift 2
 JQ=""
 while [ $# -gt 0 ]; do
@@ -272,7 +284,7 @@ rm -rf "$HOME/.amplihack" "$WT/amplifier-bundle"
 echo "== T6: a worktree path with a space and a double quote round-trips =="
 make_fixture t6 'wt "q" dir'
 TOOL_OUT="$(cd "$WORK" && bash "$TOOL" --pr 7 --branch feat/x --repo "$MAIN" 2>/dev/null)"
-if printf '%s' "$TOOL_OUT" | python3 -c 'import json,sys; json.loads(sys.stdin.read())' 2>/dev/null; then
+if jq -e -s 'length == 1 and (.[0] | type == "object")' <<< "$TOOL_OUT" >/dev/null 2>&1; then
   pass T6-tool-json "the tool's JSON line parses"
 else
   fail T6-tool-json "the tool's output is not valid JSON: ${TOOL_OUT:0:200}"

@@ -737,6 +737,7 @@ pub(super) fn execute_recipe_via_rust(
         step_timeout,
         agent_binary,
         false,
+        super::super::resolve::select_bundle_root(working_dir)?.as_deref(),
     )
 }
 
@@ -752,6 +753,7 @@ pub(super) fn execute_recipe_via_rust_fresh(
     step_timeout: Option<u64>,
     agent_binary: amplihack_utils::agent_binary::Resolution,
     fresh: bool,
+    bundle_root: Option<&Path>,
 ) -> Result<RecipeRunResult> {
     use crate::commands::orch::autodrive::{authorization::InvocationAuthorization, trusted};
     let invocation_name = recipe_name_for_correlation(recipe_path);
@@ -842,11 +844,6 @@ pub(super) fn execute_recipe_via_rust_fresh(
             .build()
             .remove("AMPLIHACK_HOME"),
     };
-    // Issue #3049: the stage-changes helper this run's shell steps source,
-    // resolved once from the release the bundle link names now, so an upgrade
-    // that moves the link mid-run (or before a retry) does not change it.
-    let stage_helper_pin = stage_helper_pin(run_settings.amplihack_home.as_deref());
-
     // Issue #1808: the run's folder under the work root holds run.json and
     // owned-paths; its runtime/ (TMPDIR, TMP, TEMP and artifacts) is removed
     // when the run ends, on every exit path including a panic.
@@ -866,14 +863,18 @@ pub(super) fn execute_recipe_via_rust_fresh(
     // copy stays under the inherited TMPDIR as before.
     let launch = match authorization.as_mut().map(|auth| {
         let env = EnvBuilder::new().with_amplihack_home_from(working_dir);
-        let home = env
-            .var("AMPLIHACK_HOME")
-            .context("trusted AMPLIHACK_HOME missing for auto-drive")?;
+        // A nested launch must copy its parent's selection, even if the
+        // published runtime bundle has moved. prepare still applies all trust
+        // and installed-release checks to this source.
+        let home = bundle_root
+            .map(Path::to_path_buf)
+            .or_else(|| env.var("AMPLIHACK_HOME").map(PathBuf::from))
+            .context("trusted bundle source missing for auto-drive")?;
         let parent = match workspace.borrow().durable_run_dir()? {
             Some(run_dir) => run_dir.to_path_buf(),
             None => std::env::temp_dir(),
         };
-        trusted::LaunchBundle::prepare(Path::new(home), &parent, auth)
+        trusted::LaunchBundle::prepare(&home, &parent, auth)
     }) {
         None => None,
         Some(Ok(launch)) => Some(launch),
@@ -881,6 +882,8 @@ pub(super) fn execute_recipe_via_rust_fresh(
             return fail_before_execution(workspace.into_inner(), None, error, dry_run);
         }
     };
+    let helper_root = launch.as_ref().map(|l| l.home.as_path()).or(bundle_root);
+    let stage_helper_pin = stage_helper_pin(helper_root, run_settings.amplihack_home.as_deref());
     let pinned_recipe = launch.as_ref().map(|l| {
         l.home
             .join("amplifier-bundle/recipes")
@@ -962,6 +965,18 @@ pub(super) fn execute_recipe_via_rust_fresh(
         launch.record_state_dir(auth)?;
         invocation_context.insert("no_merge".into(), auth.no_merge().to_string());
         invocation_context.insert("autodrive_dry_run".into(), auth.dry_run().to_string());
+        // Keep the effective task from this invocation, before the build can
+        // return its build-only directive through shared recipe context. This
+        // is task data, not part of the serialized authorization contract.
+        // Every authorized invocation writes it, so the launch bundle's
+        // rewrite of the drive's loop step always has a value to read.
+        invocation_context.insert(
+            "autodrive_task_input".into(),
+            invocation_context
+                .get("task_description")
+                .cloned()
+                .unwrap_or_default(),
+        );
         invocation_context.insert(
             "autodrive_authorization".into(),
             serde_json::to_string(auth)?,
@@ -1203,13 +1218,27 @@ pub(super) fn execute_recipe_via_rust_fresh(
             None => env_builder,
         };
         let env_builder = match &launch {
-            Some(launch) => {
-                env_builder.set("AMPLIHACK_HOME", launch.home.to_string_lossy().into_owned())
-            }
-            None => match &stage_helper_pin {
-                Some(pin) => env_builder.set(STAGE_HELPER_PIN_ENV, pin.clone()),
-                None => env_builder,
-            },
+            Some(launch) => env_builder
+                .set("AMPLIHACK_HOME", launch.home.to_string_lossy().into_owned())
+                .set(
+                    amplihack_utils::bundle_selection::BUNDLE_ROOT_ENV,
+                    launch.home.to_string_lossy().into_owned(),
+                ),
+            None => env_builder,
+        };
+        let env_builder = match &stage_helper_pin {
+            Some(pin) => env_builder.set(STAGE_HELPER_PIN_ENV, pin.clone()),
+            // An inherited helper from another release cannot override the
+            // selected bundle, including when that bundle lacks the helper.
+            None if helper_root.is_some() => env_builder.unset(STAGE_HELPER_PIN_ENV),
+            None => env_builder,
+        };
+        let env_builder = match bundle_root.filter(|_| launch.is_none()) {
+            Some(root) => env_builder.set(
+                amplihack_utils::bundle_selection::BUNDLE_ROOT_ENV,
+                root.to_string_lossy().into_owned(),
+            ),
+            None => env_builder,
         };
         // Issue #439: propagate --step-timeout as AMPLIHACK_STEP_TIMEOUT env var.
         // When Some(n), the child process sees AMPLIHACK_STEP_TIMEOUT=n (0 = disable).
@@ -2828,16 +2857,18 @@ fn stage_step_tier_overrides(
 /// Variable the recipes read first when looking for `workflow_stage_changes.sh`.
 const STAGE_HELPER_PIN_ENV: &str = "WORKFLOW_STAGE_CHANGES_HELPER";
 
-/// Issue #3049: the release copy of `workflow_stage_changes.sh` that the
-/// `amplifier-bundle` link under `home` names at run start, in the
-/// non-canonical `<home>/releases/<name>/...` form that release clean-up
-/// matches against a live process's environment.
-///
-/// `None` when the parent environment already sets the variable (a nested run
-/// keeps its parent's release), when the bundle is not reached through a
-/// release (a development checkout), when the release has no helper, or when
-/// the path is not UTF-8. Best effort: the steps' own search applies then.
-fn stage_helper_pin(home: Option<&str>) -> Option<String> {
+/// Select the helper from the same bundle as the recipes, including detached
+/// children and private trusted launch copies. An inherited helper never
+/// overrides an explicit bundle selection. Without a selection, preserve the
+/// legacy release-link pin and inherited-pin behavior (#3049).
+fn stage_helper_pin(selected: Option<&Path>, home: Option<&str>) -> Option<String> {
+    if let Some(root) = selected {
+        let helper = root.join("amplifier-bundle/tools/workflow_stage_changes.sh");
+        return helper
+            .is_file()
+            .then(|| helper.to_str().map(str::to_owned))
+            .flatten();
+    }
     if std::env::var_os(STAGE_HELPER_PIN_ENV).is_some_and(|v| !v.is_empty()) {
         return None;
     }
