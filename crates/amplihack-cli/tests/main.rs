@@ -100,6 +100,9 @@ mod issue_3593_starting_bundle;
 // #3129 PR 2: the build goal loop and the old tools it keeps alive.
 #[path = "issue_3129_build_loop/mod.rs"]
 mod issue_3129_build_loop;
+// #3644: workflow-prep keeps the key and shape of every output later steps read.
+#[path = "issue_3644_prep_outputs.rs"]
+mod issue_3644_prep_outputs;
 // #3427: a build that delivered nothing ends as failed.
 mod issue_3427_undelivered_build;
 // #3427: autodrive-build step-02r reports an undelivered build, not a failed attempt.

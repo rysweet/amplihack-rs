@@ -593,7 +593,13 @@ impl Harness {
     /// What the stub agent answers for every agent step that is not a turn's
     /// (the build stage's preflight and PR resolution, for example).
     pub fn default_reply(&self, reply: &Value) {
-        fs::write(self.base.join("default-reply.json"), format!("{reply}\n")).unwrap();
+        self.default_reply_text(&format!("{reply}\n"));
+    }
+
+    /// The same, as text: a reply that is prose around a fenced `json`
+    /// block, as a real agent writes it.
+    pub fn default_reply_text(&self, text: &str) {
+        fs::write(self.base.join("default-reply.json"), text).unwrap();
     }
 
     /// The main branch's commit on the remote.

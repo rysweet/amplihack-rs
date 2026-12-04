@@ -18,7 +18,7 @@ use crate::support::exec_stub::write_executable;
 use serde_json::{Value, json};
 use std::fs;
 
-const WRAPPER: &str = r##"#!/usr/bin/env bash
+pub(crate) const WRAPPER: &str = r##"#!/usr/bin/env bash
 G="$GH_STATE"
 case "${1:-} ${2:-}" in
   "api graphql")
