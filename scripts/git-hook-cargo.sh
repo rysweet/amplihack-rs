@@ -613,7 +613,12 @@ fi
 # already built (`ready` never starts a build: a hook must not start a long C++
 # build, and tests run this script under throwaway homes). Otherwise lbug
 # builds the normal way. Build the copy once with scripts/lbug-prebuilt.sh.
-if [ -z "${LBUG_LIBRARY_DIR:-}" ] && [ -x "$(dirname "${BASH_SOURCE[0]}")/lbug-prebuilt.sh" ]; then
+# Only Cargo commands need these build variables. Cache probes (printenv,
+# true, etc.) must not invoke rustc: rustup can install a toolchain when the
+# probe deliberately supplies a private HOME without an installed toolchain.
+if [[ "${1:-}" == cargo || "${1:-}" == */cargo ]] \
+    && [ -z "${LBUG_LIBRARY_DIR:-}" ] \
+    && [ -x "$(dirname "${BASH_SOURCE[0]}")/lbug-prebuilt.sh" ]; then
     while IFS='=' read -r _lbug_key _lbug_value; do
         case "$_lbug_key" in
             LBUG_LIBRARY_DIR|LBUG_INCLUDE_DIR) export "$_lbug_key=$_lbug_value" ;;

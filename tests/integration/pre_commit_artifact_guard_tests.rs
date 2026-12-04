@@ -544,6 +544,59 @@ fn probe_target(command: &mut Command) -> String {
         .to_owned()
 }
 
+#[cfg(unix)]
+#[test]
+fn only_cargo_hook_commands_probe_for_a_ready_prebuilt() {
+    let fixture = tempfile::tempdir().expect("owned hook fixture");
+    let home = fixture.path().join("home");
+    let tools = fixture.path().join("tools");
+    let marker = fixture.path().join("rustc-called");
+    fs::create_dir(&home).unwrap();
+    fs::create_dir(&tools).unwrap();
+    crate::exec_stub::write_executable(
+        &tools.join("rustc"),
+        "#!/bin/sh\nprintf called > \"$RUSTC_PROBE_MARKER\"\necho 'host: fixture-target'\n",
+        0o700,
+    );
+    crate::exec_stub::write_executable(&tools.join("cargo"), "#!/bin/sh\nexit 0\n", 0o700);
+    let path = format!("{}:{}", tools.display(), std::env::var("PATH").unwrap());
+    for cargo in [false, true] {
+        let mut command = Command::new("bash");
+        command
+            .arg(workspace_root().join(HOOK_WRAPPER))
+            .current_dir(workspace_root())
+            .env_clear()
+            .env("PATH", &path)
+            .env("HOME", &home)
+            .env("XDG_CACHE_HOME", home.join(".cache"))
+            .env("AMPLIHACK_PRECOMMIT_CACHE_TTL_DAYS", "0")
+            .env("RUSTC_PROBE_MARKER", &marker);
+        if cargo {
+            command.arg(tools.join("cargo"));
+        } else {
+            command.args(["printenv", "CARGO_TARGET_DIR"]);
+        }
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            marker.exists(),
+            cargo,
+            "only Cargo commands need a toolchain probe"
+        );
+        if !cargo {
+            assert_isolated_target_dir(
+                String::from_utf8_lossy(&output.stdout).trim(),
+                HOOK_WRAPPER,
+            )
+            .unwrap();
+        }
+    }
+}
+
 #[test]
 fn hook_default_target_treats_unset_and_empty_overrides_equally() {
     let fixture = tempfile::tempdir().expect("owned hook fixture");
