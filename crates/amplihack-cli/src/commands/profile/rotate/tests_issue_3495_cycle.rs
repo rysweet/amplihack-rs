@@ -25,6 +25,9 @@ use crate::commands::profile::rotate::tests_revalidate_cause::ctx_with;
 use std::fs;
 use std::path::PathBuf;
 
+#[path = "tests_issue_3601_sessions.rs"]
+mod tests_issue_3601_sessions;
+
 /// The first pid of the stand-in processes: above the largest `pid_max`
 /// (2^22), so it is never this test's own process.
 const PID: u32 = 4_300_001;

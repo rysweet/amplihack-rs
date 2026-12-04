@@ -196,6 +196,9 @@ pub struct Seen {
     /// decision waits on (`overflow::Verdict::passed`), for the target
     /// confirmation to read again before it settles the decision.
     pub passed: Vec<ProfileName>,
+    /// The overflow decision found usable credit, possibly deferred by its
+    /// reset-wait or unknown-plan rules. Used by the fallback diagnostic.
+    pub credit_available: bool,
     /// `--target-week-max`, for the lines.
     pub week_max: u8,
 }

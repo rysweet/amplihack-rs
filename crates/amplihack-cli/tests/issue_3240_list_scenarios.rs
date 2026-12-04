@@ -97,12 +97,28 @@ esac
 "#,
         );
         fs::create_dir(home.path().join(".copilot")).unwrap();
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .unwrap();
+        // A cached fixture for the optional pinned skill keeps repeated
+        // installs independent of network availability.
+        let revision =
+            fs::read_to_string(source.join("claude-plugin/frontend-design.rev")).unwrap();
+        let cache = home
+            .path()
+            .join(".amplihack/cache/frontend-design")
+            .join(revision.trim());
+        fs::create_dir_all(&cache).unwrap();
+        fs::write(
+            cache.join("SKILL.md"),
+            "---\nname: frontend-design\ndescription: Interface design fixture.\n---\nFixture content.\n",
+        )
+        .unwrap();
+        fs::write(cache.join("LICENSE.txt"), "Test fixture licence.\n").unwrap();
         Self {
             home,
-            source: Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../..")
-                .canonicalize()
-                .unwrap(),
+            source,
             tools,
         }
     }
