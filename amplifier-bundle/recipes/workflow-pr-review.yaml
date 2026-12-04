@@ -171,6 +171,7 @@ steps:
       **Security Review:** {{pr_security_review}}
       **Philosophy Review:** {{pr_philosophy_review}}
       **Current Implementation:** {{review_feedback}}
+      Before preparing the commit message, read the target repository's applicable agent instructions and contributing guide. In `{{worktree_setup.worktree_path}}`, write a summary and any additional content those rules require to `$(git rev-parse --path-format=absolute --git-path workflow-feedback-commit-message)`, replacing any earlier message. Keep it outside the committed paths. step-18c-push-feedback-changes commits with this file and then removes it, so a message is never reused. If the file is missing or blank, it commits under a fallback message that names the step and reports that it did so; that message may not meet the repository's rules.
       **Checklist:**
       - [ ] Address EVERY blocking issue
       - [ ] Address suggestions where appropriate
@@ -214,20 +215,11 @@ steps:
       STAGED=$(git diff --cached --name-only)
       if [ -n "$STAGED" ]; then
         GIT_IDENTITY_HELPER="${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-$(git rev-parse --show-toplevel)}}/amplifier-bundle/tools/git-identity.sh"; [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$GIT_IDENTITY_HELPER" ] || GIT_IDENTITY_HELPER="$(git rev-parse --show-toplevel)/amplifier-bundle/tools/git-identity.sh"; [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$GIT_IDENTITY_HELPER" ] || GIT_IDENTITY_HELPER="$(pwd)/amplifier-bundle/tools/git-identity.sh"; [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$GIT_IDENTITY_HELPER" ] || GIT_IDENTITY_HELPER="${HOME:-/root}/.copilot/amplifier-bundle/tools/git-identity.sh"; [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$GIT_IDENTITY_HELPER" ] || GIT_IDENTITY_HELPER="${HOME:-/root}/.amplihack/amplifier-bundle/tools/git-identity.sh"; [ -f "$GIT_IDENTITY_HELPER" ] || { echo "ERROR: git identity helper not found: $GIT_IDENTITY_HELPER" >&2; exit 2; }; . "$GIT_IDENTITY_HELPER"
+        CHECKPOINT_COMMIT_HELPER="${GIT_IDENTITY_HELPER%/*}/workflow_checkpoint_commit.sh"
+        [ -f "$CHECKPOINT_COMMIT_HELPER" ] || { echo "ERROR: checkpoint commit helper not found: $CHECKPOINT_COMMIT_HELPER" >&2; exit 2; }
+        . "$CHECKPOINT_COMMIT_HELPER"  # commit_with_pre_commit_guard and with_commit_message_file (#3595)
         commit_output_file=$(mktemp -t step18c-review-feedback-commit-XXXXXX)
-        commit_with_pre_commit_guard() {
-          local pre_commit_hook
-          amplihack_prepare_git_commit_identity || return 1
-          pre_commit_hook="$(git rev-parse --git-path hooks/pre-commit)"
-          if [ -f "$pre_commit_hook" ] && [ ! -f .pre-commit-config.yaml ]; then
-            PRE_COMMIT_ALLOW_NO_CONFIG=1 git commit "$@"
-          elif git commit "$@"; then
-            return 0
-          else
-            return "$?"
-          fi
-        }
-        if commit_with_pre_commit_guard -m "address review feedback" -m "Implemented reviewer suggestions; fixed identified issues; updated per security review; addressed philosophy compliance items" >"$commit_output_file" 2>&1; then
+        if with_commit_message_file step-18c-push-feedback-changes workflow-feedback-commit-message step-18b-implement-feedback commit_with_pre_commit_guard -F >"$commit_output_file" 2>&1; then
           commit_rc=0
         else
           commit_rc=$?
@@ -245,6 +237,7 @@ steps:
           exit "$commit_rc"
         fi
       else
+        rm -f -- "$(git rev-parse --path-format=absolute --git-path workflow-feedback-commit-message)"  # unused, so it never reaches a later commit (#3595)
         echo "No staged changes from review feedback"
       fi
       push_output_file=$(mktemp -t step18c-review-feedback-push-XXXXXX)

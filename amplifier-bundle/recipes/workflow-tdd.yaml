@@ -68,6 +68,7 @@ steps:
       **Tests (must pass):** {{test_spec}}
 
       Implement the solution following the design.
+      Before preparing the checkpoint commit message, read the target repository's applicable agent instructions and contributing guide. Write a summary and any additional content those rules require to `$(git rev-parse --path-format=absolute --git-path workflow-implementation-commit-message)`, run in this worktree, replacing any earlier message. Keep it outside the committed paths. checkpoint-after-implementation commits with this file and then removes it, so a message is never reused. If the file is missing or blank, it commits under a fallback message that names the step and reports that it did so; that message may not meet the repository's rules.
 
       **Rules (in order of authority):**
       0. **The user's task description is authoritative.** If the existing code already
@@ -260,6 +261,7 @@ steps:
       - Retry logic and resilience
 
       Skip if no external integrations are required.
+      If you change the implementation, read the target repository's applicable agent instructions and contributing guide and replace `$(git rev-parse --path-format=absolute --git-path workflow-implementation-commit-message)`, run in this worktree, with a summary of the checkpoint and any additional content those rules require.
     output: "integration_code"
 
   - id: "checkpoint-after-implementation"
@@ -357,10 +359,7 @@ steps:
         [ -f "$CHECKPOINT_COMMIT_HELPER" ] || { echo "ERROR: checkpoint commit helper not found: $CHECKPOINT_COMMIT_HELPER" >&2; exit 2; }
         . "$CHECKPOINT_COMMIT_HELPER"
         commit_output_file=$(mktemp -t checkpoint-implementation-commit-XXXXXX)
-        if hook_repair_run commit checkpoint-after-implementation --output "$commit_output_file" -- commit_with_pre_commit_guard -m "wip: checkpoint after implementation (steps 7-8)
-
-      Automatic checkpoint to preserve work in progress.
-      Tests and implementation saved before refactoring phase."; then
+        if hook_repair_run commit checkpoint-after-implementation --output "$commit_output_file" -- with_commit_message_file checkpoint-after-implementation workflow-implementation-commit-message step-08-implement commit_with_pre_commit_guard -F; then
           cat "$commit_output_file"
           rm -f "$commit_output_file"
           echo "Checkpoint commit created with $(wc -l <<< "$STAGED") file(s)"
@@ -378,6 +377,7 @@ steps:
           exit "$commit_rc"
         fi
       else
+        rm -f -- "$(git rev-parse --path-format=absolute --git-path workflow-implementation-commit-message)"  # unused, so it never reaches a later commit (#3595)
         echo "No staged changes to checkpoint"
       fi
       echo "=== Checkpoint Complete ==="

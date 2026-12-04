@@ -274,10 +274,27 @@ fn every_phase_subrecipe_under_400_lines() {
 
 /// A guard on the hook boundary: step-18c may skip a missing pre-commit
 /// configuration only for its one commit, and only when a stale hook file is
-/// present.
+/// present. Since #3595 step-18c sources the guarded commit from
+/// workflow_checkpoint_commit.sh, as the other workflow commit sites do, so
+/// the guard is checked over the step body together with that helper, and
+/// the step body keeps no second copy.
 #[test]
 fn workflow_pr_review_scopes_pre_commit_allow_no_config_to_stale_hook_case() {
-    let command = step_command("workflow-pr-review", "step-18c-push-feedback-changes");
+    let step = step_command("workflow-pr-review", "step-18c-push-feedback-changes");
+    assert!(
+        step.contains("workflow_checkpoint_commit.sh")
+            && !step.contains("commit_with_pre_commit_guard()")
+            && !step.contains("PRE_COMMIT_ALLOW_NO_CONFIG"),
+        "step-18c must source the shared commit helper rather than keep its own copy"
+    );
+    let helper = fs::read_to_string(
+        recipes_dir()
+            .join("..")
+            .join("tools")
+            .join("workflow_checkpoint_commit.sh"),
+    )
+    .expect("read workflow_checkpoint_commit.sh");
+    let command = format!("{step}\n{helper}");
     assert_eq!(
         command.matches("PRE_COMMIT_ALLOW_NO_CONFIG").count(),
         1,
@@ -298,7 +315,7 @@ fn workflow_pr_review_scopes_pre_commit_allow_no_config_to_stale_hook_case() {
     assert!(
         command.contains("PRE_COMMIT_ALLOW_NO_CONFIG=1 git commit \"$@\"")
             && command.contains("elif git commit \"$@\"")
-            && command.contains("commit_with_pre_commit_guard -m \"address review feedback\""),
+            && command.contains("commit_with_pre_commit_guard -F"),
         "PRE_COMMIT_ALLOW_NO_CONFIG must be scoped to the single git commit invocation"
     );
 }

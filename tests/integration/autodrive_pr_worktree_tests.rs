@@ -1301,6 +1301,12 @@ fn round_fixture() -> (Repo, PathBuf) {
         .git(&repo.main, &["push", "-q", "-u", "origin", "feat/x"]);
     let wt = repo.main.join("worktrees/feat/x");
     repo.add_worktree(&wt, "feat/x");
+    let message = repo.sb.git(
+        &wt,
+        &["rev-parse", "--git-path", "autodrive-crusty-commit-message"],
+    );
+    fs::write(wt.join(message.trim()), "Apply review corrections\n")
+        .expect("prepare correction commit message");
     repo.sb.gh_head("feat/x");
     (repo, wt)
 }
