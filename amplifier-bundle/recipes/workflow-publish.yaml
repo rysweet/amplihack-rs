@@ -380,14 +380,14 @@ steps:
           or `dotnet` commands; `uvx` is only appropriate for Python/uv CLI
           distribution validation when that project shape warrants it.
        5. If a test fails, diagnose, fix, commit, push, and retry up to 3 times:
-          Before each commit, read the target repository's applicable agent instructions and contributing guide. Write a summary and any additional content those rules require to `$(git rev-parse --git-path workflow-outside-in-commit-message)` in this worktree, replacing any earlier message. Keep it outside the committed paths.
+          Before each commit, read the target repository's applicable agent instructions and contributing guide. Write a summary and any additional content those rules require to `$(git rev-parse --path-format=absolute --git-path workflow-outside-in-commit-message)`, run in this worktree, replacing any earlier message. The example below commits with that file and then removes it, and stops if the file is missing or empty, so write it again before each commit; if you make no commit, remove it. Keep it outside the committed paths.
           ```bash
           GIT_IDENTITY_HELPER="${AMPLIHACK_HOME:-${REPO_PATH:-$(git rev-parse --show-toplevel)}}/amplifier-bundle/tools/git-identity.sh"; [ -f "$GIT_IDENTITY_HELPER" ] || GIT_IDENTITY_HELPER="$(git rev-parse --show-toplevel)/amplifier-bundle/tools/git-identity.sh"; [ -f "$GIT_IDENTITY_HELPER" ] || GIT_IDENTITY_HELPER="$(pwd)/amplifier-bundle/tools/git-identity.sh"; [ -f "$GIT_IDENTITY_HELPER" ] || GIT_IDENTITY_HELPER="${HOME:-/root}/.copilot/amplifier-bundle/tools/git-identity.sh"; [ -f "$GIT_IDENTITY_HELPER" ] || GIT_IDENTITY_HELPER="${HOME:-/root}/.amplihack/amplifier-bundle/tools/git-identity.sh"
           . "$GIT_IDENTITY_HELPER"
           WF_STAGE_HELPER="${WORKFLOW_STAGE_CHANGES_HELPER:-${GIT_IDENTITY_HELPER%/*}/workflow_stage_changes.sh}"; [ -f "$WF_STAGE_HELPER" ] || { echo "STOP: workflow staging helper not found: $WF_STAGE_HELPER" >&2; exit 2; }; . "$WF_STAGE_HELPER"  # #2839: private root run/reports/ never reaches the retry commit
           amplihack hygiene artifact-guard --repo . --mode pre-publish && stage_workflow_changes && amplihack hygiene artifact-guard --repo . --mode pre-publish || { echo "STOP: artifact guard refused; do not commit" >&2; exit 1; }
           amplihack_prepare_git_commit_identity
-          git commit -F "$(git rev-parse --git-path workflow-outside-in-commit-message)" || exit $?
+          git commit -F "$(git rev-parse --path-format=absolute --git-path workflow-outside-in-commit-message)" || { echo "STOP: the commit failed; if git could not read the message file, or the message is empty, write this fix's message there and commit again" >&2; exit 1; }; rm -f -- "$(git rev-parse --path-format=absolute --git-path workflow-outside-in-commit-message)"
           rb="$(bash "${GIT_IDENTITY_HELPER%/*}/workflow_remote_branch.sh" .)" || exit 1; [ "$rb" != "$(git branch --show-current)" ] || rb=""; workflow_pull_merge && git push ${rb:+origin "HEAD:$rb"}  # #2994: merge, never rebase; #2839: autostash keeps the report
           ```
           If the merge conflicts, the branch is left as it was: run `git merge --no-edit @{u}`, resolve the conflicted files, `git add` them, run `git commit` (hooks on) and push. Never rebase.

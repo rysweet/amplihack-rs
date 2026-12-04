@@ -295,7 +295,7 @@ steps:
       UNTRUSTED-POST-REVIEW-REPORT>>>
 
       Set the shell array fix_paths to only the paths you changed and can safely commit.
-      Before writing the commit message, read the target repository's applicable agent instructions and contributing guide. Write a summary and any additional content those rules require to `$(git rev-parse --git-path autodrive-crusty-commit-message)` in this worktree. Replace the file for each correction commit and keep it outside fix_paths.
+      Before writing the commit message, read the target repository's applicable agent instructions and contributing guide. Write a summary and any additional content those rules require to `$(git rev-parse --path-format=absolute --git-path autodrive-crusty-commit-message)`, run in this worktree. The example below commits with that file and then removes it, and stops if the file is missing or empty, so write it again for each correction commit; if you make no commit, remove it. Keep it outside fix_paths.
       Commit normally so the repository's hooks run, then push, so that the branch on the remote carries the commit before the next review starts. Pending CI alone needs neither a commit nor a push. The following is an optional command example; preserve its checks while adapting commands: each check ends in `exit 1` and stops the rest, so nothing is staged or committed outside the PR's linked worktree on its head branch (#1528).
       ```bash
       cd "{{repo_path}}" || { echo "STOP: cannot enter the PR worktree (#1528)" >&2; exit 1; }
@@ -314,8 +314,8 @@ steps:
       git add -- "${fix_paths[@]}"
       amplihack hygiene artifact-guard --repo . --mode pre-commit || { echo "STOP: artifact guard refused after staging; fix the cause, never bypass (#1528)" >&2; exit 1; }
       git --no-pager diff --cached --name-status --no-ext-diff --no-textconv # read this before committing (#2808)
-      git commit --only -F "$(git rev-parse --git-path autodrive-crusty-commit-message)" -- "${fix_paths[@]}" || { echo "STOP: the commit failed; fix what the hook reports, never bypass it (#1528)" >&2; exit 1; }
-      git push
+      git commit --only -F "$(git rev-parse --path-format=absolute --git-path autodrive-crusty-commit-message)" -- "${fix_paths[@]}" || { echo "STOP: the commit failed; read git's reason above. If git could not read the message file, or the message is empty, write this correction's message there and commit again; otherwise fix what the hook reports, never bypass it (#1528)" >&2; exit 1; }
+      rm -f -- "$(git rev-parse --path-format=absolute --git-path autodrive-crusty-commit-message)"; git push  # the commit used its message; the next correction writes a new one
       ```
 
       A refused push does not end the step. Read git's own message and act on what it says: if the remote moved, merge it and push again; if a hook objected, fix the cause and push again. Never a flag that skips the hooks, never a force push, never rewriting history. If the branch on the remote still does not carry the commit after that, report that outcome plainly and quote git's message as the evidence, with any token or password in a URL replaced by ***, rather than reporting the round as done.

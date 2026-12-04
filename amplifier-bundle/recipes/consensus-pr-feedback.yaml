@@ -44,8 +44,12 @@ steps:
       if [ -n "$STAGED" ]; then
         GIT_IDENTITY_HELPER="${AMPLIHACK_HOME:-${REPO_PATH:-$(git rev-parse --show-toplevel)}}/amplifier-bundle/tools/git-identity.sh"; [ -f "$GIT_IDENTITY_HELPER" ] || GIT_IDENTITY_HELPER="$(git rev-parse --show-toplevel)/amplifier-bundle/tools/git-identity.sh"; [ -f "$GIT_IDENTITY_HELPER" ] || GIT_IDENTITY_HELPER="$(pwd)/amplifier-bundle/tools/git-identity.sh"; [ -f "$GIT_IDENTITY_HELPER" ] || GIT_IDENTITY_HELPER="${HOME:-/root}/.copilot/amplifier-bundle/tools/git-identity.sh"; [ -f "$GIT_IDENTITY_HELPER" ] || GIT_IDENTITY_HELPER="${HOME:-/root}/.amplihack/amplifier-bundle/tools/git-identity.sh"; [ -f "$GIT_IDENTITY_HELPER" ] || { echo "ERROR: git identity helper not found: $GIT_IDENTITY_HELPER" >&2; exit 2; }; . "$GIT_IDENTITY_HELPER"
         amplihack_prepare_git_commit_identity
-        git commit -F "$(git rev-parse --git-path consensus-feedback-commit-message)"
+        CHECKPOINT_COMMIT_HELPER="${GIT_IDENTITY_HELPER%/*}/workflow_checkpoint_commit.sh"
+        [ -f "$CHECKPOINT_COMMIT_HELPER" ] || { echo "ERROR: checkpoint commit helper not found: $CHECKPOINT_COMMIT_HELPER" >&2; exit 2; }
+        . "$CHECKPOINT_COMMIT_HELPER"  # commit_with_pre_commit_guard and with_commit_message_file (#3595)
+        with_commit_message_file step12-push-updates consensus-feedback-commit-message "consensus-pr-review step12-implement-feedback" git commit -F
       else
+        rm -f -- "$(git rev-parse --path-format=absolute --git-path consensus-feedback-commit-message)"  # unused, so it never reaches a later commit (#3595)
         echo "Nothing to commit (working tree clean)" >&2
       fi
       UPDATES_PUSHED=false

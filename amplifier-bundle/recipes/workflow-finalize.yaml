@@ -119,7 +119,7 @@ steps:
       4. Continue until at least cycle 3; after that stop only when no
          high/critical and at most three medium findings remain, or at cycle 6.
       Finish with a self-improvement pass for systemic critical issues. Never generate CPU, memory or disk load on the host to check a claim. Use a test seam (a fake or injected load reading, or a stand-in that pauses at the point in question), or confine the stress to a cgroup or container with a small CPU limit that you create for that one check. Where a claim cannot be checked that way, say what you did not check.
-      Before preparing the cleanup commit message, read the target repository's applicable agent instructions and contributing guide. In `{{worktree_setup.worktree_path}}`, write a summary and any additional content those rules require to `$(git rev-parse --git-path workflow-cleanup-commit-message)`, replacing any earlier message. Keep it outside the committed paths for step-20b-push-cleanup.
+      Before preparing the cleanup commit message, read the target repository's applicable agent instructions and contributing guide. In `{{worktree_setup.worktree_path}}`, write a summary and any additional content those rules require to `$(git rev-parse --path-format=absolute --git-path workflow-cleanup-commit-message)`, replacing any earlier message. Keep it outside the committed paths. step-20b-push-cleanup commits with this file and then removes it, and stops if the file is missing or blank, so a message is never reused.
       Output "QUALITY AUDIT: CLEAN" or list remaining findings and fixes.
     output: "quality_audit_results"
   - id: "step-20a-artifact-guard"
@@ -166,20 +166,11 @@ steps:
       STAGED=$(git diff --cached --name-only)
       if [ -n "$STAGED" ]; then
         GIT_IDENTITY_HELPER="${AMPLIHACK_HOME:-${REPO_PATH:-$(git rev-parse --show-toplevel)}}/amplifier-bundle/tools/git-identity.sh"; [ -f "$GIT_IDENTITY_HELPER" ] || GIT_IDENTITY_HELPER="$(git rev-parse --show-toplevel)/amplifier-bundle/tools/git-identity.sh"; [ -f "$GIT_IDENTITY_HELPER" ] || GIT_IDENTITY_HELPER="$(pwd)/amplifier-bundle/tools/git-identity.sh"; [ -f "$GIT_IDENTITY_HELPER" ] || GIT_IDENTITY_HELPER="${HOME:-/root}/.copilot/amplifier-bundle/tools/git-identity.sh"; [ -f "$GIT_IDENTITY_HELPER" ] || GIT_IDENTITY_HELPER="${HOME:-/root}/.amplihack/amplifier-bundle/tools/git-identity.sh"; [ -f "$GIT_IDENTITY_HELPER" ] || { echo "ERROR: git identity helper not found: $GIT_IDENTITY_HELPER" >&2; exit 2; }; . "$GIT_IDENTITY_HELPER"
-        commit_with_pre_commit_guard() {
-          local pre_commit_hook
-          amplihack_prepare_git_commit_identity || return 1
-          pre_commit_hook="$(git rev-parse --git-path hooks/pre-commit)"
-          if [ -f "$pre_commit_hook" ] && [ ! -f .pre-commit-config.yaml ]; then
-            PRE_COMMIT_ALLOW_NO_CONFIG=1 git commit "$@"
-          elif git commit "$@"; then
-            return 0
-          else
-            return "$?"
-          fi
-        }
+        CHECKPOINT_COMMIT_HELPER="${GIT_IDENTITY_HELPER%/*}/workflow_checkpoint_commit.sh"
+        [ -f "$CHECKPOINT_COMMIT_HELPER" ] || { echo "ERROR: checkpoint commit helper not found: $CHECKPOINT_COMMIT_HELPER" >&2; exit 2; }
+        . "$CHECKPOINT_COMMIT_HELPER"  # commit_with_pre_commit_guard and with_commit_message_file (#3595)
         commit_output_file=$(mktemp -t step20b-cleanup-commit-XXXXXX)
-        if commit_with_pre_commit_guard -F "$(git rev-parse --git-path workflow-cleanup-commit-message)" >"$commit_output_file" 2>&1; then
+        if with_commit_message_file step-20b-push-cleanup workflow-cleanup-commit-message step-20c-quality-audit commit_with_pre_commit_guard -F >"$commit_output_file" 2>&1; then
           cat "$commit_output_file"
           rm -f "$commit_output_file"
           echo "Cleanup commit created with $(wc -l <<< "$STAGED") file(s)"
@@ -193,6 +184,7 @@ steps:
           exit "$commit_rc"
         fi
       else
+        rm -f -- "$(git rev-parse --path-format=absolute --git-path workflow-cleanup-commit-message)"  # unused, so it never reaches a later commit (#3595)
         echo "No staged changes from cleanup"
       fi
       # #1714: fetch origin/<branch> and set a missing upstream, so the pull below runs

@@ -1128,17 +1128,21 @@ extract_step_command "${REFACTOR_REVIEW_RECIPE}" "checkpoint-after-review-feedba
 extract_step_command "${PR_REVIEW_RECIPE}" "step-18c-push-feedback-changes" "${STEP_PR_REVIEW_FEEDBACK}"
 extract_step_command "${FINALIZE_RECIPE}" "step-20b-push-cleanup" "${STEP_FINALIZE_CLEANUP}"
 
-# Since #1672 the TDD checkpoint sources its guarded commit helper from
-# workflow_checkpoint_commit.sh, so the guard is checked over the step body
-# together with that helper.
-STEP_TDD_CHECKPOINT_WITH_HELPER="${WORK}/checkpoint-after-implementation-with-helper.sh"
-grep -qF 'workflow_checkpoint_commit.sh' "${STEP_TDD_CHECKPOINT}" \
-    || fail "workflow-tdd checkpoint-after-implementation no longer sources workflow_checkpoint_commit.sh"
-cat "${STEP_TDD_CHECKPOINT}" "${REPO_ROOT}/amplifier-bundle/tools/workflow_checkpoint_commit.sh" > "${STEP_TDD_CHECKPOINT_WITH_HELPER}"
-assert_commit_guard_static "workflow-tdd checkpoint-after-implementation" "${STEP_TDD_CHECKPOINT_WITH_HELPER}"
-assert_commit_guard_static "workflow-refactor-review checkpoint-after-review-feedback" "${STEP_REFACTOR_REVIEW_CHECKPOINT}"
+# Since #1672 the TDD checkpoint, and since #3595 the review-feedback
+# checkpoint and the final cleanup commit, source the guarded commit helper
+# from workflow_checkpoint_commit.sh, so the guard is checked over each step
+# body together with that helper.
+for spec in "workflow-tdd checkpoint-after-implementation|${STEP_TDD_CHECKPOINT}" \
+    "workflow-refactor-review checkpoint-after-review-feedback|${STEP_REFACTOR_REVIEW_CHECKPOINT}" \
+    "workflow-finalize final cleanup commit|${STEP_FINALIZE_CLEANUP}"; do
+    label="${spec%%|*}" step_file="${spec#*|}"
+    grep -qF 'workflow_checkpoint_commit.sh' "${step_file}" \
+        || fail "${label} no longer sources workflow_checkpoint_commit.sh"
+    cat "${step_file}" "${REPO_ROOT}/amplifier-bundle/tools/workflow_checkpoint_commit.sh" \
+        > "${step_file%.sh}-with-helper.sh"
+    assert_commit_guard_static "${label}" "${step_file%.sh}-with-helper.sh"
+done
 assert_commit_guard_static "workflow-pr-review step-18c review feedback commit" "${STEP_PR_REVIEW_FEEDBACK}"
-assert_commit_guard_static "workflow-finalize final cleanup commit" "${STEP_FINALIZE_CLEANUP}"
 
 assert_commit_guard_dynamic "workflow-tdd" "${STEP_TDD_CHECKPOINT}"
 assert_commit_guard_dynamic "workflow-refactor-review" "${STEP_REFACTOR_REVIEW_CHECKPOINT}"
