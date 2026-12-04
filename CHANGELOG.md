@@ -34,6 +34,10 @@ Unreleased changes appear at the top under `[Unreleased]`.
   `no answer to a call on it: <cause>` when the call got no answer for a
   cause on this host, such as `no claude was found` or
   `the call did not end within the probe deadline`.
+- New rotate log line:
+  `overflow: block on credit login <name> not lifted this cycle; no answer to a call on it: <cause>`,
+  when the call made for a standing block on a credit login got no answer
+  for a cause on this host. The block stands.
 - Removed rotate log line:
   `ALERT: overflow profile <name> is at 100% of its session window; blocked until <time>`.
 

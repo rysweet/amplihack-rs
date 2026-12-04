@@ -41,7 +41,7 @@ use super::super::observe::Snap;
 use super::window_reset::{credit_logins, step_written};
 use super::{OverflowBlock, SPEND_LIMIT, active_blocks};
 use crate::commands::profile::name::ProfileName;
-use crate::commands::profile::usage_cmd::{self, CallAnswer};
+use crate::commands::profile::usage_cmd::{self, CallAnswer, CallFault};
 use std::collections::BTreeMap;
 
 /// The accepted-call check: what one call on the login showed (issue
@@ -65,28 +65,52 @@ pub(in crate::commands::profile::rotate) fn check(
 /// standing block an accepted call ends ([`call_lifts`]). The API-key
 /// profile is called only for a block a step wrote. Empty for a read-only
 /// cycle, with no check installed, or when the ledger cannot be read.
+///
+/// With them, one log line for each call that got no answer from the login
+/// ([`not_lifted`]), so that a fault on this host that keeps every block
+/// standing is named in the rotate log. A declined call or a spend-limit
+/// answer leaves its block standing with no line, as expected.
 pub(in crate::commands::profile::rotate) fn for_cycle(
     ctx: &Ctx,
     snap: &Snap,
-) -> BTreeMap<ProfileName, i64> {
+) -> (BTreeMap<ProfileName, i64>, Vec<String>) {
+    let (mut accepted, mut lines) = (BTreeMap::new(), Vec::new());
     let Some(call) = ctx.call_check.filter(|_| !ctx.read_only) else {
-        return BTreeMap::new();
+        return (accepted, lines);
     };
     let Ok(Some(l)) = ctx.rs.load_ledger() else {
-        return BTreeMap::new();
+        return (accepted, lines);
     };
     let blocks = active_blocks(&l, (ctx.now)());
     let live = snap.measured_live();
-    credit_logins(snap)
-        .into_iter()
-        .filter(|n| {
-            blocks
-                .get(n.as_str())
-                .is_some_and(|b| step_written(b) || (call_lifts(b) && snap.platform() != Some(n)))
-        })
-        .filter(|n| call(ctx, n, live == Some(n)) == CallAnswer::Accepted)
-        .map(|n| (n, (ctx.now)()))
-        .collect()
+    let called = credit_logins(snap).into_iter().filter(|n| {
+        blocks
+            .get(n.as_str())
+            .is_some_and(|b| step_written(b) || (call_lifts(b) && snap.platform() != Some(n)))
+    });
+    for n in called {
+        match call(ctx, &n, live == Some(&n)) {
+            CallAnswer::Accepted => {
+                accepted.insert(n, (ctx.now)());
+            }
+            CallAnswer::Unanswered(fault) => lines.push(not_lifted(&n, fault)),
+            CallAnswer::Declined | CallAnswer::SpendLimit { .. } => {}
+        }
+    }
+    (accepted, lines)
+}
+
+/// The line for a call on `name`, made for its standing block, that got no
+/// answer from the login. It names the cause, which is this host's or the
+/// run's, and the block stands.
+pub(in crate::commands::profile::rotate) fn not_lifted(
+    name: &ProfileName,
+    fault: CallFault,
+) -> String {
+    format!(
+        "overflow: block on credit login {name} not lifted this cycle; no answer to a call on it: {}",
+        fault.as_str()
+    )
 }
 
 /// Issue #3627: whether an accepted call ends `b`: a block a step wrote, or a

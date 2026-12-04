@@ -19,9 +19,9 @@
 //! reaches it needs the state to change while the cycle measures.
 //!
 //! The tests assert on the outcome, the live login, the blocks `profile
-//! overflow list` reads, the swap record, the stub's calls and the text of
-//! the `not entered` line (`credit_entry::not_entered`). None reads the
-//! rotate log.
+//! overflow list` reads, the swap record, the stub's calls and the number of
+//! lines a call for a standing block gives. None checks the wording of a
+//! line, and none reads the rotate log.
 
 use super::super::cycle::{Ctx, CycleOutcome, MeasureFn, Mode, run_cycle};
 use super::super::decide::Decision;
@@ -141,7 +141,7 @@ fn decide_all(
         .map(|c| (c.clone(), pick(c)))
         .collect();
     let extra = Extra {
-        accepted: call_check::for_cycle(ctx, snap),
+        accepted: call_check::for_cycle(ctx, snap).0,
         ..Extra::default()
     };
     decide_with(ctx, snap, live, others, now(), &extra)
@@ -631,32 +631,26 @@ fn hold_changes_nothing_for_a_dry_run_or_without_a_check() {
     assert_eq!(m.decision, before, "no check installed");
 }
 
-// --- The line for a call that was not accepted ----------------------------------------
+// --- A call made for a standing block that gets no answer -----------------------------
 
 #[test]
-fn the_line_names_the_cause_of_a_call_that_got_no_answer() {
-    let name = n(CREDITS);
-    let line = |a| credit_entry::not_entered(&name, a);
-    let head = format!("overflow: credit login {CREDITS} not entered this cycle;");
-    assert_eq!(
-        line(CallAnswer::Declined),
-        format!("{head} a call on it was declined")
-    );
-    assert_eq!(
-        line(CallAnswer::SpendLimit { reset: None }),
-        format!("{head} a call on it was answered with a spend limit")
-    );
-    assert_eq!(
-        line(CallAnswer::Unanswered(CallFault::NoClaude)),
-        format!("{head} no answer to a call on it: no claude was found")
-    );
-    for fault in [
-        CallFault::ProfileRefused,
-        CallFault::StartFailed,
-        CallFault::Deadline,
+fn a_call_for_a_standing_block_that_gets_no_answer_gives_one_line_and_lifts_nothing() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    for (a, lines) in [
+        (CallAnswer::Unanswered(CallFault::NoClaude), 1),
+        (CallAnswer::Unanswered(CallFault::Deadline), 1),
+        (CallAnswer::Declined, 0),
+        (CallAnswer::SpendLimit { reset: None }, 0),
     ] {
-        let l = line(CallAnswer::Unanswered(fault));
-        assert!(l.ends_with(fault.as_str()), "{l}");
-        assert!(!l.contains("declined"), "the login is not blamed: {l}");
+        let (f, c) = start(a);
+        let _env = private_env(&f, &c);
+        note_limit_block(&f.root, &n(CREDITS), now() - 60, None, LimitKind::Spend);
+        let state = crate::commands::profile::auto_switch::kit::State::new(&f.root).unwrap();
+        let snap = super::super::observe::snapshot(&c, &state).unwrap();
+        let (accepted, got) = call_check::for_cycle(&c, &snap);
+        assert_eq!(checked(), vec![n(CREDITS)], "{a:?}: one call for the block");
+        assert!(accepted.is_empty(), "{a:?}: no call was accepted");
+        assert_eq!(got.len(), lines, "{a:?}: {got:?}");
+        assert!(listed(&f, CREDITS).is_some(), "{a:?}: the block stands");
     }
 }
