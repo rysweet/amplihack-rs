@@ -29,10 +29,10 @@
 //! `default-workflow` declares and hands down.
 //!
 //! Both children finish, the parent's trailing step then hits a usage limit,
-//! and the relaunch must restore the five bash `replay: reuse` steps of the
+//! and the relaunch must restore the seven bash `replay: reuse` steps of the
 //! two children rather than run them again. Removing `step_recovery_dir` from
 //! either child's persist list makes the case fail with the restart at that
-//! child's earliest bash reuse step: `step-02d-detect-host-type` for
+//! child's earliest bash reuse step: `step-02b1-copy-final-requirements` for
 //! `workflow-prep`, `step-06b-checkpoint-doc-review` for `workflow-design`.
 //!
 //! Everything runs inside the fixture's temporary directory: its `HOME`, a
@@ -54,7 +54,9 @@ const BASH_STEP: &str = "preflight-validation";
 
 /// `workflow-prep`'s bash `replay: reuse` steps, earliest first. The first is
 /// the restart point when that recipe cannot save a key it received.
-const PREP_BASH_STEPS: [&str; 3] = [
+const PREP_BASH_STEPS: [&str; 5] = [
+    "step-02b1-copy-final-requirements",
+    "step-02b2-copy-codebase-analysis",
     "step-02d-detect-host-type",
     "step-03-create-issue",
     "step-03b-extract-issue-number",
@@ -313,9 +315,10 @@ impl Phases {
 
         // Every agent step of both phases is answered from one superset
         // object: the parsed fields the recipes read are `requires_api_design`
-        // and `requires_database_design` (step-05b and step-05c conditions)
-        // and `status` (the doc-review checkpoint). Ordinary values, so the
-        // shipped steps take their ordinary branches.
+        // and `requires_database_design` (step-05b and step-05c conditions),
+        // `status` (the doc-review checkpoint), and `codebase_analysis` and
+        // `final_requirements` (copied from workflow-prep's step-02b).
+        // Ordinary values, so the shipped steps take their ordinary branches.
         let agent_log = f.root.join("agent-calls");
         let launcher = bin.join("fake-agent");
         crate::support::exec_stub::write_executable(
@@ -324,7 +327,7 @@ impl Phases {
                 r#"#!/bin/sh
 cat > /dev/null
 printf 'agent\n' >> {log}
-printf '%s\n' '{{"status":"OK","requires_api_design":"true","requires_database_design":"true","summary":"fixture","components":[],"files_to_change":[],"risks":[],"findings":[]}}'
+printf '%s\n' '{{"status":"OK","requires_api_design":"true","requires_database_design":"true","summary":"fixture","components":[],"files_to_change":[],"risks":[],"findings":[],"codebase_analysis":"fixture analysis","final_requirements":"fixture requirements"}}'
 "#,
                 log = quote(&agent_log),
             ),

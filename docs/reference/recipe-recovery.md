@@ -302,10 +302,11 @@ its `replay: reuse` bash or recipe steps.
 
 Runner #208 widened input coverage for bash and recipe steps only, not agent
 steps. In these two recipes the entry therefore rescues the bash reuse steps,
+`step-02b1-copy-final-requirements`, `step-02b2-copy-codebase-analysis`,
 `step-02d-detect-host-type`, `step-03-create-issue` and
 `step-03b-extract-issue-number` in `workflow-prep` and
 `step-06b-checkpoint-doc-review` and `step-06d-goal-already-met-probe` in
-`workflow-design`. The eight agent steps of `workflow-design` and the three of
+`workflow-design`. The eight agent steps of `workflow-design` and the two of
 `workflow-prep` replay on their own terms and do not depend on it. See
 [step failure recovery](step-failure-recovery.md).
 
@@ -404,17 +405,18 @@ at a usage limit, so the children's bash steps are already complete when the
 relaunch starts.
 
 The relaunch restores the bash `replay: reuse` steps of both children:
+`step-02b1-copy-final-requirements`, `step-02b2-copy-codebase-analysis`,
 `step-02d-detect-host-type`, `step-03-create-issue` and
 `step-03b-extract-issue-number` from `workflow-prep`, and
 `step-06b-checkpoint-doc-review` and `step-06d-goal-already-met-probe` from
-`workflow-design`. All five appear in the relaunch's `restored_steps` and none
+`workflow-design`. All seven appear in the relaunch's `restored_steps` and none
 of them is the restart point; the only step the relaunch executes is the
 parent's trailing one, and the fake agent's call count is unchanged, so no
 agent step of either child ran a second time either. `resume_checkpoint` is left
 unset so the probe's condition holds and the step runs on the first attempt.
 Remove `step_recovery_dir` from either child's persist list and that child's
 earliest bash reuse step becomes the restart point instead:
-`step-02d-detect-host-type` for `workflow-prep`,
+`step-02b1-copy-final-requirements` for `workflow-prep`,
 `step-06b-checkpoint-doc-review` for `workflow-design`.
 
 Stopping at the parent's trailing step, rather than inside `workflow-design`,
@@ -493,7 +495,7 @@ so the earliest `replay: reuse` step in the file is often the wrong answer; and
 a step's `condition` can keep it from running in the case you are using. In
 `smart-classify-route.yaml` the earliest reuse bash step is
 `preflight-validation`; in `workflow-prep.yaml` it is
-`step-02d-detect-host-type`, which precedes `step-03-create-issue`; in
+`step-02b1-copy-final-requirements`, which precedes `step-03-create-issue`; in
 `workflow-design.yaml` it is `step-06b-checkpoint-doc-review`, which precedes
 the goal probe. Those are the steps to expect; take the restart point from the
 run's own report.

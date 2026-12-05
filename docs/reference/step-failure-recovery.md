@@ -481,6 +481,7 @@ cannot be saved makes its steps non-replayable, so `default-workflow`,
 
 Without that entry the bash `replay: reuse` steps of the two phase recipes
 cannot replay after a usage-limit relaunch:
+`step-02b1-copy-final-requirements`, `step-02b2-copy-codebase-analysis`,
 `step-02d-detect-host-type`, `step-03-create-issue` and
 `step-03b-extract-issue-number` in `workflow-prep`, and
 `step-06b-checkpoint-doc-review` and `step-06d-goal-already-met-probe` in
