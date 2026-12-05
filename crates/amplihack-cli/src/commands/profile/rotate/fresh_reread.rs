@@ -12,6 +12,7 @@ use super::super::decide::target_msg::reject;
 use super::super::decide::target_seen::Extra;
 use super::super::decide::{Probed, Reading};
 use super::super::fresh_msg;
+use super::super::ledger::RotateLedger;
 use super::super::log::Shown;
 use super::super::measure::{self, ProbeLabel};
 use super::super::observe::Measurement;
@@ -342,4 +343,20 @@ pub(super) fn stay_unconfirmed(ctx: &Ctx, m: &mut super::super::observe::Measure
     m.decision = Decision::Stay;
     m.seen.why = Some(NoMove::Unconfirmed);
     m.note = target_msg::stay_note(&NoMove::Unconfirmed, &ctx.settings);
+}
+
+/// From the ledger: the login the last swap left and when, and the bound
+/// a target reading must be newer than, the last swap or the previous
+/// cycle's measurement, capped at `measured_at` (#2211, #3181).
+pub(super) fn departure(
+    ledger: Option<&RotateLedger>,
+    measured_at: i64,
+) -> (Option<(String, i64)>, Option<i64>) {
+    ledger.map_or((None, None), |l| {
+        let last = l
+            .swapped_at
+            .max(l.last_cycle.as_ref().and_then(|c| c.measured_at));
+        let bound = last.map(|b| b.min(measured_at).saturating_sub(1));
+        (l.previous.clone().zip(l.swapped_at), bound)
+    })
 }

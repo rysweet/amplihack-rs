@@ -379,6 +379,10 @@ pub(crate) struct Waiter {
     /// for one call of [`Waiter::after_limit`] and taken by it, as
     /// `earliest_reset`.
     credit_block: Option<ProfileName>,
+    /// Issue #3663: [`Waiter::ledger_root`], resolved on first use and kept
+    /// for the rest of the step, so every read and write of one step uses
+    /// one ledger even if a rotator starts or stops while it runs.
+    ledger_root: std::cell::OnceCell<Option<std::path::PathBuf>>,
 }
 
 impl Waiter {
@@ -407,6 +411,7 @@ impl Waiter {
             overflow_offered: false,
             overflow: None,
             credit_block: None,
+            ledger_root: std::cell::OnceCell::new(),
         }
     }
 
@@ -503,10 +508,14 @@ impl Waiter {
     /// block to and reads blocks from. It is [`Waiter::store_root`] unless the
     /// rotator runs under the root recorded in `~/.amplihack/rotate-root` and
     /// not there (`rotate::step_block::ledger_root`), so a step and the
-    /// running rotator read one ledger.
+    /// running rotator read one ledger. Resolved once per step.
     pub(crate) fn ledger_root(&self) -> Option<std::path::PathBuf> {
-        self.store_root()
-            .map(crate::commands::profile::rotate::step_block::ledger_root)
+        self.ledger_root
+            .get_or_init(|| {
+                self.store_root()
+                    .map(crate::commands::profile::rotate::step_block::ledger_root)
+            })
+            .clone()
     }
 
     /// Issue #3627: whether a spend-limit wait for a credit login has

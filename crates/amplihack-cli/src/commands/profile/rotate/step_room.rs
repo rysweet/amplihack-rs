@@ -27,12 +27,13 @@
 //! block standing. Blocks with no kind, blocks of a kind this binary does
 //! not know, and blocks on a login that is not a plan login are unchanged.
 
-use super::super::ledger::{OverflowBlock, RotateLedger, active_blocks};
+use super::super::ledger::{OverflowBlock, RotateLedger, RotateState, active_blocks};
 use super::super::spend_blocks::window_reset::{Room, room_seen, step_written};
 use crate::commands::profile::auto_switch::kit::{
     Reading, ReadingSource, State, Window, plausible,
 };
 use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::usage_cmd::home_dir;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -105,4 +106,41 @@ fn room_of(r: &Reading, now: i64) -> Option<Room> {
         week: [Some(week); 2],
         spend_limit: false,
     })
+}
+
+/// The earliest end after `now` of a block the rotate ledger under `root`
+/// records on one of `logins`, and that login (issue #2967).
+///
+/// This is the one reader a step's wait has of another login's reset. It
+/// reads the blocks [`super::note_limit_block`] writes, each ending at the reset a
+/// limit message stated, and the blocks the rotator records itself, by the
+/// rule every block reader uses (`active_blocks`). The rotator wakes at the
+/// same ends (`wake::deadline`), so the step and the rotator cannot disagree
+/// about when a block ends. A tie goes to the first name.
+///
+/// `None` when the host has no ledger, as on a host the rotator has never
+/// run on, where no block is recorded, and when no such block stands. A
+/// ledger that cannot be read also gives `None`, and the step says so on
+/// stderr.
+///
+/// Issue #3537: a step's block on a plan login that the login's stored
+/// reading shows has ended does not stand ([`standing_blocks`]), so it never
+/// times a wait the selection would not wait for.
+pub fn earliest_end<'a>(root: &Path, logins: &[&'a str], now: i64) -> Option<(&'a str, i64)> {
+    let ledger = match RotateState::new(root).load_ledger() {
+        Ok(l) => l?,
+        Err(e) => {
+            eprintln!(
+                "amplihack: the rotate ledger cannot be read: {e}; no other login's recorded \
+                 reset can end this step's wait (auto-switch)"
+            );
+            return None;
+        }
+    };
+    let not_plan = || super::credit::not_plan(root, home_dir().as_deref());
+    let blocks = standing_blocks(root, &ledger, not_plan, now);
+    logins
+        .iter()
+        .filter_map(|login| blocks.get(*login).map(|b| (*login, b.until)))
+        .min_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(b.0)))
 }

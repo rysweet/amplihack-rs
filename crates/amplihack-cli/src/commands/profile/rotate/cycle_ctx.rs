@@ -221,6 +221,20 @@ impl Ctx {
         emit_new(out, t, &mut self.counted_notes, lines);
     }
 
+    /// Logs a swap's line at `t`. Issue #3663: under test, also keeps the
+    /// swap's recorded hold end (`HoldEnd`) for the behaviour tests to read.
+    pub(in crate::commands::profile::rotate) fn note_swap(
+        &mut self,
+        out: &mut Sink,
+        t: i64,
+        line: &str,
+        _hold_ended: Option<super::super::damp::hold_end::HoldEnd>,
+    ) {
+        out.emit(t, line);
+        #[cfg(test)]
+        self.hold_ends.extend(_hold_ended);
+    }
+
     pub(in crate::commands::profile::rotate) fn stopping(&self) -> bool {
         self.stop
             .as_ref()

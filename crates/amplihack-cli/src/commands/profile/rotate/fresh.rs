@@ -197,14 +197,9 @@ pub(super) fn settle_timed(
         return Ok(m);
     };
     let ledger = ctx.rs.load_ledger()?;
-    // #2211/#3181: readings follow departure, the last swap and last measure.
-    let (left, bound) = ledger.as_ref().map_or((None, None), |l| {
-        let last = l
-            .swapped_at
-            .max(l.last_cycle.as_ref().and_then(|c| c.measured_at));
-        let bound = last.map(|b| b.min(m.measured_at).saturating_sub(1));
-        (l.previous.clone().zip(l.swapped_at), bound)
-    });
+    // #2211/#3181: target readings must follow departure and be no older
+    // than the last swap or previous measurement. Revalidate races under lock.
+    let (left, bound) = reread::departure(ledger.as_ref(), m.measured_at);
     let damped = ledger.map(|l| l.swapped_away).unwrap_or_default();
     // Capped at `measured_at`: a live re-read made after the measurement
     // does not make this measurement's own target readings stale.

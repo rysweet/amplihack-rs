@@ -190,3 +190,34 @@ fn no_record_and_no_home_keep_the_steps_root() {
     h.record(&h.rotator_root);
     assert_eq!(ledger_root_in(&h.step_root, None), h.step_root);
 }
+
+#[test]
+fn a_waiter_keeps_the_root_it_resolved_for_the_rest_of_the_step() {
+    use crate::commands::profile::ProfileStore;
+    use crate::commands::profile::limit_wait::Waiter;
+    use crate::commands::profile::limit_wait::claude_args::ClaudeArgs;
+    use crate::commands::profile::limit_wait::fingerprint::Watch;
+    use crate::commands::profile::limit_wait::settings::WaitSettings;
+    use crate::test_support::{EnvGuard, env_lock};
+    let h = host();
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let _env = EnvGuard::set([("HOME", h.home.to_str().unwrap())]);
+    let _proc = override_proc_root(&h.proc);
+    h.ledger(&h.rotator_root);
+    h.running(&h.rotator_root, PID);
+    h.record(&h.rotator_root);
+    let store = ProfileStore::new(h.step_root.clone());
+    let watch = Watch::new(Some(&store), None, None, Some(&h.home));
+    let args = ClaudeArgs {
+        print: true,
+        prompt: true,
+    };
+    let enabled = Some(WaitSettings { enabled: true });
+    let waiter = Waiter::new(enabled, watch, args, Box::new(|| false));
+    assert_eq!(waiter.ledger_root(), Some(h.rotator_root.clone()));
+    // The recorded rotator stops while the step runs: the step keeps the
+    // ledger it already reads and writes.
+    fs::remove_file(RotateState::new(&h.rotator_root).pid).unwrap();
+    assert_eq!(ledger_root_in(&h.step_root, Some(&h.home)), h.step_root);
+    assert_eq!(waiter.ledger_root(), Some(h.rotator_root.clone()));
+}
