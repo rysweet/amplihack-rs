@@ -11,7 +11,12 @@
 //!   same code `recipe-runner-rs --validate-only` runs, and must load;
 //! - no non-bash step in a shipped recipe writes `model:` or `effort:` with a
 //!   placeholder, so the parse-time check above has already seen every value
-//!   the run-time check will see.
+//!   the run-time check will see;
+//! - the runner binary itself, built at `claude-plugin/recipe-runner.rev` by
+//!   [`crate::pinned_runner`], accepts every `*.yaml` in
+//!   `amplifier-bundle/recipes` under `--validate-only`, with that directory
+//!   as `-R`. The directory is listed when the test runs, so a recipe added
+//!   later is checked as well.
 //!
 //! The shipped recipes are the `*.yaml` files in `amplifier-bundle/recipes`
 //! and in each `amplifier-bundle/skills/*/recipe` directory. A recipe that
@@ -28,6 +33,7 @@ use recipe_runner_rs::models::StepType;
 use recipe_runner_rs::parser::RecipeParser;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 /// Shipped recipes that fail to parse at both the v0.7.0 and the v0.8.1 pin,
 /// each with the step type the runner rejects and the issue that tracks it.
@@ -61,6 +67,10 @@ fn yaml_files_in(dir: &Path, out: &mut Vec<PathBuf>) {
             out.push(path);
         }
     }
+}
+
+fn bundle_recipe_dir() -> PathBuf {
+    repo_root().join("amplifier-bundle/recipes")
 }
 
 fn shipped_recipes() -> Vec<PathBuf> {
@@ -165,5 +175,65 @@ fn no_shipped_agent_step_defers_its_launch_values_to_run_time() {
          show that they load; give each a test that renders it under the pinned runner, or \
          write the value out in full:\n{}",
         deferred.join("\n")
+    );
+}
+
+#[test]
+fn pinned_runner_validates_every_bundle_recipe() {
+    let runner = crate::pinned_runner::pinned_runner(&repo_root());
+    let recipe_dir = bundle_recipe_dir();
+    let mut recipes = Vec::new();
+    yaml_files_in(&recipe_dir, &mut recipes);
+    recipes.sort();
+    assert!(
+        recipes.len() >= 60,
+        "expected the bundle's recipes in {}, found {}",
+        recipe_dir.display(),
+        recipes.len()
+    );
+
+    let home = tempfile::tempdir().expect("a scratch HOME is created");
+    let mut unexpected = Vec::new();
+    for path in &recipes {
+        let shown = display(path);
+        let output = Command::new(&runner)
+            .arg(path)
+            .arg("--validate-only")
+            .arg("--no-update-check")
+            .arg("-R")
+            .arg(&recipe_dir)
+            .current_dir(&recipe_dir)
+            .env("HOME", home.path())
+            .env("RECIPE_RUNNER_NO_UPDATE_CHECK", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap_or_else(|e| panic!("{} could not be started: {e}", runner.display()));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let known = KNOWN_FAILURES.iter().find(|(p, _, _)| *p == shown);
+        match (output.status.success(), known) {
+            (true, None) => {}
+            (true, Some((_, _, issue))) => unexpected.push(format!(
+                "{shown}: now validates; remove it from KNOWN_FAILURES and close {issue}"
+            )),
+            (false, Some((_, reason, _))) if stderr.contains(reason) || stdout.contains(reason) => {
+            }
+            (false, _) => unexpected.push(format!(
+                "{shown}: {} --validate-only exited with {}\nstdout: {}\nstderr: {}",
+                runner.display(),
+                output.status,
+                stdout.trim(),
+                stderr.trim()
+            )),
+        }
+    }
+    assert!(
+        unexpected.is_empty(),
+        "{} of {} recipes in {} do not get the expected result from the pinned runner's \
+         --validate-only:\n{}",
+        unexpected.len(),
+        recipes.len(),
+        display(&recipe_dir),
+        unexpected.join("\n")
     );
 }
