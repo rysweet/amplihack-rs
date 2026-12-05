@@ -1053,6 +1053,8 @@ fn reasons_are_the_documented_texts() {
     assert_eq!(reason::REFRESH_BUSY, "refresh busy");
     assert_eq!(reason::REFRESH_REFUSED, "refresh refused");
     assert_eq!(reason::REFRESH_FAILED, "refresh failed");
+    // Issue #3645: the token server rejected the grant (`400` or `401`).
+    assert_eq!(reason::REFRESH_REJECTED, "refresh rejected");
     assert_eq!(reason::REFRESH_NOT_SAVED, "refresh not saved");
     // Issue #2271: its own reason, so `usage_source` can tell a login with
     // nothing to refresh with from a refresh the server turned away.
@@ -1935,19 +1937,26 @@ fn a_bad_expires_in_is_refresh_not_saved_and_the_file_is_untouched() {
 }
 
 /// A 3xx or 4xx status the server turned the refresh away with leaves the
-/// old refresh token in force: `refresh failed`.
+/// old refresh token in force: `refresh rejected` for a `400` or `401` (a
+/// rejected grant, issue #3645), `refresh failed` for the others.
 #[test]
 fn a_failed_refresh_request_leaves_the_file_and_releases_the_lock() {
-    for reply in [
-        Reply::json(400, &json!({"error": "invalid_grant"})),
-        Reply::json(401, &json!({})),
-        Reply::json(429, &json!({})),
-        Reply::raw(302, "").header("Location", "/elsewhere"),
+    for (reply, why) in [
+        (
+            Reply::json(400, &json!({"error": "invalid_grant"})),
+            reason::REFRESH_REJECTED,
+        ),
+        (Reply::json(401, &json!({})), reason::REFRESH_REJECTED),
+        (Reply::json(429, &json!({})), reason::REFRESH_FAILED),
+        (
+            Reply::raw(302, "").header("Location", "/elsewhere"),
+            reason::REFRESH_FAILED,
+        ),
     ] {
         let fake = refreshing(reply);
         let l = login();
         let before = fs::read(l.path()).unwrap();
-        assert_eq!(run(&fake, &l, true), Err(reason::REFRESH_FAILED));
+        assert_eq!(run(&fake, &l, true), Err(why));
         assert_eq!(fs::read(l.path()).unwrap(), before);
         assert_eq!(l.entries(), [CREDS]);
         assert_eq!(fake.count("GET", "/elsewhere"), 0);
@@ -1978,8 +1987,11 @@ fn a_5xx_or_other_2xx_refresh_answer_is_refresh_not_saved() {
 
 #[test]
 fn refresh_status_splits_turned_away_from_maybe_handled_by_class() {
-    for code in [300, 302, 399, 400, 401, 403, 404, 429, 499] {
+    for code in [300, 302, 399, 403, 404, 429, 499] {
         assert_eq!(refresh_status(code), reason::REFRESH_FAILED, "{code}");
+    }
+    for code in [400, 401] {
+        assert_eq!(refresh_status(code), reason::REFRESH_REJECTED, "{code}");
     }
     for code in [100, 201, 204, 299, 500, 502, 504, 520, 524, 599, 600] {
         assert_eq!(refresh_status(code), reason::REFRESH_NOT_SAVED, "{code}");
@@ -2543,12 +2555,13 @@ fn no_usable_expires_at_is_not_no_refresh_token() {
     }
 }
 
-/// A refresh the server turns away is still `refresh failed`.
+/// A refresh the server turns away with `invalid_grant` is
+/// `refresh rejected` (issue #3645), never `no refresh token`.
 #[test]
-fn a_refused_refresh_with_a_refresh_token_stays_refresh_failed() {
+fn a_refused_refresh_with_a_refresh_token_is_refresh_rejected() {
     let fake = refreshing(Reply::json(400, &json!({"error": "invalid_grant"})));
     let l = login_expiring_in(-1000);
-    assert_eq!(run(&fake, &l, true), Err(reason::REFRESH_FAILED));
+    assert_eq!(run(&fake, &l, true), Err(reason::REFRESH_REJECTED));
     assert_eq!(posts(&fake), 1);
 }
 

@@ -722,6 +722,7 @@ fn handle(cmd: ProfileCommands) -> Result<()> {
             })?;
             #[cfg(not(unix))]
             run::login(&store, &name)?;
+            auto_switch::signed_in(&store, &name);
         }
         ProfileCommands::Run { name, args } => {
             let name = ProfileName::parse(&name)?;

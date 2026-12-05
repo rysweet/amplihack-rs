@@ -1395,11 +1395,10 @@ impl RowReader {
             eprintln!("{}", swap_warning(name));
         }
         if let Some(account) = account.filter(|_| unchanged)
-            && p.error.is_none()
             && p.source != Some(Source::Passive)
-            && recordable(&p.report)
+            && let Some(report) = recorded_report(&p.report, p.error, p.direct_failure)
         {
-            let o = observation(name.as_str(), &account, &p.report);
+            let o = observation(name.as_str(), &account, &report);
             persist(&self.store, [(&o, taken(p.source, read_at))], false);
         }
         p
@@ -2803,12 +2802,58 @@ pub(super) fn observations_at(rows: &[Row], at: i64) -> Vec<(Observation, Taken)
         // Issue #1844: a passive row is a stored reading; recording it again
         // would keep it fresh for ever.
         .filter(|r| r.source != Some(Source::Passive))
-        .filter(|r| recordable(&r.report))
-        .map(|r| {
-            let o = observation(&r.profile, &r.account, &r.report);
-            (o, taken(r.source, at))
+        .filter_map(|r| {
+            let report = recorded_report(&r.report, r.error, r.direct_failure)?;
+            let o = observation(&r.profile, &r.account, &report);
+            Some((o, taken(r.source, at)))
         })
         .collect()
+}
+
+/// What the recorder is given for one probe: its report when it read the
+/// login, a `not_logged_in` report when it failed on authentication
+/// ([`auth_failed`], issue #3645), else nothing.
+fn recorded_report(
+    report: &UsageReport,
+    error: Option<ErrorReason>,
+    direct_failure: Option<&str>,
+) -> Option<UsageReport> {
+    if error.is_none() && recordable(report) {
+        Some(report.clone())
+    } else if auth_failed(report, error, direct_failure) {
+        Some(UsageReport::empty(UsageState::NotLoggedIn))
+    } else {
+        None
+    }
+}
+
+/// Issue #3645: the probe failed on authentication. It found no login it
+/// can use (`not_logged_in`, from the direct read or from `claude`), or the
+/// token server rejected the login's refresh grant (`refresh rejected`, a
+/// `400` or `401`) and no fallback read the login. The recorder keeps such
+/// a login out of auto-switch until a later probe reads it.
+///
+/// Nothing else counts: not `refresh failed` (a `429`, a redirect, or a
+/// request that never reached the server, such as a failed DNS lookup or
+/// connection), not a rate limit or a timeout of the read itself, and not a
+/// rejected grant whose `claude` fallback then timed out, since a timeout
+/// says nothing about the login. Each of those can pass, and a mark would
+/// keep an idle login out until it was probed again.
+pub(super) fn auth_failed(
+    report: &UsageReport,
+    error: Option<ErrorReason>,
+    direct_failure: Option<&str>,
+) -> bool {
+    #[cfg(unix)]
+    let rejected = error.is_some()
+        && report.state != UsageState::Timeout
+        && direct_failure == Some(super::usage_direct::reason::REFRESH_REJECTED);
+    #[cfg(not(unix))]
+    let rejected = {
+        let _ = (error, direct_failure);
+        false
+    };
+    report.state == UsageState::NotLoggedIn || rejected
 }
 
 /// Issue #3486: a reading from the usage endpoint is stored as `direct`;

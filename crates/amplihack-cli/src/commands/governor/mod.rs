@@ -195,6 +195,13 @@ fn settings() -> config::Settings {
     config::resolve(&env, &|key| user.file_value(key).cloned())
 }
 
+/// `governor.max_reading_age_secs`: the oldest stored reading the governor
+/// uses. Auto-switch target selection applies the same limit (issue #3645),
+/// whether or not the governor is on.
+pub fn max_reading_age_secs() -> u64 {
+    settings().max_reading_age_secs
+}
+
 /// The profile root, when it is an existing directory.
 fn root() -> Option<PathBuf> {
     crate::commands::profile::governor_view::root_from_env().filter(|r| r.is_dir())
