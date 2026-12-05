@@ -974,3 +974,63 @@ fn an_explicit_type_wins_over_the_fields_around_it() {
         outcome.notices
     );
 }
+
+// -------------------------------------------------------------------------
+// Issue #3647: AMPLIHACK_STEP_TIERS feeds the same staging as the file
+// -------------------------------------------------------------------------
+
+#[test]
+fn a_run_table_laid_over_the_file_patches_through_the_same_staging() {
+    use crate::commands::launch::model_tiers::table::{parse_step_tiers_env, step_tiers_over};
+    let f = Fixture::new();
+    let file: BTreeMap<String, Tier> = [
+        ("step-08-implement".to_string(), Tier::Strong),
+        ("step-20-final-cleanup".to_string(), Tier::Strong),
+    ]
+    .into();
+    let (run, notices) = parse_step_tiers_env("step-08-implement=standard");
+    assert!(notices.is_empty(), "{notices:?}");
+    let merged = step_tiers_over(&run, &file);
+    let outcome = stage(
+        &f.run_dir,
+        std::slice::from_ref(&f.recipes),
+        &f.recipe(),
+        &merged,
+    )
+    .expect("stage");
+    assert!(outcome.notices.is_empty(), "{:?}", outcome.notices);
+    let staged = outcome.staged.expect("one file is staged");
+    let text = staged_text(&staged, "sample.yaml");
+    assert_eq!(
+        model_of(&text, "step-08-implement").as_deref(),
+        Some("standard")
+    );
+    assert_eq!(
+        model_of(&text, "step-20-final-cleanup").as_deref(),
+        Some("strong")
+    );
+}
+
+#[test]
+fn a_step_from_the_run_table_that_no_recipe_declares_is_reported() {
+    use crate::commands::launch::model_tiers::table::{parse_step_tiers_env, step_tiers_over};
+    let f = Fixture::new();
+    let (run, _) = parse_step_tiers_env("nosuchstep=standard");
+    let merged = step_tiers_over(&run, &BTreeMap::new());
+    let outcome = stage(
+        &f.run_dir,
+        std::slice::from_ref(&f.recipes),
+        &f.recipe(),
+        &merged,
+    )
+    .expect("stage");
+    assert!(
+        outcome
+            .notices
+            .iter()
+            .any(|n| matches!(n, Notice::StepTierUnmatched { step } if step == "nosuchstep")),
+        "{:?}",
+        outcome.notices
+    );
+    assert!(outcome.staged.is_none(), "nothing is staged");
+}

@@ -648,6 +648,10 @@ mod issue_1619_tier_propagation;
 mod issue_1619_real_runner_step_tier;
 #[path = "issue_1619_step_tier_diagnostics.rs"]
 mod issue_1619_step_tier_diagnostics;
+// `issue_3647_step_tiers_env` pins that AMPLIHACK_STEP_TIERS sets one run's
+// step tiers over the tier file's `[step_tiers]`, entry by entry.
+#[path = "issue_3647_step_tiers_env.rs"]
+mod issue_3647_step_tiers_env;
 // `issue_1619_operator_default_model` pins the condition in the #1619 issue
 // comment of 16 November: an operator's own AMPLIHACK_DEFAULT_MODEL still
 // chooses the Claude column's model with the tier table in place, and never
