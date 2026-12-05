@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# Post step-03's verdict for the head in the selected reviewer object.
+set -uo pipefail
+export LC_ALL=C GH_PAGER=cat GH_PROMPT_DISABLED=1
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GH_DEBUG GH_FORCE_TTY
+umask 077
+
+head_sha=
+finish() {
+  printf '{"verdict_posted":"%s","head_sha":"%s"}\n' "$1" "$head_sha"
+  exit 0
+}
+fail() {
+  printf 'WARNING: Crusty verdict post: %s\n' "$1" >&2
+  finish false
+}
+
+helper="${AMPLIHACK_BIN:-amplihack}"
+review="$(printf '%s' "${RECIPE_VAR_crusty_review:-}" \
+  | "$helper" orch helper extract-json --require-field crusty_verdict 2>/dev/null)" \
+  || fail 'could not extract the structured review'
+
+# Check the JSON string first because command substitution strips trailing LF.
+if ! jq -e '.reviewed_head_sha | strings |
+  (length == 40 or length == 64) and (test("[^0123456789abcdef]") | not)' \
+  >/dev/null 2>&1 <<< "$review"; then
+  fail 'the selected review has no valid reviewed head'
+fi
+reviewed_head="$("$helper" orch helper extract-field --field reviewed_head_sha 2>/dev/null <<< "$review")" \
+  || fail 'could not extract the reviewed head'
+head_sha="$reviewed_head"
+
+word="$(jq -c '.crusty_verdict' 2>/dev/null <<< "${RECIPE_VAR_crusty_verdict:-}")"
+case "$word" in
+  '"CLEAN"') word=CLEAN ;;
+  '"MINOR_ONLY"') word=MINOR_ONLY ;;
+  *) word=BLOCKING ;;
+esac
+first_line="Crusty verdict: $word at $head_sha"
+pr="$(jq -ers 'select(length == 1) | .[0].pr |
+  select(type == "number" or type == "string") | tostring |
+  select(test("\\A[1-9][0-9]*\\z"))' 2>/dev/null <<< "${RECIPE_VAR_crusty_round_context:-}")" \
+  || fail 'the round context has no valid pull request number'
+
+tools_dir="$(dirname -- "${BASH_SOURCE[0]}")"
+# shellcheck source=workflow_github_repo.sh
+. "$tools_dir/workflow_github_repo.sh" 2>/dev/null || fail 'repository resolver is unavailable'
+# shellcheck source=workflow_gh_retry.sh
+. "$tools_dir/workflow_gh_retry.sh" 2>/dev/null || fail 'GitHub error classifier is unavailable'
+repo="$(parse_github_repo_identity "$(git config --get remote.origin.url 2>/dev/null)")" \
+  || fail 'could not resolve the worktree repository'
+export GH_HOST=github.com GH_REPO="github.com/$repo"
+endpoint="repos/$repo/issues/$pr/comments"
+
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/crusty-verdict.XXXXXX" 2>/dev/null)" \
+  || fail 'could not create private temporary storage'
+trap 'rm -rf -- "$scratch" 2>/dev/null || printf "%s\n" "WARNING: Crusty verdict post: temporary storage cleanup failed" >&2' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+body="$(mktemp "$scratch/body.XXXXXX" 2>/dev/null)" || fail 'could not create the comment body file'
+if ! jq -jr --arg first "$first_line" '
+  def one_line: gsub("\r\n|[\r\n]"; " ");
+  (if .concerns == null then [] else .concerns end) as $concerns |
+  if ($concerns | type) != "array" or
+     (all($concerns[]; type == "object" and (.id | type == "string" and length > 0) and
+       (.summary | type == "string" and length > 0)) | not)
+  then error("malformed concerns")
+  else $first + "\n\n", ($concerns[] |
+    (.summary | one_line | if startswith("Crusty verdict:") then "> " + . else . end) as $summary |
+    (.id | one_line) + ": " + $summary + "\n")
+  end
+' 2>/dev/null <<< "$review" > "$body"; then
+  fail 'could not render the comment from the review concerns'
+fi
+
+# Check 79 before handling any other status. Never expose raw gh output.
+gh_status() {
+  [ "$1" -ne 79 ] || fail 'GitHub command returned terminal status 79'
+}
+status=0
+gh api user </dev/null > "$scratch/user" 2> "$scratch/error" || status=$?
+gh_status "$status"
+[ "$status" -eq 0 ] || fail "could not read the posting identity (exit $status)"
+login="$(jq -ers 'select(length == 1) | .[0].login | strings |
+  select(test("\\A[A-Za-z0-9-]+(?:\\[bot\\])?\\z"))' "$scratch/user" 2>/dev/null)" \
+  || fail 'GitHub returned no usable posting identity'
+
+gh api "$endpoint" --paginate </dev/null > "$scratch/comments" 2> "$scratch/error" || status=$?
+gh_status "$status"
+[ "$status" -eq 0 ] || fail "could not read pull request comments (exit $status)"
+duplicate="$(jq -rs --arg login "$login" --arg first "$first_line" '
+  def comment: type == "object" and (.body | type) == "string" and
+    has("user") and (.user == null or (.user.login | type) == "string");
+  if length == 0 or (all(.[]; type == "array" and all(.[]; comment)) | not)
+  then error("unusable comment pages")
+  else any(.[][]; .user.login == $login and (.body | split("\n")[0]) == $first)
+  end
+' "$scratch/comments" 2>/dev/null)" || fail 'GitHub returned unusable pull request comments'
+[ "$duplicate" != true ] || finish true
+
+gh pr comment "$pr" --body-file - < "$body" > "$scratch/result" 2> "$scratch/error" || status=$?
+gh_status "$status"
+[ "$status" -ne 0 ] || finish true
+
+# A definitive GraphQL rejection is the only case where REST can safely write.
+# Any stdout or mixed diagnostic leaves the result of the first write uncertain.
+diagnostic="$(< "$scratch/error")"
+error_class="$(classify_gh_error "$scratch/error" explicit)"
+rejection='^GraphQL: (forbidden|not authorized|unauthorized|permission denied|access denied|not permitted|resource not accessible|could not resolve|rejected|refused)([^[:alnum:]]|$)'
+shopt -s nocasematch
+if [[ -s "$scratch/result" || "$diagnostic" != 'GraphQL: '* || "$diagnostic" == *$'\n'* ]] ||
+   ! { [[ "$error_class" == rate_limit ]] ||
+       [[ "$error_class" != transient && "$diagnostic" =~ $rejection ]]; }; then
+  fail "GitHub did not confirm the comment (exit $status, $error_class)"
+fi
+printf '%s\n' 'WARNING: Crusty verdict post: GraphQL rejected the comment. Trying REST once.' >&2
+
+status=0
+gh api "$endpoint" -F "body=@$body" </dev/null > "$scratch/result" 2> "$scratch/error" || status=$?
+gh_status "$status"
+[ "$status" -eq 0 ] || fail "REST did not confirm the comment (exit $status)"
+finish true

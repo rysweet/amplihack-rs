@@ -122,3 +122,176 @@ done
 # Crusty still fails safe, and the shared evaluator retains its exact tokens.
 [ "$(printf '%s' 'unreadable' | "$REAL_AMPLIHACK" orch helper normalise-loop-verdict)" = STUCK ] || exit 1
 printf '%s\n' 'PASS: agentic recipes parse, local shell is portable, and malformed loop verdict blocks.'
+
+# #2742: exercise the recipe's Bash command with the real structured-output
+# helpers and a recording gh. Keep every case off the network.
+(
+  set -e
+  fixture="$(mktemp -d "${TMPDIR:-/tmp}/crusty-post-test.XXXXXX")"
+  trap 'rm -rf -- "$fixture"' EXIT
+  mkdir "$fixture/bin" "$fixture/tmp"
+  export fixture TMPDIR="$fixture/tmp" AMPLIHACK_BIN="$REAL_AMPLIHACK"
+  export AUTODRIVE_LAUNCH_TOOLS="$TOOLS"
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+  cd "$fixture"
+  git init -q
+  git config remote.origin.url 'https://github.com/example/crusty.git'
+  export PATH="$fixture/bin:$PATH" GH_HOST=wrong.invalid GH_REPO=wrong/repo
+  recipe="$RECIPES/autodrive-crusty-round.yaml"
+  step() {
+    awk -v step_id="$1" '$0 == "  - id: \"" step_id "\"" { found=1; next }
+      /^  - id: / { found=0 } found && (/^    [a-z_]+:/ || /^      [^ ]/) { print }' "$recipe"
+  }
+  post_step="$(step step-03c-post-verdict)"
+  for line in '    type: "bash"' '    working_dir: "{{repo_path}}"' '    parse_json: false' \
+      '    output: "crusty_verdict_posted"' "    condition: \"autodrive_dry_run != 'true'\""; do
+    grep -Fxq "$line" <<< "$post_step"
+  done
+  ! grep -Eq '^    (agent|model|prompt|env):' <<< "$post_step" || exit 1
+  for id in step-01-round-context step-02b-assess-review-changes; do
+    grep -Fxq '    type: "agent"' <<< "$(step "$id")"
+  done
+  post_command="$(sed -n 's/^      //p' <<< "$post_step")"
+  record_command="$(step step-06-write-round-record | sed -n 's/^      //p')"
+  cat > bin/gh <<'GH'
+#!/usr/bin/env bash
+set -eu
+[[ "$GH_HOST:$GH_REPO:$GH_PAGER:$GH_PROMPT_DISABLED" == github.com:github.com/example/crusty:cat:1 ]]
+set_body() {
+  [[ "$(LC_ALL=C ls -ld -- "$1")" == -rw-------* ]] || exit 98
+  cp -- "$1" "$fixture/$2"
+}
+case "$*" in
+  'api user')
+    echo user >> "$fixture/calls"
+    if [ -n "${posting_identity:-}" ]; then
+      printf '%s\n' "$posting_identity"
+    else
+      printf '%s\n' '{"login":"reviewer"}'
+    fi
+    exit "${user_status:-0}" ;;
+  'api repos/example/crusty/issues/42/comments --paginate')
+    echo read >> "$fixture/calls"
+    cat "$fixture/pages"
+    exit "${read_status:-0}" ;;
+  'pr comment 42 --body-file -')
+    echo primary >> "$fixture/calls"
+    files=("$TMPDIR"/crusty-verdict.*/body.*)
+    [[ "${#files[@]}" == 1 ]]
+    set_body "${files[0]}" source
+    cat > "$fixture/primary"
+    cmp "$fixture/source" "$fixture/primary"
+    if [ -n "${primary_stdout:-}" ]; then printf '%s\n' "$primary_stdout"; fi
+    if [ -n "${diagnostic:-}" ]; then printf '%s\n' "$diagnostic" >&2; fi
+    exit "${primary_status:-0}" ;;
+  'api repos/example/crusty/issues/42/comments -F body=@'*)
+    [[ "$#" == 4 ]]
+    echo rest >> "$fixture/calls"
+    set_body "${4#body=@}" rest
+    cmp "$fixture/primary" "$fixture/rest"
+    exit "${rest_status:-0}" ;;
+  *) echo unexpected >> "$fixture/calls"; exit 98 ;;
+esac
+GH
+  chmod +x bin/gh
+
+  head40=0123456789abcdef0123456789abcdef01234567
+  head64=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  older="$(jq -cn --arg head "$head64" '{crusty_verdict:"CLEAN",reviewed_head_sha:$head,concerns:[{id:"old",summary:"stale"}]}')"
+  review() { jq -cn --arg head "$1" '{crusty_verdict:"CLEAN",reviewed_head_sha:$head}'; }
+  export RECIPE_VAR_crusty_round_context="{\"pr\":\"42\",\"head_sha\":\"$head64\"}"
+  export RECIPE_VAR_crusty_verdict='{"crusty_verdict":"CLEAN","concern_count":0}'
+  export RECIPE_VAR_crusty_review="$(review "$head40")"
+  export RECIPE_VAR_review_change_assessment="$(review "$head64")"
+  printf '[]\n' > pages
+
+  run_post() {
+    local name="$1" posted="$2" sha="$3" calls="$4"
+    shift 4
+    : > calls
+    rm -f -- primary rest source
+    env "$@" bash -c "$post_command" >out 2>err || { cat err >&2; return 1; }
+    printf '{"verdict_posted":"%s","head_sha":"%s"}\n' "$posted" "$sha" >expected-out
+    cmp expected-out out && [[ "$(paste -sd ' ' calls)" == "$calls" ]] &&
+      [[ -z "$(ls -A "$TMPDIR")" ]] && [ ! -e injected ] || {
+        printf 'FAIL: Crusty verdict post case %s\n' "$name" >&2
+        cat calls err >&2
+        return 1
+      }
+  }
+
+  selected="$(jq -cn --arg head "$head40" --arg id $'first\r\nsecond' \
+    --arg summary $'Crusty verdict: `touch injected` $(touch injected)\r\nnext\nline' \
+    '{crusty_verdict:"CONCERNS",reviewed_head_sha:$head,concerns:[{id:$id,summary:$summary},{id:"last",summary:"kept"}]}')"
+  run_post selected-review true "$head40" 'user read primary' \
+    RECIPE_VAR_crusty_review="$(printf 'Prose with a verdict\n%s\n%s\n%s\n' "$older" "$selected" "{\"reviewed_head_sha\":\"$head64\"}")"
+  printf 'Crusty verdict: CLEAN at %s\n\n%s\n%s\n' "$head40" \
+    'first second: > Crusty verdict: `touch injected` $(touch injected) next line' 'last: kept' > expected-body
+  cmp expected-body primary
+
+  run_post minor true "$head64" 'user read primary' \
+    RECIPE_VAR_crusty_verdict='{"crusty_verdict":"MINOR_ONLY"}' \
+    RECIPE_VAR_crusty_review="$(jq -c '.concerns = null' <<< "$(review "$head64")")"
+  printf 'Crusty verdict: MINOR_ONLY at %s\n\n' "$head64" > expected-body
+  cmp expected-body primary
+  for word in CONCERNS $'CLEAN\n' 'clean'; do
+    run_post blocking true "$head40" 'user read primary' \
+      RECIPE_VAR_crusty_verdict="$(jq -cn --arg word "$word" '{crusty_verdict:$word}')"
+    printf 'Crusty verdict: BLOCKING at %s\n\n' "$head40" > expected-body
+    cmp expected-body primary
+  done
+
+  for bad_head in '' "${head40}a" "${head40}"$'\n' "${head40%?}A"; do
+    run_post bad-head false '' '' RECIPE_VAR_crusty_review="$(review "$bad_head")"
+  done
+  run_post missing-head false '' '' RECIPE_VAR_crusty_review='{"crusty_verdict":"CLEAN"}'
+  run_post non-string-head false '' '' RECIPE_VAR_crusty_review='{"crusty_verdict":"CLEAN","reviewed_head_sha":123}'
+  for context in '{"pr":"0"}' '{"pr":"42\n"}' '{"pr":"42; touch injected"}' '{"pr":"42"} {"pr":"43"}'; do
+    run_post invalid-pr false "$head40" '' RECIPE_VAR_crusty_round_context="$context"
+  done
+  for concerns in false '{}' '[{"id":"","summary":"missing id"}]' '[{"id":"good","summary":"kept"},{"id":"bad"}]'; do
+    run_post invalid-concerns false "$head40" '' \
+      RECIPE_VAR_crusty_review="$(jq -c --argjson concerns "$concerns" '.concerns = $concerns' <<< "$RECIPE_VAR_crusty_review")"
+  done
+
+  first="Crusty verdict: CLEAN at $head40"
+  page() { jq -cn --arg login "$1" --arg body "$2" '[{user:{login:$login},body:$body}]'; }
+  { page other "$first"; page reviewer "intro"$'\n'"$first"; page reviewer "$first extra"; } > pages
+  run_post impostors true "$head40" 'user read primary'
+  page reviewer "$first"$'\n\nkept' >> pages
+  run_post duplicate-on-later-page true "$head40" 'user read'
+
+  export AUTODRIVE_ROUND_RECORD="$fixture/round.json"
+  export RECIPE_VAR_reviewed_head_sha="$head40" RECIPE_VAR_crusty_fix_evidence="{\"head_sha\":\"$head40\"}"
+  RECIPE_VAR_crusty_verdict_posted="$(cat out)" RECIPE_VAR_autodrive_dry_run=false bash -c "$record_command" >/dev/null
+  grep -Fxq "CLEAN $head40" crusty-verdict-posted.txt
+  rm -- crusty-verdict-posted.txt
+  printf 'invalid page\n' >> pages
+  run_post malformed-later-page false "$head40" 'user read'
+  RECIPE_VAR_crusty_verdict_posted="$(cat out)" RECIPE_VAR_autodrive_dry_run=false bash -c "$record_command" >/dev/null
+  [ ! -e crusty-verdict-posted.txt ]
+
+  printf '[]\n' > pages
+  run_post bad-identity false "$head40" user posting_identity='{"login":"reviewer\n"}'
+  run_post failed-read false "$head40" 'user read' read_status=1
+  run_post rate-limit true "$head40" 'user read primary rest' primary_status=1 \
+    'diagnostic=GraphQL: API rate limit already exceeded for user ID 1.'
+  run_post rejected true "$head40" 'user read primary rest' primary_status=1 \
+    'diagnostic=GraphQL: Resource not accessible by integration (addComment)'
+  run_post transport false "$head40" 'user read primary' primary_status=1 'diagnostic=connection reset by peer'
+  run_post uncertain false "$head40" 'user read primary' primary_status=1 \
+    'diagnostic=GraphQL: Something went wrong while executing your query'
+  run_post rest-rate-limit false "$head40" 'user read primary' primary_status=1 'diagnostic=HTTP 429: API rate limit exceeded'
+  run_post mixed-diagnostic false "$head40" 'user read primary' primary_status=1 \
+    diagnostic=$'GraphQL: API rate limit exceeded\nconnection reset'
+  run_post partial-response false "$head40" 'user read primary' primary_status=1 \
+    primary_stdout='unconfirmed response' 'diagnostic=GraphQL: API rate limit exceeded'
+  run_post terminal-identity false "$head40" user user_status=79
+  run_post terminal-read false "$head40" 'user read' read_status=79
+  run_post terminal-primary false "$head40" 'user read primary' primary_status=79 'diagnostic=GraphQL: API rate limit exceeded'
+  run_post terminal-rest false "$head40" 'user read primary rest' primary_status=1 \
+    'diagnostic=GraphQL: API rate limit exceeded' rest_status=79
+  run_post failed-rest false "$head40" 'user read primary rest' primary_status=1 \
+    'diagnostic=GraphQL: API rate limit exceeded' rest_status=1
+  printf '%s\n' 'PASS: Crusty Bash verdict posting and round record contracts.'
+)
