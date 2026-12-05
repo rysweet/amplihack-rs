@@ -5,6 +5,9 @@
 
 mod blarify;
 mod checkout;
+/// Issues #3641 and #3643: the prompt-cache lifetime and the compact skill
+/// listing a recipe step asks for, behind an operator switch.
+mod claude_step_settings;
 /// Issue #1985 — sandbox and hook-trust flags for Codex agent steps.
 mod codex_agent_step;
 mod codex_copilot_rewrite;
@@ -34,6 +37,8 @@ mod system_prompt_append;
 
 #[cfg(test)]
 mod tests_blarify;
+#[cfg(all(test, unix))]
+mod tests_claude_step_settings;
 #[cfg(test)]
 mod tests_codex_agent_step;
 #[cfg(test)]
@@ -710,6 +715,12 @@ fn run_launch_core(
         // after preflight and narrows same-user races without claiming the
         // stronger guarantees of descriptor-based execution.
         let extra_hooks = hook_settings::ExtraHooks::from_env(guidance_step_id.as_deref())?;
+        // Issues #3641 and #3643: read and checked before the hooks file is
+        // prepared. A value Claude Code would not accept stops the launch
+        // here, before the child starts.
+        let step_settings = claude_step_settings::StepSettings::from_env(
+            claude_step_settings::is_claude_code(&binary.name, &binary.path),
+        )?;
         // Claude in safe mode runs no custom hooks: the extra hooks are not
         // applied and the step is named once below, like a Codex step.
         let extras_omitted =
@@ -718,6 +729,7 @@ fn run_launch_core(
             &binary.name,
             &extra_args,
             extra_hooks.as_ref().filter(|_| !extras_omitted),
+            step_settings.compact_skill_listing(),
         );
         let hook_settings = match &prepared_hooks {
             hook_settings::Inject::Path(path) => Some(path.as_path()),
@@ -803,6 +815,8 @@ fn run_launch_core(
             Some(step_id) => cmd.env(crate::run_guidance::step::STEP_ID_ENV, step_id),
             None => cmd.env_remove(crate::run_guidance::step::STEP_ID_ENV),
         };
+        // Issues #3641 and #3643: the last change to the child's environment.
+        step_settings.apply(&mut cmd);
 
         // Spawn child in its own process group.
         //
