@@ -951,9 +951,17 @@ fn run_launch_core(
             ),
             (Some(payload), Some(stdin)) if guidance_route == GuidanceRoute::Prompt => {
                 recorded_by_writer = true;
+                // Issue #3642: a prompt read whole from stdin takes the block
+                // as a forwarded one does, so a prompt that is not moved
+                // reaches the child with the same bytes as without the mark.
+                let bytes = if prompt_on_stdin_read {
+                    [payload.as_bytes(), &guidance_tail].concat()
+                } else {
+                    guidance.append_to(payload).into_bytes()
+                };
                 Some(amplihack_utils::payload_delivery::spawn_stdin_writer_then(
                     stdin,
-                    guidance.append_to(payload).into_bytes(),
+                    bytes,
                     on_delivered(),
                 ))
             }
