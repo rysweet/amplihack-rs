@@ -100,6 +100,9 @@ mod issue_3593_starting_bundle;
 // #3129 PR 2: the build goal loop and the old tools it keeps alive.
 #[path = "issue_3129_build_loop/mod.rs"]
 mod issue_3129_build_loop;
+// #3644: workflow-prep keeps the key and shape of every output later steps read.
+#[path = "issue_3644_prep_outputs.rs"]
+mod issue_3644_prep_outputs;
 // #3427: a build that delivered nothing ends as failed.
 mod issue_3427_undelivered_build;
 // #3427: autodrive-build step-02r reports an undelivered build, not a failed attempt.
@@ -528,6 +531,8 @@ mod issue_2911_weekly_limit_waits;
 mod issue_2952_codex_limit_texts;
 #[path = "issue_2967_other_logins.rs"]
 mod issue_2967_other_logins;
+#[path = "issue_3627_spend_limit_wait.rs"]
+mod issue_3627_spend_limit_wait;
 #[path = "issue_439_no_per_step_timeout.rs"]
 mod issue_439_no_per_step_timeout;
 #[path = "issue_507_routing_question_passthrough.rs"]

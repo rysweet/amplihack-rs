@@ -295,13 +295,15 @@ fn the_api_key_follows_a_blocked_or_failed_credit_profile() {
         .run();
     assert_eq!(failed_credit.decision, swap("console", Reason::OverflowIn));
 
+    // Issue #3627: a spend reading on a credit profile is not a limit on it;
+    // the entry call decides, so the credit profile comes before the key.
     let spend = Case::new("work", exhausted(FAR))
         .cand("spare", exhausted(FAR))
         .cand("credits", spend_limited())
         .key()
         .run();
-    assert_eq!(spend.decision, swap("console", Reason::OverflowIn));
-    assert_eq!(spend.new_blocks, vec![n("credits")], "credits blocked once");
+    assert_eq!(spend.decision, swap("credits", Reason::OverflowIn));
+    assert!(spend.new_blocks.is_empty(), "{:?}", spend.new_blocks);
 }
 
 #[test]
@@ -368,13 +370,27 @@ fn an_expired_key_block_no_longer_applies() {
 
 #[test]
 fn a_spend_limited_credit_profile_that_is_live_moves_on_to_the_api_key() {
-    let v = Case::new("credits", spend_limited())
-        .cand("work", exhausted(FAR))
-        .cand("spare", exhausted(FAR))
-        .key()
-        .run();
+    // Issue #3627: a declined call blocks it; its spend reading alone does not.
+    let case = |blocked: bool| {
+        let mut c = Case::new("credits", spend_limited())
+            .cand("work", exhausted(FAR))
+            .cand("spare", exhausted(FAR))
+            .key();
+        if blocked {
+            c.blocks.insert("credits".into(), spend_block());
+        }
+        c.run()
+    };
+    let v = case(true);
     assert_eq!(v.decision, swap("console", Reason::OverflowIn));
-    assert_eq!(v.new_blocks, vec![n("credits")]);
+    assert!(v.new_blocks.is_empty(), "{:?}", v.new_blocks);
+    let v = case(false);
+    assert!(v.new_blocks.is_empty(), "{:?}", v.new_blocks);
+    assert!(
+        !matches!(v.decision, Decision::Swap { .. }),
+        "{:?}",
+        v.decision
+    );
 }
 
 #[test]

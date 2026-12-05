@@ -56,8 +56,15 @@ pub(crate) fn contract_injection_applies(
     opt_out: Option<&str>,
 ) -> bool {
     should_inject_system_prompt_append(binary_name, extra_args, opt_out)
-        && !is_rustyclawd_name(binary_name)
-        && !executable
+        && !is_rustyclawd(binary_name, executable)
+}
+
+/// Whether the launch runs RustyClawd: the binary name or the executable's
+/// file name is `rusty` or `rustyclawd`. This covers `claude` resolving to a
+/// `rustyclawd` file.
+pub(super) fn is_rustyclawd(binary_name: &str, executable: &Path) -> bool {
+    is_rustyclawd_name(binary_name)
+        || executable
             .file_name()
             .and_then(|n| n.to_str())
             .is_some_and(is_rustyclawd_name)

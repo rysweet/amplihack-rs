@@ -22,7 +22,8 @@
 //! record as live when the hand-off is applied is removed with one line and
 //! never applied, by the rule the step itself follows
 //! (`credit::is_credit_login`, `credit::is_live`). Issue #3568: a hand-off
-//! for the live credit login is applied as any other.
+//! for the live credit login is applied as any other. Issue #3627: so is a
+//! hand-off for a spend limit on any credit login.
 //!
 //! A file is removed only once its outcome is settled: after the ledger
 //! that holds its block is saved, or once it is dropped. A rotator that
@@ -36,7 +37,7 @@ use super::super::log::{Sink, msg};
 use super::credit::{credit_logins, is_live};
 use super::{ALREADY_PASSED, apply, bounded};
 use crate::commands::profile::auto_switch::kit::{
-    ensure_private_dir, read_bounded_nofollow, write_private_atomic,
+    ensure_private_dir, exists, read_bounded_nofollow, write_private_atomic,
 };
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_cmd::home_dir;
@@ -151,7 +152,11 @@ pub fn apply_pending(rs: &RotateState, now: i64, out: &mut Sink) {
                 remove(rs, &name);
                 out.emit(now, msg::HANDOFF_REMOVED);
             }
-            Some((_, login, kind)) if credit.contains(&login) && !is_live(&l, login.as_str()) => {
+            Some((_, login, kind))
+                if kind != LimitKind::Spend
+                    && credit.contains(&login)
+                    && !is_live(&l, login.as_str()) =>
+            {
                 remove(rs, &name);
                 out.emit(now, &msg::step_limit_on_credit_login(&login, kind));
             }
@@ -177,6 +182,27 @@ pub fn apply_pending(rs: &RotateState, now: i64, out: &mut Sink) {
         remove(rs, &name);
         out.emit(now, &msg::alert_handed_on_limit_block(&login, kind, until));
     }
+}
+
+/// Issue #3627: the finished hand-off for `login` still waiting in the
+/// folder that ends last, as `(at, until)`. Read without the lock by a
+/// step's spend-limit wait (`limit_wait::credit_block`), for which a block
+/// handed to a busy rotator stands from the moment it is handed on, so a
+/// cycle that applies it and lifts it before the wait next reads the ledger
+/// still ends that wait. Only a file this user wrote that parses as a
+/// hand-off for `login` counts; nothing is removed.
+pub(in crate::commands::profile) fn waiting_for(
+    rs: &RotateState,
+    login: &ProfileName,
+) -> Option<(i64, i64)> {
+    let prefix = format!("{login}.");
+    pending(rs)
+        .iter()
+        .filter(|n| n.starts_with(&prefix))
+        .filter_map(|n| read_one(rs, n))
+        .filter(|h| valid(h).is_some_and(|(l, _)| &l == login))
+        .map(|h| (h.at, h.until))
+        .max_by_key(|&(_, until)| until)
 }
 
 /// One hand-off against the ledger: the step's own span and window check,
@@ -240,4 +266,25 @@ fn kind_of(word: &str) -> Option<LimitKind> {
         "credits" => LimitKind::Credits,
         _ => return None,
     })
+}
+
+/// Issue #3627: the block for a spend-limit answer to the rotator's own
+/// entry call on `login`. With a ledger it is written as a step's block is
+/// ([`super::note_limit_block`]). Before the rotator's first ledger exists
+/// it is handed on, and the next cycle applies it under the lock, so the
+/// answer is never lost on a first cycle.
+pub(in super::super) fn entry_block(
+    rs: &RotateState,
+    login: &ProfileName,
+    at: i64,
+    reset: Option<i64>,
+) {
+    let kind = LimitKind::Spend;
+    if exists(&rs.ledger) {
+        return super::note_limit_block(&rs.root, login, at, reset, kind);
+    }
+    let until = super::resolved_until(reset, at, kind).map(|u| bounded(at, u, kind));
+    if let Some(Ok(until)) = until {
+        hand_on(rs, login, at, until, kind);
+    }
 }

@@ -1,10 +1,13 @@
 //! A cycle held by a `profile switch` pin (#1691), and its spend-limit check
 //! (#1606). The pin stops every rotator move, but not that check: while the
-//! pin holds the live login on an overflow profile with no active spend
+//! pin holds the live login on the API-key profile with no active spend
 //! block, each held cycle probes that login, and a spend limit blocks it
 //! with one ALERT that names `profile switch --none`. See "Rotate pin" and
 //! "Pin and overflow" in docs/reference/profile-command.md, and
 //! `tests_pin_overflow`.
+//!
+//! Issue #3627: a pinned credit login is not probed for its spend, since a
+//! reading never blocks a credit login. A step's limit answer blocks it.
 
 use super::alert::clear_alert;
 use super::cycle::{Ctx, CycleOutcome, LOCK_WAIT, prototype_guard, save};
@@ -21,6 +24,7 @@ use super::revalidate::changed;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{Lock, State, exists, now};
 use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::overflow::PLATFORM_TIER;
 use crate::commands::profile::run::resolve_claude_binary;
 use crate::commands::profile::usage_cmd::exclude_list;
 
@@ -61,16 +65,19 @@ pub(super) fn held_cycle(
     }
 }
 
-/// The pinned profile, when the pin holds the live login on an overflow
-/// profile that has no active spend block: a held cycle probes it for the
-/// spend limit, and nothing else.
+/// The pinned profile, when the pin holds the live login on the API-key
+/// profile with no active spend block: a held cycle probes it for the spend
+/// limit, and nothing else. A credit login is never probed here (#3627).
 fn pinned_overflow_unblocked(snap: &Snap, l: &RotateLedger, t: i64) -> Option<ProfileName> {
     let PinState::Pinned(p) = &snap.pin else {
         return None;
     };
     let live = matches!(&snap.live, LiveId::Known(n) if n == p);
-    let overflow = snap.overflow.iter().any(|e| &e.name == p);
-    (live && overflow && !active_blocks(l, t).contains_key(p.as_str())).then(|| p.clone())
+    let key = snap
+        .overflow
+        .iter()
+        .any(|e| &e.name == p && e.tier == PLATFORM_TIER);
+    (live && key && !active_blocks(l, t).contains_key(p.as_str())).then(|| p.clone())
 }
 
 /// A held cycle on a pinned overflow profile (#1606 with #1691): the pin

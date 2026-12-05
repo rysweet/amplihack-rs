@@ -8,56 +8,64 @@ use super::report;
 use crate::commands::profile::auto_switch::kit::exists;
 use crate::commands::profile::limit_wait::fingerprint::Source;
 use crate::commands::profile::name::ProfileName;
-use crate::commands::recipe::run::limit_patterns::LimitKind;
-use amplihack_utils::rotator_status::swap_record::{STOP_SLACK_SECS, SwapRecord};
+use crate::commands::recipe::run::limit_patterns::{LimitKind, LimitModel};
 use std::path::Path;
 
 /// Issue #3277: the step cannot tell which login was in `~/.claude` when
-/// its credentials were refused.
+/// the attempt started.
 pub(super) const LIVE_UNKNOWN: &str = "live login unknown";
 
-/// Issue #3277: which login a `$HOME/.claude` step's limit was met on, or
-/// [`LIVE_UNKNOWN`].
+/// Issues #3277 and #3627: which login a `$HOME/.claude` step's limit was
+/// met on, or [`LIVE_UNKNOWN`].
 ///
-/// The refusal is known only when the attempt ends, at `ended_at`, and the
-/// login it refused is the one in `~/.claude` then. `start_key` is the live
-/// login read before the attempt started, at `started_at`; `end_key` is the
-/// same reading made again at `ended_at`; `swap` is the rotator's swap
-/// record read at `ended_at`. The rules, in order:
+/// It is the login the attempt started on: `start_key`, the live login read
+/// in `~/.claude` before the attempt was launched. A swap the rotator makes
+/// while the attempt runs does not change it. A missing key, or a name that
+/// fails [`ProfileName::parse`], is unknown. Pure: it reads no file and no
+/// clock.
+pub fn refused_login(start_key: Option<&(Source, String)>) -> Result<ProfileName, &'static str> {
+    let (_, name) = start_key.ok_or(LIVE_UNKNOWN)?;
+    ProfileName::parse(name).map_err(|_| LIVE_UNKNOWN)
+}
+
+/// Issue #3627: whether `login`, the login a step's attempt started on
+/// ([`refused_login`]), is a credit login under `root`: an entry of the
+/// `overflow=` order that is not an API-key profile. It decides only which
+/// wait a spend limit earns a step (`limit_wait::plan::credit_login_wait`),
+/// on `$HOME/.claude` or under an inherited profile. When the settings or
+/// the profile kinds cannot be read it is false, and the step takes the
+/// wait a plan login takes.
+pub fn started_on_credit_login(root: &Path, login: &ProfileName) -> bool {
+    let home = crate::commands::profile::usage_cmd::home_dir();
+    super::credit::is_credit_login(root, home.as_deref(), login)
+}
+
+/// Issue #3627: whether a limit of `kind` met at `at`, stating `until` (or
+/// no reset) and naming `model` (or no model), is one a step writes a block
+/// for, read from the message alone by the rules the write itself applies.
 ///
-/// 1. A swap at or after `ended_at - STOP_SLACK_SECS`: unknown. Both times
-///    are whole seconds, so a swap that close cannot be ordered against the
-///    refusal.
-/// 2. A swap at or after `started_at`: the login the swap made live. The
-///    record is written under the rotator's lock as the swap finishes, so it
-///    is fresher than the ledger's `live`, which can lag it.
-/// 3. Both keys from the same source with the same name: that login.
-/// 4. Both keys from the same source with different names: `end_key`.
-/// 5. Anything else, a missing key or keys from different sources (which
-///    `Source` says must never be compared): unknown.
+/// A limit naming one model writes none (`note_model_limit`). Otherwise the
+/// reset resolves (`resolved_until`: a spend limit stating none takes the
+/// month's end) and must pass `bounded`: after `at`, so a stated reset
+/// already reached writes none, and within the span the loader accepts
+/// (`MAX_BLOCK_SECS`, 62 days), so a reset further away writes none. Only
+/// the distance from `at` to `until` counts, so the wait's clock gives the
+/// same answer the real clock gives the write.
 ///
-/// Every name goes through [`ProfileName::parse`]; one that fails is
-/// unknown too. Pure: it reads no file and no clock.
-pub fn refused_login(
-    start_key: Option<&(Source, String)>,
-    end_key: Option<&(Source, String)>,
-    swap: Option<&SwapRecord>,
-    started_at: i64,
-    ended_at: i64,
-) -> Result<ProfileName, &'static str> {
-    let parse = |n: &str| ProfileName::parse(n).map_err(|_| LIVE_UNKNOWN);
-    if let Some(s) = swap {
-        if s.swapped_at >= ended_at.saturating_sub(STOP_SLACK_SECS) {
-            return Err(LIVE_UNKNOWN);
-        }
-        if s.swapped_at >= started_at {
-            return parse(&s.live_login);
-        }
-    }
-    match (start_key, end_key) {
-        (Some((sa, _)), Some((sb, b))) if sa == sb => parse(b),
-        _ => Err(LIVE_UNKNOWN),
-    }
+/// It decides whether a credit login's spend limit earns the wait that a
+/// block on the login ends (`limit_wait::plan::credit_login_wait`): with no
+/// block, nothing would end that wait. It reads no file: what the ledger
+/// then does with the block (the lock, the cap, a failed save) is not asked,
+/// and a block this step has written is never read here.
+pub fn writes_block(
+    at: i64,
+    until: Option<i64>,
+    kind: LimitKind,
+    model: Option<LimitModel>,
+) -> bool {
+    model.is_none()
+        && super::resolved_until(until, at, kind)
+            .is_some_and(|until| super::bounded(at, until, kind).is_ok())
 }
 
 /// Issue #3277: reports a limit a `$HOME/.claude` step met when

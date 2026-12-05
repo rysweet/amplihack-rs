@@ -4,8 +4,8 @@
 
 use super::alert::{alert_key, should_alert};
 use super::cycle::Ctx;
+use super::decide::Reading;
 use super::decide::target_seen::Extra;
-use super::decide::{Probed, Reading};
 use super::identify::LiveId;
 use super::key_check;
 use super::ledger::{
@@ -16,7 +16,6 @@ use super::log::{RotateLog, Sink, msg};
 use super::observe::Snap;
 use super::overflow::Tag;
 use super::overflow_msg::CheckNote;
-use super::spend_blocks::{BlockCause, planned_block};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{Rotated, capacity_from_rotation, now};
 use crate::commands::profile::name::ProfileName;
@@ -27,9 +26,8 @@ use std::path::Path;
 /// repeat, so the hook still sees capacity when the cycle moves elsewhere.
 /// A block that would not end after it starts (a time outside chrono's
 /// range) is not stored, since the ledger would then fail to load. Returns
-/// whether the ledger changed. A cycle calls [`block_decided`], which gives
-/// the same block to every name but the live login with a full session.
-#[cfg(test)]
+/// whether the ledger changed. A cycle calls it with the blocks it decided
+/// on. Issue #3627: only the API-key profile is blocked on a reading.
 pub fn block_spend_limited(
     out: &mut Sink,
     l: &mut RotateLedger,
@@ -38,24 +36,6 @@ pub fn block_spend_limited(
 ) -> bool {
     block_with(out, l, names, t, |_| {
         (OverflowBlock::spend_limit(t), msg::alert_spend_limit)
-    })
-}
-
-/// [`block_spend_limited`] for the blocks a cycle decided on, each with the
-/// end and ALERT [`planned_block`] gives it from `live`, the live login and
-/// its probe (issue #3504): a full session window on the live credit login
-/// is blocked until the session resets, every other block until the
-/// monthly reset.
-pub fn block_decided(
-    out: &mut Sink,
-    l: &mut RotateLedger,
-    names: &[ProfileName],
-    live: Option<(&ProfileName, &Probed)>,
-    t: i64,
-) -> bool {
-    block_with(out, l, names, t, |n| match planned_block(n, live, t) {
-        (block, BlockCause::SessionFull) => (block, msg::alert_session_full),
-        (block, BlockCause::SpendLimit) => (block, msg::alert_spend_limit),
     })
 }
 
