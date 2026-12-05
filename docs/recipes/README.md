@@ -236,7 +236,7 @@ steps:
 | `parse_json` | bool        | No       | Parse stdout as JSON and store as dict in context                              |
 | `mode`       | string      | No       | Agent mode hint (e.g. `ANALYZE`, `DESIGN`)                                     |
 | `timeout`    | int or None | No       | Timeout in seconds for bash steps (default: None = no timeout)                 |
-| `env`        | dict        | No       | Names beginning with `AMPLIHACK_` mapped to string values, added to the environment of an agent step's child exactly as written. The pinned runner (see `claude-plugin/recipe-runner.rev`) passes it on for agent steps only and checks each entry when it reads the recipe: an entry cannot set `PATH`, `HOME`, a credential or a variable the runner sets itself. The launcher acts on the two Claude step settings only when `AMPLIHACK_CLAUDE_STEP_SETTINGS=1`; see [Environment Variables](../reference/environment-variables.md#amplihack_claude_step_settings) |
+| `env`        | dict        | No       | Names beginning with `AMPLIHACK_` mapped to string values, added to the environment of an agent step's child exactly as written. The pinned runner (see `claude-plugin/recipe-runner.rev`) passes it on for agent steps only and checks each entry when it reads the recipe: an entry cannot set `PATH`, `HOME`, a credential or a variable the runner sets itself. The launcher acts on the two Claude step settings and the `AMPLIHACK_CLAUDE_RUN_PROMPT` mark only when `AMPLIHACK_CLAUDE_STEP_SETTINGS=1`; see [Environment Variables](../reference/environment-variables.md#amplihack_claude_step_settings) |
 
 ### Recipe Step (`type: recipe`)
 
