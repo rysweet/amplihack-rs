@@ -31,7 +31,26 @@ pub fn wait_until(what: &str, cond: impl FnMut() -> bool) {
 }
 
 /// [`wait_until`] with the ceiling as a parameter.
-pub fn wait_until_with_ceiling(what: &str, ceiling: Duration, mut cond: impl FnMut() -> bool) {
+pub fn wait_until_with_ceiling(what: &str, ceiling: Duration, cond: impl FnMut() -> bool) {
+    wait_until_reporting(what, ceiling, cond, String::new);
+}
+
+/// [`wait_until`] that adds `evidence()` to its timeout message, for a wait
+/// on a child whose own output shows why the condition never held.
+pub fn wait_until_explained(
+    what: &str,
+    cond: impl FnMut() -> bool,
+    evidence: impl FnOnce() -> String,
+) {
+    wait_until_reporting(what, CEILING, cond, evidence);
+}
+
+fn wait_until_reporting(
+    what: &str,
+    ceiling: Duration,
+    mut cond: impl FnMut() -> bool,
+    evidence: impl FnOnce() -> String,
+) {
     let start = Instant::now();
     loop {
         if cond() {
@@ -39,7 +58,9 @@ pub fn wait_until_with_ceiling(what: &str, ceiling: Duration, mut cond: impl FnM
         }
         let spent = start.elapsed();
         if spent >= ceiling {
-            panic!("waiting for {what}: timed out after {spent:?}");
+            let evidence = evidence();
+            let sep = if evidence.is_empty() { "" } else { "\n" };
+            panic!("waiting for {what}: timed out after {spent:?}{sep}{evidence}");
         }
         std::thread::sleep(POLL.min(ceiling - spent));
     }
@@ -133,6 +154,68 @@ pub fn wait_child_with_ceiling(what: &str, child: &mut Child, ceiling: Duration)
 pub fn spawn_once(what: &str, cmd: &mut Command) -> Child {
     cmd.spawn()
         .unwrap_or_else(|e| panic!("waiting for {what}: cannot start the program: {e}"))
+}
+
+/// The stdout and stderr of a running child, read on two threads from the
+/// moment it starts, so a child that writes more than a pipe holds never
+/// blocks on a test that has not read it yet (issue #3637).
+pub struct Drained {
+    stdout: Arc<Mutex<Vec<u8>>>,
+    stderr: Arc<Mutex<Vec<u8>>>,
+    readers: [JoinHandle<()>; 2],
+}
+
+impl Drained {
+    /// Takes `child`'s piped stdout and stderr and starts reading them.
+    pub fn start(child: &mut Child) -> Self {
+        Self::reading(child.stdout.take(), child.stderr.take())
+    }
+
+    /// Starts reading the read ends of a child's stdout and stderr, for a
+    /// child whose pipes the test made itself.
+    pub fn reading<O, E>(out: Option<O>, err: Option<E>) -> Self
+    where
+        O: Read + Send + 'static,
+        E: Read + Send + 'static,
+    {
+        let stdout = Arc::new(Mutex::new(Vec::new()));
+        let stderr = Arc::new(Mutex::new(Vec::new()));
+        let readers = [
+            drain(out, Arc::clone(&stdout)),
+            drain(err, Arc::clone(&stderr)),
+        ];
+        Self {
+            stdout,
+            stderr,
+            readers,
+        }
+    }
+
+    /// The stall evidence of a child so far: the bytes of stdout read and at
+    /// most the last 4 KiB of stderr. Never the environment.
+    pub fn evidence(&self) -> String {
+        format!(
+            "stdout bytes read: {}\nstderr tail:\n{}",
+            lock(&self.stdout).len(),
+            tail(&self.stderr)
+        )
+    }
+
+    /// Waits, for at most [`CEILING`], until both streams end, which they do
+    /// once the child and every holder of its pipes has exited, then returns
+    /// `(stdout, stderr)`.
+    pub fn finish(self, what: &str) -> (Vec<u8>, Vec<u8>) {
+        let [out_reader, err_reader] = self.readers;
+        wait_until(&format!("the output of {what} to end"), || {
+            out_reader.is_finished() && err_reader.is_finished()
+        });
+        for reader in [out_reader, err_reader] {
+            if let Err(e) = reader.join() {
+                std::panic::resume_unwind(e);
+            }
+        }
+        (take(&self.stdout), take(&self.stderr))
+    }
 }
 
 fn drain<R: Read + Send + 'static>(src: Option<R>, into: Arc<Mutex<Vec<u8>>>) -> JoinHandle<()> {
