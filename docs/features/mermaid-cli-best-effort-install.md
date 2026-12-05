@@ -62,15 +62,9 @@ A re-stage that startup self-heal or the launch bootstrap starts (a stale or
 missing version stamp) skips the step: it runs no probe, starts no npm, and
 prints no line. That re-stage runs before the command that triggered it, with
 that command's output streams, so a global npm install there would hold the
-command for up to 300 seconds and give npm the command's pipes.
-
-Issue #3637 recorded that delay: a first `harness-wait` that ran the npm
-install armed only after 302 seconds. The skip is justified by that delay and
-by the cost of a global install on the startup path. The same issue also
-recorded `harness-wait` test runs that exited with status 101 before arming.
-Nothing shows that the npm install caused those, and their cause is not
-established; the test fixture now prints the child's stderr when it ends
-early, so that a recurrence reports it.
+command for up to 300 seconds and give npm the command's pipes. A first
+`amplihack recipe guidance harness-wait` in a fresh `HOME`, for example, arms
+its wake FIFO only after that install ends.
 
 Startup self-heal and the launch bootstrap therefore never provision `mmdc`.
 Two commands provision it:
@@ -85,13 +79,15 @@ is provisioned.
 
 ### Outcomes
 
-The step resolves to exactly one outcome, each mapped to a user-facing line:
+The step resolves to exactly one outcome. Each outcome except
+`SkippedImplicitRestage` prints one line:
 
 | Outcome | Condition | Message | Stream |
 |---------|-----------|---------|--------|
 | `SkippedByEnv` | `AMPLIHACK_SKIP_MMDC` is set to any non-empty value | `  ℹ AMPLIHACK_SKIP_MMDC set; skipping mermaid CLI install` | stdout |
 | `AlreadyPresent` | `mmdc --version` already succeeds on `PATH` | `  ✓ mermaid CLI (mmdc) already installed; skipping` | stdout |
 | `SkippedNoNpm` | `npm --version` fails (npm not on `PATH`) | `  ℹ npm not available; skipping mermaid CLI install (pr-guide will fall back to mermaid.ink)` | stdout |
+| `SkippedImplicitRestage` | A re-stage that startup self-heal or the launch bootstrap starts | No line | `tracing::debug!` only |
 | `Installed` | `npm install -g …` succeeded and the re-probe found `mmdc` | `Installing mermaid CLI for local diagram rendering...` then a success line | stdout |
 | `Failed` | install command failed, **or** succeeded but `mmdc` is still not discoverable on `PATH` | `mermaid CLI not installed; pr-guide will fall back to mermaid.ink for Azure DevOps diagrams` | stderr (`⚠️`) + `tracing::warn!` |
 

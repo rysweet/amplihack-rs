@@ -458,9 +458,9 @@ fn an_implicit_restage_starts_no_probe_and_no_npm_install() {
     // Startup self-heal re-stages the framework before any command does its
     // own work, with that command's stdout and stderr. An `npm install -g`
     // there held `recipe guidance harness-wait` for up to 300 s before it
-    // armed, with the wait's own pipes. Here
-    // `mmdc` is absent and `npm` would install it, so an explicit install
-    // starts four children; an implicit one must start none.
+    // armed, with the wait's own pipes. Here `mmdc` is absent and `npm`
+    // would install it, so an explicit install starts four children; an
+    // implicit one must start none.
     with_mermaid_env(|bin_dir, home| {
         stub_npm_install_provides_mmdc(bin_dir);
         let isolate = hermetic(bin_dir, home);
