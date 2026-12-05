@@ -229,6 +229,11 @@ GH
     'first second: > Crusty verdict: `touch injected` $(touch injected) next line' 'last: kept' > expected-body
   cmp expected-body primary
 
+  # The runner restores spilled values with a Bash read into a shell variable.
+  printf '%0131072d\n%s\n' 0 "$RECIPE_VAR_crusty_review" > large-review
+  post_command=$'unset RECIPE_VAR_crusty_review\nIFS= read -r -d \'\' RECIPE_VAR_crusty_review < "$fixture/large-review" || :\n'"$post_command" \
+    run_post spilled-review true "$head40" 'user read primary'
+
   run_post minor true "$head64" 'user read primary' \
     RECIPE_VAR_crusty_verdict='{"crusty_verdict":"MINOR_ONLY"}' \
     RECIPE_VAR_crusty_review="$(jq -c '.concerns = null' <<< "$(review "$head64")")"
@@ -282,6 +287,8 @@ GH
   run_post uncertain false "$head40" 'user read primary' primary_status=1 \
     'diagnostic=GraphQL: Something went wrong while executing your query'
   run_post rest-rate-limit false "$head40" 'user read primary' primary_status=1 'diagnostic=HTTP 429: API rate limit exceeded'
+  run_post rate-limit-transport false "$head40" 'user read primary' primary_status=1 \
+    'diagnostic=GraphQL: HTTP 502 while checking the rate limit'
   run_post mixed-diagnostic false "$head40" 'user read primary' primary_status=1 \
     diagnostic=$'GraphQL: API rate limit exceeded\nconnection reset'
   run_post partial-response false "$head40" 'user read primary' primary_status=1 \

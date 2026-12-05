@@ -6,8 +6,8 @@
 # no matching line here as no record, so a failed post, or a state folder
 # written before this change, sends the next merge round to Crusty.
 #
-# No tool reads PR comments (#2628): the agent step that posts the verdict
-# (step-03c) ends with {"verdict_posted":"true|false","head_sha":"<sha>"}. When
+# Step-03c reports its post as {"verdict_posted":"true|false","head_sha":"<sha>"}.
+# This recorder uses that result without querying the PR. When
 # it says true for the head this round reviewed, `<WORD> <reviewed sha>` is
 # appended to crusty-verdict-posted.txt next to the round record. Its word
 # decides only whether Crusty runs again, never a merge: a wrong "true" leaves

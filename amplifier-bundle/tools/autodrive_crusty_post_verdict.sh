@@ -30,7 +30,7 @@ reviewed_head="$("$helper" orch helper extract-field --field reviewed_head_sha 2
   || fail 'could not extract the reviewed head'
 head_sha="$reviewed_head"
 
-word="$(jq -c '.crusty_verdict' 2>/dev/null <<< "${RECIPE_VAR_crusty_verdict:-}")"
+word="$(jq -c '.crusty_verdict' 2>/dev/null <<< "${RECIPE_VAR_crusty_verdict:-}")" || word=
 case "$word" in
   '"CLEAN"') word=CLEAN ;;
   '"MINOR_ONLY"') word=MINOR_ONLY ;;
@@ -91,7 +91,7 @@ gh_status "$status"
 [ "$status" -eq 0 ] || fail "could not read pull request comments (exit $status)"
 duplicate="$(jq -rs --arg login "$login" --arg first "$first_line" '
   def comment: type == "object" and (.body | type) == "string" and
-    has("user") and (.user == null or (.user.login | type) == "string");
+    has("user") and (.user == null or (.user.login | type == "string" and length > 0));
   if length == 0 or (all(.[]; type == "array" and all(.[]; comment)) | not)
   then error("unusable comment pages")
   else any(.[][]; .user.login == $login and (.body | split("\n")[0]) == $first)
@@ -108,9 +108,10 @@ gh_status "$status"
 diagnostic="$(< "$scratch/error")"
 error_class="$(classify_gh_error "$scratch/error" explicit)"
 rejection='^GraphQL: (forbidden|not authorized|unauthorized|permission denied|access denied|not permitted|resource not accessible|could not resolve|rejected|refused)([^[:alnum:]]|$)'
+rate_rejection='^GraphQL: (API rate limit (already )?exceeded|you have exceeded a secondary rate limit|was submitted too quickly)([^[:alnum:]]|$)'
 shopt -s nocasematch
 if [[ -s "$scratch/result" || "$diagnostic" != 'GraphQL: '* || "$diagnostic" == *$'\n'* ]] ||
-   ! { [[ "$error_class" == rate_limit ]] ||
+   ! { [[ "$error_class" == rate_limit && "$diagnostic" =~ $rate_rejection ]] ||
        [[ "$error_class" != transient && "$diagnostic" =~ $rejection ]]; }; then
   fail "GitHub did not confirm the comment (exit $status, $error_class)"
 fi

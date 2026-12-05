@@ -231,7 +231,8 @@ steps:
     parse_json: false
     output: "crusty_verdict_posted"
     command: |
-      bash "/${AUTODRIVE_LAUNCH_TOOLS#/}/autodrive_crusty_post_verdict.sh"
+      # The runner restores oversized review text as a shell variable.
+      . "/${AUTODRIVE_LAUNCH_TOOLS#/}/autodrive_crusty_post_verdict.sh"
   - id: "step-04-address-concerns"
     condition: "crusty_verdict.crusty_verdict == 'CONCERNS'"
     agent: "amplihack:builder"
