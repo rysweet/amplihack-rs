@@ -323,3 +323,98 @@ fn a_start_over_the_threshold_is_not_moved_to_a_login_that_failed_its_probe() {
             });
     assert_eq!(choose(&readings).as_deref(), Some("stale"));
 }
+
+/// The credit-login choice of a session in `current`, on the view, with
+/// `blocked` the credit logins with a standing spend block.
+fn pick_overflow(
+    profiles: &[ProfileName],
+    readings: &BTreeMap<String, Reading>,
+    failed: &BTreeMap<String, i64>,
+    order: &[ProfileName],
+    blocked: &[String],
+    current: &str,
+) -> Option<String> {
+    use super::candidate::OverflowPool;
+    use crate::commands::profile::overflow::Gate;
+    let all = Pool {
+        profiles,
+        readings,
+        threshold: 90,
+        exclude: &[],
+        now: NOW,
+    };
+    let targets = Targets::of(&all, current, failed, MAX_AGE);
+    let ov = OverflowPool {
+        order,
+        blocked,
+        gate: Some(Gate {
+            wait: 1800,
+            unknown_reset: false,
+            session_at: 85,
+            week_at: 90,
+        }),
+        platform: None,
+        not_plan: &[],
+        no_login: &[],
+        kinds_unknown: false,
+    };
+    candidate::select_with_overflow(&targets.pool(&all), &ov, current, |_| true)
+        .map(|p| p.to_string())
+}
+
+#[test]
+fn a_credit_login_with_a_failed_probe_is_not_a_target_and_a_spend_block_still_holds() {
+    let profiles = vec![n("work"), n("spare"), n("cred"), n("cred2")];
+    let order = vec![n("cred"), n("cred2")];
+    let mut readings = BTreeMap::new();
+    // Every plan login is out until after the gate's wait.
+    readings.insert("work".to_string(), reading(100.0, 50.0, 30, NOW));
+    readings.insert("spare".to_string(), reading(100.0, 50.0, 30, NOW));
+    // A credit login's own plan reading plays no part, current or old.
+    readings.insert("cred".to_string(), reading(100.0, 100.0, 30, NOW));
+    readings.insert("cred2".to_string(), four_days_old_empty_week(NOW));
+    let none = BTreeMap::new();
+    let cred_failed = BTreeMap::from([("cred".to_string(), NOW - 60)]);
+
+    assert_eq!(
+        pick_overflow(&profiles, &readings, &none, &order, &[], "work").as_deref(),
+        Some("cred")
+    );
+    // A failed probe on the first credit login moves the choice to the next.
+    assert_eq!(
+        pick_overflow(&profiles, &readings, &cred_failed, &order, &[], "work").as_deref(),
+        Some("cred2")
+    );
+    // The next one has a standing spend block: no credit login is a target.
+    let cred2_blocked = vec!["cred2".to_string()];
+    assert_eq!(
+        pick_overflow(
+            &profiles,
+            &readings,
+            &cred_failed,
+            &order,
+            &cred2_blocked,
+            "work"
+        ),
+        None
+    );
+    // A block on the first and a failed probe on the second: none either.
+    let cred_blocked = vec!["cred".to_string()];
+    let cred2_failed = BTreeMap::from([("cred2".to_string(), NOW - 60)]);
+    assert_eq!(
+        pick_overflow(
+            &profiles,
+            &readings,
+            &cred2_failed,
+            &order,
+            &cred_blocked,
+            "work"
+        ),
+        None
+    );
+    // Once a probe reads the first login and its block ends, it is a target again.
+    assert_eq!(
+        pick_overflow(&profiles, &readings, &cred2_failed, &order, &[], "work").as_deref(),
+        Some("cred")
+    );
+}
