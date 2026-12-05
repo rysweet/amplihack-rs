@@ -19,6 +19,9 @@ use crate::support::wait::{
     Drained, kill_and_reap, output_within, spawn_once, tail_of, wait_child, wait_until_explained,
 };
 use std::fs;
+#[cfg(target_os = "linux")]
+use std::io::Write;
+#[cfg(target_os = "linux")]
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -215,6 +218,8 @@ fn a_tool_call_wakes_every_run_waiting_on_that_harness() {
 /// new pipe once a user holds more pipe pages than
 /// `fs.pipe-user-pages-soft` allows, as on a host that runs many test
 /// binaries at once. Returns the read end, the write end and the capacity.
+/// Linux only: `pipe2` and `F_SETPIPE_SZ` do not exist on macOS.
+#[cfg(target_os = "linux")]
 fn one_page_pipe() -> (fs::File, OwnedFd, usize) {
     let mut fds = [0; 2];
     // SAFETY: `fds` has room for the two descriptors pipe2 writes.
@@ -232,20 +237,31 @@ fn one_page_pipe() -> (fs::File, OwnedFd, usize) {
     (read, write, size as usize)
 }
 
+/// Bytes left free in the filled pipe: fewer than `{"event":"harness-answered"}`,
+/// the shortest event line a woken wait prints.
+#[cfg(target_os = "linux")]
+const ROOM: usize = 16;
+
 /// Issue #3637: a first `harness-wait` in a fresh HOME, with `mmdc` absent
 /// and `npm` present, must stage the framework without running
 /// `npm install`, arm and end on a tool call. Before the fix the implicit
 /// re-stage that runs ahead of the wait ran `npm install -g` with the wait's
 /// own pipes.
 ///
-/// What this test guards is the npm skip. On the old product code only the
-/// `npm_ran` assertion fails. It is not a regression test for a full pipe:
-/// stdout is a one-page pipe, but the fixture reads it from the start, so
-/// the pipe never fills and cannot block the child. The one-page pipe and
-/// the `stdout_len > capacity` check show only that the fixture's reader
-/// keeps a run moving whose output exceeds the pipe. The pipe is blocking
-/// (`pipe2` with `O_CLOEXEC` alone), so this test cannot produce, and does
-/// not explain, the exit 101 failures recorded in #3637.
+/// It also checks the fixture's drain against a full pipe. Stdout is a
+/// one-page pipe that is filled before the child starts until only
+/// [`ROOM`] bytes are left, fewer than the shortest output the first wait
+/// can print (its closing JSON event line alone is longer). So whatever
+/// staging prints, the child's output does not fit, and the child can reach
+/// its event only because the fixture reads the pipe while it runs. The
+/// `stdout_len > capacity` guard checks that the output did overrun the
+/// room.
+///
+/// On the old product code only the `npm_ran` assertion fails: the drain is
+/// fixture code, so this is not a regression test for product behaviour on
+/// a full pipe. The pipe is blocking (`pipe2` with `O_CLOEXEC` alone), so
+/// this test cannot produce, and does not explain, the exit 101 failures
+/// recorded in #3637.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_first_wait_with_npm_present_stages_without_npm_install_and_is_woken() {
@@ -274,6 +290,14 @@ fn a_first_wait_with_npm_present_stages_without_npm_install_and_is_woken() {
     }
 
     let (read, write, capacity) = one_page_pipe();
+    // Leave ROOM bytes free. The filler is one line, so the event the wait
+    // prints is still the last line of what the fixture reads.
+    let mut filler = vec![b'#'; capacity - ROOM];
+    *filler.last_mut().expect("capacity exceeds ROOM") = b'\n';
+    let mut write = fs::File::from(write);
+    write
+        .write_all(&filler)
+        .expect("fill the pipe before the child starts");
     let mut cmd = fx.cmd(&["recipe", "guidance", "harness-wait", "--harness", "codex"]);
     cmd.env("PATH", path)
         .stdout(Stdio::from(write))
@@ -290,8 +314,11 @@ fn a_first_wait_with_npm_present_stages_without_npm_install_and_is_woken() {
     assert_eq!(event, "harness-answered");
     assert!(
         stdout_len > capacity,
-        "the first wait must write more than the pipe holds ({stdout_len} of {capacity} bytes), \
-         or this test does not cover the full pipe"
+        "the first wait must write more than the {ROOM} bytes left in the pipe \
+         ({} bytes after {} bytes of filler, capacity {capacity}), \
+         or this test does not cover the full pipe",
+        stdout_len - filler.len(),
+        filler.len()
     );
     assert!(
         !npm_ran.exists(),
