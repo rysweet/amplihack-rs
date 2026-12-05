@@ -95,6 +95,9 @@ steps:
   # ==========================================================================
   # STEP 1: VALIDATE PREREQUISITES
   # A bash step, so a bad input stops the run before any agent starts.
+  # This is a gate: a failed check exits 1 and ends the run, and no agent
+  # reads the failure yet. Routing it to step-failure recovery, with every
+  # check kept, is issue #3665.
   # ==========================================================================
   - id: "validate-prerequisites"
     type: "bash"

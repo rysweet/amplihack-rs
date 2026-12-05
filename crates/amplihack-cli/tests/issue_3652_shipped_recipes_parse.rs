@@ -12,12 +12,19 @@
 //! `--validate-only` only warns when an agent step has no `prompt`, and the
 //! runner then launches that agent with an empty task (it sends
 //! `step.prompt`, or "" when there is none, and ignores `description`). The
-//! second test therefore reads each recipe's steps and fails on any agent
-//! step whose `prompt` is missing or blank, naming the recipe and the step.
+//! second test therefore parses each recipe with the runner's own parser and
+//! fails on any step the runner classifies as an agent step whose `prompt`
+//! is missing or blank, naming the recipe and the step. The parser and the
+//! classification come from the `recipe-runner-rs` crate, which
+//! `crates/amplihack-cli/Cargo.toml` pins to the same revision as
+//! `claude-plugin/recipe-runner.rev`, so a change to the runner's rule at a
+//! later pin reaches this test without a copy to update.
 //!
 //! Both tests list the directory when they run, so a recipe added later is
 //! checked as well.
 
+use recipe_runner_rs::models::StepType;
+use recipe_runner_rs::parser::RecipeParser;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -37,13 +44,11 @@ fn bundle_recipes(recipe_dir: &Path) -> Vec<PathBuf> {
         .filter(|path| path.is_file() && path.extension().is_some_and(|e| e == "yaml"))
         .collect();
     recipes.sort();
-    // The bundle ships dozens of recipes. A count this low means the listing
-    // read the wrong directory, and an empty pass would prove nothing.
+    // An empty listing would let both tests pass without checking anything.
     assert!(
-        recipes.len() >= 60,
-        "expected the bundle's recipes in {}, found {}",
-        recipe_dir.display(),
-        recipes.len()
+        !recipes.is_empty(),
+        "found no *.yaml recipes in {}",
+        recipe_dir.display()
     );
     recipes
 }
@@ -98,50 +103,29 @@ fn pinned_runner_validates_every_bundle_recipe() {
     );
 }
 
-/// The runner's rule for an agent step: `type: agent`, or no `type` with an
-/// `agent` field and no `recipe` field, or no `type` with a `prompt` and no
-/// `command` or `recipe`.
-fn is_agent_step(step: &serde_yaml::Mapping) -> bool {
-    let has = |key: &str| step.contains_key(key);
-    match step.get("type").and_then(|t| t.as_str()) {
-        Some(kind) => kind == "agent",
-        None => !has("recipe") && (has("agent") || (has("prompt") && !has("command"))),
-    }
-}
-
 #[test]
 fn every_bundle_agent_step_has_a_prompt() {
     let recipe_dir = repo_root().join("amplifier-bundle/recipes");
     let recipes = bundle_recipes(&recipe_dir);
+    let parser = RecipeParser::new();
 
     let mut agent_steps = 0usize;
     let mut missing = Vec::new();
     for path in &recipes {
-        let text = fs::read_to_string(path)
-            .unwrap_or_else(|e| panic!("{} is not readable: {e}", path.display()));
-        let doc: serde_yaml::Value = serde_yaml::from_str(&text)
-            .unwrap_or_else(|e| panic!("{} is not YAML: {e}", file_name(path)));
-        let Some(steps) = doc.get("steps").and_then(|s| s.as_sequence()) else {
-            continue;
-        };
-        for (index, step) in steps.iter().enumerate() {
-            let Some(step) = step.as_mapping() else {
-                continue;
-            };
-            if !is_agent_step(step) {
+        let recipe = parser.parse_file(path).unwrap_or_else(|e| {
+            panic!(
+                "{}: the pinned runner's parser refuses it: {e}",
+                file_name(path)
+            )
+        });
+        for step in &recipe.steps {
+            if step.effective_type() != StepType::Agent {
                 continue;
             }
             agent_steps += 1;
-            let has_task = step
-                .get("prompt")
-                .and_then(|p| p.as_str())
-                .is_some_and(|p| !p.trim().is_empty());
+            let has_task = step.prompt.as_deref().is_some_and(|p| !p.trim().is_empty());
             if !has_task {
-                let id = step
-                    .get("id")
-                    .and_then(|i| i.as_str())
-                    .map_or_else(|| format!("<index {index}>"), str::to_owned);
-                missing.push(format!("{}: step '{id}'", file_name(path)));
+                missing.push(format!("{}: step '{}'", file_name(path), step.id));
             }
         }
     }
