@@ -1,10 +1,9 @@
 //! What an active spend block means to the overflow rule (issues #1606,
 //! #2890): whether a block is still in force, what a blocked plan login
-//! contributes in place of its own reading, and when a live credit login's
-//! full session window calls for one (issue #3504).
+//! contributes in place of its own reading.
 
 use super::super::decide::target::standing_block;
-use super::super::decide::{Probed, Reading, Windows};
+use super::super::decide::{Reading, Windows};
 use super::super::ledger::OverflowBlock;
 use crate::commands::profile::name::ProfileName;
 use std::collections::BTreeMap;
@@ -58,26 +57,4 @@ pub(crate) fn unblocked<'a>(
     now: i64,
 ) -> impl Iterator<Item = &'a ProfileName> {
     names.iter().filter(move |n| !active(blocks, n, now))
-}
-
-/// Issue #3504: whether the live credit login's session window is full.
-///
-/// A credit-backed login spends credits once its session window is used up,
-/// and Claude Code meets its individual spend limit there. The `/usage` probe
-/// cannot see that limit (see `step_block`), but it does read the session
-/// window on every cycle, so a full window is the evidence the rotator has.
-///
-/// The figure is read as `overflow_capacity::regains` reads it: the
-/// reading's own for `Measured`, the session window's for `Exhausted`, whose
-/// fields are for display only. A failed probe never counts. A window whose
-/// stated reset is not after `now` has started again, so it does not count
-/// either. 100 is the figure `target::fit` already treats as full.
-pub(crate) fn session_full(p: &Probed, now: i64) -> bool {
-    let used = match p.reading {
-        Reading::Failed => None,
-        Reading::Measured { session, .. } => Some(session),
-        Reading::Exhausted { .. } => p.windows.session.map(|w| w.used),
-    };
-    let reset = p.windows.session.and_then(|w| w.resets_at);
-    used.is_some_and(|u| u >= 100.0) && reset.is_none_or(|r| now < r)
 }

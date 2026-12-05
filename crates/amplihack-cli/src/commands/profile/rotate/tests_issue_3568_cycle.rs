@@ -33,7 +33,7 @@ use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::log::Sink;
 use crate::commands::profile::rotate::measure::ProbeLabel;
-use crate::commands::profile::usage_cmd::ENV_CREDENTIAL_VARS;
+use crate::commands::profile::usage_cmd::{CallAnswer, ENV_CREDENTIAL_VARS};
 use crate::commands::recipe::run::limit_patterns::LimitKind;
 use crate::test_support::{EnvGuard, env_lock};
 use std::sync::Mutex;
@@ -94,7 +94,7 @@ fn decide(
         "the credit login is live"
     );
     let extra = Extra {
-        accepted: call_check::for_cycle(ctx, snap),
+        accepted: call_check::for_cycle(ctx, snap).accepted,
         ..Extra::default()
     };
     let others = vec![(n(WORK), work), (n(CREDITS), other)];
@@ -135,16 +135,16 @@ fn reread(_: &Ctx, who: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel
     (p.expect("a target the decision read"), None)
 }
 
-fn accepted(_: &Ctx, who: &ProfileName, live: bool) -> bool {
+fn accepted(_: &Ctx, who: &ProfileName, live: bool) -> CallAnswer {
     CALLS.fetch_add(1, Ordering::SeqCst);
     CHECKED.lock().unwrap().push((who.clone(), live));
-    true
+    CallAnswer::Accepted
 }
 
-fn declined(_: &Ctx, who: &ProfileName, live: bool) -> bool {
+fn declined(_: &Ctx, who: &ProfileName, live: bool) -> CallAnswer {
     CALLS.fetch_add(1, Ordering::SeqCst);
     CHECKED.lock().unwrap().push((who.clone(), live));
-    false
+    CallAnswer::Declined
 }
 
 /// The private environment of every test here: `HOME` at the fixture's

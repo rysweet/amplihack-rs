@@ -102,11 +102,17 @@ fn replace(path: &Path, body: &str) {
 /// for a login below its own thresholds: a wait wakes on the rotator's capacity
 /// only with it (`issue_2857_wakes_only_on_room.rs` covers a cycle without).
 pub(crate) fn write_cycle(profiles: &Path, live: &str, at: i64) {
+    write_swap(profiles, live, at, true);
+}
+
+/// A swap cycle that makes `live` the live login, with `room` as the
+/// reading of that login.
+fn write_swap(profiles: &Path, live: &str, at: i64, room: bool) {
     private_dirs(profiles);
     replace(
         &rotate_ledger(profiles),
         &format!(
-            r#"{{"version":1,"live":"{live}","alert":null,"last_cycle":{{"at":{at},"measured_at":{at},"outcome":"swapped","live_room":true}}}}"#
+            r#"{{"version":1,"live":"{live}","alert":null,"last_cycle":{{"at":{at},"measured_at":{at},"outcome":"swapped","live_room":{room}}}}}"#
         ),
     );
 }
@@ -128,7 +134,7 @@ pub(crate) fn x_is_live(f: &Fixture) {
 /// where the question is whether the step moves at all. The two uses share
 /// the body so that a reading shape the probe would reject could not leave
 /// the second sort passing on readings that move nothing.
-fn readings_with_room(profiles: &Path, at: i64) {
+pub(crate) fn readings_with_room(profiles: &Path, at: i64) {
     private_dirs(profiles);
     let reading = |pct: f64| {
         serde_json::json!({
@@ -211,7 +217,11 @@ pub(crate) fn real_clock(c: &mut Command) {
 /// line, so what it stamps is after the wait's start. Waits on the line,
 /// not on a delay (issue #1973). A wait that never starts fails the test;
 /// the writer's panic is propagated.
-fn run_during_wait(f: &Fixture, c: &mut Command, then: impl FnOnce() + Send + 'static) -> Output {
+pub(crate) fn run_during_wait(
+    f: &Fixture,
+    c: &mut Command,
+    then: impl FnOnce() + Send + 'static,
+) -> Output {
     use std::sync::mpsc;
     let (started_tx, started_rx) = mpsc::channel::<i64>();
     let writer = std::thread::spawn(move || {
@@ -240,6 +250,19 @@ fn run_during_wait(f: &Fixture, c: &mut Command, then: impl FnOnce() + Send + 's
         std::panic::resume_unwind(panic);
     }
     out
+}
+
+/// Runs the step `c` and, once its wait has started, has the rotator swap
+/// `live` in with no room on it.
+pub(crate) fn run_with_a_swap_without_room_during_wait(
+    f: &Fixture,
+    c: &mut Command,
+    live: &'static str,
+) -> Output {
+    let profiles = f.profiles.clone();
+    run_during_wait(f, c, move || {
+        write_swap(&profiles, live, real_now(), false);
+    })
 }
 
 pub(crate) fn run_with_rotator_cycle_during_wait(f: &Fixture, c: &mut Command) -> Output {
