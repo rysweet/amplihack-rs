@@ -47,6 +47,8 @@ Several of these variables have a persistent equivalent in the [user config file
   - [AMPLIHACK_CLAUDE_STEP_SETTINGS](#amplihack_claude_step_settings)
   - [AMPLIHACK_CLAUDE_PROMPT_CACHE_TTL](#amplihack_claude_prompt_cache_ttl)
   - [AMPLIHACK_CLAUDE_SKILL_LISTING](#amplihack_claude_skill_listing)
+  - [AMPLIHACK_CLAUDE_RUN_PROMPT](#amplihack_claude_run_prompt)
+  - [AMPLIHACK_RUN_PROMPT_DIR](#amplihack_run_prompt_dir)
   - [AMPLIHACK_MEMORY_BACKEND](#amplihack_memory_backend)
   - [AMPLIHACK_CODEX_LOCAL_MODEL](#amplihack_codex_local_model)
   - [AMPLIHACK_USAGE_LIMIT_WAIT](#amplihack_usage_limit_wait)
@@ -1092,14 +1094,16 @@ for `AMPLIHACK_ROUTING_TEXT`. See
 
 ### AMPLIHACK_CLAUDE_STEP_SETTINGS
 
-The operator switch for the two Claude step settings below. `1` turns it on.
-`0`, an empty value or no variable leaves it off, which is the default.
-Values are matched exactly.
+The operator switch for the two Claude step settings below and for the
+`AMPLIHACK_CLAUDE_RUN_PROMPT` mark. `1` turns it on. `0`, an empty value or
+no variable leaves it off, which is the default. Values are matched exactly.
 
-With the switch off, the launcher reads neither setting and changes nothing,
-for every program. With the switch on, a Claude Code launch acts on both
-settings. Any other program, including `claude` resolving to a RustyClawd
-binary, has both settings removed from its environment and receives nothing.
+With the switch off, the launcher reads none of them and changes nothing,
+for every program, and the goal loop does not export
+`AMPLIHACK_RUN_PROMPT_DIR`. With the switch on, a Claude Code launch acts on
+both settings and on the mark. Any other program, including `claude`
+resolving to a RustyClawd binary, has both settings, the mark and
+`AMPLIHACK_RUN_PROMPT_DIR` removed from its environment and receives nothing.
 
 Any other value counts as off. A Claude Code launch reports it once on
 stderr, naming the variable and the accepted values but never the value
@@ -1140,6 +1144,63 @@ The keys are not added when the caller passed `--settings`, when the LiteLLM
 proxy is in use, or when the file cannot be written. Each case writes one
 notice that names the variable and the reason, and the launch goes on. See
 [Launch settings file](./hook-block.md#launch-settings-file).
+
+---
+
+### AMPLIHACK_CLAUDE_RUN_PROMPT
+
+The variable is a recipe step's mark, set in its `env` field. With the value
+`1`, the operator switch `AMPLIHACK_CLAUDE_STEP_SETTINGS=1` and Claude Code as
+the program, the launcher moves the run's goal and task text from the step's
+prompt to the system prompt (#3642). The `decide` step of the bundled
+`autodrive-goal-turn.yaml` has the mark. `0` or an empty value is no mark.
+A `claude` launch reports any other value once, with the variable's name but
+never the value, and counts it as no mark.
+
+The launcher reads `GOAL` and `TASK` from the folder in
+`AMPLIHACK_RUN_PROMPT_DIR`. It takes each text out of the prompt where it
+appears exactly, the goal first and then the task, and leaves in its place
+one line that points to the system prompt. It writes the operating contract
+followed by the two texts to a 0600 file of its own and passes that file with
+`--append-system-prompt-file` in place of the contract file. The file has the
+same bytes at every turn of a run. Text from pull requests, issues, reviews,
+the previous turn's record and guidance files is never written to it. A
+prompt that arrives on stdin, as the recipe runner sends it, is read whole
+first, and the guidance block follows it in the same form as after a prompt
+the launcher forwards. A prompt on stdin of white space only gets no
+guidance block, as with a forwarded prompt.
+
+When the text cannot move, the launcher writes one notice with this
+variable's name and the reason, and the prompt goes on exactly as it
+arrived. The cases are a missing folder or file, a file that is a symbolic
+link, larger than 1 MiB or not UTF-8, a text not found in the prompt, a
+caller's own `--append-system-prompt` or `--append-system-prompt-file`, a
+launch that appends no contract (`AMPLIHACK_NO_SYSTEM_PROMPT_APPEND=1`, or
+`claude` resolving to a RustyClawd binary), and a file that cannot be
+written. Inside a recipe run the notice goes to the recipe log. A prompt on
+stdin that cannot be read to its end, or is not UTF-8, stops the launch
+before the agent starts. Stdin cannot be read a second time, and the
+launcher passes on only a whole prompt in UTF-8.
+
+With the switch on, this variable and `AMPLIHACK_RUN_PROMPT_DIR` are removed
+from every agent child's environment, so a nested launch acts only on values
+set for it. With the switch off, neither is read and the launch is unchanged.
+Any other agent program receives nothing.
+
+The pinned recipe runner does not pass a step's `env` field to its agent
+child, so the mark in the bundled recipe has an effect only with a runner
+that passes the field. See [Step Fields](../recipes/README.md#step-fields).
+
+---
+
+### AMPLIHACK_RUN_PROMPT_DIR
+
+The variable contains the absolute path of the goal loop's private folder,
+with the run's `GOAL` and `TASK` files in it. `autodrive_goal_loop.sh`
+exports it to each turn run when `AMPLIHACK_CLAUDE_STEP_SETTINGS=1`. The
+launcher reads it only for a step marked with `AMPLIHACK_CLAUDE_RUN_PROMPT=1`,
+and only with the switch on. A path that is not absolute is reported and not
+read.
 
 ---
 

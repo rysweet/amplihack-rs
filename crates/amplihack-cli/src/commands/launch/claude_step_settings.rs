@@ -144,8 +144,9 @@ fn resolve(
 }
 
 /// `Some(true)` for `1`; `Some(false)` for `0`, an empty value or no
-/// variable; `None` for any other value.
-fn switch_on(value: Option<&OsStr>) -> Option<bool> {
+/// variable; `None` for any other value. Issue #3642: the run-prompt mark
+/// (`claude_run_prompt`) reads the same switch through this function.
+pub(super) fn switch_on(value: Option<&OsStr>) -> Option<bool> {
     match value.map(OsStr::to_str) {
         None | Some(Some("0" | "")) => Some(false),
         Some(Some("1")) => Some(true),

@@ -81,6 +81,10 @@ mod issue_3162_copilot_stdin_live;
 // PR #3190 review: the launcher's half of the Copilot stdin route, in CI.
 #[path = "issue_3162_copilot_stdin_launcher.rs"]
 mod issue_3162_copilot_stdin_launcher;
+// Issue #3642: a marked goal turn launch moves its goal and task text to the
+// Claude system prompt; the real launcher with a stand-in `claude`.
+#[path = "issue_3642_run_prompt_launch.rs"]
+mod issue_3642_run_prompt_launch;
 // #3435: guidance reaches an agent step that is already running.
 #[path = "issue_3435_running_step_guidance.rs"]
 mod issue_3435_running_step_guidance;

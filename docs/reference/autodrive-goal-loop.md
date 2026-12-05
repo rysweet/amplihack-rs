@@ -83,6 +83,26 @@ limit.
 Each turn takes one action. If the action word is missing or unknown, no
 mechanical action runs, the turn record says so, and the next turn starts.
 
+### The goal and task in the system prompt
+
+A turn's prompt contains the goal text and the operator's task text, which
+are the same at every turn of a run, beside the reading, the previous turn's
+record and the guidance, which change. With
+`AMPLIHACK_CLAUDE_STEP_SETTINGS=1` in the driver's environment, the driver
+exports `AMPLIHACK_RUN_PROMPT_DIR`, the path of its private folder with
+`GOAL` and `TASK` in it, to each turn run. The `decide` step has the mark
+`AMPLIHACK_CLAUDE_RUN_PROMPT: "1"` in its `env` field. On a Claude Code
+launch the launcher then moves the two texts from the user message to the
+file it passes with `--append-system-prompt-file`, after the operating
+contract, so the next turn of the run reads them from the prompt cache.
+The reading, the previous record, the notes and the guidance stay in the
+user message inside their markers. With the switch off, the driver exports
+no folder and the launcher passes the turn's prompt on as the runner sends
+it. The pinned recipe runner does not pass a step's `env` field to its agent
+child, so the mark has an effect only with a runner that passes the field.
+The mark and the folder are described under
+[Environment variables](./environment-variables.md#amplihack_claude_run_prompt).
+
 A fresh reading between actions is what keeps the loop from judging a stale
 state (#3090). An agent's tool call also cannot block for a 30-minute check,
 which is why waiting is an action and not part of the agent step.
