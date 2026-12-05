@@ -4,14 +4,14 @@ description: |
   Enforces the full 3-pass bug-hunt workflow. Produces 8 layers (Layers 1–8) plus
   per-journey PASS/FAIL/NEEDS_ATTENTION verdicts from Pass 3.
   Never silently substitutes diagrams with tables (density guard, FORBIDDEN_PATTERNS §2).
-version: "1.1.0"
+version: "1.2.0"
 author: "Amplihack Team"
 tags: ["architecture", "documentation", "bug-hunting", "atlas", "code-atlas"]
 
 # CODE-ATLAS RECIPE
 #
 # 16 step IDs in 12 logical phases:
-#   Phase 1: Validate prerequisites (1 step)
+#   Phase 1: Validate prerequisites (1 bash step — fails the run on a bad input)
 #   Phase 2: Build layers 1-4 (1 step)
 #   Phase 3: Build layers 5-8 (1 step)
 #   Phase 4: Verify all 8 layers exist (1 step)
@@ -24,6 +24,15 @@ tags: ["architecture", "documentation", "bug-hunting", "atlas", "code-atlas"]
 #   Phase 12: Final checklist review + summarise (1 step)
 # The experiment (Appendix A) proved Mermaid and Graphviz find ~85% different bugs.
 # Running both in parallel finds ~1.7x the bugs of either alone.
+#
+# How the runner reads this file (recipe-runner-rs, see claude-plugin/recipe-runner.rev):
+#   - Steps run in file order; steps sharing a `parallel_group` run together.
+#   - An agent step receives its `prompt:` and nothing else. Every agent step
+#     below therefore carries its whole task in `prompt:`.
+#   - Inputs come from `context:`. `{{name}}` in a prompt is replaced by the
+#     context value, and a step's `output:` adds its result to the context
+#     under that name for later steps.
+#   - A bash step reads context values as `$RECIPE_VAR_<name>`.
 #
 # Layers:
 #   1. repo-surface         — source files, project structure, build systems
@@ -43,161 +52,180 @@ tags: ["architecture", "documentation", "bug-hunting", "atlas", "code-atlas"]
 #   Pass 3: Scenario deep-dive; per-journey PASS/FAIL/NEEDS_ATTENTION verdict
 #
 # Density Guard (applied at every layer):
-#   >50 nodes OR >100 edges → user prompt (a/b/c); NEVER silent table substitution
+#   >density_threshold_nodes nodes OR >density_threshold_edges edges → user
+#   prompt (a/b/c); NEVER silent table substitution
 #
 # Security Compliance:
 #   SEC-01 through SEC-19 from SECURITY.md apply to all steps.
-#   SEC-17: codebase_path and output_dir are validated before use (no shell metacharacters).
+#   SEC-17: validate-prerequisites checks codebase_path and output_dir before
+#   any agent starts, and stops the run if either is unsafe.
 #
 # Usage:
-#   amplifier recipes execute code-atlas.yaml --context '{
-#     "codebase_path": ".",
-#     "output_dir": "docs/atlas"
-#   }'
+#   amplihack recipe run code-atlas -c codebase_path=. -c output_dir=docs/atlas
 #
-# Run specific layers only:
-#   amplifier recipes execute code-atlas.yaml --context '{
-#     "codebase_path": "services/billing",
-#     "layers": [3, 4, 7, 8],
-#     "bug_hunt": false
-#   }'
+# Build the atlas without the bug hunt:
+#   amplihack recipe run code-atlas -c codebase_path=services/billing -c bug_hunt=false
 
 recursion:
   max_depth: 3
   max_total_steps: 30
 
-# ---------------------------------------------------------------------------
-# Parameters — passed as structured data only (SEC-17: no shell interpolation)
-# ---------------------------------------------------------------------------
-parameters:
-  codebase_path:
-    type: string
-    required: true
-    default: "."
-    description: "Root directory to analyse. Must be a readable path with no null bytes or shell metacharacters (SEC-17)."
-
-  output_dir:
-    type: string
-    required: false
-    default: "docs/atlas"
-    description: "Where to write atlas output. Must stay within the repository (SEC-05)."
-
-  layers:
-    type: array
-    items:
-      type: integer
-      enum: [1, 2, 3, 4, 5, 6, 7, 8]
-    required: false
-    default: [1, 2, 3, 4, 5, 6, 7, 8]
-    description: "Which layers to build. Defaults to all 8."
-
-  diagram_formats:
-    type: array
-    items:
-      type: string
-      enum: ["mermaid", "dot", "both"]
-    required: false
-    default: ["mermaid", "dot"]
-    description: "Output diagram formats."
-
-  bug_hunt:
-    type: boolean
-    required: false
-    default: true
-    description: "Run all three bug-hunt passes after building layers."
-
-  publish:
-    type: boolean
-    required: false
-    default: false
-    description: "Trigger GitHub Pages publication after atlas build."
+context:
+  # Root directory to analyse. Must be an existing, readable directory whose
+  # path has no shell metacharacters (SEC-17).
+  codebase_path: "."
+  # Where to write the atlas, relative to codebase_path. Must not be absolute
+  # and must not contain a `..` segment, so it stays inside the analysed
+  # repository (SEC-05).
+  output_dir: "docs/atlas"
+  # "true" runs the 3-pass bug hunt, validation and issue filing after the
+  # layers are built; "false" skips those steps.
+  bug_hunt: "true"
+  # "true" pushes the atlas to GitHub Pages in publish-atlas.
+  publish: "false"
+  # Density guard thresholds, integers from 1 to 10,000 (SEC-13).
+  density_threshold_nodes: "50"
+  density_threshold_edges: "100"
 
 # ---------------------------------------------------------------------------
-# Steps — 12 named steps
+# Steps
 # ---------------------------------------------------------------------------
 steps:
 
   # ==========================================================================
   # STEP 1: VALIDATE PREREQUISITES
+  # A bash step, so a bad input stops the run before any agent starts.
+  # This is a gate: a failed check exits 1 and ends the run. No agent step
+  # reads the failure.
   # ==========================================================================
   - id: "validate-prerequisites"
-    name: "Step 1: Validate Prerequisites"
-    type: "skill"
-    skill: "code-atlas"
-    task: "validate-prerequisites"
-    description: |
-      Validate all prerequisites before any atlas work begins:
-      1. Verify codebase_path exists, is readable, has no null bytes or shell metacharacters (SEC-17)
-      2. Verify output_dir is writable and within the repository (SEC-05)
-      3. Validate density thresholds (SEC-13: 1–10,000)
-      4. Check tools: graphviz (dot), mermaid-cli (mmdc) — log availability
-      5. Use the lsp-setup skill to check LSP availability and record mode.
-         If the Skill tool does not know that name, run
-         `amplihack directory find lsp-setup`, read the returned skill file
-         in full and follow it. Resolve resources relative to that file.
-      6. Report prerequisite summary to user
-    inputs:
-      codebase_path: "{{parameters.codebase_path}}"
-      output_dir: "{{parameters.output_dir}}"
-      density_threshold_nodes: "{{parameters.density_threshold_nodes}}"
-      density_threshold_edges: "{{parameters.density_threshold_edges}}"
-    outputs:
-      - lsp_mode           # "lsp-assisted" or "static-approximation"
-      - tools_available    # Array: ["graphviz", "mmdc"] or subset
-      - validation_passed  # boolean
+    type: "bash"
+    command: |
+      set -euo pipefail
+      codebase_path="${RECIPE_VAR_codebase_path:-}"
+      output_dir="${RECIPE_VAR_output_dir:-}"
+      nodes="${RECIPE_VAR_density_threshold_nodes:-}"
+      edges="${RECIPE_VAR_density_threshold_edges:-}"
+      safe='^[A-Za-z0-9._/@+-]+$'
+
+      # SEC-17: no empty value, no shell metacharacters, no whitespace.
+      if ! [[ "$codebase_path" =~ $safe ]]; then
+        echo "code-atlas: codebase_path is empty or has characters outside [A-Za-z0-9._/@+-]: refusing to run" >&2
+        exit 1
+      fi
+      if [ ! -d "$codebase_path" ] || [ ! -r "$codebase_path" ]; then
+        echo "code-atlas: codebase_path is not a readable directory: $codebase_path" >&2
+        exit 1
+      fi
+      # SEC-05: output_dir is relative to codebase_path and cannot leave it.
+      if ! [[ "$output_dir" =~ $safe ]]; then
+        echo "code-atlas: output_dir is empty or has characters outside [A-Za-z0-9._/@+-]: refusing to run" >&2
+        exit 1
+      fi
+      case "/$output_dir/" in
+        //*|*/../*) echo "code-atlas: output_dir must be relative to codebase_path with no '..' segment: $output_dir" >&2; exit 1 ;;
+      esac
+      # SEC-13: density thresholds are integers from 1 to 10,000.
+      for pair in "density_threshold_nodes=$nodes" "density_threshold_edges=$edges"; do
+        value="${pair#*=}"
+        if ! [[ "$value" =~ ^[0-9]{1,5}$ ]] || [ "$value" -lt 1 ] || [ "$value" -gt 10000 ]; then
+          echo "code-atlas: ${pair%%=*} must be an integer from 1 to 10000, got: $value" >&2
+          exit 1
+        fi
+      done
+
+      codebase_abs="$(cd -- "$codebase_path" && pwd -P)"
+      atlas_dir="$codebase_abs/$output_dir"
+      mkdir -p -- "$atlas_dir"
+      if [ ! -w "$atlas_dir" ]; then
+        echo "code-atlas: output directory is not writable: $atlas_dir" >&2
+        exit 1
+      fi
+      has_dot=false; command -v dot >/dev/null 2>&1 && has_dot=true
+      has_mmdc=false; command -v mmdc >/dev/null 2>&1 && has_mmdc=true
+      jq -cn \
+        --arg codebase_dir "$codebase_abs" \
+        --arg atlas_dir "$atlas_dir" \
+        --argjson dot "$has_dot" \
+        --argjson mmdc "$has_mmdc" \
+        '{codebase_dir: $codebase_dir, atlas_dir: $atlas_dir, dot_available: $dot, mmdc_available: $mmdc}'
+    output: "prerequisites"
+    parse_json: true
+    parse_json_required: true
 
   # ==========================================================================
   # STEP 2: BUILD LAYERS 1-4 (structural layers)
   # Split into two steps to prevent context exhaustion on large codebases.
   # ==========================================================================
   - id: "build-layers-1-4"
-    name: "Step 2: Build Layers 1-4 (Structural)"
     type: "agent"
     agent: "amplihack:amplihack:core:builder"
-    description: |
-      Build the first 4 atlas layers. Run `amplihack directory find code-atlas`
-      to find the skill file. Read LAYERS.yaml beside that file for slug,
-      scope_target, and diagram_type for each layer.
+    prompt: |
+      Build layers 1-4 of a code atlas for the codebase at
+      {{prerequisites.codebase_dir}}. Write all output under
+      {{prerequisites.atlas_dir}}.
+
+      Tools found on PATH: Graphviz `dot` = {{prerequisites.dot_available}},
+      Mermaid CLI `mmdc` = {{prerequisites.mmdc_available}}.
+
+      First decide the mode for layer 2. Use the lsp-setup skill to check
+      whether a language server is available for this codebase. If the Skill
+      tool does not know that name, run `amplihack directory find lsp-setup`,
+      read the returned skill file in full and follow it, resolving resources
+      relative to that file. Record the mode as "lsp-assisted" or
+      "static-approximation".
+
+      Then run `amplihack directory find code-atlas` to find the code-atlas
+      skill file. Read LAYERS.yaml beside that file for the slug,
+      scope_target and diagram_type of each layer.
 
       Build these layers (by slug, in display_order):
         1. repo-surface — source files, project structure, build systems
-        2. ast-lsp-bindings — cross-file symbol references, dead code (mode: {{lsp_mode}})
+        2. ast-lsp-bindings — cross-file symbol references, dead code.
+           State the mode you recorded on line 1 of this layer's README.md.
         3. compile-deps — package imports, dependency trees, circular deps
         4. runtime-topology — services, containers, ports, connections
 
-      For EACH layer produce:
-        - {name}.mmd (Mermaid source)
-        - {name}.dot (Graphviz DOT source)
-        - README.md with layer description
-      Plus inventory tables where appropriate.
+      For EACH layer write to {{prerequisites.atlas_dir}}/<slug>/:
+        - <slug>.mmd (Mermaid source)
+        - <slug>.dot (Graphviz DOT source)
+        - README.md describing the layer, plus inventory tables where useful
 
-      Render SVGs after creating source files:
-        - mmdc -i {name}.mmd -o {name}-mermaid.svg (if mmdc available)
-        - dot -Tsvg {name}.dot -o {name}-dot.svg (if dot available)
-      Embed SVG images inline in README.md using ![alt](file.svg) syntax.
+      Density guard: if a diagram would have more than
+      {{density_threshold_nodes}} nodes or more than
+      {{density_threshold_edges}} edges, do not replace it with a table.
+      Split it into smaller diagrams instead, and say so in the README.
 
-      Write to: {{output_dir}}/{slug}/
+      Render SVGs after writing the sources:
+        - mmdc -i <slug>.mmd -o <slug>-mermaid.svg (only if mmdc is available)
+        - dot -Tsvg <slug>.dot -o <slug>-dot.svg (only if dot is available)
+      Embed each SVG in README.md using ![alt](file.svg) syntax.
 
-      List each completed layer with file counts before finishing.
-    inputs:
-      codebase_path: "{{parameters.codebase_path}}"
-      output_dir: "{{parameters.output_dir}}"
-      lsp_mode: "{{steps.validate-prerequisites.outputs.lsp_mode}}"
-    depends_on:
-      - "validate-prerequisites"
-    condition: "validate_prerequisites"
+      Use paths relative to the codebase root in everything you write (SEC-16)
+      and redact any credential you come across (SEC-09).
+
+      Finish by listing each completed layer with its file counts, and the
+      layer-2 mode.
+    output: "layers_1_4_report"
 
   # ==========================================================================
   # STEP 3: BUILD LAYERS 5-8 (behavioral layers)
   # ==========================================================================
   - id: "build-layers-5-8"
-    name: "Step 3: Build Layers 5-8 (Behavioral)"
     type: "agent"
     agent: "amplihack:amplihack:core:builder"
-    description: |
-      Build the remaining 4 atlas layers. Run `amplihack directory find code-atlas`
-      to find the skill file. Read LAYERS.yaml beside that file for slug,
-      scope_target, and diagram_type for each layer.
+    prompt: |
+      Build layers 5-8 of a code atlas for the codebase at
+      {{prerequisites.codebase_dir}}. Layers 1-4 are already written under
+      {{prerequisites.atlas_dir}}; read them for context but do not rewrite
+      them. Write all new output under {{prerequisites.atlas_dir}}.
+
+      Tools found on PATH: Graphviz `dot` = {{prerequisites.dot_available}},
+      Mermaid CLI `mmdc` = {{prerequisites.mmdc_available}}.
+
+      Run `amplihack directory find code-atlas` to find the code-atlas skill
+      file. Read LAYERS.yaml beside that file for the slug, scope_target and
+      diagram_type of each layer.
 
       Build these layers (by slug, in display_order):
         5. api-contracts — HTTP routes, CLI commands, hooks, gRPC, GraphQL
@@ -205,493 +233,533 @@ steps:
         7. service-components — internal module/package structure
         8. user-journeys — end-to-end sequence diagrams (3-5 journeys)
 
-      For EACH layer produce:
-        - {name}.mmd (Mermaid source)
-        - {name}.dot (Graphviz DOT source)
-        - README.md with layer description
-      Plus inventory tables where appropriate.
+      For EACH layer write to {{prerequisites.atlas_dir}}/<slug>/:
+        - <slug>.mmd (Mermaid source)
+        - <slug>.dot (Graphviz DOT source)
+        - README.md describing the layer, plus inventory tables where useful
 
-      Render SVGs after creating source files:
-        - mmdc -i {name}.mmd -o {name}-mermaid.svg (if mmdc available)
-        - dot -Tsvg {name}.dot -o {name}-dot.svg (if dot available)
-      Embed SVG images inline in README.md using ![alt](file.svg) syntax.
+      Density guard: if a diagram would have more than
+      {{density_threshold_nodes}} nodes or more than
+      {{density_threshold_edges}} edges, do not replace it with a table.
+      Split it into smaller diagrams instead, and say so in the README.
 
-      Write to: {{output_dir}}/{slug}/
+      Render SVGs after writing the sources:
+        - mmdc -i <slug>.mmd -o <slug>-mermaid.svg (only if mmdc is available)
+        - dot -Tsvg <slug>.dot -o <slug>-dot.svg (only if dot is available)
+      Embed each SVG in README.md using ![alt](file.svg) syntax.
 
-      List each completed layer with file counts before finishing.
-    inputs:
-      codebase_path: "{{parameters.codebase_path}}"
-      output_dir: "{{parameters.output_dir}}"
-    depends_on:
-      - "build-layers-1-4"
+      Use paths relative to the codebase root (SEC-16) and redact any
+      credential you come across (SEC-09).
+
+      Finish by listing each completed layer with its file counts.
+    output: "layers_5_8_report"
 
   # ==========================================================================
   # STEP 4: VERIFY ALL 8 LAYERS BUILT
   # Explicit checklist — fail loudly if anything is missing.
   # ==========================================================================
   - id: "verify-all-layers"
-    name: "Step 4: Verify All 8 Layers Built"
     type: "agent"
     agent: "amplihack:amplihack:core:reviewer"
-    description: |
-      Verify that ALL 8 atlas layers were successfully built. This is a hard gate.
-
-      For each slug in LAYERS.yaml, check that {{output_dir}}/{slug}/ contains:
-        - At least one .mmd file
-        - At least one .dot file
-        - At least one .svg file (rendered diagram)
-        - A README.md that embeds SVG images using ![alt](file.svg) syntax
+    prompt: |
+      Verify that ALL 8 code-atlas layers under {{prerequisites.atlas_dir}}
+      were built, for the codebase at {{prerequisites.codebase_dir}}. This is
+      a hard gate.
 
       Expected slugs: repo-surface, ast-lsp-bindings, compile-deps,
-        runtime-topology, api-contracts, data-flow, service-components, user-journeys
+      runtime-topology, api-contracts, data-flow, service-components,
+      user-journeys.
 
-      Output a checklist:
+      For each slug, check that {{prerequisites.atlas_dir}}/<slug>/ contains:
+        - at least one .mmd file
+        - at least one .dot file
+        - at least one .svg file, unless neither renderer was available
+          (dot = {{prerequisites.dot_available}}, mmdc = {{prerequisites.mmdc_available}})
+        - a README.md that embeds its SVG images using ![alt](file.svg) syntax
+
+      Output a checklist, one line per slug, for example:
         [PASS] repo-surface: 1 .mmd, 1 .dot, 2 .svg, README.md with 2 images
-        [PASS] ast-lsp-bindings: 1 .mmd, 1 .dot, 2 .svg, README.md with 2 images
-        ... etc ...
 
-      If ANY layer is [FAIL], list what is missing and attempt to build it.
-      Do NOT proceed until all 8 layers are [PASS].
+      If ANY layer is [FAIL], build what is missing, following the layer
+      definitions in LAYERS.yaml beside the code-atlas skill file
+      (`amplihack directory find code-atlas`), then check again. Finish only
+      when all 8 layers are [PASS].
 
-      Also verify the atlas index.md exists and links to all 8 layers.
-    inputs:
-      output_dir: "{{parameters.output_dir}}"
-    depends_on:
-      - "build-layers-5-8"
+      Also make sure {{prerequisites.atlas_dir}}/index.md exists and links to
+      all 8 layer pages; write it if it is missing.
+
+      Reports from the build steps:
+      --- layers 1-4 ---
+      {{layers_1_4_report}}
+      --- layers 5-8 ---
+      {{layers_5_8_report}}
+    output: "layer_verification"
 
   # ==========================================================================
-  # STEP 3: BUG-HUNT — MERMAID ARM (parallel with Step 4)
+  # STEP 5: BUG-HUNT — MERMAID ARM (parallel with the Graphviz arm)
   # Full 3-pass hunt using only Mermaid diagrams.
   # Experiment proved Mermaid finds different bugs than Graphviz (~85% unique).
   # ==========================================================================
   - id: "bug-hunt-mermaid"
-    name: "Step 3: Bug-Hunt — Mermaid Arm"
     type: "agent"
     agent: "amplihack:amplihack:core:reviewer"
     parallel_group: "dual-format-hunt"
-    description: |
-      3-pass bug hunt using ONLY the Mermaid (.mmd) diagrams from Step 2.
-      Do NOT read the .dot files — format independence is critical for finding different bugs.
-
-      Pass 1 — Comprehensive Hunt: Read all 8 layer .mmd files. Check:
-        - Route ↔ DTO mismatches (Layer 3 × Layer 4)
-        - Orphaned/undead env vars (Layer 2 × Layer 6)
-        - Dead runtime paths (Layer 2 × Layer 3)
-        - Stale documentation contradictions
-        - Layer 7 coupling issues; Layer 8 dead symbols and interface mismatches
-
-      Pass 2 — Fresh Eyes: Re-read all .mmd files from scratch, ignoring Pass 1 conclusions.
-        Cross-check Pass 1 findings: CONFIRMED / OVERTURNED / NEEDS_ATTENTION.
-
-      Pass 3 — Scenario Deep-Dive: Trace each Layer 5 journey through Layers 3,4,2,7,8.
-        Produce per-journey verdict: PASS / FAIL / NEEDS_ATTENTION.
-
-      SEC-09: credential redaction in all evidence. SEC-16: relative paths only.
-      Write to: {{output_dir}}/bug-reports/mermaid-arm/
-    inputs:
-      atlas_path: "{{parameters.output_dir}}"
-      codebase_path: "{{parameters.codebase_path}}"
-      format: "mermaid"
     condition: "bug_hunt == 'true'"
-    depends_on:
-      - "verify-all-layers"
+    prompt: |
+      Run a 3-pass bug hunt over the code atlas in {{prerequisites.atlas_dir}}
+      for the codebase at {{prerequisites.codebase_dir}}, using ONLY the
+      Mermaid (.mmd) diagrams. Do NOT read any .dot file — format
+      independence is what lets this arm find different bugs from the
+      Graphviz arm.
+
+      Pass 1 — Comprehensive hunt: read every layer's .mmd files and check
+      them against the source code for:
+        - route ↔ DTO mismatches (api-contracts × data-flow)
+        - orphaned or undead environment variables
+        - dead runtime paths (compile-deps × runtime-topology)
+        - documentation that contradicts the code
+        - service-components coupling problems; dead symbols and interface
+          mismatches in ast-lsp-bindings
+
+      Pass 2 — Fresh eyes: re-read all .mmd files from scratch, ignoring
+      Pass 1's conclusions, and mark each Pass 1 finding CONFIRMED,
+      OVERTURNED or NEEDS_ATTENTION.
+
+      Pass 3 — Scenario deep-dive: trace each user-journeys journey through
+      the other layers and give each journey a verdict: PASS, FAIL or
+      NEEDS_ATTENTION.
+
+      For every finding record: title, severity, file:line, evidence and the
+      pass that found it. Redact credentials in evidence (SEC-09) and use
+      paths relative to the codebase root (SEC-16).
+
+      Write the reports to {{prerequisites.atlas_dir}}/../code-atlas-bug-reports/mermaid-arm/
+      (outside the atlas: bug reports are never part of the atlas pages).
+      Finish by listing the report files you wrote and the finding count.
+    output: "mermaid_hunt_report"
 
   # ==========================================================================
-  # STEP 4: BUG-HUNT — GRAPHVIZ ARM (parallel with Step 3)
+  # STEP 6: BUG-HUNT — GRAPHVIZ ARM (parallel with the Mermaid arm)
   # Full 3-pass hunt using only Graphviz DOT diagrams.
   # ==========================================================================
   - id: "bug-hunt-graphviz"
-    name: "Step 4: Bug-Hunt — Graphviz Arm"
     type: "agent"
     agent: "amplihack:amplihack:core:reviewer"
     parallel_group: "dual-format-hunt"
-    description: |
-      3-pass bug hunt using ONLY the Graphviz DOT (.dot) diagrams from Step 2.
-      Do NOT read the .mmd files — format independence is critical for finding different bugs.
-
-      Same 3-pass structure as Step 3 (Mermaid arm), but reading .dot files.
-      The explicit A -> B [label="..."] syntax forces different reasoning paths,
-      surfacing structural/architectural bugs that Mermaid's abbreviated syntax misses.
-
-      SEC-09: credential redaction. SEC-16: relative paths only.
-      Write to: {{output_dir}}/bug-reports/graphviz-arm/
-    inputs:
-      atlas_path: "{{parameters.output_dir}}"
-      codebase_path: "{{parameters.codebase_path}}"
-      format: "dot"
     condition: "bug_hunt == 'true'"
-    depends_on:
-      - "verify-all-layers"
+    prompt: |
+      Run a 3-pass bug hunt over the code atlas in {{prerequisites.atlas_dir}}
+      for the codebase at {{prerequisites.codebase_dir}}, using ONLY the
+      Graphviz DOT (.dot) diagrams. Do NOT read any .mmd file — format
+      independence is what lets this arm find different bugs from the
+      Mermaid arm. DOT's explicit `A -> B [label="..."]` edges tend to
+      surface structural and architectural bugs that Mermaid's shorter
+      syntax hides.
+
+      Pass 1 — Comprehensive hunt: read every layer's .dot files and check
+      them against the source code for:
+        - route ↔ DTO mismatches (api-contracts × data-flow)
+        - orphaned or undead environment variables
+        - dead runtime paths (compile-deps × runtime-topology)
+        - documentation that contradicts the code
+        - service-components coupling problems; dead symbols and interface
+          mismatches in ast-lsp-bindings
+
+      Pass 2 — Fresh eyes: re-read all .dot files from scratch, ignoring
+      Pass 1's conclusions, and mark each Pass 1 finding CONFIRMED,
+      OVERTURNED or NEEDS_ATTENTION.
+
+      Pass 3 — Scenario deep-dive: trace each user-journeys journey through
+      the other layers and give each journey a verdict: PASS, FAIL or
+      NEEDS_ATTENTION.
+
+      For every finding record: title, severity, file:line, evidence and the
+      pass that found it. Redact credentials in evidence (SEC-09) and use
+      paths relative to the codebase root (SEC-16).
+
+      Write the reports to {{prerequisites.atlas_dir}}/../code-atlas-bug-reports/graphviz-arm/
+      (outside the atlas: bug reports are never part of the atlas pages).
+      Finish by listing the report files you wrote and the finding count.
+    output: "graphviz_hunt_report"
 
   # ==========================================================================
-  # STEP 5: MERGE AND DEDUPLICATE BUG FINDINGS
-  # Union of both arms, dedup by file:line, assign final severity.
+  # STEP 7: MERGE AND DEDUPLICATE BUG FINDINGS
+  # Union of both arms, dedup by file:line.
   # ==========================================================================
   - id: "merge-bug-findings"
-    name: "Step 5: Merge and Deduplicate Bug Findings"
     type: "agent"
     agent: "amplihack:amplihack:core:reviewer"
-    description: |
-      Merge findings from both the Mermaid and Graphviz arms:
-
-      1. Read all bug reports from both arms
-      2. Deduplicate by file:line — bugs found by BOTH arms flagged as "dual-format confirmed" (higher confidence, but severity determined by reviewers in Step 6)
-      3. Bugs found by only one arm keep original severity
-      4. Produce merged report with provenance (mermaid-only / graphviz-only / both)
-      5. Count: total unique, mermaid-only, graphviz-only, shared
-
-      Write merged report to: {{output_dir}}/bug-reports/merged-findings.md
-      Write individual issue files to: {{output_dir}}/bug-reports/issues/
-    inputs:
-      mermaid_reports: "{{steps.bug-hunt-mermaid.outputs.bug_report_paths}}"
-      graphviz_reports: "{{steps.bug-hunt-graphviz.outputs.bug_report_paths}}"
-      codebase_path: "{{parameters.codebase_path}}"
     condition: "bug_hunt == 'true'"
-    depends_on:
-      - "bug-hunt-mermaid"
-      - "bug-hunt-graphviz"
+    prompt: |
+      Merge the bug findings of the two bug-hunt arms for the codebase at
+      {{prerequisites.codebase_dir}}. The reports are in
+      {{prerequisites.atlas_dir}}/../code-atlas-bug-reports/mermaid-arm/ and
+      {{prerequisites.atlas_dir}}/../code-atlas-bug-reports/graphviz-arm/.
+
+      1. Read every report from both arms.
+      2. Deduplicate by file:line. A bug found by BOTH arms is marked
+         "dual-format confirmed" (higher confidence; severity is still set
+         by the validators later).
+      3. A bug found by one arm keeps its original severity.
+      4. Record provenance for each bug: mermaid-only, graphviz-only or both.
+      5. Count: total unique, mermaid-only, graphviz-only, shared.
+
+      Write the merged report to
+      {{prerequisites.atlas_dir}}/../code-atlas-bug-reports/merged-findings.md,
+      giving each bug a stable id (BUG-001, BUG-002, ...).
+
+      What the arms reported when they finished:
+      --- mermaid arm ---
+      {{mermaid_hunt_report}}
+      --- graphviz arm ---
+      {{graphviz_hunt_report}}
+
+      Finish with the counts from step 5.
+    output: "merged_findings_summary"
 
   # ==========================================================================
-  # STEP 6: MULTI-AGENT FALSE POSITIVE ELIMINATION
+  # STEP 8: MULTI-AGENT FALSE POSITIVE ELIMINATION
   # Three specialist agents independently validate each bug.
-  # A bug must receive 2/3 CONFIRMED votes to be filed as an issue.
-  # This prevents wasting developer time on false positives.
+  # A bug must reach a score of 2.0 to be filed as a validated issue.
   # ==========================================================================
   - id: "validate-bugs-security"
-    name: "Step 6a: Validate Bugs — Security Specialist"
     type: "agent"
     agent: "amplihack:amplihack:specialized:security"
     parallel_group: "bug-validation"
-    description: |
-      Security specialist reviews each merged bug finding independently.
-      For each bug, read the actual source code at file:line and determine:
+    condition: "bug_hunt == 'true'"
+    prompt: |
+      You are the security specialist validating bug findings for the
+      codebase at {{prerequisites.codebase_dir}}. Read
+      {{prerequisites.atlas_dir}}/../code-atlas-bug-reports/merged-findings.md.
+      For each bug, read the actual source code at its file:line and give one
+      verdict:
 
-      - CONFIRMED: The bug is real. The code at file:line has the described problem.
-        Include a one-line explanation of WHY it's a bug.
-      - FALSE_POSITIVE: The bug is not real. The code is correct.
-        Include a one-line explanation of WHY the finding was wrong.
-      - UNCERTAIN: Cannot determine from available evidence.
+      - CONFIRMED: the code at file:line has the described problem. Explain
+        in one line why it is a bug.
+      - FALSE_POSITIVE: the code is correct. Explain in one line why the
+        finding was wrong.
+      - UNCERTAIN: the evidence does not settle it.
 
       Focus on: error handling, input validation, security implications,
-      fail-closed behavior, credential exposure, injection risks.
+      fail-closed behaviour, credential exposure, injection risks. Redact any
+      credential you quote (SEC-09).
 
-      Write verdicts to: {{output_dir}}/bug-reports/validation/security-verdicts.md
-    inputs:
-      merged_findings: "{{steps.merge-bug-findings.outputs}}"
-      codebase_path: "{{parameters.codebase_path}}"
-    condition: "bug_hunt == 'true'"
-    depends_on:
-      - "merge-bug-findings"
+      Write one line per bug id to
+      {{prerequisites.atlas_dir}}/../code-atlas-bug-reports/validation/security-verdicts.md.
+      Do not read the other validators' verdict files.
+    output: "security_verdicts_summary"
 
   - id: "validate-bugs-architect"
-    name: "Step 6b: Validate Bugs — Architecture Specialist"
     type: "agent"
     agent: "amplihack:amplihack:core:architect"
     parallel_group: "bug-validation"
-    description: |
-      Architecture specialist reviews each merged bug finding independently.
-      For each bug, read the actual source code at file:line and determine:
+    condition: "bug_hunt == 'true'"
+    prompt: |
+      You are the architecture specialist validating bug findings for the
+      codebase at {{prerequisites.codebase_dir}}. Read
+      {{prerequisites.atlas_dir}}/../code-atlas-bug-reports/merged-findings.md.
+      For each bug, read the actual source code at its file:line and give one
+      verdict:
 
-      - CONFIRMED: The bug is real. The code at file:line has the described problem.
-      - FALSE_POSITIVE: The bug is not real. The code is correct.
-      - UNCERTAIN: Cannot determine from available evidence.
+      - CONFIRMED: the code at file:line has the described problem.
+      - FALSE_POSITIVE: the code is correct.
+      - UNCERTAIN: the evidence does not settle it.
 
       Focus on: module boundaries, API contracts, dependency direction,
       encapsulation violations, naming inconsistencies, dead code, stale docs.
 
-      Write verdicts to: {{output_dir}}/bug-reports/validation/architect-verdicts.md
-    inputs:
-      merged_findings: "{{steps.merge-bug-findings.outputs}}"
-      codebase_path: "{{parameters.codebase_path}}"
-    condition: "bug_hunt == 'true'"
-    depends_on:
-      - "merge-bug-findings"
+      Write one line per bug id to
+      {{prerequisites.atlas_dir}}/../code-atlas-bug-reports/validation/architect-verdicts.md.
+      Do not read the other validators' verdict files.
+    output: "architect_verdicts_summary"
 
   - id: "validate-bugs-tester"
-    name: "Step 6c: Validate Bugs — Testing Specialist"
     type: "agent"
     agent: "amplihack:amplihack:core:tester"
     parallel_group: "bug-validation"
-    description: |
-      Testing specialist reviews each merged bug finding independently.
-      For each bug, read the actual source code at file:line and determine:
+    condition: "bug_hunt == 'true'"
+    prompt: |
+      You are the testing specialist validating bug findings for the
+      codebase at {{prerequisites.codebase_dir}}. Read
+      {{prerequisites.atlas_dir}}/../code-atlas-bug-reports/merged-findings.md.
+      For each bug, read the actual source code at its file:line and give one
+      verdict:
 
-      - CONFIRMED: The bug is real. The code at file:line has the described problem.
-        If possible, describe a test case that would expose the bug.
-      - FALSE_POSITIVE: The bug is not real. The code is correct.
-        Explain what the bug-hunter misunderstood.
-      - UNCERTAIN: Cannot determine from available evidence.
+      - CONFIRMED: the code at file:line has the described problem. If you
+        can, describe a test case that would expose it.
+      - FALSE_POSITIVE: the code is correct. Explain what the bug hunter
+        misunderstood.
+      - UNCERTAIN: the evidence does not settle it.
 
       Focus on: edge cases, error paths, race conditions, resource leaks,
       type mismatches, unreachable code, off-by-one errors.
 
-      Write verdicts to: {{output_dir}}/bug-reports/validation/tester-verdicts.md
-    inputs:
-      merged_findings: "{{steps.merge-bug-findings.outputs}}"
-      codebase_path: "{{parameters.codebase_path}}"
-    condition: "bug_hunt == 'true'"
-    depends_on:
-      - "merge-bug-findings"
+      Write one line per bug id to
+      {{prerequisites.atlas_dir}}/../code-atlas-bug-reports/validation/tester-verdicts.md.
+      Do not read the other validators' verdict files.
+    output: "tester_verdicts_summary"
 
   # ==========================================================================
-  # STEP 6d: TALLY VOTES AND FILTER
-  # A bug needs >= 2 of 3 CONFIRMED votes to be filed.
-  # UNCERTAIN counts as 0.5 (two UNCERTAINs + one CONFIRMED = filed).
+  # STEP 8d: TALLY VOTES AND FILTER
+  # CONFIRMED = 1, UNCERTAIN = 0.5, FALSE_POSITIVE = 0; a score of 2.0 or
+  # more is VALIDATED.
   # ==========================================================================
   - id: "tally-validation-votes"
-    name: "Step 6d: Tally Validation Votes"
     type: "agent"
     agent: "amplihack:amplihack:core:reviewer"
-    description: |
-      Tally votes from the three validation specialists:
-
-      For each bug in the merged findings:
-        1. Read verdicts from security, architect, and tester
-        2. Score: CONFIRMED=1, UNCERTAIN=0.5, FALSE_POSITIVE=0
-        3. Threshold: score >= 2.0 → VALIDATED (will be filed)
-        4. Score < 2.0 → REJECTED (not filed, logged with reasons)
-
-      Produce:
-        - {{output_dir}}/bug-reports/validated-bugs.md — bugs that passed validation
-        - {{output_dir}}/bug-reports/rejected-bugs.md — bugs that failed validation (will still be filed as issues with 'needs-review' label)
-        - Summary: N validated, N rejected, N unanimous, false positive rate estimate
-
-      Severity is determined by reviewer consensus, NOT automatically upgraded.
-      If all 3 reviewers agree on HIGH, it's HIGH. If they disagree, use the median.
-      Do NOT override reviewer judgment with automatic rules.
-    inputs:
-      security_verdicts: "{{steps.validate-bugs-security.outputs}}"
-      architect_verdicts: "{{steps.validate-bugs-architect.outputs}}"
-      tester_verdicts: "{{steps.validate-bugs-tester.outputs}}"
-      merged_findings: "{{steps.merge-bug-findings.outputs}}"
     condition: "bug_hunt == 'true'"
-    depends_on:
-      - "validate-bugs-security"
-      - "validate-bugs-architect"
-      - "validate-bugs-tester"
+    prompt: |
+      Tally the validators' votes on the bug findings for the codebase at
+      {{prerequisites.codebase_dir}}. All files are under
+      {{prerequisites.atlas_dir}}/../code-atlas-bug-reports/:
+        - merged-findings.md (the bugs)
+        - validation/security-verdicts.md
+        - validation/architect-verdicts.md
+        - validation/tester-verdicts.md
+
+      For each bug in merged-findings.md:
+        1. Read its verdict from each of the three validators. A missing
+           verdict counts as UNCERTAIN.
+        2. Score: CONFIRMED = 1, UNCERTAIN = 0.5, FALSE_POSITIVE = 0.
+        3. Score >= 2.0 → VALIDATED. Score < 2.0 → REJECTED, with the
+           validators' reasons.
+
+      Severity comes from the validators: if all three agree, use it;
+      otherwise use the median. Do not raise or lower it by any other rule.
+
+      Write, in the same directory:
+        - validated-bugs.md — validated bugs with score, severity, file:line,
+          evidence, provenance and each validator's verdict
+        - rejected-bugs.md — rejected bugs with their scores and reasons
+
+      Finish with: N validated, N rejected, N unanimous, and an estimate of
+      the false-positive rate.
+    output: "tally_summary"
 
   # ==========================================================================
-  # STEP 7a: ENSURE LABEL EXISTS
-  # Create code-atlas-bughunt label if missing.
+  # STEP 9a: ENSURE LABELS EXIST
+  # Create the code-atlas labels if missing.
   # ==========================================================================
   - id: "ensure-label"
-    name: "Step 7a: Ensure code-atlas-bughunt Label"
     type: "bash"
-    command: |
-      cd "{{parameters.codebase_path}}" && \
-      echo "Ensuring labels exist..." && \
-      (gh label list --json name -q '.[].name' | grep -q '^code-atlas-bughunt$' \
-        || gh label create "code-atlas-bughunt" \
-             --description "Bug found by /code-atlas graph-based bug hunt" \
-             --color "D93F0B") && \
-      (gh label list --json name -q '.[].name' | grep -q '^code-atlas-needs-review$' \
-        || gh label create "code-atlas-needs-review" \
-             --description "Finding from /code-atlas that did not pass multi-agent validation" \
-             --color "FBCA04") && \
-      echo "Labels ensured: code-atlas-bughunt, code-atlas-needs-review"
     condition: "bug_hunt == 'true'"
-    depends_on:
-      - "tally-validation-votes"
+    command: |
+      set -euo pipefail
+      # codebase_path is a declared context value; validate-prerequisites has
+      # already checked it from this same working directory (SEC-17).
+      cd -- "${RECIPE_VAR_codebase_path:?codebase_path is not set}"
+      echo "Ensuring labels exist..."
+      labels="$(gh label list --limit 1000 --json name -q '.[].name')"
+      if ! printf '%s\n' "$labels" | grep -qx 'code-atlas-bughunt'; then
+        gh label create "code-atlas-bughunt" \
+          --description "Bug found by /code-atlas graph-based bug hunt" \
+          --color "D93F0B"
+      fi
+      if ! printf '%s\n' "$labels" | grep -qx 'code-atlas-needs-review'; then
+        gh label create "code-atlas-needs-review" \
+          --description "Finding from /code-atlas that did not pass multi-agent validation" \
+          --color "FBCA04"
+      fi
+      echo "Labels ensured: code-atlas-bughunt, code-atlas-needs-review"
 
   # ==========================================================================
-  # STEP 7b: FILE ISSUES FOR VALIDATED BUGS ONLY
-  # Only bugs that passed multi-agent validation (>= 2/3 votes) get filed.
-  # Rejected bugs are logged but not filed — reduces developer noise.
+  # STEP 9b: FILE ISSUES FOR VALIDATED BUGS
+  # Every validated bug gets its own work item; rejected findings share one.
   # ==========================================================================
   - id: "file-issues"
-    name: "Step 7b: File Work Items for Validated Bugs"
     type: "agent"
     agent: "amplihack:amplihack:core:builder"
-    description: |
-      File ALL validated bugs as work items. This is DETERMINISTIC — every
-      validated bug gets filed, no agent discretion about which to include.
+    condition: "bug_hunt == 'true'"
+    prompt: |
+      File work items for the code-atlas bug hunt on the repository at
+      {{prerequisites.codebase_dir}}. Run every command from that directory.
+      The inputs are in {{prerequisites.atlas_dir}}/../code-atlas-bug-reports/:
+      validated-bugs.md and rejected-bugs.md.
 
-      Supports two backends:
-        - GitHub Issues: `gh issue create` (default, auto-detected)
-        - Azure DevOps: `az boards work-item create` (when ADO is configured)
+      Choose the backend: if `az devops configure --list` succeeds and shows a
+      configured organisation and project, use Azure DevOps; otherwise use
+      GitHub Issues through `gh`.
 
-      Detection: if `az devops configure --list` succeeds, use ADO. Otherwise gh.
-
-      For each VALIDATED bug (score >= 2.0):
+      For EVERY validated bug — no filtering, no batching, no discretion —
+      create one work item:
 
         GitHub:
           gh issue create \
-            --title "[code-atlas] {brief_description}" \
+            --title "[code-atlas] <brief description>" \
             --label "bug" --label "code-atlas-bughunt" \
-            --body "**Severity**: {severity}
-          **File**: {file}:{line}
-          **Evidence**: {evidence}
-          **Provenance**: {mermaid-only|graphviz-only|both}
-          **Pass**: {pass_number}
-          **Validation**: {N}/3 agents confirmed (security: {X}, architect: {X}, tester: {X})"
+            --body "<severity, file:line, evidence, provenance
+                    (mermaid-only|graphviz-only|both), pass number, and the
+                    validation score with each validator's verdict>"
 
-        ADO:
-          az boards work-item create \
-            --type Bug \
-            --title "[code-atlas] {brief_description}" \
+        Azure DevOps:
+          az boards work-item create --type Bug \
+            --title "[code-atlas] <brief description>" \
             --fields "System.Tags=code-atlas-bughunt" \
-                     "Microsoft.VSTS.Common.Severity={1-4}" \
-                     "Microsoft.VSTS.TCM.ReproSteps={evidence}"
+                     "Microsoft.VSTS.Common.Severity=<1-4>" \
+                     "Microsoft.VSTS.TCM.ReproSteps=<evidence>"
 
-      Rules:
-        1. File EVERY validated bug — no filtering, no batching, no discretion
-        2. One work item per bug
-        3. File ONE summary issue for all rejected findings (score < 2.0)
-        4. Write all created URLs to {{output_dir}}/bug-reports/filed-issues.md
-        5. The filed-issues.md is the ONLY output that lists bugs — bugs are
-           NEVER stored in docs/atlas/ or any other atlas page
-    inputs:
-      validated_bugs: "{{steps.tally-validation-votes.outputs}}"
-      codebase_path: "{{parameters.codebase_path}}"
-      output_dir: "{{parameters.output_dir}}"
-    condition: "bug_hunt == 'true'"
-    depends_on:
-      - "ensure-label"
+      Then file ONE summary work item listing every rejected finding with its
+      score, labelled "code-atlas-needs-review" (GitHub) or tagged
+      code-atlas-needs-review (Azure DevOps). Skip it if there are none.
+
+      Redact credentials in every title and body (SEC-09). Pass titles and
+      bodies as single arguments; never build a shell command from finding
+      text.
+
+      Write every created URL, one per line with its bug id, to
+      {{prerequisites.atlas_dir}}/../code-atlas-bug-reports/filed-issues.md.
+      Never write bug details into {{prerequisites.atlas_dir}}.
+
+      Validation summary from the previous step:
+      {{tally_summary}}
+    output: "filed_issues_summary"
 
   # ==========================================================================
-  # STEP 8: INGEST ATLAS INTO CODE GRAPH (Kuzu) + GENERATE OPENCYPHER FILES
+  # STEP 10: INGEST ATLAS INTO CODE GRAPH (Kuzu) + GENERATE OPENCYPHER FILES
   # Kuzu is REQUIRED, not optional. If unavailable, fail loudly and fix it.
   # Also generates standalone .cypher files for portability.
   # ==========================================================================
   - id: "ingest-to-graph"
-    name: "Step 8: Ingest Atlas into Code Graph + Generate OpenCypher"
     type: "agent"
     agent: "amplihack:amplihack:core:builder"
-    description: |
-      TWO outputs from this step:
-        A) Ingest atlas into Kuzu code graph (REQUIRED — NOT optional)
-        B) Generate standalone OpenCypher .cypher files (always)
+    prompt: |
+      Load the code atlas in {{prerequisites.atlas_dir}} (codebase:
+      {{prerequisites.codebase_dir}}) into a graph. This step has two parts.
 
-      --- Part A: Kuzu Ingestion (REQUIRED) ---
+      --- Part A: Kuzu ingestion (REQUIRED, not optional) ---
 
-      Check Kuzu availability. If Kuzu is NOT available:
-        1. Print a LOUD ERROR: "ERROR: Kuzu graph database is not available."
-        2. Attempt to fix: check if kuzu is available (amplihack kuzu status).
-           If missing, install it: cargo install kuzu or use amplihack kuzu setup
-        3. Check for the database directory (~/.amplihack/kuzu_db or env KUZU_DB_PATH)
-        4. If still unavailable after fix attempt, FAIL with clear error message
-           explaining what is wrong and how to fix it. Do NOT silently skip.
+      Check whether Kuzu is available (`amplihack kuzu status`). If it is not:
+        1. Print a loud error: "ERROR: Kuzu graph database is not available."
+        2. Try to fix it (`amplihack kuzu setup`), and check for the database
+           directory (KUZU_DB_PATH, else ~/.amplihack/kuzu_db).
+        3. If it is still unavailable, say exactly what is wrong and how to
+           fix it, and do not claim the ingestion happened. Never skip this
+           part silently.
 
-      If Kuzu IS available, ingest:
-        1. Create atlas schema tables (idempotent):
-           - AtlasLayer (layer_id, slug, name, diagram_path_mmd, diagram_path_dot,
-             node_count, edge_count, built_at)
+      If Kuzu is available:
+        1. Create the atlas schema tables if they do not exist:
+           - AtlasLayer (layer_id, slug, name, diagram_path_mmd,
+             diagram_path_dot, node_count, edge_count, built_at)
            - AtlasService (service_id, name, component_count)
-           - AtlasBug (bug_id, title, severity, file_path, line_number, provenance,
-             pass_number, issue_url)
-        2. Create relationship tables:
+           - AtlasBug (bug_id, title, severity, file_path, line_number,
+             provenance, pass_number, issue_url)
+        2. Create the relationship tables:
            - ATLAS_MAPS (AtlasLayer → CodeFile)
            - SERVICE_CONTAINS (AtlasService → CodeFile)
            - BUG_IN (AtlasBug → CodeFile)
            - LAYER_FOUND_BUG (AtlasLayer → AtlasBug)
-        3. Populate from atlas data
-        4. Report: N nodes created, N relationships created
+        3. Populate them from the atlas layers and, when the bug hunt ran
+           (bug_hunt = {{bug_hunt}}), from
+           {{prerequisites.atlas_dir}}/../code-atlas-bug-reports/validated-bugs.md
+           and filed-issues.md in the same directory.
+        4. Report how many nodes and relationships you created.
 
-      --- Part B: OpenCypher File Generation (ALWAYS) ---
+      --- Part B: OpenCypher files (ALWAYS) ---
 
-      Generate {{output_dir}}/cypher/ directory with standalone .cypher files:
+      Write {{prerequisites.atlas_dir}}/cypher/ with standalone files:
         - schema.cypher — CREATE NODE TABLE and CREATE REL TABLE statements
-        - atlas-layers.cypher — CREATE statements for all 8 AtlasLayer nodes
-        - atlas-services.cypher — CREATE statements for AtlasService nodes
-        - atlas-bugs.cypher — CREATE statements for AtlasBug nodes (from filed issues)
-        - atlas-relationships.cypher — CREATE relationship statements
+        - atlas-layers.cypher — the 8 AtlasLayer nodes
+        - atlas-services.cypher — the AtlasService nodes
+        - atlas-bugs.cypher — AtlasBug nodes for filed issues (empty when the
+          bug hunt did not run)
+        - atlas-relationships.cypher — the relationship statements
         - queries.cypher — 5-10 useful example queries
 
-      These .cypher files are committed to the repo alongside the atlas so
-      anyone can load the atlas into any OpenCypher-compatible graph database.
+      These files are committed with the atlas so anyone can load it into an
+      OpenCypher-compatible graph database.
 
-    inputs:
-      output_dir: "{{parameters.output_dir}}"
-      codebase_path: "{{parameters.codebase_path}}"
-      merged_findings: "{{steps.merge-bug-findings.outputs}}"
-      filed_issues: "{{steps.file-issues.outputs}}"
-    depends_on:
-      - "file-issues"
+      Finish with the Part A result (counts, or the error) and the list of
+      .cypher files written.
+    output: "graph_ingest_report"
 
   # ==========================================================================
-  # STEP 9: PUBLISH ATLAS
+  # STEP 11: PUBLISH ATLAS
   # ==========================================================================
   - id: "publish-atlas"
-    name: "Step 9: Publish Atlas"
-    type: "skill"
-    skill: "code-atlas"
-    task: "publish"
-    description: |
-      Publish the completed atlas as a single set of pages with side-by-side diagrams:
+    type: "agent"
+    agent: "amplihack:amplihack:core:builder"
+    prompt: |
+      Publish the code atlas in {{prerequisites.atlas_dir}} for the codebase
+      at {{prerequisites.codebase_dir}} as one set of pages with Mermaid and
+      Graphviz diagrams side by side.
 
-      Each layer page (docs/atlas/{slug}/README.md) contains:
-        - Layer description and what it maps
-        - Mermaid diagram (rendered SVG embedded inline)
-        - Graphviz diagram (rendered SVG embedded inline)
-        - Link to diagram source files (.mmd and .dot)
+      Tools found on PATH: Graphviz `dot` = {{prerequisites.dot_available}},
+      Mermaid CLI `mmdc` = {{prerequisites.mmdc_available}}.
 
-      Bug hunt results are NEVER stored in the atlas — they are filed as GitHub
-      issues only. The atlas is a living architecture document, not a bug report.
+      1. Write {{prerequisites.atlas_dir}}/index.md linking to all 8 layer
+         pages.
+      2. Make each {{prerequisites.atlas_dir}}/<slug>/README.md contain: the
+         layer description and what it maps, the rendered Mermaid SVG and the
+         rendered Graphviz SVG embedded inline, and links to the .mmd and
+         .dot sources.
+      3. Render any missing SVG from its .mmd (if mmdc is available) or .dot
+         (if dot is available).
+      4. Write {{prerequisites.atlas_dir}}/staleness-map.yaml mapping file
+         globs to the layers they affect, for CI.
+      5. If mkdocs.yml exists in the codebase root, add or update a
+         "Code Atlas" nav section listing the index and all 8 layers.
+      6. Publish to GitHub Pages only if publish is "true" (it is
+         "{{publish}}"). Sanitise credentials from any output (SEC-19).
 
-      Steps:
-      1. Write docs/atlas/index.md (links to all 8 layer pages)
-      2. Write per-layer README.md with side-by-side Mermaid + Graphviz SVG
-      3. Write docs/atlas/staleness-map.yaml (Glob → layer mappings for CI)
-      4. Render SVG from .mmd (if mmdc available) and .dot (if dot available)
-      5. If publish=true: push to GitHub Pages (SEC-19: sanitise credentials)
-      6. Update mkdocs.yml nav if exists
-    inputs:
-      output_dir: "{{parameters.output_dir}}"
-      codebase_path: "{{parameters.codebase_path}}"
-      publish: "{{parameters.publish}}"
-      tools_available: "{{steps.validate-prerequisites.outputs.tools_available}}"
-    depends_on:
-      - "ingest-to-graph"
+      Bug-hunt results never go into the atlas pages; they are filed as
+      issues only. Remove any bug report you find under
+      {{prerequisites.atlas_dir}}.
+
+      Finish by listing the pages written and whether Pages publishing ran.
+    output: "publish_report"
 
   # ==========================================================================
-  # STEP 10: FINAL CHECKLIST REVIEW + SUMMARISE
+  # STEP 12: FINAL CHECKLIST REVIEW + SUMMARISE
   # A reviewer agent independently verifies the entire atlas is complete.
   # ==========================================================================
   - id: "final-checklist-review"
-    name: "Step 10: Final Checklist Review and Summary"
     type: "agent"
     agent: "amplihack:amplihack:core:reviewer"
-    description: |
-      Final independent review of the completed atlas. Walk through this
-      checklist and report PASS/FAIL for each item:
+    prompt: |
+      Independently review the completed code atlas in
+      {{prerequisites.atlas_dir}} for the codebase at
+      {{prerequisites.codebase_dir}}. Report PASS or FAIL for each item:
 
       LAYER COMPLETENESS:
-        [ ] All 8 layer directories exist under {{output_dir}}/
+        [ ] All 8 layer directories exist under {{prerequisites.atlas_dir}}/
         [ ] Each layer has README.md, at least one .mmd, one .dot, and rendered .svg files
-        [ ] Each README.md embeds SVG diagrams inline using ![alt](file.svg)
+        [ ] Each README.md embeds its SVG diagrams inline using ![alt](file.svg)
         [ ] No orphaned nodes in any diagram (every node has at least one edge)
-        [ ] ast-lsp-bindings README states mode on line 1
+        [ ] ast-lsp-bindings README states its mode on line 1
 
       DIAGRAM RENDERING:
-        [ ] .mmd files render successfully (mmdc exit code 0)
-        [ ] .dot files render successfully (dot exit code 0)
+        [ ] .mmd files render (mmdc exits 0; skip if mmdc = {{prerequisites.mmdc_available}} is false)
+        [ ] .dot files render (dot exits 0; skip if dot = {{prerequisites.dot_available}} is false)
         [ ] SVG files are non-empty and well-formed
-        [ ] README image references match actual SVG filenames
+        [ ] README image references match actual SVG file names
 
       ATLAS INDEX:
-        [ ] docs/atlas/index.md exists and links to all 8 layers
-        [ ] mkdocs.yml has Code Atlas nav section with all layers
-        [ ] No bug report files exist in docs/atlas/ (bugs go to issues only)
+        [ ] {{prerequisites.atlas_dir}}/index.md exists and links to all 8 layers
+        [ ] mkdocs.yml, if present, has a Code Atlas nav section with all layers
+        [ ] No bug report files exist under {{prerequisites.atlas_dir}}
 
       OPENCYPHER:
-        [ ] docs/atlas/cypher/ directory exists with .cypher files
+        [ ] {{prerequisites.atlas_dir}}/cypher/ exists with .cypher files
         [ ] schema.cypher has valid CREATE statements
-        [ ] Kuzu ingestion completed (or clear error explaining why not)
+        [ ] Kuzu ingestion completed, or a clear error says why not
 
-      BUG HUNT:
-        [ ] All validated bugs filed as GitHub issues with code-atlas-bughunt label
-        [ ] No bug reports stored in the atlas docs directory
+      BUG HUNT (only when bug_hunt is "true"; it is "{{bug_hunt}}"):
+        [ ] Every validated bug in
+            {{prerequisites.atlas_dir}}/../code-atlas-bug-reports/validated-bugs.md
+            has a filed issue listed in filed-issues.md beside it
 
-      Summary statistics:
+      If ANY item is FAIL, describe what is wrong and fix it, then re-check.
+
+      Finish with summary statistics:
         - Layers: N/8 complete
         - Diagrams: N .mmd, N .dot, N .svg
         - Bugs filed: N issues
-        - Kuzu: N nodes, N relationships (or error status)
+        - Kuzu: N nodes, N relationships (or the error)
         - OpenCypher files: N .cypher files
 
-      If ANY checklist item is FAIL, describe what is wrong and attempt to fix it.
-    inputs:
-      output_dir: "{{parameters.output_dir}}"
-      all_step_outputs: "{{steps}}"
-    depends_on:
-      - "publish-atlas"
+      Reports from earlier steps:
+      --- graph ingestion ---
+      {{graph_ingest_report}}
+      --- publishing ---
+      {{publish_report}}
+    output: "final_review"

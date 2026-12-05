@@ -7,7 +7,7 @@
 //!
 //! # The envelopes the pinned recipe-runner-rs writes
 //!
-//! These envelopes came in with `90286bc`. At the current pin, `2833a0b`,
+//! These envelopes came in with `90286bc`. At the current pin, `bca20a3b`,
 //! they are unchanged for a literal `recipe:` name. When the name is a
 //! template expression, the runner leaves `'<name>'` out of the sub-recipe
 //! header, and this decoder returns `None` for it. The pin is in

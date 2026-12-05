@@ -95,6 +95,7 @@ impl Adapter for Agents<'_> {
         cwd: &str,
         _model: Option<&str>,
         _timeout: Option<u64>,
+        _extra_env: &HashMap<String, String>,
     ) -> anyhow::Result<String> {
         let f = self.fixture;
         assert_eq!(

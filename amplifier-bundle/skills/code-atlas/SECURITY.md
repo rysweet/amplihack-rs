@@ -498,6 +498,8 @@ def validate_relative_path(path: str, codebase_path: str) -> str:
 
 **Rule:** Recipe YAML parameters (`codebase_path`, `output_dir`) must be passed as structured data to sub-skills — never interpolated into shell command strings. Use `yaml.safe_load()` for recipe loading. Validate `codebase_path` at recipe entry.
 
+In `amplifier-bundle/recipes/code-atlas.yaml` these values are `context:` entries. Its first step, `validate-prerequisites`, is a bash step that reads them as `$RECIPE_VAR_codebase_path` and `$RECIPE_VAR_output_dir`, accepts only `[A-Za-z0-9._/@+-]`, rejects an absolute `output_dir` or one with a `..` segment, and stops the run before any agent starts.
+
 **Validation at recipe entry:**
 
 ```python
@@ -519,7 +521,7 @@ def validate_recipe_path(raw: str) -> str:
 with open("amplifier-bundle/recipes/code-atlas.yaml") as f:
     recipe = yaml.safe_load(f)
 
-codebase_path = validate_recipe_path(recipe["parameters"]["codebase_path"])
+codebase_path = validate_recipe_path(recipe["context"]["codebase_path"])
 ```
 
 ---
