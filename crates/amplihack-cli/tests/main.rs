@@ -740,3 +740,10 @@ mod issue_2769_autodrive_outcome_scope;
 // one) instead of refusing it.
 #[path = "profile_issue_2885.rs"]
 mod profile_issue_2885;
+
+// The asset and runtime-artifact resolution tests clear AMPLIHACK_BUNDLE_ROOT
+// themselves; this module re-runs them with a decoy bundle selected.
+#[path = "../../../tests/support/bundle_root_decoy.rs"]
+mod bundle_root_decoy;
+#[path = "resolution_tests_with_decoy_bundle.rs"]
+mod resolution_tests_with_decoy_bundle;

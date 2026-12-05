@@ -4231,6 +4231,9 @@ fn test_2582_authorization_keys_are_written_after_the_context_and_carried_by_the
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let _fixture_environment = fixture_environment();
+    // A recipe run exports a bundle selection, which would replace the
+    // trusted copy under the fixture AMPLIHACK_HOME.
+    let _bundle = crate::test_support::EnvGuard::unset(["AMPLIHACK_BUNDLE_ROOT"]);
     let temp = tempfile::tempdir().expect("failed to create temp dir");
     let root = temp.path().canonicalize().unwrap();
     let records = root.join("records");

@@ -9,6 +9,10 @@ use std::sync::{Mutex, OnceLock};
 #[path = "../../../tests/support/claude_profile_isolation.rs"]
 pub(crate) mod claude_profile_isolation;
 
+/// Re-runs named tests of this binary with a decoy `AMPLIHACK_BUNDLE_ROOT`.
+#[path = "../../../tests/support/bundle_root_decoy.rs"]
+pub(crate) mod bundle_root_decoy;
+
 /// Single global lock for all environment-mutating tests.
 ///
 /// Both HOME and CWD mutations must serialize through one lock to prevent
@@ -66,6 +70,21 @@ impl EnvGuard {
         Self {
             previous,
             _profile: profile,
+        }
+    }
+
+    /// Remove `names` until the guard drops, restoring each on drop.
+    pub(crate) fn unset<const N: usize>(names: [&str; N]) -> Self {
+        let previous = names
+            .iter()
+            .map(|name| (OsString::from(name), std::env::var_os(name)))
+            .collect();
+        for name in names {
+            unsafe { std::env::remove_var(name) };
+        }
+        Self {
+            previous,
+            _profile: None,
         }
     }
 }

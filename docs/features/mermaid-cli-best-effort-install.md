@@ -58,15 +58,36 @@ amplihack install
         └── (always returns Ok — never aborts install)
 ```
 
+A re-stage that startup self-heal or the launch bootstrap starts (a stale or
+missing version stamp) skips the step: it runs no probe, starts no npm, and
+prints no line. That re-stage runs before the command that triggered it, with
+that command's output streams, so a global npm install there would hold the
+command for up to 300 seconds and give npm the command's pipes. A first
+`amplihack recipe guidance harness-wait` in a fresh `HOME`, for example, arms
+its wake FIFO only after that install ends.
+
+Startup self-heal and the launch bootstrap therefore never provision `mmdc`.
+Two commands provision it:
+
+- `amplihack install`, which runs in explicit mode.
+- `amplihack update`, when it installs a newer binary and `--skip-install` is
+  not given. Its post-update step runs the new binary as
+  `amplihack install --force-refresh`, which is the same explicit install.
+
+Without either, the `pr-guide` skill falls back to `mermaid.ink` until `mmdc`
+is provisioned.
+
 ### Outcomes
 
-The step resolves to exactly one outcome, each mapped to a user-facing line:
+The step resolves to exactly one outcome. Each outcome except
+`SkippedImplicitRestage` prints one line:
 
 | Outcome | Condition | Message | Stream |
 |---------|-----------|---------|--------|
 | `SkippedByEnv` | `AMPLIHACK_SKIP_MMDC` is set to any non-empty value | `  ℹ AMPLIHACK_SKIP_MMDC set; skipping mermaid CLI install` | stdout |
 | `AlreadyPresent` | `mmdc --version` already succeeds on `PATH` | `  ✓ mermaid CLI (mmdc) already installed; skipping` | stdout |
 | `SkippedNoNpm` | `npm --version` fails (npm not on `PATH`) | `  ℹ npm not available; skipping mermaid CLI install (pr-guide will fall back to mermaid.ink)` | stdout |
+| `SkippedImplicitRestage` | A re-stage that startup self-heal or the launch bootstrap starts | No line | `tracing::debug!` only |
 | `Installed` | `npm install -g …` succeeded and the re-probe found `mmdc` | `Installing mermaid CLI for local diagram rendering...` then a success line | stdout |
 | `Failed` | install command failed, **or** succeeded but `mmdc` is still not discoverable on `PATH` | `mermaid CLI not installed; pr-guide will fall back to mermaid.ink for Azure DevOps diagrams` | stderr (`⚠️`) + `tracing::warn!` |
 
@@ -78,8 +99,8 @@ completion banner regardless of the outcome.
 The step is safe to re-run. On any subsequent `amplihack install`, an
 already-installed `mmdc` is detected by the `mmdc --version` probe and the step
 short-circuits to `AlreadyPresent` without contacting npm or re-downloading
-Chromium. Self-heal re-installs (triggered by a stale version stamp) and
-post-update installs therefore do not repeatedly attempt the npm install.
+Chromium. Post-update installs therefore do not repeatedly attempt the npm
+install.
 
 ### Non-interactive and offline environments
 
@@ -230,6 +251,7 @@ enum Outcome {
     Installed,      // npm install -g succeeded and re-probe found mmdc
     SkippedByEnv,   // AMPLIHACK_SKIP_MMDC was set
     SkippedNoNpm,   // npm not available on PATH
+    SkippedImplicitRestage, // self-heal or launch re-stage; no probe, no npm
     Failed,         // install failed, or mmdc not on PATH after install
 }
 ```

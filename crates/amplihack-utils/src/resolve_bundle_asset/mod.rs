@@ -221,6 +221,23 @@ pub fn run_cli(arg: &str) -> i32 {
 mod tests {
     use super::*;
 
+    /// Remove an inherited `AMPLIHACK_BUNDLE_ROOT` until the guard drops. A
+    /// recipe run exports the variable, and `resolve_asset` and
+    /// `resolve_named_asset` return from the selected bundle before they look
+    /// at `AMPLIHACK_HOME`, `~/.amplihack` or the working directory. The
+    /// caller holds `env_lock()` and declares this guard after it, so the
+    /// variable is restored before the lock is released.
+    fn clear_selected_bundle() -> crate::test_support::EnvGuard {
+        crate::test_support::EnvGuard::unset([crate::bundle_selection::BUNDLE_ROOT_ENV])
+    }
+
+    /// `relative` under the canonical `base`, as `safe_join` returns it. A
+    /// resolution test compares against this rather than a path suffix, so a
+    /// result from any other root, a selected bundle included, fails.
+    fn fixture_path(base: &std::path::Path, relative: &str) -> std::path::PathBuf {
+        base.canonicalize().unwrap().join(relative)
+    }
+
     #[test]
     fn validate_rejects_traversal() {
         let err = validate_relative_path("amplifier-bundle/../etc/passwd").unwrap_err();
@@ -259,6 +276,7 @@ mod tests {
         let _home_guard = crate::test_support::home_env_lock()
             .lock()
             .unwrap_or_else(|p| p.into_inner());
+        let _bundle = clear_selected_bundle();
         let temp = tempfile::tempdir().unwrap();
         let asset = temp.path().join("amplifier-bundle/tools/statusline.sh");
         std::fs::create_dir_all(asset.parent().unwrap()).unwrap();
@@ -276,9 +294,10 @@ mod tests {
         }
         crate::test_support::restore_home(prev_home);
 
-        assert!(
-            resolved.ends_with("amplifier-bundle/tools/statusline.sh"),
-            "expected statusline.sh path, got {resolved:?}"
+        assert_eq!(
+            resolved,
+            fixture_path(temp.path(), "amplifier-bundle/tools/statusline.sh"),
+            "statusline.sh must resolve from the AMPLIHACK_HOME fixture"
         );
     }
 
@@ -301,6 +320,7 @@ mod tests {
         let _home_guard = crate::test_support::home_env_lock()
             .lock()
             .unwrap_or_else(|p| p.into_inner());
+        let _bundle = clear_selected_bundle();
         let temp = tempfile::tempdir().unwrap();
         make_named_asset_file(
             temp.path(),
@@ -319,10 +339,13 @@ mod tests {
         }
         crate::test_support::restore_home(prev_home);
 
-        let resolved = result.unwrap();
-        assert!(
-            resolved.ends_with("amplifier-bundle/bin/multitask-orchestrator.sh"),
-            "expected multitask orchestrator.sh path, got {resolved:?}"
+        assert_eq!(
+            result.unwrap(),
+            fixture_path(
+                temp.path(),
+                "amplifier-bundle/bin/multitask-orchestrator.sh"
+            ),
+            "multitask-orchestrator must resolve from the AMPLIHACK_HOME fixture"
         );
     }
 
@@ -331,6 +354,7 @@ mod tests {
         let _home_guard = crate::test_support::home_env_lock()
             .lock()
             .unwrap_or_else(|p| p.into_inner());
+        let _bundle = clear_selected_bundle();
         let temp = tempfile::tempdir().unwrap();
         make_named_asset_file(
             temp.path(),
@@ -341,6 +365,9 @@ mod tests {
         let prev = env::var_os("AMPLIHACK_HOME");
         unsafe { env::set_var("AMPLIHACK_HOME", temp.path()) };
 
+        // `run_cli` prints the path rather than returning it, so check under
+        // the same environment that the lookup it makes lands in the fixture.
+        let resolved = resolve_named_asset("multitask-orchestrator");
         let exit = run_cli("multitask-orchestrator");
 
         match prev {
@@ -349,6 +376,14 @@ mod tests {
         }
         crate::test_support::restore_home(prev_home);
 
+        assert_eq!(
+            resolved.unwrap(),
+            fixture_path(
+                temp.path(),
+                "amplifier-bundle/bin/multitask-orchestrator.sh"
+            ),
+            "multitask-orchestrator must resolve from the AMPLIHACK_HOME fixture"
+        );
         assert_eq!(
             exit, 0,
             "expected resolve-bundle-asset multitask-orchestrator to succeed"
@@ -360,12 +395,19 @@ mod tests {
         let _home_guard = crate::test_support::home_env_lock()
             .lock()
             .unwrap_or_else(|p| p.into_inner());
+        let _bundle = clear_selected_bundle();
         let temp = tempfile::tempdir().unwrap();
         let dot_amplihack = temp.path().join(".amplihack");
         make_named_asset_file(
             &dot_amplihack,
             "amplifier-bundle/bin/multitask-orchestrator.sh",
         );
+        // A source checkout at or above the working directory outranks
+        // `~/.amplihack` (issue #1403), and `cargo test` runs inside this
+        // checkout, which ships the same file. Work from a folder outside it.
+        let outside = temp.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        let _cwd = crate::test_support::CwdGuard::set(&outside).unwrap();
 
         let prev_home = crate::test_support::set_home(temp.path());
         let prev_amplihack = env::var_os("AMPLIHACK_HOME");
@@ -379,10 +421,13 @@ mod tests {
             None => unsafe { env::remove_var("AMPLIHACK_HOME") },
         }
 
-        let resolved = result.unwrap();
-        assert!(
-            resolved.ends_with("amplifier-bundle/bin/multitask-orchestrator.sh"),
-            "expected multitask orchestrator.sh path, got {resolved:?}"
+        assert_eq!(
+            result.unwrap(),
+            fixture_path(
+                &dot_amplihack,
+                "amplifier-bundle/bin/multitask-orchestrator.sh"
+            ),
+            "multitask-orchestrator must resolve from the ~/.amplihack fixture"
         );
     }
 
@@ -403,12 +448,22 @@ mod tests {
     /// when the hooks directory exists in the bundle.
     #[test]
     fn resolve_named_asset_hooks_dir_is_registered() {
+        let _home_guard = crate::test_support::home_env_lock()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let _bundle = clear_selected_bundle();
+        let temp = tempfile::tempdir().unwrap();
+        let hooks = temp.path().join("amplifier-bundle/tools/amplihack/hooks");
+        std::fs::create_dir_all(&hooks).unwrap();
+        let _amplihack_home =
+            crate::test_support::EnvGuard::set([("AMPLIHACK_HOME", temp.path().to_str().unwrap())]);
+
         // hooks-dir is now a valid named asset (re-added in #614).
         let result = resolve_named_asset("hooks-dir");
-        assert!(
-            result.is_ok(),
-            "hooks-dir must be a registered named asset (issue #614): {:?}",
-            result.err()
+        assert_eq!(
+            result.unwrap(),
+            fixture_path(temp.path(), "amplifier-bundle/tools/amplihack/hooks"),
+            "hooks-dir must be a registered named asset (issue #614) resolving from AMPLIHACK_HOME"
         );
     }
 
@@ -492,6 +547,7 @@ mod tests {
         let _home_guard = crate::test_support::home_env_lock()
             .lock()
             .unwrap_or_else(|p| p.into_inner());
+        let _bundle = clear_selected_bundle();
         let temp = tempfile::tempdir().unwrap();
         let prev_home = crate::test_support::set_home(temp.path());
         let prev_amplihack = env::var_os("AMPLIHACK_HOME");
@@ -518,6 +574,7 @@ mod tests {
         let _home_guard = crate::test_support::home_env_lock()
             .lock()
             .unwrap_or_else(|p| p.into_inner());
+        let _bundle = clear_selected_bundle();
         let temp = tempfile::tempdir().unwrap();
         make_named_asset_file(
             temp.path(),
@@ -527,6 +584,7 @@ mod tests {
         let prev_amplihack = env::var_os("AMPLIHACK_HOME");
         unsafe { env::set_var("AMPLIHACK_HOME", temp.path()) };
 
+        let resolved = resolve_named_asset("multitask-orchestrator");
         let code = run_cli("multitask-orchestrator");
 
         match prev_amplihack {
@@ -534,6 +592,34 @@ mod tests {
             None => unsafe { env::remove_var("AMPLIHACK_HOME") },
         }
 
+        assert_eq!(
+            resolved.unwrap(),
+            fixture_path(
+                temp.path(),
+                "amplifier-bundle/bin/multitask-orchestrator.sh"
+            ),
+            "multitask-orchestrator must resolve from the AMPLIHACK_HOME fixture"
+        );
         assert_eq!(code, 0, "run_cli should return 0 when named asset found");
+    }
+
+    /// The resolution tests above clear `AMPLIHACK_BUNDLE_ROOT` and compare
+    /// the result with their own fixture, so they pass inside a recipe run
+    /// that selects another bundle, and fail if they ever inherit it: the
+    /// decoy supplies every file they look up.
+    #[test]
+    fn resolution_tests_pass_with_a_decoy_bundle_selected() {
+        crate::test_support::bundle_root_decoy::assert_tests_pass_with_decoy_bundle(
+            Some(crate::test_support::env_lock()),
+            &[
+                "resolve_bundle_asset::tests::resolve_asset_finds_from_amplihack_home",
+                "resolve_bundle_asset::tests::resolve_named_asset_multitask_orchestrator_uses_amplihack_home",
+                "resolve_bundle_asset::tests::run_cli_resolves_multitask_orchestrator_named_asset",
+                "resolve_bundle_asset::tests::resolve_named_asset_falls_back_to_dot_amplihack",
+                "resolve_bundle_asset::tests::resolve_named_asset_hooks_dir_is_registered",
+                "resolve_bundle_asset::tests::run_cli_dispatches_named_asset_not_found",
+                "resolve_bundle_asset::tests::run_cli_dispatches_named_asset_found",
+            ],
+        );
     }
 }

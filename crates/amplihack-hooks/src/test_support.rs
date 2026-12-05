@@ -27,6 +27,10 @@ use std::sync::{Mutex, OnceLock};
 #[path = "../../../tests/support/claude_profile_isolation.rs"]
 pub(crate) mod claude_profile_isolation;
 
+/// Re-runs named tests of this binary with a decoy `AMPLIHACK_BUNDLE_ROOT`.
+#[path = "../../../tests/support/bundle_root_decoy.rs"]
+pub(crate) mod bundle_root_decoy;
+
 /// Returns a reference to the process-wide environment lock.
 ///
 /// All tests in this binary that mutate process environment variables
