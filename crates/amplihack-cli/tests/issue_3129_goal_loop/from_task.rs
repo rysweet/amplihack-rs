@@ -19,7 +19,8 @@ const TASK: &str =
     "Build the widget.\n\nPR title: Build the widget\n\nBuilds the widget.\n\nFixes #463\n";
 
 // Both build discovery agents answer from the stand-in's state. The directive
-// agent extends the task as requested by its contract. Turn agents choose by
+// agent extends the task as requested by its contract. The same object answers
+// workflow-prep's step-02b, which reads two text fields from it. Turn agents choose by
 // the goal's available actions, not by matching any production prompt text.
 const AGENT: &str = r##"#!/usr/bin/env bash
 set -eu
@@ -60,6 +61,7 @@ jq -cn --arg found "$found" --arg pr "$pr" --arg state "$state" --arg url "$url"
   '{pr_found:$found,pr:$pr,pr_url:$url,pr_state:$state,branch:$branch,head_sha:$head,
     base_branch:"main",base_sha:$base,repo:$repo,state_dir:$dir,merged_before_run:false,
     should_run:"true",blockers:[],attempts:[],
+    codebase_analysis:"The stand-in codebase analysis.",final_requirements:"The stand-in final requirements.",
     task_description:($task + "\n[amplihack:no-merge] Build and publish the PR and leave it open. No merge is authorized in default-workflow."),requirements:""}'
 "##;
 

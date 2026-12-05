@@ -66,6 +66,7 @@ fn prep(h: &Harness, task: &str) -> (std::process::Output, Value) {
     fs::rename(h.bin.join("gh"), h.bin.join("gh-harness")).unwrap();
     write_executable(&h.bin.join("gh"), WRAPPER, 0o755);
     fs::write(h.gh.join("claims.json"), claim().to_string()).unwrap();
+    h.default_reply_with_prep_fields(&json!({}));
     let task = format!("task_description={task}");
     let repo = format!("repo_path={}", h.repo.display());
     let out = h

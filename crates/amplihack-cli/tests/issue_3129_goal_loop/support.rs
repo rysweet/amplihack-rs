@@ -602,6 +602,16 @@ impl Harness {
         fs::write(self.base.join("default-reply.json"), text).unwrap();
     }
 
+    /// A default reply that also answers workflow-prep's step-02b, whose
+    /// one object carries `codebase_analysis` and `final_requirements` as
+    /// text (#3644). Runs that reach workflow-prep give their reply this way.
+    pub fn default_reply_with_prep_fields(&self, reply: &Value) {
+        let mut reply = reply.clone();
+        reply["codebase_analysis"] = Value::from("The stand-in's codebase analysis.");
+        reply["final_requirements"] = Value::from("The stand-in's final requirements.");
+        self.default_reply(&reply);
+    }
+
     /// The main branch's commit on the remote.
     pub fn base_head(&self) -> String {
         self.origin_head("main")

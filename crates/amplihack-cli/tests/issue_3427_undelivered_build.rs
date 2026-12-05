@@ -384,7 +384,7 @@ fn a_delivered_pull_request_ends_the_run_successful_whatever_the_summary_says() 
     // so this shows only that those answers do not fail a delivered build;
     // the smart-orchestrator test below shows that a summary answering
     // NOT_ACHIEVED is not read.
-    h.default_reply(&json!({"status": "NOT_ACHIEVED", "summary": "NOT_ACHIEVED"}));
+    h.default_reply_with_prep_fields(&json!({"status": "NOT_ACHIEVED", "summary": "NOT_ACHIEVED"}));
     let e = build(h, "default-workflow", &[]);
     assert_succeeded(&e);
     assert_eq!(e.build_report["pr_number"], "7", "{}", e.build_report);
@@ -463,7 +463,7 @@ fn prepare_smart() -> Harness {
         h.bin.join("recipe-runner-rs"),
     )
     .unwrap();
-    h.default_reply(&smart_reply());
+    h.default_reply_with_prep_fields(&smart_reply());
     h
 }
 
