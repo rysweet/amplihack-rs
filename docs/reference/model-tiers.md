@@ -98,7 +98,7 @@ Highest first:
 | 1 | `model.force` / `AMPLIHACK_FORCE_MODEL` | Replaces a tier word or a concrete id, and supplies a model where the command has none |
 | 2 | An explicit concrete `--model <id>` on the launched command | Forwarded verbatim, unless a model is forced |
 | 3 | A set, non-blank `AMPLIHACK_DEFAULT_MODEL`, on a launch that is not a recipe agent step | Replaces a tier word, on the `claude` column only |
-| 4 | A per-step tier override (`[step_tiers]`) | Rewrites the tier the named step declares, before the run starts |
+| 4 | A per-step tier override (`AMPLIHACK_STEP_TIERS`, then `[step_tiers]`) | Rewrites the tier the named step declares, before the run starts; for one step, the variable's entry comes before the file's |
 | 5 | Override-file cells | Replace the matching cells of the shipped mapping |
 | 6 | The shipped mapping | The table above |
 | 7 | The harness default model | What a launch still carrying no model gets |
@@ -533,6 +533,46 @@ the line names the causes it cannot tell apart. A key that is not an
 identifier, and a value that is not a tier word, are reported and dropped. Only
 one of the three tier words is ever written into a recipe file, so no text from
 an override file reaches a prompt or a shell body.
+
+### Overriding one step's tier for one run
+
+`AMPLIHACK_STEP_TIERS` is a step-to-tier table for one `amplihack recipe run`.
+Its value is `step=tier` entries separated by commas:
+
+```sh
+AMPLIHACK_STEP_TIERS=decide=standard,step-08-implement=standard \
+  amplihack recipe run <recipe>
+```
+
+The table is laid over the tier file's `[step_tiers]` entry by entry. A step
+the variable gives takes the variable's tier for this run. Every other
+`[step_tiers]` entry still applies. With this file:
+
+```toml
+[step_tiers]
+decide = "strong"
+step-08-implement = "strong"
+```
+
+and `AMPLIHACK_STEP_TIERS=decide=standard`, `decide` runs at `standard` and
+`step-08-implement` at `strong`. The tier file is not changed.
+
+The entries use the same tier words and the same staging as `[step_tiers]`.
+Only agent steps are patched. A step id no staged recipe declares, and one
+that is not an agent step, is reported by name and changes nothing.
+
+Spaces around an entry, its step id and its tier word are ignored, and so is
+an empty entry. The tier word is matched without regard to case; the step id
+is matched exactly. An entry with no `=` or no step id, and one whose tier
+word is not `fast`, `standard` or `strong`, is reported and ignored, and the
+`[step_tiers]` entry for that step, if any, still applies. A step given twice
+takes its last entry, with a line. The run starts in every case.
+
+The variable is read from the environment of the `amplihack recipe run`
+process and is not stored with the run, as `AMPLIHACK_FORCE_MODEL` is not. A
+continued or resumed run uses the value in its own environment. Unset, empty
+or only spaces, it has no effect. `AMPLIHACK_FORCE_MODEL` still replaces
+whatever tier a step ends with.
 
 ### Where `AMPLIHACK_DEFAULT_MODEL` applies
 

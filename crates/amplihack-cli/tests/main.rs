@@ -100,6 +100,9 @@ mod issue_3593_starting_bundle;
 // #3129 PR 2: the build goal loop and the old tools it keeps alive.
 #[path = "issue_3129_build_loop/mod.rs"]
 mod issue_3129_build_loop;
+// #3644: workflow-prep keeps the key and shape of every output later steps read.
+#[path = "issue_3644_prep_outputs.rs"]
+mod issue_3644_prep_outputs;
 // #3427: a build that delivered nothing ends as failed.
 mod issue_3427_undelivered_build;
 // #3427: autodrive-build step-02r reports an undelivered build, not a failed attempt.
@@ -650,6 +653,10 @@ mod issue_1619_tier_propagation;
 mod issue_1619_real_runner_step_tier;
 #[path = "issue_1619_step_tier_diagnostics.rs"]
 mod issue_1619_step_tier_diagnostics;
+// `issue_3647_step_tiers_env` pins that AMPLIHACK_STEP_TIERS sets one run's
+// step tiers over the tier file's `[step_tiers]`, entry by entry.
+#[path = "issue_3647_step_tiers_env.rs"]
+mod issue_3647_step_tiers_env;
 // `issue_1619_operator_default_model` pins the condition in the #1619 issue
 // comment of 16 November: an operator's own AMPLIHACK_DEFAULT_MODEL still
 // chooses the Claude column's model with the tier table in place, and never

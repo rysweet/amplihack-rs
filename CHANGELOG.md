@@ -68,6 +68,29 @@ Unreleased changes appear at the top under `[Unreleased]`.
 
 ---
 
+## [Unreleased] Claude step settings
+
+### Added
+
+- Recipe steps can pass a prompt-cache lifetime and a compact skill listing
+  to Claude Code sessions (#3641, #3643). The launcher turns
+  `AMPLIHACK_CLAUDE_PROMPT_CACHE_TTL` (`5m` or `1h`) into
+  `CLAUDE_CODE_PROMPT_CACHE_TTL`, and `AMPLIHACK_CLAUDE_SKILL_LISTING=compact`
+  into two skill-listing keys in the launch's own `--settings` file. Other
+  programs receive neither.
+- The operator switch `AMPLIHACK_CLAUDE_STEP_SETTINGS` decides whether the
+  launcher acts on either setting. It is off by default. With it off, a
+  launch is unchanged.
+- A value the launcher does not accept, for the switch or either setting,
+  never stops a launch. A Claude Code launch names the variable once on
+  stderr, without the value, and treats it as unset.
+- The bundled autodrive recipes mark the steps the two issues name with a
+  step `env` field. The marks take effect only once the recipe runner pin
+  includes the step `env` field and the switch is `1`. Until then the runner
+  reports the field as unknown.
+
+---
+
 ## [Unreleased] Stale profile usage readings
 
 ### Changed

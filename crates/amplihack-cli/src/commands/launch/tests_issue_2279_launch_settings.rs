@@ -60,6 +60,7 @@ fn inputs<'a>(
         target: Some(t),
         amplihack_home: home,
         extra_hooks,
+        compact_skill_listing: false,
     }
 }
 

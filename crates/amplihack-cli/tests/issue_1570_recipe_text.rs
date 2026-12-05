@@ -488,12 +488,13 @@ fn recipe_helper_lookup_snippets_are_identical() {
     // step5-require-complete-route). #2575 moved the merge loop's step-02 copy
     // into autodrive_merge_loop_run.sh, which sources the helper from beside
     // itself. #3129 replaced the crusty loop's step-02, which held one copy,
-    // with a one-release alias that sources the helper directly. Set from the
-    // count in the tree.
+    // with a one-release alias that sources the helper directly. #3644 added
+    // two, in workflow-prep's step-02b1 and step-02b2. Set from the count in
+    // the tree.
     assert_eq!(
         copies.len(),
-        8,
-        "expected eight copies of the recipe_context_value.sh lookup, found: {:?}",
+        10,
+        "expected ten copies of the recipe_context_value.sh lookup, found: {:?}",
         copies.iter().map(|(at, _)| at).collect::<Vec<_>>()
     );
     let (first_at, first) = &copies[0];

@@ -14,6 +14,11 @@
 //! With extra hooks it writes only the launch's own scoped file, with the
 //! installed hooks binary as a current binary would, so a run started before
 //! an install keeps its extra hooks (#3547).
+//!
+//! Issue #3643: a Claude Code launch with a compact skill listing (see
+//! `claude_step_settings`) passes a scoped file of its own instead of the
+//! shared one. It holds the hooks the launch would otherwise pass, if any,
+//! and the two skill-listing keys. The shared file never receives the keys.
 
 use crate::commands::install::hook_block::{HookTarget, block, hook_target, reason};
 use serde_json::{Map, Value};
@@ -24,6 +29,13 @@ use std::path::{Path, PathBuf};
 pub(crate) const EXTRA_HOOKS_FILE_ENV: &str = "AMPLIHACK_EXTRA_HOOKS_FILE";
 // Claude's --settings file limit, including the final newline.
 const MAX_CLAUDE_SETTINGS_BYTES: usize = 2 * 1024 * 1024;
+/// Issue #3643: the share of the context window Claude Code reserves for the
+/// skill listing, and the longest skill description it lists, for a launch
+/// with a compact skill listing.
+pub(crate) const SKILL_LISTING_BUDGET_FRACTION_KEY: &str = "skillListingBudgetFraction";
+pub(crate) const SKILL_LISTING_MAX_DESC_CHARS_KEY: &str = "skillListingMaxDescChars";
+const SKILL_LISTING_BUDGET_FRACTION: f64 = 0.0005;
+const SKILL_LISTING_MAX_DESC_CHARS: u64 = 120;
 
 /// Resolve against the caller's directory without following the file's final
 /// component. Each agent still opens and validates the file at launch.
@@ -104,6 +116,9 @@ pub(super) struct Inputs<'a> {
     pub target: Option<&'a HookTarget>,
     pub amplihack_home: &'a Path,
     pub extra_hooks: Option<&'a ExtraHooks>,
+    /// Issue #3643: the launch's own settings file carries the two
+    /// skill-listing keys.
+    pub compact_skill_listing: bool,
 }
 
 /// Whether the user passed `--settings` (either form) before a literal `--`.
@@ -119,11 +134,17 @@ pub(super) fn prepare(
     binary_name: &str,
     extra_args: &[String],
     extra_hooks: Option<&ExtraHooks>,
+    compact_skill_listing: bool,
 ) -> Inject {
     if binary_name != "claude" {
         return Inject::Skip("not claude");
     }
-    let skipped = |why| settle_skip(Inject::Skip(why), extra_hooks);
+    let skipped = |why| {
+        if compact_skill_listing {
+            skill_listing_not_applied(why);
+        }
+        settle_skip(Inject::Skip(why), extra_hooks)
+    };
     let Ok(amplihack_home) = super::contract_file::contract_home() else {
         return skipped("no amplihack home");
     };
@@ -149,8 +170,18 @@ pub(super) fn prepare(
         target: target.as_ref(),
         amplihack_home: &amplihack_home,
         extra_hooks,
+        compact_skill_listing,
     });
     settle_skip(inject, extra_hooks)
+}
+
+/// Issue #3643: one notice when a launch with a compact skill listing cannot
+/// carry the keys. The launch goes on without them.
+fn skill_listing_not_applied(reason: &str) {
+    append_launch_notice(&format!(
+        "amplihack: {} not applied: {reason}",
+        super::claude_step_settings::SKILL_LISTING_ENV
+    ));
 }
 
 /// Decides what a launch that cannot pass its settings file does.
@@ -186,10 +217,19 @@ pub(super) fn prepare_with(i: &Inputs<'_>) -> Inject {
         return Inject::Skip("not claude");
     }
     if i.proxy {
+        if i.compact_skill_listing {
+            skill_listing_not_applied("the LiteLLM proxy is in use");
+        }
         return Inject::Skip("LiteLLM proxy in use");
     }
     let extra = i.extra_hooks.filter(|extra| extra.has_handlers());
-    if extra.is_none() && user_passed_settings(i.extra_args) {
+    let caller_settings = user_passed_settings(i.extra_args);
+    if i.compact_skill_listing && caller_settings {
+        skill_listing_not_applied("the caller passed --settings, which takes precedence");
+    }
+    // The caller's own settings take precedence over the skill-listing keys.
+    let compact = i.compact_skill_listing && !caller_settings;
+    if extra.is_none() && caller_settings {
         eprintln!(
             "amplihack: you passed --settings, so amplihack does not add its hooks settings \
              file; ~/.claude/settings.json still holds the hooks."
@@ -197,17 +237,24 @@ pub(super) fn prepare_with(i: &Inputs<'_>) -> Inject {
         return Inject::Skip("user passed --settings");
     }
     if i.newer_stamp && extra.is_none() {
-        return Inject::Skip("older binary than the install stamp");
+        return keys_only(i, compact, "older binary than the install stamp");
     }
     let Some(target) = i.target else {
-        return Inject::Skip("no hooks binary");
+        // Extra hooks without a hooks binary stop the launch, as before.
+        if extra.is_some() {
+            return Inject::Skip("no hooks binary");
+        }
+        return keys_only(i, compact, "no hooks binary");
     };
     if !home_is_private(i.amplihack_home) {
+        if compact {
+            skill_listing_not_applied("the launch settings directory is not private");
+        }
         return Inject::NotPrivate;
     }
     let path = i.amplihack_home.join(LAUNCH_FILE);
     if let Some(extra) = extra {
-        let settings = match scoped_settings(target, extra) {
+        let settings = match scoped_settings(target, extra, compact) {
             Ok(settings) => settings,
             Err(error) => return Inject::Error(error),
         };
@@ -219,6 +266,15 @@ pub(super) fn prepare_with(i: &Inputs<'_>) -> Inject {
                 i.amplihack_home.display()
             )),
         };
+    }
+    if compact {
+        let mut settings = Map::new();
+        settings.insert("hooks".to_string(), block(target));
+        match write_compact_scoped(&path, settings) {
+            Ok(path) => return Inject::Scoped(path),
+            // The shared file below is passed as it would be without the keys.
+            Err(reason) => skill_listing_not_applied(&reason),
+        }
     }
     match write_if_changed(&path, target) {
         Ok(()) => Inject::Path(path),
@@ -237,6 +293,59 @@ pub(super) fn prepare_with(i: &Inputs<'_>) -> Inject {
 enum WriteError {
     NotPrivate,
     Io(String),
+}
+
+/// Issue #3643: a launch that passes no hooks file passes a scoped file
+/// holding only the skill-listing keys when `compact` is set. Otherwise, or
+/// when that file cannot be written, the launch's outcome is `Skip(reason)`.
+fn keys_only(i: &Inputs<'_>, compact: bool, reason: &'static str) -> Inject {
+    if !compact {
+        return Inject::Skip(reason);
+    }
+    if !home_is_private(i.amplihack_home) {
+        skill_listing_not_applied("the launch settings directory is not private");
+        return Inject::Skip(reason);
+    }
+    match write_compact_scoped(&i.amplihack_home.join(LAUNCH_FILE), Map::new()) {
+        Ok(path) => Inject::Scoped(path),
+        Err(why) => {
+            skill_listing_not_applied(&why);
+            Inject::Skip(reason)
+        }
+    }
+}
+
+/// Adds the two skill-listing keys to `settings`, as JSON numbers.
+fn add_skill_listing_keys(settings: &mut Map<String, Value>) {
+    settings.insert(
+        SKILL_LISTING_BUDGET_FRACTION_KEY.to_string(),
+        serde_json::json!(SKILL_LISTING_BUDGET_FRACTION),
+    );
+    settings.insert(
+        SKILL_LISTING_MAX_DESC_CHARS_KEY.to_string(),
+        serde_json::json!(SKILL_LISTING_MAX_DESC_CHARS),
+    );
+}
+
+/// Writes `settings` with the skill-listing keys to the launch's own scoped
+/// file, or says why it could not.
+fn write_compact_scoped(
+    path: &Path,
+    mut settings: Map<String, Value>,
+) -> Result<tempfile::TempPath, String> {
+    add_skill_listing_keys(&mut settings);
+    let bytes = settings_bytes(&Value::Object(settings))
+        .map_err(|e| format!("the settings could not be serialised: {:?}", e.classify()))?;
+    if bytes.len() > MAX_CLAUDE_SETTINGS_BYTES {
+        return Err(format!(
+            "the settings are {} bytes, over the {MAX_CLAUDE_SETTINGS_BYTES} bytes Claude accepts",
+            bytes.len()
+        ));
+    }
+    write_scoped(path, &bytes).map_err(|error| match error {
+        WriteError::NotPrivate => "the launch settings directory is not private".to_string(),
+        WriteError::Io(why) => format!("the launch settings file was not written: {why}"),
+    })
 }
 
 /// The amplihack home must be a real directory owned by this user that no
@@ -667,8 +776,13 @@ fn valid_command(handler: &Value) -> bool {
 }
 
 /// The launch settings file: amplihack's own hooks, then the extra hooks per
-/// event. Explicit `--settings` sources stay on the command line, untouched.
-fn scoped_settings(target: &HookTarget, extra: &ExtraHooks) -> Result<Vec<u8>, String> {
+/// event, and the skill-listing keys when `compact` is set (#3643). Explicit
+/// `--settings` sources stay on the command line, untouched.
+fn scoped_settings(
+    target: &HookTarget,
+    extra: &ExtraHooks,
+    compact: bool,
+) -> Result<Vec<u8>, String> {
     let mut hooks = block(target);
     let own_events = hooks
         .as_object_mut()
@@ -678,7 +792,12 @@ fn scoped_settings(target: &HookTarget, extra: &ExtraHooks) -> Result<Vec<u8>, S
         let mut seen = entries_in(destination);
         destination.extend(unique_groups(groups, &mut seen));
     }
-    let bytes = settings_bytes(&serde_json::json!({ "hooks": hooks })).map_err(|error| {
+    let mut settings = Map::new();
+    settings.insert("hooks".to_string(), hooks);
+    if compact {
+        add_skill_listing_keys(&mut settings);
+    }
+    let bytes = settings_bytes(&Value::Object(settings)).map_err(|error| {
         format!(
             "could not serialize Claude settings for extra hooks file {}: {:?}",
             extra.path.display(),
