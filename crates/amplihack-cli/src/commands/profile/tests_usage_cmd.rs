@@ -923,7 +923,7 @@ fn env_credentials_are_found_by_name_only_when_non_empty() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn observations_cover_only_recordable_states_and_use_the_live_account() {
+fn observations_cover_recordable_states_and_failed_logins_and_use_the_live_account() {
     let mut hosted = ok("work", Some((20.0, Some(NOW + HOUR))), Some((30.0, None)));
     hosted.account = "personal".into();
     hosted
@@ -962,7 +962,13 @@ fn observations_cover_only_recordable_states_and_use_the_live_account() {
         .iter()
         .map(|o| (o.profile.as_str(), o.account.as_str()))
         .collect();
-    assert_eq!(got, [("work", "personal"), ("b", "b"), ("w", "w")]);
+    // Issue #3645: a login the probe found signed out is handed over as a
+    // failed probe, with no windows.
+    assert_eq!(
+        got,
+        [("work", "personal"), ("b", "b"), ("w", "w"), ("n", "n")]
+    );
+    assert_eq!(obs[3].report, UsageReport::empty(UsageState::NotLoggedIn));
     let work = &obs[0];
     assert_eq!(work.report.session.as_ref().unwrap().used_percentage, 20.0);
     assert_eq!(
@@ -3465,4 +3471,40 @@ fn usage_rows_are_shown_at_no_less_than_the_rotators_highest_reading() {
     // Another window: shown as read.
     let next = vec![ok("work", Some((3.0, Some(reset + 5 * HOUR))), None)];
     assert_eq!(session(&shown_rows(&store, &next, t), "work"), 3.0);
+}
+
+/// Issue #3645: a login whose refresh grant the token server rejected is
+/// handed over as a failed probe. A probe that failed for another cause is
+/// not: a refresh that failed on a rate limit, a redirect or the network
+/// (`refresh failed`), a rate limit or timeout of the read, and a rejected
+/// grant whose `claude` fallback then timed out.
+#[cfg(unix)]
+#[test]
+fn a_rejected_refresh_is_a_failed_probe_and_other_failures_are_not() {
+    use super::usage_direct::reason::{HTTP_429, REFRESH_FAILED, REFRESH_REJECTED, TIMEOUT};
+    let failed = |name: &str, why: &'static str| {
+        let mut r = row(name, UsageReport::empty(UsageState::Error));
+        r.error = Some(ErrorReason::Direct(why));
+        r.direct_failure = Some(why);
+        r
+    };
+    let timed_out_after = |name: &str, why: &'static str| {
+        let mut r = row(name, report(UsageState::Timeout, None, None));
+        r.error = Some(ErrorReason::WaitFailed);
+        r.direct_failure = Some(why);
+        r
+    };
+    let rows = vec![
+        failed("rejected", REFRESH_REJECTED),
+        failed("unreached", REFRESH_FAILED),
+        failed("limited", HTTP_429),
+        failed("late", TIMEOUT),
+        timed_out_after("slow", REFRESH_REJECTED),
+        timed_out_after("slower", REFRESH_FAILED),
+    ];
+    let got: Vec<(String, UsageState)> = observations(&rows)
+        .into_iter()
+        .map(|o| (o.profile, o.report.state))
+        .collect();
+    assert_eq!(got, [("rejected".to_string(), UsageState::NotLoggedIn)]);
 }

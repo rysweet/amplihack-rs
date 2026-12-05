@@ -250,6 +250,14 @@ fn record_at(
         let due = wrapper
             && super::capacity::refresh_due(&state.root, &reading, eff.config.threshold, now);
         let merged = usage::merge(file.accounts.get(&account), reading);
+        // Issue #3645: a status-line reading comes from a session running
+        // on this login, so the login works: a failed-probe mark on it ends.
+        // Without this, a login signed in again and read only through the
+        // status line (whose readings `profile usage` then serves without
+        // probing) would stay out of the selection while in use.
+        if let Err(e) = state.clear_probe_failed(&account) {
+            eprintln!("auto-switch: {e}");
+        }
         file.accounts.insert(account, merged);
         match state.save_usage(&file) {
             // Issue #2885: stderr, as the other notes here; stdout is the

@@ -132,6 +132,13 @@ pub(super) mod reason {
         REFRESH_BUSY = RefreshBusy: "refresh busy";
         REFRESH_REFUSED = RefreshRefused: "refresh refused";
         REFRESH_FAILED = RefreshFailed: "refresh failed";
+        /// Issue #3645: the token server answered the refresh request with
+        /// `400` or `401`, the statuses RFC 6749 section 5.2 gives a
+        /// rejected grant or client (`invalid_grant`, `invalid_client`). As
+        /// with `refresh failed`, the old refresh token is still on file;
+        /// unlike it, this is the server's verdict on the login and not a
+        /// rate limit, a redirect or a request that never arrived.
+        REFRESH_REJECTED = RefreshRejected: "refresh rejected";
         REFRESH_NOT_SAVED = RefreshNotSaved: "refresh not saved";
         /// Issue #2271: the token is at or past its `expiresAt` and the login
         /// holds no usable refresh token, so nothing can renew it. [`read`]
@@ -581,10 +588,13 @@ pub(super) fn post_failure(e: &ureq::Error) -> &'static str {
 
 /// The reason for a refresh answer with a status other than 200. A 3xx (a
 /// redirect, not followed) or 4xx is the request turned away: the old
-/// refresh token is still in force. A 5xx, another 2xx, or any other code
-/// may follow a request the server acted on.
+/// refresh token is still in force. Of those, `400` and `401` are the
+/// server rejecting the grant (`refresh rejected`, RFC 6749 section 5.2);
+/// the rest, a `429` among them, are `refresh failed`. A 5xx, another 2xx,
+/// or any other code may follow a request the server acted on.
 pub(super) fn refresh_status(code: u16) -> &'static str {
     match code {
+        400 | 401 => reason::REFRESH_REJECTED,
         300..=499 => reason::REFRESH_FAILED,
         _ => reason::REFRESH_NOT_SAVED,
     }

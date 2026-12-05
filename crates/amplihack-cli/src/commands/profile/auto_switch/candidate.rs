@@ -21,6 +21,86 @@ pub struct Pool<'a> {
     pub now: i64,
 }
 
+/// Issue #3645: what a selection ranks the other logins on, from the
+/// readings and exclusions of a [`Pool`]:
+///
+/// - A login whose latest probe failed on authentication (`failed`, the
+///   recorder's `probe-failed.json`) is left out, as an excluded one is,
+///   until a later probe reads it. Nothing is written to the settings.
+/// - A reading older than `max_age` seconds (`governor.max_reading_age_secs`),
+///   or dated after now, counts as no reading: the login ranks after every
+///   current reading, as one never read does. As in the governor
+///   (`governor::inputs::budgets`), use only rises until a reset, so a stale
+///   reading still shows a window at the threshold whose reset is ahead, and
+///   such a login stays out. The same holds for the overflow gate's lower
+///   thresholds (`gate`, the rotator's `--session-at` and `--week-at`): a
+///   stale reading that shows no gate capacity is kept, so the login does
+///   not count as capacity that would pull a session off a credit login
+///   ([`kept_when_stale`]).
+///
+/// `current`'s own reading and exclusion are left as they are: the view is
+/// about where to go, not whether to leave.
+pub struct Targets {
+    readings: BTreeMap<String, Reading>,
+    exclude: Vec<ProfileName>,
+}
+
+impl Targets {
+    pub fn of(
+        pool: &Pool<'_>,
+        current: &str,
+        failed: &BTreeMap<String, i64>,
+        max_age: u64,
+        gate: Option<&Gate>,
+    ) -> Self {
+        let current_reading = |name: &str, r: &Reading| {
+            name == current || ranked_on(r, pool.threshold, gate, max_age, pool.now)
+        };
+        let readings = pool
+            .readings
+            .iter()
+            .filter(|(name, r)| current_reading(name, r))
+            .map(|(name, r)| (name.clone(), r.clone()))
+            .collect();
+        let mut exclude = pool.exclude.to_vec();
+        exclude.extend(
+            pool.profiles
+                .iter()
+                .filter(|p| p.as_str() != current && failed.contains_key(p.as_str()))
+                .cloned(),
+        );
+        Self { readings, exclude }
+    }
+
+    /// `pool` with these readings and exclusions.
+    pub fn pool<'a>(&'a self, pool: &Pool<'a>) -> Pool<'a> {
+        Pool {
+            profiles: pool.profiles,
+            readings: &self.readings,
+            threshold: pool.threshold,
+            exclude: &self.exclude,
+            now: pool.now,
+        }
+    }
+}
+
+/// Issue #3645: whether target selection ranks a login on reading `r`
+/// ([`Targets::of`]): it is at most `max_age` seconds old and not dated
+/// after `now`, or it is kept when stale ([`kept_when_stale`]).
+pub fn ranked_on(r: &Reading, threshold: u8, gate: Option<&Gate>, max_age: u64, now: i64) -> bool {
+    let max_age = i64::try_from(max_age).unwrap_or(i64::MAX);
+    (0..=max_age).contains(&now.saturating_sub(r.observed_at))
+        || kept_when_stale(r, threshold, gate, now)
+}
+
+/// Issue #3645: a stale reading that still says the login has no room to
+/// offer. Use only rises until a window resets, so such a reading is a
+/// lower bound that still holds: either window at `threshold` with its reset
+/// ahead, or, with an overflow gate, no gate capacity ([`gate_capacity`]).
+pub fn kept_when_stale(r: &Reading, threshold: u8, gate: Option<&Gate>, now: i64) -> bool {
+    is_exhausted(Some(r), threshold, now) || gate.is_some_and(|g| !gate_capacity(r, g, now))
+}
+
 /// A window's usage, or 0 once its reset time has passed.
 pub fn adjusted(w: Option<&Window>, now: i64) -> f64 {
     match w {

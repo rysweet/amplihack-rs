@@ -307,6 +307,24 @@ fn keychain_notes(unreadable: &[(ProfileName, Cause)], cfg: &Config) -> Vec<Stri
         .collect()
 }
 
+/// Issue #3645: `cfg` with every login whose last probe failed on
+/// authentication (`probe-failed.json`) excluded, since the selection leaves
+/// it out and so it is no capacity. A damaged record leaves none out; the
+/// selection reports it, and this never prints.
+fn without_failed(cfg: &Config, state: &State) -> Config {
+    let mut cfg = cfg.clone();
+    let failed = state
+        .try_load_probe_failed()
+        .map(|f| f.accounts)
+        .unwrap_or_default();
+    for p in failed.keys().filter_map(|k| ProfileName::parse(k).ok()) {
+        if !cfg.exclude.contains(&p) {
+            cfg.exclude.push(p);
+        }
+    }
+    cfg
+}
+
 /// Recomputes and writes the capacity file from `usage` (status line and
 /// `profile usage`). Never fails, never prints. Returns [`keychain_notes`]
 /// for the caller to print; empty when nothing was computed. Both callers
@@ -358,7 +376,7 @@ pub fn refresh(state: &State, usage: &UsageFile, ledger: &Ledger, writer: &str) 
             &compute(
                 &profiles,
                 &evidence,
-                &eff.config,
+                &without_failed(&eff.config, state),
                 &overflow.pool(),
                 now,
                 writer,
@@ -441,7 +459,7 @@ pub fn refresh_from_rotation(
         let mut file = compute(
             &profiles,
             &evidence,
-            &eff.config,
+            &without_failed(&eff.config, &state),
             &overflow.pool(),
             now,
             "rotate",
