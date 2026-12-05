@@ -854,10 +854,13 @@ fn attempts(
             // and the rotator's own target choice already leave the blocked
             // login out, with no second mechanism.
             //
-            // Issue #3537: a limit met on a credit login (one in the
-            // overflow order) and a limit on one model write no block; the
-            // emitter logs them. A plan login's step block ends once a
-            // reading taken after it shows both windows below 100%.
+            // Issue #3537: a session, week or credits limit met on a credit
+            // login (one in the overflow order) that the ledger does not
+            // record as live, and a limit on one model, write no block; the
+            // emitter logs them. Issue #3627: a spend limit writes a block on
+            // any credit login, live or not, and the credit wait planned
+            // below ends on that block. A plan login's step block ends once
+            // a reading taken after it shows both windows below 100%.
             //
             // Issues #3277 and #3627: the login is the one the attempt
             // started on (`refused_profile`). A
