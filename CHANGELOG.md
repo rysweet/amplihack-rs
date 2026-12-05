@@ -43,6 +43,7 @@ Unreleased changes appear at the top under `[Unreleased]`.
   after a restart with this release.
 
 ---
+
 ## [Unreleased] Resolution tests control AMPLIHACK_BUNDLE_ROOT
 
 ### Fixed
