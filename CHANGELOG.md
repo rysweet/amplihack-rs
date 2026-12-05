@@ -5,6 +5,22 @@ Unreleased changes appear at the top under `[Unreleased]`.
 
 ---
 
+## [Unreleased] Goal turn text in the Claude system prompt
+
+### Added
+
+- A goal turn can carry the run's goal and task text in the Claude system
+  prompt, so the next turn of the run reads it from the prompt cache. The
+  `decide` step of `autodrive-goal-turn.yaml` carries the step mark
+  `AMPLIHACK_CLAUDE_RUN_PROMPT: "1"`, and the goal loop exports
+  `AMPLIHACK_RUN_PROMPT_DIR`. The launcher acts on them only for Claude Code
+  and only with the operator switch `AMPLIHACK_CLAUDE_STEP_SETTINGS=1`, which
+  is off by default. Pull request, issue, review and guidance text stays in
+  the user message. The mark takes effect once the recipe runner pin passes a
+  step's `env` field to its agent child.
+
+---
+
 ## [Unreleased] Stale profile usage readings
 
 ### Changed

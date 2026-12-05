@@ -41,6 +41,8 @@ Several of these variables have a persistent equivalent in the [user config file
   - [Context-derived recipe variables](#context-derived-recipe-variables)
   - [AMPLIHACK_CONTEXT_ENV_BUDGET_BYTES](#amplihack_context_env_budget_bytes)
 - [Variables read by amplihack](#variables-read-by-amplihack)
+  - [AMPLIHACK_CLAUDE_RUN_PROMPT](#amplihack_claude_run_prompt)
+  - [AMPLIHACK_RUN_PROMPT_DIR](#amplihack_run_prompt_dir)
   - [AMPLIHACK_HOOK_TEXT](#amplihack_hook_text)
   - [AMPLIHACK_ROUTING_TEXT](#amplihack_routing_text)
   - [AMPLIHACK_PROMPT_PREFERENCES](#amplihack_prompt_preferences)
@@ -1046,6 +1048,48 @@ for the derivation, essential-key set, and smallest-first fill.
 ---
 
 ## Variables read by amplihack
+
+### AMPLIHACK_CLAUDE_RUN_PROMPT
+
+A recipe step's mark, set in its `env` field. With the value `1`, the
+operator switch `AMPLIHACK_CLAUDE_STEP_SETTINGS=1` and Claude Code as the
+program, the launcher moves the run's goal and task text from the step's
+prompt to the system prompt (#3642). The bundled `autodrive-goal-turn.yaml`
+marks its `decide` step.
+
+The launcher reads `GOAL` and `TASK` from the folder that
+`AMPLIHACK_RUN_PROMPT_DIR` names. It takes each text out of the prompt where
+it appears exactly, the goal first and then the task, and leaves one line in
+its place that says where it went. It writes the operating contract followed
+by the two texts to a 0600 file of its own and passes that file with
+`--append-system-prompt-file` in place of the contract file. The file holds
+the same bytes at every turn of a run. Text from pull requests, issues,
+reviews, the previous turn's record and guidance files is never written to
+it. A prompt that arrives on stdin, as the recipe runner sends it, is read
+whole first.
+
+When the text cannot move, the launcher writes one notice naming this
+variable and the reason, and the prompt goes on exactly as it arrived. The
+cases are a missing folder or file, a file that is a symbolic link, larger
+than 1 MiB or not UTF-8, a text not found in the prompt, a caller's own
+`--append-system-prompt` or `--append-system-prompt-file`, a launch that
+appends no contract (`AMPLIHACK_NO_SYSTEM_PROMPT_APPEND=1`, or `claude`
+resolving to a RustyClawd binary), and a file that cannot be written. A
+prompt on stdin that cannot be read to its end, or is not UTF-8, stops the
+launch before the agent starts, since it cannot be passed on unchanged.
+
+With the switch on, this variable and `AMPLIHACK_RUN_PROMPT_DIR` are removed
+from every agent child's environment, so a nested launch acts only on values
+set for it. With the switch off, neither is read and the launch is unchanged.
+Any other agent program receives nothing.
+
+### AMPLIHACK_RUN_PROMPT_DIR
+
+The goal loop's private folder, holding the run's `GOAL` and `TASK` files.
+`autodrive_goal_loop.sh` exports it to each turn run when
+`AMPLIHACK_CLAUDE_STEP_SETTINGS=1`. The launcher reads it only for a step
+marked with `AMPLIHACK_CLAUDE_RUN_PROMPT=1`, and only with the switch on. The
+path must be absolute.
 
 ### AMPLIHACK_HOOK_TEXT
 

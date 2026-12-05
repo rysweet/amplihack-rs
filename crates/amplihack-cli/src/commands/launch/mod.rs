@@ -5,6 +5,7 @@
 
 mod blarify;
 mod checkout;
+mod claude_run_prompt;
 /// Issue #1985 — sandbox and hook-trust flags for Codex agent steps.
 mod codex_agent_step;
 mod codex_copilot_rewrite;
@@ -34,6 +35,8 @@ mod system_prompt_append;
 
 #[cfg(test)]
 mod tests_blarify;
+#[cfg(test)]
+mod tests_claude_run_prompt;
 #[cfg(test)]
 mod tests_codex_agent_step;
 #[cfg(test)]
@@ -444,7 +447,7 @@ fn run_launch_core(
     // step starts; nothing waits for or watches it. The block goes after
     // the step's own prompt, in full or not at all.
     let guidance = crate::run_guidance::GuidanceForLaunch::load();
-    let rewritten = match agent_binary_for_tool(tool) {
+    let mut rewritten = match agent_binary_for_tool(tool) {
         Some(AgentBinary::Claude) => passthrough_rewrite::rewrite_claude_passthrough(&extra_args)?,
         Some(AgentBinary::Codex) => codex_copilot_rewrite::rewrite_codex_passthrough(&extra_args)?,
         // The external LiteLLM gateway refuses `--add-dir` for Copilot, so
@@ -457,6 +460,35 @@ fn run_launch_core(
         )?,
         _ => passthrough_rewrite::Rewritten::unchanged(extra_args.clone()),
     };
+    // Issue #3642: with the operator switch on, a marked `claude` step moves
+    // the run's goal and task text from its prompt to the system prompt. It
+    // is done here, before the guidance route is chosen, because a prompt
+    // that arrives on stdin is read whole and then passed on as a payload.
+    // Whether the binary is Claude Code is settled once it is resolved.
+    let run_prompt = claude_run_prompt::Settings::from_env();
+    let mut prompt_on_stdin_read = false;
+    let mut run_prompt_moved = None;
+    if run_prompt.wanted_for(tool) {
+        if rewritten.stdin_payload.is_none()
+            && passthrough_rewrite::claude_print_mode(&extra_args)
+            && passthrough_rewrite::claude_input_is_text(&extra_args)
+            && caller_stdin_may_hold_input()
+        {
+            rewritten.stdin_payload = Some(claude_run_prompt::read_stdin_prompt()?);
+            prompt_on_stdin_read = true;
+        }
+        match claude_run_prompt::plan(&run_prompt, tool, rewritten.stdin_payload.as_deref()) {
+            claude_run_prompt::Plan::Move(split) => {
+                let original = rewritten
+                    .stdin_payload
+                    .replace(split.user_message.clone())
+                    .unwrap_or_default();
+                run_prompt_moved = Some(claude_run_prompt::Moved { original, split });
+            }
+            claude_run_prompt::Plan::Kept(reason) => claude_run_prompt::notice(&reason),
+            claude_run_prompt::Plan::Unchanged => {}
+        }
+    }
     // Issue #3162: a prompt that is already on the caller's stdin (the
     // runner's `claude -- … -p …` agent steps, Codex `exec … -`, Copilot
     // with no prompt flag) takes the block after it. Stdin is looked at only
@@ -626,10 +658,10 @@ fn run_launch_core(
             )?;
         }
     }
-    let contract_file = if inject_contract {
-        // Issue #3247: with `text.routing = off` the contract keeps only its
-        // rules on waiting and on stopping processes.
-        let part = if crate::user_config::routing_text_on(&current_dir) {
+    // Issue #3247: with `text.routing = off` the contract keeps only its
+    // rules on waiting and on stopping processes.
+    let contract_part = inject_contract.then(|| {
+        if crate::user_config::routing_text_on(&current_dir) {
             system_prompt_append::ContractPart::Full
         } else {
             tracing::info!(
@@ -637,13 +669,38 @@ fn run_launch_core(
                 "routing text off: the launch contract leaves out its router lines"
             );
             system_prompt_append::ContractPart::WithoutRouting
-        };
+        }
+    });
+    let contract_file = if let Some(part) = contract_part {
         Some(system_prompt_append::ensure_contract_part_file(
             &system_prompt_append::contract_home()?,
             part,
         )?)
     } else {
         None
+    };
+    // Issue #3642: the move holds only where the launch appends the contract
+    // (Claude Code, contract on, no caller append flag). There the file
+    // passed is the contract followed by the run's text; anywhere else the
+    // prompt goes back exactly as it arrived.
+    let mut _run_prompt_file = None;
+    let contract_file = match run_prompt_moved.take() {
+        Some(moved) => {
+            let contract = contract_part.and_then(system_prompt_append::contract_text);
+            match moved.settle(contract) {
+                claude_run_prompt::Settled::Moved { user_message, file } => {
+                    rewritten.stdin_payload = Some(user_message);
+                    let path = file.path().to_path_buf();
+                    _run_prompt_file = Some(file);
+                    Some(path)
+                }
+                claude_run_prompt::Settled::Kept(original) => {
+                    rewritten.stdin_payload = Some(original);
+                    contract_file
+                }
+            }
+        }
+        None => contract_file,
     };
 
     tracing::info!(
@@ -780,8 +837,12 @@ fn run_launch_core(
         // Issue #2535 and #3162: a prompt already on the caller's stdin
         // (Codex `exec … -`, Claude print mode, Copilot with no prompt flag)
         // is always forwarded when guidance follows it, with the block after.
-        let forward_caller_stdin =
-            (rewritten.stdin_payload.is_some() && caller_stdin_may_hold_input()) || stdin_trailer;
+        // Issue #3642: a prompt read whole from stdin is the payload, and
+        // nothing is left on stdin to pass on after it.
+        let forward_caller_stdin = (rewritten.stdin_payload.is_some()
+            && !prompt_on_stdin_read
+            && caller_stdin_may_hold_input())
+            || stdin_trailer;
         if rewritten.stdin_payload.is_some() || stdin_trailer {
             cmd.stdin(std::process::Stdio::piped());
         }
@@ -798,6 +859,11 @@ fn run_launch_core(
         )?;
         // Issue #1569: only the supervising amplihack sees this marker.
         cmd.env_remove(crate::commands::profile::AUTO_SWITCH_SUPERVISED_ENV);
+        // Issue #3642: with the switch on, a nested launch acts only on a
+        // mark and a folder set for it.
+        for name in run_prompt.child_env_removals() {
+            cmd.env_remove(name);
+        }
         // Issue #3435: the step's own id, never one inherited from a parent.
         match guidance_step_id.as_deref() {
             Some(step_id) => cmd.env(crate::run_guidance::step::STEP_ID_ENV, step_id),

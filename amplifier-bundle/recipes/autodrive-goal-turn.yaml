@@ -46,6 +46,7 @@ steps:
     type: "agent"
     agent: "amplihack:core:builder"
     model: "strong"
+    env: { AMPLIHACK_CLAUDE_RUN_PROMPT: "1" }
     working_dir: "{{repo_path}}"
     parse_json: false
     output: "turn_decision"
