@@ -59,8 +59,8 @@ amplihack already probes the runner with `recipe-runner-rs --capabilities`
 before every run (see [Recipe runner validation](./recipe-runner-validation.md#capability-report)).
 The same report decides the context transport. No second probe is made.
 
-The pinned runner, `2833a0b8` in `claude-plugin/recipe-runner.rev`
-(recipe-runner-rs v0.7.0), reports `context_file_v1`, so every run on the
+The pinned runner, `bca20a3b` in `claude-plugin/recipe-runner.rev`
+(recipe-runner-rs v0.8.1), reports `context_file_v1`, so every run on the
 pinned runner takes the file transport. A runner selected through
 `RECIPE_RUNNER_RS_PATH`, or an older installed runner the freshness check
 kept rather than replaced, may not report it; the `--set` path exists for
@@ -650,23 +650,22 @@ waited for; no test uses `pkill`, `pkill -f`, `killall` or `kill $(pgrep ...)`,
 in teardown or anywhere else, since the pattern kill is one of the two
 capabilities this change removes.
 
-### Comments the pin move invalidated
+### Source comments about the capability
 
-Three source comments stated that the pinned runner does not report
-`context_file_v1`. That was true of `90286bc` and is false of `2833a0b8`, so
-all three were corrected when the pin moved:
+The pinned runner reports `context_file_v1`. Two source comments describe
+that capability:
 
-| File | What it says now |
+| File | Content of the comment |
 | --- | --- |
-| `crates/amplihack-cli/src/commands/recipe/run/execute.rs` | `pass_context`'s doc comment says the `--set` path runs only for a runner that does not report the capability, that the pinned runner does report it, and that this path is reached only by a runner older than the pin supplied through `RECIPE_RUNNER_RS_PATH` |
-| `crates/amplihack-cli/tests/issue_2582_context_off_argv.rs` | The module doc says the pinned runner reports the capability, so the file transport is the live path, and names the `--set` case as both the older-runner path and the walker's positive control |
+| `crates/amplihack-cli/src/commands/recipe/run/execute.rs` | The doc comment of `pass_context`: the `--set` path runs only for a runner that does not report the capability; the pinned runner reports it; only a runner older than the pin, supplied through `RECIPE_RUNNER_RS_PATH`, reaches this path |
+| `crates/amplihack-cli/tests/issue_2582_context_off_argv.rs` | The module doc: the pinned runner reports the capability, so the file transport is the live path; the `--set` case is both the older-runner path and the walker's positive control |
 
-The module doc of `context_transport.rs` was not in that list, because it
-described the capability check without claiming anything about the pinned
-revision. It now says which path a normal run takes, and what the file does
-not do: 0600 in a 0700 folder keeps other accounts out, but a process running
-as this user can still read it, as it always could read the environment
-mirror. What the change removes is the world-readable copy on argv.
+The module doc of `context_transport.rs` covers the capability check and
+contains no runner revision. It gives the path a normal run takes, and the limit
+of the file: 0600 in a 0700 folder keeps other accounts out, but a process
+running as this user can still read it, as it can read the environment
+mirror. The file transport keeps the context off argv, where other accounts
+can read it.
 
 ## Related
 

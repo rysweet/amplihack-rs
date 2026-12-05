@@ -257,7 +257,7 @@ The checks are in `crates/amplihack-hooks/src/workflow_classification/provenance
 
 | Order | `last_rule` | Matches when |
 | --- | --- | --- |
-| 1 | `agent_step_id` | `AMPLIHACK_STEP_ID` is set and non-empty. The recipe runner sets it on every agent launch, so a nested step whose `AMPLIHACK_RECIPE_RUN_ID` was not passed on is still skipped. The runner this repository pins, `2833a0b`, does not set it yet. |
+| 1 | `agent_step_id` | `AMPLIHACK_STEP_ID` is set and non-empty. The recipe runner sets it on every agent launch, so a nested step whose `AMPLIHACK_RECIPE_RUN_ID` was not passed on is still skipped. The runner this repository pins sets it. |
 | 2 | `harness_notice` | The prompt starts with `[SYSTEM NOTIFICATION - NOT USER INPUT]`, or with `<task-notification` followed by `>` or ASCII whitespace. |
 | 3 | `peer_message` | The prompt starts with a peer envelope: `<cross-session-message` or `<agent-message`, followed by `>` or ASCII whitespace. Or it starts with `Another Claude session sent a message:`, `Another Claude session sent a message while you were working:` or `A peer session sent a message while you were working:`, and the rest, after leading whitespace, starts with a peer envelope. A header followed by anything else is routed. |
 | 4 | `scheduled_prompt` | The prompt starts with `<<autonomous-loop>>`, `<<autonomous-loop-dynamic>>`, `<<loop.md>>` or `<<loop.md-dynamic>>`, or with `# Autonomous loop tick`, `# Autonomous loop check` or `# /loop tick` followed by whitespace or the end of the text. |

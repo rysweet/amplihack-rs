@@ -107,6 +107,7 @@ impl Adapter for Agents<'_> {
         _cwd: &str,
         _model: Option<&str>,
         _timeout: Option<u64>,
+        _extra_env: &HashMap<String, String>,
     ) -> anyhow::Result<String> {
         let id = {
             let mut seen = self.seen.lock().unwrap();

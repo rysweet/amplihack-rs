@@ -652,6 +652,11 @@ mod issue_1619_step_tier_diagnostics;
 // step tiers over the tier file's `[step_tiers]`, entry by entry.
 #[path = "issue_3647_step_tiers_env.rs"]
 mod issue_3647_step_tiers_env;
+// `issue_3652_step_env_and_id` runs a fixture recipe through the pinned
+// runner: each agent launch carries its step id, and a step's `env` entry
+// reaches that step's agent alone.
+#[path = "issue_3652_step_env_and_id.rs"]
+mod issue_3652_step_env_and_id;
 // `issue_1619_operator_default_model` pins the condition in the #1619 issue
 // comment of 16 November: an operator's own AMPLIHACK_DEFAULT_MODEL still
 // chooses the Claude column's model with the tier table in place, and never
