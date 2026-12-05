@@ -26,7 +26,7 @@ Unreleased changes appear at the top under `[Unreleased]`.
   The `layers` and `diagram_formats` settings, which no step ever read, are
   gone.
 - A test reads every agent step in `amplifier-bundle/recipes` and fails on one
-  with no `prompt`, naming the recipe and step.
+  with no `prompt`. The failure message contains the recipe and step.
 
 ---
 

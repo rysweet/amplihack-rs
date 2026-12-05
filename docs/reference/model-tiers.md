@@ -492,7 +492,7 @@ step-08-implement = "standard"
 step-20-final-cleanup = "fast"
 ```
 
-The tier decides the `model:` the runner reads with the recipe, before any
+The tier sets the `model:` the runner reads with the recipe, before any
 launch, so the override is applied to the recipe. The pinned runner also sets
 `AMPLIHACK_STEP_ID` on each agent launch, but `[step_tiers]` does not use it.
 When `[step_tiers]` is non-empty, `amplihack recipe run` writes
