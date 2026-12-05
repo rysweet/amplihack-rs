@@ -663,7 +663,8 @@ mod issue_3647_step_tiers_env;
 #[path = "issue_3652_step_env_and_id.rs"]
 mod issue_3652_step_env_and_id;
 // `issue_3652_shipped_recipes_parse` runs the pinned runner binary with
-// `--validate-only` on every recipe in `amplifier-bundle/recipes`.
+// `--validate-only` on every recipe in `amplifier-bundle/recipes`, and
+// checks that every agent step in those recipes has a prompt.
 #[path = "issue_3652_shipped_recipes_parse.rs"]
 mod issue_3652_shipped_recipes_parse;
 // `issue_1619_operator_default_model` pins the condition in the #1619 issue

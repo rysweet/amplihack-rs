@@ -492,9 +492,10 @@ step-08-implement = "standard"
 step-20-final-cleanup = "fast"
 ```
 
-The step id is not visible at launch time, because the runner does not tell a
-child process which step it is, so the override is applied to the recipe
-instead. When `[step_tiers]` is non-empty, `amplihack recipe run` writes
+The tier decides the `model:` the runner reads with the recipe, before any
+launch, so the override is applied to the recipe. The pinned runner also sets
+`AMPLIHACK_STEP_ID` on each agent launch, but `[step_tiers]` does not use it.
+When `[step_tiers]` is non-empty, `amplihack recipe run` writes
 patched copies of only the recipe files containing a named step id into a
 private directory under the run directory, and gives the runner that directory
 as its **first `-R`**. The patch is one line per named step: that step's own
@@ -700,9 +701,10 @@ by `--format table`; `--format json` and `--format yaml` are the runner's own
 envelope and are unchanged.
 
 Step ids appear only when the counts agree: the launches recorded match the
-agent steps the runner reports, and the two are paired in order. No step id
-reaches a child process, so this is a correlation, and it is the whole of what
-the pinned runner allows. A `parallel_group`, a rate-limit retry, or a
+agent steps the runner reports, and the two are paired in order. The pinned
+runner sets `AMPLIHACK_STEP_ID` on each agent launch, but the launch record does
+not store it, so this pairing is a correlation by order. A `parallel_group`, a
+rate-limit retry, or a
 recovered or resumed run makes the counts disagree, and then every line prints
 by sequence number, with one line saying why.
 
