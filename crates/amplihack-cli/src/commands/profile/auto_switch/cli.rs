@@ -259,11 +259,30 @@ fn ago(observed_at: Option<i64>, now: i64) -> String {
     }
 }
 
+/// The age of the reading a login is ranked on, marked `stale` when target
+/// selection counts it as no reading ([`super::candidate::Targets`]): older
+/// than `max_age` seconds (`governor.max_reading_age_secs`), or dated after
+/// now, and not at the threshold.
+fn observed_cell(r: Option<&Reading>, threshold: u8, max_age: u64, now: i64) -> String {
+    let shown = ago(r.map(|r| r.observed_at), now);
+    let max_age = i64::try_from(max_age).unwrap_or(i64::MAX);
+    match r {
+        Some(r)
+            if !(0..=max_age).contains(&now.saturating_sub(r.observed_at))
+                && !super::candidate::is_exhausted(Some(r), threshold, now) =>
+        {
+            format!("{shown} (stale)")
+        }
+        _ => shown,
+    }
+}
+
 struct Row {
     name: String,
     five: String,
     seven: String,
     observed: String,
+    probe: String,
     login: String,
     wrapper: String,
 }
@@ -274,23 +293,25 @@ fn table(rows: &[Row]) -> String {
         five: "5h".into(),
         seven: "7d".into(),
         observed: "observed".into(),
+        probe: "last probe".into(),
         login: "login".into(),
         wrapper: "wrapper".into(),
     };
     let all: Vec<&Row> = std::iter::once(&header).chain(rows).collect();
     let w = |f: fn(&Row) -> &str| all.iter().map(|r| f(r).len()).max().unwrap_or(0);
-    let (a, b, c, d, e) = (
+    let (a, b, c, d, p, e) = (
         w(|r| &r.name),
         w(|r| &r.five),
         w(|r| &r.seven),
         w(|r| &r.observed),
+        w(|r| &r.probe),
         w(|r| &r.login),
     );
     let mut out = String::new();
     for r in all {
         let line = format!(
-            "{:<a$}   {:<b$}   {:<c$}   {:<d$}   {:<e$}   {}",
-            r.name, r.five, r.seven, r.observed, r.login, r.wrapper
+            "{:<a$}   {:<b$}   {:<c$}   {:<d$}   {:<p$}   {:<e$}   {}",
+            r.name, r.five, r.seven, r.observed, r.probe, r.login, r.wrapper
         );
         out.push_str(line.trim_end());
         out.push('\n');
@@ -338,6 +359,12 @@ fn status(store: &ProfileStore) -> Result<String> {
     // Missing files read as empty, so this works before the first `on`.
     let ledger = state.load_ledger();
     let usage = state.load_usage_or_warn();
+    // Issue #3645: what target selection leaves out or counts as unread.
+    let failed = state.try_load_probe_failed();
+    if let Err(e) = &failed {
+        writeln!(out, "failed probes: unknown ({e})")?;
+    }
+    let max_age = crate::commands::governor::max_reading_age_secs();
     let wrapper = |n: &ProfileName| statusline::wrapper_state(store, &state.root, n).to_string();
     // The launch guard's own answer about each profile's login (issue #2885).
     let home = usage_cmd::home_dir();
@@ -357,7 +384,12 @@ fn status(store: &ProfileStore) -> Result<String> {
                 name: n.to_string(),
                 five: five_cell(r, now),
                 seven: cell(r.and_then(|r| r.seven_day.as_ref()), now),
-                observed: ago(r.map(|r| r.observed_at), now),
+                observed: observed_cell(r, eff.config.threshold, max_age, now),
+                probe: match failed.as_ref().map(|f| f.accounts.get(n.as_str())) {
+                    Ok(Some(t)) => format!("failed {}", ago(Some(*t), now)),
+                    Ok(None) => "-".to_string(),
+                    Err(_) => "unknown".to_string(),
+                },
                 login,
                 wrapper: wrapper(n),
             }

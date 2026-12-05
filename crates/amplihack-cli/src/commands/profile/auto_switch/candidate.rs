@@ -21,6 +21,68 @@ pub struct Pool<'a> {
     pub now: i64,
 }
 
+/// Issue #3645: what a selection ranks the other logins on, from the
+/// readings and exclusions of a [`Pool`]:
+///
+/// - A login whose latest probe failed on authentication (`failed`, the
+///   recorder's `probe-failed.json`) is left out, as an excluded one is,
+///   until a later probe reads it. Nothing is written to the settings.
+/// - A reading older than `max_age` seconds (`governor.max_reading_age_secs`),
+///   or dated after now, counts as no reading: the login ranks after every
+///   current reading, as one never read does. As in the governor
+///   (`governor::inputs::budgets`), use only rises until a reset, so a stale
+///   reading still shows a window at the threshold whose reset is ahead, and
+///   such a login stays out.
+///
+/// `current`'s own reading and exclusion are left as they are: the view is
+/// about where to go, not whether to leave.
+pub struct Targets {
+    readings: BTreeMap<String, Reading>,
+    exclude: Vec<ProfileName>,
+}
+
+impl Targets {
+    pub fn of(
+        pool: &Pool<'_>,
+        current: &str,
+        failed: &BTreeMap<String, i64>,
+        max_age: u64,
+    ) -> Self {
+        let max_age = i64::try_from(max_age).unwrap_or(i64::MAX);
+        let current_reading = |name: &str, r: &Reading| {
+            let age = pool.now.saturating_sub(r.observed_at);
+            name == current
+                || (0..=max_age).contains(&age)
+                || is_exhausted(Some(r), pool.threshold, pool.now)
+        };
+        let readings = pool
+            .readings
+            .iter()
+            .filter(|(name, r)| current_reading(name, r))
+            .map(|(name, r)| (name.clone(), r.clone()))
+            .collect();
+        let mut exclude = pool.exclude.to_vec();
+        exclude.extend(
+            pool.profiles
+                .iter()
+                .filter(|p| p.as_str() != current && failed.contains_key(p.as_str()))
+                .cloned(),
+        );
+        Self { readings, exclude }
+    }
+
+    /// `pool` with these readings and exclusions.
+    pub fn pool<'a>(&'a self, pool: &Pool<'a>) -> Pool<'a> {
+        Pool {
+            profiles: pool.profiles,
+            readings: &self.readings,
+            threshold: pool.threshold,
+            exclude: &self.exclude,
+            now: pool.now,
+        }
+    }
+}
+
 /// A window's usage, or 0 once its reset time has passed.
 pub fn adjusted(w: Option<&Window>, now: i64) -> f64 {
     match w {

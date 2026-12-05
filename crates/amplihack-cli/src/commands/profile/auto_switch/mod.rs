@@ -74,6 +74,8 @@ mod tests_issue_3301;
 #[cfg(all(test, unix))]
 mod tests_issue_3495;
 #[cfg(all(test, unix))]
+mod tests_issue_3645;
+#[cfg(all(test, unix))]
 mod tests_liveness;
 #[cfg(all(test, unix))]
 mod tests_mv;
@@ -748,6 +750,8 @@ fn record_taken_at<'a>(
     let bounded = |w: &UsageWindow| usage::plausible(w.used_percentage, w.resets_at?, now);
     let still_valid = |w: Option<Window>| w.filter(|w| w.resets_at > now);
     let mut file = None;
+    let mut failed: Option<state::ProbeFailedFile> = None;
+    let mut failed_changed = false;
     let (mut written, mut moved) = (Vec::new(), Vec::new());
     for (o, taken) in observed {
         if ledger.account_in(&o.profile) != o.account {
@@ -758,6 +762,20 @@ fn record_taken_at<'a>(
         // bounds and the reset checks stay at the time of recording.
         let observed_at = taken.at.map_or(now, |at| at.min(now));
         let report = &o.report;
+        // Issue #3645: a probe that failed on authentication names the
+        // login in `probe-failed.json`; any probe that read it removes it.
+        let failed = failed.get_or_insert_with(|| {
+            state.try_load_probe_failed().unwrap_or_else(|e| {
+                eprintln!("auto-switch: warning: {e}; failed probes treated as none");
+                state::ProbeFailedFile::default()
+            })
+        });
+        if report.state == super::usage_parse::UsageState::NotLoggedIn {
+            failed.accounts.insert(o.account.clone(), observed_at);
+            failed_changed = true;
+            continue;
+        }
+        failed_changed |= failed.accounts.remove(&o.account).is_some();
         let preserve_models = match &high_water {
             Ok(Some(high)) => high.below(&o.profile, &Probed::from_report(report), now),
             Ok(None) => false,
@@ -810,6 +828,9 @@ fn record_taken_at<'a>(
         };
         file.accounts.insert(o.account.clone(), merged);
         written.push(o.account.clone());
+    }
+    if let Some(failed) = failed.filter(|_| failed_changed) {
+        state.save_probe_failed(&failed)?;
     }
     if let Some(file) = file {
         state.save_usage(&file)?;

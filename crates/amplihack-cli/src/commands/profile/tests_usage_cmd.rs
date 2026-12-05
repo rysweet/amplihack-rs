@@ -923,7 +923,7 @@ fn env_credentials_are_found_by_name_only_when_non_empty() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn observations_cover_only_recordable_states_and_use_the_live_account() {
+fn observations_cover_recordable_states_and_failed_logins_and_use_the_live_account() {
     let mut hosted = ok("work", Some((20.0, Some(NOW + HOUR))), Some((30.0, None)));
     hosted.account = "personal".into();
     hosted
@@ -962,7 +962,13 @@ fn observations_cover_only_recordable_states_and_use_the_live_account() {
         .iter()
         .map(|o| (o.profile.as_str(), o.account.as_str()))
         .collect();
-    assert_eq!(got, [("work", "personal"), ("b", "b"), ("w", "w")]);
+    // Issue #3645: a login the probe found signed out is handed over as a
+    // failed probe, with no windows.
+    assert_eq!(
+        got,
+        [("work", "personal"), ("b", "b"), ("w", "w"), ("n", "n")]
+    );
+    assert_eq!(obs[3].report, UsageReport::empty(UsageState::NotLoggedIn));
     let work = &obs[0];
     assert_eq!(work.report.session.as_ref().unwrap().used_percentage, 20.0);
     assert_eq!(
@@ -3465,4 +3471,39 @@ fn usage_rows_are_shown_at_no_less_than_the_rotators_highest_reading() {
     // Another window: shown as read.
     let next = vec![ok("work", Some((3.0, Some(reset + 5 * HOUR))), None)];
     assert_eq!(session(&shown_rows(&store, &next, t), "work"), 3.0);
+}
+
+/// Issue #3645: a login whose session ended and could not be renewed is
+/// handed over as a failed probe; a probe that failed for another cause,
+/// such as a rate limit or a timeout, hands over nothing.
+#[cfg(unix)]
+#[test]
+fn a_refresh_that_failed_is_a_failed_probe_and_other_failures_are_not() {
+    use super::usage_direct::reason::{HTTP_429, REFRESH_FAILED, TIMEOUT};
+    let failed = |name: &str, why: &'static str| {
+        let mut r = row(name, UsageReport::empty(UsageState::Error));
+        r.error = Some(ErrorReason::Direct(why));
+        r.direct_failure = Some(why);
+        r
+    };
+    let mut fell_back = row("slow", report(UsageState::Timeout, None, None));
+    fell_back.error = Some(ErrorReason::WaitFailed);
+    fell_back.direct_failure = Some(REFRESH_FAILED);
+    let rows = vec![
+        failed("ended", REFRESH_FAILED),
+        failed("limited", HTTP_429),
+        failed("late", TIMEOUT),
+        fell_back,
+    ];
+    let got: Vec<(String, UsageState)> = observations(&rows)
+        .into_iter()
+        .map(|o| (o.profile, o.report.state))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("ended".to_string(), UsageState::NotLoggedIn),
+            ("slow".to_string(), UsageState::NotLoggedIn),
+        ]
+    );
 }

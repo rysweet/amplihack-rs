@@ -551,13 +551,22 @@ pub(super) fn swap_check_seeing(
     if !exhausted && !leaving_overflow {
         return Ok(()); // the account changed since the first check
     }
-    let pool = Pool {
+    let all = Pool {
         profiles,
         readings: &readings,
         threshold: cfg.threshold,
         exclude: &cfg.exclude,
         now,
     };
+    // Issue #3645: no login whose last probe failed on authentication, and
+    // a reading past the governor's age limit counts as none.
+    let targets = candidate::Targets::of(
+        &all,
+        &current,
+        &state.load_probe_failed(),
+        crate::commands::governor::max_reading_age_secs(),
+    );
+    let pool = targets.pool(&all);
     // A candidate's home slot must hold its login; when that slot is its own
     // directory, no running process may be using the directory. An API-key
     // profile is never swapped into a running session: its `.credentials.json`

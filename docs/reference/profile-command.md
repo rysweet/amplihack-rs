@@ -4835,7 +4835,7 @@ so a login moved while the switch was on stays protected after `off`.
 |---------|----------|
 | `auto-switch on [--threshold N] [--exclude a,b]` | Writes `enabled=on`, plus the threshold and exclusions if given, and prints `auto-switch: on (threshold N%)`. If any profile's [status-line wrapper](#status-line-wrapper) is `missing` or `stale`, prints the `profiles without the wrapper` [note](#status-notes) to stderr. |
 | `auto-switch off [--exclude a,b]` | Writes `enabled=off`. The threshold and exclusions are kept; `--exclude` replaces the exclusions, and is needed only when `.auto-switch` does not parse or others can write it ([Unreadable exclude list](#unreadable-exclude-list)). Logins in running sessions are not moved; they return when each session ends. Like `auto-switch on`, appends a [`change:` line](#rotate-change-log) to the rotate log when `enabled` changes. |
-| `auto-switch status` | **Read-only.** Takes no lock, runs no recovery and changes nothing on disk. Prints the effective setting and where it comes from (`env`, `file`, `default` or `corrupt`), the threshold, the exclusions, whether in-session swaps are available, one row per profile (latest readings, where its login is, wrapper state), the hosted directories, an invariant line, and then any [notes](#status-notes). Prints profile names, percentages and times only. |
+| `auto-switch status` | **Read-only.** Takes no lock, runs no recovery and changes nothing on disk. Prints the effective setting and where it comes from (`env`, `file`, `default` or `corrupt`), the threshold, the exclusions, whether in-session swaps are available, one row per profile (latest readings and their age, whether its last probe failed, where its login is, wrapper state), the hosted directories, an invariant line, and then any [notes](#status-notes). Prints profile names, percentages and times only. |
 | `auto-switch threshold N` | Sets the threshold, `1` to `100`. Keeps `enabled` and `exclude`. |
 | `auto-switch exclude [names…]` | Replaces the exclusion list. With no names, clears it. Each name must pass the [name rules](#name-rules); it does not have to exist (`status` lists names that do not). Keeps `enabled`, `threshold` and `overflow`. |
 | `auto-switch install` | Adds the [status-line wrapper](#status-line-wrapper) to every profile that does not have it. Leaves a stale wrapper alone and reports it. Prints the root it acts on. |
@@ -4870,10 +4870,16 @@ recorded (see the known limitations there). An account with neither window,
 or no reading, shows `-`.
 
 ```
-profile   5h                 7d    observed   login   wrapper
-weekly    no session window  47%   2m ago     home    installed
-work      93%                61%   5m ago     home    installed
+profile   5h                  7d    observed         last probe      login   wrapper
+weekly    no session window   47%   2m ago           -               home    installed
+work      93%                 61%   5m ago           -               home    installed
+spare     no session window   0%    4d ago (stale)   failed 3m ago   home    installed
 ```
+
+The `observed` and `last probe` cells follow
+[Failed probes and old readings](#failed-probes-and-old-readings). `last
+probe` reads `unknown`, after a `failed probes: unknown (...)` line, when
+`probe-failed.json` cannot be read.
 
 The `login` column says where the profile's login is. In order of precedence
 it is `live in <dir>`, `parked`, `home`, `keychain`, `keychain unreadable` or
@@ -5183,6 +5189,33 @@ account is never chosen, and its stored reading is never refreshed by a
 probe. When an excluded account is the live one, the rotator moves off it
 without probing or refreshing it; see
 [Rotate excluded live profile](#rotate-excluded-live-profile).
+
+#### Failed probes and old readings
+
+Two rules decide which readings of the other accounts a selection ranks on.
+They apply to every selection described here and never to the current
+account's own reading, which decides whether to leave.
+
+- An account whose latest probe failed on authentication is left out, as an
+  excluded one is. A probe fails on authentication when it finds no login it
+  can use (`not_logged_in`, from the direct read or from `claude`), or when
+  the login's token had ended and the direct read could not renew it
+  (`refresh failed`) and no `claude` fallback read the login. Such a probe,
+  from `profile usage` or the rotator, writes the account to
+  `probe-failed.json`, and the next probe that reads the account removes
+  it. Nothing is written to the settings file, and the account returns to
+  the selection once it is signed in again and read.
+- A reading older than `governor.max_reading_age_secs` (3600 seconds by
+  default), or dated after now, counts as no reading: the account ranks with
+  the accounts that have none, after every current reading. The governor
+  applies the same limit to the readings it uses, and the setting applies
+  here whether or not the governor is on. Use only rises until a window
+  resets, so an old reading that is still at the threshold, with its reset
+  ahead, keeps the account exhausted.
+
+`auto-switch status` shows both: the `observed` cell ends in `(stale)` for a
+reading the selection counts as none, and `last probe` reads `failed <age>`
+for an account in `probe-failed.json`.
 
 #### Auto-switch and overflow profiles
 
@@ -6032,6 +6065,7 @@ profile and never appears in `profile list`.
 | `ledger.json` | `{"version":1,"hosts":{"<dir>":{"live":"<account>","swapped_at":<epoch>,"pre_swap_fingerprint":"<sha256 hex>"}}}`. `pre_swap_fingerprint` is `null` when there was no reading before the swap. Lists only directories hosting another account. |
 | `journal.json` | The swap or return in progress: `op`, `dir`, `from`, `to`, `phase` (a step name, or `inconsistent` after `EEXIST`), plus `started_at` and `pid` for diagnosis. |
 | `usage.json` | Readings, as shown in [Readings](#readings). |
+| `probe-failed.json` | `{"version":1,"accounts":{"<account>":<epoch>}}`: each account whose latest probe failed on authentication, with the time of that probe; see [Failed probes and old readings](#failed-probes-and-old-readings). Removed when it names no account. A damaged file names none and is replaced by the next probe that changes it. |
 | `parked/<name>/.credentials.json` | The home slot of a profile whose directory is hosting another account. |
 | `accounts/<name>.json` | The profile's saved `oauthAccount` block. No tokens. |
 | `expected/<name>.json` | The profile's [recorded account](#recorded-account): `{"account":"<key>","org":"<uuid>"|null}`, both keys required (see [Recorded account](#recorded-account)). No `version` field. A damaged file counts as no record; a swap from that profile prints one warning. |
