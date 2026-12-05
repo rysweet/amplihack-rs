@@ -54,12 +54,12 @@
 //!
 //! The order is fixed, and each step exists for a reason:
 //!
-//! 0. **The ledger exists.** A step never creates the rotator's state, and a
-//!    host with no rotator says nothing at all. It is asked before the reset
-//!    is resolved, so an unresolvable reset on such a host is silent too.
-//!    Then, issue #3537: a credit login that is not live writes nothing
-//!    for a limit other than a spend limit (#3627), with one line. It is asked before the reset, so such a login's message
-//!    that states none gets that line and not the no-reset one.
+//! 0. **The ledger exists** under the root the caller gave, which callers
+//!    take from [`ledger_root`] (issue #3663). A step never creates the
+//!    rotator's state. A host with no ledger writes nothing to any rotate
+//!    log; issue #3663: the step's stderr says no block was written, with
+//!    no path. Then, issue #3537: a credit login that is not live writes
+//!    nothing for a limit other than a spend limit (#3627), with one line.
 //! 1. **The reset resolves** ([`resolved_until`]). A spend limit that states
 //!    none falls back to the monthly reset the rotator already assumes; any
 //!    other kind with no stated reset writes nothing, because a block with
@@ -91,6 +91,7 @@
 //! 8. **Log**, outside the lock.
 
 use super::control::CLEAR_LOCK_WAIT;
+pub use super::control::ledger_root;
 use super::ledger::{
     MAX_BLOCKS, OverflowBlock, RotateLedger, RotateState, SPEND_LIMIT, prune_blocks, spend_reset,
 };
@@ -103,16 +104,17 @@ use crate::commands::profile::usage_cmd::home_dir;
 use crate::commands::recipe::run::limit_patterns::{LimitKind, LimitModel};
 use std::path::Path;
 
-/// Issue #3515: the block a step could not store because the rotator held
-/// the lock, handed to the rotator to apply. Wired from here rather than
-/// from `rotate/mod.rs`, which is at its 400-line budget.
+/// Issue #3515: a block a step could not store because the rotator held the
+/// lock, handed to the rotator to apply (`rotate/mod.rs` is at its budget).
 #[path = "step_handoff.rs"]
 pub(in crate::commands::profile) mod handoff;
 
 /// Issue #3277: which login a `$HOME/.claude` step's limit was met on.
 #[path = "step_attribution.rs"]
 mod attribution;
-pub use attribution::{note_unattributed, refused_login, started_on_credit_login, writes_block};
+pub use attribution::{
+    no_store_line, note_unattributed, refused_login, started_on_credit_login, writes_block,
+};
 
 /// Issue #3537: credit logins, on which a step writes no block.
 #[path = "step_credit.rs"]
@@ -155,12 +157,10 @@ pub fn note_limit_block(
     kind: LimitKind,
 ) {
     let rs = RotateState::new(root);
-    // 0. No ledger: the rotator has never run under this root, so there is
-    //    nothing that reads a block, nothing to create, and nothing worth
-    //    saying. Hoisted above the resolution below so that a host with no
-    //    rotator stays silent whatever the message said.
+    // 0. No ledger: no rotator has run under this root. Nothing is created
+    //    or logged; issue #3663: stderr says so, with no path.
     if !exists(&rs.ledger) {
-        return;
+        return eprintln!("{}", attribution::no_ledger_line(login, kind));
     }
     // Issues #3537 and #3568: a credit login is blocked only while it is live.
     // Issue #3627: for a spend limit it is blocked whether live or not.

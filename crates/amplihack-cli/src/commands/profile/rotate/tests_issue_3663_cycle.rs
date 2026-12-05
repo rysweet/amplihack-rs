@@ -271,3 +271,7 @@ fn a_block_with_no_kind_on_the_live_login_records_no_hold_end() {
         assert!(ends.is_empty(), "{label}: {ends:?}");
     }
 }
+
+/// Part 2: the root a step writes its block under.
+#[path = "tests_issue_3663_root.rs"]
+mod root;

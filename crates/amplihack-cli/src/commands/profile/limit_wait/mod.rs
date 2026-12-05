@@ -499,6 +499,16 @@ impl Waiter {
         self.watch.store_root()
     }
 
+    /// Issue #3663: the root whose rotate ledger this step writes its limit
+    /// block to and reads blocks from. It is [`Waiter::store_root`] unless the
+    /// rotator runs under the root recorded in `~/.amplihack/rotate-root` and
+    /// not there (`rotate::step_block::ledger_root`), so a step and the
+    /// running rotator read one ledger.
+    pub(crate) fn ledger_root(&self) -> Option<std::path::PathBuf> {
+        self.store_root()
+            .map(crate::commands::profile::rotate::step_block::ledger_root)
+    }
+
     /// Issue #3627: whether a spend-limit wait for a credit login has
     /// something that can end it. On `$HOME/.claude`, the one directory the
     /// rotator swaps logins into, a login change can. A step under an
@@ -514,9 +524,8 @@ impl Waiter {
     pub(crate) fn credit_wait_can_end(&self) -> bool {
         self.watch.is_home()
             || self
-                .watch
-                .store_root()
-                .is_some_and(credit_block::rotator_lifts)
+                .ledger_root()
+                .is_some_and(|root| credit_block::rotator_lifts(&root))
     }
 
     /// Which login the attempt now running ran under (issue #2890), as a
@@ -833,8 +842,8 @@ impl Waiter {
         // start, read from the hand-off until that rotator applies it.
         let credit_block = credit_login
             .filter(|_| p.is_login_change())
-            .zip(self.watch.store_root())
-            .map(|(login, root)| CreditBlock::new(root.to_path_buf(), login));
+            .zip(self.ledger_root())
+            .map(|(login, root)| CreditBlock::new(root, login));
         let also = credit_block.as_ref().map(CreditBlock::ledger_file);
         // The watches are made before the login is read below, so a change
         // that lands after that reading wakes the wait.
