@@ -40,6 +40,7 @@ use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::cred_identity::DEFAULT_READ;
 use crate::commands::profile::rotate::cycle::{Ctx, CycleOutcome, MeasureFn, Mode, run_cycle};
+use crate::commands::profile::rotate::damp::hold_end::HoldEnd;
 use crate::commands::profile::rotate::decide::Probed;
 use crate::commands::profile::rotate::fresh::RereadFn;
 use crate::commands::profile::rotate::ledger::OverflowBlock;
@@ -432,6 +433,20 @@ pub(in crate::commands::profile::rotate) fn run_tuned(
     mode: Mode,
     tune: &dyn Fn(&mut Ctx),
 ) -> CycleOutcome {
+    run_traced(f, s, live, table, labels, mode, tune).0
+}
+
+/// [`run_tuned`], with the hold ends the cycle recorded on its swaps
+/// (issue #3663).
+pub(in crate::commands::profile::rotate) fn run_traced(
+    f: &Fleet,
+    s: Settings,
+    live: Probed,
+    table: &[(&str, Probed)],
+    labels: &[(&str, ProbeLabel)],
+    mode: Mode,
+    tune: &dyn Fn(&mut Ctx),
+) -> (CycleOutcome, Vec<HoldEnd>) {
     SCENE.with(|sc| {
         *sc.borrow_mut() = Scene {
             live: Some(live),
@@ -462,7 +477,8 @@ pub(in crate::commands::profile::rotate) fn run_tuned(
     ctx.settings = s;
     ctx.now = clock;
     tune(&mut ctx);
-    run_cycle(&mut ctx, mode).expect("a cycle does not end in an error for this")
+    let out = run_cycle(&mut ctx, mode).expect("a cycle does not end in an error for this");
+    (out, ctx.hold_ends)
 }
 
 pub(in crate::commands::profile::rotate) fn run_mode(

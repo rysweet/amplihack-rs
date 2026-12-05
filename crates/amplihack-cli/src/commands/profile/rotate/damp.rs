@@ -23,6 +23,8 @@ use high_use::Evidence;
 
 #[path = "failed_probe_use.rs"]
 pub(super) mod high_use;
+#[path = "hold_end.rs"]
+pub(super) mod hold_end;
 
 /// Consecutive failed live probes before a swap on that ground alone.
 pub const FAILED_PROBE_LIMIT: u32 = 3;

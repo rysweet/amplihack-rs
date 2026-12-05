@@ -14,6 +14,7 @@
 //! superseded: never ranked, never substituted and never swapped on.
 
 use super::super::damp::high_use::Evidence;
+use super::super::damp::hold_end::HoldEnd;
 use super::super::identify::Skip;
 use super::super::ledger::OverflowBlock;
 use super::super::measure::ProbeLabel;
@@ -175,6 +176,9 @@ pub struct Seen {
     /// Evidence for a failed-probe swap made during the post-swap hold, or
     /// for a swap after a failed live re-read (issue #3489).
     pub(in crate::commands::profile::rotate) failed_probe_use: Option<Evidence>,
+    /// Issue #3663: a step's limit block on the live login, not a reading,
+    /// let a swap through the post-swap hold.
+    pub hold_ended: Option<HoldEnd>,
     /// Every plan login the cycle measured, and every one it skipped without
     /// reading (issue #2910), so a login whose room was never read is counted.
     pub logins: BTreeMap<ProfileName, Standing>,

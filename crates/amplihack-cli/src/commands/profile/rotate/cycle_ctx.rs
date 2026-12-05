@@ -66,6 +66,9 @@ pub struct Ctx {
     #[cfg(test)]
     pub(in crate::commands::profile::rotate) budget_declines:
         Vec<super::super::alert::BudgetDecline>,
+    /// Issue #3663: each swap's recorded hold end, for behaviour tests.
+    #[cfg(test)]
+    pub(in crate::commands::profile::rotate) hold_ends: Vec<super::super::damp::hold_end::HoldEnd>,
     /// Issue #1962: `--dry-run`. Every read is direct, with no refresh, so a
     /// token is never refreshed and `claude` never starts.
     pub(in crate::commands::profile::rotate) read_only: bool,
@@ -127,6 +130,8 @@ impl Ctx {
             token_reports: super::super::token_reports::Reports::default(),
             #[cfg(test)]
             budget_declines: Vec::new(),
+            #[cfg(test)]
+            hold_ends: Vec::new(),
             read_only: false,
             last_seed_note: None,
             keychain_notes: Vec::new(),
