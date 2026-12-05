@@ -7214,7 +7214,7 @@ consecutive cycles, including this one, whose live probe failed.
 
 | Condition | Outcome | Log line |
 |-----------|---------|----------|
-| The live login has a standing recorded block in the ledger | None of these rules applies, including the home-key stay below: a failed live probe is read as the recorded block, which is evidence of no room, so it does not hold the move off. A target that could not be read fresh is taken [unconfirmed](#rotate-confirmation) on its recent reading. | as the swap line |
+| The live login has a standing recorded block in the ledger | None of these rules applies, including the home-key stay below: a failed live probe is read as the recorded block, which is evidence of no room, so it does not hold the move off. A target that could not be read fresh is taken [unconfirmed](#rotate-confirmation) on its recent reading. A session or weekly block that a step wrote on the live plan login therefore also ends the post-swap hold, on the first cycle after the block is written. A limit on one model writes no block and leaves the hold in force, as does a block on a login that is not live. | as the swap line. When the post-swap hold would otherwise have kept the login, a session or weekly step block adds `; hold ended: a step hit the <kind> on <from>, blocked until <time>, not a reading`, where `<kind>` is `session limit` or `weekly limit` |
 | `k < 3` | Stay. | `stay: live probe failed (<k>/3)` |
 | `k >= 3`, the post-swap hold applies, and the rotator has no evidence of high use | Stay. | `stay: live probe failed; held after last swap (<N>s left)`, where `N = hold - (now - swapped_at)`, or `hold` if `swapped_at` is in the future |
 | The [API-key login check](#api-key-login-check) passes on the `$HOME` files and the API key is not live | Stay. | `stay: live probe failed; home key (<detail>) applies to every login once live, a swap changes nothing`; see [API-key login check](#api-key-login-check) |
@@ -9124,6 +9124,15 @@ rules reject, the login cannot be told, and no block is written.
 This is the record described above, so nothing else reads or expires it
 differently. The record is made once per message, before the wait is planned.
 
+The step writes the record into the ledger under its own resolved root,
+unless no rotator runs there and the rotator under the root in
+`~/.amplihack/rotate-root` does. The step then writes the record, its log
+line and any hand-off under that recorded root, and reads blocks from it
+when it plans its wait. This is the rule `rotate status` and `rotate stop`
+use, described in [Rotate root record](#rotate-root-record), so a step and
+the running rotator read the same ledger. A record that names a root whose
+rotator is not running is ignored.
+
 | Situation | What the step does |
 |-----------|--------------------|
 | The login is a credit login that the rotate ledger does not record as live, and the limit is a session, weekly or credits limit | Writes nothing and prints `note: login <name> <kind> not blocked (credit login; its own probe decides)` on stderr and in the rotate log. This row applies before the reset is read, so a message with no stated reset gives this line too. The live credit login follows the rows below, as a plan login does, and so does a spend limit on any credit login, because the rotator's probe cannot read a spend limit. |
@@ -9136,7 +9145,8 @@ differently. The record is made once per message, before the wait is planned.
 | The rotator holds the ledger lock for more than 10 seconds | Hands the block to the rotator: writes it, already checked and held to its kind's window, as one file in `.auto-switch.d/rotate/handoff/`, prints one line on stderr and nothing in the rotate log. The rotator applies it under the lock at its next cycle, or at once when it is waiting, by the rules in this table, and logs `ALERT: login <name> hit its <kind>; blocked until <time> (handed on by a step)` once. A hand-off that cannot be written is reported as below with the reason `rotator busy`. |
 | For a step on `~/.claude`, the login live when its attempt started is not known | Writes nothing and prints `ALERT: login <name> <kind> not blocked (live login unknown)`, where `<name>` is the login the attempt was launched on. |
 | The ledger cannot be read or written, or it already holds 256 blocks, or a hand-off cannot be written | Writes nothing and prints `ALERT: login <name> <kind> not blocked (<reason>)`, where `<reason>` is `rotator busy`, `ledger unreadable`, `ledger not written` or `too many blocks`. The login is then not recorded, so the wake condition of the wait is unchanged. |
-| There is no rotate ledger | Writes nothing, and does not create one. |
+| There is no rotate ledger | Writes nothing, and does not create one. Prints `amplihack: login <name> <kind> not blocked (no rotate ledger)` on stderr only. |
+| The step has no profile root, as for a `$CLAUDE_CONFIG_DIR` step | Writes nothing and prints `amplihack: <kind> not blocked on any login (no profile root)` on stderr only. A limit on one model prints nothing here. |
 
 No row ends, delays or refuses the run: the step takes the lock once, never
 retries, and plans its wait in every case.

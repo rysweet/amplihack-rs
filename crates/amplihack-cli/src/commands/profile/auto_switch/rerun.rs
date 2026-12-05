@@ -862,11 +862,22 @@ fn attempts(
             // Issues #3277 and #3627: the login is the one the attempt
             // started on (`refused_profile`). A
             // `$HOME/.claude` step whose login cannot be told writes nothing.
-            let refused = waiter
-                .store_root()
+            //
+            // Issue #3663: the root is the one the running rotator reads
+            // (`Waiter::ledger_root`), and a limit with no root to record it
+            // under says so on stderr.
+            let ledger_root = waiter.ledger_root();
+            let refused = ledger_root
+                .as_ref()
                 .and_then(|_| waiter.refused_profile(profile.as_ref()));
+            if let Some((kind, _)) = lim.block
+                && ledger_root.is_none()
+                && lim.model.is_none()
+            {
+                eprintln!("{}", rotate::step_block::no_store_line(kind));
+            }
             if let Some((kind, reset)) = lim.block
-                && let Some(root) = waiter.store_root()
+                && let Some(root) = ledger_root.as_deref()
             {
                 // The reset was read against the wait's clock, which a test
                 // may set; the ledger is expired against the real one. Move
@@ -918,7 +929,7 @@ fn attempts(
                 credit_block = None;
                 let mut wait = lim.wait;
                 if let Some(credit_wait) = lim.credit_wait
-                    && let (Some(root), Some(Ok(login))) = (waiter.store_root(), &refused)
+                    && let (Some(root), Some(Ok(login))) = (ledger_root.as_deref(), &refused)
                     && rotate::step_block::started_on_credit_login(root, login)
                     && waiter.credit_wait_can_end()
                 {
@@ -1254,7 +1265,8 @@ fn earliest_block(
     let logins = reset_logins(sw, tried);
     let others: Vec<&str> = logins.iter().map(String::as_str).collect();
     let real_now = fsx::now();
-    let (login, until) = rotate::step_block::earliest_end(waiter.store_root()?, &others, real_now)?;
+    let (login, until) =
+        rotate::step_block::earliest_end(&waiter.ledger_root()?, &others, real_now)?;
     let at = waiter.now().saturating_add(until.saturating_sub(real_now));
     Some((ProfileName::parse(login).ok()?, at))
 }

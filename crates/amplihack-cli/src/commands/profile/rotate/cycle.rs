@@ -147,8 +147,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
         out.emit(now(), &format!("ALERT: {alert}"));
         return Ok(CycleOutcome::Alerted);
     }
-    // Steps 4 and 5: measure without the lock, then decide. `claude` is
-    // looked for only when a read falls back to it (issue #1844).
+    // Steps 4 and 5: measure unlocked, then decide; `claude` only on fallback (#1844).
     let measuring = std::time::Instant::now();
     ctx.live_outlook = None;
     let m = match ctx.measure {
@@ -252,8 +251,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
         ctx.rs.save_ledger(&l)?; // Before any swap, which reloads the ledger.
     }
     let mut swapped = None;
-    // Issue #2085: the swap record's time is when the swap finished, not the cycle's `t`,
-    // taken before the swap, or the limit-resume hook judges a session stopped between stale.
+    // Issue #2085: the swap record's time is when the swap finished, not the pre-swap `t`.
     let mut swapped_at = t;
     // Issue #2218 (S4): an excluded live login named only by evidence that
     // may be stale is neither moved into that folder nor recorded live.
@@ -328,6 +326,8 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
             let context = (&first, &ctx.settings);
             let line = target_msg::swap_line(&saw, &from, &to, &live_shown, shown, reason, context);
             out.emit(now(), &line);
+            #[cfg(test)]
+            ctx.hold_ends.extend(saw.hold_ended);
             if let Some(line) = amplihack_utils::organisation_affinity::Affinity::between(
                 first.source_org(),
                 first.org_of(&to),

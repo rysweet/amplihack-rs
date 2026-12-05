@@ -10,6 +10,7 @@
 //! credentials file or a stored reason chose.
 
 use super::super::alert::NO_CAPACITY;
+use super::super::damp::hold_end;
 use super::super::fresh::MAX_REREADS_PER_CYCLE;
 use super::super::identify::LiveId;
 use super::super::log::msg::pct;
@@ -356,6 +357,7 @@ pub fn swap_line(
     if let Some(evidence) = &seen.failed_probe_use {
         line.push_str(&format!("; {evidence}"));
     }
+    line.push_str(&hold_end::suffix(seen.hold_ended.as_ref(), from));
     if let Some((_, why)) = seen.unconfirmed.as_ref().filter(|(n, _)| n == to) {
         line.push_str(&unconfirmed(*why));
         if let Some((until, kind)) = seen.live_blocked {

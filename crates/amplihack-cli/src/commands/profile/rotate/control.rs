@@ -17,7 +17,7 @@ use crate::commands::profile::root_config::{ROTATE_ROOT_FILE, RootSource, config
 use crate::commands::profile::store::ProfileStore;
 use crate::commands::profile::usage_cmd::sanitize_display;
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// The ledger-derived `status` fields, split out for the line budget.
@@ -39,17 +39,43 @@ pub(super) const CLEAR_LOCK_WAIT: Duration = Duration::from_secs(10);
 /// signals anything. Also returns the state found for the chosen root, so
 /// callers do not probe the pid file and `/proc` a second time.
 pub fn locate(store: &ProfileStore, home: Option<&Path>) -> (ProfileStore, bool, DaemonState) {
-    let state = current_state(&RotateState::new(store.root()));
+    match followed(store.root(), home) {
+        Ok((root, recorded)) => (ProfileStore::new(root), true, recorded),
+        Err(state) => (store.clone(), false, state),
+    }
+}
+
+/// The rule [`locate`] applies, on a bare root: `Ok` with the recorded root
+/// and its state when that root's rotator is the running one, else `Err`
+/// with the state under `root`.
+fn followed(root: &Path, home: Option<&Path>) -> Result<(PathBuf, DaemonState), DaemonState> {
+    let state = current_state(&RotateState::new(root));
     if !matches!(state, DaemonState::Running(_))
         && let Some(home) = home
-        && let Ok(Some(root)) = read_saved(&config_dir(home).join(ROTATE_ROOT_FILE))
+        && let Ok(Some(recorded)) = read_saved(&config_dir(home).join(ROTATE_ROOT_FILE))
     {
-        let recorded = current_state(&RotateState::new(&root));
-        if matches!(recorded, DaemonState::Running(_)) {
-            return (ProfileStore::new(root), true, recorded);
+        let recorded_state = current_state(&RotateState::new(&recorded));
+        if matches!(recorded_state, DaemonState::Running(_)) {
+            return Ok((recorded, recorded_state));
         }
     }
-    (store.clone(), false, state)
+    Err(state)
+}
+
+/// Issue #3663: the profile root whose rotate ledger a step writes its limit
+/// block to and reads blocks from. It is `root`, the root the step resolved,
+/// unless [`locate`]'s rule finds the rotator running under the root
+/// recorded in `~/.amplihack/rotate-root` and not under `root`. Steps then
+/// read and write the ledger the running rotator reads, as `status` and
+/// `stop` act on that rotator. A stale or unreadable record keeps `root`.
+pub fn ledger_root(root: &Path) -> PathBuf {
+    let home = crate::commands::profile::usage_cmd::home_dir();
+    ledger_root_in(root, home.as_deref())
+}
+
+/// [`ledger_root`] with `home` given, for tests.
+pub(super) fn ledger_root_in(root: &Path, home: Option<&Path>) -> PathBuf {
+    followed(root, home).map_or_else(|_| root.to_path_buf(), |(recorded, _)| recorded)
 }
 
 /// `status`: `key: value` lines after the root; changes nothing.

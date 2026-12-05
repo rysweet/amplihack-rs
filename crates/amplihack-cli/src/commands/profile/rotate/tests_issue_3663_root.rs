@@ -1,0 +1,192 @@
+//! Issue #3663, part 2: a step writes its limit block into the ledger the
+//! running rotator reads. A step whose own root has no ledger and no running
+//! rotator follows `~/.amplihack/rotate-root` when the rotator recorded
+//! there runs, by the rule `rotate status` and `rotate stop` use
+//! (`control::locate`). Wired from `tests_issue_3663_cycle.rs`.
+//!
+//! The running rotator is a pid file and a stand-in `/proc` entry whose
+//! argv is a rotator's under this test binary's own name, read through the
+//! thread's `override_proc_root`, as the daemon and #2820 tests do. No
+//! process is started or signalled.
+
+use crate::commands::agent::procfs::override_proc_root;
+use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::root_config::{ROTATE_ROOT_FILE, config_dir, save};
+use crate::commands::profile::rotate::control::ledger_root_in;
+use crate::commands::profile::rotate::ledger::{RotateLedger, RotateState};
+use crate::commands::profile::rotate::step_block::note_limit_block;
+use crate::commands::recipe::run::limit_patterns::LimitKind;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+const NOW: i64 = 1_800_000_000;
+/// Above the largest `pid_max` (2^22), so never this test's own process.
+const PID: u32 = 4_200_101;
+
+/// A private temporary folder holding a HOME, two profile roots and a
+/// stand-in `/proc`.
+struct Host {
+    _tmp: tempfile::TempDir,
+    home: PathBuf,
+    step_root: PathBuf,
+    rotator_root: PathBuf,
+    proc: PathBuf,
+}
+
+fn private_dir(path: &Path) {
+    fs::create_dir_all(path).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+fn host() -> Host {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let [home, step_root, rotator_root, proc] =
+        ["home", "step-root", "rotator-root", "proc"].map(|d| tmp.path().join(d));
+    for d in [&home, &step_root, &rotator_root, &proc] {
+        private_dir(d);
+    }
+    Host {
+        _tmp: tmp,
+        home,
+        step_root,
+        rotator_root,
+        proc,
+    }
+}
+
+impl Host {
+    /// A rotate ledger under `root` with `work` live, as a rotator leaves it.
+    fn ledger(&self, root: &Path) -> RotateState {
+        let rs = RotateState::new(root);
+        rs.ensure().unwrap();
+        rs.save_ledger(&RotateLedger {
+            live: Some("work".into()),
+            ..RotateLedger::default()
+        })
+        .unwrap();
+        rs
+    }
+
+    /// A rotator under `root` that the state check verifies as running: a
+    /// pid file naming `pid` and a stand-in process with a rotator's argv
+    /// under this binary's name.
+    fn running(&self, root: &Path, pid: u32) {
+        let rs = RotateState::new(root);
+        rs.ensure().unwrap();
+        fs::write(&rs.pid, format!("{pid}\n")).unwrap();
+        fs::set_permissions(&rs.pid, fs::Permissions::from_mode(0o600)).unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let dir = self.proc.join(pid.to_string());
+        fs::create_dir_all(&dir).unwrap();
+        let mut argv = Vec::new();
+        for a in [
+            exe.to_str().unwrap(),
+            "profile",
+            "rotate",
+            "watch",
+            "--spawned",
+        ] {
+            argv.extend_from_slice(a.as_bytes());
+            argv.push(0);
+        }
+        fs::write(dir.join("cmdline"), argv).unwrap();
+    }
+
+    /// `~/.amplihack/rotate-root`, as `rotate start` records it.
+    fn record(&self, root: &Path) {
+        let dir = config_dir(&self.home);
+        private_dir(&dir);
+        save(&dir.join(ROTATE_ROOT_FILE), root).unwrap();
+    }
+
+    /// The root the step's rule picks, then the step's own writer under it.
+    fn step_limit(&self, kind: LimitKind) -> PathBuf {
+        let root = ledger_root_in(&self.step_root, Some(&self.home));
+        let work = ProfileName::parse("work").unwrap();
+        note_limit_block(&root, &work, NOW, Some(NOW + 3_600), kind);
+        root
+    }
+}
+
+fn blocked(root: &Path) -> Option<String> {
+    let l = RotateState::new(root).load_ledger().unwrap()?;
+    l.overflow_blocked.get("work").and_then(|b| b.kind.clone())
+}
+
+#[test]
+fn a_step_under_a_root_with_no_ledger_writes_into_the_recorded_rotators_ledger() {
+    let h = host();
+    let _proc = override_proc_root(&h.proc);
+    h.ledger(&h.rotator_root);
+    h.running(&h.rotator_root, PID);
+    h.record(&h.rotator_root);
+    for kind in [LimitKind::Session, LimitKind::Weekly] {
+        let rs = RotateState::new(&h.rotator_root);
+        rs.save_ledger(&RotateLedger {
+            live: Some("work".into()),
+            ..RotateLedger::default()
+        })
+        .unwrap();
+        let root = h.step_limit(kind);
+        assert_eq!(
+            root, h.rotator_root,
+            "{kind:?}: the step follows the record"
+        );
+        assert!(
+            blocked(&h.rotator_root).is_some(),
+            "{kind:?}: block written"
+        );
+        assert!(
+            !RotateState::new(&h.step_root).ledger.exists(),
+            "{kind:?}: no ledger is created under the step's own root"
+        );
+    }
+}
+
+#[test]
+fn a_record_whose_rotator_is_not_running_keeps_the_steps_root() {
+    let h = host();
+    let _proc = override_proc_root(&h.proc);
+    h.ledger(&h.rotator_root);
+    h.record(&h.rotator_root);
+    // A pid file whose process is gone: stale, not running.
+    let rs = RotateState::new(&h.rotator_root);
+    fs::write(&rs.pid, format!("{PID}\n")).unwrap();
+    fs::set_permissions(&rs.pid, fs::Permissions::from_mode(0o600)).unwrap();
+    let root = h.step_limit(LimitKind::Session);
+    assert_eq!(root, h.step_root);
+    assert_eq!(
+        blocked(&h.rotator_root),
+        None,
+        "a stale record gets no block"
+    );
+    assert!(!RotateState::new(&h.step_root).ledger.exists());
+}
+
+#[test]
+fn a_rotator_running_under_the_steps_own_root_keeps_that_root() {
+    let h = host();
+    let _proc = override_proc_root(&h.proc);
+    h.ledger(&h.step_root);
+    h.running(&h.step_root, PID);
+    h.ledger(&h.rotator_root);
+    h.running(&h.rotator_root, PID + 1);
+    h.record(&h.rotator_root);
+    let root = h.step_limit(LimitKind::Session);
+    assert_eq!(root, h.step_root);
+    assert!(blocked(&h.step_root).is_some());
+    assert_eq!(blocked(&h.rotator_root), None);
+}
+
+#[test]
+fn no_record_and_no_home_keep_the_steps_root() {
+    let h = host();
+    let _proc = override_proc_root(&h.proc);
+    h.ledger(&h.rotator_root);
+    h.running(&h.rotator_root, PID);
+    assert_eq!(ledger_root_in(&h.step_root, Some(&h.home)), h.step_root);
+    h.record(&h.rotator_root);
+    assert_eq!(ledger_root_in(&h.step_root, None), h.step_root);
+}
