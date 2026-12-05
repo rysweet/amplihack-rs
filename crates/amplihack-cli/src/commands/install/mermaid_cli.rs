@@ -107,7 +107,11 @@ pub(super) fn ensure_mermaid_cli(mode: InstallMode) -> Result<Outcome> {
 /// [`NPM_INSTALL_TIMEOUT`] before the command did its own work, wrote to the
 /// host's one global npm prefix, and handed the caller's pipes to `npm` and
 /// every process it started. Only `amplihack install` and `amplihack update`
-/// provision the mermaid CLI.
+/// provision the mermaid CLI; `update` does so through the
+/// `amplihack install --force-refresh` child it starts after a binary swap
+/// (`update::check::build_install_command`), which runs in explicit mode. A
+/// host that upgrades only through startup self-heal no longer receives
+/// `mmdc` from that re-stage.
 pub(super) fn ensure_mermaid_cli_for(
     mode: InstallMode,
     configure: &dyn Fn(&mut Command),

@@ -211,10 +211,10 @@ fn a_tool_call_wakes_every_run_waiting_on_that_harness() {
     assert_eq!(finished_event(second), "harness-answered");
 }
 
-/// A pipe whose capacity is one page, the size the kernel gives a new pipe
-/// once a user holds more pipe pages than `fs.pipe-user-pages-soft` allows,
-/// as on a host that runs many test binaries at once. Returns the read end,
-/// the write end and the capacity.
+/// A blocking pipe whose capacity is one page, the size the kernel gives a
+/// new pipe once a user holds more pipe pages than
+/// `fs.pipe-user-pages-soft` allows, as on a host that runs many test
+/// binaries at once. Returns the read end, the write end and the capacity.
 fn one_page_pipe() -> (fs::File, OwnedFd, usize) {
     let mut fds = [0; 2];
     // SAFETY: `fds` has room for the two descriptors pipe2 writes.
@@ -232,14 +232,23 @@ fn one_page_pipe() -> (fs::File, OwnedFd, usize) {
     (read, write, size as usize)
 }
 
-/// Issue #3637: the case that failed. A first `harness-wait` in a fresh
-/// HOME stages the framework before it arms and writes more to stdout than a
-/// one-page pipe holds. `mmdc` is absent and `npm` is present, which once
-/// made that staging run `npm install -g` with the wait's own pipes. The
-/// wait must stage without npm, arm and end on a tool call.
+/// Issue #3637: a first `harness-wait` in a fresh HOME, with `mmdc` absent
+/// and `npm` present, must stage the framework without running
+/// `npm install`, arm and end on a tool call. Before the fix the implicit
+/// re-stage that runs ahead of the wait ran `npm install -g` with the wait's
+/// own pipes.
+///
+/// What this test guards is the npm skip. On the old product code only the
+/// `npm_ran` assertion fails. It is not a regression test for a full pipe:
+/// stdout is a one-page pipe, but the fixture reads it from the start, so
+/// the pipe never fills and cannot block the child. The one-page pipe and
+/// the `stdout_len > capacity` check show only that the fixture's reader
+/// keeps a run moving whose output exceeds the pipe. The pipe is blocking
+/// (`pipe2` with `O_CLOEXEC` alone), so this test cannot produce, and does
+/// not explain, the exit 101 failures recorded in #3637.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_first_wait_on_a_one_page_pipe_stages_without_npm_arms_and_is_woken() {
+fn a_first_wait_with_npm_present_stages_without_npm_install_and_is_woken() {
     let fx = Fixture::new();
     let bin = fx.home.join("fake-bin");
     let npm_ran = fx.home.join("npm-install-ran");

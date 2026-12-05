@@ -62,8 +62,20 @@ A re-stage that startup self-heal or the launch bootstrap starts (a stale or
 missing version stamp) skips the step: it runs no probe, starts no npm, and
 prints no line. That re-stage runs before the command that triggered it, with
 that command's output streams, so a global npm install there would hold the
-command for up to 300 seconds and give npm the command's pipes. Run
-`amplihack install` to provision `mmdc`.
+command for up to 300 seconds and give npm the command's pipes.
+
+This is a change in behaviour (issue #3637). Before it, a host that only ever
+upgraded through startup self-heal or the launch bootstrap received `mmdc`
+from that re-stage. Such a host no longer does. Two commands still provision
+`mmdc`:
+
+- `amplihack install`, which runs in explicit mode.
+- `amplihack update`, when it installs a newer binary and `--skip-install` is
+  not given. Its post-update step runs the new binary as
+  `amplihack install --force-refresh`, which is the same explicit install.
+
+Without either, the `pr-guide` skill falls back to `mermaid.ink` until `mmdc`
+is provisioned.
 
 ### Outcomes
 
@@ -237,6 +249,7 @@ enum Outcome {
     Installed,      // npm install -g succeeded and re-probe found mmdc
     SkippedByEnv,   // AMPLIHACK_SKIP_MMDC was set
     SkippedNoNpm,   // npm not available on PATH
+    SkippedImplicitRestage, // self-heal or launch re-stage; no probe, no npm
     Failed,         // install failed, or mmdc not on PATH after install
 }
 ```
