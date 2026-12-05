@@ -23,10 +23,11 @@
 //!   the window it names allows.
 //! - **A limit with no usable reset** (none stated, Codex credits, a reset
 //!   already behind the clock, a bare 429 another login could take over, or
-//!   a spend limit stating none, and any spend limit a `$HOME/.claude` step
-//!   met on a credit login, [`credit_login_wait`]) has no deadline ([`Plan::until`] is
-//!   `None`). Nothing records when such a limit lifts, so the wait waits for
-//!   the events that can be seen: a login with room or a login change. It
+//!   a spend limit stating none, and a spend limit met on a credit login
+//!   that writes a block there, [`credit_login_wait`]) has no deadline
+//!   ([`Plan::until`] is `None`). Nothing records when such a limit lifts,
+//!   so the wait waits for the events that can be seen: a login with room,
+//!   a login change, or the end of that block. It
 //!   says so plainly as it starts (`waiting_for_capacity ... until=none`),
 //!   so an operator can see that it is waiting and why (issue #2911: "when
 //!   nothing can be known about when room returns, it still waits, and says
@@ -53,7 +54,8 @@
 //! were waiting on a limit.
 
 use super::super::rotate::ledger::MAX_BLOCK_SECS;
-use crate::commands::recipe::run::limit_patterns::{Harness, LimitKind, LimitMessage};
+use super::super::rotate::step_block::writes_block;
+use crate::commands::recipe::run::limit_patterns::{Harness, LimitKind, LimitMessage, LimitModel};
 
 /// Added to a reset still in the future.
 pub(crate) const MARGIN: i64 = 120;
@@ -189,10 +191,11 @@ pub(crate) enum WaitFor {
         why: Waiting,
     },
     /// The login in `$HOME/.claude` changing (issue #2731): a spend limit
-    /// that states no reset, or any spend limit a `$HOME/.claude` step met
-    /// on a credit login ([`credit_login_wait`], issue #3627), which an
-    /// accepted call lifting that login's block also ends. No reading reports an organisation's credit,
-    /// so such a wait is never ended by one ([`Plan::capacity_may_end`]).
+    /// that states no reset, or a spend limit met on a credit login that
+    /// writes a block there ([`credit_login_wait`], issue #3627), which the
+    /// end of that block also ends. No reading reports an organisation's
+    /// credit, so such a wait is never ended by one
+    /// ([`Plan::capacity_may_end`]).
     LoginChange {
         harness: Harness,
     },
@@ -267,18 +270,20 @@ pub(crate) fn wait_for_message(message: Option<LimitMessage>, now: i64) -> WaitF
     }
 }
 
-/// What the attempt's parsed limit message allows at `now` when a
-/// `$HOME/.claude` step's attempt started on a credit login (issue #3627): a
-/// login in the `overflow=` order that is not an API-key profile.
+/// The wait a `$HOME/.claude` step's attempt that started on a credit login
+/// takes instead of [`wait_for_message`]'s (issue #3627), or `None` when it
+/// takes that one. A credit login is a login in the `overflow=` order that
+/// is not an API-key profile. `model` is the one model the message names, if
+/// any (`limit_patterns::limit_model`).
 ///
 /// A spend limit on a credit login is that login's own limit (a member's
 /// individual spend limit, or its organisation's), and other logins go on
-/// answering calls while it stands. So every spend limit met there is a
-/// login-change wait with no deadline, whatever reset the message states:
-/// the step does not wait for the date in the message, and no reading of
-/// room ends the wait, because logins that answer calls can read 100%. The
-/// limit writes a block on the credit login (`rotate::step_block`), which
-/// keeps the rotator off it until a call on it is accepted, so the rotator
+/// answering calls while it stands. When the limit writes a block on the
+/// login (`rotate::step_block::writes_block`), the wait is a login-change
+/// wait with no deadline, whatever reset the message states: the step does
+/// not wait for the date in the message, and no reading of room ends the
+/// wait, because logins that answer calls can read 100%. The block keeps
+/// the rotator off the login until a call on it is accepted, so the rotator
 /// moves another login in and that change ends the wait. When the rotator
 /// cannot move and stays on the login, the call it makes on each cycle while
 /// the block stands lifts the block once one is accepted, and that ends the
@@ -291,7 +296,23 @@ pub(crate) fn wait_for_message(message: Option<LimitMessage>, now: i64) -> WaitF
 /// (`End::BlockEnded`). The wait is never timed on the message's date and
 /// no reading of room ends it; it ends on what the rotator records.
 ///
-/// A step under an inherited profile takes this wait too, but only while a
+/// A spend limit that writes no block is `None`, and the step takes
+/// [`wait_for_message`]'s wait as on a plan login, because nothing would end
+/// a wait for a block that is never written: every spend-limit wait has
+/// something that can end it (the maintainer's ruling of 4 December). Read
+/// from the message alone, by the rules the write applies, never from the
+/// ledger the step has just written. Three such limits:
+///
+/// - a limit on one model, such as the Fable limit, which leaves the login
+///   free for every other model: a reset wait or a capacity wait to the
+///   stated reset, held to the 62-day span ([`held`]);
+/// - a stated reset already reached: a capacity wait with no deadline,
+///   `passed_reset`, which a reading of another login's room or a login
+///   change ends;
+/// - a stated reset more than 62 days away: a capacity wait held to 62
+///   days, `reset_too_far`, which a reading of room also ends.
+///
+/// A step under an inherited profile takes the credit wait only while a
 /// rotator will make the calls that lift the block (`auto_switch::rerun`,
 /// `Waiter::credit_wait_can_end`): the rotator swaps logins into
 /// `$HOME/.claude` and no other directory, so for that step the block is the
@@ -306,13 +327,16 @@ pub(crate) fn wait_for_message(message: Option<LimitMessage>, now: i64) -> WaitF
 /// the step is waiting and why.
 ///
 /// Any other limit on a credit login, and every limit on a plan login, is
-/// routed by [`wait_for_message`] unchanged: plan logins keep their capacity
-/// waits, which a reading of room ends.
-pub(crate) fn credit_login_wait(message: Option<LimitMessage>, now: i64) -> WaitFor {
-    match message {
-        Some(m) if m.spend() => WaitFor::LoginChange { harness: m.harness },
-        _ => wait_for_message(message, now),
-    }
+/// `None` and routed by [`wait_for_message`] unchanged: plan logins keep
+/// their capacity waits, which a reading of room ends.
+pub(crate) fn credit_login_wait(
+    message: Option<LimitMessage>,
+    model: Option<LimitModel>,
+    now: i64,
+) -> Option<WaitFor> {
+    message
+        .filter(|m| m.spend() && writes_block(now, m.reset, m.kind, model))
+        .map(|m| WaitFor::LoginChange { harness: m.harness })
 }
 
 /// The wait for a limit read from the auto-switch readings rather than an

@@ -14373,8 +14373,8 @@ it waits for the login in `~/.claude` to change, and for nothing else.
 | Limit | Step's login | Result |
 |-------|--------------|--------|
 | Spend limit, no readable reset | any step | login-change wait. It needs no running rotator to start, and it has no deadline |
-| Spend limit, any reset or none | a `$HOME/.claude` step whose attempt started on a credit login | login-change wait, with no deadline, which the block on that login no longer standing also ends ([#3627](https://github.com/rysweet/amplihack-rs/issues/3627)) |
-| Spend limit, any reset or none | a step under an inherited profile that is a credit login, while a rotator is running for the profile root | login-change wait, with no deadline, which the block on that login no longer standing ends |
+| Spend limit that writes a block on the login, any reset or none | a `$HOME/.claude` step whose attempt started on a credit login | login-change wait, with no deadline, which the block on that login no longer standing also ends ([#3627](https://github.com/rysweet/amplihack-rs/issues/3627)) |
+| Spend limit that writes a block on the login, any reset or none | a step under an inherited profile that is a credit login, while a rotator is running for the profile root | login-change wait, with no deadline, which the block on that login no longer standing ends |
 | Spend limit with a session reset | any other | reset wait, as before: the session limit is what stops work |
 | Spend limit with a weekly reset | any other | [capacity wait](#capacity-wait), as for a weekly limit |
 
@@ -14387,6 +14387,14 @@ has just written: a rotator is running for the profile root, the settings
 file does not turn rotation off, and the rotate ledger exists. With no
 rotator running, or one the settings file leaves idle, it is an "any other"
 step and keeps the reset or capacity wait, even though its block stands.
+
+A spend limit met on a credit login that writes no block there is an "any
+other" limit too, on `$HOME/.claude` and under an inherited profile alike,
+because nothing would end a wait for a block that is never written. That is
+a limit naming one model, such as the Fable limit, a stated reset already
+behind the clock, and a stated reset more than 62 days away. Which limits
+write a block is read from the message by the rules the block write applies,
+never from the ledger the step has just written to.
 
 On a step whose attempt started on a credit login, the wait also reads the
 rotate ledger's block on that login after each write to the ledger, and a

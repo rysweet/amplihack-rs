@@ -352,12 +352,15 @@ pub(crate) struct Limited {
     /// Whether, and until when, the usage-limit wait may wait, for an
     /// attempt that started on a plan login.
     pub(crate) wait: WaitFor,
-    /// The same for a `$HOME/.claude` step's attempt that started on a
-    /// credit login (issue #3627): a spend limit there waits for the login to
-    /// change, or for an accepted call to lift its block, and for nothing
-    /// else (`plan::credit_login_wait`). A step under an inherited profile
-    /// takes `wait` whatever its login.
-    pub(crate) credit_wait: WaitFor,
+    /// The wait an attempt that started on a credit login takes instead of
+    /// `wait` (issue #3627), or `None` when it takes `wait`: a spend limit
+    /// that writes a block on the login waits for the login to change, or
+    /// for that block to stop standing, and for nothing else
+    /// (`plan::credit_login_wait`). A spend limit that writes no block (one
+    /// naming a model, a stated reset already reached or more than 62 days
+    /// away) is `None`. A step under an inherited profile takes it only
+    /// while a rotator would lift the block (`auto_switch::rerun`).
+    pub(crate) credit_wait: Option<WaitFor>,
     /// What the limit says for the rotator's ledger (issues #2911, #2909):
     /// the kind of limit, and the reset the message stated, handed to
     /// `rotate::step_block::note_limit_block`. `None` only when the output
@@ -445,12 +448,13 @@ impl Output {
         let text = joined(err, out);
         let ledger_reset = classified_reset(&text, err, out, fsx::now())?;
         let message = limit_patterns::limit_message(err, out, now);
+        let model = limit_patterns::limit_model(err, out);
         Some(Limited {
             ledger_reset,
             wait: plan::wait_for_message(message, now),
-            credit_wait: plan::credit_login_wait(message, now),
+            credit_wait: plan::credit_login_wait(message, model, now),
             block: message.map(|m| (m.kind, m.reset)),
-            model: limit_patterns::limit_model(err, out),
+            model,
         })
     }
 }

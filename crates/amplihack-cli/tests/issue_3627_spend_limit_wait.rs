@@ -8,7 +8,10 @@
 //! rotator never swaps that profile's folder; with no rotator running, so
 //! nothing that would lift the block, it keeps the capacity wait a plan
 //! login takes. A plan login's spend limit is unchanged and keeps its
-//! capacity wait, which a reading of room ends.
+//! capacity wait, which a reading of room ends. So does a credit login's
+//! spend limit that writes no block there (one naming a model, a stated
+//! reset already reached or more than 62 days away): no block's end could
+//! end a wait for one.
 //!
 //! The stub `claude` and the step on `$HOME/.claude` are those of the #2857
 //! tests; the inherited-profile step is the #1618 one. Call 1 runs on X and
@@ -19,11 +22,13 @@
 
 #![cfg(unix)]
 
-use crate::issue_1618_fixture::{Fixture, SPEND_TEXT, claude_stdout, describe, events};
+use crate::issue_1618_fixture::{
+    Fixture, SPEND_TEXT, claude_stdout, describe, events, private_file,
+};
 use crate::issue_1618_wait_profiles::{switch_on, with_profiles};
 use crate::issue_1801_capacity_wait::{
-    OLD_CYCLE, ROTATOR_ENDINGS, real_clock, real_now, rotator_running, run_during_wait,
-    run_with_a_swap_without_room_during_wait, write_cycle,
+    OLD_CYCLE, ROTATOR_ENDINGS, readings_with_room, real_clock, real_now, rotator_running,
+    run_during_wait, run_with_a_swap_without_room_during_wait, write_cycle,
 };
 use crate::issue_2857_limit_after_a_wait::{home_step, room_on_login};
 use std::fs;
@@ -90,7 +95,10 @@ fn a_credit_spend_limit_then_a_swap_retries_on_the_new_login_without_waiting_for
 
 /// The swap comes while the step is already waiting, and the rotator records
 /// no room on the new login. The wait has no deadline and ends on the login
-/// change. The clock is real here, so only the swap can end the wait.
+/// change. The clock is real here, so only the swap can end the wait. The
+/// reset is stated two hours ahead on that clock, so the limit writes its
+/// block on X and earns the credit wait; a dated reset more than 62 days
+/// ahead writes none and takes the plan login's wait instead (below).
 #[test]
 fn a_credit_spend_limit_wait_ends_when_the_login_changes_during_it() {
     let f = with_profiles();
@@ -98,7 +106,7 @@ fn a_credit_spend_limit_wait_ends_when_the_login_changes_during_it() {
     let _rotator = rotator_running(&f);
     let mut c = home_step(&f);
     c.env("LIMIT_CALLS", "1")
-        .env("LIMIT_MESSAGE_1", SPEND_TWO_DAYS);
+        .env("LIMIT_MESSAGE_1", spend_in_two_hours());
     real_clock(&mut c);
     let out = run_with_a_swap_without_room_during_wait(&f, &mut c, "Y");
     assert!(out.status.success(), "{}", describe(&out));
@@ -329,4 +337,144 @@ fn a_credit_spend_limit_wait_ends_when_an_accepted_call_lifts_the_block() {
         "{ev:?}"
     );
     assert_eq!(claude_stdout(&out), "attempt 2 output\n");
+}
+
+// --- a credit login's spend limit that writes no block ----------------------
+
+/// The 30 November message: a spend limit that names the Fable limit, read
+/// on the fixture's clock as 49 days away. A limit on one model writes no
+/// block on the login.
+const FABLE: &str = "You\u{2019}ve hit your org\u{2019}s monthly spend limit \u{b7} 5 of 5 used \u{b7} your Fable limit resets Dec 6, 5pm (UTC). Switch to another model to continue.";
+/// A spend limit whose weekly reset is 67 days after the fixture's clock:
+/// beyond the 62 days a block may cover, so it writes no block.
+const SPEND_BEYOND_SPAN: &str = "You've hit your individual spend limit · run /usage-credits to ask your admin for a higher limit · your weekly limit resets Dec 24, 2pm (America/Los_Angeles)";
+
+/// A spend limit whose session window, stated in UTC with its date, reset
+/// two to three minutes before now on the real clock: a reset already
+/// reached, which the reader keeps for ten minutes, so it writes no block.
+fn spend_reset_already_reached() -> String {
+    let at = chrono::DateTime::from_timestamp(real_now() - 120, 0).expect("the real clock");
+    let when = at.format("%b %-d, %H:%M");
+    format!(
+        "You've hit your org's monthly spend limit · run /usage-credits to raise it, or visit claude.ai/admin-settings/usage · your session limit resets {when} (UTC)"
+    )
+}
+
+/// The rotate ledger under `profiles` holds no block on X: the step's limit
+/// wrote none.
+fn no_block_on_x(profiles: &Path) -> bool {
+    let ledger = profiles
+        .join(".auto-switch.d")
+        .join("rotate")
+        .join("ledger.json");
+    let raw = fs::read_to_string(&ledger).expect("the rotate ledger");
+    let l: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    l["overflow_blocked"].get("X").is_none()
+}
+
+/// Crusty's finding on #3634 (`credit-spend-wait-chosen-with-no-block`): a
+/// step under an inherited credit profile, with a running rotator that
+/// would lift a block, meets a spend limit that writes no block on X: the
+/// Fable limit, and a reset beyond the 62-day span. No block's end could end
+/// a wait for one, so the step takes the plan login's wait: a capacity wait
+/// with a deadline at the stated reset (held to 62 days), which a reading of
+/// room also ends. Here nothing reads room, so it runs to that reset on the
+/// virtual clock and the step retries under X. A login-change wait would
+/// have no deadline and nothing to end it, and the run would fail at the
+/// shared ceiling. Checked by the wait records and by the ledger.
+#[test]
+fn an_inherited_credit_profiles_spend_limit_that_writes_no_block_waits_to_its_reset() {
+    for message in [FABLE, SPEND_BEYOND_SPAN] {
+        let f = with_profiles();
+        x_is_a_credit_login(&f);
+        switch_on(&f);
+        write_cycle(&f.profiles, "Y", OLD_CYCLE);
+        let _rotator = rotator_running(&f);
+        let mut c = inherited_x_step(&f, message);
+        let out = f.run_watching(&mut c, |_| {});
+        assert!(out.status.success(), "{message}: {}", describe(&out));
+        assert_eq!(f.count("0"), 2, "{message}: the limit on X, then the retry");
+        for n in [1, 2] {
+            assert_eq!(f.call("0", n)["PROFILE"], "X", "{message}: call {n}");
+        }
+        let ev = events(&out);
+        assert_eq!(ev.len(), 4, "{message}: {ev:?}");
+        assert!(
+            ev[0].starts_with("waiting_for_capacity reason=reset_too_far harness=claude until=2"),
+            "a capacity wait with a deadline, not a login-change wait: {ev:?}"
+        );
+        assert!(
+            ev[1].starts_with("start reason=usage_limit wait=capacity harness=claude reset=2")
+                && ev[1].ends_with(" bound=reset+margin"),
+            "{ev:?}"
+        );
+        assert_eq!(ev[2], "end reason=reset reached", "{ev:?}");
+        assert_eq!(ev[3], "resume attempt=2", "{ev:?}");
+        assert!(no_block_on_x(&f.profiles), "{message}: no block on X");
+    }
+}
+
+/// The auto-switch readings with Y, the one plan login, at 100% of its
+/// session window and no reading of X, stamped `at`: X runs, and Y is no
+/// login to move to until a later reading shows room on it.
+fn y_is_full(profiles: &Path, at: i64) {
+    let reading = serde_json::json!({
+        "five_hour": {"used_percentage": 100.0, "resets_at": at + 3600},
+        "seven_day": {"used_percentage": 5.0, "resets_at": at + 86_400},
+        "observed_at": at,
+        "source": "statusline",
+    });
+    let body = serde_json::json!({"version": 1, "accounts": {"Y": reading}});
+    private_file(
+        &profiles.join(".auto-switch.d").join("usage.json"),
+        &body.to_string(),
+    );
+}
+
+/// The same finding, for a stated reset already reached. The step under the
+/// inherited credit profile X, with auto-switch on and a running rotator
+/// that would lift a block, meets the limit on X while Y, the one other
+/// login, reads full, so there is no login to move to. The limit writes no
+/// block. The step takes the plan login's wait, a capacity wait with no
+/// deadline (`passed_reset`), which a reading of room ends: a reading during
+/// the wait shows room on Y, the wait ends `login capacity`, and the step
+/// retries under Y. A login-change wait reads no room, so it would not have
+/// ended, and the run would fail at the shared ceiling. The clock is real,
+/// so only the reading can end the wait.
+#[test]
+fn an_inherited_credit_profiles_spend_limit_with_a_reset_already_reached_waits_for_room() {
+    let f = with_profiles();
+    x_is_a_credit_login(&f);
+    switch_on(&f);
+    write_cycle(&f.profiles, "Y", OLD_CYCLE);
+    y_is_full(&f.profiles, real_now());
+    let _rotator = rotator_running(&f);
+    let mut c = inherited_x_step(&f, &spend_reset_already_reached());
+    c.env("AMPLIHACK_CLAUDE_AUTO_SWITCH", "1");
+    real_clock(&mut c);
+    let profiles = f.profiles.clone();
+    let out = run_during_wait(&f, &mut c, move || {
+        readings_with_room(&profiles, real_now());
+    });
+    assert!(out.status.success(), "{}", describe(&out));
+    assert_eq!(f.count("0"), 2, "{}", describe(&out));
+    assert_eq!(
+        f.call("0", 1)["PROFILE"],
+        "X",
+        "the inherited credit profile"
+    );
+    assert_eq!(f.call("0", 2)["PROFILE"], "Y", "the login with room");
+    let ev = events(&out);
+    assert_eq!(ev.len(), 4, "{ev:?}");
+    assert_eq!(
+        ev[0], "waiting_for_capacity reason=passed_reset harness=claude until=none",
+        "a capacity wait, not a login-change wait: {ev:?}"
+    );
+    assert!(
+        ev[1].starts_with("start reason=usage_limit wait=capacity harness=claude reset=")
+            && ev[1].ends_with(" until=none bound=none"),
+        "{ev:?}"
+    );
+    assert_eq!(ev[2..], ["end reason=login capacity", "resume attempt=2"]);
+    assert!(no_block_on_x(&f.profiles), "no block on X");
 }

@@ -134,7 +134,7 @@ pub(crate) fn x_is_live(f: &Fixture) {
 /// where the question is whether the step moves at all. The two uses share
 /// the body so that a reading shape the probe would reject could not leave
 /// the second sort passing on readings that move nothing.
-fn readings_with_room(profiles: &Path, at: i64) {
+pub(crate) fn readings_with_room(profiles: &Path, at: i64) {
     private_dirs(profiles);
     let reading = |pct: f64| {
         serde_json::json!({

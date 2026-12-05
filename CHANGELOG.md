@@ -33,7 +33,11 @@ Unreleased changes appear at the top under `[Unreleased]`.
   rotator never swaps that profile's folder. With no rotator running, it
   keeps the reset or capacity wait a plan login takes, even though its block
   stands. A block handed to a busy rotator counts from the moment it is
-  handed on.
+  handed on. A spend limit that writes no block on the credit login (one
+  naming a model, such as the Fable limit, or a stated reset already behind
+  the clock or more than 62 days away) takes the reset or capacity wait a
+  plan login takes, on `~/.claude` and under an inherited profile alike,
+  because no block's end could end a wait for it.
 - New rotate log line:
   `overflow: credit login <name> not entered this cycle; a call on it was declined`,
   with `answered with a spend limit` when the answer also wrote a block, or

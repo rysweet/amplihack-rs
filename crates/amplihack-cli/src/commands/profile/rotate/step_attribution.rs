@@ -8,7 +8,7 @@ use super::report;
 use crate::commands::profile::auto_switch::kit::exists;
 use crate::commands::profile::limit_wait::fingerprint::Source;
 use crate::commands::profile::name::ProfileName;
-use crate::commands::recipe::run::limit_patterns::LimitKind;
+use crate::commands::recipe::run::limit_patterns::{LimitKind, LimitModel};
 use std::path::Path;
 
 /// Issue #3277: the step cannot tell which login was in `~/.claude` when
@@ -38,6 +38,34 @@ pub fn refused_login(start_key: Option<&(Source, String)>) -> Result<ProfileName
 pub fn started_on_credit_login(root: &Path, login: &ProfileName) -> bool {
     let home = crate::commands::profile::usage_cmd::home_dir();
     super::credit::is_credit_login(root, home.as_deref(), login)
+}
+
+/// Issue #3627: whether a limit of `kind` met at `at`, stating `until` (or
+/// no reset) and naming `model` (or no model), is one a step writes a block
+/// for, read from the message alone by the rules the write itself applies.
+///
+/// A limit naming one model writes none (`note_model_limit`). Otherwise the
+/// reset resolves (`resolved_until`: a spend limit stating none takes the
+/// month's end) and must pass `bounded`: after `at`, so a stated reset
+/// already reached writes none, and within the span the loader accepts
+/// (`MAX_BLOCK_SECS`, 62 days), so a reset further away writes none. Only
+/// the distance from `at` to `until` counts, so the wait's clock gives the
+/// same answer the real clock gives the write.
+///
+/// It decides whether a credit login's spend limit earns the wait that a
+/// block on the login ends (`limit_wait::plan::credit_login_wait`): with no
+/// block, nothing would end that wait. It reads no file: what the ledger
+/// then does with the block (the lock, the cap, a failed save) is not asked,
+/// and a block this step has written is never read here.
+pub fn writes_block(
+    at: i64,
+    until: Option<i64>,
+    kind: LimitKind,
+    model: Option<LimitModel>,
+) -> bool {
+    model.is_none()
+        && super::resolved_until(until, at, kind)
+            .is_some_and(|until| super::bounded(at, until, kind).is_ok())
 }
 
 /// Issue #3277: reports a limit a `$HOME/.claude` step met when

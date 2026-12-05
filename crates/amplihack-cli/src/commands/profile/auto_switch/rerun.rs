@@ -44,7 +44,7 @@ use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate;
 use crate::commands::profile::store::ProfileStore;
 use crate::commands::profile::usage_cmd;
-use crate::commands::recipe::run::limit_patterns::{Harness, LimitKind};
+use crate::commands::recipe::run::limit_patterns::Harness;
 use anyhow::{Context, Result};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -899,29 +899,33 @@ fn attempts(
                 // Issue #3627: a step whose attempt started on a credit
                 // login takes the credit-login wait, in which a spend limit
                 // waits for the login to change, or for the block on it to
-                // stop standing, and not for the date in its message. The
-                // rotator swaps no directory but `$HOME/.claude`, so a step
-                // under an inherited profile takes that wait only while a
-                // rotator will make the calls that lift the block, read from
-                // the rotator's own state and not from the block this step
-                // has just written; with none, as on a host with no running
+                // stop standing, and not for the date in its message. There
+                // is such a wait only for a spend limit that writes that
+                // block (`lim.credit_wait`, decided from the message by the
+                // rules the write above applies): a limit naming a model, or
+                // a stated reset already reached or more than 62 days away,
+                // writes none, and nothing would end a wait for it, so the
+                // step keeps the plan-login wait. The rotator swaps no
+                // directory but `$HOME/.claude`, so a step under an
+                // inherited profile takes that wait only while a rotator
+                // will make the calls that lift the block, read from the
+                // rotator's own state and not from the block this step has
+                // just written; with none, as on a host with no running
                 // rotator, nothing could end the wait, and the step keeps
                 // the plan-login wait (`credit_wait_can_end`). A plan
                 // login's limit, and an attempt whose login cannot be told,
                 // keep the plan-login wait too.
                 credit_block = None;
-                if matches!(lim.block, Some((LimitKind::Spend, _)))
+                let mut wait = lim.wait;
+                if let Some(credit_wait) = lim.credit_wait
                     && let (Some(root), Some(Ok(login))) = (waiter.store_root(), &refused)
                     && rotate::step_block::started_on_credit_login(root, login)
                     && waiter.credit_wait_can_end()
                 {
                     credit_block = Some(login.clone());
+                    wait = credit_wait;
                 }
-                inherited_wait = Some(if credit_block.is_some() {
-                    lim.credit_wait
-                } else {
-                    lim.wait
-                });
+                inherited_wait = Some(wait);
             }
             if let Some(sw) = &switch {
                 let current = profile.as_ref().unwrap_or(&sw.inherited).clone();

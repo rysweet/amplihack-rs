@@ -2,8 +2,13 @@
 //! on that login makes.
 //!
 //! A step whose attempt started on a credit login and met a spend limit
-//! waits for the login to change (`plan::credit_login_wait`). Its limit
-//! writes a block on that login, and the rotator calls the login on each
+//! that writes a block on that login waits for the login to change
+//! (`plan::credit_login_wait`). The block is the reason it may: a spend
+//! limit that writes none (one naming a model, a stated reset already
+//! reached or more than 62 days away) never takes this wait, so no wait
+//! here can depend on a block that is never written. Whether the limit
+//! writes one is read from the message by the rules the write applies
+//! (`rotate::step_block::writes_block`). The rotator calls the login on each
 //! cycle while the block stands and lifts the block when a call is accepted
 //! (`rotate::spend_blocks::call_check`). When the rotator cannot move off
 //! the login, as on a host whose only logins are credit logins, the login
@@ -42,7 +47,10 @@
 //! the ledger already holds as many blocks as it may, also stops standing,
 //! and the retry meets the limit again if it still holds. Nothing here ends
 //! a wait that never read a standing block, and a ledger that is missing or
-//! cannot be read is no reading.
+//! cannot be read is no reading. A limit whose message writes no block never
+//! starts such a wait (above); what is left is a write the ledger itself
+//! refuses (it cannot be read or saved, or already holds its 256 blocks),
+//! which `rotate::step_block` reports on stderr and in the rotate log.
 //!
 //! Every time here is the real clock, which the ledger is written in; the
 //! wait's own clock may be a test's.

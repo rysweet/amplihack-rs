@@ -11,8 +11,9 @@
 //!
 //! Wired from `limit_wait/mod.rs` with `#[cfg(test)] mod tests_spend_reset;`.
 
+use super::super::rotate::ledger::MAX_BLOCK_SECS;
 use super::plan::{WaitFor, Waiting, credit_login_wait, wait_for_message};
-use crate::commands::recipe::run::limit_patterns::{self, Harness, LimitKind};
+use crate::commands::recipe::run::limit_patterns::{self, Harness, LimitKind, LimitModel};
 
 /// 2026-10-18 08:00:00 -07:00.
 const NOW: i64 = 1_792_335_600;
@@ -170,36 +171,97 @@ fn issue_2911_no_shape_of_spend_limit_ends_the_step() {
 
 /// The login-change wait a credit login's spend limit earns, with no
 /// deadline: the message's reset plays no part in it.
-fn login_change() -> WaitFor {
-    WaitFor::LoginChange {
+fn login_change() -> Option<WaitFor> {
+    Some(WaitFor::LoginChange {
         harness: Harness::Claude,
-    }
+    })
 }
 
-/// Every spend limit met on a credit login waits for the login to change,
-/// whatever reset its message states: two days ahead, within five hours,
-/// already behind the clock, or none. No step waits for the date in the
-/// message, and no reading of room ends the wait.
+/// The 30 November message (`rotate/tests_issue_3537.rs`): a spend limit
+/// that names the Fable limit, read at [`NOW`] as 49 days away.
+const FABLE: &str = "You\u{2019}ve hit your org\u{2019}s monthly spend limit \u{b7} 5 of 5 used \u{b7} your Fable limit resets Dec 6, 5pm (UTC). Switch to another model to continue.";
+/// A spend limit whose weekly reset, read at [`NOW`], is 67 days away:
+/// beyond the 62 days a block may cover.
+const SPEND_BEYOND_SPAN: &str = "You've hit your individual spend limit · run /usage-credits to raise it, or visit claude.ai/admin-settings/usage · your weekly limit resets Dec 24, 2pm (America/Los_Angeles)";
+
+/// Every spend limit met on a credit login that writes a block there waits
+/// for the login to change, whatever reset its message states: six days
+/// ahead, within five hours, ten hours ahead, or none. No step waits for the
+/// date in the message, and no reading of room ends the wait.
 #[test]
-fn issue_3627_a_credit_logins_spend_limit_waits_for_the_login_to_change_whatever_its_reset() {
-    for text in [SPEND_WEEKLY, SPEND_FIVE_HOUR, SPEND_NO_RESET] {
+fn issue_3627_a_credit_logins_spend_limit_that_writes_a_block_waits_for_the_login_to_change() {
+    for text in [SPEND_WEEKLY, SPEND_SESSION, SPEND_FIVE_HOUR, SPEND_NO_RESET] {
         assert_eq!(
-            credit_login_wait(Some(message(text)), NOW),
+            credit_login_wait(Some(message(text)), None, NOW),
             login_change(),
             "{text}"
         );
     }
-    let m = message(SPEND_SESSION);
-    let late = m.reset.expect("a stated session reset") + 60;
+}
+
+/// Crusty's finding on #3634 (`credit-spend-wait-chosen-with-no-block`): a
+/// spend limit that writes no block on the credit login has no block whose
+/// end could end a login-change wait, so it takes no credit wait (`None`),
+/// and the step takes the plan login's wait: one that its reset or a
+/// reading of room ends. The three cases the writer refuses: a limit naming
+/// a model, a stated reset already reached, and one beyond 62 days.
+#[test]
+fn issue_3627_a_credit_logins_spend_limit_that_writes_no_block_takes_the_plan_login_wait() {
+    // The Fable limit: the message names the model, and it is that alone
+    // that decides, since the same message naming no model writes a block.
+    let fable = message(FABLE);
+    assert!(fable.spend());
     assert_eq!(
-        credit_login_wait(Some(message_at(SPEND_SESSION, late)), late),
-        login_change(),
-        "a reset already behind the clock"
+        limit_patterns::limit_model(FABLE.as_bytes(), b""),
+        Some(LimitModel::Fable)
     );
     assert_eq!(
-        credit_login_wait(Some(m), NOW),
-        login_change(),
-        "a near reset"
+        credit_login_wait(Some(fable), Some(LimitModel::Fable), NOW),
+        None
+    );
+    assert_eq!(credit_login_wait(Some(fable), None, NOW), login_change());
+    assert_eq!(
+        wait_for_message(Some(fable), NOW),
+        WaitFor::Capacity {
+            harness: Harness::Claude,
+            reset: fable.reset,
+            why: Waiting::ResetTooFar,
+        },
+        "a capacity wait that ends at the Fable reset, or on room"
+    );
+
+    // A stated reset already reached: the reader keeps one up to ten minutes
+    // behind the clock.
+    let m = message(SPEND_SESSION);
+    let late = m.reset.expect("a stated session reset") + 60;
+    let passed = message_at(SPEND_SESSION, late);
+    assert!(passed.reset.is_some_and(|r| r < late), "{passed:?}");
+    assert_eq!(credit_login_wait(Some(passed), None, late), None);
+    assert_eq!(
+        wait_for_message(Some(passed), late),
+        WaitFor::Capacity {
+            harness: Harness::Claude,
+            reset: passed.reset,
+            why: Waiting::PassedReset,
+        },
+        "a capacity wait that a reading of room ends"
+    );
+
+    // A stated reset beyond the span a block may cover.
+    let far = message(SPEND_BEYOND_SPAN);
+    assert!(
+        far.reset.is_some_and(|r| r > NOW + MAX_BLOCK_SECS),
+        "{far:?}"
+    );
+    assert_eq!(credit_login_wait(Some(far), None, NOW), None);
+    assert_eq!(
+        wait_for_message(Some(far), NOW),
+        WaitFor::Capacity {
+            harness: Harness::Claude,
+            reset: Some(NOW + MAX_BLOCK_SECS),
+            why: Waiting::ResetTooFar,
+        },
+        "a capacity wait held to the 62-day span, that room also ends"
     );
 }
 
@@ -217,8 +279,8 @@ fn issue_3627_a_plan_logins_spend_limit_keeps_its_capacity_wait() {
     ));
 }
 
-/// A limit that is not a spend limit is routed the same on a credit login as
-/// on a plan login.
+/// A limit that is not a spend limit takes no credit wait: it is routed the
+/// same on a credit login as on a plan login.
 #[test]
 fn issue_3627_a_credit_logins_other_limits_are_routed_as_before() {
     for text in [
@@ -227,15 +289,7 @@ fn issue_3627_a_credit_logins_other_limits_are_routed_as_before() {
     ] {
         let m = limit_patterns::limit_message(text.as_bytes(), b"", NOW);
         assert!(m.is_some_and(|m| !m.spend()), "{text}");
-        assert_eq!(
-            credit_login_wait(m, NOW),
-            wait_for_message(m, NOW),
-            "{text}"
-        );
+        assert_eq!(credit_login_wait(m, None, NOW), None, "{text}");
     }
-    assert_eq!(
-        credit_login_wait(None, NOW),
-        wait_for_message(None, NOW),
-        "no limit message"
-    );
+    assert_eq!(credit_login_wait(None, None, NOW), None, "no limit message");
 }
