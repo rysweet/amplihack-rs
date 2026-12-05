@@ -64,6 +64,14 @@ prints no line. That re-stage runs before the command that triggered it, with
 that command's output streams, so a global npm install there would hold the
 command for up to 300 seconds and give npm the command's pipes.
 
+Issue #3637 recorded that delay: a first `harness-wait` that ran the npm
+install armed only after 302 seconds. The skip is justified by that delay and
+by the cost of a global install on the startup path. The same issue also
+recorded `harness-wait` test runs that exited with status 101 before arming.
+Nothing shows that the npm install caused those, and their cause is not
+established; the test fixture now prints the child's stderr when it ends
+early, so that a recurrence reports it.
+
 Startup self-heal and the launch bootstrap therefore never provision `mmdc`.
 Two commands provision it:
 

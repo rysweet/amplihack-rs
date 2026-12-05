@@ -106,7 +106,14 @@ pub(super) fn ensure_mermaid_cli(mode: InstallMode) -> Result<Outcome> {
 /// and stderr. `npm install -g` there could take up to
 /// [`NPM_INSTALL_TIMEOUT`] before the command did its own work, wrote to the
 /// host's one global npm prefix, and handed the caller's pipes to `npm` and
-/// every process it started. Only `amplihack install` and `amplihack update`
+/// every process it started.
+///
+/// What #3637 shows is the delay: a forced first `harness-wait` that took
+/// this path armed only after 302 s, which matches the slow failing runs.
+/// The skip rests on that and on the cost above. It is not shown to cause
+/// the exit 101 failures also recorded in #3637; their cause is not
+/// established, and the test fixture now prints the child's stderr tail so
+/// that the next such failure reports it. Only `amplihack install` and `amplihack update`
 /// provision the mermaid CLI; `update` does so through the
 /// `amplihack install --force-refresh` child it starts after a binary swap
 /// (`update::check::build_install_command`), which runs in explicit mode. A

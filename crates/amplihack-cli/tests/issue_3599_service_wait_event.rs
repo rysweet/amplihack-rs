@@ -246,7 +246,8 @@ const ROOM: usize = 16;
 /// and `npm` present, must stage the framework without running
 /// `npm install`, arm and end on a tool call. Before the fix the implicit
 /// re-stage that runs ahead of the wait ran `npm install -g` with the wait's
-/// own pipes.
+/// own pipes, which delayed arming by up to 300 s. That delay is the failure
+/// this assertion guards; it says nothing about the cause of exit 101.
 ///
 /// It also checks the fixture's drain against a full pipe. Stdout is a
 /// one-page pipe that is filled before the child starts until only
