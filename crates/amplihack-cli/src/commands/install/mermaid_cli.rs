@@ -141,8 +141,9 @@ pub(super) fn ensure_mermaid_cli_for(
 /// can take longer than the 500 ms the product allows (measured on macOS at
 /// 0.5 to 6.4 s while the suite runs, issue #2970). Such a test passes a
 /// limit no loaded host reaches, so its result depends on what the stubs
-/// answer and not on how soon. [`ensure_mermaid_cli`] is the only caller
-/// outside tests and always passes [`VERSION_PROBE_TIMEOUT`].
+/// answer and not on how soon. [`ensure_mermaid_cli_for`] is the only caller
+/// outside tests; it calls this for an explicit install, and
+/// [`ensure_mermaid_cli`] passes it [`VERSION_PROBE_TIMEOUT`].
 pub(super) fn ensure_mermaid_cli_with(
     configure: &dyn Fn(&mut Command),
     probe_limit: Duration,
