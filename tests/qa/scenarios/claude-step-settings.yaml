@@ -5,8 +5,8 @@ description: >
   AMPLIHACK_CLAUDE_STEP_SETTINGS unset the child is unchanged. With it set to
   1, Claude Code gets CLAUDE_CODE_PROMPT_CACHE_TTL and the two skill-listing
   keys, and a RustyClawd binary gets nothing. A value the launcher does not
-  accept stops the launch before the stub starts, and the error does not
-  repeat the value.
+  accept is named on stderr without the value and counts as unset, and the
+  launch goes on.
 version: "1.0"
 config:
   timeout: 600000
@@ -35,12 +35,12 @@ steps:
     action: execute_command
     target: bash tests/qa/claude-step-settings.sh other
     timeout: 120000
-  - name: an invalid switch value stops the launch
+  - name: an invalid switch value is reported and counts as off
     agent: cli-agent
     action: execute_command
     target: bash tests/qa/claude-step-settings.sh invalid-switch
     timeout: 120000
-  - name: an invalid lifetime stops the launch
+  - name: an invalid lifetime is reported and the launch goes on without it
     agent: cli-agent
     action: execute_command
     target: bash tests/qa/claude-step-settings.sh invalid-input

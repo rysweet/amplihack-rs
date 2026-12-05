@@ -1101,10 +1101,10 @@ for every program. With the switch on, a Claude Code launch acts on both
 settings. Any other program, including `claude` resolving to a RustyClawd
 binary, has both settings removed from its environment and receives nothing.
 
-Any other value stops a Claude Code launch before the child starts. The error
-names the variable and the accepted values, never the value given. For any
-other program such a value counts as off. Child sessions inherit the switch.
-No bundled recipe sets it.
+Any other value counts as off. A Claude Code launch reports it once on
+stderr, naming the variable and the accepted values but never the value
+given, and goes on. Child sessions inherit the switch. No bundled recipe sets
+it.
 
 ---
 
@@ -1113,9 +1113,11 @@ No bundled recipe sets it.
 `5m` or `1h`. With `AMPLIHACK_CLAUDE_STEP_SETTINGS=1` and Claude Code as the
 program, the launcher sets `CLAUDE_CODE_PROMPT_CACHE_TTL` to the value in the
 Claude Code child. An empty value counts as unset, and an inherited
-`CLAUDE_CODE_PROMPT_CACHE_TTL` is then left as it is. Any other value stops
-the launch before the child starts. The variable itself is removed from the
-child, so a nested launch acts only on a value set for it.
+`CLAUDE_CODE_PROMPT_CACHE_TTL` is then left as it is. Any other value is
+reported once on stderr, naming the variable but never the value, and also
+counts as unset. The launch goes on, and `AMPLIHACK_CLAUDE_SKILL_LISTING`
+still applies when its value is accepted. The variable itself is removed from
+the child, so a nested launch acts only on a value set for it.
 
 A recipe step sets it through the step `env` field. See
 [Step Fields](../recipes/README.md#step-fields).
@@ -1128,8 +1130,11 @@ A recipe step sets it through the step `env` field. See
 program, the launch passes its own scoped `--settings` file. It holds the
 hooks the launch would otherwise pass, if any, and two keys:
 `skillListingBudgetFraction` set to `0.0005` and `skillListingMaxDescChars`
-set to `120`. An empty value counts as unset. Any other value stops the
-launch before the child starts. The variable itself is removed from the child.
+set to `120`. An empty value counts as unset. Any other value is reported
+once on stderr, naming the variable but never the value, and also counts as
+unset. The launch goes on, and `AMPLIHACK_CLAUDE_PROMPT_CACHE_TTL` still
+applies when its value is accepted. The variable itself is removed from the
+child.
 
 The keys are not added when the caller passed `--settings`, when the LiteLLM
 proxy is in use, or when the file cannot be written. Each case writes one

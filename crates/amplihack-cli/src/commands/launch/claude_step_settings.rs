@@ -11,17 +11,20 @@
 //! no variable leaves it off. With the switch off the launcher reads neither
 //! variable and changes nothing, for every program.
 //!
-//! With the switch on, a Claude Code launch validates both variables and
-//! stops before the child starts when one holds a value it does not accept.
-//! Any other program, including `claude` resolving to a RustyClawd binary,
-//! has both variables removed from its environment and receives nothing.
-//! For a program other than Claude Code the switch counts as on only when it
-//! is exactly `1`, so a bad switch value never stops a Codex or Copilot step.
+//! A value the launcher does not accept never stops a launch: these settings
+//! change cost, not correctness. A Claude Code launch reports each such
+//! variable once on stderr, by name and never with its value, and treats it
+//! as unset. The other variable still applies when its value is accepted. A
+//! switch value that is not accepted counts as off.
+//!
+//! With the switch on, any other program, including `claude` resolving to a
+//! RustyClawd binary, has both variables removed from its environment and
+//! receives nothing. For those programs the switch is on only when it is
+//! exactly `1`, and nothing is reported.
 //!
 //! The parent environment is never changed. Every change is made on the
 //! child command, after the launch environment is applied.
 
-use anyhow::{Result, bail};
 use std::ffi::OsStr;
 use std::process::Command;
 
@@ -50,8 +53,17 @@ pub(super) struct StepSettings {
 
 impl StepSettings {
     /// Reads the switch and, when it is on, both inputs from this process.
-    pub(super) fn from_env(claude_code: bool) -> Result<Self> {
-        resolve(claude_code, &|name| std::env::var_os(name))
+    /// Each variable whose value is not accepted is reported once on stderr
+    /// through the launch notice route, and counts as unset.
+    pub(super) fn from_env(claude_code: bool) -> Self {
+        let (settings, rejected) = resolve(claude_code, &|name| std::env::var_os(name));
+        for (name, accepted) in rejected {
+            super::hook_settings::append_launch_notice(&format!(
+                "amplihack: {name} accepts {accepted}; the value given is not accepted, \
+                 so the launch goes on as if it were unset"
+            ));
+        }
+        settings
     }
 
     /// Whether the launch's `--settings` file should carry the skill-listing
@@ -82,73 +94,80 @@ pub(super) fn is_claude_code(binary_name: &str, executable: &std::path::Path) ->
     binary_name == "claude" && !super::contract_file::is_rustyclawd(binary_name, executable)
 }
 
-/// The decision, with the environment read through `var`.
+/// A variable whose value was not accepted, and the values it accepts.
+type Rejected = (&'static str, &'static str);
+
+/// The decision, with the environment read through `var`, and each variable
+/// whose value was not accepted.
 fn resolve(
     claude_code: bool,
     var: &dyn Fn(&str) -> Option<std::ffi::OsString>,
-) -> Result<StepSettings> {
-    let switch = var(SWITCH_ENV);
-    let on = if claude_code {
-        switch_on(switch.as_deref())?
-    } else {
-        switch.as_deref() == Some(OsStr::new("1"))
-    };
+) -> (StepSettings, Vec<Rejected>) {
+    let mut rejected = Vec::new();
+    let on = switch_on(var(SWITCH_ENV).as_deref()).unwrap_or_else(|| {
+        // Only a Claude Code launch reports it: the switch changes nothing
+        // for any other program.
+        if claude_code {
+            rejected.push((SWITCH_ENV, "1 (on), or 0 or empty (off)"));
+        }
+        false
+    });
     if !on {
-        return Ok(StepSettings::default());
+        return (StepSettings::default(), rejected);
     }
     if !claude_code {
-        return Ok(StepSettings {
+        let settings = StepSettings {
             active: true,
             ..StepSettings::default()
-        });
+        };
+        return (settings, rejected);
     }
     let prompt_cache_ttl = accepted(
         PROMPT_CACHE_TTL_ENV,
         var(PROMPT_CACHE_TTL_ENV).as_deref(),
-        &PROMPT_CACHE_TTLS,
-    )?;
+        (&PROMPT_CACHE_TTLS, "5m, 1h or an empty value"),
+        &mut rejected,
+    );
     let compact_skill_listing = accepted(
         SKILL_LISTING_ENV,
         var(SKILL_LISTING_ENV).as_deref(),
-        &[COMPACT],
-    )?
+        (&[COMPACT], "compact or an empty value"),
+        &mut rejected,
+    )
     .is_some();
-    Ok(StepSettings {
+    let settings = StepSettings {
         active: true,
         prompt_cache_ttl,
         compact_skill_listing,
-    })
-}
-
-/// `1` is on; `0`, an empty value or no variable is off. Anything else
-/// stops the launch. The value is never repeated in the error.
-fn switch_on(value: Option<&OsStr>) -> Result<bool> {
-    match value.map(OsStr::to_str) {
-        None => Ok(false),
-        Some(Some("1")) => Ok(true),
-        Some(Some("0" | "")) => Ok(false),
-        Some(_) => bail!("{SWITCH_ENV} must be 1 (on), or 0 or empty (off)"),
-    }
-}
-
-/// The accepted value `value` holds, `None` when it is unset or empty, or an
-/// error naming `name` and the accepted values, never the value given.
-fn accepted(
-    name: &str,
-    value: Option<&OsStr>,
-    allowed: &[&'static str],
-) -> Result<Option<&'static str>> {
-    let Some(value) = value.filter(|value| !value.is_empty()) else {
-        return Ok(None);
     };
-    match value
-        .to_str()
-        .and_then(|text| allowed.iter().find(|allowed| **allowed == text))
-    {
-        Some(found) => Ok(Some(found)),
-        None => bail!(
-            "{name} must be {} or empty when {SWITCH_ENV}=1",
-            allowed.join(" or ")
-        ),
+    (settings, rejected)
+}
+
+/// `Some(true)` for `1`; `Some(false)` for `0`, an empty value or no
+/// variable; `None` for any other value.
+fn switch_on(value: Option<&OsStr>) -> Option<bool> {
+    match value.map(OsStr::to_str) {
+        None | Some(Some("0" | "")) => Some(false),
+        Some(Some("1")) => Some(true),
+        Some(_) => None,
     }
+}
+
+/// The accepted value `value` holds, or `None` when it is unset, empty or
+/// not accepted. A value that is not accepted adds `name`, with `described`
+/// as the values it accepts, to `rejected`.
+fn accepted(
+    name: &'static str,
+    value: Option<&OsStr>,
+    (allowed, described): (&[&'static str], &'static str),
+    rejected: &mut Vec<Rejected>,
+) -> Option<&'static str> {
+    let value = value.filter(|value| !value.is_empty())?;
+    let found = value
+        .to_str()
+        .and_then(|text| allowed.iter().copied().find(|allowed| *allowed == text));
+    if found.is_none() {
+        rejected.push((name, described));
+    }
+    found
 }

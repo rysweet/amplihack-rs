@@ -12,9 +12,11 @@
 #   on              switch 1, both inputs set: Claude Code gets both settings
 #   other           switch 1, both inputs set, `claude` resolves to a
 #                   RustyClawd binary: the child gets nothing
-#   invalid-switch  a switch value that is not accepted: the launch stops
-#                   before the stub starts and does not repeat the value
-#   invalid-input   switch 1 and a lifetime that is not accepted: the same
+#   invalid-switch  a switch value that is not accepted: stderr names the
+#                   switch without the value, and the launch goes on as off
+#   invalid-input   switch 1 and a lifetime that is not accepted: stderr
+#                   names the lifetime variable without the value, and the
+#                   launch goes on without a lifetime but with the listing
 set -euo pipefail
 : "${AMPLIHACK_QA_BINARY:?set AMPLIHACK_QA_BINARY to the built candidate binary}"
 candidate=$(realpath "$AMPLIHACK_QA_BINARY")
@@ -79,16 +81,28 @@ child_has() { grep -q "^$1=" "$home/record/env"; }
 child_value() { sed -n "s/^$1=//p" "$home/record/env"; }
 keys_in_settings() { cat "$home"/record/settings-* 2>/dev/null | grep -c 'skillListing' || true; }
 
+reported() {
+    grep -q "$1" "$fixture/stderr" || fail "stderr does not name $1"
+    if grep -q "$2" "$fixture/stderr"; then fail "stderr repeats the value"; fi
+}
+
 case "$scenario" in
-    invalid-switch|invalid-input)
-        [ "$status" -ne 0 ] || fail "the launch exited 0"
-        [ ! -e "$home/record" ] || fail "the stub started"
-        name=AMPLIHACK_CLAUDE_STEP_SETTINGS value=$bad_switch
-        if [ "$scenario" = invalid-input ]; then
-            name=AMPLIHACK_CLAUDE_PROMPT_CACHE_TTL value=$bad_ttl
-        fi
-        grep -q "$name" "$fixture/stderr" || fail "the error does not name $name"
-        if grep -q "$value" "$fixture/stderr"; then fail "the error repeats the value"; fi
+    invalid-switch)
+        [ "$status" -eq 0 ] || fail "the launch exited $status"
+        reported AMPLIHACK_CLAUDE_STEP_SETTINGS "$bad_switch"
+        [ "$(child_value AMPLIHACK_CLAUDE_PROMPT_CACHE_TTL)" = 1h ] || fail "the lifetime input changed"
+        [ "$(child_value AMPLIHACK_CLAUDE_SKILL_LISTING)" = compact ] || fail "the listing input changed"
+        if child_has CLAUDE_CODE_PROMPT_CACHE_TTL; then fail "the child got a lifetime"; fi
+        [ "$(keys_in_settings)" -eq 0 ] || fail "a settings file has skill-listing keys"
+        ;;
+    invalid-input)
+        [ "$status" -eq 0 ] || fail "the launch exited $status"
+        reported AMPLIHACK_CLAUDE_PROMPT_CACHE_TTL "$bad_ttl"
+        if child_has CLAUDE_CODE_PROMPT_CACHE_TTL; then fail "the child got a lifetime"; fi
+        if child_has AMPLIHACK_CLAUDE_PROMPT_CACHE_TTL; then fail "the lifetime input reached the child"; fi
+        if child_has AMPLIHACK_CLAUDE_SKILL_LISTING; then fail "the listing input reached the child"; fi
+        grep -q '"skillListingBudgetFraction": 0.0005' "$home"/record/settings-* \
+            || fail "no budget fraction key"
         ;;
     off)
         [ "$status" -eq 0 ] || fail "the launch exited $status"

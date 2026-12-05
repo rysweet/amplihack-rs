@@ -715,12 +715,12 @@ fn run_launch_core(
         // after preflight and narrows same-user races without claiming the
         // stronger guarantees of descriptor-based execution.
         let extra_hooks = hook_settings::ExtraHooks::from_env(guidance_step_id.as_deref())?;
-        // Issues #3641 and #3643: read and checked before the hooks file is
-        // prepared. A value Claude Code would not accept stops the launch
-        // here, before the child starts.
+        // Issues #3641 and #3643: read before the hooks file is prepared. A
+        // value the launcher does not accept is reported here and counts as
+        // unset; the launch goes on.
         let step_settings = claude_step_settings::StepSettings::from_env(
             claude_step_settings::is_claude_code(&binary.name, &binary.path),
-        )?;
+        );
         // Claude in safe mode runs no custom hooks: the extra hooks are not
         // applied and the step is named once below, like a Codex step.
         let extras_omitted =

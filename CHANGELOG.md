@@ -18,6 +18,9 @@ Unreleased changes appear at the top under `[Unreleased]`.
 - The operator switch `AMPLIHACK_CLAUDE_STEP_SETTINGS` decides whether the
   launcher acts on either setting. It is off by default. With it off, a
   launch is unchanged.
+- A value the launcher does not accept, for the switch or either setting,
+  never stops a launch. A Claude Code launch names the variable once on
+  stderr, without the value, and treats it as unset.
 - The bundled autodrive recipes mark the steps the two issues name with a
   step `env` field. The marks take effect only once the recipe runner pin
   includes the step `env` field and the switch is `1`. Until then the runner

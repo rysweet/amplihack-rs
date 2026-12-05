@@ -5,12 +5,15 @@
 //! Each test runs the real launch path against a stub `claude` that records
 //! its argv, its environment and the contents of every `--settings` file
 //! while it runs (the launch's scoped file is removed when the launch ends).
+//! The launcher's stderr notices are read from the relay file a foreground
+//! recipe run prints to stderr.
 
 use super::claude_step_settings::{
     CLAUDE_PROMPT_CACHE_TTL_ENV, PROMPT_CACHE_TTL_ENV, SKILL_LISTING_ENV, SWITCH_ENV,
 };
 use super::hook_settings::{SKILL_LISTING_BUDGET_FRACTION_KEY, SKILL_LISTING_MAX_DESC_CHARS_KEY};
 use super::*;
+use crate::commands::profile::limit_wait::{RECIPE_LOG_ENV, RECIPE_LOG_RELAY_ENV};
 use amplihack_utils::root_sandbox::SkipPermissionsEnv;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -51,6 +54,8 @@ struct Record {
     argv: Vec<String>,
     env: BTreeMap<String, String>,
     settings: Vec<Value>,
+    /// The launcher's stderr notices for this launch.
+    notices: String,
 }
 
 impl Record {
@@ -78,7 +83,8 @@ impl Record {
 
 /// A sealed launch: `HOME`, the amplihack home and the cwd are a temp dir,
 /// `claude` is the stub, a stub `amplihack-hooks` gives the launch a hooks
-/// target, and every variable that would change the outcome is unset.
+/// target, launch notices go to a relay file in the temp dir, and every
+/// variable that would change the outcome is unset.
 struct StubLaunch {
     home: tempfile::TempDir,
     _env: crate::test_support::EnvGuard,
@@ -106,6 +112,7 @@ impl StubLaunch {
         let claude_text = claude.to_string_lossy().into_owned();
         let hooks_text = hooks.to_string_lossy().into_owned();
         let home_text = amplihack_home.to_string_lossy().into_owned();
+        let notices_text = home.path().join("notices").to_string_lossy().into_owned();
         let mut env = crate::test_support::EnvGuard::set([
             ("PATH", path.as_str()),
             ("AMPLIHACK_CLAUDE_BINARY_PATH", claude_text.as_str()),
@@ -113,6 +120,7 @@ impl StubLaunch {
             ("AMPLIHACK_HOME", home_text.as_str()),
             ("AMPLIHACK_SKIP_AUTO_INSTALL", "1"),
             ("AMPLIHACK_NONINTERACTIVE", "1"),
+            (RECIPE_LOG_RELAY_ENV, notices_text.as_str()),
         ]);
         for name in [
             SWITCH_ENV,
@@ -125,6 +133,7 @@ impl StubLaunch {
             "IS_SANDBOX",
             "AMPLIHACK_USE_DOCKER",
             "AMPLIHACK_PROMPT_DELIVERY",
+            RECIPE_LOG_ENV,
             amplihack_utils::litellm_proxy::ENDPOINT_ENV,
             amplihack_utils::litellm_proxy::API_KEY_ENV,
             amplihack_utils::litellm_proxy::MODEL_ENV,
@@ -183,10 +192,14 @@ impl StubLaunch {
             .map(|bytes| serde_json::from_slice(&bytes).expect("a settings file is JSON"))
             .collect();
         std::fs::remove_dir_all(&dir).unwrap();
+        let notices_file = self.home.path().join("notices");
+        let notices = std::fs::read_to_string(&notices_file).unwrap_or_default();
+        let _ = std::fs::remove_file(&notices_file);
         Record {
             argv,
             env,
             settings,
+            notices,
         }
     }
 }
@@ -197,7 +210,9 @@ fn lock() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Test 1: with the switch on, a Claude Code launch gets each value.
+/// Test 1: with the switch on, a Claude Code launch gets each accepted value.
+/// A value the launcher does not accept is reported by name and counts as
+/// unset, the child still starts, and the other variable still applies.
 #[test]
 fn switch_on_passes_both_settings_to_claude_code() {
     let _guard = lock();
@@ -233,10 +248,48 @@ fn switch_on_passes_both_settings_to_claude_code() {
                 .is_some_and(|hooks| !hooks.is_empty()),
             "{file}"
         );
+        assert!(!record.notices.contains(PROMPT_CACHE_TTL_ENV), "{ttl}");
+        assert!(!record.notices.contains(SKILL_LISTING_ENV), "{ttl}");
     }
+
+    let bad_ttl = launch.launch(&[
+        (SWITCH_ENV, "1"),
+        (PROMPT_CACHE_TTL_ENV, "10m"),
+        (SKILL_LISTING_ENV, "compact"),
+    ]);
+    assert!(!bad_ttl.env.contains_key(CLAUDE_PROMPT_CACHE_TTL_ENV));
+    assert!(!bad_ttl.env.contains_key(PROMPT_CACHE_TTL_ENV));
+    assert!(!bad_ttl.env.contains_key(SKILL_LISTING_ENV));
+    assert!(bad_ttl.has_skill_listing_key(), "{:?}", bad_ttl.settings);
+    assert!(
+        bad_ttl.notices.contains(PROMPT_CACHE_TTL_ENV),
+        "{}",
+        bad_ttl.notices
+    );
+
+    let bad_listing = launch.launch(&[
+        (SWITCH_ENV, "1"),
+        (PROMPT_CACHE_TTL_ENV, "1h"),
+        (SKILL_LISTING_ENV, "full"),
+    ]);
+    assert_eq!(
+        bad_listing
+            .env
+            .get(CLAUDE_PROMPT_CACHE_TTL_ENV)
+            .map(String::as_str),
+        Some("1h")
+    );
+    assert!(!bad_listing.env.contains_key(SKILL_LISTING_ENV));
+    assert!(!bad_listing.has_skill_listing_key());
+    assert!(
+        bad_listing.notices.contains(SKILL_LISTING_ENV),
+        "{}",
+        bad_listing.notices
+    );
 }
 
-/// Test 2: with the switch unset, the inputs change nothing.
+/// Test 2: with the switch unset, the inputs change nothing. A switch value
+/// the launcher does not accept is reported by name and counts as off.
 #[test]
 fn switch_off_leaves_the_launch_as_it_is() {
     let _guard = lock();
@@ -244,6 +297,11 @@ fn switch_off_leaves_the_launch_as_it_is() {
     let with_inputs =
         launch.launch(&[(PROMPT_CACHE_TTL_ENV, "1h"), (SKILL_LISTING_ENV, "compact")]);
     let without = launch.launch(&[]);
+    let bad_switch = launch.launch(&[
+        (SWITCH_ENV, "yes"),
+        (PROMPT_CACHE_TTL_ENV, "1h"),
+        (SKILL_LISTING_ENV, "compact"),
+    ]);
 
     assert_eq!(with_inputs.argv, without.argv);
     let inputs = [PROMPT_CACHE_TTL_ENV, SKILL_LISTING_ENV];
@@ -262,10 +320,22 @@ fn switch_off_leaves_the_launch_as_it_is() {
         with_inputs.env.get(SKILL_LISTING_ENV).map(String::as_str),
         Some("compact")
     );
-    for record in [&with_inputs, &without] {
+    for record in [&with_inputs, &without, &bad_switch] {
         assert!(!record.env.contains_key(CLAUDE_PROMPT_CACHE_TTL_ENV));
         assert!(!record.has_skill_listing_key());
     }
+
+    assert_eq!(bad_switch.argv, with_inputs.argv);
+    assert_eq!(
+        bad_switch.env_without(&[SWITCH_ENV]),
+        with_inputs.env_without(&[])
+    );
+    assert!(!with_inputs.notices.contains(SWITCH_ENV));
+    assert!(
+        bad_switch.notices.contains(SWITCH_ENV),
+        "{}",
+        bad_switch.notices
+    );
 }
 
 /// Test 3: `claude` resolving to a RustyClawd binary is another program. It
