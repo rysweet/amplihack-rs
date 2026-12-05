@@ -551,13 +551,23 @@ pub(super) fn swap_check_seeing(
     if !exhausted && !leaving_overflow {
         return Ok(()); // the account changed since the first check
     }
-    let pool = Pool {
+    let all = Pool {
         profiles,
         readings: &readings,
         threshold: cfg.threshold,
         exclude: &cfg.exclude,
         now,
     };
+    // Issue #3645: no login whose last probe failed on authentication, and
+    // a reading past the governor's age limit counts as none.
+    let targets = candidate::Targets::of(
+        &all,
+        &current,
+        &state.load_probe_failed(),
+        crate::commands::governor::max_reading_age_secs(),
+        overflow.gate.as_ref(),
+    );
+    let pool = targets.pool(&all);
     // A candidate's home slot must hold its login; when that slot is its own
     // directory, no running process may be using the directory. An API-key
     // profile is never swapped into a running session: its `.credentials.json`
@@ -669,9 +679,12 @@ pub(super) fn swap_check_seeing(
 /// ([`candidate::overflow_usable`] and steps 1 and 2 of
 /// `select_with_overflow`), on the same inputs ([`OverflowInputs`]), so the
 /// check does not pass on readings the selection then refuses, nor stop one
-/// it would act on. The overflow profile's own reading plays no part.
-/// Reads the ledger, `usage.json`, the spend blocks and the gate; no
-/// recovery, no `/proc` scan.
+/// it would act on. The overflow profile's own reading plays no part. A
+/// login whose last probe failed on authentication (`probe-failed.json`,
+/// issue #3645) is no way off, as the selection leaves it out; a damaged
+/// record leaves none out here, and the full check reports it.
+/// Reads the ledger, `usage.json`, `probe-failed.json`, the spend blocks and
+/// the gate; no recovery, no `/proc` scan.
 fn overflow_precheck(state: &State, owner: &ProfileName, cfg: &Config, now: i64) -> Option<bool> {
     // Nothing marked means no overflow account: skip reading every login.
     if cfg.overflow_order().is_empty() {
@@ -685,7 +698,13 @@ fn overflow_precheck(state: &State, owner: &ProfileName, cfg: &Config, now: i64)
         return None;
     }
     let readings = state.load_usage().accounts;
-    Some(overflow_may_move(&account, cfg, &overflow, &readings, now))
+    let failed = state
+        .try_load_probe_failed()
+        .map(|f| f.accounts)
+        .unwrap_or_default();
+    Some(overflow_may_move(
+        &account, cfg, &overflow, &readings, &failed, now,
+    ))
 }
 
 /// The decision of [`overflow_precheck`] for a session on overflow profile
@@ -695,16 +714,18 @@ pub(super) fn overflow_may_move(
     cfg: &Config,
     overflow: &OverflowInputs,
     readings: &std::collections::BTreeMap<String, usage::Reading>,
+    failed: &std::collections::BTreeMap<String, i64>,
     now: i64,
 ) -> bool {
     if !candidate::overflow_usable(account.as_str(), &overflow.blocked) {
         return true;
     }
+    let usable = |n: &ProfileName| !cfg.exclude.contains(n) && !failed.contains_key(n.as_str());
     // Issue #1700: from the API key, a usable credit profile is a way off.
     if overflow.platform.as_ref() == Some(account)
         && overflow.order.iter().any(|o| {
             Some(o) != overflow.platform.as_ref()
-                && !cfg.exclude.contains(o)
+                && usable(o)
                 && candidate::overflow_usable(o.as_str(), &overflow.blocked)
         })
     {
@@ -713,7 +734,7 @@ pub(super) fn overflow_may_move(
     readings
         .iter()
         .filter_map(|(name, r)| ProfileName::parse(name).ok().map(|n| (n, r)))
-        .filter(|(n, _)| overflow.pool().is_plan(n) && !cfg.exclude.contains(n))
+        .filter(|(n, _)| overflow.pool().is_plan(n) && usable(n))
         .any(|(_, r)| candidate::way_off(Some(r), overflow.gate.as_ref(), cfg.threshold, now))
 }
 

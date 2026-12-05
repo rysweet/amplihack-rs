@@ -426,6 +426,7 @@ mod overflow_precheck {
             &cfg(90),
             &inputs(&[]),
             &r,
+            &BTreeMap::new(),
             NOW
         ));
     }
@@ -438,6 +439,23 @@ mod overflow_precheck {
             &cfg(90),
             &inputs(&["cred"]),
             &r,
+            &BTreeMap::new(),
+            NOW
+        ));
+    }
+
+    /// Issue #3645: a plan login whose last probe failed on authentication
+    /// is no way off, as the selection leaves it out.
+    #[test]
+    fn a_plan_profile_whose_probe_failed_is_not_worth_the_full_check() {
+        let r = readings(reading(75.0, 10.0));
+        let failed = BTreeMap::from([("work".to_string(), NOW - 60)]);
+        assert!(!overflow_may_move(
+            &n("cred"),
+            &cfg(70),
+            &inputs(&[]),
+            &r,
+            &failed,
             NOW
         ));
     }
@@ -451,6 +469,7 @@ mod overflow_precheck {
             &cfg(70),
             &inputs(&[]),
             &r,
+            &BTreeMap::new(),
             NOW
         ));
     }

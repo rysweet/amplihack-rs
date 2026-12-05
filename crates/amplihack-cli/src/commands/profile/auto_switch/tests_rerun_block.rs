@@ -1,9 +1,9 @@
 //! Issue #2967: the retry after an earliest-reset wait: the note it prints,
 //! and the logins whose blocks may end that wait ([`reset_logins`]).
 
-use super::{NOTE_BLOCK_ENDED, Switch, reset_logins};
+use super::{NOTE_BLOCK_ENDED, NOTE_BLOCK_ENDED_FAILED, Switch, reset_logins};
 use crate::commands::profile::auto_switch::config::TOGGLE_ENV;
-use crate::commands::profile::auto_switch::state::{CREDS, HostEntry, State};
+use crate::commands::profile::auto_switch::state::{CREDS, HostEntry, ProbeFailedFile, State};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::store::ProfileStore;
 use crate::commands::recipe::run::limit_patterns::all_markers;
@@ -116,4 +116,28 @@ fn the_logins_an_earliest_reset_wait_reads() {
     // the logins the step never ran on are still read, and an overflow
     // profile it never ran on is not.
     assert_eq!(reset_logins(&sw, &["home".to_string()]), ["plain"]);
+
+    // Issue #3645: a login whose last probe failed on authentication is in
+    // neither set, whether the step ran on it or not.
+    let failed = ProbeFailedFile {
+        accounts: [("plain".to_string(), 0), ("ran".to_string(), 0)].into(),
+        ..ProbeFailedFile::default()
+    };
+    sw.state.save_probe_failed(&failed).unwrap();
+    assert!(reset_logins(&sw, &["home".to_string(), "ran".to_string()]).is_empty());
+}
+
+#[test]
+fn the_failed_probe_note_carries_no_usage_limit_marker() {
+    let line = format!("{NOTE_BLOCK_ENDED_FAILED} \"personal\" (auto-switch)");
+    let lowered = line.to_ascii_lowercase();
+    for marker in all_markers() {
+        assert!(!lowered.contains(marker), "{marker:?} in {line:?}");
+    }
+    assert_ne!(
+        classify_failure_text(&line).0,
+        FailureClass::UsageLimit,
+        "{line:?}"
+    );
+    assert_eq!(line.lines().count(), 1, "{line:?}");
 }

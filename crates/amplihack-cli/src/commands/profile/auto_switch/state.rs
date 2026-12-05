@@ -40,6 +40,9 @@ const VERSION: u32 = 1;
 pub const USAGE: &str = "usage.json";
 /// Readings taken in `~/.claude`; see [`State::try_load_home_usage`].
 pub const HOME_USAGE: &str = "home-usage.json";
+/// Issue #3645: the logins whose latest probe failed on authentication;
+/// see [`ProbeFailedFile`].
+pub const PROBE_FAILED: &str = "probe-failed.json";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -106,6 +109,23 @@ pub const PHASE_INCONSISTENT: &str = "inconsistent";
 pub struct UsageFile {
     pub version: u32,
     pub accounts: BTreeMap<String, Reading>,
+}
+
+/// Issue #3645: each login whose latest probe failed on authentication, with
+/// the time of that probe. The recorder of `profile usage` and the rotator
+/// (`record_taken`) adds a login when its probe finds no login it can use or
+/// the token server rejects its refresh grant, unless the login is lent to
+/// another directory, whose own directory then holds no login. A later probe
+/// that reads the login, a status-line reading of it, or a successful
+/// `profile login` removes it. Auto-switch chooses no login named here
+/// ([`super::candidate::Targets::of`], the block-ended retry and the takeover
+/// check). It is not a setting, and the file is apart from `usage.json` so
+/// that a build without it reads `usage.json` as before.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProbeFailedFile {
+    pub version: u32,
+    pub accounts: BTreeMap<String, i64>,
 }
 
 /// Paths under one profile root. `root` is canonical.
@@ -374,6 +394,70 @@ impl State {
 
     pub fn save_usage(&self, usage: &UsageFile) -> Result<(), ProfileError> {
         self.save_readings(USAGE, usage)
+    }
+
+    /// The logins whose latest probe failed on authentication (issue
+    /// #3645). A missing file is empty; a damaged one (bad JSON, unknown
+    /// version, or a key that is not a valid profile name) is an error that
+    /// names the file.
+    pub fn try_load_probe_failed(&self) -> Result<ProbeFailedFile, ProfileError> {
+        let Some(raw) = self.read_state(PROBE_FAILED)? else {
+            return Ok(ProbeFailedFile {
+                version: VERSION,
+                accounts: BTreeMap::new(),
+            });
+        };
+        let f: ProbeFailedFile = serde_json::from_slice(&raw)
+            .map_err(|e| invariant(format!("{DIR}/{PROBE_FAILED}: {}", parse_position(&e))))?;
+        if f.version != VERSION {
+            return Err(invariant(format!("{DIR}/{PROBE_FAILED}: unknown version")));
+        }
+        if f.accounts.keys().any(|k| ProfileName::parse(k).is_err()) {
+            return Err(invariant(format!(
+                "{DIR}/{PROBE_FAILED}: invalid profile name"
+            )));
+        }
+        Ok(f)
+    }
+
+    /// The logins of [`State::try_load_probe_failed`]. When the file is
+    /// damaged, a warning goes to stderr and no login is left out on its
+    /// account; the next recording rewrites the file.
+    pub fn load_probe_failed(&self) -> BTreeMap<String, i64> {
+        self.try_load_probe_failed()
+            .map(|f| f.accounts)
+            .unwrap_or_else(|e| {
+                eprintln!("auto-switch: warning: {e}; no login is left out for a failed probe");
+                BTreeMap::new()
+            })
+    }
+
+    /// Removes `account` from the record, when it is named there: a reading
+    /// of the login shows it works (issue #3645). A damaged file is left for
+    /// the next recording to rewrite. The caller holds the state lock.
+    pub fn clear_probe_failed(&self, account: &str) -> Result<(), ProfileError> {
+        let Ok(mut f) = self.try_load_probe_failed() else {
+            return Ok(());
+        };
+        if f.accounts.remove(account).is_some() {
+            self.save_probe_failed(&f)?;
+        }
+        Ok(())
+    }
+
+    /// Saves the record, or removes the file when it names no login.
+    pub fn save_probe_failed(&self, f: &ProbeFailedFile) -> Result<(), ProfileError> {
+        if f.accounts.is_empty() {
+            return match fs::remove_file(self.dir.join(PROBE_FAILED)) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(invariant(format!("{DIR}/{PROBE_FAILED}: {e}"))),
+            };
+        }
+        let mut f = f.clone();
+        f.version = VERSION;
+        let bytes = serde_json::to_vec_pretty(&f).map_err(|e| invariant(e.to_string()))?;
+        self.write_state(PROBE_FAILED, &bytes)
     }
 
     /// Saves the `~/.claude` readings; see [`State::try_load_home_usage`].

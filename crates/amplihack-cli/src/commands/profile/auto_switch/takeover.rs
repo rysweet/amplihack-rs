@@ -93,7 +93,8 @@ pub(super) fn could_take_over_at(
 }
 
 /// A stored profile on another account than `own` that the selection could
-/// choose once its readings allow: not excluded, no active spend block (issue
+/// choose once its readings allow: not excluded, no failed login probe (issue
+/// #3645, `probe-failed.json`), no active spend block (issue
 /// #3537: a step's block on a plan login that a later stored reading shows
 /// has room does not count, `step_block::standing_blocks`), a plan
 /// login or a usable overflow profile ([`OverflowPool::could_select`]), and
@@ -163,11 +164,20 @@ fn another_login_in(
         .map(|l| standing_blocks(store.root(), l, not_plan, fsx::now()))
         .unwrap_or_default();
     let pool = overflow.pool();
+    // Issue #3645: a login whose last probe failed on authentication is one
+    // the selection refuses, so it is no reason to start a wait. A damaged
+    // record leaves none out, as in the selection.
+    let failed = state
+        .try_load_probe_failed()
+        .inspect_err(|e| tracing::debug!(op = "takeover probe-failed", error = %e))
+        .map(|f| f.accounts)
+        .unwrap_or_default();
     let accounts: BTreeSet<&str> = names
         .iter()
         .filter_map(|n| ProfileName::parse(n).ok().map(|p| (n, p)))
         .filter(|(n, p)| {
             !blocked.contains_key(*n)
+                && !failed.contains_key(n.as_str())
                 && !cfg.exclude.iter().any(|e| e == p)
                 && pool.could_select(p)
                 && login_ready(&state, overflow, logins, p)
