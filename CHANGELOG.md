@@ -26,6 +26,32 @@ Unreleased changes appear at the top under `[Unreleased]`.
 
 ---
 
+## [Unreleased] Recipe runner pin moves to v0.8.1
+
+### Changed
+
+- The recipe runner pin (`claude-plugin/recipe-runner.rev`, `Cargo.toml`,
+  `Cargo.lock`) moves to v0.8.1, `bca20a3b1`
+  ([#3652](https://github.com/rysweet/amplihack-rs/issues/3652)). That runner
+  sets `AMPLIHACK_STEP_ID` on every agent launch, passes a step's `env`
+  entries to that step's agent alone, and checks `model:`, `effort:` and `env`
+  values when it reads a recipe.
+
+### Fixed
+
+- `code-atlas.yaml` parses under the pinned runner and its agents get a task
+  ([#3657](https://github.com/rysweet/amplihack-rs/issues/3657)). Every agent
+  step carries its instructions in `prompt:`, the only text the runner sends;
+  inputs are `context:` entries; and the first step is a bash check that stops
+  the run on an unsafe `codebase_path` or `output_dir` before any agent starts.
+  That check ends the run with exit 1, and no agent step reads the failure.
+  The `layers` and `diagram_formats` settings, which no step ever read, are
+  gone.
+- A test reads every agent step in `amplifier-bundle/recipes` and fails on one
+  with no `prompt`. The failure message contains the recipe and step.
+
+---
+
 ## [Unreleased] Goal turn text in the Claude system prompt
 
 ### Added
@@ -38,8 +64,8 @@ Unreleased changes appear at the top under `[Unreleased]`.
   and only with the operator switch `AMPLIHACK_CLAUDE_STEP_SETTINGS=1`, the
   switch of the Claude step settings below, which is off by default. Pull
   request, issue, review and guidance text stays in the user message. The
-  mark has an effect only with a recipe runner that passes a step's `env`
-  field to its agent child, which the pinned runner does not.
+  pinned runner passes a step's `env` field to its agent child from v0.8.1
+  (#3652).
 
 ---
 
@@ -127,9 +153,8 @@ Unreleased changes appear at the top under `[Unreleased]`.
   never stops a launch. A Claude Code launch names the variable once on
   stderr, without the value, and treats it as unset.
 - The bundled autodrive recipes mark the steps the two issues name with a
-  step `env` field. The marks take effect only once the recipe runner pin
-  includes the step `env` field and the switch is `1`. Until then the runner
-  reports the field as unknown.
+  step `env` field. The pinned runner passes the field on from v0.8.1
+  (#3652); the marks take effect when the switch is `1`.
 
 ---
 
