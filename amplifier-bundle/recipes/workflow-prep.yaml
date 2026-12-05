@@ -177,12 +177,10 @@ steps:
       Use glob and grep to explore the codebase. Avoid web searches.
     output: "codebase_analysis"
     parse_json: true
-  # step-02b's reply stays under codebase_analysis only until step-02b2. The two
-  # steps copy its fields to their keys in this order, as step-02b2 replaces it.
-  # A field that is missing, empty or not text falls back, with one line on
-  # stderr: final_requirements to clarified_requirements, or to the whole reply
-  # when that is empty, and codebase_analysis to the whole reply. Text that
-  # parses as JSON is printed in a fenced block, so the runner keeps a string.
+  # step-02b's reply stays under codebase_analysis until step-02b2 replaces it, so
+  # step-02b1 runs first. A field that is missing, empty or not text falls back,
+  # as each step's stderr line says. Text that parses as JSON is printed in a
+  # fenced block, so the runner keeps it as a string.
   - id: "step-02b1-copy-final-requirements"
     recovery: {"replay": "reuse"}
     type: "bash"
@@ -208,9 +206,7 @@ steps:
       . "$H/recipe_context_value.sh" || exit 1
       T=$(mktemp -d) || exit 1; trap 'rm -rf -- "$T"' EXIT
       write_context_value codebase_analysis "$T/r" || exit $?
-      if ! jq -e -j '.codebase_analysis | strings | select(length > 0)' "$T/r" > "$T/v" 2>/dev/null; then
-        cp -- "$T/r" "$T/v" || exit 1; echo "step-02b2: step-02b's reply has no codebase_analysis text, so codebase_analysis takes the whole reply" >&2
-      fi
+      jq -e -j '.codebase_analysis | strings | select(length > 0)' "$T/r" > "$T/v" 2>/dev/null || { cp -- "$T/r" "$T/v" || exit 1; echo "step-02b2: step-02b's reply has no codebase_analysis text, so codebase_analysis takes the whole reply" >&2; }
       if jq -e true "$T/v" >/dev/null 2>&1; then printf '```json\n'; cat -- "$T/v"; printf '\n```\n'; else cat -- "$T/v"; fi
     output: "codebase_analysis"
 
