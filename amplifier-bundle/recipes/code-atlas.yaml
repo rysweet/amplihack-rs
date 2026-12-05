@@ -543,8 +543,9 @@ steps:
     condition: "bug_hunt == 'true'"
     command: |
       set -euo pipefail
-      # validate-prerequisites' `codebase_dir`, exported by the runner.
-      cd -- "${RECIPE_VAR_prerequisites__codebase_dir:?validate-prerequisites did not record codebase_dir}"
+      # codebase_path is a declared context value; validate-prerequisites has
+      # already checked it from this same working directory (SEC-17).
+      cd -- "${RECIPE_VAR_codebase_path:?codebase_path is not set}"
       echo "Ensuring labels exist..."
       labels="$(gh label list --limit 1000 --json name -q '.[].name')"
       if ! printf '%s\n' "$labels" | grep -qx 'code-atlas-bughunt'; then
