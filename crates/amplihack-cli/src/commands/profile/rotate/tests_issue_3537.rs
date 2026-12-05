@@ -77,13 +77,23 @@ fn n(s: &str) -> ProfileName {
 fn a_weekly_or_credits_message_on_a_credit_login_writes_no_block() {
     let r = root();
     let at = now();
-    for kind in [LimitKind::Weekly, LimitKind::Credits, LimitKind::Spend] {
+    for kind in [LimitKind::Weekly, LimitKind::Credits] {
         note_limit_block(&r.rs.root, &n("credit"), at, Some(at + 4 * DAY), kind);
         assert_eq!(r.blocks().get("credit"), None, "{kind:?}");
     }
     // A message that states no reset gets the same one line.
     note_limit_block(&r.rs.root, &n("credit"), at, None, LimitKind::Weekly);
     assert!(r.blocks().is_empty());
+    // Issue #3627: a spend limit writes a block on a credit login that is
+    // not live, with its ALERT line.
+    note_limit_block(
+        &r.rs.root,
+        &n("credit"),
+        at,
+        Some(at + 4 * DAY),
+        LimitKind::Spend,
+    );
+    assert!(r.blocks().contains_key("credit"), "spend");
     let log = r.log();
     let lines = |kind| lines_with(&log, &msg::step_limit_on_credit_login(&n("credit"), kind)).len();
     assert_eq!(lines(LimitKind::Weekly), 2, "{log}");

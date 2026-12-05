@@ -10,10 +10,9 @@
 //! - A pin on a plan login never moves onto overflow, even when every plan
 //!   login is exhausted. Nothing is spent until the pin is released.
 //! - Moves the rotator makes itself (onto or off overflow) never write a pin.
-//! - The pin stops moves, not the spend-limit check: a held cycle on a
-//!   pinned overflow profile with no active block probes the live login
-//!   only, and a spend limit blocks it with one ALERT that names
-//!   `profile switch --none`. A pinned plan login is never probed.
+//! - Issue #3627: a held cycle probes no pinned credit login for its spend,
+//!   since a reading never blocks a credit login. A pinned plan login is
+//!   never probed either.
 //! - `profile switch` refuses an overflow profile with an active spend
 //!   block, as it refuses a skip reason: `.default` only, no pin.
 //!
@@ -159,8 +158,8 @@ fn a_pin_on_an_overflow_profile_holds_it_while_a_plan_login_has_capacity() {
     );
     assert_eq!(
         OFF_PROBED.load(Ordering::SeqCst),
-        2,
-        "each held cycle checked the pinned overflow profile's spend"
+        0,
+        "a pinned credit login is not probed for its spend (#3627)"
     );
     assert!(json(&e.rs.ledger)["overflow_blocked"]["spare"].is_null());
     assert!(json(&e.rs.ledger)["last_cycle"]["overflow"].is_null());
@@ -264,7 +263,9 @@ fn spent_probe(_: &Ctx, name: &ProfileName) -> Result<bool, ProfileError> {
 }
 
 #[test]
-fn a_pinned_overflow_profile_that_hits_its_spend_limit_is_blocked_with_one_alert() {
+fn a_pinned_credit_login_is_not_probed_for_its_spend_and_not_blocked() {
+    // Issue #3627: a reading never blocks a credit login, so a held cycle
+    // does not probe a pinned one. A step's limit answer blocks it.
     let e = env();
     mark_overflow(&e, "spare");
     switch_to(&e, "spare");
@@ -279,28 +280,17 @@ fn a_pinned_overflow_profile_that_hits_its_spend_limit_is_blocked_with_one_alert
         );
         assert_eq!(ino_at(&e.live()), held, "cycle {i} moved the login");
     }
-    assert_eq!(
-        SPENT_PROBED.load(Ordering::SeqCst),
-        1,
-        "probed until blocked, then not again while the block lasts"
-    );
+    assert_eq!(SPENT_PROBED.load(Ordering::SeqCst), 0, "never probed");
     let ledger = json(&e.rs.ledger);
-    assert_eq!(
-        ledger["overflow_blocked"]["spare"]["reason"], "spend_limit",
-        "{ledger}"
-    );
-    assert_eq!(ledger["last_cycle"]["outcome"], "switched", "{ledger}");
-    let log = log(&e);
-    assert_eq!(log.matches("hit its spend limit").count(), 1, "{log}");
-    assert!(
-        log.contains("ALERT: overflow profile spare hit its spend limit; blocked until ")
-            && log.contains("run `amplihack profile switch --none` to move off it"),
-        "{log}"
-    );
+    assert!(ledger["overflow_blocked"]["spare"].is_null(), "{ledger}");
     assert_eq!(pin::read(&e.rs), PinState::Pinned(n("spare")));
 
-    // Already live, pinned and now blocked: a second switch to it is refused
-    // and changes nothing beyond `.default`.
+    // Blocked by a step's spend-limit answer, a second switch to it is
+    // refused and changes nothing beyond `.default`.
+    let mut l = e.rs.load_ledger().unwrap().unwrap();
+    l.overflow_blocked
+        .insert("spare".into(), OverflowBlock::spend_limit(now() - 60));
+    e.rs.save_ledger(&l).unwrap();
     match switch_live(&e.store, &e.home, &n("spare"))
         .unwrap()
         .unwrap()

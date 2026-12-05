@@ -16,11 +16,8 @@
 //! block of any kind on a plan login once a later reading shows both
 //! windows below 100%.
 
-use super::decide::Probed;
 use super::ledger::{MAX_BLOCK_SECS, MAX_BLOCKS, OVERFLOW_TAGS, RotateLedger, SPEND_LIMIT};
-use crate::commands::profile::limit_wait::plan::window;
 use crate::commands::profile::name::ProfileName;
-use crate::commands::recipe::run::limit_patterns::LimitKind;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -30,6 +27,10 @@ pub(super) mod window_reset;
 /// Issue #3568: the accepted-call check on a blocked credit login.
 #[path = "call_check.rs"]
 pub(super) mod call_check;
+
+/// Issue #3627: the accepted-call check before a move to a credit login.
+#[path = "credit_entry.rs"]
+pub(super) mod credit_entry;
 
 /// A login not used from `at` until `until`, or until `profile overflow
 /// clear`: an overflow profile that reported the organisation's spend limit
@@ -232,56 +233,6 @@ pub fn prune_blocks(l: &mut RotateLedger, now: i64) {
     l.overflow_blocked.retain(|_, b| now < b.until);
     if l.platform_block.as_ref().is_some_and(|b| now >= b.until) {
         l.platform_block = None;
-    }
-}
-
-/// Why a cycle blocks an overflow profile, which sets when the block ends
-/// and what its ALERT says.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BlockCause {
-    /// Claude reported the organisation's spend limit: until [`spend_reset`].
-    SpendLimit,
-    /// Issue #3504: the live credit login's session window is full, so it
-    /// has met its individual spend limit: until the session resets.
-    SessionFull,
-}
-
-impl BlockCause {
-    /// Fixed text for the `--dry-run` line.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::SpendLimit => "spend limit",
-            Self::SessionFull => "session window full",
-        }
-    }
-}
-
-/// The block a cycle at `t` records on overflow profile `name`, and why.
-/// `live` is the live login with the probe the decision read for it, or
-/// `None` when the cycle kept no probe.
-///
-/// The overflow decision blocks the live login for a full session window
-/// only when its probe reports no spend limit (issue #3504), so that case is
-/// told apart here, from the same probe, with no new field on the verdict.
-/// Its block ends at the session window's stated reset, held to one session
-/// window from `t`, the bound `step_block` applies to a session block, or
-/// one session window from `t` when no reset is stated. The reason stays
-/// `spend_limit`, which every reader of the ledger, older ones included,
-/// already accepts. Every other block ends at the monthly [`spend_reset`].
-pub fn planned_block(
-    name: &ProfileName,
-    live: Option<(&ProfileName, &Probed)>,
-    t: i64,
-) -> (OverflowBlock, BlockCause) {
-    match live {
-        Some((n, p)) if n == name && !p.spend_limit => {
-            let bound = window(LimitKind::Session).map_or(t, |w| t.saturating_add(w));
-            let reset = p.windows.session.and_then(|w| w.resets_at);
-            let end = reset.map_or(bound, |r| r.min(bound));
-            let block = OverflowBlock::spend_limit_until(t, end);
-            (block, BlockCause::SessionFull)
-        }
-        _ => (OverflowBlock::spend_limit(t), BlockCause::SpendLimit),
     }
 }
 

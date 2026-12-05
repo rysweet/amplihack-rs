@@ -9,7 +9,9 @@
 //! own probe, and the accepted-call check (`spend_blocks::call_check`),
 //! decide whether it can serve. Issue #3568: a limit message on the live
 //! credit login does write a block ([`is_live`]), because then the login the
-//! rotator keeps live declines calls, and the cycle leaves it. An API-key
+//! rotator keeps live declines calls, and the cycle leaves it. Issue #3627: a
+//! spend-limit message writes a block on any credit login, live or not, because
+//! the probe cannot see a spend limit. An API-key
 //! profile keeps its block, even when `overflow=` marks it, because its
 //! probe reads 0%/0% and says nothing about its key.
 //!

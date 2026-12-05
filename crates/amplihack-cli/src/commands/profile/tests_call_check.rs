@@ -1,8 +1,10 @@
 //! Issue #3568: which run of the accepted-call check shows a call accepted
-//! (`usage_cmd::accepted`). The runs are written by the test; no `claude`
-//! starts. Each case asserts the boolean only.
+//! (`usage_cmd::accepted`). Issue #3627: which shows a spend limit, with
+//! the reset it states, and which got no answer from the login, with the
+//! cause. The runs are written by the test; no `claude` starts. Each case
+//! asserts the answer only.
 
-use super::{Attempt, Ended, ErrorReason, Raw, accepted};
+use super::{Attempt, CallAnswer, CallFault, Ended, ErrorReason, Raw, accepted};
 
 const NOW: i64 = 1_800_000_000;
 
@@ -40,30 +42,101 @@ fn run(ended: Ended, success: bool, stdout: &str, stderr: &str) -> Attempt {
 
 #[test]
 fn a_clean_answer_with_status_zero_is_accepted() {
-    assert!(accepted(&run(Ended::Exited, true, "ok\n", ""), NOW));
+    let got = accepted(&run(Ended::Exited, true, "ok\n", ""), NOW);
+    assert_eq!(got, CallAnswer::Accepted);
 }
 
 #[test]
-fn a_weekly_limit_message_is_not_accepted_whatever_the_status() {
+fn a_weekly_limit_message_is_declined_whatever_the_status() {
     let notice = "You've hit your weekly limit \u{b7} resets Dec 5, 11pm (UTC)\n";
     for success in [true, false] {
-        assert!(!accepted(&run(Ended::Exited, success, notice, ""), NOW));
-        assert!(!accepted(&run(Ended::Exited, success, "", notice), NOW));
+        let out = accepted(&run(Ended::Exited, success, notice, ""), NOW);
+        let err = accepted(&run(Ended::Exited, success, "", notice), NOW);
+        assert_eq!(out, CallAnswer::Declined);
+        assert_eq!(err, CallAnswer::Declined);
     }
 }
 
 #[test]
-fn a_failed_exit_an_empty_answer_or_an_unfinished_run_is_not_accepted() {
-    assert!(!accepted(&run(Ended::Exited, false, "ok\n", ""), NOW));
-    assert!(!accepted(&run(Ended::Exited, true, "  \n", ""), NOW));
-    assert!(!accepted(&run(Ended::Deadline, false, "ok\n", ""), NOW));
-    assert!(!accepted(&run(Ended::Cancelled, false, "ok\n", ""), NOW));
-    let start = Ended::Failed(ErrorReason::StartFailed);
-    assert!(!accepted(&run(start, false, "", ""), NOW));
+fn a_spend_limit_message_is_a_spend_limit_whatever_the_status() {
+    let notice =
+        "You've hit your org's monthly spend limit \u{b7} run /usage-credits to raise it\n";
+    for success in [true, false] {
+        for (stdout, stderr) in [(notice, ""), ("", notice)] {
+            let got = accepted(&run(Ended::Exited, success, stdout, stderr), NOW);
+            assert!(
+                matches!(got, CallAnswer::SpendLimit { .. }),
+                "success {success}: {got:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_spend_limit_message_after_the_deadline_is_no_answer() {
+    let notice =
+        "You've hit your org's monthly spend limit \u{b7} run /usage-credits to raise it\n";
+    let got = accepted(&run(Ended::Deadline, false, notice, ""), NOW);
+    assert_eq!(got, CallAnswer::Unanswered(CallFault::Deadline));
+}
+
+#[test]
+fn a_failed_exit_or_an_empty_answer_is_declined() {
+    let declined = |a: &Attempt| accepted(a, NOW) == CallAnswer::Declined;
+    assert!(declined(&run(Ended::Exited, false, "ok\n", "")));
+    assert!(declined(&run(Ended::Exited, true, "  \n", "")));
+}
+
+/// Issue #3627: a run that did not end on its own, or whose output was not
+/// read, is no answer from the login, and says why.
+#[test]
+fn an_unfinished_or_unread_run_is_no_answer_with_its_cause() {
+    let got = |ended: Ended| accepted(&run(ended, false, "ok\n", ""), NOW);
+    assert_eq!(
+        got(Ended::Deadline),
+        CallAnswer::Unanswered(CallFault::Deadline)
+    );
+    assert_eq!(
+        got(Ended::Cancelled),
+        CallAnswer::Unanswered(CallFault::Cancelled)
+    );
+    for (reason, fault) in [
+        (ErrorReason::StartFailed, CallFault::StartFailed),
+        (ErrorReason::ReadFailed, CallFault::ReadFailed),
+        (ErrorReason::WaitFailed, CallFault::WaitFailed),
+        (ErrorReason::NoClaude, CallFault::NoClaude),
+        (ErrorReason::ProfileRefused, CallFault::ProfileRefused),
+    ] {
+        assert_eq!(
+            got(Ended::Failed(reason)),
+            CallAnswer::Unanswered(fault),
+            "{reason:?}"
+        );
+    }
     let none = Attempt {
         ended: Ended::Exited,
         output: None,
         success: true,
     };
-    assert!(!accepted(&none, NOW));
+    assert_eq!(
+        accepted(&none, NOW),
+        CallAnswer::Unanswered(CallFault::ReadFailed)
+    );
+}
+
+/// Each cause has its own words, so a line tells the causes apart. The test
+/// checks only that they differ, not what they say (issue #3627).
+#[test]
+fn each_cause_has_its_own_fixed_words() {
+    let all = [
+        CallFault::NoClaude,
+        CallFault::ProfileRefused,
+        CallFault::StartFailed,
+        CallFault::ReadFailed,
+        CallFault::WaitFailed,
+        CallFault::Deadline,
+        CallFault::Cancelled,
+    ];
+    let words: std::collections::BTreeSet<&str> = all.iter().map(|f| f.as_str()).collect();
+    assert_eq!(words.len(), all.len(), "{words:?}");
 }

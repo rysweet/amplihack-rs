@@ -68,6 +68,10 @@ pub struct Extra {
     /// Issue #3568: the credit logins whose call was accepted this cycle,
     /// with when (`spend_blocks::call_check::for_cycle`).
     pub accepted: BTreeMap<ProfileName, i64>,
+    /// Issue #3627: the credit logins whose call before a move to them was
+    /// not accepted this cycle (`credit_entry::check`). The decision counts
+    /// each as a login without room.
+    pub declined: BTreeSet<ProfileName>,
 }
 
 impl Extra {

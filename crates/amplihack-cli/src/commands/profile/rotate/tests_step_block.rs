@@ -54,11 +54,11 @@ use super::ledger::{
 use super::log::{msg, timestamp};
 use super::overflow::{OverflowInput, decide_overflow};
 use super::settings::Settings;
-use super::step_block::{handoff, note_limit_block};
+use super::step_block::{handoff, note_limit_block, writes_block};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::State;
 use crate::commands::profile::name::ProfileName;
-use crate::commands::recipe::run::limit_patterns::LimitKind;
+use crate::commands::recipe::run::limit_patterns::{LimitKind, LimitModel};
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -276,6 +276,39 @@ fn a_reset_exactly_at_the_cap_is_accepted() {
     let r = root();
     note_spend_block(&r.path, &n("login-bf"), NOW, NOW + MAX_BLOCK_SECS);
     assert_eq!(loaded(&r).overflow_blocked.len(), 1);
+}
+
+/// Issue #3627: `writes_block`, which decides from a spend-limit message
+/// alone whether a credit login's wait may be one a block ends, gives the
+/// answer the writer gives, for every reset the writer judges: a block is
+/// stored exactly when it says one is. A model's limit writes none through
+/// `note_model_limit` (`tests_issue_3537.rs`), and it says so for any reset.
+#[test]
+fn writes_block_answers_as_the_writer_stores() {
+    for until in [
+        None,
+        Some(i64::MIN),
+        Some(NOW - 1),
+        Some(NOW),
+        Some(NOW + 1),
+        Some(NOW + WEEK),
+        Some(NOW + MAX_BLOCK_SECS),
+        Some(NOW + MAX_BLOCK_SECS + 1),
+        Some(i64::MAX),
+    ] {
+        let r = root();
+        note_limit_block(&r.path, &n("login-bf"), NOW, until, LimitKind::Spend);
+        let stored = !loaded(&r).overflow_blocked.is_empty();
+        assert_eq!(
+            writes_block(NOW, until, LimitKind::Spend, None),
+            stored,
+            "{until:?}"
+        );
+        assert!(
+            !writes_block(NOW, until, LimitKind::Spend, Some(LimitModel::Fable)),
+            "{until:?}"
+        );
+    }
 }
 
 #[test]
