@@ -17,8 +17,8 @@ Unreleased changes appear at the top under `[Unreleased]`.
   and only with the operator switch `AMPLIHACK_CLAUDE_STEP_SETTINGS=1`, the
   switch of the Claude step settings below, which is off by default. Pull
   request, issue, review and guidance text stays in the user message. The
-  mark takes effect once the recipe runner pin passes a step's `env` field to
-  its agent child.
+  mark has an effect only with a recipe runner that passes a step's `env`
+  field to its agent child, which the pinned runner does not.
 
 ---
 

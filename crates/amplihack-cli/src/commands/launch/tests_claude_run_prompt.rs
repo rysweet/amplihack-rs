@@ -72,7 +72,7 @@ fn reading(head: &str) -> String {
     )
 }
 
-/// The goal loop's folder, holding the two files it writes.
+/// The goal loop's folder, with the two files it writes in it.
 fn loop_dir(goal: &str, task: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join(GOAL_FILE), goal).unwrap();
@@ -183,7 +183,7 @@ fn switch_on_moves_the_goal_and_task_and_keeps_untrusted_text_in_its_markers() {
     ] {
         assert!(
             !appended.contains(untrusted),
-            "the system prompt holds no {untrusted:?}"
+            "the system prompt contains no {untrusted:?}"
         );
     }
     assert_eq!(mode, 0o600);
@@ -283,6 +283,36 @@ fn an_unmarked_step_gets_nothing() {
         launch(&unmarked, "claude", &prompt, Some(CONTRACT)),
         Outcome::Unchanged
     ));
+    let path = dir.path().to_str().unwrap();
+    for mark in ["0", ""] {
+        let off = settings(&[(SWITCH_ENV, "1"), (MARK_ENV, mark), (DIR_ENV, path)]);
+        assert!(!off.marked && !off.mark_not_accepted, "mark {mark:?}");
+        assert!(matches!(
+            launch(&off, "claude", &prompt, Some(CONTRACT)),
+            Outcome::Unchanged
+        ));
+    }
+}
+
+#[test]
+fn a_mark_value_not_accepted_is_reported_and_moves_nothing() {
+    let dir = loop_dir(GOAL, TASK);
+    let path = dir.path().to_str().unwrap();
+    let prompt = turn_prompt(&reading("aaa111"));
+    for mark in ["true", " 1", "yes"] {
+        let other = settings(&[(SWITCH_ENV, "1"), (MARK_ENV, mark), (DIR_ENV, path)]);
+        assert!(!other.marked && other.mark_not_accepted, "mark {mark:?}");
+        // A Claude launch reports it and keeps the prompt as it is.
+        assert!(
+            matches!(plan(&other, "claude", Some(&prompt)), Plan::Kept(_)),
+            "mark {mark:?}"
+        );
+        // Another program gets nothing, and nothing is reported for it.
+        assert_eq!(plan(&other, "codex", Some(&prompt)), Plan::Unchanged);
+    }
+    // With the switch off the mark is not read at all.
+    let off = settings(&[(MARK_ENV, "true"), (DIR_ENV, path)]);
+    assert_eq!(off, Settings::default());
 }
 
 #[test]
@@ -330,7 +360,7 @@ fn a_symlinked_goal_file_is_not_read() {
 }
 
 #[test]
-fn the_bundled_decide_step_carries_the_mark() {
+fn the_bundled_decide_step_has_the_mark() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../amplifier-bundle/recipes/autodrive-goal-turn.yaml");
     let recipe: serde_yaml::Value =

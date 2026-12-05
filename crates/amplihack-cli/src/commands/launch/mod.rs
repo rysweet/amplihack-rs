@@ -475,26 +475,25 @@ fn run_launch_core(
     let run_prompt = claude_run_prompt::Settings::from_env();
     let mut prompt_on_stdin_read = false;
     let mut run_prompt_moved = None;
-    if run_prompt.wanted_for(tool) {
-        if rewritten.stdin_payload.is_none()
-            && passthrough_rewrite::claude_print_mode(&extra_args)
-            && passthrough_rewrite::claude_input_is_text(&extra_args)
-            && caller_stdin_may_hold_input()
-        {
-            rewritten.stdin_payload = Some(claude_run_prompt::read_stdin_prompt()?);
-            prompt_on_stdin_read = true;
+    if run_prompt.wanted_for(tool)
+        && rewritten.stdin_payload.is_none()
+        && passthrough_rewrite::claude_print_mode(&extra_args)
+        && passthrough_rewrite::claude_input_is_text(&extra_args)
+        && caller_stdin_may_hold_input()
+    {
+        rewritten.stdin_payload = Some(claude_run_prompt::read_stdin_prompt()?);
+        prompt_on_stdin_read = true;
+    }
+    match claude_run_prompt::plan(&run_prompt, tool, rewritten.stdin_payload.as_deref()) {
+        claude_run_prompt::Plan::Move(split) => {
+            let original = rewritten
+                .stdin_payload
+                .replace(split.user_message.clone())
+                .unwrap_or_default();
+            run_prompt_moved = Some(claude_run_prompt::Moved { original, split });
         }
-        match claude_run_prompt::plan(&run_prompt, tool, rewritten.stdin_payload.as_deref()) {
-            claude_run_prompt::Plan::Move(split) => {
-                let original = rewritten
-                    .stdin_payload
-                    .replace(split.user_message.clone())
-                    .unwrap_or_default();
-                run_prompt_moved = Some(claude_run_prompt::Moved { original, split });
-            }
-            claude_run_prompt::Plan::Kept(reason) => claude_run_prompt::notice(&reason),
-            claude_run_prompt::Plan::Unchanged => {}
-        }
+        claude_run_prompt::Plan::Kept(reason) => claude_run_prompt::notice(&reason),
+        claude_run_prompt::Plan::Unchanged => {}
     }
     // Issue #3162: a prompt that is already on the caller's stdin (the
     // runner's `claude -- … -p …` agent steps, Codex `exec … -`, Copilot
@@ -502,13 +501,24 @@ fn run_launch_core(
     // when there is guidance to place. `fstat` says only that stdin may hold
     // a prompt; the forwarder decides by reading it (see below).
     let stdin_may_hold_prompt = guidance.block().is_some() && caller_stdin_may_hold_input();
-    let guidance_route = guidance_route(
-        tool,
-        &guidance,
-        &rewritten,
-        &extra_args,
-        stdin_may_hold_prompt,
-    );
+    // Issue #3642: a prompt read whole from stdin with no text gets no block
+    // and is a `NoPromptOnStdin` drop, as a blank pipe is on the forwarder.
+    let stdin_prompt_blank = prompt_on_stdin_read
+        && rewritten
+            .stdin_payload
+            .as_deref()
+            .is_some_and(|p| p.bytes().all(|b| b.is_ascii_whitespace()));
+    let guidance_route = if stdin_prompt_blank && guidance.block().is_some() {
+        GuidanceRoute::Undeliverable(crate::run_guidance::DropReason::NoPromptOnStdin)
+    } else {
+        guidance_route(
+            tool,
+            &guidance,
+            &rewritten,
+            &extra_args,
+            stdin_may_hold_prompt,
+        )
+    };
     // What a drop record names: never argv text (issue #3162).
     let guidance_label = step_label(tool, &extra_args);
     // Issue #3435: inside a recipe run, every agent launch is a new step,
@@ -686,7 +696,7 @@ fn run_launch_core(
     } else {
         None
     };
-    // Issue #3642: the move holds only where the launch appends the contract
+    // Issue #3642: the move applies only where the launch appends the contract
     // (Claude Code, contract on, no caller append flag). There the file
     // passed is the contract followed by the run's text; anywhere else the
     // prompt goes back exactly as it arrived.
@@ -969,7 +979,7 @@ fn run_launch_core(
                 recorded_by_writer = true;
                 // Issue #3642: a prompt read whole from stdin takes the block
                 // as a forwarded one does, so a prompt that is not moved
-                // reaches the child with the same bytes as without the mark.
+                // gets to the child with the same bytes as without the mark.
                 let bytes = if prompt_on_stdin_read {
                     [payload.as_bytes(), &guidance_tail].concat()
                 } else {

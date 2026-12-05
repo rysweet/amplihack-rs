@@ -21,7 +21,10 @@
 //! - `base`: no switch, no mark and no folder;
 //! - `off`: the mark and the folder set, the switch not set;
 //! - `on`: the switch, the mark and the folder set;
-//! - `no-task`: as `on`, with a folder that holds `GOAL` and no `TASK`.
+//! - `no-task`: as `on`, with a folder that has `GOAL` and no `TASK`.
+//!
+//! Two more launches send a prompt of white space only, as `base` and as
+//! `on`, and compare what the stand-in receives.
 //!
 //! The assertions compare bytes, file contents and positions. None compares
 //! the wording of a notice, and there is no timer or retry.
@@ -130,7 +133,7 @@ fn setup() -> Setup {
     }
 }
 
-/// The goal loop's folder, holding `GOAL` and, when given, `TASK`.
+/// The goal loop's folder, with `GOAL` and, when given, `TASK` in it.
 fn loop_dir(s: &Setup, name: &str, task: Option<&str>) -> PathBuf {
     let dir = s.f.root.join(name);
     private_dir(&dir);
@@ -205,6 +208,19 @@ fn assert_same(left: &[u8], right: &[u8], what: &str) {
     );
 }
 
+/// The arguments recorded by the stand-in, without the value after
+/// `--append-system-prompt-file`, which is a path of the launch's own.
+fn args_without_append_path(argv: &[u8]) -> Vec<&[u8]> {
+    let mut args: Vec<&[u8]> = argv.split(|b| *b == 0).collect();
+    if let Some(i) = args
+        .iter()
+        .position(|a| *a == b"--append-system-prompt-file".as_slice())
+    {
+        args.remove(i + 1);
+    }
+    args
+}
+
 fn at(haystack: &[u8], needle: &str) -> usize {
     find(haystack, needle).unwrap_or_else(|| {
         panic!(
@@ -247,7 +263,7 @@ fn a_marked_goal_turn_launch_moves_only_the_goal_and_task_and_otherwise_passes_t
     assert_same(&off.argv, &base.argv, "off and base arguments");
     assert_same(&off.append, &base.append, "off and base appended files");
 
-    // Switch on: stdin holds no goal or task text, and still holds the
+    // Switch on: stdin has no goal or task text, and still has the
     // reading, the previous record and the guidance block after them.
     for text in [GOAL.trim(), TASK.trim()] {
         assert_eq!(find(&moved.stdin, text), None, "{text:?} left stdin");
@@ -257,6 +273,27 @@ fn a_marked_goal_turn_launch_moves_only_the_goal_and_task_and_otherwise_passes_t
     assert!(at(&moved.stdin, PREVIOUS) < begin);
     assert!(at(&moved.stdin, GUIDANCE) > begin);
     assert!(moved.stdin.trim_ascii_end().ends_with(END.as_bytes()));
+    // Everything else in stdin is the bytes of the launch without the mark:
+    // all before the goal, all between the goal and the task, and all after
+    // the task, the guidance block included.
+    let goal_in_base = at(&base.stdin, GOAL.trim());
+    let goal_end = goal_in_base + GOAL.trim().len();
+    let task_in_base = at(&base.stdin, TASK.trim());
+    let task_end = task_in_base + TASK.trim().len();
+    assert!(moved.stdin.starts_with(&base.stdin[..goal_in_base]));
+    assert!(moved.stdin.ends_with(&base.stdin[task_end..]));
+    let between = &base.stdin[goal_end..task_in_base];
+    let middle = &moved.stdin[goal_in_base..moved.stdin.len() - (base.stdin.len() - task_end)];
+    assert!(
+        middle.windows(between.len()).any(|w| w == between),
+        "the text between the goal and the task is kept"
+    );
+    // The arguments are those of the launch without the mark, apart from the
+    // path of the appended file.
+    assert_eq!(
+        args_without_append_path(&moved.argv),
+        args_without_append_path(&base.argv)
+    );
     // The appended file: the contract a launch without the mark appends,
     // then the goal, then the task, and nothing from the reading, the
     // previous record or the guidance.
@@ -279,4 +316,23 @@ fn a_marked_goal_turn_launch_moves_only_the_goal_and_task_and_otherwise_passes_t
         &base.append,
         "no-task and base appended files",
     );
+
+    // A prompt of white space only: with the switch on, the stand-in
+    // receives the same stdin bytes and arguments as without the mark, and
+    // no guidance block follows the blank prompt.
+    let blank = "\n \n";
+    let blank_base = launch(&s, "blank-base", &[], blank);
+    let blank_on = launch(
+        &s,
+        "blank-on",
+        &[(SWITCH, on), (MARK, on), (DIR, &both)],
+        blank,
+    );
+    for l in [&blank_base, &blank_on] {
+        assert!(l.out.status.success(), "{}", show(&l.out));
+    }
+    assert_eq!(find(&blank_base.stdin, BEGIN), None);
+    assert_same(&blank_on.stdin, &blank_base.stdin, "blank stdin");
+    assert_same(&blank_on.argv, &blank_base.argv, "blank arguments");
+    assert_same(&blank_on.append, &blank_base.append, "blank appended files");
 }

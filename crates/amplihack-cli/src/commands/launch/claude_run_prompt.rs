@@ -1,7 +1,7 @@
 //! Issue #3642: a goal turn's run-constant text in the Claude system prompt.
 //!
 //! A goal turn is the `decide` agent step of `autodrive-goal-turn.yaml`. Its
-//! prompt holds the goal text and the operator's task text, which are the same
+//! prompt contains the goal text and the operator's task text, which are the same
 //! at every turn of one run, and the pull request reading, the previous turn's
 //! record and the operator guidance, which change. A fresh Claude session
 //! shares only its tools and its system prompt with the session before it
@@ -19,10 +19,10 @@
 //! | Variable | Set by | Value |
 //! |---|---|---|
 //! | [`SWITCH_ENV`] | the operator | `1` turns the feature on; anything else leaves it off |
-//! | [`MARK_ENV`] | the step's `env` field | `1` on the `decide` step |
-//! | [`DIR_ENV`] | the goal loop | its private folder, holding `GOAL` and `TASK` |
+//! | [`MARK_ENV`] | the step's `env` field | `1` on the `decide` step; `0` or empty is no mark |
+//! | [`DIR_ENV`] | the goal loop | its private folder, with `GOAL` and `TASK` in it |
 //!
-//! A step's `env` values are literal, so the mark cannot name a path. The goal
+//! A step's `env` values are literal, so the mark cannot contain a path. The goal
 //! loop exports [`DIR_ENV`] for each turn run, and the recipe runner keeps
 //! `AMPLIHACK_*` names in an agent child's environment.
 //!
@@ -33,8 +33,8 @@
 //! operator's task file. Text from pull requests, issues, reviews and guidance
 //! files never comes from those files, and stays in the user message inside
 //! its markers. Each moved text is removed from the user message only where it
-//! appears there exactly, in order, and is replaced by one line that says
-//! where it went. The system prompt never receives a byte of the user message
+//! appears there exactly, in order, and is replaced by one line that points
+//! to where it went. The system prompt never receives a byte of the user message
 //! that the goal loop did not write.
 //!
 //! # When nothing changes
@@ -45,9 +45,12 @@
 //! child, so a nested launch acts only on values set for it. A marked Claude
 //! launch that cannot move the text (a file is missing, the text is not found
 //! in the prompt, the caller passed its own `--append-system-prompt*`, or the
-//! contract is switched off) writes one notice that names [`MARK_ENV`] and
-//! the reason, and goes on with the prompt exactly as it arrived. No case
-//! stops the launch.
+//! contract is switched off) writes one notice with [`MARK_ENV`] and the
+//! reason, and goes on with the prompt exactly as it arrived. A mark value
+//! other than `1`, `0` or an empty value is reported the same way and counts
+//! as no mark. None of these cases stops the launch. A prompt on stdin that
+//! cannot be read to its end, or is not UTF-8, stops that one launch before
+//! the child starts ([`read_stdin_prompt`]).
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -61,8 +64,8 @@ use super::claude_step_settings::{self, SWITCH_ENV};
 /// The step mark: `1` asks for the run-constant text in the system prompt.
 pub(crate) const MARK_ENV: &str = "AMPLIHACK_CLAUDE_RUN_PROMPT";
 
-/// The goal loop's private folder, which holds [`GOAL_FILE`] and
-/// [`TASK_FILE`].
+/// The goal loop's private folder, with [`GOAL_FILE`] and [`TASK_FILE`] in
+/// it.
 pub(crate) const DIR_ENV: &str = "AMPLIHACK_RUN_PROMPT_DIR";
 
 /// amplihack's goal text for the run, copied by the goal loop.
@@ -89,6 +92,9 @@ pub(crate) struct Settings {
     pub(crate) switch_on: bool,
     /// [`MARK_ENV`] is exactly `1`. Read only with the switch on.
     pub(crate) marked: bool,
+    /// [`MARK_ENV`] has a value other than `1`, `0` or an empty value. Read
+    /// only with the switch on; such a value counts as no mark.
+    pub(crate) mark_not_accepted: bool,
     /// [`DIR_ENV`], when set and not empty. Read only with the switch on.
     pub(crate) dir: Option<PathBuf>,
 }
@@ -108,9 +114,12 @@ impl Settings {
         if !switch_on {
             return Self::default();
         }
+        let mark = lookup(MARK_ENV);
+        let marked = mark.as_deref().is_some_and(|v| v == "1");
         Self {
             switch_on,
-            marked: lookup(MARK_ENV).is_some_and(|v| v == "1"),
+            marked,
+            mark_not_accepted: !marked && mark.is_some_and(|v| !v.is_empty() && v != "0"),
             dir: lookup(DIR_ENV).filter(|v| !v.is_empty()).map(PathBuf::from),
         }
     }
@@ -142,8 +151,8 @@ pub(crate) struct RunText {
 }
 
 /// Read [`GOAL_FILE`] and [`TASK_FILE`] from `dir`. Each must be a regular
-/// file (a symbolic link is refused), at most [`MAX_FILE_BYTES`], in UTF-8.
-/// The error names the file and the reason, never its text.
+/// file (a symbolic link is not read), at most [`MAX_FILE_BYTES`], in UTF-8.
+/// The error gives the file and the reason, never its text.
 pub(crate) fn read_run_text(dir: &Path) -> Result<RunText, String> {
     if !dir.is_absolute() {
         return Err(format!("{DIR_ENV} is not an absolute path"));
@@ -225,8 +234,9 @@ fn appended_text(run: &RunText) -> String {
         "# This run's goal and task\n\n\
          The goal loop that started this session wrote the two texts below \
          once, when the run started. They are the same at every turn of the \
-         run. The user message holds this turn's reading, the previous \
-         turn's record and any guidance.\n",
+         run. The user message contains this turn's reading, the previous \
+         turn's record and any guidance. Guidance in the user message \
+         governs over the task text below, as the user message states.\n",
     );
     let goal = run.goal.trim();
     if !goal.is_empty() {
@@ -255,9 +265,13 @@ pub(crate) fn appended_file_text(contract: &str, appended: &str) -> String {
     text
 }
 
-/// One notice on stderr, naming the mark and the reason, never any text.
+/// One notice with the mark and the reason, never any text, through the
+/// launch notice route: the recipe log inside a recipe run, stderr outside
+/// one.
 pub(crate) fn notice(reason: &str) {
-    eprintln!("amplihack: {MARK_ENV}: the run's goal and task stay in the user message: {reason}");
+    super::hook_settings::append_launch_notice(&format!(
+        "amplihack: {MARK_ENV}: the run's goal and task stay in the user message: {reason}"
+    ));
 }
 
 /// The text moved for one launch, waiting for the resolved binary.
@@ -273,7 +287,7 @@ pub(crate) struct Moved {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Plan {
     /// Not wanted: the switch is off, the step is not marked or the tool is
-    /// not `claude`. Nothing is read.
+    /// not `claude`. Nothing is read and nothing is reported.
     Unchanged,
     /// Wanted and not possible; the prompt stays as it is.
     Kept(String),
@@ -284,6 +298,12 @@ pub(crate) enum Plan {
 /// Decide for one prompt. `prompt` is the launch's print prompt, when it
 /// has one in a form the launcher can change.
 pub(crate) fn plan(settings: &Settings, tool: &str, prompt: Option<&str>) -> Plan {
+    if settings.switch_on && settings.mark_not_accepted && tool == "claude" {
+        return Plan::Kept(
+            "the mark accepts 1 (on), or 0 or empty (off), and the value given is not accepted"
+                .to_string(),
+        );
+    }
     if !settings.wanted_for(tool) {
         return Plan::Unchanged;
     }
@@ -379,7 +399,7 @@ impl AppendFile {
 /// Once stdin is read it cannot be given back, so a read that fails or
 /// bytes that are not UTF-8 are an error that stops this launch before the
 /// child starts, rather than a prompt passed on cut short or changed. The
-/// error names the mark and the reason, never any text.
+/// error gives the mark and the reason, never any text.
 pub(crate) fn read_stdin_prompt() -> anyhow::Result<String> {
     let mut bytes = Vec::new();
     std::io::stdin()
