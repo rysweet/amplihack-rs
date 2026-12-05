@@ -105,8 +105,8 @@ fn resolve(
 ) -> (StepSettings, Vec<Rejected>) {
     let mut rejected = Vec::new();
     let on = switch_on(var(SWITCH_ENV).as_deref()).unwrap_or_else(|| {
-        // Only a Claude Code launch reports it: the switch changes nothing
-        // for any other program.
+        // Only a Claude Code launch reports it. Another program never gets
+        // either setting, so a bad switch value costs it nothing.
         if claude_code {
             rejected.push((SWITCH_ENV, "1 (on), or 0 or empty (off)"));
         }
