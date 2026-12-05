@@ -301,6 +301,8 @@ fn issue_3037_no_end_of_a_wait_closes_the_step_as_failed() {
             | End::LoginChanged
             | End::RotatorCapacity
             | End::OtherCapacity
+            | End::BlockLifted
+            | End::BlockEnded
             | End::SessionEnded
             | End::Signal(_) => e,
         }
@@ -310,6 +312,8 @@ fn issue_3037_no_end_of_a_wait_closes_the_step_as_failed() {
         End::LoginChanged,
         End::RotatorCapacity,
         End::OtherCapacity,
+        End::BlockLifted,
+        End::BlockEnded,
         End::SessionEnded,
         End::Signal(libc::SIGTERM),
     ] {

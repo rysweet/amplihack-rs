@@ -29,6 +29,7 @@ steps:
     type: "agent"
     agent: "amplihack:core:builder"
     model: "fast"
+    env: {AMPLIHACK_CLAUDE_PROMPT_CACHE_TTL: "5m", AMPLIHACK_CLAUDE_SKILL_LISTING: "compact"}
     working_dir: "{{repo_path}}"
     parse_json: false
     prompt: |

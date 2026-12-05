@@ -1,7 +1,7 @@
-//! Issue #3277: a step-written limit block is recorded against the login
-//! whose credentials were refused, the login in `~/.claude` when the attempt
-//! ended, and a wrong spend or credit block on a credit login ends once a
-//! later reading of that login shows room in both windows.
+//! Issues #3277 and #3627: a step-written limit block is recorded against
+//! the login the attempt started on, and a wrong credit block on a credit
+//! login ends once a later reading of that login shows room in both
+//! windows. A spend block on a credit login is not ended by a reading.
 //!
 //! The attribution tests call the pure `refused_login` and then the real
 //! step writer (`note_limit_block`, `note_unattributed`) on a private root.
@@ -29,7 +29,6 @@ use crate::commands::profile::rotate::step_block::{
 };
 use crate::commands::profile::rotate::tests_issue_1870::exh;
 use crate::commands::recipe::run::limit_patterns::LimitKind;
-use amplihack_utils::rotator_status::swap_record::{SwapReading, SwapRecord};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
@@ -50,24 +49,6 @@ fn n(s: &str) -> ProfileName {
 
 fn key(src: Source, s: &str) -> (Source, String) {
     (src, s.to_string())
-}
-
-fn swap(from: &str, to: &str, at: i64) -> SwapRecord {
-    SwapRecord {
-        from_org: None,
-        to_org: None,
-        affinity: None,
-        seq: 1,
-        live_login: to.into(),
-        from_login: from.into(),
-        swapped_at: at,
-        reading: SwapReading {
-            session: 10,
-            week: 10,
-            measured_at: at - 30,
-        },
-        overflow: None,
-    }
 }
 
 struct Root {
@@ -132,73 +113,32 @@ fn reading(session: (f64, i64), week: (f64, i64)) -> Probed {
     }
 }
 
-// --- Which login was refused ----------------------------------------------------------
+// --- Which login a limit was met on -------------------------------------------------
 
 #[test]
-fn a_swap_during_the_attempt_attributes_the_limit_to_the_login_swapped_in() {
-    // (a) The step started under A; the rotator swapped A to C two seconds
-    // before the attempt ended. The ledger's `live` may still lag the swap.
+fn the_limit_is_attributed_to_the_login_the_attempt_started_on() {
+    // Issue #3627: the attempt started under A. Whatever the rotator swapped
+    // in while it ran, the block is written for A.
     let start = key(Source::Cycle, "login-a");
-    for end in [key(Source::Cycle, "login-a"), key(Source::Cycle, "login-c")] {
-        let s = swap("login-a", "login-c", END - 2);
-        let got = refused_login(Some(&start), Some(&end), Some(&s), START, END);
-        assert_eq!(got, Ok(n("login-c")), "end key {end:?}");
-    }
-    // The step writes the block on C with C's stated reset; A has none.
+    assert_eq!(refused_login(Some(&start)), Ok(n("login-a")));
+    let swapped = key(Source::Swap, "login-a");
+    assert_eq!(refused_login(Some(&swapped)), Ok(n("login-a")));
+    // The step writes the block on A with its stated reset; C has none.
     let r = root();
     let until = END + 5 * HOUR;
-    note_limit_block(
-        &r.rs.root,
-        &n("login-c"),
-        END,
-        Some(until),
-        LimitKind::Spend,
-    );
+    let login = refused_login(Some(&start)).unwrap();
+    note_limit_block(&r.rs.root, &login, END, Some(until), LimitKind::Spend);
     let l = r.ledger();
-    assert_eq!(l.overflow_blocked["login-c"].until, until);
-    assert!(!l.overflow_blocked.contains_key("login-a"));
-    let log = r.log();
-    assert_eq!(lines_with(&log, "ALERT: login login-c").len(), 1, "{log}");
-    assert!(lines_with(&log, "login-a").is_empty(), "{log}");
+    assert_eq!(l.overflow_blocked["login-a"].until, until);
+    assert!(!l.overflow_blocked.contains_key("login-c"));
 }
 
 #[test]
-fn with_no_swap_during_the_attempt_the_login_read_at_the_end_is_refused() {
-    let a = key(Source::Cycle, "login-a");
-    let old = swap("login-z", "login-a", START - HOUR);
-    for s in [None, Some(&old)] {
-        assert_eq!(
-            refused_login(Some(&a), Some(&a), s, START, END),
-            Ok(n("login-a"))
-        );
-        // The ledger moved on with no record seen: the login read at the end.
-        let d = key(Source::Cycle, "login-d");
-        assert_eq!(
-            refused_login(Some(&a), Some(&d), s, START, END),
-            Ok(n("login-d"))
-        );
-    }
-}
-
-#[test]
-fn a_swap_too_close_to_the_refusal_or_keys_from_two_sources_write_nothing() {
-    // (a') A swap in the same second as the end, or the second before it.
-    let a = key(Source::Cycle, "login-a");
-    for at in [END, END - 1] {
-        let s = swap("login-a", "login-c", at);
-        assert!(refused_login(Some(&a), Some(&a), Some(&s), START, END).is_err());
-    }
-    // Keys from different files are answers to different questions.
-    let c = key(Source::Swap, "login-c");
-    assert!(refused_login(Some(&a), Some(&c), None, START, END).is_err());
-    // No key at all, or a name the profile rules reject.
-    assert!(refused_login(None, Some(&a), None, START, END).is_err());
-    assert!(refused_login(Some(&a), None, None, START, END).is_err());
+fn with_no_starting_login_or_a_rejected_name_nothing_is_written() {
+    assert!(refused_login(None).is_err());
     let bad = key(Source::Cycle, "../login-a");
-    assert!(refused_login(Some(&bad), Some(&bad), None, START, END).is_err());
-    let s = swap("login-a", "../x", END - 5);
-    assert!(refused_login(Some(&a), Some(&a), Some(&s), START, END).is_err());
-    // The step then writes no block and says why in the rotate log, once.
+    assert!(refused_login(Some(&bad)).is_err());
+    // The step then writes no block and reports why in the rotate log, once.
     let r = root();
     note_unattributed(&r.rs.root, &n("login-a"), END, LimitKind::Spend);
     assert!(r.ledger().overflow_blocked.is_empty());
@@ -216,13 +156,12 @@ fn an_unattributed_limit_on_a_host_with_no_rotator_says_nothing() {
 }
 
 #[test]
-fn a_block_handed_on_while_the_rotator_holds_the_lock_is_applied_to_the_refused_login() {
-    // (d) The step resolves C, then finds the lock held and hands the block
-    // on; the rotator applies it to C.
+fn a_block_handed_on_while_the_rotator_holds_the_lock_is_applied_to_the_starting_login() {
+    // The step resolves A, then finds the lock held and hands the block on;
+    // the rotator applies it to A.
     let r = root();
     let a = key(Source::Cycle, "login-a");
-    let s = swap("login-a", "login-c", END - 3);
-    let login = refused_login(Some(&a), Some(&a), Some(&s), START, END).unwrap();
+    let login = refused_login(Some(&a)).unwrap();
     let now = crate::commands::profile::auto_switch::kit::now();
     let state = State::new(&r.rs.root).unwrap();
     let held = state
@@ -235,8 +174,7 @@ fn a_block_handed_on_while_the_rotator_holds_the_lock_is_applied_to_the_refused_
     let mut out = Sink::new(None, false, true);
     handoff::apply_pending(&r.rs, now + 1, &mut out);
     let l = r.ledger();
-    assert!(l.overflow_blocked.contains_key("login-c"), "{l:?}");
-    assert!(!l.overflow_blocked.contains_key("login-a"), "{l:?}");
+    assert!(l.overflow_blocked.contains_key("login-a"), "{l:?}");
 }
 
 // --- A credit login's block that its own reading contradicts --------------------------
@@ -289,28 +227,35 @@ fn block_of(f: &Fleet, who: &str) -> Option<OverflowBlock> {
 }
 
 #[test]
-fn a_spend_block_on_a_credit_login_with_room_ends_and_the_login_is_a_target_at_once() {
+fn a_credit_block_on_a_credit_login_with_room_ends_and_the_login_is_a_target_at_once() {
     // (b) Every plan login is full; the one credit login carries a step's
-    // spend block although it has room in both windows.
+    // credit block although it has room in both windows. Issue #3627: a
+    // spend block in the same place stands, because the probe cannot see a
+    // spend limit.
     for (label, s) in BOTH {
         for kind in [LimitKind::Spend, LimitKind::Credits] {
+            let ends = kind == LimitKind::Credits;
             let f = fleet(&["credit", "other"], &[]);
             f.mark_overflow("credit");
             live_since(&f, met() - HOUR);
             step_block(&f, "credit", kind);
-            assert!(block_of(&f, "credit").is_some(), "{label}: written");
+            let before = block_of(&f, "credit");
+            assert!(before.is_some(), "{label}: written");
             let table = [("credit", credit_room()), ("other", plan_full(50.0))];
             let out = run(&f, s(), plan_full(44.0), &table, &[]);
             let log = f.log();
-            assert_eq!(
-                block_of(&f, "credit"),
-                None,
-                "{label} {kind:?}: pruned: {log}"
-            );
             let line = msg::block_contradicted(&name("credit"));
-            assert_eq!(lines_with(&log, &line).len(), 1, "{label} {kind:?}: {log}");
-            assert_eq!(out, CycleOutcome::Swapped, "{label} {kind:?}: {log}");
-            assert!(f.live_is("credit"), "{label} {kind:?}: a target now: {log}");
+            let lines = lines_with(&log, &line).len();
+            if ends {
+                assert_eq!(block_of(&f, "credit"), None, "{label}: pruned: {log}");
+                assert_eq!(lines, 1, "{label} {kind:?}: {log}");
+                assert_eq!(out, CycleOutcome::Swapped, "{label} {kind:?}: {log}");
+                assert!(f.live_is("credit"), "{label}: a target now: {log}");
+            } else {
+                assert_eq!(block_of(&f, "credit"), before, "{label}: stands: {log}");
+                assert_eq!(lines, 0, "{label} {kind:?}: {log}");
+                assert!(!f.live_is("credit"), "{label}: not a target: {log}");
+            }
         }
     }
 }
@@ -387,7 +332,7 @@ fn only_a_block_on_a_login_that_was_not_live_when_it_was_written_is_contradicted
             at: START,
             until: START + DAY,
             reason: "spend_limit".into(),
-            kind: Some("spend_limit".into()),
+            kind: Some("credit_limit".into()),
         };
         let mut blocks = std::collections::BTreeMap::from([("credit".to_string(), block)]);
         let credits = std::slice::from_ref(&credit);
@@ -409,7 +354,7 @@ fn only_a_block_on_a_login_that_was_not_live_when_it_was_written_is_contradicted
         at: START,
         until: START + DAY,
         reason: "spend_limit".into(),
-        kind: Some("spend_limit".into()),
+        kind: Some("credit_limit".into()),
     };
     let mut blocks = std::collections::BTreeMap::from([("credit".to_string(), block)]);
     let live = Some(("work", START - 1));
@@ -453,7 +398,7 @@ fn a_spend_block_on_the_live_refused_login_stands_until_its_end() {
 }
 
 #[test]
-fn only_a_later_reading_with_room_in_both_windows_contradicts_a_step_spend_block() {
+fn only_a_later_reading_with_room_in_both_windows_contradicts_a_step_credit_block() {
     let block = |kind: Option<&str>, reason: &str| OverflowBlock {
         at: START,
         until: START + DAY,
@@ -466,9 +411,15 @@ fn only_a_later_reading_with_room_in_both_windows_contradicts_a_step_spend_block
         observed_at: Some(observed_at),
         ..p
     };
-    let spend = Some("spend_limit");
+    let credit = Some("credit_limit");
     let cases: [(&str, Option<&str>, &str, Probed, bool); 9] = [
-        ("spend, room", spend, "spend_limit", room.clone(), true),
+        (
+            "spend, room",
+            Some("spend_limit"),
+            "spend_limit",
+            room.clone(),
+            false,
+        ),
         (
             "credit, room",
             Some("credit_limit"),
@@ -478,28 +429,28 @@ fn only_a_later_reading_with_room_in_both_windows_contradicts_a_step_spend_block
         ),
         (
             "read before the block",
-            spend,
+            credit,
             "spend_limit",
             at(room.clone(), START - 1),
             false,
         ),
         (
             "session full",
-            spend,
+            credit,
             "spend_limit",
             reading((100.0, START + HOUR), (41.0, START + DAY)),
             false,
         ),
         (
             "week full",
-            spend,
+            credit,
             "spend_limit",
             reading((0.0, START + HOUR), (100.0, START + DAY)),
             false,
         ),
         (
             "probe saw a spend limit",
-            spend,
+            credit,
             "spend_limit",
             Probed {
                 spend_limit: true,
@@ -509,7 +460,7 @@ fn only_a_later_reading_with_room_in_both_windows_contradicts_a_step_spend_block
         ),
         (
             "failed probe",
-            spend,
+            credit,
             "spend_limit",
             Probed::failed(),
             false,

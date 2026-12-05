@@ -230,6 +230,14 @@ impl<'a> Case<'a> {
         self
     }
 
+    /// Issue #3627: a block a declined call wrote on `name`, the only thing
+    /// that blocks a credit login.
+    fn spent(mut self, name: &str) -> Self {
+        let b = block(NOW - HOUR, NOW + 24 * HOUR);
+        self.blocks.insert(name.into(), b);
+        self
+    }
+
     /// `name` or `name:tier`, as in `.auto-switch`.
     fn run(&self) -> Verdict {
         let live_name = n(self.live_name);
@@ -1068,8 +1076,9 @@ fn a_spend_limit_on_the_live_overflow_moves_to_the_next_overflow() {
         .cand("cred2", exhausted(None, None))
         .cand("spare", exhausted(FAR, FAR))
         .overflow(&["cred", "cred2"])
+        .spent("cred")
         .run();
-    assert_eq!(v.new_blocks, vec![n("cred")]);
+    assert!(v.new_blocks.is_empty(), "{:?}", v.new_blocks);
     assert_eq!(v.decision, swap("cred2", Reason::OverflowIn));
     assert_eq!(v.tag, Some(Tag::In));
     // With no plan reset known, the next overflow profile is not started.
@@ -1077,8 +1086,9 @@ fn a_spend_limit_on_the_live_overflow_moves_to_the_next_overflow() {
         .cand("cred2", exhausted(None, None))
         .cand("spare", exhausted(None, None))
         .overflow(&["cred", "cred2"])
+        .spent("cred")
         .run();
-    assert_eq!(v.new_blocks, vec![n("cred")]);
+    assert!(v.new_blocks.is_empty(), "{:?}", v.new_blocks);
     assert_ne!(v.decision, swap("cred2", Reason::OverflowIn));
 }
 
@@ -1096,20 +1106,22 @@ fn a_full_session_window_is_left_for_a_plan_target_without_a_block() {
 }
 
 #[test]
-fn a_session_window_is_full_only_until_its_stated_reset() {
-    let case = |live| {
-        Case::new("cred", live)
+fn a_full_session_window_or_a_spend_reading_on_a_live_credit_login_blocks_nothing() {
+    // Issue #3627: neither reading is a limit on a credit login, before or
+    // after the session's stated reset.
+    for live in [
+        exhausted(FAR, FAR),
+        exhausted(Some(NOW), FAR),
+        spend_limited(),
+    ] {
+        let v = Case::new("cred", live)
             .cand("cred2", measured(10.0, 10.0, None, None))
             .cand("spare", exhausted(FAR, FAR))
             .overflow(&["cred", "cred2"])
-            .run()
-    };
-    let v = case(exhausted(FAR, FAR));
-    assert_eq!(v.new_blocks, vec![n("cred")]);
-    assert_eq!(v.decision, swap("cred2", Reason::OverflowIn));
-    let v = case(exhausted(Some(NOW), FAR));
-    assert!(v.new_blocks.is_empty(), "{:?}", v.new_blocks);
-    assert_eq!(v.decision, Decision::Stay);
+            .run();
+        assert!(v.new_blocks.is_empty(), "{:?}", v.new_blocks);
+        assert_eq!(v.decision, Decision::Stay);
+    }
 }
 
 #[test]
@@ -1118,8 +1130,9 @@ fn a_spend_limit_on_the_live_overflow_falls_back_to_the_best_plan_login() {
         .cand("spare", measured(95.0, 50.0, None, None))
         .cand("extra", measured(99.0, 50.0, None, None))
         .overflow(&["cred"])
+        .spent("cred")
         .run();
-    assert_eq!(v.new_blocks, vec![n("cred")]);
+    assert!(v.new_blocks.is_empty(), "{:?}", v.new_blocks);
     match &v.decision {
         Decision::Swap { to, .. } => assert_eq!(to.as_str(), "spare"),
         other => panic!("expected a swap to spare, got {other:?}"),
@@ -1132,31 +1145,31 @@ fn a_spend_limit_on_the_live_overflow_with_nowhere_to_go_alerts() {
     let v = Case::new("cred", spend_limited())
         .cand("spare", exhausted(None, None))
         .overflow(&["cred"])
+        .spent("cred")
         .run();
-    assert_eq!(v.new_blocks, vec![n("cred")]);
+    assert!(v.new_blocks.is_empty(), "{:?}", v.new_blocks);
     assert_eq!(v.decision, Decision::Alert);
 }
 
 #[test]
-fn a_spend_limit_on_a_candidate_blocks_it_and_skips_it() {
+fn a_spend_reading_on_a_credit_candidate_neither_blocks_it_nor_skips_it() {
+    // Issue #3627: the entry call, not the reading, decides.
     let v = Case::new("work", exhausted(FAR, FAR))
         .cand("cred", spend_limited())
         .cand("cred2", exhausted(None, None))
         .overflow(&["cred", "cred2"])
         .run();
-    assert_eq!(v.new_blocks, vec![n("cred")]);
-    assert_eq!(v.decision, swap("cred2", Reason::OverflowIn));
+    assert!(v.new_blocks.is_empty(), "{:?}", v.new_blocks);
+    assert_eq!(v.decision, swap("cred", Reason::OverflowIn));
 }
 
 #[test]
-fn a_spend_limit_on_a_candidate_is_blocked_even_when_no_move_happens() {
-    // A plan login has capacity, so nothing moves onto credits, but the
-    // evidence is still recorded so a later cycle cannot swap onto it.
+fn a_spend_reading_on_a_credit_candidate_is_not_blocked_when_no_move_happens() {
     let v = Case::new("work", measured(10.0, 10.0, None, None))
         .cand("cred", spend_limited())
         .overflow(&["cred"])
         .run();
-    assert_eq!(v.new_blocks, vec![n("cred")]);
+    assert!(v.new_blocks.is_empty(), "{:?}", v.new_blocks);
     assert_eq!(v.tag, None);
 }
 
@@ -1345,11 +1358,12 @@ fn a_blocked_overflow_profile_is_never_reselected() {
     let mut c = Case::new("cred", spend_limited())
         .cand("cred2", exhausted(None, None))
         .cand("spare", measured(95.0, 50.0, None, None))
-        .overflow(&["cred", "cred2"]);
+        .overflow(&["cred", "cred2"])
+        .spent("cred");
     c.blocks
         .insert("cred2".into(), block(NOW - HOUR, NOW + 24 * HOUR));
     let v = c.run();
-    assert_eq!(v.new_blocks, vec![n("cred")]);
+    assert!(v.new_blocks.is_empty(), "{:?}", v.new_blocks);
     assert_eq!(v.decision, swap("spare", Reason::OverflowOut));
     assert_eq!(v.tag, Some(Tag::Out));
 }
@@ -1411,7 +1425,8 @@ fn issue_2136_blocked_overflow_room_fallback_ranks_only_its_pool() {
     for same_org in [false, true] {
         let case = Case::new("credits", spend_limited())
             .overflow(&["credits"])
-            .cand("plan", measured(95.0, 95.0, FAR, FAR));
+            .cand("plan", measured(95.0, 95.0, FAR, FAR))
+            .spent("credits");
         let live = n("credits");
         let overflow = vec![OverflowEntry::new(live.clone(), 1)];
         let permitted = if same_org { vec![n("plan")] } else { vec![] };

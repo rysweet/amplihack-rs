@@ -5,6 +5,113 @@ Unreleased changes appear at the top under `[Unreleased]`.
 
 ---
 
+## [Unreleased] Goal turn text in the Claude system prompt
+
+### Added
+
+- A goal turn can pass the run's goal and task text to Claude Code in the
+  system prompt, so the next turn of the run reads it from the prompt cache.
+  The `decide` step of `autodrive-goal-turn.yaml` has the step mark
+  `AMPLIHACK_CLAUDE_RUN_PROMPT: "1"`, and the goal loop exports
+  `AMPLIHACK_RUN_PROMPT_DIR`. The launcher acts on them only for Claude Code
+  and only with the operator switch `AMPLIHACK_CLAUDE_STEP_SETTINGS=1`, the
+  switch of the Claude step settings below, which is off by default. Pull
+  request, issue, review and guidance text stays in the user message. The
+  mark has an effect only with a recipe runner that passes a step's `env`
+  field to its agent child, which the pinned runner does not.
+
+---
+
+## [Unreleased] Credit logins are entered only after an accepted call
+
+### Changed
+
+- The rotator moves to a credit login only after a short call on that login
+  is accepted
+  ([#3627](https://github.com/rysweet/amplihack-rs/issues/3627)). Any other
+  answer keeps the login out for the rest of the cycle, which decides again
+  on the same readings. A spend-limit answer, from that call or from a step,
+  writes a `spend_limit` block on the credit login, live or not, which stands
+  until a later call on it is accepted, until its `until`, or until
+  `profile overflow clear`. A usage reading no longer blocks a credit login
+  or leaves it out, and no longer ends such a block. Plan logins are
+  unchanged.
+- A step's limit block is written for the login its attempt started on. A
+  swap during the attempt no longer moves the block to the next login.
+- A step on `~/.claude` whose attempt started on a credit login and met a
+  spend limit waits for the login in `~/.claude` to change, or for the
+  block on that login to stop standing, whatever reset the message states.
+  Its wait has no deadline and ends `login changed`, `block lifted` (an
+  accepted call lifted the block) or `block ended` (the block reached its
+  own end with no call accepted, read at the rotator's next write). A step
+  under an inherited profile that is a credit login takes the same wait
+  while a rotator is running for the profile root and the settings file does
+  not turn rotation off, and only the block's end ends it, because the
+  rotator never swaps that profile's folder. With no rotator running, it
+  keeps the reset or capacity wait a plan login takes, even though its block
+  stands. A block handed to a busy rotator counts from the moment it is
+  handed on. A spend limit that writes no block on the credit login (one
+  naming a model, such as the Fable limit, or a stated reset already behind
+  the clock or more than 62 days away) takes the reset or capacity wait a
+  plan login takes, on `~/.claude` and under an inherited profile alike,
+  because no block's end could end a wait for it.
+- New rotate log line:
+  `overflow: credit login <name> not entered this cycle; a call on it was declined`,
+  with `answered with a spend limit` when the answer also wrote a block, or
+  `no answer to a call on it: <cause>` when the call got no answer for a
+  cause on this host, such as `no claude was found` or
+  `the call did not end within the probe deadline`.
+- New rotate log line:
+  `overflow: block on credit login <name> not lifted this cycle; no answer to a call on it: <cause>`,
+  when the call made for a standing block on a credit login got no answer
+  for a cause on this host. The block stands.
+- Removed rotate log line:
+  `ALERT: overflow profile <name> is at 100% of its session window; blocked until <time>`.
+
+### Call cost
+
+- Entry calls: one short `claude -p` call on each credit login a cycle
+  considers once it reaches a move onto a credit login. A `--dry-run` cycle,
+  a cycle below the swap point and a move to a plan login make no call.
+- Lift calls: one short call per cycle on each credit login that has a
+  standing block an accepted call ends. That now covers the spend blocks
+  written on credit logins that are not live, by a step's limit or by an
+  entry call, and blocks with no kind that an older rotator wrote. With
+  several credit logins under a spend limit stated two days ahead, that is
+  one call per blocked login per cycle until a call on it is accepted or the
+  block ends. Cycles that events start each make their own call. A declined
+  call is not expected to be billed; an accepted one is billed once, a few
+  tokens, and ends the block.
+
+### Upgrade
+
+- Rotators must be restarted when this release is installed.
+
+---
+
+## [Unreleased] Claude step settings
+
+### Added
+
+- Recipe steps can pass a prompt-cache lifetime and a compact skill listing
+  to Claude Code sessions (#3641, #3643). The launcher turns
+  `AMPLIHACK_CLAUDE_PROMPT_CACHE_TTL` (`5m` or `1h`) into
+  `CLAUDE_CODE_PROMPT_CACHE_TTL`, and `AMPLIHACK_CLAUDE_SKILL_LISTING=compact`
+  into two skill-listing keys in the launch's own `--settings` file. Other
+  programs receive neither.
+- The operator switch `AMPLIHACK_CLAUDE_STEP_SETTINGS` decides whether the
+  launcher acts on either setting. It is off by default. With it off, a
+  launch is unchanged.
+- A value the launcher does not accept, for the switch or either setting,
+  never stops a launch. A Claude Code launch names the variable once on
+  stderr, without the value, and treats it as unset.
+- The bundled autodrive recipes mark the steps the two issues name with a
+  step `env` field. The marks take effect only once the recipe runner pin
+  includes the step `env` field and the switch is `1`. Until then the runner
+  reports the field as unknown.
+
+---
+
 ## [Unreleased] Stale profile usage readings
 
 ### Changed

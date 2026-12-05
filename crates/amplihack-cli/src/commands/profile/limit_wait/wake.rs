@@ -81,12 +81,22 @@ pub(super) struct Wake<'a> {
 }
 
 impl<'a> Wake<'a> {
-    /// The event source for a wait on `watch`'s files, for a step started
-    /// by `parent`, woken by a stop signal through `interrupt`.
-    pub(super) fn new(watch: &Watch, parent: libc::pid_t, interrupt: &'a UnixStream) -> Self {
+    /// The event source for a wait on `watch`'s files, and on `also` when
+    /// given, for a step started by `parent`, woken by a stop signal through
+    /// `interrupt`.
+    pub(super) fn new(
+        watch: &Watch,
+        also: Option<(PathBuf, &'static str)>,
+        parent: libc::pid_t,
+        interrupt: &'a UnixStream,
+    ) -> Self {
+        let mut files = watch.files();
+        if let Some(file) = also.filter(|f| !files.contains(f)) {
+            files.push(file);
+        }
         let mut wake = Self {
             interrupt,
-            files: watch.files(),
+            files,
             parent,
             parent_gone: false,
             events: None,

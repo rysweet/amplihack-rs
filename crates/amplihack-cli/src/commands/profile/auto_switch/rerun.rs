@@ -582,6 +582,11 @@ fn attempts(
     // that profile too, unless the wait ended on another login's capacity,
     // in which case it moves to that login (#1801, #2694).
     let mut inherited_wait: Option<WaitFor> = None;
+    // Issue #3627: the credit login a step's attempt started on, when
+    // `inherited_wait` is that login's spend-limit wait. Set and
+    // cleared with `inherited_wait`, and offered to the wait, which also ends
+    // when an accepted call lifts the block on this login.
+    let mut credit_block: Option<ProfileName> = None;
     // Set when the step was moved off the inherited profile only for being
     // over the auto-switch threshold (no window at 100%). That profile still
     // has capacity, so when the candidate is limited the step goes back to
@@ -837,6 +842,7 @@ fn attempts(
                 return finish(attempt, None, &mut stdin);
             };
             inherited_wait = Some(planned);
+            credit_block = None;
         }
         // Issue #2857: a usage limit decides the wait, as it always has. The
         // 429 arm above ran only when there is no limit message at all, so a
@@ -862,9 +868,12 @@ fn attempts(
             // emitter logs them. A plan login's step block ends once a
             // reading taken after it shows both windows below 100%.
             //
-            // Issue #3277: the login is the one whose credentials were
-            // refused, read when the attempt ended (`refused_profile`). A
+            // Issues #3277 and #3627: the login is the one the attempt
+            // started on (`refused_profile`). A
             // `$HOME/.claude` step whose login cannot be told writes nothing.
+            let refused = waiter
+                .store_root()
+                .and_then(|_| waiter.refused_profile(profile.as_ref()));
             if let Some((kind, reset)) = lim.block
                 && let Some(root) = waiter.store_root()
             {
@@ -875,18 +884,16 @@ fn attempts(
                 // decides what, if anything, that means for the kind.
                 let at = fsx::now();
                 let until = reset.map(|r| at.saturating_add(r.saturating_sub(now)));
-                match waiter.refused_profile(profile.as_ref(), at) {
+                match &refused {
                     // Issue #3537: a limit on one model, such as the Fable
                     // limit, is not the login's: it is logged and blocks
                     // nothing.
                     Some(Ok(login)) => match lim.model {
-                        Some(model) => {
-                            rotate::step_block::note_model_limit(root, &login, at, model)
-                        }
-                        None => rotate::step_block::note_limit_block(root, &login, at, until, kind),
+                        Some(model) => rotate::step_block::note_model_limit(root, login, at, model),
+                        None => rotate::step_block::note_limit_block(root, login, at, until, kind),
                     },
                     Some(Err(began)) => {
-                        rotate::step_block::note_unattributed(root, &began, at, kind);
+                        rotate::step_block::note_unattributed(root, began, at, kind);
                     }
                     None => {}
                 }
@@ -897,7 +904,37 @@ fn attempts(
                 // decided which wait it earns (issue #2911). None is gated on
                 // another login being free now: a login can gain room during
                 // a wait, and the wait's own wake conditions see that.
-                inherited_wait = Some(lim.wait);
+                //
+                // Issue #3627: a step whose attempt started on a credit
+                // login takes the credit-login wait, in which a spend limit
+                // waits for the login to change, or for the block on it to
+                // stop standing, and not for the date in its message. There
+                // is such a wait only for a spend limit that writes that
+                // block (`lim.credit_wait`, decided from the message by the
+                // rules the write above applies): a limit naming a model, or
+                // a stated reset already reached or more than 62 days away,
+                // writes none, and nothing would end a wait for it, so the
+                // step keeps the plan-login wait. The rotator swaps no
+                // directory but `$HOME/.claude`, so a step under an
+                // inherited profile takes that wait only while a rotator
+                // will make the calls that lift the block, read from the
+                // rotator's own state and not from the block this step has
+                // just written; with none, as on a host with no running
+                // rotator, nothing could end the wait, and the step keeps
+                // the plan-login wait (`credit_wait_can_end`). A plan
+                // login's limit, and an attempt whose login cannot be told,
+                // keep the plan-login wait too.
+                credit_block = None;
+                let mut wait = lim.wait;
+                if let Some(credit_wait) = lim.credit_wait
+                    && let (Some(root), Some(Ok(login))) = (waiter.store_root(), &refused)
+                    && rotate::step_block::started_on_credit_login(root, login)
+                    && waiter.credit_wait_can_end()
+                {
+                    credit_block = Some(login.clone());
+                    wait = credit_wait;
+                }
+                inherited_wait = Some(wait);
             }
             if let Some(sw) = &switch {
                 let current = profile.as_ref().unwrap_or(&sw.inherited).clone();
@@ -1016,6 +1053,7 @@ fn attempts(
         loop {
             waiter.offer_earliest_reset(block.as_ref().map(|(_, at)| *at));
             waiter.offer_overflow(target.is_some());
+            waiter.offer_credit_block(credit_block.clone());
             // Issue #2816: the retry the wait earns is announced only once
             // its prompt is known not to be cut short. `replay` is asked at
             // that moment and not before, so a source that failed during the

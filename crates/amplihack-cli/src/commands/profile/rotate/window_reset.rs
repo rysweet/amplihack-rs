@@ -36,13 +36,13 @@
 //! for each ([`lift_locked`]). A removed entry cannot be removed twice, so the
 //! line is written once.
 //!
-//! Issue #3277: a `spend_limit` or `credit_limit` block a step wrote on a
-//! credit login (a profile in the overflow order) also ends once a reading
+//! Issue #3277: a `credit_limit` block a step wrote on a credit login
+//! (a profile in the overflow order) also ends once a reading
 //! of that login, taken after the block's `at`, shows both its session and
 //! its week below 100%, in the window figures and in the reading's own
 //! figures, and the probe saw no spend limit ([`contradicted`]). A credit
 //! login spends credits only once one of its windows is full (#3504), so
-//! while both have room no spend or credit limit can be what refused it: the
+//! while both have room no credit limit can be what declined it: the
 //! block is on the wrong login. No reset time is compared, because credit
 //! logins of one organisation can share a reset. A credit login with a full
 //! window keeps its block. Only a login that was not live when the block was
@@ -51,6 +51,10 @@
 //! unknown kind or with an API-key reason are never ended. The ended block
 //! is moved back and pruned as above, with its own log line
 //! (`msg::block_contradicted`).
+//!
+//! Issue #3627: a `spend_limit` block on a credit login is not ended by a
+//! reading. The probe cannot see a spend limit, so only an accepted call on
+//! the login ends it early (`call_check`).
 //!
 //! Issue #3537: a block a step wrote on a plan login, of any kind, ends once
 //! a reading of that login taken after the block's `at` shows both windows
@@ -144,17 +148,17 @@ pub(in crate::commands::profile::rotate) fn lift<'a>(
 }
 
 /// Issue #3277: when `p`, a reading of the credit login `b` is on, shows
-/// that login has room in both windows, so a spend or credit limit cannot be
-/// what refused it: the time the reading was taken. `None` when it does
-/// not, and always for a block a step did not write for a spend or credit
-/// limit.
+/// that login has room in both windows, so a credit limit cannot be what
+/// declined it: the time the reading was taken. `None` when it does not,
+/// and always for a block a step did not write for a credit limit. Issue
+/// #3627: a spend-limit block is never ended here.
 pub(in crate::commands::profile::rotate) fn contradicted(
     b: &OverflowBlock,
     p: &Probed,
     measured_at: i64,
 ) -> Option<i64> {
     let kind = b.kind.as_deref()?;
-    if !(kind == SPEND_LIMIT || kind == CREDIT_LIMIT) || b.reason != SPEND_LIMIT {
+    if kind != CREDIT_LIMIT || b.reason != SPEND_LIMIT {
         return None;
     }
     room_seen(b, &Room::of(p, measured_at)?)

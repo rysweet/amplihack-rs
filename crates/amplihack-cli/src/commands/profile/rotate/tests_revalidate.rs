@@ -526,23 +526,22 @@ fn a_failed_live_probe_is_counted_once_when_the_alternative_is_unconfirmed() {
     assert_only_first_target_confirmed();
 }
 
-// --- D8: a held cycle's spend-limit check ignores unrelated churn -----------
+// --- D8: a held cycle on a pinned credit login ignores unrelated churn -------
 
 fn never(_: &Ctx, _: &Snap) -> Result<Measurement, ProfileError> {
     panic!("a held cycle must not measure")
 }
 
-fn spent_while_third_parks(
-    ctx: &Ctx,
-    _: &crate::commands::profile::name::ProfileName,
+fn never_probed(
+    _: &Ctx,
+    name: &crate::commands::profile::name::ProfileName,
 ) -> Result<bool, ProfileError> {
-    park(ctx.store.root(), "third");
-    Ok(true)
+    panic!("issue #3627: a held cycle probed credit login {name} for its spend")
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_pinned_spend_limit_is_blocked_despite_an_unrelated_profile_parking() {
+fn a_pinned_credit_login_is_held_unprobed_and_unblocked_while_an_unrelated_profile_parks() {
     let (e, _, _) = env3();
     config::update(&e.root, ReadMode::Editable, |c| {
         c.overflow.push(OverflowEntry::new(n("spare"), 1));
@@ -553,8 +552,9 @@ fn a_pinned_spend_limit_is_blocked_despite_an_unrelated_profile_parking() {
         Ok(Ok(Switched::Moved { .. })) => {}
         other => panic!("switch to spare failed: {other:?}"),
     }
+    park(e.store.root(), "third");
     let mut ctx = ctx_with(&e, never);
-    ctx.probe_held = Some(spent_while_third_parks);
+    ctx.probe_held = Some(never_probed);
     assert_eq!(
         run_cycle(&mut ctx, Mode::Watch).unwrap(),
         CycleOutcome::Held
@@ -562,10 +562,7 @@ fn a_pinned_spend_limit_is_blocked_despite_an_unrelated_profile_parking() {
     let log = log_of(&e);
     assert!(!log.contains(msg::CHANGED), "{log}");
     let ledger = json(&e.rs.ledger);
-    assert_eq!(
-        ledger["overflow_blocked"]["spare"]["reason"], "spend_limit",
-        "{ledger}"
-    );
+    assert!(ledger["overflow_blocked"]["spare"].is_null(), "{ledger}");
 }
 
 // --- Target identity: the target holds another account (#1721 review) -------

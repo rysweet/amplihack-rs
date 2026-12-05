@@ -187,6 +187,12 @@ fn a_move_from_one_overflow_profile_to_another_writes_the_record() {
     let more_login = ino_at(&f.root.join(MORE).join(CREDS));
     cycle(&f);
     let first = on_disk(&f.rs);
+    // Issue #3627: a declined call, not the spend reading, blocks the live
+    // credit login, and the next cycle moves on.
+    let mut l = f.rs.load_ledger().unwrap().unwrap();
+    let block = OverflowBlock::spend_limit(now() - 60);
+    l.overflow_blocked.insert(CREDITS.into(), block);
+    f.rs.save_ledger(&l).unwrap();
     cycle(&f);
     assert_eq!(f.home_login(), more_login, "{:?}", f.logged());
     let r = on_disk(&f.rs);

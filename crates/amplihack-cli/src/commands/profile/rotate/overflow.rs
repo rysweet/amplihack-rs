@@ -28,9 +28,14 @@
 //!   above `--session-at` only off the API key or a blocked credit login.
 //! - A `profile switch` pin (`rotate::pin`, #1691) wins over every rule here:
 //!   the cycle stops on it before measuring, so none runs (`tests_pin_overflow`).
-//! - A spend-limit reading on an overflow profile blocks it, once per block.
-//!   Issue #3504: so does a full session window on the live credit login
-//!   while no plan login is room; it then moves as any blocked one does.
+//! - A spend-limit reading on the API-key profile blocks it, once per block.
+//!   Issue #3627: a credit login's reading never blocks it and never leaves
+//!   it out. A full session or week window is not a limit on a credit login,
+//!   whose extra usage pays past the plan windows, and the probe's spend
+//!   state is a phrase match over the usage page, which does not show a
+//!   member's individual spend limit. A credit login is blocked only by a
+//!   declined call (`step_block`, `credit_entry`), and a later accepted call
+//!   ends the block (`call_check`).
 //! - Issue #1700: the API-key profile is the entry at [`PLATFORM_TIER`],
 //!   after every credit tier, and the API-key block covers it. Off the API
 //!   key, every cycle and ignoring the hold: a plan login that is room, else a
@@ -101,7 +106,7 @@ mod capacity;
 mod near;
 #[path = "overflow_verdict.rs"]
 mod verdict;
-use blocked_room::{active, no_room, session_full, unblocked};
+use blocked_room::{active, no_room, unblocked};
 #[cfg(test)]
 pub use capacity::regains;
 pub use capacity::{earliest_plan_reset, gate};
@@ -165,15 +170,16 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         .collect();
     let targets: Vec<Measured> = plan.iter().filter(|c| allowed(&c.name)).cloned().collect();
     let room = near::room(s, &targets); // Issue #3538: below `--session-at`.
-    // Spend-limit evidence on any overflow profile, live or candidate,
-    // blocks it once, and so does a full session window on the live credit
-    // login while no plan login is room (issue #3504, `session_full`).
+    // Issue #3627: a spend-limit reading counts only on the API-key profile.
+    // On a credit login it is not a limit: only a declined call is.
+    let spent = |c: &ProfileName, spend_limit: bool| spend_limit && Some(c) == platform;
+    // Spend-limit evidence on the API-key profile, live or candidate,
+    // blocks it once.
     let mut new_blocks = Vec::new();
-    let no_target = || room.is_empty();
     if let Some(live) = i.live_name
         && live_over
         && !active(i.blocks, live, i.now)
-        && (i.live.spend_limit || (!live_platform && no_target() && session_full(i.live, i.now)))
+        && spent(live, i.live.spend_limit)
     {
         new_blocks.push(live.clone());
     }
@@ -181,7 +187,10 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         if Some(o) == i.live_name || active(i.blocks, o, i.now) {
             continue;
         }
-        if i.candidates.iter().any(|c| &c.name == o && c.spend_limit) {
+        if i.candidates
+            .iter()
+            .any(|c| &c.name == o && spent(o, c.spend_limit))
+        {
             new_blocks.push(o.clone());
         }
     }
@@ -192,7 +201,9 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
     };
     // The first overflow profile by tier, then given order, that may be
     // moved to: a candidate, not live, not blocked, its probe did not fail.
-    // `credit_only` leaves the API-key profile out.
+    // Issue #3627: a credit login whose usage page matched a spend-limit
+    // phrase reads as failed, but the phrase is not a limit on it; the entry
+    // call decides. `credit_only` leaves the API-key profile out.
     let next_in = |credit_only: bool| {
         order
             .iter()
@@ -201,9 +212,11 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
             .filter(|o| Some(*o) != i.live_name && !blocked(o))
             .filter(|o| allowed(o))
             .find_map(|o| {
-                i.candidates
-                    .iter()
-                    .find(|c| &c.name == o && c.reading != Reading::Failed && !c.spend_limit)
+                i.candidates.iter().find(|c| {
+                    let read =
+                        c.reading != Reading::Failed || (c.spend_limit && Some(o) != platform);
+                    &c.name == o && read && !spent(o, c.spend_limit)
+                })
             })
             .map(|c| c.name.clone())
     };

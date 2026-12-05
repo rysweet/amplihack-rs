@@ -799,9 +799,13 @@ runner sees the failure:
    same prompt. On `rotator capacity`, `login changed` and `reset reached`
    that is whichever login is now live; on `login capacity` the step runs
    under the stored profile that showed room, which is never made live in
-   `~/.claude`. A login-change wait ends on `login changed` alone, because
-   no capacity reading says whether the next login's organisation has
-   credit; its retry runs on whatever login is live in `~/.claude`. On a
+   `~/.claude`. A login-change wait ends on `login changed`, because no
+   capacity reading says whether the next login's organisation has credit;
+   its retry runs on whatever login is live in `~/.claude`. One started by a
+   spend limit on a credit login also ends on `block lifted`, when the
+   rotator lifts that login's block after a call on it is accepted, and on
+   `block ended`, when that block reaches its own end with no call accepted
+   ([#3627](https://github.com/rysweet/amplihack-rs/issues/3627)). On a
    host where every step shares one `~/.claude` login, the wait usually ends
    on `login changed` within seconds, because the rotator has already
    swapped the login by the time the failed attempt returns.

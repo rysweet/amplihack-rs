@@ -236,6 +236,7 @@ steps:
 | `parse_json` | bool        | No       | Parse stdout as JSON and store as dict in context                              |
 | `mode`       | string      | No       | Agent mode hint (e.g. `ANALYZE`, `DESIGN`)                                     |
 | `timeout`    | int or None | No       | Timeout in seconds for bash steps (default: None = no timeout)                 |
+| `env`        | dict        | No       | Names beginning with `AMPLIHACK_` mapped to string values, passed to the child of an agent step by a recipe runner that supports the field. The pinned runner reports the field as unknown and does not pass it on. The launcher acts on the two Claude step settings and the `AMPLIHACK_CLAUDE_RUN_PROMPT` mark only when `AMPLIHACK_CLAUDE_STEP_SETTINGS=1`; see [Environment Variables](../reference/environment-variables.md#amplihack_claude_step_settings) |
 
 ### Recipe Step (`type: recipe`)
 

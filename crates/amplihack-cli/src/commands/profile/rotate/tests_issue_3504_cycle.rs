@@ -1,6 +1,5 @@
-//! Issue #3504: a live credit login that is declined for its spend limit, or
-//! whose session window is full, is blocked in the rotate ledger, and the
-//! same cycle follows the rule for a blocked live overflow login: the next
+//! Issue #3504: a live credit login that is declined for its spend limit is
+//! blocked in the rotate ledger, and the same cycle follows the rule for a blocked live overflow login: the next
 //! overflow tier when the earliest plan reset is beyond `--overflow-wait`,
 //! otherwise an eligible plan login or, issue #3568, the plan login that
 //! regains capacity first.
@@ -192,29 +191,26 @@ fn a_credit_login_declined_for_spend_moves_to_tier_2_and_is_listed_as_blocked() 
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_credit_login_with_a_full_session_window_moves_to_tier_2_within_one_cycle() {
+fn a_credit_login_with_a_full_session_window_is_not_blocked_and_stays() {
+    // Issue #3627: a full session window is not a limit on a credit login,
+    // whose extra usage pays past the plan windows.
     let (f, mut c) = tier1_live(&format!("{TIER1}:1,{CREDITS}:2"));
-    assert_eq!(listed(&f, TIER1), None);
-    let tier2 = live_login(&f, CREDITS);
-    let start = now();
+    let tier1 = f.home_login();
     let (got, log) = run(&f, &mut c, tier1_full);
-    assert_eq!(got, CycleOutcome::Swapped, "{log:?}");
-    assert_eq!(f.home_login(), tier2, "tier 2 is live: {log:?}");
-    let until = listed(&f, TIER1).expect("tier 1 is listed as blocked");
-    // The block ends when tier 1's session window resets, not at the month.
-    assert!(until > start, "{until} after {start}");
-    assert!(until <= now() + RESET_IN, "{until} by the session reset");
+    assert_eq!(got, CycleOutcome::Stayed, "{log:?}");
+    assert_eq!(f.home_login(), tier1, "tier 1 stays live: {log:?}");
+    assert_eq!(listed(&f, TIER1), None, "tier 1 is not blocked");
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_credit_login_with_a_full_session_window_and_no_other_tier_moves_to_the_plan_login_that_regains_first()
- {
+fn a_blocked_credit_login_with_no_other_tier_moves_to_the_plan_login_that_regains_first() {
     // Only tier 1 is marked: `team-credits` is a plan login, out of room,
     // and the API key is not marked. Issue #3568: with no eligible plan
     // login, the blocked credit login is left for the plan login that
     // regains capacity first; both reset together, so the first one, `work`.
     let (f, mut c) = tier1_live(&format!("{TIER1}:1"));
+    seed_step_block(&f, TIER1);
     let work = live_login(&f, WORK);
     // The freshness gate reads the target again, and finds it as measured.
     c.reread = Some(|_, _, _| (plan_out(), None));

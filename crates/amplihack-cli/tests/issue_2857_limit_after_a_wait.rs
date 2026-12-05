@@ -153,7 +153,7 @@ fn home_login(f: &Fixture) -> PathBuf {
 /// A step on `$HOME/.claude` with X live, the stub installed, and a ledger
 /// directory for the stub to write into. The rotator itself is not started:
 /// `rotator_running` is held by the caller when the case needs one.
-fn home_step(f: &Fixture) -> Command {
+pub(crate) fn home_step(f: &Fixture) -> Command {
     fs::create_dir_all(f.home.join(".claude")).unwrap();
     executable(&f.tools.join("claude"), STUB);
     x_is_live(f);
@@ -171,7 +171,7 @@ fn room_on(call: u32, after_start: i64, room: bool) -> String {
 
 /// `room_on`, with the cycle naming `login` as the one now live: the rotator
 /// swapped the step's login while the attempt was failing.
-fn room_on_login(call: u32, after_start: i64, room: bool, login: &str) -> String {
+pub(crate) fn room_on_login(call: u32, after_start: i64, room: bool, login: &str) -> String {
     format!("{}:{login}", room_on(call, after_start, room))
 }
 

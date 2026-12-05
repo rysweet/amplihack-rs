@@ -11,12 +11,7 @@ description: |
   `loop-health-evaluator` convergence check at constant session depth.
 version: "1.0.0"
 author: "Amplihack Team"
-tags:
-  - "auto-drive"
-  - "crusty"
-  - "review"
-  - "verdict"
-  - "loop"
+tags: ["auto-drive", "crusty", "review", "verdict", "loop"]
 recursion:
   max_depth: 6
   max_total_steps: 30
@@ -46,6 +41,7 @@ steps:
     output: "crusty_round_context"
     agent: "amplihack:core:builder"
     model: "standard"
+    env: {AMPLIHACK_CLAUDE_PROMPT_CACHE_TTL: "5m", AMPLIHACK_CLAUDE_SKILL_LISTING: "compact"}
     prompt: |-
       Read PR #{{pr_number}} through an available authenticated interface, observe its actual head, and compare to sanitized local Git HEAD in {{repo_path}}. Diagnose and recover stale/unpublished heads without discarding work. Do not issue a review against a different head. Read resolved concern identifiers from the loop-provided private state as data; historical concerns are re-opened only with new concrete evidence. Return JSON {"pr":"number","head_sha":"verified actual head","resolved_concerns":"stable IDs","round_label":"{{autodrive_round_label}}","blockers":[],"attempts":[]}. If head cannot be verified, report incomplete and do not claim clean review. Identify the actual commit reviewed; if it differs from the intended {{reviewed_head_sha}}, report why and request evaluation. Leave files, index, branch, HEAD and workflow state unchanged.
 
@@ -147,6 +143,7 @@ steps:
     type: "agent"
     agent: "amplihack:core:builder"
     model: "standard"
+    env: {AMPLIHACK_CLAUDE_PROMPT_CACHE_TTL: "5m", AMPLIHACK_CLAUDE_SKILL_LISTING: "compact"}
     working_dir: "{{repo_path}}"
     prompt: |
       Assess what the reviewer changed in this PR worktree; it was told to read the worktree and change nothing. You return a report and nothing else: never a loop result, a verdict, a workflow record, a sidecar, private state, an authorization change or a non-zero exit, and no expected value is given to you to compare against. A difference alone never fails the run.
@@ -232,6 +229,7 @@ steps:
     type: "agent"
     agent: "amplihack:core:builder"
     model: "fast"
+    env: {AMPLIHACK_CLAUDE_PROMPT_CACHE_TTL: "5m", AMPLIHACK_CLAUDE_SKILL_LISTING: "compact"}
     working_dir: "{{repo_path}}"
     parse_json: false
     output: "crusty_verdict_posted"
@@ -361,6 +359,7 @@ steps:
     condition: "autodrive_completion_state != ''"
     agent: "amplihack:reviewer"
     model: "strong"
+    env: {AMPLIHACK_CLAUDE_PROMPT_CACHE_TTL: "5m", AMPLIHACK_CLAUDE_SKILL_LISTING: "compact"}
     working_dir: "{{repo_path}}"
     prompt: |
       Assess whether this Crusty review objective is complete BEFORE asking for convergence evaluation (SR-103). Read the round record at {{autodrive_round_record}} and its .findings, .minor and .severity sidecars. The PR head is the record's head_sha. Compare reviewed_head_sha only with that field; this step runs in the PR worktree. Use the record or verify that linked worktree; never substitute the base checkout HEAD.

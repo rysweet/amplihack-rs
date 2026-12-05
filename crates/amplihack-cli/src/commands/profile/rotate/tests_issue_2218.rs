@@ -1,6 +1,6 @@
 //! Issue #2218 (R6): a pin that holds the live login on an excluded overflow
-//! profile never runs the held spend-limit probe. The pin still holds; the
-//! cycle logs why the spend was not probed.
+//! profile never runs the held spend-limit probe. The pin still holds. Issue
+//! #3627: a held cycle probes no credit login for its spend, excluded or not.
 //!
 //! In process, on the `tests_swap.rs` fixture, as in `tests_pin_overflow`.
 //! `Ctx::probe_held` is a stub that panics, so a probe fails the test;
@@ -76,11 +76,6 @@ fn a_pinned_excluded_overflow_profile_is_held_without_a_spend_probe() {
         fs::metadata(&creds).unwrap().modified().unwrap(),
     );
     assert_eq!(after, before, "the login is not rewritten");
-    let log = fs::read_to_string(&e.rs.log).unwrap_or_default();
-    assert!(
-        log.contains("pinned profile spare is excluded; spend not probed"),
-        "{log}"
-    );
 }
 
 // ---------------------------------------------------------------------------

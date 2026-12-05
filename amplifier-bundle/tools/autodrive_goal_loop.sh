@@ -146,6 +146,7 @@ run_turn() { # one fresh turn run, without the driver's AUTODRIVE_* state
   ( umask "$CALLER_UMASK"
     for v in $(compgen -e); do case "$v" in AUTODRIVE_*|AMPLIHACK_AUTODRIVE_*) unset "$v" ;; esac; done
     [ -z "$GUIDE_DIRS" ] || export AMPLIHACK_RUN_GUIDANCE_DIRS="$GUIDE_DIRS"
+    [ "${AMPLIHACK_CLAUDE_STEP_SETTINGS:-}" != 1 ] || export AMPLIHACK_RUN_PROMPT_DIR="$W" # GOAL and TASK, #3642
     exec "$AMPLIHACK_BIN" recipe run "$TURN_RECIPE" --working-dir "$WORK" \
       -c "turn_dir=${TD}" -c "repo_path=${WORK}" -c "$(goal_turn_no_merge "$MERGE_ALLOWED")" -c "$(goal_turn_dry_run "${AUTH:-}")" \
       --context-from-file "goal_text=$W/GOAL" --context-from-file "task_description=$W/TASK" \
