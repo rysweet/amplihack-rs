@@ -5,6 +5,18 @@ Unreleased changes appear at the top under `[Unreleased]`.
 
 ---
 
+## [Unreleased] Resolution tests control AMPLIHACK_BUNDLE_ROOT
+
+### Fixed
+
+- The bundle, recipe and asset resolution tests clear `AMPLIHACK_BUNDLE_ROOT`
+  for the code or child process under test, or set it when the variable is
+  their subject. A recipe run exports the variable, and a selection outranks
+  `AMPLIHACK_HOME`, the working directory and fixture bundles, so the
+  workspace tests pass inside a recipe run. One test in each affected test
+  binary re-runs those tests with the variable set to a decoy bundle and
+  requires each to pass.
+
 ## [Unreleased] Goal turn text in the Claude system prompt
 
 ### Added

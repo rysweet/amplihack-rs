@@ -462,6 +462,8 @@ fn does_not_redirect_overlapping_skill_and_agent_names() {
         .join("../..")
         .canonicalize()
         .unwrap();
+    // A bundle selection from a recipe run outranks the checkout named here.
+    let _bundle = EnvRestore::unset("AMPLIHACK_BUNDLE_ROOT");
     let _root = EnvRestore::set("AMPLIHACK_HOME", root.to_str().unwrap());
     let _cwd = crate::test_support::CwdGuard::set(&root).unwrap();
     let hook = PreToolUseHook;
@@ -1791,4 +1793,13 @@ fn no_verify_is_refused_after_git_global_options() {
         .filter(|c| is_denied(&answer_in(c, Some(&repos.feature))))
         .collect();
     assert!(wrong.is_empty(), "wrongly denied: {wrong:#?}");
+}
+
+/// The skill and agent lookups above clear `AMPLIHACK_BUNDLE_ROOT` themselves,
+/// so they pass inside a recipe run that selects another bundle.
+#[test]
+fn skill_resolution_tests_pass_with_a_decoy_bundle_selected() {
+    crate::test_support::bundle_root_decoy::assert_tests_pass_with_decoy_bundle(&[
+        "pre_tool_use::tests::does_not_redirect_overlapping_skill_and_agent_names",
+    ]);
 }

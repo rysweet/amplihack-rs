@@ -122,6 +122,10 @@ pub(crate) mod proc;
 #[path = "../../../tests/support/claude_profile_isolation.rs"]
 pub(crate) mod claude_profile_isolation;
 
+/// Re-runs named tests of this binary with a decoy `AMPLIHACK_BUNDLE_ROOT`.
+#[path = "../../../tests/support/bundle_root_decoy.rs"]
+pub(crate) mod bundle_root_decoy;
+
 #[path = "../tests/support/scratch_base.rs"]
 #[allow(dead_code)]
 mod scratch_base;

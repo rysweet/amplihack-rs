@@ -324,6 +324,23 @@ fn home_dir() -> Option<PathBuf> {
 mod tests {
     use super::*;
 
+    /// Clear an inherited `AMPLIHACK_BUNDLE_ROOT` for a test that asserts
+    /// discovery, under the crate's environment lock. A recipe run exports
+    /// the variable, and a selection outranks every root the test builds.
+    /// The guard comes first so the variable is restored before the lock is
+    /// released.
+    fn without_selected_bundle() -> (
+        crate::test_support::EnvGuard,
+        std::sync::MutexGuard<'static, ()>,
+    ) {
+        let lock = crate::test_support::env_lock()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let guard =
+            crate::test_support::EnvGuard::unset([crate::bundle_selection::BUNDLE_ROOT_ENV]);
+        (guard, lock)
+    }
+
     #[test]
     fn asset_relative_paths_has_known_keys() {
         let paths = asset_relative_paths();
@@ -378,6 +395,7 @@ mod tests {
 
     #[test]
     fn resolve_asset_missing_file_fails() {
+        let _bundle = without_selected_bundle();
         let roots = vec![PathBuf::from("/unlikely/to/exist/path")];
         let result = resolve_asset_path("multitask-orchestrator", &roots);
         assert!(result.is_err());
@@ -401,6 +419,7 @@ mod tests {
 
     #[test]
     fn source_checkout_containing_the_executable_outranks_installed_home() {
+        let _bundle = without_selected_bundle();
         let tmp = tempfile::tempdir().unwrap();
         let checkout = tmp.path().join("checkout");
         let exe = make_root(&checkout, "from the checkout\n");
@@ -545,5 +564,15 @@ mod tests {
     fn main_unknown_asset_returns_1() {
         let args = vec!["bogus-asset-name".to_string()];
         assert_eq!(main(&args), 1);
+    }
+
+    /// The resolution tests above clear `AMPLIHACK_BUNDLE_ROOT` themselves, so
+    /// they pass inside a recipe run that selects another bundle.
+    #[test]
+    fn resolution_tests_pass_with_a_decoy_bundle_selected() {
+        crate::test_support::bundle_root_decoy::assert_tests_pass_with_decoy_bundle(&[
+            "runtime_assets::tests::resolve_asset_missing_file_fails",
+            "runtime_assets::tests::source_checkout_containing_the_executable_outranks_installed_home",
+        ]);
     }
 }

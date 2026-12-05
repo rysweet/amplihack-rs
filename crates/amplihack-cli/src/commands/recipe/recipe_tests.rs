@@ -163,6 +163,7 @@ fn resolve_recipe_path_finds_named_recipe_in_project_local_dir() {
     let _env_guard = crate::test_support::env_lock()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _bundle = crate::test_support::EnvGuard::unset(["AMPLIHACK_BUNDLE_ROOT"]);
     let temp = tempdir().unwrap();
     let recipes_dir = temp.path().join(".claude").join("recipes");
     fs::create_dir_all(&recipes_dir).unwrap();
@@ -183,6 +184,7 @@ fn resolve_recipe_path_prefers_cwd_for_bare_yaml_filename_with_working_dir_overr
     let _env_guard = crate::test_support::env_lock()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _bundle = crate::test_support::EnvGuard::unset(["AMPLIHACK_BUNDLE_ROOT"]);
     let temp = tempdir().unwrap();
 
     let cwd_recipe = temp.path().join("demo.yaml");
@@ -212,6 +214,7 @@ fn resolve_recipe_path_uses_working_dir_for_relative_yaml_paths() {
     let _env_guard = crate::test_support::env_lock()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _bundle = crate::test_support::EnvGuard::unset(["AMPLIHACK_BUNDLE_ROOT"]);
     let temp = tempdir().unwrap();
     let working_dir = temp.path().join("project");
     let nested_dir = working_dir.join("recipes");
@@ -237,6 +240,7 @@ fn resolve_recipe_path_relative_path_resolves_under_amplihack_home() {
     let _env_guard = crate::test_support::env_lock()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _bundle = crate::test_support::EnvGuard::unset(["AMPLIHACK_BUNDLE_ROOT"]);
 
     let temp = tempdir().unwrap();
     let working_dir = temp.path().join("unrelated");
@@ -280,6 +284,7 @@ fn resolve_recipe_path_relative_path_resolves_under_repo_root_walked_from_workin
     let _env_guard = crate::test_support::env_lock()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _bundle = crate::test_support::EnvGuard::unset(["AMPLIHACK_BUNDLE_ROOT"]);
 
     let temp = tempdir().unwrap();
     fs::create_dir_all(temp.path().join(".git")).unwrap();
@@ -316,6 +321,7 @@ fn resolve_recipe_path_relative_path_prefers_cwd_over_amplihack_home() {
     let _env_guard = crate::test_support::env_lock()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _bundle = crate::test_support::EnvGuard::unset(["AMPLIHACK_BUNDLE_ROOT"]);
 
     let temp = tempdir().unwrap();
 
@@ -354,6 +360,7 @@ fn resolve_recipe_path_relative_path_falls_through_to_working_dir_when_no_root_m
     let _env_guard = crate::test_support::env_lock()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _bundle = crate::test_support::EnvGuard::unset(["AMPLIHACK_BUNDLE_ROOT"]);
     // When none of the search roots contain the file, the resolver should
     // return the working_dir-relative path so downstream code can emit the
     // standard "could not open recipe file" error pointing at the path the
@@ -375,6 +382,7 @@ fn resolve_recipe_path_searches_repo_root_from_nested_working_dir() {
     let _env_guard = crate::test_support::env_lock()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _bundle = crate::test_support::EnvGuard::unset(["AMPLIHACK_BUNDLE_ROOT"]);
     let temp = tempdir().unwrap();
     fs::create_dir_all(temp.path().join(".git")).unwrap();
     let nested_working_dir = temp.path().join("nested").join("project");
@@ -398,6 +406,7 @@ fn resolve_recipe_path_searches_amplihack_home_bundle_dir() {
     let _home_guard = crate::test_support::home_env_lock()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _bundle = crate::test_support::EnvGuard::unset(["AMPLIHACK_BUNDLE_ROOT"]);
     let temp = tempdir().unwrap();
     let amplihack_home = temp.path().join("amplihack-home");
     let recipes_dir = amplihack_home.join("amplifier-bundle").join("recipes");
@@ -426,6 +435,7 @@ fn resolve_recipe_path_skips_stale_smart_orchestrator_when_compatible_fallback_e
     let _env_guard = crate::test_support::env_lock()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _bundle = crate::test_support::EnvGuard::unset(["AMPLIHACK_BUNDLE_ROOT"]);
     let temp = tempdir().unwrap();
     let home = temp.path().join("home");
     let amplihack_home = temp.path().join("amplihack-home");
@@ -465,6 +475,7 @@ fn resolve_recipe_path_fails_loudly_when_all_smart_orchestrator_candidates_are_s
     let _env_guard = crate::test_support::env_lock()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _bundle = crate::test_support::EnvGuard::unset(["AMPLIHACK_BUNDLE_ROOT"]);
     let temp = tempdir().unwrap();
     let home = temp.path().join("home");
     let amplihack_home = temp.path().join("amplihack-home");
@@ -504,6 +515,7 @@ fn resolve_recipe_path_fails_loudly_for_absolute_stale_smart_orchestrator() {
     let _env_guard = crate::test_support::env_lock()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _bundle = crate::test_support::EnvGuard::unset(["AMPLIHACK_BUNDLE_ROOT"]);
     let temp = tempdir().unwrap();
     let stale = temp.path().join("smart-orchestrator.yaml");
     write_recipe(&stale, stale_smart_orchestrator_recipe());
@@ -667,4 +679,26 @@ fn filter_tags_uses_and_logic() {
     let filtered = filter_by_tags(recipes, &["a".into(), "b".into()]);
     assert_eq!(filtered.len(), 1);
     assert_eq!(filtered[0].name, "one");
+}
+
+/// The `resolve_recipe_path_*` tests above and the trusted auto-drive bundle
+/// test in `run::tests_execute` clear `AMPLIHACK_BUNDLE_ROOT` themselves, so
+/// they pass inside a recipe run that selects another bundle.
+#[test]
+fn resolution_tests_pass_with_a_decoy_bundle_selected() {
+    crate::test_support::bundle_root_decoy::assert_tests_pass_with_decoy_bundle(&[
+        "commands::recipe::recipe_tests::resolve_recipe_path_finds_named_recipe_in_project_local_dir",
+        "commands::recipe::recipe_tests::resolve_recipe_path_prefers_cwd_for_bare_yaml_filename_with_working_dir_override",
+        "commands::recipe::recipe_tests::resolve_recipe_path_uses_working_dir_for_relative_yaml_paths",
+        "commands::recipe::recipe_tests::resolve_recipe_path_relative_path_resolves_under_amplihack_home",
+        "commands::recipe::recipe_tests::resolve_recipe_path_relative_path_resolves_under_repo_root_walked_from_working_dir",
+        "commands::recipe::recipe_tests::resolve_recipe_path_relative_path_prefers_cwd_over_amplihack_home",
+        "commands::recipe::recipe_tests::resolve_recipe_path_relative_path_falls_through_to_working_dir_when_no_root_matches",
+        "commands::recipe::recipe_tests::resolve_recipe_path_searches_repo_root_from_nested_working_dir",
+        "commands::recipe::recipe_tests::resolve_recipe_path_searches_amplihack_home_bundle_dir",
+        "commands::recipe::recipe_tests::resolve_recipe_path_skips_stale_smart_orchestrator_when_compatible_fallback_exists",
+        "commands::recipe::recipe_tests::resolve_recipe_path_fails_loudly_when_all_smart_orchestrator_candidates_are_stale",
+        "commands::recipe::recipe_tests::resolve_recipe_path_fails_loudly_for_absolute_stale_smart_orchestrator",
+        "commands::recipe::run::tests_execute::test_2582_authorization_keys_are_written_after_the_context_and_carried_by_the_file",
+    ]);
 }
