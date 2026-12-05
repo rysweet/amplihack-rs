@@ -92,6 +92,7 @@ impl Adapter for FakeAgents {
         _working_dir: &str,
         _model: Option<&str>,
         _timeout: Option<u64>,
+        _extra_env: &HashMap<String, String>,
     ) -> Result<String, anyhow::Error> {
         self.prompts.lock().unwrap().push(prompt.to_string());
         let reply = if prompt.contains("[amplihack:no-merge]") {

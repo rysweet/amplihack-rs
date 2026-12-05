@@ -98,8 +98,8 @@ contract, so the next turn of the run reads them from the prompt cache.
 The reading, the previous record, the notes and the guidance stay in the
 user message inside their markers. With the switch off, the driver exports
 no folder and the launcher passes the turn's prompt on as the runner sends
-it. The pinned recipe runner does not pass a step's `env` field to its agent
-child, so the mark has an effect only with a runner that passes the field.
+it. The pinned recipe runner passes a step's `env` field to that step's
+agent child, so the mark reaches the launcher.
 The mark and the folder are described under
 [Environment variables](./environment-variables.md#amplihack_claude_run_prompt).
 

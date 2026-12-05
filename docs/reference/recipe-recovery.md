@@ -434,8 +434,7 @@ These lists cover the keys that callers set. They do not cover the keys that a
 development child adds when `execute_sub_recipe` merges its whole final context
 back into the routing recipe, defaults included. After a development child
 finishes, the routing bash and recipe steps that follow it execute again on
-relaunch. The same limit applied before the runner moved to 0.7.0 (revision
-`2833a0b`). This is tracked in
+relaunch. Runners older than v0.7.0 have the same limit. This is tracked in
 [#2697](https://github.com/rysweet/amplihack-rs/issues/2697).
 
 The merge-back also writes the child's values for `forbidden_base_branches` and

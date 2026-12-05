@@ -1187,9 +1187,9 @@ from every agent child's environment, so a nested launch acts only on values
 set for it. With the switch off, neither is read and the launch is unchanged.
 Any other agent program receives nothing.
 
-The pinned recipe runner does not pass a step's `env` field to its agent
-child, so the mark in the bundled recipe has an effect only with a runner
-that passes the field. See [Step Fields](../recipes/README.md#step-fields).
+The pinned recipe runner passes a step's `env` field to that step's agent
+child, so the mark in the bundled recipe reaches the launcher. See
+[Step Fields](../recipes/README.md#step-fields).
 
 ---
 
