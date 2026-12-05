@@ -177,8 +177,12 @@ steps:
       Use glob and grep to explore the codebase. Avoid web searches.
     output: "codebase_analysis"
     parse_json: true
-  # step-02b's object stays under codebase_analysis only until step-02b2. The two
+  # step-02b's reply stays under codebase_analysis only until step-02b2. The two
   # steps copy its fields to their keys in this order, as step-02b2 replaces it.
+  # A field that is missing, empty or not text falls back, with one line on
+  # stderr: final_requirements to clarified_requirements, or to the whole reply
+  # when that is empty, and codebase_analysis to the whole reply. Text that
+  # parses as JSON is printed in a fenced block, so the runner keeps a string.
   - id: "step-02b1-copy-final-requirements"
     recovery: {"replay": "reuse"}
     type: "bash"
@@ -186,7 +190,14 @@ steps:
       H=""; for c in "${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-}}" "${REPO_PATH:-}" "$(pwd)" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do [ -n "$c" ] && [ -f "$c/amplifier-bundle/tools/recipe_context_value.sh" ] && { H="$c/amplifier-bundle/tools"; break; }; [ -z "${AMPLIHACK_BUNDLE_ROOT:-}" ] || break; done
       [ -n "$H" ] || { echo "ERROR: amplifier-bundle/tools/recipe_context_value.sh not found (searched AMPLIHACK_HOME, REPO_PATH, cwd, ~/.copilot, ~/.amplihack)" >&2; exit 2; }
       . "$H/recipe_context_value.sh" || exit 1
-      write_context_value codebase_analysis.final_requirements -
+      T=$(mktemp -d) || exit 1; trap 'rm -rf -- "$T"' EXIT
+      write_context_value codebase_analysis "$T/r" || exit $?
+      if ! jq -e -j '.final_requirements | strings | select(length > 0)' "$T/r" > "$T/v" 2>/dev/null; then
+        write_context_value clarified_requirements "$T/v" || exit $?
+        if [ -s "$T/v" ]; then echo "step-02b1: step-02b's reply has no final_requirements text, so final_requirements takes clarified_requirements" >&2
+        else cp -- "$T/r" "$T/v" || exit 1; echo "step-02b1: step-02b's reply has no final_requirements text and clarified_requirements is empty, so final_requirements takes the whole reply" >&2; fi
+      fi
+      if jq -e true "$T/v" >/dev/null 2>&1; then printf '```json\n'; cat -- "$T/v"; printf '\n```\n'; else cat -- "$T/v"; fi
     output: "final_requirements"
   - id: "step-02b2-copy-codebase-analysis"
     recovery: {"replay": "reuse"}
@@ -195,7 +206,12 @@ steps:
       H=""; for c in "${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-}}" "${REPO_PATH:-}" "$(pwd)" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do [ -n "$c" ] && [ -f "$c/amplifier-bundle/tools/recipe_context_value.sh" ] && { H="$c/amplifier-bundle/tools"; break; }; [ -z "${AMPLIHACK_BUNDLE_ROOT:-}" ] || break; done
       [ -n "$H" ] || { echo "ERROR: amplifier-bundle/tools/recipe_context_value.sh not found (searched AMPLIHACK_HOME, REPO_PATH, cwd, ~/.copilot, ~/.amplihack)" >&2; exit 2; }
       . "$H/recipe_context_value.sh" || exit 1
-      write_context_value codebase_analysis.codebase_analysis -
+      T=$(mktemp -d) || exit 1; trap 'rm -rf -- "$T"' EXIT
+      write_context_value codebase_analysis "$T/r" || exit $?
+      if ! jq -e -j '.codebase_analysis | strings | select(length > 0)' "$T/r" > "$T/v" 2>/dev/null; then
+        cp -- "$T/r" "$T/v" || exit 1; echo "step-02b2: step-02b's reply has no codebase_analysis text, so codebase_analysis takes the whole reply" >&2
+      fi
+      if jq -e true "$T/v" >/dev/null 2>&1; then printf '```json\n'; cat -- "$T/v"; printf '\n```\n'; else cat -- "$T/v"; fi
     output: "codebase_analysis"
 
   # ==========================================================================

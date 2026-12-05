@@ -12,15 +12,17 @@
 //! The runner writes nested names for a value that is one JSON object, so
 //! their absence is what marks a value as a string.
 //!
-//! The stand-in agent gives every agent step the same reply, written as a
-//! real agent writes one: a line of prose, then one fenced `json` block at
-//! the end. The block holds the fields of step-02's schema, and
-//! `codebase_analysis` and `final_requirements` as plain text that is not
-//! JSON. A step that parses JSON reads the block; any other step keeps the
-//! whole reply as text. The test names no step of workflow-prep, so it holds
-//! for any arrangement of that recipe's steps that keeps the outputs.
-//! Assertions are on what the probe reports, never on wording. No sleeps,
-//! timers or retries.
+//! The stand-in agent gives every agent step the same reply. In the first
+//! test it is written as a real agent writes one: a line of prose, then one
+//! fenced `json` block at the end. The block holds the fields of step-02's
+//! schema, and `codebase_analysis` and `final_requirements` as plain text
+//! that is not JSON. A step that parses JSON reads the block; any other step
+//! keeps the whole reply as text. In the second test the reply is prose with
+//! no JSON block, so no step can read a field from it, and the analysis and
+//! the final requirements must still reach later steps as text. The tests
+//! name no step of workflow-prep, so they hold for any arrangement of that
+//! recipe's steps that keeps the outputs. Assertions are on what the probe
+//! reports, never on wording. No sleeps, timers or retries.
 
 #![cfg(target_os = "linux")]
 
@@ -88,8 +90,13 @@ fn agent_reply() -> String {
     format!("The stand-in read the task and the widget.\n\n```json\n{fields:#}\n```\n")
 }
 
-/// Runs the probe parent and returns the run's output and the probe's report.
-fn run_probe(h: &Harness) -> (std::process::Output, Value) {
+/// A reply with no JSON in it: no step can read a field from it.
+const PROSE_REPLY: &str = "The stand-in read the task and the widget.\n\
+The widget lives in widget.txt, and line two changes.\n";
+
+/// Runs the probe parent with `reply` as every agent step's answer, and
+/// returns the run's output and the probe's report.
+fn run_probe(h: &Harness, reply: &str) -> (std::process::Output, Value) {
     // As in prep: origin names the repository by its GitHub URL, and
     // skipFetchAll keeps workflow-prep's fetch off the network.
     git(
@@ -100,7 +107,7 @@ fn run_probe(h: &Harness) -> (std::process::Output, Value) {
     fs::rename(h.bin.join("gh"), h.bin.join("gh-harness")).unwrap();
     write_executable(&h.bin.join("gh"), WRAPPER, 0o755);
     fs::write(h.gh.join("claims.json"), "[]").unwrap();
-    h.default_reply_text(&agent_reply());
+    h.default_reply_text(reply);
     let parent = h.base.join("issue-3644-prep-probe.yaml");
     fs::write(&parent, PARENT).unwrap();
 
@@ -137,26 +144,26 @@ fn run_probe(h: &Harness) -> (std::process::Output, Value) {
     (out, report)
 }
 
-#[test]
-fn workflow_prep_gives_every_output_later_steps_read_with_its_key_and_shape() {
-    let h = Harness::new();
-    let (out, report) = run_probe(&h);
-    assert!(out.status.success(), "{}", describe(&out));
+/// The run succeeded and every key later steps read is in the context.
+fn assert_every_key_set(out: &std::process::Output, report: &Value) {
+    assert!(out.status.success(), "{}", describe(out));
     for key in KEYS {
         assert_eq!(
             report[key]["set"],
             true,
             "{key} is in the context after workflow-prep: {report}\n{}",
-            describe(&out)
+            describe(out)
         );
     }
-    // step-02's reply stays an object: the runner exposes its fields.
-    assert_eq!(
-        report["clarified_requirements"]["nested"], true,
-        "clarified_requirements is an object: {report}"
+    assert!(
+        report["issue_number"]["bytes"].as_u64().unwrap_or(0) > 0,
+        "issue_number is not empty: {report}"
     );
-    // The analysis and the final requirements are text, not objects, and not
-    // empty.
+}
+
+/// The analysis and the final requirements are text, not objects, and not
+/// empty.
+fn assert_analysis_and_requirements_are_text(report: &Value) {
     for key in ["codebase_analysis", "final_requirements"] {
         assert_eq!(report[key]["nested"], false, "{key} is a string: {report}");
         assert!(
@@ -164,8 +171,25 @@ fn workflow_prep_gives_every_output_later_steps_read_with_its_key_and_shape() {
             "{key} is not empty: {report}"
         );
     }
-    assert!(
-        report["issue_number"]["bytes"].as_u64().unwrap_or(0) > 0,
-        "issue_number is not empty: {report}"
+}
+
+#[test]
+fn workflow_prep_gives_every_output_later_steps_read_with_its_key_and_shape() {
+    let h = Harness::new();
+    let (out, report) = run_probe(&h, &agent_reply());
+    assert_every_key_set(&out, &report);
+    // step-02's reply stays an object: the runner exposes its fields.
+    assert_eq!(
+        report["clarified_requirements"]["nested"], true,
+        "clarified_requirements is an object: {report}"
     );
+    assert_analysis_and_requirements_are_text(&report);
+}
+
+#[test]
+fn workflow_prep_gives_the_analysis_and_requirements_as_text_when_the_reply_has_no_json() {
+    let h = Harness::new();
+    let (out, report) = run_probe(&h, PROSE_REPLY);
+    assert_every_key_set(&out, &report);
+    assert_analysis_and_requirements_are_text(&report);
 }
