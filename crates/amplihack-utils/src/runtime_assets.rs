@@ -570,9 +570,12 @@ mod tests {
     /// they pass inside a recipe run that selects another bundle.
     #[test]
     fn resolution_tests_pass_with_a_decoy_bundle_selected() {
-        crate::test_support::bundle_root_decoy::assert_tests_pass_with_decoy_bundle(&[
-            "runtime_assets::tests::resolve_asset_missing_file_fails",
-            "runtime_assets::tests::source_checkout_containing_the_executable_outranks_installed_home",
-        ]);
+        crate::test_support::bundle_root_decoy::assert_tests_pass_with_decoy_bundle(
+            Some(crate::test_support::env_lock()),
+            &[
+                "runtime_assets::tests::resolve_asset_missing_file_fails",
+                "runtime_assets::tests::source_checkout_containing_the_executable_outranks_installed_home",
+            ],
+        );
     }
 }

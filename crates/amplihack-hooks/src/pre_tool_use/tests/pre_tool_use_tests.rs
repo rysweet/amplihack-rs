@@ -1799,7 +1799,8 @@ fn no_verify_is_refused_after_git_global_options() {
 /// so they pass inside a recipe run that selects another bundle.
 #[test]
 fn skill_resolution_tests_pass_with_a_decoy_bundle_selected() {
-    crate::test_support::bundle_root_decoy::assert_tests_pass_with_decoy_bundle(&[
-        "pre_tool_use::tests::does_not_redirect_overlapping_skill_and_agent_names",
-    ]);
+    crate::test_support::bundle_root_decoy::assert_tests_pass_with_decoy_bundle(
+        Some(crate::test_support::env_lock()),
+        &["pre_tool_use::tests::does_not_redirect_overlapping_skill_and_agent_names"],
+    );
 }

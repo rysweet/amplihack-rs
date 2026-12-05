@@ -13,7 +13,8 @@
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
 
 const BUNDLE_ROOT_ENV: &str = "AMPLIHACK_BUNDLE_ROOT";
 
@@ -79,7 +80,20 @@ pub fn write_decoy_bundle(root: &Path) {
 /// Re-run each test in `tests` (full paths, as `--exact` takes them) alone
 /// in a fresh process of this binary, with `AMPLIHACK_BUNDLE_ROOT` naming a
 /// canonical decoy bundle, and require exactly one pass from each.
-pub fn assert_tests_pass_with_decoy_bundle(tests: &[&str]) {
+///
+/// A child copies the parent's environment and working directory when it is
+/// spawned and keeps them for its whole life. In a lib test binary, sibling
+/// tests point `PATH`, `HOME` and the working directory at temporary folders
+/// while they hold the crate's environment lock, so `env_lock` must be that
+/// lock: it is held around `spawn()` only, which gives the child a settled
+/// environment, and released while the child runs, so the suite stays
+/// parallel. The helper is shared between crates, so the caller supplies it.
+///
+/// Pass `None` only from a binary in which no test changes the process
+/// environment or working directory: `cli_integration`, where
+/// `test_harness_binary_path_contract_test` confines such changes to quiet
+/// children, and the root `integration` binary, which makes none.
+pub fn assert_tests_pass_with_decoy_bundle(env_lock: Option<&Mutex<()>>, tests: &[&str]) {
     let temp = tempfile::tempdir().expect("create decoy bundle root");
     let root = temp
         .path()
@@ -88,11 +102,20 @@ pub fn assert_tests_pass_with_decoy_bundle(tests: &[&str]) {
     write_decoy_bundle(&root);
     let exe = std::env::current_exe().expect("resolve the running test binary");
     for test in tests {
-        let output = Command::new(&exe)
-            .args(["--exact", test, "--test-threads=1", "--nocapture"])
-            .env(BUNDLE_ROOT_ENV, &root)
-            .output()
-            .unwrap_or_else(|e| panic!("cannot re-run {test} in {}: {e}", exe.display()));
+        let child = {
+            let _settled = env_lock.map(|lock| lock.lock().unwrap_or_else(|p| p.into_inner()));
+            Command::new(&exe)
+                .args(["--exact", test, "--test-threads=1", "--nocapture"])
+                .env(BUNDLE_ROOT_ENV, &root)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap_or_else(|e| panic!("cannot re-run {test} in {}: {e}", exe.display()))
+        };
+        let output = child
+            .wait_with_output()
+            .unwrap_or_else(|e| panic!("cannot collect the re-run of {test}: {e}"));
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(

@@ -16,6 +16,15 @@ Unreleased changes appear at the top under `[Unreleased]`.
   workspace tests pass inside a recipe run. One test in each affected test
   binary re-runs those tests with the variable set to a decoy bundle and
   requires each to pass.
+- The `resolve_bundle_asset` tests that build an `AMPLIHACK_HOME`, `~/.amplihack`
+  or hooks fixture clear the variable under the crate's environment lock and
+  compare the resolved path with their fixture, not just a path suffix. A test
+  that inherits a selection now fails against the decoy, which supplies every
+  file they look up. The `~/.amplihack` fallback test also works from a folder
+  outside the checkout, which otherwise outranks `~/.amplihack`.
+- The decoy re-run holds the caller's environment lock around `spawn()` only,
+  so the child never starts with a sibling test's temporary `PATH`, `HOME` or
+  working directory, and the suite stays parallel.
 
 ## [Unreleased] Goal turn text in the Claude system prompt
 
