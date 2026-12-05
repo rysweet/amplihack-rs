@@ -657,11 +657,8 @@ mod issue_3647_step_tiers_env;
 // reaches that step's agent alone.
 #[path = "issue_3652_step_env_and_id.rs"]
 mod issue_3652_step_env_and_id;
-// `issue_3652_shipped_recipes_parse` loads every shipped recipe with the
-// pinned runner's parser and checks that no agent step leaves its `model:` or
-// `effort:` to be checked only after rendering. It also runs the pinned
-// runner binary with `--validate-only` on every recipe in
-// `amplifier-bundle/recipes`.
+// `issue_3652_shipped_recipes_parse` runs the pinned runner binary with
+// `--validate-only` on every recipe in `amplifier-bundle/recipes`.
 #[path = "issue_3652_shipped_recipes_parse.rs"]
 mod issue_3652_shipped_recipes_parse;
 // `issue_1619_operator_default_model` pins the condition in the #1619 issue

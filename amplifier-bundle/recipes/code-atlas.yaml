@@ -122,9 +122,8 @@ steps:
   # ==========================================================================
   - id: "validate-prerequisites"
     name: "Step 1: Validate Prerequisites"
-    type: "skill"
-    skill: "code-atlas"
-    task: "validate-prerequisites"
+    type: "agent"
+    agent: "amplihack:amplihack:core:builder"
     description: |
       Validate all prerequisites before any atlas work begins:
       1. Verify codebase_path exists, is readable, has no null bytes or shell metacharacters (SEC-17)
@@ -613,9 +612,8 @@ steps:
   # ==========================================================================
   - id: "publish-atlas"
     name: "Step 9: Publish Atlas"
-    type: "skill"
-    skill: "code-atlas"
-    task: "publish"
+    type: "agent"
+    agent: "amplihack:amplihack:core:builder"
     description: |
       Publish the completed atlas as a single set of pages with side-by-side diagrams:
 
