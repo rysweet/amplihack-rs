@@ -58,6 +58,13 @@ amplihack install
         └── (always returns Ok — never aborts install)
 ```
 
+A re-stage that startup self-heal or the launch bootstrap starts (a stale or
+missing version stamp) skips the step: it runs no probe, starts no npm, and
+prints no line. That re-stage runs before the command that triggered it, with
+that command's output streams, so a global npm install there would hold the
+command for up to 300 seconds and give npm the command's pipes. Run
+`amplihack install` to provision `mmdc`.
+
 ### Outcomes
 
 The step resolves to exactly one outcome, each mapped to a user-facing line:
@@ -78,8 +85,8 @@ completion banner regardless of the outcome.
 The step is safe to re-run. On any subsequent `amplihack install`, an
 already-installed `mmdc` is detected by the `mmdc --version` probe and the step
 short-circuits to `AlreadyPresent` without contacting npm or re-downloading
-Chromium. Self-heal re-installs (triggered by a stale version stamp) and
-post-update installs therefore do not repeatedly attempt the npm install.
+Chromium. Post-update installs therefore do not repeatedly attempt the npm
+install.
 
 ### Non-interactive and offline environments
 

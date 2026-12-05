@@ -16,6 +16,8 @@
 //! overall install.
 //!
 //! Behavior:
+//! 0. An implicit re-stage → `SkippedImplicitRestage`, with no probe and no
+//!    npm (issue #3637).
 //! 1. If `AMPLIHACK_SKIP_MMDC` is set (any non-empty value) → `SkippedByEnv`.
 //! 2. If `mmdc --version` succeeds (already on PATH) → `AlreadyPresent`.
 //! 3. If `npm --version` fails (npm absent) → `SkippedNoNpm` (informative,
@@ -25,6 +27,7 @@
 //! 5. Re-probe `mmdc`. Present → `Installed`. Still absent (e.g. npm prefix
 //!    not on PATH) → warn-and-continue → `Failed`.
 
+use super::InstallMode;
 use crate::util::run_with_timeout;
 use anyhow::Result;
 use std::process::{Command, Stdio};
@@ -54,6 +57,9 @@ pub(super) enum Outcome {
     SkippedByEnv,
     /// `npm` was not available → skipped with an informative message.
     SkippedNoNpm,
+    /// An implicit re-stage (startup self-heal or the launch bootstrap)
+    /// never provisions the mermaid CLI; `amplihack install` does.
+    SkippedImplicitRestage,
     /// `npm install` was attempted but failed (network/permission/Chromium
     /// download), or it reported success yet `mmdc` is still not on PATH.
     /// Best-effort: warned and continued.
@@ -89,8 +95,28 @@ fn version_probe_succeeds_within(
 /// Ensure the mermaid CLI (`mmdc`) is available, best-effort. Always returns
 /// `Ok` — a missing/broken mmdc must never block `amplihack install`. See the
 /// module docs for the full decision flow.
-pub(super) fn ensure_mermaid_cli() -> Result<Outcome> {
-    ensure_mermaid_cli_with(&|_| {}, VERSION_PROBE_TIMEOUT)
+pub(super) fn ensure_mermaid_cli(mode: InstallMode) -> Result<Outcome> {
+    ensure_mermaid_cli_for(mode, &|_| {}, VERSION_PROBE_TIMEOUT)
+}
+
+/// [`ensure_mermaid_cli_with`] for an install of `mode`.
+///
+/// An implicit re-stage starts no probe and no `npm install` (issue #3637).
+/// It runs on the startup path of any command, with that command's stdout
+/// and stderr. `npm install -g` there could take up to
+/// [`NPM_INSTALL_TIMEOUT`] before the command did its own work, wrote to the
+/// host's one global npm prefix, and handed the caller's pipes to `npm` and
+/// every process it started. Only `amplihack install` and `amplihack update`
+/// provision the mermaid CLI.
+pub(super) fn ensure_mermaid_cli_for(
+    mode: InstallMode,
+    configure: &dyn Fn(&mut Command),
+    probe_limit: Duration,
+) -> Result<Outcome> {
+    match mode {
+        InstallMode::Implicit => Ok(Outcome::SkippedImplicitRestage),
+        InstallMode::Explicit => ensure_mermaid_cli_with(configure, probe_limit),
+    }
 }
 
 /// [`ensure_mermaid_cli`] with `configure` applied to every child (both

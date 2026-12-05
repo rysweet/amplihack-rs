@@ -1331,8 +1331,16 @@ fn local_install_scoped(
     // install-completeness invariant a failure here must warn-and-continue and
     // never abort the install. Intentionally AFTER the version stamp + manifest
     // so this optional step can never leave required state unwritten.
-    println!("Installing mermaid CLI for local diagram rendering...");
-    match mermaid_cli::ensure_mermaid_cli() {
+    // Issue #3637: an implicit re-stage skips it without a line.
+    if mode == InstallMode::Explicit {
+        println!("Installing mermaid CLI for local diagram rendering...");
+    }
+    match mermaid_cli::ensure_mermaid_cli(mode) {
+        Ok(mermaid_cli::Outcome::SkippedImplicitRestage) => {
+            tracing::debug!(
+                "implicit re-stage: mermaid CLI provisioning left to amplihack install"
+            );
+        }
         Ok(mermaid_cli::Outcome::AlreadyPresent) => {
             println!("  ✓ mermaid CLI (mmdc) already installed; skipping");
         }

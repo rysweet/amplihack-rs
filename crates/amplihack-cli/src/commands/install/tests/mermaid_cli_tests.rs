@@ -30,9 +30,10 @@
 //!       Installed,        // npm install -g succeeded and re-probe found mmdc
 //!       SkippedByEnv,     // AMPLIHACK_SKIP_MMDC set (any non-empty value)
 //!       SkippedNoNpm,     // npm absent -> skipped with an informative message
+//!       SkippedImplicitRestage, // an implicit re-stage never provisions it
 //!       Failed,           // npm install attempted but failed / mmdc still absent
 //!   }
-//!   pub(super) fn ensure_mermaid_cli() -> anyhow::Result<Outcome>;  // always Ok
+//!   pub(super) fn ensure_mermaid_cli(mode: InstallMode) -> anyhow::Result<Outcome>;  // always Ok
 //!   pub(super) fn ensure_mermaid_cli_with(
 //!       configure: &dyn Fn(&mut Command),
 //!       probe_limit: Duration,
@@ -57,7 +58,8 @@
 //! `a_probe_that_outlasts_its_limit_counts_as_absent`, uses a stub that never
 //! answers, so a slow start cannot change its result either.
 
-use super::super::mermaid_cli::{Outcome, ensure_mermaid_cli_with};
+use super::super::InstallMode;
+use super::super::mermaid_cli::{Outcome, ensure_mermaid_cli_for, ensure_mermaid_cli_with};
 use crate::commands::profile::ROOT_ENV;
 use std::cell::Cell;
 use std::fs;
@@ -443,6 +445,55 @@ fn a_probe_that_outlasts_its_limit_counts_as_absent() {
         assert!(
             elapsed < Duration::from_secs(30),
             "the probe waited {elapsed:?} for a stub that sleeps 60 s"
+        );
+    });
+}
+
+// ---------------------------------------------------------------------------
+// (8) An implicit re-stage never provisions the mermaid CLI (issue #3637)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn an_implicit_restage_starts_no_probe_and_no_npm_install() {
+    // Startup self-heal re-stages the framework before any command does its
+    // own work, with that command's stdout and stderr. An `npm install -g`
+    // there held `recipe guidance harness-wait` for up to 300 s before it
+    // armed, with the wait's own pipes. Here
+    // `mmdc` is absent and `npm` would install it, so an explicit install
+    // starts four children; an implicit one must start none.
+    with_mermaid_env(|bin_dir, home| {
+        stub_npm_install_provides_mmdc(bin_dir);
+        let isolate = hermetic(bin_dir, home);
+        let hooked = Cell::new(0);
+        let count = |cmd: &mut Command| {
+            hooked.set(hooked.get() + 1);
+            isolate(cmd);
+        };
+
+        let outcome = ensure_mermaid_cli_for(InstallMode::Implicit, &count, NO_PROBE_LIMIT)
+            .expect("issue #828: ensure_mermaid_cli must never return Err (best-effort)");
+
+        assert!(
+            matches!(outcome, Outcome::SkippedImplicitRestage),
+            "an implicit re-stage must skip the mermaid CLI, got {outcome:?}"
+        );
+        assert_eq!(hooked.get(), 0, "an implicit re-stage must start no child");
+        assert!(
+            !bin_dir.join("mmdc").exists(),
+            "an implicit re-stage must not run the npm install"
+        );
+
+        let outcome = ensure_mermaid_cli_for(InstallMode::Explicit, &count, NO_PROBE_LIMIT)
+            .expect("issue #828: ensure_mermaid_cli must never return Err (best-effort)");
+
+        assert!(
+            matches!(outcome, Outcome::Installed),
+            "an explicit install still provisions the mermaid CLI, got {outcome:?}"
+        );
+        assert_eq!(
+            hooked.get(),
+            4,
+            "the explicit flow starts all four children"
         );
     });
 }
