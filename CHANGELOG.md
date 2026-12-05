@@ -23,9 +23,8 @@ Unreleased changes appear at the top under `[Unreleased]`.
   step carries its instructions in `prompt:`, the only text the runner sends;
   inputs are `context:` entries; and the first step is a bash check that stops
   the run on an unsafe `codebase_path` or `output_dir` before any agent starts.
-  That check ends the run with exit 1 and no agent recovery;
-  [#3665](https://github.com/rysweet/amplihack-rs/issues/3665) routes its
-  failures to step-failure recovery. The `layers` and `diagram_formats` settings, which no step ever read, are
+  That check ends the run with exit 1, and no agent step reads the failure.
+  The `layers` and `diagram_formats` settings, which no step ever read, are
   gone.
 - A test reads every agent step in `amplifier-bundle/recipes` and fails on one
   with no `prompt`. The failure message contains the recipe and step.
