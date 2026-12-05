@@ -181,6 +181,7 @@ fn direct_label(why: &str) -> Option<ProbeLabel> {
         | Reason::CreditsOn
         | Reason::RefreshRefused
         | Reason::RefreshFailed
+        | Reason::RefreshRejected
         | Reason::RefreshNotSaved
         | Reason::NoRefreshToken
         | Reason::UnreadableCreds

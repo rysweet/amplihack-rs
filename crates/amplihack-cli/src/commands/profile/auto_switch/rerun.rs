@@ -201,6 +201,7 @@ fn candidate(reads: Reads<'_>, current: &str, skip: &[String], alert: KeyAlert) 
         current,
         &state.load_probe_failed(),
         crate::commands::governor::max_reading_age_secs(),
+        overflow.gate.as_ref(),
     );
     let pool = targets.pool(&all);
     // Free to be moved onto, as far as the caller and the ledger say.
@@ -1064,7 +1065,7 @@ fn attempts(
                 AfterLimit::Retry => {
                     attempt.discard();
                     profile = match block.filter(|_| waiter.reached_earliest_reset()) {
-                        Some((login, _)) => block_ended_retry(switch.as_ref(), login),
+                        Some((login, _)) => block_ended_retry(switch.as_ref(), login, &waiter),
                         None => retry_profile(switch.as_ref(), &waiter),
                     };
                     break;
@@ -1239,6 +1240,9 @@ fn retry_profile(switch: Option<&Switch<'_>>, waiter: &Waiter) -> Option<Profile
 /// the recipe runner's classifier reads, so it carries no usage-limit
 /// marker (pinned in `tests_rerun_block`).
 pub(super) const NOTE_BLOCK_ENDED: &str = "amplihack: the earliest recorded reset among this step's logins has passed; rerunning this step under profile";
+/// Issue #3645: the login whose block ended failed its last login probe,
+/// so the retry is chosen as after any other wait.
+pub(super) const NOTE_BLOCK_ENDED_FAILED: &str = "amplihack: the earliest recorded reset among this step's logins has passed, but the last probe of its login failed on authentication; choosing again instead of rerunning under profile";
 
 /// The earliest end of a limit block the rotate ledger records on one of
 /// [`reset_logins`], moved onto the wait's clock, and that login (issue
@@ -1283,12 +1287,21 @@ fn earliest_block(
 ///   change when a block ends, so the retry never lands on a login the
 ///   selection would refuse for good.
 ///
+/// Neither set holds a login whose last probe failed on authentication
+/// (`probe-failed.json`, issue #3645): its block ending does not make it
+/// usable, and the selection refuses it.
+///
 /// On 21 November 2026 the step had run on one login of 23. With the first
 /// set alone its wait read no other login's block and still ran to its own
 /// reset; the second set is what the wait reads in that case.
 fn reset_logins(sw: &Switch<'_>, tried: &[String]) -> Vec<String> {
     let inherited = sw.inherited.as_str();
-    let mut logins: Vec<String> = tried.iter().filter(|t| *t != inherited).cloned().collect();
+    let failed = sw.state.load_probe_failed();
+    let mut logins: Vec<String> = tried
+        .iter()
+        .filter(|t| *t != inherited && !failed.contains_key(t.as_str()))
+        .cloned()
+        .collect();
     let ledger = match sw.state.load_ledger() {
         Ok(l) => l,
         Err(e) => {
@@ -1305,7 +1318,7 @@ fn reset_logins(sw: &Switch<'_>, tried: &[String]) -> Vec<String> {
     let own = OwnLogins::new(sw.store, home.as_deref());
     for p in profile_names(sw.store) {
         let n = p.as_str();
-        if n == inherited || logins.iter().any(|l| l == n) {
+        if n == inherited || logins.iter().any(|l| l == n) || failed.contains_key(n) {
             continue;
         }
         if pool.is_plan(&p)
@@ -1331,10 +1344,26 @@ fn reset_logins(sw: &Switch<'_>, tried: &[String]) -> Vec<String> {
 /// attempt does, and goes back to the move-or-wait loop, where the login is
 /// now in `tried` and its new block times the next wait. Each wrong guess
 /// costs one attempt, and a block that has ended cannot end a second wait.
-fn block_ended_retry(switch: Option<&Switch<'_>>, login: ProfileName) -> Option<ProfileName> {
+///
+/// One thing is checked: a login whose last probe failed on authentication
+/// since the wait began (`probe-failed.json`, issue #3645) is not used. The
+/// retry then goes through the selection ([`retry_profile`]), as after any
+/// other wait, and a line says why.
+fn block_ended_retry(
+    switch: Option<&Switch<'_>>,
+    login: ProfileName,
+    waiter: &Waiter,
+) -> Option<ProfileName> {
     let sw = switch?;
     if !config::effective(&sw.state.root).on {
         return None;
+    }
+    if sw.state.load_probe_failed().contains_key(login.as_str()) {
+        eprintln!(
+            "{NOTE_BLOCK_ENDED_FAILED} {:?} (auto-switch)",
+            login.as_str()
+        );
+        return retry_profile(switch, waiter);
     }
     eprintln!("{NOTE_BLOCK_ENDED} {:?} (auto-switch)", login.as_str());
     Some(login)

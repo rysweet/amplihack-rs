@@ -13,19 +13,27 @@ Unreleased changes appear at the top under `[Unreleased]`.
   failed on authentication
   ([#3645](https://github.com/rysweet/amplihack-rs/issues/3645)). A probe
   from `amplihack profile usage` or from the rotator fails on authentication
-  when it finds no login it can use, or when the login's session has ended
-  and the direct read cannot renew it and no fallback reads the login. The
-  recorder writes the login and the time of the probe to
-  `<root>/.auto-switch.d/probe-failed.json`. The next probe that reads the
-  login removes it. Target selection for in-session swaps and nested
-  launches leaves out every login in that file, credit logins included. The
-  settings file is not changed, and a spend block on a credit login stands
-  as before.
+  when it finds no login it can use, or when the token server rejects the
+  login's refresh grant with `400` or `401` (the new direct-read reason
+  `refresh rejected`) and the fallback neither reads the login nor times
+  out. A rate limit, a network failure or a timeout does not count, and a
+  login lent to another directory is never recorded from its own, empty,
+  directory. The recorder writes the login and the time of the probe to
+  `<root>/.auto-switch.d/probe-failed.json`. A later probe that reads the
+  login, a status-line reading of it, or `amplihack profile login` removes
+  it. Target selection for in-session swaps and nested launches leaves out
+  every login in that file, credit logins included, and so do the retry
+  after an earliest-reset wait, the takeover check of a bare limit, the
+  status line's overflow pre-check and the capacity file. The settings file
+  is not changed, and a spend block on a credit login stands as before.
+- A refresh request the token server answers with `400` or `401` now gives
+  the direct-read reason `refresh rejected` instead of `refresh failed`.
 - A reading older than `governor.max_reading_age_secs` (3600 seconds by
   default), or dated after the current time, counts as no reading in target
   selection. The login ranks after every login with a current reading. An
   old reading at the threshold with its reset still ahead keeps the login
-  out. The current login's own reading is unchanged.
+  out, and with an overflow gate, so does one without plan capacity by the
+  gate's thresholds. The current login's own reading is unchanged.
 - `amplihack profile auto-switch status` ends the `observed` cell with
   `(stale)` for a reading that target selection counts as none, and a
   `last probe` column shows `failed <age>` for a login in the file.

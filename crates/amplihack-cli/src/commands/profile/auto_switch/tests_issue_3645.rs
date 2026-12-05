@@ -69,7 +69,7 @@ fn pick(
         exclude: &[],
         now,
     };
-    let targets = Targets::of(&all, current, failed, MAX_AGE);
+    let targets = Targets::of(&all, current, failed, MAX_AGE, None);
     candidate::select(&targets.pool(&all), current, |_| true).map(|p| p.to_string())
 }
 
@@ -343,16 +343,17 @@ fn pick_overflow(
         exclude: &[],
         now: NOW,
     };
-    let targets = Targets::of(&all, current, failed, MAX_AGE);
+    let gate = Gate {
+        wait: 1800,
+        unknown_reset: false,
+        session_at: 85,
+        week_at: 90,
+    };
+    let targets = Targets::of(&all, current, failed, MAX_AGE, Some(&gate));
     let ov = OverflowPool {
         order,
         blocked,
-        gate: Some(Gate {
-            wait: 1800,
-            unknown_reset: false,
-            session_at: 85,
-            week_at: 90,
-        }),
+        gate: Some(gate),
         platform: None,
         not_plan: &[],
         no_login: &[],
@@ -417,4 +418,205 @@ fn a_credit_login_with_a_failed_probe_is_not_a_target_and_a_spend_block_still_ho
         pick_overflow(&profiles, &readings, &cred2_failed, &order, &[], "work").as_deref(),
         Some("cred")
     );
+}
+
+// --- Review round 5 ---------------------------------------------------------
+
+fn lend(state: &State, host: &str, lent: &str) {
+    let mut ledger = state.load_ledger().unwrap();
+    ledger.hosts.insert(
+        host.to_string(),
+        super::state::HostEntry {
+            live: lent.to_string(),
+            swapped_at: 0,
+            pre_swap_fingerprint: None,
+        },
+    );
+    state.save_ledger(&ledger).unwrap();
+}
+
+/// A login lent to another directory leaves its own directory without a
+/// login, so its own row reads `not_logged_in`. That says nothing about the
+/// login, which is in use in the host directory: it is never recorded as
+/// failed, whatever the order of the rows, and whether the host's row read
+/// the login, failed for another cause (no observation), or came first.
+#[test]
+fn a_lent_out_login_is_never_recorded_as_failed_from_its_own_directory() {
+    let now = super::fsx::now();
+    // The host sorts before and after the lent login.
+    for (host, lent) in [("a", "b"), ("z", "b")] {
+        let host_read = Observation {
+            profile: host.into(),
+            account: lent.into(),
+            report: read_ok(5.0, 20.0, now),
+        };
+        let own_row = observe(lent, UsageReport::empty(UsageState::NotLoggedIn));
+        for batch in [
+            vec![own_row.clone(), host_read.clone()],
+            vec![host_read.clone(), own_row.clone()],
+            // The host's probe failed for a cause that is not recorded.
+            vec![own_row.clone()],
+        ] {
+            let tmp = private_root();
+            for p in [host, lent] {
+                fs::create_dir(tmp.path().join(p)).unwrap();
+            }
+            let state = State::new(tmp.path()).unwrap();
+            state.ensure().unwrap();
+            lend(&state, host, lent);
+            record_usage_at(tmp.path(), &batch, now).unwrap();
+            assert!(
+                state.try_load_probe_failed().unwrap().accounts.is_empty(),
+                "{host} hosts {lent}: {:?}",
+                batch.iter().map(|o| &o.profile).collect::<Vec<_>>()
+            );
+        }
+    }
+}
+
+/// The host directory holds the lent login, so a probe there that finds no
+/// login does say the login is gone.
+#[test]
+fn a_lent_login_missing_from_its_host_directory_is_recorded() {
+    let now = super::fsx::now();
+    let tmp = private_root();
+    for p in ["a", "b"] {
+        fs::create_dir(tmp.path().join(p)).unwrap();
+    }
+    let state = State::new(tmp.path()).unwrap();
+    state.ensure().unwrap();
+    lend(&state, "a", "b");
+    let host_row = Observation {
+        profile: "a".into(),
+        account: "b".into(),
+        report: UsageReport::empty(UsageState::NotLoggedIn),
+    };
+    record_usage_at(tmp.path(), &[host_row], now).unwrap();
+    assert_eq!(
+        state.try_load_probe_failed().unwrap().accounts,
+        BTreeMap::from([("b".to_string(), now)])
+    );
+}
+
+/// A damaged record is rewritten by the next recording, so it does not
+/// stay damaged while every probe reads its login; the readings are saved
+/// either way.
+#[test]
+fn a_damaged_record_is_rewritten_by_the_next_recording() {
+    let now = super::fsx::now();
+    let tmp = private_root();
+    fs::create_dir(tmp.path().join("work")).unwrap();
+    let state = State::new(tmp.path()).unwrap();
+    state.ensure().unwrap();
+    let path = state.dir.join(super::state::PROBE_FAILED);
+    fs::write(&path, "{not json").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(state.try_load_probe_failed().is_err());
+    assert!(state.load_probe_failed().is_empty());
+
+    record_usage_at(tmp.path(), &[observe("work", read_ok(5.0, 20.0, now))], now).unwrap();
+    assert!(state.try_load_probe_failed().unwrap().accounts.is_empty());
+    assert!(
+        state
+            .try_load_usage()
+            .unwrap()
+            .accounts
+            .contains_key("work")
+    );
+}
+
+/// A failure to save the record does not lose the batch's readings.
+#[test]
+fn a_record_that_cannot_be_saved_keeps_the_readings() {
+    let now = super::fsx::now();
+    let tmp = private_root();
+    for p in ["work", "gone"] {
+        fs::create_dir(tmp.path().join(p)).unwrap();
+    }
+    let state = State::new(tmp.path()).unwrap();
+    state.ensure().unwrap();
+    // A directory in the record's place: the atomic rename onto it fails.
+    let path = state.dir.join(super::state::PROBE_FAILED);
+    fs::create_dir(&path).unwrap();
+    fs::write(path.join("keep"), "x").unwrap();
+    let batch = [
+        observe("work", read_ok(5.0, 20.0, now)),
+        observe("gone", UsageReport::empty(UsageState::NotLoggedIn)),
+    ];
+    assert!(record_usage_at(tmp.path(), &batch, now).is_err());
+    assert!(
+        state
+            .try_load_usage()
+            .unwrap()
+            .accounts
+            .contains_key("work")
+    );
+}
+
+/// `profile login` and a status-line reading end a failed-probe mark: each
+/// shows the login works, and `profile usage` serves a fresh status-line
+/// reading without probing, so no probe would end it.
+#[test]
+fn a_sign_in_ends_the_mark() {
+    let tmp = private_root();
+    fs::create_dir(tmp.path().join("work")).unwrap();
+    let state = State::new(tmp.path()).unwrap();
+    state.ensure().unwrap();
+    let marked = super::state::ProbeFailedFile {
+        accounts: BTreeMap::from([("work".to_string(), 1), ("other".to_string(), 1)]),
+        ..Default::default()
+    };
+    state.save_probe_failed(&marked).unwrap();
+
+    let store = crate::commands::profile::store::ProfileStore::new(tmp.path().to_path_buf());
+    super::signed_in(&store, &n("work"));
+    assert_eq!(
+        state.try_load_probe_failed().unwrap().accounts,
+        BTreeMap::from([("other".to_string(), 1)])
+    );
+    // The status line's recorder calls the same removal.
+    state.clear_probe_failed("other").unwrap();
+    assert!(!state.dir.join(super::state::PROBE_FAILED).exists());
+    // With no record, nothing is written.
+    super::signed_in(&store, &n("work"));
+    assert!(!state.dir.join(super::state::PROBE_FAILED).exists());
+}
+
+/// An old reading at or above the overflow gate's session threshold (85)
+/// but under the auto-switch threshold (90) still shows no gate capacity:
+/// use only rises until a reset. With a gate it is kept, so the login is
+/// never counted as gate capacity on the strength of having no reading.
+/// Under the gate's threshold, or with no gate, it counts as none.
+#[test]
+fn a_stale_reading_without_gate_capacity_is_kept() {
+    use crate::commands::profile::overflow::Gate;
+    let gate = Gate {
+        wait: 1800,
+        unknown_reset: false,
+        session_at: 85,
+        week_at: 90,
+    };
+    let profiles = vec![n("work"), n("spare")];
+    let kept = |pct: f64, gate: Option<&Gate>| {
+        let readings = BTreeMap::from([("spare".to_string(), reading(pct, 10.0, 2 * HOUR, NOW))]);
+        let all = Pool {
+            profiles: &profiles,
+            readings: &readings,
+            threshold: 90,
+            exclude: &[],
+            now: NOW,
+        };
+        let targets = Targets::of(&all, "work", &BTreeMap::new(), MAX_AGE, gate);
+        let kept = targets.pool(&all).readings.contains_key("spare");
+        assert_eq!(
+            kept,
+            candidate::ranked_on(&readings["spare"], 90, gate, MAX_AGE, NOW)
+        );
+        kept
+    };
+    assert!(kept(87.0, Some(&gate)));
+    assert!(!kept(87.0, None));
+    assert!(!kept(40.0, Some(&gate)));
+    // At the auto-switch threshold it is kept with or without a gate.
+    assert!(kept(95.0, None));
 }

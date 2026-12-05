@@ -260,17 +260,20 @@ fn ago(observed_at: Option<i64>, now: i64) -> String {
 }
 
 /// The age of the reading a login is ranked on, marked `stale` when target
-/// selection counts it as no reading ([`super::candidate::Targets`]): older
-/// than `max_age` seconds (`governor.max_reading_age_secs`), or dated after
-/// now, and not at the threshold.
-fn observed_cell(r: Option<&Reading>, threshold: u8, max_age: u64, now: i64) -> String {
+/// selection counts it as no reading ([`super::candidate::ranked_on`]):
+/// older than `max_age` seconds (`governor.max_reading_age_secs`), or dated
+/// after now, and neither at the threshold nor, with an overflow gate,
+/// without gate capacity.
+fn observed_cell(
+    r: Option<&Reading>,
+    threshold: u8,
+    gate: Option<&crate::commands::profile::overflow::Gate>,
+    max_age: u64,
+    now: i64,
+) -> String {
     let shown = ago(r.map(|r| r.observed_at), now);
-    let max_age = i64::try_from(max_age).unwrap_or(i64::MAX);
     match r {
-        Some(r)
-            if !(0..=max_age).contains(&now.saturating_sub(r.observed_at))
-                && !super::candidate::is_exhausted(Some(r), threshold, now) =>
-        {
+        Some(r) if !super::candidate::ranked_on(r, threshold, gate, max_age, now) => {
             format!("{shown} (stale)")
         }
         _ => shown,
@@ -365,6 +368,7 @@ fn status(store: &ProfileStore) -> Result<String> {
         writeln!(out, "failed probes: unknown ({e})")?;
     }
     let max_age = crate::commands::governor::max_reading_age_secs();
+    let gate = super::overflow_inputs::OverflowInputs::load(&state.root, &eff.config, now).gate;
     let wrapper = |n: &ProfileName| statusline::wrapper_state(store, &state.root, n).to_string();
     // The launch guard's own answer about each profile's login (issue #2885).
     let home = usage_cmd::home_dir();
@@ -384,7 +388,7 @@ fn status(store: &ProfileStore) -> Result<String> {
                 name: n.to_string(),
                 five: five_cell(r, now),
                 seven: cell(r.and_then(|r| r.seven_day.as_ref()), now),
-                observed: observed_cell(r, eff.config.threshold, max_age, now),
+                observed: observed_cell(r, eff.config.threshold, gate.as_ref(), max_age, now),
                 probe: match failed.as_ref().map(|f| f.accounts.get(n.as_str())) {
                     Ok(Some(t)) => format!("failed {}", ago(Some(*t), now)),
                     Ok(None) => "-".to_string(),

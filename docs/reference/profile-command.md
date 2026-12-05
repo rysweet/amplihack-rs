@@ -401,7 +401,8 @@ when the endpoint settings are unusable, and never `transport`.
 | `usage credits on` | The answer shows usage credits on (`extra_usage.is_enabled` as `true`, or an `extra_usage` amplihack does not recognise), and neither `five_hour` nor `seven_day` has a valid `utilization`. When either window is usable, the read succeeds instead; see [Usage credits on](#usage-credits-on). |
 | `refresh busy` | The token needs a refresh, but the refresh lock is held or a swap is in progress. |
 | `refresh refused` | The checks before a refresh failed (see [Token refresh](#token-refresh)). |
-| `refresh failed` | A token that is still valid needed a refresh (it is due within the refresh margin, or the endpoint answered `401`) and the file has no usable refresh token; or the refresh request did not reach the token server (a DNS lookup that failed or ran out of time, or a failed connection or TLS handshake), or the server turned it away with a `3xx` or `4xx` status. When a refresh request was sent, the old refresh token is still on file. |
+| `refresh failed` | A token that is still valid needed a refresh (it is due within the refresh margin, or the endpoint answered `401`) and the file has no usable refresh token; or the refresh request did not reach the token server (a DNS lookup that failed or ran out of time, or a failed connection or TLS handshake), or the server turned it away with a `3xx` or a `4xx` status other than `400` and `401` (a `429`, for example). When a refresh request was sent, the old refresh token is still on file. |
+| `refresh rejected` | The token server answered the refresh request with `400` or `401`, the statuses [RFC 6749 section 5.2](https://www.rfc-editor.org/rfc/rfc6749#section-5.2) gives a rejected grant or client (`invalid_grant`, `invalid_client`). The old refresh token is still on file. Unlike `refresh failed`, this is the server's answer about the login; see [Failed probes and old readings](#failed-probes-and-old-readings). |
 | `refresh not saved` | The refresh request may have reached the token server, but its new login was not written: the answer was a `5xx` or a `2xx` other than `200`, the answer did not arrive before the deadline, the connection failed after the request was sent, a `200` answer was not usable, or the write failed. |
 
 Except under `AMPLIHACK_PROFILE_USAGE_PROBE=direct`, a failed direct read
@@ -445,7 +446,7 @@ Every other reason still goes to the fallback, including
 `credentials refused` (the file exists but is a symlink, has loose
 permissions or could not be read: a login may be there), `token expired`
 (the token has expired but has a refresh token, and `claude` can refresh
-it), `refresh refused`, `refresh failed`, `refresh busy`,
+it), `refresh refused`, `refresh failed`, `refresh rejected`, `refresh busy`,
 `refresh not saved`, `unreadable credentials` (the file did not parse or held a token the read rejects: a statement about this read, not about the login), `timeout`, `transport`, `unparseable`,
 `usage credits on` and every `http` status: these can be passing
 conditions, or ones `claude` can still get past. Only the reason is used to
@@ -713,7 +714,8 @@ in step 4 makes an unanswered refresh less likely but cannot rule it out.
 The token server may retire the old refresh token as soon as it handles the
 request, so when the request failed before it could reach the server, or the
 server turned it away with a `3xx` or `4xx` status, the reason is
-`refresh failed`; in every other case the reason is `refresh not saved`.
+`refresh rejected` for a `400` or `401` and `refresh failed` otherwise; in
+every other case the reason is `refresh not saved`.
 Those cases are a `5xx` answer (a `502`, `504`, `520` or `524` from a proxy
 in front of the token server can follow a request the server received and
 handled), a `2xx` other than `200`, no answer before the deadline, a
@@ -5199,19 +5201,42 @@ account's own reading, which decides whether to leave.
 - An account whose latest probe failed on authentication is left out, as an
   excluded one is. A probe fails on authentication when it finds no login it
   can use (`not_logged_in`, from the direct read or from `claude`), or when
-  the login's token had ended and the direct read could not renew it
-  (`refresh failed`) and no `claude` fallback read the login. Such a probe,
-  from `profile usage` or the rotator, writes the account to
-  `probe-failed.json`, and the next probe that reads the account removes
-  it. Nothing is written to the settings file, and the account returns to
-  the selection once it is signed in again and read.
+  the token server rejected the login's refresh grant (`refresh rejected`)
+  and the `claude` fallback neither read the login nor timed out. Nothing
+  else counts: not `refresh failed` (a `429`, a redirect, or a request that
+  never reached the server), not a rate limit or a timeout, since each of
+  those can pass. Such a probe, from `profile usage` or the rotator, writes
+  the account to `probe-failed.json`.
+- A login lent to another directory is never written from its own row:
+  that directory holds no login while the login is in use elsewhere, so the
+  row usually shows `not_logged_in`. A probe of the host directory that
+  finds no login is written.
+- The account leaves `probe-failed.json` when a later probe reads it, when
+  the status line records a reading of it (a session is running on it), or
+  when `profile login` signs it in. Nothing is written to the settings file.
+- The retry after an [earliest-reset wait](./usage-limit-waits.md#the-earliest-reset-deadline)
+  never runs on an account in `probe-failed.json`: such an account cannot
+  end the wait, and when the account whose block ended has been written to
+  the file since, the retry is chosen as after any other wait. A bare limit
+  in a nested launch starts a wait only when an account outside the file
+  could take over. The status line's pre-check for leaving an overflow
+  account, and the capacity file, leave the file's accounts out as the
+  selection does.
 - A reading older than `governor.max_reading_age_secs` (3600 seconds by
   default), or dated after now, counts as no reading: the account ranks with
   the accounts that have none, after every current reading. The governor
   applies the same limit to the readings it uses, and the setting applies
   here whether or not the governor is on. Use only rises until a window
-  resets, so an old reading that is still at the threshold, with its reset
-  ahead, keeps the account exhausted.
+  resets, so an old reading that still shows a window at the threshold with
+  its reset ahead keeps the account exhausted. With an overflow gate, an old
+  reading that shows no plan capacity by the gate's thresholds
+  (`--session-at`, `--week-at`) is kept for the same reason, so the account
+  is not counted as capacity for lack of a reading.
+
+When `probe-failed.json` cannot be read, a warning goes to stderr, the
+selection leaves no account out for a failed probe, and the next recording
+rewrites the file. A recording saves `usage.json` before `probe-failed.json`, so a
+failure to save the second loses no reading.
 
 `auto-switch status` shows both: the `observed` cell ends in `(stale)` for a
 reading the selection counts as none, and `last probe` reads `failed <age>`
@@ -6065,7 +6090,7 @@ profile and never appears in `profile list`.
 | `ledger.json` | `{"version":1,"hosts":{"<dir>":{"live":"<account>","swapped_at":<epoch>,"pre_swap_fingerprint":"<sha256 hex>"}}}`. `pre_swap_fingerprint` is `null` when there was no reading before the swap. Lists only directories hosting another account. |
 | `journal.json` | The swap or return in progress: `op`, `dir`, `from`, `to`, `phase` (a step name, or `inconsistent` after `EEXIST`), plus `started_at` and `pid` for diagnosis. |
 | `usage.json` | Readings, as shown in [Readings](#readings). |
-| `probe-failed.json` | `{"version":1,"accounts":{"<account>":<epoch>}}`: each account whose latest probe failed on authentication, with the time of that probe; see [Failed probes and old readings](#failed-probes-and-old-readings). Removed when it names no account. A damaged file names none and is replaced by the next probe that changes it. |
+| `probe-failed.json` | `{"version":1,"accounts":{"<account>":<epoch>}}`: each account whose latest probe failed on authentication, with the time of that probe; see [Failed probes and old readings](#failed-probes-and-old-readings). Removed when it names no account. When the file is damaged, the selection warns on stderr and leaves no account out for a failed probe, and the next recording rewrites the file. |
 | `parked/<name>/.credentials.json` | The home slot of a profile whose directory is hosting another account. |
 | `accounts/<name>.json` | The profile's saved `oauthAccount` block. No tokens. |
 | `expected/<name>.json` | The profile's [recorded account](#recorded-account): `{"account":"<key>","org":"<uuid>"|null}`, both keys required (see [Recorded account](#recorded-account)). No `version` field. A damaged file counts as no record; a swap from that profile prints one warning. |

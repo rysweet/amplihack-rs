@@ -3473,37 +3473,38 @@ fn usage_rows_are_shown_at_no_less_than_the_rotators_highest_reading() {
     assert_eq!(session(&shown_rows(&store, &next, t), "work"), 3.0);
 }
 
-/// Issue #3645: a login whose session ended and could not be renewed is
-/// handed over as a failed probe; a probe that failed for another cause,
-/// such as a rate limit or a timeout, hands over nothing.
+/// Issue #3645: a login whose refresh grant the token server rejected is
+/// handed over as a failed probe. A probe that failed for another cause is
+/// not: a refresh that failed on a rate limit, a redirect or the network
+/// (`refresh failed`), a rate limit or timeout of the read, and a rejected
+/// grant whose `claude` fallback then timed out.
 #[cfg(unix)]
 #[test]
-fn a_refresh_that_failed_is_a_failed_probe_and_other_failures_are_not() {
-    use super::usage_direct::reason::{HTTP_429, REFRESH_FAILED, TIMEOUT};
+fn a_rejected_refresh_is_a_failed_probe_and_other_failures_are_not() {
+    use super::usage_direct::reason::{HTTP_429, REFRESH_FAILED, REFRESH_REJECTED, TIMEOUT};
     let failed = |name: &str, why: &'static str| {
         let mut r = row(name, UsageReport::empty(UsageState::Error));
         r.error = Some(ErrorReason::Direct(why));
         r.direct_failure = Some(why);
         r
     };
-    let mut fell_back = row("slow", report(UsageState::Timeout, None, None));
-    fell_back.error = Some(ErrorReason::WaitFailed);
-    fell_back.direct_failure = Some(REFRESH_FAILED);
+    let timed_out_after = |name: &str, why: &'static str| {
+        let mut r = row(name, report(UsageState::Timeout, None, None));
+        r.error = Some(ErrorReason::WaitFailed);
+        r.direct_failure = Some(why);
+        r
+    };
     let rows = vec![
-        failed("ended", REFRESH_FAILED),
+        failed("rejected", REFRESH_REJECTED),
+        failed("unreached", REFRESH_FAILED),
         failed("limited", HTTP_429),
         failed("late", TIMEOUT),
-        fell_back,
+        timed_out_after("slow", REFRESH_REJECTED),
+        timed_out_after("slower", REFRESH_FAILED),
     ];
     let got: Vec<(String, UsageState)> = observations(&rows)
         .into_iter()
         .map(|o| (o.profile, o.report.state))
         .collect();
-    assert_eq!(
-        got,
-        [
-            ("ended".to_string(), UsageState::NotLoggedIn),
-            ("slow".to_string(), UsageState::NotLoggedIn),
-        ]
-    );
+    assert_eq!(got, [("rejected".to_string(), UsageState::NotLoggedIn)]);
 }

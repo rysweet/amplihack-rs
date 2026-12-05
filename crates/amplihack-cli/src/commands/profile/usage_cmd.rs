@@ -2829,23 +2829,31 @@ fn recorded_report(
 
 /// Issue #3645: the probe failed on authentication. It found no login it
 /// can use (`not_logged_in`, from the direct read or from `claude`), or the
-/// login's session had ended, the direct read could not renew it (`refresh
-/// failed`) and no fallback read the login. The recorder keeps such a login
-/// out of auto-switch until a later probe reads it.
+/// token server rejected the login's refresh grant (`refresh rejected`, a
+/// `400` or `401`) and no fallback read the login. The recorder keeps such
+/// a login out of auto-switch until a later probe reads it.
+///
+/// Nothing else counts: not `refresh failed` (a `429`, a redirect, or a
+/// request that never reached the server, such as a failed DNS lookup or
+/// connection), not a rate limit or a timeout of the read itself, and not a
+/// rejected grant whose `claude` fallback then timed out, since a timeout
+/// says nothing about the login. Each of those can pass, and a mark would
+/// keep an idle login out until it was probed again.
 pub(super) fn auth_failed(
     report: &UsageReport,
     error: Option<ErrorReason>,
     direct_failure: Option<&str>,
 ) -> bool {
     #[cfg(unix)]
-    let refresh_failed =
-        error.is_some() && direct_failure == Some(super::usage_direct::reason::REFRESH_FAILED);
+    let rejected = error.is_some()
+        && report.state != UsageState::Timeout
+        && direct_failure == Some(super::usage_direct::reason::REFRESH_REJECTED);
     #[cfg(not(unix))]
-    let refresh_failed = {
+    let rejected = {
         let _ = (error, direct_failure);
         false
     };
-    report.state == UsageState::NotLoggedIn || refresh_failed
+    report.state == UsageState::NotLoggedIn || rejected
 }
 
 /// Issue #3486: a reading from the usage endpoint is stored as `direct`;

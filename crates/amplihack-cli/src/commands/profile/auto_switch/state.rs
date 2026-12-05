@@ -114,11 +114,13 @@ pub struct UsageFile {
 /// Issue #3645: each login whose latest probe failed on authentication, with
 /// the time of that probe. The recorder of `profile usage` and the rotator
 /// (`record_taken`) adds a login when its probe finds no login it can use or
-/// a session it cannot renew, and removes it when a later probe of the login
-/// reads its usage. Auto-switch chooses no login named here
-/// (`candidate::targets`). It is not a setting: nothing but a probe adds or
-/// removes a login, and the file is apart from `usage.json` so that a build
-/// without it reads `usage.json` as before.
+/// the token server rejects its refresh grant, unless the login is lent to
+/// another directory, whose own directory then holds no login. A later probe
+/// that reads the login, a status-line reading of it, or a successful
+/// `profile login` removes it. Auto-switch chooses no login named here
+/// ([`super::candidate::Targets::of`], the block-ended retry and the takeover
+/// check). It is not a setting, and the file is apart from `usage.json` so
+/// that a build without it reads `usage.json` as before.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProbeFailedFile {
@@ -418,12 +420,29 @@ impl State {
         Ok(f)
     }
 
-    /// The logins of [`State::try_load_probe_failed`]; a damaged file names
-    /// none. Silent, for the status line; `auto-switch status` reports one.
+    /// The logins of [`State::try_load_probe_failed`]. When the file is
+    /// damaged, a warning goes to stderr and no login is left out on its
+    /// account; the next recording rewrites the file.
     pub fn load_probe_failed(&self) -> BTreeMap<String, i64> {
         self.try_load_probe_failed()
             .map(|f| f.accounts)
-            .unwrap_or_default()
+            .unwrap_or_else(|e| {
+                eprintln!("auto-switch: warning: {e}; no login is left out for a failed probe");
+                BTreeMap::new()
+            })
+    }
+
+    /// Removes `account` from the record, when it is named there: a reading
+    /// of the login shows it works (issue #3645). A damaged file is left for
+    /// the next recording to rewrite. The caller holds the state lock.
+    pub fn clear_probe_failed(&self, account: &str) -> Result<(), ProfileError> {
+        let Ok(mut f) = self.try_load_probe_failed() else {
+            return Ok(());
+        };
+        if f.accounts.remove(account).is_some() {
+            self.save_probe_failed(&f)?;
+        }
+        Ok(())
     }
 
     /// Saves the record, or removes the file when it names no login.

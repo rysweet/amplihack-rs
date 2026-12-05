@@ -462,6 +462,32 @@ pub enum RecordOutcome {
     },
 }
 
+/// Issue #3645: `profile login` signed `name` in again, so a failed-probe
+/// mark on its login ends. Nothing happens without a record to change. A
+/// state lock that stays busy, or a write that fails, is a warning: the mark
+/// then ends at the login's next probe.
+pub fn signed_in(store: &ProfileStore, name: &ProfileName) {
+    let Ok(state) = state::State::new(store.root()) else {
+        return;
+    };
+    if !fsx::exists(&state.dir.join(state::PROBE_FAILED)) {
+        return;
+    }
+    let cleared = match state.try_lock(statusline::LOCK_WAIT) {
+        Ok(Some(_lock)) => state.clear_probe_failed(name.as_str()),
+        Ok(None) => Err(ProfileError::AutoSwitchInvariant(
+            "the state is busy".to_string(),
+        )),
+        Err(e) => Err(e),
+    };
+    if let Err(e) = cleared {
+        eprintln!(
+            "auto-switch: warning: {e}; profile {:?} stays out of the selection until its next probe reads it",
+            name.as_str()
+        );
+    }
+}
+
 /// Whether readings may be recorded under `root`: the effective setting is
 /// on, or the state directory already exists (the status line's gate).
 pub fn recording_enabled(root: &Path) -> bool {
@@ -764,15 +790,27 @@ fn record_taken_at<'a>(
         let report = &o.report;
         // Issue #3645: a probe that failed on authentication names the
         // login in `probe-failed.json`; any probe that read it removes it.
+        // A damaged file is rewritten from this batch, so it does not stay
+        // damaged while every probe reads its login.
         let failed = failed.get_or_insert_with(|| {
             state.try_load_probe_failed().unwrap_or_else(|e| {
-                eprintln!("auto-switch: warning: {e}; failed probes treated as none");
+                eprintln!("auto-switch: warning: {e}; the file is rewritten from these probes");
+                failed_changed = true;
                 state::ProbeFailedFile::default()
             })
         });
         if report.state == super::usage_parse::UsageState::NotLoggedIn {
-            failed.accounts.insert(o.account.clone(), observed_at);
-            failed_changed = true;
+            // A login lent to another directory leaves its own directory
+            // empty, so a probe there finds no login while the login itself
+            // is healthy and in use. Only a probe of the directory holding
+            // the login says anything about it.
+            if ledger
+                .leased_to(&o.account)
+                .is_none_or(|host| host == o.profile)
+            {
+                failed.accounts.insert(o.account.clone(), observed_at);
+                failed_changed = true;
+            }
             continue;
         }
         failed_changed |= failed.accounts.remove(&o.account).is_some();
@@ -829,17 +867,23 @@ fn record_taken_at<'a>(
         file.accounts.insert(o.account.clone(), merged);
         written.push(o.account.clone());
     }
-    if let Some(failed) = failed.filter(|_| failed_changed) {
-        state.save_probe_failed(&failed)?;
+    // `usage.json` first: a failure to save the failed-probe record must not
+    // lose this batch's readings.
+    if let Some(file) = &file {
+        state.save_usage(file)?;
     }
+    let failed_saved = match failed.filter(|_| failed_changed) {
+        Some(failed) => state.save_probe_failed(&failed),
+        None => Ok(()),
+    };
     if let Some(file) = file {
-        state.save_usage(&file)?;
         // Issue #2885: `profile usage` is where the capacity warning
         // sends the user, so the Keychain cause is said here, on stderr.
         for note in capacity::refresh(&state, &file, &ledger, "usage") {
             eprintln!("{note}");
         }
     }
+    failed_saved?;
     Ok(RecordOutcome::Recorded { written, moved })
 }
 
