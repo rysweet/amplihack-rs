@@ -370,6 +370,60 @@ fn read_step_tiers(
     }
 }
 
+/// Parse an `AMPLIHACK_STEP_TIERS` value: `step=tier` entries separated by
+/// commas, for one run.
+///
+/// Segments are trimmed, and an empty one is skipped, so a trailing comma is
+/// harmless. Each entry splits on its first `=`; the step id is
+/// case-sensitive, as a `[step_tiers]` key is, and the tier word is read by
+/// [`Tier::parse`], as the file's value is. An entry with no `=` or no step
+/// id, and one whose word is not a tier, is reported and dropped. A step
+/// given twice keeps its last entry, and that is reported too. The step id
+/// is checked later by staging, by the same rule as the file's keys.
+pub(crate) fn parse_step_tiers_env(raw: &str) -> (BTreeMap<String, Tier>, Vec<Notice>) {
+    let mut out = BTreeMap::new();
+    let mut notices = Vec::new();
+    for entry in raw.split(',').map(str::trim).filter(|e| !e.is_empty()) {
+        let Some((step, word)) = entry.split_once('=') else {
+            notices.push(Notice::StepTiersEnvMalformed {
+                entry: entry.to_string(),
+            });
+            continue;
+        };
+        let (step, word) = (step.trim(), word.trim());
+        if step.is_empty() {
+            notices.push(Notice::StepTiersEnvMalformed {
+                entry: entry.to_string(),
+            });
+            continue;
+        }
+        let Some(tier) = Tier::parse(word) else {
+            notices.push(Notice::StepTiersEnvBadTier {
+                step: step.to_string(),
+                value: word.to_string(),
+            });
+            continue;
+        };
+        if out.insert(step.to_string(), tier).is_some() {
+            notices.push(Notice::StepTiersEnvDuplicate {
+                step: step.to_string(),
+            });
+        }
+    }
+    (out, notices)
+}
+
+/// `run` laid over `base`, entry by entry: a step `run` gives takes that
+/// tier, and every other step of `base` keeps its own.
+pub(crate) fn step_tiers_over(
+    run: &BTreeMap<String, Tier>,
+    base: &BTreeMap<String, Tier>,
+) -> BTreeMap<String, Tier> {
+    let mut out = base.clone();
+    out.extend(run.iter().map(|(step, tier)| (step.clone(), *tier)));
+    out
+}
+
 /// Read one cell. `None` means the cell is dropped altogether, so the layer
 /// below keeps its value: that is what a model amplihack will not write must
 /// do, or a rejected id would clear a good shipped one.

@@ -1,0 +1,51 @@
+name: claude-step-settings
+description: >
+  Issues #3641 and #3643. Runs the built launcher against a stub claude that
+  records its environment and its --settings files. With
+  AMPLIHACK_CLAUDE_STEP_SETTINGS unset the child is unchanged. With it set to
+  1, Claude Code gets CLAUDE_CODE_PROMPT_CACHE_TTL and the two skill-listing
+  keys, and a RustyClawd binary gets nothing. A value the launcher does not
+  accept is named on stderr without the value and counts as unset, and the
+  launch goes on.
+version: "1.0"
+config:
+  timeout: 600000
+  retries: 0
+  parallel: false
+environment:
+  requires: [AMPLIHACK_QA_BINARY]
+agents:
+  - name: cli-agent
+    type: cli
+    config:
+      defaultTimeout: 120000
+steps:
+  - name: switch off leaves the child unchanged
+    agent: cli-agent
+    action: execute_command
+    target: bash tests/qa/claude-step-settings.sh off
+    timeout: 120000
+  - name: switch on passes both settings to Claude Code
+    agent: cli-agent
+    action: execute_command
+    target: bash tests/qa/claude-step-settings.sh on
+    timeout: 120000
+  - name: another program receives nothing
+    agent: cli-agent
+    action: execute_command
+    target: bash tests/qa/claude-step-settings.sh other
+    timeout: 120000
+  - name: an invalid switch value is reported and counts as off
+    agent: cli-agent
+    action: execute_command
+    target: bash tests/qa/claude-step-settings.sh invalid-switch
+    timeout: 120000
+  - name: an invalid lifetime is reported and the launch goes on without it
+    agent: cli-agent
+    action: execute_command
+    target: bash tests/qa/claude-step-settings.sh invalid-input
+    timeout: 120000
+assertions: []
+metadata:
+  tags: [cli, launch, claude, recipe]
+  priority: high

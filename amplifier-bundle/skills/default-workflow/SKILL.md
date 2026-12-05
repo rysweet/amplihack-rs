@@ -40,11 +40,8 @@ flowchart TD
     subgraph P1["Phase 1: Requirements Clarification"]
         S0[Step 0: Workflow Preparation] --> S1[Step 1: Prepare Workspace]
         S1 --> S2[Step 2: Clarify Requirements]
-        S2 --> S2b[Step 2b: Analyze Codebase]
-        S2b --> S2c{Ambiguity?}
-        S2c -->|yes| S2d[Step 2c: Resolve Ambiguity]
-        S2c -->|no| S3
-        S2d --> S3[Step 3: Select Tracking Issue]
+        S2 --> S2b[Step 2b: Analyse Codebase and Resolve Ambiguity]
+        S2b --> S3[Step 3: Select Tracking Issue]
         S3 --> S3b[Step 3b: Extract Issue Number]
     end
 

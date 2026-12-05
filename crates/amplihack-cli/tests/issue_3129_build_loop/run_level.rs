@@ -218,6 +218,7 @@ pub(crate) fn prepare(origin_url: &str) -> Harness {
     fs::write(&h.policy, POLICY).unwrap();
     fs::write(h.base.join("title.txt"), TITLE).unwrap();
     fs::write(h.base.join("body.txt"), BODY).unwrap();
+    h.default_reply_with_prep_fields(&json!({}));
     h
 }
 

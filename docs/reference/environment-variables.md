@@ -46,6 +46,9 @@ Several of these variables have a persistent equivalent in the [user config file
   - [AMPLIHACK_HOOK_TEXT](#amplihack_hook_text)
   - [AMPLIHACK_ROUTING_TEXT](#amplihack_routing_text)
   - [AMPLIHACK_PROMPT_PREFERENCES](#amplihack_prompt_preferences)
+  - [AMPLIHACK_CLAUDE_STEP_SETTINGS](#amplihack_claude_step_settings)
+  - [AMPLIHACK_CLAUDE_PROMPT_CACHE_TTL](#amplihack_claude_prompt_cache_ttl)
+  - [AMPLIHACK_CLAUDE_SKILL_LISTING](#amplihack_claude_skill_listing)
   - [AMPLIHACK_MEMORY_BACKEND](#amplihack_memory_backend)
   - [AMPLIHACK_CODEX_LOCAL_MODEL](#amplihack_codex_local_model)
   - [AMPLIHACK_USAGE_LIMIT_WAIT](#amplihack_usage_limit_wait)
@@ -1128,6 +1131,59 @@ and the learned-patterns line. Session-start preferences are unchanged, and a
 recipe step never receives the table on a prompt event. Values are read as
 for `AMPLIHACK_ROUTING_TEXT`. See
 [Switch off the routing text and the repeated preferences table](../howto/switch-off-routing-and-preferences-text.md).
+
+---
+
+### AMPLIHACK_CLAUDE_STEP_SETTINGS
+
+The operator switch for the two Claude step settings below and for the
+`AMPLIHACK_CLAUDE_RUN_PROMPT` mark. `1` turns it on. `0`, an empty value or
+no variable leaves it off, which is the default. Values are matched exactly.
+
+With the switch off, the launcher reads none of them and changes nothing,
+for every program. With the switch on, a Claude Code launch acts on both
+settings. Any other program, including `claude` resolving to a RustyClawd
+binary, has both settings removed from its environment and receives nothing.
+
+Any other value counts as off. A Claude Code launch reports it once on
+stderr, naming the variable and the accepted values but never the value
+given, and goes on. Child sessions inherit the switch. No bundled recipe sets
+it.
+
+---
+
+### AMPLIHACK_CLAUDE_PROMPT_CACHE_TTL
+
+`5m` or `1h`. With `AMPLIHACK_CLAUDE_STEP_SETTINGS=1` and Claude Code as the
+program, the launcher sets `CLAUDE_CODE_PROMPT_CACHE_TTL` to the value in the
+Claude Code child. An empty value counts as unset, and an inherited
+`CLAUDE_CODE_PROMPT_CACHE_TTL` is then left as it is. Any other value is
+reported once on stderr, naming the variable but never the value, and also
+counts as unset. The launch goes on, and `AMPLIHACK_CLAUDE_SKILL_LISTING`
+still applies when its value is accepted. The variable itself is removed from
+the child, so a nested launch acts only on a value set for it.
+
+A recipe step sets it through the step `env` field. See
+[Step Fields](../recipes/README.md#step-fields).
+
+---
+
+### AMPLIHACK_CLAUDE_SKILL_LISTING
+
+`compact`. With `AMPLIHACK_CLAUDE_STEP_SETTINGS=1` and Claude Code as the
+program, the launch passes its own scoped `--settings` file. It holds the
+hooks the launch would otherwise pass, if any, and two keys:
+`skillListingBudgetFraction` set to `0.0005` and `skillListingMaxDescChars`
+set to `120`. An empty value counts as unset. Any other value is reported
+once on stderr, naming the variable but never the value, and also counts as
+unset. The launch goes on, and `AMPLIHACK_CLAUDE_PROMPT_CACHE_TTL` still
+applies when its value is accepted. The variable itself is removed from the
+child.
+
+The keys are not added when the caller passed `--settings`, when the LiteLLM
+proxy is in use, or when the file cannot be written. Each case writes one
+notice that names the variable and the reason, and the launch goes on. See
+[Launch settings file](./hook-block.md#launch-settings-file).
 
 ---
 

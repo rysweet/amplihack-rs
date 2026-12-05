@@ -46,7 +46,7 @@ steps:
     type: "agent"
     agent: "amplihack:core:builder"
     model: "strong"
-    env: { AMPLIHACK_CLAUDE_RUN_PROMPT: "1" }
+    env: {AMPLIHACK_CLAUDE_PROMPT_CACHE_TTL: "1h", AMPLIHACK_CLAUDE_RUN_PROMPT: "1"}
     working_dir: "{{repo_path}}"
     parse_json: false
     output: "turn_decision"
@@ -135,6 +135,7 @@ steps:
     condition: "turn_saved.reconsider_ready == true"
     agent: "amplihack:core:builder"
     model: "strong"
+    env: {AMPLIHACK_CLAUDE_PROMPT_CACHE_TTL: "1h"}
     working_dir: "{{repo_path}}"
     parse_json: false
     output: "readiness_feedback"

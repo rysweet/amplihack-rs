@@ -9,15 +9,39 @@ Unreleased changes appear at the top under `[Unreleased]`.
 
 ### Added
 
-- A goal turn can carry the run's goal and task text in the Claude system
-  prompt, so the next turn of the run reads it from the prompt cache. The
-  `decide` step of `autodrive-goal-turn.yaml` carries the step mark
+- A goal turn can pass the run's goal and task text to Claude Code in the
+  system prompt, so the next turn of the run reads it from the prompt cache.
+  The `decide` step of `autodrive-goal-turn.yaml` has the step mark
   `AMPLIHACK_CLAUDE_RUN_PROMPT: "1"`, and the goal loop exports
   `AMPLIHACK_RUN_PROMPT_DIR`. The launcher acts on them only for Claude Code
-  and only with the operator switch `AMPLIHACK_CLAUDE_STEP_SETTINGS=1`, which
-  is off by default. Pull request, issue, review and guidance text stays in
-  the user message. The mark takes effect once the recipe runner pin passes a
-  step's `env` field to its agent child.
+  and only with the operator switch `AMPLIHACK_CLAUDE_STEP_SETTINGS=1`, the
+  switch of the Claude step settings below, which is off by default. Pull
+  request, issue, review and guidance text stays in the user message. The
+  mark takes effect once the recipe runner pin passes a step's `env` field to
+  its agent child.
+
+---
+
+## [Unreleased] Claude step settings
+
+### Added
+
+- Recipe steps can pass a prompt-cache lifetime and a compact skill listing
+  to Claude Code sessions (#3641, #3643). The launcher turns
+  `AMPLIHACK_CLAUDE_PROMPT_CACHE_TTL` (`5m` or `1h`) into
+  `CLAUDE_CODE_PROMPT_CACHE_TTL`, and `AMPLIHACK_CLAUDE_SKILL_LISTING=compact`
+  into two skill-listing keys in the launch's own `--settings` file. Other
+  programs receive neither.
+- The operator switch `AMPLIHACK_CLAUDE_STEP_SETTINGS` decides whether the
+  launcher acts on either setting. It is off by default. With it off, a
+  launch is unchanged.
+- A value the launcher does not accept, for the switch or either setting,
+  never stops a launch. A Claude Code launch names the variable once on
+  stderr, without the value, and treats it as unset.
+- The bundled autodrive recipes mark the steps the two issues name with a
+  step `env` field. The marks take effect only once the recipe runner pin
+  includes the step `env` field and the switch is `1`. Until then the runner
+  reports the field as unknown.
 
 ---
 

@@ -6,8 +6,9 @@
 //! runner renders it, so the tests follow the recipe as it is.
 
 use super::claude_run_prompt::{
-    DIR_ENV, GOAL_FILE, MARK_ENV, Moved, Plan, SWITCH_ENV, Settings, Settled, TASK_FILE, plan,
+    DIR_ENV, GOAL_FILE, MARK_ENV, Moved, Plan, Settings, Settled, TASK_FILE, plan,
 };
+use super::claude_step_settings::SWITCH_ENV;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::Path;

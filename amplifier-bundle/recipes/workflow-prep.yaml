@@ -14,7 +14,7 @@ recovery:
   version: 1
   persist:
     context: ["checks_watch_interval", "base_branch", "closing_reference", "forbidden_base_branches", "pr_repository", "repository", "strict_delivery", "adaptive_recipe", "allow_no_op", "api_design", "architecture_design", "auto_init_repo", "blocking_issues_addressed", "branch_name", "build_goal_setup", "build_loop_result", "branch_prefix", "ci_status", "clarified_requirements", "cleanup_status", "codebase_analysis", "create_issue", "database_design", "decomposition_json", "design_spec", "doc_review_checkpoint", "doc_review_feedback", "documentation", "existing_branch", "final_cleanup", "final_documentation", "final_requirements", "finalization_handoff", "force_single_workstream", "goal_already_met", "identity_preflight", "implementation", "implementation_terminal_evidence", "infra_error_details", "issue_claim_check", "issue_creation", "issue_number", "issue_url", "no_merge", "ops_modified_files", "philosophy_check", "pr_feedback_changes", "pr_number", "pr_philosophy_review", "pr_review", "pr_security_review", "pr_url", "pre_commit_review", "preflight_status", "publish_status", "quality_audit_results", "quick_change_verdict", "recursion_guard", "refactored_code", "reflection_1", "reflection_2", "reflection_final", "remote_host_type", "repo_path", "requirements", "resume_checkpoint", "review_feedback", "round_1_result", "round_2_result", "round_3_result", "security_requirements", "selected_workflow", "session_complete_status", "session_id", "session_info", "should_finalize", "should_merge", "should_run_ci_wait", "skip_pre_agent_validation", "step_recovery_dir", "summary", "task_description", "task_type", "terminal_reason", "terminal_state", "terminal_success", "test_spec", "tree_id", "verification_terminal_evidence", "workflow", "workflow_init", "workflow_result", "workspace_status", "workstream", "workstream_count", "workstreams_file", "worktree_path", "worktree_setup"]
-    outputs: ["step-00-workflow-preparation", "step-00a-identity-preflight", "step-01-prepare-workspace", "step-02-clarify-requirements", "step-02b-analyze-codebase", "step-02c-resolve-ambiguity", "step-02d-detect-host-type", "step-03-create-issue", "step-03b-extract-issue-number", "step-03c-issue-claim-check"]
+    outputs: ["step-00-workflow-preparation", "step-00a-identity-preflight", "step-01-prepare-workspace", "step-02-clarify-requirements", "step-02b-analyze-codebase", "step-02b1-copy-final-requirements", "step-02b2-copy-codebase-analysis", "step-02d-detect-host-type", "step-03-create-issue", "step-03b-extract-issue-number", "step-03c-issue-claim-check"]
 steps:
   # STEP 0: WORKFLOW PREPARATION (MANDATORY - DO NOT SKIP)
   # Creates tracking structure. Must complete before ANY implementation work.
@@ -133,7 +133,7 @@ steps:
     agent: "amplihack:architect"
     model: "strong"
     prompt: |
-      # Step 2b: Analyze Existing Codebase Context
+      # Step 2b: Analyse the codebase and resolve remaining ambiguity
       **Task:** {{task_description}}
       **Clarified Requirements:** {{clarified_requirements}}
       **Repository:** {{repo_path}}
@@ -164,32 +164,51 @@ steps:
       Print: `## Progress: Phase 4/4 — Synthesizing findings`
       Compile findings into a structured summary.
       ## Output
-      Provide a codebase context summary covering:
-      1. Relevant existing code and patterns
-      2. Files that will likely need modification
-      3. Dependencies and integration points
-      4. Potential conflicts or considerations
+      End your final message with exactly one fenced `json` block. It holds one
+      object with two string fields, each written as markdown text:
+      - `codebase_analysis`: a codebase context summary covering:
+        1. Relevant existing code and patterns
+        2. Files that will likely need modification
+        3. Dependencies and integration points
+        4. Potential conflicts or considerations
+      - `final_requirements`: the final, unambiguous requirements, ready for the
+        design phase. Resolve each remaining ambiguity by best judgement and list
+        each decision with its reason, or state that no ambiguity remained.
       Use glob and grep to explore the codebase. Avoid web searches.
     output: "codebase_analysis"
-  - id: "step-02c-resolve-ambiguity"
+    parse_json: true
+  # step-02b's reply stays under codebase_analysis until step-02b2 replaces it, so
+  # step-02b1 runs first. A field that is missing, empty or not text falls back,
+  # as each step's stderr line says. Text that parses as JSON is printed in a
+  # fenced block, so the runner keeps it as a string.
+  - id: "step-02b1-copy-final-requirements"
     recovery: {"replay": "reuse"}
-    agent: "amplihack:ambiguity"
-    model: "strong"
-    prompt: |
-      # Step 2c: Resolve Any Remaining Ambiguity
-      **Task:** {{task_description}}
-      **Clarified Requirements:** {{clarified_requirements}}
-      **Codebase Analysis:** {{codebase_analysis}}
-      Review for any remaining ambiguity in the requirements.
-      If ambiguity exists:
-      - Resolve it using best judgment
-      - Document the decisions made
-      - Explain rationale
-      If no ambiguity:
-      - Confirm requirements are clear
-      - Proceed with confidence
-      Output final, unambiguous requirements ready for design phase.
+    type: "bash"
+    command: |
+      H=""; for c in "${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-}}" "${REPO_PATH:-}" "$(pwd)" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do [ -n "$c" ] && [ -f "$c/amplifier-bundle/tools/recipe_context_value.sh" ] && { H="$c/amplifier-bundle/tools"; break; }; [ -z "${AMPLIHACK_BUNDLE_ROOT:-}" ] || break; done
+      [ -n "$H" ] || { echo "ERROR: amplifier-bundle/tools/recipe_context_value.sh not found (searched AMPLIHACK_HOME, REPO_PATH, cwd, ~/.copilot, ~/.amplihack)" >&2; exit 2; }
+      . "$H/recipe_context_value.sh" || exit 1
+      T=$(mktemp -d) || exit 1; trap 'rm -rf -- "$T"' EXIT
+      write_context_value codebase_analysis "$T/r" || exit $?
+      if ! jq -e -j '.final_requirements | strings | select(length > 0)' "$T/r" > "$T/v" 2>/dev/null; then
+        write_context_value clarified_requirements "$T/v" || exit $?
+        if [ -s "$T/v" ]; then echo "step-02b1: step-02b's reply has no final_requirements text, so final_requirements takes clarified_requirements" >&2
+        else cp -- "$T/r" "$T/v" || exit 1; echo "step-02b1: step-02b's reply has no final_requirements text and clarified_requirements is empty, so final_requirements takes the whole reply" >&2; fi
+      fi
+      if jq -e true "$T/v" >/dev/null 2>&1; then printf '```json\n'; cat -- "$T/v"; printf '\n```\n'; else cat -- "$T/v"; fi
     output: "final_requirements"
+  - id: "step-02b2-copy-codebase-analysis"
+    recovery: {"replay": "reuse"}
+    type: "bash"
+    command: |
+      H=""; for c in "${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-}}" "${REPO_PATH:-}" "$(pwd)" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do [ -n "$c" ] && [ -f "$c/amplifier-bundle/tools/recipe_context_value.sh" ] && { H="$c/amplifier-bundle/tools"; break; }; [ -z "${AMPLIHACK_BUNDLE_ROOT:-}" ] || break; done
+      [ -n "$H" ] || { echo "ERROR: amplifier-bundle/tools/recipe_context_value.sh not found (searched AMPLIHACK_HOME, REPO_PATH, cwd, ~/.copilot, ~/.amplihack)" >&2; exit 2; }
+      . "$H/recipe_context_value.sh" || exit 1
+      T=$(mktemp -d) || exit 1; trap 'rm -rf -- "$T"' EXIT
+      write_context_value codebase_analysis "$T/r" || exit $?
+      jq -e -j '.codebase_analysis | strings | select(length > 0)' "$T/r" > "$T/v" 2>/dev/null || { cp -- "$T/r" "$T/v" || exit 1; echo "step-02b2: step-02b's reply has no codebase_analysis text, so codebase_analysis takes the whole reply" >&2; }
+      if jq -e true "$T/v" >/dev/null 2>&1; then printf '```json\n'; cat -- "$T/v"; printf '\n```\n'; else cat -- "$T/v"; fi
+    output: "codebase_analysis"
 
   # ==========================================================================
   # STEP 02d: DETECT REMOTE HOST TYPE

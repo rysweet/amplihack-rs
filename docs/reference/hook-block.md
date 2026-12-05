@@ -298,8 +298,15 @@ The file holds only the hooks object:
 }
 ```
 
-It contains no `env`, `permissions` or other key. It is written with mode
-`0600` inside `runtime/` (mode `0700`), and only when its bytes would change.
+The shared file `runtime/launch-hooks-settings.json` contains no `env`,
+`permissions` or other key. It is written with mode `0600` inside `runtime/`
+(mode `0700`), and only when its bytes would change.
+
+A launch with a compact skill listing (`AMPLIHACK_CLAUDE_SKILL_LISTING=compact`
+with `AMPLIHACK_CLAUDE_STEP_SETTINGS=1`) passes a launch-scoped file instead.
+It is written with mode `0600` in `runtime/` and removed when the launch ends,
+and it holds the same hooks, if any, and the two skill-listing keys
+`skillListingBudgetFraction` and `skillListingMaxDescChars`.
 
 Claude Code reads `--settings` as a source separate from the user settings
 file, so a session started through amplihack has amplihack's hooks even if

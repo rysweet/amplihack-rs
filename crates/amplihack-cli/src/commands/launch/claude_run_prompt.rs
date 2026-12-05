@@ -52,10 +52,11 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-/// The operator switch. Shared with the step settings of issues #3641 and
-/// #3643, so one switch turns on every launch setting a recipe step can ask
-/// for. Off unless it is exactly `1`.
-pub(crate) const SWITCH_ENV: &str = "AMPLIHACK_CLAUDE_STEP_SETTINGS";
+// The operator switch of the step settings of issues #3641 and #3643, so one
+// switch turns on every launch setting a recipe step can ask for. It is on
+// only for exactly `1`. A value it does not accept counts as off, and the
+// step settings report it once for a Claude Code launch.
+use super::claude_step_settings::{self, SWITCH_ENV};
 
 /// The step mark: `1` asks for the run-constant text in the system prompt.
 pub(crate) const MARK_ENV: &str = "AMPLIHACK_CLAUDE_RUN_PROMPT";
@@ -102,7 +103,8 @@ impl Settings {
     /// [`Settings::from_env`] over any lookup, so tests need not change the
     /// process environment.
     pub(crate) fn from_lookup(lookup: impl Fn(&str) -> Option<std::ffi::OsString>) -> Self {
-        let switch_on = lookup(SWITCH_ENV).is_some_and(|v| v == "1");
+        let switch_on =
+            claude_step_settings::switch_on(lookup(SWITCH_ENV).as_deref()) == Some(true);
         if !switch_on {
             return Self::default();
         }
