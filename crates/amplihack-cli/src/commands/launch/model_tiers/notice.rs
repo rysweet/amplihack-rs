@@ -141,6 +141,15 @@ pub(crate) enum Notice {
     /// the recipe as written ran instead. A `model:` line is the only edit
     /// made, so this should not happen and is worth reporting.
     StagedRecipeDropped { recipe: String, reason: String },
+    /// An `AMPLIHACK_STEP_TIERS` entry with no `=` or no step id. It is
+    /// ignored and the rest of the value still applies.
+    StepTiersEnvMalformed { entry: String },
+    /// An `AMPLIHACK_STEP_TIERS` entry whose word is not one of the three
+    /// tiers. It is ignored, so a tier file entry for that step still applies.
+    StepTiersEnvBadTier { step: String, value: String },
+    /// A step given more than once in `AMPLIHACK_STEP_TIERS`. The last entry
+    /// applies.
+    StepTiersEnvDuplicate { step: String },
     /// A tier file's top-level key is not a table.
     NotATable { key: String },
 }
@@ -372,6 +381,23 @@ impl Notice {
                  written runs instead. A `model:` line is the only edit made, so please \
                  report this. {ADVICE}",
                 display_safe(recipe)
+            ),
+            Notice::StepTiersEnvMalformed { entry } => format!(
+                "amplihack: model tiers: AMPLIHACK_STEP_TIERS: `{}` is not a `step=tier` \
+                 entry; it is ignored. {ADVICE}",
+                display_safe(entry)
+            ),
+            Notice::StepTiersEnvBadTier { step, value } => format!(
+                "amplihack: model tiers: AMPLIHACK_STEP_TIERS: {}: `{}` is not a tier; the \
+                 entry is ignored. The tiers are {}. {ADVICE}",
+                display_safe(step),
+                display_safe(value),
+                Tier::ALL.map(Tier::as_str).join(", ")
+            ),
+            Notice::StepTiersEnvDuplicate { step } => format!(
+                "amplihack: model tiers: AMPLIHACK_STEP_TIERS: {} is given more than once; \
+                 the last entry applies. {ADVICE}",
+                display_safe(step)
             ),
             Notice::NotATable { key } => format!(
                 "amplihack: model tiers: `{}` is not a table of tiers; it is ignored.",

@@ -59,6 +59,10 @@ const TIER_FILE: &str = "model-tiers.toml";
 /// The run directory a launch records into, when it has one.
 const RUN_DIR_ENV: &str = "AMPLIHACK_RUN_DIR";
 
+/// A step-to-tier table for one run, laid over the tier file's
+/// `[step_tiers]` entry by entry (issue #3647).
+const STEP_TIERS_ENV: &str = "AMPLIHACK_STEP_TIERS";
+
 /// The run this launch belongs to, when it has one.
 const RUN_ID_ENV: &str = "AMPLIHACK_RUN_ID";
 
@@ -366,16 +370,37 @@ fn resolve_for_launch(
     out
 }
 
-/// The per-step tier overrides an instance has configured, and the
-/// diagnostics gathered while reading the file they came from.
+/// The per-step tier overrides for this run, and the diagnostics gathered
+/// while reading them.
+///
+/// The tier file's `[step_tiers]`, with `AMPLIHACK_STEP_TIERS` laid over it
+/// entry by entry (issue #3647): a step the variable gives takes the
+/// variable's tier, and every other entry of the file still applies. The
+/// variable is read from this process's environment and kept nowhere, as
+/// `AMPLIHACK_FORCE_MODEL` is, so a continued or resumed run reads its own.
+/// Unset, empty or only spaces, the map is the file's and no notice is added.
 ///
 /// Empty when nothing is configured. The notices come back with the map: this
 /// is the recipe-run process's only entry into the tier file and it has no
 /// launch of its own to print from, so an unparsable file or a bad
-/// `[step_tiers]` value would otherwise never be mentioned.
+/// `[step_tiers]` value would otherwise never be mentioned. The file's
+/// notices come first, then the variable's.
 pub(crate) fn step_tier_overrides() -> (&'static BTreeMap<String, Tier>, &'static [Notice]) {
-    let loaded = loaded_table();
-    (loaded.table.step_tiers(), &loaded.notices)
+    static MERGED: OnceLock<(BTreeMap<String, Tier>, Vec<Notice>)> = OnceLock::new();
+    let (map, notices) = MERGED.get_or_init(|| {
+        let loaded = loaded_table();
+        let mut notices = loaded.notices.clone();
+        let map = match non_empty(STEP_TIERS_ENV).filter(|raw| !raw.trim().is_empty()) {
+            Some(raw) => {
+                let (run, mut env_notices) = table::parse_step_tiers_env(&raw);
+                notices.append(&mut env_notices);
+                table::step_tiers_over(&run, loaded.table.step_tiers())
+            }
+            None => loaded.table.step_tiers().clone(),
+        };
+        (map, notices)
+    });
+    (map, notices)
 }
 
 /// The mapping and the diagnostics gathered while loading it, read once per

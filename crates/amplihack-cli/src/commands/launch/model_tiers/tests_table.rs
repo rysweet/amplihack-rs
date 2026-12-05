@@ -730,3 +730,120 @@ fn a_rejected_override_model_leaves_the_shipped_value_in_place() {
         "fail secure means fail to the audited chain, never fail to the bad value"
     );
 }
+
+// -------------------------------------------------------------------------
+// Issue #3647: the AMPLIHACK_STEP_TIERS value and how it is laid over the file
+// -------------------------------------------------------------------------
+
+mod step_tiers_env {
+    use super::super::notice::Notice;
+    use super::super::table::{Tier, parse_step_tiers_env, step_tiers_over};
+    use std::collections::BTreeMap;
+
+    fn map(entries: &[(&str, Tier)]) -> BTreeMap<String, Tier> {
+        entries
+            .iter()
+            .map(|(step, tier)| ((*step).to_string(), *tier))
+            .collect()
+    }
+
+    #[test]
+    fn entries_are_read_trimmed_and_case_blind_in_the_tier_word() {
+        let (got, notices) = parse_step_tiers_env(" decide = Standard , step-08-implement=STRONG,");
+        assert!(notices.is_empty(), "{notices:?}");
+        assert_eq!(
+            got,
+            map(&[
+                ("decide", Tier::Standard),
+                ("step-08-implement", Tier::Strong)
+            ])
+        );
+    }
+
+    #[test]
+    fn an_empty_or_blank_value_gives_nothing_and_says_nothing() {
+        for raw in ["", "   ", ",", " , ,"] {
+            let (got, notices) = parse_step_tiers_env(raw);
+            assert!(got.is_empty(), "{raw:?}");
+            assert!(notices.is_empty(), "{raw:?}: {notices:?}");
+        }
+    }
+
+    #[test]
+    fn step_ids_keep_their_case() {
+        let (got, _) = parse_step_tiers_env("Decide=fast");
+        assert_eq!(got, map(&[("Decide", Tier::Fast)]));
+    }
+
+    #[test]
+    fn a_malformed_entry_is_reported_and_the_rest_applies() {
+        let (got, notices) = parse_step_tiers_env("decide,=fast,step-08-implement=fast");
+        assert_eq!(got, map(&[("step-08-implement", Tier::Fast)]));
+        assert_eq!(notices.len(), 2, "{notices:?}");
+        assert!(
+            notices
+                .iter()
+                .all(|n| matches!(n, Notice::StepTiersEnvMalformed { .. })),
+            "{notices:?}"
+        );
+    }
+
+    #[test]
+    fn an_unknown_tier_word_is_reported_and_the_rest_applies() {
+        let (got, notices) = parse_step_tiers_env("decide=bogus,a=b=c,x=,step-08-implement=fast");
+        assert_eq!(got, map(&[("step-08-implement", Tier::Fast)]));
+        assert_eq!(notices.len(), 3, "{notices:?}");
+        assert!(
+            notices
+                .iter()
+                .all(|n| matches!(n, Notice::StepTiersEnvBadTier { .. })),
+            "{notices:?}"
+        );
+        assert!(
+            notices.iter().any(
+                |n| matches!(n, Notice::StepTiersEnvBadTier { step, value } if step == "a" && value == "b=c")
+            ),
+            "an entry splits on its first `=`: {notices:?}"
+        );
+    }
+
+    #[test]
+    fn a_step_given_twice_keeps_its_last_entry_and_is_reported() {
+        let (got, notices) = parse_step_tiers_env("decide=fast,decide=strong");
+        assert_eq!(got, map(&[("decide", Tier::Strong)]));
+        assert!(
+            matches!(notices.as_slice(), [Notice::StepTiersEnvDuplicate { step }] if step == "decide"),
+            "{notices:?}"
+        );
+    }
+
+    #[test]
+    fn the_run_entry_wins_for_its_step_and_every_other_file_entry_stays() {
+        let file = map(&[
+            ("decide", Tier::Strong),
+            ("step-08-implement", Tier::Strong),
+        ]);
+        let (run, _) = parse_step_tiers_env("decide=standard,extra=fast");
+        assert_eq!(
+            step_tiers_over(&run, &file),
+            map(&[
+                ("decide", Tier::Standard),
+                ("extra", Tier::Fast),
+                ("step-08-implement", Tier::Strong),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_dropped_entry_leaves_the_file_entry_for_that_step() {
+        let file = map(&[("decide", Tier::Strong)]);
+        let (run, _) = parse_step_tiers_env("decide=bogus");
+        assert_eq!(step_tiers_over(&run, &file), file);
+    }
+
+    #[test]
+    fn an_empty_run_table_leaves_the_file_table_as_it_is() {
+        let file = map(&[("decide", Tier::Strong)]);
+        assert_eq!(step_tiers_over(&BTreeMap::new(), &file), file);
+    }
+}
