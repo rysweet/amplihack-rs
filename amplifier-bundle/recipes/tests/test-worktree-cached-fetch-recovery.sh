@@ -6,7 +6,7 @@ TOOLS="$(cd -- "$SCRIPT_DIR/../../tools" && pwd -P)"
 # shellcheck source=recipe-test-env.sh
 . "$SCRIPT_DIR/recipe-test-env.sh"
 amplihack_clear_git_repo_env
-unset AMPLIHACK_HOME CODEX_HOME
+unset AMPLIHACK_HOME CODEX_HOME AMPLIHACK_BUNDLE_ROOT
 WORK="$(mktemp -d -t "cached-fetch-recovery.XXXXXX")"
 trap 'rm -rf -- "$WORK"' EXIT
 export HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config"

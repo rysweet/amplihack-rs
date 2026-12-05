@@ -608,3 +608,10 @@ mod issue_2343_finalization_outcome;
 // Runs the real dispatcher with a stub nested `recipe run`.
 #[path = "issue_2966_ci_repair_reentry.rs"]
 mod issue_2966_ci_repair_reentry;
+
+// The workflow shell tests clear AMPLIHACK_BUNDLE_ROOT for the shells they
+// start; this module re-runs them with a decoy bundle selected.
+#[path = "../support/bundle_root_decoy.rs"]
+mod bundle_root_decoy;
+#[path = "resolution_tests_with_decoy_bundle.rs"]
+mod resolution_tests_with_decoy_bundle;

@@ -7,7 +7,7 @@ use std::path::Path;
 
 use amplihack_cli::{Cli, Commands, resolve_bundle_asset, runtime_assets};
 
-use crate::support::quiet_process::{child_set_var, in_quiet_process};
+use crate::support::quiet_process::{child_remove_var, child_set_var, in_quiet_process};
 
 #[derive(Clone, Copy)]
 enum ExpectedKind {
@@ -72,6 +72,8 @@ impl IsolatedRuntimeRoot {
 
         child_set_var("HOME", temp.path());
         child_set_var("AMPLIHACK_HOME", temp.path());
+        // A bundle selection from a recipe run outranks AMPLIHACK_HOME.
+        child_remove_var("AMPLIHACK_BUNDLE_ROOT");
         Self { temp }
     }
 
