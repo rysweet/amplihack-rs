@@ -11,7 +11,7 @@
 use crate::commands::profile::auto_switch::kit::State;
 use crate::commands::profile::rotate::cycle::{CycleOutcome, Mode};
 use crate::commands::profile::rotate::damp::FAILED_PROBE_LIMIT;
-use crate::commands::profile::rotate::damp::hold_end::HoldEnd;
+use crate::commands::profile::rotate::damp::hold_end::{HoldEnd, suffix};
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
     BOTH, Fleet, clock, fleet, name, run_traced, run_tuned, unread,
 };
@@ -103,10 +103,17 @@ fn assert_swapped(label: &str, f: &Fleet, out: CycleOutcome) {
     assert!(f.live_is("aa"), "{label}: {log}");
 }
 
-/// A swap that a step's block let through the hold, with its cause.
+/// A swap that a step's block let through the hold, with its cause, and
+/// the swap line ending as `suffix` writes that cause.
 fn assert_ended(label: &str, f: &Fleet, got: (CycleOutcome, Vec<HoldEnd>), want: Vec<HoldEnd>) {
     assert_swapped(label, f, got.0);
     assert_eq!(got.1, want, "{label}: the recorded cause");
+    let line = suffix(want.first(), &name("work"));
+    assert!(
+        f.log().contains(&line),
+        "{label}: the swap line: {}",
+        f.log()
+    );
 }
 
 /// The baseline: with no block, the hold keeps the live login.

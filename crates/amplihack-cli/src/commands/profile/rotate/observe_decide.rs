@@ -310,6 +310,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         failed,
         swapped_at,
         now: t,
+        evidence: seen.failed_probe_use.is_some(),
     };
     seen.hold_ended = hold_end::by_step(&facts, &decision, s);
     seen.passed = verdict.passed; // Issue #3558: read again before the swap.
