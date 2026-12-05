@@ -278,11 +278,17 @@ fn state_rejects_symlinks_traversal_and_unsafe_permissions() {
 #[test]
 fn state_rejects_special_files_and_untrusted_existing_directory_modes() {
     use std::os::unix::{fs::PermissionsExt, net::UnixListener};
-    let dir = tempfile::tempdir().unwrap();
+    // A socket path must fit sun_path (107 bytes on Linux). `tempdir()` adds
+    // `.tmp` and six random characters, which with `/autodrive-state/s` takes
+    // 29 bytes, so a recipe run's TMPDIR of about 80 bytes overflows it. A
+    // three-character folder and a one-letter socket name take 22.
+    let dir = tempfile::Builder::new()
+        .prefix("")
+        .rand_bytes(3)
+        .tempdir()
+        .unwrap();
     let root = dir.path().join("autodrive-state");
     let store = EvidenceStore::create(&root).unwrap();
-    // A one-letter name keeps the socket path within the sun_path limit
-    // under a long TMPDIR.
     let _socket = UnixListener::bind(root.join("s")).unwrap();
     assert!(store.read_private("s").is_err());
     std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o777)).unwrap();

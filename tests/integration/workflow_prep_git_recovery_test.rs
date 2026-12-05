@@ -308,6 +308,7 @@ fn worktree_setup_treats_fetch_failure_as_recoverable_after_repo_validation() {
         )
         .env_remove("AMPLIHACK_HOME")
         .env_remove("CODEX_HOME")
+        .env_remove("AMPLIHACK_BUNDLE_ROOT")
         .output()
         .expect("run cached-ref recovery fixture");
     assert!(

@@ -275,6 +275,8 @@ fn terminal(pr_json: impl FnOnce(&str) -> String) -> (Output, JsonValue) {
         .arg(terminal_state_command())
         .env("REPO_PATH", &repo)
         .env("AMPLIHACK_HOME", workspace_root())
+        // A bundle selection from a recipe run outranks AMPLIHACK_HOME.
+        .env_remove("AMPLIHACK_BUNDLE_ROOT")
         .env("RECIPE_VAR_repo_path", &repo)
         .env("RECIPE_VAR_branch_name", "feature")
         .env("RECIPE_VAR_base_ref", "main")
