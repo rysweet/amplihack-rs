@@ -64,10 +64,8 @@ prints no line. That re-stage runs before the command that triggered it, with
 that command's output streams, so a global npm install there would hold the
 command for up to 300 seconds and give npm the command's pipes.
 
-This is a change in behaviour (issue #3637). Before it, a host that only ever
-upgraded through startup self-heal or the launch bootstrap received `mmdc`
-from that re-stage. Such a host no longer does. Two commands still provision
-`mmdc`:
+Startup self-heal and the launch bootstrap therefore never provision `mmdc`.
+Two commands provision it:
 
 - `amplihack install`, which runs in explicit mode.
 - `amplihack update`, when it installs a newer binary and `--skip-install` is

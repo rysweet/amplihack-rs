@@ -317,7 +317,7 @@ fn a_first_wait_with_npm_present_stages_without_npm_install_and_is_woken() {
         "the first wait must write more than the {ROOM} bytes left in the pipe \
          ({} bytes after {} bytes of filler, capacity {capacity}), \
          or this test does not cover the full pipe",
-        stdout_len - filler.len(),
+        stdout_len.saturating_sub(filler.len()),
         filler.len()
     );
     assert!(
