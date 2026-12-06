@@ -207,7 +207,7 @@ GH
   head64=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
   older="$(jq -cn --arg head "$head64" '{crusty_verdict:"CLEAN",reviewed_head_sha:$head,concerns:[{id:"old",summary:"stale"}]}')"
   review() { jq -cn --arg head "$1" '{crusty_verdict:"CLEAN",reviewed_head_sha:$head}'; }
-  export RECIPE_VAR_crusty_round_context="{\"pr\":\"42\",\"head_sha\":\"$head64\"}"
+  export RECIPE_VAR_crusty_round_context="{\"pr\":\"42\",\"head_sha\":\"$head64\",\"round_label\":\"turn-022\"}"
   export RECIPE_VAR_crusty_verdict='{"crusty_verdict":"CLEAN","concern_count":0}'
   export RECIPE_VAR_crusty_review="$(review "$head40")"
   export RECIPE_VAR_review_change_assessment="$(review "$head64")"
@@ -225,6 +225,9 @@ GH
       AUTODRIVE_GOAL_CONTRACT=1 GIT_TERMINAL_PROMPT=0 \
       AMPLIHACK_NONINTERACTIVE=1 GIT_PAGER=cat GH_PAGER=cat PAGER=cat LESS=FRX \
       GH_HOST="$GH_HOST" GH_REPO="$GH_REPO" \
+      RECIPE_VAR_pr_number=42 PR_NUMBER=42 RECIPE_VAR_crusty_round_context__pr=42 \
+      RECIPE_VAR_autodrive_round_label=turn-022 AUTODRIVE_ROUND_LABEL=turn-022 \
+      RECIPE_VAR_crusty_round_context__round_label=turn-022 \
       RECIPE_VAR_crusty_round_context="$RECIPE_VAR_crusty_round_context" \
       RECIPE_VAR_crusty_verdict="$RECIPE_VAR_crusty_verdict" RECIPE_VAR_crusty_review="$RECIPE_VAR_crusty_review" \
       RECIPE_VAR_review_change_assessment="$RECIPE_VAR_review_change_assessment" \
@@ -268,6 +271,37 @@ GH
   cmp expected-body primary
   warning='WARNING: Crusty verdict post: one or more concern IDs or summaries were withheld.'
   printf '%s\n' "$warning" > expected-err
+  cmp expected-err err
+
+  round_review="$(jq -c '.crusty_verdict = "CONCERNS" | .concerns = [
+    {id:"pr-42-missing-evidence",summary:"PR #42 is missing the test evidence."},
+    {id:"turn-022-missing-context",summary:"The record for turn-022 omits the review context."}
+  ]' <<< "$RECIPE_VAR_crusty_review")"
+  round_env=(RECIPE_VAR_crusty_review="$round_review" 'RECIPE_VAR_crusty_verdict={"crusty_verdict":"CONCERNS"}')
+  pr_concern='pr-42-missing-evidence: PR #42 is missing the test evidence.'
+  round_concern='turn-022-missing-context: The record for turn-022 omits the review context.'
+  withheld_concern='[Concern ID withheld]: [Concern details withheld]'
+  printf 'Crusty verdict: BLOCKING at %s\n\n    %s\n    %s\n' "$head40" "$pr_concern" "$round_concern" > expected-body
+  run_post public-round-metadata true "$head40" 'user read primary' "${round_env[@]}"
+  diff -u expected-body primary
+  [ ! -s err ]
+
+  printf 'Crusty verdict: BLOCKING at %s\n\n    %s\n    %s\n' "$head40" "$withheld_concern" "$round_concern" > expected-body
+  run_post credential-matches-pr true "$head40" 'user read primary' "${round_env[@]}" SYNTHETIC_PASSWORD=42
+  diff -u expected-body primary
+  cmp expected-err err
+
+  printf 'Crusty verdict: BLOCKING at %s\n\n    %s\n    %s\n' "$head40" "$pr_concern" "$withheld_concern" > expected-body
+  run_post credential-matches-round-label true "$head40" 'user read primary' \
+    "${round_env[@]}" SYNTHETIC_PASSWORD=turn-022
+  diff -u expected-body primary
+  cmp expected-err err
+
+  printf 'Crusty verdict: BLOCKING at %s\n\n    %s\n    %s\n' "$head40" \
+    "$withheld_concern" "$withheld_concern" > expected-body
+  run_post mismatched-public-aliases true "$head40" 'user read primary' \
+    "${round_env[@]}" PR_NUMBER=turn-022 AUTODRIVE_ROUND_LABEL=42
+  diff -u expected-body primary
   cmp expected-err err
 
   count_review="$(jq -c '.crusty_verdict = "CONCERNS" | .concerns = [

@@ -63,7 +63,8 @@ trap 'exit 143' TERM
 body="$(mktemp "$scratch/body.XXXXXX" 2>/dev/null)" || fail 'could not create the comment body file'
 # Both write paths use the same body. Screen the ID and summary independently
 # so a safe ID still identifies a withheld summary.
-if ! jq -jr --arg first "$first_line" '
+if ! jq -jr --arg first "$first_line" --arg pr "$pr" \
+  --arg round_label "${RECIPE_VAR_autodrive_round_label:-}" '
   def one_line: gsub("\r\n|[\r\n]"; " ");
   def contains_env($env_values):
     . as $text | any($env_values[]; . as $value | $text | contains($value));
@@ -95,8 +96,19 @@ if ! jq -jr --arg first "$first_line" '
     (.key | split("__")) as $parts |
     (($parts | length) == 2) and ($parts[0] == "RECIPE_VAR_crusty_verdict") and
     ($parts[1] | IN("crusty_verdict", "verdict_source", "concern_count"));
+  # Match the PR selected above and the label formats used by the launcher.
+  # Compare flattened aliases with current context because they can be stale.
+  def public_round_metadata:
+    (.key | split("__")) as $parts |
+    ((.value == $pr) and
+      ((.key | IN("RECIPE_VAR_pr_number", "PR_NUMBER")) or
+       $parts == ["RECIPE_VAR_crusty_round_context", "pr"])) or
+    ((.value == $round_label) and
+      ($round_label | test("\\A(?:round|turn-[0-9]{1,9}|review-[0-9]{8}T[0-9]{6}Z)\\z")) and
+      ((.key | IN("RECIPE_VAR_autodrive_round_label", "AUTODRIVE_ROUND_LABEL")) or
+       $parts == ["RECIPE_VAR_crusty_round_context", "round_label"]));
   [env | del(.RECIPE_VAR_crusty_review, .SHLVL) | to_entries[] |
-    select((public_runtime_setting or public_verdict_metadata) | not) |
+    select((public_runtime_setting or public_verdict_metadata or public_round_metadata) | not) |
     .value | one_line | select(length > 0)] as $env_values |
   (if .concerns == null then [] else .concerns end) as $concerns |
   if ($concerns | type) != "array" or
