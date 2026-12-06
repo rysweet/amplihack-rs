@@ -126,7 +126,11 @@ fn issue_3301_models_update_individually_and_need_a_future_reset_for_retention()
         NOW + 20,
     )
     .unwrap();
-    assert!(passive(&state, NOW + 21).report.week_models.is_empty());
+    assert_eq!(
+        passive(&state, NOW + 21).report.week_models,
+        p.report.week_models[..1]
+    );
+    assert!(passive(&state, RESET).report.week_models.is_empty());
 }
 
 #[test]
