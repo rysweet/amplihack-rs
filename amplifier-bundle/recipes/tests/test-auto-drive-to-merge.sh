@@ -223,6 +223,7 @@ GH
       HOME="$fixture" AMPLIHACK_SKIP_AUTO_INSTALL=true \
       AUTODRIVE_LAUNCH_TOOLS="$AUTODRIVE_LAUNCH_TOOLS" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
       AUTODRIVE_GOAL_CONTRACT=1 GIT_TERMINAL_PROMPT=0 \
+      AMPLIHACK_NONINTERACTIVE=1 GIT_PAGER=cat GH_PAGER=cat PAGER=cat LESS=FRX \
       GH_HOST="$GH_HOST" GH_REPO="$GH_REPO" \
       RECIPE_VAR_crusty_round_context="$RECIPE_VAR_crusty_round_context" \
       RECIPE_VAR_crusty_verdict="$RECIPE_VAR_crusty_verdict" RECIPE_VAR_crusty_review="$RECIPE_VAR_crusty_review" \
@@ -285,8 +286,24 @@ GH
 
   printf 'Crusty verdict: BLOCKING at %s\n\n    [Concern ID withheld]: [Concern details withheld]\n' \
     "$head40" > expected-body
-  for setting in SYNTHETIC_PASSWORD=0 SYNTHETIC_PASSWORD=1 AUTODRIVE_GOAL_CONTRACT=0 GIT_TERMINAL_PROMPT=1; do
+  for setting in SYNTHETIC_PASSWORD=0 SYNTHETIC_PASSWORD=1 AUTODRIVE_GOAL_CONTRACT=0 GIT_TERMINAL_PROMPT=1 AMPLIHACK_NONINTERACTIVE=0; do
     run_post "redact-$setting" true "$head40" 'user read primary' "${count_env[@]}" "$setting"
+    diff -u expected-body primary
+    cmp expected-err err
+  done
+
+  pager_review="$(jq -c '.concerns = [{id:"pager-output",summary:"Truncated output with LESS set to FRX."}]' \
+    <<< "$RECIPE_VAR_crusty_review")"
+  run_post public-pager-defaults true "$head40" 'user read primary' RECIPE_VAR_crusty_review="$pager_review"
+  printf 'Crusty verdict: CLEAN at %s\n\n    pager-output: Truncated output with LESS set to FRX.\n' \
+    "$head40" > expected-body
+  diff -u expected-body primary
+  [ ! -s err ]
+
+  printf 'Crusty verdict: CLEAN at %s\n\n    pager-output: [Concern details withheld]\n' \
+    "$head40" > expected-body
+  for setting in SYNTHETIC_PASSWORD=cat SYNTHETIC_PASSWORD=FRX PAGER=Truncated; do
+    run_post "redact-$setting" true "$head40" 'user read primary' RECIPE_VAR_crusty_review="$pager_review" "$setting"
     diff -u expected-body primary
     cmp expected-err err
   done

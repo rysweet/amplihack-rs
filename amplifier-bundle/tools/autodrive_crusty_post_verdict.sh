@@ -79,12 +79,16 @@ if ! jq -jr --arg first "$first_line" '
     ] | join("|"); "i") or
     contains_env($env_values);
   def withheld: ("withheld\n" | stderr | empty), .;
-  def public_workflow_flag:
+  # Exempt only the public defaults for these keys. A credential variable
+  # with the same value still contributes to the substring check.
+  def public_runtime_setting:
     ((.key | IN("RECIPE_VAR_autodrive_dry_run", "AUTODRIVE_DRY_RUN",
                 "RECIPE_VAR_no_merge", "NO_MERGE", "AUTODRIVE_GUIDANCE_UNKNOWN")) and
      (.value | IN("true", "false"))) or
-    (.key == "AUTODRIVE_GOAL_CONTRACT" and .value == "1") or
-    (.key == "GIT_TERMINAL_PROMPT" and .value == "0");
+    ((.key | IN("AUTODRIVE_GOAL_CONTRACT", "AMPLIHACK_NONINTERACTIVE")) and .value == "1") or
+    (.key == "GIT_TERMINAL_PROMPT" and .value == "0") or
+    ((.key | IN("GIT_PAGER", "GH_PAGER", "PAGER")) and .value == "cat") or
+    (.key == "LESS" and .value == "FRX");
   # Ignore the flattened metadata keys without using their values. The same
   # values can still match independently in credential variables.
   def public_verdict_metadata:
@@ -92,7 +96,7 @@ if ! jq -jr --arg first "$first_line" '
     (($parts | length) == 2) and ($parts[0] == "RECIPE_VAR_crusty_verdict") and
     ($parts[1] | IN("crusty_verdict", "verdict_source", "concern_count"));
   [env | del(.RECIPE_VAR_crusty_review, .SHLVL) | to_entries[] |
-    select((public_workflow_flag or public_verdict_metadata) | not) |
+    select((public_runtime_setting or public_verdict_metadata) | not) |
     .value | one_line | select(length > 0)] as $env_values |
   (if .concerns == null then [] else .concerns end) as $concerns |
   if ($concerns | type) != "array" or
