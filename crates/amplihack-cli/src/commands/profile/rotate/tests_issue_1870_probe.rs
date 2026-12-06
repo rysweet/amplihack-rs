@@ -174,6 +174,7 @@ impl Claude {
             retry_until_ms: None,
             spend: Spend::Ok,
             extra_shape: None,
+            model_login: None,
         }
     }
 

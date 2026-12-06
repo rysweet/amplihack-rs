@@ -171,7 +171,8 @@ impl Fixture {
             path,
             &json!({"claudeAiOauth":{
                 "accessToken":format!("synthetic-{name}-2889"),
-                "refreshToken":"synthetic-refresh-2889","expiresAt":4_102_444_800_000_i64
+                "refreshToken":format!("synthetic-refresh-{name}-2889"),
+                "expiresAt":4_102_444_800_000_i64
             }})
             .to_string(),
         );

@@ -36,7 +36,13 @@ impl Eq for Peak {}
 pub struct Peaks {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<Peak>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    // Legacy `week` entries could pair a model's usage with the all-models
+    // reset. Only peaks written under `aggregate_week` have a known origin.
+    #[serde(
+        rename = "aggregate_week",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub week: Option<Peak>,
 }
 
@@ -123,14 +129,25 @@ fn floored(peak: Option<Peak>, used: f64, resets: Option<i64>, now: i64) -> f64 
     }
 }
 
-/// The figures a probe is taken at: a measured reading's own, or an
-/// exhausted one's windows. A failed probe has none.
-fn figures(p: &Probed) -> Option<(f64, f64)> {
-    let win = |w: Option<Win>| w.map_or(0.0, |w| w.used);
-    match p.reading {
-        Reading::Measured { session, week } => Some((session, week)),
-        Reading::Exhausted { .. } => Some((win(p.windows.session), win(p.windows.week))),
-        Reading::Failed => None,
+/// Session and all-models figures, each available independently.
+fn figures(p: &Probed) -> (Option<f64>, Option<f64>) {
+    let win = |w: Option<Win>| w.map(|w| w.used);
+    match p.aggregate_reading() {
+        Reading::Measured { session, week } => (Some(session), Some(week)),
+        _ if p.reading != Reading::Failed => (win(p.windows.session), win(p.windows.week)),
+        _ => (None, None),
+    }
+}
+
+fn measured_figures(p: &Probed) -> Option<(Option<f64>, Option<f64>)> {
+    match p.aggregate_reading() {
+        Reading::Measured { session, week } => Some((Some(session), Some(week))),
+        // A model-only week is usable for rotation and has no aggregate
+        // percentage to compare with the all-models peak.
+        Reading::Failed if matches!(p.reading, Reading::Measured { .. }) => {
+            Some((p.windows.session.map(|w| w.used), None))
+        }
+        _ => None,
     }
 }
 
@@ -165,16 +182,14 @@ impl HighWater {
     /// reset, and a non-finite figure change nothing; a reading whose session
     /// window has reset is old, and none of it is kept.
     pub fn raise(&mut self, name: &str, p: &Probed, now: i64) {
-        let Some((session, week)) = figures(p) else {
-            return;
-        };
+        let (session, week) = figures(p);
         // Read in a session window that has since reset: an old reading.
         if resets(p.windows.session).is_some_and(|r| r <= now) {
             return;
         }
         let old = self.0.get(name).cloned().unwrap_or_default();
-        let s = raised(old.session, session, resets(p.windows.session), now);
-        let w = raised(old.week, week, resets(p.windows.week), now);
+        let s = session.and_then(|s| raised(old.session, s, resets(p.windows.session), now));
+        let w = week.and_then(|w| raised(old.week, w, resets(p.windows.week), now));
         if s.is_none() && w.is_none() {
             return;
         }
@@ -183,16 +198,28 @@ impl HighWater {
         entry.week = w.or(entry.week);
     }
 
-    /// `p` with a measured reading raised to `name`'s peaks where they bound
-    /// it. Exhausted and failed readings are left as they were read.
+    /// `p` with its measured session and all-models figures raised to the
+    /// applicable peaks.
     pub fn floor(&self, name: &str, p: &Probed, now: i64) -> Probed {
         let mut out = p.clone();
-        if let Reading::Measured { session, week } = p.reading {
+        if let Some((session, week)) = measured_figures(p) {
             let peaks = self.0.get(name).cloned().unwrap_or_default();
-            out.reading = Reading::Measured {
-                session: floored(peaks.session, session, resets(p.windows.session), now),
-                week: floored(peaks.week, week, resets(p.windows.week), now),
-            };
+            let session =
+                session.map(|s| floored(peaks.session, s, resets(p.windows.session), now));
+            let week = week.map(|w| floored(peaks.week, w, resets(p.windows.week), now));
+            if !p.windows.week_models.is_empty() {
+                if let (Some(window), Some(session)) = (out.windows.session.as_mut(), session) {
+                    window.used = session;
+                }
+                if let (Some(window), Some(week)) = (out.windows.week.as_mut(), week) {
+                    window.used = week;
+                }
+            }
+            out.reading =
+                out.with_model_weeks(week.map_or(Reading::Failed, |week| Reading::Measured {
+                    session: session.unwrap_or(0.0),
+                    week,
+                }));
         }
         out
     }
@@ -218,14 +245,45 @@ impl HighWater {
         let Reading::Measured { session, week } = p.reading else {
             return false;
         };
+        let has_aggregate_week = p.windows.week.is_some() || p.windows.week_models.is_empty();
+        self.below_figures(
+            name,
+            p,
+            Some(session),
+            has_aggregate_week.then_some(week),
+            now,
+        )
+    }
+
+    /// Compare the underlying aggregate figures independently of model evidence.
+    pub(in crate::commands::profile) fn below_aggregate(
+        &self,
+        name: &str,
+        p: &Probed,
+        now: i64,
+    ) -> bool {
+        let Some((session, week)) = measured_figures(p) else {
+            return false;
+        };
+        self.below_figures(name, p, session, week, now)
+    }
+
+    fn below_figures(
+        &self,
+        name: &str,
+        p: &Probed,
+        session: Option<f64>,
+        week: Option<f64>,
+        now: i64,
+    ) -> bool {
         let Some(peaks) = self.0.get(name) else {
             return false;
         };
         let under = |peak: Option<Peak>, used: f64, r: Option<i64>| {
             open(peak, now).is_some_and(|k| bounds(k, r) && (used.is_nan() || used < k.used))
         };
-        under(peaks.session, session, resets(p.windows.session))
-            || under(peaks.week, week, resets(p.windows.week))
+        session.is_some_and(|s| under(peaks.session, s, resets(p.windows.session)))
+            || week.is_some_and(|w| under(peaks.week, w, resets(p.windows.week)))
     }
 
     /// Drops the peaks whose windows have reset, then the entries left

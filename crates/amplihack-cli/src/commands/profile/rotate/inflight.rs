@@ -11,9 +11,11 @@
 //! dropped and may be started again; its thread ends on its own HTTP or
 //! probe deadline. A queued or waiting read is never dropped.
 
+use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_cmd::PROBE_CANCEL;
 use crate::commands::profile::usage_source::job_clock::{self, Clock, Phase};
 use std::collections::HashMap;
+use std::fmt;
 use std::hash::Hash;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -264,18 +266,40 @@ where
     }
 }
 
+/// The location and account binding from the snapshot that started the read.
+/// A replacement login gets its own read even when its profile name is reused.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Key {
+    Live(ProfileName, Option<[u8; 32]>),
+    Unowned,
+    Candidate(ProfileName, Option<[u8; 32]>),
+    /// Its usage read may refresh expired credentials, but cannot select it.
+    UnboundCandidate(ProfileName),
+}
+
+impl fmt::Display for Key {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Live(..) | Self::Unowned => f.write_str("~/.claude"),
+            Self::Candidate(n, _) | Self::UnboundCandidate(n) => f.write_str(n.as_str()),
+        }
+    }
+}
+
 /// A trust change does not permit two reads of one stored login at once.
 /// Results retain the key (and trust class) they had when started.
-pub(super) fn join_pending(fl: &super::measure::Reads, keys: &mut [super::measure::Key]) {
-    use super::measure::Key;
+pub(super) fn join_pending(fl: &super::measure::Reads, keys: &mut [Key]) {
     for key in keys {
-        let other = match key {
-            Key::Candidate(name) => Key::UnboundCandidate(name.clone()),
-            Key::UnboundCandidate(name) => Key::Candidate(name.clone()),
-            _ => continue,
-        };
-        if fl.busy(&other) {
-            *key = other;
+        if fl.busy(key) {
+            continue;
+        }
+        let other = fl.running.keys().find(|pending| match (&*key, pending) {
+            (Key::Candidate(a, _), Key::UnboundCandidate(b))
+            | (Key::UnboundCandidate(a), Key::Candidate(b, _)) => a == b,
+            _ => false,
+        });
+        if let Some(other) = other {
+            *key = other.clone();
         }
     }
 }

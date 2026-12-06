@@ -1,5 +1,5 @@
 //! Trusted snapshot acquisition, separated from measurement and decisions.
-use super::{CandidateInput, Ctx, LiveId, LoginKind, Skip, Snap, identify, kind, pin};
+use super::{Account, CandidateInput, Ctx, LiveId, LoginKind, Skip, Snap, identify, kind, pin};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{CREDS, State};
 use crate::commands::profile::name::ProfileName;
@@ -122,5 +122,15 @@ impl Snap {
             LiveId::Known(n) if !self.live_excluded => Some(n),
             _ => None,
         }
+    }
+
+    pub fn measured_account(&self, name: &ProfileName) -> Option<&Account> {
+        if self.measured_live() == Some(name) {
+            return self.trusted_live.as_ref();
+        }
+        self.candidate_accounts
+            .iter()
+            .find(|(candidate, _)| candidate == name)
+            .and_then(|(_, account)| account.as_ref())
     }
 }

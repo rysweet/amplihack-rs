@@ -8,7 +8,7 @@
 //!   `is_empty()`.
 //! - `high_water::validate_on_load(HighWater, now) -> HighWater`, and
 //!   `validate`, which also returns the counts its warning reports.
-//! - Serialised form: `{name: {"session": {"used", "resets_at"}, "week":
+//! - Serialised form: `{name: {"session": {"used", "resets_at"}, "aggregate_week":
 //!   {...}}}`, nothing else.
 
 use super::super::decide::{Probed, Reading, Win, Windows};
@@ -32,6 +32,7 @@ fn at(s: f64, w: f64, r: Option<i64>) -> Probed {
             resets_at: r.map(|x| x.saturating_add(86_400)),
         }),
         week_models: Vec::new(),
+        model_account: None,
         no_session_limit: false,
     };
     p
@@ -159,7 +160,7 @@ fn only_documented_keys_are_serialised() {
     assert_eq!(obj.keys().collect::<Vec<_>>(), ["a"]);
     let mut keys: Vec<_> = v["a"].as_object().unwrap().keys().cloned().collect();
     keys.sort();
-    assert_eq!(keys, ["session", "week"]);
+    assert_eq!(keys, ["aggregate_week", "session"]);
     let mut inner: Vec<_> = v["a"]["session"]
         .as_object()
         .unwrap()
@@ -222,7 +223,7 @@ fn load_keeps_only_valid_entries_and_counts_the_rest_by_reason() {
     let bad = json!({"used": 101.0, "resets_at": R});
     let mut m = serde_json::Map::new();
     m.insert("good".into(), json!({"session": ok}));
-    m.insert("half".into(), json!({"session": ok, "week": bad}));
+    m.insert("half".into(), json!({"session": ok, "aggregate_week": bad}));
     m.insert("../x".into(), json!({"session": ok}));
     m.insert("over".into(), json!({"session": bad}));
     m.insert("empty".into(), json!({}));
@@ -255,8 +256,8 @@ fn load_keeps_only_valid_entries_and_counts_the_rest_by_reason() {
 fn a_partly_bad_entry_keeps_its_good_peak() {
     let h = load(json!({"half": {
         "session": {"used": 40.0, "resets_at": R},
-        "week": {"used": f64::MAX, "resets_at": NOW - 1},
+        "aggregate_week": {"used": f64::MAX, "resets_at": NOW - 1},
     }}));
     assert_eq!(peak(&h, "half"), Some(40.0));
-    assert_eq!(kept(&h)["half"].get("week"), None);
+    assert_eq!(kept(&h)["half"].get("aggregate_week"), None);
 }

@@ -199,6 +199,7 @@ impl Fallback {
             retry_until_ms: None,
             spend: self.spend,
             extra_shape: None,
+            model_login: None,
         }
     }
 

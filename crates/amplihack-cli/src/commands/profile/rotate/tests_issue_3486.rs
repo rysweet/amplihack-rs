@@ -191,6 +191,7 @@ fn issue_3486_a_read_is_stored_at_its_time_never_later_than_the_recording() {
     let direct = Taken {
         direct: true,
         at: Some(read_at),
+        ..Default::default()
     };
     auto_switch::record_taken(s.ctx.store.root(), [(&o, direct)]).unwrap();
     let stored = load();
@@ -202,6 +203,7 @@ fn issue_3486_a_read_is_stored_at_its_time_never_later_than_the_recording() {
     let later = Taken {
         direct: true,
         at: Some(now + 3600),
+        ..Default::default()
     };
     auto_switch::record_taken(s.ctx.store.root(), [(&o, later)]).unwrap();
     let recorded_by = chrono::Utc::now().timestamp();
@@ -241,6 +243,7 @@ fn issue_3486_direct_keeps_version_1_and_an_unknown_source_rejects_the_whole_fil
     let direct = Taken {
         direct: true,
         at: Some(now),
+        ..Default::default()
     };
     auto_switch::record_taken(root, [(&spare, direct), (&other, Taken::default())]).unwrap();
 

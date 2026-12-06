@@ -138,6 +138,7 @@ fn probed(session: f64) -> Probed {
             session: win(session),
             week: win(40.0),
             week_models: Vec::new(),
+            model_account: None,
             no_session_limit: false,
         },
         spend_limit: false,
@@ -480,6 +481,7 @@ fn room_comes_back_at_the_reset_of_the_full_window() {
             resets_at: kr,
         }),
         week_models: Vec::new(),
+        model_account: None,
         no_session_limit: false,
     };
     let measured = |session, week| Reading::Measured { session, week };

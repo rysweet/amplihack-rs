@@ -96,6 +96,7 @@ fn measured(session: f64, week: f64, s_reset: Option<i64>, w_reset: Option<i64>)
             session: win(session, s_reset),
             week: win(week, w_reset),
             week_models: Vec::new(),
+            model_account: None,
             no_session_limit: false,
         },
         spend_limit: false,
@@ -115,6 +116,7 @@ fn exhausted(s_reset: Option<i64>, w_reset: Option<i64>) -> Probed {
             session: win(100.0, s_reset),
             week: win(100.0, w_reset),
             week_models: Vec::new(),
+            model_account: None,
             no_session_limit: false,
         },
         spend_limit: false,
@@ -776,6 +778,7 @@ fn a_refused_plan_profile_directory_blocks_overflow() {
         retry_until_ms: None,
         spend: crate::commands::profile::usage_source::Spend::Unknown,
         extra_shape: None,
+        model_login: None,
     };
     let spare = reading("spare", &refused);
     assert!(spare.unknown);

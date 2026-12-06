@@ -27,6 +27,7 @@ fn probe(session: f64, week: f64, session_reset: Option<i64>, week_reset: Option
                 resets_at: week_reset,
             }),
             week_models: Vec::new(),
+            model_account: None,
             no_session_limit: false,
         },
         spend_limit: false,

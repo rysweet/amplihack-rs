@@ -1,0 +1,262 @@
+//! Account-bound model observations and their independent weekly resets.
+
+use super::super::cycle::Ctx;
+use super::super::decide::{ModelAccount, Probed, Reading};
+use super::super::identify::Account;
+use super::super::ledger::high_water::HighWater;
+use super::{Measurement, Snap};
+use crate::commands::profile::auto_switch::{self, StoredUsage, kit::State};
+use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::usage_parse::UsageWindow;
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::commands::profile::rotate) struct Known {
+    account: Account,
+    stored: Vec<UsageWindow>,
+}
+
+impl Known {
+    fn still_expected(&self, ctx: &Ctx, name: &ProfileName) -> bool {
+        expected(ctx, name, &self.account)
+    }
+}
+
+/// Whether model evidence for `account` may stand for `name`. Only a usable
+/// record naming another account says no.
+///
+/// A legacy profile without a record uses its trusted login identity. This
+/// cannot adopt a replaced login's windows: stored weeks carry the login
+/// that observed them ([`StoredUsage`] filters on it) and an in-flight
+/// reading carries its verified account, so `account` only ever finds its
+/// own evidence. Once a record exists, evidence must belong to that account.
+///
+/// A record or state that cannot be read is not a different account. The
+/// evidence is kept, as for a profile without a record, and the cause is
+/// written to the rotate log, so a transient read failure never drops a
+/// known model week (issue #3670).
+pub(in crate::commands::profile::rotate) fn expected(
+    ctx: &Ctx,
+    name: &ProfileName,
+    account: &Account,
+) -> bool {
+    match recorded_owner(ctx, name, account) {
+        Ok(owns) => owns,
+        Err(cause) => {
+            super::super::daemon::log_line(
+                &ctx.rs,
+                &format!(
+                    "note: model usage for {name} kept; its account record was not read ({cause})"
+                ),
+            );
+            true
+        }
+    }
+}
+
+/// `Ok(false)` only when a usable record names another account.
+fn recorded_owner(ctx: &Ctx, name: &ProfileName, account: &Account) -> Result<bool, String> {
+    let state = State::new(ctx.store.root()).map_err(|e| e.to_string())?;
+    let record = super::super::identity_claims::record(&state, name)?;
+    Ok(record.is_none_or(|r| r.names(account)))
+}
+
+/// Take one view of stored usage for the decision and all its re-decisions.
+pub(super) fn snapshot<'a>(
+    ctx: &Ctx,
+    snap: &Snap,
+    names: impl Iterator<Item = &'a ProfileName>,
+    now: i64,
+) -> BTreeMap<ProfileName, Known> {
+    let stored = StoredUsage::load(ctx.store.root());
+    names
+        .filter_map(|name| {
+            let account = snap.measured_account(name)?;
+            let models = stored
+                .iter()
+                .flat_map(|s| s.model_weeks(name.as_str(), account.usage_key(), now))
+                .map(|window| UsageWindow {
+                    label: window.label,
+                    used_percentage: window.used_percentage,
+                    resets_text: None,
+                    resets_at: window.resets_at,
+                    observed_at: Some(window.observed_at),
+                })
+                .collect();
+            Some((
+                name.clone(),
+                Known {
+                    account: account.clone(),
+                    stored: models,
+                },
+            ))
+        })
+        .collect()
+}
+
+pub(super) fn apply<'a>(
+    ctx: &Ctx,
+    snap: &Snap,
+    known: &BTreeMap<ProfileName, Known>,
+    probes: impl Iterator<Item = (&'a ProfileName, &'a mut Probed)>,
+    high_water: Option<&HighWater>,
+    measured_at: i64,
+    now: i64,
+) {
+    for (name, probe) in probes {
+        let account = snap
+            .measured_account(name)
+            .filter(|account| expected(ctx, name, account));
+        let Some(account) = account else {
+            probe.set_model_weeks(Vec::new());
+            continue;
+        };
+        let key = account.usage_key();
+        let stored = known
+            .get(name)
+            .filter(|known| known.account.usage_key() == key)
+            .map_or(&[][..], |known| known.stored.as_slice());
+        let previous = ctx.stored.models(key).map(|windows| (measured_at, windows));
+        let stale = high_water.is_some_and(|h| h.below_aggregate(name.as_str(), probe, now));
+        update(probe, key, stored, previous, measured_at, now, stale);
+    }
+}
+
+pub(in crate::commands::profile::rotate) fn reread(
+    ctx: &Ctx,
+    name: &ProfileName,
+    old: &Probed,
+    probe: &mut Probed,
+    m: &Measurement,
+    now: i64,
+) {
+    let Some(known) = m
+        .seen
+        .extra
+        .model_evidence
+        .as_ref()
+        .and_then(|known| known.get(name))
+    else {
+        if probe.windows.model_account.is_some() {
+            probe.set_model_weeks(Vec::new());
+        }
+        return;
+    };
+    if !known.still_expected(ctx, name) {
+        probe.set_model_weeks(Vec::new());
+        return;
+    }
+    let key = known.account.usage_key();
+    let stale = match ctx.rs.load_ledger() {
+        Ok(ledger) => {
+            ledger.is_some_and(|l| l.high_water.below_aggregate(name.as_str(), probe, now))
+        }
+        Err(cause) => {
+            super::super::daemon::log_line(
+                &ctx.rs,
+                &format!(
+                    "note: model usage for {name} kept as stale; the rotate ledger was not read ({cause})"
+                ),
+            );
+            true
+        }
+    };
+    let previous = (old.windows.model_account == Some(ModelAccount::Verified(key))).then_some((
+        old.observed_at.unwrap_or(m.measured_at),
+        old.windows.week_models.as_slice(),
+    ));
+    update(probe, key, &known.stored, previous, now, now, stale);
+}
+
+/// Stored evidence for the failed-probe recovery rule. A model window can
+/// expire between measurement and confirmation.
+pub(in crate::commands::profile::rotate) fn stored_for<'a>(
+    ctx: &Ctx,
+    m: &'a Measurement,
+    name: &ProfileName,
+) -> &'a [UsageWindow] {
+    m.seen
+        .extra
+        .model_evidence
+        .as_ref()
+        .and_then(|known| known.get(name))
+        .filter(|known| known.still_expected(ctx, name))
+        .map_or(&[], |known| &known.stored)
+}
+
+/// Use the newest dated evidence, retaining its independent reset. A
+/// session or aggregate peak can prevent a lower replacement, but an
+/// increase in a model week still counts. An undated increase keeps the
+/// open dated observation's reset and time.
+fn update(
+    probe: &mut Probed,
+    key: [u8; 32],
+    stored: &[UsageWindow],
+    previous: Option<(i64, &[UsageWindow])>,
+    measured_at: i64,
+    now: i64,
+    stale: bool,
+) {
+    if probe.reading == Reading::Failed || probe.unknown || probe.still_running {
+        return;
+    }
+    let mut models = BTreeMap::<String, UsageWindow>::new();
+    for (at, windows) in [(measured_at, stored)].into_iter().chain(previous) {
+        for w in windows {
+            insert(&mut models, w, at, now, false, false);
+        }
+    }
+    // RowReader results are stamped at the probe boundary. Internally
+    // constructed probes can also come from the already identified login.
+    let provided = probe
+        .windows
+        .model_account
+        .is_none_or(|account| account == ModelAccount::Verified(key));
+    if provided {
+        let at = probe.observed_at.unwrap_or(measured_at);
+        for w in &probe.windows.week_models {
+            // A previously combined probe can be decided again in the same
+            // cycle. Its retained windows keep their own observation time.
+            let direct =
+                !probe.passive && !probe.carried && w.observed_at.is_none_or(|seen| seen == at);
+            insert(&mut models, w, at, now, direct, stale);
+        }
+    }
+    if !models.is_empty() || !probe.windows.week_models.is_empty() {
+        probe.set_model_weeks(models.into_values().collect());
+        probe.windows.model_account = Some(ModelAccount::Verified(key));
+    }
+}
+
+fn insert(
+    models: &mut BTreeMap<String, UsageWindow>,
+    w: &UsageWindow,
+    at: i64,
+    now: i64,
+    direct: bool,
+    stale: bool,
+) {
+    let previous = models
+        .get(&w.label)
+        .and_then(|old| Some((old.used_percentage, old.resets_at, old.observed_at?)));
+    let Some((reset, at)) = auto_switch::update_model_week(
+        previous,
+        (w.used_percentage, w.resets_at, w.observed_at.unwrap_or(at)),
+        now,
+        direct,
+        stale,
+    ) else {
+        return;
+    };
+    if reset.is_some_and(|r| r <= now) {
+        models.remove(&w.label);
+        return;
+    }
+    let mut window = w.clone();
+    if window.resets_at != reset {
+        window.resets_text = None;
+    }
+    window.resets_at = reset;
+    window.observed_at = Some(at);
+    models.insert(w.label.clone(), window);
+}

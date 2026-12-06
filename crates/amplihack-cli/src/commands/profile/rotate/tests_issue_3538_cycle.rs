@@ -90,6 +90,7 @@ fn reading(session: (f64, i64), week: (f64, i64)) -> Probed {
             session: win(session),
             week: win(week),
             week_models: Vec::new(),
+            model_account: None,
             no_session_limit: false,
         },
         ..Probed::platform()

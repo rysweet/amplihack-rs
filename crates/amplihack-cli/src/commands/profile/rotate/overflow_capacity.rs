@@ -8,32 +8,44 @@
 //! ([`passed`]) is unknown to the decision, and its reset is left out of the
 //! earliest plan reset. The cycle reads it again before it settles its
 //! decision (`fresh_reread::passed`). [`Gate::far`] itself is unchanged.
-use super::super::decide::{Measured, Reading, Windows, target};
+use super::super::decide::{Measured, Reading, Windows};
 use super::super::settings::Settings;
-use super::Hold;
+use super::{Hold, near};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::Gate;
 
 /// When a plan login without capacity has it again: the reset of the window
-/// at its threshold, or the later of the two when both are. `None` when
-/// unknown, including every failed probe.
+/// at its threshold, or the last reset when several windows are at their
+/// thresholds. A blocking window with no known reset leaves the time unknown.
 pub fn regains(s: &Settings, r: &Reading, w: &Windows) -> Option<i64> {
-    let (session_used, week_used) = match r {
+    let (session_used, mut week_used) = match r {
         Reading::Failed => return None,
         Reading::Measured { session, week } => (Some(*session), Some(*week)),
         Reading::Exhausted { .. } => (w.session.map(|x| x.used), w.week.map(|x| x.used)),
     };
+    if !w.week_models.is_empty() {
+        // The decision figure may come from a model with its own reset.
+        // The aggregate window can also be at its threshold.
+        week_used = w.week.map(|all| all.used);
+    }
     let g = gate(s);
     let session_hit = session_used.is_some_and(|u| g.at_threshold(u, 0.0).0);
     let week_hit = week_used.is_some_and(|u| g.at_threshold(0.0, u).1);
     let session_reset = w.session.and_then(|x| x.resets_at);
     let week_reset = w.week.and_then(|x| x.resets_at);
-    match (session_hit, week_hit) {
-        (true, false) => session_reset,
-        (false, true) => week_reset,
-        (true, true) => Some(session_reset?.max(week_reset?)),
-        (false, false) => None,
+    let aggregate = [(session_hit, session_reset), (week_hit, week_reset)]
+        .into_iter()
+        .filter_map(|(hit, reset)| hit.then_some(reset));
+    let models = w
+        .week_models
+        .iter()
+        .filter(|w| g.at_threshold(0.0, w.used_percentage).1)
+        .map(|w| w.resets_at);
+    let mut latest = None;
+    for reset in aggregate.chain(models) {
+        latest = latest.max(Some(reset?));
     }
+    latest
 }
 
 /// Issue #3558: whether the reset at which a login regains capacity
@@ -48,7 +60,7 @@ pub fn reset_passed(s: &Settings, r: &Reading, w: &Windows, now: i64) -> bool {
 pub fn passed(s: &Settings, plan: &[Measured], now: i64) -> Vec<ProfileName> {
     plan.iter()
         .filter(|c| !c.unknown && c.reading != Reading::Failed)
-        .filter(|c| !target::room_below_at(c, s))
+        .filter(|c| !near::below_thresholds(s, c))
         .filter(|c| reset_passed(s, &c.reading, &c.windows, now))
         .map(|c| c.name.clone())
         .collect()
@@ -106,8 +118,8 @@ pub fn holders(
         .filter(|c| !c.unknown && c.reading != Reading::Failed)
         .filter(|c| !unknown.contains(&c.name))
         .filter_map(|c| {
-            let near = key_only && target::fit(c, s.target_week_max).is_ok();
-            if near || target::room_below_at(c, s) {
+            let near_target = key_only && near::fits(s, c);
+            if near_target || near::below_thresholds(s, c) {
                 Some((c.name.clone(), Hold::Target))
             } else {
                 soon(c).then(|| (c.name.clone(), Hold::ResetsInWait))

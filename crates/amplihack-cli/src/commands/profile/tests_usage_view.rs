@@ -97,6 +97,7 @@ fn row(name: &str, rep: UsageReport) -> Row {
         cached: None,
         spend: Spend::NotApplicable,
         extra_shape: None,
+        model_login: None,
     }
 }
 

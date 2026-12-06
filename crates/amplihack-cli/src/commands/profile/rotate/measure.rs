@@ -6,8 +6,9 @@
 
 use super::cycle::Ctx;
 use super::decide::Probed;
-pub(super) use super::inflight::join_pending;
 use super::inflight::{InFlight, Job};
+pub(super) use super::inflight::{Key, join_pending};
+use super::observe::Snap;
 use crate::binary_finder::BinaryInfo;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::probe_limits::{self, ProbeMode};
@@ -176,30 +177,6 @@ pub(super) fn measure_with(
 /// The reads a watching rotator keeps across cycles (issue #1844).
 pub type Reads = super::inflight::InFlight<Key, crate::commands::profile::usage_cmd::Probe>;
 
-/// Which login a read is for. The live login is its own key, so a read
-/// started while a profile was live is never used once it is not.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum Key {
-    /// The login in `~/.claude`, owned by this profile.
-    Live(ProfileName),
-    /// The login in `~/.claude`, owned by no profile.
-    Unowned,
-    /// A candidate in its own directory.
-    Candidate(ProfileName),
-    /// A structurally eligible login whose identity is not yet readable.
-    /// Its usage read may refresh expired credentials, but cannot select it.
-    UnboundCandidate(ProfileName),
-}
-
-impl fmt::Display for Key {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Live(_) | Self::Unowned => f.write_str("~/.claude"),
-            Self::Candidate(n) | Self::UnboundCandidate(n) => f.write_str(n.as_str()),
-        }
-    }
-}
-
 /// How long a cycle waits for its reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wait {
@@ -285,6 +262,7 @@ where
 /// Issue #2910: also the label of each candidate whose probe said nothing.
 pub fn measure_ordered(
     ctx: &Ctx,
+    snap: &Snap,
     live: Live<'_>,
     candidates: &[ProfileName],
     unbound: &[ProfileName],
@@ -316,20 +294,33 @@ pub fn measure_ordered(
         now,
     ));
     let mut keys = Vec::with_capacity(n);
+    let login = |name| snap.measured_account(name).map(|a| a.usage_key());
     match live {
-        Live::Profile(name) => keys.push(Key::Live(name.clone())),
+        Live::Profile(name) => keys.push(Key::Live(name.clone(), login(name))),
         Live::Unowned => keys.push(Key::Unowned),
         Live::Platform | Live::Excluded => {}
     }
-    keys.extend(candidates.iter().cloned().map(Key::Candidate));
+    keys.extend(
+        candidates
+            .iter()
+            .map(|name| Key::Candidate(name.clone(), login(name))),
+    );
     keys.extend(unbound.iter().cloned().map(Key::UnboundCandidate));
     let make = |k: &Key| -> Job<Probe> {
         let reader = Arc::clone(&reader);
         let k = k.clone();
-        Box::new(move || match &k {
-            Key::Live(name) => reader.profile(name, true),
-            Key::Unowned => reader.home(),
-            Key::Candidate(name) | Key::UnboundCandidate(name) => reader.profile(name, false),
+        Box::new(move || {
+            let mut probe = match &k {
+                Key::Live(name, _) => reader.profile(name, true),
+                Key::Unowned => reader.home(),
+                Key::Candidate(name, _) | Key::UnboundCandidate(name) => {
+                    reader.profile(name, false)
+                }
+            };
+            for window in &mut probe.report.week_models {
+                window.observed_at.get_or_insert(now);
+            }
+            probe
         })
     };
     let mut read = match &ctx.in_flight {
@@ -359,7 +350,7 @@ pub fn measure_ordered(
         .cloned()
         .zip(read)
         .map(|(name, (key, p, label))| {
-            if !matches!(key, Key::Candidate(_)) {
+            if !matches!(key, Key::Candidate(_, _)) {
                 return (name, Probed::failed());
             }
             if let Some(l) = label {
