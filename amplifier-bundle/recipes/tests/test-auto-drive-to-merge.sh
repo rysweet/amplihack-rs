@@ -205,9 +205,10 @@ GH
 
   head40=0123456789abcdef0123456789abcdef01234567
   head64=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  round_label=turn-022
   older="$(jq -cn --arg head "$head64" '{crusty_verdict:"CLEAN",reviewed_head_sha:$head,concerns:[{id:"old",summary:"stale"}]}')"
   review() { jq -cn --arg head "$1" '{crusty_verdict:"CLEAN",reviewed_head_sha:$head}'; }
-  export RECIPE_VAR_crusty_round_context="{\"pr\":\"42\",\"head_sha\":\"$head64\",\"round_label\":\"turn-022\"}"
+  export RECIPE_VAR_crusty_round_context="{\"pr\":\"42\",\"head_sha\":\"$head64\",\"round_label\":\"$round_label\"}"
   export RECIPE_VAR_crusty_verdict='{"crusty_verdict":"CLEAN","concern_count":0}'
   export RECIPE_VAR_crusty_review="$(review "$head40")"
   export RECIPE_VAR_review_change_assessment="$(review "$head64")"
@@ -226,8 +227,8 @@ GH
       AMPLIHACK_NONINTERACTIVE=1 GIT_PAGER=cat GH_PAGER=cat PAGER=cat LESS=FRX \
       GH_HOST="$GH_HOST" GH_REPO="$GH_REPO" \
       RECIPE_VAR_pr_number=42 PR_NUMBER=42 RECIPE_VAR_crusty_round_context__pr=42 \
-      RECIPE_VAR_autodrive_round_label=turn-022 AUTODRIVE_ROUND_LABEL=turn-022 \
-      RECIPE_VAR_crusty_round_context__round_label=turn-022 \
+      RECIPE_VAR_autodrive_round_label="$round_label" AUTODRIVE_ROUND_LABEL="$round_label" \
+      RECIPE_VAR_crusty_round_context__round_label="$round_label" \
       RECIPE_VAR_crusty_round_context="$RECIPE_VAR_crusty_round_context" \
       RECIPE_VAR_crusty_verdict="$RECIPE_VAR_crusty_verdict" RECIPE_VAR_crusty_review="$RECIPE_VAR_crusty_review" \
       RECIPE_VAR_review_change_assessment="$RECIPE_VAR_review_change_assessment" \
@@ -293,14 +294,14 @@ GH
 
   printf 'Crusty verdict: BLOCKING at %s\n\n    %s\n    %s\n' "$head40" "$pr_concern" "$withheld_concern" > expected-body
   run_post credential-matches-round-label true "$head40" 'user read primary' \
-    "${round_env[@]}" SYNTHETIC_PASSWORD=turn-022
+    "${round_env[@]}" SYNTHETIC_PASSWORD="$round_label"
   diff -u expected-body primary
   cmp expected-err err
 
   printf 'Crusty verdict: BLOCKING at %s\n\n    %s\n    %s\n' "$head40" \
     "$withheld_concern" "$withheld_concern" > expected-body
   run_post mismatched-public-aliases true "$head40" 'user read primary' \
-    "${round_env[@]}" PR_NUMBER=turn-022 AUTODRIVE_ROUND_LABEL=42
+    "${round_env[@]}" PR_NUMBER="$round_label" AUTODRIVE_ROUND_LABEL=42
   diff -u expected-body primary
   cmp expected-err err
 
