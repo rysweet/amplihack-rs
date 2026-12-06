@@ -420,6 +420,7 @@ fn probed(reading: Reading, session: Option<f64>, week: Option<f64>) -> Probed {
             session: session.map(win),
             week: week.map(win),
             week_models: Vec::new(),
+            model_account: None,
             no_session_limit: false,
         },
         ..Probed::failed()

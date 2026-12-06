@@ -256,7 +256,7 @@ impl HighWater {
     }
 
     /// Compare the underlying aggregate figures independently of model evidence.
-    pub(in crate::commands::profile::rotate) fn below_aggregate(
+    pub(in crate::commands::profile) fn below_aggregate(
         &self,
         name: &str,
         p: &Probed,

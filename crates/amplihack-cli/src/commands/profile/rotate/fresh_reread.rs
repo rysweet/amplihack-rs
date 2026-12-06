@@ -301,13 +301,17 @@ pub(super) fn model_weeks(
     let current = |w: &UsageWindow| {
         w.resets_at.is_some_and(|r| r > now) && w.observed_at.is_none_or(|at| at <= now)
     };
-    let stored = m.seen.stored_models(to);
+    let unread = p.reading == Reading::Failed || p.unknown || p.still_running;
+    let models = if unread {
+        super::super::observe::model_evidence::stored_for(ctx, m, to)
+    } else {
+        &p.windows.week_models
+    };
     ModelWeeks {
-        known: p.windows.week_models.iter().chain(stored).any(current),
-        full: probe_full(ctx, p)
-            || stored
-                .iter()
-                .any(|m| current(m) && m.used_percentage >= threshold),
+        known: models.iter().any(current),
+        full: models.iter().any(|w| {
+            (current(w) || (!unread && w.resets_at.is_none())) && w.used_percentage >= threshold
+        }),
     }
 }
 

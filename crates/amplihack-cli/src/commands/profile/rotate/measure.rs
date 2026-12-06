@@ -309,10 +309,18 @@ pub fn measure_ordered(
     let make = |k: &Key| -> Job<Probe> {
         let reader = Arc::clone(&reader);
         let k = k.clone();
-        Box::new(move || match &k {
-            Key::Live(name, _) => reader.profile(name, true),
-            Key::Unowned => reader.home(),
-            Key::Candidate(name, _) | Key::UnboundCandidate(name) => reader.profile(name, false),
+        Box::new(move || {
+            let mut probe = match &k {
+                Key::Live(name, _) => reader.profile(name, true),
+                Key::Unowned => reader.home(),
+                Key::Candidate(name, _) | Key::UnboundCandidate(name) => {
+                    reader.profile(name, false)
+                }
+            };
+            for window in &mut probe.report.week_models {
+                window.observed_at.get_or_insert(now);
+            }
+            probe
         })
     };
     let mut read = match &ctx.in_flight {

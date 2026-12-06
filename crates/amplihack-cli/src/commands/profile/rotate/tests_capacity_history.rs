@@ -53,6 +53,7 @@ fn probed(s: f64, w: f64) -> Probed {
                 resets_at: Some(T + DAY),
             }),
             week_models: Vec::new(),
+            model_account: None,
             no_session_limit: false,
         },
         spend_limit: false,

@@ -1,7 +1,14 @@
 //! Weekly decision figures, independent of the all-models reset window.
 
-use super::{Probed, Reading, Windows};
-use crate::commands::profile::usage_parse::UsageWindow;
+use super::{Probed, Reading, Win, Windows};
+use crate::commands::profile::usage_parse::{UsageReport, UsageWindow};
+
+/// Which account supplied a rotator probe's model windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelAccount {
+    Verified([u8; 32]),
+    Unverified,
+}
 
 /// The largest weekly percentage and its origin. `None` means all models.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -11,6 +18,20 @@ pub struct DecidingWeek<'a> {
 }
 
 impl Windows {
+    pub fn from_report(r: &UsageReport) -> Self {
+        let win = |w: &UsageWindow| Win {
+            used: w.used_percentage,
+            resets_at: w.resets_at,
+        };
+        Self {
+            session: r.session.as_ref().map(win),
+            week: r.week_all.as_ref().map(win),
+            week_models: r.week_models.clone(),
+            model_account: None,
+            no_session_limit: !r.session_limit,
+        }
+    }
+
     /// Equal maxima prefer all models, then model labels in byte order.
     pub fn deciding_week(&self) -> Option<DecidingWeek<'_>> {
         let mut deciding = self.week.map(|w| DecidingWeek {

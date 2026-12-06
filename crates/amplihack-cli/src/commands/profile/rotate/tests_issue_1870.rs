@@ -78,6 +78,7 @@ fn windows(session: f64, week: f64) -> Windows {
             resets_at: None,
         }),
         week_models: Vec::new(),
+        model_account: None,
         no_session_limit: false,
     }
 }

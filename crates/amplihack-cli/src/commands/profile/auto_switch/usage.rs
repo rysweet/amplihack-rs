@@ -4,7 +4,6 @@
 //! only: nothing here makes a request.
 
 use super::state::HostEntry;
-use crate::commands::profile::rotate::fresh::live::{Window as RelativeWindow, window};
 use crate::commands::recipe::run::limit_patterns;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -248,57 +247,77 @@ pub fn merge(old: Option<&Reading>, new: Reading) -> Reading {
     merged
 }
 
-/// A read below an aggregate peak can still give independent evidence of a
-/// current model window. Only take a new model or a rise over an open window.
-pub(in crate::commands::profile) fn model_week_increases(
+/// The reset and observation time to use for a model reading. Session and
+/// aggregate staleness can only prevent a decrease. A resetless increase
+/// inherits the date of an open model window and can otherwise stand only
+/// as part of the direct reading that supplied it.
+pub(in crate::commands::profile) fn update_model_week(
     previous: Option<(f64, Option<i64>, i64)>,
-    used: f64,
-    reset: Option<i64>,
-    at: i64,
+    incoming: (f64, Option<i64>, i64),
     now: i64,
-) -> bool {
-    let Some(reset) = reset.filter(|&r| r > now && plausible(used, r, now).is_some()) else {
-        return false;
-    };
-    at <= now
-        && previous.is_none_or(|(old_used, old_reset, old_at)| {
-            at >= old_at
-                && old_reset.is_none_or(|r| {
-                    r <= now
-                        || (window(Some(r), Some(reset)) != RelativeWindow::Earlier
-                            && used > old_used)
-                })
-        })
+    direct: bool,
+    stale: bool,
+) -> Option<(Option<i64>, i64)> {
+    let (used, reset, at) = incoming;
+    if at > now || !used.is_finite() {
+        return None;
+    }
+    if let Some(reset) = reset.filter(|&r| r <= now) {
+        return (direct && !stale && previous.is_none_or(|(_, _, old_at)| at >= old_at))
+            .then_some((Some(reset), at));
+    }
+    let reset = reset.filter(|&r| plausible(used, r, now).is_some());
+    if !direct && reset.is_none() {
+        return None;
+    }
+    if let Some((old_used, old_reset, old_at)) = previous {
+        if at < old_at {
+            return None;
+        }
+        if reset.is_none() {
+            return (used > old_used).then_some((old_reset, old_at));
+        }
+        if (stale || (!direct && at == old_at)) && used <= old_used {
+            return None;
+        }
+    }
+    Some((reset, at))
 }
 
-/// Merge the aggregate reading and any verified model increases, preserving
-/// the other models and their observation times.
-pub(super) fn merge_preserving_models(
+/// Keep the aggregate reading and update each model on its own evidence.
+pub(super) fn merge_model_observations(
     old: Option<&Reading>,
     mut new: Reading,
     now: i64,
+    stale: bool,
 ) -> (Reading, bool) {
     let incoming = std::mem::take(&mut new.week_models);
     let mut merged = newest(old, new);
     merged.week_models = old.map_or_else(Vec::new, |old| old.week_models.clone());
+    merged
+        .week_models
+        .retain(|w| w.resets_at.is_some_and(|r| r > now));
     let mut changed = false;
-    for model in incoming {
+    for mut model in incoming {
         let previous = merged
             .week_models
             .iter_mut()
             .find(|m| m.label == model.label);
-        if !model_week_increases(
-            previous
-                .as_ref()
-                .filter(|m| m.login.is_none() || model.login.is_none() || m.login == model.login)
-                .map(|m| (m.used_percentage, m.resets_at, m.observed_at)),
-            model.used_percentage,
-            model.resets_at,
-            model.observed_at,
+        let bound = previous
+            .as_ref()
+            .filter(|m| m.login == model.login)
+            .map(|m| (m.used_percentage, m.resets_at, m.observed_at));
+        let Some((Some(reset), at)) = update_model_week(
+            bound,
+            (model.used_percentage, model.resets_at, model.observed_at),
             now,
-        ) {
+            true,
+            stale,
+        ) else {
             continue;
-        }
+        };
+        model.resets_at = Some(reset);
+        model.observed_at = at;
         if let Some(previous) = previous {
             *previous = model;
         } else {
@@ -306,6 +325,9 @@ pub(super) fn merge_preserving_models(
         }
         changed = true;
     }
+    merged
+        .week_models
+        .retain(|w| w.resets_at.is_some_and(|r| r > now));
     (merged, changed)
 }
 

@@ -4,13 +4,13 @@ use super::super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use super::super::decide::target_seen::tests_issue_2910_fixture::{
     Fleet, clock, fleet, reporter, set_clock,
 };
-use super::super::decide::{Decision, Probed, Reading, Reason};
+use super::super::decide::{Decision, ModelAccount, Probed, Reading, Reason};
 use super::super::measure::ProbeLabel;
 use super::super::settings::Settings;
 use super::super::tests::tests_fixture_identity;
 use super::super::tests_revalidate_cause::{ctx_with, probes_for};
 use super::super::tests_swap::private;
-use super::{Measurement, Snap, decide_measured};
+use super::{Measurement, Snap, decide_measured, decide_with};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_cmd::{CallAnswer, ENV_CREDENTIAL_VARS};
@@ -141,8 +141,8 @@ fn ordinary_cycles_keep_the_model_time_and_accept_a_lower_current_observation() 
             (4, 40.0, vec![(90.0, reset)], Some((100.0, start + 2))),
             (5, 84.0, vec![(90.0, reset)], Some((90.0, start + 5))),
             (6, 40.0, vec![(98.0, reset)], Some((98.0, start + 6))),
-            (7, 85.0, vec![(99.0, reset)], Some((99.0, start + 7))),
-            (8, 86.0, vec![], Some((98.0, start + 6))),
+            (7, 85.0, vec![(99.0, reset)], Some((99.0, start + 6))),
+            (8, 86.0, vec![], Some((99.0, start + 6))),
             (9, 87.0, vec![(100.0, reset)], Some((100.0, start + 9))),
             (60, 88.0, vec![], None),
         ] {
@@ -229,6 +229,100 @@ fn aggregate_confirmation_rejects_a_selected_target_at_the_model_threshold() {
             );
             assert_eq!(scene.rereads, ["spare"]);
         });
+    });
+}
+
+#[test]
+fn a_resetless_increase_keeps_the_dated_week_through_an_aggregate_read() {
+    exercise(&[], |f, ctx, start| {
+        let reset = start + 60;
+        let live = reading(start, 100.0, 80.0, &[]);
+        let aggregate = reading(start, 40.0, 80.0, &[]);
+        SCENARIO.with(|s| s.borrow_mut().confirmation = Some(aggregate.clone()));
+        cycle(
+            ctx,
+            start,
+            reading(start, 10.0, 80.0, &[]),
+            &[("spare", reading(start, 40.0, 80.0, &[(94.0, reset)]))],
+        );
+
+        let mut resetless = reading(start, 20.0, 80.0, &[(100.0, reset)]);
+        resetless.windows.week_models[0].resets_at = None;
+        for (offset, spare) in [(1, resetless), (2, aggregate.clone())] {
+            assert_ne!(
+                cycle(ctx, start + offset, live.clone(), &[("spare", spare)]),
+                CycleOutcome::Swapped
+            );
+            assert!(f.live_is("work"));
+        }
+        assert_eq!(
+            cycle(ctx, reset, live, &[("spare", aggregate)]),
+            CycleOutcome::Swapped
+        );
+        assert!(f.live_is("spare"));
+    });
+}
+
+#[test]
+fn a_redecision_reuses_the_cycles_stored_usage_for_each_login() {
+    exercise(&["other"], |f, ctx, start| {
+        use crate::commands::profile::auto_switch::kit::State;
+
+        f.model_week("other", 94.0);
+        f.model_week("spare", 94.0);
+        let snap = super::snapshot(ctx, &State::new(&f.e.root).unwrap()).unwrap();
+        let live = reading(start, 10.0, 80.0, &[]);
+        let probes = probes_for(
+            &snap,
+            &[
+                ("other", reading(start, 20.0, 80.0, &[])),
+                ("spare", reading(start, 30.0, 80.0, &[])),
+            ],
+        );
+        let first = decide_measured(ctx, &snap, live.clone(), probes.clone(), start).unwrap();
+        f.model_week("other", 100.0);
+        f.model_week("spare", 100.0);
+        let reevaluated = decide_with(
+            ctx,
+            &snap,
+            live.clone(),
+            probes.clone(),
+            start,
+            &first.seen.extra,
+        )
+        .unwrap();
+        let next_cycle = decide_measured(ctx, &snap, live, probes, start).unwrap();
+        let check = |measurement: Measurement, percentage| {
+            let (_, probes) = measurement.probed.unwrap();
+            assert_eq!(probes.len(), 2);
+            for (_, probe) in probes {
+                assert_eq!(probe.windows.week_models[0].used_percentage, percentage);
+            }
+        };
+        check(first, 94.0);
+        check(reevaluated, 94.0);
+        check(next_cycle, 100.0);
+    });
+}
+
+#[test]
+fn confirmation_drops_model_usage_from_another_account() {
+    exercise(&[], |f, ctx, start| {
+        let account = tests_fixture_identity::read(&f.e.home.join(".claude")).unwrap();
+        let mut confirming = reading(start, 5.0, 80.0, &[(100.0, start + 60)]);
+        confirming.windows.model_account = Some(ModelAccount::Verified(account.usage_key()));
+        SCENARIO.with(|s| s.borrow_mut().confirmation = Some(confirming));
+        assert_eq!(
+            cycle(
+                ctx,
+                start,
+                reading(start, 100.0, 80.0, &[]),
+                &[("spare", reading(start, 5.0, 80.0, &[]))],
+            ),
+            CycleOutcome::Swapped
+        );
+        assert!(f.live_is("spare"));
+        SCENARIO.with(|s| assert_eq!(s.borrow().rereads, ["spare"]));
     });
 }
 

@@ -32,6 +32,7 @@ fn at(s: f64, w: f64, r: Option<i64>) -> Probed {
             resets_at: r.map(|x| x.saturating_add(86_400)),
         }),
         week_models: Vec::new(),
+        model_account: None,
         no_session_limit: false,
     };
     p

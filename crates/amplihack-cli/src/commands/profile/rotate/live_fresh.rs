@@ -192,7 +192,9 @@ pub(in crate::commands::profile::rotate) fn step(
                 // live this cycle and the next cycle reads again.
                 Reread::Failed => {
                     ctx.live_series.after_reread((session, week), None);
-                    if failed_reread::live_block_counted(ctx, snap, &name, t, &m)? {
+                    if probe.windows.model_week_reached(ctx.settings.week_at)
+                        || failed_reread::live_block_counted(ctx, snap, &name, t, &m)?
+                    {
                         return Ok(m);
                     }
                     let stale = (session, week);
@@ -312,19 +314,15 @@ pub(in crate::commands::profile::rotate) fn step(
 
 /// Issue #2889: the cached probe `cached` with the held reading `h` in place
 /// of its figures. The source, the login and the window shapes are the
-/// cached probe's; the figures, both reset times and the reading time are
-/// the held reading's. `passive` is left as it was and `observed_at` is the
-/// held reading's own time, so the usage history and the capacity file
-/// record it by its real age and never as a reading taken in this cycle.
-/// `carried` is cleared, as it is after a re-read: the held reading was read
-/// from the usage source and `fresh::read_at` dates it, where a probe still
-/// marked carried would have no reading time and would count as unusable.
+/// cached probe's. Use the held session and aggregate figures, their resets
+/// and the held reading's time, so history records its real age.
+/// Clear `carried` so `fresh::read_at` can use that time.
 ///
 /// A window the cached probe did not read is not invented: a login with no
 /// session window keeps none, so no session limit is claimed for it.
 fn held_live(cached: &Probed, h: &Held) -> Probed {
     let mut p = cached.clone();
-    p.reading = Reading::Measured {
+    let aggregate = Reading::Measured {
         session: h.session,
         week: h.week,
     };
@@ -336,6 +334,7 @@ fn held_live(cached: &Probed, h: &Held) -> Probed {
         w.used = h.week;
         w.resets_at = h.week_resets;
     }
+    p.reading = p.with_model_weeks(aggregate);
     p.observed_at = Some(h.at);
     p.carried = false;
     p

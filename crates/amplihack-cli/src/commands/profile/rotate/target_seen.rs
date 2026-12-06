@@ -25,9 +25,9 @@ use super::target_confirm::Unconfirmed;
 use super::{Measured, Probed, Reading, Windows};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::OverflowEntry;
-use crate::commands::profile::usage_parse::UsageWindow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::Arc;
 
 /// Issue #3538: plan logins a stored reading counts full.
 #[path = "stored_full.rs"]
@@ -36,6 +36,9 @@ pub(in crate::commands::profile::rotate) mod stored_full;
 /// The cycle's extra inputs to the decision.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Extra {
+    /// One snapshot of stored model weeks, shared by the cycle's decisions.
+    pub(in crate::commands::profile::rotate) model_evidence:
+        Option<Arc<BTreeMap<ProfileName, super::super::observe::model_evidence::Known>>>,
     /// The label of the live probe, for the cycle log.
     pub live_label: Option<ProbeLabel>,
     /// Targets directly confirmed in this cycle, also used during the
@@ -174,8 +177,6 @@ pub struct Standing {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Seen {
     pub extra: Extra,
-    /// Persisted model windows bound to the accounts in this decision.
-    pub stored_models: BTreeMap<ProfileName, Vec<UsageWindow>>,
     /// Evidence for a failed-probe swap made during the post-swap hold, or
     /// for a swap after a failed live re-read (issue #3489).
     pub(in crate::commands::profile::rotate) failed_probe_use: Option<Evidence>,
@@ -211,11 +212,6 @@ pub struct Seen {
 }
 
 impl Seen {
-    /// Known persisted model windows for the measured login.
-    pub fn stored_models(&self, name: &ProfileName) -> &[UsageWindow] {
-        self.stored_models.get(name).map_or(&[], Vec::as_slice)
-    }
-
     /// The readings the cycle records: the capacity file, the no-room marks,
     /// `live_room` and the swap record. A swap target accepted without a fresh
     /// reading (issue #2820) has no measured figures, whether its probe

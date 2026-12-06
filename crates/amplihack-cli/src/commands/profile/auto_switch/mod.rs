@@ -52,8 +52,6 @@ pub(super) mod takeover;
 mod unreadable;
 #[cfg(unix)]
 mod usage;
-#[cfg(unix)]
-pub(super) use usage::model_week_increases;
 
 #[cfg(all(test, unix))]
 mod tests_candidate;
@@ -131,10 +129,10 @@ pub(crate) use swap::rerun_owner;
 /// rotate log's `unreadable process` lines.
 #[cfg(unix)]
 pub(super) use unreadable::{Unreadable, Verdict, assignment_name};
-#[cfg(unix)]
-pub(super) use usage::Window;
 #[cfg(all(test, unix))]
 pub(super) use usage::{Reading as SwitchReading, ReadingSource};
+#[cfg(unix)]
+pub(super) use usage::{Window, update_model_week};
 #[cfg(unix)]
 pub(crate) use {swap::sweep_rerun, usage::reset_or_default};
 
@@ -853,7 +851,7 @@ fn record_taken_at<'a>(
         }
         failed_changed |= failed.accounts.remove(&o.account).is_some();
         let preserve_models = match &high_water {
-            Ok(Some(high)) => high.below(&o.profile, &Probed::from_report(report), now),
+            Ok(Some(high)) => high.below_aggregate(&o.profile, &Probed::from_report(report), now),
             Ok(None) => false,
             Err(_) => true,
         };
@@ -866,7 +864,7 @@ fn record_taken_at<'a>(
             .map(|w| usage::ModelWeek {
                 label: w.label.clone(),
                 used_percentage: w.used_percentage.clamp(0.0, 100.0),
-                resets_at: bounded(w).map(|w| w.resets_at),
+                resets_at: w.resets_at,
                 observed_at,
                 login: taken.login,
             })
@@ -898,11 +896,8 @@ fn record_taken_at<'a>(
                 ReadingSource::Statusline
             },
         };
-        let (merged, model_changed) = if preserve_models {
-            usage::merge_preserving_models(old, reading, now)
-        } else {
-            (usage::merge(old, reading), true)
-        };
+        let (merged, model_changed) =
+            usage::merge_model_observations(old, reading, now, preserve_models);
         if five_hour.is_none() && seven_day.is_none() && !model_changed {
             continue;
         }
