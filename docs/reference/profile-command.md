@@ -7747,11 +7747,10 @@ window, in the optional `high_water` field:
 "high_water": { "work": { "session": { "used": 91.0, "resets_at": 1793642400 } } }
 ```
 
-The all-models peak is stored as `aggregate_week`. On upgrade, the rotator
-keeps the session peak and rebuilds the all-models peak from subsequent
-measurements. Legacy `week` entries may contain an individual model's
-percentage paired with the all-models reset, so their origin is ambiguous.
-Individual model observations keep their own reset times in the usage store.
+The all-models peak is stored as `aggregate_week`. The rotator ignores a
+`week` entry in the field and sets the all-models peak from the next
+measurement. Individual model observations keep their own reset times in the
+usage store.
 
 A reading is below the stored figure when it is lower than it, is in the same
 window (the same reset time, within the tolerance used for the

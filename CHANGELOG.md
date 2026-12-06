@@ -44,7 +44,8 @@ Unreleased changes appear at the top under `[Unreleased]`.
   login reaches `--week-at` for a model and no plan login has room.
   An account record that cannot be read no longer drops the known
   per-model usage; the rotate log names the cause. Only a record naming
-  another account drops it.
+  another account drops it. A stored model window with no reset time is
+  dropped at the next current reading.
   Restart every rotator when this release is installed.
 
 ## [Unreleased] Automatic login switching skips a login whose session cannot be renewed
