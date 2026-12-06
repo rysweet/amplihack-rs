@@ -47,7 +47,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 #[path = "../../crates/amplihack-cli/tests/support/scratch_base.rs"]
-mod scratch_base;
+pub(super) mod scratch_base;
 
 /// Variables a hook child keeps from the test process, by exact name. The
 /// same names as `KEPT_VARS` in `tests/support/isolated_amplihack.rs`.

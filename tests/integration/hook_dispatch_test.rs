@@ -10,14 +10,17 @@
 /// The live hook path is native Rust. These tests intentionally do not require
 /// Python to be installed or importable.
 /// All hooks must remain fail-open (exit 0, produce `{}` or valid output).
+#[path = "../support/amplihack_recorder.rs"]
+mod amplihack_recorder;
 #[path = "../support/isolated_hook.rs"]
 mod isolated_hook;
 
+use amplihack_recorder::AmplihackRecorder;
 use isolated_hook::HookSandbox;
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -71,34 +74,44 @@ fn codex_security_denial_write_failure_blocks_tool() {
 /// Returns (stdout_str, stderr_str, exit_success).
 fn run_hook(subcommand: &str, input_json: &str) -> (String, String, bool) {
     let bin = hooks_bin();
-    if !bin.exists() {
-        return (
-            "{}".to_string(),
-            format!("binary not found at {bin:?}"),
-            true,
-        );
-    }
     // Isolated HOME, AMPLIHACK_HOME, profile root, CLAUDE_PROJECT_DIR and cwd:
     // the `test-session` records never reach the checkout the tests run in
     // (#2361), and user-prompt's limit-resume marker stays out of the real
     // profile root.
     let sandbox = HookSandbox::new();
+    let recorder = (subcommand == "session-start").then(|| AmplihackRecorder::new(sandbox.root()));
 
-    let mut child = sandbox
-        .command(&bin)
-        .env("AMPLIHACK_AGENT_BINARY", "claude")
+    let hook_command = |program: &Path| {
+        let mut command = sandbox.command(program);
+        command
+            .env("AMPLIHACK_AGENT_BINARY", "claude")
+            // The smoke tests exercise dispatch. Separate tests exercise indexing.
+            .env("AMPLIHACK_DISABLE_BLARIFY", "1");
+        command
+    };
+    let mut command = hook_command(&bin);
+    if let Some(recorder) = &recorder {
+        recorder.verify(hook_command);
+        command.env("PATH", recorder.path());
+    }
+    let mut child = command
         .arg(subcommand)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("Failed to spawn hooks binary");
+        .unwrap_or_else(|error| {
+            panic!("Failed to spawn hooks binary at {}: {error}", bin.display())
+        });
 
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(input_json.as_bytes());
     }
 
     let output = child.wait_with_output().expect("Failed to wait on hooks");
+    if let Some(recorder) = &recorder {
+        recorder.assert_unused(subcommand);
+    }
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
     (stdout, stderr, output.status.success())

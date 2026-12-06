@@ -8,6 +8,9 @@ use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[path = "../../../../bins/amplihack-hooks/tests/support/compiled_reflection_fixture.rs"]
+mod compiled_reflection_fixture;
+
 /// Observe the mode selected by the actual Stop construction sites while
 /// delegating storage to the real counter. All existing lock and power-steering
 /// execution tests therefore reject accidental use of the timeout default.
@@ -106,27 +109,7 @@ impl Environment {
 /// toolchain is read from outside the fixture; compiler and child homes,
 /// profiles, sources and outputs all belong to temporary directories.
 pub(super) fn reflection_fixture() -> &'static Path {
-    use std::process::Command;
-    use std::sync::OnceLock;
-    static FIXTURE: OnceLock<(tempfile::TempDir, PathBuf)> = OnceLock::new();
-    &FIXTURE.get_or_init(|| {
-        let root = crate::test_support::isolated_tempdir();
-        let source = root.path().join("reflection.rs");
-        write(&source, include_str!("../../../../bins/amplihack-hooks/tests/support/issue_2053_reflection_fixture.rs"));
-        let binary = root.path().join("reflection-fixture");
-        let mut compiler = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()));
-        compiler.env_clear().current_dir(root.path())
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", root.path());
-        if let Some(rustup) = std::env::var_os("RUSTUP_HOME").map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".rustup"))) {
-            compiler.env("RUSTUP_HOME", rustup);
-        }
-        let output = compiler.args(["--edition=2024", "--crate-name", "stop_reflection_fixture"])
-            .arg(&source).arg("-o").arg(&binary).output().unwrap();
-        assert!(output.status.success(), "compile Rust fixture: {}", String::from_utf8_lossy(&output.stderr));
-        (root, binary)
-    }).1
+    compiled_reflection_fixture::get(crate::test_support::scratch_base::scratch_base)
 }
 
 fn count(path: &Path) -> u64 {
