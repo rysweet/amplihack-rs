@@ -267,16 +267,19 @@ fn helpers_are_portable_executables() {
 }
 
 /// True when `rel` (relative to `repo`) is recorded as executable: its index
-/// entry is `100755`, or, when git has no entry for it (not a repository, or
-/// the file is untracked), its owner execute bit is set on disk.
+/// entry is `100755`, or, when git has no entry for it (`repo` has no `.git`,
+/// or the file is untracked), its owner execute bit is set on disk. When
+/// `repo` has a `.git` and `git ls-files` fails, it panics with git's output.
 ///
 /// Group and other bits are never read. They come from the umask at checkout
 /// and from later `chmod`s, while git records only `100755` or `100644`, so a
 /// correct checkout made under umask 027 or 077 has neither (#3687).
 fn recorded_executable(repo: &Path, rel: &str) -> bool {
+    if !repo.join(".git").exists() {
+        return owner_executable_on_disk(&repo.join(rel));
+    }
     // `isolated` clears GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE. The ceiling
-    // stops discovery at `repo`, so a file outside any repository is never
-    // looked up in a repository that happens to enclose it.
+    // stops discovery at `repo`, so the lookup reads only `repo`'s own index.
     let mut git = isolated("git");
     git.current_dir(repo)
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -284,12 +287,17 @@ fn recorded_executable(repo: &Path, rel: &str) -> bool {
         .env("GIT_CEILING_DIRECTORIES", repo.parent().unwrap_or(repo))
         .args(["ls-files", "-s", "--", rel]);
     let listed = run(&mut git);
-    if listed.code == Some(0)
-        && let Some(entry) = listed.stdout.lines().next()
-    {
-        return entry.split_whitespace().next() == Some("100755");
+    assert_eq!(
+        listed.code,
+        Some(0),
+        "git ls-files {rel} in {}\n{}",
+        repo.display(),
+        listed.describe()
+    );
+    match listed.stdout.lines().next() {
+        Some(entry) => entry.split_whitespace().next() == Some("100755"),
+        None => owner_executable_on_disk(&repo.join(rel)),
     }
-    owner_executable_on_disk(&repo.join(rel))
 }
 
 #[cfg(unix)]
@@ -411,4 +419,21 @@ fn recorded_executable_falls_back_to_the_owner_bit() {
             "no repository, disk mode {mode:o}"
         );
     }
+}
+
+/// #3687: when `repo` has a `.git` that git cannot read, the check fails
+/// with git's output instead of falling back to the disk mode.
+#[cfg(unix)]
+#[test]
+#[should_panic(expected = "git ls-files")]
+fn recorded_executable_fails_loudly_when_git_fails() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = Fx::new();
+    let broken = fx.root.join("broken");
+    fs::create_dir_all(&broken).expect("broken dir");
+    fs::write(broken.join(".git"), "gitdir: missing-git-dir\n").expect("write .git");
+    let path = broken.join("tool.sh");
+    fs::write(&path, "#!/usr/bin/env bash\n").expect("write");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod");
+    recorded_executable(&broken, "tool.sh");
 }
