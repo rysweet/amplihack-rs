@@ -310,8 +310,9 @@ pub(super) fn merge_model_observations(
         // An expired window no longer bounds a reading. A window stored before
         // logins were recorded is taken as this login's evidence only for a
         // dated reading: its reset is never lent to a resetless reading,
-        // which could come from another login. The rotator reads only
-        // windows with a matching login.
+        // which could come from another login. The rotator reads windows
+        // with no recorded login or a matching one, and drops those recorded
+        // for another login (issue #3689).
         let bound = previous
             .as_ref()
             .filter(|m| m.resets_at.is_some_and(|r| r > now))

@@ -3668,8 +3668,9 @@ Then, under the lock, for each row:
 - `session` becomes `five_hour` and `week_all` becomes `seven_day`.
   Each model week is stored with its label, percentage, reset and observation
   time. When the login identity is available, it is recorded as a digest of
-  the account and organization. The rotator carries forward only model
-  windows that match the measured login. An omitted model keeps its
+  the account and organization. The rotator carries forward model windows
+  that match the measured login or have no recorded login, and drops those
+  recorded for another login (issue #3689). An omitted model keeps its
   unexpired observation and its original age.
   Status-line `rate_limits.model_scoped` entries also update model weeks,
   using `display_name`, `used_percentage` and `resets_at`, rather than the
@@ -6795,11 +6796,22 @@ Qualifying logins are ranked by the room they can use now, not by week use
 alone. Organisation preference comes first (see below), then these keys in
 order:
 
-1. tier: a login with session use below `--session-at` ranks before one at
+1. model room: a login with no per-model week at or above `--week-at`
+   ranks before one with such a week (issue #3689). A login without model
+   room stays in the ranking and is the target only when no login has
+   model room;
+2. tier: a login with session use below `--session-at` ranks before one at
    or above it;
-2. room, `floor(100 - max(session, week))`, larger first;
-3. week use, lower first;
-4. name, ascending by byte value.
+3. room, `floor(100 - max(session, week))`, larger first;
+4. week use, lower first;
+5. name, ascending by byte value.
+
+A login's per-model weeks come from its probe and from its stored reading,
+the reading `amplihack profile usage` shows. A stored model week with no
+recorded login, as the status line writes while the login is live, counts
+for the login. A stored model week recorded for another login does not. The
+confirming reread of the target reads the stored weeks again, for every
+swap reason.
 
 The first login in the ranking is the target. It is then
 [confirmed](#rotate-confirmation) by a fresh reading, and the next login in
@@ -8433,8 +8445,9 @@ The swap is considered in two cases:
 A live login that is below both thresholds is left to the upgrade rule, so
 the plan-room swap adds no upgrade swaps.
 
-The ranking is the one in [Rotate target choice](#rotate-target-choice): tier
-(session below `--session-at` first), then the most room, then the lowest
+The ranking is the one in [Rotate target choice](#rotate-target-choice): model
+room (no per-model week at or above `--week-at` first), then tier (session
+below `--session-at` first), then the most room, then the lowest
 week use, then the name. Ranking by room puts the login with the most to use
 now first; the tier key keeps a login whose session is nearly spent behind
 every login whose session is not, so the rotator does not trade one login at

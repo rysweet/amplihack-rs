@@ -5,6 +5,21 @@ Unreleased changes appear at the top under `[Unreleased]`.
 
 ---
 
+## [Unreleased] The rotator reads each swap target's per-model week
+
+### Fixed
+
+- The rotator reads a login's stored per-model week by the path that
+  `amplihack profile usage` uses. A week stored with no recorded login, as
+  the status line writes while the login is live, counts for the login. A
+  week recorded for another login does not. Cycle readings, the ranking and
+  the confirming reread of a swap target use these weeks, for threshold and
+  failed-probe swaps alike. A target with a per-model week at or above
+  `--week-at` ranks behind every target without one, and is selected only
+  when no target has model room. Swap and reread lines print the model
+  figure when it decides.
+  ([#3689](https://github.com/rysweet/amplihack-rs/issues/3689))
+
 ## [Unreleased] The invisible character scan runs on pull_request
 
 ### Fixed

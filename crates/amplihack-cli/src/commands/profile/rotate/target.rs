@@ -20,8 +20,9 @@
 //!   room now takes any eligible login; one with room needs a login with
 //!   `max(--margin, 1)` more room now; below both thresholds the upgrade
 //!   rule applies.
-//! - Ranked ([`order`]): session below `--session-at` first, then the larger
-//!   room now, then the lower week, then the name in byte order.
+//! - Ranked ([`order`]): room in every per-model week first (issue #3689),
+//!   then session below `--session-at`, then the larger room now, then the
+//!   lower week, then the name in byte order.
 
 use super::super::ledger::OverflowBlock;
 use super::super::settings::Settings;
@@ -220,12 +221,16 @@ fn week_of(m: &Measured) -> f64 {
 }
 
 /// The ranking of two eligible logins with room now `ra` and `rb` (F3):
-/// session below `--session-at` first, then more room, then the lower week,
-/// then the name in ascending byte order.
+/// room in every per-model week first (issue #3689: no model week at or
+/// above `--week-at`), then session below `--session-at`, then more room,
+/// then the lower week, then the name in ascending byte order. A login
+/// without model room stays ranked, behind every login with it.
 pub fn order(s: &Settings, a: (&Measured, u8), b: (&Measured, u8)) -> Ordering {
+    let model_full = |m: &Measured| m.windows.model_week_reached(s.week_at);
     let tier = |m: &Measured| past_at(m, s.session_at);
-    tier(a.0)
-        .cmp(&tier(b.0))
+    model_full(a.0)
+        .cmp(&model_full(b.0))
+        .then_with(|| tier(a.0).cmp(&tier(b.0)))
         .then_with(|| b.1.cmp(&a.1))
         .then_with(|| week_of(a.0).total_cmp(&week_of(b.0)))
         .then_with(|| {

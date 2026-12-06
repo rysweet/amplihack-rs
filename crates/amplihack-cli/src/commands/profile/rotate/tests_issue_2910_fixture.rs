@@ -271,6 +271,24 @@ impl Fleet {
     /// (`usage.json`), `used` percent, observed 30 minutes before the decision
     /// clock and resetting in three days, so `who`'s model weeks are known.
     pub(in crate::commands::profile::rotate) fn model_week(&self, who: &str, used: f64) {
+        let slot = if self.live_is(who) {
+            self.e.live()
+        } else {
+            self.e.slot(who)
+        };
+        let login = DEFAULT_READ(slot.parent().unwrap()).unwrap().usage_key();
+        self.model_week_as(who, used, Some(login));
+    }
+
+    /// Issue #3689: as [`Self::model_week`], with the week's recorded login
+    /// `login` chosen by the test. The status line records `None` while the
+    /// login is live.
+    pub(in crate::commands::profile::rotate) fn model_week_as(
+        &self,
+        who: &str,
+        used: f64,
+        login: Option<[u8; 32]>,
+    ) {
         use crate::commands::profile::auto_switch::kit::{
             ModelWeek, Reading, ReadingSource, State,
         };
@@ -280,12 +298,6 @@ impl Fleet {
         let state = State::new(&self.e.root).unwrap();
         let mut file = state.try_load_usage().unwrap();
         let at = clock() - 1800;
-        let slot = if self.live_is(who) {
-            self.e.live()
-        } else {
-            self.e.slot(who)
-        };
-        let login = DEFAULT_READ(slot.parent().unwrap()).unwrap().usage_key();
         file.accounts.insert(
             who.to_string(),
             Reading {
@@ -296,7 +308,7 @@ impl Fleet {
                     used_percentage: used,
                     resets_at: Some(clock() + 3 * 86_400),
                     observed_at: at,
-                    login: Some(login),
+                    login,
                 }],
                 observed_at: at,
                 source: ReadingSource::Statusline,

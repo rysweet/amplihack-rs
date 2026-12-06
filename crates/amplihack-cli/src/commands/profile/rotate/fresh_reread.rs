@@ -302,8 +302,10 @@ pub(super) fn model_weeks(
         w.resets_at.is_some_and(|r| r > now) && w.observed_at.is_none_or(|at| at <= now)
     };
     let unread = p.reading == Reading::Failed || p.unknown || p.still_running;
-    let models = if unread {
-        super::super::observe::model_evidence::stored_for(ctx, m, to)
+    let stored;
+    let models: &[UsageWindow] = if unread {
+        stored = super::super::observe::model_evidence::stored_for(ctx, m, to);
+        &stored
     } else {
         &p.windows.week_models
     };
