@@ -4,6 +4,8 @@
 //! and runs each through the corresponding hook's `process()` method, comparing
 //! the output semantically against the expected JSON.
 
+#[path = "../support/amplihack_recorder.rs"]
+mod amplihack_recorder;
 #[path = "../support/isolated_hook.rs"]
 mod isolated_hook;
 
@@ -17,11 +19,13 @@ use amplihack_hooks::{
     Hook, PostToolUseHook, PreCompactHook, PreToolUseHook, SessionStartHook, SessionStopHook,
     StopHook, UserPromptSubmitHook,
 };
+use amplihack_recorder::AmplihackRecorder;
 use amplihack_types::HookInput;
 use serde_json::Value;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 
 /// The process environment while hooks run in-process under the golden lock.
@@ -42,7 +46,7 @@ struct GoldenEnv {
 }
 
 impl GoldenEnv {
-    fn enter(root: &Path, extra: &[(&str, &str)]) -> Self {
+    fn enter(root: &Path, extra: &[(&str, &OsStr)]) -> Self {
         let home = root.join("home");
         let profiles = root.join("profiles");
         fs::create_dir_all(&home).expect("golden temp home");
@@ -95,12 +99,12 @@ impl TempCwd {
             .duration_since(std::time::SystemTime::UNIX_EPOCH)
             .expect("unix epoch")
             .as_nanos();
-        let path = std::env::temp_dir().join(format!(
+        let original = std::env::current_dir().expect("current dir");
+        let path = original.join(std::env::temp_dir()).join(format!(
             "amplihack-golden-{prefix}-{}-{unique}",
             std::process::id()
         ));
         fs::create_dir_all(&path).expect("golden temp cwd");
-        let original = std::env::current_dir().expect("current dir");
         std::env::set_current_dir(&path).expect("set golden temp cwd");
         Self { original, path }
     }
@@ -270,7 +274,19 @@ fn run_golden_tests_for_hook(hook_type: &str) {
     // `$HOME/.amplihack`, rather than the cwd. `GoldenEnv` removes the first
     // and points the second into the temp tree, so golden runs never write
     // into the real `~/.amplihack` or a checkout (#2361).
-    let _env = GoldenEnv::enter(&cwd.path, &[]);
+    // The SessionStart cases compare hook output. Dedicated tests run indexing.
+    let recorder = (hook_type == "session_start").then(|| AmplihackRecorder::new(&cwd.path));
+    let extra: &[(&str, &OsStr)] = match &recorder {
+        Some(recorder) => &[
+            ("AMPLIHACK_DISABLE_BLARIFY", OsStr::new("1")),
+            ("PATH", recorder.path()),
+        ],
+        None => &[],
+    };
+    let _env = GoldenEnv::enter(&cwd.path, extra);
+    if let Some(recorder) = &recorder {
+        recorder.verify(|shim| Command::new(shim));
+    }
 
     let golden_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
@@ -323,7 +339,11 @@ fn run_golden_tests_for_hook(hook_type: &str) {
             }
         };
 
-        let actual = match run_hook(hook_type, input) {
+        let result = run_hook(hook_type, input);
+        if let Some(recorder) = &recorder {
+            recorder.assert_unused(&format!("{hook_type}/{test_name}"));
+        }
+        let actual = match result {
             Ok(v) => v,
             Err(e) => {
                 failures.push(format!(
@@ -403,7 +423,7 @@ fn pre_tool_use_xpia_opt_in() {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let cwd = TempCwd::new("xpia-opt-in");
-    let _env = GoldenEnv::enter(&cwd.path, &[("XPIA_ENABLED", "true")]);
+    let _env = GoldenEnv::enter(&cwd.path, &[("XPIA_ENABLED", OsStr::new("true"))]);
 
     let input_path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/golden/hooks/pre_tool_use/100_or_rm_rf_dot.input.json");

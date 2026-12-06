@@ -4,6 +4,8 @@
 //! Coordination uses subprocess completion only; there are no timing windows.
 #![cfg(unix)]
 
+#[path = "support/compiled_reflection_fixture.rs"]
+mod compiled_reflection_fixture;
 #[path = "../../../tests/support/isolated_hook.rs"]
 mod isolated_hook;
 
@@ -16,7 +18,6 @@ use std::io::Write;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
 
 const FINDINGS: &str = "## Task Summary\nControlled Rust reflection findings";
 const CONTROLS: [&str; 4] = [
@@ -273,54 +274,13 @@ fn assert_owned_by_sessions(root: &Path, ids: &[Option<&str>]) {
     }
 }
 
-/// libtest cannot accept Claude's `-p` arguments. Build a tiny Rust executable
-/// once and keep its temporary directory alive until this test process exits.
-/// It consumes stdin, verifies the subprocess contract and records evidence
-/// outside the project. No shell wrapper or installed agent is involved.
-fn reflection_fixture() -> &'static Path {
-    static FIXTURE: OnceLock<(HookSandbox, PathBuf)> = OnceLock::new();
-    &FIXTURE
-        .get_or_init(|| {
-            let sandbox = HookSandbox::new();
-            let source = sandbox.root().join("fixture.rs");
-            write(
-                &source,
-                include_str!("support/issue_2053_reflection_fixture.rs"),
-            );
-            let binary = sandbox.root().join("reflection-fixture");
-            let mut compiler =
-                sandbox.command(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()));
-            // rustup may read the installed toolchain; compiler HOME and hook
-            // state remain isolated, just as for every other child here.
-            if let Some(rustup) = std::env::var_os("RUSTUP_HOME")
-                .map(PathBuf::from)
-                .or_else(|| {
-                    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".rustup"))
-                })
-            {
-                compiler.env("RUSTUP_HOME", rustup);
-            }
-            let output = compiler
-                .args(["--edition=2024", "--crate-name", "stop_reflection_fixture"])
-                .arg(&source)
-                .arg("-o")
-                .arg(&binary)
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "compile Rust fixture: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            (sandbox, binary)
-        })
-        .1
-}
-
 fn reflective_hook(s: &HookSandbox, extra_prompt: &str) -> Command {
     let mut command = hook(s);
     command
-        .env("AMPLIHACK_REFLECTION_BINARY", reflection_fixture())
+        .env(
+            "AMPLIHACK_REFLECTION_BINARY",
+            compiled_reflection_fixture::get(isolated_hook::scratch_base::scratch_base),
+        )
         .env("STOP_FIXTURE_PROJECT", s.project())
         .env(
             "STOP_FIXTURE_EVIDENCE",
@@ -686,6 +646,37 @@ fn power_project_disable_controls_keep_counting_without_blocking() {
         }
         assert_eq!(snapshot(&s), before);
     }
+}
+
+#[test]
+fn reflection_fixture_is_removed_after_test_process_exits() {
+    let scratch = tempfile::tempdir_in(isolated_hook::scratch_base::scratch_base())
+        .expect("create isolated child scratch directory");
+    let output = Command::new(std::env::current_exe().expect("resolve test binary"))
+        .args([
+            "--exact",
+            "reflection_keeps_project_inputs_but_saves_and_consumes_session_presentation",
+            "--format=pretty",
+        ])
+        .env("TMPDIR", scratch.path())
+        .output()
+        .expect("run reflection test in child process");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && stdout.contains("test result: ok. 1 passed"),
+        "expected one reflection test to pass in the child ({})\n{stdout}\n{stderr}",
+        output.status
+    );
+
+    let remaining = fs::read_dir(scratch.path())
+        .expect("read scratch directory after child exit")
+        .map(|entry| entry.expect("read child scratch entry").path())
+        .collect::<Vec<_>>();
+    assert!(
+        remaining.is_empty(),
+        "reflection test left scratch entries after exit: {remaining:?}\n{stderr}"
+    );
 }
 
 #[test]
