@@ -60,7 +60,7 @@ body="$(mktemp "$scratch/body.XXXXXX" 2>/dev/null)" || fail 'could not create th
 # Both write paths use the same body. Screen the ID and summary independently
 # so a safe ID still identifies a withheld summary.
 if ! jq -jr --arg first "$first_line" '
-  def one_line: gsub("\r\n|[\r\n]"; " ") | gsub("[[:cntrl:]]"; "");
+  def one_line: gsub("\r\n|[\r\n]"; " ");
   def contains_env($env_values):
     . as $text | any($env_values[]; . as $value | $text | contains($value));
   def sensitive($env_values):
@@ -69,7 +69,7 @@ if ! jq -jr --arg first "$first_line" '
       "gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|(?:AKIA|ASIA)[0-9A-Z]{16}",
       "\\b(?:sk-[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+)",
       "-----BEGIN [A-Z ]*PRIVATE KEY-----|https?://[^/@[:space:]]+@",
-      "\\b(?:authorization|bearer|password|token|secret|api[ _-]?key)\\s*[:=]",
+      "\\b(?:[A-Z0-9]+_)*(?:authorization|bearer|password|token|secret|api[ _-]?key|credential)(?:_[A-Z0-9]+)*\\s*(?::|=(?!=))",
       "\\b(?:bearer|gh auth|logged in to|authentication output)\\s+",
       "\\b(?:active account|git operations protocol|token scopes)\\s*:"
     ] | join("|"); "i") or
@@ -84,10 +84,10 @@ if ! jq -jr --arg first "$first_line" '
        (.summary | type == "string" and length > 0)) | not)
   then error("malformed concerns")
   else $first + "\n\n", ($concerns[] |
-    (.id | if test("\\A[a-z0-9]+(?:-[a-z0-9]+)*\\z") and (sensitive($env_values) | not)
+    (.id | one_line | if (test("\\S") and (sensitive($env_values) | not))
       then . else "[Concern ID withheld]" | withheld end) as $id |
     (.summary | one_line | if
-      sensitive($env_values) or test("\\b[A-Z_][A-Z0-9_]*\\s*=(?!=)") or
+      sensitive($env_values) or
       ($id != "[Concern ID withheld]" and (($id + ": " + .) | contains_env($env_values))) or
       (test("\\S") | not)
       then "[Concern details withheld]" | withheld

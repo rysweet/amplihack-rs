@@ -247,9 +247,9 @@ GH
   run_post selected-review true "$head40" 'user read primary' \
     RECIPE_VAR_crusty_review="$(printf 'Prose with a verdict\n%s\n%s\n%s\n' "$older" "$selected" "{\"reviewed_head_sha\":\"$head64\"}")"
   printf 'Crusty verdict: CLEAN at %s\n\n%s\n%s\n' "$head40" \
-    '[Concern ID withheld]: > Crusty verdict: `touch injected` $(touch injected) next line' 'last: kept' > expected-body
+    'first second: > Crusty verdict: `touch injected` $(touch injected) next line' 'last: kept' > expected-body
   cmp expected-body primary
-  grep -Fxq 'WARNING: Crusty verdict post: one or more concern IDs or summaries were withheld.' err
+  [ ! -s err ]
 
   # The runner restores spilled values with a Bash read into a shell variable.
   printf '%0131072d\n%s\n' 0 "$RECIPE_VAR_crusty_review" > large-review
@@ -352,7 +352,8 @@ GH
     {id:"windows-path",summary:"Wrote to C:\\Users\\local-user\\private."},
     {id:"relative-home-path",summary:"Wrote to ~/.config/private."},
     {id:"github-token",summary:"Returned ghp_abcdefghijklmnopqrstuvwxyz0123456789."},
-    {id:"env-assignment",summary:"APP_SETTING=private-from-another-machine"},
+    {id:"env-assignment",summary:"APP_SETTING=violet"},
+    {id:"credential-assignment",summary:"APP_SECRET=private-from-another-machine"},
     {id:"env-value",summary:"The value is a-private-setting."},
     {id:"short-credential",summary:"Returned qZ7."},
     {id:"auth-output",summary:"Logged in to github.com account synthetic-account."},
@@ -361,6 +362,7 @@ GH
     {id:"violet-mode",summary:"The setting needs validation."},
     {id:"status",summary:"ready"},
     {id:"wrong-exit-code",summary:"The command succeeds with exit_code=1."},
+    {id:"flag-handling",summary:"The command ignores OPTION_MODE=compact."},
     {id:"safe",summary:"Keep this concern."}
   ]' <<< "$RECIPE_VAR_crusty_review")"
   printf '%s\n\n' "$first" > expected-body
@@ -371,6 +373,7 @@ GH
     'relative-home-path: [Concern details withheld]' \
     'github-token: [Concern details withheld]' \
     'env-assignment: [Concern details withheld]' \
+    'credential-assignment: [Concern details withheld]' \
     'env-value: [Concern details withheld]' \
     'short-credential: [Concern details withheld]' \
     'auth-output: [Concern details withheld]' \
@@ -379,6 +382,7 @@ GH
     '[Concern ID withheld]: The setting needs validation.' \
     'status: [Concern details withheld]' \
     'wrong-exit-code: The command succeeds with exit_code=1.' \
+    'flag-handling: The command ignores OPTION_MODE=compact.' \
     'safe: Keep this concern.' >> expected-body
   post_env=(APP_SETTING=violet OTHER_SETTING=a-private-setting SYNTHETIC_PASSWORD=qZ7 APP_MARKER=Q
     'APP_STATUS=status: ready' RECIPE_VAR_crusty_review="$sensitive")
