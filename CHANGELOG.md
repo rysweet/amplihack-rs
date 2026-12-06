@@ -9,9 +9,11 @@ Unreleased changes appear at the top under `[Unreleased]`.
 
 ### Fixed
 
-- When `amplihack recipe run` cannot open or inspect the work root, its
-  error line now ends with the operating-system cause, such as
-  `Not a directory (os error 20)`.
+- When `amplihack recipe run` fails, its `Error:` line now prints the
+  whole cause chain, not only the outermost message. A work root that
+  cannot be opened or inspected therefore shows the operating-system
+  cause, such as `Not a directory (os error 20)`, and any other failure
+  of the command shows its causes in the same way.
   ([#3257](https://github.com/rysweet/amplihack-rs/issues/3257))
 
 ## [Unreleased] The invisible character scan runs on pull_request
