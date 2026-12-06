@@ -25,6 +25,7 @@ use serde_json::Value;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 
 /// The process environment while hooks run in-process under the golden lock.
@@ -283,6 +284,9 @@ fn run_golden_tests_for_hook(hook_type: &str) {
         None => &[],
     };
     let _env = GoldenEnv::enter(&cwd.path, extra);
+    if let Some(recorder) = &recorder {
+        recorder.verify(|shim| Command::new(shim));
+    }
 
     let golden_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")

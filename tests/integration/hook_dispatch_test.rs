@@ -20,7 +20,7 @@ use isolated_hook::HookSandbox;
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -74,13 +74,6 @@ fn codex_security_denial_write_failure_blocks_tool() {
 /// Returns (stdout_str, stderr_str, exit_success).
 fn run_hook(subcommand: &str, input_json: &str) -> (String, String, bool) {
     let bin = hooks_bin();
-    if !bin.exists() {
-        return (
-            "{}".to_string(),
-            format!("binary not found at {bin:?}"),
-            true,
-        );
-    }
     // Isolated HOME, AMPLIHACK_HOME, profile root, CLAUDE_PROJECT_DIR and cwd:
     // the `test-session` records never reach the checkout the tests run in
     // (#2361), and user-prompt's limit-resume marker stays out of the real
@@ -88,20 +81,28 @@ fn run_hook(subcommand: &str, input_json: &str) -> (String, String, bool) {
     let sandbox = HookSandbox::new();
     let recorder = (subcommand == "session-start").then(|| AmplihackRecorder::new(sandbox.root()));
 
-    let mut command = sandbox.command(&bin);
+    let hook_command = |program: &Path| {
+        let mut command = sandbox.command(program);
+        command
+            .env("AMPLIHACK_AGENT_BINARY", "claude")
+            // The smoke tests exercise dispatch. Separate tests exercise indexing.
+            .env("AMPLIHACK_DISABLE_BLARIFY", "1");
+        command
+    };
+    let mut command = hook_command(&bin);
     if let Some(recorder) = &recorder {
+        recorder.verify(hook_command);
         command.env("PATH", recorder.path());
     }
     let mut child = command
-        .env("AMPLIHACK_AGENT_BINARY", "claude")
-        // The smoke tests exercise dispatch. Separate tests exercise indexing.
-        .env("AMPLIHACK_DISABLE_BLARIFY", "1")
         .arg(subcommand)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("Failed to spawn hooks binary");
+        .unwrap_or_else(|error| {
+            panic!("Failed to spawn hooks binary at {}: {error}", bin.display())
+        });
 
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(input_json.as_bytes());

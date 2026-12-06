@@ -4,9 +4,11 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 pub struct AmplihackRecorder {
     path: OsString,
+    shim: PathBuf,
     log: PathBuf,
 }
 
@@ -16,7 +18,6 @@ impl AmplihackRecorder {
         fs::create_dir(&shim_dir).expect("create amplihack shim directory");
         let shim = shim_dir.join("amplihack");
         let log = shim.with_extension("invocations");
-        fs::write(&log, []).expect("initialize amplihack invocation log");
         fs::write(
             &shim,
             r#"#!/bin/sh
@@ -35,11 +36,30 @@ fi
             std::iter::once(shim_dir).chain(std::env::split_paths(&inherited_path)),
         )
         .expect("prepend amplihack shim to PATH");
-        Self { path, log }
+        Self { path, shim, log }
     }
 
     pub fn path(&self) -> &OsStr {
         &self.path
+    }
+
+    /// Verify that the target environment can execute the shim and record a call.
+    pub fn verify(&self, command: impl FnOnce(&Path) -> Command) {
+        let shim = self.shim.display();
+        let output = command(&self.shim)
+            .env("PATH", self.path())
+            .arg("--version")
+            .output()
+            .unwrap_or_else(|error| panic!("Failed to execute amplihack shim at {shim}: {error}"));
+        assert!(
+            output.status.success(),
+            "Amplihack shim at {shim} failed with {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let log = fs::read_to_string(&self.log).expect("read amplihack shim probe log");
+        assert_eq!(log, "amplihack --version\n", "shim probe at {shim}");
+        fs::write(&self.log, []).expect("clear amplihack shim probe log");
     }
 
     pub fn assert_unused(&self, case: &str) {
