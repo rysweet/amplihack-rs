@@ -674,12 +674,12 @@ fn switch_works_with_no_claude_on_path() {
     );
 }
 
-// --- D4: no foreign-rotator warning when no rotator runs ---------------------
+// --- D4: no hold warning when no rotator runs (#3677) ----------------------
 
 #[test]
 fn a_switch_with_no_rotator_running_prints_no_hold_warning() {
     let f = Fixture::new();
     let out = f.ok(&["profile", "switch", "spare"]);
     let err = text(&out.stderr);
-    assert!(!err.contains("ignores the switch hold"), "{err}");
+    assert!(!err.contains("honours the switch hold"), "{err}");
 }
