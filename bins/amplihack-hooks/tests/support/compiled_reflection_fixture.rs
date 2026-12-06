@@ -54,6 +54,9 @@ pub(super) fn get(scratch_base: impl FnOnce() -> PathBuf) -> &'static Path {
                     "failed to remove reflection fixture directory {}: {error}",
                     dir.display()
                 );
+                // SAFETY: Exit with failure without re-entering the exit
+                // handlers. Nextest checks the process status after libtest.
+                unsafe { libc::_exit(libc::EXIT_FAILURE) };
             }
         }
         // SAFETY: The C callback captures no state and reads the published

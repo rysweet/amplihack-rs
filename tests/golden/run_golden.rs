@@ -99,12 +99,12 @@ impl TempCwd {
             .duration_since(std::time::SystemTime::UNIX_EPOCH)
             .expect("unix epoch")
             .as_nanos();
-        let path = std::env::temp_dir().join(format!(
+        let original = std::env::current_dir().expect("current dir");
+        let path = original.join(std::env::temp_dir()).join(format!(
             "amplihack-golden-{prefix}-{}-{unique}",
             std::process::id()
         ));
         fs::create_dir_all(&path).expect("golden temp cwd");
-        let original = std::env::current_dir().expect("current dir");
         std::env::set_current_dir(&path).expect("set golden temp cwd");
         Self { original, path }
     }
