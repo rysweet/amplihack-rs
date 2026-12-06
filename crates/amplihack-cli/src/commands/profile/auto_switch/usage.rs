@@ -282,7 +282,7 @@ pub(super) fn merge_preserving_models(
         if !model_week_increases(
             previous
                 .as_ref()
-                .filter(|m| m.login == model.login)
+                .filter(|m| m.login.is_none() || model.login.is_none() || m.login == model.login)
                 .map(|m| (m.used_percentage, m.resets_at, m.observed_at)),
             model.used_percentage,
             model.resets_at,

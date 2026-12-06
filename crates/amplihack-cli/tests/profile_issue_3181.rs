@@ -15,6 +15,7 @@
 
 use crate::support::profile_rotate::*;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
@@ -156,6 +157,14 @@ fn stored_usage(f: &Fixture) -> Value {
     file["accounts"]["spare"].clone()
 }
 
+fn observed_model(label: &str, used: f64, reset: i64, at: &Value) -> Value {
+    let login: [u8; 32] = Sha256::digest(b"\x01uuid-spare").into();
+    json!({
+        "label": label, "used_percentage": used, "resets_at": reset,
+        "observed_at": at, "login": login,
+    })
+}
+
 #[test]
 fn json_and_summary_mark_the_original_reading_before_display_flooring() {
     let f = Fixture::new();
@@ -203,8 +212,7 @@ fn usage_preserves_existing_model_evidence_and_records_new_models_from_a_stale_r
     assert_eq!(stale["week_models"][1], seeded[1]);
     assert_eq!(
         stale["week_models"][2],
-        json!({"label": "Model B", "used_percentage": 12.0, "resets_at": reset,
-               "observed_at": stale["observed_at"]})
+        observed_model("Model B", 12.0, reset, &stale["observed_at"])
     );
 
     answer_usage(&f, reset, 98, 20);
@@ -214,8 +222,8 @@ fn usage_preserves_existing_model_evidence_and_records_new_models_from_a_stale_r
     assert_eq!(
         current["week_models"],
         json!([
-            {"label": "Model A", "used_percentage": 20.0, "resets_at": reset, "observed_at": current["observed_at"]},
-            {"label": "Model B", "used_percentage": 12.0, "resets_at": reset, "observed_at": current["observed_at"]}
+            observed_model("Model A", 20.0, reset, &current["observed_at"]),
+            observed_model("Model B", 12.0, reset, &current["observed_at"]),
         ])
     );
     assert!(current["week_models"][0]["observed_at"].as_i64().unwrap() >= now);
@@ -245,8 +253,7 @@ fn usage_records_a_model_increase_when_the_session_is_below_its_peak() {
     assert_eq!(stored["week_models"][0], seeded[0]);
     assert_eq!(
         stored["week_models"][1],
-        json!({"label": "Model A", "used_percentage": 98.0, "resets_at": reset,
-               "observed_at": stored["observed_at"]})
+        observed_model("Model A", 98.0, reset, &stored["observed_at"])
     );
     assert!(stored["week_models"][1]["observed_at"].as_i64().unwrap() >= now);
 }
@@ -325,7 +332,6 @@ fn rotator_429_fallback_records_aggregates_and_preserves_models() {
     assert_eq!(stored["week_models"][1], seeded[1]);
     assert_eq!(
         stored["week_models"][2],
-        json!({"label": "Model B", "used_percentage": 12.0, "resets_at": reset,
-               "observed_at": stored["observed_at"]})
+        observed_model("Model B", 12.0, reset, &stored["observed_at"])
     );
 }

@@ -242,10 +242,41 @@ impl HighWater {
     /// Whether `p` reads below a peak of `name`'s that bounds it, so it is
     /// stale and cannot show room.
     pub fn below(&self, name: &str, p: &Probed, now: i64) -> bool {
-        let Some(peaks) = self.0.get(name) else {
+        let Reading::Measured { session, week } = p.reading else {
             return false;
         };
+        let has_aggregate_week = p.windows.week.is_some() || p.windows.week_models.is_empty();
+        self.below_figures(
+            name,
+            p,
+            Some(session),
+            has_aggregate_week.then_some(week),
+            now,
+        )
+    }
+
+    /// Compare the underlying aggregate figures independently of model evidence.
+    pub(in crate::commands::profile::rotate) fn below_aggregate(
+        &self,
+        name: &str,
+        p: &Probed,
+        now: i64,
+    ) -> bool {
         let Some((session, week)) = measured_figures(p) else {
+            return false;
+        };
+        self.below_figures(name, p, session, week, now)
+    }
+
+    fn below_figures(
+        &self,
+        name: &str,
+        p: &Probed,
+        session: Option<f64>,
+        week: Option<f64>,
+        now: i64,
+    ) -> bool {
+        let Some(peaks) = self.0.get(name) else {
             return false;
         };
         let under = |peak: Option<Peak>, used: f64, r: Option<i64>| {
