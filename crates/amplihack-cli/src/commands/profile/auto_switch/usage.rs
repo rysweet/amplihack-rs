@@ -226,19 +226,22 @@ pub fn merge(old: Option<&Reading>, new: Reading) -> Reading {
         .into_iter()
         .flat_map(|o| &o.week_models)
         .chain(&new.week_models)
-        .filter(|m| m.resets_at.is_some_and(|reset| reset > now))
     {
         let replace = models.get(&m.label).is_none_or(|previous| {
             m.observed_at > previous.observed_at
                 || (m.observed_at == previous.observed_at
-                    && m.used_percentage >= previous.used_percentage)
+                    && (m.login.is_some() && m.login != previous.login
+                        || m.used_percentage >= previous.used_percentage))
         });
         if replace {
             models.insert(m.label.clone(), m.clone());
         }
     }
     let mut merged = newest(old, new);
-    merged.week_models = models.into_values().collect();
+    merged.week_models = models
+        .into_values()
+        .filter(|m| m.resets_at.is_some_and(|reset| reset > now))
+        .collect();
     merged
 }
 
