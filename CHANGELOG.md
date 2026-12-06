@@ -5,6 +5,15 @@ Unreleased changes appear at the top under `[Unreleased]`.
 
 ---
 
+## [Unreleased] Work root errors name the cause
+
+### Fixed
+
+- When `amplihack recipe run` cannot open or inspect the work root, its
+  error line now ends with the operating-system cause, such as
+  `Not a directory (os error 20)`.
+  ([#3257](https://github.com/rysweet/amplihack-rs/issues/3257))
+
 ## [Unreleased] Workspace test scratch cleanup
 
 ### Fixed
