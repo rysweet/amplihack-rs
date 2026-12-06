@@ -181,7 +181,11 @@ case "$*" in
     set_body "${files[0]}" source
     cat > "$fixture/primary"
     cmp "$fixture/source" "$fixture/primary"
-    if [ -n "${primary_stdout:-}" ]; then printf '%s\n' "$primary_stdout"; fi
+    if [ "${primary_status:-0}" -eq 0 ]; then
+      printf '%s\n' "${primary_stdout-https://github.com/example/crusty/pull/42#issuecomment-101}"
+    elif [ -n "${primary_stdout:-}" ]; then
+      printf '%s\n' "$primary_stdout"
+    fi
     if [ -n "${diagnostic:-}" ]; then printf '%s\n' "$diagnostic" >&2; fi
     exit "${primary_status:-0}" ;;
   'api repos/example/crusty/issues/42/comments -F body=@'*)
@@ -189,6 +193,10 @@ case "$*" in
     echo rest >> "$fixture/calls"
     set_body "${4#body=@}" rest
     cmp "$fixture/primary" "$fixture/rest"
+    if [ "${rest_status:-0}" -eq 0 ]; then
+      default_receipt='{"id":102,"html_url":"https://github.com/example/crusty/pull/42#issuecomment-102"}'
+      printf '%s' "${rest_stdout-$default_receipt}"
+    fi
     exit "${rest_status:-0}" ;;
   *) echo unexpected >> "$fixture/calls"; exit 98 ;;
 esac
@@ -206,15 +214,20 @@ GH
   printf '[]\n' > pages
 
   run_post() {
-    local name="$1" posted="$2" sha="$3" calls="$4"
+    local name="$1" posted="$2" sha="$3" calls="$4" rc=0 expected_rc=0
     shift 4
     : > calls
     rm -f -- primary rest source
-    env "$@" bash -c "$post_command" >out 2>err || { cat err >&2; return 1; }
-    printf '{"verdict_posted":"%s","head_sha":"%s"}\n' "$posted" "$sha" >expected-out
-    cmp expected-out out && [[ "$(paste -sd ' ' calls)" == "$calls" ]] &&
+    env "$@" bash -c "$post_command" >out 2>err || rc=$?
+    if [ "$posted" = terminal ]; then
+      expected_rc=79
+      : > expected-out
+    else
+      printf '{"verdict_posted":"%s","head_sha":"%s"}\n' "$posted" "$sha" >expected-out
+    fi
+    [[ "$rc" -eq "$expected_rc" ]] && cmp expected-out out && [[ "$(paste -sd ' ' calls)" == "$calls" ]] &&
       [[ -z "$(ls -A "$TMPDIR")" ]] && [ ! -e injected ] || {
-        printf 'FAIL: Crusty verdict post case %s\n' "$name" >&2
+        printf 'FAIL: Crusty verdict post case %s (exit %s, expected %s)\n' "$name" "$rc" "$expected_rc" >&2
         cat calls err >&2
         return 1
       }
@@ -293,12 +306,59 @@ GH
     diagnostic=$'GraphQL: API rate limit exceeded\nconnection reset'
   run_post partial-response false "$head40" 'user read primary' primary_status=1 \
     primary_stdout='unconfirmed response' 'diagnostic=GraphQL: API rate limit exceeded'
-  run_post terminal-identity false "$head40" user user_status=79
-  run_post terminal-read false "$head40" 'user read' read_status=79
-  run_post terminal-primary false "$head40" 'user read primary' primary_status=79 'diagnostic=GraphQL: API rate limit exceeded'
-  run_post terminal-rest false "$head40" 'user read primary rest' primary_status=1 \
+  run_post terminal-identity terminal "$head40" user user_status=79
+  run_post terminal-read terminal "$head40" 'user read' read_status=79
+  run_post terminal-primary terminal "$head40" 'user read primary' primary_status=79 'diagnostic=GraphQL: API rate limit exceeded'
+  run_post terminal-rest terminal "$head40" 'user read primary rest' primary_status=1 \
     'diagnostic=GraphQL: API rate limit exceeded' rest_status=79
   run_post failed-rest false "$head40" 'user read primary rest' primary_status=1 \
     'diagnostic=GraphQL: API rate limit exceeded' rest_status=1
+
+  for receipt in '' '{"html_url":null}' 'not a comment receipt' \
+      'https://github.com/example/crusty/pull/42' \
+      'https://github.com/example/crusty/pull/43#issuecomment-101' \
+      'https://github.com/example/other/pull/42#issuecomment-101' \
+      $'https://github.com/example/crusty/pull/42#issuecomment-101\nextra'; do
+    run_post unconfirmed-primary false "$head40" 'user read primary' primary_stdout="$receipt"
+    RECIPE_VAR_crusty_verdict_posted="$(cat out)" RECIPE_VAR_autodrive_dry_run=false bash -c "$record_command" >/dev/null
+    [ ! -e crusty-verdict-posted.txt ]
+  done
+  for receipt in '' '{}' 'invalid JSON' \
+      '{"html_url":"https://github.com/example/crusty/pull/43#issuecomment-102"}' \
+      '{"html_url":"https://github.com/example/crusty/pull/42#issuecomment-102\n"}'; do
+    run_post unconfirmed-rest false "$head40" 'user read primary rest' primary_status=1 \
+      'diagnostic=GraphQL: API rate limit exceeded' rest_stdout="$receipt"
+    RECIPE_VAR_crusty_verdict_posted="$(cat out)" RECIPE_VAR_autodrive_dry_run=false bash -c "$record_command" >/dev/null
+    [ ! -e crusty-verdict-posted.txt ]
+  done
+  run_post rest-issue-url true "$head40" 'user read primary rest' primary_status=1 \
+    'diagnostic=GraphQL: API rate limit exceeded' \
+    'rest_stdout={"id":102,"html_url":"https://github.com/Example/Crusty/issues/42#issuecomment-102"}'
+  RECIPE_VAR_crusty_verdict_posted="$(cat out)" RECIPE_VAR_autodrive_dry_run=false bash -c "$record_command" >/dev/null
+  grep -Fxq "CLEAN $head40" crusty-verdict-posted.txt
+
+  sensitive="$(jq -c '.concerns = [
+    {id:"/home/local-user/private",summary:"Local path in the concern ID."},
+    {id:"mac-path",summary:"Wrote to /Users/local-user/private."},
+    {id:"windows-path",summary:"Wrote to C:\\Users\\local-user\\private."},
+    {id:"relative-home-path",summary:"Wrote to ~/.config/private."},
+    {id:"github-token",summary:"Returned ghp_abcdefghijklmnopqrstuvwxyz0123456789."},
+    {id:"env-assignment",summary:"APP_SETTING=private-from-another-machine"},
+    {id:"env-value",summary:"The value is a-private-setting."},
+    {id:"short-credential",summary:"Returned qZ7."},
+    {id:"auth-output",summary:"Logged in to github.com account synthetic-account."},
+    {id:"safe",summary:"Keep this concern."}
+  ]' <<< "$RECIPE_VAR_crusty_review")"
+  run_post sensitive-text true "$head40" 'user read primary rest' primary_status=1 \
+    'diagnostic=GraphQL: API rate limit exceeded' APP_SETTING=a-private-setting SYNTHETIC_PASSWORD=qZ7 \
+    RECIPE_VAR_crusty_review="$sensitive"
+  {
+    printf '%s\n\n' "$first"
+    for ((i=0; i<9; i++)); do printf '%s\n' '[Concern details withheld]'; done
+    printf '%s\n' 'safe: Keep this concern.'
+  } > expected-body
+  cmp expected-body primary
+  cmp expected-body rest
+  ! grep -Eq 'local-user|ghp_|private-from-another-machine|a-private-setting|qZ7|synthetic-account' out err || exit 1
   printf '%s\n' 'PASS: Crusty Bash verdict posting and round record contracts.'
 )

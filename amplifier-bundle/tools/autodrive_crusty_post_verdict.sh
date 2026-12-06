@@ -59,8 +59,29 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 body="$(mktemp "$scratch/body.XXXXXX" 2>/dev/null)" || fail 'could not create the comment body file'
+# Screen the whole concern line, including its ID, before it can reach either
+# write path. The replacement carries no reviewer-supplied text.
 if ! jq -jr --arg first "$first_line" '
-  def one_line: gsub("\r\n|[\r\n]"; " ");
+  def one_line: gsub("\r\n|[\r\n]"; " ") | gsub("[[:cntrl:]]"; "");
+  def sensitive($env_values):
+    test([
+      "/(?:home|Users)/|/root(?:/|\\b)|~[A-Za-z0-9_.-]*/|[A-Za-z]:[/\\\\]Users[/\\\\]",
+      "gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|(?:AKIA|ASIA)[0-9A-Z]{16}",
+      "\\b(?:sk-[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+)",
+      "-----BEGIN [A-Z ]*PRIVATE KEY-----|https?://[^/@[:space:]]+@",
+      "\\b(?:authorization|bearer|password|token|secret|api[ _-]?key)\\s*[:=]",
+      "\\b(?:bearer|gh auth|logged in to|authentication output)\\s+",
+      "\\b(?:active account|git operations protocol|token scopes)\\s*:",
+      "\\b[A-Za-z_][A-Za-z0-9_]*\\s*=(?!=)"
+    ] | join("|"); "i") or
+    (. as $line | any($env_values[]; . as $value | $line | contains($value)));
+  # Assignments are screened above. For bare values, avoid matching common
+  # short flags inside prose, but screen credential variables at any length.
+  [env | to_entries[] | select(.key != "RECIPE_VAR_crusty_review") |
+    (.value | one_line) as $value |
+    select(($value | length) >= 8 or
+      (($value | length) > 0 and (.key | test("TOKEN|SECRET|PASSWORD|CREDENTIAL|KEY")))) |
+    $value] as $env_values |
   (if .concerns == null then [] else .concerns end) as $concerns |
   if ($concerns | type) != "array" or
      (all($concerns[]; type == "object" and (.id | type == "string" and length > 0) and
@@ -68,7 +89,8 @@ if ! jq -jr --arg first "$first_line" '
   then error("malformed concerns")
   else $first + "\n\n", ($concerns[] |
     (.summary | one_line | if startswith("Crusty verdict:") then "> " + . else . end) as $summary |
-    (.id | one_line) + ": " + $summary + "\n")
+    ((.id | one_line) + ": " + $summary |
+      if sensitive($env_values) then "[Concern details withheld]" else . end) + "\n")
   end
 ' 2>/dev/null <<< "$review" > "$body"; then
   fail 'could not render the comment from the review concerns'
@@ -76,7 +98,10 @@ fi
 
 # Check 79 before handling any other status. Never expose raw gh output.
 gh_status() {
-  [ "$1" -ne 79 ] || fail 'GitHub command returned terminal status 79'
+  if [ "$1" -eq 79 ]; then
+    printf '%s\n' 'ERROR: Crusty verdict post: GitHub command returned terminal status 79' >&2
+    exit 79
+  fi
 }
 status=0
 gh api user </dev/null > "$scratch/user" 2> "$scratch/error" || status=$?
@@ -99,9 +124,22 @@ duplicate="$(jq -rs --arg login "$login" --arg first "$first_line" '
 ' "$scratch/comments" 2>/dev/null)" || fail 'GitHub returned unusable pull request comments'
 [ "$duplicate" != true ] || finish true
 
+# The CLI prints a URL. REST returns a JSON issue comment with an html_url.
+# Both receipts must identify a specific comment on the selected PR.
+confirm_receipt() {
+  jq -eRs --arg format "$1" --arg repo "$repo" --arg pr "$pr" '
+    (if $format == "json" then fromjson | .html_url else rtrimstr("\n") end) |
+    strings | capture("\\Ahttps://github\\.com/(?<repo>[A-Za-z0-9_-]+/[A-Za-z0-9._-]+)/(pull|issues)/(?<pr>[1-9][0-9]*)#issuecomment-[1-9][0-9]*\\z") |
+    ((.repo | ascii_downcase) == ($repo | ascii_downcase) and .pr == $pr)
+  ' "$scratch/result" >/dev/null 2>&1
+}
+
 gh pr comment "$pr" --body-file - < "$body" > "$scratch/result" 2> "$scratch/error" || status=$?
 gh_status "$status"
-[ "$status" -ne 0 ] || finish true
+if [ "$status" -eq 0 ]; then
+  confirm_receipt url || fail 'GitHub returned no valid comment receipt'
+  finish true
+fi
 
 # A definitive GraphQL rejection is the only case where REST can safely write.
 # Any stdout or mixed diagnostic leaves the result of the first write uncertain.
@@ -121,4 +159,5 @@ status=0
 gh api "$endpoint" -F "body=@$body" </dev/null > "$scratch/result" 2> "$scratch/error" || status=$?
 gh_status "$status"
 [ "$status" -eq 0 ] || fail "REST did not confirm the comment (exit $status)"
+confirm_receipt json || fail 'REST returned no valid comment receipt'
 finish true
