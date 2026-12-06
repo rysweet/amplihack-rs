@@ -1749,6 +1749,28 @@ fn summary_json_gives_a_token_less_profile_the_same_row() {
 // ---------------------------------------------------------------------------
 
 impl Fixture {
+    /// `Fixture::new(true)` with every login signed out (issue #3672): each
+    /// login file holds no token, so every row is a final `not_logged_in`
+    /// read from that file alone and no `claude` or sandbox is started. A
+    /// row read through a started process can come back as `transport` when
+    /// a busy host cannot start it, and then two runs differ.
+    fn signed_out() -> Self {
+        let f = Self::new(true);
+        for p in ["a", "b", "c", "d"] {
+            private_file(
+                &f.root.join(p).join(".credentials.json"),
+                "{\"claudeAiOauth\":{}}",
+            );
+        }
+        f
+    }
+
+    /// Replaces the fake `claude` with one that prints nothing and fails, as
+    /// a `claude` that cannot start on a busy host would.
+    fn claude_cannot_run(&self) {
+        executable(&self.tools.join("claude"), "#!/bin/sh\nexit 1\n");
+    }
+
     fn history_file(&self) -> PathBuf {
         self.state().join("usage-history.jsonl")
     }
@@ -1794,7 +1816,7 @@ fn stderr_lines(out: &Output) -> usize {
 
 #[test]
 fn a_file_size_limit_below_the_history_leaves_the_reading_and_the_history() {
-    let f = Fixture::new(true);
+    let f = Fixture::signed_out();
     let seeded = f.padded_history();
     let reference = f.ok(&["profile", "usage", "--json"]);
     private_file(
@@ -1802,6 +1824,7 @@ fn a_file_size_limit_below_the_history_leaves_the_reading_and_the_history() {
         &String::from_utf8(seeded.clone()).unwrap(),
     );
 
+    f.claude_cannot_run();
     let limited = f.json_under_limit(100);
     assert_eq!(limited.status.code(), Some(0), "{}", text(&limited.stderr));
     assert_eq!(limited.stdout, reference.stdout, "the same reading");
@@ -1816,11 +1839,14 @@ fn a_file_size_limit_below_the_history_leaves_the_reading_and_the_history() {
         seeded,
         "history unchanged"
     );
+    for p in ["a", "b", "c", "d"] {
+        assert_never_started(&f, p);
+    }
 }
 
 #[test]
 fn a_history_write_that_fails_another_way_leaves_the_reading_and_the_history() {
-    let f = Fixture::new(true);
+    let f = Fixture::signed_out();
     let seeded = f.padded_history();
     let reference = f.ok(&["profile", "usage", "--json"]);
     private_file(
@@ -1832,6 +1858,7 @@ fn a_history_write_that_fails_another_way_leaves_the_reading_and_the_history() {
     let _ = fs::remove_file(&lock);
     fs::create_dir(&lock).unwrap();
 
+    f.claude_cannot_run();
     let failed = f.run(&["profile", "usage", "--json"]);
     assert_eq!(failed.status.code(), Some(0), "{}", text(&failed.stderr));
     assert_eq!(failed.stdout, reference.stdout, "the same reading");
@@ -1841,4 +1868,7 @@ fn a_history_write_that_fails_another_way_leaves_the_reading_and_the_history() {
         seeded,
         "history unchanged"
     );
+    for p in ["a", "b", "c", "d"] {
+        assert_never_started(&f, p);
+    }
 }
