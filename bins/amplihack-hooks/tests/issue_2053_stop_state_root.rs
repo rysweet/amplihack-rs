@@ -4,6 +4,8 @@
 //! Coordination uses subprocess completion only; there are no timing windows.
 #![cfg(unix)]
 
+#[path = "support/compiled_reflection_fixture.rs"]
+mod compiled_reflection_fixture;
 #[path = "../../../tests/support/isolated_hook.rs"]
 mod isolated_hook;
 
@@ -16,7 +18,6 @@ use std::io::Write;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
 
 const FINDINGS: &str = "## Task Summary\nControlled Rust reflection findings";
 const CONTROLS: [&str; 4] = [
@@ -273,54 +274,13 @@ fn assert_owned_by_sessions(root: &Path, ids: &[Option<&str>]) {
     }
 }
 
-/// libtest cannot accept Claude's `-p` arguments. Build a tiny Rust executable
-/// once and keep its temporary directory alive until this test process exits.
-/// It consumes stdin, verifies the subprocess contract and records evidence
-/// outside the project. No shell wrapper or installed agent is involved.
-fn reflection_fixture() -> &'static Path {
-    static FIXTURE: OnceLock<(HookSandbox, PathBuf)> = OnceLock::new();
-    &FIXTURE
-        .get_or_init(|| {
-            let sandbox = HookSandbox::new();
-            let source = sandbox.root().join("fixture.rs");
-            write(
-                &source,
-                include_str!("support/issue_2053_reflection_fixture.rs"),
-            );
-            let binary = sandbox.root().join("reflection-fixture");
-            let mut compiler =
-                sandbox.command(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()));
-            // rustup may read the installed toolchain; compiler HOME and hook
-            // state remain isolated, just as for every other child here.
-            if let Some(rustup) = std::env::var_os("RUSTUP_HOME")
-                .map(PathBuf::from)
-                .or_else(|| {
-                    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".rustup"))
-                })
-            {
-                compiler.env("RUSTUP_HOME", rustup);
-            }
-            let output = compiler
-                .args(["--edition=2024", "--crate-name", "stop_reflection_fixture"])
-                .arg(&source)
-                .arg("-o")
-                .arg(&binary)
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "compile Rust fixture: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            (sandbox, binary)
-        })
-        .1
-}
-
 fn reflective_hook(s: &HookSandbox, extra_prompt: &str) -> Command {
     let mut command = hook(s);
     command
-        .env("AMPLIHACK_REFLECTION_BINARY", reflection_fixture())
+        .env(
+            "AMPLIHACK_REFLECTION_BINARY",
+            compiled_reflection_fixture::get(isolated_hook::scratch_base::scratch_base),
+        )
         .env("STOP_FIXTURE_PROJECT", s.project())
         .env(
             "STOP_FIXTURE_EVIDENCE",

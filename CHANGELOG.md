@@ -5,6 +5,15 @@ Unreleased changes appear at the top under `[Unreleased]`.
 
 ---
 
+## [Unreleased] Workspace test scratch cleanup
+
+### Fixed
+
+- Stop hook tests remove their shared reflection fixtures when the test
+  processes exit. SessionStart dispatch and golden tests no longer start
+  code graph indexing through an installed `amplihack`.
+  ([#3673](https://github.com/rysweet/amplihack-rs/issues/3673))
+
 ## [Unreleased] A step's limit block ends the rotator's swap hold
 
 ### Fixed

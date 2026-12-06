@@ -87,6 +87,8 @@ fn run_hook(subcommand: &str, input_json: &str) -> (String, String, bool) {
     let mut child = sandbox
         .command(&bin)
         .env("AMPLIHACK_AGENT_BINARY", "claude")
+        // The smoke tests exercise dispatch. Separate tests exercise indexing.
+        .env("AMPLIHACK_DISABLE_BLARIFY", "1")
         .arg(subcommand)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

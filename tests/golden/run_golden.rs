@@ -270,7 +270,13 @@ fn run_golden_tests_for_hook(hook_type: &str) {
     // `$HOME/.amplihack`, rather than the cwd. `GoldenEnv` removes the first
     // and points the second into the temp tree, so golden runs never write
     // into the real `~/.amplihack` or a checkout (#2361).
-    let _env = GoldenEnv::enter(&cwd.path, &[]);
+    // The SessionStart cases compare hook output. Dedicated tests run indexing.
+    let extra: &[(&str, &str)] = if hook_type == "session_start" {
+        &[("AMPLIHACK_DISABLE_BLARIFY", "1")]
+    } else {
+        &[]
+    };
+    let _env = GoldenEnv::enter(&cwd.path, extra);
 
     let golden_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
