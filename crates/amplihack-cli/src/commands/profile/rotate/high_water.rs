@@ -10,7 +10,7 @@
 //! The map holds profile names, percentages and epoch seconds only, never an
 //! account, address or token.
 
-use super::super::decide::{Probed, Reading, Win};
+use super::super::decide::{Probed, Reading, Win, Windows};
 use super::super::fresh::live::{Window, window};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_parse::UsageReport;
@@ -222,7 +222,21 @@ impl HighWater {
     /// Whether `p` reads below a peak of `name`'s that bounds it, so it is
     /// stale and cannot show room.
     pub fn below(&self, name: &str, p: &Probed, now: i64) -> bool {
-        let Reading::Measured { session, week } = p.aggregate_reading() else {
+        self.below_reading(name, p.reading, &p.windows, now)
+    }
+
+    /// Check the incoming aggregate figures after model evidence was added.
+    pub(in crate::commands::profile::rotate) fn below_aggregate(
+        &self,
+        name: &str,
+        p: &Probed,
+        now: i64,
+    ) -> bool {
+        self.below_reading(name, p.aggregate_reading(), &p.windows, now)
+    }
+
+    fn below_reading(&self, name: &str, reading: Reading, windows: &Windows, now: i64) -> bool {
+        let Reading::Measured { session, week } = reading else {
             return false;
         };
         let Some(peaks) = self.0.get(name) else {
@@ -231,8 +245,8 @@ impl HighWater {
         let under = |peak: Option<Peak>, used: f64, r: Option<i64>| {
             open(peak, now).is_some_and(|k| bounds(k, r) && (used.is_nan() || used < k.used))
         };
-        under(peaks.session, session, resets(p.windows.session))
-            || under(peaks.week, week, resets(p.windows.week))
+        under(peaks.session, session, resets(windows.session))
+            || under(peaks.week, week, resets(windows.week))
     }
 
     /// Drops the peaks whose windows have reset, then the entries left
