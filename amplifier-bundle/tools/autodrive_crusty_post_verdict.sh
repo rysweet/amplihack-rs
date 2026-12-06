@@ -63,8 +63,7 @@ trap 'exit 143' TERM
 body="$(mktemp "$scratch/body.XXXXXX" 2>/dev/null)" || fail 'could not create the comment body file'
 # Both write paths use the same body. Screen the ID and summary independently
 # so a safe ID still identifies a withheld summary.
-if ! jq -jr --arg first "$first_line" --arg pr "$pr" \
-  --arg round_label "${RECIPE_VAR_autodrive_round_label:-}" '
+if ! jq -jr --arg first "$first_line" '
   def one_line: gsub("\r\n|[\r\n]"; " ");
   def contains_env($env_values):
     . as $text | any($env_values[]; . as $value | $text | contains($value));
@@ -80,41 +79,13 @@ if ! jq -jr --arg first "$first_line" --arg pr "$pr" \
     ] | join("|"); "i") or
     contains_env($env_values);
   def withheld: ("withheld\n" | stderr | empty), .;
-  # Exempt only recognized public values for these keys. A credential variable
-  # with the same value still contributes to the substring check.
-  def public_runtime_setting:
-    ((.key | IN("RECIPE_VAR_autodrive_dry_run", "AUTODRIVE_DRY_RUN",
-                "RECIPE_VAR_no_merge", "NO_MERGE", "AUTODRIVE_GUIDANCE_UNKNOWN")) and
-     (.value | IN("true", "false"))) or
-    ((.key | IN("AUTODRIVE_GOAL_CONTRACT", "AMPLIHACK_NONINTERACTIVE",
-                "AMPLIHACK_RUST_RUNTIME")) and .value == "1") or
-    (.key == "AMPLIHACK_SKIP_AUTO_INSTALL" and (.value | IN("1", "true"))) or
-    (.key == "AMPLIHACK_WORK_ROOT_EXPLICIT" and (.value | IN("0", "1"))) or
-    ((.key | IN("AMPLIHACK_DEPTH", "AMPLIHACK_SESSION_DEPTH", "AMPLIHACK_MAX_DEPTH")) and
-     (.value | test("\\A[0-9]+\\z"))) or
-    (.key == "GIT_TERMINAL_PROMPT" and .value == "0") or
-    ((.key | IN("GIT_PAGER", "GH_PAGER", "PAGER")) and .value == "cat") or
-    (.key == "LESS" and .value == "FRX");
-  # Ignore the flattened metadata keys without using their values. The same
-  # values can still match independently in credential variables.
-  def public_verdict_metadata:
-    (.key | split("__")) as $parts |
-    (($parts | length) == 2) and ($parts[0] == "RECIPE_VAR_crusty_verdict") and
-    ($parts[1] | IN("crusty_verdict", "verdict_source", "concern_count"));
-  # Match the PR selected above and the label formats used by the launcher.
-  # Compare flattened aliases with current context because they can be stale.
-  def public_round_metadata:
-    (.key | split("__")) as $parts |
-    ((.value == $pr) and
-      ((.key | IN("RECIPE_VAR_pr_number", "PR_NUMBER")) or
-       $parts == ["RECIPE_VAR_crusty_round_context", "pr"])) or
-    ((.value == $round_label) and
-      ($round_label | test("\\A(?:round|turn-[0-9]{1,9}|review-[0-9]{8}T[0-9]{6}Z)\\z")) and
-      ((.key | IN("RECIPE_VAR_autodrive_round_label", "AUTODRIVE_ROUND_LABEL")) or
-       $parts == ["RECIPE_VAR_crusty_round_context", "round_label"]));
-  [env | del(.RECIPE_VAR_crusty_review, .SHLVL) | to_entries[] |
-    select((public_runtime_setting or public_verdict_metadata or public_round_metadata) | not) |
-    .value | one_line | select(length > 0)] as $env_values |
+  # Screen only values of credential-named variables, and only values long
+  # enough to identify a secret. Ordinary settings such as 0, C, cat or a
+  # branch name must not withhold a summary. Paths and token-shaped text are
+  # still caught by the patterns above whatever variable they came from.
+  [env | to_entries[] |
+    select(.key | test("TOKEN|SECRET|PASSWORD|PASSWD|KEY|CREDENTIAL|COOKIE|AUTH(?!OR)"; "i")) |
+    .value | one_line | select(length >= 8)] as $env_values |
   (if .concerns == null then [] else .concerns end) as $concerns |
   if ($concerns | type) != "array" or
      (all($concerns[]; type == "object" and (.id | type == "string" and length > 0) and
