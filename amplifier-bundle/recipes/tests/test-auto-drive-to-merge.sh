@@ -261,19 +261,25 @@ GH
   flag_review="$(jq -c '.concerns = [{id:"flag-handling",summary:"Posting uses dry-run=false with no-merge=true."}]' \
     <<< "$RECIPE_VAR_crusty_review")"
   flag_env=(RECIPE_VAR_crusty_review="$flag_review" RECIPE_VAR_autodrive_dry_run=false AUTODRIVE_DRY_RUN=false
-    RECIPE_VAR_no_merge=true NO_MERGE=true AUTODRIVE_GUIDANCE_UNKNOWN=false AMPLIHACK_SKIP_AUTO_INSTALL=1)
-  run_post public-flags true "$head40" 'user read primary' "${flag_env[@]}"
+    RECIPE_VAR_no_merge=true NO_MERGE=true AUTODRIVE_GUIDANCE_UNKNOWN=false)
   printf 'Crusty verdict: CLEAN at %s\n\n    flag-handling: Posting uses dry-run=false with no-merge=true.\n' \
     "$head40" > expected-body
-  cmp expected-body primary
-  [ ! -s err ]
+  for skip_auto_install in 1 true; do
+    run_post "public-flags-$skip_auto_install" true "$head40" 'user read primary' \
+      "${flag_env[@]}" AMPLIHACK_SKIP_AUTO_INSTALL="$skip_auto_install"
+    diff -u expected-body primary
+    [ ! -s err ]
+  done
 
-  run_post credential-matches-flag true "$head40" 'user read primary' "${flag_env[@]}" SYNTHETIC_PASSWORD=false
   printf 'Crusty verdict: CLEAN at %s\n\n    flag-handling: [Concern details withheld]\n' "$head40" > expected-body
-  cmp expected-body primary
   warning='WARNING: Crusty verdict post: one or more concern IDs or summaries were withheld.'
   printf '%s\n' "$warning" > expected-err
-  cmp expected-err err
+  for credential in false true; do
+    run_post "credential-matches-flag-$credential" true "$head40" 'user read primary' \
+      "${flag_env[@]}" SYNTHETIC_PASSWORD="$credential"
+    diff -u expected-body primary
+    cmp expected-err err
+  done
 
   # Run the actual Bash step in isolation so the launcher provides its own
   # depth settings. The preceding agent steps are represented by their outputs.

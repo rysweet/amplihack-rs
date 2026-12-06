@@ -87,7 +87,8 @@ if ! jq -jr --arg first "$first_line" --arg pr "$pr" \
                 "RECIPE_VAR_no_merge", "NO_MERGE", "AUTODRIVE_GUIDANCE_UNKNOWN")) and
      (.value | IN("true", "false"))) or
     ((.key | IN("AUTODRIVE_GOAL_CONTRACT", "AMPLIHACK_NONINTERACTIVE",
-                "AMPLIHACK_RUST_RUNTIME", "AMPLIHACK_SKIP_AUTO_INSTALL")) and .value == "1") or
+                "AMPLIHACK_RUST_RUNTIME")) and .value == "1") or
+    (.key == "AMPLIHACK_SKIP_AUTO_INSTALL" and (.value | IN("1", "true"))) or
     (.key == "AMPLIHACK_WORK_ROOT_EXPLICIT" and (.value | IN("0", "1"))) or
     ((.key | IN("AMPLIHACK_DEPTH", "AMPLIHACK_SESSION_DEPTH", "AMPLIHACK_MAX_DEPTH")) and
      (.value | test("\\A[0-9]+\\z"))) or
