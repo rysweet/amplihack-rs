@@ -1,6 +1,7 @@
 //! Compile the reflection stand-in once per test process.
 
 use std::fs;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -44,8 +45,15 @@ pub(super) fn get(scratch_base: impl FnOnce() -> PathBuf) -> &'static Path {
         );
 
         extern "C" fn remove_at_exit() {
-            if let Some((dir, _)) = FIXTURE.get() {
-                let _ = fs::remove_dir_all(dir);
+            if let Some((dir, _)) = FIXTURE.get()
+                && let Err(error) = fs::remove_dir_all(dir)
+            {
+                // A failed diagnostic write must not unwind through a C callback.
+                let _ = writeln!(
+                    io::stderr().lock(),
+                    "failed to remove reflection fixture directory {}: {error}",
+                    dir.display()
+                );
             }
         }
         // SAFETY: The C callback captures no state and reads the published

@@ -649,6 +649,37 @@ fn power_project_disable_controls_keep_counting_without_blocking() {
 }
 
 #[test]
+fn reflection_fixture_is_removed_after_test_process_exits() {
+    let scratch = tempfile::tempdir_in(isolated_hook::scratch_base::scratch_base())
+        .expect("create isolated child scratch directory");
+    let output = Command::new(std::env::current_exe().expect("resolve test binary"))
+        .args([
+            "--exact",
+            "reflection_keeps_project_inputs_but_saves_and_consumes_session_presentation",
+            "--format=pretty",
+        ])
+        .env("TMPDIR", scratch.path())
+        .output()
+        .expect("run reflection test in child process");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && stdout.contains("test result: ok. 1 passed"),
+        "expected one reflection test to pass in the child ({})\n{stdout}\n{stderr}",
+        output.status
+    );
+
+    let remaining = fs::read_dir(scratch.path())
+        .expect("read scratch directory after child exit")
+        .map(|entry| entry.expect("read child scratch entry").path())
+        .collect::<Vec<_>>();
+    assert!(
+        remaining.is_empty(),
+        "reflection test left scratch entries after exit: {remaining:?}\n{stderr}"
+    );
+}
+
+#[test]
 fn reflection_keeps_project_inputs_but_saves_and_consumes_session_presentation() {
     let s = HookSandbox::new();
     enable_reflection(&s);
