@@ -80,13 +80,17 @@ if ! jq -jr --arg first "$first_line" --arg pr "$pr" \
     ] | join("|"); "i") or
     contains_env($env_values);
   def withheld: ("withheld\n" | stderr | empty), .;
-  # Exempt only the public defaults for these keys. A credential variable
+  # Exempt only recognized public values for these keys. A credential variable
   # with the same value still contributes to the substring check.
   def public_runtime_setting:
     ((.key | IN("RECIPE_VAR_autodrive_dry_run", "AUTODRIVE_DRY_RUN",
                 "RECIPE_VAR_no_merge", "NO_MERGE", "AUTODRIVE_GUIDANCE_UNKNOWN")) and
      (.value | IN("true", "false"))) or
-    ((.key | IN("AUTODRIVE_GOAL_CONTRACT", "AMPLIHACK_NONINTERACTIVE")) and .value == "1") or
+    ((.key | IN("AUTODRIVE_GOAL_CONTRACT", "AMPLIHACK_NONINTERACTIVE",
+                "AMPLIHACK_RUST_RUNTIME", "AMPLIHACK_SKIP_AUTO_INSTALL")) and .value == "1") or
+    (.key == "AMPLIHACK_WORK_ROOT_EXPLICIT" and (.value | IN("0", "1"))) or
+    ((.key | IN("AMPLIHACK_DEPTH", "AMPLIHACK_SESSION_DEPTH", "AMPLIHACK_MAX_DEPTH")) and
+     (.value | test("\\A[0-9]+\\z"))) or
     (.key == "GIT_TERMINAL_PROMPT" and .value == "0") or
     ((.key | IN("GIT_PAGER", "GH_PAGER", "PAGER")) and .value == "cat") or
     (.key == "LESS" and .value == "FRX");

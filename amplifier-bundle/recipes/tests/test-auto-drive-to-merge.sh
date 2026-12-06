@@ -176,6 +176,7 @@ case "$*" in
     exit "${read_status:-0}" ;;
   'pr comment 42 --body-file -')
     echo primary >> "$fixture/calls"
+    printf '%s:%s\n' "${AMPLIHACK_SESSION_DEPTH:-}" "${AMPLIHACK_MAX_DEPTH:-}" > "$fixture/depths"
     files=("$TMPDIR"/crusty-verdict.*/body.*)
     [[ "${#files[@]}" == 1 ]]
     set_body "${files[0]}" source
@@ -274,6 +275,56 @@ GH
   printf '%s\n' "$warning" > expected-err
   cmp expected-err err
 
+  # Run the actual Bash step in isolation so the launcher provides its own
+  # depth settings. The preceding agent steps are represented by their outputs.
+  {
+    printf '%s\n' 'name: "crusty-poster-depth-test"' 'description: "Exercise runner depth metadata"' \
+      'version: "1.0.0"' 'steps:' '  - id: "step-03c-post-verdict"'
+    printf '%s\n' "$post_step"
+  } > poster.yaml
+  depth_review="$(jq -c '.crusty_verdict = "CONCERNS" | .concerns = [
+    {id:"step-03c-loses-verdict-details",summary:"Step 03c drops the details."},
+    {id:"step-01-and-02-lose-context",summary:"Steps 01 and 02 drop the context."}
+  ]' <<< "$RECIPE_VAR_crusty_review")"
+  run_post_recipe() {
+    : > calls
+    rm -f -- primary source depths
+    env -i PATH="$PATH" HOME="$fixture" TMPDIR="$TMPDIR" fixture="$fixture" \
+      AMPLIHACK_BIN="$AMPLIHACK_BIN" AMPLIHACK_SKIP_AUTO_INSTALL=1 AMPLIHACK_RUST_RUNTIME=1 AMPLIHACK_DEPTH=1 \
+      GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_TERMINAL_PROMPT=0 \
+      RECIPE_RUNNER_RS_PATH="${RECIPE_RUNNER_RS_PATH:-}" \
+      "$@" "$REAL_AMPLIHACK" recipe run "$fixture/poster.yaml" --fresh --no-detach --format json \
+      -c "repo_path=$fixture" -c "autodrive_launch_tools=$TOOLS" -c autodrive_dry_run=false \
+      -c "crusty_round_context=$RECIPE_VAR_crusty_round_context" \
+      -c "crusty_review=$depth_review" -c 'crusty_verdict={"crusty_verdict":"CONCERNS"}' >out 2>err || {
+        cat err >&2
+        return 1
+      }
+    if ! jq -e --arg head "$head40" '.success and
+      (.step_results[0].output | fromjson) == {verdict_posted:"true",head_sha:$head}' out >/dev/null ||
+      [[ "$(paste -sd ' ' calls)" != 'user read primary' || ! "$(cat depths)" =~ ^[12]:3$ ]]; then
+      cat out err calls depths >&2
+      return 1
+    fi
+  }
+  depth_concern='step-03c-loses-verdict-details: Step 03c drops the details.'
+  session_concern='step-01-and-02-lose-context: Steps 01 and 02 drop the context.'
+  withheld_concern='[Concern ID withheld]: [Concern details withheld]'
+  printf 'Crusty verdict: BLOCKING at %s\n\n    %s\n    %s\n' \
+    "$head40" "$depth_concern" "$session_concern" > expected-body
+  run_post_recipe
+  diff -u expected-body primary
+
+  printf 'Crusty verdict: BLOCKING at %s\n\n    %s\n    %s\n' \
+    "$head40" "$withheld_concern" "$session_concern" > expected-body
+  run_post_recipe SYNTHETIC_PASSWORD=3
+  diff -u expected-body primary
+
+  run_post malformed-depth true "$head40" 'user read primary' RECIPE_VAR_crusty_review="$depth_review" \
+    'RECIPE_VAR_crusty_verdict={"crusty_verdict":"CONCERNS"}' AMPLIHACK_MAX_DEPTH=03c
+  diff -u expected-body primary
+  cmp expected-err err
+
   round_review="$(jq -c '.crusty_verdict = "CONCERNS" | .concerns = [
     {id:"pr-42-missing-evidence",summary:"PR #42 is missing the test evidence."},
     {id:"turn-022-missing-context",summary:"The record for turn-022 omits the review context."}
@@ -281,7 +332,6 @@ GH
   round_env=(RECIPE_VAR_crusty_review="$round_review" 'RECIPE_VAR_crusty_verdict={"crusty_verdict":"CONCERNS"}')
   pr_concern='pr-42-missing-evidence: PR #42 is missing the test evidence.'
   round_concern='turn-022-missing-context: The record for turn-022 omits the review context.'
-  withheld_concern='[Concern ID withheld]: [Concern details withheld]'
   printf 'Crusty verdict: BLOCKING at %s\n\n    %s\n    %s\n' "$head40" "$pr_concern" "$round_concern" > expected-body
   run_post public-round-metadata true "$head40" 'user read primary' "${round_env[@]}"
   diff -u expected-body primary
