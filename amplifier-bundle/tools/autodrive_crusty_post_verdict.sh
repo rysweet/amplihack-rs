@@ -29,19 +29,23 @@ reviewed_head="$("$helper" orch helper extract-field --field reviewed_head_sha 2
   || fail 'could not extract the reviewed head'
 head_sha="$reviewed_head"
 
-word="$(jq -c '.crusty_verdict' 2>/dev/null <<< "${RECIPE_VAR_crusty_verdict:-}")" || word=
-case "$word" in
-  '"CLEAN"') word=CLEAN ;;
-  '"MINOR_ONLY"') word=MINOR_ONLY ;;
-  *) word=BLOCKING ;;
-esac
+tools_dir="$(dirname -- "${BASH_SOURCE[0]}")"
+# shellcheck source=recipe_var.sh
+. "$tools_dir/recipe_var.sh" 2>/dev/null || fail 'recipe variable reader is unavailable'
+word=BLOCKING
+# Compare with the original JSON string because rv_field strips trailing LF.
+if candidate="$(rv_field crusty_verdict crusty_verdict 2>/dev/null)" &&
+   [[ "$candidate" == CLEAN || "$candidate" == MINOR_ONLY ]] &&
+   jq -es --arg word "$candidate" 'length == 1 and .[0].crusty_verdict == $word' \
+     >/dev/null 2>&1 <<< "${RECIPE_VAR_crusty_verdict:-}"; then
+  word="$candidate"
+fi
 first_line="Crusty verdict: $word at $head_sha"
 pr="$(jq -ers 'select(length == 1) | .[0].pr |
   select(type == "number" or type == "string") | tostring |
   select(test("\\A[1-9][0-9]*\\z"))' 2>/dev/null <<< "${RECIPE_VAR_crusty_round_context:-}")" \
   || fail 'the round context has no valid pull request number'
 
-tools_dir="$(dirname -- "${BASH_SOURCE[0]}")"
 # shellcheck source=workflow_github_repo.sh
 . "$tools_dir/workflow_github_repo.sh" 2>/dev/null || fail 'repository resolver is unavailable'
 # shellcheck source=workflow_gh_retry.sh
@@ -79,8 +83,8 @@ if ! jq -jr --arg first "$first_line" '
     (.key | IN("RECIPE_VAR_autodrive_dry_run", "AUTODRIVE_DRY_RUN",
                "RECIPE_VAR_no_merge", "NO_MERGE", "AUTODRIVE_GUIDANCE_UNKNOWN")) and
     (.value | IN("true", "false"));
-  # Step 03 exports its public verdict, source, and count as flattened fields.
-  # Skip those entries by key so their values still match in credential variables.
+  # Ignore the flattened metadata keys without using their values. The same
+  # values can still match independently in credential variables.
   def public_verdict_metadata:
     (.key | split("__")) as $parts |
     (($parts | length) == 2) and ($parts[0] == "RECIPE_VAR_crusty_verdict") and

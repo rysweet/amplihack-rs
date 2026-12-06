@@ -295,6 +295,7 @@ GH
 
   run_post minor true "$head64" 'user read primary' \
     RECIPE_VAR_crusty_verdict='{"crusty_verdict":"MINOR_ONLY"}' \
+    RECIPE_VAR_crusty_verdict__crusty_verdict=CLEAN \
     RECIPE_VAR_crusty_review="$(jq -c '.concerns = null' <<< "$(review "$head64")")"
   printf 'Crusty verdict: MINOR_ONLY at %s\n\n' "$head64" > expected-body
   cmp expected-body primary
@@ -304,6 +305,9 @@ GH
     printf 'Crusty verdict: BLOCKING at %s\n\n' "$head40" > expected-body
     cmp expected-body primary
   done
+  run_post missing-current-verdict true "$head40" 'user read primary' \
+    RECIPE_VAR_crusty_verdict='{}' RECIPE_VAR_crusty_verdict__crusty_verdict=CLEAN
+  cmp expected-body primary
 
   for bad_head in '' "${head40}a" "${head40}"$'\n' "${head40%?}A"; do
     run_post bad-head false '' '' RECIPE_VAR_crusty_review="$(review "$bad_head")"
