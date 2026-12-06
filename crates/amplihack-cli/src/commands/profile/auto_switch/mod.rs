@@ -446,6 +446,8 @@ pub struct Taken {
     /// When it was read, epoch seconds. A time after the recording is
     /// recorded as the time of recording.
     pub at: Option<i64>,
+    /// The login that produced the model windows, when it could be bound.
+    pub login: Option<[u8; 32]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -667,6 +669,20 @@ impl StoredUsage {
             observed_at: r.observed_at,
         })
     }
+
+    /// Open model windows attributable to the supplied account.
+    pub(super) fn model_weeks(
+        &self,
+        dir: &str,
+        login: [u8; 32],
+        now: i64,
+    ) -> Vec<usage::ModelWeek> {
+        self.reading(dir, i64::MAX, now)
+            .into_iter()
+            .flat_map(|r| r.week_models)
+            .filter(|m| m.login == Some(login))
+            .collect()
+    }
 }
 
 /// The plausible windows of a fresh stored reading (issue #1844).
@@ -852,6 +868,7 @@ fn record_taken_at<'a>(
                 used_percentage: w.used_percentage.clamp(0.0, 100.0),
                 resets_at: bounded(w).map(|w| w.resets_at),
                 observed_at,
+                login: taken.login,
             })
             .collect();
         if five_hour.is_none() && seven_day.is_none() && week_models.is_empty() {

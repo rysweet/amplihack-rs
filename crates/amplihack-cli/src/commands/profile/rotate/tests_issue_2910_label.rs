@@ -45,6 +45,7 @@ fn probe(state: UsageState, error: Option<ErrorReason>, direct: Option<&'static 
         retry_until_ms: None,
         spend: Spend::Unknown,
         extra_shape: None,
+        model_login: None,
     }
 }
 

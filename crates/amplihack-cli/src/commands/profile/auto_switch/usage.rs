@@ -64,6 +64,9 @@ pub struct ModelWeek {
     pub used_percentage: f64,
     pub resets_at: Option<i64>,
     pub observed_at: i64,
+    /// Account and organization observed by the writer, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<[u8; 32]>,
 }
 
 impl Reading {
@@ -131,6 +134,7 @@ pub fn parse_statusline_input(raw: &[u8], now: i64) -> Option<RateLimits> {
                     used_percentage: w.used_percentage,
                     resets_at: Some(w.resets_at),
                     observed_at: now,
+                    login: None,
                 })
             })
             .collect(),
@@ -222,6 +226,7 @@ pub fn merge(old: Option<&Reading>, new: Reading) -> Reading {
         .into_iter()
         .flat_map(|o| &o.week_models)
         .chain(&new.week_models)
+        .filter(|m| m.resets_at.is_some_and(|reset| reset > now))
     {
         let replace = models.get(&m.label).is_none_or(|previous| {
             m.observed_at > previous.observed_at
@@ -233,10 +238,7 @@ pub fn merge(old: Option<&Reading>, new: Reading) -> Reading {
         }
     }
     let mut merged = newest(old, new);
-    merged.week_models = models
-        .into_values()
-        .filter(|m| m.resets_at.is_some_and(|reset| reset > now))
-        .collect();
+    merged.week_models = models.into_values().collect();
     merged
 }
 
@@ -277,6 +279,7 @@ pub(super) fn merge_preserving_models(
         if !model_week_increases(
             previous
                 .as_ref()
+                .filter(|m| m.login == model.login)
                 .map(|m| (m.used_percentage, m.resets_at, m.observed_at)),
             model.used_percentage,
             model.resets_at,

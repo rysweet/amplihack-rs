@@ -1553,10 +1553,14 @@ mod production_reader {
 
     impl Server {
         fn start() -> Self {
-            Self::with_model_week(None, None)
+            Self::with_model_week(None, None, false)
         }
 
-        fn with_model_week(reset: Option<i64>, all_models: Option<u8>) -> Self {
+        fn with_model_week(
+            reset: Option<i64>,
+            all_models: Option<u8>,
+            fable_has_reset: bool,
+        ) -> Self {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let address = listener.local_addr().unwrap();
             let requests = Arc::new(Mutex::new(Vec::new()));
@@ -1606,9 +1610,12 @@ mod production_reader {
                         let date = |at| chrono::DateTime::from_timestamp(at, 0).unwrap().to_rfc3339();
                         let mut usage = json!({"five_hour":{"utilization": 5, "resets_at": date(reset - 82_800)},
                             "model_scoped":[
-                            {"display_name":"Fable","utilization":98,"resets_at":date(reset)},
+                            {"display_name":"Fable","utilization":98},
                             {"display_name":"Sonnet","utilization":52,"resets_at":date(reset + 600)}
                         ]});
+                        if fable_has_reset {
+                            usage["model_scoped"][0]["resets_at"] = json!(date(reset));
+                        }
                         if let Some(all_models) = all_models {
                             usage["seven_day"] = json!({
                                 "utilization": all_models, "resets_at": date(reset)
@@ -1689,7 +1696,7 @@ mod production_reader {
     fn configured_confirmation_reads_every_model_window_without_an_aggregate() {
         let e = env();
         let reset = now() + 86_400;
-        let server = Server::with_model_week(Some(reset), None);
+        let server = Server::with_model_week(Some(reset), None, true);
         credentials(&e.slot("spare"), false, false);
         isolated(&e, &server, |c| {
             let (p, label) = fresh::reread_as_configured(c, &n("spare"), Duration::from_secs(5));
@@ -1720,10 +1727,16 @@ mod production_reader {
 
     #[test]
     fn configured_confirmation_rejects_a_target_whose_model_week_reaches_the_threshold() {
+        for fable_has_reset in [true, false] {
+            assert_model_week_rejects_confirmation(fable_has_reset);
+        }
+    }
+
+    fn assert_model_week_rejects_confirmation(fable_has_reset: bool) {
         let e = env();
         let at = now();
         let reset = at + 86_400;
-        let server = Server::with_model_week(Some(reset), Some(89));
+        let server = Server::with_model_week(Some(reset), Some(89), fable_has_reset);
         credentials(&e.slot("spare"), false, false);
         isolated(&e, &server, |c| {
             c.settings.week_at = 98;

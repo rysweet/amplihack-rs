@@ -159,6 +159,19 @@ impl Account {
         }
     }
 
+    /// Account and organization binding for persisted model observations.
+    pub(crate) fn usage_key(&self) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        hash.update([u8::from(self.uuid.is_some())]);
+        hash.update(self.key());
+        if let (Some(_), Some(org)) = (&self.uuid, &self.org) {
+            hash.update([0]);
+            hash.update(org);
+        }
+        hash.finalize().into()
+    }
+
     /// A display block derived only from trusted identity.
     pub fn block(&self) -> serde_json::Value {
         let mut b = serde_json::Map::new();

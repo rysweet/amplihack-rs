@@ -394,7 +394,7 @@ fn reread_live(
     p.carried = false;
     p.passive = false;
     if let Some((old, _)) = &m.probed {
-        super::super::observe::model_evidence::reread(ctx, name, old, &mut p, m.measured_at, after);
+        super::super::observe::model_evidence::reread(ctx, name, old, &mut p, m, after);
     }
     Reread::Fresh(p)
 }

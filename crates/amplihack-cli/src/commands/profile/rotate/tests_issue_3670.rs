@@ -7,6 +7,7 @@ use super::super::decide::target_seen::tests_issue_2910_fixture::{
 use super::super::decide::{Decision, Probed, Reading, Reason};
 use super::super::measure::ProbeLabel;
 use super::super::settings::Settings;
+use super::super::tests::tests_fixture_identity;
 use super::super::tests_revalidate_cause::{ctx_with, probes_for};
 use super::super::tests_swap::private;
 use super::{Measurement, Snap, decide_measured};
@@ -140,10 +141,14 @@ fn ordinary_cycles_keep_the_model_time_and_accept_a_lower_current_observation() 
             (4, 40.0, vec![(90.0, reset)], Some((100.0, start + 2))),
             (5, 84.0, vec![(90.0, reset)], Some((90.0, start + 5))),
             (6, 40.0, vec![(98.0, reset)], Some((98.0, start + 6))),
-            (7, 85.0, vec![(100.0, reset)], Some((100.0, start + 7))),
+            (7, 40.0, vec![(99.0, reset)], Some((99.0, start + 7))),
+            (8, 85.0, vec![(100.0, reset)], Some((100.0, start + 8))),
             (60, 86.0, vec![], None),
         ] {
-            let probe = reading(start, session, 80.0, &models);
+            let mut probe = reading(start, session, 80.0, &models);
+            if offset == 7 {
+                probe.windows.week_models[0].resets_at = None;
+            }
             cycle(ctx, start + offset, probe, &table);
             SCENARIO.with(|s| {
                 let scene = s.borrow();
@@ -219,6 +224,104 @@ fn aggregate_confirmation_rejects_a_selected_target_at_the_model_threshold() {
             );
             assert_eq!(scene.rereads, ["spare"]);
         });
+    });
+}
+
+#[test]
+fn a_model_only_week_records_the_session_peak_and_keeps_it_until_reset() {
+    exercise(&[], |f, ctx, start| {
+        let reset = start + 3_600;
+        let model_only = |session, at| {
+            let mut report = UsageReport::empty(if session >= 100.0 {
+                UsageState::SessionExhausted
+            } else {
+                UsageState::Ok
+            });
+            report.session = Some(window("session", session, at + 3_600));
+            report.week_models = vec![window("Fable", 60.0, reset + 86_400)];
+            Probed::from_report(&report)
+        };
+        cycle(
+            ctx,
+            start,
+            reading(start, 5.0, 5.0, &[]),
+            &[("spare", model_only(75.0, start))],
+        );
+        let session_peak = |ctx: &Ctx, at| {
+            let ledger = ctx.rs.load_ledger().unwrap().unwrap();
+            let peaks = ledger.high_water.applicable("spare", Some(reset), None, at);
+            assert!(peaks.week.is_none());
+            peaks.session.unwrap().used
+        };
+        assert_eq!(session_peak(ctx, start), 75.0);
+        let live = reading(start, 100.0, 80.0, &[]);
+        assert_ne!(
+            cycle(
+                ctx,
+                start + 1,
+                live.clone(),
+                &[("spare", model_only(100.0, start))]
+            ),
+            CycleOutcome::Swapped
+        );
+        assert_eq!(session_peak(ctx, start + 1), 100.0);
+
+        assert_ne!(
+            cycle(ctx, start + 2, live, &[("spare", model_only(5.0, start))]),
+            CycleOutcome::Swapped
+        );
+        assert!(f.live_is("work"));
+        SCENARIO.with(|s| assert!(s.borrow().rereads.is_empty()));
+
+        let spare = model_only(5.0, reset);
+        SCENARIO.with(|s| s.borrow_mut().confirmation = Some(spare.clone()));
+        assert_eq!(
+            cycle(
+                ctx,
+                reset,
+                reading(reset, 100.0, 80.0, &[]),
+                &[("spare", spare)]
+            ),
+            CycleOutcome::Swapped
+        );
+        assert!(f.live_is("spare"));
+    });
+}
+
+#[test]
+fn replacing_a_login_does_not_inherit_its_persisted_model_limit() {
+    exercise(&[], |f, ctx, start| {
+        f.model_week("spare", 100.0);
+        let live = reading(start, 100.0, 80.0, &[]);
+        let spare = reading(start, 5.0, 60.0, &[]);
+        assert_ne!(
+            cycle(ctx, start, live.clone(), &[("spare", spare.clone())]),
+            CycleOutcome::Swapped
+        );
+
+        let name = ProfileName::parse("spare").unwrap();
+        crate::commands::profile::login_check::login_checked(
+            &f.e.store,
+            &name,
+            Some(&f.e.home),
+            || {
+                let slot = f.e.slot("spare");
+                private(
+                    &slot.with_file_name(".claude.json"),
+                    &json!({"oauthAccount": {"accountUuid": "u-replacement"}}).to_string(),
+                );
+                private(&slot, &tests_fixture_identity::body(&slot));
+                Ok(())
+            },
+        )
+        .unwrap();
+        SCENARIO.with(|s| s.borrow_mut().confirmation = Some(spare.clone()));
+        assert_eq!(
+            cycle(ctx, start + 1, live, &[("spare", spare)]),
+            CycleOutcome::Swapped
+        );
+        let account = tests_fixture_identity::read(&f.e.home.join(".claude")).unwrap();
+        assert_eq!(account.key(), "u-replacement");
     });
 }
 

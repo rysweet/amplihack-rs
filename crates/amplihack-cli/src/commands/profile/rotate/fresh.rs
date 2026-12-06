@@ -230,7 +230,7 @@ pub(super) fn settle_timed(
         }
         handled += 1;
         // Reuse #2820 acceptance only while recovery is still eligible.
-        let weeks = reread::model_weeks(ctx, &to, &probes[i].1, t);
+        let weeks = reread::model_weeks(ctx, &m, &to, &probes[i].1, t);
         if (attempts > 0 || mode == Reread::Never || ctx.reread.is_none())
             && (m.seen.live_blocked.is_none() || !weeks.allow_unread() || done.contains(&to))
         {
@@ -325,7 +325,7 @@ pub(super) fn settle_timed(
                         &to,
                         &probes[i].1,
                         p,
-                        m.measured_at,
+                        &m,
                         damped_at.is_some(),
                         &mut lines,
                     );
@@ -342,7 +342,7 @@ pub(super) fn settle_timed(
                         let why = match (older, label) {
                             (Some(n), _) => Why::Older(n),
                             (None, Some(l)) => {
-                                let step = reread::after_unknown(ctx, &to, &p, l, facts);
+                                let step = reread::after_unknown(ctx, &m, &to, &p, l, facts);
                                 if let Step::AcceptUnconfirmed(l) = step {
                                     unconfirmed = Some(reread::accept(&mut extra, to, l.into()));
                                     break;

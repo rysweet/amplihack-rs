@@ -22,6 +22,7 @@ use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::probe_limits::ProbeMode;
+use crate::commands::profile::usage_parse::UsageWindow;
 use crate::commands::profile::usage_source::SourceEnv;
 use std::time::Duration;
 
@@ -106,7 +107,7 @@ pub(super) fn fresh_probe(
     to: &ProfileName,
     old: &Probed,
     mut p: Probed,
-    measured_at: i64,
+    m: &Measurement,
     damped: bool,
     lines: &mut Vec<String>,
 ) -> Probed {
@@ -123,7 +124,7 @@ pub(super) fn fresh_probe(
     // Issue #1970: a re-read is made with passive readings off, so it is a
     // direct reading and never checked as a stale cached one.
     p.passive = false;
-    super::super::observe::model_evidence::reread(ctx, to, old, &mut p, measured_at, (ctx.now)());
+    super::super::observe::model_evidence::reread(ctx, to, old, &mut p, m, (ctx.now)());
     lines.push(fresh_msg::stale(to, &Shown::of(old), &Shown::of(&p)));
     if damped && !swap_back::room(&p.reading, &ctx.settings) {
         lines.push(fresh_msg::still_damped(to));
@@ -186,7 +187,7 @@ pub(super) fn passed(
         }
         let mut lines = std::mem::take(&mut m.fresh_lines);
         let (p, label) = read(ctx, &to, left);
-        let p = fresh_probe(ctx, &to, &probes[i].1, p, m.measured_at, false, &mut lines);
+        let p = fresh_probe(ctx, &to, &probes[i].1, p, &m, false, &mut lines);
         let mut extra = m.seen.extra.clone();
         if p == Probed::failed() {
             // Unknown, as a probe that said nothing in the measurement is.
@@ -286,31 +287,27 @@ pub(super) fn probe_full(ctx: &Ctx, p: &Probed) -> bool {
     p.windows.model_week_reached(ctx.settings.week_at)
 }
 
-/// The per-model weeks of `to`, from its probe `p` and its stored reading
-/// (`auto_switch::fresh_reading`), read once. A retained model limit cannot
-/// be bypassed by #2820 recovery, and a failed measurement loses its
-/// windows, so the account's usage store is consulted as well. Model
-/// observations keep their own reset and age, apart from session reads. The
-/// stored reading keeps only model weeks whose reset is still to come, so any
-/// it returns is of the current week. A reading stored before per-model weeks
-/// were recorded has none, and the target's model weeks are then unknown.
-pub(super) fn model_weeks(ctx: &Ctx, to: &ProfileName, p: &Probed, now: i64) -> ModelWeeks {
+/// The per-model weeks from the probe and the cycle's verified stored reading.
+/// Recovery after a failed probe (#2820) uses the stored windows because the
+/// probe has none. An applicable stored week must still be open.
+pub(super) fn model_weeks(
+    ctx: &Ctx,
+    m: &Measurement,
+    to: &ProfileName,
+    p: &Probed,
+    now: i64,
+) -> ModelWeeks {
     let threshold = f64::from(ctx.settings.week_at);
-    let stored = crate::commands::profile::auto_switch::fresh_reading(
-        ctx.store.root(),
-        to.as_str(),
-        i64::MAX,
-        now,
-    )
-    .map(|r| r.week_models)
-    .unwrap_or_default();
-    let probe_current =
-        p.windows.week_models.iter().any(|w| {
-            w.resets_at.is_some_and(|r| r > now) && w.observed_at.is_none_or(|at| at <= now)
-        });
+    let current = |w: &UsageWindow| {
+        w.resets_at.is_some_and(|r| r > now) && w.observed_at.is_none_or(|at| at <= now)
+    };
+    let stored = m.seen.stored_models(to);
     ModelWeeks {
-        known: probe_current || !stored.is_empty(),
-        full: probe_full(ctx, p) || stored.iter().any(|m| m.used_percentage >= threshold),
+        known: p.windows.week_models.iter().chain(stored).any(current),
+        full: probe_full(ctx, p)
+            || stored
+                .iter()
+                .any(|m| current(m) && m.used_percentage >= threshold),
     }
 }
 
@@ -320,12 +317,13 @@ pub(super) fn model_weeks(ctx: &Ctx, to: &ProfileName, p: &Probed, now: i64) -> 
 /// windows, so the stored reading decides.
 pub(super) fn after_unknown(
     ctx: &Ctx,
+    m: &Measurement,
     to: &ProfileName,
     p: &Probed,
     label: ProbeLabel,
     facts: Facts,
 ) -> Step {
-    let known = model_weeks(ctx, to, p, (ctx.now)()).known;
+    let known = model_weeks(ctx, m, to, p, (ctx.now)()).known;
     target_confirm::after_unknown(
         label,
         &Facts {

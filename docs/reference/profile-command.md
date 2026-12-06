@@ -3667,8 +3667,10 @@ Then, under the lock, for each row:
   `account`), not necessarily the profile with that name.
 - `session` becomes `five_hour` and `week_all` becomes `seven_day`.
   Each model week is stored with its label, percentage, reset and observation
-  time. New observations replace the previous observation of the same model;
-  an omitted model keeps its unexpired observation and its original age.
+  time. When the login identity is available, it is recorded as a digest of
+  the account and organization. The rotator carries forward only model
+  windows that match the measured login. An omitted model keeps its
+  unexpired observation and its original age.
   Status-line `rate_limits.model_scoped` entries also update model weeks,
   using `display_name`, `used_percentage` and `resets_at`, rather than the
   request response's `utilization` field. Missing model data clears nothing.
@@ -7022,8 +7024,10 @@ the login it was for.
 #### Model-week storage upgrade limitation
 
 Per-model observations add a nonempty `week_models` field to account readings
-in `.auto-switch.d/usage.json`. Older binaries use `deny_unknown_fields` and reject
-this file. Their usage loader substitutes empty readings on that error; their
+in `.auto-switch.d/usage.json`. Account-bound model windows add an optional
+`login` digest inside that field. Each addition can cause older binaries to
+reject the file because they reject unknown fields. Their usage loader
+substitutes empty readings on that error. Their
 next status-line observation, direct usage observation or limit-failure write
 can overwrite the file and erase readings for every account. This differs
 from a strict rotate-ledger error that stops rotation without writing.

@@ -55,6 +55,7 @@ fn timed_out() -> Probe {
         retry_until_ms: None,
         spend: crate::commands::profile::usage_source::Spend::Unknown,
         extra_shape: None,
+        model_login: None,
     }
 }
 
@@ -68,6 +69,7 @@ fn errored() -> Probe {
         retry_until_ms: None,
         spend: crate::commands::profile::usage_source::Spend::Unknown,
         extra_shape: None,
+        model_login: None,
     }
 }
 
@@ -85,6 +87,7 @@ fn failed_with(reason: ErrorReason) -> Probe {
         retry_until_ms: None,
         spend: crate::commands::profile::usage_source::Spend::Unknown,
         extra_shape: None,
+        model_login: None,
     }
 }
 
@@ -524,6 +527,7 @@ fn direct_probe(session: f64, week: f64) -> Probe {
         retry_until_ms: None,
         spend: crate::commands::profile::usage_source::Spend::NotApplicable,
         extra_shape: None,
+        model_login: None,
     }
 }
 

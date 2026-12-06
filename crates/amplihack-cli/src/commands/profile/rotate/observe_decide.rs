@@ -67,7 +67,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         .map(|name| (name, &mut probe))
         .into_iter()
         .chain(probes.iter_mut().map(|(name, p)| (&*name, p)));
-    super::model_evidence::apply(
+    let stored_models = super::model_evidence::apply(
         ctx,
         snap,
         model_probes,
@@ -279,6 +279,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         (_, tag) => tag,
     };
     let mut seen = target_seen::build(snap, extra.clone(), &probes, &blocks, s.target_week_max, t);
+    seen.stored_models = stored_models;
     seen.extra.full.retain(|n, _| full.contains(n));
     // Issue #3538: the plan logins at or above `--session-at` that a move
     // onto credits, or a stay on them, passed over, for their lines.

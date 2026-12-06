@@ -103,7 +103,7 @@ pub fn update(
             };
             let later = fresh::read_at(p, measured_at).is_some_and(|r| r > at);
             // Issue #3181: a reading below the highest one in its window is stale.
-            let stale = l.high_water.below_aggregate(name.as_str(), p, now);
+            let stale = l.high_water.below(name.as_str(), p, now);
             if later && room(&p.reading, s) && !stale {
                 l.swapped_away.remove(name.as_str());
                 lines.push(fresh_msg::lifted(name));

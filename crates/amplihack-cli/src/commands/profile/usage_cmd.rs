@@ -159,6 +159,8 @@ pub(super) struct Probe {
     /// Issue #1856: the redacted `extra_usage` shape of a credits-on direct
     /// row, for the `--raw` note only. Never serialised.
     pub(super) extra_shape: Option<ExtraUsageShape>,
+    /// The identity observed around the model usage read, for persistence.
+    pub(super) model_login: Option<[u8; 32]>,
 }
 
 impl Probe {
@@ -172,6 +174,7 @@ impl Probe {
             retry_until_ms: None,
             spend: Spend::Unknown,
             extra_shape: None,
+            model_login: None,
         }
     }
 
@@ -187,6 +190,7 @@ impl Probe {
             retry_until_ms: None,
             spend: Spend::NotApplicable,
             extra_shape: None,
+            model_login: None,
         }
     }
 
@@ -266,6 +270,8 @@ pub(super) struct Row {
     /// Issue #1856: the redacted `extra_usage` shape of a credits-on direct
     /// row, for the `--raw` note only.
     pub(super) extra_shape: Option<ExtraUsageShape>,
+    /// The probe's model identity, retained until the batch is recorded.
+    pub(super) model_login: Option<[u8; 32]>,
 }
 
 impl Row {
@@ -1092,6 +1098,7 @@ impl ApiKeys {
                     cached: None,
                     spend: Spend::NotApplicable,
                     extra_shape: None,
+                    model_login: None,
                 }
             })
             .collect()
@@ -1141,6 +1148,7 @@ fn build_rows(
                 cached: None,
                 spend: p.spend,
                 extra_shape: p.extra_shape,
+                model_login: p.model_login,
             }
         })
         .collect()
@@ -1376,6 +1384,17 @@ impl RowReader {
             .then(|| default_live::detect(&self.store, self.home.as_deref()).0)
             .flatten()
             .filter(|l| &l.name == name);
+        #[cfg(unix)]
+        let identity = || {
+            let dir = if live {
+                self.home.as_deref()?
+            } else {
+                &plan.creds_dir
+            };
+            super::rotate::identify::Account::of_dir(dir).map(|a| a.usage_key())
+        };
+        #[cfg(unix)]
+        let login = identity();
         let p = self.finish(usage_source::read_from(
             &self.env,
             &plan,
@@ -1384,6 +1403,14 @@ impl RowReader {
             self.now,
             claude,
         ));
+        #[cfg(unix)]
+        let p = {
+            let mut p = p;
+            if !p.report.week_models.is_empty() && p.source != Some(Source::Passive) {
+                p.model_login = login.filter(|&before| identity() == Some(before));
+            }
+            p
+        };
         // Issue #3486: when the read ended, not when the cycle began; a read
         // can finish in a later cycle.
         let read_at = now_secs();
@@ -1399,7 +1426,11 @@ impl RowReader {
             && let Some(report) = recorded_report(&p.report, p.error, p.direct_failure)
         {
             let o = observation(name.as_str(), &account, &report);
-            persist(&self.store, [(&o, taken(p.source, read_at))], false);
+            persist(
+                &self.store,
+                [(&o, taken(p.source, read_at, p.model_login))],
+                false,
+            );
         }
         p
     }
@@ -1687,6 +1718,7 @@ pub(super) fn probe_with_sandbox(
         retry_until_ms: None,
         spend,
         extra_shape: None,
+        model_login: None,
     };
     let timed_out = UsageReport::empty(UsageState::Timeout);
     // A cancel is a daemon stopping: its rows are discarded anyway.
@@ -1832,6 +1864,7 @@ fn text_probe(a: Attempt, now: i64, keep_raw: bool) -> Probe {
         retry_until_ms: None,
         spend: Spend::Unknown,
         extra_shape: None,
+        model_login: None,
     };
     p.spend = Spend::of_text(&p);
     p
@@ -2805,7 +2838,7 @@ pub(super) fn observations_at(rows: &[Row], at: i64) -> Vec<(Observation, Taken)
         .filter_map(|r| {
             let report = recorded_report(&r.report, r.error, r.direct_failure)?;
             let o = observation(&r.profile, &r.account, &report);
-            Some((o, taken(r.source, at)))
+            Some((o, taken(r.source, at, r.model_login)))
         })
         .collect()
 }
@@ -2859,10 +2892,11 @@ pub(super) fn auth_failed(
 /// Issue #3486: a reading from the usage endpoint is stored as `direct`;
 /// one through `claude` stays a status-line reading. Only a reading with no
 /// error is passed to the recorder.
-fn taken(source: Option<Source>, at: i64) -> Taken {
+fn taken(source: Option<Source>, at: i64, login: Option<[u8; 32]>) -> Taken {
     Taken {
         direct: source == Some(Source::Direct),
         at: Some(at),
+        login,
     }
 }
 
