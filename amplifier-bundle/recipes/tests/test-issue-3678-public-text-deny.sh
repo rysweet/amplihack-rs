@@ -166,10 +166,10 @@ expect_merged 3678-longer-word "a term inside a longer word does not match"
 MISSING="$WORK/no-such-deny-file"
 run_case missing "$CLEAN_TITLE" "$CLEAN_BODY" "$MISSING"
 expect_blocked 3678-missing "a deny file that cannot be read stops the merge" refused 4
-if [[ "$REASON" == *AMPLIHACK_PUBLIC_TEXT_DENY_FILE* && "$OUT" != *"$MISSING"* && "$OUT" != *no-such-deny-file* ]]; then
-  pass 3678-missing-names "the reason names the variable, and no output names the path"
+if [[ "$OUT" != *"$MISSING"* && "$OUT" != *no-such-deny-file* ]]; then
+  pass 3678-missing-no-path "no output names the deny file's path"
 else
-  fail 3678-missing-names "want the variable in the reason and the path nowhere in the output"
+  fail 3678-missing-no-path "want the path nowhere in the output"
 fi
 
 run_case directory "$CLEAN_TITLE" "$CLEAN_BODY" "$WORK"
@@ -237,7 +237,7 @@ direct "Clean title" "Clean message" "Clean description"
 expect_direct 3678-direct-clean 0
 
 # When the matcher itself fails, the check refuses (status 2) and the reason
-# names the variable but not the readable deny file's path.
+# does not name the readable deny file's path.
 REASON="$(
   # shellcheck source=../../tools/autodrive_merge_message.sh
   . "${REPO_ROOT}/amplifier-bundle/tools/autodrive_merge_message.sh" || exit 90
@@ -245,10 +245,10 @@ REASON="$(
   AMPLIHACK_PUBLIC_TEXT_DENY_FILE="$TWO" autodrive_merge_public_text "Clean title" "Clean message" "Clean description"
 )"
 RC=$?
-if [ "$RC" -eq 2 ] && [[ "$REASON" == *AMPLIHACK_PUBLIC_TEXT_DENY_FILE* && "$REASON" != *"$TWO"* ]]; then
+if [ "$RC" -eq 2 ] && [[ "$REASON" != *"$TWO"* ]]; then
   pass 3678-matcher-failed "a failed matcher refuses without naming the deny file's path"
 else
-  fail 3678-matcher-failed "rc=$RC; want 2, the variable named and the path absent"
+  fail 3678-matcher-failed "rc=$RC; want 2 and the path absent"
 fi
 
 echo

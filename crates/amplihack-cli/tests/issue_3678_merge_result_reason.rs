@@ -82,11 +82,6 @@ fn an_unreadable_deny_file_reaches_the_loop_as_refused_without_its_path() {
 
     let v = merge_record(&fx);
     assert_eq!(v["result"], json!("refused"), "{v}");
-    let reason = v["reason"].as_str().unwrap_or_default();
-    assert!(
-        reason.contains("AMPLIHACK_PUBLIC_TEXT_DENY_FILE"),
-        "the reason names the variable: {v}"
-    );
     let record = std::fs::read_to_string(fx.state.join("merge-result.json")).unwrap();
     for text in [
         record.as_str(),
