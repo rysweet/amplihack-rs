@@ -90,7 +90,7 @@ a literal `Path::new("/proc")` to a function that already takes a root:
 | `profile/rotate/autostart.rs` (`Deps { proc_root }`) | the rotator pid |
 | `profile/rotate/change_log.rs` (`caller`) | the parent pid's `cmdline` |
 | `profile/rotate/ledger.rs` (`foreign_rotator_at`) | the rotator pid named in the pid file |
-| `profile/rotate/mod.rs` (`foreign_note_for`) | the same, for the foreign-rotator note |
+| `profile/rotate/mod.rs` (`hold_note_for`) | the rotator pid named in the pid file, for the switch-hold note |
 | `sessions/live.rs` (`claude_config_dirs`) | `environ` of each pid, for live Claude sessions |
 | `sessions/live.rs` (`process_dirs` error path) | nothing; the error names the root that was read |
 
