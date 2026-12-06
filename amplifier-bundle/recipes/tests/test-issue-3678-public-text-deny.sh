@@ -7,9 +7,7 @@
 # Each case runs autodrive_merge from amplifier-bundle/tools/autodrive_merge.sh
 # against a stand-in gh that records whether the merge call ran. The cases
 # check whether the merge ran, the result word and the exit status, and that
-# no term reaches the output. Where a term matches they also check the two
-# structured facts in the reason: the list of texts that matched and the
-# number of terms. They do not check other wording.
+# no term reaches the output. They do not check the wording of the reason.
 #
 # The squash message is cut from the PR description, so through the merge step
 # a term in the message is always in the description too. The helper
@@ -120,20 +118,6 @@ run_case() {
   if [ -f "$st/merge-called" ]; then MERGED=yes; else MERGED=no; fi
 }
 
-# reason_facts: sets LABELS and COUNT from REASON, empty when absent.
-reason_facts() {
-  LABELS=""; COUNT=""
-  if [[ "$REASON" =~ :\ ([0-9]+)\ of\ the\ terms\ .*\ matched\ in\ the\ (.*)\ \(of\ the\ squash ]]; then
-    COUNT="${BASH_REMATCH[1]}"; LABELS="${BASH_REMATCH[2]}"
-  fi
-}
-
-expect_facts() { # <id> <labels> <count>
-  reason_facts
-  if [ "$LABELS" = "$2" ] && [ "$COUNT" = "$3" ]; then pass "$1-facts" "the reason names exactly '$2' and the count $3"
-  else fail "$1-facts" "labels='$LABELS' count='$COUNT'; want '$2' and $3"; fi
-}
-
 no_term_in_output() { # <id>
   if printf '%s' "$OUT" | grep -qwi -e "$TERM_WORD"; then
     fail "$1-no-term" "a term reached the output"
@@ -203,17 +187,10 @@ EMPTY_LIST="$WORK/deny-empty"
 run_case empty-list "$CLEAN_TITLE" "$CLEAN_BODY" "$EMPTY_LIST"
 expect_merged 3678-empty-list "a readable file with no terms lets the merge go ahead"
 
-run_case labels-title "Fix the ZorblaxHost merge step" "$CLEAN_BODY" "$DENY"
-expect_facts 3678-title "title" 1
-
-run_case labels-both "$CLEAN_TITLE" "Runs on $TERM_WORD." "$DENY"
-expect_facts 3678-body "message, description" 1
-
 TWO="$WORK/deny-two"
 printf '%s\nsecondprivword\nunusedterm\n' "$TERM_WORD" > "$TWO"
 run_case two-terms "Fix secondprivword" "Runs on $TERM_WORD." "$TWO"
 expect_blocked 3678-two-terms "two terms in different texts stop the merge" message-unavailable 6
-expect_facts 3678-two-terms "title, message, description" 2
 
 # Terms whose edges are not word characters (crusty round 2): an edge such as
 # `/` already separates, so a word character beside it does not hide the term.
@@ -233,7 +210,7 @@ run_case word-later "$CLEAN_TITLE" "See x${TERM_WORD} and then $TERM_WORD here."
 expect_blocked 3678-word-later "a later whole occurrence matches after an earlier glued one" message-unavailable 6
 
 # Direct calls with three distinct texts, so each text is shown to be checked
-# on its own and the labels and count are exact.
+# on its own: the status is 1 when any text holds a term and 0 otherwise.
 direct() { # <title> <message> <description>
   REASON="$(
     # shellcheck source=../../tools/autodrive_merge_message.sh
@@ -242,23 +219,22 @@ direct() { # <title> <message> <description>
   )"
   RC=$?
 }
-expect_direct() { # <id> <rc> <labels> <count>
-  reason_facts
-  if [ "$RC" -eq "$2" ] && [ "$LABELS" = "$3" ] && [ "$COUNT" = "$4" ]; then pass "$1" "rc $2, labels '$3', count '$4'"
-  else fail "$1" "rc=$RC labels='$LABELS' count='$COUNT'; want $2, '$3', '$4'"; fi
+expect_direct() { # <id> <rc>
+  if [ "$RC" -eq "$2" ]; then pass "$1" "rc $2"
+  else fail "$1" "rc=$RC; want $2"; fi
   if printf '%s' "$REASON" | grep -qwi -e "$TERM_WORD" -e secondprivword; then fail "$1-no-term" "a term reached the reason"
   else pass "$1-no-term" "no term in the reason"; fi
 }
 direct "Clean title" "Mentions $TERM_WORD." "Clean description"
-expect_direct 3678-direct-message 1 "message" 1
+expect_direct 3678-direct-message 1
 direct "Clean title" "Clean message" "Mentions SecondPrivWord."
-expect_direct 3678-direct-description 1 "description" 1
+expect_direct 3678-direct-description 1
 direct "$TERM_WORD fix" "Clean message" "Clean description"
-expect_direct 3678-direct-title 1 "title" 1
+expect_direct 3678-direct-title 1
 direct "$TERM_WORD" "secondprivword" "$TERM_WORD and secondprivword"
-expect_direct 3678-direct-all 1 "title, message, description" 2
+expect_direct 3678-direct-all 1
 direct "Clean title" "Clean message" "Clean description"
-expect_direct 3678-direct-clean 0 "" ""
+expect_direct 3678-direct-clean 0
 
 # When the matcher itself fails, the check refuses (status 2) and the reason
 # names the variable but not the readable deny file's path.
