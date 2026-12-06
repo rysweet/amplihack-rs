@@ -294,18 +294,26 @@ pub(super) fn merge_model_observations(
     let incoming = std::mem::take(&mut new.week_models);
     let mut merged = newest(old, new);
     merged.week_models = old.map_or_else(Vec::new, |old| old.week_models.clone());
-    merged
-        .week_models
-        .retain(|w| w.resets_at.is_some_and(|r| r > now));
+    // A stale read keeps the stored list as it is. A current read lets
+    // windows whose reset has passed go.
+    if !stale {
+        merged
+            .week_models
+            .retain(|w| w.resets_at.is_some_and(|r| r > now));
+    }
     let mut changed = false;
     for mut model in incoming {
         let previous = merged
             .week_models
             .iter_mut()
             .find(|m| m.label == model.label);
+        // An expired window no longer bounds a reading. A window stored before
+        // logins were recorded is taken as this login's evidence; the rotator
+        // reads only windows with a matching login.
         let bound = previous
             .as_ref()
-            .filter(|m| m.login == model.login)
+            .filter(|m| m.resets_at.is_some_and(|r| r > now))
+            .filter(|m| m.login.is_none() || m.login == model.login)
             .map(|m| (m.used_percentage, m.resets_at, m.observed_at));
         let Some((Some(reset), at)) = update_model_week(
             bound,
@@ -325,9 +333,6 @@ pub(super) fn merge_model_observations(
         }
         changed = true;
     }
-    merged
-        .week_models
-        .retain(|w| w.resets_at.is_some_and(|r| r > now));
     (merged, changed)
 }
 
