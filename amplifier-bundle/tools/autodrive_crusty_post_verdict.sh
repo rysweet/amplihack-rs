@@ -80,12 +80,14 @@ if ! jq -jr --arg first "$first_line" '
                "RECIPE_VAR_no_merge", "NO_MERGE", "AUTODRIVE_GUIDANCE_UNKNOWN")) and
     (.value | IN("true", "false"));
   # Step 03 exports its public verdict, source, and count as flattened fields.
-  # Exclude those names so their values still match in credential variables.
-  [env | del(.RECIPE_VAR_crusty_review, .SHLVL,
-             .RECIPE_VAR_crusty_verdict__crusty_verdict,
-             .RECIPE_VAR_crusty_verdict__verdict_source,
-             .RECIPE_VAR_crusty_verdict__concern_count) | to_entries[] |
-    select(public_workflow_flag | not) | .value | one_line | select(length > 0)] as $env_values |
+  # Skip those entries by key so their values still match in credential variables.
+  def public_verdict_metadata:
+    (.key | split("__")) as $parts |
+    (($parts | length) == 2) and ($parts[0] == "RECIPE_VAR_crusty_verdict") and
+    ($parts[1] | IN("crusty_verdict", "verdict_source", "concern_count"));
+  [env | del(.RECIPE_VAR_crusty_review, .SHLVL) | to_entries[] |
+    select((public_workflow_flag or public_verdict_metadata) | not) |
+    .value | one_line | select(length > 0)] as $env_values |
   (if .concerns == null then [] else .concerns end) as $concerns |
   if ($concerns | type) != "array" or
      (all($concerns[]; type == "object" and (.id | type == "string" and length > 0) and
