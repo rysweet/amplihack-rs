@@ -80,9 +80,11 @@ if ! jq -jr --arg first "$first_line" '
     contains_env($env_values);
   def withheld: ("withheld\n" | stderr | empty), .;
   def public_workflow_flag:
-    (.key | IN("RECIPE_VAR_autodrive_dry_run", "AUTODRIVE_DRY_RUN",
-               "RECIPE_VAR_no_merge", "NO_MERGE", "AUTODRIVE_GUIDANCE_UNKNOWN")) and
-    (.value | IN("true", "false"));
+    ((.key | IN("RECIPE_VAR_autodrive_dry_run", "AUTODRIVE_DRY_RUN",
+                "RECIPE_VAR_no_merge", "NO_MERGE", "AUTODRIVE_GUIDANCE_UNKNOWN")) and
+     (.value | IN("true", "false"))) or
+    (.key == "AUTODRIVE_GOAL_CONTRACT" and .value == "1") or
+    (.key == "GIT_TERMINAL_PROMPT" and .value == "0");
   # Ignore the flattened metadata keys without using their values. The same
   # values can still match independently in credential variables.
   def public_verdict_metadata:
