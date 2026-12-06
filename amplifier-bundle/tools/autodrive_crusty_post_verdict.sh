@@ -61,43 +61,31 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 body="$(mktemp "$scratch/body.XXXXXX" 2>/dev/null)" || fail 'could not create the comment body file'
-# Both write paths use the same body. Screen the ID and summary independently
-# so a safe ID still identifies a withheld summary.
+# Both write paths use the same body.
+#
+# Deciding what is sensitive is step-02's job: its output contract forbids
+# credentials, environment values, authentication output and home-directory
+# paths in a concern ID or summary, because this step posts them as written.
+# This step applies one mechanical rule as a backstop and nothing more: an ID
+# or summary containing a GitHub token (classic gh[pousr]_ or fine-grained
+# github_pat_) is withheld. Those are the credentials the reviewer and this
+# step hold, and the shape is fixed, so ordinary prose never matches. Text in
+# any other shape, including a short or unprefixed secret, is not screened
+# here. The ID and summary are screened separately so a safe ID still names a
+# withheld summary.
 if ! jq -jr --arg first "$first_line" '
   def one_line: gsub("\r\n|[\r\n]"; " ");
-  def contains_env($env_values):
-    . as $text | any($env_values[]; . as $value | $text | contains($value));
-  def sensitive($env_values):
-    test([
-      "/(?:home|Users)/|/root(?:/|\\b)|~[A-Za-z0-9_.-]*/|[A-Za-z]:[/\\\\]Users[/\\\\]",
-      "gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|(?:AKIA|ASIA)[0-9A-Z]{16}",
-      "\\b(?:sk-[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+)",
-      "-----BEGIN [A-Z ]*PRIVATE KEY-----|https?://[^/@[:space:]]+@",
-      "\\b(?:[A-Z0-9]+_)*(?:authorization|bearer|password|token|secret|api[ _-]?key|credential)(?:_[A-Z0-9]+)*\\s*(?::|=(?!=))",
-      "\\b(?:bearer|gh auth|logged in to|authentication output)\\s+",
-      "\\b(?:active account|git operations protocol|token scopes)\\s*:"
-    ] | join("|"); "i") or
-    contains_env($env_values);
+  def github_token: test("gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22}");
   def withheld: ("withheld\n" | stderr | empty), .;
-  # Screen only values of credential-named variables, and only values long
-  # enough to identify a secret. Ordinary settings such as 0, C, cat or a
-  # branch name must not withhold a summary. Paths and token-shaped text are
-  # still caught by the patterns above whatever variable they came from.
-  [env | to_entries[] |
-    select(.key | test("TOKEN|SECRET|PASSWORD|PASSWD|KEY|CREDENTIAL|COOKIE|AUTH(?!OR)"; "i")) |
-    .value | one_line | select(length >= 8)] as $env_values |
   (if .concerns == null then [] else .concerns end) as $concerns |
   if ($concerns | type) != "array" or
      (all($concerns[]; type == "object" and (.id | type == "string" and length > 0) and
        (.summary | type == "string" and length > 0)) | not)
   then error("malformed concerns")
   else $first + "\n\n", ($concerns[] |
-    (.id | one_line | if (test("\\S") and (sensitive($env_values) | not))
+    (.id | one_line | if test("\\S") and (github_token | not)
       then . else "[Concern ID withheld]" | withheld end) as $id |
-    (.summary | one_line | if
-      sensitive($env_values) or
-      ($id != "[Concern ID withheld]" and (($id + ": " + .) | contains_env($env_values))) or
-      (test("\\S") | not)
+    (.summary | one_line | if github_token or (test("\\S") | not)
       then "[Concern details withheld]" | withheld
       elif startswith("Crusty verdict:") then "> " + . else . end) as $summary |
     # Four spaces after the blank line keep every concern literal in GFM.

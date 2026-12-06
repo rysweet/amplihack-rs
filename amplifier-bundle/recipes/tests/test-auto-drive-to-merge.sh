@@ -271,21 +271,14 @@ GH
     [ ! -s err ]
   done
 
-  # A credential variable is screened only when its value is at least eight
-  # characters, so a short value that happens to appear in a summary is kept.
-  for credential in false true; do
-    run_post "short-credential-matches-flag-$credential" true "$head40" 'user read primary' \
+  # The step does not compare summaries with environment values, whatever the
+  # variable is called: that judgement belongs to the review agent (step-02).
+  for credential in false true no-merge=true; do
+    run_post "credential-env-not-screened-$credential" true "$head40" 'user read primary' \
       "${flag_env[@]}" SYNTHETIC_PASSWORD="$credential"
     diff -u expected-body primary
     [ ! -s err ]
   done
-  printf 'Crusty verdict: CLEAN at %s\n\n    flag-handling: [Concern details withheld]\n' "$head40" > expected-body
-  warning='WARNING: Crusty verdict post: one or more concern IDs or summaries were withheld.'
-  printf '%s\n' "$warning" > expected-err
-  run_post credential-matches-flag true "$head40" 'user read primary' \
-    "${flag_env[@]}" SYNTHETIC_PASSWORD=no-merge=true
-  diff -u expected-body primary
-  cmp expected-err err
 
   # Run the actual Bash step in isolation so the launcher provides its own
   # depth settings. The preceding agent steps are represented by their outputs.
@@ -321,24 +314,20 @@ GH
   }
   depth_concern='step-03c-loses-verdict-details: Step 03c drops the details.'
   session_concern='step-01-and-02-lose-context: Steps 01 and 02 drop the context.'
-  withheld_concern='[Concern ID withheld]: [Concern details withheld]'
   printf 'Crusty verdict: BLOCKING at %s\n\n    %s\n    %s\n' \
     "$head40" "$depth_concern" "$session_concern" > expected-body
   run_post_recipe
   diff -u expected-body primary
 
-  # Short credential values and non-credential settings never withhold.
-  run_post_recipe SYNTHETIC_PASSWORD=3
-  diff -u expected-body primary
+  # Environment values never withhold a concern.
+  for setting in SYNTHETIC_PASSWORD=3 SYNTHETIC_TOKEN=loses-verdict; do
+    run_post_recipe "$setting"
+    diff -u expected-body primary
+  done
   run_post non-credential-depth true "$head40" 'user read primary' RECIPE_VAR_crusty_review="$depth_review" \
     'RECIPE_VAR_crusty_verdict={"crusty_verdict":"CONCERNS"}' AMPLIHACK_MAX_DEPTH=03c
   diff -u expected-body primary
   [ ! -s err ]
-
-  printf 'Crusty verdict: BLOCKING at %s\n\n    %s\n    %s\n' \
-    "$head40" '[Concern ID withheld]: Step 03c drops the details.' "$session_concern" > expected-body
-  run_post_recipe SYNTHETIC_TOKEN=loses-verdict
-  diff -u expected-body primary
 
   round_review="$(jq -c '.crusty_verdict = "CONCERNS" | .concerns = [
     {id:"pr-42-missing-evidence",summary:"PR #42 is missing the test evidence."},
@@ -352,21 +341,12 @@ GH
   diff -u expected-body primary
   [ ! -s err ]
 
-  # Seven characters is below the floor; the eight-character label is screened.
-  for setting in SYNTHETIC_PASSWORD=42 SYNTHETIC_PASSWORD=turn-02 \
-      PR_NUMBER="$round_label" AUTODRIVE_ROUND_LABEL=42 RECIPE_VAR_branch=turn-022-missing \
-      GIT_AUTHOR_NAME=turn-022-missing; do
+  for setting in SYNTHETIC_PASSWORD=42 SYNTHETIC_PASSWORD="$round_label" API_KEY="$round_label" \
+      AUTH_HEADER="$round_label" PR_NUMBER="$round_label" AUTODRIVE_ROUND_LABEL=42 \
+      RECIPE_VAR_branch=turn-022-missing GIT_AUTHOR_NAME=turn-022-missing; do
     run_post "unscreened-$setting" true "$head40" 'user read primary' "${round_env[@]}" "$setting"
     diff -u expected-body primary
     [ ! -s err ]
-  done
-
-  printf 'Crusty verdict: BLOCKING at %s\n\n    %s\n    %s\n' "$head40" "$pr_concern" "$withheld_concern" > expected-body
-  for setting in SYNTHETIC_PASSWORD="$round_label" API_KEY="$round_label" AUTH_HEADER="$round_label"; do
-    run_post "credential-matches-round-label-$setting" true "$head40" 'user read primary' \
-      "${round_env[@]}" "$setting"
-    diff -u expected-body primary
-    cmp expected-err err
   done
 
   count_review="$(jq -c '.crusty_verdict = "CONCERNS" | .concerns = [
@@ -503,60 +483,37 @@ GH
   RECIPE_VAR_crusty_verdict_posted="$(cat out)" RECIPE_VAR_autodrive_dry_run=false bash -c "$record_command" >/dev/null
   grep -Fxq "CLEAN $head40" crusty-verdict-posted.txt
 
-  sensitive="$(jq -c '.concerns = [
-    {id:"/home/local-user/private",summary:"Local path in the concern ID."},
-    {id:"mac-path",summary:"Wrote to /Users/local-user/private."},
-    {id:"windows-path",summary:"Wrote to C:\\Users\\local-user\\private."},
-    {id:"relative-home-path",summary:"Wrote to ~/.config/private."},
-    {id:"github-token",summary:"Returned ghp_abcdefghijklmnopqrstuvwxyz0123456789."},
-    {id:"env-assignment",summary:"APP_SETTING=violet"},
-    {id:"credential-assignment",summary:"APP_SECRET=private-from-another-machine"},
-    {id:"env-value",summary:"The value is a-private-setting."},
-    {id:"public-value",summary:"The value is a-public-setting."},
-    {id:"short-credential",summary:"Returned qZ7."},
-    {id:"auth-output",summary:"Logged in to github.com account synthetic-account."},
-    {id:"short-value",summary:"The response body contains violet."},
-    {id:"single-character-value",summary:"The response marker is Q."},
-    {id:"violet-mode",summary:"The setting needs validation."},
-    {id:"status",summary:"ready"},
-    {id:"wrong-exit-code",summary:"The command succeeds with exit_code=1."},
-    {id:"flag-handling",summary:"The command ignores OPTION_MODE=compact."},
+  # The one rule: an ID or summary holding a GitHub token is withheld. The
+  # assertions check that the token is absent and every concern keeps its own
+  # line, not the placeholder wording. Other text is posted as written.
+  classic="ghp_$(printf 'a%.0s' {1..36})"
+  fine="github_pat_$(printf 'B%.0s' {1..22})_rest"
+  sensitive="$(jq -c --arg classic "$classic" --arg fine "$fine" '.concerns = [
+    {id:("leak-" + $classic),summary:"The concern ID holds the token."},
+    {id:"classic-token",summary:("Returned " + $classic + ".")},
+    {id:"fine-grained-token",summary:("Returned " + $fine + ".")},
+    {id:"short-prefix",summary:"Returned ghp_short."},
+    {id:"home-path",summary:"Wrote to /home/local-user/private."},
+    {id:"assignment",summary:"The command ignores OPTION_MODE=compact."},
     {id:"safe",summary:"Keep this concern."}
   ]' <<< "$RECIPE_VAR_crusty_review")"
-  printf '%s\n\n' "$first" > expected-body
-  printf '    %s\n' \
-    '[Concern ID withheld]: Local path in the concern ID.' \
-    'mac-path: [Concern details withheld]' \
-    'windows-path: [Concern details withheld]' \
-    'relative-home-path: [Concern details withheld]' \
-    'github-token: [Concern details withheld]' \
-    'env-assignment: APP_SETTING=violet' \
-    'credential-assignment: [Concern details withheld]' \
-    'env-value: [Concern details withheld]' \
-    'public-value: The value is a-public-setting.' \
-    'short-credential: Returned qZ7.' \
-    'auth-output: [Concern details withheld]' \
-    'short-value: The response body contains violet.' \
-    'single-character-value: The response marker is Q.' \
-    'violet-mode: The setting needs validation.' \
-    'status: [Concern details withheld]' \
-    'wrong-exit-code: The command succeeds with exit_code=1.' \
-    'flag-handling: The command ignores OPTION_MODE=compact.' \
-    'safe: Keep this concern.' >> expected-body
-  # Only credential-named variables with values of eight or more characters
-  # are screened; the other values here are ordinary settings and stay visible.
-  post_env=(APP_SETTING=violet OTHER_SETTING=a-public-setting OTHER_TOKEN=a-private-setting
-    SYNTHETIC_PASSWORD=qZ7 APP_MARKER=Q 'APP_SESSION_SECRET=status: ready' RECIPE_VAR_crusty_review="$sensitive")
+  check_sensitive_body() {
+    ! grep -Fq "$classic" "$1" && ! grep -Fq "$fine" "$1" &&
+      [ "$(grep -c '^    ' "$1")" -eq 7 ] &&
+      grep -Eq '^    classic-token: ' "$1" && grep -Eq '^    fine-grained-token: ' "$1" &&
+      grep -Eq '^    [^:]+: The concern ID holds the token\.$' "$1" || return 1
+    for line in 'short-prefix: Returned ghp_short.' 'home-path: Wrote to /home/local-user/private.' \
+        'assignment: The command ignores OPTION_MODE=compact.' 'safe: Keep this concern.'; do
+      grep -Fxq "    $line" "$1" || return 1
+    done
+  }
+  post_env=(OTHER_TOKEN=Keep RECIPE_VAR_crusty_review="$sensitive")
   run_post sensitive-text-primary true "$head40" 'user read primary' "${post_env[@]}"
-  diff -u expected-body primary
-  printf '%s\n' "$warning" > expected-err
-  cmp expected-err err
-  # Give the mock rejection its own value so it does not match exit_code=1.
+  check_sensitive_body primary
+  [ -s err ]
   run_post sensitive-text-rest true "$head40" 'user read primary rest' "${post_env[@]}" primary_status=17 \
     'diagnostic=GraphQL: API rate limit exceeded'
-  diff -u expected-body primary
-  diff -u expected-body rest
-  printf '%s\n' "$warning" 'WARNING: Crusty verdict post: GraphQL rejected the comment. Trying REST once.' > expected-err
-  cmp expected-err err
+  check_sensitive_body primary
+  cmp primary rest
   printf '%s\n' 'PASS: Crusty Bash verdict posting and round record contracts.'
 )
