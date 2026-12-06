@@ -57,7 +57,7 @@ const AUTODRIVE_RECIPES: [&str; 10] = [
 
 // #3129: the goal loop's driver, turn tool and library, and the pull request
 // goal's tools, where the merge action and its trust checks now live.
-const AUTODRIVE_TOOLS: [&str; 39] = [
+const AUTODRIVE_TOOLS: [&str; 40] = [
     "autodrive_goal_loop.sh",
     "autodrive_goal_turn.sh",
     "autodrive_goal_lib.sh",
@@ -76,6 +76,7 @@ const AUTODRIVE_TOOLS: [&str; 39] = [
     "autodrive_loop.sh",
     "autodrive_loop_record.sh",
     "autodrive_crusty_record.sh",
+    "autodrive_crusty_post_verdict.sh",
     "autodrive_crusty_posted.sh",
     "autodrive_crusty_finalize.sh",
     "autodrive_completion_context.sh",
@@ -723,24 +724,15 @@ fn no_unauthenticated_input_reaches_control_flow() {
                 );
             }
         }
-        // No pull-request comment may be read into this workflow's state at
-        // all, under any function name. #2628 (the owner: criterion 3 is an
-        // agentic step) makes the one exception: the Crusty verdict comment,
-        // read and written only by the two agent steps below, which count a
-        // comment only from the drive's own login or an OWNER, MEMBER or
-        // COLLABORATOR. No tool or bash step reads a comment. (#3129 removed
-        // the merge round's step-01b-crusty-evidence, the other reader.)
-        let verdict_prompts: Vec<String> = [("autodrive-crusty-round", "step-03c-post-verdict")]
-            .iter()
-            .filter(|(recipe, _)| path == recipe_path(recipe))
-            .map(|(recipe, id)| field(step(&recipe_yaml(recipe), id), "prompt").to_string())
-            .collect();
+        // #2742: only the verdict poster reads comments, to suppress a
+        // duplicate from the authenticated login. The shell contract test
+        // exercises both the author check and the exact first-line check.
+        let verdict_poster = path == tool_path("autodrive_crusty_post_verdict.sh");
         for (n, line) in text.lines().enumerate() {
             if line.trim_start().starts_with('#') {
                 continue;
             }
-            let trimmed = line.trim();
-            if !trimmed.is_empty() && verdict_prompts.iter().any(|p| p.contains(trimmed)) {
+            if verdict_poster && line.trim() == r#"endpoint="repos/$repo/issues/$pr/comments""# {
                 continue;
             }
             assert!(
