@@ -4,6 +4,7 @@
 //! only: nothing here makes a request.
 
 use super::state::HostEntry;
+use crate::commands::profile::rotate::fresh::live::{Window as RelativeWindow, window};
 use crate::commands::recipe::run::limit_patterns;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -219,6 +220,7 @@ pub fn reading_from(rl: &RateLimits, now: i64) -> Reading {
 }
 
 /// The newer reading wins; on a tie, the one with the higher usage.
+/// Retained model observations must still have a known, open reset.
 pub fn merge(old: Option<&Reading>, new: Reading) -> Reading {
     let mut models = std::collections::BTreeMap::<String, ModelWeek>::new();
     let now = old.map_or(new.observed_at, |o| o.observed_at.max(new.observed_at));
@@ -226,6 +228,7 @@ pub fn merge(old: Option<&Reading>, new: Reading) -> Reading {
         .into_iter()
         .flat_map(|o| &o.week_models)
         .chain(&new.week_models)
+        .filter(|m| m.resets_at.is_some())
     {
         let replace = models.get(&m.label).is_none_or(|previous| {
             m.observed_at > previous.observed_at
@@ -259,7 +262,12 @@ pub(in crate::commands::profile) fn model_week_increases(
     };
     at <= now
         && previous.is_none_or(|(old_used, old_reset, old_at)| {
-            at >= old_at && old_reset.is_none_or(|r| r <= now || (reset >= r && used > old_used))
+            at >= old_at
+                && old_reset.is_none_or(|r| {
+                    r <= now
+                        || (window(Some(r), Some(reset)) != RelativeWindow::Earlier
+                            && used > old_used)
+                })
         })
 }
 

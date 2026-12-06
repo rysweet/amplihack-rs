@@ -130,6 +130,24 @@ fn issue_3301_models_update_individually_and_need_a_future_reset_for_retention()
 }
 
 #[test]
+fn resetless_read_keeps_the_dated_model_for_the_next_aggregate_read() {
+    let (_tmp, state) = state();
+    let dated = observation(&[("Fable", 98.0, Some(RESET))]);
+    record_usage_at(&state.root, &[dated], NOW).unwrap();
+    let resetless = observation(&[("Fable", 99.0, None)]);
+    record_usage_at(&state.root, &[resetless], NOW + 1).unwrap();
+    record_usage_at(&state.root, &[observation(&[])], NOW + 2).unwrap();
+
+    let retained = passive(&state, RESET - 1);
+    let model = &retained.report.week_models[0];
+    assert_eq!(model.label, "Fable");
+    assert_eq!(model.used_percentage, 98.0);
+    assert_eq!(model.observed_at, Some(NOW));
+    assert_eq!(model.resets_at, Some(RESET));
+    assert!(passive(&state, RESET).report.week_models.is_empty());
+}
+
+#[test]
 fn issue_3301_account_change_does_not_record_model_figures() {
     let (_tmp, state) = state();
     let mut ledger = Ledger {

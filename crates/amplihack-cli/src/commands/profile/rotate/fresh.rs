@@ -29,7 +29,7 @@ use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 #[path = "live_fresh.rs"]
-pub(super) mod live;
+pub(in crate::commands::profile) mod live;
 #[path = "fresh_reread.rs"]
 mod reread;
 #[cfg(test)]

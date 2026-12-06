@@ -116,12 +116,42 @@ impl Stored {
             let Some(at) = read_at(p, measured_at) else {
                 continue;
             };
-            let newer_kept = self
-                .probes
-                .get(name)
-                .is_some_and(|(held, _)| at < *held && *held <= measured_at);
-            if !newer_kept {
-                self.probes.insert(name.clone(), (at, p.clone()));
+            let previous = self.probes.get(name);
+            if !previous.is_some_and(|(held, _)| at < *held && *held <= measured_at) {
+                let mut kept = p.clone();
+                // A resetless figure can inform this decision. Preserve the
+                // last dated window for the next cycle and its original expiry.
+                if kept
+                    .windows
+                    .week_models
+                    .iter()
+                    .any(|w| w.resets_at.is_none())
+                {
+                    let previous =
+                        previous.map_or(&[][..], |(_, p)| p.windows.week_models.as_slice());
+                    let models = kept
+                        .windows
+                        .week_models
+                        .iter()
+                        .filter_map(|w| {
+                            w.resets_at
+                                .is_some()
+                                .then_some(w)
+                                .or_else(|| {
+                                    previous.iter().find(|old| {
+                                        old.label == w.label
+                                            && old.resets_at.is_some_and(|r| r > measured_at)
+                                            && old
+                                                .observed_at
+                                                .is_none_or(|seen| seen <= measured_at)
+                                    })
+                                })
+                                .cloned()
+                        })
+                        .collect();
+                    kept.set_model_weeks(models);
+                }
+                self.probes.insert(name.clone(), (at, kept));
             }
         }
     }
@@ -236,7 +266,7 @@ pub fn measure_and_decide(ctx: &Ctx, snap: &Snap) -> Result<Measurement, Profile
     let ((probe, live_label, mut probes, labels), line) = if ctx.event {
         event_reads(ctx, snap, live, &to_probe, measured_at)
     } else {
-        let gathered = measure::measure_ordered(ctx, live, &to_probe, &unbound, measured_at);
+        let gathered = measure::measure_ordered(ctx, snap, live, &to_probe, &unbound, measured_at);
         (gathered, None)
     };
     if let Some(p) = platform.filter(|p| snap.candidates.contains(p)) {
@@ -308,7 +338,7 @@ fn event_reads(
     let line =
         (!stored.is_empty()).then(|| wake_msg::stored(own + to_read.len(), own + candidates.len()));
     let (probe, live_label, read, labels) =
-        measure::measure_ordered(ctx, live, &to_read, &[], measured_at);
+        measure::measure_ordered(ctx, snap, live, &to_read, &[], measured_at);
     let mut got: HashMap<ProfileName, Probed> = read.into_iter().chain(stored).collect();
     let others = candidates
         .iter()

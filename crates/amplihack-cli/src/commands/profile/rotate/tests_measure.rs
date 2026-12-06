@@ -537,10 +537,10 @@ fn identity_trust_changes_join_the_original_read_without_reclassifying_it() {
     for (started, next) in [
         (
             Key::UnboundCandidate(name("spare")),
-            Key::Candidate(name("spare")),
+            Key::Candidate(name("spare"), Some([1; 32])),
         ),
         (
-            Key::Candidate(name("spare")),
+            Key::Candidate(name("spare"), Some([1; 32])),
             Key::UnboundCandidate(name("spare")),
         ),
     ] {

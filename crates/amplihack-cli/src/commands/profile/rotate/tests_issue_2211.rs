@@ -1524,9 +1524,11 @@ mod production_reader {
     use super::super::super::tests_issue_1870::rd;
     use super::super::super::tests_revalidate_cause::ctx_with;
     use super::super::super::tests_swap::{Env, env, n, private};
-    use super::super::super::{fresh, observe};
+    use super::super::super::{cycle, fresh, measure, observe};
     use crate::commands::profile::auto_switch::kit::{State, now};
-    use crate::commands::profile::usage_parse::UsageWindow;
+    use crate::commands::profile::usage_cmd::Probe;
+    use crate::commands::profile::usage_parse::{UsageReport, UsageState, UsageWindow};
+    use crate::commands::profile::usage_source::Source;
     use crate::test_support::with_env;
     use serde_json::json;
     use std::fs;
@@ -1553,13 +1555,13 @@ mod production_reader {
 
     impl Server {
         fn start() -> Self {
-            Self::with_model_week(None, None, false)
+            Self::with_model_week(None, None, None)
         }
 
         fn with_model_week(
             reset: Option<i64>,
             all_models: Option<u8>,
-            fable_has_reset: bool,
+            fable_reset: Option<i64>,
         ) -> Self {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let address = listener.local_addr().unwrap();
@@ -1613,8 +1615,8 @@ mod production_reader {
                             {"display_name":"Fable","utilization":98},
                             {"display_name":"Sonnet","utilization":52,"resets_at":date(reset + 600)}
                         ]});
-                        if fable_has_reset {
-                            usage["model_scoped"][0]["resets_at"] = json!(date(reset));
+                        if let Some(fable_reset) = fable_reset {
+                            usage["model_scoped"][0]["resets_at"] = json!(date(fable_reset));
                         }
                         if let Some(all_models) = all_models {
                             usage["seven_day"] = json!({
@@ -1659,7 +1661,7 @@ mod production_reader {
             serde_json::from_str(&super::super::tests_fixture_identity::body(path)).unwrap();
         body["claudeAiOauth"] = json!({
             "accessToken": if live {"synthetic-live-2211"} else {"synthetic-stored-2211"},
-            "refreshToken":"synthetic-refresh-2211",
+            "refreshToken": if live {"synthetic-live-refresh-2211"} else {"synthetic-stored-refresh-2211"},
             "expiresAt": if expired {1_i64} else {i64::MAX}
         });
         private(path, &body.to_string());
@@ -1696,7 +1698,7 @@ mod production_reader {
     fn configured_confirmation_reads_every_model_window_without_an_aggregate() {
         let e = env();
         let reset = now() + 86_400;
-        let server = Server::with_model_week(Some(reset), None, true);
+        let server = Server::with_model_week(Some(reset), None, Some(reset));
         credentials(&e.slot("spare"), false, false);
         isolated(&e, &server, |c| {
             let (p, label) = fresh::reread_as_configured(c, &n("spare"), Duration::from_secs(5));
@@ -1727,16 +1729,16 @@ mod production_reader {
 
     #[test]
     fn configured_confirmation_rejects_a_target_whose_model_week_reaches_the_threshold() {
-        for fable_has_reset in [true, false] {
-            assert_model_week_rejects_confirmation(fable_has_reset);
+        for reset_shift in [Some(0), Some(-1), None] {
+            assert_model_week_rejects_confirmation(reset_shift);
         }
     }
 
-    fn assert_model_week_rejects_confirmation(fable_has_reset: bool) {
+    fn assert_model_week_rejects_confirmation(reset_shift: Option<i64>) {
         let e = env();
         let at = now();
         let reset = at + 86_400;
-        let server = Server::with_model_week(Some(reset), Some(89), fable_has_reset);
+        let server = Server::with_model_week(Some(reset), Some(89), reset_shift.map(|s| reset + s));
         credentials(&e.slot("spare"), false, false);
         isolated(&e, &server, |c| {
             c.settings.week_at = 98;
@@ -1780,6 +1782,81 @@ mod production_reader {
             }));
         });
         assert_eq!(server.seen(), [Request::StoredUsage]);
+    }
+
+    #[test]
+    fn delayed_model_read_is_discarded_when_the_candidate_login_is_replaced() {
+        let e = env();
+        let server = Server::start();
+        credentials(&e.live(), true, false);
+        credentials(&e.slot("spare"), false, false);
+        isolated(&e, &server, |c| {
+            c.settings.session_at = 75;
+            c.settings.week_at = 98;
+            c.settings.interval = 3;
+            let state = State::new(&e.root).unwrap();
+            let name = n("spare");
+            let before = observe::snapshot(c, &state).unwrap();
+            let old_login = before.measured_account(&name).unwrap().usage_key();
+            let (release, paused) = std::sync::mpsc::channel();
+            let (started, ready) = std::sync::mpsc::channel();
+            let mut reads = measure::Reads::new(Duration::from_secs(60));
+            reads.start_all(
+                vec![(
+                    measure::Key::Candidate(name.clone(), Some(old_login)),
+                    Box::new(move || {
+                        let mut report = UsageReport::empty(UsageState::Ok);
+                        report.session = Some(UsageWindow {
+                            label: "session".into(),
+                            used_percentage: 5.0,
+                            resets_at: Some(now() + 3_600),
+                            resets_text: None,
+                            observed_at: None,
+                        });
+                        report.week_models.push(UsageWindow {
+                            label: "Fable".into(),
+                            used_percentage: 98.0,
+                            resets_at: Some(now() + 86_400),
+                            resets_text: None,
+                            observed_at: None,
+                        });
+                        started.send(()).unwrap();
+                        paused.recv().unwrap();
+                        Probe::read(report, Source::Direct)
+                    }),
+                )],
+                1,
+            );
+            ready.recv_timeout(Duration::from_secs(5)).unwrap();
+            private(
+                &e.slot("spare").with_file_name(".claude.json"),
+                &json!({"oauthAccount": {"accountUuid": "u-replacement"}}).to_string(),
+            );
+            credentials(&e.slot("spare"), false, false);
+            let after = observe::snapshot(c, &state).unwrap();
+            assert_ne!(
+                after.measured_account(&name).unwrap().usage_key(),
+                old_login
+            );
+            release.send(()).unwrap();
+            c.in_flight = Some(Mutex::new(reads));
+
+            let measured = cycle::event_read::measure_and_decide(c, &after).unwrap();
+            let (_, candidates) = measured.probed.unwrap();
+            let (_, replacement) = candidates.iter().find(|(n, _)| *n == name).unwrap();
+            assert!(!replacement.carried);
+            assert_eq!(
+                replacement.reading,
+                Reading::Measured {
+                    session: 5.0,
+                    week: 20.0
+                }
+            );
+            assert!(replacement.windows.week_models.is_empty());
+            assert!(matches!(measured.decision, Decision::Swap { to, .. } if to == name));
+        });
+        let seen = server.seen();
+        assert!(seen.contains(&Request::StoredUsage));
     }
 
     #[test]

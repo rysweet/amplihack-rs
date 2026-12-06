@@ -141,9 +141,10 @@ fn ordinary_cycles_keep_the_model_time_and_accept_a_lower_current_observation() 
             (4, 40.0, vec![(90.0, reset)], Some((100.0, start + 2))),
             (5, 84.0, vec![(90.0, reset)], Some((90.0, start + 5))),
             (6, 40.0, vec![(98.0, reset)], Some((98.0, start + 6))),
-            (7, 40.0, vec![(99.0, reset)], Some((99.0, start + 7))),
-            (8, 85.0, vec![(100.0, reset)], Some((100.0, start + 8))),
-            (60, 86.0, vec![], None),
+            (7, 85.0, vec![(99.0, reset)], Some((99.0, start + 7))),
+            (8, 86.0, vec![], Some((98.0, start + 6))),
+            (9, 87.0, vec![(100.0, reset)], Some((100.0, start + 9))),
+            (60, 88.0, vec![], None),
         ] {
             let mut probe = reading(start, session, 80.0, &models);
             if offset == 7 {
@@ -155,6 +156,10 @@ fn ordinary_cycles_keep_the_model_time_and_accept_a_lower_current_observation() 
                 let (probe, _, _) = scene.decisions.last().unwrap();
                 assert_eq!(probe.windows.session.unwrap().used, session);
                 assert_eq!(probe.windows.week.unwrap().used, 80.0);
+                if offset == 8 {
+                    assert_eq!(probe.windows.week_models[0].resets_at, Some(reset));
+                    assert!(probe.windows.model_week_reached(ctx.settings.week_at));
+                }
                 assert_eq!(
                     probe
                         .windows
