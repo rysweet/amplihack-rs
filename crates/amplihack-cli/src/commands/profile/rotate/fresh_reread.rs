@@ -105,6 +105,7 @@ pub(super) fn fresh_probe(
     to: &ProfileName,
     old: &Probed,
     mut p: Probed,
+    measured_at: i64,
     damped: bool,
     lines: &mut Vec<String>,
 ) -> Probed {
@@ -121,6 +122,7 @@ pub(super) fn fresh_probe(
     // Issue #1970: a re-read is made with passive readings off, so it is a
     // direct reading and never checked as a stale cached one.
     p.passive = false;
+    super::super::observe::model_evidence::reread(ctx, to, old, &mut p, measured_at, (ctx.now)());
     lines.push(fresh_msg::stale(to, &Shown::of(old), &Shown::of(&p)));
     if damped && !swap_back::room(&p.reading, &ctx.settings) {
         lines.push(fresh_msg::still_damped(to));
@@ -183,7 +185,7 @@ pub(super) fn passed(
         }
         let mut lines = std::mem::take(&mut m.fresh_lines);
         let (p, label) = read(ctx, &to, left);
-        let p = fresh_probe(ctx, &to, &probes[i].1, p, false, &mut lines);
+        let p = fresh_probe(ctx, &to, &probes[i].1, p, m.measured_at, false, &mut lines);
         let mut extra = m.seen.extra.clone();
         if p == Probed::failed() {
             // Unknown, as a probe that said nothing in the measurement is.
@@ -280,11 +282,7 @@ impl ModelWeeks {
 
 /// A probe's per-model week reaches `--week-at`.
 pub(super) fn probe_full(ctx: &Ctx, p: &Probed) -> bool {
-    let threshold = f64::from(ctx.settings.week_at);
-    p.windows
-        .week_models
-        .iter()
-        .any(|w| w.used_percentage >= threshold)
+    p.windows.model_week_reached(ctx.settings.week_at)
 }
 
 /// The per-model weeks of `to`, from its probe `p` and its stored reading

@@ -18,7 +18,7 @@ use super::super::spend_blocks::window_reset::{
     credit_logins, lift, lift_contradicted, lift_plan, readings,
 };
 use super::super::spend_blocks::{OverflowBlock, kind_label};
-use super::{Measurement, Snap, affinity, live_name};
+use super::{Measurement, Snap, affinity};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::PLATFORM_TIER;
@@ -53,14 +53,24 @@ const NO_ROOM: Reading = Reading::Exhausted {
 pub(in crate::commands::profile::rotate) fn decide_with(
     ctx: &Ctx,
     snap: &Snap,
-    probe: Probed,
-    probes: Vec<(ProfileName, Probed)>,
+    mut probe: Probed,
+    mut probes: Vec<(ProfileName, Probed)>,
     measured_at: i64,
     extra: &Extra,
 ) -> Result<Measurement, ProfileError> {
     let s = &ctx.settings;
     let mut ledger = ctx.rs.load_ledger()?;
     let t = (ctx.now)();
+    let live_name = snap.measured_live();
+    let high = ledger.as_ref().map(|l| &l.high_water);
+    for (name, p) in live_name
+        .map(|name| (name, &mut probe))
+        .into_iter()
+        .chain(probes.iter_mut().map(|(name, p)| (&*name, p)))
+    {
+        let stale = high.is_some_and(|h| h.below(name.as_str(), p, t));
+        super::model_evidence::apply(ctx, snap, name, p, measured_at, t, stale);
+    }
     // Issue #3505: a session or week block that a reading of this cycle shows
     // has reset ends before any rule reads the blocks. The cycle removes it
     // from the ledger under the lock (`window_reset::lift_locked`).
@@ -84,18 +94,18 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     // Issue #3181: a measured reading below the highest one taken in its
     // window is decided on at that highest figure; the probes stay as read.
     let high = ledger.as_ref().map(|l| &l.high_water);
-    let floor =
-        |n: &ProfileName, p: &Probed| high.map_or(p.reading, |h| h.floor(n.as_str(), p, t).reading);
+    let floor = |n: &ProfileName, p: Probed| match high {
+        Some(h) => h.floor(n.as_str(), &p, t),
+        None => p,
+    };
     let mut measured: Vec<Measured> = probes
         .iter()
         .map(|(name, p)| {
-            let mut m = Measured::new(name.clone(), p);
             let used = Probed {
                 reading: reading_used(extra, name, p),
                 ..p.clone()
             };
-            m.reading = floor(name, &used);
-            m
+            Measured::new(name.clone(), &floor(name, used))
         })
         .collect();
     // The standing recorded block on a login (issue #3105's one test): its
@@ -111,14 +121,13 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     };
     let blocked = |n: &ProfileName| active_block(n).is_some();
     let on_overflow =
-        live_name(&snap.live).is_some_and(|n| snap.overflow.iter().any(|e| &e.name == n));
+        super::live_name(&snap.live).is_some_and(|n| snap.overflow.iter().any(|e| &e.name == n));
     // Issue #2218: an excluded live login is decided on as if no profile
     // owned it, so neither the hold, damping nor the home key keeps it, and
     // no synthetic reading of it is taken for a measured one.
-    let live_name = snap.measured_live();
-    let decided = Probed {
-        reading: live_name.map_or(probe.reading, |n| floor(n, &probe)),
-        ..probe.clone()
+    let decided = match live_name {
+        Some(n) => floor(n, probe.clone()),
+        None => probe.clone(),
     };
     let overflow = snap.decision_overflow();
     let is_overflow = |n: &ProfileName| overflow.iter().any(|e| &e.name == n);

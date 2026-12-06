@@ -1552,6 +1552,10 @@ mod production_reader {
 
     impl Server {
         fn start() -> Self {
+            Self::with_model_week(None)
+        }
+
+        fn with_model_week(reset: Option<i64>) -> Self {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let address = listener.local_addr().unwrap();
             let requests = Arc::new(Mutex::new(Vec::new()));
@@ -1597,6 +1601,13 @@ mod production_reader {
                     log.lock().unwrap().push(request);
                     let body = if refresh {
                         json!({"access_token":"synthetic-stored-2211", "refresh_token":"synthetic-renewed-2211", "expires_in":3600})
+                    } else if let Some(reset) = reset {
+                        let date = |at| chrono::DateTime::from_timestamp(at, 0).unwrap().to_rfc3339();
+                        json!({"five_hour":{"utilization": 5, "resets_at": date(reset - 82_800)},
+                            "model_scoped":[
+                            {"display_name":"Fable","utilization":98,"resets_at":date(reset)},
+                            {"display_name":"Sonnet","utilization":52,"resets_at":date(reset + 600)}
+                        ]})
                     } else {
                         json!({"five_hour":{"utilization":if live {80} else {5}, "resets_at":"2099-01-01T00:00:00Z"},
                             "seven_day":{"utilization":20, "resets_at":"2099-01-02T00:00:00Z"},
@@ -1665,6 +1676,39 @@ mod production_reader {
             ],
             || run(&mut c),
         );
+    }
+
+    #[test]
+    fn configured_confirmation_reads_every_model_window_without_an_aggregate() {
+        let e = env();
+        let reset = now() + 86_400;
+        let server = Server::with_model_week(Some(reset));
+        credentials(&e.slot("spare"), false, false);
+        isolated(&e, &server, |c| {
+            let (p, label) = fresh::reread_as_configured(c, &n("spare"), Duration::from_secs(5));
+            assert_eq!(label, None);
+            assert_eq!(
+                p.reading,
+                Reading::Measured {
+                    session: 5.0,
+                    week: 98.0
+                }
+            );
+            let weeks: Vec<_> = p
+                .windows
+                .week_models
+                .iter()
+                .map(|w| (w.label.as_str(), w.used_percentage, w.resets_at))
+                .collect();
+            assert_eq!(
+                weeks,
+                [
+                    ("Fable", 98.0, Some(reset)),
+                    ("Sonnet", 52.0, Some(reset + 600)),
+                ]
+            );
+        });
+        assert_eq!(server.seen(), [Request::StoredUsage]);
     }
 
     #[test]

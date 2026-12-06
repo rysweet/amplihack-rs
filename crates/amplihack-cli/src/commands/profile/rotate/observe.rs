@@ -178,6 +178,11 @@ pub(super) use decided::decide_with;
 #[path = "observe_snapshot.rs"]
 mod take;
 pub use take::snapshot;
+#[path = "model_evidence.rs"]
+pub(super) mod model_evidence;
+#[cfg(test)]
+#[path = "tests_issue_3670.rs"]
+mod tests_issue_3670;
 
 pub fn live_name(id: &LiveId) -> Option<&ProfileName> {
     match id {

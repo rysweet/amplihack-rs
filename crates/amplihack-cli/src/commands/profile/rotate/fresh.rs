@@ -216,7 +216,6 @@ pub(super) fn settle_timed(
     let mut done: Vec<ProfileName> = Vec::new();
     let mut not_tried = BTreeSet::new();
     let (mut attempts, mut rejected_unknown, mut unconfirmed) = (0, false, None);
-    // Bound rejections and the final pass that settles the decision.
     let max_handled = 2 * probes.len();
     let mut handled = 0;
     while let Some(to) = gated_target(&m.decision).cloned() {
@@ -331,6 +330,7 @@ pub(super) fn settle_timed(
                         &to,
                         &probes[i].1,
                         p,
+                        m.measured_at,
                         damped_at.is_some(),
                         &mut lines,
                     );

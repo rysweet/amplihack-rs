@@ -1,0 +1,250 @@
+//! Rotation scenarios with scripted usage, confirmation and credit calls.
+
+use super::super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
+use super::super::decide::target_seen::tests_issue_2910_fixture::{
+    Fleet, clock, fleet, reporter, set_clock,
+};
+use super::super::decide::{Decision, Probed, Reading, Reason};
+use super::super::measure::ProbeLabel;
+use super::super::settings::Settings;
+use super::super::tests_revalidate_cause::{ctx_with, probes_for};
+use super::{Measurement, Snap, decide_measured};
+use crate::commands::profile::ProfileError;
+use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::usage_cmd::{CallAnswer, ENV_CREDENTIAL_VARS};
+use crate::commands::profile::usage_parse::{UsageReport, UsageState, UsageWindow};
+use crate::test_support::{EnvGuard, env_lock};
+use std::cell::RefCell;
+use std::time::Duration;
+
+#[derive(Default)]
+struct Scenario {
+    readings: Option<(Probed, Vec<(&'static str, Probed)>)>,
+    confirmation: Option<Probed>,
+    decisions: Vec<(Probed, Decision, Option<i64>)>,
+    rereads: Vec<String>,
+    calls: Vec<String>,
+}
+
+thread_local! {
+    static SCENARIO: RefCell<Scenario> = RefCell::default();
+}
+
+fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    let (live, table) = SCENARIO.with(|s| s.borrow().readings.clone().unwrap());
+    let measured = decide_measured(ctx, snap, live, probes_for(snap, &table), clock())?;
+    SCENARIO.with(|s| {
+        let probe = measured.probed.as_ref().unwrap().0.clone();
+        s.borrow_mut()
+            .decisions
+            .push((probe, measured.decision.clone(), measured.next_plan_reset));
+    });
+    Ok(measured)
+}
+
+fn confirm(_: &Ctx, target: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel>) {
+    SCENARIO.with(|s| {
+        let mut scene = s.borrow_mut();
+        scene.rereads.push(target.to_string());
+        (
+            scene.confirmation.clone().expect("confirming reading"),
+            None,
+        )
+    })
+}
+
+fn call(_: &Ctx, target: &ProfileName, live: bool) -> CallAnswer {
+    assert!(!live);
+    SCENARIO.with(|s| s.borrow_mut().calls.push(target.to_string()));
+    CallAnswer::Accepted
+}
+
+fn exercise(names: &[&str], scenario: impl FnOnce(&Fleet, &mut Ctx, i64)) {
+    let mut f = fleet(names, &[]);
+    f.inodes.insert("spare".into(), f.e.t);
+    let _lock = env_lock().lock().unwrap_or_else(|err| err.into_inner());
+    let mut g = EnvGuard::set([
+        ("HOME", f.e.home.to_str().unwrap()),
+        ("AMPLIHACK_CLAUDE_PROFILE_ROOT", f.e.root.to_str().unwrap()),
+    ]);
+    for var in ENV_CREDENTIAL_VARS {
+        g.clear(var);
+    }
+    for var in ["CLAUDE_CONFIG_DIR", "AMPLIHACK_HOME", "CODEX_HOME"] {
+        g.clear(var);
+    }
+    let mut ctx = ctx_with(&f.e, measure);
+    ctx.settings = Settings {
+        session_at: 95,
+        week_at: 98,
+        target_week_max: 99,
+        overflow_wait: 0,
+        overflow_unknown_reset: true,
+        hold: 0,
+        margin: 0,
+        ..reporter()
+    };
+    ctx.now = clock;
+    ctx.reread = Some(confirm);
+    ctx.call_check = Some(call);
+    SCENARIO.with(|s| *s.borrow_mut() = Scenario::default());
+    scenario(&f, &mut ctx, clock());
+}
+
+fn window(label: &str, used_percentage: f64, reset: i64) -> UsageWindow {
+    UsageWindow {
+        label: label.into(),
+        used_percentage,
+        resets_at: Some(reset),
+        resets_text: None,
+        observed_at: None,
+    }
+}
+
+fn reading(start: i64, session: f64, week: f64, models: &[(f64, i64)]) -> Probed {
+    let mut report = UsageReport::empty(if session >= 100.0 {
+        UsageState::SessionExhausted
+    } else if week >= 100.0 {
+        UsageState::WeeklyExhausted
+    } else {
+        UsageState::Ok
+    });
+    report.session = Some(window("session", session, start + 3_600));
+    report.week_all = Some(window("all models", week, start + 86_400));
+    report.week_models = models
+        .iter()
+        .enumerate()
+        .map(|(i, &(used, reset))| window(["Fable", "Sonnet"][i], used, reset))
+        .collect();
+    Probed::from_report(&report)
+}
+
+fn cycle(ctx: &mut Ctx, at: i64, live: Probed, table: &[(&'static str, Probed)]) -> CycleOutcome {
+    set_clock(at);
+    SCENARIO.with(|s| s.borrow_mut().readings = Some((live, table.to_vec())));
+    run_cycle(ctx, Mode::Watch).unwrap()
+}
+
+#[test]
+fn ordinary_cycles_keep_the_model_time_and_accept_a_lower_current_observation() {
+    exercise(&[], |f, ctx, start| {
+        let reset = start + 60;
+        let table = [("spare", reading(start, 100.0, 100.0, &[]))];
+        for (offset, session, models, expected) in [
+            (0, 80.0, vec![(100.0, reset)], Some((100.0, start))),
+            (1, 81.0, vec![], Some((100.0, start))),
+            (2, 82.0, vec![(100.0, reset)], Some((100.0, start + 2))),
+            (3, 83.0, vec![], Some((100.0, start + 2))),
+            (4, 40.0, vec![(90.0, reset)], Some((100.0, start + 2))),
+            (5, 84.0, vec![(90.0, reset)], Some((90.0, start + 5))),
+            (6, 85.0, vec![(100.0, reset)], Some((100.0, start + 6))),
+            (60, 86.0, vec![], None),
+        ] {
+            let probe = reading(start, session, 80.0, &models);
+            cycle(ctx, start + offset, probe, &table);
+            SCENARIO.with(|s| {
+                let scene = s.borrow();
+                let (probe, _, _) = scene.decisions.last().unwrap();
+                assert_eq!(probe.windows.session.unwrap().used, session);
+                assert_eq!(probe.windows.week.unwrap().used, 80.0);
+                assert_eq!(
+                    probe
+                        .windows
+                        .week_models
+                        .first()
+                        .map(|w| (w.used_percentage, w.observed_at.unwrap())),
+                    expected
+                );
+                if offset == 60 {
+                    assert_eq!(
+                        probe.reading,
+                        Reading::Measured {
+                            session,
+                            week: 80.0
+                        }
+                    );
+                }
+            });
+            assert!(f.live_is("work"));
+        }
+    });
+}
+
+#[test]
+fn failed_live_probe_cannot_move_to_a_full_model_until_its_reset() {
+    exercise(&[], |f, ctx, start| {
+        let reset = start + 60;
+        let aggregate = reading(start, 81.0, 80.0, &[]);
+        SCENARIO.with(|s| s.borrow_mut().confirmation = Some(aggregate.clone()));
+        for offset in 0..6 {
+            let spare = if offset % 2 == 0 {
+                reading(start, 81.0, 80.0, &[(100.0, reset)])
+            } else {
+                aggregate.clone()
+            };
+            let result = cycle(ctx, start + offset, Probed::failed(), &[("spare", spare)]);
+            assert_ne!(result, CycleOutcome::Swapped);
+            assert!(f.live_is("work"));
+        }
+        assert_eq!(
+            cycle(ctx, reset, Probed::failed(), &[("spare", aggregate)]),
+            CycleOutcome::Swapped
+        );
+        assert!(f.live_is("spare"));
+        SCENARIO.with(|s| assert_eq!(s.borrow().rereads, ["spare"]));
+    });
+}
+
+#[test]
+fn aggregate_confirmation_rejects_a_selected_target_at_the_model_threshold() {
+    exercise(&[], |f, ctx, start| {
+        let aggregate = reading(start, 81.0, 80.0, &[]);
+        SCENARIO.with(|s| s.borrow_mut().confirmation = Some(aggregate));
+        let selected = reading(start, 81.0, 80.0, &[(98.0, start + 60)]);
+        let result = cycle(
+            ctx,
+            start,
+            reading(start, 100.0, 80.0, &[]),
+            &[("spare", selected)],
+        );
+        assert_ne!(result, CycleOutcome::Swapped);
+        assert!(f.live_is("work"));
+        SCENARIO.with(|s| {
+            let scene = s.borrow();
+            assert!(
+                matches!(&scene.decisions[0].1, Decision::Swap { to, .. } if to.as_str() == "spare")
+            );
+            assert_eq!(scene.rereads, ["spare"]);
+        });
+    });
+}
+
+#[test]
+fn only_the_credit_login_has_room_at_the_model_threshold() {
+    for used in [98.0, 100.0] {
+        exercise(&["credit"], |f, ctx, start| {
+            f.mark_overflow("credit");
+            let live = reading(
+                start,
+                81.0,
+                80.0,
+                &[(used, start + 60), (98.0, start + 120)],
+            );
+            let spare = reading(start, 10.0, 40.0, &[(98.0, start + 180)]);
+            let credit = reading(start, 0.0, 0.0, &[]);
+            assert_eq!(
+                cycle(ctx, start, live, &[("spare", spare), ("credit", credit)]),
+                CycleOutcome::Swapped
+            );
+            assert!(f.live_is("credit"));
+            SCENARIO.with(|s| {
+                let scene = s.borrow();
+                assert_eq!(scene.calls, ["credit"]);
+                assert!(scene.rereads.is_empty());
+                let (_, decision, reset) = &scene.decisions[0];
+                assert!(matches!(decision, Decision::Swap { to, reason: Reason::OverflowIn } if to.as_str() == "credit"));
+                assert_eq!(*reset, Some(start + 120));
+            });
+        });
+    }
+}

@@ -127,7 +127,7 @@ fn floored(peak: Option<Peak>, used: f64, resets: Option<i64>, now: i64) -> f64 
 /// exhausted one's windows. A failed probe has none.
 fn figures(p: &Probed) -> Option<(f64, f64)> {
     let win = |w: Option<Win>| w.map_or(0.0, |w| w.used);
-    match p.reading {
+    match p.aggregate_reading() {
         Reading::Measured { session, week } => Some((session, week)),
         Reading::Exhausted { .. } => Some((win(p.windows.session), win(p.windows.week))),
         Reading::Failed => None,
@@ -187,12 +187,19 @@ impl HighWater {
     /// it. Exhausted and failed readings are left as they were read.
     pub fn floor(&self, name: &str, p: &Probed, now: i64) -> Probed {
         let mut out = p.clone();
-        if let Reading::Measured { session, week } = p.reading {
+        if let Reading::Measured { session, week } = p.aggregate_reading() {
             let peaks = self.0.get(name).cloned().unwrap_or_default();
-            out.reading = Reading::Measured {
-                session: floored(peaks.session, session, resets(p.windows.session), now),
-                week: floored(peaks.week, week, resets(p.windows.week), now),
-            };
+            let session = floored(peaks.session, session, resets(p.windows.session), now);
+            let week = floored(peaks.week, week, resets(p.windows.week), now);
+            if !p.windows.week_models.is_empty() {
+                if let Some(window) = out.windows.session.as_mut() {
+                    window.used = session;
+                }
+                if let Some(window) = out.windows.week.as_mut() {
+                    window.used = week;
+                }
+            }
+            out.reading = p.with_model_weeks(Reading::Measured { session, week });
         }
         out
     }
@@ -215,7 +222,7 @@ impl HighWater {
     /// Whether `p` reads below a peak of `name`'s that bounds it, so it is
     /// stale and cannot show room.
     pub fn below(&self, name: &str, p: &Probed, now: i64) -> bool {
-        let Reading::Measured { session, week } = p.reading else {
+        let Reading::Measured { session, week } = p.aggregate_reading() else {
             return false;
         };
         let Some(peaks) = self.0.get(name) else {

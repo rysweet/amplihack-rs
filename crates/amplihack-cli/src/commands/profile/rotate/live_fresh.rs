@@ -140,7 +140,6 @@ pub(in crate::commands::profile::rotate) fn step(
             return Ok(m);
         }
     };
-    // A stub that built the measurement by hand kept no probes.
     let Some((probe, probes)) = m.probed.clone() else {
         return Ok(m);
     };
@@ -149,7 +148,10 @@ pub(in crate::commands::profile::rotate) fn step(
     let mut live = probe.clone();
     let mut still_stale = false;
     if let Reading::Measured { session, week } = probe.reading {
-        let unchanged = ctx.live_series.seen(&name, session, week, probe.passive);
+        let aggregate = probe.windows.week.map_or(week, |w| w.used);
+        let unchanged = ctx
+            .live_series
+            .seen(&name, session, aggregate, probe.passive);
         // Only a cached (passive) figure can be frozen. A direct reading was
         // read from the usage source in this cycle: identical direct figures
         // are an idle login, and a re-read by the same method seconds later
@@ -174,10 +176,12 @@ pub(in crate::commands::profile::rotate) fn step(
             match reread_live(ctx, &name, t, interval, &mut m) {
                 Reread::Fresh(p) => {
                     let figures = match p.reading {
-                        Reading::Measured { session, week } => Some((session, week)),
+                        Reading::Measured { session, week } => {
+                            Some((session, p.windows.week.map_or(week, |w| w.used)))
+                        }
                         _ => None,
                     };
-                    ctx.live_series.after_reread((session, week), figures);
+                    ctx.live_series.after_reread((session, aggregate), figures);
                     live = p;
                 }
                 // Issue #3458: the live login was read again and the read
@@ -238,11 +242,13 @@ pub(in crate::commands::profile::rotate) fn step(
                 // one it refused as stale must never stand in later.
                 // A re-read finishes after `t`, so the series is told the
                 // clock as it is after the read (issue #3458).
+                // Held figures use the aggregate reset. Model observations
+                // are carried separately, with their own reset times.
                 if ctx
                     .live_series
                     .note(&name, read, session, resets, (ctx.now)().max(t))
+                    && let Reading::Measured { week, .. } = live.aggregate_reading()
                 {
-                    let week_resets = week_resets(&live);
                     ctx.live_series.hold(
                         &name,
                         Held {
@@ -250,7 +256,7 @@ pub(in crate::commands::profile::rotate) fn step(
                             session,
                             week,
                             resets,
-                            week_resets,
+                            week_resets: week_resets(&live),
                         },
                     );
                 }
@@ -387,5 +393,8 @@ fn reread_live(
     p.observed_at = Some(at);
     p.carried = false;
     p.passive = false;
+    if let Some((old, _)) = &m.probed {
+        super::super::observe::model_evidence::reread(ctx, name, old, &mut p, m.measured_at, after);
+    }
     Reread::Fresh(p)
 }

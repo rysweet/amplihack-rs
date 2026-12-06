@@ -5,6 +5,19 @@ Unreleased changes appear at the top under `[Unreleased]`.
 
 ---
 
+## [Unreleased] The rotator keeps per-model weekly usage
+
+### Fixed
+
+- Ordinary cycles and confirming rereads keep a login's known per-model
+  weekly usage when the next reading gives only the all-models totals
+  ([#3670](https://github.com/rysweet/amplihack-rs/issues/3670)). Each model
+  keeps its own reset time. The rotator can enter overflow when the live
+  login reaches `--week-at` for a model and no plan login has room.
+  Restart every rotator when this release is installed.
+
+---
+
 ## [Unreleased] Automatic login switching skips a login whose session cannot be renewed
 
 ### Changed

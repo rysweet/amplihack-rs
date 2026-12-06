@@ -172,7 +172,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
     let m = super::spend_blocks::credit_entry::check(ctx, &first, m, &mut out)?; // #3627
     // Issue #2909: what a later event cycle may take figures from.
     ctx.stored
-        .keep(first.measured_live(), m.probed.as_ref(), m.measured_at);
+        .keep_cycle(&first, m.probed.as_ref(), m.measured_at);
     ctx.identity_budget.exclude_measurement(measuring.elapsed());
     // Issues #3181, #3514: a swap the live login needs is never rejected for the budget.
     if matches!(m.decision, Decision::Swap { reason, .. } if reason.live_needs_it()) {
