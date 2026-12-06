@@ -26,6 +26,10 @@ pub(super) fn get(scratch_base: impl FnOnce() -> PathBuf) -> &'static Path {
         {
             compiler.env("RUSTUP_HOME", rustup);
         }
+        // The fixture's working directory is outside the pinned checkout.
+        if let Some(toolchain) = std::env::var_os("RUSTUP_TOOLCHAIN") {
+            compiler.env("RUSTUP_TOOLCHAIN", toolchain);
+        }
         let output = compiler
             .args(["--edition=2024", "--crate-name", "stop_reflection_fixture"])
             .arg(&source)
