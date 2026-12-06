@@ -426,6 +426,11 @@ jobs:
       - name: Auto-drive finalize — squash message is the PR description, not the commits (issue #2056)
         shell: bash
         run: bash amplifier-bundle/recipes/tests/test-issue-2056-squash-message.sh
+      - name: Auto-drive merge step checks the squash text against private terms (issue #3678)
+        shell: bash
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: bash amplifier-bundle/recipes/tests/test-issue-3678-public-text-deny.sh
       - name: Recipes — #2186 every expected check exists and passed at the head
         shell: bash
         run: bash amplifier-bundle/recipes/tests/test-issue-2186-expected-checks.sh
