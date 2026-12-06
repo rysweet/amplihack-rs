@@ -234,14 +234,12 @@ autodrive_merge_record() {
 #      message, description) and the number of terms (file lines) that matched
 #      in any of them, and never a term or the path
 #   2  the file is not a regular readable file, or it could not be read or
-#      searched; the reason names the variable and the path, made printable
-#      and cut at 200 bytes
+#      searched; the reason names the variable and never the path, which is
+#      local text the operator already knows from their own setting
 autodrive_merge_public_text() {
   local file="${AMPLIHACK_PUBLIC_TEXT_DENY_FILE:-}" line found count names
   local -a terms=()
-  local shown
-  shown="$(printf '%s' "$file" | LC_ALL=C tr -c '\040-\176' '?' | head -c 200)"
-  local unreadable="AMPLIHACK_PUBLIC_TEXT_DENY_FILE names '${shown}', which is not a regular readable file of terms or could not be read; nothing was merged"
+  local unreadable="the file named by AMPLIHACK_PUBLIC_TEXT_DENY_FILE is not a regular readable file of terms or could not be read; nothing was merged"
   local unrun="the AMPLIHACK_PUBLIC_TEXT_DENY_FILE check could not run on the squash title, message and description, for example because one is too long to pass to awk; nothing was merged"
   if [ ! -f "$file" ] || [ ! -r "$file" ]; then printf '%s' "$unreadable"; return 2; fi
   while IFS= read -r line || [ -n "$line" ]; do

@@ -166,10 +166,10 @@ expect_merged 3678-longer-word "a term inside a longer word does not match"
 MISSING="$WORK/no-such-deny-file"
 run_case missing "$CLEAN_TITLE" "$CLEAN_BODY" "$MISSING"
 expect_blocked 3678-missing "a deny file that cannot be read stops the merge" refused 4
-if [[ "$REASON" == *AMPLIHACK_PUBLIC_TEXT_DENY_FILE* && "$REASON" == *"$MISSING"* ]]; then
-  pass 3678-missing-names "the reason names the variable and the path"
+if [[ "$REASON" == *AMPLIHACK_PUBLIC_TEXT_DENY_FILE* && "$OUT" != *"$MISSING"* && "$OUT" != *no-such-deny-file* ]]; then
+  pass 3678-missing-names "the reason names the variable, and no output names the path"
 else
-  fail 3678-missing-names "the reason does not name the variable and the path"
+  fail 3678-missing-names "want the variable in the reason and the path nowhere in the output"
 fi
 
 run_case directory "$CLEAN_TITLE" "$CLEAN_BODY" "$WORK"

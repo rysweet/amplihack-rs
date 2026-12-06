@@ -17,7 +17,7 @@ Unreleased changes appear at the top under `[Unreleased]`.
   `/home/name` also matches inside a URL. A match ends
   the step with `message-unavailable`, naming the texts and the number of
   terms that matched and no term. A file that cannot be read ends it with
-  `refused`, naming the variable and the path. Nothing is merged in either
+  `refused`, naming the variable and not the path. Nothing is merged in either
   case. Unset or empty, the step is unchanged.
   ([#3678](https://github.com/rysweet/amplihack-rs/issues/3678))
 
