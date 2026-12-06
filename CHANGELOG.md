@@ -14,6 +14,15 @@ Unreleased changes appear at the top under `[Unreleased]`.
   `Not a directory (os error 20)`.
   ([#3257](https://github.com/rysweet/amplihack-rs/issues/3257))
 
+## [Unreleased] The invisible character scan runs on pull_request
+
+### Fixed
+
+- The Invisible Character Scan workflow triggers on `pull_request`, and its
+  runs start instead of ending in `startup_failure`. The workflow definition
+  comes from the pull request's ref. The scan is not a required check.
+  ([#3682](https://github.com/rysweet/amplihack-rs/issues/3682))
+
 ## [Unreleased] Workspace test scratch cleanup
 
 ### Fixed
