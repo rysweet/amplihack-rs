@@ -279,8 +279,9 @@ occurrence is tried. All three texts are checked whatever the merge method.
 |------|--------|------|--------|
 | A term matches | `message-unavailable` | 6 | Names the texts that matched and how many terms matched. It names no term and no path. |
 | The file is missing, is not a regular file, or cannot be read | `refused` | 4 | Names the variable and the path. |
+| The file was read but the matcher failed | `refused` | 4 | Names the variable. It names no path. |
 
-Nothing is merged in either case. On a match, the agent rewrites the PR title or
+Nothing is merged in any of these cases. On a match, the agent rewrites the PR title or
 description and chooses `merge` again, or hands off when the task keeps the
 text. A symbolic link to a regular file is accepted.
 

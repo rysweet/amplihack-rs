@@ -115,8 +115,8 @@ run_case() {
     autodrive_merge 7 "$SHA" 2>&1
   )"
   RC=$?
-  RESULT="$(printf '%s\n' "$OUT" | jq -R -r 'fromjson? | select(type == "object") | .result // empty' 2>/dev/null | tail -n 1)"
-  REASON="$(printf '%s\n' "$OUT" | jq -R -r 'fromjson? | select(type == "object") | .reason // empty' 2>/dev/null | tail -n 1)"
+  RESULT="$(printf '%s\n' "$OUT" | jq -n -R -r '[inputs | fromjson? | select(type == "object") | .result // empty] | last // empty' 2>/dev/null)"
+  REASON="$(printf '%s\n' "$OUT" | jq -n -R -r '[inputs | fromjson? | select(type == "object") | .reason // empty] | last // empty' 2>/dev/null)"
   if [ -f "$st/merge-called" ]; then MERGED=yes; else MERGED=no; fi
 }
 
@@ -259,6 +259,21 @@ direct "$TERM_WORD" "secondprivword" "$TERM_WORD and secondprivword"
 expect_direct 3678-direct-all 1 "title, message, description" 2
 direct "Clean title" "Clean message" "Clean description"
 expect_direct 3678-direct-clean 0 "" ""
+
+# When the matcher itself fails, the check refuses (status 2) and the reason
+# names the variable but not the readable deny file's path.
+REASON="$(
+  # shellcheck source=../../tools/autodrive_merge_message.sh
+  . "${REPO_ROOT}/amplifier-bundle/tools/autodrive_merge_message.sh" || exit 90
+  awk() { return 1; }  # a matcher that fails
+  AMPLIHACK_PUBLIC_TEXT_DENY_FILE="$TWO" autodrive_merge_public_text "Clean title" "Clean message" "Clean description"
+)"
+RC=$?
+if [ "$RC" -eq 2 ] && [[ "$REASON" == *AMPLIHACK_PUBLIC_TEXT_DENY_FILE* && "$REASON" != *"$TWO"* ]]; then
+  pass 3678-matcher-failed "a failed matcher refuses without naming the deny file's path"
+else
+  fail 3678-matcher-failed "rc=$RC; want 2, the variable named and the path absent"
+fi
 
 echo
 echo "#3678 public-text check: ${PASS_COUNT} passed, ${FAIL_COUNT} failed"
