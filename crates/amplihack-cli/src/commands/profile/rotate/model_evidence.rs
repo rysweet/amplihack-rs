@@ -22,17 +22,43 @@ impl Known {
     }
 }
 
-/// A legacy profile without a record can use its trusted login identity.
-/// Once a record exists, evidence must belong to that account.
+/// Whether model evidence for `account` may stand for `name`. Only a usable
+/// record naming another account says no.
+///
+/// A legacy profile without a record uses its trusted login identity. This
+/// cannot adopt a replaced login's windows: stored weeks carry the login
+/// that observed them ([`StoredUsage`] filters on it) and an in-flight
+/// reading carries its verified account, so `account` only ever finds its
+/// own evidence. Once a record exists, evidence must belong to that account.
+///
+/// A record or state that cannot be read is not a different account. The
+/// evidence is kept, as for a profile without a record, and the cause is
+/// written to the rotate log, so a transient read failure never drops a
+/// known model week (issue #3670).
 pub(in crate::commands::profile::rotate) fn expected(
     ctx: &Ctx,
     name: &ProfileName,
     account: &Account,
 ) -> bool {
-    State::new(ctx.store.root())
-        .ok()
-        .and_then(|state| super::super::identity_claims::record(&state, name).ok())
-        .is_some_and(|record| record.is_none_or(|r| r.names(account)))
+    match recorded_owner(ctx, name, account) {
+        Ok(owns) => owns,
+        Err(cause) => {
+            super::super::daemon::log_line(
+                &ctx.rs,
+                &format!(
+                    "note: model usage for {name} kept; its account record was not read ({cause})"
+                ),
+            );
+            true
+        }
+    }
+}
+
+/// `Ok(false)` only when a usable record names another account.
+fn recorded_owner(ctx: &Ctx, name: &ProfileName, account: &Account) -> Result<bool, String> {
+    let state = State::new(ctx.store.root()).map_err(|e| e.to_string())?;
+    let record = super::super::identity_claims::record(&state, name)?;
+    Ok(record.is_none_or(|r| r.names(account)))
 }
 
 /// Take one view of stored usage for the decision and all its re-decisions.

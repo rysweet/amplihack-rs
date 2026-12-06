@@ -42,6 +42,9 @@ Unreleased changes appear at the top under `[Unreleased]`.
   ([#3670](https://github.com/rysweet/amplihack-rs/issues/3670)). Each model
   keeps its own reset time. The rotator can enter overflow when the live
   login reaches `--week-at` for a model and no plan login has room.
+  An account record that cannot be read no longer drops the known
+  per-model usage; the rotate log names the cause. Only a record naming
+  another account drops it.
   Restart every rotator when this release is installed.
 
 ## [Unreleased] Automatic login switching skips a login whose session cannot be renewed

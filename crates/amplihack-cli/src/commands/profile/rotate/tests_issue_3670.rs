@@ -495,3 +495,132 @@ fn only_the_credit_login_has_room_at_the_model_threshold() {
         });
     }
 }
+
+/// Concern `unreadable-account-record-drops-model-week`: a record that
+/// exists but cannot be read is not a different account. The known Fable
+/// week stays, so a failed live probe does not move onto a login with no
+/// Fable room, and the cause is logged.
+#[test]
+fn an_unreadable_account_record_keeps_the_known_model_week() {
+    exercise(&[], |f, ctx, start| {
+        f.model_week("spare", 100.0);
+        // An `org` entry is required, so this record exists and is unusable.
+        private(
+            &f.e.root.join(".auto-switch.d/expected/spare.json"),
+            &json!({"account": "u-spare"}).to_string(),
+        );
+        let aggregate = reading(start, 5.0, 60.0, &[]);
+        SCENARIO.with(|s| s.borrow_mut().confirmation = Some(aggregate.clone()));
+        // The failed-probe rule acts from the third failure on.
+        for offset in 0..6 {
+            assert_ne!(
+                cycle(
+                    ctx,
+                    start + offset,
+                    Probed::failed(),
+                    &[("spare", aggregate.clone())]
+                ),
+                CycleOutcome::Swapped
+            );
+        }
+        assert!(f.live_is("work"));
+        SCENARIO.with(|s| {
+            let scene = s.borrow();
+            for (_, decision, _) in &scene.decisions {
+                assert!(
+                    !matches!(decision, Decision::Swap { .. }),
+                    "the known Fable week was dropped: {decision:?}"
+                );
+            }
+            assert!(scene.rereads.is_empty());
+        });
+        assert!(
+            f.log().contains("model usage for spare kept"),
+            "{}",
+            f.log()
+        );
+    });
+}
+
+/// Concern `unreadable-account-record-drops-model-week`, the other branch: a
+/// usable record naming another account still drops the evidence, so the
+/// same fleet moves to `spare` once its record is repaired to name a
+/// different login than the one the stored week belongs to.
+#[test]
+fn a_record_for_another_account_still_drops_the_model_week() {
+    exercise(&[], |f, ctx, start| {
+        f.model_week("spare", 100.0);
+        private(
+            &f.e.root.join(".auto-switch.d/expected/spare.json"),
+            &json!({"account": "u-elsewhere", "org": null}).to_string(),
+        );
+        let aggregate = reading(start, 5.0, 60.0, &[]);
+        SCENARIO.with(|s| s.borrow_mut().confirmation = Some(aggregate.clone()));
+        for offset in 0..6 {
+            cycle(
+                ctx,
+                start + offset,
+                Probed::failed(),
+                &[("spare", aggregate.clone())],
+            );
+        }
+        SCENARIO.with(|s| {
+            let scene = s.borrow();
+            assert!(
+                scene.decisions.iter().any(
+                    |(_, d, _)| matches!(d, Decision::Swap { to, .. } if to.as_str() == "spare")
+                ),
+                "{:?}",
+                scene.decisions
+            );
+        });
+        assert!(!f.log().contains("model usage for spare kept"));
+    });
+}
+
+/// Concern `recordless-profile-accepts-any-account-evidence`: a profile with
+/// no record trusts the login it holds, but stored weeks carry the login that
+/// observed them, so a replaced login's full Fable week is never adopted, and
+/// the first record written afterwards names only the new account.
+#[test]
+fn a_recordless_profile_does_not_adopt_a_replaced_logins_model_week() {
+    exercise(&[], |f, ctx, start| {
+        use crate::commands::profile::auto_switch::kit::State;
+        use crate::commands::profile::expected;
+
+        let name = ProfileName::parse("spare").unwrap();
+        let state = State::new(&f.e.root).unwrap();
+        assert_eq!(expected::recorded(&state, &name), None);
+        f.model_week("spare", 100.0);
+        // Replace the login out of band, so no record is written.
+        let slot = f.e.slot("spare");
+        private(
+            &slot.with_file_name(".claude.json"),
+            &json!({"oauthAccount": {"accountUuid": "u-replacement"}}).to_string(),
+        );
+        private(&slot, &tests_fixture_identity::body(&slot));
+        assert_eq!(expected::recorded(&state, &name), None);
+
+        let spare = reading(start, 5.0, 60.0, &[]);
+        SCENARIO.with(|s| s.borrow_mut().confirmation = Some(spare.clone()));
+        cycle(
+            ctx,
+            start,
+            reading(start, 100.0, 80.0, &[]),
+            &[("spare", spare)],
+        );
+        SCENARIO.with(|s| {
+            let scene = s.borrow();
+            assert!(
+                matches!(&scene.decisions[0].1, Decision::Swap { to, .. } if to.as_str() == "spare"),
+                "the replaced login's week was adopted: {:?}",
+                scene.decisions[0].1
+            );
+        });
+        let record = expected::recorded(&state, &name);
+        assert!(
+            record.as_deref().is_none_or(|r| r == "u-replacement"),
+            "{record:?}"
+        );
+    });
+}
