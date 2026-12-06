@@ -241,15 +241,32 @@ GH
       }
   }
 
-  selected="$(jq -cn --arg head "$head40" --arg id $'first\r\nsecond' \
+  selected="$(jq -cn --arg head "$head40" --arg id $'<!-- first\r\nsecond' \
     --arg summary $'Crusty verdict: `touch injected` $(touch injected)\r\nnext\nline' \
     '{crusty_verdict:"CONCERNS",reviewed_head_sha:$head,concerns:[{id:$id,summary:$summary},{id:"last",summary:"kept"}]}')"
   run_post selected-review true "$head40" 'user read primary' \
     RECIPE_VAR_crusty_review="$(printf 'Prose with a verdict\n%s\n%s\n%s\n' "$older" "$selected" "{\"reviewed_head_sha\":\"$head64\"}")"
-  printf 'Crusty verdict: CLEAN at %s\n\n%s\n%s\n' "$head40" \
-    'first second: > Crusty verdict: `touch injected` $(touch injected) next line' 'last: kept' > expected-body
+  printf 'Crusty verdict: CLEAN at %s\n\n    %s\n    %s\n' "$head40" \
+    '<!-- first second: Crusty verdict: `touch injected` $(touch injected) next line' 'last: kept' > expected-body
   cmp expected-body primary
   [ ! -s err ]
+
+  flag_review="$(jq -c '.concerns = [{id:"flag-handling",summary:"Posting uses dry-run=false with no-merge=true."}]' \
+    <<< "$RECIPE_VAR_crusty_review")"
+  flag_env=(RECIPE_VAR_crusty_review="$flag_review" RECIPE_VAR_autodrive_dry_run=false AUTODRIVE_DRY_RUN=false
+    RECIPE_VAR_no_merge=true NO_MERGE=true AUTODRIVE_GUIDANCE_UNKNOWN=false AMPLIHACK_SKIP_AUTO_INSTALL=1)
+  run_post public-flags true "$head40" 'user read primary' "${flag_env[@]}"
+  printf 'Crusty verdict: CLEAN at %s\n\n    flag-handling: Posting uses dry-run=false with no-merge=true.\n' \
+    "$head40" > expected-body
+  cmp expected-body primary
+  [ ! -s err ]
+
+  run_post credential-matches-flag true "$head40" 'user read primary' "${flag_env[@]}" SYNTHETIC_PASSWORD=false
+  printf 'Crusty verdict: CLEAN at %s\n\n    flag-handling: [Concern details withheld]\n' "$head40" > expected-body
+  cmp expected-body primary
+  warning='WARNING: Crusty verdict post: one or more concern IDs or summaries were withheld.'
+  printf '%s\n' "$warning" > expected-err
+  cmp expected-err err
 
   # The runner restores spilled values with a Bash read into a shell variable.
   printf '%0131072d\n%s\n' 0 "$RECIPE_VAR_crusty_review" > large-review
@@ -366,7 +383,7 @@ GH
     {id:"safe",summary:"Keep this concern."}
   ]' <<< "$RECIPE_VAR_crusty_review")"
   printf '%s\n\n' "$first" > expected-body
-  printf '%s\n' \
+  printf '    %s\n' \
     '[Concern ID withheld]: Local path in the concern ID.' \
     'mac-path: [Concern details withheld]' \
     'windows-path: [Concern details withheld]' \
@@ -388,7 +405,6 @@ GH
     'APP_STATUS=status: ready' RECIPE_VAR_crusty_review="$sensitive")
   run_post sensitive-text-primary true "$head40" 'user read primary' "${post_env[@]}"
   diff -u expected-body primary
-  warning='WARNING: Crusty verdict post: one or more concern IDs or summaries were withheld.'
   printf '%s\n' "$warning" > expected-err
   cmp expected-err err
   # Give the mock rejection its own value so it does not match exit_code=1.

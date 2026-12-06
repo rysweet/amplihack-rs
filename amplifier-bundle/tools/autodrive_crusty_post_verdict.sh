@@ -75,9 +75,14 @@ if ! jq -jr --arg first "$first_line" '
     ] | join("|"); "i") or
     contains_env($env_values);
   def withheld: ("withheld\n" | stderr | empty), .;
-  # Ignore the review input and Bash-generated nesting counter. Every other
-  # nonempty value can carry private data, regardless of its length or name.
-  [env | del(.RECIPE_VAR_crusty_review, .SHLVL) | .[] | one_line | select(length > 0)] as $env_values |
+  def public_workflow_flag:
+    (.key | IN("RECIPE_VAR_autodrive_dry_run", "AUTODRIVE_DRY_RUN",
+               "RECIPE_VAR_no_merge", "NO_MERGE", "AUTODRIVE_GUIDANCE_UNKNOWN")) and
+    (.value | IN("true", "false"));
+  # Ignore the review input, Bash nesting counter, and known public booleans.
+  # The same values in other variables still participate in credential screening.
+  [env | del(.RECIPE_VAR_crusty_review, .SHLVL) | to_entries[] |
+    select(public_workflow_flag | not) | .value | one_line | select(length > 0)] as $env_values |
   (if .concerns == null then [] else .concerns end) as $concerns |
   if ($concerns | type) != "array" or
      (all($concerns[]; type == "object" and (.id | type == "string" and length > 0) and
@@ -90,9 +95,9 @@ if ! jq -jr --arg first "$first_line" '
       sensitive($env_values) or
       ($id != "[Concern ID withheld]" and (($id + ": " + .) | contains_env($env_values))) or
       (test("\\S") | not)
-      then "[Concern details withheld]" | withheld
-      elif startswith("Crusty verdict:") then "> " + . else . end) as $summary |
-    $id + ": " + $summary + "\n")
+      then "[Concern details withheld]" | withheld else . end) as $summary |
+    # Four spaces after the blank line keep every concern literal in GFM.
+    "    " + $id + ": " + $summary + "\n")
   end
 ' 2>"$scratch/render-diagnostic" <<< "$review" > "$body"; then
   fail 'could not render the comment from the review concerns'
