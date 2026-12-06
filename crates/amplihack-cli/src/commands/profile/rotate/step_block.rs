@@ -54,12 +54,16 @@
 //!
 //! The order is fixed, and each step exists for a reason:
 //!
-//! 0. **The ledger exists.** A step never creates the rotator's state, and a
-//!    host with no rotator says nothing at all. It is asked before the reset
-//!    is resolved, so an unresolvable reset on such a host is silent too.
-//!    Then, issue #3537: a credit login that is not live writes nothing
-//!    for a limit other than a spend limit (#3627), with one line. It is asked before the reset, so such a login's message
-//!    that states none gets that line and not the no-reset one.
+//! 0. **The ledger exists** under the root the caller gave, which callers
+//!    take from [`ledger_root`] (issue #3663). A step never creates the
+//!    rotator's state, and a host with no rotator writes nothing to any
+//!    rotate log; issue #3663: the step's stderr says no block was written,
+//!    with no path. It is asked before the reset is resolved, so an
+//!    unresolvable reset on such a host writes no log line either. Then,
+//!    issue #3537: a credit login that is not live writes nothing for a
+//!    limit other than a spend limit (#3627), with one line. It is asked
+//!    before the reset, so such a login's message that states none gets
+//!    that line and not the no-reset one.
 //! 1. **The reset resolves** ([`resolved_until`]). A spend limit that states
 //!    none falls back to the monthly reset the rotator already assumes; any
 //!    other kind with no stated reset writes nothing, because a block with
@@ -91,6 +95,7 @@
 //! 8. **Log**, outside the lock.
 
 use super::control::CLEAR_LOCK_WAIT;
+pub use super::control::ledger_root;
 use super::ledger::{
     MAX_BLOCKS, OverflowBlock, RotateLedger, RotateState, SPEND_LIMIT, prune_blocks, spend_reset,
 };
@@ -112,6 +117,7 @@ pub(in crate::commands::profile) mod handoff;
 /// Issue #3277: which login a `$HOME/.claude` step's limit was met on.
 #[path = "step_attribution.rs"]
 mod attribution;
+pub use attribution::no_store_line;
 pub use attribution::{note_unattributed, refused_login, started_on_credit_login, writes_block};
 
 /// Issue #3537: credit logins, on which a step writes no block.
@@ -121,6 +127,7 @@ pub(super) mod credit;
 /// Issue #3537: the blocks the auto-switch readers act on.
 #[path = "step_room.rs"]
 mod room;
+pub use room::earliest_end;
 pub(crate) use room::standing_blocks;
 
 /// Why a block was not stored. A closed set of fixed strings: the ALERT
@@ -156,11 +163,12 @@ pub fn note_limit_block(
 ) {
     let rs = RotateState::new(root);
     // 0. No ledger: the rotator has never run under this root, so there is
-    //    nothing that reads a block, nothing to create, and nothing worth
-    //    saying. Hoisted above the resolution below so that a host with no
-    //    rotator stays silent whatever the message said.
+    //    nothing that reads a block and nothing to create. Hoisted above the
+    //    resolution below so that a host with no rotator writes nothing to
+    //    any rotate log whatever the message said; issue #3663: stderr says
+    //    so, with no path.
     if !exists(&rs.ledger) {
-        return;
+        return eprintln!("{}", attribution::no_ledger_line(login, kind));
     }
     // Issues #3537 and #3568: a credit login is blocked only while it is live.
     // Issue #3627: for a spend limit it is blocked whether live or not.
@@ -206,43 +214,6 @@ pub fn note_model_limit(root: &Path, login: &ProfileName, at: i64, model: LimitM
     if exists(&rs.ledger) {
         report(&rs, at, &msg::step_model_limit(login, model));
     }
-}
-
-/// The earliest end after `now` of a block the rotate ledger under `root`
-/// records on one of `logins`, and that login (issue #2967).
-///
-/// This is the one reader a step's wait has of another login's reset. It
-/// reads the blocks [`note_limit_block`] writes, each ending at the reset a
-/// limit message stated, and the blocks the rotator records itself, by the
-/// rule every block reader uses (`active_blocks`). The rotator wakes at the
-/// same ends (`wake::deadline`), so the step and the rotator cannot disagree
-/// about when a block ends. A tie goes to the first name.
-///
-/// `None` when the host has no ledger, as on a host the rotator has never
-/// run on, where no block is recorded, and when no such block stands. A
-/// ledger that cannot be read also gives `None`, and the step says so on
-/// stderr.
-///
-/// Issue #3537: a step's block on a plan login that the login's stored
-/// reading shows has ended does not stand ([`standing_blocks`]), so it never
-/// times a wait the selection would not wait for.
-pub fn earliest_end<'a>(root: &Path, logins: &[&'a str], now: i64) -> Option<(&'a str, i64)> {
-    let ledger = match RotateState::new(root).load_ledger() {
-        Ok(l) => l?,
-        Err(e) => {
-            eprintln!(
-                "amplihack: the rotate ledger cannot be read: {e}; no other login's recorded \
-                 reset can end this step's wait (auto-switch)"
-            );
-            return None;
-        }
-    };
-    let not_plan = || credit::not_plan(root, home_dir().as_deref());
-    let blocks = standing_blocks(root, &ledger, not_plan, now);
-    logins
-        .iter()
-        .filter_map(|login| blocks.get(*login).map(|b| (*login, b.until)))
-        .min_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(b.0)))
 }
 
 /// The end of the block to write, or `None` when none can be known.

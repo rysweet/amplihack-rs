@@ -81,3 +81,22 @@ pub fn note_unattributed(root: &Path, began: &ProfileName, at: i64, kind: LimitK
     let line = msg::step_limit_block_not_written(began, kind, LIVE_UNKNOWN);
     report(&rs, at, &line);
 }
+
+/// Issue #3663: on the step's own stderr only, a limit met on a host with no
+/// rotate ledger under the root the step resolved or the rotator's recorded
+/// root. No block is written, and no path is named.
+pub(super) fn no_ledger_line(login: &ProfileName, kind: LimitKind) -> String {
+    format!(
+        "amplihack: login {login} {} not blocked (no rotate ledger)",
+        kind.noun()
+    )
+}
+
+/// Issue #3663: on the step's own stderr only, a limit a step met with no
+/// profile root to record it under, as for a `$CLAUDE_CONFIG_DIR` step.
+pub fn no_store_line(kind: LimitKind) -> String {
+    format!(
+        "amplihack: {} not blocked on any login (no profile root)",
+        kind.noun()
+    )
+}

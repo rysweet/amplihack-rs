@@ -31,6 +31,9 @@ mod tests_issue_2820_cycle;
 #[cfg(test)]
 #[path = "tests_issue_3495_cycle.rs"]
 mod tests_issue_3495_cycle;
+#[cfg(test)]
+#[path = "tests_issue_3663_cycle.rs"]
+mod tests_issue_3663_cycle;
 
 pub enum Prelude {
     /// Recovered and identified, the lock still held. The snapshot is boxed

@@ -327,7 +327,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
             let shown = shown_of(&others_shown, &to);
             let context = (&first, &ctx.settings);
             let line = target_msg::swap_line(&saw, &from, &to, &live_shown, shown, reason, context);
-            out.emit(now(), &line);
+            ctx.note_swap(&mut out, now(), &line, saw.hold_ended);
             if let Some(line) = amplihack_utils::organisation_affinity::Affinity::between(
                 first.source_org(),
                 first.org_of(&to),

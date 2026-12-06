@@ -199,13 +199,7 @@ pub(super) fn settle_timed(
     let ledger = ctx.rs.load_ledger()?;
     // #2211/#3181: target readings must follow departure and be no older
     // than the last swap or previous measurement. Revalidate races under lock.
-    let (left, bound) = ledger.as_ref().map_or((None, None), |l| {
-        let last = l
-            .swapped_at
-            .max(l.last_cycle.as_ref().and_then(|c| c.measured_at));
-        let bound = last.map(|b| b.min(m.measured_at).saturating_sub(1));
-        (l.previous.clone().zip(l.swapped_at), bound)
-    });
+    let (left, bound) = reread::departure(ledger.as_ref(), m.measured_at);
     let damped = ledger.map(|l| l.swapped_away).unwrap_or_default();
     // Capped at `measured_at`: a live re-read made after the measurement
     // does not make this measurement's own target readings stale.
@@ -225,7 +219,8 @@ pub(super) fn settle_timed(
         };
         let left_at = left.as_ref().filter(|(f, _)| f == to.as_str()).map(|l| l.1);
         let damped_at = damped.get(to.as_str()).copied();
-        let after = damped_at.max(left_at).max(bound);
+        let left_or_damped = damped_at.max(left_at); // #3663: #2820 ignores `bound`.
+        let after = left_or_damped.max(bound);
         let t = (ctx.now)();
         let fresh = !stale(read_at(&probes[i].1, m.measured_at), live_at, after, t);
         if extra.confirmed.contains(&to) && fresh {
@@ -276,7 +271,7 @@ pub(super) fn settle_timed(
                 model_full: weeks.full,
                 model_known: weeks.known,
                 label: known_label.or_else(|| extra.labels.get(&to).copied()),
-                recent: reread::recent(at, after, t),
+                recent: reread::recent(at, left_or_damped, t),
             };
             let step = if attempts > 0 && !failed_now {
                 confirmation_spent(&facts)

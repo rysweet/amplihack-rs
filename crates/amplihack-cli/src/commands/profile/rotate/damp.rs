@@ -23,9 +23,24 @@ use high_use::Evidence;
 
 #[path = "failed_probe_use.rs"]
 pub(super) mod high_use;
+#[path = "hold_end.rs"]
+pub(super) mod hold_end;
 
 /// Consecutive failed live probes before a swap on that ground alone.
 pub const FAILED_PROBE_LIMIT: u32 = 3;
+
+/// True when the post-swap hold stops a swap made on a failed live probe:
+/// `FAILED_PROBE_LIMIT` failures in a row and the last swap inside
+/// `--hold`. [`damp`] and the hold-end cause (`hold_end::by_step`) share it,
+/// so the two cannot drift apart.
+pub(super) fn hold_stops(
+    consecutive_failed: u32,
+    swapped_at: Option<i64>,
+    now: i64,
+    s: &Settings,
+) -> bool {
+    consecutive_failed >= FAILED_PROBE_LIMIT && held(s.hold, swapped_at, now)
+}
 
 /// The consecutive failed live probe count after a cycle that read `live`.
 pub fn next_failed(prev: u32, live: &Reading) -> u32 {
@@ -63,7 +78,7 @@ pub fn damp(
     }
     let mut evidence = None;
     if let Some(t) = swapped_at
-        && held(s.hold, swapped_at, now)
+        && hold_stops(consecutive_failed, swapped_at, now, s)
     {
         evidence = high_use(t);
         if evidence.is_none() {
