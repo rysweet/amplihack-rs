@@ -308,12 +308,14 @@ pub(super) fn merge_model_observations(
             .iter_mut()
             .find(|m| m.label == model.label);
         // An expired window no longer bounds a reading. A window stored before
-        // logins were recorded is taken as this login's evidence; the rotator
-        // reads only windows with a matching login.
+        // logins were recorded is taken as this login's evidence only for a
+        // dated reading: its reset is never lent to a resetless reading,
+        // which could come from another login. The rotator reads only
+        // windows with a matching login.
         let bound = previous
             .as_ref()
             .filter(|m| m.resets_at.is_some_and(|r| r > now))
-            .filter(|m| m.login.is_none() || m.login == model.login)
+            .filter(|m| m.login == model.login || (m.login.is_none() && model.resets_at.is_some()))
             .map(|m| (m.used_percentage, m.resets_at, m.observed_at));
         let Some((Some(reset), at)) = update_model_week(
             bound,

@@ -417,3 +417,48 @@ fn the_5h_cell_says_no_session_window_only_for_a_week_without_five_hour() {
     let session_only = reading(Some(win(5.0, NOW + 600)), None);
     assert_eq!(five_cell(Some(&session_only), NOW), "5%");
 }
+
+/// A stored model window with no login does not lend its reset to another
+/// login's resetless reading (crusty: legacy-loginless-model-window-lends-its-reset).
+#[test]
+fn legacy_loginless_model_window_does_not_lend_its_reset() {
+    use super::usage::ModelWeek;
+    let week = |used, resets_at, observed_at, login| ModelWeek {
+        label: "Fable".into(),
+        used_percentage: used,
+        resets_at,
+        observed_at,
+        login,
+    };
+    let reading = |models, observed_at| Reading {
+        five_hour: None,
+        seven_day: Some(win(40.0, NOW + 86_400)),
+        week_models: models,
+        observed_at,
+        source: ReadingSource::Direct,
+    };
+    let legacy = reading(vec![week(50.0, Some(NOW + 3600), NOW - 60, None)], NOW - 60);
+    let other = Some([7u8; 32]);
+
+    // Another login's higher resetless reading does not take the old reset.
+    let (merged, _) = usage::merge_model_observations(
+        Some(&legacy),
+        reading(vec![week(90.0, None, NOW, other)], NOW),
+        NOW,
+        false,
+    );
+    assert_eq!(merged.week_models.len(), 1);
+    assert_eq!(merged.week_models[0].used_percentage, 50.0);
+    assert_eq!(merged.week_models[0].login, None);
+
+    // A dated reading still replaces the legacy window as before.
+    let (merged, changed) = usage::merge_model_observations(
+        Some(&legacy),
+        reading(vec![week(90.0, Some(NOW + 3600), NOW, other)], NOW),
+        NOW,
+        false,
+    );
+    assert!(changed);
+    assert_eq!(merged.week_models[0].used_percentage, 90.0);
+    assert_eq!(merged.week_models[0].login, other);
+}

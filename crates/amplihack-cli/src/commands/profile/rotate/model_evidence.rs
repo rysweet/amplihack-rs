@@ -151,7 +151,15 @@ pub(in crate::commands::profile::rotate) fn reread(
         Ok(ledger) => {
             ledger.is_some_and(|l| l.high_water.below_aggregate(name.as_str(), probe, now))
         }
-        Err(_) => true,
+        Err(cause) => {
+            super::super::daemon::log_line(
+                &ctx.rs,
+                &format!(
+                    "note: model usage for {name} kept as stale; the rotate ledger was not read ({cause})"
+                ),
+            );
+            true
+        }
     };
     let previous = (old.windows.model_account == Some(ModelAccount::Verified(key))).then_some((
         old.observed_at.unwrap_or(m.measured_at),
