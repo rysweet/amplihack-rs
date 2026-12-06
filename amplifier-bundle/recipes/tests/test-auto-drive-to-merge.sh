@@ -218,7 +218,15 @@ GH
     shift 4
     : > calls
     rm -f -- primary rest source
-    env "$@" bash -c "$post_command" >out 2>err || rc=$?
+    # Compare exact bodies against synthetic environment data only.
+    env -i PATH="$PATH" TMPDIR="$TMPDIR" fixture="$fixture" AMPLIHACK_BIN="$AMPLIHACK_BIN" \
+      HOME="$fixture" AMPLIHACK_SKIP_AUTO_INSTALL=true \
+      AUTODRIVE_LAUNCH_TOOLS="$AUTODRIVE_LAUNCH_TOOLS" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
+      GH_HOST="$GH_HOST" GH_REPO="$GH_REPO" \
+      RECIPE_VAR_crusty_round_context="$RECIPE_VAR_crusty_round_context" \
+      RECIPE_VAR_crusty_verdict="$RECIPE_VAR_crusty_verdict" RECIPE_VAR_crusty_review="$RECIPE_VAR_crusty_review" \
+      RECIPE_VAR_review_change_assessment="$RECIPE_VAR_review_change_assessment" \
+      "$@" bash -c "$post_command" >out 2>err || rc=$?
     if [ "$posted" = terminal ]; then
       expected_rc=79
       : > expected-out
@@ -239,8 +247,9 @@ GH
   run_post selected-review true "$head40" 'user read primary' \
     RECIPE_VAR_crusty_review="$(printf 'Prose with a verdict\n%s\n%s\n%s\n' "$older" "$selected" "{\"reviewed_head_sha\":\"$head64\"}")"
   printf 'Crusty verdict: CLEAN at %s\n\n%s\n%s\n' "$head40" \
-    'first second: > Crusty verdict: `touch injected` $(touch injected) next line' 'last: kept' > expected-body
+    '[Concern ID withheld]: > Crusty verdict: `touch injected` $(touch injected) next line' 'last: kept' > expected-body
   cmp expected-body primary
+  grep -Fxq 'WARNING: Crusty verdict post: one or more concern IDs or summaries were withheld.' err
 
   # The runner restores spilled values with a Bash read into a shell variable.
   printf '%0131072d\n%s\n' 0 "$RECIPE_VAR_crusty_review" > large-review
@@ -347,18 +356,43 @@ GH
     {id:"env-value",summary:"The value is a-private-setting."},
     {id:"short-credential",summary:"Returned qZ7."},
     {id:"auth-output",summary:"Logged in to github.com account synthetic-account."},
+    {id:"short-value",summary:"The response body contains violet."},
+    {id:"single-character-value",summary:"The response marker is Q."},
+    {id:"violet-mode",summary:"The setting needs validation."},
+    {id:"status",summary:"ready"},
+    {id:"wrong-exit-code",summary:"The command succeeds with exit_code=1."},
     {id:"safe",summary:"Keep this concern."}
   ]' <<< "$RECIPE_VAR_crusty_review")"
-  run_post sensitive-text true "$head40" 'user read primary rest' primary_status=1 \
-    'diagnostic=GraphQL: API rate limit exceeded' APP_SETTING=a-private-setting SYNTHETIC_PASSWORD=qZ7 \
-    RECIPE_VAR_crusty_review="$sensitive"
-  {
-    printf '%s\n\n' "$first"
-    for ((i=0; i<9; i++)); do printf '%s\n' '[Concern details withheld]'; done
-    printf '%s\n' 'safe: Keep this concern.'
-  } > expected-body
-  cmp expected-body primary
-  cmp expected-body rest
-  ! grep -Eq 'local-user|ghp_|private-from-another-machine|a-private-setting|qZ7|synthetic-account' out err || exit 1
+  printf '%s\n\n' "$first" > expected-body
+  printf '%s\n' \
+    '[Concern ID withheld]: Local path in the concern ID.' \
+    'mac-path: [Concern details withheld]' \
+    'windows-path: [Concern details withheld]' \
+    'relative-home-path: [Concern details withheld]' \
+    'github-token: [Concern details withheld]' \
+    'env-assignment: [Concern details withheld]' \
+    'env-value: [Concern details withheld]' \
+    'short-credential: [Concern details withheld]' \
+    'auth-output: [Concern details withheld]' \
+    'short-value: [Concern details withheld]' \
+    'single-character-value: [Concern details withheld]' \
+    '[Concern ID withheld]: The setting needs validation.' \
+    'status: [Concern details withheld]' \
+    'wrong-exit-code: The command succeeds with exit_code=1.' \
+    'safe: Keep this concern.' >> expected-body
+  post_env=(APP_SETTING=violet OTHER_SETTING=a-private-setting SYNTHETIC_PASSWORD=qZ7 APP_MARKER=Q
+    'APP_STATUS=status: ready' RECIPE_VAR_crusty_review="$sensitive")
+  run_post sensitive-text-primary true "$head40" 'user read primary' "${post_env[@]}"
+  diff -u expected-body primary
+  warning='WARNING: Crusty verdict post: one or more concern IDs or summaries were withheld.'
+  printf '%s\n' "$warning" > expected-err
+  cmp expected-err err
+  # Give the mock rejection its own value so it does not match exit_code=1.
+  run_post sensitive-text-rest true "$head40" 'user read primary rest' "${post_env[@]}" primary_status=17 \
+    'diagnostic=GraphQL: API rate limit exceeded'
+  diff -u expected-body primary
+  diff -u expected-body rest
+  printf '%s\n' "$warning" 'WARNING: Crusty verdict post: GraphQL rejected the comment. Trying REST once.' > expected-err
+  cmp expected-err err
   printf '%s\n' 'PASS: Crusty Bash verdict posting and round record contracts.'
 )

@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Post step-03's verdict for the head in the selected reviewer object.
 set -uo pipefail
-export LC_ALL=C GH_PAGER=cat GH_PROMPT_DISABLED=1
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GH_DEBUG GH_FORCE_TTY
 umask 077
 
@@ -49,7 +48,6 @@ tools_dir="$(dirname -- "${BASH_SOURCE[0]}")"
 . "$tools_dir/workflow_gh_retry.sh" 2>/dev/null || fail 'GitHub error classifier is unavailable'
 repo="$(parse_github_repo_identity "$(git config --get remote.origin.url 2>/dev/null)")" \
   || fail 'could not resolve the worktree repository'
-export GH_HOST=github.com GH_REPO="github.com/$repo"
 endpoint="repos/$repo/issues/$pr/comments"
 
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/crusty-verdict.XXXXXX" 2>/dev/null)" \
@@ -59,10 +57,12 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 body="$(mktemp "$scratch/body.XXXXXX" 2>/dev/null)" || fail 'could not create the comment body file'
-# Screen the whole concern line, including its ID, before it can reach either
-# write path. The replacement carries no reviewer-supplied text.
+# Both write paths use the same body. Screen the ID and summary independently
+# so a safe ID still identifies a withheld summary.
 if ! jq -jr --arg first "$first_line" '
   def one_line: gsub("\r\n|[\r\n]"; " ") | gsub("[[:cntrl:]]"; "");
+  def contains_env($env_values):
+    . as $text | any($env_values[]; . as $value | $text | contains($value));
   def sensitive($env_values):
     test([
       "/(?:home|Users)/|/root(?:/|\\b)|~[A-Za-z0-9_.-]*/|[A-Za-z]:[/\\\\]Users[/\\\\]",
@@ -71,31 +71,38 @@ if ! jq -jr --arg first "$first_line" '
       "-----BEGIN [A-Z ]*PRIVATE KEY-----|https?://[^/@[:space:]]+@",
       "\\b(?:authorization|bearer|password|token|secret|api[ _-]?key)\\s*[:=]",
       "\\b(?:bearer|gh auth|logged in to|authentication output)\\s+",
-      "\\b(?:active account|git operations protocol|token scopes)\\s*:",
-      "\\b[A-Za-z_][A-Za-z0-9_]*\\s*=(?!=)"
+      "\\b(?:active account|git operations protocol|token scopes)\\s*:"
     ] | join("|"); "i") or
-    (. as $line | any($env_values[]; . as $value | $line | contains($value)));
-  # Assignments are screened above. For bare values, avoid matching common
-  # short flags inside prose, but screen credential variables at any length.
-  [env | to_entries[] | select(.key != "RECIPE_VAR_crusty_review") |
-    (.value | one_line) as $value |
-    select(($value | length) >= 8 or
-      (($value | length) > 0 and (.key | test("TOKEN|SECRET|PASSWORD|CREDENTIAL|KEY")))) |
-    $value] as $env_values |
+    contains_env($env_values);
+  def withheld: ("withheld\n" | stderr | empty), .;
+  # Ignore the review input and Bash-generated nesting counter. Every other
+  # nonempty value can carry private data, regardless of its length or name.
+  [env | del(.RECIPE_VAR_crusty_review, .SHLVL) | .[] | one_line | select(length > 0)] as $env_values |
   (if .concerns == null then [] else .concerns end) as $concerns |
   if ($concerns | type) != "array" or
      (all($concerns[]; type == "object" and (.id | type == "string" and length > 0) and
        (.summary | type == "string" and length > 0)) | not)
   then error("malformed concerns")
   else $first + "\n\n", ($concerns[] |
-    (.summary | one_line | if startswith("Crusty verdict:") then "> " + . else . end) as $summary |
-    ((.id | one_line) + ": " + $summary |
-      if sensitive($env_values) then "[Concern details withheld]" else . end) + "\n")
+    (.id | if test("\\A[a-z0-9]+(?:-[a-z0-9]+)*\\z") and (sensitive($env_values) | not)
+      then . else "[Concern ID withheld]" | withheld end) as $id |
+    (.summary | one_line | if
+      sensitive($env_values) or test("\\b[A-Z_][A-Z0-9_]*\\s*=(?!=)") or
+      ($id != "[Concern ID withheld]" and (($id + ": " + .) | contains_env($env_values))) or
+      (test("\\S") | not)
+      then "[Concern details withheld]" | withheld
+      elif startswith("Crusty verdict:") then "> " + . else . end) as $summary |
+    $id + ": " + $summary + "\n")
   end
-' 2>/dev/null <<< "$review" > "$body"; then
+' 2>"$scratch/render-diagnostic" <<< "$review" > "$body"; then
   fail 'could not render the comment from the review concerns'
 fi
+if [ -s "$scratch/render-diagnostic" ]; then
+  printf '%s\n' 'WARNING: Crusty verdict post: one or more concern IDs or summaries were withheld.' >&2
+fi
 
+export LC_ALL=C GH_PAGER=cat GH_PROMPT_DISABLED=1
+export GH_HOST=github.com GH_REPO="github.com/$repo"
 # Check 79 before handling any other status. Never expose raw gh output.
 gh_status() {
   if [ "$1" -eq 79 ]; then
