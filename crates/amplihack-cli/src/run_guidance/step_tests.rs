@@ -4,7 +4,8 @@
 
 use super::log_state::read_log_state;
 use super::step::{
-    deliver, judge_alive, new_step_id, parse_start_time, process_start, undelivered, valid_step_id,
+    deliver, judge_alive, new_step_id, parse_start_time, process_start, step_is_hooked,
+    undelivered, valid_step_id,
 };
 use super::*;
 use std::collections::{HashMap, HashSet};
@@ -223,4 +224,37 @@ fn this_process_has_a_start_time() {
     let start = process_start(pid);
     assert!(start.is_some());
     assert_eq!(start, process_start(pid));
+}
+
+/// Issue #3679: delivery is final. An injection followed by unhooked and
+/// dropped records, as stray nested launches wrote them before the fix,
+/// still lists the entry as read and as delivered to its step; and only a
+/// `guidance_step_hooked` record makes a step id hooked.
+#[test]
+fn an_entry_stays_delivered_after_later_unhooked_and_dropped_records() {
+    let (_tmp, root) = private_root();
+    let dir = run_dir(&root, "r-3679");
+    fs::create_dir_all(&dir).unwrap();
+    let log = dir.parent().unwrap().join(GUIDANCE_LOG);
+    let lines = [
+        serde_json::json!({"event": "guidance_step_hooked", "ts": "t0", "step_id": "s-1",
+            "step_run_id": "r", "tool": "claude", "launch_form": "interactive", "pid": 1}),
+        serde_json::json!({"event": "guidance_injected", "ts": "t1", "step_id": "s-1",
+            "entry_names": ["e-1"]}),
+        serde_json::json!({"event": "guidance_step_unhooked", "ts": "t2", "step_id": "s-1",
+            "step_run_id": "r", "tool": "claude", "launch_form": "interactive", "pid": 2}),
+        serde_json::json!({"event": "guidance_dropped", "ts": "t2", "step_run_id": "r",
+            "tool": "claude", "launch_form": "interactive",
+            "reason": "launch_form_unsupported", "detail": "d"}),
+    ];
+    let body: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    fs::write(&log, body).unwrap();
+    fs::set_permissions(&log, fs::Permissions::from_mode(0o600)).unwrap();
+
+    let state = read_log_state(&dir);
+    assert_eq!(state.log_error, None);
+    assert!(state.read.contains("e-1"), "{state:?}");
+    assert!(state.delivered_by_step["s-1"].contains("e-1"), "{state:?}");
+    assert!(step_is_hooked(&state, "s-1"));
+    assert!(!step_is_hooked(&state, "s-2"));
 }

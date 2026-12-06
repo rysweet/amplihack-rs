@@ -5,6 +5,19 @@ Unreleased changes appear at the top under `[Unreleased]`.
 
 ---
 
+## [Unreleased] Nested Claude launches and guidance drops
+
+### Fixed
+
+- An agent launch made from inside a recipe step that has a hooked launch
+  writes no `guidance_step_unhooked` and no `guidance_dropped` record. The
+  launch is nested when it is judged unhooked and its inherited
+  `AMPLIHACK_GUIDANCE_STEP_ID` has a `guidance_step_hooked` record in the
+  run's guidance log. It passes that step id on to its own child. A real
+  interactive step with no hook still records its drop, and `recipe guide`
+  reports an entry as read once any `guidance_injected` record names it.
+  ([#3679](https://github.com/rysweet/amplihack-rs/issues/3679))
+
 ## [Unreleased] Workspace test scratch cleanup
 
 ### Fixed
