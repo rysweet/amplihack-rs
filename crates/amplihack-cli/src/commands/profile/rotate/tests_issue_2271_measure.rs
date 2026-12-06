@@ -48,6 +48,7 @@ fn errored(e: ErrorReason) -> Probe {
         retry_until_ms: None,
         spend: Spend::Unknown,
         extra_shape: None,
+        model_login: None,
     }
 }
 

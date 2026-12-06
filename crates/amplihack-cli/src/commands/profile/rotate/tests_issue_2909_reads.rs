@@ -56,6 +56,7 @@ fn direct(session: f64, week: f64, resets: Option<i64>) -> Probed {
                 resets_at: resets,
             }),
             week_models: Vec::new(),
+            model_account: None,
             no_session_limit: false,
         },
         spend_limit: false,

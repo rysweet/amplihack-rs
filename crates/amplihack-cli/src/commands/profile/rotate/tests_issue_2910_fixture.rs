@@ -280,6 +280,12 @@ impl Fleet {
         let state = State::new(&self.e.root).unwrap();
         let mut file = state.try_load_usage().unwrap();
         let at = clock() - 1800;
+        let slot = if self.live_is(who) {
+            self.e.live()
+        } else {
+            self.e.slot(who)
+        };
+        let login = DEFAULT_READ(slot.parent().unwrap()).unwrap().usage_key();
         file.accounts.insert(
             who.to_string(),
             Reading {
@@ -290,6 +296,7 @@ impl Fleet {
                     used_percentage: used,
                     resets_at: Some(clock() + 3 * 86_400),
                     observed_at: at,
+                    login: Some(login),
                 }],
                 observed_at: at,
                 source: ReadingSource::Statusline,

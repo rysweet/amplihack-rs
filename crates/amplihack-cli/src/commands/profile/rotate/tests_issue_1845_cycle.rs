@@ -137,6 +137,7 @@ fn work_out_spare_free(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileErr
                 resets_at: reset,
             }),
             week_models: Vec::new(),
+            model_account: None,
             no_session_limit: false,
         },
         spend_limit: false,

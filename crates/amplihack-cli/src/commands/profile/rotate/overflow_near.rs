@@ -46,28 +46,41 @@ pub(super) struct Rooms {
 /// [`Rooms`] for the live login `live` and the plan candidates `plan`.
 pub(super) fn rooms(s: &Settings, live: &Measured, plan: &[Measured]) -> Rooms {
     let all = || std::iter::once(live).chain(plan);
-    let below_at = all().any(|c| target::room_below_at(c, s));
-    let eligible = all().any(|c| target::fit(c, s.target_week_max).is_ok());
+    let below_at = all().any(|c| below_thresholds(s, c));
+    let eligible = all().any(|c| fits(s, c));
     Rooms {
         below_at,
         near: eligible && !below_at,
     }
 }
 
-/// The plan targets that are room for the overflow rule: eligible and below
-/// `--session-at` (`target::room_below_at`).
+pub(super) fn fits(s: &Settings, c: &Measured) -> bool {
+    !c.windows.model_week_reached(s.week_at) && target::fit(c, s.target_week_max).is_ok()
+}
+
+pub(super) fn below_thresholds(s: &Settings, c: &Measured) -> bool {
+    !c.windows.model_week_reached(s.week_at) && target::room_below_at(c, s)
+}
+
+/// Eligible plan targets below the session and per-model thresholds.
 pub(super) fn room(s: &Settings, targets: &[Measured]) -> Vec<Measured> {
     targets
         .iter()
-        .filter(|c| target::room_below_at(c, s))
+        .filter(|c| below_thresholds(s, c))
         .cloned()
         .collect()
 }
 
-/// Whether `d` is a move onto a plan login of `targets` at or above
-/// `--session-at`.
+/// Whether a plan move may give way to overflow entry.
 pub(super) fn onto_near(s: &Settings, d: &Decision, targets: &[Measured]) -> bool {
-    matches!(d, Decision::Swap { to, .. } if target::past_session_at(s, targets, to))
+    let Decision::Swap { to, reason } = d else {
+        return false;
+    };
+    target::past_session_at(s, targets, to)
+        || (*reason == Reason::Threshold
+            && targets
+                .iter()
+                .any(|c| &c.name == to && c.windows.model_week_reached(s.week_at)))
 }
 
 /// The way off the API key, or off a credit login that cannot spend, when no

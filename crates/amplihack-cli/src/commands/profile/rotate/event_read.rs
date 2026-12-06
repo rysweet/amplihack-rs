@@ -47,16 +47,17 @@
 //! and the read is only for the token refresh it may make.
 
 use super::super::decide::target_seen::{Extra, stored_full};
-use super::super::decide::{Probed, Win, Windows};
+use super::super::decide::{ModelAccount, Probed, Win, Windows};
 use super::super::fresh::read_at;
-use super::super::identify::{LiveId, Skip};
+use super::super::identify::{Account, LiveId, Skip};
 use super::super::log::wake_msg;
 use super::super::measure::{self, Gathered, Live};
-use super::super::observe::{Measurement, Probes, Snap, decide_with};
+use super::super::observe::{Measurement, Probes, Snap, decide_with, model_evidence};
 use super::super::spend_blocks::call_check;
 use super::Ctx;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::usage_parse::UsageWindow;
 use std::collections::HashMap;
 
 #[cfg(test)]
@@ -70,9 +71,66 @@ mod tests_confirm;
 /// Held in memory for the life of the watch process only: nothing is written,
 /// so a rotator that restarts reads every login in its first cycle.
 #[derive(Debug, Default)]
-pub struct Stored(HashMap<ProfileName, (i64, Probed)>);
+pub struct Stored {
+    probes: HashMap<ProfileName, (i64, Probed)>,
+    accounts: HashMap<ProfileName, Account>,
+    model_weeks: HashMap<[u8; 32], Vec<UsageWindow>>,
+}
 
 impl Stored {
+    pub fn keep_cycle(&mut self, snap: &Snap, probes: Option<&Probes>, measured_at: i64) {
+        self.probes.retain(|name, _| {
+            let Some(account) = snap.measured_account(name) else {
+                // A skipped candidate may come back in a later cycle.
+                return true;
+            };
+            self.accounts.get(name).is_some_and(|old| old.same(account))
+        });
+        if let Some((live, candidates)) = probes {
+            let named = snap
+                .measured_live()
+                .into_iter()
+                .map(|name| (name, live))
+                .chain(candidates.iter().map(|(name, probe)| (name, probe)));
+            for (name, probe) in named {
+                let Some(ModelAccount::Verified(key)) = probe.windows.model_account else {
+                    continue;
+                };
+                if !snap
+                    .measured_account(name)
+                    .is_some_and(|a| a.usage_key() == key)
+                {
+                    continue;
+                }
+                if probe.unknown || probe.reading == super::super::decide::Reading::Failed {
+                    continue;
+                }
+                let windows: Vec<_> = probe
+                    .windows
+                    .week_models
+                    .iter()
+                    .filter(|w| w.resets_at.is_some_and(|r| r > measured_at))
+                    .cloned()
+                    .collect();
+                self.model_weeks.insert(key, windows);
+            }
+        }
+        self.model_weeks.retain(|_, windows| {
+            windows.retain(|w| w.resets_at.is_some_and(|r| r > measured_at));
+            !windows.is_empty()
+        });
+        self.keep(snap.measured_live(), probes, measured_at);
+        self.accounts.extend(
+            self.probes
+                .keys()
+                .filter_map(|name| Some((name.clone(), snap.measured_account(name)?.clone()))),
+        );
+    }
+
+    pub fn models(&self, key: [u8; 32]) -> Option<&[UsageWindow]> {
+        self.model_weeks.get(&key).map(Vec::as_slice)
+    }
+
     /// Keeps each reading in `probes` that has a reading time in the cycle
     /// that measured from `measured_at` ([`read_at`]), the live probe under
     /// `live`. A probe with none (failed, unknown, still running, or itself a
@@ -92,26 +150,41 @@ impl Stored {
             let Some(at) = read_at(p, measured_at) else {
                 continue;
             };
-            let newer_kept = self
-                .0
-                .get(name)
-                .is_some_and(|(held, _)| at < *held && *held <= measured_at);
-            if !newer_kept {
-                self.0.insert(name.clone(), (at, p.clone()));
+            let previous = self.probes.get(name);
+            if !previous.is_some_and(|(held, _)| at < *held && *held <= measured_at) {
+                let mut kept = p.clone();
+                if kept
+                    .windows
+                    .week_models
+                    .iter()
+                    .any(|w| w.resets_at.is_none())
+                {
+                    let dated = kept
+                        .windows
+                        .week_models
+                        .iter()
+                        .filter(|w| w.resets_at.is_some())
+                        .cloned()
+                        .collect();
+                    kept.set_model_weeks(dated);
+                }
+                self.probes.insert(name.clone(), (at, kept));
             }
         }
     }
 
     /// Issue #3538: the reading kept for `name`, with when it was taken.
     pub fn kept(&self, name: &ProfileName) -> Option<(i64, Windows)> {
-        self.0.get(name).map(|(at, p)| (*at, p.windows.clone()))
+        self.probes
+            .get(name)
+            .map(|(at, p)| (*at, p.windows.clone()))
     }
 
     /// When each kept reading was taken, leaving out any dated after `now`
     /// (the clock stepped back): the newest reading time this watch holds of
     /// each login, for `Extra::for_cycle` (issue #3105).
     pub fn times(&self, now: i64) -> Vec<(ProfileName, i64)> {
-        self.0
+        self.probes
             .iter()
             .filter(|(_, (at, _))| *at <= now)
             .map(|(n, (at, _))| (n.clone(), *at))
@@ -129,7 +202,7 @@ impl Stored {
     /// it. `observed_at` is when it was taken, so the usage history dates it
     /// by its real age and never as a reading of this cycle.
     pub fn usable(&self, name: &ProfileName, now: i64, max_age: i64) -> Option<Probed> {
-        let (at, p) = self.0.get(name)?;
+        let (at, p) = self.probes.get(name)?;
         let age = now.checked_sub(*at)?;
         let open = |w: &Option<Win>| {
             w.as_ref()
@@ -208,9 +281,9 @@ pub fn measure_and_decide(ctx: &Ctx, snap: &Snap) -> Result<Measurement, Profile
         .map(|(name, _)| name.clone())
         .collect();
     let ((probe, live_label, mut probes, labels), line) = if ctx.event {
-        event_reads(ctx, live, &to_probe, measured_at)
+        event_reads(ctx, snap, live, &to_probe, measured_at)
     } else {
-        let gathered = measure::measure_ordered(ctx, live, &to_probe, &unbound, measured_at);
+        let gathered = measure::measure_ordered(ctx, snap, live, &to_probe, &unbound, measured_at);
         (gathered, None)
     };
     if let Some(p) = platform.filter(|p| snap.candidates.contains(p)) {
@@ -261,17 +334,31 @@ pub fn measure_and_decide(ctx: &Ctx, snap: &Snap) -> Result<Measurement, Profile
 /// reading rather than read.
 fn event_reads(
     ctx: &Ctx,
+    snap: &Snap,
     live: Live<'_>,
     candidates: &[ProfileName],
     measured_at: i64,
 ) -> (Gathered, Option<String>) {
     let max_age = i64::try_from(ctx.settings.interval).unwrap_or(i64::MAX);
-    let (to_read, stored) = ctx.stored.split(candidates, measured_at, max_age);
+    let (mut to_read, mut stored) = ctx.stored.split(candidates, measured_at, max_age);
+    stored.retain(|(name, p)| {
+        let same = p.windows.week_models.is_empty()
+            || snap
+                .measured_account(name)
+                .filter(|account| model_evidence::expected(ctx, name, account))
+                .is_some_and(|account| {
+                    p.windows.model_account == Some(ModelAccount::Verified(account.usage_key()))
+                });
+        if !same {
+            to_read.push(name.clone());
+        }
+        same
+    });
     let own = usize::from(live.probed());
     let line =
         (!stored.is_empty()).then(|| wake_msg::stored(own + to_read.len(), own + candidates.len()));
     let (probe, live_label, read, labels) =
-        measure::measure_ordered(ctx, live, &to_read, &[], measured_at);
+        measure::measure_ordered(ctx, snap, live, &to_read, &[], measured_at);
     let mut got: HashMap<ProfileName, Probed> = read.into_iter().chain(stored).collect();
     let others = candidates
         .iter()

@@ -246,7 +246,16 @@ fn record_at(
         usage::attribute(owner.as_str(), ledger.hosts.get(owner.as_str()), &rl, now)
     {
         let mut file = state.load_usage();
-        let reading = usage::reading_from(&rl, now);
+        let mut reading = usage::reading_from(&rl, now);
+        if !reading.week_models.is_empty() {
+            let login = crate::commands::profile::rotate::identify::Account::of_dir(
+                &state.profile_dir(owner.as_str()),
+            )
+            .map(|a| a.usage_key());
+            for model in &mut reading.week_models {
+                model.login = login;
+            }
+        }
         let due = wrapper
             && super::capacity::refresh_due(&state.root, &reading, eff.config.threshold, now);
         let merged = usage::merge(file.accounts.get(&account), reading);

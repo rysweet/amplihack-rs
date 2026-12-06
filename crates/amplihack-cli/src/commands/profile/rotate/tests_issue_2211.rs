@@ -1524,8 +1524,11 @@ mod production_reader {
     use super::super::super::tests_issue_1870::rd;
     use super::super::super::tests_revalidate_cause::ctx_with;
     use super::super::super::tests_swap::{Env, env, n, private};
-    use super::super::super::{fresh, observe};
+    use super::super::super::{cycle, fresh, measure, observe};
     use crate::commands::profile::auto_switch::kit::{State, now};
+    use crate::commands::profile::usage_cmd::Probe;
+    use crate::commands::profile::usage_parse::{UsageReport, UsageState, UsageWindow};
+    use crate::commands::profile::usage_source::Source;
     use crate::test_support::with_env;
     use serde_json::json;
     use std::fs;
@@ -1552,6 +1555,14 @@ mod production_reader {
 
     impl Server {
         fn start() -> Self {
+            Self::with_model_week(None, None, None)
+        }
+
+        fn with_model_week(
+            reset: Option<i64>,
+            all_models: Option<u8>,
+            fable_reset: Option<i64>,
+        ) -> Self {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let address = listener.local_addr().unwrap();
             let requests = Arc::new(Mutex::new(Vec::new()));
@@ -1597,6 +1608,22 @@ mod production_reader {
                     log.lock().unwrap().push(request);
                     let body = if refresh {
                         json!({"access_token":"synthetic-stored-2211", "refresh_token":"synthetic-renewed-2211", "expires_in":3600})
+                    } else if let Some(reset) = reset {
+                        let date = |at| chrono::DateTime::from_timestamp(at, 0).unwrap().to_rfc3339();
+                        let mut usage = json!({"five_hour":{"utilization": 5, "resets_at": date(reset - 82_800)},
+                            "model_scoped":[
+                            {"display_name":"Fable","utilization":98},
+                            {"display_name":"Sonnet","utilization":52,"resets_at":date(reset + 600)}
+                        ]});
+                        if let Some(fable_reset) = fable_reset {
+                            usage["model_scoped"][0]["resets_at"] = json!(date(fable_reset));
+                        }
+                        if let Some(all_models) = all_models {
+                            usage["seven_day"] = json!({
+                                "utilization": all_models, "resets_at": date(reset)
+                            });
+                        }
+                        usage
                     } else {
                         json!({"five_hour":{"utilization":if live {80} else {5}, "resets_at":"2099-01-01T00:00:00Z"},
                             "seven_day":{"utilization":20, "resets_at":"2099-01-02T00:00:00Z"},
@@ -1634,7 +1661,7 @@ mod production_reader {
             serde_json::from_str(&super::super::tests_fixture_identity::body(path)).unwrap();
         body["claudeAiOauth"] = json!({
             "accessToken": if live {"synthetic-live-2211"} else {"synthetic-stored-2211"},
-            "refreshToken":"synthetic-refresh-2211",
+            "refreshToken": if live {"synthetic-live-refresh-2211"} else {"synthetic-stored-refresh-2211"},
             "expiresAt": if expired {1_i64} else {i64::MAX}
         });
         private(path, &body.to_string());
@@ -1665,6 +1692,179 @@ mod production_reader {
             ],
             || run(&mut c),
         );
+    }
+
+    #[test]
+    fn configured_confirmation_reads_every_model_window_without_an_aggregate() {
+        let e = env();
+        let reset = now() + 86_400;
+        let server = Server::with_model_week(Some(reset), None, Some(reset));
+        credentials(&e.slot("spare"), false, false);
+        isolated(&e, &server, |c| {
+            let (p, label) = fresh::reread_as_configured(c, &n("spare"), Duration::from_secs(5));
+            assert_eq!(label, None);
+            assert_eq!(
+                p.reading,
+                Reading::Measured {
+                    session: 5.0,
+                    week: 98.0
+                }
+            );
+            let weeks: Vec<_> = p
+                .windows
+                .week_models
+                .iter()
+                .map(|w| (w.label.as_str(), w.used_percentage, w.resets_at))
+                .collect();
+            assert_eq!(
+                weeks,
+                [
+                    ("Fable", 98.0, Some(reset)),
+                    ("Sonnet", 52.0, Some(reset + 600)),
+                ]
+            );
+        });
+        assert_eq!(server.seen(), [Request::StoredUsage]);
+    }
+
+    #[test]
+    fn configured_confirmation_rejects_a_target_whose_model_week_reaches_the_threshold() {
+        assert_model_week_rejects_confirmation(Some(0));
+    }
+
+    #[test]
+    fn a_lower_session_does_not_hide_a_model_threshold_with_an_earlier_reset() {
+        assert_model_week_rejects_confirmation(Some(-1));
+    }
+
+    #[test]
+    fn a_lower_session_does_not_hide_a_resetless_model_threshold() {
+        assert_model_week_rejects_confirmation(None);
+    }
+
+    fn assert_model_week_rejects_confirmation(reset_shift: Option<i64>) {
+        let e = env();
+        let at = now();
+        let reset = at + 86_400;
+        let server = Server::with_model_week(Some(reset), Some(89), reset_shift.map(|s| reset + s));
+        credentials(&e.slot("spare"), false, false);
+        isolated(&e, &server, |c| {
+            c.settings.week_at = 98;
+            c.settings.target_week_max = 99;
+            let snap = observe::snapshot(c, &State::new(&e.root).unwrap()).unwrap();
+            // The endpoint returns 5% for this same session window. Its model
+            // reading must still reach confirmation while the session is floored.
+            let mut spare = rd(20.0, 89.0, None);
+            spare.windows.session.as_mut().unwrap().resets_at = Some(at + 3_600);
+            spare.windows.week.as_mut().unwrap().resets_at = Some(reset);
+            let mut ledger = c.rs.load_ledger().unwrap().unwrap();
+            ledger.high_water.raise("spare", &spare, at);
+            c.rs.save_ledger(&ledger).unwrap();
+            spare.set_model_weeks(vec![UsageWindow {
+                label: "Fable".into(),
+                used_percentage: 94.0,
+                resets_at: Some(reset),
+                resets_text: None,
+                observed_at: Some(at - 7_200),
+            }]);
+            let measured = observe::decide_measured(
+                c,
+                &snap,
+                rd(100.0, 89.0, None),
+                vec![(n("spare"), spare)],
+                at,
+            )
+            .unwrap();
+            assert!(
+                matches!(measured.decision, Decision::Swap { ref to, .. } if *to == n("spare"))
+            );
+
+            let confirmed = fresh::gate(c, &snap, measured, fresh::Reread::Allowed).unwrap();
+            assert!(matches!(
+                confirmed.decision,
+                Decision::Stay | Decision::Alert
+            ));
+            let (_, candidates) = confirmed.probed.unwrap();
+            assert!(candidates.iter().any(|(name, probe)| {
+                *name == n("spare") && probe.windows.model_week_reached(c.settings.week_at)
+            }));
+        });
+        assert_eq!(server.seen(), [Request::StoredUsage]);
+    }
+
+    #[test]
+    fn delayed_model_read_is_discarded_when_the_candidate_login_is_replaced() {
+        let e = env();
+        let server = Server::start();
+        credentials(&e.live(), true, false);
+        credentials(&e.slot("spare"), false, false);
+        isolated(&e, &server, |c| {
+            c.settings.session_at = 75;
+            c.settings.week_at = 98;
+            c.settings.interval = 3;
+            let state = State::new(&e.root).unwrap();
+            let name = n("spare");
+            let before = observe::snapshot(c, &state).unwrap();
+            let old_login = before.measured_account(&name).unwrap().usage_key();
+            let (release, paused) = std::sync::mpsc::channel();
+            let (started, ready) = std::sync::mpsc::channel();
+            let mut reads = measure::Reads::new(Duration::from_secs(60));
+            reads.start_all(
+                vec![(
+                    measure::Key::Candidate(name.clone(), Some(old_login)),
+                    Box::new(move || {
+                        let mut report = UsageReport::empty(UsageState::Ok);
+                        report.session = Some(UsageWindow {
+                            label: "session".into(),
+                            used_percentage: 5.0,
+                            resets_at: Some(now() + 3_600),
+                            resets_text: None,
+                            observed_at: None,
+                        });
+                        report.week_models.push(UsageWindow {
+                            label: "Fable".into(),
+                            used_percentage: 98.0,
+                            resets_at: Some(now() + 86_400),
+                            resets_text: None,
+                            observed_at: None,
+                        });
+                        started.send(()).unwrap();
+                        paused.recv().unwrap();
+                        Probe::read(report, Source::Direct)
+                    }),
+                )],
+                1,
+            );
+            ready.recv_timeout(Duration::from_secs(5)).unwrap();
+            private(
+                &e.slot("spare").with_file_name(".claude.json"),
+                &json!({"oauthAccount": {"accountUuid": "u-replacement"}}).to_string(),
+            );
+            credentials(&e.slot("spare"), false, false);
+            let after = observe::snapshot(c, &state).unwrap();
+            assert_ne!(
+                after.measured_account(&name).unwrap().usage_key(),
+                old_login
+            );
+            release.send(()).unwrap();
+            c.in_flight = Some(Mutex::new(reads));
+
+            let measured = cycle::event_read::measure_and_decide(c, &after).unwrap();
+            let (_, candidates) = measured.probed.unwrap();
+            let (_, replacement) = candidates.iter().find(|(n, _)| *n == name).unwrap();
+            assert!(!replacement.carried);
+            assert_eq!(
+                replacement.reading,
+                Reading::Measured {
+                    session: 5.0,
+                    week: 20.0
+                }
+            );
+            assert!(replacement.windows.week_models.is_empty());
+            assert!(matches!(measured.decision, Decision::Swap { to, .. } if to == name));
+        });
+        let seen = server.seen();
+        assert!(seen.contains(&Request::StoredUsage));
     }
 
     #[test]

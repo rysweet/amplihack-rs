@@ -2,7 +2,7 @@
 //! warning lines it writes to the daemon's `rotate.err`, and (issue #2910)
 //! the label of a probe that said nothing about its login's room.
 
-use super::super::decide::Probed;
+use super::super::decide::{ModelAccount, Probed};
 use crate::commands::profile::usage_cmd::{self, ErrorReason, Probe};
 use crate::commands::profile::usage_direct::reason::{self, Reason};
 use crate::commands::profile::usage_parse::UsageState;
@@ -112,7 +112,14 @@ pub(super) fn reading_to(who: &str, p: &Probe, err: &mut dyn Write) -> Probed {
             writeln!(err, "warning: rotate: probe of {who} timed out").expect(ERR);
         }
     }
-    Probed::from_report(&p.report)
+    let mut probe = Probed::from_report(&p.report);
+    if !probe.windows.week_models.is_empty() {
+        probe.windows.model_account = Some(
+            p.model_login
+                .map_or(ModelAccount::Unverified, ModelAccount::Verified),
+        );
+    }
+    probe
 }
 
 /// Issue #2910 (F7): why a probe said nothing about its login's room. Such a

@@ -398,7 +398,7 @@ fn point_of_probe(p: &super::rotate::decide::Probed) -> Option<Point> {
     // Issue #1970: the probe says whether it is a passive reading. Its
     // capture time cannot: a #1870 re-read is a direct read that has one.
     let passive = p.passive;
-    match p.reading {
+    match p.aggregate_reading() {
         Reading::Failed => None,
         Reading::Measured { week: used, .. } => Some(Point {
             s,

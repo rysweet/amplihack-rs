@@ -27,6 +27,7 @@ use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::OverflowEntry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::Arc;
 
 /// Issue #3538: plan logins a stored reading counts full.
 #[path = "stored_full.rs"]
@@ -35,6 +36,9 @@ pub(in crate::commands::profile::rotate) mod stored_full;
 /// The cycle's extra inputs to the decision.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Extra {
+    /// One snapshot of stored model weeks, shared by the cycle's decisions.
+    pub(in crate::commands::profile::rotate) model_evidence:
+        Option<Arc<BTreeMap<ProfileName, super::super::observe::model_evidence::Known>>>,
     /// The label of the live probe, for the cycle log.
     pub live_label: Option<ProbeLabel>,
     /// Targets directly confirmed in this cycle, also used during the

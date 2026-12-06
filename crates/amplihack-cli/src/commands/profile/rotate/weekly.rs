@@ -1,6 +1,14 @@
 //! Weekly decision figures, independent of the all-models reset window.
 
-use super::Windows;
+use super::{Probed, Reading, Win, Windows};
+use crate::commands::profile::usage_parse::{UsageReport, UsageWindow};
+
+/// Which account supplied a rotator probe's model windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelAccount {
+    Verified([u8; 32]),
+    Unverified,
+}
 
 /// The largest weekly percentage and its origin. `None` means all models.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -10,23 +18,103 @@ pub struct DecidingWeek<'a> {
 }
 
 impl Windows {
+    pub fn from_report(r: &UsageReport) -> Self {
+        let win = |w: &UsageWindow| Win {
+            used: w.used_percentage,
+            resets_at: w.resets_at,
+        };
+        Self {
+            session: r.session.as_ref().map(win),
+            week: r.week_all.as_ref().map(win),
+            week_models: r.week_models.clone(),
+            model_account: None,
+            no_session_limit: !r.session_limit,
+        }
+    }
+
     /// Equal maxima prefer all models, then model labels in byte order.
     pub fn deciding_week(&self) -> Option<DecidingWeek<'_>> {
-        let mut deciding = DecidingWeek {
-            used: self.week?.used,
+        let mut deciding = self.week.map(|w| DecidingWeek {
+            used: w.used,
             model: None,
-        };
+        });
         for w in &self.week_models {
-            if w.used_percentage > deciding.used
-                || (w.used_percentage == deciding.used
-                    && deciding.model.is_some_and(|m| w.label.as_str() < m))
-            {
-                deciding = DecidingWeek {
+            if deciding.is_none_or(|d| {
+                w.used_percentage > d.used
+                    || (w.used_percentage == d.used
+                        && d.model.is_some_and(|m| w.label.as_str() < m))
+            }) {
+                deciding = Some(DecidingWeek {
                     used: w.used_percentage,
                     model: Some(&w.label),
-                };
+                });
             }
         }
-        Some(deciding)
+        deciding
+    }
+
+    pub fn model_week_reached(&self, week_at: u8) -> bool {
+        self.week_models
+            .iter()
+            .any(|w| w.used_percentage >= f64::from(week_at))
+    }
+}
+
+impl Probed {
+    /// The aggregate reading belongs to the aggregate reset. A model
+    /// reaching its limit cannot put a peak in that window.
+    pub fn aggregate_reading(&self) -> Reading {
+        if self.windows.week_models.is_empty() || self.reading == Reading::Failed {
+            return self.reading;
+        }
+        let session = self.windows.session.map(|w| w.used);
+        let week = self.windows.week.map(|w| w.used);
+        if session.is_some_and(|s| s >= 100.0) || week.is_some_and(|w| w >= 100.0) {
+            Reading::Exhausted { session, week }
+        } else if let Some(week) = week {
+            Reading::Measured {
+                session: session.unwrap_or(0.0),
+                week,
+            }
+        } else {
+            Reading::Failed
+        }
+    }
+
+    /// Update the model component and recompute the decision figure. The
+    /// session and aggregate windows still belong to the incoming probe.
+    pub fn set_model_weeks(&mut self, models: Vec<UsageWindow>) {
+        let aggregate = self.aggregate_reading();
+        self.windows.week_models = models;
+        self.reading = self.with_model_weeks(aggregate);
+    }
+
+    pub fn with_model_weeks(&self, aggregate: Reading) -> Reading {
+        if self.windows.week_models.is_empty() {
+            return aggregate;
+        }
+        let Some(week) = self.windows.deciding_week().map(|w| w.used) else {
+            return aggregate;
+        };
+        match aggregate {
+            Reading::Exhausted { session, week: all } => Reading::Exhausted {
+                session,
+                week: Some(all.map_or(week, |all| all.max(week))),
+            },
+            Reading::Measured { .. } | Reading::Failed if self.windows.model_week_reached(100) => {
+                Reading::Exhausted {
+                    session: self.windows.session.map(|w| w.used),
+                    week: Some(week),
+                }
+            }
+            Reading::Measured { session, week: all } => Reading::Measured {
+                session,
+                week: all.max(week),
+            },
+            Reading::Failed => Reading::Measured {
+                session: self.windows.session.map_or(0.0, |w| w.used),
+                week,
+            },
+        }
     }
 }
