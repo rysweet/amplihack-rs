@@ -24,7 +24,8 @@
 # file from the trusted launch bundle, never from the pull request's tree, in
 # the same shell call that merges. This file only DEFINES functions; sourcing
 # it has no side effects. It reads nothing a pull request could write except
-# the `gh pr view` JSON it is handed, and runs no command that could merge.
+# the `gh pr view` JSON it is handed. It also reads the operator's file of
+# private terms (#3678). It runs no command that could merge.
 #
 # The body reaches `gh` on standard input, from the caller's own memory: the
 # merge argv ends `--body-file -`, and the caller pipes MERGE_BODY into it. It
@@ -203,4 +204,63 @@ autodrive_merge_record() {
   [ -n "$path" ] || return 1
   ( umask 077; set -C; rm -f -- "$path"
     printf '%s' "$body" > "$path" ) 2>/dev/null
+}
+
+# autodrive_merge_public_text <title> <message> <description>: checks the
+# merge text against the terms that must not be published (#3678). The file
+# is named by AMPLIHACK_PUBLIC_TEXT_DENY_FILE, which the operator sets; a pull
+# request cannot write it. The caller runs this only when the variable is set
+# and not empty.
+#
+# One term per line. A trailing CR and leading and trailing spaces and tabs are
+# removed, and blank lines are dropped. There is no comment syntax. The terms
+# are held in memory and never written. Each term is a fixed string matched as
+# a whole word or path segment, with ASCII case ignored (grep -F -w -i under
+# LC_ALL=C). A readable file with no terms matches nothing.
+#
+# Prints a reason for the caller's result line and returns:
+#   0  no term matched; prints nothing
+#   1  a term matched; the reason names the texts that matched (title,
+#      message, description) and the number of terms (file lines) that matched
+#      in any of them, and never a term or the path
+#   2  the file is not a regular readable file, or it could not be read or
+#      searched; the reason names the variable and the path, made printable
+#      and cut at 200 bytes
+autodrive_merge_public_text() {
+  local file="${AMPLIHACK_PUBLIC_TEXT_DENY_FILE:-}" line term rc i names="" count=0 all
+  local -a terms=() patterns=() texts=("${1-}" "${2-}" "${3-}") labels=(title message description)
+  local shown
+  shown="$(printf '%s' "$file" | LC_ALL=C tr -c '\040-\176' '?' | head -c 200)"
+  local unreadable="AMPLIHACK_PUBLIC_TEXT_DENY_FILE names '${shown}', which is not a regular readable file of terms or could not be read; nothing was merged"
+  if [ ! -f "$file" ] || [ ! -r "$file" ]; then printf '%s' "$unreadable"; return 2; fi
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    line="${line#"${line%%[![:blank:]]*}"}"
+    line="${line%"${line##*[![:blank:]]}"}"
+    if [ -n "$line" ]; then terms+=("$line"); patterns+=(-e "$line"); fi
+  done < "$file" || { printf '%s' "$unreadable"; return 2; }
+  [ "${#terms[@]}" -gt 0 ] || return 0
+  for i in 0 1 2; do
+    printf '%s' "${texts[$i]}" | LC_ALL=C grep -F -w -i -a -q "${patterns[@]}"
+    rc="${PIPESTATUS[1]}"
+    case "$rc" in
+      0) names="${names:+$names, }${labels[$i]}" ;;
+      1) ;;
+      *) printf '%s' "$unreadable"; return 2 ;;
+    esac
+  done
+  [ -n "$names" ] || return 0
+  # A term holds no newline, so no match spans two of the texts.
+  all="$(printf '%s\n%s\n%s' "${texts[0]}" "${texts[1]}" "${texts[2]}")"
+  for term in "${terms[@]}"; do
+    printf '%s' "$all" | LC_ALL=C grep -F -w -i -a -q -e "$term"
+    rc="${PIPESTATUS[1]}"
+    case "$rc" in
+      0) count=$((count + 1)) ;;
+      1) ;;
+      *) printf '%s' "$unreadable"; return 2 ;;
+    esac
+  done
+  printf 'text that must not be published: %s of the terms in the file named by AMPLIHACK_PUBLIC_TEXT_DENY_FILE matched in the %s (of the squash title, the squash message and the PR description); nothing was merged. Rewrite the PR title or description and merge again, or hand off if the task keeps the text' "$count" "$names"
+  return 1
 }

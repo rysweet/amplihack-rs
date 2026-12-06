@@ -251,6 +251,35 @@ assesses it before the driver dispatches it:
 The step adds no wait, retry or end of its own. `no_merge`, a dry run and a
 goal without a `merge` action skip it.
 
+### Private terms in the merge text
+
+`AMPLIHACK_PUBLIC_TEXT_DENY_FILE` names a file of terms that must not be
+published. The merge step (`autodrive_merge.sh`) reads it just before the
+merge call. When the variable is unset or empty, the step runs as before and
+its output does not change.
+
+The file holds one term per line. A trailing CR and leading and trailing spaces
+and tabs are removed. Blank lines are dropped. There is no comment syntax. A
+readable file with no terms is an empty list, and the merge goes ahead. The
+terms stay in memory and are never written out.
+
+The step checks three texts: the squash title and the squash message it passes
+to `gh pr merge`, and the whole PR description, merge-ready report included,
+from its last read of the PR. Each term is a fixed string. It matches as a
+whole word or path segment: letters, digits and underscore make up a word, and
+any other character ends one. Case is ignored for ASCII letters only. A term
+inside a longer word does not match. All three texts are checked whatever the
+merge method.
+
+| Case | Result | Exit | Reason |
+|------|--------|------|--------|
+| A term matches | `message-unavailable` | 6 | Names the texts that matched and how many terms matched. It names no term and no path. |
+| The file is missing, is not a regular file, or cannot be read | `refused` | 4 | Names the variable and the path. |
+
+Nothing is merged in either case. On a match, the agent rewrites the PR title or
+description and chooses `merge` again, or hands off when the task keeps the
+text. A symbolic link to a regular file is accepted.
+
 ## Guidance
 
 Guidance is what an operator sends with
