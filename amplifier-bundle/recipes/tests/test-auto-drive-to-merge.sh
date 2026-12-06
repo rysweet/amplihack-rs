@@ -247,7 +247,7 @@ GH
   run_post selected-review true "$head40" 'user read primary' \
     RECIPE_VAR_crusty_review="$(printf 'Prose with a verdict\n%s\n%s\n%s\n' "$older" "$selected" "{\"reviewed_head_sha\":\"$head64\"}")"
   printf 'Crusty verdict: CLEAN at %s\n\n    %s\n    %s\n' "$head40" \
-    '<!-- first second: Crusty verdict: `touch injected` $(touch injected) next line' 'last: kept' > expected-body
+    '<!-- first second: > Crusty verdict: `touch injected` $(touch injected) next line' 'last: kept' > expected-body
   cmp expected-body primary
   [ ! -s err ]
 

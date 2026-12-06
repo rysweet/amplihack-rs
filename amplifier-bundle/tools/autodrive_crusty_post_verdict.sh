@@ -95,7 +95,8 @@ if ! jq -jr --arg first "$first_line" '
       sensitive($env_values) or
       ($id != "[Concern ID withheld]" and (($id + ": " + .) | contains_env($env_values))) or
       (test("\\S") | not)
-      then "[Concern details withheld]" | withheld else . end) as $summary |
+      then "[Concern details withheld]" | withheld
+      elif startswith("Crusty verdict:") then "> " + . else . end) as $summary |
     # Four spaces after the blank line keep every concern literal in GFM.
     "    " + $id + ": " + $summary + "\n")
   end
