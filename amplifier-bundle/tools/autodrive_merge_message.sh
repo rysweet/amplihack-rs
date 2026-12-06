@@ -24,7 +24,8 @@
 # file from the trusted launch bundle, never from the pull request's tree, in
 # the same shell call that merges. This file only DEFINES functions; sourcing
 # it has no side effects. It reads nothing a pull request could write except
-# the `gh pr view` JSON it is handed, and runs no command that could merge.
+# the `gh pr view` JSON it is handed. It also reads the operator's file of
+# private terms (#3678). It runs no command that could merge.
 #
 # The body reaches `gh` on standard input, from the caller's own memory: the
 # merge argv ends `--body-file -`, and the caller pipes MERGE_BODY into it. It
@@ -203,4 +204,87 @@ autodrive_merge_record() {
   [ -n "$path" ] || return 1
   ( umask 077; set -C; rm -f -- "$path"
     printf '%s' "$body" > "$path" ) 2>/dev/null
+}
+
+# autodrive_merge_public_text <title> <message> <description>: checks the
+# merge text against the terms that must not be published (#3678). The file
+# is named by AMPLIHACK_PUBLIC_TEXT_DENY_FILE, which the operator sets; a pull
+# request cannot write it. The caller runs this only when the variable is set
+# and not empty.
+#
+# One term per line. A trailing CR and leading and trailing spaces and tabs are
+# removed, and blank lines are dropped. There is no comment syntax. The terms
+# are held in memory and never written. Each term is a fixed string, matched
+# with ASCII case ignored under LC_ALL=C. A readable file with no terms
+# matches nothing.
+#
+# Boundaries apply only at the edges of a term that are word characters
+# (letters, digits, underscore). Where a term starts with a word character,
+# the character before the match must not be one; where it ends with one, the
+# character after the match must not be one. An edge that is any other
+# character needs no boundary, since it already separates. So `zorb` does not
+# match in `xzorb`, while `/home/zorb` matches in `see x/home/zorb`,
+# `https://host/home/zorb` and `host:22/home/zorb/data` (crusty round 2:
+# grep -w demanded a boundary at a `/` edge too, and missed those). Every
+# occurrence is tried, so a later one can match after an earlier one fails.
+#
+# Prints a reason for the caller's result line and returns:
+#   0  no term matched; prints nothing
+#   1  a term matched; the reason names the texts that matched (title,
+#      message, description) and the number of terms (file lines) that matched
+#      in any of them, and never a term or the path
+#   2  the file is not a regular readable file, or it could not be read or
+#      searched; the reason names the variable and never the path, which is
+#      local text the operator already knows from their own setting
+autodrive_merge_public_text() {
+  local file="${AMPLIHACK_PUBLIC_TEXT_DENY_FILE:-}" line found count names
+  local -a terms=()
+  local unreadable="the file named by AMPLIHACK_PUBLIC_TEXT_DENY_FILE is not a regular readable file of terms or could not be read; nothing was merged"
+  local unrun="the AMPLIHACK_PUBLIC_TEXT_DENY_FILE check could not run on the squash title, message and description, for example because one is too long to pass to awk; nothing was merged"
+  if [ ! -f "$file" ] || [ ! -r "$file" ]; then printf '%s' "$unreadable"; return 2; fi
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    line="${line#"${line%%[![:blank:]]*}"}"
+    line="${line%"${line##*[![:blank:]]}"}"
+    if [ -n "$line" ]; then terms+=("$line"); fi
+  done < "$file" || { printf '%s' "$unreadable"; return 2; }
+  [ "${#terms[@]}" -gt 0 ] || return 0
+  # The terms reach awk on a pipe and the texts through its environment, so
+  # neither is written to disk nor run through awk's -v escape processing. awk
+  # prints the number of terms (file lines) that matched in any text, a tab,
+  # and the labels of the texts in which any term matched.
+  found="$(printf '%s\n' "${terms[@]}" \
+    | AUTODRIVE_DENY_T1="${1-}" AUTODRIVE_DENY_T2="${2-}" AUTODRIVE_DENY_T3="${3-}" LC_ALL=C awk '
+      function isword(c) { return c != "" && c ~ /^[A-Za-z0-9_]$/ }
+      function hit(text, term,    n, off, p, lead, tail) {
+        n = length(term); off = 0
+        lead = isword(substr(term, 1, 1)); tail = isword(substr(term, n, 1))
+        while ((p = index(substr(text, off + 1), term)) > 0) {
+          p += off
+          if (!(lead && p > 1 && isword(substr(text, p - 1, 1))) &&
+              !(tail && isword(substr(text, p + n, 1)))) return 1
+          off = p
+        }
+        return 0
+      }
+      { t[++nt] = tolower($0) }
+      END {
+        x[1] = tolower(ENVIRON["AUTODRIVE_DENY_T1"]); l[1] = "title"
+        x[2] = tolower(ENVIRON["AUTODRIVE_DENY_T2"]); l[2] = "message"
+        x[3] = tolower(ENVIRON["AUTODRIVE_DENY_T3"]); l[3] = "description"
+        count = 0
+        for (i = 1; i <= nt; i++) {
+          any = 0
+          for (j = 1; j <= 3; j++) if (hit(x[j], t[i])) { any = 1; m[j] = 1 }
+          count += any
+        }
+        names = ""
+        for (j = 1; j <= 3; j++) if (m[j]) names = names (names == "" ? "" : ", ") l[j]
+        printf "%d\t%s", count, names
+      }')" || { printf '%s' "$unrun"; return 2; }
+  count="${found%%$'\t'*}"; names="${found#*$'\t'}"
+  case "$count" in ''|*[!0-9]*) printf '%s' "$unrun"; return 2 ;; esac
+  [ "$count" -gt 0 ] || return 0
+  printf 'text that must not be published: %s of the terms in the file named by AMPLIHACK_PUBLIC_TEXT_DENY_FILE matched in the %s (of the squash title, the squash message and the PR description); nothing was merged. Rewrite the PR title or description and merge again, or hand off if the task keeps the text' "$count" "$names"
+  return 1
 }
