@@ -51,6 +51,7 @@ fn probed(reading: Reading, session: f64, week: f64, spend_limit: bool) -> Probe
             session: win(session),
             week: win(week),
             week_models: Vec::new(),
+            model_account: None,
             no_session_limit: false,
         },
         spend_limit,

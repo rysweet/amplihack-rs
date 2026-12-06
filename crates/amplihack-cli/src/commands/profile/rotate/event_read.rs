@@ -47,16 +47,17 @@
 //! and the read is only for the token refresh it may make.
 
 use super::super::decide::target_seen::{Extra, stored_full};
-use super::super::decide::{Probed, Win, Windows};
+use super::super::decide::{ModelAccount, Probed, Win, Windows};
 use super::super::fresh::read_at;
 use super::super::identify::{Account, LiveId, Skip};
 use super::super::log::wake_msg;
 use super::super::measure::{self, Gathered, Live};
-use super::super::observe::{Measurement, Probes, Snap, decide_with};
+use super::super::observe::{Measurement, Probes, Snap, decide_with, model_evidence};
 use super::super::spend_blocks::call_check;
 use super::Ctx;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::usage_parse::UsageWindow;
 use std::collections::HashMap;
 
 #[cfg(test)]
@@ -73,6 +74,7 @@ mod tests_confirm;
 pub struct Stored {
     probes: HashMap<ProfileName, (i64, Probed)>,
     accounts: HashMap<ProfileName, Account>,
+    model_weeks: HashMap<[u8; 32], Vec<UsageWindow>>,
 }
 
 impl Stored {
@@ -84,6 +86,39 @@ impl Stored {
             };
             self.accounts.get(name).is_some_and(|old| old.same(account))
         });
+        if let Some((live, candidates)) = probes {
+            let named = snap
+                .measured_live()
+                .into_iter()
+                .map(|name| (name, live))
+                .chain(candidates.iter().map(|(name, probe)| (name, probe)));
+            for (name, probe) in named {
+                let Some(ModelAccount::Verified(key)) = probe.windows.model_account else {
+                    continue;
+                };
+                if !snap
+                    .measured_account(name)
+                    .is_some_and(|a| a.usage_key() == key)
+                {
+                    continue;
+                }
+                if probe.unknown || probe.reading == super::super::decide::Reading::Failed {
+                    continue;
+                }
+                let windows: Vec<_> = probe
+                    .windows
+                    .week_models
+                    .iter()
+                    .filter(|w| w.resets_at.is_some_and(|r| r > measured_at))
+                    .cloned()
+                    .collect();
+                self.model_weeks.insert(key, windows);
+            }
+        }
+        self.model_weeks.retain(|_, windows| {
+            windows.retain(|w| w.resets_at.is_some_and(|r| r > measured_at));
+            !windows.is_empty()
+        });
         self.keep(snap.measured_live(), probes, measured_at);
         self.accounts.extend(
             self.probes
@@ -92,9 +127,8 @@ impl Stored {
         );
     }
 
-    pub fn models(&self, name: &ProfileName, account: &Account) -> Option<(i64, &Windows)> {
-        self.accounts.get(name).filter(|old| old.same(account))?;
-        self.probes.get(name).map(|(at, p)| (*at, &p.windows))
+    pub fn models(&self, key: [u8; 32]) -> Option<&[UsageWindow]> {
+        self.model_weeks.get(&key).map(Vec::as_slice)
     }
 
     /// Keeps each reading in `probes` that has a reading time in the cycle
@@ -119,37 +153,20 @@ impl Stored {
             let previous = self.probes.get(name);
             if !previous.is_some_and(|(held, _)| at < *held && *held <= measured_at) {
                 let mut kept = p.clone();
-                // A resetless figure can inform this decision. Preserve the
-                // last dated window for the next cycle and its original expiry.
                 if kept
                     .windows
                     .week_models
                     .iter()
                     .any(|w| w.resets_at.is_none())
                 {
-                    let previous =
-                        previous.map_or(&[][..], |(_, p)| p.windows.week_models.as_slice());
-                    let models = kept
+                    let dated = kept
                         .windows
                         .week_models
                         .iter()
-                        .filter_map(|w| {
-                            w.resets_at
-                                .is_some()
-                                .then_some(w)
-                                .or_else(|| {
-                                    previous.iter().find(|old| {
-                                        old.label == w.label
-                                            && old.resets_at.is_some_and(|r| r > measured_at)
-                                            && old
-                                                .observed_at
-                                                .is_none_or(|seen| seen <= measured_at)
-                                    })
-                                })
-                                .cloned()
-                        })
+                        .filter(|w| w.resets_at.is_some())
+                        .cloned()
                         .collect();
-                    kept.set_model_weeks(models);
+                    kept.set_model_weeks(dated);
                 }
                 self.probes.insert(name.clone(), (at, kept));
             }
@@ -328,7 +345,10 @@ fn event_reads(
         let same = p.windows.week_models.is_empty()
             || snap
                 .measured_account(name)
-                .is_some_and(|account| ctx.stored.models(name, account).is_some());
+                .filter(|account| model_evidence::expected(ctx, name, account))
+                .is_some_and(|account| {
+                    p.windows.model_account == Some(ModelAccount::Verified(account.usage_key()))
+                });
         if !same {
             to_read.push(name.clone());
         }

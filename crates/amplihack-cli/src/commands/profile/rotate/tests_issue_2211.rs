@@ -1729,9 +1729,17 @@ mod production_reader {
 
     #[test]
     fn configured_confirmation_rejects_a_target_whose_model_week_reaches_the_threshold() {
-        for reset_shift in [Some(0), Some(-1), None] {
-            assert_model_week_rejects_confirmation(reset_shift);
-        }
+        assert_model_week_rejects_confirmation(Some(0));
+    }
+
+    #[test]
+    fn a_lower_session_does_not_hide_a_model_threshold_with_an_earlier_reset() {
+        assert_model_week_rejects_confirmation(Some(-1));
+    }
+
+    #[test]
+    fn a_lower_session_does_not_hide_a_resetless_model_threshold() {
+        assert_model_week_rejects_confirmation(None);
     }
 
     fn assert_model_week_rejects_confirmation(reset_shift: Option<i64>) {

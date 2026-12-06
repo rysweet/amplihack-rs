@@ -72,6 +72,7 @@ fn reading(session: f64, week: f64) -> Probed {
             session: win(session, clock() + 4 * HOUR),
             week: win(week, clock() + 3 * DAY),
             week_models: Vec::new(),
+            model_account: None,
             no_session_limit: false,
         },
         ..Probed::platform()

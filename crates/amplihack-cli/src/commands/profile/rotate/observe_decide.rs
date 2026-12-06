@@ -2,9 +2,9 @@
 //! (moved from `observe.rs` for the line budget). Issue #2910: decided with
 //! the cycle's [`Extra`] (probe labels and last good readings), on the one
 //! target rule, and with what the cycle saw of each login kept in
-//! [`Measurement::seen`] for its lines. Each pass loads the rotate ledger
-//! and one snapshot of persisted usage, plus the home key on a failed-probe
-//! swap. History is read once a cycle at the edge (`Extra::for_cycle`).
+//! [`Measurement::seen`] for its lines. Each pass loads the rotate ledger.
+//! The cycle shares one snapshot of persisted model usage across passes.
+//! History is read once a cycle at the edge (`Extra::for_cycle`).
 
 use super::super::cycle::Ctx;
 use super::super::damp::hold_end::{self, Facts};
@@ -63,13 +63,21 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let mut ledger = ctx.rs.load_ledger()?;
     let t = (ctx.now)();
     let live_name = snap.measured_live();
+    let mut extra = extra.clone();
+    let known = extra.model_evidence.get_or_insert_with(|| {
+        let names = live_name
+            .into_iter()
+            .chain(probes.iter().map(|(name, _)| name));
+        super::model_evidence::snapshot(ctx, snap, names, t).into()
+    });
     let model_probes = live_name
         .map(|name| (name, &mut probe))
         .into_iter()
         .chain(probes.iter_mut().map(|(name, p)| (&*name, p)));
-    let stored_models = super::model_evidence::apply(
+    super::model_evidence::apply(
         ctx,
         snap,
+        known,
         model_probes,
         ledger.as_ref().map(|l| &l.high_water),
         measured_at,
@@ -106,7 +114,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         .iter()
         .map(|(name, p)| {
             let used = Probed {
-                reading: reading_used(extra, name, p),
+                reading: reading_used(&extra, name, p),
                 ..p.clone()
             };
             Measured::new(name.clone(), &floor(name, used))
@@ -278,8 +286,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         (Decision::Stay, Some(Tag::Out)) => Some(Tag::On),
         (_, tag) => tag,
     };
-    let mut seen = target_seen::build(snap, extra.clone(), &probes, &blocks, s.target_week_max, t);
-    seen.stored_models = stored_models;
+    let mut seen = target_seen::build(snap, extra, &probes, &blocks, s.target_week_max, t);
     seen.extra.full.retain(|n, _| full.contains(n));
     // Issue #3538: the plan logins at or above `--session-at` that a move
     // onto credits, or a stay on them, passed over, for their lines.

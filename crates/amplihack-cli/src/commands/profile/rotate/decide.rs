@@ -19,6 +19,7 @@ pub(super) mod target_msg;
 pub(super) mod target_seen;
 #[path = "weekly.rs"]
 mod weekly;
+pub use weekly::ModelAccount;
 
 /// What one probe showed, reduced to what the rule needs.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -120,26 +121,12 @@ pub struct Windows {
     pub week: Option<Win>,
     /// Individual model observations, separate from the all-models reset.
     pub week_models: Vec<UsageWindow>,
+    pub model_account: Option<ModelAccount>,
     /// Issue #1818: the reading showed no session window, so no session
     /// limit applies (`UsageReport::session_limit` is `false`). `false` for
     /// a session that was read and for a probe that read nothing, so a
     /// missing reading is never taken as room.
     pub no_session_limit: bool,
-}
-
-impl Windows {
-    pub fn from_report(r: &UsageReport) -> Self {
-        let win = |w: &UsageWindow| Win {
-            used: w.used_percentage,
-            resets_at: w.resets_at,
-        };
-        Self {
-            session: r.session.as_ref().map(win),
-            week: r.week_all.as_ref().map(win),
-            week_models: r.week_models.clone(),
-            no_session_limit: !r.session_limit,
-        }
-    }
 }
 
 /// A probe as the rotator keeps it: the reading `decide` uses, the windows

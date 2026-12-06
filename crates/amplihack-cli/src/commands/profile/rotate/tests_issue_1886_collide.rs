@@ -187,6 +187,7 @@ fn work_out_spare_free(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileErr
             session: win(100.0),
             week: win(40.0),
             week_models: Vec::new(),
+            model_account: None,
             no_session_limit: false,
         },
     );

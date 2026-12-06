@@ -145,7 +145,7 @@ fn resetless_read_keeps_the_dated_model_for_the_next_aggregate_read() {
     let retained = passive(&state, RESET - 1);
     let model = &retained.report.week_models[0];
     assert_eq!(model.label, "Fable");
-    assert_eq!(model.used_percentage, 98.0);
+    assert_eq!(model.used_percentage, 99.0);
     assert_eq!(model.observed_at, Some(NOW));
     assert_eq!(model.resets_at, Some(RESET));
     assert!(passive(&state, RESET).report.week_models.is_empty());
