@@ -14,6 +14,13 @@
 //!
 //! No sleeps: every event happens first, and the deadlines are either now
 //! (zero timeout) or far enough away that returning early is the evidence.
+//!
+//! This binary starts no process. A fork on a parallel test thread holds a
+//! copy of every open descriptor until the child calls exec, including the
+//! socket peer of a closed-peer test, so that peer would not hang up when the
+//! test drops it. The test that a child does not inherit the waiter's copy
+//! therefore runs in `file_event_interrupt_child.rs`, its own binary and
+//! process.
 
 #![cfg(target_os = "linux")]
 
@@ -24,7 +31,6 @@ use std::io::{Read, Write};
 use std::os::fd::AsFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 fn private_dir() -> tempfile::TempDir {
@@ -95,30 +101,6 @@ fn without_an_interrupt_a_quiet_waiter_still_reaches_its_deadline() {
     let (_tx, rx) = UnixStream::pair().unwrap();
     let mut w = waiter(d.path(), &rx);
     assert_eq!(w.wait(Instant::now()).unwrap(), Woke::Deadline);
-}
-
-#[test]
-fn the_waiters_copy_of_the_interrupt_is_not_inherited_by_a_child() {
-    let d = private_dir();
-    let (_tx, rx) = UnixStream::pair().unwrap();
-    let socket = fs::read_link(format!(
-        "/proc/self/fd/{}",
-        std::os::fd::AsRawFd::as_raw_fd(&rx)
-    ))
-    .unwrap()
-    .to_string_lossy()
-    .into_owned();
-    let _w = waiter(d.path(), &rx);
-    let out = Command::new("sh")
-        .args(["-c", "ls -l /proc/self/fd"])
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    let listing = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        !listing.contains(&socket),
-        "child inherited {socket}: {listing}"
-    );
 }
 
 #[test]
