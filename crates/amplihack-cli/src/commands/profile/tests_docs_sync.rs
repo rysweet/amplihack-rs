@@ -256,6 +256,7 @@ fn reference_quotes_every_rotate_error_hint() {
         E::RotateConfig("x".into()),
         E::RotatePrototypeRunning,
         E::RotateRefused("x".into()),
+        E::RotateReleaseFailed("x".into()),
         E::RotateInconsistent("x".into()),
         E::RotateUnsupported,
         E::RotateDaemon("x".into()),

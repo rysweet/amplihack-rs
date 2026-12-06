@@ -704,12 +704,14 @@ fn a_rejected_target_is_not_chosen_again_on_its_stale_reading() {
 }
 
 /// Issue #2820: a target an earlier gate of the cycle accepted without a
-/// fresh reading is accepted again only while the live login is blocked.
-/// Here the live login has room and no block, so the earlier acceptance
-/// counts as a probe that failed: the gate rejects `spare`, and the decision
-/// does not come back to it.
+/// fresh reading is accepted again only while the swap is due and a
+/// per-model week of the target is known (issues #3347 and #3691). Here the
+/// live login is at its threshold with no block, so the swap is due, but no
+/// per-model week of `spare` is known: the gate rejects `spare`, and the
+/// decision does not come back to it.
 #[test]
-fn an_earlier_unconfirmed_target_is_rejected_when_the_live_login_is_not_blocked() {
+fn an_earlier_unconfirmed_target_without_known_model_weeks_is_not_taken_again() {
+    use crate::commands::profile::rotate::decide::target_confirm::Unconfirmed;
     use crate::commands::profile::rotate::measure::ProbeLabel;
     let e = env();
     let c = gate_ctx(&e, None);
@@ -729,10 +731,13 @@ fn an_earlier_unconfirmed_target_is_rejected_when_the_live_login_is_not_blocked(
         m.decision
     );
     assert_eq!(m.seen.live_blocked, None, "the live login has no block");
-    m.seen
-        .extra
-        .unconfirmed
-        .insert(n("spare"), ProbeLabel::Http429.into());
+    m.seen.extra.unconfirmed.insert(
+        n("spare"),
+        Unconfirmed::Unknown {
+            label: ProbeLabel::Http429,
+            age: 600,
+        },
+    );
     let got = fresh::settle(
         &c,
         m,

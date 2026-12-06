@@ -28,7 +28,7 @@
 //!
 //! ```text
 //! struct Facts { failed_now: bool, attempts: usize, can_read: bool,
-//!                live_blocked: bool, model_full: bool, model_known: bool,
+//!                swap_due: bool, model_full: bool, model_known: bool,
 //!                label: Option<ProbeLabel>, recent: bool }
 //! enum Limit { Confirmation, Count, Time }
 //! enum Why { Unknown(ProbeLabel), Unfit(Unfit), Older(u64) }
@@ -67,7 +67,7 @@ fn facts() -> Facts {
         failed_now: false,
         attempts: 0,
         can_read: true,
-        live_blocked: false,
+        swap_due: false,
         model_full: false,
         model_known: true,
         label: None,
@@ -171,7 +171,7 @@ fn at_the_cap_a_failed_target_is_not_tried_and_never_accepted() {
                     failed_now: true,
                     attempts,
                     can_read,
-                    live_blocked: false,
+                    swap_due: false,
                     model_full: false,
                     model_known: true,
                     label,
@@ -198,7 +198,7 @@ fn at_the_cap_a_failed_target_is_not_tried_and_never_accepted() {
 #[test]
 fn a_blocked_live_login_takes_a_target_on_its_recent_reading() {
     let blocked = Facts {
-        live_blocked: true,
+        swap_due: true,
         recent: true,
         ..facts()
     };
@@ -239,14 +239,14 @@ fn a_blocked_live_login_takes_a_target_on_its_recent_reading() {
     );
 }
 
-/// Issue #2820 and #3105 together: without a standing block on the live
-/// login (a full window is not one), or without a recent reading, nothing is
+/// Issues #2820, #3105 and #3691 together: when the swap is not due (an
+/// upgrade or a plan-room move), or without a recent reading, nothing is
 /// taken without a fresh reading.
 #[test]
-fn without_a_live_block_or_a_recent_reading_nothing_is_taken_unread() {
-    for (live_blocked, recent) in [(false, true), (true, false), (false, false)] {
+fn without_a_due_swap_or_a_recent_reading_nothing_is_taken_unread() {
+    for (swap_due, recent) in [(false, true), (true, false), (false, false)] {
         let base = Facts {
-            live_blocked,
+            swap_due,
             recent,
             ..facts()
         };
@@ -884,7 +884,7 @@ fn issue_3301_stored_full_model_excludes_every_blocked_login_recovery_path() {
     use super::confirmation_spent;
     let f = Facts {
         failed_now: true,
-        live_blocked: true,
+        swap_due: true,
         model_full: true,
         recent: true,
         label: Some(Http429),
@@ -934,7 +934,7 @@ fn issue_3347_no_known_model_week_excludes_every_blocked_login_recovery_path() {
     use super::confirmation_spent;
     let f = Facts {
         failed_now: true,
-        live_blocked: true,
+        swap_due: true,
         model_known: false,
         recent: true,
         label: Some(Http429),

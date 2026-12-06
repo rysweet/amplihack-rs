@@ -89,8 +89,8 @@ pub fn reject(who: &ProfileName, why: &Why, week_max: u8) -> String {
 }
 
 /// Issue #2820: the suffix of a swap made without a fresh reading of its
-/// target, off a live login with a standing block: the probe's label, or
-/// the limit that left it unread.
+/// target on a due swap (issue #3691): the probe's label or the limit that
+/// left it unread, and the age of the reading the decision used.
 pub fn unconfirmed(why: impl Into<Unconfirmed>) -> String {
     format!(" unconfirmed ({})", why.into().text())
 }

@@ -266,6 +266,10 @@ pub enum ProfileError {
     RotatePrototypeRunning,
     #[error("swap refused: {0}")]
     RotateRefused(String),
+    /// Issue #3691: `profile switch --none` could not remove the rotation
+    /// pin; the hold stays, and the command exits non-zero.
+    #[error("rotation release failed: {0}; the rotation hold is still in place")]
+    RotateReleaseFailed(String),
     #[error("profile verify: {0}")]
     Verify(String),
     /// `profile seed-record` refused: the whole line, reason included.
@@ -374,6 +378,9 @@ impl ProfileError {
             }
             Self::RotateRefused(_) => {
                 "nothing was moved; see \"Swap refused\" in docs/howto/claude-profile-rotation.md"
+            }
+            Self::RotateReleaseFailed(_) => {
+                "fix the reported cause, then run `amplihack profile switch --none` again"
             }
             Self::Verify(_) => {
                 "nothing was moved; see \"profile verify\" in docs/reference/profile-command.md"
