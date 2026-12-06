@@ -79,9 +79,12 @@ if ! jq -jr --arg first "$first_line" '
     (.key | IN("RECIPE_VAR_autodrive_dry_run", "AUTODRIVE_DRY_RUN",
                "RECIPE_VAR_no_merge", "NO_MERGE", "AUTODRIVE_GUIDANCE_UNKNOWN")) and
     (.value | IN("true", "false"));
-  # Ignore the review input, Bash nesting counter, and known public booleans.
-  # The same values in other variables still participate in credential screening.
-  [env | del(.RECIPE_VAR_crusty_review, .SHLVL) | to_entries[] |
+  # Step 03 exports its public verdict, source, and count as flattened fields.
+  # Exclude those names so their values still match in credential variables.
+  [env | del(.RECIPE_VAR_crusty_review, .SHLVL,
+             .RECIPE_VAR_crusty_verdict__crusty_verdict,
+             .RECIPE_VAR_crusty_verdict__verdict_source,
+             .RECIPE_VAR_crusty_verdict__concern_count) | to_entries[] |
     select(public_workflow_flag | not) | .value | one_line | select(length > 0)] as $env_values |
   (if .concerns == null then [] else .concerns end) as $concerns |
   if ($concerns | type) != "array" or

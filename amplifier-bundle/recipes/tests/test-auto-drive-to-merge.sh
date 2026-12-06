@@ -268,6 +268,26 @@ GH
   printf '%s\n' "$warning" > expected-err
   cmp expected-err err
 
+  count_review="$(jq -c '.crusty_verdict = "CONCERNS" | .concerns = [
+    {id:"step-01-exits-early",summary:"The crusty hook exits with status 1 and the verdict is CONCERNS."}
+  ]' <<< "$RECIPE_VAR_crusty_review")"
+  # The runner exports both the step-03 object and its flattened fields.
+  count_env=(RECIPE_VAR_crusty_review="$count_review"
+    'RECIPE_VAR_crusty_verdict={"crusty_verdict":"CONCERNS","verdict_source":"crusty","concern_count":1}'
+    RECIPE_VAR_crusty_verdict__crusty_verdict=CONCERNS RECIPE_VAR_crusty_verdict__verdict_source=crusty
+    RECIPE_VAR_crusty_verdict__concern_count=1)
+  run_post public-verdict-metadata true "$head40" 'user read primary' "${count_env[@]}"
+  printf 'Crusty verdict: BLOCKING at %s\n\n    %s\n' "$head40" \
+    'step-01-exits-early: The crusty hook exits with status 1 and the verdict is CONCERNS.' > expected-body
+  diff -u expected-body primary
+  [ ! -s err ]
+
+  run_post credential-matches-count true "$head40" 'user read primary' "${count_env[@]}" SYNTHETIC_PASSWORD=1
+  printf 'Crusty verdict: BLOCKING at %s\n\n    [Concern ID withheld]: [Concern details withheld]\n' \
+    "$head40" > expected-body
+  diff -u expected-body primary
+  cmp expected-err err
+
   # The runner restores spilled values with a Bash read into a shell variable.
   printf '%0131072d\n%s\n' 0 "$RECIPE_VAR_crusty_review" > large-review
   post_command=$'unset RECIPE_VAR_crusty_review\nIFS= read -r -d \'\' RECIPE_VAR_crusty_review < "$fixture/large-review" || :\n'"$post_command" \
