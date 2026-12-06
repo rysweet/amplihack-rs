@@ -7,6 +7,7 @@
 //! is read once a cycle, at the edge (`Extra::for_cycle`).
 
 use super::super::cycle::Ctx;
+use super::super::damp::hold_end::{self, Facts};
 use super::super::damp::{damp, high_use, is_failed_probe_swap, keep_for_home_key, next_failed};
 use super::super::decide::target::{self, LiveRoom, NoMove};
 use super::super::decide::target_seen::{self, Extra, reading_used, stored_full};
@@ -310,6 +311,17 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         .filter(|_| !on_overflow && live_blocked)
         .and_then(active_block);
     seen.may_cross = may_cross;
+    // Issue #3663: a step's session or week block let the swap through the hold.
+    let facts = Facts {
+        ledger: ledger.as_ref(),
+        live: live_name.filter(|_| !on_overflow && live_blocked),
+        probe: &probe.reading,
+        failed,
+        swapped_at,
+        now: t,
+        evidence: seen.failed_probe_use.is_some(),
+    };
+    seen.hold_ended = hold_end::by_step(&facts, &decision, s);
     seen.passed = verdict.passed; // Issue #3558: read again before the swap.
     seen.credit_available = verdict.credit_available;
     if decision == Decision::Alert {

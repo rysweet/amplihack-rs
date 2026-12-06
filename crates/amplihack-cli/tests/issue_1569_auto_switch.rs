@@ -2310,10 +2310,17 @@ fn each_candidate_is_tried_once_then_the_last_failure_is_passed_back() {
     assert_eq!(claude_stdout(&out), "partial output from Z\n");
     let stderr = text(&out.stderr);
     // The wait, disabled here, writes one `skipped` line after the limit.
+    // Issue #3663: so does the block writer, which finds no rotate ledger in
+    // this fixture. The runner's classifier takes the last line in the
+    // limit's shape (`limit_patterns::positioned`), so neither hides it.
     let last = stderr
         .lines()
         .rev()
-        .find(|l| !l.trim().is_empty() && !l.starts_with("amplihack.recipe.usage_limit_wait "))
+        .find(|l| {
+            !l.trim().is_empty()
+                && !l.starts_with("amplihack.recipe.usage_limit_wait ")
+                && !l.ends_with(" not blocked (no rotate ledger)")
+        })
         .unwrap();
     assert!(
         last.starts_with(LIMIT_MARKER),

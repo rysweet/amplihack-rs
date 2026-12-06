@@ -66,6 +66,9 @@ pub struct Ctx {
     #[cfg(test)]
     pub(in crate::commands::profile::rotate) budget_declines:
         Vec<super::super::alert::BudgetDecline>,
+    /// Issue #3663: each swap's recorded hold end, for behaviour tests.
+    #[cfg(test)]
+    pub(in crate::commands::profile::rotate) hold_ends: Vec<super::super::damp::hold_end::HoldEnd>,
     /// Issue #1962: `--dry-run`. Every read is direct, with no refresh, so a
     /// token is never refreshed and `claude` never starts.
     pub(in crate::commands::profile::rotate) read_only: bool,
@@ -127,6 +130,8 @@ impl Ctx {
             token_reports: super::super::token_reports::Reports::default(),
             #[cfg(test)]
             budget_declines: Vec::new(),
+            #[cfg(test)]
+            hold_ends: Vec::new(),
             read_only: false,
             last_seed_note: None,
             keychain_notes: Vec::new(),
@@ -214,6 +219,20 @@ impl Ctx {
         lines: Vec<String>,
     ) {
         emit_new(out, t, &mut self.counted_notes, lines);
+    }
+
+    /// Logs a swap's line at `t`. Issue #3663: under test, also keeps the
+    /// swap's recorded hold end (`HoldEnd`) for the behaviour tests to read.
+    pub(in crate::commands::profile::rotate) fn note_swap(
+        &mut self,
+        out: &mut Sink,
+        t: i64,
+        line: &str,
+        _hold_ended: Option<super::super::damp::hold_end::HoldEnd>,
+    ) {
+        out.emit(t, line);
+        #[cfg(test)]
+        self.hold_ends.extend(_hold_ended);
     }
 
     pub(in crate::commands::profile::rotate) fn stopping(&self) -> bool {

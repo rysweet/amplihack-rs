@@ -18,6 +18,25 @@ Unreleased changes appear at the top under `[Unreleased]`.
 
 ---
 
+## [Unreleased] A step's limit block ends the rotator's swap hold
+
+### Fixed
+
+- A session or weekly limit block that a step writes on the live plan login
+  ends the post-swap hold of a failed live probe on the next rotator cycle.
+  The swap line then ends with `; hold ended: a step hit the <kind> on
+  <from>, blocked until <time>, not a reading`. A limit on one model and a
+  block on a login that is not live leave the hold in force.
+- Steps on a host whose rotator runs under the root recorded in
+  `~/.amplihack/rotate-root`, and not under the step's own resolved root,
+  now write their limit block, log line and hand-off under the recorded
+  root, and read blocks from it. Before, such a step found no ledger under
+  its own root and wrote nothing. A step that writes no block because there
+  is no rotate ledger or no profile root now says so with one line on
+  stderr.
+- A running rotator takes the change only after a restart with
+  `amplihack profile rotate stop` and `amplihack profile rotate start`.
+
 ## [Unreleased] Automatic login switching skips a login whose session cannot be renewed
 
 ### Changed
