@@ -43,10 +43,11 @@
 #         3  checks-not-green: a check failed, is still pending, or could not
 #            be read; no merge attempted
 #         4  refused: a cross-repository PR, a branch that conflicts with its
-#            base (DIRTY), or GitHub declined the merge or did not report it
-#            merged; the reason says which
+#            base (DIRTY), an unreadable AMPLIHACK_PUBLIC_TEXT_DENY_FILE, or
+#            GitHub declined the merge or did not report it merged
 #         5  not-open: the PR was not open before the merge
-#         6  message-unavailable: the merge-message helper refused the title or body
+#         6  message-unavailable: the merge-message helper refused the title or
+#            body, or found a private term in the merge text (#3678)
 #         79 a gh call exited 79 (terminal refusal); passed through at once
 #
 # The merge subject and body come from the trusted launch-bundle copy of
@@ -152,7 +153,7 @@ autodrive_merge() (
   local -x LC_ALL=C
   local pr="${1:-}" sha="${2:-}" given="${3:-}" mm state rc vrc out errf json="" subject ms
   local method="" method_reason="" allow_merge="" allow_squash="" allow_rebase="" allows=""
-  local api_rc api_err parsed shown lib tools slug cache="" scratch="${TMPDIR:-/tmp}"
+  local api_rc api_err parsed shown lib tools slug cache="" scratch="${TMPDIR:-/tmp}" found prc
   # The shared reader consumes these dynamically scoped settings.
   # shellcheck disable=SC2034
   local GH_READ_DIR GH_READ_ONCE=true GH_GOAL_PID="" GH_REST_HOST="" GH_REST_REPO=""
@@ -344,6 +345,15 @@ autodrive_merge() (
   if [ "$rc" -ne 0 ] || ! jq -e --arg head "$sha" '.headRefOid == $head' <<< "$json" >/dev/null; then
     _autodrive_merge_emit refused "the PR did not read at the expected head immediately before the merge"
     return 4
+  fi
+  # Private terms in the merge text (#3678); unset or empty runs nothing.
+  if [ -n "${AMPLIHACK_PUBLIC_TEXT_DENY_FILE:-}" ]; then
+    found="$(autodrive_merge_public_text "$subject" "$MERGE_BODY" "$(jq -r '(.body // "") | tostring' <<< "$json")")"; prc=$?
+    case "$prc" in
+      0) ;;
+      1) _autodrive_merge_emit message-unavailable "$found"; return 6 ;;
+      *) _autodrive_merge_emit refused "$found"; return 4 ;;
+    esac
   fi
 
   # The flag is a literal of this file, chosen by the method settled above. A

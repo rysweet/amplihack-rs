@@ -5,6 +5,22 @@ Unreleased changes appear at the top under `[Unreleased]`.
 
 ---
 
+## [Unreleased] The merge step checks the squash text against a list of private terms
+
+### Added
+
+- The auto-drive merge step reads an optional file of terms that must not be
+  published, named by `AMPLIHACK_PUBLIC_TEXT_DENY_FILE`. It checks the squash
+  title, the squash message and the PR description just before the merge
+  call, with ASCII case ignored and a boundary required only at the edges of
+  a term that are letters, digits or underscore, so a term such as
+  `/home/name` also matches inside a URL. A match ends
+  the step with `message-unavailable`, naming the texts and the number of
+  terms that matched and no term. A file that cannot be read ends it with
+  `refused`, naming the variable and not the path. Nothing is merged in either
+  case. Unset or empty, the step is unchanged.
+  ([#3678](https://github.com/rysweet/amplihack-rs/issues/3678))
+
 ## [Unreleased] Work root errors name the cause
 
 ### Fixed
