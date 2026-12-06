@@ -2,9 +2,9 @@
 //! (moved from `observe.rs` for the line budget). Issue #2910: decided with
 //! the cycle's [`Extra`] (probe labels and last good readings), on the one
 //! target rule, and with what the cycle saw of each login kept in
-//! [`Measurement::seen`] for its lines. The decision opens no file but the
-//! ledger (and, for a failed-probe swap only, the home key file): the history
-//! is read once a cycle, at the edge (`Extra::for_cycle`).
+//! [`Measurement::seen`] for its lines. Each pass loads the rotate ledger
+//! and one snapshot of persisted usage, plus the home key on a failed-probe
+//! swap. History is read once a cycle at the edge (`Extra::for_cycle`).
 
 use super::super::cycle::Ctx;
 use super::super::damp::hold_end::{self, Facts};
@@ -63,15 +63,18 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let mut ledger = ctx.rs.load_ledger()?;
     let t = (ctx.now)();
     let live_name = snap.measured_live();
-    let high = ledger.as_ref().map(|l| &l.high_water);
-    for (name, p) in live_name
+    let model_probes = live_name
         .map(|name| (name, &mut probe))
         .into_iter()
-        .chain(probes.iter_mut().map(|(name, p)| (&*name, p)))
-    {
-        let stale = high.is_some_and(|h| h.below(name.as_str(), p, t));
-        super::model_evidence::apply(ctx, snap, name, p, measured_at, t, stale);
-    }
+        .chain(probes.iter_mut().map(|(name, p)| (&*name, p)));
+    super::model_evidence::apply(
+        ctx,
+        snap,
+        model_probes,
+        ledger.as_ref().map(|l| &l.high_water),
+        measured_at,
+        t,
+    );
     // Issue #3505: a session or week block that a reading of this cycle shows
     // has reset ends before any rule reads the blocks. The cycle removes it
     // from the ledger under the lock (`window_reset::lift_locked`).

@@ -36,7 +36,13 @@ impl Eq for Peak {}
 pub struct Peaks {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<Peak>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    // Legacy `week` entries could pair a model's usage with the all-models
+    // reset. Only peaks written under `aggregate_week` have a known origin.
+    #[serde(
+        rename = "aggregate_week",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub week: Option<Peak>,
 }
 

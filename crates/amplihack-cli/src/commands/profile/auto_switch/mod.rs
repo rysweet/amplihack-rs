@@ -52,6 +52,8 @@ pub(super) mod takeover;
 mod unreadable;
 #[cfg(unix)]
 mod usage;
+#[cfg(unix)]
+pub(super) use usage::model_week_increases;
 
 #[cfg(all(test, unix))]
 mod tests_candidate;
@@ -609,43 +611,62 @@ pub fn fresh_reading(root: &Path, dir: &str, max_age: i64, now: i64) -> Option<F
     if max_age <= 0 {
         return None;
     }
-    let state = state::State::new(root).ok()?;
-    if !state.exists() {
-        return None;
-    }
-    fsx::check_root_private(&state.root).ok()?;
-    fsx::check_private_dir(&state.dir).ok()?;
-    let ledger = state.load_ledger().ok()?;
-    let account = ledger.account_in(dir);
-    let file = state.try_load_usage().ok()?;
-    let r = file.accounts.get(account)?;
-    let age = now.checked_sub(r.observed_at)?;
-    if !(0..=max_age).contains(&age) {
-        return None;
-    }
-    let ok =
-        |w: &Option<Window>| w.and_then(|w| usage::plausible(w.used_percentage, w.resets_at, now));
-    let (session, week) = (ok(&r.five_hour), ok(&r.seven_day));
-    let week_models: Vec<_> = r
-        .week_models
-        .iter()
-        .filter(|m| {
-            m.observed_at <= now
-                && m.resets_at.is_some_and(|reset| {
-                    reset > now && usage::plausible(m.used_percentage, reset, now).is_some()
-                })
+    StoredUsage::load(root)?.reading(dir, max_age, now)
+}
+
+/// A read-only view of the account mapping and usage file for one decision.
+#[cfg(unix)]
+pub(super) struct StoredUsage {
+    ledger: state::Ledger,
+    file: state::UsageFile,
+}
+
+#[cfg(unix)]
+impl StoredUsage {
+    pub(super) fn load(root: &Path) -> Option<Self> {
+        let state = state::State::new(root).ok()?;
+        if !state.exists() {
+            return None;
+        }
+        fsx::check_root_private(&state.root).ok()?;
+        fsx::check_private_dir(&state.dir).ok()?;
+        Some(Self {
+            ledger: state.load_ledger().ok()?,
+            file: state.try_load_usage().ok()?,
         })
-        .cloned()
-        .collect();
-    (session.is_some() || week.is_some() || !week_models.is_empty()).then_some(FreshReading {
-        session,
-        week,
-        week_models,
-        // The same test as [`no_session_window_profiles`]; a stored session
-        // window dropped as implausible is unknown, not absent.
-        no_session_window: r.no_session_window() && week.is_some(),
-        observed_at: r.observed_at,
-    })
+    }
+
+    pub(super) fn reading(&self, dir: &str, max_age: i64, now: i64) -> Option<FreshReading> {
+        let r = self.file.accounts.get(self.ledger.account_in(dir))?;
+        let age = now.checked_sub(r.observed_at)?;
+        if !(0..=max_age).contains(&age) {
+            return None;
+        }
+        let ok = |w: Option<Window>| {
+            w.and_then(|w| usage::plausible(w.used_percentage, w.resets_at, now))
+        };
+        let (session, week) = (ok(r.five_hour), ok(r.seven_day));
+        let week_models: Vec<_> = r
+            .week_models
+            .iter()
+            .filter(|m| {
+                m.observed_at <= now
+                    && m.resets_at.is_some_and(|reset| {
+                        reset > now && usage::plausible(m.used_percentage, reset, now).is_some()
+                    })
+            })
+            .cloned()
+            .collect();
+        (session.is_some() || week.is_some() || !week_models.is_empty()).then_some(FreshReading {
+            session,
+            week,
+            week_models,
+            // The same test as [`no_session_window_profiles`]; a stored session
+            // window dropped as implausible is unknown, not absent.
+            no_session_window: r.no_session_window() && week.is_some(),
+            observed_at: r.observed_at,
+        })
+    }
 }
 
 /// The plausible windows of a fresh stored reading (issue #1844).
@@ -722,8 +743,9 @@ pub fn record_usage(root: &Path, observed: &[Observation]) -> Result<RecordOutco
 /// for a bounded wait, never runs swap recovery, re-checks each profile's
 /// live account under the lock, applies the status-line bounds, keeps a
 /// stored window that has not reset when only the other one was read, and
-/// writes `usage.json` at most once. A reading below the rotator's peak or
-/// taken with an unreadable rotate ledger leaves stored model windows intact.
+/// writes `usage.json` at most once. Below the rotator's peak, only fresh
+/// model increases and newly observed current model windows are recorded.
+/// An unreadable rotate ledger leaves stored model windows intact.
 /// Issue #3486: a direct read is stored as `direct`, at the time it was read.
 pub fn record_taken<'a>(
     root: &Path,
@@ -824,7 +846,7 @@ fn record_taken_at<'a>(
         let week_models: Vec<_> = report
             .week_models
             .iter()
-            .filter(|w| !preserve_models && w.used_percentage.is_finite())
+            .filter(|w| high_water.is_ok() && w.used_percentage.is_finite())
             .map(|w| usage::ModelWeek {
                 label: w.label.clone(),
                 used_percentage: w.used_percentage.clamp(0.0, 100.0),
@@ -859,14 +881,18 @@ fn record_taken_at<'a>(
                 ReadingSource::Statusline
             },
         };
-        let merged = if preserve_models {
-            usage::merge_preserving_models(old, reading)
+        let (merged, model_changed) = if preserve_models {
+            usage::merge_preserving_models(old, reading, now)
         } else {
-            usage::merge(old, reading)
+            (usage::merge(old, reading), true)
         };
+        if five_hour.is_none() && seven_day.is_none() && !model_changed {
+            continue;
+        }
         file.accounts.insert(o.account.clone(), merged);
         written.push(o.account.clone());
     }
+    let file = file.filter(|_| !written.is_empty());
     // `usage.json` first: a failure to save the failed-probe record must not
     // lose this batch's readings.
     if let Some(file) = &file {

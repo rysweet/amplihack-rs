@@ -240,11 +240,59 @@ pub fn merge(old: Option<&Reading>, new: Reading) -> Reading {
     merged
 }
 
-/// Merge the aggregate reading without updating or pruning any model window.
-pub(super) fn merge_preserving_models(old: Option<&Reading>, new: Reading) -> Reading {
+/// A read below an aggregate peak can still give independent evidence of a
+/// current model window. Only take a new model or a rise over an open window.
+pub(in crate::commands::profile) fn model_week_increases(
+    previous: Option<(f64, Option<i64>, i64)>,
+    used: f64,
+    reset: Option<i64>,
+    at: i64,
+    now: i64,
+) -> bool {
+    let Some(reset) = reset.filter(|&r| r > now && plausible(used, r, now).is_some()) else {
+        return false;
+    };
+    at <= now
+        && previous.is_none_or(|(old_used, old_reset, old_at)| {
+            at >= old_at && old_reset.is_none_or(|r| r <= now || (reset >= r && used > old_used))
+        })
+}
+
+/// Merge the aggregate reading and any verified model increases, preserving
+/// the other models and their observation times.
+pub(super) fn merge_preserving_models(
+    old: Option<&Reading>,
+    mut new: Reading,
+    now: i64,
+) -> (Reading, bool) {
+    let incoming = std::mem::take(&mut new.week_models);
     let mut merged = newest(old, new);
     merged.week_models = old.map_or_else(Vec::new, |old| old.week_models.clone());
-    merged
+    let mut changed = false;
+    for model in incoming {
+        let previous = merged
+            .week_models
+            .iter_mut()
+            .find(|m| m.label == model.label);
+        if !model_week_increases(
+            previous
+                .as_ref()
+                .map(|m| (m.used_percentage, m.resets_at, m.observed_at)),
+            model.used_percentage,
+            model.resets_at,
+            model.observed_at,
+            now,
+        ) {
+            continue;
+        }
+        if let Some(previous) = previous {
+            *previous = model;
+        } else {
+            merged.week_models.push(model);
+        }
+        changed = true;
+    }
+    (merged, changed)
 }
 
 fn newest(old: Option<&Reading>, new: Reading) -> Reading {

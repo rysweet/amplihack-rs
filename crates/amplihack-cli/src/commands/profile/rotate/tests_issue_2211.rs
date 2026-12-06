@@ -1729,7 +1729,14 @@ mod production_reader {
             c.settings.week_at = 98;
             c.settings.target_week_max = 99;
             let snap = observe::snapshot(c, &State::new(&e.root).unwrap()).unwrap();
-            let mut spare = rd(5.0, 89.0, None);
+            // The endpoint returns 5% for this same session window. Its model
+            // reading must still reach confirmation while the session is floored.
+            let mut spare = rd(20.0, 89.0, None);
+            spare.windows.session.as_mut().unwrap().resets_at = Some(at + 3_600);
+            spare.windows.week.as_mut().unwrap().resets_at = Some(reset);
+            let mut ledger = c.rs.load_ledger().unwrap().unwrap();
+            ledger.high_water.raise("spare", &spare, at);
+            c.rs.save_ledger(&ledger).unwrap();
             spare.set_model_weeks(vec![UsageWindow {
                 label: "Fable".into(),
                 used_percentage: 94.0,

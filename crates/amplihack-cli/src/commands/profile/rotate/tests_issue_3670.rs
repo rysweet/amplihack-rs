@@ -8,12 +8,14 @@ use super::super::decide::{Decision, Probed, Reading, Reason};
 use super::super::measure::ProbeLabel;
 use super::super::settings::Settings;
 use super::super::tests_revalidate_cause::{ctx_with, probes_for};
+use super::super::tests_swap::private;
 use super::{Measurement, Snap, decide_measured};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_cmd::{CallAnswer, ENV_CREDENTIAL_VARS};
 use crate::commands::profile::usage_parse::{UsageReport, UsageState, UsageWindow};
 use crate::test_support::{EnvGuard, env_lock};
+use serde_json::json;
 use std::cell::RefCell;
 use std::time::Duration;
 
@@ -137,7 +139,8 @@ fn ordinary_cycles_keep_the_model_time_and_accept_a_lower_current_observation() 
             (3, 83.0, vec![], Some((100.0, start + 2))),
             (4, 40.0, vec![(90.0, reset)], Some((100.0, start + 2))),
             (5, 84.0, vec![(90.0, reset)], Some((90.0, start + 5))),
-            (6, 85.0, vec![(100.0, reset)], Some((100.0, start + 6))),
+            (6, 40.0, vec![(98.0, reset)], Some((98.0, start + 6))),
+            (7, 85.0, vec![(100.0, reset)], Some((100.0, start + 7))),
             (60, 86.0, vec![], None),
         ] {
             let probe = reading(start, session, 80.0, &models);
@@ -216,6 +219,48 @@ fn aggregate_confirmation_rejects_a_selected_target_at_the_model_threshold() {
             );
             assert_eq!(scene.rereads, ["spare"]);
         });
+    });
+}
+
+#[test]
+fn a_legacy_weekly_peak_cannot_hold_a_login_out_after_its_model_week_resets() {
+    exercise(&[], |f, ctx, start| {
+        ctx.settings.target_week_max = 95;
+        // The old writer filed the 98% Fable reading under the later
+        // all-models reset, without recording the figure's origin.
+        let mut legacy = serde_json::to_value(ctx.rs.load_ledger().unwrap().unwrap()).unwrap();
+        legacy["high_water"] = json!({"spare": {
+            "session": {"used": 20.0, "resets_at": start + 3_600},
+            "week": {"used": 98.0, "resets_at": start + 86_400}
+        }});
+        private(&ctx.rs.ledger, &legacy.to_string());
+        private(
+            &f.e.root.join(".auto-switch.d/usage.json"),
+            &json!({"version": 1, "accounts": {"spare": {
+                "seven_day": {"used_percentage": 80.0, "resets_at": start + 86_400},
+                "week_models": [{"label": "Fable", "used_percentage": 98.0,
+                    "resets_at": start - 1, "observed_at": start - 60}],
+                "observed_at": start - 60,
+                "source": "statusline"
+            }}})
+            .to_string(),
+        );
+        let aggregate = reading(start, 5.0, 80.0, &[]);
+        SCENARIO.with(|s| s.borrow_mut().confirmation = Some(aggregate.clone()));
+        assert_eq!(
+            cycle(
+                ctx,
+                start,
+                reading(start, 100.0, 80.0, &[]),
+                &[("spare", aggregate)],
+            ),
+            CycleOutcome::Swapped
+        );
+        assert!(f.live_is("spare"));
+        let ledger = ctx.rs.load_ledger().unwrap().unwrap();
+        let peaks = ledger.high_water.applicable("spare", None, None, start);
+        assert_eq!(peaks.session.unwrap().used, 20.0);
+        assert_eq!(peaks.week.unwrap().used, 80.0);
     });
 }
 

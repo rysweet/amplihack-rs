@@ -95,7 +95,7 @@ fn seed_week_peak(f: &Fixture, reset: i64) {
     rotate_ledger(
         f,
         &json!({"version": 1, "high_water": {"spare": {
-            "week": {"used": 97.0, "resets_at": reset}
+            "aggregate_week": {"used": 97.0, "resets_at": reset}
         }}})
         .to_string(),
     );
@@ -187,7 +187,7 @@ fn json_and_summary_mark_the_original_reading_before_display_flooring() {
 }
 
 #[test]
-fn usage_preserves_the_entire_stale_model_list_and_merges_current_models() {
+fn usage_preserves_existing_model_evidence_and_records_new_models_from_a_stale_read() {
     let f = Fixture::new();
     let now = chrono::Utc::now().timestamp();
     let reset = now + 3 * 3600;
@@ -199,7 +199,13 @@ fn usage_preserves_the_entire_stale_model_list_and_merges_current_models() {
     let stale = stored_usage(&f);
     assert_eq!(stale["five_hour"]["used_percentage"], 15.0);
     assert_eq!(stale["seven_day"]["used_percentage"], 76.0);
-    assert_eq!(stale["week_models"], seeded);
+    assert_eq!(stale["week_models"][0], seeded[0]);
+    assert_eq!(stale["week_models"][1], seeded[1]);
+    assert_eq!(
+        stale["week_models"][2],
+        json!({"label": "Model B", "used_percentage": 12.0, "resets_at": reset,
+               "observed_at": stale["observed_at"]})
+    );
 
     answer_usage(&f, reset, 98, 20);
     f.ok(&["profile", "usage", "--json", "spare"]);
@@ -213,6 +219,36 @@ fn usage_preserves_the_entire_stale_model_list_and_merges_current_models() {
         ])
     );
     assert!(current["week_models"][0]["observed_at"].as_i64().unwrap() >= now);
+}
+
+#[test]
+fn usage_records_a_model_increase_when_the_session_is_below_its_peak() {
+    let f = Fixture::new();
+    let now = chrono::Utc::now().timestamp();
+    let reset = now + 3 * 3600;
+    let seeded = seed_model_windows(&f, now, reset);
+    rotate_ledger(
+        &f,
+        &json!({"version": 1, "high_water": {"spare": {
+            "session": {"used": 20.0, "resets_at": reset}
+        }}})
+        .to_string(),
+    );
+    answer_usage(&f, reset, 80, 98);
+
+    let out = f.ok(&["profile", "usage", "--json", "spare"]);
+    let rows: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(rows[0]["stale"], true);
+    assert_eq!(rows[0]["session"]["used_percentage"], 20.0);
+    let stored = stored_usage(&f);
+    assert_eq!(stored["five_hour"]["used_percentage"], 15.0);
+    assert_eq!(stored["week_models"][0], seeded[0]);
+    assert_eq!(
+        stored["week_models"][1],
+        json!({"label": "Model A", "used_percentage": 98.0, "resets_at": reset,
+               "observed_at": stored["observed_at"]})
+    );
+    assert!(stored["week_models"][1]["observed_at"].as_i64().unwrap() >= now);
 }
 
 #[test]
@@ -285,5 +321,11 @@ fn rotator_429_fallback_records_aggregates_and_preserves_models() {
     assert_eq!(stored["source"], "statusline");
     assert_eq!(stored["five_hour"]["used_percentage"], 15.0);
     assert_eq!(stored["seven_day"]["used_percentage"], 76.0);
-    assert_eq!(stored["week_models"], seeded);
+    assert_eq!(stored["week_models"][0], seeded[0]);
+    assert_eq!(stored["week_models"][1], seeded[1]);
+    assert_eq!(
+        stored["week_models"][2],
+        json!({"label": "Model B", "used_percentage": 12.0, "resets_at": reset,
+               "observed_at": stored["observed_at"]})
+    );
 }

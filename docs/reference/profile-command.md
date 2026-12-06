@@ -7736,12 +7736,18 @@ reported as `RotateInconsistent` so that it cannot stop rotation.
 ##### Highest reading in a window
 
 The ledger keeps, for each login, the highest session figure and the highest
-week figure the rotator has seen, each with the reset time of its window, in
-the optional `high_water` field:
+all-models week figure the rotator has seen, each with the reset time of its
+window, in the optional `high_water` field:
 
 ```json
 "high_water": { "work": { "session": { "used": 91.0, "resets_at": 1793642400 } } }
 ```
+
+The all-models peak is stored as `aggregate_week`. On upgrade, the rotator
+keeps the session peak and rebuilds the all-models peak from subsequent
+measurements. Legacy `week` entries may contain an individual model's
+percentage paired with the all-models reset, so their origin is ambiguous.
+Individual model observations keep their own reset times in the usage store.
 
 A reading is below the stored figure when it is lower than it, is in the same
 window (the same reset time, within the tolerance used for the
@@ -7779,18 +7785,18 @@ when one of its windows is below the stored figure. When the rotate ledger is
 missing or cannot be read, every row has `stale: false` and shows its figures
 as read.
 
-Recording a stale reading, from `profile usage` or from the rotator, leaves
-the stored model windows and their observation times unchanged. The same rule
-applies to the rotator's Claude fallback after an HTTP 429 response from the
-usage endpoint. The session and all-models week figures of a stale reading are
-recorded as read, because the display and the rotator apply the stored figures
-to them separately. Model windows merge by observation time, so a model window
-from a stale reading would replace a newer one. When the rotate ledger cannot
-be read, a warning is printed on stderr, the stored model windows stay
-unchanged, and usable session and all-models week figures are recorded. In
-both cases, a reading with no usable session or all-models week window is not
-recorded, and the stored observation time does not change. When there is no
-rotate ledger, no reading is stale and model windows are recorded as read.
+When a session or all-models reading falls below its peak, a fresh reading
+can still report a newly observed model window or a rise in a current model's
+usage. Those model observations reach the rotation decision and are recorded
+with their own times and resets. Lower and older model figures leave the
+retained evidence alone. The same rule applies to the rotator's Claude fallback
+after an HTTP 429 response from the usage endpoint. Session and all-models
+figures are recorded as read. The display and rotator apply their peaks
+separately. When the rotate ledger cannot be read, a warning is printed on
+stderr, model windows stay unchanged, and usable session and all-models week
+figures are recorded. A stale reading with neither a usable aggregate window
+nor a model update leaves the stored observation time unchanged. With no rotate
+ledger, model windows are recorded as read.
 
 The field holds profile names, percentages and whole epoch seconds, never an
 e-mail address, account ID or token. The map holds at most 16 entries, the
