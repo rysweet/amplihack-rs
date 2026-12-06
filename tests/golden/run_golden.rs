@@ -4,6 +4,8 @@
 //! and runs each through the corresponding hook's `process()` method, comparing
 //! the output semantically against the expected JSON.
 
+#[path = "../support/amplihack_recorder.rs"]
+mod amplihack_recorder;
 #[path = "../support/isolated_hook.rs"]
 mod isolated_hook;
 
@@ -17,9 +19,10 @@ use amplihack_hooks::{
     Hook, PostToolUseHook, PreCompactHook, PreToolUseHook, SessionStartHook, SessionStopHook,
     StopHook, UserPromptSubmitHook,
 };
+use amplihack_recorder::AmplihackRecorder;
 use amplihack_types::HookInput;
 use serde_json::Value;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -42,7 +45,7 @@ struct GoldenEnv {
 }
 
 impl GoldenEnv {
-    fn enter(root: &Path, extra: &[(&str, &str)]) -> Self {
+    fn enter(root: &Path, extra: &[(&str, &OsStr)]) -> Self {
         let home = root.join("home");
         let profiles = root.join("profiles");
         fs::create_dir_all(&home).expect("golden temp home");
@@ -271,10 +274,13 @@ fn run_golden_tests_for_hook(hook_type: &str) {
     // and points the second into the temp tree, so golden runs never write
     // into the real `~/.amplihack` or a checkout (#2361).
     // The SessionStart cases compare hook output. Dedicated tests run indexing.
-    let extra: &[(&str, &str)] = if hook_type == "session_start" {
-        &[("AMPLIHACK_DISABLE_BLARIFY", "1")]
-    } else {
-        &[]
+    let recorder = (hook_type == "session_start").then(|| AmplihackRecorder::new(&cwd.path));
+    let extra: &[(&str, &OsStr)] = match &recorder {
+        Some(recorder) => &[
+            ("AMPLIHACK_DISABLE_BLARIFY", OsStr::new("1")),
+            ("PATH", recorder.path()),
+        ],
+        None => &[],
     };
     let _env = GoldenEnv::enter(&cwd.path, extra);
 
@@ -329,7 +335,11 @@ fn run_golden_tests_for_hook(hook_type: &str) {
             }
         };
 
-        let actual = match run_hook(hook_type, input) {
+        let result = run_hook(hook_type, input);
+        if let Some(recorder) = &recorder {
+            recorder.assert_unused(&format!("{hook_type}/{test_name}"));
+        }
+        let actual = match result {
             Ok(v) => v,
             Err(e) => {
                 failures.push(format!(
@@ -409,7 +419,7 @@ fn pre_tool_use_xpia_opt_in() {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let cwd = TempCwd::new("xpia-opt-in");
-    let _env = GoldenEnv::enter(&cwd.path, &[("XPIA_ENABLED", "true")]);
+    let _env = GoldenEnv::enter(&cwd.path, &[("XPIA_ENABLED", OsStr::new("true"))]);
 
     let input_path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/golden/hooks/pre_tool_use/100_or_rm_rf_dot.input.json");

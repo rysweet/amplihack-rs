@@ -10,9 +10,12 @@
 /// The live hook path is native Rust. These tests intentionally do not require
 /// Python to be installed or importable.
 /// All hooks must remain fail-open (exit 0, produce `{}` or valid output).
+#[path = "../support/amplihack_recorder.rs"]
+mod amplihack_recorder;
 #[path = "../support/isolated_hook.rs"]
 mod isolated_hook;
 
+use amplihack_recorder::AmplihackRecorder;
 use isolated_hook::HookSandbox;
 use std::fs;
 use std::io::Write;
@@ -83,9 +86,13 @@ fn run_hook(subcommand: &str, input_json: &str) -> (String, String, bool) {
     // (#2361), and user-prompt's limit-resume marker stays out of the real
     // profile root.
     let sandbox = HookSandbox::new();
+    let recorder = (subcommand == "session-start").then(|| AmplihackRecorder::new(sandbox.root()));
 
-    let mut child = sandbox
-        .command(&bin)
+    let mut command = sandbox.command(&bin);
+    if let Some(recorder) = &recorder {
+        command.env("PATH", recorder.path());
+    }
+    let mut child = command
         .env("AMPLIHACK_AGENT_BINARY", "claude")
         // The smoke tests exercise dispatch. Separate tests exercise indexing.
         .env("AMPLIHACK_DISABLE_BLARIFY", "1")
@@ -101,6 +108,9 @@ fn run_hook(subcommand: &str, input_json: &str) -> (String, String, bool) {
     }
 
     let output = child.wait_with_output().expect("Failed to wait on hooks");
+    if let Some(recorder) = &recorder {
+        recorder.assert_unused(subcommand);
+    }
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
     (stdout, stderr, output.status.success())
