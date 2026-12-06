@@ -30,5 +30,7 @@ mod sweep;
 mod tmpdir_in_use;
 #[path = "issue_1808_run_cleanup/unsaved_work.rs"]
 mod unsaved_work;
+#[path = "issue_1808_run_cleanup/work_root_errors.rs"]
+mod work_root_errors;
 #[path = "issue_1808_run_cleanup/worktree_target.rs"]
 mod worktree_target;

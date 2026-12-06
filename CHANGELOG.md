@@ -21,6 +21,17 @@ Unreleased changes appear at the top under `[Unreleased]`.
   case. Unset or empty, the step is unchanged.
   ([#3678](https://github.com/rysweet/amplihack-rs/issues/3678))
 
+## [Unreleased] Work root errors name the cause
+
+### Fixed
+
+- When `amplihack recipe run` fails, its `Error:` line now prints the
+  whole cause chain, not only the outermost message. A work root that
+  cannot be opened or inspected therefore shows the operating-system
+  cause, such as `Not a directory (os error 20)`, and any other failure
+  of the command shows its causes in the same way.
+  ([#3257](https://github.com/rysweet/amplihack-rs/issues/3257))
+
 ## [Unreleased] The invisible character scan runs on pull_request
 
 ### Fixed

@@ -398,7 +398,7 @@ fn run_recipe_with_options(
                     "terminal",
                 );
             }
-            writeln!(io::stderr(), "Error: {error}")?;
+            writeln!(io::stderr(), "Error: {error:#}")?;
             // Issue #1606: a stopped run exits the way a killed process does.
             if let Some(stopped) = error.downcast_ref::<stop_signal::StoppedBySignal>() {
                 return Err(exit_error(stopped.exit_code()));
