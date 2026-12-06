@@ -209,16 +209,28 @@ fn a_usage_limit_with_the_operators_limit_wait_off_ends_the_run_as_usage_limit()
 /// waits for the owner: the next turn starts at once, and its agent is given
 /// the failure's evidence. On 47b21de0 this run blocks in the owner wait (or
 /// ends in a hand-off where no wake can be armed) and never reaches turn 2.
+///
+/// The stand-in fails as turn 1's decide step, on every such call. It knows
+/// that step by the step id the runner passes (`AMPLIHACK_STEP_ID`) and by
+/// the turn folder it works in, not by the order of calls, so no other agent
+/// call and no second attempt inside turn 1 changes the outcome (#3683).
 #[test]
 fn a_turn_that_fails_before_its_agent_decides_starts_the_next_turn_with_the_evidence() {
     let h = Harness::new();
-    h.policy(&first_turn_then_merge(
+    h.policy(&format!(
         r#"
+if [ "${{AMPLIHACK_STEP_ID:-}}" = decide ] && [ "${{TURN##*/}}" = 001 ]; then
   echo "the agent process stopped unexpectedly" >&2
   exit 1
-"#,
+fi
+{MERGE_WHEN_GREEN}
+"#
     ));
-    let out = h.drive("auto-drive-to-merge", &["no_merge=false"]);
+    // Only the runner supplies the step id, even when cargo itself runs
+    // inside an amplihack step.
+    let mut c = h.drive_command("auto-drive-to-merge", &["no_merge=false"]);
+    c.env_remove("AMPLIHACK_STEP_ID");
+    let out = c.output().expect("amplihack recipe run");
     ends_merged_on_turn_two(&h, &out);
     let first = h.result("001");
     assert_eq!(first["recovery"], json!("next-turn"), "{first}");

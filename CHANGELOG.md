@@ -5,6 +5,15 @@ Unreleased changes appear at the top under `[Unreleased]`.
 
 ---
 
+## [Unreleased] Goal-loop pre-decision test keyed to the decide step
+
+### Fixed
+
+- The goal-loop test for a turn that fails before its agent decides now
+  fails the stand-in agent only as turn 1's decide step, so other agent
+  calls no longer change its outcome.
+  ([#3683](https://github.com/rysweet/amplihack-rs/issues/3683))
+
 ## [Unreleased] Workspace test scratch cleanup
 
 ### Fixed
