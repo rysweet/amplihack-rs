@@ -7,7 +7,14 @@
 # Each case runs autodrive_merge from amplifier-bundle/tools/autodrive_merge.sh
 # against a stand-in gh that records whether the merge call ran. The cases
 # check whether the merge ran, the result word and the exit status, and that
-# no term reaches the output. They do not check wording.
+# no term reaches the output. Where a term matches they also check the two
+# structured facts in the reason: the list of texts that matched and the
+# number of terms. They do not check other wording.
+#
+# The squash message is cut from the PR description, so through the merge step
+# a term in the message is always in the description too. The helper
+# autodrive_merge_public_text is therefore also called directly with three
+# distinct texts, to show that each text is checked on its own.
 #
 # No network, no real gh, no agent runtime, no waits.
 set -uo pipefail
@@ -100,6 +107,7 @@ run_case() {
   printf '%s' "$SHA" > "$st/head"
   OUT="$(
     export FAKE_STATE="$st" AMPLIHACK_HOME="$REPO_ROOT" GH_REPO=org/repo PATH="$WORK/bin:$PATH"
+    # shellcheck disable=SC2030 # the case runs in its own subshell on purpose
     if [ "$deny" = -unset- ]; then unset AMPLIHACK_PUBLIC_TEXT_DENY_FILE
     else export AMPLIHACK_PUBLIC_TEXT_DENY_FILE="$deny"; fi
     # shellcheck source=../../tools/autodrive_merge.sh
@@ -110,6 +118,20 @@ run_case() {
   RESULT="$(printf '%s\n' "$OUT" | jq -R -r 'fromjson? | select(type == "object") | .result // empty' 2>/dev/null | tail -n 1)"
   REASON="$(printf '%s\n' "$OUT" | jq -R -r 'fromjson? | select(type == "object") | .reason // empty' 2>/dev/null | tail -n 1)"
   if [ -f "$st/merge-called" ]; then MERGED=yes; else MERGED=no; fi
+}
+
+# reason_facts: sets LABELS and COUNT from REASON, empty when absent.
+reason_facts() {
+  LABELS=""; COUNT=""
+  if [[ "$REASON" =~ :\ ([0-9]+)\ of\ the\ terms\ .*\ matched\ in\ the\ (.*)\ \(of\ the\ squash ]]; then
+    COUNT="${BASH_REMATCH[1]}"; LABELS="${BASH_REMATCH[2]}"
+  fi
+}
+
+expect_facts() { # <id> <labels> <count>
+  reason_facts
+  if [ "$LABELS" = "$2" ] && [ "$COUNT" = "$3" ]; then pass "$1-facts" "the reason names exactly '$2' and the count $3"
+  else fail "$1-facts" "labels='$LABELS' count='$COUNT'; want '$2' and $3"; fi
 }
 
 no_term_in_output() { # <id>
@@ -180,6 +202,63 @@ EMPTY_LIST="$WORK/deny-empty"
 : > "$EMPTY_LIST"
 run_case empty-list "$CLEAN_TITLE" "$CLEAN_BODY" "$EMPTY_LIST"
 expect_merged 3678-empty-list "a readable file with no terms lets the merge go ahead"
+
+run_case labels-title "Fix the ZorblaxHost merge step" "$CLEAN_BODY" "$DENY"
+expect_facts 3678-title "title" 1
+
+run_case labels-both "$CLEAN_TITLE" "Runs on $TERM_WORD." "$DENY"
+expect_facts 3678-body "message, description" 1
+
+TWO="$WORK/deny-two"
+printf '%s\nsecondprivword\nunusedterm\n' "$TERM_WORD" > "$TWO"
+run_case two-terms "Fix secondprivword" "Runs on $TERM_WORD." "$TWO"
+expect_blocked 3678-two-terms "two terms in different texts stop the merge" message-unavailable 6
+expect_facts 3678-two-terms "title, message, description" 2
+
+# Terms whose edges are not word characters (crusty round 2): an edge such as
+# `/` already separates, so a word character beside it does not hide the term.
+PATHS="$WORK/deny-paths"
+printf '/home/%s\n' "$TERM_WORD" > "$PATHS"
+run_case path-url "$CLEAN_TITLE" "See https://host/home/$TERM_WORD for logs." "$PATHS"
+expect_blocked 3678-path-url "a path term after a host name stops the merge" message-unavailable 6
+run_case path-word-before "$CLEAN_TITLE" "See x/home/$TERM_WORD here." "$PATHS"
+expect_blocked 3678-path-word-before "a path term after a word character stops the merge" message-unavailable 6
+run_case path-port "$CLEAN_TITLE" "Copied to host:22/home/$TERM_WORD/data today." "$PATHS"
+expect_blocked 3678-path-port "a path term in host:port/path form stops the merge" message-unavailable 6
+run_case path-longer "$CLEAN_TITLE" "See /home/${TERM_WORD}ess here." "$PATHS"
+expect_merged 3678-path-longer "a path term whose word edge runs into a longer word does not match"
+run_case word-glued "$CLEAN_TITLE" "See x${TERM_WORD} and ${TERM_WORD}y here." "$DENY"
+expect_merged 3678-word-glued "a word term glued to word characters does not match"
+run_case word-later "$CLEAN_TITLE" "See x${TERM_WORD} and then $TERM_WORD here." "$DENY"
+expect_blocked 3678-word-later "a later whole occurrence matches after an earlier glued one" message-unavailable 6
+
+# Direct calls with three distinct texts, so each text is shown to be checked
+# on its own and the labels and count are exact.
+direct() { # <title> <message> <description>
+  REASON="$(
+    # shellcheck source=../../tools/autodrive_merge_message.sh
+    . "${REPO_ROOT}/amplifier-bundle/tools/autodrive_merge_message.sh" || exit 90
+    AMPLIHACK_PUBLIC_TEXT_DENY_FILE="$TWO" autodrive_merge_public_text "$1" "$2" "$3"
+  )"
+  RC=$?
+}
+expect_direct() { # <id> <rc> <labels> <count>
+  reason_facts
+  if [ "$RC" -eq "$2" ] && [ "$LABELS" = "$3" ] && [ "$COUNT" = "$4" ]; then pass "$1" "rc $2, labels '$3', count '$4'"
+  else fail "$1" "rc=$RC labels='$LABELS' count='$COUNT'; want $2, '$3', '$4'"; fi
+  if printf '%s' "$REASON" | grep -qwi -e "$TERM_WORD" -e secondprivword; then fail "$1-no-term" "a term reached the reason"
+  else pass "$1-no-term" "no term in the reason"; fi
+}
+direct "Clean title" "Mentions $TERM_WORD." "Clean description"
+expect_direct 3678-direct-message 1 "message" 1
+direct "Clean title" "Clean message" "Mentions SecondPrivWord."
+expect_direct 3678-direct-description 1 "description" 1
+direct "$TERM_WORD fix" "Clean message" "Clean description"
+expect_direct 3678-direct-title 1 "title" 1
+direct "$TERM_WORD" "secondprivword" "$TERM_WORD and secondprivword"
+expect_direct 3678-direct-all 1 "title, message, description" 2
+direct "Clean title" "Clean message" "Clean description"
+expect_direct 3678-direct-clean 0 "" ""
 
 echo
 echo "#3678 public-text check: ${PASS_COUNT} passed, ${FAIL_COUNT} failed"

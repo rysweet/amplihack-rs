@@ -265,11 +265,15 @@ terms stay in memory and are never written out.
 
 The step checks three texts: the squash title and the squash message it passes
 to `gh pr merge`, and the whole PR description, merge-ready report included,
-from its last read of the PR. Each term is a fixed string. It matches as a
-whole word or path segment: letters, digits and underscore make up a word, and
-any other character ends one. Case is ignored for ASCII letters only. A term
-inside a longer word does not match. All three texts are checked whatever the
-merge method.
+from its last read of the PR. Each term is a fixed string, and case is ignored
+for ASCII letters only. Letters, digits and underscore are word characters.
+Boundaries apply only at the edges of a term that are word characters. Where a
+term starts with a word character, the character before the match must not be
+one. Where it ends with one, the character after the match must not be one. An
+edge of any other character, such as `/`, needs no boundary. So `zorb` does not
+match inside `xzorb` or `zorbs`, while `/home/zorb` matches in
+`https://host/home/zorb`, `host:22/home/zorb/data` and `x/home/zorb`. Every
+occurrence is tried. All three texts are checked whatever the merge method.
 
 | Case | Result | Exit | Reason |
 |------|--------|------|--------|
