@@ -1,7 +1,10 @@
 name: Invisible Character Scan
 
+# Under pull_request the workflow definition is taken from the pull request's own
+# ref, so a pull request that edits this file can change its own scan. Such an
+# edit shows in the pull request's diff. This scan is not a required check.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
 
 permissions:
