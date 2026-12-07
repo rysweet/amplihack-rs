@@ -12,8 +12,11 @@
   release tag into one `## [X] - <date>` section of `CHANGELOG.md` and
   removes them. The tag holds the result; `main` keeps its entry files, and
   the released sections of `CHANGELOG.md` are unchanged. Without a previous
-  release tag, or a merge base with it, the script moves no entry, gives the
-  reason in the job log and the release goes on.
+  release tag, or a merge base with it, the script moves no entry and the
+  release goes on. An entry it cannot move, such as an empty file, stays in
+  `changelog.d/` and the other entries are moved. Each such case is one
+  warning on the release run's summary. A test checks every entry file while
+  its pull request is open.
 - The entries that were under `[Unreleased]` are in
   `changelog.d/3700-entries-written-before-entry-files.md`, so the first
   release that follows carries them in its section.

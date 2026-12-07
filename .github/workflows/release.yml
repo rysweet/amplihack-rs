@@ -722,7 +722,9 @@ jobs:
           # release-assets/ are in the working tree too.
           git add Cargo.toml Cargo.lock
           if [ -f package.json ]; then git add package.json; fi
-          STAGED=$(git diff --cached --name-only)
+          # core.quotePath off: a moved entry whose name has a byte above
+          # 0x7f is listed as changelog.d/..., not in quotes.
+          STAGED=$(git -c core.quotePath=false diff --cached --name-only)
           while IFS= read -r path; do
             case "${path}" in
               "" | Cargo.toml | Cargo.lock | package.json | CHANGELOG.md | changelog.d/*) ;;

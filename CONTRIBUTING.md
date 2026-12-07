@@ -53,7 +53,8 @@ Each pull request adds its change-log entry as a file of its own,
 `changelog.d/<issue>-<a few words>.md`, for example
 `changelog.d/3700-changelog-entry-files.md`. It does not edit
 `CHANGELOG.md`. Two pull requests that each add their own file change no line
-in common, so one merging does not make the other conflict.
+in common, so one merging does not make the other conflict. The name uses
+ASCII letters, digits and hyphens only, before `.md`.
 
 The file starts with a `### <title>` heading. `#### Added`, `#### Changed` or
 `#### Fixed` headings may group its points, and it links the issue it fixes.
@@ -62,7 +63,11 @@ The `release` job runs `scripts/release-changelog.sh X <date>` on the commit it
 tags as `vX`. The script writes the entry files added since the previous
 release tag, in file-name order, into one `## [X] - <date>` section of
 `CHANGELOG.md` and removes them, in that commit only. `main` keeps the entry
-files.
+files. An entry the script cannot move, such as an empty file, does not stop
+the release: it stays where it is and a warning on the release run names it.
+The `Test` job checks every entry file while its pull request is open (a
+regular file, named as above, with text), so such an entry is caught before
+it merges.
 
 ## Code standards
 

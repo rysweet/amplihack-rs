@@ -402,11 +402,19 @@ step runs `scripts/release-changelog.sh X <date>`, which moves the entry files
 added since the previous release tag into one `## [X] - <date>` section of
 `CHANGELOG.md` and removes them. Because `main` is never written, it keeps its
 entry files; the script reads which entries the previous release already had
-from the merge base of the released SHA and the newest `v*` tag below `vX`,
-so the `release` job checks out the full history and the tags. When there is
-no such tag, or no merge base, the script moves no entry, gives the reason in
-one line of the job log and exits 0, and the release stamps and tags as it
-would without it. Guarded by
+from the merge base of the released SHA and the newest `vM.N.P` tag below
+`vX` in numeric order (`v1.2.100` is above `v1.2.99`), so the `release` job
+checks out the full history and the tags. When there is no such tag, or no
+merge base, the script moves no entry, gives the reason in one line and exits
+0, and the release stamps and tags as it would without it. A new entry that is
+not a regular file, has no text, or has a name git quotes even with
+`core.quotePath` off (a double quote, a backslash or a control character) is
+not moved either: it stays in `changelog.d/`, one line names it, and the other
+entries are moved. No later release moves it, because that release counts it
+as released, so its text goes into `CHANGELOG.md` by hand or under a new entry
+name. Each of these lines starts with `::warning::`, so it appears on the
+summary of the release run, which passes. The same test file checks the
+repository's own entry files on every pull request. Guarded by
 `crates/amplihack-cli/tests/issue_3700_release_changelog.rs`.
 
 The workflow token is read-only; only the `release` job has `contents: write`.
