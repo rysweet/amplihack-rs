@@ -19,11 +19,15 @@ use std::ffi::{CStr, CString, OsStr};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::io::{FromRawFd, RawFd};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
+
+#[path = "../../../../crates/amplihack-cli/tests/support/exec_stub.rs"]
+#[allow(dead_code)]
+mod exec_stub;
 
 /// What a held usage-limit screen looks like to the hook's screen check.
 pub const LIMIT_MENU: &str =
@@ -247,15 +251,9 @@ impl Rig {
             events = events.display(),
             claim = claim_seen.display(),
         );
-        let path = bin.join("tmux");
-        let mut f = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o700)
-            .open(&path)
-            .unwrap();
-        f.write_all(script.as_bytes()).unwrap();
-        drop(f);
+        // A `sh` child writes it, so this process never holds a write
+        // descriptor a sibling's fork could keep open (ETXTBSY, #3699).
+        exec_stub::write_executable(&bin.join("tmux"), script, 0o700);
 
         let barrier = barrier.then(|| {
             let open = |p: &Path| OpenOptions::new().read(true).write(true).open(p).unwrap();

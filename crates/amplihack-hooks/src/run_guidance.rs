@@ -299,8 +299,12 @@ mod tests {
         let run = tmp.path().join("run");
         std::fs::create_dir(&run).unwrap();
         let fake = tmp.path().join("amplihack");
-        std::fs::write(&fake, format!("#!/bin/sh\nexit {status}\n")).unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).unwrap();
+        // No write descriptor in this process, so no ETXTBSY (#3699).
+        crate::test_support::write_executable_with_mode(
+            &fake,
+            &format!("#!/bin/sh\nexit {status}\n"),
+            0o700,
+        );
         std::fs::set_permissions(&run, std::fs::Permissions::from_mode(folder_mode)).unwrap();
         let guidance = run.join("guidance");
         let _step = crate::test_support::EnvVarGuard::set(STEP_ID_ENV, "run-1-abc");

@@ -130,12 +130,8 @@ impl Remote {
         fs::create_dir_all(&bin).expect("mkdir bin");
         fs::create_dir_all(root.join("home")).expect("mkdir home");
         let stub = bin.join("amplihack");
-        fs::write(&stub, "#!/usr/bin/env bash\nexit 0\n").expect("write stub");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).expect("chmod");
-        }
+        // No write descriptor in this process, so no ETXTBSY (#3699).
+        crate::exec_stub::write_executable(&stub, "#!/usr/bin/env bash\nexit 0\n", 0o755);
 
         assert_ne!(local, pr_head);
         Self {

@@ -9,12 +9,10 @@ use std::os::unix::fs::PermissionsExt;
 
 fn fake_claude(dir: &std::path::Path) -> BinaryInfo {
     let p = dir.join("claude");
-    fs::write(
+    crate::test_support::write_executable(
         &p,
         "#!/bin/sh\necho \"CFG=$CLAUDE_CONFIG_DIR\"\nfor a in \"$@\"; do echo \"ARG=$a\"; done\n",
-    )
-    .unwrap();
-    fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+    );
     BinaryInfo {
         name: "claude".into(),
         path: p,

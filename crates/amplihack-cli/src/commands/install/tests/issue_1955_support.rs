@@ -187,12 +187,7 @@ impl InstallEnv {
 /// Write an executable script.
 pub(super) fn write_script(path: &Path, body: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, body).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::test_support::write_executable(path, body);
 }
 
 /// A version strictly above and one strictly below `crate::VERSION`.

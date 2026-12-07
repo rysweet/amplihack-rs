@@ -47,8 +47,8 @@ fn which(name: &str) -> PathBuf {
 }
 
 fn write_exec(path: &Path, body: &str) {
-    fs::write(path, body).expect("write script");
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod script");
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    crate::exec_stub::write_executable(path, body, 0o755);
 }
 
 fn step04_text() -> String {

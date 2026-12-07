@@ -144,9 +144,12 @@ const RECORDED_MAIN_BASE: &str =
 
 fn write_failing_gh(tmp: &Path, read: &str) {
     let gh = tmp.join("bin/gh");
-    write_file(
+    let parent = gh.parent().expect("gh parent");
+    fs::create_dir_all(parent).unwrap_or_else(|e| panic!("create {}: {e}", parent.display()));
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    crate::exec_stub::write_executable(
         &gh,
-        &format!(
+        format!(
             r#"#!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >> "$GH_CALL_LOG"
@@ -164,8 +167,8 @@ echo "unexpected gh call: $*" >&2
 exit 99
 "#
         ),
+        0o755,
     );
-    make_executable(&gh);
 }
 
 fn assert_scoped_read(tmp: &Path, expected: &str) {

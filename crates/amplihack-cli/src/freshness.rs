@@ -587,7 +587,6 @@ mod tests {
 #[cfg(all(test, unix))]
 mod codex_delivery_contract_tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     fn worker(test: &str) -> bool {
         if std::env::var("AMPLIHACK_DELIVERY_WORKER").as_deref() != Ok(test) {
@@ -697,8 +696,7 @@ mod codex_delivery_contract_tests {
         assert!(transcript.contains("1 passed; 0 failed"), "{transcript}");
     }
     fn executable(path: &Path, script: &str) {
-        fs::write(path, script).unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        crate::test_support::write_executable_with_mode(path, script, 0o700);
     }
     fn cargo_fixture(home: &Path, bin: &Path) {
         executable(
@@ -771,7 +769,6 @@ mod downgrade_guard_tests {
     use super::*;
     use crate::runner_ancestry::{AncestrySource, FORCE_ENV, fixture};
     use serde_json::Value;
-    use std::os::unix::fs::PermissionsExt;
 
     const WORKER_ENV: &str = "AMPLIHACK_DOWNGRADE_GUARD_WORKER";
     const MISSING: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -1053,8 +1050,7 @@ mod downgrade_guard_tests {
     }
 
     fn executable(path: &Path, script: &str) {
-        fs::write(path, script).unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        crate::test_support::write_executable_with_mode(path, script, 0o700);
     }
 
     const COMPATIBLE: &str = "#!/bin/sh\nprintf '%s\\n' '{\"schema_version\":1,\"version\":\"fixture\",\"capabilities\":[\"codex_exec\",\"durable_recovery_v1\"]}'\n";

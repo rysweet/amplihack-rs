@@ -6731,7 +6731,9 @@ nor is a projected swap.
 Before a usage-based swap, the chosen target receives one direct
 [confirmation](#rotate-confirmation), even when the current reading is fresh.
 Passive readings are disabled. Selection runs again on the new figures; a
-different target waits until a later cycle for its own confirmation.
+different target waits until a later cycle for its own confirmation, unless
+the swap is due and the recovery rule in
+[Rotate confirmation](#rotate-confirmation) takes it on its recent reading.
 
 #### Rotate target choice
 
@@ -7074,7 +7076,7 @@ does not start another candidate's probe.
 | Fresh usable figures, no model week at or above `--week-at`, and the same target still qualifies | The swap goes ahead. |
 | A model week is at or above `--week-at`, including equality | Reject the target and reconsider selection using the updated readings. |
 | Session or all-models limits make the target ineligible, or its standing block prevents a move | Reject the target under the existing eligibility rules and reconsider selection. |
-| Failed or unknown confirmation, on a due swap, with a recent usable target reading, with at least one per-model week of the target's current week known and none at or above `--week-at` | Accept the target on that recent reading under issue #2820's recovery rule. With no current per-model week known, the target is unknown and rejected. |
+| Failed or unknown confirmation, on a due swap, with a recent usable target reading, the target's per-model weeks known and none at or above `--week-at` | Accept the target on that recent reading under issue #2820's recovery rule. The per-model weeks are known when a per-model week of the target's current week is in its probe or stored reading, or when a reading the rotator made of the target reported none. Otherwise the target is unknown and rejected. |
 | Failed or unknown confirmation on a swap that is not due | Reject the target, as before. |
 | The target's measurement read is still running | Not a failed read. When that read is still in flight, the gate waits for it to end, with no timer of its own, and confirms on its result in the same cycle. When nothing is in flight for it, the gate reads the target again. Either is the target's one confirmation. |
 | Superseded or still-stale confirmation | Reject the target. |
@@ -7090,10 +7092,14 @@ overflow swap are not due, and an unknown target still stops them. This
 reverses the stay of a full live login with no block that issue #3105 pinned
 and issue #3130 held open. The target must remain eligible, its reading
 must be at most five hours old and strictly after its last departure or damping,
-at least one per-model week of its current week must be known from its stored
-reading or its probe, and no stored model week may reach `--week-at`. A reading
+its per-model weeks must be known, and no stored model week may reach
+`--week-at`. They are known when a per-model week of its current week is in
+its stored reading or its probe, or when a reading the rotator made of the
+target, in this cycle or kept from a recent one, reported no per-model week:
+that reading shows that none is spent (issue #3707). A status-line reading
 with no per-model week, such as one stored before model weeks were recorded,
-leaves the target unknown (issue #3347). A labelled measurement failure
+shows nothing about them, and a target whose only reading failed, with no
+per-model week stored, is unknown (issue #3347). A labelled measurement failure
 can use its last good reading without a retry. A labelled confirming-read failure
 can use the reading selected before that read. A target's own block, an old
 reading or a superseded confirming read never qualifies.
@@ -7101,8 +7107,8 @@ reading or a superseded confirming read never qualifies.
 The existing time budget can also leave a recent target unread. After the one
 confirmation probe is used, the next eligible recent target may be accepted
 under the same recovery rule, without a second probe. Locked revalidation reuses
-that acceptance only while the swap is still due and the target's
-stored model weeks are known and remain below `--week-at`.
+that acceptance only while the swap is still due, the target's reading is
+still recent, and its model weeks are known and remain below `--week-at`.
 
 The swap line reports ` unconfirmed (HTTP 429, reading <n>s old)`, or the
 corresponding probe label, ` unconfirmed (confirmation limit 1, reading <n>s old)`
@@ -7625,7 +7631,9 @@ The target confirmation uses the existing probe deadline. It takes no rotate
 lock; a direct request may take the existing token-refresh lock outside a
 dry run. Its figures replace the previous ones for the rest of the cycle,
 and selection runs again. Only the same successfully confirmed target may
-be swapped to. A changed choice waits for the next cycle.
+be swapped to. A changed choice waits for the next cycle, unless the swap is
+due and the [recovery rule](#rotate-confirmation) takes it on its recent
+reading.
 
 There is one target confirmation per decision. A failed or still-stale
 result becomes unknown rather than exhausted; it cannot authorise a swap.

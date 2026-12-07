@@ -89,14 +89,9 @@ impl NativeFixture {
             let bin = temp.path().join("path-only-bin");
             fs::create_dir(&bin).unwrap();
             let selected = bin.join("recipe-runner-rs");
-            fs::copy(&genuine_runner, &selected).unwrap();
-            // Keep the copied genuine executable runnable even when a platform's
-            // copy implementation does not preserve executable mode bits.
-            fs::set_permissions(
-                &selected,
-                fs::metadata(&genuine_runner).unwrap().permissions(),
-            )
-            .unwrap();
+            // `cp` keeps the mode bits, and this process holds no write
+            // descriptor on the copy, so no ETXTBSY (#3699).
+            crate::exec_stub::copy_executable(&genuine_runner, &selected);
             std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&host_path)))
                 .expect("private PATH should be representable")
         } else {

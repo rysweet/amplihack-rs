@@ -197,14 +197,8 @@ fn gh_shim(branch_name: &str) -> TempDir {
          exit 2\n",
     );
     let p = dir.path().join("gh");
-    fs::write(&p, script).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perm = fs::metadata(&p).unwrap().permissions();
-        perm.set_mode(0o755);
-        fs::set_permissions(&p, perm).unwrap();
-    }
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    crate::exec_stub::write_executable(&p, script, 0o755);
     dir
 }
 

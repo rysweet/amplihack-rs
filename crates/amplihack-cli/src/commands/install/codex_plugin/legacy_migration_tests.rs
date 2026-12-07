@@ -12,15 +12,17 @@ struct Legacy {
 }
 
 fn fixture() -> Legacy {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("home/.amplihack/codex");
     let home = dir.path().join("home/.codex");
     let package = root.join("market/plugin");
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let binary = dir.path().join("native");
-    fs::write(&binary, "#!/bin/sh\nprintf '{\"installed\":[]}'\n").unwrap();
-    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+    crate::test_support::write_executable_with_mode(
+        &binary,
+        "#!/bin/sh\nprintf '{\"installed\":[]}'\n",
+        0o700,
+    );
     let hooks_binary = dir.path().join("amplihack-hooks");
     fs::write(&hooks_binary, b"hooks").unwrap();
     fs::create_dir_all(&package).unwrap();

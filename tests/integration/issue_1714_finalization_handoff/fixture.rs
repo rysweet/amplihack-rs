@@ -76,12 +76,8 @@ fn outcome(command: &mut Command) -> Outcome {
 }
 
 pub fn write_exec(path: &Path, body: &str) {
-    fs::write(path, body).expect("write stub");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod stub");
-    }
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    crate::exec_stub::write_executable(path, body, 0o755);
 }
 
 fn parent_path() -> String {

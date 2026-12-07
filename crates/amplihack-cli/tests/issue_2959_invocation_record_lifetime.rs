@@ -118,8 +118,7 @@ fn drive() -> Run {
     assert!(chmod.success());
 
     let runner = tools.join("recipe-runner-rs");
-    fs::write(&runner, RUNNER).unwrap();
-    fs::set_permissions(&runner, fs::Permissions::from_mode(0o700)).unwrap();
+    crate::support::exec_stub::write_executable(&runner, RUNNER, 0o700);
     let nested = repo.join("nested.yaml");
     fs::write(
         &nested,

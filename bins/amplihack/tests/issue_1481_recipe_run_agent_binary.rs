@@ -31,7 +31,8 @@ impl Fixture {
         // the tag, so it is written as an explicit marker rather than "".
         // `--capabilities` answers the probe every provider selection runs first
         // (freshness::probe_recipe_runner) without recording anything.
-        fs::write(
+        // No write descriptor in this process, so no ETXTBSY (#3699).
+        crate::exec_stub::write_executable(
             &runner,
             format!(
                 "#!/bin/sh\n\
@@ -42,14 +43,8 @@ impl Fixture {
                    \"${{AMPLIHACK_AGENT_BINARY-<unset>}}\" \"${{{SOURCE_ENV}-<unset>}}\" > \"$out\"\n\
                  printf '%s' '{{\"recipe_name\":\"probe\",\"success\":true,\"step_results\":[],\"context\":{{}}}}'\n"
             ),
-        )
-        .expect("write runner stub");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&runner, fs::Permissions::from_mode(0o755))
-                .expect("chmod runner stub");
-        }
+            0o755,
+        );
         fs::write(
             dir.path().join("probe.yaml"),
             "name: probe\nsteps:\n  - id: noop\n    type: bash\n    command: \"true\"\n",
@@ -831,18 +826,14 @@ impl Fixture {
         let bin = self.path().join("tmux-bin");
         fs::create_dir_all(&bin).expect("create stub dir");
         let tmux = bin.join("tmux");
-        fs::write(
+        // No write descriptor in this process, so no ETXTBSY (#3699).
+        crate::exec_stub::write_executable(
             &tmux,
             "#!/bin/sh\n\
              [ \"$1 $2 $3\" = \"show-environment -g COPILOT_CLI\" ] && echo COPILOT_CLI=1 && exit 0\n\
              echo \"unknown variable: $3\" >&2\nexit 1\n",
-        )
-        .expect("write tmux stub");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&tmux, fs::Permissions::from_mode(0o755)).expect("chmod");
-        }
+            0o755,
+        );
         bin
     }
 
@@ -861,19 +852,18 @@ impl Fixture {
         let bin = self.path().join("copilot-bin");
         fs::create_dir_all(&bin).expect("create stub dir");
         let copilot = bin.join("copilot");
-        fs::write(
+        // No write descriptor in this process, so no ETXTBSY (#3699).
+        crate::exec_stub::write_executable(
             &copilot,
             "#!/bin/sh\n\
              case \"$1\" in --version|-v|version) echo 0.0.400; exit 0 ;; esac\n\
              [ -n \"${CHILD_ENV:-}\" ] && env > \"$CHILD_ENV\"\n\
              [ \"$(basename \"$0\")\" = copilot ] && export COPILOT_CLI=1\n\
              eval \"$COPILOT_AGENT_DOES\"\n",
-        )
-        .expect("write copilot stub");
+            0o755,
+        );
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&copilot, fs::Permissions::from_mode(0o755)).expect("chmod");
             // The same stand-in plays codex, which exports no marker.
             let codex = bin.join("codex");
             if !codex.exists() {

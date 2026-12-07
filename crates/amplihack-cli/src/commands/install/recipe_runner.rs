@@ -266,14 +266,12 @@ mod downgrade_guard_tests {
     use crate::freshness::RunnerTarget;
     use crate::runner_ancestry::{AncestrySource, FORCE_ENV, RunnerOrder, fixture};
     use std::ffi::OsStr;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
 
     const URL: &str = "https://github.com/rysweet/amplihack-recipe-runner";
 
     fn executable(path: &Path, script: &str) {
-        std::fs::write(path, script).unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        crate::test_support::write_executable_with_mode(path, script, 0o700);
     }
 
     fn receipt(cargo: &Path, sha: &str) {

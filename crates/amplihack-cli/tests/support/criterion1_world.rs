@@ -35,8 +35,7 @@ pub fn private_dir(dir: &Path) {
 
 pub fn write_exec(path: &Path, body: &str) {
     fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
-    fs::write(path, body).expect("write executable");
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).expect("chmod 0700");
+    crate::support::exec_stub::write_executable(path, body, 0o700);
 }
 
 pub fn text(bytes: &[u8]) -> String {

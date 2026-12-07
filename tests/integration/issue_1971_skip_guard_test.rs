@@ -26,7 +26,6 @@
 
 #![cfg(unix)]
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
@@ -71,9 +70,8 @@ struct Sandbox {
 }
 
 fn write_executable(path: &Path, body: &[u8]) {
-    std::fs::write(path, body).unwrap_or_else(|e| panic!("writing {path:?}: {e}"));
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
-        .unwrap_or_else(|e| panic!("chmod {path:?}: {e}"));
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    crate::exec_stub::write_executable(path, body, 0o700);
 }
 
 /// A temp dir under `$TMPDIR` holding `bin/` (stubs only) and `home/`.

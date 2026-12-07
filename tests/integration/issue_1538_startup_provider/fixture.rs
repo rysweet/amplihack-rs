@@ -29,12 +29,12 @@ pub struct Fixture {
 }
 
 fn executable(path: &Path, body: &str) {
-    fs::write(
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    crate::exec_stub::write_executable(
         path,
         format!("{body}\n#{}\n", "fixture padding ".repeat(100)),
-    )
-    .unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        0o755,
+    );
 }
 
 fn snapshot(root: &Path) -> Snapshot {

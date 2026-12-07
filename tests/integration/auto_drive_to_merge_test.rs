@@ -3139,10 +3139,10 @@ fn the_merge_action_supplies_the_squash_message_instead_of_the_platform_default(
 // A fake without `--require-field` stands in for a build from before #1347.
 #[cfg(unix)]
 fn write_fake_amplihack(path: &Path, has_require_field: bool) {
-    use std::os::unix::fs::PermissionsExt;
     let require_field_rc = if has_require_field { 0 } else { 1 };
     fs::create_dir_all(path.parent().expect("fake parent dir")).expect("create fake dir");
-    fs::write(
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    crate::exec_stub::write_executable(
         path,
         format!(
             "#!/usr/bin/env bash\n\
@@ -3151,9 +3151,8 @@ fn write_fake_amplihack(path: &Path, has_require_field: bool) {
              case \" $* \" in *\" --require-field \"*) exit {require_field_rc} ;; esac\n\
              exit 0\n"
         ),
-    )
-    .expect("write fake amplihack");
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod fake amplihack");
+        0o755,
+    );
 }
 
 // Runs a copy of the shell test from a scratch tree whose recipes, tools and

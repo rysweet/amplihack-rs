@@ -6,13 +6,15 @@
 //! call.
 
 use std::fs;
-use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Mutex;
 
 use amplihack_remote::{Executor, VM};
 use tempfile::TempDir;
+
+#[path = "../../amplihack-cli/tests/support/exec_stub.rs"]
+#[allow(dead_code)]
+mod exec_stub;
 
 /// Every test here mutates the process-wide `PATH`.
 static PATH_GUARD: Mutex<()> = Mutex::new(());
@@ -31,11 +33,8 @@ exit 0
 "#,
         out = out.display()
     );
-    let path = dir.join("azlin");
-    let mut file = fs::File::create(&path).unwrap();
-    file.write_all(script.as_bytes()).unwrap();
-    drop(file);
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    exec_stub::write_executable(&dir.join("azlin"), script, 0o755);
 }
 
 fn vm() -> VM {

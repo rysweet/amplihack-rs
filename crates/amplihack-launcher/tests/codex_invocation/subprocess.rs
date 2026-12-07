@@ -2,16 +2,16 @@
 use super::*;
 
 pub(super) fn remote_exec_subprocess_receives_complete_stdin() {
-    use std::{fs, io::Write, os::unix::fs::PermissionsExt, process::Stdio};
+    use std::{fs, io::Write, process::Stdio};
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("codex");
     let captured = dir.path().join("input");
-    fs::write(
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    crate::exec_stub::write_executable(
         &binary,
         "#!/bin/sh\n/bin/cat > \"$CAPTURE\"\nprintf '%s\\n' \"$@\"\n",
-    )
-    .unwrap();
-    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+        0o700,
+    );
     let prompt = format!("SYSTEM\nPERSONA\n{}\nTASK-END", "日本語\n".repeat(30_000));
     let mut delivered = build(
         &[
@@ -48,7 +48,7 @@ pub(super) fn remote_exec_subprocess_receives_complete_stdin() {
 pub(super) fn interactive_resume_subprocess_inherits_real_terminal_stdin() {
     use std::{
         fs,
-        os::{fd::FromRawFd, unix::fs::PermissionsExt},
+        os::fd::FromRawFd,
         process::{Command, Stdio},
     };
     const FIXTURE: &str = "AMPLIHACK_CODEX_TERMINAL_TEST_FIXTURE";
@@ -87,12 +87,12 @@ pub(super) fn interactive_resume_subprocess_inherits_real_terminal_stdin() {
     }
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("codex");
-    fs::write(
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    crate::exec_stub::write_executable(
         &binary,
         "#!/bin/sh\n[ -t 0 ] || exit 73\nprintf '%s\\n' \"$@\"\n",
-    )
-    .unwrap();
-    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+        0o700,
+    );
     let (mut master, mut slave) = (-1, -1);
     assert_eq!(
         unsafe {

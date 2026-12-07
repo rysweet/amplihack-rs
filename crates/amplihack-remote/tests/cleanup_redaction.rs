@@ -8,13 +8,14 @@
 //! carries `[REDACTED]` placeholders instead of the raw secrets, while keeping
 //! enough non-sensitive context to stay diagnosable.
 
-use std::fs;
-use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::sync::Mutex;
 
 use amplihack_remote::{Orchestrator, VM};
 use tempfile::TempDir;
+
+#[path = "../../amplihack-cli/tests/support/exec_stub.rs"]
+#[allow(dead_code)]
+mod exec_stub;
 
 /// Serializes the `PATH`-sensitive critical section: the integration test
 /// binary runs its tests on multiple threads, but they all mutate the shared
@@ -25,12 +26,8 @@ static PATH_GUARD: Mutex<()> = Mutex::new(());
 /// `stderr_body` to stderr and exits non-zero.
 fn install_fake_azlin(dir: &TempDir, stderr_body: &str) {
     let script = format!("#!/bin/sh\ncat >&2 <<'AZLIN_EOF'\n{stderr_body}\nAZLIN_EOF\nexit 1\n");
-    let path = dir.path().join("azlin");
-    let mut f = fs::File::create(&path).expect("create fake azlin");
-    f.write_all(script.as_bytes()).expect("write fake azlin");
-    let mut perms = f.metadata().unwrap().permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&path, perms).expect("chmod fake azlin");
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    exec_stub::write_executable(&dir.path().join("azlin"), script, 0o755);
 }
 
 fn sample_vm() -> VM {

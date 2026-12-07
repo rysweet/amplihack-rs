@@ -44,13 +44,8 @@ pub fn tool_path(name: &str) -> PathBuf {
 /// Write `body` to `path` and make it executable. The one place in these
 /// fixtures that creates a stub on `PATH`, so no case repeats the mode.
 pub fn write_executable(path: &std::path::Path, body: &str) {
-    fs::write(path, body).unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755))
-            .unwrap_or_else(|e| panic!("chmod {}: {e}", path.display()));
-    }
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    crate::exec_stub::write_executable(path, body, 0o755);
 }
 
 pub fn tool_text(name: &str) -> String {
