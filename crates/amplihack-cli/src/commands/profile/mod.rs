@@ -270,6 +270,12 @@ pub enum ProfileError {
     /// pin; the hold stays, and the command exits non-zero.
     #[error("rotation release failed: {0}; the rotation hold is still in place")]
     RotateReleaseFailed(String),
+    /// Issue #3691: `profile switch --none` removed the rotation pin, then
+    /// could not remove the default pointer; exits non-zero.
+    #[error(
+        "rotation released, but the default pointer was not removed: {0}; the pin is gone and .default remains"
+    )]
+    RotateReleasePartial(String),
     #[error("profile verify: {0}")]
     Verify(String),
     /// `profile seed-record` refused: the whole line, reason included.
@@ -381,6 +387,9 @@ impl ProfileError {
             }
             Self::RotateReleaseFailed(_) => {
                 "fix the reported cause, then run `amplihack profile switch --none` again"
+            }
+            Self::RotateReleasePartial(_) => {
+                "the rotator is released; fix the reported cause, then run `amplihack profile switch --none` again to remove .default"
             }
             Self::Verify(_) => {
                 "nothing was moved; see \"profile verify\" in docs/reference/profile-command.md"

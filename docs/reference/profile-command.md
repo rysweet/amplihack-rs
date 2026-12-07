@@ -67,7 +67,7 @@ amplihack launch|claude --profile <name> [...]
 | `list` | First line `root: <path> (source: env\|config\|default)`; see [Profile root](#profile-root). Then one profile per line, sorted; the default is marked `*`. Skips dot-entries, symlinks and non-directories. Reports a corrupt or dangling default pointer instead of silently omitting the marker. |
 | `show` | Prints `name: <name>` and `dir: <path>`, or `none`. Paths only; never directory contents. |
 | `switch <name>` | Moves the profile's login into `~/.claude` with the rotator's [swap](#rotate-swap), under the rotator's lock, then pins rotation to it, writes the default pointer and records the switch in the rotate ledger, so sessions stopped on a usage limit before it are resumed. The profile must exist. Then checks the [shared session links](#shared-session-directories) of both profiles in the swap; messages go to stderr. It moves that profile's login file away from sessions started with `--profile <name>`. When the live login cannot be moved (any system but Linux, a profile open in a session, no login in `~/.claude`, ...), it still writes the default pointer, holds nothing and exits 1. See [Rotate switch](#rotate-switch). |
-| `switch --none` | Removes the default pointer and the [rotation pin](#rotate-pin). Prints `Default profile cleared.`, or `No default profile was set.` when there was none, plus `Rotation released; the rotator picks the best login on its next cycle.` when a pin was removed; exits 0 either way. When the rotator holds the state lock, it waits for the lock with a blocking wait and no time limit. If the pin cannot be removed, it exits 1 with `RotateReleaseFailed`, whose text ends `the rotation hold is still in place`. Moves no login. Conflicts with a name; `switch` with neither is a usage error. See [Clearing the default](#clearing-the-default). |
+| `switch --none` | Removes the default pointer and the [rotation pin](#rotate-pin). Prints `Default profile cleared.`, or `No default profile was set.` when there was none, plus `Rotation released; the rotator picks the best login on its next cycle.` when a pin was removed; exits 0 either way. When the rotator holds the state lock, it waits for the lock with a blocking wait and no time limit. If the pin cannot be removed, it exits 1 with `RotateReleaseFailed`, whose text ends `the rotation hold is still in place`; if the pin is removed and `.default` then cannot be, it exits 1 with `RotateReleasePartial`. Moves no login. Conflicts with a name; `switch` with neither is a usage error. See [Clearing the default](#clearing-the-default). |
 | `remove <name>` | Requires `--yes`. Resolves and verifies the path is inside the root, reads the default pointer, deletes the directory, then clears a matching pointer. A missing pointer means no default; a corrupt, unreadable or dangling pointer fails closed before any deletion (repair with `switch`). Never deletes the root; never follows symlinks, so the shared session links are removed and the sessions in `~/.claude` are kept. `*.pre-share-*` backups inside the profile are deleted with it. |
 | `login <name>` | Checks the profile's [shared session links](#shared-session-directories), then always runs the `claude` binary (ignores binary selection), interactively, with `CLAUDE_CONFIG_DIR=<profile dir>`. Then refuses a login whose account another profile or `~/.claude` already holds, and restores the previous login. See [Login check](#login-check). |
 | `run <name> -- <args>` | One-shot launch through the normal launch path. Args are forwarded as a literal argv vector; no shell is involved. |
@@ -11284,7 +11284,9 @@ else is refused with
 `pin path <path> is not a file; remove it by hand`. When the pin cannot be
 removed, or the lock cannot be taken because of an error,
 `switch --none` fails with `RotateReleaseFailed`, changes neither file, says
-`the rotation hold is still in place`, and exits 1. It never refuses
+`the rotation hold is still in place`, and exits 1. When the pin is removed
+and `.default` then cannot be, it fails with `RotateReleasePartial`, which
+ends `the pin is gone and .default remains`, and exits 1. It never refuses
 because the lock is busy.
 
 A rotator started before the pin existed does not read it. `switch` warns
@@ -15001,6 +15003,7 @@ failures use this format.
 | `RotatePrototypeRunning`: the external rotator holds `<root>/.rotator/lock` | `stop the external rotator (tmux session claude-rotator) first` |
 | `RotateRefused`: a check before the swap failed, or the atomic exchange failed; nothing was moved. Also every [`profile switch`](#rotate-switch) refusal (no stored login, lock busy, recovery inconsistent, live login unusable) | `nothing was moved; see "Swap refused" in docs/howto/claude-profile-rotation.md` |
 | `RotateReleaseFailed`: `profile switch --none` could not take the state lock because of an error, or could not remove the pin; the rotation hold is still in place | `fix the reported cause, then run amplihack profile switch --none again` |
+| `RotateReleasePartial`: `profile switch --none` removed the pin, then could not remove `.default`; the text ends `the pin is gone and .default remains` | `the rotator is released; fix the reported cause, then run amplihack profile switch --none again to remove .default` |
 | `profile switch` moved the live login, then could not write the pin or the default pointer. Not a `RotateRefused`: the login did move | The message itself says to run `amplihack profile switch <name>` again; see [Rotate switch](#rotate-switch) |
 | `RotateInconsistent`: the rotate ledger or journal is damaged, or recovery cannot tell which way is safe | `see the Recovery section of docs/howto/claude-profile-rotation.md` |
 | `RotateUnsupported`: `profile rotate` on a platform without Unix file semantics | `rotate needs Linux or another Unix` |
@@ -15660,6 +15663,7 @@ amplihack profile switch --none
 | a [rotation pin](#rotate-pin) was removed too | the line above, then `Rotation released; the rotator picks the best login on its next cycle.` | 0 |
 | the rotator holds the rotate state lock | waits for the lock with a blocking wait and no time limit, then one of the rows above | 0 |
 | the pin cannot be removed, or the lock cannot be taken because of an error | `RotateReleaseFailed`, ending `the rotation hold is still in place`; neither `.default` nor the pin changes | 1 |
+| the pin is removed, then `.default` cannot be removed | `RotateReleasePartial`, ending `the pin is gone and .default remains`; the rotator is released | 1 |
 
 `--none` removes the [rotation pin](#rotate-pin) and then `<root>/.default`,
 both under the rotate state lock, which it takes even when there is no pin. It moves no login: the login in `~/.claude`

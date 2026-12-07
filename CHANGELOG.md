@@ -25,7 +25,9 @@ Unreleased changes appear at the top under `[Unreleased]`.
 - `amplihack profile switch --none` waits for the rotator's state lock with
   a blocking wait and no time limit, then releases the hold. When the pin
   cannot be removed it exits 1 with `RotateReleaseFailed`, which says the
-  rotation hold is still in place. It no longer refuses because the lock is
+  rotation hold is still in place. When the pin is removed and `.default`
+  then cannot be, it exits 1 with `RotateReleasePartial`, which says the pin
+  is gone and `.default` remains. It no longer refuses because the lock is
   busy.
   ([#3691](https://github.com/rysweet/amplihack-rs/issues/3691))
 

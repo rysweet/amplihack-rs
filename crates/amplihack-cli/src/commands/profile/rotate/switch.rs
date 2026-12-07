@@ -371,7 +371,8 @@ fn record_switch(rs: &RotateState) -> Result<(), ProfileError> {
 /// different profiles until the next switch; this removes both.) Issue
 /// #3691: a busy lock is waited for with a blocking lock and no timer, never
 /// refused. An error before the pin is removed leaves both files and says
-/// the rotation hold is still in place, so the command exits non-zero.
+/// the rotation hold is still in place; an error removing `.default` after
+/// the pin is gone says so. Either way the command exits non-zero.
 pub fn release(store: &ProfileStore) -> Result<Released, ProfileError> {
     let rs = RotateState::new(store.root());
     let held = |e: ProfileError| ProfileError::RotateReleaseFailed(e.to_string());
@@ -381,6 +382,6 @@ pub fn release(store: &ProfileStore) -> Result<Released, ProfileError> {
     // The pin first: when it cannot be removed, `.default` stays too.
     let pin = pin::clear(&rs).map_err(held)?;
     let default = pointer::exists(store.root());
-    pointer::clear(store.root())?;
+    pointer::clear(store.root()).map_err(|e| ProfileError::RotateReleasePartial(e.to_string()))?;
     Ok(Released { pin, default })
 }

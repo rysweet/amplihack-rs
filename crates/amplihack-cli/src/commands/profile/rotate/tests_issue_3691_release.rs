@@ -8,6 +8,7 @@
 //! on a second thread. That wait is the test's, not the code's: the code
 //! adds no timer.
 
+use crate::commands::profile::ProfileError;
 use crate::commands::profile::pointer;
 use crate::commands::profile::rotate::Released;
 use crate::commands::profile::rotate::cycle::LOCK_WAIT;
@@ -80,4 +81,27 @@ fn a_release_that_meets_a_held_lock_removes_the_hold_once_the_lock_is_free() {
     );
     assert_eq!(pin::read(&e.rs), PinState::None);
     assert_eq!(pointer::read(&e.root).unwrap(), None);
+}
+
+/// A `.default` that cannot be removed after the pin is gone exits non-zero
+/// and says the pin is gone and `.default` remains.
+#[test]
+fn a_release_that_removes_the_pin_but_not_the_default_says_so() {
+    let e = env();
+    pin::write(&e.rs, &n("spare")).unwrap();
+    let default = e.root.join(".default");
+    std::fs::create_dir(&default).unwrap();
+    std::fs::write(default.join("inside"), "x").unwrap();
+    let err = release(&e.store).unwrap_err();
+    assert!(
+        matches!(err, ProfileError::RotateReleasePartial(_)),
+        "{err:?}"
+    );
+    assert!(
+        err.to_string()
+            .ends_with("; the pin is gone and .default remains"),
+        "{err}"
+    );
+    assert_eq!(pin::read(&e.rs), PinState::None, "the rotator is released");
+    assert!(default.join("inside").exists());
 }
