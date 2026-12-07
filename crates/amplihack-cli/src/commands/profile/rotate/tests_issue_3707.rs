@@ -10,8 +10,24 @@
 //! per-model week is spent, so the gate takes the target on it and the swap
 //! line says it was not confirmed. A target whose per-model weeks cannot be
 //! told, because its only reading failed and nothing is stored, stays
-//! rejected (issue #3347), as does one whose per-model week is spent. A swap
-//! that is not due is unchanged.
+//! rejected (issue #3347), as does one whose per-model week is spent or that
+//! a step recorded as limited on a model (issue #3706). A swap that is not
+//! due is unchanged.
+//!
+//! Issue #3714: a step's record of a Fable limit on the target, standing
+//! with or without a stated reset, keeps the swap off in two ways. With the
+//! default settings, the record leaves the target no room, so the decision
+//! does not choose it and nothing is read again. With
+//! `--overflow-ignores-model-week Fable` and an overflow login, the decision
+//! may take a login that lacks only Fable room (issue #3689), so it chooses
+//! the target. The reread answers HTTP 429, the record keeps the target from
+//! being taken on its reading, and the line that rejects it names the record.
+//! Both hold when the cycle decides on the target's reading kept from a
+//! recent cycle (issue #3709) in place of a read. A record that has ended
+//! no longer counts: one past its stated reset, one with no stated reset
+//! written seven days ago, and one whose stated reset is the cycle's own
+//! second. The target is then taken on its reading, made in the cycle or
+//! kept, as #3709 allows, and the swap line says it was not confirmed.
 //!
 //! The fixture is `tests_issue_2910_fixture`: the real swap, ledger and log
 //! under a temporary HOME and profile root, a stubbed measurement and a
@@ -22,12 +38,14 @@ use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::cycle::{Ctx, CycleOutcome, Mode};
 use crate::commands::profile::rotate::decide::Probed;
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
-    BOTH, Fleet, clock, fleet, run_tuned, unread,
+    BOTH, Fleet, clock, fleet, name, run_tuned, unread,
 };
+use crate::commands::profile::rotate::ledger::model_limit::{self, ModelLimit};
 use crate::commands::profile::rotate::measure::ProbeLabel;
-use crate::commands::profile::rotate::settings::Settings;
+use crate::commands::profile::rotate::settings::{ModelSet, Settings};
 use crate::commands::profile::rotate::tests_issue_1870::{exh, rd};
 use crate::commands::profile::usage_parse::UsageWindow;
+use amplihack_utils::limit_model::LimitModel;
 use std::cell::Cell;
 use std::time::Duration;
 
@@ -55,6 +73,16 @@ fn measured_no_model_week() -> Probed {
     rd(0.0, 68.0, None)
 }
 
+/// Issue #3714: the same reading kept from a recent cycle, as
+/// `Stored::usable` gives it: carried, and dated a minute before the cycle.
+fn kept_no_model_week() -> Probed {
+    Probed {
+        carried: true,
+        observed_at: Some(clock() - 60),
+        ..measured_no_model_week()
+    }
+}
+
 /// The same reading with a per-model week of `used` percent.
 fn measured_with_model_week(used: f64) -> Probed {
     let mut p = measured_no_model_week();
@@ -78,8 +106,19 @@ fn cycle(
     target: Probed,
     labels: &[(&str, ProbeLabel)],
 ) -> (CycleOutcome, usize) {
+    cycle_with(f, s, live, &[("aa", target)], labels)
+}
+
+/// [`cycle`] with each other login read as `table` gives.
+fn cycle_with(
+    f: &Fleet,
+    s: Settings,
+    live: Probed,
+    table: &[(&str, Probed)],
+    labels: &[(&str, ProbeLabel)],
+) -> (CycleOutcome, usize) {
     REREADS.with(|n| n.set(0));
-    let out = run_tuned(f, s, live, &[("aa", target)], labels, Mode::Watch, &|ctx| {
+    let out = run_tuned(f, s, live, table, labels, Mode::Watch, &|ctx| {
         ctx.reread = Some(reread_429)
     });
     (out, REREADS.with(Cell::get))
@@ -90,6 +129,16 @@ fn assert_stays(label: &str, f: &Fleet, out: CycleOutcome) {
     assert_ne!(out, CycleOutcome::Swapped, "{label}: {log}");
     assert!(f.live_is("work"), "{label}: {log}");
     assert!(!log.contains("unconfirmed ("), "{label}: {log}");
+}
+
+/// Issue #3714: the target's `reject:` lines name the Fable record.
+fn assert_names_record(label: &str, log: &str) {
+    let rejects: Vec<&str> = log.lines().filter(|l| l.contains("reject: aa ")).collect();
+    assert!(!rejects.is_empty(), "{label}: {log}");
+    assert!(
+        rejects.iter().all(|l| l.contains("Fable")),
+        "{label}: {log}"
+    );
 }
 
 /// The logged sequence: a due threshold swap, a target read in this cycle
@@ -169,5 +218,175 @@ fn a_swap_that_is_not_due_stays_when_its_target_read_with_no_model_week_rereads_
         let (out, rereads) = cycle(&f, s(), rd(60.0, 60.0, None), rd(0.0, 0.0, None), &[]);
         assert_eq!(rereads, 1, "{label}: the upgrade's target is read again");
         assert_stays(label, &f, out);
+    }
+}
+
+/// Issue #3706: the same due swap onto a target read in this cycle with no
+/// per-model week, where a step recorded a Fable limit for the target, with
+/// or without a stated reset. The record is no room for Fable, as a spent
+/// per-model week is, so the target is never taken unread and the cycle
+/// stays. Issue #3714: the target has no room at all, so the decision does
+/// not choose it and nothing is read again.
+#[test]
+fn a_due_swap_onto_a_target_with_a_model_limit_record_stays_and_is_not_read_again() {
+    stays_unchosen_with_a_standing_record(measured_no_model_week);
+}
+
+/// Issue #3714: the same, with `--overflow-ignores-model-week Fable` and an
+/// overflow login. The decision chooses the target, whose reread answers
+/// HTTP 429. The record keeps it from being taken on its reading: the cycle
+/// stays, and the line that rejects the target names the record.
+#[test]
+fn with_fable_named_a_due_swap_onto_a_target_with_a_model_limit_record_stays_on_its_429() {
+    stays_rejected_with_a_standing_record(measured_no_model_week);
+}
+
+/// Issue #3714: the same two, where the cycle decides on the target's
+/// reading kept from a recent cycle with no per-model week (issue #3709).
+#[test]
+fn a_due_swap_onto_a_kept_target_with_a_model_limit_record_stays_and_is_not_read_again() {
+    stays_unchosen_with_a_standing_record(kept_no_model_week);
+}
+
+/// Issue #3714: as above, with `--overflow-ignores-model-week Fable`.
+#[test]
+fn with_fable_named_a_due_swap_onto_a_kept_target_with_a_model_limit_record_stays_on_its_429() {
+    stays_rejected_with_a_standing_record(kept_no_model_week);
+}
+
+/// A standing record with and without a stated reset, each with and without
+/// a recorded session block on `work`.
+const STANDING: [(bool, bool); 4] = [(true, false), (true, true), (false, false), (false, true)];
+
+/// Issue #3714: writes `rec`, a step's record of a Fable limit on `aa`, as
+/// the step writes it at `rec.at`, and checks that the ledger keeps it: a
+/// record that is not valid is dropped when the ledger loads.
+fn record_fable(f: &Fleet, rec: ModelLimit) {
+    let mut l = f.e.rs.load_ledger().unwrap().unwrap();
+    let written = model_limit::insert(&mut l, &name("aa"), LimitModel::Fable, rec, rec.at);
+    assert_eq!(written, Ok(true), "{rec:?}");
+    f.e.rs.save_ledger(&l).unwrap();
+    let l = f.e.rs.load_ledger().unwrap().unwrap();
+    assert_eq!(l.model_limits.get("aa", LimitModel::Fable), Some(&rec));
+}
+
+/// `aa`, left hours ago, with a Fable record that started ten minutes ago
+/// and ends in three days, `stated` or not, and `work` blocked or not.
+fn with_standing_record(f: &Fleet, stated: bool, blocked: bool) {
+    left_hours_ago(f);
+    if blocked {
+        f.block("work", "session", clock() + 3600);
+    }
+    record_fable(
+        f,
+        ModelLimit {
+            at: clock() - 600,
+            until: clock() + 3 * 86_400,
+            stated,
+        },
+    );
+}
+
+/// A due swap onto `aa`, read as `target`, with a standing Fable record and
+/// the default settings: `aa` is the only other login, and the decision
+/// reads its Fable week as full, so it does not choose `aa` and makes no
+/// reread. The cycle line shows that week.
+fn stays_unchosen_with_a_standing_record(target: fn() -> Probed) {
+    for (label, s) in BOTH {
+        for (stated, blocked) in STANDING {
+            let f = fleet(&["aa"], &[]);
+            with_standing_record(&f, stated, blocked);
+            let (out, rereads) = cycle(&f, s(), exh(100.0, 66.0), target(), &[]);
+            let case = format!("{label}, stated {stated}, blocked {blocked}");
+            assert_stays(&case, &f, out);
+            let log = f.log();
+            assert_eq!(rereads, 0, "{case}: the target is not chosen: {log}");
+            assert!(log.contains(" aa:s=0%,w=100%(Fable)"), "{case}: {log}");
+        }
+    }
+}
+
+/// The same with `--overflow-ignores-model-week Fable` and `credit`, an
+/// overflow login with room: the decision chooses `aa`, which lacks only
+/// Fable room, ahead of overflow, and reads it again once.
+fn stays_rejected_with_a_standing_record(target: fn() -> Probed) {
+    for (label, s) in BOTH {
+        for (stated, blocked) in STANDING {
+            let f = fleet(&["aa", "credit"], &[]);
+            f.mark_overflow("credit");
+            with_standing_record(&f, stated, blocked);
+            let s = Settings {
+                overflow_ignores_model_week: ModelSet::of(&["Fable"]),
+                ..s()
+            };
+            let table = [("aa", target()), ("credit", rd(0.0, 0.0, None))];
+            let (out, rereads) = cycle_with(&f, s, exh(100.0, 66.0), &table, &[]);
+            let case = format!("{label}, stated {stated}, blocked {blocked}");
+            assert_stays(&case, &f, out);
+            let log = f.log();
+            assert_eq!(rereads, 1, "{case}: the target is read again once: {log}");
+            assert_names_record(&case, &log);
+        }
+    }
+}
+
+/// Issue #3714: the same due swap onto a target read in this cycle with no
+/// per-model week, whose Fable record has ended. The target is taken on its
+/// reading, unconfirmed, as with no record.
+#[test]
+fn a_due_swap_onto_a_target_whose_model_limit_record_ended_moves_when_its_reread_answers_429() {
+    moves_past_an_ended_record(measured_no_model_week);
+}
+
+/// Issue #3714: the same, on the target's reading kept from a recent cycle.
+#[test]
+fn a_due_swap_onto_a_kept_target_whose_model_limit_record_ended_moves_when_its_reread_answers_429()
+{
+    moves_past_an_ended_record(kept_no_model_week);
+}
+
+/// The `which`th record of a Fable limit that has ended by the fixture's
+/// clock, which `fleet` sets: past its stated reset, written seven days ago
+/// with no stated reset, or with its stated reset at the cycle's own second.
+fn ended(which: usize) -> ModelLimit {
+    let (day, now) = (86_400, clock());
+    let unstated = now - 7 * day - 600;
+    let records = [
+        ModelLimit {
+            at: now - 2 * day,
+            until: now - 3600,
+            stated: true,
+        },
+        ModelLimit {
+            at: unstated,
+            until: unstated + 7 * day,
+            stated: false,
+        },
+        ModelLimit {
+            at: now - 600,
+            until: now,
+            stated: true,
+        },
+    ];
+    records[which]
+}
+
+/// A due swap onto `aa`, read as `target`, with each [`ended`] record, made
+/// after the fleet sets the clock. No block is written on `work`.
+fn moves_past_an_ended_record(target: fn() -> Probed) {
+    for (label, s) in BOTH {
+        for which in 0..3 {
+            let f = fleet(&["aa"], &[]);
+            left_hours_ago(&f);
+            let rec = ended(which);
+            record_fable(&f, rec);
+            let (out, rereads) = cycle(&f, s(), exh(100.0, 66.0), target(), &[]);
+            let log = f.log();
+            let case = format!("{label}, {rec:?}");
+            assert_eq!(rereads, 1, "{case}: the target is read again once: {log}");
+            assert_eq!(out, CycleOutcome::Swapped, "{case}: {log}");
+            assert!(f.live_is("aa"), "{case}: {log}");
+            assert!(log.contains(" unconfirmed (HTTP 429"), "{case}: {log}");
+        }
     }
 }
