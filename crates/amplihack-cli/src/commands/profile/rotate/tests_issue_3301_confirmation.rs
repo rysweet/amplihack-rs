@@ -202,7 +202,12 @@ fn issue_3301_blocked_login_recovery_requires_no_exhausted_stored_model_week() {
             assert_eq!(s.borrow().calls, expected);
         });
         if accepted {
-            assert!(f.log().contains("unconfirmed (probe error)"), "{}", f.log());
+            assert!(
+                f.log()
+                    .contains("unconfirmed (probe error, reading 0s old)"),
+                "{}",
+                f.log()
+            );
         }
     }
 }

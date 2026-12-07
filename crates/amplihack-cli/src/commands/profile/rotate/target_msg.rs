@@ -89,8 +89,8 @@ pub fn reject(who: &ProfileName, why: &Why, week_max: u8) -> String {
 }
 
 /// Issue #2820: the suffix of a swap made without a fresh reading of its
-/// target, off a live login with a standing block: the probe's label, or
-/// the limit that left it unread.
+/// target on a due swap (issue #3691): the probe's label or the limit that
+/// left it unread, and the age of the reading the decision used.
 pub fn unconfirmed(why: impl Into<Unconfirmed>) -> String {
     format!(" unconfirmed ({})", why.into().text())
 }
@@ -334,14 +334,13 @@ pub fn annotate(seen: &Seen, name: &ProfileName, shown: &mut Shown) {
 /// The whole `swap` line (F8): the target figures of [`swap_target`] and
 /// the shared `swap` text. A cycle emits it as it stands and `--dry-run`
 /// prefixes it with `would `, so the two cannot drift apart. A swap is made
-/// on a fresh reading (issue #3105). A failed-probe swap during the hold,
-/// and a swap after a failed live re-read (issue #3489), also log the
-/// high-use evidence. Issue
-/// #2820: a move off a live login with a standing block onto a target
-/// accepted without a fresh reading ends with the [`unconfirmed`] suffix
-/// and which block the live login has and until when. Issue #3601: a
-/// fallback onto a plan login at or above `--session-at` adds
-/// [`credit::fallback`].
+/// on a fresh reading (issue #3105). A failed-probe swap during the hold, and
+/// a swap after a failed live re-read (issue #3489), also log the high-use
+/// evidence. Issue #2820: a move off a live login with a standing block onto
+/// a target accepted unread ends with the [`unconfirmed`] suffix and which
+/// block the live login has and until when. Issue #3601: a fallback onto a
+/// plan login at or above `--session-at` adds [`credit::fallback`]. Issue
+/// #3689: a target taken ahead of overflow adds `msg::model_way`.
 pub fn swap_line(
     seen: &Seen,
     from: &ProfileName,
@@ -354,6 +353,7 @@ pub fn swap_line(
     let credit = credit::fallback((seen, snap, settings), to, target.session, reason);
     let mut line = msg::swap(from, to, live, &swap_target(seen, to, target), reason);
     line.push_str(&credit);
+    line.push_str(&msg::model_way(seen.model_way.as_ref(), to));
     if let Some(evidence) = &seen.failed_probe_use {
         line.push_str(&format!("; {evidence}"));
     }

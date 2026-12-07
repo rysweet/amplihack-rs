@@ -895,27 +895,41 @@ mod switch_none {
         assert!(fs::symlink_metadata(&pin).is_err());
     }
 
+    /// Issue #3691: `switch --none` under a held rotate lock waits for the
+    /// lock, then clears the pin and the default. Nothing changes while the
+    /// lock is held, and no refusal is printed.
     #[cfg(unix)]
     #[test]
-    fn none_under_a_busy_rotate_lock_changes_nothing() {
+    fn none_under_a_busy_rotate_lock_waits_and_then_clears() {
         use super::super::auto_switch::kit::State;
+        use std::sync::mpsc::channel;
+        use std::time::Duration;
         let (_d, s) = store_with(&["work"]);
         pointer::write(s.root(), &n("work")).unwrap();
         let pin = pin_at(s.root(), "work\n");
         let default_before = fs::read(s.root().join(".default")).unwrap();
         let state = State::new(s.root()).unwrap();
-        let _held = state
-            .try_lock(std::time::Duration::ZERO)
+        let held = state
+            .try_lock(Duration::ZERO)
             .unwrap()
             .expect("the test holds the lock");
-        match clear_default(&s) {
-            Err(super::super::ProfileError::RotateRefused(m)) => {
-                assert!(m.contains("lock busy"), "{m}")
-            }
-            other => panic!("expected RotateRefused, got {other:?}"),
-        }
+        let (tx, rx) = channel();
+        let store = s.clone();
+        let worker = std::thread::spawn(move || {
+            let out = clear_default(&store).map_err(|e| e.to_string());
+            let _ = tx.send(());
+            out
+        });
+        let waiting = rx.recv_timeout(Duration::from_millis(200)).is_err();
         assert_eq!(fs::read(&pin).unwrap(), b"work\n");
         assert_eq!(fs::read(s.root().join(".default")).unwrap(), default_before);
+        drop(held);
+        let out = worker.join().unwrap();
+        assert!(waiting, "ended while the lock was held: {out:?}");
+        let printed = out.expect("the release goes ahead once the lock is free");
+        assert!(printed.starts_with(CLEARED), "{printed}");
+        assert!(fs::symlink_metadata(&pin).is_err());
+        assert!(fs::symlink_metadata(s.root().join(".default")).is_err());
     }
 
     #[test]

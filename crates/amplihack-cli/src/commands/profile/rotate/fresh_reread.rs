@@ -16,6 +16,7 @@ use super::super::ledger::RotateLedger;
 use super::super::log::Shown;
 use super::super::measure::{self, ProbeLabel};
 use super::super::observe::Measurement;
+use super::super::overflow::Tag;
 use super::super::swap_back;
 use super::Reread;
 use crate::commands::profile::ProfileError;
@@ -25,6 +26,12 @@ use crate::commands::profile::probe_limits::ProbeMode;
 use crate::commands::profile::usage_parse::UsageWindow;
 use crate::commands::profile::usage_source::SourceEnv;
 use std::time::Duration;
+
+#[path = "target_due.rs"]
+mod due;
+#[path = "fresh_join.rs"]
+pub(super) mod join;
+pub(super) use due::due;
 
 /// The settings of a re-read: the user's probe method `mode`
 /// (`AMPLIHACK_PROFILE_USAGE_PROBE`), with passive readings off and the
@@ -194,7 +201,7 @@ pub(super) fn passed(
             if let Some(l) = label {
                 extra.labels.insert(to.clone(), l);
             }
-        } else if probe_full(ctx, &p) {
+        } else if model_rejects(ctx, &m, &to, &p) {
             let s = &ctx.settings;
             lines.push(reject(&to, &Why::ModelWeek(s.week_at), s.target_week_max));
             extra.rejected.insert(to.clone());
@@ -287,6 +294,22 @@ pub(super) fn probe_full(ctx: &Ctx, p: &Probed) -> bool {
     p.windows.model_week_reached(ctx.settings.week_at)
 }
 
+/// Issue #3689: whether [`probe_full`] rejects the target `to`. It does not
+/// when every spent model week of the fresh reading is a model
+/// `--overflow-ignores-model-week` names and the move is off overflow, or is
+/// the one the overflow rule took ahead of overflow (`Seen::model_way`):
+/// those moves are judged on the session and the all-models week, and the
+/// decision made again on the fresh reading judges them.
+pub(super) fn model_rejects(ctx: &Ctx, m: &Measurement, to: &ProfileName, p: &Probed) -> bool {
+    let s = &ctx.settings;
+    let ignored = p
+        .windows
+        .ignored_model(s.week_at, s.overflow_ignores_model_week);
+    let taken = m.seen.model_way.as_ref().is_some_and(|(n, _)| n == to);
+    let judged = taken || matches!(m.tag, Some(Tag::On | Tag::Out));
+    probe_full(ctx, p) && !(ignored.is_some() && judged)
+}
+
 /// The per-model weeks from the probe and the cycle's verified stored reading.
 /// Recovery after a failed probe (#2820) uses the stored windows because the
 /// probe has none. An applicable stored week must still be open.
@@ -302,8 +325,10 @@ pub(super) fn model_weeks(
         w.resets_at.is_some_and(|r| r > now) && w.observed_at.is_none_or(|at| at <= now)
     };
     let unread = p.reading == Reading::Failed || p.unknown || p.still_running;
-    let models = if unread {
-        super::super::observe::model_evidence::stored_for(ctx, m, to)
+    let stored;
+    let models: &[UsageWindow] = if unread {
+        stored = super::super::observe::model_evidence::stored_for(ctx, m, to);
+        &stored
     } else {
         &p.windows.week_models
     };

@@ -131,10 +131,10 @@ pub fn gated_target(d: &Decision) -> Option<&ProfileName> {
 
 /// Confirms the chosen target once, including a fresh passive target, using
 /// the configured direct reader. Issue #2820 permits a recent reading when
-/// the live login has a standing block and confirmation is unavailable.
+/// the swap is due (#3691, `reread::due`) and confirmation is unavailable.
 /// A stored model week at or above `week_at`, or no known per-model week
 /// (issue #3347), excludes that exception.
-/// Locked revalidation reuses confirmation or the blocked-login acceptance;
+/// Locked revalidation reuses confirmation or the due-swap acceptance;
 /// it never reads another target.
 ///
 /// The existing budget and stop handling apply. Ledger read failures remain
@@ -232,22 +232,24 @@ pub(super) fn settle_timed(
         // Reuse #2820 acceptance only while recovery is still eligible.
         let weeks = reread::model_weeks(ctx, &m, &to, &probes[i].1, t);
         if (attempts > 0 || mode == Reread::Never || ctx.reread.is_none())
-            && (m.seen.live_blocked.is_none() || !weeks.allow_unread() || done.contains(&to))
+            && (!reread::due(&m) || !weeks.allow_unread() || done.contains(&to))
         {
             reread::stay_unconfirmed(ctx, &mut m);
             break;
         }
         let known = extra.unconfirmed.get(&to).copied();
         if let Some(why) = known
-            && m.seen.live_blocked.is_some()
+            && reread::due(&m)
             && weeks.allow_unread()
         {
             unconfirmed = Some((to, why));
             break;
         }
         let known_label = known.and_then(|u| u.label());
+        // #3691: a read still running is joined or read again, not failed.
+        let p_now = &probes[i].1;
         let failed_now = known_label.is_some()
-            || (probes[i].1.reading == Reading::Failed && !probes[i].1.carried);
+            || (p_now.reading == Reading::Failed && !p_now.carried && !p_now.still_running);
         let mut read = None;
         if !failed_now && (done.contains(&to) || mode == Reread::Never || ctx.reread.is_none()) {
             // No hook or locked revalidation: never make another read.
@@ -262,11 +264,12 @@ pub(super) fn settle_timed(
             let remaining = budget.saturating_sub(spent());
             let sub = extra.substitute(&to, &probes[i].1);
             let at = reread::taken_at(&probes[i].1, m.measured_at, sub);
+            let age = at.map_or(0, |at| u64::try_from(t - at).unwrap_or(0));
             let facts = Facts {
                 failed_now,
                 attempts,
                 can_read: !remaining.is_zero(),
-                live_blocked: m.seen.live_blocked.is_some(),
+                swap_due: reread::due(&m),
                 model_full: weeks.full,
                 model_known: weeks.known,
                 label: known_label.or_else(|| extra.labels.get(&to).copied()),
@@ -280,11 +283,11 @@ pub(super) fn settle_timed(
             match step {
                 // Issue #2820: no read, no line of its own, probe unchanged.
                 Step::AcceptUnconfirmed(label) => {
-                    unconfirmed = Some(reread::accept(&mut extra, to, label.into()));
+                    let why = Unconfirmed::Unknown { label, age };
+                    unconfirmed = Some(reread::accept(&mut extra, to, why));
                     break;
                 }
                 Step::AcceptStale(limit) => {
-                    let age = at.map_or(0, |at| u64::try_from(t - at).unwrap_or(0));
                     let why = Unconfirmed::NotTried { limit, age };
                     unconfirmed = Some(reread::accept(&mut extra, to, why));
                     break;
@@ -316,10 +319,7 @@ pub(super) fn settle_timed(
                 }
                 Step::ReadAgain => {
                     attempts += 1;
-                    let (p, label) = match ctx.reread {
-                        Some(reread) => reread(ctx, &to, remaining),
-                        None => (Probed::failed(), None),
-                    };
+                    let (p, label) = reread::join::read(ctx, &to, &probes[i].1, remaining);
                     let mut p = reread::fresh_probe(
                         ctx,
                         &to,
@@ -333,7 +333,7 @@ pub(super) fn settle_timed(
                     // one held, is never swapped on; one with no label failed
                     // for a reason about the login (S2). #2820: see `after_unknown`.
                     let older = p.observed_at.and_then(|at| extra.older_by(&to, at));
-                    let model_full = reread::probe_full(ctx, &p);
+                    let model_full = reread::model_rejects(ctx, &m, &to, &p);
                     let fresh = !stale(read_at(&p, m.measured_at), live_at, after, (ctx.now)());
                     if model_full {
                         lines.push(reject(&to, &Why::ModelWeek(ctx.settings.week_at), week_max));
@@ -343,8 +343,9 @@ pub(super) fn settle_timed(
                             (Some(n), _) => Why::Older(n),
                             (None, Some(l)) => {
                                 let step = reread::after_unknown(ctx, &m, &to, &p, l, facts);
-                                if let Step::AcceptUnconfirmed(l) = step {
-                                    unconfirmed = Some(reread::accept(&mut extra, to, l.into()));
+                                if let Step::AcceptUnconfirmed(label) = step {
+                                    let why = Unconfirmed::Unknown { label, age };
+                                    unconfirmed = Some(reread::accept(&mut extra, to, why));
                                     break;
                                 }
                                 extra.labels.insert(to.clone(), l);

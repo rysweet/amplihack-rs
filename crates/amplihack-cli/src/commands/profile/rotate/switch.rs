@@ -12,7 +12,7 @@
 //! switch" in docs/reference/profile-command.md.
 
 use super::alert::clear_alert;
-use super::cycle::{Ctx, LOCK_WAIT, prototype_guard};
+use super::cycle::{Ctx, prototype_guard};
 use super::identify::{LiveId, Skip};
 use super::ledger::{LastCycle, RotateState, SWITCHED, active_blocks};
 use super::log::msg;
@@ -368,18 +368,20 @@ fn record_switch(rs: &RotateState) -> Result<(), ProfileError> {
 /// both, so a concurrent switch either finishes first (and is undone) or
 /// starts after (and stands), and neither is left behind. (A default-only
 /// refusal writes `.default` and leaves an earlier pin, so the two can name
-/// different profiles until the next switch; this removes both.) When the
-/// lock is busy nothing is removed.
+/// different profiles until the next switch; this removes both.) Issue
+/// #3691: a busy lock is waited for with a blocking lock and no timer, never
+/// refused. An error before the pin is removed leaves both files and says
+/// the rotation hold is still in place; an error removing `.default` after
+/// the pin is gone says so. Either way the command exits non-zero.
 pub fn release(store: &ProfileStore) -> Result<Released, ProfileError> {
     let rs = RotateState::new(store.root());
-    prototype_guard(store.root())?;
-    let state = State::new(store.root())?;
-    let Some(_lock) = state.try_lock(LOCK_WAIT)? else {
-        return Err(lock_busy());
-    };
+    let held = |e: ProfileError| ProfileError::RotateReleaseFailed(e.to_string());
+    prototype_guard(store.root()).map_err(held)?;
+    let state = State::new(store.root()).map_err(held)?;
+    let _lock = state.lock().map_err(held)?;
     // The pin first: when it cannot be removed, `.default` stays too.
-    let pin = pin::clear(&rs)?;
+    let pin = pin::clear(&rs).map_err(held)?;
     let default = pointer::exists(store.root());
-    pointer::clear(store.root())?;
+    pointer::clear(store.root()).map_err(|e| ProfileError::RotateReleasePartial(e.to_string()))?;
     Ok(Released { pin, default })
 }

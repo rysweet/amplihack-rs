@@ -32,6 +32,7 @@ fn settings() -> Settings {
         overflow_wait: 1800,
         overflow_unknown_reset: false,
         target_week_max: 95,
+        overflow_ignores_model_week: Default::default(),
     }
 }
 

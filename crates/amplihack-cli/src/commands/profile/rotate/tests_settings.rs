@@ -421,3 +421,61 @@ fn the_ceiling_is_not_part_of_the_overflow_gate() {
     let env = env_of(&[("AMPLIHACK_ROTATE_TARGET_WEEK_MAX", "not a number")]);
     assert!(super::settings::gate_from_env(&env).is_ok());
 }
+
+/// Issue #3689: `--overflow-ignores-model-week` names models, matched
+/// without regard to ASCII case. Unset, no model is named.
+#[test]
+fn overflow_ignores_model_week_is_empty_by_default() {
+    let s = resolve(&flags(), None, &no_env()).unwrap();
+    assert!(s.overflow_ignores_model_week.is_empty());
+    assert!(!s.overflow_ignores_model_week.contains("Fable"));
+    let args = s.to_args(false);
+    assert!(!args.iter().any(|a| a == "--overflow-ignores-model-week"));
+}
+
+#[test]
+fn overflow_ignores_model_week_reads_the_flag_then_the_variable() {
+    let env = env_of(&[("AMPLIHACK_ROTATE_OVERFLOW_IGNORES_MODEL_WEEK", "Sonnet")]);
+    let s = resolve(&flags(), None, &env).unwrap();
+    assert!(s.overflow_ignores_model_week.contains("sonnet"));
+    let f = TuneFlags {
+        overflow_ignores_model_week: Some("Fable, Opus".into()),
+        ..flags()
+    };
+    let s = resolve(&f, None, &env).unwrap();
+    let named = s.overflow_ignores_model_week;
+    assert!(named.contains("fable") && named.contains("Opus"));
+    assert!(!named.contains("Sonnet"));
+}
+
+#[test]
+fn to_args_passes_overflow_ignores_model_week_to_the_background_process() {
+    let f = TuneFlags {
+        overflow_ignores_model_week: Some("Fable,Opus".into()),
+        ..flags()
+    };
+    let s = resolve(&f, None, &no_env()).unwrap();
+    let args = s.to_args(false);
+    let i = args
+        .iter()
+        .position(|a| a == "--overflow-ignores-model-week")
+        .expect("--overflow-ignores-model-week in to_args");
+    let again = TuneFlags {
+        overflow_ignores_model_week: Some(args[i + 1].clone()),
+        ..flags()
+    };
+    let back = resolve(&again, None, &no_env()).unwrap();
+    assert!(back.overflow_ignores_model_week.contains("Fable"));
+    assert!(back.overflow_ignores_model_week.contains("Opus"));
+}
+
+#[test]
+fn an_empty_model_name_is_rejected_with_the_flag_named() {
+    for raw in ["", "Fable,", " , Opus"] {
+        let f = TuneFlags {
+            overflow_ignores_model_week: Some(raw.into()),
+            ..flags()
+        };
+        assert!(err(resolve(&f, None, &no_env())).contains("--overflow-ignores-model-week"));
+    }
+}

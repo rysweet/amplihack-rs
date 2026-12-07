@@ -367,7 +367,7 @@ fn ac5_i_a_blocked_live_login_moves_on_the_last_good_readings_of_unread_candidat
             "{label}: {log}"
         );
         let tail = format!(
-            " unconfirmed (HTTP 429); live work has no room: spend limit until {}",
+            " unconfirmed (HTTP 429, reading 1800s old); live work has no room: spend limit until {}",
             utc_minute(until)
         );
         assert!(log.contains(&tail), "{label}: {tail}\n{log}");
@@ -455,7 +455,7 @@ fn ac5_iii_a_blocked_live_login_moves_onto_a_target_the_confirmation_limit_left_
             "{label}: {log}"
         );
         let tail = format!(
-            " unconfirmed (confirmation limit 1); live work has no room: spend limit until {}",
+            " unconfirmed (confirmation limit 1, reading 900s old); live work has no room: spend limit until {}",
             utc_minute(until)
         );
         assert!(log.contains(&tail), "{label}: {tail}\n{log}");
@@ -532,49 +532,69 @@ fn ac7_without_a_block_a_failed_live_probe_is_still_damped() {
     }
 }
 
-/// AC7: without a recorded block, a failed confirmation leaves the live
-/// login unchanged. No alternative is accepted without confirmation.
+/// Issue #3691: a live login at its threshold with no recorded block needs
+/// a swap, so the swap is due. When the one confirmation fails, the next
+/// target is taken on its recent reading, as for a blocked live login.
+#[test]
+fn a_threshold_swap_with_no_block_moves_onto_a_target_the_confirmation_limit_left_unread() {
+    for (label, s) in BOTH {
+        let f = fleet(&["a1", "a2", "a3", "d"], &[]);
+        let out = route3(&f, s, rd(96.0, 40.0, None));
+        let log = assert_moved(label, &f, out, "a2");
+        assert_eq!(TARGET_READS.with(Cell::get), 1, "{label}");
+        assert!(
+            log.contains(" unconfirmed (confirmation limit 1, reading 900s old)"),
+            "{label}: {log}"
+        );
+    }
+}
+
+/// AC7 and issue #3691: with room on the live login, a move is an upgrade,
+/// which is not due. A failed confirmation leaves the live login unchanged,
+/// and no alternative is accepted without confirmation.
 #[test]
 fn ac7_with_room_on_the_live_login_the_reread_cap_still_leaves_the_target_unknown() {
     for (label, s) in BOTH {
         let f = fleet(&["a1", "a2", "a3", "d"], &[]);
-        let out = route3(&f, s, rd(96.0, 40.0, None));
+        let out = route3(&f, s, rd(60.0, 40.0, None));
         let log = f.log();
         assert_ne!(out, CycleOutcome::Swapped, "{label}: {log}");
         assert!(f.live_is("work"), "{label}: {log}");
-        assert_eq!(TARGET_READS.with(Cell::get), 1, "{label}");
+        assert_eq!(TARGET_READS.with(Cell::get), 1, "{label}: {log}");
         assert!(!log.contains("unconfirmed"), "{label}: {log}");
     }
 }
 
-/// AC7 and issue #3105: the live login is full (session at 100%) but has no
-/// recorded block, and every candidate is known only from a last good
-/// reading. Nothing is taken without a fresh reading: the candidates are
-/// rejected and the rotator stays with `no candidate confirmed`. With the
-/// same readings and a spend block on the live login, AC5 (i) moves.
+/// Issue #3691, which replaces the #3105 stay pinned here: the live login is
+/// full (session at 100%) with no recorded block, so the swap is due, and
+/// every candidate is known only from a last good reading with a known
+/// per-model week. The rotator moves on the best one, unconfirmed, with the
+/// reading's age. Without a known per-model week it still stays (#3347).
 #[test]
-fn ac7_a_full_live_login_with_no_block_does_not_move_on_last_good_readings() {
+fn ac7_a_full_live_login_with_no_block_moves_on_last_good_readings() {
     for (label, s) in BOTH {
         let f = fleet(&["aa", "bb"], &[]);
         f.history("aa", 1800, 30, 40);
         f.history("bb", 1800, 50, 50);
-        let out = run(
-            &f,
-            s(),
-            exh(100.0, 75.0),
-            &[("aa", unread()), ("bb", unread())],
-            &[("aa", ProbeLabel::Http429), ("bb", ProbeLabel::Http429)],
-        );
+        let table = [("aa", unread()), ("bb", unread())];
+        let labels = [("aa", ProbeLabel::Http429), ("bb", ProbeLabel::Http429)];
+        let out = run(&f, s(), exh(100.0, 75.0), &table, &labels);
         let log = f.log();
-        assert_ne!(out, CycleOutcome::Swapped, "{label}: {log}");
-        assert!(f.live_is("work"), "{label}: {log}");
-        assert!(!log.contains("unconfirmed ("), "{label}: {log}");
+        assert_ne!(out, CycleOutcome::Swapped, "{label}: no model week: {log}");
         assert!(
             log.contains("reject: aa reading unknown (HTTP 429)"),
             "{label}: {log}"
         );
+        known_weeks(&f, &["aa", "bb"]);
+        let out = run(&f, s(), exh(100.0, 75.0), &table, &labels);
+        // The log keeps the first cycle's stay line, so `assert_moved` does
+        // not apply.
+        let log = f.log();
+        assert_eq!(out, CycleOutcome::Swapped, "{label}: {log}");
+        assert!(f.live_is("aa"), "{label}: {log}");
         assert!(
-            log.contains("stay: no candidate confirmed by a fresh reading"),
+            log.contains("swap work->aa ")
+                && log.contains(" unconfirmed (HTTP 429, reading 1800s old)"),
             "{label}: {log}"
         );
     }
@@ -684,7 +704,7 @@ fn facts() -> Facts {
         failed_now: false,
         attempts: 0,
         can_read: true,
-        live_blocked: false,
+        swap_due: false,
         model_full: false,
         model_known: true,
         label: None,
@@ -704,7 +724,7 @@ fn a_recent_reading_is_accepted_at_a_limit_only_when_the_live_login_is_blocked()
     };
     for (f, limit) in [(capped, Limit::Count), (timed_out, Limit::Time)] {
         let blocked = Facts {
-            live_blocked: true,
+            swap_due: true,
             ..f
         };
         assert_eq!(
@@ -725,7 +745,7 @@ fn a_recent_reading_is_accepted_at_a_limit_only_when_the_live_login_is_blocked()
     // first, before the cap: that reads nothing.
     let failed = Facts {
         failed_now: true,
-        live_blocked: true,
+        swap_due: true,
         recent: true,
         label: Some(ProbeLabel::Http429),
         attempts: MAX_REREADS_PER_CYCLE,
@@ -734,7 +754,7 @@ fn a_recent_reading_is_accepted_at_a_limit_only_when_the_live_login_is_blocked()
     assert_eq!(next(&failed), Step::AcceptUnconfirmed(ProbeLabel::Http429));
     assert_eq!(
         next(&Facts {
-            live_blocked: false,
+            swap_due: false,
             ..failed
         }),
         Step::NotTried(Limit::Count),
@@ -746,40 +766,56 @@ fn a_recent_reading_is_accepted_at_a_limit_only_when_the_live_login_is_blocked()
     );
     // A target that can be read is read, recent or not.
     let readable = Facts {
-        live_blocked: true,
+        swap_due: true,
         recent: true,
         ..facts()
     };
     assert_eq!(next(&readable), Step::ReadAgain);
 }
 
+/// Issue #3691: every unconfirmed suffix names the label or the limit, then
+/// the age of the reading the decision used.
 #[test]
-fn the_unconfirmed_suffix_names_the_label_or_the_limit() {
-    assert_eq!(unconfirmed(ProbeLabel::Http429), " unconfirmed (HTTP 429)");
+fn the_unconfirmed_suffix_names_the_label_or_the_limit_and_the_reading_age() {
+    let unknown = Unconfirmed::Unknown {
+        label: ProbeLabel::Http429,
+        age: 1800,
+    };
+    assert_eq!(
+        unconfirmed(unknown),
+        " unconfirmed (HTTP 429, reading 1800s old)"
+    );
     let count = Unconfirmed::NotTried {
         limit: Limit::Count,
         age: 60,
     };
     assert_eq!(
         unconfirmed(count),
-        format!(" unconfirmed (re-read limit {MAX_REREADS_PER_CYCLE})")
+        format!(" unconfirmed (re-read limit {MAX_REREADS_PER_CYCLE}, reading 60s old)")
     );
     let time = Unconfirmed::NotTried {
         limit: Limit::Time,
         age: 60,
     };
-    assert_eq!(unconfirmed(time), " unconfirmed (time limit)");
+    assert_eq!(
+        unconfirmed(time),
+        " unconfirmed (time limit, reading 60s old)"
+    );
+    let one = Unconfirmed::NotTried {
+        limit: Limit::Confirmation,
+        age: 0,
+    };
+    assert_eq!(
+        unconfirmed(one),
+        " unconfirmed (confirmation limit 1, reading 0s old)"
+    );
     // The reference documents the limit text with the constant's value.
     const REFERENCE: &str = include_str!("../../../../../../docs/reference/profile-command.md");
-    assert!(
-        REFERENCE.contains(&unconfirmed(count)),
-        "the reference names it"
-    );
+    let documented =
+        format!(" unconfirmed (re-read limit {MAX_REREADS_PER_CYCLE}, reading <n>s old)");
+    assert!(REFERENCE.contains(&documented), "the reference names it");
     assert_eq!(count.label(), None);
-    assert_eq!(
-        Unconfirmed::from(ProbeLabel::Transport).label(),
-        Some(ProbeLabel::Transport)
-    );
+    assert_eq!(unknown.label(), Some(ProbeLabel::Http429));
 }
 
 #[test]
