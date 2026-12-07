@@ -29,6 +29,21 @@ Unreleased changes appear at the top under `[Unreleased]`.
   plan login counted as not measured.
   ([#3689](https://github.com/rysweet/amplihack-rs/issues/3689))
 
+## [Unreleased] The helper executable test reads the recorded mode
+
+### Fixed
+
+- `helpers_are_portable_executables` accepts a helper recorded as `100755`
+  in the git index, or executable by its owner on disk when git has no
+  entry for it. The test no longer reads group or other bits. A checkout
+  made under umask 027 or 077 no longer fails the pre-push hook. When a
+  directory holds a `.git` entry and `git ls-files` fails, the check fails
+  with git's output instead of reading the disk. Four behaviour tests
+  cover a clone made under a restrictive umask, a helper recorded as
+  `100644`, a file outside any repository and a repository git cannot
+  read.
+  ([#3687](https://github.com/rysweet/amplihack-rs/issues/3687))
+
 ## [Unreleased] Goal-loop pre-decision test keyed to the decide step
 
 ### Fixed

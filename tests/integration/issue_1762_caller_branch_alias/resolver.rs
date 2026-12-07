@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::fixture::*;
+use crate::isolated_amplihack::isolated;
 
 /// A linked worktree at a fresh directory on new branch `name` (from main),
 /// with `branch.<name>.remote` and `.merge` set when `upstream` is given.
@@ -258,14 +259,181 @@ fn helpers_are_portable_executables() {
                 "{name}: `{bash4}` is not in bash 3.2"
             );
         }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = fs::metadata(path)
-                .expect("stat helper")
-                .permissions()
-                .mode();
-            assert_eq!(mode & 0o755, 0o755, "{name}: mode 100755");
-        }
+        assert!(
+            recorded_executable(&workspace_root(), &format!("amplifier-bundle/tools/{name}")),
+            "{name}: mode 100755"
+        );
     }
+}
+
+/// True when `rel` (relative to `repo`) is recorded as executable: its index
+/// entry is `100755`, or, when git has no entry for it (`repo` has no `.git`,
+/// or the file is untracked), its owner execute bit is set on disk. When
+/// `repo` has a `.git` and `git ls-files` fails, it panics with git's output.
+///
+/// Group and other bits are never read. They come from the umask at checkout
+/// and from later `chmod`s, while git records only `100755` or `100644`, so a
+/// correct checkout made under umask 027 or 077 has neither (#3687).
+fn recorded_executable(repo: &Path, rel: &str) -> bool {
+    if !repo.join(".git").exists() {
+        return owner_executable_on_disk(&repo.join(rel));
+    }
+    // `isolated` clears GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE. The ceiling
+    // stops discovery at `repo`, so the lookup reads only `repo`'s own index.
+    let mut git = isolated("git");
+    git.current_dir(repo)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CEILING_DIRECTORIES", repo.parent().unwrap_or(repo))
+        .args(["ls-files", "-s", "--", rel]);
+    let listed = run(&mut git);
+    assert_eq!(
+        listed.code,
+        Some(0),
+        "git ls-files {rel} in {}\n{}",
+        repo.display(),
+        listed.describe()
+    );
+    match listed.stdout.lines().next() {
+        Some(entry) => entry.split_whitespace().next() == Some("100755"),
+        None => owner_executable_on_disk(&repo.join(rel)),
+    }
+}
+
+#[cfg(unix)]
+fn owner_executable_on_disk(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(path)
+        .map(|m| m.permissions().mode() & 0o100 != 0)
+        .unwrap_or(false)
+}
+
+#[cfg(not(unix))]
+fn owner_executable_on_disk(_path: &Path) -> bool {
+    false
+}
+
+/// A fresh repository at `<root>/<name>` with one commit holding `rel`,
+/// recorded executable or not.
+fn repo_with(fx: &Fx, name: &str, rel: &str, executable: bool) -> PathBuf {
+    let dir = fx.other_repo(name, "main");
+    fx.write_in(&dir, rel, "#!/usr/bin/env bash\nset -euo pipefail\n");
+    fx.git(&dir, &["add", rel]);
+    let flag = if executable {
+        "--chmod=+x"
+    } else {
+        "--chmod=-x"
+    };
+    fx.git(&dir, &["update-index", flag, "--", rel]);
+    fx.git(&dir, &["commit", "-q", "-m", "add"]);
+    dir
+}
+
+/// Clone `src` to `<root>/<name>` with `umask` in force for the checkout.
+fn clone_under_umask(fx: &Fx, src: &Path, name: &str, umask: &str) -> PathBuf {
+    let dst = fx.root.join(name);
+    let mut sh = isolated("sh");
+    fx.env(&mut sh);
+    sh.current_dir(&fx.root).args([
+        "-c",
+        "umask \"$1\" && git clone -q -- \"$2\" \"$3\"",
+        "sh",
+        umask,
+        src.to_str().unwrap(),
+        dst.to_str().unwrap(),
+    ]);
+    let out = run(&mut sh);
+    assert_eq!(
+        out.code,
+        Some(0),
+        "clone under umask {umask}\n{}",
+        out.describe()
+    );
+    dst
+}
+
+/// #3687: a helper recorded `100755` passes when the checkout was made under
+/// a restrictive umask that leaves no group or other bits on disk.
+#[cfg(unix)]
+#[test]
+fn recorded_executable_accepts_a_restrictive_umask_checkout() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = Fx::new();
+    let src = repo_with(&fx, "src", "helper.sh", true);
+    for (umask, name) in [("077", "dst077"), ("027", "dst027")] {
+        let dst = clone_under_umask(&fx, &src, name, umask);
+        let mode = fs::metadata(dst.join("helper.sh"))
+            .expect("stat clone")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o100, 0o100, "umask {umask}: owner bit set");
+        assert_eq!(mode & 0o007, 0, "umask {umask}: no other bits");
+        if umask == "077" {
+            assert_eq!(mode & 0o077, 0, "umask 077: no group or other bits");
+        }
+        assert!(
+            recorded_executable(&dst, "helper.sh"),
+            "umask {umask}: a 100755 helper is executable"
+        );
+    }
+}
+
+/// #3687: a helper recorded `100644` fails, even when its disk mode has every
+/// execute bit: the index decides when it has an entry.
+#[cfg(unix)]
+#[test]
+fn recorded_executable_rejects_a_100644_entry() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = Fx::new();
+    let repo = repo_with(&fx, "plain", "plain.sh", false);
+    assert!(
+        !recorded_executable(&repo, "plain.sh"),
+        "100644 is not executable"
+    );
+
+    for mode in [0o700, 0o755] {
+        fs::set_permissions(repo.join("plain.sh"), fs::Permissions::from_mode(mode))
+            .expect("chmod");
+        assert!(
+            !recorded_executable(&repo, "plain.sh"),
+            "100644 with disk mode {mode:o} is not executable"
+        );
+    }
+}
+
+/// #3687: with no index entry, the owner execute bit on disk decides.
+#[cfg(unix)]
+#[test]
+fn recorded_executable_falls_back_to_the_owner_bit() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = Fx::new();
+    let loose = fx.root.join("loose");
+    fs::create_dir_all(&loose).expect("loose dir");
+    for (mode, want) in [(0o700, true), (0o600, false), (0o644, false)] {
+        let path = loose.join("tool.sh");
+        fs::write(&path, "#!/usr/bin/env bash\n").expect("write");
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).expect("chmod");
+        assert_eq!(
+            recorded_executable(&loose, "tool.sh"),
+            want,
+            "no repository, disk mode {mode:o}"
+        );
+    }
+}
+
+/// #3687: when `repo` has a `.git` that git cannot read, the check fails
+/// with git's output instead of falling back to the disk mode.
+#[cfg(unix)]
+#[test]
+#[should_panic(expected = "git ls-files")]
+fn recorded_executable_fails_loudly_when_git_fails() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = Fx::new();
+    let broken = fx.root.join("broken");
+    fs::create_dir_all(&broken).expect("broken dir");
+    fs::write(broken.join(".git"), "gitdir: missing-git-dir\n").expect("write .git");
+    let path = broken.join("tool.sh");
+    fs::write(&path, "#!/usr/bin/env bash\n").expect("write");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod");
+    recorded_executable(&broken, "tool.sh");
 }
