@@ -1229,8 +1229,9 @@ fn merge_action(
         .current_dir(&fx.repo)
         .stdin(Stdio::null());
     for (k, v) in vars {
-        // The driver's own `AUTODRIVE_*` values pass by their names.
-        if k.starts_with("AUTODRIVE_") {
+        // The driver's own `AUTODRIVE_*` values, and the operator's
+        // `AMPLIHACK_PUBLIC_TEXT_DENY_FILE` (#3678), pass by their names.
+        if k.starts_with("AUTODRIVE_") || *k == "AMPLIHACK_PUBLIC_TEXT_DENY_FILE" {
             c.env(k, v);
         } else {
             c.env(format!("RECIPE_VAR_{k}"), v);
@@ -1710,3 +1711,9 @@ fn authorization_helper_refuses_unbound_or_unreadable_invocations() {
 // merged. A child module, so it shares the fakes and fixtures above.
 #[path = "issue_2575_wait_sync_success.rs"]
 mod wait_sync_success;
+
+// #3678: a private term in the merge text reaches the goal loop as
+// `message-unavailable` in merge-result.json. A child module, so it shares
+// the fakes and fixtures above.
+#[path = "issue_3678_merge_result_reason.rs"]
+mod merge_result_reason;
