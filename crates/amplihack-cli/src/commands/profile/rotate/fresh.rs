@@ -229,10 +229,14 @@ pub(super) fn settle_timed(
             return Err(ProfileError::GateUnsettled);
         }
         handled += 1;
-        // Reuse #2820 acceptance only while recovery is still eligible.
+        // Reuse #2820 acceptance only while recovery is still eligible: due,
+        // recent and with model weeks that allow it, as `Facts` requires.
         let weeks = reread::model_weeks(ctx, &m, &to, &probes[i].1, t);
+        let sub = extra.substitute(&to, &probes[i].1);
+        let at = reread::taken_at(&probes[i].1, m.measured_at, sub);
+        let recent = reread::recent(at, left_or_damped, t);
         if (attempts > 0 || mode == Reread::Never || ctx.reread.is_none())
-            && (!reread::due(&m) || !weeks.allow_unread() || done.contains(&to))
+            && (!reread::due(&m) || !recent || !weeks.allow_unread() || done.contains(&to))
         {
             reread::stay_unconfirmed(ctx, &mut m);
             break;
@@ -262,8 +266,6 @@ pub(super) fn settle_timed(
                 break;
             }
             let remaining = budget.saturating_sub(spent());
-            let sub = extra.substitute(&to, &probes[i].1);
-            let at = reread::taken_at(&probes[i].1, m.measured_at, sub);
             let age = at.map_or(0, |at| u64::try_from(t - at).unwrap_or(0));
             let facts = Facts {
                 failed_now,
@@ -273,7 +275,7 @@ pub(super) fn settle_timed(
                 model_full: weeks.full,
                 model_known: weeks.known,
                 label: known_label.or_else(|| extra.labels.get(&to).copied()),
-                recent: reread::recent(at, left_or_damped, t),
+                recent,
             };
             let step = if attempts > 0 && !failed_now {
                 confirmation_spent(&facts)

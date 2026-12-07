@@ -5,6 +5,29 @@ Unreleased changes appear at the top under `[Unreleased]`.
 
 ---
 
+## [Unreleased] A due swap is not rejected when the target reported no per-model week
+
+### Fixed
+
+- When a swap is due and the confirming reread of the target answers
+  HTTP 429 or is otherwise unknown, a target whose reading the rotator made,
+  in this cycle or kept from a recent one, succeeded and reported no
+  per-model week counts as having no spent per-model week. The rotator
+  swaps on that reading, and the swap line says
+  ` unconfirmed (<label>, reading <n>s old)`. Such a reading is the usual
+  case for a login that has not used a separately limited model this week.
+  A status-line reading with no per-model week, or a target whose only
+  reading failed with no per-model week stored, still leaves the target
+  unknown ([#3347](https://github.com/rysweet/amplihack-rs/issues/3347)).
+  A target with a per-model week at or above `--week-at` and a swap that is
+  not due are unchanged
+  ([#3707](https://github.com/rysweet/amplihack-rs/issues/3707)).
+- The same reading lets the next target be taken after the one
+  confirmation read of a due swap is used, under the existing rule, with
+  ` unconfirmed (confirmation limit 1, reading <n>s old)`.
+- When the gate can read no more, its early stay treats a target whose
+  reading is no longer recent as not eligible, as the acceptance does.
+
 ## [Unreleased] A due login swap is not lost when the target reread is unreadable
 
 ### Fixed
