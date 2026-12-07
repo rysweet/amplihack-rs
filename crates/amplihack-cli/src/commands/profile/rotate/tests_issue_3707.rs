@@ -259,12 +259,15 @@ fn with_fable_named_a_due_swap_onto_a_kept_target_with_a_model_limit_record_stay
 const STANDING: [(bool, bool); 4] = [(true, false), (true, true), (false, false), (false, true)];
 
 /// Issue #3714: writes `rec`, a step's record of a Fable limit on `aa`, as
-/// the step writes it at `rec.at`.
+/// the step writes it at `rec.at`, and checks that the ledger keeps it: a
+/// record that is not valid is dropped when the ledger loads.
 fn record_fable(f: &Fleet, rec: ModelLimit) {
     let mut l = f.e.rs.load_ledger().unwrap().unwrap();
     let written = model_limit::insert(&mut l, &name("aa"), LimitModel::Fable, rec, rec.at);
     assert_eq!(written, Ok(true), "{rec:?}");
     f.e.rs.save_ledger(&l).unwrap();
+    let l = f.e.rs.load_ledger().unwrap().unwrap();
+    assert_eq!(l.model_limits.get("aa", LimitModel::Fable), Some(&rec));
 }
 
 /// `aa`, left hours ago, with a Fable record that started ten minutes ago
@@ -342,17 +345,16 @@ fn a_due_swap_onto_a_kept_target_whose_model_limit_record_ended_moves_when_its_r
     moves_past_an_ended_record(kept_no_model_week);
 }
 
-/// A due swap onto `aa`, read as `target`, with a Fable record that has
-/// ended: past its stated reset, seven days after it was written with no
-/// stated reset, or with its stated reset at the cycle's own second. No
-/// block is written on `work`.
-fn moves_past_an_ended_record(target: fn() -> Probed) {
-    let day = 86_400;
-    let unstated = clock() - 7 * day - 600;
-    let ended = [
+/// The `which`th record of a Fable limit that has ended by the fixture's
+/// clock, which `fleet` sets: past its stated reset, written seven days ago
+/// with no stated reset, or with its stated reset at the cycle's own second.
+fn ended(which: usize) -> ModelLimit {
+    let (day, now) = (86_400, clock());
+    let unstated = now - 7 * day - 600;
+    let records = [
         ModelLimit {
-            at: clock() - 2 * day,
-            until: clock() - 3600,
+            at: now - 2 * day,
+            until: now - 3600,
             stated: true,
         },
         ModelLimit {
@@ -361,15 +363,22 @@ fn moves_past_an_ended_record(target: fn() -> Probed) {
             stated: false,
         },
         ModelLimit {
-            at: clock() - 600,
-            until: clock(),
+            at: now - 600,
+            until: now,
             stated: true,
         },
     ];
+    records[which]
+}
+
+/// A due swap onto `aa`, read as `target`, with each [`ended`] record, made
+/// after the fleet sets the clock. No block is written on `work`.
+fn moves_past_an_ended_record(target: fn() -> Probed) {
     for (label, s) in BOTH {
-        for rec in ended {
+        for which in 0..3 {
             let f = fleet(&["aa"], &[]);
             left_hours_ago(&f);
+            let rec = ended(which);
             record_fable(&f, rec);
             let (out, rereads) = cycle(&f, s(), exh(100.0, 66.0), target(), &[]);
             let log = f.log();
