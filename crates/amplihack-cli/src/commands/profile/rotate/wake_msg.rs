@@ -56,7 +56,9 @@ pub fn wake_failed(e: &std::io::Error) -> String {
 
 /// Issue #2909, item 3: an event cycle read `read` of the `of` logins it
 /// decides on and took the others' figures from the last reading the watch
-/// took of each. Only counts, never a name or a figure:
+/// took of each. Issue #3716: so does any watch cycle that took a spent
+/// login's figures from its stored reading. Only counts, never a name or a
+/// figure:
 /// `wake: read <read> of <of> logins, the others from their last reading`.
 pub fn stored(read: usize, of: usize) -> String {
     format!("wake: read {read} of {of} logins, the others from their last reading")

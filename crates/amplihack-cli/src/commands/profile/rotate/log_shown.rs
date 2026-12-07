@@ -11,6 +11,10 @@ use super::super::observe::{Measurement, Snap, live_name};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::{usage_history, usage_passive};
 
+#[cfg(test)]
+#[path = "tests_log_shown.rs"]
+mod tests;
+
 /// What the log shows for one login (issue #1844): the reading the
 /// decision used, and the session and weekly percentages as read. Display
 /// only: no decision reads it.
@@ -108,7 +112,8 @@ fn cached_age(live: &Probed, measured_at: i64, now: i64) -> Option<u64> {
 ///
 /// `now` is the cycle's own clock, the clock that dates the readings, not
 /// the wall clock the log line is stamped with. Issue #2889: it gives the
-/// live login's `cached=<n>s`, which no candidate ever carries.
+/// live login's `cached=<n>s`, which no candidate carries here; only the
+/// cycle line marks a candidate's stored reading ([`cycle_shown`]).
 ///
 /// Issue #2910 (D11): each candidate carries the reason the cycle saw for it
 /// (`target_msg::annotate`): an unknown reading with its label and any last
@@ -126,7 +131,10 @@ pub fn shown(m: &Measurement, live_excluded: bool, now: i64) -> (Shown, Vec<(Pro
     (live, others)
 }
 
-/// Adds the causes and last good figures shown on the cycle line.
+/// Adds the causes and last good figures shown on the cycle line. Issue
+/// #3716: a candidate decided on a reading the watch took in an earlier cycle
+/// (`carried`, with its reading time) carries that reading's age,
+/// `cached=<n>s`, as stored figures.
 pub(in crate::commands::profile::rotate) fn cycle_shown(
     ctx: &Ctx,
     snap: &Snap,
@@ -134,6 +142,16 @@ pub(in crate::commands::profile::rotate) fn cycle_shown(
     now: i64,
 ) -> (Shown, Vec<(ProfileName, Shown)>) {
     let (mut live, mut others) = shown(m, snap.live_excluded, now);
+    let probes = m.probed.as_ref().map_or(&[][..], |(_, p)| p.as_slice());
+    for (name, shown) in &mut others {
+        let stored = probes.iter().find(|(n, _)| n == name).map(|(_, p)| p);
+        if let Some(at) = stored
+            .filter(|p| p.carried && p.reading != Reading::Failed)
+            .and_then(|p| p.observed_at)
+        {
+            shown.cached = Some(u64::try_from(now.saturating_sub(at)).unwrap_or(0));
+        }
+    }
     let root = ctx.store.root();
     let mut history = None;
     let mut cached_figures = |name: &ProfileName| {
@@ -201,47 +219,6 @@ pub(in crate::commands::profile::rotate) fn cycle_shown(
         }
     }
     (live, others)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::commands::profile::rotate::measure::ProbeLabel;
-
-    #[test]
-    fn labelled_failure_shows_prior_figures_through_the_freshness_limit() {
-        let at = 1_800_000_000;
-        let label = ProbeLabel::Http429.as_str();
-        let previous = Reading::Measured {
-            session: 51.0,
-            week: 80.0,
-        };
-        let failed = Probed::failed();
-        let mut shown = Shown::of(&failed);
-        annotate_failure(
-            &mut shown,
-            label,
-            Some((at, Shown::from_reading(previous))),
-            at + MAX_READING_AGE_SECS,
-            MAX_READING_AGE_SECS,
-        );
-        assert_eq!(shown.label, Some(label));
-        assert_eq!(shown.cached, Some(MAX_READING_AGE_SECS as u64));
-        assert_eq!((shown.session, shown.week), (Some(51.0), Some(80.0)));
-        assert_eq!(failed.reading, Reading::Failed);
-        assert_eq!(failed.observed_at, None);
-
-        annotate_failure(
-            &mut shown,
-            label,
-            Some((at, Shown::from_reading(previous))),
-            at + MAX_READING_AGE_SECS + 1,
-            MAX_READING_AGE_SECS,
-        );
-        assert_eq!(shown.label, Some(label));
-        assert_eq!(shown.cached, None);
-        assert_eq!((shown.session, shown.week), (None, None));
-    }
 }
 
 fn annotate_failure(
