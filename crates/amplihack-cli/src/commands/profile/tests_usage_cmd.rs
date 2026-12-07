@@ -1662,8 +1662,7 @@ mod under_load {
              {USAGE}\n",
             marks = marks.display()
         );
-        fs::write(&path, body).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_support::write_executable(&path, &body);
         settle(&path);
         Pool {
             _dir: dir,
@@ -1886,8 +1885,7 @@ mod request {
                  {usage}\n\
                  fi\n"
             );
-            fs::write(&path, body).unwrap();
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_support::write_executable(&path, &body);
             settle(&path);
             Self { dir, path }
         }

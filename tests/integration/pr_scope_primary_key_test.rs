@@ -65,15 +65,15 @@ fn git(repo: &Path, args: &[&str]) {
 fn write_list_stub_gh(bin_dir: &Path, list_json: &Path) {
     fs::create_dir_all(bin_dir).expect("create bin dir");
     let gh = bin_dir.join("gh");
-    fs::write(
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    crate::exec_stub::write_executable(
         &gh,
         format!(
             "#!/usr/bin/env bash\nset -uo pipefail\nsub=\"${{1:-}} ${{2:-}}\"\ncase \"$sub\" in\n  \"pr list\") cat {list:?} ;;\n  *) exit 0 ;;\nesac\n",
             list = list_json.display().to_string()
         ),
-    )
-    .expect("write gh stub");
-    make_executable(&gh);
+        0o755,
+    );
 }
 
 /// Run `workflow_pr_scope.sh` with the stub `gh` on PATH. Returns (stdout,
@@ -410,7 +410,8 @@ fn write_collision_stub_gh(bin_dir: &Path, state_dir: &Path, open_pr_json: &Path
     fs::create_dir_all(bin_dir).expect("create bin dir");
     fs::create_dir_all(state_dir).expect("create state dir");
     let gh = bin_dir.join("gh");
-    fs::write(
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    crate::exec_stub::write_executable(
         &gh,
         format!(
             r#"#!/usr/bin/env bash
@@ -445,9 +446,8 @@ esac
             state = state_dir.display().to_string(),
             open = open_pr_json.display().to_string()
         ),
-    )
-    .expect("write collision gh stub");
-    make_executable(&gh);
+        0o755,
+    );
 }
 
 #[test]

@@ -366,12 +366,8 @@ fn run_06d(strict: bool) -> (Output, String) {
     let bin = dir.path().join("bin");
     fs::create_dir(&bin).unwrap();
     let gh = bin.join("gh");
-    fs::write(&gh, FAKE_GH_06D).unwrap();
-    fs::set_permissions(
-        &gh,
-        <fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755),
-    )
-    .unwrap();
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    crate::exec_stub::write_executable(&gh, FAKE_GH_06D, 0o755);
     let log = dir.path().join("gh.log");
     let path = format!(
         "{}:{}",
@@ -831,16 +827,12 @@ fn run_activate_workflow(strict: &str, force_single: &str) -> (String, String) {
     let bin = dir.path().join("bin");
     fs::create_dir(&bin).unwrap();
     let fake = bin.join("amplihack");
-    fs::write(
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    crate::exec_stub::write_executable(
         &fake,
         "#!/usr/bin/env bash\n[ \"$*\" = \"orch helper count-workstreams\" ] || exit 97\ncat >/dev/null\nprintf 3\n",
-    )
-    .unwrap();
-    fs::set_permissions(
-        &fake,
-        <fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755),
-    )
-    .unwrap();
+        0o755,
+    );
     let path = format!(
         "{}:{}",
         bin.display(),

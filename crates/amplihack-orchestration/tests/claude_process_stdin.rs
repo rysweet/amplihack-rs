@@ -12,12 +12,15 @@
 
 #![cfg(unix)]
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
 
 use amplihack_orchestration::claude_process::{ProcessRunner, RunOptions, TokioProcessRunner};
 use amplihack_utils::root_sandbox::{self, SkipPermissionsEnv};
+
+#[path = "../../amplihack-cli/tests/support/exec_stub.rs"]
+#[allow(dead_code)]
+mod exec_stub;
 
 /// Linux `MAX_ARG_STRLEN`.
 const MAX_ARG_STRLEN: usize = 131_072;
@@ -31,10 +34,8 @@ fn write_stub(bin_dir: &Path, record_dir: &Path) {
          printf 'stub-claude-ok'\n",
         rec = record_dir.display()
     );
-    let path = bin_dir.join("claude");
-    std::fs::write(&path, script).expect("write stub claude");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
-        .expect("chmod stub claude");
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    exec_stub::write_executable(&bin_dir.join("claude"), script, 0o755);
 }
 
 #[tokio::test]

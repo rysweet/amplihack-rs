@@ -2,9 +2,20 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+// The shared stub writer. Neither target that includes this file has it.
+#[path = "../../crates/amplihack-cli/tests/support/exec_stub.rs"]
+#[allow(dead_code)]
+mod exec_stub;
+
+const SHIM_TEXT: &str = r#"#!/bin/sh
+printf 'amplihack %s\n' "$*" >> "$0.invocations" || exit 1
+if [ "${1:-}" = "--version" ]; then
+    printf 'amplihack 0.0.0-test\n'
+fi
+"#;
 
 pub struct AmplihackRecorder {
     path: OsString,
@@ -18,18 +29,9 @@ impl AmplihackRecorder {
         fs::create_dir(&shim_dir).expect("create amplihack shim directory");
         let shim = shim_dir.join("amplihack");
         let log = shim.with_extension("invocations");
-        fs::write(
-            &shim,
-            r#"#!/bin/sh
-printf 'amplihack %s\n' "$*" >> "$0.invocations" || exit 1
-if [ "${1:-}" = "--version" ]; then
-    printf 'amplihack 0.0.0-test\n'
-fi
-"#,
-        )
-        .expect("write amplihack shim");
-        fs::set_permissions(&shim, fs::Permissions::from_mode(0o755))
-            .expect("make amplihack shim executable");
+        // A `sh` child writes the shim, so this process holds no write
+        // descriptor that a sibling test's fork could keep open (ETXTBSY).
+        exec_stub::write_executable(&shim, SHIM_TEXT, 0o755);
 
         let inherited_path = std::env::var_os("PATH").unwrap_or_default();
         let path = std::env::join_paths(

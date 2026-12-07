@@ -2,7 +2,6 @@
 use super::super::codex_alias_fixture::AliasPaths;
 use super::*;
 use crate::test_support::{EnvGuard, home_env_lock};
-use std::os::unix::fs::PermissionsExt;
 mod barriers;
 mod safety;
 
@@ -49,8 +48,7 @@ fn native_fixture(paths: &AliasPaths) -> PathBuf {
         "#!/bin/sh\ncase \"$*\" in\n 'plugin list --json') printf '%s\\n' '{}' ;;\n 'plugin add {ID} --json') printf 'add\\n' >> \"$0.calls\"; printf '{{}}\\n' ;;\n *) exit 29 ;;\nesac\n",
         inventory
     );
-    fs::write(&binary, script).unwrap();
-    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+    crate::test_support::write_executable_with_mode(&binary, &script, 0o700);
     binary
 }
 

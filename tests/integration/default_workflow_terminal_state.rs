@@ -193,12 +193,8 @@ cat <<'JSON'
 JSON
 "#
     );
-    fs::write(&gh, script).expect("write fake gh");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).expect("chmod fake gh");
-    }
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    crate::exec_stub::write_executable(&gh, script, 0o755);
     bin_dir
 }
 
@@ -221,13 +217,8 @@ JSON
 "#,
         log = log.display().to_string()
     );
-    fs::write(&gh, script).expect("write fake gh recorder");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&gh, fs::Permissions::from_mode(0o755))
-            .expect("chmod fake gh recorder");
-    }
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    crate::exec_stub::write_executable(&gh, script, 0o755);
     (bin_dir, log)
 }
 
@@ -1136,12 +1127,8 @@ cat <<'JSON'
 JSON
 "#
     );
-    fs::write(&gh, script).expect("write fake gh");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).expect("chmod fake gh");
-    }
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    crate::exec_stub::write_executable(&gh, script, 0o755);
     bin_dir
 }
 

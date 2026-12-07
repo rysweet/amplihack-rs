@@ -83,11 +83,15 @@ use amplihack_utils::secure_files::write_private_atomic;
 use serde_json::json;
 use std::collections::HashMap;
 use std::fs;
-use std::io::{self, Cursor, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::io::{self, Cursor};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
+
+#[path = "../../amplihack-cli/tests/support/exec_stub.rs"]
+#[allow(dead_code)]
+mod exec_stub;
 
 /// Names the scenario the child runs. Unset in the parent.
 const SCENARIO_ENV: &str = "AMPLIHACK_LIMIT_RESUME_STANDIN";
@@ -520,16 +524,9 @@ fn write_standin(root: &Path) -> PathBuf {
          if [ -n \"$f\" ] && [ -f \"$f\" ]; then\n  \
          while IFS= read -r l; do printf '%s\\n' \"$l\"; done < \"$f\"\nfi\nexit 0\n"
     );
-    let path = bin.join("tmux");
-    let mut f = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o700)
-        .open(&path)
-        .unwrap();
-    f.write_all(script.as_bytes()).unwrap();
-    // Closed before any child can run it.
-    drop(f);
+    // A `sh` child writes it, so this process never holds a write
+    // descriptor a sibling's fork could keep open (ETXTBSY, #3699).
+    exec_stub::write_executable(&bin.join("tmux"), script, 0o700);
     bin
 }
 

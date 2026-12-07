@@ -31,8 +31,6 @@
 ///
 /// These tests protect the host-aware workflow contract across recipe files.
 use std::fs;
-use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
@@ -134,13 +132,8 @@ fn step_output(recipe: &Value, step_id: &str) -> Option<String> {
 }
 
 fn write_executable(path: &std::path::Path, content: &str) {
-    let mut file = fs::File::create(path).expect("create shim executable");
-    file.write_all(content.as_bytes())
-        .expect("write shim executable");
-    drop(file);
-    let mut perms = fs::metadata(path).expect("shim metadata").permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(path, perms).expect("chmod shim executable");
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    crate::exec_stub::write_executable(path, content, 0o755);
 }
 
 #[derive(Debug)]

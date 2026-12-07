@@ -156,20 +156,16 @@ struct FakeClaudeLaunch {
 #[cfg(unix)]
 impl FakeClaudeLaunch {
     fn new() -> Self {
-        use std::os::unix::fs::PermissionsExt;
-
         let home = tempfile::tempdir().unwrap();
         let bin = home.path().join("bin");
         std::fs::create_dir(&bin).unwrap();
         let claude = bin.join("claude");
-        std::fs::write(
+        crate::test_support::write_executable(
             &claude,
             "#!/bin/sh\n\
              if [ \"$1\" = --version ]; then printf '2.1.319\\n'; exit 0; fi\n\
              printf '%s' \"${IS_SANDBOX-unset}\" > \"$HOME/child-env\"\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let path = format!("{}:/usr/bin:/bin", bin.display());
         let claude_text = claude.to_string_lossy().into_owned();
         let env = crate::test_support::EnvGuard::set([

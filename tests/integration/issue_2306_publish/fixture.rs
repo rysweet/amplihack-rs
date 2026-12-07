@@ -12,9 +12,8 @@ pub(super) fn root() -> PathBuf {
 }
 
 pub(super) fn executable(path: &Path, text: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    fs::write(path, text).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    crate::exec_stub::write_executable(path, text, 0o755);
 }
 
 pub(super) struct PublishFixture {

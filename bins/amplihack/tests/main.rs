@@ -15,6 +15,9 @@
 //! `tests/integration/test_harness_binary_path_contract_test.rs`) fails on any
 //! file left out.
 
+#[path = "../../../crates/amplihack-cli/tests/support/exec_stub.rs"]
+#[allow(dead_code)]
+mod exec_stub;
 #[path = "../../../tests/support/isolated_amplihack.rs"]
 mod isolated_amplihack;
 

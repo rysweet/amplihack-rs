@@ -459,9 +459,11 @@ fn created_pr_body(extra: &[(&str, &str)]) -> String {
     let bin_dir = tmp.path().join("bin");
     let saved = tmp.path().join("pr-body.md");
     let gh = bin_dir.join("gh");
-    write_file(
+    fs::create_dir_all(&bin_dir).unwrap_or_else(|e| panic!("create {}: {e}", bin_dir.display()));
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    crate::exec_stub::write_executable(
         &gh,
-        &format!(
+        format!(
             r#"#!/usr/bin/env bash
 set -uo pipefail
 case "${{1:-}} ${{2:-}}" in
@@ -478,8 +480,8 @@ esac
 "#,
             saved = saved.display().to_string()
         ),
+        0o755,
     );
-    make_executable(&gh);
 
     let old_path = std::env::var("PATH").unwrap_or_default();
     let mut cmd = Command::new("bash");

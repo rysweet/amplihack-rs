@@ -131,13 +131,8 @@ fn write_success_executable(dir: &Path, name: &str) -> PathBuf {
         "#!/bin/sh\nif [ \"$1\" = --capabilities ]; then printf '%s\\n' '{{\"schema_version\":1,\"version\":\"fixture\",\"capabilities\":[\"codex_exec\",\"durable_recovery_v1\"]}}'; exit 0; fi\nexit 0\n{}\n",
         "x".repeat(1100)
     );
-    fs::write(&path, content).expect("write test executable");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
-            .expect("chmod test executable");
-    }
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    crate::exec_stub::write_executable(&path, content, 0o755);
     path
 }
 

@@ -1,7 +1,5 @@
 //! Node.js remediation CLI contracts for Copilot CLI compatibility.
 
-use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
@@ -14,13 +12,8 @@ fn amplihack_bin() -> PathBuf {
 }
 
 fn write_executable(path: &Path, content: &str) {
-    let mut file = std::fs::File::create(path).expect("create executable");
-    file.write_all(content.as_bytes())
-        .expect("write executable");
-    drop(file);
-    let mut perms = std::fs::metadata(path).expect("metadata").permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(path, perms).expect("chmod executable");
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    crate::exec_stub::write_executable(path, content, 0o755);
 }
 
 fn run_with_fake_node(node_version_output: &str, args: &[&str]) -> Output {

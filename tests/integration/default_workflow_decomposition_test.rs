@@ -17,7 +17,6 @@
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, ExitStatus};
 use std::sync::{LazyLock, Mutex};
@@ -171,14 +170,8 @@ impl Step03bRunner {
     fn new() -> Self {
         let shim_dir = TempDir::new().expect("create step-03b gh shim tempdir");
         let gh_shim = shim_dir.path().join("gh");
-        fs::write(&gh_shim, "#!/usr/bin/env bash\nexit 0\n")
-            .unwrap_or_else(|e| panic!("write {}: {e}", gh_shim.display()));
-        let mut permissions = fs::metadata(&gh_shim)
-            .unwrap_or_else(|e| panic!("stat {}: {e}", gh_shim.display()))
-            .permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(&gh_shim, permissions)
-            .unwrap_or_else(|e| panic!("chmod {}: {e}", gh_shim.display()));
+        // No write descriptor in this process, so no ETXTBSY (#3699).
+        crate::exec_stub::write_executable(&gh_shim, "#!/usr/bin/env bash\nexit 0\n", 0o755);
 
         let path = match std::env::var("PATH") {
             Ok(existing) if !existing.is_empty() => {

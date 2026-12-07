@@ -6,13 +6,17 @@ use amplihack_utils::launch_target::{
 };
 use std::{
     fs,
-    os::unix::fs::{PermissionsExt, symlink},
+    os::unix::fs::symlink,
     path::{Path, PathBuf},
 };
 
+#[path = "../../amplihack-cli/tests/support/exec_stub.rs"]
+#[allow(dead_code)]
+mod exec_stub;
+
 fn executable(path: &Path, body: &str) {
-    fs::write(path, body).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    exec_stub::write_executable(path, body, 0o755);
 }
 
 fn tree(root: &Path, complete: bool) -> PathBuf {

@@ -144,16 +144,12 @@ fn build(
     // Each stub appends "name|argv" to $CALLS and exits 0.
     for name in ["gadugi-test", "npm", "cargo", "pytest"] {
         let p = fx.stubs().join(name);
-        fs::write(
+        // No write descriptor in this process, so no ETXTBSY (#3699).
+        crate::exec_stub::write_executable(
             &p,
             format!("#!/bin/sh\nprintf '%s|%s\\n' '{name}' \"$*\" >> \"$CALLS\"\nexit 0\n"),
-        )
-        .expect("write stub");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).expect("chmod stub");
-        }
+            0o755,
+        );
     }
     git(&fx, &["init", "-q", "."]);
     for (rel, body) in base_files {

@@ -8,6 +8,13 @@ use std::sync::{Mutex, OnceLock};
 #[path = "../../../tests/support/claude_profile_isolation.rs"]
 pub(crate) mod claude_profile_isolation;
 
+/// The shared stub writer: a short-lived `sh` writes each executable, so no
+/// fork of this process can inherit a write descriptor to it and make a
+/// concurrent exec fail with `ETXTBSY` (issues #1973 and #3699).
+#[path = "../../amplihack-cli/tests/support/exec_stub.rs"]
+#[allow(dead_code)]
+pub(crate) mod exec_stub;
+
 /// Single global lock for all environment-mutating tests.
 ///
 /// Both HOME and CWD mutations must serialize through one lock to prevent

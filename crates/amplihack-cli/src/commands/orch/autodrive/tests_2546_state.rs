@@ -333,12 +333,10 @@ printf '{}'
 /// "<file mode> <folder mode> <name>" lines from the stub.
 #[cfg(unix)]
 fn run_shell_writers_2546(state: &std::path::Path, mask: libc::mode_t) -> Vec<String> {
-    use std::os::unix::fs::PermissionsExt;
     let tools = tools_2546();
     let stub_dir = tempfile::tempdir().unwrap();
     let stub = stub_dir.path().join("amplihack-stub");
-    std::fs::write(&stub, CONTEXT_STUB_2546).unwrap();
-    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o700)).unwrap();
+    crate::test_support::write_executable_with_mode(&stub, CONTEXT_STUB_2546, 0o700);
     let modes = stub_dir.path().join("modes.txt");
     run_ok_2546(
         shell_env_2546(&mut std::process::Command::new("bash"))

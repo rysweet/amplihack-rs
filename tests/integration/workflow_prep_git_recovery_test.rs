@@ -9,8 +9,6 @@
 //! restores the historical hard-fail for locked-down contexts.
 
 use serde::Deserialize;
-use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -56,13 +54,8 @@ fn step_command(recipe: &str, step_id: &str) -> String {
 }
 
 fn write_executable(path: &Path, content: &str) {
-    let mut file = std::fs::File::create(path).expect("create executable");
-    file.write_all(content.as_bytes())
-        .expect("write executable");
-    drop(file);
-    let mut perms = std::fs::metadata(path).expect("metadata").permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(path, perms).expect("chmod executable");
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    crate::exec_stub::write_executable(path, content, 0o755);
 }
 
 /// Run step-01 with a *fake* `git` on PATH, driven by the provided shell

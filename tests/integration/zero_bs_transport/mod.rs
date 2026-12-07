@@ -95,12 +95,12 @@ impl Fixture {
     }
     fn shim(&self, name: &str, body: &str) {
         let path = self.temp.path().join("bin").join(name);
-        fs::write(
+        // No write descriptor in this process, so no ETXTBSY (#3699).
+        crate::exec_stub::write_executable(
             &path,
             format!("#!/usr/bin/env bash\nset -euo pipefail\n{body}\n"),
-        )
-        .unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+            0o700,
+        );
     }
     fn large(&self) {
         let rs = format!(
