@@ -42,9 +42,27 @@ cargo llvm-cov --lib --workspace --skip fleet_probe --skip kuzu
 
 1. Create a feature branch from `main`
 2. Ensure `cargo fmt`, `cargo clippy -- -D warnings`, and tests pass
-3. All PRs must pass the **merge-criteria** skill before merge
-4. All PRs must have a **quality-audit** cycle (3+ rounds)
-5. Squash merge preferred
+3. Add a change-log entry file (see [Change-log entries](#change-log-entries))
+4. All PRs must pass the **merge-criteria** skill before merge
+5. All PRs must have a **quality-audit** cycle (3+ rounds)
+6. Squash merge preferred
+
+## Change-log entries
+
+Each pull request adds its change-log entry as a file of its own,
+`changelog.d/<issue>-<a few words>.md`, for example
+`changelog.d/3700-changelog-entry-files.md`. It does not edit
+`CHANGELOG.md`. Two pull requests that each add their own file change no line
+in common, so one merging does not make the other conflict.
+
+The file starts with a `### <title>` heading. `#### Added`, `#### Changed` or
+`#### Fixed` headings may group its points, and it links the issue it fixes.
+
+The `release` job runs `scripts/release-changelog.sh X <date>` on the commit it
+tags as `vX`. The script writes the entry files added since the previous
+release tag, in file-name order, into one `## [X] - <date>` section of
+`CHANGELOG.md` and removes them, in that commit only. `main` keeps the entry
+files.
 
 ## Code standards
 
