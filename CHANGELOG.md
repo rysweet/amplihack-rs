@@ -18,6 +18,30 @@ Unreleased changes appear at the top under `[Unreleased]`.
   reports an entry as read once any `guidance_injected` record names it.
   ([#3679](https://github.com/rysweet/amplihack-rs/issues/3679))
 
+## [Unreleased] The helper executable test reads the recorded mode
+
+### Fixed
+
+- `helpers_are_portable_executables` accepts a helper recorded as `100755`
+  in the git index, or executable by its owner on disk when git has no
+  entry for it. The test no longer reads group or other bits. A checkout
+  made under umask 027 or 077 no longer fails the pre-push hook. When a
+  directory holds a `.git` entry and `git ls-files` fails, the check fails
+  with git's output instead of reading the disk. Four behaviour tests
+  cover a clone made under a restrictive umask, a helper recorded as
+  `100644`, a file outside any repository and a repository git cannot
+  read.
+  ([#3687](https://github.com/rysweet/amplihack-rs/issues/3687))
+
+## [Unreleased] Goal-loop pre-decision test keyed to the decide step
+
+### Fixed
+
+- The goal-loop test for a turn that fails before its agent decides now
+  fails the stand-in agent only as turn 1's decide step, so other agent
+  calls no longer change its outcome.
+  ([#3683](https://github.com/rysweet/amplihack-rs/issues/3683))
+
 ## [Unreleased] The merge step checks the squash text against a list of private terms
 
 ### Added
@@ -33,6 +57,17 @@ Unreleased changes appear at the top under `[Unreleased]`.
   `refused`, naming the variable and not the path. Nothing is merged in either
   case. Unset or empty, the step is unchanged.
   ([#3678](https://github.com/rysweet/amplihack-rs/issues/3678))
+
+## [Unreleased] Work root errors name the cause
+
+### Fixed
+
+- When `amplihack recipe run` fails, its `Error:` line now prints the
+  whole cause chain, not only the outermost message. A work root that
+  cannot be opened or inspected therefore shows the operating-system
+  cause, such as `Not a directory (os error 20)`, and any other failure
+  of the command shows its causes in the same way.
+  ([#3257](https://github.com/rysweet/amplihack-rs/issues/3257))
 
 ## [Unreleased] The invisible character scan runs on pull_request
 
