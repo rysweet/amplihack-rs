@@ -412,8 +412,9 @@ not a regular file, has no text, or has a name git quotes even with
 not moved either: it stays in `changelog.d/`, one line names it, and the other
 entries are moved. No later release moves it, because that release counts it
 as released, so its text goes into `CHANGELOG.md` by hand or under a new entry
-name. Each of these lines starts with `::warning::`, so it appears on the
-summary of the release run, which passes. The same test file checks the
+name. Each of these lines, and the line for a release with no entry to move,
+starts with `::warning::`, so it appears on the summary of the release run,
+which passes. The same test file checks the
 repository's own entry files on every pull request. Guarded by
 `crates/amplihack-cli/tests/issue_3700_release_changelog.rs`.
 

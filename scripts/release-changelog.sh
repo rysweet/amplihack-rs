@@ -18,8 +18,9 @@
 # quotes (one with a double quote, a backslash or a control character) is not
 # moved: it stays in changelog.d/, one line names it, and the other entries
 # are moved. The content of an entry never stops a release.
-# Each of these lines is a GitHub Actions warning, so it is shown on the
-# summary of a release run that passes.
+# Each of these lines, and the line for a release with no entry to move, is
+# a GitHub Actions warning, so it is shown on the summary of a release run
+# that passes.
 # Exit: 0 moved, nothing to move, or no previous release to compare with
 # (nothing written); 1 failed; 2 usage (nothing written).
 set -eu
@@ -98,7 +99,7 @@ while IFS= read -r line; do
     printf '%s\n' "$f" >>"$TMP/moved"
 done <"$TMP/entries"
 if [ ! -s "$TMP/moved" ]; then
-    echo "no change-log entry to move since $PREV; CHANGELOG.md unchanged"
+    warn "no change-log entry to move since $PREV; CHANGELOG.md unchanged"
     exit 0
 fi
 awk -v head="## [$X] - $D" -v section="$TMP/section" '

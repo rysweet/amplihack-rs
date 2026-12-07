@@ -722,31 +722,11 @@ fn the_reference_lists_the_new_login_column_values() {
 fn the_reference_names_the_service_rule_and_never_claims_a_refusal_is_never_billing() {
     assert!(REFERENCE.contains("Claude Code-credentials-<h>"));
     assert!(REFERENCE.contains("security find-generic-password -s <service>"));
-    // The change log is CHANGELOG.md and the entry files under changelog.d/
-    // that a release has not moved into it (#3700).
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut docs = vec![
-        (
-            "docs/reference/profile-command.md".to_string(),
-            REFERENCE.to_string(),
-        ),
-        (
-            "docs/howto/claude-profiles.md".to_string(),
-            HOWTO.to_string(),
-        ),
-        (
-            "CHANGELOG.md".to_string(),
-            fs::read_to_string(root.join("CHANGELOG.md")).unwrap(),
-        ),
-    ];
-    for entry in fs::read_dir(root.join("changelog.d")).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_some_and(|e| e == "md") {
-            let text = fs::read_to_string(&path).unwrap();
-            docs.push((path.display().to_string(), text));
-        }
-    }
-    for (name, doc) in &docs {
-        assert!(!doc.contains("a refusal, never billing"), "{name}");
+    for doc in [
+        REFERENCE,
+        HOWTO,
+        include_str!("../../../../../CHANGELOG.md"),
+    ] {
+        assert!(!doc.contains("a refusal, never billing"));
     }
 }

@@ -164,6 +164,7 @@ fn no_entry_files_changes_nothing() {
 
     let out = repo.release(&["0.1.1", "2026-12-07"]);
     assert_success(&out);
+    assert_warning(&out, "no change-log entry to move since v0.1.0");
 
     assert_eq!(repo.read("CHANGELOG.md"), CHANGELOG);
     assert_eq!(repo.git(&["status", "--porcelain"]), "");
