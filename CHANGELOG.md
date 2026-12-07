@@ -28,6 +28,34 @@ Unreleased changes appear at the top under `[Unreleased]`.
 - When the gate can read no more, its early stay treats a target whose
   reading is no longer recent as not eligible, as the acceptance does.
 
+## [Unreleased] Profile switch warns only when the running rotator ignores the switch hold
+
+### Changed
+
+- `rotate watch` writes `rotator.json` in its state folder when it starts.
+  The record names its pid, its amplihack version and the capability
+  `switch_hold`.
+- `profile switch` warns about the hold only when a running rotator has no
+  such record, or its record names another pid or lacks `switch_hold`. It
+  no longer warns because the rotator runs from another binary path, which
+  happened after every install. The warning now reads `has not recorded
+  that it honours the switch hold and may swap away; restart it: ...`.
+- Rotators from releases without the record still get the warning.
+  ([#3677](https://github.com/rysweet/amplihack-rs/issues/3677))
+
+## [Unreleased] Nested Claude launches and guidance drops
+
+### Fixed
+
+- An agent launch made from inside a recipe step that has a hooked launch
+  writes no `guidance_step_unhooked` and no `guidance_dropped` record. The
+  launch is nested when it is judged unhooked and its inherited
+  `AMPLIHACK_GUIDANCE_STEP_ID` has a `guidance_step_hooked` record in the
+  run's guidance log. It passes that step id on to its own child. A real
+  interactive step with no hook still records its drop, and `recipe guide`
+  reports an entry as read once any `guidance_injected` record names it.
+  ([#3679](https://github.com/rysweet/amplihack-rs/issues/3679))
+
 ## [Unreleased] A due login swap is not lost when the target reread is unreadable
 
 ### Fixed

@@ -287,6 +287,18 @@ fn helper(armed: bool) {
             .is_some_and(|v| v["pid"].as_i64() == Some(i64::from(pid)))
             && f.ledger().is_some_and(|l| !l["last_cycle"].is_null())
     });
+    // Issue #3677: the watch records that it honours the switch hold. It is
+    // written before gate.json, so the wait above covers it.
+    let record: serde_json::Value =
+        serde_json::from_slice(&fs::read(f.rotate_dir().join("rotator.json")).unwrap())
+            .expect("rotator.json parses");
+    assert_eq!(record["pid"].as_i64(), Some(i64::from(pid)), "{record}");
+    assert!(
+        record["capabilities"]
+            .as_array()
+            .is_some_and(|c| c.iter().any(|v| v == "switch_hold")),
+        "{record}"
+    );
     let mut out = std::io::stdout().lock();
     writeln!(out, "WATCHER {pid}").unwrap();
     writeln!(out, "PIDFILE {}", pid_file.display()).unwrap();

@@ -54,7 +54,7 @@ pub const DOCUMENTED: [&str; 13] = [
     REFRESHING,
     HOME_JSON_UNREADABLE,
     NO_STORED_LOGIN_HINT,
-    super::FOREIGN_IGNORES_HOLD,
+    super::HOLD_NOT_RECORDED,
     super::swap_expect::ACCOUNT_MISMATCH,
     super::swap_expect::NOT_RELABELLED,
 ];
