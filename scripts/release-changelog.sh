@@ -1,7 +1,7 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Move the change-log entries a release adds into CHANGELOG.md (issue #3700).
 # Usage, from the repository root of a checkout of the released commit, with
-# its history and tags: scripts/release-changelog.sh MAJOR.MINOR.PATCH YYYY-MM-DD
+# its history and tags: bash scripts/release-changelog.sh MAJOR.MINOR.PATCH YYYY-MM-DD
 #
 # A change-log entry is a file changelog.d/*.md, one per pull request, so two
 # open pull requests never change the same lines. The release job runs this
@@ -14,10 +14,10 @@
 # nothing is written. Without a vM.N.P tag below vX, or without a merge base
 # of HEAD and that tag, the script cannot tell which entries are new: it moves
 # none, says why in one line and exits 0, so the release still stamps and tags.
-# A new entry that is not a regular file, has no text, or has a name git
-# quotes (one with a double quote, a backslash or a control character) is not
-# moved: it stays in changelog.d/, one line names it, and the other entries
-# are moved. The content of an entry never stops a release.
+# Entry names are read NUL-separated and taken literally, so an entry is moved
+# whatever bytes its name holds. A new entry that is not a regular file or has
+# no text is not moved: it stays in changelog.d/, one line names it, and the
+# other entries are moved. The content of an entry never stops a release.
 # Each of these lines, and the line for a release with no entry to move, is
 # a GitHub Actions warning, so it is shown on the summary of a release run
 # that passes.
@@ -44,10 +44,8 @@ skip() {
 [ -f CHANGELOG.md ] || fail "run from the repository root: there is no CHANGELOG.md"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
-# With core.quotePath on, git prints a name holding a byte above 0x7f in
-# quotes, so it would not match changelog.d/*.md below. Off, git still quotes
-# a name holding a double quote, a backslash or a control character.
-git -c core.quotePath=false ls-tree HEAD -- changelog.d/ >"$TMP/entries" ||
+# Each record is "MODE TYPE OBJECT<TAB>NAME<NUL>", the name unquoted.
+git ls-tree -z HEAD -- changelog.d/ >"$TMP/entries" ||
     fail "cannot list changelog.d/ at HEAD"
 TAGS=$(git tag --list 'v[0-9]*') || skip "cannot list the release tags"
 # The previous release is the newest vM.N.P tag below vX, in numeric order.
@@ -61,44 +59,35 @@ PREV=$(printf '%s\n' "$TAGS" | awk -v x="$X" '
 [ -n "$PREV" ] || skip "no vM.N.P tag below v$X to tell which entries are new"
 BASE=$(git merge-base HEAD "$PREV") ||
     skip "no merge base of HEAD and $PREV; the checkout needs the full history and the tags"
-RELEASED=$(git -c core.quotePath=false ls-tree --name-only "$BASE" -- changelog.d/) ||
-    fail "cannot list changelog.d/ at $BASE"
-: >"$TMP/moved"
 : >"$TMP/section"
-TAB=$(printf '\t')
-# Each line is "MODE TYPE OBJECT<TAB>NAME".
-while IFS= read -r line; do
+moved=()
+TAB=$'\t'
+while IFS= read -r -d '' line; do
     f=${line#*"$TAB"}
-    if printf '%s\n' "$RELEASED" | grep -Fqx -- "$f"; then continue; fi
-    case $f in
-        changelog.d/*.md) ;;
-        '"changelog.d/'*'.md"')
-            warn "$f is not moved: git quotes its name"
-            continue
-            ;;
-        *) continue ;;
-    esac
+    case $f in changelog.d/*.md) ;; *) continue ;; esac
+    # An entry present at the merge base was in the previous release.
+    if git cat-file -e "$BASE:$f" 2>/dev/null; then continue; fi
+    # The name as one line of shell-quoted text: a control character in it
+    # cannot start another line of the job log.
+    printf -v shown '%q' "$f"
     meta=${line%%"$TAB"*}
-    mode=${meta%% *}
-    type=${meta#* }
-    type=${type%% *}
-    object=${meta##* }
+    read -r mode type object <<<"$meta"
     if [ "$type" != blob ] || { [ "$mode" != 100644 ] && [ "$mode" != 100755 ]; }; then
-        warn "$f is not moved: it is not a regular file"
+        warn "$shown is not moved: it is not a regular file"
         continue
     fi
-    git cat-file blob "$object" >"$TMP/blob" || fail "cannot read $f at HEAD"
+    git cat-file blob "$object" >"$TMP/blob" || fail "cannot read $shown at HEAD"
     # The entry's text, without leading or trailing blank lines.
     awk 'NF { while (blank > 0) { print ""; blank-- } started = 1; print; next }
         started { blank++ }' "$TMP/blob" >"$TMP/entry"
     if [ ! -s "$TMP/entry" ]; then
-        warn "$f is not moved: it has no text"
+        warn "$shown is not moved: it has no text"
         continue
     fi
     { echo; cat "$TMP/entry"; } >>"$TMP/section"
-    printf '%s\n' "$f" >>"$TMP/moved"
+    moved+=("$f")
 done <"$TMP/entries"
-if [ ! -s "$TMP/moved" ]; then
+if [ "${#moved[@]}" -eq 0 ]; then
     warn "no change-log entry to move since $PREV; CHANGELOG.md unchanged"
     exit 0
 fi
@@ -111,5 +100,5 @@ awk -v head="## [$X] - $D" -v section="$TMP/section" '
 cat "$TMP/CHANGELOG.md" >CHANGELOG.md
 git add -- CHANGELOG.md
 # Literal: a name holding * ? or [ is not a pattern for other entries.
-while IFS= read -r f; do git --literal-pathspecs rm -q -- "$f"; done <"$TMP/moved"
-echo "change-log entries moved into $X: $(wc -l <"$TMP/moved" | tr -d ' ') (previous release: $PREV)"
+git --literal-pathspecs rm -q -- "${moved[@]}"
+echo "change-log entries moved into $X: ${#moved[@]} (previous release: $PREV)"

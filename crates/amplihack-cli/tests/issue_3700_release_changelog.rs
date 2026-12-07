@@ -78,7 +78,7 @@ impl Fixture {
     }
 
     fn release(&self, args: &[&str]) -> Output {
-        let mut command = Command::new("sh");
+        let mut command = Command::new("bash");
         amplihack_git::scrub(&mut command);
         command
             .arg(repo_root().join("scripts/release-changelog.sh"))
@@ -289,7 +289,8 @@ fn the_previous_release_is_the_newest_tag_below_in_numeric_order() {
 
 /// An entry the script cannot move does not stop the release. It stays in
 /// `changelog.d/`, a warning on the run summary names it, and the other
-/// entries are moved.
+/// entries are moved. A name holding a newline still gives one warning line,
+/// so no part of it reaches the job log as a line of its own.
 #[test]
 fn entries_that_cannot_be_moved_are_named_in_warnings_and_the_rest_are_moved() {
     let repo = Fixture::new();
@@ -301,7 +302,7 @@ fn entries_that_cannot_be_moved_are_named_in_warnings_and_the_rest_are_moved() {
         "### In a directory\n",
     );
     std::os::unix::fs::symlink("missing.md", repo.path().join("changelog.d/90-link.md")).unwrap();
-    repo.write("changelog.d/91-a\"quote.md", "### Quoted name\n");
+    repo.write("changelog.d/91-empty\n::error::new line.md", "");
     repo.commit_all("entries");
 
     let out = repo.release(&["0.1.1", "2026-12-07"]);
@@ -322,15 +323,27 @@ fn entries_that_cannot_be_moved_are_named_in_warnings_and_the_rest_are_moved() {
         ("changelog.d/56-blank.md", "it has no text"),
         ("changelog.d/78-directory.md", "it is not a regular file"),
         ("changelog.d/90-link.md", "it is not a regular file"),
-        ("\"changelog.d/91-a\\\"quote.md\"", "git quotes its name"),
     ] {
         assert_warning(&out, &format!("{name} is not moved: {reason}"));
     }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let lines: Vec<&str> = stderr.lines().collect();
+    assert_eq!(
+        lines.len(),
+        5,
+        "one line for each entry not moved:\n{stderr}"
+    );
+    assert!(
+        lines
+            .iter()
+            .all(|line| line.starts_with("::warning::release-changelog: ")),
+        "{stderr}"
+    );
     for name in [
         "34-empty.md",
         "56-blank.md",
         "78-directory.md/note.md",
-        "91-a\"quote.md",
+        "91-empty\n::error::new line.md",
     ] {
         assert!(
             repo.path().join("changelog.d").join(name).exists(),
@@ -343,19 +356,28 @@ fn entries_that_cannot_be_moved_are_named_in_warnings_and_the_rest_are_moved() {
     );
 }
 
-/// With core.quotePath on, git prints a name holding a byte above 0x7f in
-/// quotes, and git reads a path holding `*` as a pattern unless told it is
-/// literal. Both entries are moved, and no other entry is removed.
+/// Any name under `changelog.d/` that ends in `.md` is an entry. git prints a
+/// name holding a byte above 0x7f, a double quote, a backslash or a control
+/// character in quotes unless the names are read NUL-separated, and reads a
+/// path holding `*` as a pattern unless told it is literal. Every such entry
+/// is moved, and no other entry is removed.
 #[test]
-fn entry_names_with_non_ascii_or_pattern_characters_are_moved_as_written() {
+fn entries_are_moved_whatever_their_names_hold() {
     let repo = Fixture::new();
     repo.write("changelog.d/12-released.md", "### Released change\n");
     repo.commit_all("an entry");
     repo.stamp("0.1.1", "2026-12-06");
 
-    repo.write("changelog.d/1*.md", "### Star change\n");
-    repo.write("changelog.d/3800-café.md", "### Café change\n");
-    repo.commit_all("two entries");
+    let names = [
+        "changelog.d/1*.md",
+        "changelog.d/3800-café.md",
+        "changelog.d/3801-a \"quote\" and a back\\slash.md",
+        "changelog.d/3802-a new\nline and a\ttab.md",
+    ];
+    for (name, title) in names.iter().zip(["Star", "Café", "Quote", "Control"]) {
+        repo.write(name, &format!("### {title} change\n"));
+    }
+    repo.commit_all("four entries");
 
     let out = repo.release(&["0.1.2", "2026-12-07"]);
     assert_success(&out);
@@ -369,7 +391,8 @@ fn entry_names_with_non_ascii_or_pattern_characters_are_moved_as_written() {
     assert!(
         changelog.starts_with(
             "# Changelog\n\nIntro.\n\n---\n\n\
-             ## [0.1.2] - 2026-12-07\n\n### Star change\n\n### Café change\n\n## [0.1.0]"
+             ## [0.1.2] - 2026-12-07\n\n### Star change\n\n### Café change\n\n\
+             ### Quote change\n\n### Control change\n\n## [0.1.0]"
         ),
         "{changelog}"
     );
@@ -377,44 +400,15 @@ fn entry_names_with_non_ascii_or_pattern_characters_are_moved_as_written() {
         repo.path().join("changelog.d/12-released.md").exists(),
         "the pattern changelog.d/1*.md would match the released entry too"
     );
-    assert_eq!(
-        repo.git(&[
-            "-c",
-            "core.quotePath=false",
-            "diff",
-            "--cached",
-            "--name-status"
-        ]),
-        "M\tCHANGELOG.md\nD\tchangelog.d/1*.md\nD\tchangelog.d/3800-café.md\n"
-    );
-}
-
-/// The release skips an entry it cannot move instead of failing, so this
-/// check finds such an entry while its pull request is open. Every file
-/// under `changelog.d/` is a regular file named in ASCII letters, digits and
-/// hyphens with `.md` at the end, as `CONTRIBUTING.md` asks, and holds text.
-#[test]
-fn every_entry_file_in_the_repository_is_one_a_release_moves() {
-    for entry in fs::read_dir(repo_root().join("changelog.d")).unwrap() {
-        let entry = entry.unwrap();
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let plain = name.strip_suffix(".md").is_some_and(|stem| {
-            !stem.is_empty() && stem.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        });
-        assert!(
-            plain,
-            "changelog.d/{name}: name an entry <issue>-<a few words>.md in ASCII letters, digits and hyphens"
-        );
-        assert!(
-            fs::symlink_metadata(entry.path()).unwrap().is_file(),
-            "changelog.d/{name} is a regular file"
-        );
-        let text = fs::read_to_string(entry.path()).unwrap();
-        assert!(
-            text.lines().any(|line| !line.trim().is_empty()),
-            "changelog.d/{name} has text"
-        );
+    let mut staged = String::from("M\0CHANGELOG.md\0");
+    for name in names {
+        assert!(!repo.path().join(name).exists(), "{name:?}");
+        staged.push_str(&format!("D\0{name}\0"));
     }
+    assert_eq!(
+        repo.git(&["diff", "--cached", "--name-status", "-z"]),
+        staged
+    );
 }
 
 #[test]

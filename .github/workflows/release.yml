@@ -716,18 +716,19 @@ jobs:
           # into one section of CHANGELOG.md, and stage that (#3700). Only the
           # stamp commit changes: main keeps its entry files, so the script
           # leaves alone the entries the previous release already moved.
-          sh scripts/release-changelog.sh "${VERSION}" "$(date -u +%Y-%m-%d)"
+          bash scripts/release-changelog.sh "${VERSION}" "$(date -u +%Y-%m-%d)"
 
           # Stage by name: the downloaded artifacts/ and the collected
           # release-assets/ are in the working tree too.
           git add Cargo.toml Cargo.lock
           if [ -f package.json ]; then git add package.json; fi
-          # core.quotePath off: a moved entry whose name has a byte above
-          # 0x7f is listed as changelog.d/..., not in quotes.
-          STAGED=$(git -c core.quotePath=false diff --cached --name-only)
+          # changelog.d/ is left out of the listing: the script removes only
+          # the entries it moved, and git would print a name holding a quote,
+          # a backslash or a control character in quotes.
+          STAGED=$(git diff --cached --name-only -- . ':(exclude)changelog.d')
           while IFS= read -r path; do
             case "${path}" in
-              "" | Cargo.toml | Cargo.lock | package.json | CHANGELOG.md | changelog.d/*) ;;
+              "" | Cargo.toml | Cargo.lock | package.json | CHANGELOG.md) ;;
               *)
                 echo "::error::unexpected staged file ${path}; only the three manifests and the change log may be committed"
                 exit 1
