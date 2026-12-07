@@ -5,6 +5,10 @@ use amplihack_launcher::prompt_delivery::build_tool_command_with_prompt_delivery
 use amplihack_utils::prompt_delivery::{DeliveryMode, FILE_REFERENCE_PREFIX, PromptDelivery};
 use std::path::Path;
 
+#[path = "../../amplihack-cli/tests/support/exec_stub.rs"]
+#[allow(dead_code)]
+mod exec_stub;
+
 fn build(
     args: &[&str],
     prompt: &str,

@@ -4,7 +4,7 @@
 #![cfg(target_os = "linux")]
 
 use crate::support::amplihack_bin::amplihack_bin;
-use crate::support::exec_stub::write_executable;
+use crate::support::exec_stub::{copy_executable, write_executable};
 use crate::support::fifo_release;
 use crate::support::recipe_guide::{GuideFixture, private_dir, private_file, show};
 use serde_json::Value;
@@ -682,9 +682,10 @@ fn a_binary_inside_a_source_checkout_starts_on_the_home_release() {
     let bin = checkout.join("target/debug/amplihack");
     private_dir(bin.parent().unwrap());
     // A hard link keeps the path the process starts from inside the checkout.
-    fs::hard_link(amplihack_bin(), &bin)
-        .or_else(|_| fs::copy(amplihack_bin(), &bin).map(drop))
-        .unwrap();
+    if fs::hard_link(amplihack_bin(), &bin).is_err() {
+        // A child copies it, so this process holds no write descriptor on the binary it runs.
+        copy_executable(&amplihack_bin(), &bin);
+    }
 
     let output = t.command_at(&bin, "which-bundle", false).output().unwrap();
     assert!(output.status.success(), "{}", show(&output));

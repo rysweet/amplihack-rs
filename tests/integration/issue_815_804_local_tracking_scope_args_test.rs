@@ -26,14 +26,6 @@ fn helper_path(name: &str) -> PathBuf {
     workspace_root().join("amplifier-bundle/tools").join(name)
 }
 
-fn make_executable(path: &Path) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod");
-    }
-}
-
 fn git(repo: &Path, args: &[&str]) {
     let status = amplihack_git::command()
         .args(args)
@@ -74,15 +66,15 @@ fn setup_repo(tmp: &Path) -> PathBuf {
 /// `[arg]` per line) and then fails closed with `no_scoped_pr`.
 fn recorder_scope_helper(tmp: &Path, log: &Path) -> PathBuf {
     let stub = tmp.join("scope-recorder.sh");
-    fs::write(
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    crate::exec_stub::write_executable(
         &stub,
         format!(
             "#!/usr/bin/env bash\nfor a in \"$@\"; do printf '[%s]\\n' \"$a\" >> {log:?}; done\nprintf '{{\"ok\":false,\"reason\":\"no_scoped_pr\"}}\\n'\nexit 1\n",
             log = log.display().to_string()
         ),
-    )
-    .expect("write stub");
-    make_executable(&stub);
+        0o755,
+    );
     stub
 }
 
@@ -90,8 +82,7 @@ fn recorder_scope_helper(tmp: &Path, log: &Path) -> PathBuf {
 fn stub_gh(bin_dir: &Path) {
     fs::create_dir_all(bin_dir).expect("create bin dir");
     let gh = bin_dir.join("gh");
-    fs::write(&gh, "#!/usr/bin/env bash\nexit 0\n").expect("write gh");
-    make_executable(&gh);
+    crate::exec_stub::write_executable(&gh, "#!/usr/bin/env bash\nexit 0\n", 0o755);
 }
 
 /// Returns the argument value immediately following `--<flag>` in the recorded

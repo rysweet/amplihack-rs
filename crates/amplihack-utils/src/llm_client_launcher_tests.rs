@@ -3,7 +3,6 @@
 //! The stubs are named by absolute path, which exercises the same file-name
 //! rule as a bare name on `PATH` without mutating the process environment.
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use super::run_launcher;
@@ -11,12 +10,12 @@ use super::run_launcher;
 /// A stub that prints each argument on its own line.
 fn stub(dir: &Path, name: &str) -> String {
     let path = dir.join(name);
-    std::fs::write(
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    crate::test_support::exec_stub::write_executable(
         &path,
         "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        0o755,
+    );
     path.to_str().unwrap().to_string()
 }
 

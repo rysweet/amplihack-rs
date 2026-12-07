@@ -978,10 +978,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     fn write_fake(dir: &std::path::Path, name: &str, script: &str) -> PathBuf {
         let path = dir.join(name);
-        std::fs::write(&path, script).unwrap();
-        let mut perms = std::fs::metadata(&path).unwrap().permissions();
-        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
-        std::fs::set_permissions(&path, perms).unwrap();
+        crate::test_support::write_executable(&path, script);
         path
     }
 

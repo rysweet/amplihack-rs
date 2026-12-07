@@ -32,16 +32,16 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().expect("tempdir");
         let bin = dir.path().join("bin");
         fs::create_dir_all(&bin).expect("create bin");
         fs::create_dir_all(dir.path().join("home")).expect("create home");
         fs::create_dir_all(dir.path().join("work").join(".git")).expect("create work");
         // A docker that is running, already has the image, and records the
-        // arguments of `docker run`, one per line.
-        fs::write(
-            bin.join("docker"),
+        // arguments of `docker run`, one per line. No write descriptor in
+        // this process, so no ETXTBSY (#3699).
+        crate::exec_stub::write_executable(
+            &bin.join("docker"),
             format!(
                 "#!/bin/sh\n\
                  case \"$1\" in\n\
@@ -52,10 +52,8 @@ impl Fixture {
                  exit 0\n",
                 Self::docker_log_in(dir.path()).display()
             ),
-        )
-        .expect("write docker stub");
-        fs::set_permissions(bin.join("docker"), fs::Permissions::from_mode(0o755))
-            .expect("chmod docker stub");
+            0o755,
+        );
         Self { dir }
     }
 

@@ -17,8 +17,6 @@
 //! values: delays are checked against their bounds only.
 
 use std::fs;
-use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -110,12 +108,8 @@ fn code_only(text: &str) -> String {
 }
 
 fn write_executable(path: &Path, content: &str) {
-    let mut file = fs::File::create(path).expect("create shim");
-    file.write_all(content.as_bytes()).expect("write shim");
-    drop(file);
-    let mut perms = fs::metadata(path).expect("shim metadata").permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(path, perms).expect("chmod shim");
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    crate::exec_stub::write_executable(path, content, 0o755);
 }
 
 // ---------------------------------------------------------------------------

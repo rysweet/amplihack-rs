@@ -52,12 +52,8 @@ impl Unit {
         let bin = repo.root.path().join("bin");
         fs::create_dir_all(&bin).unwrap();
         let gh = bin.join("gh");
-        fs::write(&gh, FAKE_GH_VIEW).unwrap();
-        fs::set_permissions(
-            &gh,
-            <fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755),
-        )
-        .unwrap();
+        // No write descriptor in this process, so no ETXTBSY (#3699).
+        crate::exec_stub::write_executable(&gh, FAKE_GH_VIEW, 0o755);
         let log = repo.root.path().join("gh.log");
         Unit { repo, bin, log }
     }

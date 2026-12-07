@@ -1,6 +1,5 @@
 //! Real Git targets and unmodified canonical commands through the native runner.
 use super::*;
-use std::os::unix::fs::PermissionsExt;
 
 pub struct CheckpointRun {
     pub code: i32,
@@ -85,11 +84,19 @@ impl NativeFixture {
         } else {
             "1"
         };
-        fs::write(&hook, format!(
-            "#!/bin/sh\nprintf '%s' \"${{PRE_COMMIT_ALLOW_NO_CONFIG-unset}}\" > \"$(git rev-parse --absolute-git-dir)/hook-ran\"\n[ \"${{PRE_COMMIT_ALLOW_NO_CONFIG-unset}}\" = '{expected}' ] || exit 41\n{}\n",
-            if variant == "hook-failure" { "echo NATIVE_CHECKPOINT_HOOK_REJECTED >&2; exit 37" } else { "exit 0" }
-        )).unwrap();
-        fs::set_permissions(&hook, fs::Permissions::from_mode(0o700)).unwrap();
+        // No write descriptor in this process, so no ETXTBSY (#3699).
+        crate::exec_stub::write_executable(
+            &hook,
+            format!(
+                "#!/bin/sh\nprintf '%s' \"${{PRE_COMMIT_ALLOW_NO_CONFIG-unset}}\" > \"$(git rev-parse --absolute-git-dir)/hook-ran\"\n[ \"${{PRE_COMMIT_ALLOW_NO_CONFIG-unset}}\" = '{expected}' ] || exit 41\n{}\n",
+                if variant == "hook-failure" {
+                    "echo NATIVE_CHECKPOINT_HOOK_REJECTED >&2; exit 37"
+                } else {
+                    "exit 0"
+                }
+            ),
+            0o700,
+        );
         let selected = step("workflow-tdd", "checkpoint-after-implementation");
         let fixture = json!({"name":"ordinary-target-native-checkpoint", "version":"1.0.0",
             "context":{"repo_path":target,"worktree_setup":{"worktree_path":target},"resume_checkpoint":""},

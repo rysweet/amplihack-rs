@@ -11,9 +11,12 @@
 use super::*;
 use std::fs;
 use std::io::Write as _;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
+
+#[path = "../../../amplihack-cli/tests/support/exec_stub.rs"]
+#[allow(dead_code)]
+mod exec_stub;
 
 const MARKER: &str = "ISSUE-1570-REMOTE-PROMPT-MARKER";
 const KEY: &str = "sk-ant-issue-1570-test-key";
@@ -166,10 +169,8 @@ fn tmux_script_removes_file_inside_session_and_on_launch_failure() {
 // ---- Executing the generated scripts locally ----
 
 fn write_executable(path: &Path, body: &str) {
-    let mut file = fs::File::create(path).unwrap();
-    file.write_all(body.as_bytes()).unwrap();
-    drop(file);
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    exec_stub::write_executable(path, body, 0o755);
 }
 
 const AMPLIHACK_STUB: &str = r#"#!/bin/sh

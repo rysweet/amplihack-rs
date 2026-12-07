@@ -225,19 +225,27 @@ fn git_fetches_exactly_the_tag_from_the_fixed_url() {
         http,
     };
 
-    // The fake makes no tree, so the result doesn't matter: its argv does.
-    let _ = fetcher.fetch(&version(), &temp.path().join("dest"), LONG);
+    // The fake makes no tree, so the fetch fails and its argv is what is
+    // checked. The result is printed with each failure, so a fake that did
+    // not run shows why.
+    let result = fetcher.fetch(&version(), &temp.path().join("dest"), LONG);
 
     let argv = log(temp.path(), "argv.log");
     let fetch = argv
         .lines()
         .find(|line| line.contains(" fetch ") || line.starts_with("fetch "))
-        .unwrap_or_else(|| panic!("no `git fetch` was run:\n{argv}"));
-    assert!(fetch.contains("--depth 1"), "{fetch}");
+        .unwrap_or_else(|| panic!("no `git fetch` was run:\n{argv}\nfetch result: {result:?}"));
+    assert!(
+        fetch.contains("--depth 1"),
+        "{fetch}\nfetch result: {result:?}"
+    );
     let tag = "refs/tags/v1.2.99";
-    assert!(fetch.contains(tag), "{fetch}");
+    assert!(fetch.contains(tag), "{fetch}\nfetch result: {result:?}");
     // SEC-7: `--` comes before the positional URL and refspec.
-    assert!(fetch.contains(&format!("-- {REPO_URL} {tag}")), "{fetch}");
+    assert!(
+        fetch.contains(&format!("-- {REPO_URL} {tag}")),
+        "{fetch}\nfetch result: {result:?}"
+    );
 }
 
 #[test]
@@ -250,19 +258,25 @@ fn git_never_clones_or_touches_a_branch_or_a_remote() {
         http,
     };
 
-    let _ = fetcher.fetch(&version(), &temp.path().join("dest"), LONG);
+    let result = fetcher.fetch(&version(), &temp.path().join("dest"), LONG);
 
     let argv = log(temp.path(), "argv.log");
-    assert!(!argv.is_empty(), "git was not run");
+    assert!(
+        !argv.is_empty(),
+        "git was not run\nfetch result: {result:?}"
+    );
     for forbidden in ["clone", "refs/heads", "remote add", "origin"] {
-        assert!(!argv.contains(forbidden), "{forbidden:?} in:\n{argv}");
+        assert!(
+            !argv.contains(forbidden),
+            "{forbidden:?} in:\n{argv}\nfetch result: {result:?}"
+        );
     }
     // A word, because `maintenance.auto=false` is a setting, not a branch.
     assert!(
         !argv
             .split_whitespace()
             .any(|word| word == "main" || word.ends_with("/main")),
-        "a branch named main in:\n{argv}"
+        "a branch named main in:\n{argv}\nfetch result: {result:?}"
     );
 }
 
@@ -277,17 +291,23 @@ fn every_git_call_turns_off_hooks_fsmonitor_and_credential_helpers() {
         http,
     };
 
-    let _ = fetcher.fetch(&version(), &temp.path().join("dest"), LONG);
+    let result = fetcher.fetch(&version(), &temp.path().join("dest"), LONG);
 
     let argv = log(temp.path(), "argv.log");
-    assert!(!argv.is_empty(), "git was not run");
+    assert!(
+        !argv.is_empty(),
+        "git was not run\nfetch result: {result:?}"
+    );
     for line in argv.lines() {
         for setting in [
             "-c core.hooksPath=/dev/null",
             "-c core.fsmonitor=false",
             "-c credential.helper=",
         ] {
-            assert!(line.contains(setting), "{setting:?} missing from: {line}");
+            assert!(
+                line.contains(setting),
+                "{setting:?} missing from: {line}\nfetch result: {result:?}"
+            );
         }
     }
 }
@@ -324,25 +344,28 @@ fn inherited_git_location_variables_do_not_reach_git() {
     let vars: Vec<(&str, Option<&std::ffi::OsStr>)> =
         SCRUBBED.iter().map(|name| (*name, Some(hostile))).collect();
 
-    crate::test_support::with_env(&vars, || {
+    let result = crate::test_support::with_env(&vars, || {
         let (_, http) = refused_http();
         let fetcher = ReleaseTagFetcher {
             git: Some(git),
             http,
         };
-        let _ = fetcher.fetch(&version(), &temp.path().join("dest"), LONG);
+        fetcher.fetch(&version(), &temp.path().join("dest"), LONG)
     });
 
     let env = log(temp.path(), "env.log");
-    assert!(!env.is_empty(), "git was not run");
+    assert!(!env.is_empty(), "git was not run\nfetch result: {result:?}");
     for name in SCRUBBED {
         assert!(
             !env.lines()
                 .any(|line| line.starts_with(&format!("{name}="))),
-            "{name} reached git"
+            "{name} reached git\nfetch result: {result:?}"
         );
     }
-    assert!(env.contains("GIT_TERMINAL_PROMPT=0"), "prompts must be off");
+    assert!(
+        env.contains("GIT_TERMINAL_PROMPT=0"),
+        "prompts must be off\nfetch result: {result:?}"
+    );
 }
 
 #[test]
@@ -359,22 +382,25 @@ fn git_runs_with_no_stdin_and_in_its_own_session() {
         http,
     };
 
-    let _ = fetcher.fetch(&version(), &temp.path().join("dest"), LONG);
+    let result = fetcher.fetch(&version(), &temp.path().join("dest"), LONG);
 
     let reports = git_reports(temp.path());
-    assert!(!reports.is_empty(), "git was not run");
+    assert!(
+        !reports.is_empty(),
+        "git was not run\nfetch result: {result:?}"
+    );
     for report in &reports {
         assert!(
             report.stdin_is_dev_null,
-            "git's stdin is not /dev/null: {report:?}"
+            "git's stdin is not /dev/null: {report:?}\nfetch result: {result:?}"
         );
         assert_eq!(
             report.child_parent, report.stub_pid,
-            "the report must come from this run of git: {report:?}"
+            "the report must come from this run of git: {report:?}\nfetch result: {result:?}"
         );
         assert_eq!(
             report.session, report.stub_pid,
-            "git must lead its own session so a kill reaches it: {report:?}"
+            "git must lead its own session so a kill reaches it: {report:?}\nfetch result: {result:?}"
         );
     }
 }
@@ -584,13 +610,13 @@ fn the_budget_is_shared_across_both_routes() {
     };
     let budget = Duration::from_secs(20);
 
-    let _ = fetcher.fetch(&version(), &temp.path().join("dest"), budget);
+    let result = fetcher.fetch(&version(), &temp.path().join("dest"), budget);
 
     let calls = calls.calls.borrow();
-    assert_eq!(calls.len(), 1);
+    assert_eq!(calls.len(), 1, "fetch result: {result:?}");
     assert!(
         calls[0].1 < budget - Duration::from_millis(500),
-        "the tarball must get what git left, got {:?}",
+        "the tarball must get what git left, got {:?}\nfetch result: {result:?}",
         calls[0].1
     );
 }

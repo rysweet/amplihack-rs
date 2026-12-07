@@ -723,16 +723,14 @@ mod capacity_warning {
         }
         let ran = tmp.path().join("ran");
         let runner = tmp.path().join("recipe-runner-rs");
-        std::fs::write(
+        crate::test_support::write_executable(
             &runner,
-            format!(
+            &format!(
                 "#!/bin/sh\ncase \"$1\" in --capabilities) printf '%b\\n' '\\173\"schema_version\":1,\"version\":\"fixture\",\"capabilities\":[\"codex_exec\",\"durable_recovery_v1\"]\\175'; exit 0 ;; esac\n: > '{}'\n\
                  printf '%s' '{{\"recipe_name\":\"probe\",\"success\":true,\"step_results\":[],\"context\":{{}}}}'\n",
                 ran.display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&runner, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let recipe = tmp.path().join("probe.yaml");
         std::fs::write(
             &recipe,

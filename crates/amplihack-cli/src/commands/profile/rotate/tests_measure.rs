@@ -277,7 +277,6 @@ mod bound {
     use crate::commands::profile::probe_limits::ProbeMode;
     use crate::commands::profile::store::ProfileStore;
     use std::fs;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
     use std::process::Command;
     use std::time::{Duration, Instant};
@@ -315,8 +314,7 @@ mod bound {
              printf 'Current session: 37%% used · resets 4pm (UTC)\\nCurrent week (all models): 61%% used · resets Oct 22, 2am (UTC)\\n'\n",
             marks = marks.display()
         );
-        fs::write(&path, body).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_support::write_executable(&path, &body);
         // Another test's fork can hold the write descriptor until its exec
         // (ETXTBSY); run the fake with no arguments until it starts.
         let start = Instant::now();

@@ -18,13 +18,10 @@
 //! directory (mode 0700) under `$TMPDIR`. No real `codex`, no real
 //! `~/.codex` or `~/.codex-profiles`, and no network.
 
-#[path = "../../../amplihack-cli/tests/support/exec_stub.rs"]
-#[allow(dead_code)]
-mod exec_stub;
-
 use super::parse;
 use super::rpc::{STOP_RESERVE, group_target, stop_reserve};
 use super::*;
+use crate::test_support::exec_stub;
 use serde_json::json;
 use std::ffi::{OsStr, OsString};
 use std::fs;

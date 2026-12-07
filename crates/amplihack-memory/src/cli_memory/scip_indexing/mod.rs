@@ -16,15 +16,12 @@ pub(crate) use types::LANGUAGE_ORDER;
 mod tests {
     use super::*;
     use std::fs;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
     fn write_executable(path: &Path, body: &str) {
-        fs::write(path, body).unwrap();
-        let mut perms = fs::metadata(path).unwrap().permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(path, perms).unwrap();
+        // No write descriptor in this process, so no ETXTBSY (#3699).
+        crate::test_support::exec_stub::write_executable(path, body, 0o755);
     }
 
     #[test]

@@ -40,15 +40,6 @@ fn write_file(path: &Path, content: &str) {
     fs::write(path, content).unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
 }
 
-fn make_executable(path: &Path) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755))
-            .unwrap_or_else(|e| panic!("chmod {}: {e}", path.display()));
-    }
-}
-
 fn run_cmd(dir: &Path, program: &str, args: &[&str]) {
     let output = Command::new(program)
         .args(args)
@@ -101,9 +92,10 @@ fn install_fake_tools(tmp: &TempDir, mode: &str) -> (PathBuf, PathBuf) {
     fs::create_dir_all(&bin_dir).expect("create bin dir");
     let az_log = tmp.path().join("az.log");
     let az = bin_dir.join("az");
-    write_file(
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    crate::exec_stub::write_executable(
         &az,
-        &format!(
+        format!(
             r#"#!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >> {az_log:?}
@@ -144,15 +136,15 @@ exit 99
             az_log = az_log.display().to_string(),
             mode = mode
         ),
+        0o755,
     );
-    make_executable(&az);
 
     let amplihack = bin_dir.join("amplihack");
-    write_file(
+    crate::exec_stub::write_executable(
         &amplihack,
         "#!/usr/bin/env bash\nset -euo pipefail\nexit 0\n",
+        0o755,
     );
-    make_executable(&amplihack);
 
     (bin_dir, az_log)
 }

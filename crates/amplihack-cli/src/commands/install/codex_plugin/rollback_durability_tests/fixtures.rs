@@ -1,5 +1,4 @@
 use super::*;
-use std::os::unix::fs::PermissionsExt;
 
 pub(super) struct Rollback {
     pub dir: tempfile::TempDir,
@@ -35,8 +34,11 @@ impl Rollback {
         }
         fs::write(root.join("pending.json"), json_bytes(&pending).unwrap()).unwrap();
         let binary = dir.path().join("native");
-        fs::write(&binary, "#!/bin/sh\nprintf '{\"installed\":[]}'\n").unwrap();
-        fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+        crate::test_support::write_executable_with_mode(
+            &binary,
+            "#!/bin/sh\nprintf '{\"installed\":[]}'\n",
+            0o700,
+        );
         Self {
             dir,
             root,

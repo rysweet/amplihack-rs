@@ -18,7 +18,6 @@ use amplihack_utils::clock::{Clock, SystemClock};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
@@ -100,16 +99,8 @@ fn probe_command(script: &Path, fixture: &crate::isolated_amplihack::PrivateEnv)
 }
 
 fn write_executable(path: &Path, content: &str) {
-    fs::write(path, content).unwrap_or_else(|error| {
-        panic!("failed to write executable {path:?}: {error}");
-    });
-    let mut permissions = fs::metadata(path)
-        .unwrap_or_else(|error| panic!("failed to stat executable {path:?}: {error}"))
-        .permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(path, permissions).unwrap_or_else(|error| {
-        panic!("failed to chmod executable {path:?}: {error}");
-    });
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    crate::exec_stub::write_executable(path, content, 0o755);
 }
 
 fn strip_ansi(input: &str) -> String {

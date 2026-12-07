@@ -101,8 +101,7 @@ impl StubLaunch {
         let claude = bin.join(claude_name);
         let hooks = bin.join("amplihack-hooks");
         for (path, text) in [(&claude, STUB), (&hooks, "#!/bin/sh\nexit 0\n")] {
-            std::fs::write(path, text).unwrap();
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_support::write_executable(path, text);
         }
         let amplihack_home = home.path().join(".amplihack");
         std::fs::create_dir(&amplihack_home).unwrap();

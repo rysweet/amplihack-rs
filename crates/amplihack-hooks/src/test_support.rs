@@ -188,6 +188,14 @@ pub(crate) fn write_executable(path: &std::path::Path, body: &str) {
     exec_stub::write_executable(path, body, 0o755);
 }
 
+/// [`write_executable`] with the permission bits given, for a stub that must
+/// stay private to its owner (mode 0700). Setuid, setgid and sticky bits are
+/// refused.
+#[cfg(unix)]
+pub(crate) fn write_executable_with_mode(path: &std::path::Path, body: &str, mode: u32) {
+    exec_stub::write_executable(path, body, mode);
+}
+
 /// `value` as one word of POSIX shell text, through the shared `exec_stub`
 /// quoter, so a temporary path a test writes into a stub's script reaches
 /// the shell as data and never as code.

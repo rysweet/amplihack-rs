@@ -6,7 +6,6 @@
 //! `start_agent`". A stub `azlin` records the argv and stdin of every call.
 
 use super::*;
-use std::os::unix::fs::PermissionsExt;
 
 const ARG_MAX_STRLEN: usize = 131_072;
 const STAGE1: &str = r#"umask 077; f=$(mktemp); cat > "$f"; printf '%s\n' "$f""#;
@@ -50,8 +49,7 @@ esac
             out = out.display()
         );
         let azlin = out.join("azlin");
-        fs::write(&azlin, script).unwrap();
-        fs::set_permissions(&azlin, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_support::write_executable(&azlin, &script);
         wait_until_executable(&azlin);
         Self { temp }
     }

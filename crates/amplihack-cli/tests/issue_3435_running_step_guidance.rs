@@ -21,7 +21,6 @@ use crate::support::amplihack_bin::amplihack_bin;
 use crate::support::fifo_release;
 use crate::support::recipe_guide::{GuideFixture, show, stdout, written_lines};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -90,8 +89,7 @@ HOOK_PAYLOAD='{{"hook_event_name":"PostToolUse","session_id":"s-3435","tool_name
 }
 
 fn executable(path: &Path, body: &str) {
-    fs::write(path, body).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    crate::support::exec_stub::write_executable(path, body, 0o700);
 }
 
 fn hooks_binary() -> PathBuf {

@@ -56,11 +56,10 @@ pub(super) fn executable(bin: &Path) -> PathBuf {
     let start = script.find("'plugin list --json')").unwrap();
     let end = script[start..].find("  *) exit 2;;").unwrap() + start + "  *) exit 2;;".len();
     let script = format!("{}{}{}", &script[..start], list, &script[end..]);
-    fs::write(
+    crate::test_support::write_executable(
         &binary,
-        script.replace("'plugin add amplihack@amplihack-local')\n", add),
-    )
-    .unwrap();
+        &script.replace("'plugin add amplihack@amplihack-local')\n", add),
+    );
     binary
 }
 
@@ -91,11 +90,10 @@ pub(super) fn fail_upgrade(binary: &Path) {
     let script = fs::read_to_string(binary).unwrap();
     let branch = "'plugin marketplace add')";
     assert!(script.contains(branch));
-    fs::write(
+    crate::test_support::write_executable(
         binary,
-        script.replace(branch, "'plugin marketplace add') exit 17;;\n  'never')"),
-    )
-    .unwrap();
+        &script.replace(branch, "'plugin marketplace add') exit 17;;\n  'never')"),
+    );
 }
 
 #[test]

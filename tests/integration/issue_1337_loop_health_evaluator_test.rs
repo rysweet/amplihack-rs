@@ -964,20 +964,19 @@ enum Fake {
 
 #[cfg(unix)]
 fn write_fake_amplihack(path: &Path, fake: Fake) {
-    use std::os::unix::fs::PermissionsExt;
     let answer = match fake {
         Fake::Current => r#"case "$(cat)" in converging) echo CONTINUE ;; *) echo STUCK ;; esac"#,
         Fake::Stale => "cat >/dev/null; echo STUCK",
     };
     fs::create_dir_all(path.parent().expect("fake parent dir")).expect("create fake dir");
-    fs::write(
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    crate::exec_stub::write_executable(
         path,
         format!(
             "#!/usr/bin/env bash\n[ \"$*\" = \"orch helper normalise-loop-verdict\" ] || exit 1\n{answer}\n"
         ),
-    )
-    .expect("write fake amplihack");
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod fake amplihack");
+        0o755,
+    );
 }
 
 /// Runs a copy of the shell test from a scratch tree whose two recipes are

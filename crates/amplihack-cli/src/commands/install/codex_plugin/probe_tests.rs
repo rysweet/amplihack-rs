@@ -11,13 +11,11 @@ pub(super) const TOP_LEVEL_HELP: &str = "Codex CLI\n\nUsage: codex [OPTIONS] [PR
 /// Writes a `#!/bin/sh` fake with mode 0700. Every fake writes a canary and
 /// an ESC byte to stderr first, so tests can prove no child output escapes.
 pub(super) fn probe_fake(dir: &Path, name: &str, body: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let path = dir.join(name);
     let script = format!(
         "#!/bin/sh\nprintf 'Authorization: Bearer secret-canary\\033[31m\\n' >&2\n{body}\n"
     );
-    fs::write(&path, script).unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+    crate::test_support::write_executable_with_mode(&path, &script, 0o700);
     path
 }
 

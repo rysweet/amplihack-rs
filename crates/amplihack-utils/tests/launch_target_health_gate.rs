@@ -25,6 +25,13 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
+// The `write_*` helpers below write each stub through a `sh` child, so this
+// process holds no write descriptor that a sibling test's fork could keep
+// open and make an exec fail with ETXTBSY (#3699).
+#[path = "../../amplihack-cli/tests/support/exec_stub.rs"]
+#[allow(dead_code)]
+mod exec_stub;
+
 /// The placeholder `@anthropic-ai/claude-code` leaves at `bin/claude.exe` when
 /// its postinstall is suppressed: 500 bytes, ASCII, no shebang. Verified byte
 /// for byte on the dev VM.
@@ -32,8 +39,7 @@ fn write_stub(dir: &Path, name: &str) -> PathBuf {
     let path = dir.join(name);
     let mut body = b"echo \"Error: claude native binary not installed.\" >&2\nexit 1\n".to_vec();
     body.resize(500, b' ');
-    fs::write(&path, body).unwrap();
-    make_executable(&path);
+    exec_stub::write_executable(&path, body, 0o755);
     path
 }
 
@@ -46,28 +52,25 @@ fn write_stub(dir: &Path, name: &str) -> PathBuf {
 /// real 1185-byte loader. Nothing in these fixtures may be sized to fit a gate.
 fn write_healthy(dir: &Path, name: &str, version: &str) -> PathBuf {
     let path = dir.join(name);
-    fs::write(
+    exec_stub::write_executable(
         &path,
         format!("#!/bin/sh\necho '{version} (Claude Code)'\nexit 0\n"),
-    )
-    .unwrap();
-    make_executable(&path);
+        0o755,
+    );
     path
 }
 
 /// Exits non-zero on `--version`: present, executable, and useless.
 fn write_broken_prober(dir: &Path, name: &str) -> PathBuf {
     let path = dir.join(name);
-    fs::write(&path, "#!/bin/sh\nexit 3\n").unwrap();
-    make_executable(&path);
+    exec_stub::write_executable(&path, "#!/bin/sh\nexit 3\n", 0o755);
     path
 }
 
 /// Answers `--version` with something that carries no semver.
 fn write_unparseable(dir: &Path, name: &str) -> PathBuf {
     let path = dir.join(name);
-    fs::write(&path, "#!/bin/sh\necho unknown\n").unwrap();
-    make_executable(&path);
+    exec_stub::write_executable(&path, "#!/bin/sh\necho unknown\n", 0o755);
     path
 }
 
@@ -81,15 +84,14 @@ fn write_unparseable(dir: &Path, name: &str) -> PathBuf {
 fn write_hanging(dir: &Path, name: &str) -> PathBuf {
     let path = dir.join(name);
     let pid_file = pid_file_for(&path);
-    fs::write(
+    exec_stub::write_executable(
         &path,
         format!(
             "#!/bin/sh\necho $$ > '{}' && exec sleep 600\n",
             pid_file.display()
         ),
-    )
-    .unwrap();
-    make_executable(&path);
+        0o755,
+    );
     path
 }
 
@@ -292,8 +294,7 @@ fn write_small_node_shim(dir: &Path, name: &str, version: &str) -> PathBuf {
          rejected by the gate that broke copilot ({} bytes)",
         body.len()
     );
-    fs::write(&path, body).unwrap();
-    make_executable(&path);
+    exec_stub::write_executable(&path, body, 0o755);
     path
 }
 
@@ -1046,14 +1047,13 @@ fn write_killed(dir: &Path, name: &str, stderr_text: &str) -> PathBuf {
 
 fn write_dying(dir: &Path, name: &str, signal: &str, stderr_text: &str) -> PathBuf {
     let path = dir.join(name);
-    fs::write(
+    exec_stub::write_executable(
         &path,
         format!(
             "#!/bin/sh\nulimit -c 0 2>/dev/null\ncat >&2 <<'STDERR_EOF'\n{stderr_text}\nSTDERR_EOF\nkill -{signal} $$\n"
         ),
-    )
-    .unwrap();
-    make_executable(&path);
+        0o755,
+    );
     path
 }
 

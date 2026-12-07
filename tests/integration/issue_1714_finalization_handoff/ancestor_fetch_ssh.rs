@@ -36,12 +36,8 @@ fn ssh_fixture() -> (Fixture, String) {
     prune(&fx, &pr_head);
     fx.git(&["remote", "set-url", "origin", SSH_ORIGIN]);
     let ssh = fx.tmp.path().join("bin/ssh");
-    fs::write(&ssh, FAKE_SSH).expect("write fake ssh");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).expect("chmod ssh");
-    }
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    crate::exec_stub::write_executable(&ssh, FAKE_SSH, 0o755);
     (fx, pr_head)
 }
 

@@ -27,7 +27,6 @@ mod execute {
     pub(super) use super::execute_recipe_via_rust_for_test as execute_recipe_via_rust;
 }
 use std::collections::BTreeMap;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 const RUNNER_PATH_ENV: &str = "RECIPE_RUNNER_RS_PATH";
@@ -63,9 +62,7 @@ impl Drop for EnvVarGuard {
 }
 
 fn write_stub(path: &Path, body: &str) {
-    std::fs::write(path, body).expect("failed to write runner stub");
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
-        .expect("failed to chmod runner stub");
+    crate::test_support::write_executable(path, body);
 }
 
 /// Every `anyhow` context layer, joined -- this is what the operator actually

@@ -362,36 +362,41 @@ order of those marks.
 ### Stub files
 
 A stub written in place can fail to start with `ETXTBSY` when another thread
-forks while the file is still open for writing. Every stub in `amplihack-cli`,
-`amplihack-hooks` and the `amplihack` `integration` target is written by one
-function:
+forks while the file is still open for writing. Every test helper that writes
+an executable and then runs it uses one function:
 `crates/amplihack-cli/tests/support/exec_stub.rs::write_executable(path, body, mode)`.
+A binary copied for a test to run goes through `copy_executable(from, to)` in
+the same file, which runs `cp` as a child. Some `#[test]` bodies still write
+a stub in place; issue #3704 tracks them.
 
 | Test location | How to reach it |
 |---------------|-----------------|
-| `crates/amplihack-cli/tests/` and the `amplihack` `integration` target | `exec_stub::write_executable(path, body, mode)`. |
-| Unit tests in `amplihack-cli` (`install::clone`'s `fake_git`, `recipe::run`'s `write_stub`, `mermaid_cli`, `codex_plugin`, `path_conflicts::tests`, `fleet::tests`, `fleet::tests_issue_1570_reasoner`) | `crate::test_support::write_executable(path, body)`, a wrapper that includes `exec_stub.rs` with `#[path]` and passes mode `0755`. |
-| Unit tests in `amplihack-hooks` (`session_start::blarify`) | The same wrapper in `crates/amplihack-hooks/src/test_support.rs`, which includes `exec_stub.rs` with `#[path]`. |
-
-Other crates still write some stubs in place: `amplihack-utils`
-(`launch_target` tests), `amplihack-remote` (`script/prompt_file_tests.rs`)
-and `amplihack-memory` (`scip_indexing`). They are not covered by this rule
-yet; a follow-up issue tracks moving them to `write_executable`.
+| `crates/amplihack-cli/tests/` and the `amplihack` `integration` target | `exec_stub::write_executable(path, body, mode)` and `exec_stub::copy_executable(from, to)`. |
+| Unit tests in `amplihack-cli` (`install::clone`'s `fake_git`, `recipe::run`'s `write_stub`, `mermaid_cli`, `codex_plugin`, `path_conflicts::tests`, `fleet::tests`, `fleet::tests_issue_1570_reasoner`, `install::tests`) | `crate::test_support::write_executable(path, body)`, a wrapper that includes `exec_stub.rs` with `#[path]` and passes mode `0755`, or `write_executable_with_mode(path, body, mode)` for another mode. |
+| Unit tests in `amplihack-hooks` (`session_start::blarify`, `run_guidance`) | The same two wrappers in `crates/amplihack-hooks/src/test_support.rs`. |
+| Unit tests in `amplihack-utils` and `amplihack-memory` | `crate::test_support::exec_stub::write_executable(path, body, mode)`. Each crate's `test_support.rs` includes `exec_stub.rs` once; a second include in the same crate fails `clippy::duplicate_mod`. |
+| The `amplihack_bin` target, and the test targets `amplihack-utils` (`codex_installation`, `launch_target_health_gate`, `llm_client_stdin`), `amplihack-remote` (`issue_1570_remote_prompt_stdin`, `cleanup_redaction`), `amplihack-launcher` (`issue_2297_codex_installation`, `codex_invocation`), `amplihack-orchestration` (`claude_process_stdin`) and `amplihack-hooks` (`limit_resume_tmux_standin`) | A `#[path = ".../amplihack-cli/tests/support/exec_stub.rs"] #[allow(dead_code)] mod exec_stub;` line at the target root, then `exec_stub::write_executable(path, body, mode)`. |
+| `tests/support/amplihack_recorder.rs`, `amplihack-remote`'s `script/prompt_file_tests.rs` and `amplihack-hooks-bin`'s `tests/support/limit_resume_harness.rs` | The same include inside the file itself. A nested `#[path]` is resolved from the folder of the file that holds it. |
 
 A short-lived `sh` writes `<path>.stub-tmp.<pid>`, closes it, sets the mode
 and renames it over `path`. The test process never holds a write descriptor
 that a fork could inherit, and rewriting a stub that is still running
 replaces the directory entry instead of failing with `ETXTBSY`.
 `write_executable` asserts `mode & 0o7000 == 0`, so no stub is setuid,
-setgid or sticky. There is no retry: a stub that fails to start is a bug.
-`output_within` does not retry a spawn that fails with `ETXTBSY` either.
+setgid or sticky. It does not create the parent folder. There is no retry: a
+stub that fails to start is a bug. `output_within` does not retry a spawn
+that fails with `ETXTBSY` either.
 
-To find a stub writer in `amplihack-cli` or `amplihack-hooks` that bypasses it:
+To find a test file that sets an execute bit, or copies a file, in the test
+process:
 
 ```bash
-grep -rn 'set_permissions' crates/amplihack-cli/src crates/amplihack-hooks/src | grep '0o7'
-# Output: only write_executable and production code
+git grep -nE '0o[0-7]?[1357][0-7]{2}\b' -- '*.rs'
+git grep -n 'fs::copy(' -- '*.rs'
 ```
+
+Most hits are folders, data files or production code. A hit in test code
+that writes or copies a file and then runs it belongs in `exec_stub`.
 
 Quote every path in a stub, pass paths as positional arguments, and never
 interpolate test input into `sh -c`.

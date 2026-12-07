@@ -372,8 +372,7 @@ fn create_pr_repaired(summary: &str, table: &str, repaired: &str) -> (String, St
         a = args_file.display(),
         b = body_file.display()
     );
-    std::fs::write(&gh, script).unwrap();
-    std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    crate::support::exec_stub::write_executable(&gh, script, 0o755);
 
     let root = r.tmp.path().join(".amplihack/state/quick-change");
     let state = std::fs::read_dir(root)

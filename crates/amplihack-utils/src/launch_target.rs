@@ -1743,12 +1743,9 @@ mod tests {
 
     #[cfg(unix)]
     fn write_executable(dir: &Path, name: &str, body: &[u8]) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let path = dir.join(name);
-        std::fs::write(&path, body).unwrap();
-        let mut perms = std::fs::metadata(&path).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&path, perms).unwrap();
+        // No write descriptor in this process, so no ETXTBSY (#3699).
+        crate::test_support::exec_stub::write_executable(&path, body, 0o755);
         path
     }
 

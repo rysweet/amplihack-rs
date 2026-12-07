@@ -148,12 +148,8 @@ esac
         "#!/usr/bin/env bash\n{response}exit 0\n{}\n",
         "x".repeat(1100)
     );
-    fs::write(&path, content).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    // No write descriptor in this process, so no ETXTBSY (#3699).
+    crate::test_support::write_executable(&path, &content);
     if name == "codex" {
         create_exe_stub(dir, "codex-code-mode-host");
     }

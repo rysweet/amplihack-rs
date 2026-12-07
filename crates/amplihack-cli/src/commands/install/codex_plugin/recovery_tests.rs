@@ -211,7 +211,6 @@ mod independent;
 
 #[cfg(unix)]
 pub(super) fn native_config_case(foreign: bool) {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let (root, home, mut pending) = interrupted(dir.path(), false);
     let original =
@@ -243,8 +242,11 @@ pub(super) fn native_config_case(foreign: bool) {
     )
     .unwrap();
     let binary = dir.path().join("native");
-    fs::write(&binary, "#!/bin/sh\nprintf '{\"installed\":[]}'\n").unwrap();
-    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+    crate::test_support::write_executable_with_mode(
+        &binary,
+        "#!/bin/sh\nprintf '{\"installed\":[]}'\n",
+        0o700,
+    );
     let result = recover_install(&root, &binary, &home);
     if foreign {
         assert!(result.is_err());
