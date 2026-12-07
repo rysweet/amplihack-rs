@@ -27,6 +27,12 @@ use crate::commands::profile::usage_parse::UsageWindow;
 use crate::commands::profile::usage_source::SourceEnv;
 use std::time::Duration;
 
+#[path = "target_due.rs"]
+mod due;
+#[path = "fresh_join.rs"]
+pub(super) mod join;
+pub(super) use due::due;
+
 /// The settings of a re-read: the user's probe method `mode`
 /// (`AMPLIHACK_PROFILE_USAGE_PROBE`), with passive readings off and the
 /// deadline `left`. So the re-read reads the target the way the cycle's own

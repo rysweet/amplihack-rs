@@ -5,6 +5,32 @@ Unreleased changes appear at the top under `[Unreleased]`.
 
 ---
 
+## [Unreleased] A due login swap is not lost when the target reread is unreadable
+
+### Fixed
+
+- When a swap is due (the live login has a recorded limit block, or the
+  decision is a threshold or projected swap) and the confirming reread of
+  the target is unknown, for example HTTP 429, the rotator uses the target's
+  last known reading within the existing bounds: recent, a known per-model
+  week, and none at `--week-at`. It swaps when that reading shows room and
+  stays when it does not. A swap that is not due is unchanged. This replaces
+  the stay of a full live login with no block
+  ([#3130](https://github.com/rysweet/amplihack-rs/issues/3130)).
+- Every unconfirmed swap line names the age of the reading it used:
+  ` unconfirmed (<label or limit>, reading <n>s old)`.
+- A target whose read is still running is not rejected unread. The gate
+  waits for that read to end and confirms on its result in the same cycle,
+  or reads the target again when nothing is in flight for it.
+- `amplihack profile switch --none` waits for the rotator's state lock with
+  a blocking wait and no time limit, then releases the hold. When the pin
+  cannot be removed it exits 1 with `RotateReleaseFailed`, which says the
+  rotation hold is still in place. When the pin is removed and `.default`
+  then cannot be, it exits 1 with `RotateReleasePartial`, which says the pin
+  is gone and `.default` remains. It no longer refuses because the lock is
+  busy.
+  ([#3691](https://github.com/rysweet/amplihack-rs/issues/3691))
+
 ## [Unreleased] The rotator reads each swap target's per-model week
 
 ### Fixed

@@ -30,10 +30,11 @@ use super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use super::ledger::SWITCHED;
 use super::log::msg;
 use super::pin::{self, PinState};
+use super::prelude::tests_issue_3691_release::release_while_held;
 use super::settings;
 use super::swap::DOCUMENTED;
 use super::switch::{Switched, release, switch_live};
-use super::tests_swap::{Env, NOW, env, hold_state_lock, ino_at, json, n};
+use super::tests_swap::{Env, NOW, env, ino_at, json, n};
 use super::{FOREIGN_IGNORES_HOLD, foreign_note_for};
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::pointer;
@@ -41,6 +42,7 @@ use amplihack_utils::rotator_status::parse_cycle;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::time::Duration;
 
 fn log(e: &Env) -> String {
     fs::read_to_string(&e.rs.log).unwrap_or_default()
@@ -389,17 +391,18 @@ fn a_rotator_whose_build_cannot_be_checked_gets_the_warning() {
 
 // --- D-Release ----------------------------------------------------------------
 
+/// Issue #3691: the check for a pin is made under the lock, which release
+/// waits for; it then removes the default.
 #[test]
-fn release_without_a_pin_is_refused_under_a_held_lock() {
+fn release_without_a_pin_waits_under_a_held_lock() {
     let e = env();
     pointer::write(&e.root, &n("work")).unwrap();
-    let _held = hold_state_lock(&e.root);
-    assert!(
-        release(&e.store).is_err(),
-        "the check for a pin is made under the lock"
-    );
-    assert_eq!(pin::read(&e.rs), PinState::None);
-    assert_eq!(pointer::read(&e.root).unwrap(), Some(n("work")));
+    let seen = release_while_held(&e, Duration::from_millis(200));
+    assert!(seen.still_waiting, "{:?}", seen.out);
+    assert!(seen.default_held);
+    assert_eq!(seen.pin_held, PinState::None);
+    assert!(!seen.out.unwrap().pin);
+    assert_eq!(pointer::read(&e.root).unwrap(), None);
 }
 #[cfg(target_os = "linux")]
 #[test]
@@ -421,12 +424,14 @@ fn release_with_the_lock_free_reopens_the_gate_and_moves_nothing() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn release_under_a_held_lock_leaves_pin_and_pointer_alone() {
+fn release_under_a_held_lock_leaves_pin_and_pointer_until_the_lock_is_free() {
     let e = env();
     switch_to(&e, "spare");
-    let pin_bytes = fs::read(&e.rs.pin).unwrap();
-    let _held = hold_state_lock(&e.root);
-    assert!(release(&e.store).is_err());
-    assert_eq!(fs::read(&e.rs.pin).unwrap(), pin_bytes);
-    assert_eq!(pointer::read(&e.root).unwrap(), Some(n("spare")));
+    let seen = release_while_held(&e, Duration::from_millis(200));
+    assert!(seen.still_waiting, "{:?}", seen.out);
+    assert_eq!(seen.pin_held, PinState::Pinned(n("spare")));
+    assert!(seen.default_held);
+    assert!(seen.out.unwrap().pin);
+    assert_eq!(pin::gate(&pin::read(&e.rs)), pin::Gate::Open);
+    assert_eq!(pointer::read(&e.root).unwrap(), None);
 }

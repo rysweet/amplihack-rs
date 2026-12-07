@@ -76,6 +76,9 @@ pub struct InFlight<K, T> {
     panicked: Vec<K>,
     /// `PROBE_CANCEL` unless a test gives its own flag.
     cancel: Arc<AtomicBool>,
+    /// Results taken by [`Self::wait_key`] for other keys, for the next
+    /// [`Self::collect`] (issue #3691).
+    kept: Vec<(K, T)>,
     tx: Sender<Done<K, T>>,
     rx: Receiver<Done<K, T>>,
 }
@@ -99,6 +102,7 @@ where
             running: HashMap::new(),
             panicked: Vec::new(),
             cancel,
+            kept: Vec::new(),
             tx,
             rx,
         }
@@ -204,11 +208,37 @@ where
 
     /// The results that have arrived; never blocks.
     pub fn collect(&mut self) -> Vec<(K, T)> {
-        let mut got = Vec::new();
+        let mut got = std::mem::take(&mut self.kept);
         while let Ok(done) = self.rx.try_recv() {
             self.accept(done, &mut got);
         }
         got
+    }
+
+    /// The first key in flight that `pick` accepts.
+    pub fn running_key(&self, pick: impl Fn(&K) -> bool) -> Option<K> {
+        self.running.keys().find(|k| pick(k)).cloned()
+    }
+
+    /// Issue #3691: blocks until the job in flight for `k` ends, and returns
+    /// its result; `None` when `k` is not in flight, or its job panicked or
+    /// was cancelled. It waits on the jobs' channel with no timeout: the
+    /// job's own deadline ends it, and every queued job sends one message
+    /// ([`Self::start_all`]). Results for other keys that arrive first are
+    /// kept for the next [`Self::collect`].
+    pub fn wait_key(&mut self, k: &K) -> Option<T> {
+        while self.running.contains_key(k) {
+            let done = self.rx.recv().ok()?;
+            let mut got = Vec::new();
+            self.accept(done, &mut got);
+            for (key, t) in got {
+                if &key == k {
+                    return Some(t);
+                }
+                self.kept.push((key, t));
+            }
+        }
+        None
     }
 
     /// Results until no job is in flight or `until` passes.
