@@ -76,6 +76,17 @@ pub fn model_limit_no_login(model: LimitModel) -> String {
     )
 }
 
+/// Issue #3714: the end of a `reject: <name> reading unknown (<label>)` line
+/// for a target whose reading carried records of a limit on one model:
+/// `; no room for <model> until <time>` for each record, in the order given.
+/// Empty when there are none.
+pub fn no_room_records(records: &[(LimitModel, i64)]) -> String {
+    records
+        .iter()
+        .map(|(m, until)| format!("; no room for {} until {}", m.noun(), timestamp(*until)))
+        .collect()
+}
+
 /// Issue #3706: a record with no stated reset ended, because a reading of
 /// its login taken after it was written shows a week for its model.
 pub fn model_limit_week_seen(name: &ProfileName, model: LimitModel) -> String {

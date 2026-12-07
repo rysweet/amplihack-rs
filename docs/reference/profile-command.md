@@ -7158,6 +7158,11 @@ The reasons in a `reject:` line are fixed text:
 | `reading <n>s older than one already held` | The re-read is dated `<n>` seconds before the newest reading the rotator holds for the login. |
 | `blocked until <utc_minute> (<kind>)` | The login has a standing block; see [Block reject lines](#block-reject-lines). |
 
+When a confirming read comes back unknown and the reading the decision used
+carries a step's [record of a limit on one model](#a-limit-on-one-model),
+the `reading unknown (<label>)` line ends with
+`; no room for <model> until <time>` for each such record.
+
 The target confirmation uses the existing probe deadline. Rejected targets
 are reconsidered on the updated readings, but an alternative is not probed
 or swapped to in the same decision. See [Re-reads](#re-reads).

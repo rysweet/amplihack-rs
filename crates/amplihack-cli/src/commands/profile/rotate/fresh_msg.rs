@@ -1,10 +1,27 @@
 //! Issue #1870: the `reread:` and `damp:` log lines of the freshness gate
 //! and swap-back damping. Fixed text, a validated profile name and whole
 //! percentages only; never an error string, Claude's output or an account.
+//! Issue #3714: also the end of a `reject:` line that names the records of a
+//! limit on one model, which adds model nouns and times.
 
+use super::decide::Probed;
+use super::decide::target_confirm::Why;
+use super::ledger::model_limit::{self, ModelLimits};
 use super::log::Shown;
-use super::log::msg::usage;
+use super::log::msg::{self, usage};
 use crate::commands::profile::name::ProfileName;
+
+/// Issue #3714: the end of the `reject:` line for `to`, whose confirming
+/// read came back unknown (`why`): each record of a limit on one model whose
+/// week is in `p`, the reading the decision used
+/// ([`msg::no_room_records`]). Empty for any other reason.
+pub fn named(why: &Why, limits: &ModelLimits, (to, p): &(ProfileName, Probed)) -> String {
+    if !matches!(why, Why::Unknown(_)) {
+        return String::new();
+    }
+    let records = model_limit::shown(limits, to.as_str(), &p.windows.week_models);
+    msg::no_room_records(&records)
+}
 
 /// `reread: <name> reading stale s=<a>% w=<b>%; fresh s=<c>% w=<d>%`.
 pub fn stale(name: &ProfileName, old: &Shown, new: &Shown) -> String {

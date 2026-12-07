@@ -200,7 +200,8 @@ pub(super) fn settle_timed(
     // #2211/#3181: target readings must follow departure and be no older
     // than the last swap or previous measurement. Revalidate races under lock.
     let (left, bound) = reread::departure(ledger.as_ref(), m.measured_at);
-    let damped = ledger.map(|l| l.swapped_away).unwrap_or_default();
+    let ledger = ledger.unwrap_or_default();
+    let (damped, limits) = (ledger.swapped_away, ledger.model_limits);
     // Capped at `measured_at`: a live re-read made after the measurement
     // does not make this measurement's own target readings stale.
     let live_at = live_time(&live, m.measured_at);
@@ -356,7 +357,8 @@ pub(super) fn settle_timed(
                             (None, None) => Why::Unfit(Unfit::NoReading),
                         };
                         rejected_unknown |= matches!(why, Why::Unknown(_) | Why::Older(_));
-                        lines.push(reject(&to, &why, week_max));
+                        let named = fresh_msg::named(&why, &limits, &probes[i]); // #3714
+                        lines.push(reject(&to, &why, week_max) + &named);
                         extra.rejected.insert(to.clone());
                         p = Probed::failed();
                     } else {
