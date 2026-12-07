@@ -8,18 +8,20 @@
 //! A target is swapped to only on a fresh reading (issue #3105, which
 //! withdraws #2910's D7): a target whose probe failed, or whose confirming
 //! read fails, comes back unknown or is older than a reading already held,
-//! is rejected. The one exception is issue #2820's: when the live login has
-//! a standing recorded block ([`Facts::live_blocked`]: a spend, session,
-//! week or credit limit, or the API key's block), staying on it is never
-//! better than moving, so a target with a recent reading
+//! is rejected. The one exception is issue #2820's, widened by issue #3691:
+//! when the swap is due ([`Facts::swap_due`]: the live login has a standing
+//! recorded block, or the decision moves it at its threshold or on its
+//! projection), staying on it is not better than moving, so a target with a
+//! recent reading
 //! ([`Facts::recent`]) is accepted on that reading without a fresh one,
 //! provided a per-model week of its current week is known
 //! ([`Facts::model_known`], issue #3347) and none reaches `--week-at`
 //! ([`Facts::model_full`]). A target with no known per-model week is
 //! unknown, as any other unknown read is, so a used-up model week the
-//! rotator never saw cannot be swapped onto. A
-//! live login that is merely full, with no block, gets no such move: #3105
-//! pins that stay, and issue #3130 holds the decision on widening it.
+//! rotator never saw cannot be swapped onto. Issue #3691 replaces the #3105
+//! stay of a full live login with no block (issue #3130): that swap is due
+//! too. A swap that is not due (an upgrade, a plan-room move, a failed-probe
+//! or overflow move) gets no such acceptance.
 //!
 //! The exception is not this module's invention. The 23 November report on
 //! #2820 asks for it ("when the live login is spend-blocked, staying on it
@@ -30,11 +32,11 @@
 //!
 //! | The stale target | Step |
 //! |------------------|------|
-//! | its probe failed this cycle, live login blocked, its reading recent | [`Step::AcceptUnconfirmed`] |
-//! | this cycle's re-reads are used up, live login blocked, its reading recent | [`Step::AcceptStale`] ([`Limit::Count`]) |
+//! | its probe failed this cycle, swap due, its reading recent | [`Step::AcceptUnconfirmed`] |
+//! | this cycle's re-reads are used up, swap due, its reading recent | [`Step::AcceptStale`] ([`Limit::Count`]) |
 //! | this cycle's re-reads are used up | [`Step::NotTried`] ([`Limit::Count`]) |
 //! | its probe failed this cycle | [`Step::Reject`] ([`Why::Unknown`], or [`Why::Unfit`] with no label) |
-//! | the cycle can read no more, live login blocked, its reading recent | [`Step::AcceptStale`] ([`Limit::Time`]) |
+//! | the cycle can read no more, swap due, its reading recent | [`Step::AcceptStale`] ([`Limit::Time`]) |
 //! | the cycle can read no more | [`Step::NotTried`] ([`Limit::Time`]) |
 //! | it can be read | [`Step::ReadAgain`] |
 //!
@@ -61,24 +63,25 @@ use super::target::Unfit;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Facts {
     /// Its probe failed in this cycle (failed and not carried from an
-    /// earlier cycle; a read still running counts).
+    /// earlier cycle). A read still running does not count (issue #3691):
+    /// the gate joins it, or reads the target again.
     pub failed_now: bool,
     /// Re-reads made, and rejections made without a read, in this cycle.
     pub attempts: usize,
     /// The gate's shared time budget still has time for a read.
     pub can_read: bool,
-    /// Issue #2820: the live login has a standing recorded block
-    /// (`target::standing_block`, or the API key's block). Never true for an
-    /// overflow live login (E5b), and never for one that is only full.
-    pub live_blocked: bool,
+    /// Issue #3691 (#2820): the swap is due (`fresh::due`): the live login
+    /// has a standing recorded block (`target::standing_block`, or the API
+    /// key's block), or the decision is a threshold or projected swap.
+    pub swap_due: bool,
     /// A model week in the target's probe or stored reading reaches
-    /// `--week-at`. Such a target cannot use the blocked-login recovery
+    /// `--week-at`. Such a target cannot use the due-swap recovery
     /// exception.
     pub model_full: bool,
     /// Issue #3347: a per-model week of the target's current week is known,
     /// from its probe or its stored reading (`fresh_reread::model_weeks`).
     /// Without one, a used-up model week may be unseen, so the target cannot
-    /// use the blocked-login recovery exception either.
+    /// use the due-swap recovery exception either.
     pub model_known: bool,
     /// The label of the target's probe, when it was unknown.
     pub label: Option<ProbeLabel>,
@@ -91,11 +94,11 @@ pub struct Facts {
 
 impl Facts {
     /// Issue #2820: the target may be taken on the reading the decision
-    /// used, without a fresh one: the live login is blocked, that reading is
-    /// recent, and a per-model week is known with none at `--week-at`
-    /// (issue #3347).
+    /// used, without a fresh one: the swap is due (issue #3691), that
+    /// reading is recent, and a per-model week is known with none at
+    /// `--week-at` (issue #3347).
     fn may_take_unread(&self) -> bool {
-        self.live_blocked && self.recent && self.model_known && !self.model_full
+        self.swap_due && self.recent && self.model_known && !self.model_full
     }
 }
 
@@ -127,12 +130,12 @@ pub enum Why {
 /// What the gate does with the chosen target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
-    /// Issue #2820: its probe failed while the live login is blocked, and
+    /// Issue #2820: its probe failed while the swap is due, and
     /// the reading the decision used (its last good one) is recent: swap on
     /// that reading, without a fresh one, and say so on the swap line.
     AcceptUnconfirmed(ProbeLabel),
     /// Issue #2820: the gate stopped short of reading the target again (the
-    /// limit) while the live login is blocked, and its reading is recent:
+    /// limit) while the swap is due, and its reading is recent:
     /// swap on that reading, without a fresh one, and say so.
     AcceptStale(Limit),
     /// Read it again and decide on the new reading.
@@ -143,47 +146,41 @@ pub enum Step {
     NotTried(Limit),
 }
 
-/// Why a swap target was accepted without a fresh reading. In memory only.
+/// Why a swap target was accepted without a fresh reading, and how old the
+/// reading the decision used was when it was accepted (`age`, seconds;
+/// issue #3691). In memory only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unconfirmed {
     /// Its reading is unknown, with the probe's label.
-    Unknown(ProbeLabel),
-    /// The gate stopped short of reading it (`limit`), and the reading the
-    /// decision used is `age` seconds old.
+    Unknown { label: ProbeLabel, age: u64 },
+    /// The gate stopped short of reading it (`limit`).
     NotTried { limit: Limit, age: u64 },
-}
-
-impl From<ProbeLabel> for Unconfirmed {
-    fn from(label: ProbeLabel) -> Self {
-        Self::Unknown(label)
-    }
 }
 
 impl Unconfirmed {
     /// The probe's label, for an unknown reading only.
     pub fn label(&self) -> Option<ProbeLabel> {
         match self {
-            Self::Unknown(label) => Some(*label),
+            Self::Unknown { label, .. } => Some(*label),
             Self::NotTried { .. } => None,
         }
     }
 
-    /// The text in ` unconfirmed (<text>)` on the swap line.
+    /// The text in ` unconfirmed (<text>)` on the swap line: the label or
+    /// the limit, then `, reading <n>s old`.
     pub fn text(&self) -> String {
-        match self {
-            Self::NotTried {
-                limit: Limit::Confirmation,
-                ..
-            } => "confirmation limit 1".to_string(),
-            Self::Unknown(label) => label.as_str().to_string(),
-            Self::NotTried {
-                limit: Limit::Count,
-                ..
-            } => format!("re-read limit {MAX_REREADS_PER_CYCLE}"),
-            Self::NotTried {
-                limit: Limit::Time, ..
-            } => "time limit".to_string(),
-        }
+        let (why, age) = match self {
+            Self::Unknown { label, age } => (label.as_str().to_string(), age),
+            Self::NotTried { limit, age } => (
+                match limit {
+                    Limit::Confirmation => "confirmation limit 1".to_string(),
+                    Limit::Count => format!("re-read limit {MAX_REREADS_PER_CYCLE}"),
+                    Limit::Time => "time limit".to_string(),
+                },
+                age,
+            ),
+        };
+        format!("{why}, reading {age}s old")
     }
 }
 
@@ -215,13 +212,13 @@ pub fn next(f: &Facts) -> Step {
 }
 
 /// The decision has already used its single target confirmation probe.
-/// Only blocked-login recovery can accept an alternative on recent figures.
+/// Only due-swap recovery can accept an alternative on recent figures.
 pub fn confirmation_spent(f: &Facts) -> Step {
     stopped_short(f, Limit::Confirmation)
 }
 
 /// The step when the gate stops short of a read at `limit` (issue #2820):
-/// accepted on its reading when the live login is blocked and the reading
+/// accepted on its reading when the swap is due and the reading
 /// is recent, else unknown for the cycle as before.
 fn stopped_short(f: &Facts, limit: Limit) -> Step {
     if f.may_take_unread() {
@@ -232,8 +229,8 @@ fn stopped_short(f: &Facts, limit: Limit) -> Step {
 }
 
 /// The step for a target whose confirming re-read came back unknown with
-/// `label`: accepted on the reading the decision used when the live login
-/// is blocked and that reading is recent (issue #2820), else rejected
+/// `label`: accepted on the reading the decision used when the swap is due
+/// and that reading is recent (issues #2820 and #3691), else rejected
 /// (issue #3105). A re-read older than one already held is always rejected
 /// by the gate before this is asked.
 pub fn after_unknown(label: ProbeLabel, f: &Facts) -> Step {

@@ -30,6 +30,15 @@
 //! each hooked step that is still running and has no such record as not yet
 //! confirmed, so a hook that never fires is reported from evidence, not
 //! assumed to work. There is no timer.
+//!
+//! Issue #3679: an agent step can itself start agents, for example a
+//! `claude` call from inside a hooked Claude step. Such a launch inherits
+//! the step's id in [`STEP_ID_ENV`]. When it is judged unhooked and the log
+//! beside a listed folder holds `guidance_step_hooked` for that id
+//! ([`inherited_hooked_step`]), it is nested in a hooked step: it writes no
+//! step start and no `guidance_dropped`, because the hooked step is the
+//! channel through which the guidance arrives, and it passes the inherited
+//! id on, so a launch nested one level deeper resolves to the same step.
 
 use super::env::{DirCheck, listed_dirs};
 use super::fs_safety::{DirState, dir_state};
@@ -69,12 +78,34 @@ pub(crate) fn new_step_id(run_id: &str) -> String {
 
 /// The step id an agent launch exports: a new one inside a recipe run (the
 /// guidance folder list is set and not empty), `None` otherwise. A value
-/// inherited from a parent step is never reused.
+/// inherited from a parent step is not reused here; a launch nested in a
+/// hooked step passes it on instead ([`inherited_hooked_step`]).
 pub(crate) fn step_id_for_launch() -> Option<String> {
     std::env::var_os(GUIDANCE_DIRS_ENV).filter(|v| !v.is_empty())?;
     Some(new_step_id(
         &std::env::var("AMPLIHACK_RECIPE_RUN_ID").unwrap_or_default(),
     ))
+}
+
+/// The step id inherited from a parent launch, when this launch runs
+/// inside a recipe run and the log beside at least one listed folder
+/// ([`listed_logs`]) holds a `guidance_step_hooked` record for it
+/// (issue #3679). `None` otherwise, including for a missing or invalid id.
+/// The caller asks only for a launch it judged unhooked.
+pub(crate) fn inherited_hooked_step() -> Option<String> {
+    std::env::var_os(GUIDANCE_DIRS_ENV).filter(|v| !v.is_empty())?;
+    let id = std::env::var(STEP_ID_ENV)
+        .ok()
+        .filter(|id| valid_step_id(id))?;
+    listed_logs()
+        .iter()
+        .any(|dir| step_is_hooked(&read_log_state(dir), &id))
+        .then_some(id)
+}
+
+/// Whether `state` holds a `guidance_step_hooked` record for `step_id`.
+pub(crate) fn step_is_hooked(state: &super::log_state::LogState, step_id: &str) -> bool {
+    state.hooked.iter().any(|step| step.step_id == step_id)
 }
 
 /// The entries of `entries` that `delivered` does not list for their folder,

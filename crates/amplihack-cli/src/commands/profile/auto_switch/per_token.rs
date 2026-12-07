@@ -47,7 +47,7 @@ pub fn reason(
         let earliest = ov
             .gate
             .and_then(|g| earliest_plan_reset(pool, &ov, &g, current));
-        rotate::per_token_reason(to, tier, earliest, unread_plan(pool, &ov).len(), check)
+        rotate::per_token_reason(to, tier, earliest, &unread_plan(pool, &ov), check)
     };
     Some(format!("{line}; auto-switch from {current}"))
 }

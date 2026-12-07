@@ -25,11 +25,25 @@
 //!   login that declines every call is no better than one that regains
 //!   capacity at a known time. With no known regain time, the ALERT stays.
 //!
+//! - Issue #3689: the models `--overflow-ignores-model-week` names. Unset,
+//!   overflow is entered and left as before, with every per-model week
+//!   counted. When every spent model week of a login is a named model
+//!   (`Windows::ignored_model`), its way onto and off overflow is judged on
+//!   its session and all-models week alone ([`aggregate`]). A live plan login
+//!   that passes, eligible and below `--session-at`, is never moved onto a
+//!   per-token profile for that week ([`model_only`]); it moves only to a
+//!   plan login that passes the gate's `plan_capacity` and has room for its
+//!   models. When a move is due and no plan login is room, a plan target
+//!   whose session and all-models week pass `plan_capacity` is taken ahead
+//!   of overflow ([`model_way`]). Off overflow, a plan login that passes is a
+//!   way off ([`room`]), so entering and leaving use the same test.
+//!
 //! The rule reads the readings the decision already has and the settings;
 //! it reads no clock and does no I/O.
 
-use super::super::decide::{Decision, Measured, Reason, target};
+use super::super::decide::{Decision, Measured, Probed, Reading, Reason, target};
 use super::super::settings::Settings;
+use crate::commands::profile::name::ProfileName;
 
 /// Whether any plan login, the live one included, is room for the overflow
 /// rule.
@@ -62,13 +76,126 @@ pub(super) fn below_thresholds(s: &Settings, c: &Measured) -> bool {
     !c.windows.model_week_reached(s.week_at) && target::room_below_at(c, s)
 }
 
-/// Eligible plan targets below the session and per-model thresholds.
+/// The plan targets that are a way off overflow: those [`below_thresholds`].
+/// Issue #3689: a target whose every spent model week is a named model
+/// (`Windows::ignored_model`) is judged on its [`aggregate`] reading,
+/// eligible and below `--session-at`, the test the live login meets when it
+/// stays off overflow ([`model_only`]). The per-model weeks stay on its
+/// windows, so the one ranking still puts a login with model room first.
 pub(super) fn room(s: &Settings, targets: &[Measured]) -> Vec<Measured> {
+    let named = s.overflow_ignores_model_week;
     targets
         .iter()
-        .filter(|c| below_thresholds(s, c))
-        .cloned()
+        .filter_map(|c| match c.windows.ignored_model(s.week_at, named) {
+            Some(_) => Some(aggregate(c)).filter(|a| target::room_below_at(a, s)),
+            None => below_thresholds(s, c).then(|| c.clone()),
+        })
         .collect()
+}
+
+/// Issue #3689: `c` with its reading taken from its session and all-models
+/// week alone.
+fn aggregate(c: &Measured) -> Measured {
+    Measured {
+        reading: c.windows.aggregate_reading(c.reading),
+        ..c.clone()
+    }
+}
+
+/// Whether `c`'s [`aggregate`] reading passes the gate's `plan_capacity`
+/// (below `--session-at` and `--week-at`) with no spend limit.
+fn plan_capacity(s: &Settings, c: &Measured) -> bool {
+    let c = aggregate(c);
+    !c.spend_limit
+        && matches!(c.reading, Reading::Measured { session, week }
+            if super::gate(s).plan_capacity(session, week))
+}
+
+/// Issue #3689: the decision for a live plan login whose every per-model
+/// week at or above `--week-at` is a named model, while its [`aggregate`]
+/// reading is eligible and below `--session-at`; `None` for any other live
+/// login (always when no model is named). Such a login never enters
+/// overflow. `d` stands when it is a stay, or a swap to a plan login
+/// that passes [`plan_capacity`] and has no model week at or above
+/// `--week-at`; otherwise the login stays. The label is the spent model's
+/// when the rule changed `d` or `d` would have given way to overflow
+/// (`onto_near`), for the log.
+pub(super) fn model_only(
+    s: &Settings,
+    live: &Probed,
+    targets: &[Measured],
+    d: &Decision,
+    onto_near: bool,
+) -> Option<(Decision, Option<String>)> {
+    let model = live
+        .windows
+        .ignored_model(s.week_at, s.overflow_ignores_model_week)?;
+    let name = ProfileName::parse("live").expect("a fixed valid profile name");
+    if live.reading == Reading::Failed
+        || !target::room_below_at(&aggregate(&Measured::new(name, live)), s)
+    {
+        return None;
+    }
+    let kept = match d {
+        Decision::Stay => d.clone(),
+        Decision::Swap { to, .. }
+            if targets.iter().any(|c| {
+                &c.name == to && !c.windows.model_week_reached(s.week_at) && plan_capacity(s, c)
+            }) =>
+        {
+            d.clone()
+        }
+        _ => Decision::Stay,
+    };
+    let declined = (kept != *d || onto_near).then(|| model.to_string());
+    Some((kept, declined))
+}
+
+/// Issue #3689: the plan target a due move takes ahead of overflow when no
+/// plan login is room: a measured login whose every per-model week at or
+/// above `--week-at` is a named model (`Windows::ignored_model`) and whose
+/// [`aggregate`] reading passes [`plan_capacity`]. The one
+/// with the lowest all-models week wins, then the lower session, then the
+/// name. The swap keeps `d`'s reason, a threshold move when `d` is an
+/// ALERT. With it, the target and the label of its spent model, for the swap
+/// line. `None` when no target has session and all-models room.
+pub(super) fn model_way(
+    s: &Settings,
+    targets: &[Measured],
+    d: &Decision,
+) -> Option<(Decision, (ProfileName, String))> {
+    let reason = match d {
+        Decision::Swap { reason, .. } => *reason,
+        _ => Reason::Threshold,
+    };
+    let figures = |c: &Measured| match aggregate(c).reading {
+        Reading::Measured { session, week } => (week, session),
+        _ => (f64::INFINITY, f64::INFINITY),
+    };
+    targets
+        .iter()
+        .filter(|c| !c.unknown && c.reading != Reading::Failed && plan_capacity(s, c))
+        .filter_map(|c| {
+            Some((
+                c,
+                c.windows
+                    .ignored_model(s.week_at, s.overflow_ignores_model_week)?,
+            ))
+        })
+        .min_by(|(a, _), (b, _)| {
+            let (fa, fb) = (figures(a), figures(b));
+            fa.0.total_cmp(&fb.0)
+                .then_with(|| fa.1.total_cmp(&fb.1))
+                .then_with(|| a.name.as_str().cmp(b.name.as_str()))
+        })
+        .map(|(c, model)| {
+            let to = c.name.clone();
+            let swap = Decision::Swap {
+                to: to.clone(),
+                reason,
+            };
+            (swap, (to, model.to_string()))
+        })
 }
 
 /// Whether a plan move may give way to overflow entry.

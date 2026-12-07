@@ -27,6 +27,7 @@ use super::cycle::Ctx;
 use super::ledger::{Phase, RotateLedger};
 use super::observe::snapshot;
 use super::pin::{self, Gate, PinState};
+use super::prelude::tests_issue_3691_release::release_while_held;
 use super::settings;
 use super::swap::{DOCUMENTED, Source, swap_by};
 use super::switch::{AfterSwapFailure, Switched, release, switch_in};
@@ -588,19 +589,24 @@ fn release_removes_the_pin_and_the_default_together() {
     e.assert_finished();
 }
 
+/// Issue #3691: a release that meets the state lock waits for it, then
+/// removes both; it never refuses and keeps the hold.
 #[test]
-fn release_under_a_held_lock_is_refused_and_removes_nothing() {
+fn release_under_a_held_lock_waits_and_then_removes_both() {
     let e = env();
     pin::write(&e.rs, &n("spare")).unwrap();
     pointer::write(&e.root, &n("spare")).unwrap();
     let before = fs::read(&e.rs.pin).unwrap();
-    let _held = hold_state_lock(&e.root);
-    assert!(matches!(
-        release(&e.store),
-        Err(ProfileError::RotateRefused(_))
-    ));
-    assert_eq!(fs::read(&e.rs.pin).unwrap(), before);
-    assert_eq!(pointer::read(&e.root).unwrap(), Some(n("spare")));
+    let seen = release_while_held(&e, Duration::from_millis(200));
+    assert!(seen.still_waiting, "{:?}", seen.out);
+    assert_eq!(seen.pin_held, PinState::Pinned(n("spare")), "{before:?}");
+    assert!(
+        seen.default_held,
+        "nothing is removed while the lock is held"
+    );
+    assert!(seen.out.unwrap().pin);
+    assert_eq!(pin::read(&e.rs), PinState::None);
+    assert_eq!(pointer::read(&e.root).unwrap(), None);
 }
 
 #[test]
@@ -609,12 +615,15 @@ fn release_without_a_pin_still_waits_for_the_lock() {
     // between writing its pin and its pointer.
     let e = env();
     pointer::write(&e.root, &n("spare")).unwrap();
-    let _held = hold_state_lock(&e.root);
-    assert!(matches!(
-        release(&e.store),
-        Err(ProfileError::RotateRefused(_))
-    ));
-    assert_eq!(pointer::read(&e.root).unwrap(), Some(n("spare")));
+    let seen = release_while_held(&e, Duration::from_millis(200));
+    assert!(seen.still_waiting, "{:?}", seen.out);
+    assert!(
+        seen.default_held,
+        "the pointer stays while the lock is held"
+    );
+    let released = seen.out.unwrap();
+    assert!(!released.pin && released.default, "{released:?}");
+    assert_eq!(pointer::read(&e.root).unwrap(), None);
 }
 
 #[test]
@@ -623,10 +632,17 @@ fn release_refuses_a_non_empty_directory_at_the_pin_path() {
     fs::create_dir(&e.rs.pin).unwrap();
     fs::write(e.rs.pin.join("inside"), "x").unwrap();
     pointer::write(&e.root, &n("spare")).unwrap();
-    assert!(matches!(
-        release(&e.store),
-        Err(ProfileError::RotateRefused(_))
-    ));
+    // Issue #3691: an error that keeps the hold says so, and exits non-zero.
+    let err = release(&e.store).unwrap_err();
+    assert!(
+        matches!(err, ProfileError::RotateReleaseFailed(_)),
+        "{err:?}"
+    );
+    assert!(
+        err.to_string()
+            .ends_with("; the rotation hold is still in place"),
+        "{err}"
+    );
     assert!(e.rs.pin.join("inside").exists());
     assert_eq!(
         pointer::read(&e.root).unwrap(),

@@ -835,11 +835,23 @@ fn run_launch_core(
             matches!(agent_binary_for_tool(tool), Some(AgentBinary::Codex))
                 && codex_hook_check::codex_step_has_hook(local_model.is_some(), &extra_args),
         );
-        if let Some(step_id) = guidance_step_id.as_deref() {
-            crate::run_guidance::step::record_step_start(step_id, &guidance_label, step_hooked);
-        }
-        if let GuidanceRoute::Undeliverable(reason) = settle_route(guidance_route, step_hooked) {
-            report_guidance_drop(&guidance, &guidance_label, reason);
+        // Issue #3679: an unhooked launch made from inside a hooked step
+        // (the inherited step id has a `guidance_step_hooked` record) is not
+        // a step start. It records no start and no drop: the hooked step
+        // takes the guidance through its hook.
+        let nested_in = if step_hooked {
+            None
+        } else {
+            crate::run_guidance::step::inherited_hooked_step()
+        };
+        if nested_in.is_none() {
+            if let Some(step_id) = guidance_step_id.as_deref() {
+                crate::run_guidance::step::record_step_start(step_id, &guidance_label, step_hooked);
+            }
+            if let GuidanceRoute::Undeliverable(reason) = settle_route(guidance_route, step_hooked)
+            {
+                report_guidance_drop(&guidance, &guidance_label, reason);
+            }
         }
         let mut cmd = build_command_for_launch(
             &binary,
@@ -888,8 +900,10 @@ fn run_launch_core(
         for name in run_prompt.child_env_removals() {
             cmd.env_remove(name);
         }
-        // Issue #3435: the step's own id, never one inherited from a parent.
-        match guidance_step_id.as_deref() {
+        // Issue #3435: the step's own id. Issue #3679: a launch nested in a
+        // hooked step passes the inherited id on, so deeper launches resolve
+        // to the same step.
+        match nested_in.as_deref().or(guidance_step_id.as_deref()) {
             Some(step_id) => cmd.env(crate::run_guidance::step::STEP_ID_ENV, step_id),
             None => cmd.env_remove(crate::run_guidance::step::STEP_ID_ENV),
         };
@@ -1024,7 +1038,8 @@ fn run_launch_core(
         // PR #2567 M2: the writer sets its flags before it closes the child's
         // stdin, and the child exits only after that EOF, so they are final
         // here. They are read before the writer is joined or detached.
-        if stdin_trailer {
+        // Issue #3679: a launch nested in a hooked step records no drop.
+        if stdin_trailer && nested_in.is_none() {
             match stdin_writer.as_ref() {
                 // Recorded by the writer when the last byte was written.
                 Some(writer) if writer.delivered() => {}

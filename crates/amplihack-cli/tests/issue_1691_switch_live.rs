@@ -332,8 +332,35 @@ fn none_releases_the_pin_and_rotation_measures_again() {
     assert_log_clean(&f);
 }
 
+/// Runs `switch --none` while `lock` holds the state lock: the command is
+/// still running after `hold`, and nothing has changed. Then the lock is let
+/// go, and the command's output is returned.
+fn none_while_held(f: &Fixture, lock: fs::File, hold: std::time::Duration) -> std::process::Output {
+    use std::process::Stdio;
+    let before = state(f);
+    let mut child = f
+        .cmd(&["profile", "switch", "--none"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("amplihack starts");
+    std::thread::sleep(hold);
+    let early = child.try_wait().expect("the child can be polled");
+    assert_eq!(state(f), before, "nothing changes while the lock is held");
+    drop(lock);
+    let out = child.wait_with_output().expect("amplihack ends");
+    assert!(
+        early.is_none(),
+        "ended under the lock: {}",
+        text(&out.stderr)
+    );
+    out
+}
+
+/// Issue #3691: a release that meets the state lock waits for it, then
+/// clears the pin and the default; it never prints a refusal.
 #[test]
-fn none_under_a_busy_rotate_lock_fails_and_changes_nothing() {
+fn none_under_a_busy_rotate_lock_waits_and_then_releases() {
     let f = Fixture::new();
     f.ok(&["profile", "switch", "spare"]);
     let lock = fs::OpenOptions::new()
@@ -346,16 +373,20 @@ fn none_under_a_busy_rotate_lock_fails_and_changes_nothing() {
         unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
         0
     );
-    let before = state(&f);
-    let out = f.run(&["profile", "switch", "--none"]);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let out = none_while_held(&f, lock, std::time::Duration::from_secs(3));
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert!(
-        text(&out.stderr).contains("lock busy"),
+        !text(&out.stderr).contains("refused"),
         "{}",
         text(&out.stderr)
     );
-    assert_eq!(state(&f), before, "neither .default nor the pin changed");
-    drop(lock);
+    assert!(
+        text(&out.stdout).contains("Rotation released"),
+        "{}",
+        text(&out.stdout)
+    );
+    assert!(!pin_path(&f).exists());
+    assert!(!f.root.join(".default").exists());
 }
 
 // --- AC6: refusals ----------------------------------------------------------
@@ -585,30 +616,24 @@ fn switch_under_a_held_lock_after_an_earlier_switch_keeps_the_old_hold() {
 // --- D-Release: `--none` is one locked operation ----------------------------
 
 #[test]
-fn none_without_a_pin_still_refuses_under_a_busy_lock() {
+fn none_without_a_pin_still_waits_for_a_busy_lock() {
     // The pin check, the pin removal and the `.default` removal share the
     // lock a switch holds while it writes both, so they cannot interleave.
     let f = Fixture::new();
     fs::write(f.root.join(".default"), "work\n").unwrap();
     fs::set_permissions(f.root.join(".default"), fs::Permissions::from_mode(0o600)).unwrap();
     let lock = hold_state_lock(&f);
-    let out = f.run(&["profile", "switch", "--none"]);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
-    assert!(!pin_path(&f).exists());
-    assert_eq!(
-        fs::read_to_string(f.root.join(".default")).unwrap(),
-        "work\n",
-        "a refused --none leaves the default"
-    );
-    drop(lock);
-    let out = f.ok(&["profile", "switch", "--none"]);
+    let out = none_while_held(&f, lock, std::time::Duration::from_millis(500));
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert_eq!(text(&out.stdout), "Default profile cleared.\n");
+    assert!(!pin_path(&f).exists());
     assert_eq!(
         ino(&f.home_login()),
         Some(f.live_ino),
         "--none moves nothing"
     );
 }
+
 #[test]
 fn rotate_after_none_is_free_to_swap_again() {
     let f = Fixture::new();

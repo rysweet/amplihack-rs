@@ -20,6 +20,77 @@ Unreleased changes appear at the top under `[Unreleased]`.
 - Rotators from releases without the record still get the warning.
   ([#3677](https://github.com/rysweet/amplihack-rs/issues/3677))
 
+## [Unreleased] Nested Claude launches and guidance drops
+
+### Fixed
+
+- An agent launch made from inside a recipe step that has a hooked launch
+  writes no `guidance_step_unhooked` and no `guidance_dropped` record. The
+  launch is nested when it is judged unhooked and its inherited
+  `AMPLIHACK_GUIDANCE_STEP_ID` has a `guidance_step_hooked` record in the
+  run's guidance log. It passes that step id on to its own child. A real
+  interactive step with no hook still records its drop, and `recipe guide`
+  reports an entry as read once any `guidance_injected` record names it.
+  ([#3679](https://github.com/rysweet/amplihack-rs/issues/3679))
+
+## [Unreleased] A due login swap is not lost when the target reread is unreadable
+
+### Fixed
+
+- When a swap is due (the live login has a recorded limit block, or the
+  decision is a threshold or projected swap) and the confirming reread of
+  the target is unknown, for example HTTP 429, the rotator uses the target's
+  last known reading within the existing bounds: recent, a known per-model
+  week, and none at `--week-at`. It swaps when that reading shows room and
+  stays when it does not. A swap that is not due is unchanged. This replaces
+  the stay of a full live login with no block
+  ([#3130](https://github.com/rysweet/amplihack-rs/issues/3130)).
+- Every unconfirmed swap line names the age of the reading it used:
+  ` unconfirmed (<label or limit>, reading <n>s old)`.
+- A target whose read is still running is not rejected unread. The gate
+  waits for that read to end and confirms on its result in the same cycle,
+  or reads the target again when nothing is in flight for it.
+- `amplihack profile switch --none` waits for the rotator's state lock with
+  a blocking wait and no time limit, then releases the hold. When the pin
+  cannot be removed it exits 1 with `RotateReleaseFailed`, which says the
+  rotation hold is still in place. When the pin is removed and `.default`
+  then cannot be, it exits 1 with `RotateReleasePartial`, which says the pin
+  is gone and `.default` remains. It no longer refuses because the lock is
+  busy.
+  ([#3691](https://github.com/rysweet/amplihack-rs/issues/3691))
+
+## [Unreleased] The rotator reads each swap target's per-model week
+
+### Fixed
+
+- The rotator reads a login's stored per-model week by the path that
+  `amplihack profile usage` uses. A week stored with no recorded login, as
+  the status line writes while the login is live, counts for the login. A
+  week recorded for another login does not. Cycle readings, the ranking and
+  the confirming reread of a swap target use these weeks, for threshold and
+  failed-probe swaps alike. A target with a per-model week at or above
+  `--week-at` ranks behind every target without one, and is selected only
+  when no target has model room. Swap and reread lines print the model
+  figure when it decides.
+  ([#3689](https://github.com/rysweet/amplihack-rs/issues/3689))
+- The `per-token` and `overflow:` lines name each plan login counted as not
+  measured.
+  ([#3689](https://github.com/rysweet/amplihack-rs/issues/3689))
+
+### Added
+
+- `amplihack profile rotate --overflow-ignores-model-week <model>[,<model>]`,
+  or `AMPLIHACK_ROTATE_OVERFLOW_IGNORES_MODEL_WEEK`, names models whose spent
+  week alone does not send the host to pay-per-token. With a model named, a
+  live plan login whose only spent week is that model's stays on its plan
+  login while its session and all-models week have room, and the rotate log
+  names the model in one line. When a move is due, a plan login that lacks
+  room only for that model is taken ahead of overflow, the one with the most
+  all-models room first, and its swap line names the model. Moving back off
+  overflow uses the same test. Unset, overflow is entered and left as
+  before, with every per-model week counted.
+  ([#3689](https://github.com/rysweet/amplihack-rs/issues/3689))
+
 ## [Unreleased] The helper executable test reads the recorded mode
 
 ### Fixed

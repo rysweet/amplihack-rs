@@ -53,6 +53,7 @@ fn settings(overflow_wait: u64, unknown_reset: bool) -> Settings {
         overflow_wait,
         overflow_unknown_reset: unknown_reset,
         target_week_max: 95,
+        overflow_ignores_model_week: Default::default(),
     }
 }
 

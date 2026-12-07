@@ -1,5 +1,6 @@
 //! Weekly decision figures, independent of the all-models reset window.
 
+use super::super::settings::ModelSet;
 use super::{Probed, Reading, Win, Windows};
 use crate::commands::profile::usage_parse::{UsageReport, UsageWindow};
 
@@ -58,17 +59,30 @@ impl Windows {
             .iter()
             .any(|w| w.used_percentage >= f64::from(week_at))
     }
-}
 
-impl Probed {
-    /// The aggregate reading belongs to the aggregate reset. A model
-    /// reaching its limit cannot put a peak in that window.
-    pub fn aggregate_reading(&self) -> Reading {
-        if self.windows.week_models.is_empty() || self.reading == Reading::Failed {
-            return self.reading;
+    /// Issue #3689: the label of the per-model week at or above `week_at`
+    /// with the highest use, when every model week at or above it is one of
+    /// `named` (`--overflow-ignores-model-week`); `None` when no model week
+    /// reaches `week_at` or one that does is not named.
+    pub fn ignored_model(&self, week_at: u8, named: ModelSet) -> Option<&str> {
+        let spent = |w: &&UsageWindow| w.used_percentage >= f64::from(week_at);
+        let models = || self.week_models.iter().filter(spent);
+        if models().any(|w| !named.contains(&w.label)) {
+            return None;
         }
-        let session = self.windows.session.map(|w| w.used);
-        let week = self.windows.week.map(|w| w.used);
+        models()
+            .max_by(|a, b| a.used_percentage.total_cmp(&b.used_percentage))
+            .map(|w| w.label.as_str())
+    }
+
+    /// `reading` from the session and the all-models week alone. A model
+    /// reaching its limit cannot put a peak in the aggregate window.
+    pub fn aggregate_reading(&self, reading: Reading) -> Reading {
+        if self.week_models.is_empty() || reading == Reading::Failed {
+            return reading;
+        }
+        let session = self.session.map(|w| w.used);
+        let week = self.week.map(|w| w.used);
         if session.is_some_and(|s| s >= 100.0) || week.is_some_and(|w| w >= 100.0) {
             Reading::Exhausted { session, week }
         } else if let Some(week) = week {
@@ -79,6 +93,13 @@ impl Probed {
         } else {
             Reading::Failed
         }
+    }
+}
+
+impl Probed {
+    /// The aggregate reading belongs to the aggregate reset.
+    pub fn aggregate_reading(&self) -> Reading {
+        self.windows.aggregate_reading(self.reading)
     }
 
     /// Update the model component and recompute the decision figure. The

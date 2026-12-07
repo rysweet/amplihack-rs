@@ -25,7 +25,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const MARKER: &str = "MARKER-3435-check-the-release-notes-before-you-push";
+pub(crate) const MARKER: &str = "MARKER-3435-check-the-release-notes-before-you-push";
 
 /// Runs the PostToolUse handler named in `$HOOKS_FILE` (a settings or
 /// hooks file) once before blocking, as a step's first tool call, saving its
@@ -50,7 +50,7 @@ exit 0
 "#;
 
 /// Claude Code: the hooks file is the last `--settings` argument.
-fn standin_claude() -> String {
+pub(crate) fn standin_claude() -> String {
     format!(
         r#"#!/bin/sh
 case "$1" in
@@ -89,7 +89,7 @@ HOOK_PAYLOAD='{{"hook_event_name":"PostToolUse","session_id":"s-3435","tool_name
     )
 }
 
-fn executable(path: &Path, body: &str) {
+pub(crate) fn executable(path: &Path, body: &str) {
     fs::write(path, body).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
 }
@@ -100,25 +100,25 @@ fn hooks_binary() -> PathBuf {
     hooks
 }
 
-struct Step {
-    f: GuideFixture,
-    guidance: PathBuf,
-    live: fifo_release::Live,
+pub(crate) struct Step {
+    pub(crate) f: GuideFixture,
+    pub(crate) guidance: PathBuf,
+    pub(crate) live: fifo_release::Live,
 }
 
 impl Step {
     /// The step id the launcher gave the agent.
-    fn step_id(&self) -> String {
+    pub(crate) fn step_id(&self) -> String {
         self.f.record("stepid")
     }
 
-    fn guide(&self) -> std::process::Output {
+    pub(crate) fn guide(&self) -> std::process::Output {
         let o = self.f.guide_text(&["r-3435"], MARKER);
         assert!(o.status.success(), "{}", show(&o));
         o
     }
 
-    fn entry_name(o: &std::process::Output) -> String {
+    pub(crate) fn entry_name(o: &std::process::Output) -> String {
         let written = written_lines(o);
         assert_eq!(written.len(), 1, "{}", show(o));
         written[0]
@@ -145,7 +145,7 @@ impl Step {
             .to_string()
     }
 
-    fn records(&self, event: &str) -> Vec<serde_json::Value> {
+    pub(crate) fn records(&self, event: &str) -> Vec<serde_json::Value> {
         self.f
             .log(&self.guidance)
             .into_iter()
@@ -413,7 +413,7 @@ fn start_in(
 }
 
 /// [`start_in`] with `env` added to the launch's environment.
-fn start_with(
+pub(crate) fn start_with(
     f: GuideFixture,
     tool: &str,
     standin: &str,
