@@ -234,26 +234,35 @@ fn rotate_status_sees_a_fake_rotator_only_in_its_tree() {
 }
 
 #[test]
-fn a_fake_rotator_without_its_exe_is_foreign() {
-    let f = Fixture::new();
-    let fake = FakeProc::new();
-    rotator(&fake, &f, false);
-    let out = run_on(&f, fake.path(), &["profile", "switch", "spare"]);
-    assert!(out.status.success(), "{}", report(&out));
-    let note =
-        format!("the Claude login rotator (pid {ROTATOR_PID}) runs another amplihack binary");
-    assert!(text(&out.stderr).contains(&note), "{}", report(&out));
+fn a_fake_rotator_without_its_record_gets_the_hold_warning() {
+    // Issue #3677: the warning follows the rotator's start-up record, not
+    // its executable. With no `rotator.json`, even our own binary warns.
+    // The test checks whether a note naming the rotator's pid is printed,
+    // not its wording.
+    let note = format!("(pid {ROTATOR_PID})");
+    for ours in [false, true] {
+        let f = Fixture::new();
+        let fake = FakeProc::new();
+        rotator(&fake, &f, ours);
+        let out = run_on(&f, fake.path(), &["profile", "switch", "spare"]);
+        assert!(out.status.success(), "{}", report(&out));
+        assert!(text(&out.stderr).contains(&note), "{}", report(&out));
+    }
 
+    // A record naming the pid and `switch_hold` silences it, even for a
+    // rotator whose executable is not this binary.
     let g = Fixture::new();
-    let ours = FakeProc::new();
-    rotator(&ours, &g, true);
-    let out = run_on(&g, ours.path(), &["profile", "switch", "spare"]);
-    assert!(out.status.success(), "{}", report(&out));
-    assert!(
-        !text(&out.stderr).contains("runs another amplihack binary"),
-        "{}",
-        report(&out)
+    let other = FakeProc::new();
+    rotator(&other, &g, false);
+    let record = g.rotate_dir().join("rotator.json");
+    let body = format!(
+        r#"{{"version":1,"pid":{ROTATOR_PID},"amplihack":"0.0.0","capabilities":["switch_hold"]}}"#
     );
+    fs::write(&record, body).unwrap();
+    fs::set_permissions(&record, fs::Permissions::from_mode(0o600)).unwrap();
+    let out = run_on(&g, other.path(), &["profile", "switch", "spare"]);
+    assert!(out.status.success(), "{}", report(&out));
+    assert!(!text(&out.stderr).contains(&note), "{}", report(&out));
 }
 
 #[test]

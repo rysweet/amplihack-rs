@@ -294,14 +294,14 @@ pub fn watch(
             eprintln!("{note}");
         }
     }
-    // Auto-switch reads its overflow gate from this record, so it applies
-    // this rotator's flags, not its own environment. Without the record it
-    // uses no overflow at all.
+    // Missing records make `profile switch` warn (#3677) and close overflow.
+    if let Err(e) = super::self_record::write(&rs, std::process::id()) {
+        let why = format!("skip: rotator record not written, profile switch will warn ({e})");
+        log_line(&rs, &why);
+    }
     if let Err(e) = super::gate_record::write(&rs, std::process::id(), &s) {
-        log_line(
-            &rs,
-            &format!("overflow: gate not recorded, auto-switch will not use overflow ({e})"),
-        );
+        let why = format!("overflow: gate not recorded, auto-switch will not use overflow ({e})");
+        log_line(&rs, &why);
     }
     let archive_home = home.clone();
     let mut ctx = Ctx::new(store.clone(), home, s).with_rereads();
