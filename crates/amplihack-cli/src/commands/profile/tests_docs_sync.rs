@@ -330,6 +330,12 @@ fn rotate_log_grammar_is_documented() {
         // Issue #2211: live reading freshness and the projected swap.
         "reason=projected",
         "stale live reading; re-read",
+        // Issue #3706: a step's record of a limit on one model.
+        "#### A limit on one model",
+        "note: login <name> hit its <model> limit; no room for <model> until <time> (not blocked)",
+        "note: login <name> <model> limit not recorded (<reason>)",
+        "note: <model> limit recorded on no login (login unknown)",
+        "unrecord: <model> limit on <name> ended; a later reading shows its <model> week",
     ] {
         assert!(REFERENCE.contains(line), "reference is missing `{line}`");
     }

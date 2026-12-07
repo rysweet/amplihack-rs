@@ -1,0 +1,173 @@
+//! Issue #3706: the record a step writes for a limit it met on one model,
+//! such as the Fable limit, and the lines it gives when it writes none.
+//! Wired from `step_block.rs`, which is at its line budget.
+//!
+//! A limit on one model writes no block (#3537): the login can still serve
+//! every other model. It is still evidence that the login has no room for
+//! that model, so the step records it in the rotate ledger's
+//! `model_limits` (`ledger::model_limit`), in the order and under the lock
+//! [`super::note_limit_block`] uses: the ledger exists, the end is checked,
+//! the lock is waited for at most `CLEAR_LOCK_WAIT` and the record is handed
+//! to the rotator when it is held, the ledger is loaded, ended records are
+//! pruned, a record already held for the login and model is kept as it is,
+//! the cap is met, the ledger is saved and the line is logged outside the
+//! lock.
+//!
+//! The record ends at the reset the message stated, moved onto the real
+//! clock by the caller, or seven days after the limit was met, whichever
+//! comes first, whatever the message's kind. A message that states no reset
+//! gives the seven days, and its record also ends once a reading of the
+//! login shows a week for the model. A stated reset already passed or out
+//! of the span the loader accepts writes nothing, as for a block.
+//!
+//! Every path that records nothing gives one line naming the model: no
+//! limit on one model is dropped in silence.
+
+use super::super::control::CLEAR_LOCK_WAIT;
+use super::super::ledger::model_limit::{self, MODEL_LIMIT_SECS, ModelLimit};
+use super::super::ledger::{OverflowBlock, RotateState};
+use super::super::log::msg;
+use super::super::spend_blocks::valid_span;
+use super::attribution::LIVE_UNKNOWN;
+use super::{ALREADY_PASSED, BUSY, NOT_WRITTEN, OUT_OF_RANGE, UNREADABLE, handoff, report};
+use crate::commands::profile::auto_switch::kit::{State, exists};
+use crate::commands::profile::name::ProfileName;
+use crate::commands::recipe::run::limit_patterns::LimitModel;
+use std::path::Path;
+
+/// Records a limit on `model` that a step met on `login` at `at` (the real
+/// clock), until `until`, the reset the message stated moved onto the same
+/// clock, or `None` when it stated none. One line on stderr and in the
+/// rotate log either way. Never ends, delays or refuses the run.
+pub fn note_model_limit(
+    root: &Path,
+    login: &ProfileName,
+    at: i64,
+    until: Option<i64>,
+    model: LimitModel,
+) {
+    let rs = RotateState::new(root);
+    // A host with no rotator: nothing reads a record and nothing is created.
+    if !exists(&rs.ledger) {
+        return eprintln!("{}", msg::step_model_limit_no_ledger(login, model));
+    }
+    let rec = match end(at, until) {
+        Ok(rec) => rec,
+        Err(why) => {
+            let line = msg::step_model_limit_not_recorded(login, model, why);
+            return report(&rs, at, &line);
+        }
+    };
+    match store(&rs, login, model, rec) {
+        Ok(true) => report(&rs, at, &msg::step_model_limit(login, model, rec.until)),
+        // A record already standing for the login and model is kept as it
+        // is, so a run of steps on that model writes one line, not one each.
+        Ok(false) => {}
+        Err(BUSY) if handoff::hand_on_model(&rs, login, model, rec) => {
+            eprintln!("{}", msg::step_model_limit_handed_on(login, model));
+        }
+        Err(why) => {
+            let line = msg::step_model_limit_not_recorded(login, model, why);
+            report(&rs, at, &line);
+        }
+    }
+}
+
+/// The record for a limit met at `at` that stated `until`, or the fixed
+/// reason none is written. The stated reset must pass the order of
+/// `bounded`: one already reached is named apart, and one outside the span
+/// the loader accepts for a block is out of range. The end is then the
+/// stated reset or seven days after `at`, whichever comes first.
+pub(super) fn end(at: i64, until: Option<i64>) -> Result<ModelLimit, &'static str> {
+    let week = at.saturating_add(MODEL_LIMIT_SECS);
+    let rec = match until {
+        None => ModelLimit {
+            at,
+            until: week,
+            stated: false,
+        },
+        Some(reset) if reset <= at => return Err(ALREADY_PASSED),
+        Some(reset) if !valid_span(&OverflowBlock::spend_limit_until(at, reset)) => {
+            return Err(OUT_OF_RANGE);
+        }
+        Some(reset) => ModelLimit {
+            at,
+            until: reset.min(week),
+            stated: true,
+        },
+    };
+    if rec.valid() {
+        Ok(rec)
+    } else {
+        Err(OUT_OF_RANGE)
+    }
+}
+
+/// The lock, the load, the insert rules and the save. `Ok(true)` stored the
+/// record, `Ok(false)` found one standing or no ledger, `Err(why)` is one of
+/// the fixed reasons. The lock is released before this returns.
+fn store(
+    rs: &RotateState,
+    login: &ProfileName,
+    model: LimitModel,
+    rec: ModelLimit,
+) -> Result<bool, &'static str> {
+    let state = State::new(&rs.root).map_err(|e| {
+        eprintln!("amplihack: could not open the rotate state: {e}");
+        NOT_WRITTEN
+    })?;
+    let _lock = match state.try_lock(CLEAR_LOCK_WAIT) {
+        Ok(Some(lock)) => lock,
+        Ok(None) => return Err(BUSY),
+        Err(e) => {
+            eprintln!("amplihack: could not take the rotate state lock: {e}");
+            return Err(NOT_WRITTEN);
+        }
+    };
+    let mut l = match rs.load_ledger() {
+        Ok(Some(l)) => l,
+        Ok(None) => return Ok(false),
+        Err(e) => {
+            eprintln!("amplihack: could not read the rotate ledger: {e}");
+            return Err(UNREADABLE);
+        }
+    };
+    if !model_limit::insert(&mut l, login, model, rec, rec.at)? {
+        return Ok(false);
+    }
+    rs.save_ledger(&l).map_err(|e| {
+        eprintln!("amplihack: could not write the rotate ledger: {e}");
+        NOT_WRITTEN
+    })?;
+    Ok(true)
+}
+
+/// A line on stderr, and in the rotate log when the rotator's ledger exists
+/// under `root`: a step never creates the rotator's state.
+fn said(root: &Path, at: i64, line: &str) {
+    let rs = RotateState::new(root);
+    if exists(&rs.ledger) {
+        report(&rs, at, line);
+    } else {
+        eprintln!("{line}");
+    }
+}
+
+/// A limit on `model` whose login cannot be told: `began` is
+/// the login the attempt was launched on, named so the line says which step
+/// it was. Nothing is recorded.
+pub fn note_unattributed_model(root: &Path, began: &ProfileName, at: i64, model: LimitModel) {
+    let line = msg::step_model_limit_not_recorded(began, model, LIVE_UNKNOWN);
+    said(root, at, &line);
+}
+
+/// A limit on `model` with no login to name at all. Nothing is recorded.
+pub fn note_model_no_login(root: &Path, at: i64, model: LimitModel) {
+    said(root, at, &msg::model_limit_no_login(model));
+}
+
+/// On the step's own stderr only, a limit on `model` with no profile root to
+/// record it under, as for a `$CLAUDE_CONFIG_DIR` step. No path is named.
+pub fn no_store_model_line(model: LimitModel) -> String {
+    msg::model_limit_no_root(model)
+}

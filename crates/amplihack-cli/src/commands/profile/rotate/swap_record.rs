@@ -8,9 +8,14 @@
 //! once the ledger shows it live, with `overflow` saying its tier and
 //! whether a spend block stood on it. Its room is that block state, not its
 //! plan figures, which a credit profile in use often has at 100%.
+//!
+//! Issue #3706: the record lists the models the login made live had no room
+//! for at the swap (`no_room_models`), so the hook does not resume a
+//! session stopped by one model's limit onto a login without room for it.
 
-use super::decide::Reading;
 use super::decide::target::standing_block;
+use super::decide::{Reading, Windows};
+use super::ledger::model_limit::no_room_models;
 use super::ledger::{RotateLedger, RotateState};
 use super::log::Sink;
 use super::platform_block;
@@ -86,12 +91,14 @@ pub(super) fn record_swap(
         None,
         false,
         None,
+        Vec::new(),
     )
 }
 
 /// `record_swap` with the organisations and, for a marked overflow
 /// target (issue #3484), `overflow`. With `overflow` the record is always
-/// written, with the figures from [`overflow_figures`].
+/// written, with the figures from [`overflow_figures`]. `no_room_models`
+/// (issue #3706) is written as given.
 #[allow(clippy::too_many_arguments)]
 fn record_with_affinity(
     rs: &RotateState,
@@ -105,6 +112,7 @@ fn record_with_affinity(
     to_org: Option<&str>,
     explicit: bool,
     overflow: Option<OverflowTarget>,
+    no_room_models: Vec<String>,
 ) -> Result<bool, ProfileError> {
     let (session, week) = match (overflow, *reading) {
         (Some(_), r) => overflow_figures(&r),
@@ -144,6 +152,7 @@ fn record_with_affinity(
             measured_at,
         },
         overflow,
+        no_room_models,
     };
     let bytes = serde_json::to_vec(&record)
         .map_err(|e| ProfileError::Io(std::io::Error::other(e.to_string())))?;
@@ -160,6 +169,10 @@ fn record_with_affinity(
 /// Such a target is recorded whatever its reading, with whether a spend
 /// block stands on it in the ledger just loaded; a reading that is missing
 /// is written as unknown.
+///
+/// Issue #3706: `models` is `to`'s probe windows from the cycle, if it was
+/// read, and `--week-at`; with the ledger's records they give the models
+/// `to` has no room for (`model_limit::no_room_models`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn after_swap(
     rs: &RotateState,
@@ -171,6 +184,7 @@ pub(super) fn after_swap(
     swapped_at: i64,
     organisations: (Option<&str>, Option<&str>),
     tier: Option<u8>,
+    models: (Option<&Windows>, u8),
 ) {
     let ledger = match rs.load_ledger() {
         Ok(l) => l.filter(|l| l.live.as_deref() == Some(to.as_str())),
@@ -198,6 +212,7 @@ pub(super) fn after_swap(
             return;
         }
     };
+    let no_room = no_room_models(&l, to, models.0, models.1, swapped_at);
     match record_with_affinity(
         rs,
         out,
@@ -210,6 +225,7 @@ pub(super) fn after_swap(
         organisations.1,
         true,
         overflow,
+        no_room,
     ) {
         Ok(true) => {}
         Ok(false) => out.emit(

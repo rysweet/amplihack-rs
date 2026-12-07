@@ -25,6 +25,12 @@
 //! for the live credit login is applied as any other. Issue #3627: so is a
 //! hand-off for a spend limit on any credit login.
 //!
+//! Issue #3706: a step's record of a limit on one model is handed on the
+//! same way, with `model` and `stated` in place of `kind`. The rotator
+//! applies it into `model_limits` by the step's own rules
+//! (`model_limit::insert`), never into `overflow_blocked`, and the spend
+//! wait's reader ([`waiting_for`]) ignores it.
+//!
 //! A file is removed only once its outcome is settled: after the ledger
 //! that holds its block is saved, or once it is dropped. A rotator that
 //! stops between the save and the removal finds the block already in the
@@ -32,16 +38,17 @@
 //! A file that is not a hand-off this user wrote is removed unread, without
 //! following a symlink, and never stops a cycle.
 
+use super::super::ledger::model_limit::{self, ModelLimit};
 use super::super::ledger::{RotateLedger, RotateState, trusted};
 use super::super::log::{Sink, msg};
 use super::credit::{credit_logins, is_live};
-use super::{ALREADY_PASSED, apply, bounded};
+use super::{ALREADY_PASSED, OUT_OF_RANGE, apply, bounded};
 use crate::commands::profile::auto_switch::kit::{
     ensure_private_dir, exists, read_bounded_nofollow, write_private_atomic,
 };
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_cmd::home_dir;
-use crate::commands::recipe::run::limit_patterns::LimitKind;
+use crate::commands::recipe::run::limit_patterns::{LimitKind, LimitModel};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -57,6 +64,7 @@ const SUFFIX: &str = ".json";
 
 /// One hand-off as written. `until` is the end the step resolved and held
 /// to its kind's window; `kind` names the limit for the log line only.
+/// Issue #3706: a model record has `model` and `stated` and no `kind`.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Handoff {
@@ -64,7 +72,19 @@ struct Handoff {
     login: String,
     at: i64,
     until: i64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    stated: bool,
+}
+
+/// What a valid hand-off records.
+#[derive(Clone, Copy)]
+enum What {
+    Block(LimitKind),
+    Model(LimitModel),
 }
 
 /// The hand-off folder under `rs`.
@@ -93,9 +113,41 @@ pub(in super::super) fn hand_on(
         at,
         until,
         kind: kind_word(kind).to_string(),
+        model: None,
+        stated: false,
     };
-    let name = format!("{login}.{at}.{}{SUFFIX}", std::process::id());
-    let wrote = serde_json::to_vec(&body)
+    write(rs, login, &body)
+}
+
+/// Issue #3706: writes a hand-off for `login`'s record `rec` of a limit on
+/// `model`, as [`hand_on`] does for a block.
+pub(in super::super) fn hand_on_model(
+    rs: &RotateState,
+    login: &ProfileName,
+    model: LimitModel,
+    rec: ModelLimit,
+) -> bool {
+    let body = Handoff {
+        version: VERSION,
+        login: login.to_string(),
+        at: rec.at,
+        until: rec.until,
+        kind: String::new(),
+        model: Some(model.noun().to_string()),
+        stated: rec.stated,
+    };
+    write(rs, login, &body)
+}
+
+/// Writes one hand-off file, without the lock.
+fn write(rs: &RotateState, login: &ProfileName, body: &Handoff) -> bool {
+    let at = body.at;
+    let model = body
+        .model
+        .as_deref()
+        .map_or(String::new(), |m| format!("{m}."));
+    let name = format!("{login}.{at}.{model}{}{SUFFIX}", std::process::id());
+    let wrote = serde_json::to_vec(body)
         .map_err(std::io::Error::other)
         .and_then(|bytes| {
             ensure(rs)?;
@@ -104,7 +156,7 @@ pub(in super::super) fn hand_on(
     match wrote {
         Ok(()) => true,
         Err(e) => {
-            eprintln!("amplihack: could not hand the limit block to the rotator: {e}");
+            eprintln!("amplihack: could not hand the limit record to the rotator: {e}");
             false
         }
     }
@@ -147,12 +199,12 @@ pub fn apply_pending(rs: &RotateState, now: i64, out: &mut Sink) {
     let mut inserted = Vec::new();
     let credit = credit_logins(&rs.root, home_dir().as_deref());
     for (name, h) in read {
-        match h.and_then(|h| valid(&h).map(|(login, kind)| (h, login, kind))) {
+        match h.and_then(|h| valid(&h).map(|(login, what)| (h, login, what))) {
             None => {
                 remove(rs, &name);
                 out.emit(now, msg::HANDOFF_REMOVED);
             }
-            Some((_, login, kind))
+            Some((_, login, What::Block(kind)))
                 if kind != LimitKind::Spend
                     && credit.contains(&login)
                     && !is_live(&l, login.as_str()) =>
@@ -160,12 +212,12 @@ pub fn apply_pending(rs: &RotateState, now: i64, out: &mut Sink) {
                 remove(rs, &name);
                 out.emit(now, &msg::step_limit_on_credit_login(&login, kind));
             }
-            Some((h, login, kind)) => match one(&mut l, &h, &login, kind, now) {
-                Ok(true) => inserted.push((name, login, kind, h.until)),
+            Some((h, login, what)) => match one(&mut l, &h, &login, what, now) {
+                Ok(true) => inserted.push((name, login, what, h.until)),
                 Ok(false) => remove(rs, &name),
                 Err(why) => {
                     remove(rs, &name);
-                    out.emit(now, &msg::step_limit_block_not_written(&login, kind, why));
+                    out.emit(now, &not_written(&login, what, why));
                 }
             },
         }
@@ -178,9 +230,21 @@ pub fn apply_pending(rs: &RotateState, now: i64, out: &mut Sink) {
         out.emit(now, msg::HANDOFF_NOT_SAVED);
         return;
     }
-    for (name, login, kind, until) in inserted {
+    for (name, login, what, until) in inserted {
         remove(rs, &name);
-        out.emit(now, &msg::alert_handed_on_limit_block(&login, kind, until));
+        let line = match what {
+            What::Block(kind) => msg::alert_handed_on_limit_block(&login, kind, until),
+            What::Model(model) => msg::handed_on_model_limit(&login, model, until),
+        };
+        out.emit(now, &line);
+    }
+}
+
+/// The line for a hand-off that was not applied, and why.
+fn not_written(login: &ProfileName, what: What, why: &str) -> String {
+    match what {
+        What::Block(kind) => msg::step_limit_block_not_written(login, kind, why),
+        What::Model(model) => msg::step_model_limit_not_recorded(login, model, why),
     }
 }
 
@@ -200,20 +264,39 @@ pub(in crate::commands::profile) fn waiting_for(
         .iter()
         .filter(|n| n.starts_with(&prefix))
         .filter_map(|n| read_one(rs, n))
-        .filter(|h| valid(h).is_some_and(|(l, _)| &l == login))
+        .filter(|h| valid(h).is_some_and(|(l, w)| &l == login && matches!(w, What::Block(_))))
         .map(|h| (h.at, h.until))
         .max_by_key(|&(_, until)| until)
 }
 
 /// One hand-off against the ledger: the step's own span and window check,
 /// an end the cycle has already passed, then the step's own insert rules.
+/// Issue #3706: a model record is checked against the record's own span
+/// and goes into `model_limits`, never into the blocks.
 fn one(
     l: &mut RotateLedger,
     h: &Handoff,
     login: &ProfileName,
-    kind: LimitKind,
+    what: What,
     now: i64,
 ) -> Result<bool, &'static str> {
+    let kind = match what {
+        What::Block(kind) => kind,
+        What::Model(model) => {
+            let rec = ModelLimit {
+                at: h.at,
+                until: h.until,
+                stated: h.stated,
+            };
+            if !rec.valid() {
+                return Err(OUT_OF_RANGE);
+            }
+            if rec.until <= now {
+                return Err(ALREADY_PASSED);
+            }
+            return model_limit::insert(l, login, model, rec, now);
+        }
+    };
     let until = bounded(h.at, h.until, kind)?;
     if until <= now {
         return Err(ALREADY_PASSED);
@@ -231,13 +314,20 @@ fn read_one(rs: &RotateState, name: &str) -> Option<Handoff> {
     }
 }
 
-/// The login and kind of a parsed hand-off, or `None` when either is not
-/// one this module writes or the version is another.
-fn valid(h: &Handoff) -> Option<(ProfileName, LimitKind)> {
+/// The login and what a parsed hand-off records, or `None` when either is
+/// not one this module writes or the version is another. A block names its
+/// kind and no model; a model record (issue #3706) names its model and no
+/// kind.
+fn valid(h: &Handoff) -> Option<(ProfileName, What)> {
     if h.version != VERSION {
         return None;
     }
-    Some((ProfileName::parse(&h.login).ok()?, kind_of(&h.kind)?))
+    let what = match (&h.model, h.kind.is_empty()) {
+        (Some(word), true) => What::Model(LimitModel::parse(word)?),
+        (None, false) if !h.stated => What::Block(kind_of(&h.kind)?),
+        _ => return None,
+    };
+    Some((ProfileName::parse(&h.login).ok()?, what))
 }
 
 /// Removes a hand-off. `remove_file` unlinks a symlink and never follows

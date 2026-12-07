@@ -1874,6 +1874,11 @@ id. The other outcomes are listed in the
   logs `swap-no-room` and resumes nothing. A swap onto a marked overflow
   profile is judged on its spend block instead: with none it resumes, with
   one it logs `swap-no-room`.
+  A session stopped by one model's limit, such as the Fable limit, is not
+  resumed onto a login the swap record lists in `no_room_models` for that
+  model: its week for the model is at or above `--week-at`, or a step's
+  record of that model's limit stands. The hook logs `swap-no-room` and waits
+  for the next swap (issue #3706).
 - **Recorded before the keys, released if they fail.** The hook records the
   key resume under the lock before sending the first key, and releases that
   record if a key fails, so the next room event tries again. A wake (exit `2`)
@@ -2681,8 +2686,15 @@ writes no block and logs one line:
 
 ```
 2026-12-01T05:07:12Z note: login team-credits weekly limit not blocked (credit login; its own probe decides)
-2026-11-30T16:02:40Z note: login login-b Fable limit not blocked (one model's limit)
+2026-11-30T16:02:40Z note: login login-b hit its Fable limit; no room for Fable until 2026-11-30T17:00:00Z (not blocked)
 ```
+
+A limit on one model writes no block, but the step records it for the login
+and model, until the stated reset or for at most seven days. While the
+record stands, the rotator reads the login as having no room for that model,
+as it reads a login whose own week for that model is full, and the login
+keeps its room for every other model (issue #3706; see [A limit on one
+model](../reference/profile-command.md#a-limit-on-one-model)).
 
 A step that meets a spend limit on a credit login writes a block whether the
 login is live or not, because the rotator's probe cannot read a spend limit.

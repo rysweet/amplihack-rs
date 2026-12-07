@@ -175,6 +175,8 @@ fn the_swap_record_schema_is_documented() {
         "session",
         "week",
         "measured_at",
+        // Issue #3706: the models the new login has no room for.
+        "no_room_models",
     ] {
         assert!(
             REFERENCE.contains(&format!("`{field}`")),

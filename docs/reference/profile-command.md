@@ -6648,6 +6648,9 @@ percentage and model label are separate from the all-models reset window.
 For equal maxima, all-models takes precedence, then models in label order.
 An `ok` reading with a per-model week at 100% or more counts as `weekly_exhausted`, so a login
 whose week for one model is used up has headroom `0` and is never chosen.
+A step's standing [record of a limit on one model](#a-limit-on-one-model)
+counts as that model's week at 100% in the login's reading, for the live
+login and for a target alike (issue #3706).
 
 | Probe result | Session used | Week used | Headroom |
 |--------------|--------------|-----------|----------|
@@ -6812,7 +6815,10 @@ the reading `amplihack profile usage` shows. A stored model week with no
 recorded login, as the status line writes while the login is live, counts
 for the login. A stored model week recorded for another login does not. The
 confirming reread of the target reads the stored weeks again, for every
-swap reason.
+swap reason. A step's standing [record of a limit on one
+model](#a-limit-on-one-model) counts as that model's week at 100%, so a
+login with one ranks behind every login with room for that model (issue
+#3706).
 
 The first login in the ranking is the target. It is then
 [confirmed](#rotate-confirmation) by a fresh reading, and the next login in
@@ -8704,6 +8710,10 @@ session and all-models week alone:
   all-models week make it room is a way back, and the confirming reread does
   not reject it for a named model's week.
 
+A step's standing [record of a limit on one model](#a-limit-on-one-model)
+is read as that model's spent week by these rules, named or not (issue
+#3706).
+
 Name a model only when sessions on that model can wait for its week to
 reset: on a host whose supervising sessions run on that model, keeping the
 host on a login whose week for it is spent stops those sessions.
@@ -9225,7 +9235,9 @@ write no record:
   limit, such as `You've hit your org's monthly spend limit … your Fable
   limit resets Dec 6, 5pm (UTC)`. The login can still serve every other
   model. A login whose own week for one model is full is still read as such
-  by the cycle's figures. The `reason` is
+  by the cycle's figures. The step records the limit for that login and
+  model instead, as described in [A limit on one
+  model](#a-limit-on-one-model). The `reason` is
 `spend_limit` for every kind, because a rotator from an older binary refuses a
 whole ledger whose entry has another reason. The kind of limit is stated in a
 separate `kind` field (`session_limit`, `week_limit`, `spend_limit` or
@@ -9260,7 +9272,7 @@ rotator is not running is ignored.
 | Situation | What the step does |
 |-----------|--------------------|
 | The login is a credit login that the rotate ledger does not record as live, and the limit is a session, weekly or credits limit | Writes nothing and prints `note: login <name> <kind> not blocked (credit login; its own probe decides)` on stderr and in the rotate log. This row applies before the reset is read, so a message with no stated reset gives this line too. The live credit login follows the rows below, as a plan login does, and so does a spend limit on any credit login, because the rotator's probe cannot read a spend limit. |
-| The message is about one model's limit | Writes nothing and prints `note: login <name> <model> limit not blocked (one model's limit)`, where `<model>` is `Fable`, `Opus` or `Sonnet`. |
+| The message is about one model's limit | Writes no block. Records the limit for the login and model, and prints `note: login <name> hit its <model> limit; no room for <model> until <time> (not blocked)` on stderr and in the rotate log, where `<model>` is `Fable`, `Opus` or `Sonnet`. See [A limit on one model](#a-limit-on-one-model) for the record and the lines given when none is written. |
 | The message states a reset ahead of now and no more than 62 days away | Writes the block, prints `ALERT: login <name> hit its <kind>; blocked until <time>` on stderr and in the rotate log once, and plans the wait. `<kind>` is `session limit`, `weekly limit`, `spend limit` or `credit limit`; the spend-limit line is the one 1.2.193 wrote. |
 | The login already has an active block | Writes nothing and prints no second ALERT; the existing `until` is not extended. |
 | The message states no reset | A spend limit is recorded until the rotator's own spend reset (00:00 UTC on the 1st of the next month). A session, weekly or credits limit writes nothing and prints one line with the fixed reason `no stated reset`. The wait is a [login-change wait](#login-change-wait) for a spend limit and a [capacity wait](#capacity-wait) for the others. |
@@ -9270,7 +9282,7 @@ rotator is not running is ignored.
 | For a step on `~/.claude`, the login live when its attempt started is not known | Writes nothing and prints `ALERT: login <name> <kind> not blocked (live login unknown)`, where `<name>` is the login the attempt was launched on. |
 | The ledger cannot be read or written, or it already holds 256 blocks, or a hand-off cannot be written | Writes nothing and prints `ALERT: login <name> <kind> not blocked (<reason>)`, where `<reason>` is `rotator busy`, `ledger unreadable`, `ledger not written` or `too many blocks`. The login is then not recorded, so the wake condition of the wait is unchanged. |
 | There is no rotate ledger | Writes nothing, and does not create one. Prints `amplihack: login <name> <kind> not blocked (no rotate ledger)` on stderr only. |
-| The step has no profile root, as for a `$CLAUDE_CONFIG_DIR` step | Writes nothing and prints `amplihack: <kind> not blocked on any login (no profile root)` on stderr only. A limit on one model prints nothing here. |
+| The step has no profile root, as for a `$CLAUDE_CONFIG_DIR` step | Writes nothing and prints `amplihack: <kind> not blocked on any login (no profile root)` on stderr only. A limit on one model prints `amplihack: <model> limit not recorded on any login (no profile root)` instead. |
 
 No row ends, delays or refuses the run: the step takes the lock once, never
 retries, and plans its wait in every case.
@@ -9402,6 +9414,93 @@ amplihack binary that saves the ledger drops `kind`, and the block then stands
 until its `until`, as it did before. A step block that an older binary wrote
 on a credit login is left to the overflow-profile rule above, to its
 `until`, and to `profile overflow clear`.
+
+#### A limit on one model
+
+A login that has no allowance for a model reports no week for it, so the
+per-model rule of #3689 cannot see that it has no room: every step on that
+model meets a limit at once and waits, while the rotator keeps the login
+live (issue #3706). The step is the only witness. When a failed step's
+limit message names one model (`You've hit your Fable limit · resets 5pm
+(UTC)`, or a spend message that ends `your Fable limit resets Dec 6, 5pm
+(UTC)`), the step writes no block (#3537) and records the limit in the
+ledger's `model_limits`, keyed on the login the attempt started on, found as
+for a block, and on the model's noun:
+
+```json
+"model_limits": { "login-b": { "Fable": { "at": 1764518560, "until": 1764522000, "stated": true } } }
+```
+
+| Field | Meaning |
+|-------|---------|
+| `at` | Epoch seconds when the step recorded the limit. |
+| `until` | When the record ends: the reset the message stated, or seven days after `at`, whichever comes first. With no stated reset, seven days after `at`. |
+| `stated` | `true` when the message stated a reset. Left out otherwise. |
+
+Seven days bounds every record because a model's limit is a weekly window,
+and a forged message must not hold a login without room for longer. A
+stated reset that has already passed, or that is outside the 62-day span,
+writes nothing. The write follows the block's path: the ledger must exist,
+the step waits at most 10 seconds for the lock, prunes ended records, keeps
+a record already standing for the same login and model as it is, without
+extending it or writing a second line, and writes at most 64 records in
+all. When the rotator holds the lock, the step hands the record on in
+`.auto-switch.d/rotate/handoff/` with a `model` field, and the rotator
+applies it to `model_limits`, never to `overflow_blocked`, by the same
+rules. A model hand-off never holds a step's wait.
+
+A record stands at the cycle's time while `at` is at or before that time
+and `until` is after it. A record with no stated reset also ends once a
+reading of its login, taken after `at`, shows a week labelled with that
+model: the reading then says what that model's week is. While a record
+stands:
+
+- The login's reading shows a week for that model at 100%, ending at
+  `until`, beside the weeks the probe read. Every rule that reads a spent
+  model week reads it: a live login with the record is moved off, to a
+  login with room for that model first; a target with the record
+  [ranks](#ranking) behind every target with room for that model; and
+  `--overflow-ignores-model-week` applies to it as to a spent week.
+- When the probe already shows that model's week at 100% or more, nothing
+  is added. A failed, unknown or still-running probe is left as it is, so a
+  record never turns a reading the rotator could not take into one with no
+  room.
+- The login keeps its session and all-models room, and its room for every
+  other model. No block is written, and the added week is never kept as a
+  measured reading in the stored usage, `profile usage` or the high-water
+  marks.
+
+The cycle removes ended records under its lock, before any swap. A record
+ended by a reading gives one line in the rotate log:
+
+```
+unrecord: Fable limit on login-b ended; a later reading shows its Fable week
+```
+
+A new or removed record wakes a waiting rotator, as a change to the blocks
+does. A swap onto a login records the models it has no room for in the
+[swap record](#swap-record)'s `no_room_models`, which the limit-resume hook
+reads.
+
+Every path that records nothing gives one line naming the model:
+
+| Situation | Line |
+|-----------|------|
+| The stated reset has already passed, or is outside the 62-day span | `note: login <name> <model> limit not recorded (stated reset already passed\|stated reset out of range)` on stderr and in the rotate log. |
+| The ledger cannot be read or written, a hand-off cannot be written, or the ledger already holds 64 records | `note: login <name> <model> limit not recorded (<reason>)`, where `<reason>` is `ledger unreadable`, `ledger not written`, `rotator busy` or `too many model limits`. |
+| The rotator holds the lock and the record was handed on | `amplihack: login <name> <model> limit handed to the rotator (rotator busy)` on stderr only. The rotator logs `note: login <name> hit its <model> limit; no room for <model> until <time> (handed on by a step)` when it applies it. |
+| For a step on `~/.claude`, the login live when its attempt started is not known | `note: login <name> <model> limit not recorded (live login unknown)`, where `<name>` is the login the attempt was launched on. |
+| No login can be named at all | `note: <model> limit recorded on no login (login unknown)`. |
+| There is no rotate ledger | `amplihack: login <name> <model> limit not recorded (no rotate ledger)` on stderr only. Nothing is created. |
+| The step has no profile root | `amplihack: <model> limit not recorded on any login (no profile root)` on stderr only. |
+
+A line that goes to the rotate log is also printed on the step's stderr,
+and goes to stderr only when there is no rotate ledger. No line carries text
+from the limit message.
+
+A rotator from an older amplihack binary ignores `model_limits` and drops
+it when it saves the ledger. While one runs, the field is left out of the
+ledger, as the other newer fields are.
 
 #### The accepted-call check
 
@@ -11354,7 +11453,7 @@ fails to parse is left unchanged and reported as `RotateInconsistent`.
 
 | Path | Contents |
 |------|----------|
-| `ledger.json` | `live`, `account`, `since` (epoch seconds when `live` last changed), `swapped_at`, `previous`, `alert` (the de-duplication key, `<kind>:<live profile or ->`, of a hard ALERT), `advisory_alert` (the same key for an [advisory ALERT](#rotate-advisory-alert); never set together with `alert`), `last_cycle` (`at`, when the cycle was recorded; `measured_at`, when the usage it relied on was read, which for `stayed` is when the live reading was taken (see [Stays and capacity](#rotate-stays-and-capacity)) and for every other rotate outcome is when the cycle started measuring, absent for a cycle that measured nothing; `outcome`; for an [overflow](#rotate-overflow) cycle, `overflow`; and, for a cycle that measured the login live afterwards, `live_room`, see [Plan room in the ledger](#plan-room-in-the-ledger)), and `overflow_blocked` (the [blocks](#overflow-spend-limit-block), kept in the older-rotator form as well, see below; each with a `reason` that is a block kind such as `spend_limit`, `session_limit` or `week_limit`; any kind of 1 to 32 characters from `a-z`, `0-9` and `_` loads). `account` is the validated incoming account key after a swap. It is display only for recovery: no recovery decision treats that key alone as identity proof, and a hand-change recovery records its independently verified account. Optionally `hand_suspect`, an open [hand-change suspicion](#two-readings): `profile` (a valid profile name) and `first_seen` (epoch seconds, greater than 0). It holds no account data, is omitted when there is none, and a ledger without it loads as before; one that breaks these rules is `RotateInconsistent`. Optionally `guidance`, the current [hand-change](#rotate-hand-change-recovery) note, or ALERT and `fix` lines (at most 16, each at most 1024 bytes, with no control or bidirectional-override characters), and `lost_login`, the profiles that lost their login to a manual `/login` (at most 64 distinct valid names). Both are omitted when empty, and a ledger that breaks these limits is `RotateInconsistent`. Optionally the legacy `home_unreadable_since` timestamp; retained for format compatibility, never as ownership evidence (see [Stuck `~/.claude.json`](#stuck-claudejson)). Optionally `swapped_away`, the logins the rotator left while they were full, each mapped to the epoch seconds of that swap; see [Swap-back damping](#swap-back-damping). Optionally `live_login_at`, the epoch seconds at which the last swap put the live login in `~/.claude`, read by `lstat` right after its exchange (a swap that recovery finished records none); only [local proof of an excluded live login](#local-proof-of-an-excluded-live-login) reads it, and a ledger without it falls back to `swapped_at` there. While a rotator from an older amplihack binary runs, `measured_at`, `live_room`, `overflow`, `guidance`, `lost_login`, `home_unreadable_since`, `hand_suspect`, `swapped_away`, `live_login_at` and `advisory_alert` are left out so that rotator can read the file. `overflow_blocked` is not left out (#3105, which reverses the #2890 trade-off): a block the step records for a plan login cannot be derived again, and losing it let the rotator swap to a login that was spend-blocked. The cost falls on older rotators only, and only while a block is held (an empty map is not written): one built before #1659 refuses the ledger, one built from #1695 to before #2890 refuses any kind other than a spend limit, and both refuse loudly until restarted. One built between #1659 and #1695 ignores the field and drops it when it saves. A ledger whose `alert` or `advisory_alert` is not a valid key, or that sets both, is `RotateInconsistent`. The `no-capacity/known`, `no-capacity/stay`, `no-capacity/held` and `no-capacity/unconfirmed` keys are valid keys, none longer than 89 printable bytes. The ledger has no field for last good readings, rejections or the confirmation state: they are worked out again each cycle and never stored. |
+| `ledger.json` | `live`, `account`, `since` (epoch seconds when `live` last changed), `swapped_at`, `previous`, `alert` (the de-duplication key, `<kind>:<live profile or ->`, of a hard ALERT), `advisory_alert` (the same key for an [advisory ALERT](#rotate-advisory-alert); never set together with `alert`), `last_cycle` (`at`, when the cycle was recorded; `measured_at`, when the usage it relied on was read, which for `stayed` is when the live reading was taken (see [Stays and capacity](#rotate-stays-and-capacity)) and for every other rotate outcome is when the cycle started measuring, absent for a cycle that measured nothing; `outcome`; for an [overflow](#rotate-overflow) cycle, `overflow`; and, for a cycle that measured the login live afterwards, `live_room`, see [Plan room in the ledger](#plan-room-in-the-ledger)), and `overflow_blocked` (the [blocks](#overflow-spend-limit-block), kept in the older-rotator form as well, see below; each with a `reason` that is a block kind such as `spend_limit`, `session_limit` or `week_limit`; any kind of 1 to 32 characters from `a-z`, `0-9` and `_` loads). `account` is the validated incoming account key after a swap. It is display only for recovery: no recovery decision treats that key alone as identity proof, and a hand-change recovery records its independently verified account. Optionally `hand_suspect`, an open [hand-change suspicion](#two-readings): `profile` (a valid profile name) and `first_seen` (epoch seconds, greater than 0). It holds no account data, is omitted when there is none, and a ledger without it loads as before; one that breaks these rules is `RotateInconsistent`. Optionally `guidance`, the current [hand-change](#rotate-hand-change-recovery) note, or ALERT and `fix` lines (at most 16, each at most 1024 bytes, with no control or bidirectional-override characters), and `lost_login`, the profiles that lost their login to a manual `/login` (at most 64 distinct valid names). Both are omitted when empty, and a ledger that breaks these limits is `RotateInconsistent`. Optionally the legacy `home_unreadable_since` timestamp; retained for format compatibility, never as ownership evidence (see [Stuck `~/.claude.json`](#stuck-claudejson)). Optionally `swapped_away`, the logins the rotator left while they were full, each mapped to the epoch seconds of that swap; see [Swap-back damping](#swap-back-damping). Optionally `model_limits`, the steps' [records of a limit on one model](#a-limit-on-one-model), by login and then model noun, each with `at`, `until` and optionally `stated`; at most 64 in all, omitted when empty, and an entry that breaks these rules is dropped when the ledger loads, never refusing it. Optionally `live_login_at`, the epoch seconds at which the last swap put the live login in `~/.claude`, read by `lstat` right after its exchange (a swap that recovery finished records none); only [local proof of an excluded live login](#local-proof-of-an-excluded-live-login) reads it, and a ledger without it falls back to `swapped_at` there. While a rotator from an older amplihack binary runs, `measured_at`, `live_room`, `overflow`, `guidance`, `lost_login`, `home_unreadable_since`, `hand_suspect`, `swapped_away`, `live_login_at`, `advisory_alert` and `model_limits` are left out so that rotator can read the file. `overflow_blocked` is not left out (#3105, which reverses the #2890 trade-off): a block the step records for a plan login cannot be derived again, and losing it let the rotator swap to a login that was spend-blocked. The cost falls on older rotators only, and only while a block is held (an empty map is not written): one built before #1659 refuses the ledger, one built from #1695 to before #2890 refuses any kind other than a spend limit, and both refuse loudly until restarted. One built between #1659 and #1695 ignores the field and drops it when it saves. A ledger whose `alert` or `advisory_alert` is not a valid key, or that sets both, is `RotateInconsistent`. The `no-capacity/known`, `no-capacity/stay`, `no-capacity/held` and `no-capacity/unconfirmed` keys are valid keys, none longer than 89 printable bytes. The ledger has no field for last good readings, rejections or the confirmation state: they are worked out again each cycle and never stored. |
 | `journal.json` | The swap in progress: `from`, `to`, `adopt`, `phase` (`checking`, `j0`, `s1`, `s2`, `s3`, `s4` or `inconsistent`), `home`, `live_ino`, `target_ino`, `home_lock_ino` and `to_lock_ino` (each present once that refresh lock is taken), `started_at`, `pid`, and optional `identity` containing sanitized full incoming/outgoing accounts authorized before exchange. |
 | `rotate.pid` | The background process's pid, as ASCII decimal. |
 | `gate.json` | Written by `rotate watch` when it starts: `version`, `pid`, and the [overflow](#rotate-overflow) gate it resolved from its flags (`overflow_wait`, `overflow_unknown_reset`, `session_at`, `week_at`). [Auto-switch](#auto-switch-and-overflow-profiles) uses it only while the rotator with that pid runs. If it cannot be written, the log says `overflow: gate not recorded, auto-switch will not use overflow (<error>)` and auto-switch uses no overflow profile. |
@@ -11362,7 +11461,7 @@ fails to parse is left unchanged and reported as `RotateInconsistent`.
 | `rotate.log.1` | The previous log, after rotation. |
 | `rotate.err` | The background process's own stdout and stderr, and one line from each launch that [started](#rotate-autostart) a rotator or failed to. Not rotated. |
 | `autostart` | The [autostart](#rotate-autostart) setting: `on` or `off` and a newline. Missing means on. |
-| `swap.json` | The [swap record](#swap-record): `seq`, `live_login`, `from_login`, `swapped_at`, `reading` (`session`, `week`, `measured_at`) and, for a marked overflow profile, `overflow` (`tier`, `spend_block`). Written atomically, mode `0600`, under the rotate lock, only after a successful swap in a rotate cycle. Read by the [limit-resume hook](#rotate-session-resume). Not part of the ledger; deleting it is safe, and the next swap writes `seq` 1. |
+| `swap.json` | The [swap record](#swap-record): `seq`, `live_login`, `from_login`, `swapped_at`, `reading` (`session`, `week`, `measured_at`), for a marked overflow profile, `overflow` (`tier`, `spend_block`), and, when the new login has no room for a model, `no_room_models`. Written atomically, mode `0600`, under the rotate lock, only after a successful swap in a rotate cycle. Read by the [limit-resume hook](#rotate-session-resume). Not part of the ledger; deleting it is safe, and the next swap writes `seq` 1. |
 | `pin` | The [rotation pin](#rotate-pin): one profile name and a newline. Written by `profile switch <name>`, removed by `profile switch --none`. Not part of the ledger. |
 | `sessions-archive.last` | When the [daily session archive](#rotate-daily-session-archive) last started: epoch seconds and a newline. Written atomically before each run; removed when a run stops early after archiving something, so the next pass carries on. |
 | `owner` | The [owner marker](#rotate-owner): `unit=`, `pid=` and `since=` lines. Written by a supervised `rotate watch`, removed only by `rotate owner clear`. Not part of the ledger. |
@@ -11559,7 +11658,10 @@ run and prints their `reread:` lines; see
 | `unblock: block on credit login <name> ended; a call on it was accepted` | A block a step wrote on a credit login ended because the [accepted-call check](#the-accepted-call-check) found a call on that login accepted. Written once, by the cycle that removes the entry. |
 | `overflow: block on credit login <name> not lifted this cycle; no answer to a call on it: <cause>` | The [accepted-call check](#the-accepted-call-check) on a credit login with a standing block got no answer from the login, for a cause on this host, which the line names with the causes listed for the `not entered` line below. The block stands. Written each cycle in which that call gets no answer. |
 | `overflow: credit login <name> not entered this cycle; a call on it was declined` | A cycle decided to move to the credit login, and the call on it before the move was not accepted ([Entering a credit login](#entering-a-credit-login)). The cycle decides again without that login. With `answered with a spend limit` in place of `declined`, the cycle also wrote a spend block on the login. With `no answer to a call on it: <cause>`, the call got no answer for a cause on this host, which the line names: `no claude was found`, `its profile directory was refused`, `claude could not be started`, `claude's output could not be read`, `claude could not be waited for`, `the call did not end within the probe deadline` or `the call was cancelled`. |
-| `note: login <name> <model> limit not blocked (one model's limit)` | A step met a limit on one model (`Fable`, `Opus` or `Sonnet`). No block is written. Also printed on the step's stderr. |
+| `note: login <name> hit its <model> limit; no room for <model> until <time> (not blocked)` | A step met a limit on one model (`Fable`, `Opus` or `Sonnet`) and [recorded it](#a-limit-on-one-model): the login has no room for that model until `<time>`, and no block is written. Also printed on the step's stderr. With `(handed on by a step)` in place of `(not blocked)`, the rotator applied a record a step handed on. |
+| `note: login <name> <model> limit not recorded (<reason>)` | A step met a limit on one model and recorded nothing, for one of the reasons in [A limit on one model](#a-limit-on-one-model). Also printed on the step's stderr. |
+| `note: <model> limit recorded on no login (login unknown)` | A step met a limit on one model and no login could be named. Also printed on the step's stderr. |
+| `unrecord: <model> limit on <name> ended; a later reading shows its <model> week` | A step's record of a limit on one model that stated no reset ended, because a reading of `<name>` taken after it shows a week for that model. Written once, by the cycle that removes the record. |
 | `ALERT: live profile <name> is excluded; no eligible candidate` | ALERT `excluded-live`: the live profile is in the auto-switch `exclude` list and no move off it is possible. The login stays in `~/.claude`, unprobed and unrefreshed. Written once per key. See [Rotate excluded live profile](#rotate-excluded-live-profile). |
 | `note: live profile <name> is excluded; moving off it` | Written before the `swap` line of a move off an excluded live profile. |
 | `refresh: live profile <name> is excluded; token not refreshed` | The [expired-login refresh](#an-expired-live-login) was skipped because a rule under [Local proof of an excluded live login](#local-proof-of-an-excluded-live-login) named `<name>` as the live profile. |
@@ -12695,8 +12797,18 @@ record it reads afterwards is judged in this order:
 |-------|-------|----------------------|
 | 1 | The file is missing or unreadable, or the record equals the noted one in every field and is stale by the rule in order 2. | Nothing logged; keep waiting. |
 | 2 | `swapped_at` is before the threshold (`swapped_at < min(stop, start - 1)`, or `swapped_at < start - 1` when there is no [stop time](#stop-time)), or at or before the session's last resume. `reading.measured_at` is not checked: the rotator measures before it swaps, so a session that stops between the two stopped on the login being swapped away from. | Log `swap-stale`; keep waiting. |
-| 3 | The record has `overflow` and `overflow.spend_block` is `true`; or the record has no `overflow` and `reading.session` or `reading.week` is 100 or more. A record with `overflow` and no spend block has room whatever its figures. | Log `swap-no-room`; keep waiting. |
+| 3 | The record has `overflow` and `overflow.spend_block` is `true`; or the record has no `overflow` and `reading.session` or `reading.week` is 100 or more. A record with `overflow` and no spend block has room whatever its figures. For a session stopped by one model's limit (the stop names `Fable`, `Opus` or `Sonnet`), also when the record's `no_room_models` lists that model (issue #3706). | Log `swap-no-room`; keep waiting. |
 | 4 | — | Resume (step 9 of [Resume decision](#resume-decision)). |
+
+The hook reads the model a stop names once, from `last_assistant_message`
+and then `error_details`, with the words a step's limit reader uses ("hit
+your Fable limit", "your Fable limit resets"); the first that names a model
+decides. The text is matched and dropped: it is not logged or stored, and
+the event key is unchanged. A stop that names no model, such as a session
+or weekly limit, is judged on the figures alone, as is a record without
+`no_room_models`. So a session stopped by the Fable limit is not resumed
+onto a login with no room for Fable, and waits for the next swap (issue
+#3706).
 
 The threshold is the earlier of two times, both whole seconds:
 
@@ -12794,6 +12906,7 @@ rename, so a reader never sees a partial file.
 | `reading.session`, `reading.week` | The new login's session and weekly use from this cycle's measured reading, rounded up to a whole percent and clamped to 0–255. |
 | `reading.measured_at` | Epoch seconds when that reading was taken. |
 | `overflow` | Present only when the new login is a marked [overflow profile](#rotate-overflow): an object with `tier`, its tier in `overflow=` (1 to 9 for a credit profile, 10 for the API-key profile), and `spend_block`, `true` when a spend block in the ledger, or the [API-key block](#api-key-block) for the API-key profile, stood on it when the record was written. Left out for a plan login. |
+| `no_room_models` | Present only when the new login has no room for one or more models at the swap (issue #3706): the sorted model nouns (`Fable`, `Opus`, `Sonnet`) for which its probe in the cycle read a week labelled with that model at or above `--week-at` with its reset ahead, or for which a step's [record of a limit on one model](#a-limit-on-one-model) stands. Read by the limit-resume hook for a session stopped by one model's limit; a reader without the field judges the record on its figures alone. |
 
 A swap onto a marked overflow profile looks like this:
 
@@ -13277,7 +13390,7 @@ outcome or the exit code, and it is never silent:
 | `screen-unrecognised` | `2` | The pane is this session's own terminal, but what it was showing is not a screen the keys answer (`detail=screen-unknown`) or could not be read at all (`detail=screen-unreadable`). Nothing was typed or recorded, so the event stays armed; the hook exited `2` with the unrecognised-screen line and the continue message. See [Resume screen](#resume-screen). |
 | `resume-keys-failed` | `0` | A key failed or the session exited part way; `keys_sent` says how many went. The record of the event is released so the next room event tries again. No exit `2` follows. |
 | `swap-stale` | — | A new swap record was swapped at or before the stop. The hook keeps waiting. Never the final outcome. |
-| `swap-no-room` | — | A new swap record shows the new login at 100% on a window. The hook keeps waiting. Never the final outcome. |
+| `swap-no-room` | — | A new swap record shows the new login at 100% on a window, or, for a session stopped by one model's limit, lists that model in `no_room_models`. The hook keeps waiting. Never the final outcome. |
 | `watch-lost` | `0` | The [event wait](#event-wait) could not be set up, or a watch was lost. Never resumes. |
 | `no-capacity-timeout` | `0` | No swap record with room within 7 days. |
 | `moved-on` | `0` | You sent a prompt in that session during the wait, so the hook did not resume it. |

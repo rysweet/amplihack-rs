@@ -884,11 +884,15 @@ fn attempts(
             let refused = ledger_root
                 .as_ref()
                 .and_then(|_| waiter.refused_profile(profile.as_ref()));
+            // Issue #3706: a limit on one model says so too, naming the model.
             if let Some((kind, _)) = lim.block
                 && ledger_root.is_none()
-                && lim.model.is_none()
             {
-                eprintln!("{}", rotate::step_block::no_store_line(kind));
+                let line = match lim.model {
+                    Some(model) => rotate::step_block::no_store_model_line(model),
+                    None => rotate::step_block::no_store_line(kind),
+                };
+                eprintln!("{line}");
             }
             if let Some((kind, reset)) = lim.block
                 && let Some(root) = ledger_root.as_deref()
@@ -900,18 +904,23 @@ fn attempts(
                 // decides what, if anything, that means for the kind.
                 let at = fsx::now();
                 let until = reset.map(|r| at.saturating_add(r.saturating_sub(now)));
-                match &refused {
-                    // Issue #3537: a limit on one model, such as the Fable
-                    // limit, is not the login's: it is logged and blocks
-                    // nothing.
-                    Some(Ok(login)) => match lim.model {
-                        Some(model) => rotate::step_block::note_model_limit(root, login, at, model),
-                        None => rotate::step_block::note_limit_block(root, login, at, until, kind),
-                    },
-                    Some(Err(began)) => {
-                        rotate::step_block::note_unattributed(root, began, at, kind);
+                // Issue #3537: a limit on one model, such as the Fable limit,
+                // is not the login's: it blocks nothing. Issue #3706: it is
+                // recorded for the login and model until its stated reset,
+                // and every path that records nothing says so, naming the
+                // model.
+                use rotate::step_block as sb;
+                match (&refused, lim.model) {
+                    (Some(Ok(login)), Some(model)) => {
+                        sb::note_model_limit(root, login, at, until, model);
                     }
-                    None => {}
+                    (Some(Ok(login)), None) => sb::note_limit_block(root, login, at, until, kind),
+                    (Some(Err(began)), Some(model)) => {
+                        sb::note_unattributed_model(root, began, at, model);
+                    }
+                    (Some(Err(began)), None) => sb::note_unattributed(root, began, at, kind),
+                    (None, Some(model)) => sb::note_model_no_login(root, at, model),
+                    (None, None) => {}
                 }
             }
             if profile.is_none() {

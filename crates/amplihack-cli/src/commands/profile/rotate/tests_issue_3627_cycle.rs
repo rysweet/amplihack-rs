@@ -422,6 +422,7 @@ fn record(from: &str, to: &str, at: i64) -> SwapRecord {
             measured_at: at - 30,
         },
         overflow: None,
+        no_room_models: Vec::new(),
     }
 }
 

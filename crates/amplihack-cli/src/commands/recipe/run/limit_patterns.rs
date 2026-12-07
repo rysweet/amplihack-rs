@@ -388,40 +388,12 @@ pub(crate) fn limit_message(stderr: &[u8], stdout: &[u8], now: i64) -> Option<Li
 }
 
 /// One model whose own limit a Claude message states (issue #3537): the
-/// per-model names in Claude Code's limit table (see [`CLAUDE`]). A closed
+/// per-model names in Claude Code's limit table (see [`CLAUDE`]). Issue
+/// #3706: one definition, in `amplihack_utils::limit_model`, which the
+/// rotator's per-model record and the limit-resume hook also read. A closed
 /// set read from the message's words and never a copy of them, so the line
-/// that states the model takes its fixed noun from here.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LimitModel {
-    Fable,
-    Opus,
-    Sonnet,
-}
-
-impl LimitModel {
-    const ALL: [Self; 3] = [Self::Fable, Self::Opus, Self::Sonnet];
-
-    /// The model's name as a log line writes it.
-    pub(crate) fn noun(self) -> &'static str {
-        match self {
-            Self::Fable => "Fable",
-            Self::Opus => "Opus",
-            Self::Sonnet => "Sonnet",
-        }
-    }
-
-    /// The model whose limit `line` names, in either of the two forms Claude
-    /// Code prints: "hit your <model> limit", or "your <model> limit resets"
-    /// after another limit's name, as a spend limit on one model reads.
-    fn of(line: &str) -> Option<Self> {
-        let lower = line.to_ascii_lowercase();
-        Self::ALL.into_iter().find(|m| {
-            let name = m.noun().to_ascii_lowercase();
-            lower.contains(&format!("hit your {name} limit"))
-                || lower.contains(&format!("your {name} limit resets"))
-        })
-    }
-}
+/// that states the model takes its fixed noun from there.
+pub(crate) use amplihack_utils::limit_model::LimitModel;
 
 /// Issue #3537: the model whose own limit the message [`limit_message`]
 /// reads names, or `None` when it names the login's limit. The same line is

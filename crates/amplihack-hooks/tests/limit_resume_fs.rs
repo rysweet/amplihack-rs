@@ -923,6 +923,7 @@ fn write_swap(root: &Path, seq: u64, at: i64, mode: u32) {
             measured_at: at - 30,
         },
         overflow: None,
+        no_room_models: Vec::new(),
     };
     write_private_atomic(
         &dir,

@@ -318,6 +318,28 @@ fn parse_cycle_ignores_unknown_fields() {
 }
 
 #[test]
+fn parse_cycle_reads_a_ledger_with_model_limits_as_without() {
+    // Issue #3706: the rotator's step records of a limit on one model are
+    // the rotator's own; the hook's reader neither needs nor refuses them.
+    let base = format!(
+        r#""version":1,"live":"work","last_cycle":{{"at":{t},"measured_at":{m},"outcome":"stayed"}}"#,
+        m = NOW - 40,
+        t = NOW - 10
+    );
+    let without = parse_cycle(&ledger(&format!("{{{base}}}")), NOW).expect("valid ledger");
+    let with = parse_cycle(
+        &ledger(&format!(
+            r#"{{{base},"model_limits":{{"work":{{"Fable":{{"at":{a},"until":{u},"stated":true}}}}}}}}"#,
+            a = NOW - 60,
+            u = NOW + 3600
+        )),
+        NOW,
+    )
+    .expect("a ledger with model records");
+    assert_eq!(with, without);
+}
+
+#[test]
 fn parse_cycle_without_last_cycle_has_no_at_or_outcome() {
     let s = parse_cycle(b"{\"version\":1}", NOW).unwrap();
     assert_eq!(s.at, None);
