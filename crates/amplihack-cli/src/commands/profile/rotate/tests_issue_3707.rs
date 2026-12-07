@@ -23,7 +23,11 @@
 //! the target. The reread answers HTTP 429, the record keeps the target from
 //! being taken on its reading, and the line that rejects it names the record.
 //! Both hold when the cycle decides on the target's reading kept from a
-//! recent cycle (issue #3709) in place of a read.
+//! recent cycle (issue #3709) in place of a read. A record that has ended
+//! no longer counts: one past its stated reset, one with no stated reset
+//! written seven days ago, and one whose stated reset is the cycle's own
+//! second. The target is then taken on its reading, made in the cycle or
+//! kept, as #3709 allows, and the swap line says it was not confirmed.
 //!
 //! The fixture is `tests_issue_2910_fixture`: the real swap, ledger and log
 //! under a temporary HOME and profile root, a stubbed measurement and a
@@ -319,6 +323,61 @@ fn stays_rejected_with_a_standing_record(target: fn() -> Probed) {
             let log = f.log();
             assert_eq!(rereads, 1, "{case}: the target is read again once: {log}");
             assert_names_record(&case, &log);
+        }
+    }
+}
+
+/// Issue #3714: the same due swap onto a target read in this cycle with no
+/// per-model week, whose Fable record has ended. The target is taken on its
+/// reading, unconfirmed, as with no record.
+#[test]
+fn a_due_swap_onto_a_target_whose_model_limit_record_ended_moves_when_its_reread_answers_429() {
+    moves_past_an_ended_record(measured_no_model_week);
+}
+
+/// Issue #3714: the same, on the target's reading kept from a recent cycle.
+#[test]
+fn a_due_swap_onto_a_kept_target_whose_model_limit_record_ended_moves_when_its_reread_answers_429()
+{
+    moves_past_an_ended_record(kept_no_model_week);
+}
+
+/// A due swap onto `aa`, read as `target`, with a Fable record that has
+/// ended: past its stated reset, seven days after it was written with no
+/// stated reset, or with its stated reset at the cycle's own second. No
+/// block is written on `work`.
+fn moves_past_an_ended_record(target: fn() -> Probed) {
+    let day = 86_400;
+    let unstated = clock() - 7 * day - 600;
+    let ended = [
+        ModelLimit {
+            at: clock() - 2 * day,
+            until: clock() - 3600,
+            stated: true,
+        },
+        ModelLimit {
+            at: unstated,
+            until: unstated + 7 * day,
+            stated: false,
+        },
+        ModelLimit {
+            at: clock() - 600,
+            until: clock(),
+            stated: true,
+        },
+    ];
+    for (label, s) in BOTH {
+        for rec in ended {
+            let f = fleet(&["aa"], &[]);
+            left_hours_ago(&f);
+            record_fable(&f, rec);
+            let (out, rereads) = cycle(&f, s(), exh(100.0, 66.0), target(), &[]);
+            let log = f.log();
+            let case = format!("{label}, {rec:?}");
+            assert_eq!(rereads, 1, "{case}: the target is read again once: {log}");
+            assert_eq!(out, CycleOutcome::Swapped, "{case}: {log}");
+            assert!(f.live_is("aa"), "{case}: {log}");
+            assert!(log.contains(" unconfirmed (HTTP 429"), "{case}: {log}");
         }
     }
 }
