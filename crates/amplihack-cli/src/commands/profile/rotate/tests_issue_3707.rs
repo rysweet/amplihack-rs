@@ -10,8 +10,9 @@
 //! per-model week is spent, so the gate takes the target on it and the swap
 //! line says it was not confirmed. A target whose per-model weeks cannot be
 //! told, because its only reading failed and nothing is stored, stays
-//! rejected (issue #3347), as does one whose per-model week is spent. A swap
-//! that is not due is unchanged.
+//! rejected (issue #3347), as does one whose per-model week is spent or that
+//! a step recorded as limited on a model (issue #3706). A swap that is not
+//! due is unchanged.
 //!
 //! The fixture is `tests_issue_2910_fixture`: the real swap, ledger and log
 //! under a temporary HOME and profile root, a stubbed measurement and a
@@ -22,12 +23,14 @@ use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::cycle::{Ctx, CycleOutcome, Mode};
 use crate::commands::profile::rotate::decide::Probed;
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
-    BOTH, Fleet, clock, fleet, run_tuned, unread,
+    BOTH, Fleet, clock, fleet, name, run_tuned, unread,
 };
+use crate::commands::profile::rotate::ledger::model_limit::{self, ModelLimit};
 use crate::commands::profile::rotate::measure::ProbeLabel;
 use crate::commands::profile::rotate::settings::Settings;
 use crate::commands::profile::rotate::tests_issue_1870::{exh, rd};
 use crate::commands::profile::usage_parse::UsageWindow;
+use amplihack_utils::limit_model::LimitModel;
 use std::cell::Cell;
 use std::time::Duration;
 
@@ -169,5 +172,39 @@ fn a_swap_that_is_not_due_stays_when_its_target_read_with_no_model_week_rereads_
         let (out, rereads) = cycle(&f, s(), rd(60.0, 60.0, None), rd(0.0, 0.0, None), &[]);
         assert_eq!(rereads, 1, "{label}: the upgrade's target is read again");
         assert_stays(label, &f, out);
+    }
+}
+
+/// Issue #3706: the same due swap onto a target read in this cycle with no
+/// per-model week, where a step recorded a Fable limit for the target, with
+/// or without a stated reset. The record is no room for Fable, as a spent
+/// per-model week is, so the target is never taken unread and the cycle
+/// stays.
+#[test]
+fn a_due_swap_onto_a_target_with_a_model_limit_record_stays_when_its_reread_answers_429() {
+    for (label, s) in BOTH {
+        for (stated, blocked) in [(true, false), (true, true), (false, false), (false, true)] {
+            let f = fleet(&["aa"], &[]);
+            left_hours_ago(&f);
+            if blocked {
+                f.block("work", "session", clock() + 3600);
+            }
+            let mut l = f.e.rs.load_ledger().unwrap().unwrap();
+            let rec = ModelLimit {
+                at: clock() - 600,
+                until: clock() + 3 * 86_400,
+                stated,
+            };
+            assert!(
+                model_limit::insert(&mut l, &name("aa"), LimitModel::Fable, rec, clock()).unwrap()
+            );
+            f.e.rs.save_ledger(&l).unwrap();
+            let (out, _) = cycle(&f, s(), exh(100.0, 66.0), measured_no_model_week(), &[]);
+            assert_stays(
+                &format!("{label}, stated {stated}, blocked {blocked}"),
+                &f,
+                out,
+            );
+        }
     }
 }
