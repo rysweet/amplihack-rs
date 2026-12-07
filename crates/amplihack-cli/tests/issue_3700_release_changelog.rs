@@ -22,7 +22,17 @@ struct Fixture {
 }
 
 impl Fixture {
+    /// A repository whose first commit is released as `v0.1.0`.
     fn new() -> Self {
+        let fixture = Self::untagged();
+        fixture.commit_all("release 0.1.0");
+        fixture.git(&["tag", "v0.1.0"]);
+        fixture
+    }
+
+    /// A repository with `CHANGELOG.md` in the working tree, no commit and
+    /// no release tag.
+    fn untagged() -> Self {
         let fixture = Fixture {
             dir: tempfile::tempdir().unwrap(),
         };
@@ -123,6 +133,7 @@ fn two_entry_files_become_one_release_section_and_are_removed() {
 #[test]
 fn no_entry_files_changes_nothing() {
     let repo = Fixture::new();
+    repo.write("README.md", "Readme.\n");
     repo.commit_all("no entries");
 
     let out = repo.release(&["0.1.1", "2026-12-07"]);
@@ -163,6 +174,48 @@ fn entries_an_earlier_release_moved_are_not_moved_again() {
     );
     assert!(repo.path().join("changelog.d/12-released.md").exists());
     assert!(!repo.path().join("changelog.d/34-new.md").exists());
+}
+
+/// Without an earlier release the script cannot tell which entries are new.
+/// It moves none and exits 0, so the release still stamps and tags.
+#[test]
+fn without_an_earlier_release_tag_nothing_moves_and_the_release_goes_on() {
+    let repo = Fixture::untagged();
+    repo.write("changelog.d/12-first.md", "### First change\n");
+    repo.commit_all("an entry");
+
+    let out = repo.release(&["0.1.1", "2026-12-07"]);
+    assert_success(&out);
+
+    assert_eq!(repo.read("CHANGELOG.md"), CHANGELOG);
+    assert_eq!(repo.read("changelog.d/12-first.md"), "### First change\n");
+    assert_eq!(
+        repo.git(&["status", "--porcelain"]),
+        "",
+        "nothing staged or changed"
+    );
+}
+
+/// A previous tag on history the released commit does not share, as in a
+/// checkout without the full history, leaves the entries where they are.
+#[test]
+fn without_a_merge_base_with_the_previous_tag_nothing_moves_and_the_release_goes_on() {
+    let repo = Fixture::untagged();
+    repo.write("changelog.d/12-first.md", "### First change\n");
+    repo.commit_all("an entry");
+    let unrelated = repo.git(&["commit-tree", "HEAD^{tree}", "-m", "unrelated"]);
+    repo.git(&["tag", "v0.1.0", unrelated.trim()]);
+
+    let out = repo.release(&["0.1.1", "2026-12-07"]);
+    assert_success(&out);
+
+    assert_eq!(repo.read("CHANGELOG.md"), CHANGELOG);
+    assert_eq!(repo.read("changelog.d/12-first.md"), "### First change\n");
+    assert_eq!(
+        repo.git(&["status", "--porcelain"]),
+        "",
+        "nothing staged or changed"
+    );
 }
 
 #[test]

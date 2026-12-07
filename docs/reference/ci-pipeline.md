@@ -390,8 +390,8 @@ the latest `vMAJOR.MINOR.*` tag. The `release` job runs
 version in `Cargo.toml`, the workspace-member entries of `Cargo.lock` and
 `package.json`, commits the result as `chore(release): stamp vX` on a detached
 HEAD and tags that commit (or the released SHA itself when the manifests
-already say X and no change-log entry is new). Nothing is pushed to `main`. `cargo install --git … --tag vX`
-therefore reports X, while `--rev <main SHA>` still reports `MAJOR.MINOR.0`;
+already say X and no change-log entry is new). Nothing is pushed to `main`.
+`cargo install --git … --tag vX` therefore reports X, while `--rev <main SHA>` still reports `MAJOR.MINOR.0`;
 the self-heal [downgrade guard](../features/self-heal-asset-restage.md#never-an-implicit-downgrade-1526)
 covers those builds. Guarded by
 `crates/amplihack-cli/tests/issue_1526_release_version_stamp.rs`.
@@ -403,7 +403,10 @@ added since the previous release tag into one `## [X] - <date>` section of
 `CHANGELOG.md` and removes them. Because `main` is never written, it keeps its
 entry files; the script reads which entries the previous release already had
 from the merge base of the released SHA and the newest `v*` tag below `vX`,
-so the `release` job checks out the full history and the tags. Guarded by
+so the `release` job checks out the full history and the tags. When there is
+no such tag, or no merge base, the script moves no entry, gives the reason in
+one line of the job log and exits 0, and the release stamps and tags as it
+would without it. Guarded by
 `crates/amplihack-cli/tests/issue_3700_release_changelog.rs`.
 
 The workflow token is read-only; only the `release` job has `contents: write`.
