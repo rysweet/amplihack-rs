@@ -254,6 +254,17 @@ pub fn added(
     out
 }
 
+/// Issue #3714: the records of `login` whose week [`apply`] added is in
+/// `windows`, each with its model and end, in model order, so a line can
+/// name the records a reading carries.
+pub fn shown(limits: &ModelLimits, login: &str, windows: &[UsageWindow]) -> Vec<(LimitModel, i64)> {
+    limits
+        .of_login(login)
+        .filter(|(m, rec)| windows.iter().any(|w| rec.added(*m, w)))
+        .map(|(m, rec)| (m, rec.until))
+        .collect()
+}
+
 /// Removes the weeks [`apply`] added to `probe` for `login`, so the model
 /// evidence is merged from what was measured. A probe with none is left as
 /// it is.
