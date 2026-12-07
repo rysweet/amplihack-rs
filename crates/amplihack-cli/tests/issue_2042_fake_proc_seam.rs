@@ -237,10 +237,9 @@ fn rotate_status_sees_a_fake_rotator_only_in_its_tree() {
 fn a_fake_rotator_without_its_record_gets_the_hold_warning() {
     // Issue #3677: the warning follows the rotator's start-up record, not
     // its executable. With no `rotator.json`, even our own binary warns.
-    let note = format!(
-        "the Claude login rotator (pid {ROTATOR_PID}) has not recorded that it honours \
-         the switch hold"
-    );
+    // The test checks whether a note naming the rotator's pid is printed,
+    // not its wording.
+    let note = format!("(pid {ROTATOR_PID})");
     for ours in [false, true] {
         let f = Fixture::new();
         let fake = FakeProc::new();
@@ -263,11 +262,7 @@ fn a_fake_rotator_without_its_record_gets_the_hold_warning() {
     fs::set_permissions(&record, fs::Permissions::from_mode(0o600)).unwrap();
     let out = run_on(&g, other.path(), &["profile", "switch", "spare"]);
     assert!(out.status.success(), "{}", report(&out));
-    assert!(
-        !text(&out.stderr).contains("switch hold"),
-        "{}",
-        report(&out)
-    );
+    assert!(!text(&out.stderr).contains(&note), "{}", report(&out));
 }
 
 #[test]

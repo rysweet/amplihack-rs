@@ -681,5 +681,6 @@ fn a_switch_with_no_rotator_running_prints_no_hold_warning() {
     let f = Fixture::new();
     let out = f.ok(&["profile", "switch", "spare"]);
     let err = text(&out.stderr);
-    assert!(!err.contains("honours the switch hold"), "{err}");
+    // The hold note names the rotator's pid; with no rotator, none is printed.
+    assert!(!err.contains("(pid "), "{err}");
 }
