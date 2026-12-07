@@ -500,8 +500,10 @@ fn an_unknown_reread_is_rejected_even_when_the_live_login_has_no_room() {
     assert_eq!(l.advisory_alert, None, "a full live login: a hard ALERT");
 }
 
-/// A spend-limited confirmation leaves the live login unchanged. An
-/// alternative needs its own confirmation in another cycle.
+/// A spend-limited confirmation rejects its target. The live login is full,
+/// so the swap is due: the alternative `next`, read in this cycle with room
+/// and no per-model week, is taken on that reading with no second read, and
+/// the swap line says it was not confirmed (issues #3691 and #3707).
 #[test]
 fn a_reread_that_shows_a_spend_limit_is_rejected_for_it() {
     static CALLS: Calls = Mutex::new(Vec::new());
@@ -525,12 +527,14 @@ fn a_reread_that_shows_a_spend_limit_is_rejected_for_it() {
         &[],
         Some(reread),
     );
-    assert_eq!(out, CycleOutcome::StayedUnread, "{}", f.log());
-    assert!(f.live_is("work"));
+    let log = f.log();
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert!(f.live_is("next"), "{log}");
     assert_eq!(calls(&CALLS), ["top"]);
-    let ledger = f.e.rs.load_ledger().unwrap().unwrap();
-    assert_eq!(ledger.swapped_at, None);
-    assert_ne!(ledger.last_cycle.unwrap().live_room, Some(true));
+    assert!(
+        log.contains(" unconfirmed (confirmation limit 1, reading 0s old)"),
+        "{log}"
+    );
 }
 
 /// Issue #3105 (was D7): a target whose re-read said nothing is not swapped
@@ -562,6 +566,9 @@ fn an_unknown_reread_with_a_full_live_login_writes_no_swap_record_and_claims_no_
     );
 }
 
+/// The live login (80/65) is below `--session-at`, so the move is an
+/// upgrade and not due (issue #3691): an unknown re-read rejects the target,
+/// and the alternative waits for its own confirmation in another cycle.
 #[test]
 fn d7_an_unknown_reread_is_a_rejection_when_the_live_login_has_room() {
     static CALLS: Calls = Mutex::new(Vec::new());
@@ -572,7 +579,7 @@ fn d7_an_unknown_reread_is_a_rejection_when_the_live_login_has_room() {
     let f = fleet(&["top", "next"], &[]);
     let out = run_with(
         &f,
-        rd(86.0, 65.0, None),
+        rd(80.0, 65.0, None),
         &[
             ("top", rd(0.0, 40.0, stale_at())),
             ("next", rd(20.0, 60.0, None)),

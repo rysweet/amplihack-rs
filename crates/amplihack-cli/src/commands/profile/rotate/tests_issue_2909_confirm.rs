@@ -9,10 +9,12 @@
 //!   target chosen on it is read again before any swap, and the swap stands
 //!   on what that read finds.
 //! - A kept target whose re-read says nothing (a labelled unknown) is
-//!   rejected, whatever room the live login has, as for any reading the
-//!   confirmation could not refresh ("Rotate confirmation"; issue #3105
-//!   withdrew #2910's D7, which took it unconfirmed when the live login was
-//!   full).
+//!   rejected when the swap is not due, as for any reading the confirmation
+//!   could not refresh ("Rotate confirmation"; issue #3105 withdrew #2910's
+//!   D7). When the swap is due (issue #3691), the kept reading is the
+//!   reading the decision used: the login gave it, and with no per-model
+//!   week in it none is spent (issue #3707), so the target is taken on it
+//!   and the swap line says it was not confirmed.
 //! - A kept reading is never replaced by a last good reading: it is a reading
 //!   the login gave, not a probe that said nothing.
 
@@ -140,24 +142,20 @@ fn reread_unknown_no_room(_: &Ctx, who: &ProfileName, _: Duration) -> (Probed, O
     (unread(), Some(ProbeLabel::Http429))
 }
 
-/// Issue #3105 (was D7 of issue #2910): a kept target whose re-read says
-/// nothing is rejected even when the live login is full. The login was read
-/// once, and nothing is swapped on the kept figures.
+/// Issues #3691 and #3707: the live login is full, so the swap is due. A
+/// kept target whose re-read says nothing is taken on its kept reading,
+/// which has room and no per-model week. The login was read once, and the
+/// swap line says it was not confirmed and how old the kept reading is.
 #[test]
-fn a_kept_target_whose_reread_says_nothing_is_rejected_when_the_live_login_is_full() {
+fn a_kept_target_whose_reread_says_nothing_is_taken_unconfirmed_when_the_live_login_is_full() {
     let (out, moved, log) = run_on_kept(exh(100.0, 40.0), reread_unknown_no_room);
-    assert_eq!(out, CycleOutcome::Alerted, "{log}");
-    assert!(!moved, "{log}");
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert!(moved, "{log}");
     assert_eq!(calls(&READ_UNKNOWN_NO_ROOM), ["top"]);
     assert!(
-        log.contains("reject: top reading unknown (HTTP 429)"),
+        log.contains(" unconfirmed (HTTP 429, reading 60s old)"),
         "{log}"
     );
-    assert!(
-        log.contains("stay: no candidate confirmed by a fresh reading"),
-        "{log}"
-    );
-    assert!(!log.contains("unconfirmed ("), "{log}");
 }
 
 static READ_UNKNOWN_ROOM: Calls = Mutex::new(Vec::new());
@@ -169,9 +167,9 @@ fn reread_unknown_room(_: &Ctx, who: &ProfileName, _: Duration) -> (Probed, Opti
 
 #[test]
 fn a_kept_target_whose_reread_says_nothing_is_rejected_while_the_live_login_has_room() {
-    // Past `--session-at 85`, so a move is wanted, but the live login can
-    // still run work.
-    let (out, moved, log) = run_on_kept(rd(90.0, 40.0, None), reread_unknown_room);
+    // Below `--session-at 85`, so the move is an upgrade and not due (issue
+    // #3691): an unknown re-read is a rejection.
+    let (out, moved, log) = run_on_kept(rd(75.0, 40.0, None), reread_unknown_room);
     assert_ne!(out, CycleOutcome::Swapped, "{log}");
     assert!(!moved, "{log}");
     assert_eq!(calls(&READ_UNKNOWN_ROOM), ["top"]);

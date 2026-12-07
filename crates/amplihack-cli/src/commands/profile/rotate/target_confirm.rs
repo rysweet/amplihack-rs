@@ -15,7 +15,8 @@
 //! recent reading
 //! ([`Facts::recent`]) is accepted on that reading without a fresh one,
 //! provided a per-model week of its current week is known
-//! ([`Facts::model_known`], issue #3347) and none reaches `--week-at`
+//! ([`Facts::model_known`], issue #3347), or a reading the rotator made of it
+//! reported none (issue #3707), and none reaches `--week-at`
 //! ([`Facts::model_full`]). A target with no known per-model week is
 //! unknown, as any other unknown read is, so a used-up model week the
 //! rotator never saw cannot be swapped onto. Issue #3691 replaces the #3105
@@ -80,8 +81,10 @@ pub struct Facts {
     pub model_full: bool,
     /// Issue #3347: a per-model week of the target's current week is known,
     /// from its probe or its stored reading (`fresh_reread::model_weeks`).
-    /// Without one, a used-up model week may be unseen, so the target cannot
-    /// use the due-swap recovery exception either.
+    /// Issue #3707: so is the absence of one, when a reading the rotator made
+    /// of the target reported no per-model week. Without either, a used-up
+    /// model week may be unseen, so the target cannot use the due-swap
+    /// recovery exception either.
     pub model_known: bool,
     /// The label of the target's probe, when it was unknown.
     pub label: Option<ProbeLabel>,

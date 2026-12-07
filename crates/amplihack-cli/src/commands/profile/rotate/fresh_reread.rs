@@ -269,13 +269,14 @@ pub(super) fn accept(
 }
 
 /// What the per-model weeks known for a target say about issue #2820's
-/// recovery: whether one is known for its current week, and whether one
+/// recovery: whether they are known for its current week, and whether one
 /// reaches `--week-at`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ModelWeeks {
-    /// At least one per-model week of the target's current week is known
-    /// (issue #3347): one in its stored reading, or one in its probe that has
-    /// a reset still to come and was not observed after `now`.
+    /// The target's per-model weeks of its current week are known (issue
+    /// #3347): one is in its stored reading, or in its probe with a reset
+    /// still to come and not observed after `now`. Issue #3707: or its probe
+    /// is a reading the rotator made that reported none, so none is spent.
     pub known: bool,
     /// A per-model week in its probe or stored reading reaches `--week-at`.
     pub full: bool,
@@ -325,6 +326,9 @@ pub(super) fn model_weeks(
         w.resets_at.is_some_and(|r| r > now) && w.observed_at.is_none_or(|at| at <= now)
     };
     let unread = p.reading == Reading::Failed || p.unknown || p.still_running;
+    // Issue #3707: a reading the rotator made, not the status line's stored
+    // one, which may predate per-model weeks (#3347), and that reported none.
+    let none = !unread && !p.passive && p.windows.model_account.is_none();
     let stored;
     let models: &[UsageWindow] = if unread {
         stored = super::super::observe::model_evidence::stored_for(ctx, m, to);
@@ -333,7 +337,7 @@ pub(super) fn model_weeks(
         &p.windows.week_models
     };
     ModelWeeks {
-        known: models.iter().any(current),
+        known: (none && models.is_empty()) || models.iter().any(current),
         full: models.iter().any(|w| {
             (current(w) || (!unread && w.resets_at.is_none())) && w.used_percentage >= threshold
         }),
@@ -341,9 +345,9 @@ pub(super) fn model_weeks(
 }
 
 /// [`target_confirm::after_unknown`] for a confirming read of `to` that came
-/// back unknown with `label`: `facts` with its model weeks taken from that
-/// read, `p`, and the stored reading. A failed or unknown read has no
-/// windows, so the stored reading decides.
+/// back unknown with `label`. That read, `p`, has no windows, so the stored
+/// reading, read again now, tells the model weeks; so does the reading the
+/// decision used, whose answer `facts` holds (issue #3707).
 pub(super) fn after_unknown(
     ctx: &Ctx,
     m: &Measurement,
@@ -352,7 +356,7 @@ pub(super) fn after_unknown(
     label: ProbeLabel,
     facts: Facts,
 ) -> Step {
-    let known = model_weeks(ctx, m, to, p, (ctx.now)()).known;
+    let known = facts.model_known || model_weeks(ctx, m, to, p, (ctx.now)()).known;
     target_confirm::after_unknown(
         label,
         &Facts {

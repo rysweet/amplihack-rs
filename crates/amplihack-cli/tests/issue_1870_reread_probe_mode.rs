@@ -14,8 +14,9 @@
 //! `spare` is made stale by a `swapped_away` entry 200 s ahead of now, the
 //! furthest a loaded ledger keeps is 300 s. Its re-read is therefore read
 //! (and logged) but still not strictly later than the damping time, so it
-//! is rejected. The active login stays unchanged, and `extra` waits for a
-//! later cycle to confirm its own reading.
+//! is rejected. The live login is over its session threshold, so the swap
+//! is due, and `extra` is taken on its reading of this cycle without a
+//! second read, as the swap line says (issues #3691 and #3707).
 
 #![cfg(target_os = "linux")]
 
@@ -84,14 +85,20 @@ fn assert_reread_through_claude(probe: Option<&str>) {
         "{probe:?}: spare is read by the cycle and again by the gate, both through claude:\n{log}"
     );
     // Only the selected target gets confirmation. The alternative is
-    // measured once and cannot be swapped to in this decision.
+    // measured once. `work` is over its session threshold, so the swap is
+    // due, and the alternative, read in this cycle with room and no
+    // per-model week, is taken on that reading (issues #3691 and #3707).
     assert_eq!(
         f.usage_probes("extra") - extra_before,
         1,
-        "{probe:?}: the alternative needs confirmation in a later cycle:\n{log}"
+        "{probe:?}: the alternative is not read a second time:\n{log}"
     );
-    assert_eq!(f.home_account(), "uuid-work");
-    assert_eq!(f.ledger().unwrap()["live"], "work");
+    assert!(
+        log.contains(" unconfirmed (confirmation limit 1, reading "),
+        "{probe:?}: {log}"
+    );
+    assert_eq!(f.home_account(), "uuid-extra", "{probe:?}: {log}");
+    assert_eq!(f.ledger().unwrap()["live"], "extra", "{probe:?}: {log}");
     f.assert_each_login_once();
 }
 
