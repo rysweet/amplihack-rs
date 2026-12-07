@@ -8,12 +8,14 @@
 # script on the stamp commit, which is pushed only as a tag: main keeps its
 # entry files after a release. An entry file that already existed at the merge
 # base of HEAD and the newest vM.N.P tag below vX was in an earlier release, so
-# it stays where it is. Every other entry is written, in file-name order, into
-# one `## [X] - DATE` section above the first `## [` heading of CHANGELOG.md,
-# and removed. The changes are staged in the index. With no such entry,
-# nothing is written. Without a vM.N.P tag below vX, or without a merge base
-# of HEAD and that tag, the script cannot tell which entries are new: it moves
-# none, says why in one line and exits 0, so the release still stamps and tags.
+# it stays where it is; if it changed since then, one line names it, as no
+# release moves that change. Every other entry is written, in file-name
+# order, into one `## [X] - DATE` section above the first `## [` heading of
+# CHANGELOG.md, and removed. The changes are staged in the index. With no
+# such entry, nothing is written. Without a vM.N.P tag below vX, or without a
+# merge base of HEAD and that tag, the script cannot tell which entries are
+# new: it moves none, says why in one line and exits 0, so the release still
+# stamps and tags.
 # Entry names are read NUL-separated and taken literally, so an entry is moved
 # whatever bytes its name holds. Anything new in changelog.d/ other than a
 # regular file with text whose name ends in .md, such as an empty entry, a
@@ -68,16 +70,20 @@ while IFS= read -r -d '' line; do
     f=${line#*"$TAB"}
     meta=${line%%"$TAB"*}
     read -r mode type object <<<"$meta"
-    # An entry present at the merge base was in the previous release. A
-    # directory is new when anything in it changed since then.
-    if [ "$type" = tree ]; then
-        [ "$(git rev-parse -q --verify "$BASE:$f" 2>/dev/null)" != "$object" ] || continue
-    elif git cat-file -e "$BASE:$f" 2>/dev/null; then
-        continue
-    fi
     # The name as one line of shell-quoted text: a control character in it
     # cannot start another line of the job log.
     printf -v shown '%q' "$f"
+    # An entry present at the merge base was in the previous release, and
+    # one unchanged since then is passed over. A directory is new when
+    # anything in it changed since then. A file that changed since then is
+    # not moved, as that release may already hold its earlier text.
+    if was=$(git rev-parse -q --verify "$BASE:$f" 2>/dev/null); then
+        [ "$was" != "$object" ] || continue
+        if [ "$type" != tree ]; then
+            warn "$shown is not moved: it changed after an earlier release had it; write the change in a new entry file"
+            continue
+        fi
+    fi
     if [ "$type" != blob ] || { [ "$mode" != 100644 ] && [ "$mode" != 100755 ]; }; then
         warn "$shown is not moved: it is not a regular file"
         continue
@@ -91,7 +97,7 @@ while IFS= read -r -d '' line; do
     awk 'NF { while (blank > 0) { print ""; blank-- } started = 1; print; next }
         started { blank++ }' "$TMP/blob" >"$TMP/entry"
     if [ ! -s "$TMP/entry" ]; then
-        warn "$shown is not moved: it has no text"
+        warn "$shown is not moved: it has no text; write the text in a new entry file"
         continue
     fi
     { echo; cat "$TMP/entry"; } >>"$TMP/section"

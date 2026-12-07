@@ -434,6 +434,8 @@ mod issue_3391_recipe_profile;
 mod issue_3564_minor_issues_followups;
 #[path = "issue_3700_release_changelog.rs"]
 mod issue_3700_release_changelog;
+#[path = "issue_3700_release_check_staged.rs"]
+mod issue_3700_release_check_staged;
 // Local-model launches of `amplihack codex`: the generated Codex home and
 // AMPLIHACK_HOOK_TEXT=none for the child.
 #[path = "codex_local_model_launch/mod.rs"]

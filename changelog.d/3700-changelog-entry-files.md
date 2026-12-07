@@ -16,9 +16,13 @@
   release goes on. Any file name under `changelog.d/` that ends in `.md` is
   an entry. An entry it cannot move, such as an empty file, and any other
   new file or directory there stay in `changelog.d/`, and the other entries
-  are moved. Each such case, and a release with no entry to move, is one
-  warning on the release run's summary. The release job refuses any staged
-  change under `changelog.d/` other than the removal of a moved entry.
+  are moved. An entry an earlier release had is not moved again, even if it
+  changed since. Each such case other than an unchanged earlier entry, and
+  a release with no entry to move, is one warning on the release run's
+  summary. Before the stamp commit, `scripts/release-check-staged.sh`
+  refuses any staged change other than the manifests, the change log and
+  the removal of a moved entry, and it stops the release when git cannot
+  list the staged files.
 - The entries that were under `[Unreleased]` are in
   `changelog.d/3700-entries-written-before-entry-files.md`, so the first
   release that follows carries them in its section.

@@ -12,12 +12,12 @@ use std::process::{Command, Output};
 
 const CHANGELOG: &str = "# Changelog\n\nIntro.\n\n---\n\n## [0.1.0] - 2026-01-01\n\n- First.\n";
 
-fn repo_root() -> PathBuf {
+pub(crate) fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
 /// A scratch repository whose git sees no host or user configuration.
-struct Fixture {
+pub(crate) struct Fixture {
     dir: tempfile::TempDir,
 }
 
@@ -32,7 +32,7 @@ impl Fixture {
 
     /// A repository with `CHANGELOG.md` in the working tree, no commit and
     /// no release tag.
-    fn untagged() -> Self {
+    pub(crate) fn untagged() -> Self {
         let fixture = Fixture {
             dir: tempfile::tempdir().unwrap(),
         };
@@ -41,11 +41,11 @@ impl Fixture {
         fixture
     }
 
-    fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         self.dir.path()
     }
 
-    fn git(&self, args: &[&str]) -> String {
+    pub(crate) fn git(&self, args: &[&str]) -> String {
         let out = amplihack_git::command_in(self.path())
             .args(["-c", "user.name=t", "-c", "user.email=t@t"])
             .args(["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"])
@@ -62,7 +62,7 @@ impl Fixture {
         String::from_utf8(out.stdout).unwrap()
     }
 
-    fn write(&self, name: &str, text: &str) {
+    pub(crate) fn write(&self, name: &str, text: &str) {
         let path = self.path().join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
@@ -72,7 +72,7 @@ impl Fixture {
         fs::read_to_string(self.path().join(name)).unwrap()
     }
 
-    fn commit_all(&self, message: &str) {
+    pub(crate) fn commit_all(&self, message: &str) {
         self.git(&["add", "-A"]);
         self.git(&["commit", "-q", "-m", message]);
     }
@@ -197,6 +197,59 @@ fn entries_an_earlier_release_moved_are_not_moved_again() {
     );
     assert!(repo.path().join("changelog.d/12-released.md").exists());
     assert!(!repo.path().join("changelog.d/34-new.md").exists());
+}
+
+/// An entry the previous release had is not moved again, even when it changed
+/// since: that release may already hold its earlier text. A warning names each
+/// such entry, as when an entry left out for having no text is filled in under
+/// the same name, so its text is not lost without a word. An entry that is
+/// unchanged since then gives no line.
+#[test]
+fn entries_an_earlier_release_had_that_changed_since_are_named_in_warnings() {
+    let repo = Fixture::new();
+    repo.write("changelog.d/12-unchanged.md", "### Unchanged change\n");
+    repo.write("changelog.d/34-edited.md", "### Edited change\n");
+    repo.write("changelog.d/56-filled-later.md", "");
+    repo.commit_all("three entries");
+    let out = repo.stamp("0.1.1", "2026-12-06");
+    assert_warning(
+        &out,
+        "changelog.d/56-filled-later.md is not moved: it has no text",
+    );
+
+    repo.write("changelog.d/34-edited.md", "### Edited change, reworded\n");
+    repo.write("changelog.d/56-filled-later.md", "### Filled in later\n");
+    repo.write("changelog.d/78-new.md", "### New change\n");
+    repo.commit_all("two entries changed and one new");
+
+    let out = repo.release(&["0.1.2", "2026-12-07"]);
+    assert_success(&out);
+
+    let changelog = repo.read("CHANGELOG.md");
+    assert!(
+        changelog.starts_with(
+            "# Changelog\n\nIntro.\n\n---\n\n\
+             ## [0.1.2] - 2026-12-07\n\n### New change\n\n## [0.1.0]"
+        ),
+        "{changelog}"
+    );
+    assert_eq!(
+        repo.git(&["diff", "--cached", "--name-status"]),
+        "M\tCHANGELOG.md\nD\tchangelog.d/78-new.md\n"
+    );
+    for name in ["changelog.d/34-edited.md", "changelog.d/56-filled-later.md"] {
+        assert_warning(
+            &out,
+            &format!("{name} is not moved: it changed after an earlier release had it"),
+        );
+        assert!(repo.path().join(name).exists(), "{name}");
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        stderr.lines().count(),
+        2,
+        "no line for the entry unchanged since the previous release:\n{stderr}"
+    );
 }
 
 /// Without an earlier release the script cannot tell which entries are new.

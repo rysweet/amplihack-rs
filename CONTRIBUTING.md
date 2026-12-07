@@ -64,6 +64,8 @@ release tag, in file-name order, into one `## [X] - <date>` section of
 `CHANGELOG.md` and removes them, in that commit only. `main` keeps the entry
 files. An entry the script cannot move, such as an empty file, does not stop
 the release: it stays where it is and a warning on the release run names it.
+No release moves an entry file an earlier release had, even if it has changed
+since, so text added after a release goes in a new entry file.
 
 ## Code standards
 

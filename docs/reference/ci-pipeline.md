@@ -409,17 +409,22 @@ merge base, the script moves no entry, gives the reason in one line and exits
 0, and the release stamps and tags as it would without it. The script reads
 entry names NUL-separated and passes them to git as literal paths, so any file
 under `changelog.d/` whose name ends in `.md` is an entry, whatever bytes the
-name holds. For the same reason the stamp step's check of the staged files
-does not list the deletions under `changelog.d/`; it refuses any other staged
-change there. Anything new in `changelog.d/` other than a regular file with
-text whose name ends in `.md`, such as an empty entry, a directory or a name
-ending in `.txt`, is not moved: it stays in `changelog.d/`, one line names it,
-and the other entries are moved. No later release moves it, because that release
-counts it as released, so its text goes into `CHANGELOG.md` by hand or under a
-new entry name. Each of these lines, and the line for a release with no entry
+name holds. For the same reason `scripts/release-check-staged.sh`, the stamp
+step's check of the staged files, does not list the deletions under
+`changelog.d/`; it refuses any other staged change, there or elsewhere, and it
+also stops the step when git cannot list the staged files. Anything new in
+`changelog.d/` other than a regular file with text whose name ends in `.md`,
+such as an empty entry, a directory or a name ending in `.txt`, is not moved:
+it stays in `changelog.d/`, one line names it, and the other entries are
+moved. No later release moves it, because that release counts it as released,
+so its text goes into `CHANGELOG.md` by hand or under a new entry name.
+Likewise an entry the previous release had that changed since is not moved, as
+that release may hold its earlier text, and one line names it. Each of these
+lines, and the line for a release with no entry
 to move, starts with `::warning::`, so it appears on the summary of the release
 run, which passes. Guarded by
-`crates/amplihack-cli/tests/issue_3700_release_changelog.rs`.
+`crates/amplihack-cli/tests/issue_3700_release_changelog.rs` and
+`crates/amplihack-cli/tests/issue_3700_release_check_staged.rs`.
 
 The workflow token is read-only; only the `release` job has `contents: write`.
 No checkout persists credentials. In the `release` job the token is passed
