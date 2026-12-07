@@ -722,15 +722,17 @@ jobs:
           # release-assets/ are in the working tree too.
           git add Cargo.toml Cargo.lock
           if [ -f package.json ]; then git add package.json; fi
-          # changelog.d/ is left out of the listing: the script removes only
-          # the entries it moved, and git would print a name holding a quote,
-          # a backslash or a control character in quotes.
-          STAGED=$(git diff --cached --name-only -- . ':(exclude)changelog.d')
+          # Under changelog.d/ the script only removes the entries it moved.
+          # Those deletions are left out of the listing, where git would print
+          # a name holding a quote, a backslash or a control character in
+          # quotes; any other staged change there is listed and refused.
+          STAGED=$(git diff --cached --name-only -- . ':(exclude)changelog.d'
+            git diff --cached --name-only --diff-filter=d -- changelog.d)
           while IFS= read -r path; do
             case "${path}" in
               "" | Cargo.toml | Cargo.lock | package.json | CHANGELOG.md) ;;
               *)
-                echo "::error::unexpected staged file ${path}; only the three manifests and the change log may be committed"
+                echo "::error::unexpected staged file ${path}; only the three manifests, the change log and the removal of the entries moved into it may be committed"
                 exit 1
                 ;;
             esac

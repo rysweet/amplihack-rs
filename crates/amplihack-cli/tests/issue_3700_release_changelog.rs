@@ -356,6 +356,69 @@ fn entries_that_cannot_be_moved_are_named_in_warnings_and_the_rest_are_moved() {
     );
 }
 
+/// Only a regular file whose name ends in `.md` is an entry. Anything else new
+/// in `changelog.d/`, a file with another name or a directory, stays where it
+/// is and a warning names it. A directory an earlier release already had is
+/// named only when something in it changed since then, and a file that
+/// release already had is not named again.
+#[test]
+fn new_files_that_are_not_entries_are_named_in_warnings() {
+    let repo = Fixture::new();
+    repo.write("changelog.d/.gitkeep", "");
+    repo.write("changelog.d/same/12-same.md", "### Same\n");
+    repo.write("changelog.d/grown/12-kept.md", "### Kept\n");
+    repo.write("changelog.d/12-released.md", "### Released change\n");
+    repo.commit_all("an entry and files that are not entries");
+    repo.stamp("0.1.1", "2026-12-06");
+
+    repo.write("changelog.d/34-new.md", "### New change\n");
+    repo.write("changelog.d/35-notes.txt", "### Notes\n");
+    repo.write("changelog.d/36-nested/12-entry.md", "### Nested\n");
+    repo.write("changelog.d/grown/56-added.md", "### Added later\n");
+    repo.commit_all("an entry and three changes that are not entries");
+
+    let out = repo.release(&["0.1.2", "2026-12-07"]);
+    assert_success(&out);
+
+    let changelog = repo.read("CHANGELOG.md");
+    assert!(
+        changelog.starts_with(
+            "# Changelog\n\nIntro.\n\n---\n\n\
+             ## [0.1.2] - 2026-12-07\n\n### New change\n\n## [0.1.0]"
+        ),
+        "{changelog}"
+    );
+    assert_eq!(
+        repo.git(&["diff", "--cached", "--name-status"]),
+        "M\tCHANGELOG.md\nD\tchangelog.d/34-new.md\n"
+    );
+    for (name, reason) in [
+        ("changelog.d/35-notes.txt", "its name does not end in .md"),
+        ("changelog.d/36-nested", "it is not a regular file"),
+        ("changelog.d/grown", "it is not a regular file"),
+    ] {
+        assert_warning(&out, &format!("{name} is not moved: {reason}"));
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        stderr.lines().count(),
+        3,
+        "no line for what the previous release already had:\n{stderr}"
+    );
+    for name in [
+        ".gitkeep",
+        "same/12-same.md",
+        "35-notes.txt",
+        "36-nested/12-entry.md",
+        "grown/56-added.md",
+    ] {
+        assert!(
+            repo.path().join("changelog.d").join(name).exists(),
+            "{name}"
+        );
+    }
+}
+
 /// Any name under `changelog.d/` that ends in `.md` is an entry. git prints a
 /// name holding a byte above 0x7f, a double quote, a backslash or a control
 /// character in quotes unless the names are read NUL-separated, and reads a

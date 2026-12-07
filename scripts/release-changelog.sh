@@ -15,9 +15,11 @@
 # of HEAD and that tag, the script cannot tell which entries are new: it moves
 # none, says why in one line and exits 0, so the release still stamps and tags.
 # Entry names are read NUL-separated and taken literally, so an entry is moved
-# whatever bytes its name holds. A new entry that is not a regular file or has
-# no text is not moved: it stays in changelog.d/, one line names it, and the
-# other entries are moved. The content of an entry never stops a release.
+# whatever bytes its name holds. Anything new in changelog.d/ other than a
+# regular file with text whose name ends in .md, such as an empty entry, a
+# directory or a name ending in .txt, is not moved: it stays in changelog.d/,
+# one line names it, and the other entries are moved. The content of an entry
+# never stops a release.
 # Each of these lines, and the line for a release with no entry to move, is
 # a GitHub Actions warning, so it is shown on the summary of a release run
 # that passes.
@@ -64,18 +66,26 @@ moved=()
 TAB=$'\t'
 while IFS= read -r -d '' line; do
     f=${line#*"$TAB"}
-    case $f in changelog.d/*.md) ;; *) continue ;; esac
-    # An entry present at the merge base was in the previous release.
-    if git cat-file -e "$BASE:$f" 2>/dev/null; then continue; fi
+    meta=${line%%"$TAB"*}
+    read -r mode type object <<<"$meta"
+    # An entry present at the merge base was in the previous release. A
+    # directory is new when anything in it changed since then.
+    if [ "$type" = tree ]; then
+        [ "$(git rev-parse -q --verify "$BASE:$f" 2>/dev/null)" != "$object" ] || continue
+    elif git cat-file -e "$BASE:$f" 2>/dev/null; then
+        continue
+    fi
     # The name as one line of shell-quoted text: a control character in it
     # cannot start another line of the job log.
     printf -v shown '%q' "$f"
-    meta=${line%%"$TAB"*}
-    read -r mode type object <<<"$meta"
     if [ "$type" != blob ] || { [ "$mode" != 100644 ] && [ "$mode" != 100755 ]; }; then
         warn "$shown is not moved: it is not a regular file"
         continue
     fi
+    case $f in
+        changelog.d/*.md) ;;
+        *) warn "$shown is not moved: its name does not end in .md"; continue ;;
+    esac
     git cat-file blob "$object" >"$TMP/blob" || fail "cannot read $shown at HEAD"
     # The entry's text, without leading or trailing blank lines.
     awk 'NF { while (blank > 0) { print ""; blank-- } started = 1; print; next }
