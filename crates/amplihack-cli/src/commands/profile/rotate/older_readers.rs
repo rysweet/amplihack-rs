@@ -31,6 +31,9 @@ use super::ledger::{RotateLedger, RotateState};
 ///   is moved on evidence that is not proof.
 /// - `high_water` (issue #3181), read only by this binary's cycle and
 ///   `profile usage`. An older rotator then ranks on the figures it reads.
+/// - `model_limits` (issue #3706), read only by this binary's cycle and
+///   limit-resume record. An older rotator then judges the login's models
+///   on the weeks it reads, as before.
 ///
 /// `overflow_blocked` is kept (issue #3105, which reverses the trade-off
 /// #2890 accepted). A block a failed agent step records for a plan login
@@ -61,6 +64,7 @@ pub fn for_older_readers(l: &RotateLedger, older: bool) -> RotateLedger {
         out.swapped_away.clear();
         // Issue #3181: only this binary reads the highest readings.
         out.high_water = Default::default();
+        out.model_limits = Default::default(); // Issue #3706.
         out.advisory_alert = None;
         // Issue #2218: only this binary's local proof of an excluded live
         // login reads it.

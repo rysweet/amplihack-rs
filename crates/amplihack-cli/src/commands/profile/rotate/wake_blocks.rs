@@ -1,7 +1,12 @@
 //! Issue #2909: the blocks a cycle decided on, kept so the watch loop can
 //! tell when the ledger now says something that cycle did not act on. A
 //! file of its own so `wake.rs` stays within its line budget.
+//!
+//! Issue #3706: a step's record of a limit on one model is compared the
+//! same way, so a new or removed record wakes the watch as a block does.
+//! It adds no deadline: a record's end is read when a cycle reads it.
 
+use super::super::super::ledger::model_limit::ModelLimits;
 use super::super::super::ledger::{OverflowBlock, RotateLedger};
 use std::collections::BTreeMap;
 
@@ -23,6 +28,7 @@ use std::collections::BTreeMap;
 pub struct Blocks {
     overflow: BTreeMap<String, OverflowBlock>,
     platform: Option<OverflowBlock>,
+    models: ModelLimits,
 }
 
 impl Blocks {
@@ -30,14 +36,17 @@ impl Blocks {
         Self {
             overflow: l.overflow_blocked.clone(),
             platform: l.platform_block.clone(),
+            models: l.model_limits.clone(),
         }
     }
 
-    /// Whether the blocks in force at `now` differ between the two. A
-    /// block that expired in between is out of both, so a prune is not a
-    /// change; a reset that passed during a cycle is [`Self::fell_due`]'s.
+    /// Whether the blocks, or the model records, in force at `now` differ
+    /// between the two. One that expired in between is out of both, so a
+    /// prune is not a change; a reset that passed during a cycle is
+    /// [`Self::fell_due`]'s.
     pub fn differ_at(&self, other: &Self, now: i64) -> bool {
         self.active(now) != other.active(now)
+            || self.models.in_force(now) != other.models.in_force(now)
     }
 
     /// Whether one of these blocks ended after `since` and by `now_unix`.

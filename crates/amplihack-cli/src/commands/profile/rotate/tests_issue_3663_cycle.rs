@@ -154,7 +154,7 @@ fn a_model_limit_on_the_live_login_leaves_the_hold() {
     for (label, s) in BOTH {
         let f = fleet(&["aa"], &[]);
         as_step(&f, || {
-            note_model_limit(&f.e.root, &name("work"), clock(), LimitModel::Fable);
+            note_model_limit(&f.e.root, &name("work"), clock(), None, LimitModel::Fable);
         });
         let s = s();
         assert_held(label, &f, &s, held_cycle(&f, s));

@@ -6,7 +6,7 @@
 use super::log::timestamp;
 use super::overflow::Hold;
 use crate::commands::profile::name::ProfileName;
-use crate::commands::recipe::run::limit_patterns::{LimitKind, LimitModel};
+use crate::commands::recipe::run::limit_patterns::LimitKind;
 #[path = "overflow_names.rs"]
 mod names;
 use names::unread_names;
@@ -372,14 +372,10 @@ pub fn step_limit_on_credit_login(name: &ProfileName, kind: LimitKind) -> String
     )
 }
 
-/// Issue #3537: a limit a step met on one model, such as the Fable limit.
-/// No block is written: the login can still serve every other model.
-pub fn step_model_limit(name: &ProfileName, model: LimitModel) -> String {
-    format!(
-        "note: login {name} {} limit not blocked (one model's limit)",
-        model.noun()
-    )
-}
+/// Issues #3537 and #3706: the lines about a limit a step met on one model.
+#[path = "model_limit_msg.rs"]
+mod model_limit_msg;
+pub use model_limit_msg::*;
 
 /// Issue #3538: the end of a `per-token` or hold line naming the plan logins
 /// whose probe failed and that a stored reading counted full; empty when

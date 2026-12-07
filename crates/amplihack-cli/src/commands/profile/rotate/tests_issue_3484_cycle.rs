@@ -270,6 +270,7 @@ fn record_after(rs: &RotateState, to: &str, reading: Option<Reading>, tier: Opti
         T,
         (None, None),
         tier,
+        (None, 90),
     );
 }
 

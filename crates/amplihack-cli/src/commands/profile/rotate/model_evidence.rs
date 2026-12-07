@@ -3,8 +3,11 @@
 use super::super::cycle::Ctx;
 use super::super::decide::{ModelAccount, Probed, Reading};
 use super::super::identify::Account;
+use super::super::ledger::RotateLedger;
 use super::super::ledger::high_water::HighWater;
-use super::{Measurement, Snap};
+use super::super::ledger::model_limit::{self, ModelLimits};
+use super::{Measurement, Probes, Snap};
+use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::{self, StoredUsage, kit::State};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_parse::UsageWindow;
@@ -121,40 +124,122 @@ pub(super) fn snapshot<'a>(
         .collect()
 }
 
+/// The model evidence of each probe, then, issue #3706, each step record of
+/// a limit on one model standing for its login (`model_limit::apply`). A
+/// week a record added is taken off first, so the merge reads only what was
+/// measured.
 pub(super) fn apply<'a>(
     ctx: &Ctx,
     snap: &Snap,
     known: &BTreeMap<ProfileName, Known>,
     probes: impl Iterator<Item = (&'a ProfileName, &'a mut Probed)>,
+    ledger: Option<&RotateLedger>,
+    measured_at: i64,
+    now: i64,
+) {
+    let none = ModelLimits::default();
+    let limits = ledger.map_or(&none, |l| &l.model_limits);
+    for (name, probe) in probes {
+        model_limit::strip(probe, limits, name);
+        let high_water = ledger.map(|l| &l.high_water);
+        evidence(
+            ctx,
+            snap,
+            known,
+            (name, &mut *probe),
+            high_water,
+            measured_at,
+            now,
+        );
+        model_limit::apply(probe, limits, name, now);
+    }
+}
+
+/// One probe's model evidence, for [`apply`].
+fn evidence(
+    ctx: &Ctx,
+    snap: &Snap,
+    known: &BTreeMap<ProfileName, Known>,
+    (name, probe): (&ProfileName, &mut Probed),
     high_water: Option<&HighWater>,
     measured_at: i64,
     now: i64,
 ) {
-    for (name, probe) in probes {
-        let account = snap
-            .measured_account(name)
-            .filter(|account| expected(ctx, name, account));
-        let Some(account) = account else {
-            probe.set_model_weeks(Vec::new());
-            continue;
-        };
-        let key = account.usage_key();
-        let stored = known
-            .get(name)
-            .filter(|known| known.account.usage_key() == key)
-            .map_or(&[][..], |known| known.stored.as_slice());
-        let previous = ctx.stored.models(key).map(|windows| (measured_at, windows));
-        let stale = high_water.is_some_and(|h| h.below_aggregate(name.as_str(), probe, now));
-        update(probe, key, stored, previous, measured_at, now, stale);
-    }
+    let account = snap
+        .measured_account(name)
+        .filter(|account| expected(ctx, name, account));
+    let Some(account) = account else {
+        probe.set_model_weeks(Vec::new());
+        return;
+    };
+    let key = account.usage_key();
+    let stored = known
+        .get(name)
+        .filter(|known| known.account.usage_key() == key)
+        .map_or(&[][..], |known| known.stored.as_slice());
+    let previous = ctx.stored.models(key).map(|windows| (measured_at, windows));
+    let stale = high_water.is_some_and(|h| h.below_aggregate(name.as_str(), probe, now));
+    update(probe, key, stored, previous, measured_at, now, stale);
 }
 
+/// A fresh reading of `name` taken after the decision, with the model
+/// evidence the decision had and, issue #3706, its login's standing records
+/// of a limit on one model, as [`apply`] gives them.
 pub(in crate::commands::profile::rotate) fn reread(
     ctx: &Ctx,
     name: &ProfileName,
     old: &Probed,
     probe: &mut Probed,
     m: &Measurement,
+    now: i64,
+) {
+    let ledger = ctx.rs.load_ledger();
+    let limits = limits_of(&ledger);
+    model_limit::strip(probe, &limits, name);
+    let mut old = old.clone();
+    model_limit::strip(&mut old, &limits, name);
+    evidence_again(ctx, name, &old, probe, m, &ledger, now);
+    model_limit::apply(probe, &limits, name, now);
+}
+
+/// Issue #3706: `probes` as measured, without the weeks the records of a
+/// limit on one model added, for what the watch keeps as evidence
+/// (`Stored::keep_cycle`). An added week is never kept as a measured one.
+pub(in crate::commands::profile::rotate) fn measured(
+    ctx: &Ctx,
+    snap: &Snap,
+    probes: Option<&Probes>,
+) -> Option<Probes> {
+    let (live, others) = probes?;
+    let limits = limits_of(&ctx.rs.load_ledger());
+    let mut live = live.clone();
+    if let Some(name) = snap.measured_live() {
+        model_limit::strip(&mut live, &limits, name);
+    }
+    let others = others.iter().map(|(name, p)| {
+        let mut p = p.clone();
+        model_limit::strip(&mut p, &limits, name);
+        (name.clone(), p)
+    });
+    Some((live, others.collect()))
+}
+
+/// The records of a ledger load; none when it is missing or unreadable.
+fn limits_of(ledger: &Result<Option<RotateLedger>, ProfileError>) -> ModelLimits {
+    match ledger {
+        Ok(Some(l)) => l.model_limits.clone(),
+        _ => ModelLimits::default(),
+    }
+}
+
+/// [`reread`]'s model evidence, on the ledger it loaded.
+fn evidence_again(
+    ctx: &Ctx,
+    name: &ProfileName,
+    old: &Probed,
+    probe: &mut Probed,
+    m: &Measurement,
+    ledger: &Result<Option<RotateLedger>, ProfileError>,
     now: i64,
 ) {
     let Some(known) = m
@@ -174,10 +259,10 @@ pub(in crate::commands::profile::rotate) fn reread(
         return;
     }
     let key = known.account.usage_key();
-    let stale = match ctx.rs.load_ledger() {
-        Ok(ledger) => {
-            ledger.is_some_and(|l| l.high_water.below_aggregate(name.as_str(), probe, now))
-        }
+    let stale = match ledger {
+        Ok(ledger) => ledger
+            .as_ref()
+            .is_some_and(|l| l.high_water.below_aggregate(name.as_str(), probe, now)),
         Err(cause) => {
             super::super::daemon::log_line(
                 &ctx.rs,
@@ -198,19 +283,26 @@ pub(in crate::commands::profile::rotate) fn reread(
 
 /// Stored evidence for the failed-probe recovery rule, read again as in
 /// [`reread`]. A model window can expire between measurement and
-/// confirmation.
+/// confirmation. Issue #3706: with a week at 100% for each record of a
+/// limit on one model standing for `name`, so a target that could not be
+/// read still meets the model rule.
 pub(in crate::commands::profile::rotate) fn stored_for(
     ctx: &Ctx,
     m: &Measurement,
     name: &ProfileName,
 ) -> Vec<UsageWindow> {
-    m.seen
+    let now = (ctx.now)();
+    let stored = m
+        .seen
         .extra
         .model_evidence
         .as_ref()
         .and_then(|known| known.get(name))
         .filter(|known| known.still_expected(ctx, name))
-        .map_or_else(Vec::new, |known| stored_now(ctx, name, known, (ctx.now)()))
+        .map_or_else(Vec::new, |known| stored_now(ctx, name, known, now));
+    let limits = limits_of(&ctx.rs.load_ledger());
+    let more = model_limit::added(&limits, name.as_str(), &stored, now);
+    stored.into_iter().chain(more).collect()
 }
 
 /// Use the newest dated evidence, retaining its independent reset. A

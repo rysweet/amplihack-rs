@@ -64,6 +64,8 @@ pub mod knowledge_builder;
 /// and issue #1266.
 pub mod launch_target;
 pub mod launcher_context;
+/// The models whose own limit Claude Code names (issues #3537, #3706).
+pub mod limit_model;
 /// Shared defaults and selection policy for model-visible skills and agents.
 pub mod list_selection;
 #[deprecated(

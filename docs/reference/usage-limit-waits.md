@@ -178,7 +178,10 @@ rotate log:
   it can serve. When the settings or the profile kinds cannot be read, the
   record is written as before;
 - a limit on one model, a message about the Fable, Opus or Sonnet
-  limit. The login can still serve every other model.
+  limit. The login can still serve every other model. The step records the
+  limit for the login and model instead, and the rotator reads the login as
+  having no room for that model while the record stands (issue #3706; see
+  [A limit on one model](./profile-command.md#a-limit-on-one-model)).
 
 ```json
 "overflow_blocked": {

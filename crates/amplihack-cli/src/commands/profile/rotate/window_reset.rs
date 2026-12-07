@@ -367,7 +367,10 @@ pub(in crate::commands::profile::rotate) fn lift_locked(
     for name in &call {
         out.emit(t, &msg::block_call_accepted(name));
     }
-    if ended.is_empty() && contra.is_empty() && plan.is_empty() && call.is_empty() {
+    // Issue #3706: step records of a limit on one model that have ended.
+    let read = readings(snap.measured_live(), probe, probes);
+    let models = super::super::ledger::model_limit::prune(&mut l, read, t, out);
+    if ended.is_empty() && contra.is_empty() && plan.is_empty() && call.is_empty() && !models {
         return Ok((l, false));
     }
     prune_blocks(&mut l, t);

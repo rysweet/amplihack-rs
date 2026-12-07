@@ -112,6 +112,10 @@ pub(super) fn record(
     // overflow, so the record says it is billed per token.
     if let Some([to, from]) = d.swapped {
         let tier = d.first.overflow.iter().find(|e| &e.name == to);
+        // Issue #3706: the target's probe windows, for the models it has no room for.
+        let target = d
+            .probed
+            .and_then(|(_, others)| others.iter().find(|(n, _)| n == to));
         swap_record::after_swap(
             &ctx.rs,
             out,
@@ -122,6 +126,7 @@ pub(super) fn record(
             d.swapped_at,
             (d.first.source_org(), d.first.org_of(to)),
             tier.map(|e| e.tier),
+            (target.map(|(_, p)| &p.windows), ctx.settings.week_at),
         );
     }
     Ok(())

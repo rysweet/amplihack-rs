@@ -42,7 +42,8 @@
 //! #3627: a spend limit writes a block on any credit login, live or not,
 //! because the probe cannot see one. A limit on one model, such as
 //! the Fable limit ([`note_model_limit`]), leaves the login free for every
-//! other model. Each gives one line, on stderr and in the rotate log. A
+//! other model; issue #3706: it is recorded per login and model instead
+//! (`step_model.rs`). Each gives one line, on stderr and in the rotate log. A
 //! step's block on a plan login ends once a reading taken after its `at`
 //! shows both windows below 100% (`spend_blocks::window_reset`), and the
 //! auto-switch readers read it the same way ([`standing_blocks`]).
@@ -105,7 +106,7 @@ use crate::commands::profile::auto_switch::kit::{State, exists};
 use crate::commands::profile::limit_wait::plan::window;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_cmd::home_dir;
-use crate::commands::recipe::run::limit_patterns::{LimitKind, LimitModel};
+use crate::commands::recipe::run::limit_patterns::LimitKind;
 use std::path::Path;
 
 /// Issue #3515: the block a step could not store because the rotator held
@@ -119,6 +120,13 @@ pub(in crate::commands::profile) mod handoff;
 mod attribution;
 pub use attribution::no_store_line;
 pub use attribution::{note_unattributed, refused_login, started_on_credit_login, writes_block};
+
+/// Issues #3537 and #3706: a limit on one model writes no block; it is
+/// recorded per login and model, and never dropped without a line.
+#[path = "step_model.rs"]
+mod model;
+pub use model::no_store_model_line;
+pub use model::{note_model_limit, note_model_no_login, note_unattributed_model};
 
 /// Issue #3537: credit logins, on which a step writes no block.
 #[path = "step_credit.rs"]
@@ -202,17 +210,6 @@ pub fn note_limit_block(
             at,
             &msg::step_limit_block_not_written(login, kind, why),
         ),
-    }
-}
-
-/// Issue #3537: a limit a step met on one model, `model`, such as the Fable
-/// limit. It writes no block: the login can still serve every other model.
-/// One line on stderr and in the rotate log states the model, and a host with
-/// no rotate ledger says nothing, as [`note_limit_block`] does.
-pub fn note_model_limit(root: &Path, login: &ProfileName, at: i64, model: LimitModel) {
-    let rs = RotateState::new(root);
-    if exists(&rs.ledger) {
-        report(&rs, at, &msg::step_model_limit(login, model));
     }
 }
 
