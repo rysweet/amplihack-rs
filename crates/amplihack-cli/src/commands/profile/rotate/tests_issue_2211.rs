@@ -483,6 +483,7 @@ fn verdict(decision: Decision) -> Verdict {
         key_held: Vec::new(),
         overflow_held: Vec::new(),
         credit_available: false,
+        model_declined: None,
     }
 }
 

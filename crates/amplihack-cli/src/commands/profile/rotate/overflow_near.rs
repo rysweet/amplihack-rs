@@ -25,11 +25,21 @@
 //!   login that declines every call is no better than one that regains
 //!   capacity at a known time. With no known regain time, the ALERT stays.
 //!
+//! - Issue #3689: a login's way onto and off overflow is judged on its
+//!   session and all-models week alone ([`aggregate`]): eligible and below
+//!   `--session-at` ([`target::room_below_at`]). A live plan login that
+//!   passes is never moved onto a per-token profile for a per-model week at
+//!   or above `--week-at` ([`model_only`]); it moves only to a plan login
+//!   that passes the gate's `plan_capacity` and has room for its models.
+//!   Off overflow, a plan login that passes is a way off ([`room`]),
+//!   whatever its per-model weeks, so the host does not move back and forth.
+//!
 //! The rule reads the readings the decision already has and the settings;
 //! it reads no clock and does no I/O.
 
-use super::super::decide::{Decision, Measured, Reason, target};
+use super::super::decide::{Decision, Measured, Probed, Reading, Reason, target};
 use super::super::settings::Settings;
+use crate::commands::profile::name::ProfileName;
 
 /// Whether any plan login, the live one included, is room for the overflow
 /// rule.
@@ -62,13 +72,72 @@ pub(super) fn below_thresholds(s: &Settings, c: &Measured) -> bool {
     !c.windows.model_week_reached(s.week_at) && target::room_below_at(c, s)
 }
 
-/// Eligible plan targets below the session and per-model thresholds.
+/// Issue #3689: the plan targets that are a way off overflow: those whose
+/// [`aggregate`] reading is eligible and below `--session-at`, the test the
+/// live login meets when it stays off overflow ([`model_only`]). The
+/// per-model weeks stay on their windows, so the one ranking still puts a
+/// login with model room first.
 pub(super) fn room(s: &Settings, targets: &[Measured]) -> Vec<Measured> {
     targets
         .iter()
-        .filter(|c| below_thresholds(s, c))
-        .cloned()
+        .map(aggregate)
+        .filter(|c| target::room_below_at(c, s))
         .collect()
+}
+
+/// Issue #3689: `c` with its reading taken from its session and all-models
+/// week alone.
+fn aggregate(c: &Measured) -> Measured {
+    Measured {
+        reading: c.windows.aggregate_reading(c.reading),
+        ..c.clone()
+    }
+}
+
+/// Whether `c`'s [`aggregate`] reading passes the gate's `plan_capacity`
+/// (below `--session-at` and `--week-at`) with no spend limit.
+fn plan_capacity(s: &Settings, c: &Measured) -> bool {
+    let c = aggregate(c);
+    !c.spend_limit
+        && matches!(c.reading, Reading::Measured { session, week }
+            if super::gate(s).plan_capacity(session, week))
+}
+
+/// Issue #3689: the decision for a live plan login whose per-model week is
+/// at or above `--week-at` while its [`aggregate`] reading is eligible and
+/// below `--session-at`; `None` for any other live login. Such a login never
+/// enters overflow. `d` stands when it is a stay, or a swap to a plan login
+/// that passes [`plan_capacity`] and has no model week at or above
+/// `--week-at`; otherwise the login stays. The label is the spent model's
+/// when the rule changed `d` or `d` would have given way to overflow
+/// (`onto_near`), for the log.
+pub(super) fn model_only(
+    s: &Settings,
+    live: &Probed,
+    targets: &[Measured],
+    d: &Decision,
+    onto_near: bool,
+) -> Option<(Decision, Option<String>)> {
+    let model = live.windows.spent_model(s.week_at)?;
+    let name = ProfileName::parse("live").expect("a fixed valid profile name");
+    if live.reading == Reading::Failed
+        || !target::room_below_at(&aggregate(&Measured::new(name, live)), s)
+    {
+        return None;
+    }
+    let kept = match d {
+        Decision::Stay => d.clone(),
+        Decision::Swap { to, .. }
+            if targets.iter().any(|c| {
+                &c.name == to && !c.windows.model_week_reached(s.week_at) && plan_capacity(s, c)
+            }) =>
+        {
+            d.clone()
+        }
+        _ => Decision::Stay,
+    };
+    let declined = (kept != *d || onto_near).then(|| model.to_string());
+    Some((kept, declined))
 }
 
 /// Whether a plan move may give way to overflow entry.

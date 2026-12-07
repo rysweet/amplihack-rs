@@ -19,6 +19,15 @@ Unreleased changes appear at the top under `[Unreleased]`.
   when no target has model room. Swap and reread lines print the model
   figure when it decides.
   ([#3689](https://github.com/rysweet/amplihack-rs/issues/3689))
+- A per-model week at or above `--week-at` no longer moves the host onto a
+  pay-per-token overflow profile while the live login's session and
+  all-models week leave it room. The rotator stays on the plan login, or
+  moves to a plan login below `--session-at` and `--week-at` with room for
+  its models, and the rotate log names the model in one line. Moving back
+  off overflow uses the same test, so a plan login whose only spent week is
+  a model week is a way back. The `per-token` and `overflow:` lines name each
+  plan login counted as not measured.
+  ([#3689](https://github.com/rysweet/amplihack-rs/issues/3689))
 
 ## [Unreleased] The invisible character scan runs on pull_request
 

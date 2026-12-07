@@ -13,6 +13,7 @@ use super::super::decide::target::{self, LiveRoom, NoMove};
 use super::super::decide::target_seen::{self, Extra, reading_used, stored_full};
 use super::super::decide::{Decision, Measured, Probed, Reading, Reason, needs_swap};
 use super::super::key_check;
+use super::super::log::msg;
 use super::super::overflow::{OverflowInput, Tag};
 use super::super::spend_blocks::call_check::lift_accepted;
 use super::super::spend_blocks::window_reset::{
@@ -267,6 +268,8 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         .then(|| key_check::reachable(&ctx.home).ok())
         .flatten();
     let (decision, note) = keep_for_home_key(decision, note, home_key, &live_reading);
+    let declined = verdict.model_declined.as_deref(); // Issue #3689.
+    let note = note.or_else(|| declined.map(|m| msg::model_declined(live_name, m)));
     // D15: a relief move onto a login past a threshold is a plan-room swap.
     let decision = match decision {
         Decision::Swap {

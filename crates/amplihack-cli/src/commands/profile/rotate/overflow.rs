@@ -254,6 +254,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         key_held: Vec::new(),
         overflow_held: overflow_held.clone(),
         credit_available: next_in(true).is_some(),
+        model_declined: None,
     };
     // Read passed resets before an alert or fallback, even without usable
     // credit. Only a fresh reading establishes whether capacity has returned.
@@ -290,6 +291,14 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
             let needed = d == Decision::Alert || onto_near;
             let v = verdict(d, None, None);
             return if needed { reread(v) } else { v };
+        }
+        // Issue #3689: a spent model week alone never enters overflow.
+        if let Some((kept, model)) = near::model_only(s, &live, &targets, &d, onto_near) {
+            let model_declined = model.filter(|_| next_in(false).is_some());
+            return Verdict {
+                model_declined,
+                ..verdict(kept, None, None)
+            };
         }
         if d != Decision::Alert && !onto_near {
             return verdict(d, None, None);

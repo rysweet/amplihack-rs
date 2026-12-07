@@ -69,4 +69,7 @@ pub struct Verdict {
     /// An eligible, unblocked credit candidate exists, even if the reset
     /// wait or another overflow rule defers moving to it.
     pub credit_available: bool,
+    /// Issue #3689: the model whose week alone would have moved the live
+    /// plan login onto overflow, which the rule declined; `None` otherwise.
+    pub model_declined: Option<String>,
 }

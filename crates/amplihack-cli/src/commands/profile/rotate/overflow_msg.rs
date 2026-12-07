@@ -7,6 +7,10 @@ use super::log::timestamp;
 use super::overflow::Hold;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::recipe::run::limit_patterns::{LimitKind, LimitModel};
+#[path = "overflow_names.rs"]
+mod names;
+use names::unread_names;
+pub use names::{PlanNames, model_declined, not_measured};
 
 /// After `profile switch` onto API-key profile `name` (issue #1700).
 pub fn switch_platform_note(name: &ProfileName) -> String {
@@ -30,15 +34,15 @@ pub enum CheckNote {
 
 /// Why a move onto per-token profile `to` was allowed (issue #1804), written
 /// before the swap line. `earliest` is the earliest plan reset, `None` when
-/// no reading reports one, and `unmeasured` counts the plan logins it could
-/// not see, so the line claims only what was checked. Everything here is
-/// fixed text, a number or a time, so nothing from a profile file can reach
-/// the log.
+/// no reading reports one, and `unmeasured` names the plan logins it could
+/// not see (issue #3689), so the line claims only what was checked.
+/// Everything here is fixed text, a profile name, a number or a time, so
+/// nothing from a profile file can reach the log.
 pub fn per_token_reason(
     to: &ProfileName,
     tier: u8,
     earliest: Option<i64>,
-    unmeasured: usize,
+    unmeasured: &[&ProfileName],
     check: CheckNote,
 ) -> String {
     per_token_near(to, tier, (earliest, &[]), unmeasured, check)
@@ -50,14 +54,14 @@ pub fn per_token_near(
     to: &ProfileName,
     tier: u8,
     (earliest, near): (Option<i64>, &[ProfileName]),
-    unmeasured: usize,
+    unmeasured: &[&ProfileName],
     check: CheckNote,
 ) -> String {
     let gate = earliest.map_or_else(
         || "reset unknown".to_string(),
         |at| format!("earliest reset {} beyond overflow_wait", timestamp(at)),
     );
-    let plan = format!("{}, {unmeasured} not measured", no_plan_room(near));
+    let plan = format!("{}, {}", no_plan_room(near), not_measured(unmeasured));
     per_token_line(to, tier, &plan, &gate, check)
 }
 
@@ -201,32 +205,33 @@ fn reset(at: Option<i64>) -> String {
 /// After an `overflow-in` swap onto `to`.
 #[cfg(test)]
 pub fn onto_overflow(to: &ProfileName, next_reset: Option<i64>) -> String {
-    onto_overflow_near(to, (next_reset, &[]))
+    onto_overflow_near(to, (next_reset, &[], &[]))
 }
 
-/// After an `overflow-in` swap onto `to`, naming the plan logins `near`
-/// ([`no_plan_room`]).
-pub fn onto_overflow_near(to: &ProfileName, (at, near): (Option<i64>, &[ProfileName])) -> String {
+/// After an `overflow-in` swap onto `to`, naming the plan logins of `names`.
+pub fn onto_overflow_near(to: &ProfileName, (at, near, unknown): PlanNames<'_>) -> String {
     let plan = no_plan_room(near);
-    format!("overflow: on {to}; {plan}, next plan reset {}", reset(at))
+    let unread = unread_names(unknown);
+    format!(
+        "overflow: on {to}; {plan}, next plan reset {}{unread}",
+        reset(at)
+    )
 }
 
 /// A stay on overflow profile `live` that the previous cycle did not
 /// record as on credits.
 #[cfg(test)]
 pub fn stay_on_overflow(live: &ProfileName, next_reset: Option<i64>) -> String {
-    stay_on_overflow_near(live, (next_reset, &[]))
+    stay_on_overflow_near(live, (next_reset, &[], &[]))
 }
 
 /// A stay on overflow profile `live` that the previous cycle did not record
-/// as on credits, naming the plan logins `near` ([`no_plan_room`]).
-pub fn stay_on_overflow_near(
-    live: &ProfileName,
-    (at, near): (Option<i64>, &[ProfileName]),
-) -> String {
+/// as on credits, naming the plan logins of `names`.
+pub fn stay_on_overflow_near(live: &ProfileName, (at, near, unknown): PlanNames<'_>) -> String {
     let plan = no_plan_room(near);
+    let unread = unread_names(unknown);
     format!(
-        "overflow: staying on {live}; {plan}, next plan reset {}",
+        "overflow: staying on {live}; {plan}, next plan reset {}{unread}",
         reset(at)
     )
 }

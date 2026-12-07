@@ -16,6 +16,7 @@ use super::super::ledger::RotateLedger;
 use super::super::log::Shown;
 use super::super::measure::{self, ProbeLabel};
 use super::super::observe::Measurement;
+use super::super::overflow::Tag;
 use super::super::swap_back;
 use super::Reread;
 use crate::commands::profile::ProfileError;
@@ -194,7 +195,7 @@ pub(super) fn passed(
             if let Some(l) = label {
                 extra.labels.insert(to.clone(), l);
             }
-        } else if probe_full(ctx, &p) {
+        } else if model_rejects(ctx, &m, &p) {
             let s = &ctx.settings;
             lines.push(reject(&to, &Why::ModelWeek(s.week_at), s.target_week_max));
             extra.rejected.insert(to.clone());
@@ -285,6 +286,13 @@ impl ModelWeeks {
 /// A probe's per-model week reaches `--week-at`.
 pub(super) fn probe_full(ctx: &Ctx, p: &Probed) -> bool {
     p.windows.model_week_reached(ctx.settings.week_at)
+}
+
+/// Issue #3689: whether [`probe_full`] rejects the target. Off overflow it
+/// does not: that move is judged on the session and the all-models week, as
+/// the move onto overflow is.
+pub(super) fn model_rejects(ctx: &Ctx, m: &Measurement, p: &Probed) -> bool {
+    probe_full(ctx, p) && !matches!(m.tag, Some(Tag::On | Tag::Out))
 }
 
 /// The per-model weeks from the probe and the cycle's verified stored reading.

@@ -57,7 +57,7 @@ fn the_api_key_line_names_the_rule_gate_mark_and_check_in_order() {
         &n("api-key"),
         PLATFORM_TIER,
         Some(at),
-        0,
+        &[],
         CheckNote::Key("primaryApiKey set"),
     );
     assert_eq!(
@@ -76,7 +76,7 @@ fn an_unknown_reset_is_named_as_such() {
         &n("api-key"),
         PLATFORM_TIER,
         None,
-        0,
+        &[],
         CheckNote::Key("apiKeyHelper set"),
     );
     assert_eq!(
@@ -90,7 +90,7 @@ fn an_unknown_reset_is_named_as_such() {
 #[test]
 fn a_credit_line_names_its_tier_and_the_probe_not_a_login_check() {
     let at = NOW + 3600;
-    let line = per_token_reason(&n("team-credits"), 2, Some(at), 0, CheckNote::Credit);
+    let line = per_token_reason(&n("team-credits"), 2, Some(at), &[], CheckNote::Credit);
     assert_eq!(
         line,
         format!(
@@ -104,9 +104,12 @@ fn a_credit_line_names_its_tier_and_the_probe_not_a_login_check() {
 
 #[test]
 fn the_per_token_line_counts_the_plan_logins_it_could_not_see() {
-    let line = per_token_reason(&n("credits"), 1, None, 2, CheckNote::Credit);
+    let (busy, odd) = (n("busy"), n("odd"));
+    let line = per_token_reason(&n("credits"), 1, None, &[&busy, &odd], CheckNote::Credit);
     assert!(
-        line.starts_with("per-token credits: no measured plan login below 100%, 2 not measured; "),
+        line.starts_with(
+            "per-token credits: no measured plan login below 100%, 2 not measured (busy, odd); "
+        ),
         "{line}"
     );
 }
@@ -143,7 +146,7 @@ fn a_detected_mark_says_what_it_allows_and_how_to_undo_it() {
 fn the_per_token_line_is_a_single_line() {
     for check in [CheckNote::Key("ANTHROPIC_API_KEY set"), CheckNote::Credit] {
         for gate in [Some(NOW), None] {
-            let line = per_token_reason(&n("api-key"), PLATFORM_TIER, gate, 0, check);
+            let line = per_token_reason(&n("api-key"), PLATFORM_TIER, gate, &[], check);
             assert!(!line.contains('\n') && !line.contains('\r'), "{line:?}");
         }
     }
