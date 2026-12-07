@@ -17,6 +17,15 @@ Unreleased changes appear at the top under `[Unreleased]`.
   recorded as `100644`, and a file outside any repository.
   ([#3687](https://github.com/rysweet/amplihack-rs/issues/3687))
 
+## [Unreleased] Goal-loop pre-decision test keyed to the decide step
+
+### Fixed
+
+- The goal-loop test for a turn that fails before its agent decides now
+  fails the stand-in agent only as turn 1's decide step, so other agent
+  calls no longer change its outcome.
+  ([#3683](https://github.com/rysweet/amplihack-rs/issues/3683))
+
 ## [Unreleased] The merge step checks the squash text against a list of private terms
 
 ### Added
@@ -32,6 +41,17 @@ Unreleased changes appear at the top under `[Unreleased]`.
   `refused`, naming the variable and not the path. Nothing is merged in either
   case. Unset or empty, the step is unchanged.
   ([#3678](https://github.com/rysweet/amplihack-rs/issues/3678))
+
+## [Unreleased] Work root errors name the cause
+
+### Fixed
+
+- When `amplihack recipe run` fails, its `Error:` line now prints the
+  whole cause chain, not only the outermost message. A work root that
+  cannot be opened or inspected therefore shows the operating-system
+  cause, such as `Not a directory (os error 20)`, and any other failure
+  of the command shows its causes in the same way.
+  ([#3257](https://github.com/rysweet/amplihack-rs/issues/3257))
 
 ## [Unreleased] The invisible character scan runs on pull_request
 
