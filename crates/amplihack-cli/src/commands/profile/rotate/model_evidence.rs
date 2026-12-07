@@ -26,10 +26,11 @@ impl Known {
 /// record naming another account says no.
 ///
 /// A legacy profile without a record uses its trusted login identity. This
-/// cannot adopt a replaced login's windows: stored weeks carry the login
-/// that observed them ([`StoredUsage`] filters on it) and an in-flight
-/// reading carries its verified account, so `account` only ever finds its
-/// own evidence. Once a record exists, evidence must belong to that account.
+/// cannot adopt a replaced login's windows: a stored week recorded for
+/// another login is dropped ([`StoredUsage`] filters on it; a week with no
+/// recorded login is kept, issue #3689) and an in-flight reading carries its
+/// verified account. Once a record exists, evidence must belong to that
+/// account.
 ///
 /// A record or state that cannot be read is not a different account. The
 /// evidence is kept, as for a profile without a record, and the cause is
@@ -61,6 +62,42 @@ fn recorded_owner(ctx: &Ctx, name: &ProfileName, account: &Account) -> Result<bo
     Ok(record.is_none_or(|r| r.names(account)))
 }
 
+/// The open stored model weeks that may stand for the login `key` in `name`,
+/// from the stored reading `profile usage` shows ([`StoredUsage::model_weeks`]).
+/// Cycle readings, the ranking and the confirming reread of a swap target
+/// all take a login's stored weeks here (issue #3689).
+fn stored_weeks(
+    stored: Option<&StoredUsage>,
+    name: &ProfileName,
+    key: [u8; 32],
+    now: i64,
+) -> Vec<UsageWindow> {
+    stored
+        .into_iter()
+        .flat_map(|s| s.model_weeks(name.as_str(), key, now))
+        .map(|window| UsageWindow {
+            label: window.label,
+            used_percentage: window.used_percentage,
+            resets_text: None,
+            resets_at: window.resets_at,
+            observed_at: Some(window.observed_at),
+        })
+        .collect()
+}
+
+/// The cycle's snapshot of `known` with the weeks stored for its login now,
+/// read again at confirmation time. A week recorded after the snapshot still
+/// stops a move to a target whose model week is spent.
+fn stored_now(ctx: &Ctx, name: &ProfileName, known: &Known, now: i64) -> Vec<UsageWindow> {
+    let fresh = stored_weeks(
+        StoredUsage::load(ctx.store.root()).as_ref(),
+        name,
+        known.account.usage_key(),
+        now,
+    );
+    known.stored.iter().cloned().chain(fresh).collect()
+}
+
 /// Take one view of stored usage for the decision and all its re-decisions.
 pub(super) fn snapshot<'a>(
     ctx: &Ctx,
@@ -72,17 +109,7 @@ pub(super) fn snapshot<'a>(
     names
         .filter_map(|name| {
             let account = snap.measured_account(name)?;
-            let models = stored
-                .iter()
-                .flat_map(|s| s.model_weeks(name.as_str(), account.usage_key(), now))
-                .map(|window| UsageWindow {
-                    label: window.label,
-                    used_percentage: window.used_percentage,
-                    resets_text: None,
-                    resets_at: window.resets_at,
-                    observed_at: Some(window.observed_at),
-                })
-                .collect();
+            let models = stored_weeks(stored.as_ref(), name, account.usage_key(), now);
             Some((
                 name.clone(),
                 Known {
@@ -165,23 +192,25 @@ pub(in crate::commands::profile::rotate) fn reread(
         old.observed_at.unwrap_or(m.measured_at),
         old.windows.week_models.as_slice(),
     ));
-    update(probe, key, &known.stored, previous, now, now, stale);
+    let stored = stored_now(ctx, name, known, now);
+    update(probe, key, &stored, previous, now, now, stale);
 }
 
-/// Stored evidence for the failed-probe recovery rule. A model window can
-/// expire between measurement and confirmation.
-pub(in crate::commands::profile::rotate) fn stored_for<'a>(
+/// Stored evidence for the failed-probe recovery rule, read again as in
+/// [`reread`]. A model window can expire between measurement and
+/// confirmation.
+pub(in crate::commands::profile::rotate) fn stored_for(
     ctx: &Ctx,
-    m: &'a Measurement,
+    m: &Measurement,
     name: &ProfileName,
-) -> &'a [UsageWindow] {
+) -> Vec<UsageWindow> {
     m.seen
         .extra
         .model_evidence
         .as_ref()
         .and_then(|known| known.get(name))
         .filter(|known| known.still_expected(ctx, name))
-        .map_or(&[], |known| &known.stored)
+        .map_or_else(Vec::new, |known| stored_now(ctx, name, known, (ctx.now)()))
 }
 
 /// Use the newest dated evidence, retaining its independent reset. A

@@ -141,16 +141,16 @@ pub fn refuse_key(out: &mut Sink, l: &mut RotateLedger, to: &ProfileName, why: &
 /// The reason line for a move onto per-token profile `to`, written before
 /// the swap line, whatever the tag: a move off the API key onto a credit
 /// profile is `Tag::Out` and still bills per token. Nothing for any other
-/// move. The tuple is the earliest plan reset, how many plan logins the
-/// cycle could not measure, and the cycle's [`Extra`], whose plan logins a
-/// stored reading counted full and whose plan logins at or above
+/// move. The tuple is the earliest plan reset, the plan logins the cycle
+/// could not measure (issue #3689), and the cycle's [`Extra`], whose plan
+/// logins a stored reading counted full and whose plan logins at or above
 /// `--session-at` (issue #3538) the line lists.
 pub fn note_per_token(
     out: &mut Sink,
     snap: &Snap,
     tag: Option<Tag>,
     to: &ProfileName,
-    (next_plan_reset, unmeasured, extra): (Option<i64>, usize, &Extra),
+    (next_plan_reset, unmeasured, extra): (Option<i64>, &[ProfileName], &Extra),
     check: CheckNote,
 ) {
     let Some(e) = snap.overflow.iter().find(|e| &e.name == to) else {
@@ -158,7 +158,8 @@ pub fn note_per_token(
     };
     let line = if tag == Some(Tag::In) {
         let at = (next_plan_reset, &extra.near[..]);
-        let line = msg::per_token_near(to, e.tier, at, unmeasured, check);
+        let unmeasured: Vec<&ProfileName> = unmeasured.iter().collect();
+        let line = msg::per_token_near(to, e.tier, at, &unmeasured, check);
         format!("{line}{}", msg::counted_full(extra.full.keys()))
     } else {
         msg::per_token_off_key(to, e.tier, check)
@@ -192,7 +193,7 @@ pub fn note_move(
     tag: Option<Tag>,
     from: &ProfileName,
     to: &ProfileName,
-    next_plan_reset: (Option<i64>, &[ProfileName]),
+    next_plan_reset: msg::PlanNames<'_>,
     off_platform: bool,
     onto_key: bool,
 ) {
@@ -213,7 +214,7 @@ pub fn stay_note(
     l: &RotateLedger,
     tag: Option<Tag>,
     live: Option<&ProfileName>,
-    next_plan_reset: (Option<i64>, &[ProfileName]),
+    next_plan_reset: msg::PlanNames<'_>,
 ) -> Option<String> {
     let live = live.filter(|_| tag == Some(Tag::On) && !was_on_overflow(l, live))?;
     Some(msg::stay_on_overflow_near(live, next_plan_reset))

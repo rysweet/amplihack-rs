@@ -207,6 +207,11 @@ pub struct Seen {
     /// The overflow decision found usable credit, possibly deferred by its
     /// reset-wait or unknown-plan rules. Used by the fallback diagnostic.
     pub credit_available: bool,
+    /// Issue #3689: the plan login the overflow rule took ahead of overflow
+    /// with its spent model (`overflow::Verdict::model_way`). The confirming
+    /// reread does not reject it for that model week, and its swap line
+    /// names the model.
+    pub model_way: Option<(ProfileName, String)>,
     /// `--target-week-max`, for the lines.
     pub week_max: u8,
 }

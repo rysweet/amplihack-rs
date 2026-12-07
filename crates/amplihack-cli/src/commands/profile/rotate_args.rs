@@ -73,6 +73,9 @@ pub struct TuneFlags {
     /// 1: a plan reset no reading reports counts as far away, so an unknown reset can move onto an overflow profile and spend money; 0: it never does (default 0)
     #[arg(long, value_name = "0|1")]
     pub overflow_unknown_reset: Option<String>,
+    /// Models whose spent week alone never moves the host onto a pay-per-token profile while a plan login has session and all-models room, comma-separated (default: none, every model week counts)
+    #[arg(long, value_name = "MODEL[,MODEL]")]
+    pub overflow_ignores_model_week: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, clap::Args)]

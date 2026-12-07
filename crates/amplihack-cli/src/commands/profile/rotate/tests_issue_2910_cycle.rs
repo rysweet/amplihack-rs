@@ -348,6 +348,7 @@ fn ac3_the_ceiling_is_the_setting() {
     let f = fleet(&["third"], &[]);
     let s = Settings {
         target_week_max: 80,
+        overflow_ignores_model_week: Default::default(),
         ..reporter()
     };
     let out = run(

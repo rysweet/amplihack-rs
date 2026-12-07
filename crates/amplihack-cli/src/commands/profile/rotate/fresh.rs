@@ -333,7 +333,7 @@ pub(super) fn settle_timed(
                     // one held, is never swapped on; one with no label failed
                     // for a reason about the login (S2). #2820: see `after_unknown`.
                     let older = p.observed_at.and_then(|at| extra.older_by(&to, at));
-                    let model_full = reread::probe_full(ctx, &p);
+                    let model_full = reread::model_rejects(ctx, &m, &to, &p);
                     let fresh = !stale(read_at(&p, m.measured_at), live_at, after, (ctx.now)());
                     if model_full {
                         lines.push(reject(&to, &Why::ModelWeek(ctx.settings.week_at), week_max));
