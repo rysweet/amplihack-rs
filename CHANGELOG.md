@@ -31,6 +31,21 @@ Unreleased changes appear at the top under `[Unreleased]`.
   for the next swap. A stop that names no model is judged as before.
   ([#3706](https://github.com/rysweet/amplihack-rs/issues/3706))
 
+## [Unreleased] Profile switch warns only when the running rotator ignores the switch hold
+
+### Changed
+
+- `rotate watch` writes `rotator.json` in its state folder when it starts.
+  The record names its pid, its amplihack version and the capability
+  `switch_hold`.
+- `profile switch` warns about the hold only when a running rotator has no
+  such record, or its record names another pid or lacks `switch_hold`. It
+  no longer warns because the rotator runs from another binary path, which
+  happened after every install. The warning now reads `has not recorded
+  that it honours the switch hold and may swap away; restart it: ...`.
+- Rotators from releases without the record still get the warning.
+  ([#3677](https://github.com/rysweet/amplihack-rs/issues/3677))
+
 ## [Unreleased] Nested Claude launches and guidance drops
 
 ### Fixed

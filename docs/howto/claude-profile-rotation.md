@@ -292,15 +292,18 @@ swap, by the usual [rules](#when-a-swap-happens). Run
   `switch` onto a plan login never moves onto credits, even when every plan
   login runs out. Run `switch --none` to let the rotator decide again. See
   [Pin and overflow](../reference/profile-command.md#pin-and-overflow).
-- **An older rotator does not see it.** If the running rotator was started
-  from another amplihack binary, `switch` still moves the login and exits 0,
+- **An older rotator does not see it.** If the running rotator has not
+  recorded at start-up that it honours the hold, for example one from a
+  release before this record, `switch` still moves the login and exits 0,
   but prints a warning:
 
   ```
-  amplihack: the Claude login rotator (pid 48211) runs another amplihack binary and ignores the switch hold; restart it: amplihack profile rotate stop && amplihack profile rotate start
+  amplihack: the Claude login rotator (pid 48211) has not recorded that it honours the switch hold and may swap away; restart it: amplihack profile rotate stop && amplihack profile rotate start
   ```
 
   Run those two commands, or that rotator may swap away on its next cycle.
+  A rotator that recorded the hold prints no warning, even when it runs
+  from another amplihack binary after an install.
 
 ### When switch refuses
 
