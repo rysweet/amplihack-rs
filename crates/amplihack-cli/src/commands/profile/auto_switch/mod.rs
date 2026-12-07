@@ -668,7 +668,14 @@ impl StoredUsage {
         })
     }
 
-    /// Open model windows attributable to the supplied account.
+    /// Open model windows of the reading [`Self::reading`] gives for `dir`,
+    /// the reading `profile usage` shows, that may stand for `login`.
+    ///
+    /// Issue #3689: a week with no recorded login is kept. The status line
+    /// records no login while the login is live, because its credential is
+    /// then in the live home and not in `dir`. A week recorded for another
+    /// login is dropped, so a replaced login's weeks never stand for its
+    /// replacement (issue #3670).
     pub(super) fn model_weeks(
         &self,
         dir: &str,
@@ -678,7 +685,7 @@ impl StoredUsage {
         self.reading(dir, i64::MAX, now)
             .into_iter()
             .flat_map(|r| r.week_models)
-            .filter(|m| m.login == Some(login))
+            .filter(|m| m.login.is_none_or(|seen| seen == login))
             .collect()
     }
 }

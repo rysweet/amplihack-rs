@@ -183,6 +183,12 @@ pub(super) mod model_evidence;
 #[cfg(test)]
 #[path = "tests_issue_3670.rs"]
 mod tests_issue_3670;
+#[cfg(test)]
+#[path = "tests_issue_3689.rs"]
+mod tests_issue_3689;
+#[cfg(test)]
+#[path = "tests_issue_3689_overflow.rs"]
+mod tests_issue_3689_overflow;
 
 pub fn live_name(id: &LiveId) -> Option<&ProfileName> {
     match id {

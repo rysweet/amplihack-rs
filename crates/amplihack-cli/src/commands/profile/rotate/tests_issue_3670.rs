@@ -21,16 +21,16 @@ use std::cell::RefCell;
 use std::time::Duration;
 
 #[derive(Default)]
-struct Scenario {
-    readings: Option<(Probed, Vec<(&'static str, Probed)>)>,
-    confirmation: Option<Probed>,
-    decisions: Vec<(Probed, Decision, Option<i64>)>,
-    rereads: Vec<String>,
-    calls: Vec<String>,
+pub(super) struct Scenario {
+    pub(super) readings: Option<(Probed, Vec<(&'static str, Probed)>)>,
+    pub(super) confirmation: Option<Probed>,
+    pub(super) decisions: Vec<(Probed, Decision, Option<i64>)>,
+    pub(super) rereads: Vec<String>,
+    pub(super) calls: Vec<String>,
 }
 
 thread_local! {
-    static SCENARIO: RefCell<Scenario> = RefCell::default();
+    pub(super) static SCENARIO: RefCell<Scenario> = RefCell::default();
 }
 
 fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
@@ -62,7 +62,7 @@ fn call(_: &Ctx, target: &ProfileName, live: bool) -> CallAnswer {
     CallAnswer::Accepted
 }
 
-fn exercise(names: &[&str], scenario: impl FnOnce(&Fleet, &mut Ctx, i64)) {
+pub(super) fn exercise(names: &[&str], scenario: impl FnOnce(&Fleet, &mut Ctx, i64)) {
     let mut f = fleet(names, &[]);
     f.inodes.insert("spare".into(), f.e.t);
     let _lock = env_lock().lock().unwrap_or_else(|err| err.into_inner());
@@ -104,7 +104,7 @@ fn window(label: &str, used_percentage: f64, reset: i64) -> UsageWindow {
     }
 }
 
-fn reading(start: i64, session: f64, week: f64, models: &[(f64, i64)]) -> Probed {
+pub(super) fn reading(start: i64, session: f64, week: f64, models: &[(f64, i64)]) -> Probed {
     let mut report = UsageReport::empty(if session >= 100.0 {
         UsageState::SessionExhausted
     } else if week >= 100.0 {
@@ -122,7 +122,12 @@ fn reading(start: i64, session: f64, week: f64, models: &[(f64, i64)]) -> Probed
     Probed::from_report(&report)
 }
 
-fn cycle(ctx: &mut Ctx, at: i64, live: Probed, table: &[(&'static str, Probed)]) -> CycleOutcome {
+pub(super) fn cycle(
+    ctx: &mut Ctx,
+    at: i64,
+    live: Probed,
+    table: &[(&'static str, Probed)],
+) -> CycleOutcome {
     set_clock(at);
     SCENARIO.with(|s| s.borrow_mut().readings = Some((live, table.to_vec())));
     run_cycle(ctx, Mode::Watch).unwrap()
