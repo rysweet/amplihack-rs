@@ -22,6 +22,8 @@
 //! may take a login that lacks only Fable room (issue #3689), so it chooses
 //! the target. The reread answers HTTP 429, the record keeps the target from
 //! being taken on its reading, and the line that rejects it names the record.
+//! Both hold when the cycle decides on the target's reading kept from a
+//! recent cycle (issue #3709) in place of a read.
 //!
 //! The fixture is `tests_issue_2910_fixture`: the real swap, ledger and log
 //! under a temporary HOME and profile root, a stubbed measurement and a
@@ -65,6 +67,16 @@ fn left_hours_ago(f: &Fleet) {
 /// The target's reading in this cycle: room, and no per-model week.
 fn measured_no_model_week() -> Probed {
     rd(0.0, 68.0, None)
+}
+
+/// Issue #3714: the same reading kept from a recent cycle, as
+/// `Stored::usable` gives it: carried, and dated a minute before the cycle.
+fn kept_no_model_week() -> Probed {
+    Probed {
+        carried: true,
+        observed_at: Some(clock() - 60),
+        ..measured_no_model_week()
+    }
 }
 
 /// The same reading with a per-model week of `used` percent.
@@ -223,6 +235,19 @@ fn a_due_swap_onto_a_target_with_a_model_limit_record_stays_when_its_reread_answ
 #[test]
 fn with_fable_named_a_due_swap_onto_a_target_with_a_model_limit_record_stays_on_its_429() {
     stays_rejected_with_a_standing_record(measured_no_model_week);
+}
+
+/// Issue #3714: the same two, where the cycle decides on the target's
+/// reading kept from a recent cycle with no per-model week (issue #3709).
+#[test]
+fn a_due_swap_onto_a_kept_target_with_a_model_limit_record_stays_when_its_reread_answers_429() {
+    stays_unchosen_with_a_standing_record(kept_no_model_week);
+}
+
+/// Issue #3714: as above, with `--overflow-ignores-model-week Fable`.
+#[test]
+fn with_fable_named_a_due_swap_onto_a_kept_target_with_a_model_limit_record_stays_on_its_429() {
+    stays_rejected_with_a_standing_record(kept_no_model_week);
 }
 
 /// A standing record with and without a stated reset, each with and without
