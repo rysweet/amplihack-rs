@@ -233,26 +233,29 @@ fn alias_behaviour_is_documented_and_linked() {
             "{doc} describes the alias"
         );
     }
-    // CHANGELOG.md keeps one [Unreleased] section per topic; #3129 added its
-    // own, with no Fixed part, above the one that holds #1762.
-    let changelog = read(&root.join("CHANGELOG.md"));
-    let unreleased: Vec<&str> = changelog
-        .split("\n## [")
-        .filter(|s| s.starts_with("Unreleased]"))
-        .collect();
-    assert!(
-        !unreleased.is_empty(),
-        "CHANGELOG.md has an [Unreleased] section"
-    );
-    let fixed: Vec<&str> = unreleased
+    // The change log is CHANGELOG.md and the entry files under changelog.d/
+    // that a release has not moved into it (#3700). The entry that holds
+    // #1762 has a Fixed part, at whichever heading level it now sits.
+    let mut change_log = vec![read(&root.join("CHANGELOG.md"))];
+    for entry in std::fs::read_dir(root.join("changelog.d")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "md") {
+            change_log.push(read(&path));
+        }
+    }
+    let fixed: Vec<&str> = change_log
         .iter()
-        .flat_map(|section| section.split("\n### "))
-        .filter(|s| s.starts_with("Fixed"))
+        .flat_map(|text| text.split("\n#"))
+        .filter(|part| {
+            part.trim_start_matches('#')
+                .trim_start()
+                .starts_with("Fixed")
+        })
         .collect();
-    assert!(!fixed.is_empty(), "[Unreleased] has a Fixed section");
+    assert!(!fixed.is_empty(), "the change log has a Fixed part");
     assert!(
         fixed.iter().any(|f| f.contains("#1762")),
-        "CHANGELOG.md [Unreleased] Fixed names #1762"
+        "a Fixed part of the change log names #1762"
     );
 }
 

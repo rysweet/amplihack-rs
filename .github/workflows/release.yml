@@ -596,6 +596,10 @@ jobs:
           # The token goes only to the steps that talk to origin, never to
           # the one that runs the stamp script.
           persist-credentials: false
+          # The history and the tags let the change-log script find the
+          # entries the previous release already moved (#3700).
+          fetch-depth: 0
+          fetch-tags: true
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -675,7 +679,8 @@ jobs:
           esac
 
       - name: Stamp version and create tag
-        # No token in this step: it runs repository code (the stamp script).
+        # No token in this step: it runs repository code (the stamp and
+        # change-log scripts).
         if: steps.existing.outputs.exists != 'true'
         env:
           VERSION: ${{ needs.version-bump.outputs.version }}
@@ -707,25 +712,26 @@ jobs:
             exit 1
           fi
 
+          # Move the change-log entries this release adds from changelog.d/
+          # into one section of CHANGELOG.md, and stage that (#3700). Only the
+          # stamp commit changes: main keeps its entry files, so the script
+          # leaves alone the entries the previous release already moved.
+          bash scripts/release-changelog.sh "${VERSION}" "$(date -u +%Y-%m-%d)"
+
           # Stage by name: the downloaded artifacts/ and the collected
           # release-assets/ are in the working tree too.
           git add Cargo.toml Cargo.lock
           if [ -f package.json ]; then git add package.json; fi
-          STAGED=$(git diff --cached --name-only)
-          while IFS= read -r path; do
-            case "${path}" in
-              "" | Cargo.toml | Cargo.lock | package.json) ;;
-              *)
-                echo "::error::unexpected staged file ${path}; only the three manifests may be committed"
-                exit 1
-                ;;
-            esac
-          done <<< "${STAGED}"
+          # Refuse any staged change other than the three manifests, the
+          # change log and the removal of the entries the script moved. It
+          # also stops the step when git cannot list the staged files.
+          bash scripts/release-check-staged.sh
 
           if git diff --cached --quiet; then
-            # First release of a MAJOR.MINOR series: the manifests already say
-            # X, so the tag goes on SHA itself.
-            echo "Manifests already at ${VERSION}; tagging ${SHA}"
+            # First release of a MAJOR.MINOR series with no new change-log
+            # entry: the manifests already say X, so the tag goes on SHA
+            # itself.
+            echo "Manifests already at ${VERSION} and no new change-log entry; tagging ${SHA}"
           else
             git commit -m "${SUBJECT}"
           fi

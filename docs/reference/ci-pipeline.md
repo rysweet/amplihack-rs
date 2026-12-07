@@ -390,11 +390,41 @@ the latest `vMAJOR.MINOR.*` tag. The `release` job runs
 version in `Cargo.toml`, the workspace-member entries of `Cargo.lock` and
 `package.json`, commits the result as `chore(release): stamp vX` on a detached
 HEAD and tags that commit (or the released SHA itself when the manifests
-already say X). Nothing is pushed to `main`. `cargo install --git … --tag vX`
-therefore reports X, while `--rev <main SHA>` still reports `MAJOR.MINOR.0`;
+already say X and no change-log entry is new). Nothing is pushed to `main`.
+`cargo install --git … --tag vX` therefore reports X, while `--rev <main SHA>` still reports `MAJOR.MINOR.0`;
 the self-heal [downgrade guard](../features/self-heal-asset-restage.md#never-an-implicit-downgrade-1526)
 covers those builds. Guarded by
 `crates/amplihack-cli/tests/issue_1526_release_version_stamp.rs`.
+
+The same commit carries the release's change log. Each pull request adds its
+entry as a file under `changelog.d/` (see `CONTRIBUTING.md`), and the stamp
+step runs `bash scripts/release-changelog.sh X <date>`, which moves the entry files
+added since the previous release tag into one `## [X] - <date>` section of
+`CHANGELOG.md` and removes them. Because `main` is never written, it keeps its
+entry files; the script reads which entries the previous release already had
+from the merge base of the released SHA and the newest `vM.N.P` tag below
+`vX` in numeric order (`v1.2.100` is above `v1.2.99`), so the `release` job
+checks out the full history and the tags. When there is no such tag, or no
+merge base, the script moves no entry, gives the reason in one line and exits
+0, and the release stamps and tags as it would without it. The script reads
+entry names NUL-separated and passes them to git as literal paths, so any file
+under `changelog.d/` whose name ends in `.md` is an entry, whatever bytes the
+name holds. For the same reason `scripts/release-check-staged.sh`, the stamp
+step's check of the staged files, does not list the deletions under
+`changelog.d/`; it refuses any other staged change, there or elsewhere, and it
+also stops the step when git cannot list the staged files. Anything new in
+`changelog.d/` other than a regular file with text whose name ends in `.md`,
+such as an empty entry, a directory or a name ending in `.txt`, is not moved:
+it stays in `changelog.d/`, one line names it, and the other entries are
+moved. No later release moves it, because that release counts it as released,
+so its text goes into `CHANGELOG.md` by hand or under a new entry name.
+Likewise an entry the previous release had that changed since is not moved, as
+that release may hold its earlier text, and one line names it. Each of these
+lines, and the line for a release with no entry
+to move, starts with `::warning::`, so it appears on the summary of the release
+run, which passes. Guarded by
+`crates/amplihack-cli/tests/issue_3700_release_changelog.rs` and
+`crates/amplihack-cli/tests/issue_3700_release_check_staged.rs`.
 
 The workflow token is read-only; only the `release` job has `contents: write`.
 No checkout persists credentials. In the `release` job the token is passed
