@@ -395,14 +395,20 @@ fn the_hold_warning_follows_the_success_lines_only() {
 
 #[test]
 fn the_hold_warning_takes_proc_as_a_seam() {
-    // D4: tests pass a fake `/proc`; only the thin wrapper names the real one.
-    let seam = body_of(&source("mod.rs"), "foreign_note_for");
-    assert!(seam.contains("foreign_rotator"), "{seam}");
-    assert!(seam.contains("FOREIGN_IGNORES_HOLD"), "{seam}");
-    assert!(
-        !seam.contains("\"/proc\""),
-        "the seam must not hard-code /proc"
-    );
+    // D4 and #3677: tests pass a fake `/proc`; only the thin wrapper names
+    // the real one. The decision comes from the rotator's own record, never
+    // from its executable path.
+    let seam = body_of(&source("mod.rs"), "hold_note_for");
+    assert!(seam.contains("honours_hold"), "{seam}");
+    assert!(seam.contains("HOLD_NOT_RECORDED"), "{seam}");
+    for banned in ["\"/proc\"", "foreign_rotator", "current_exe"] {
+        assert!(
+            !seam.contains(banned),
+            "the seam must not use {banned}: {seam}"
+        );
+    }
+    let watch = body_of(&source("daemon.rs"), "watch");
+    assert!(watch.contains("self_record::write"), "{watch}");
 }
 
 /// Every rotate submodule is unix-only (they use `std::os::unix` and each

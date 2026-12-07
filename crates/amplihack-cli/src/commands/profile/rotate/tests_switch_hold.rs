@@ -19,10 +19,12 @@
 //!   switch and any number of held cycles as fresh capacity for a limit hit
 //!   before the switch and as none for one hit after it; a bare `held`
 //!   ledger is no capacity, fresh or not (D3).
-//! - `rotate::FOREIGN_IGNORES_HOLD` is the documented tail of the warning;
-//!   `rotate::foreign_note_for(&RotateState, proc_root, exe)` returns
-//!   `"amplihack: the Claude login rotator (pid {pid}) " + FOREIGN_IGNORES_HOLD`
-//!   when a rotator of another binary runs, else `None` (D4).
+//! - `rotate::HOLD_NOT_RECORDED` is the documented tail of the warning;
+//!   `rotate::hold_note_for(&RotateState, proc_root)` returns
+//!   `"amplihack: the Claude login rotator (pid {pid}) " + HOLD_NOT_RECORDED`
+//!   when a rotator runs whose start-up record (`rotator.json`) does not
+//!   name its pid with the `switch_hold` capability, else `None` (D4,
+//!   issue #3677). The rotator's executable path plays no part.
 //! - `release` takes the lock even with no pin, so it cannot interleave with
 //!   a switch's pin and pointer writes (D-Release).
 
@@ -30,17 +32,20 @@ use super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use super::ledger::SWITCHED;
 use super::log::msg;
 use super::pin::{self, PinState};
+use super::prelude::tests_issue_3691_release::release_while_held;
+use super::self_record::{self, SWITCH_HOLD};
 use super::settings;
 use super::swap::DOCUMENTED;
 use super::switch::{Switched, release, switch_live};
-use super::tests_swap::{Env, NOW, env, hold_state_lock, ino_at, json, n};
-use super::{FOREIGN_IGNORES_HOLD, foreign_note_for};
+use super::tests_swap::{Env, NOW, env, ino_at, json, n};
+use super::{HOLD_NOT_RECORDED, hold_note_for};
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::pointer;
 use amplihack_utils::rotator_status::parse_cycle;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::time::Duration;
 
 fn log(e: &Env) -> String {
     fs::read_to_string(&e.rs.log).unwrap_or_default()
@@ -297,7 +302,7 @@ fn the_limit_resume_reader_sees_no_capacity_in_a_bare_held_cycle() {
     }
 }
 
-// --- D4: a rotator from another amplihack build ignores the hold -------------
+// --- D4 and #3677: the rotator records that it honours the hold ------------
 
 const PID: u32 = 4242;
 const WATCH: &[u8] = b"/home/u/.cargo/bin/amplihack\0profile\0rotate\0watch\0";
@@ -322,84 +327,146 @@ fn binaries() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
     (bins, old, new)
 }
 
+fn warning() -> Option<String> {
+    Some(format!(
+        "amplihack: the Claude login rotator (pid {PID}) {HOLD_NOT_RECORDED}"
+    ))
+}
+
+fn record_path(e: &Env) -> std::path::PathBuf {
+    e.rs.dir.join(self_record::FILE)
+}
+
 #[test]
 fn the_hold_warning_text_is_fixed() {
     assert_eq!(
-        FOREIGN_IGNORES_HOLD,
-        "runs another amplihack binary and ignores the switch hold; restart it: \
-         amplihack profile rotate stop && amplihack profile rotate start"
+        HOLD_NOT_RECORDED,
+        "has not recorded that it honours the switch hold and may swap away; \
+         restart it: amplihack profile rotate stop && amplihack profile rotate start"
     );
 }
 
 #[test]
 fn the_hold_warning_is_a_documented_line() {
     assert_eq!(DOCUMENTED.len(), 13);
-    assert!(DOCUMENTED.contains(&FOREIGN_IGNORES_HOLD));
+    assert!(DOCUMENTED.contains(&HOLD_NOT_RECORDED));
 }
 
 #[test]
-fn a_rotator_of_another_build_gets_the_hold_warning() {
+fn a_recorded_rotator_of_another_build_gets_no_warning() {
+    // The case of issue #3677: a new release is installed in another folder
+    // while the rotator it started keeps running and honours the hold.
     let e = env();
-    let (_bins, old, new) = binaries();
+    let (_bins, old, _new) = binaries();
     let proc_root = fake_rotator(&e, &old);
-    assert_eq!(
-        foreign_note_for(&e.rs, proc_root.path(), Some(&new)),
-        Some(format!(
-            "amplihack: the Claude login rotator (pid {PID}) {FOREIGN_IGNORES_HOLD}"
-        ))
-    );
+    self_record::write(&e.rs, PID).unwrap();
+    assert_eq!(hold_note_for(&e.rs, proc_root.path()), None);
 }
 
 #[test]
-fn a_rotator_of_this_build_gets_no_warning() {
+fn a_running_rotator_with_no_record_gets_the_warning() {
+    // A rotator from a release that writes no record.
     let e = env();
-    let (_bins, _old, new) = binaries();
-    let proc_root = fake_rotator(&e, &new);
-    assert_eq!(foreign_note_for(&e.rs, proc_root.path(), Some(&new)), None);
+    let (_bins, old, _new) = binaries();
+    let proc_root = fake_rotator(&e, &old);
+    assert_eq!(hold_note_for(&e.rs, proc_root.path()), warning());
+}
+
+#[test]
+fn a_record_for_another_pid_gets_the_warning() {
+    let e = env();
+    let (_bins, old, _new) = binaries();
+    let proc_root = fake_rotator(&e, &old);
+    self_record::write(&e.rs, PID + 1).unwrap();
+    assert_eq!(hold_note_for(&e.rs, proc_root.path()), warning());
+}
+
+#[test]
+fn a_record_without_the_capability_gets_the_warning() {
+    let e = env();
+    let (_bins, old, _new) = binaries();
+    let proc_root = fake_rotator(&e, &old);
+    let raw = format!(r#"{{"version":1,"pid":{PID},"amplihack":"9.9.9","capabilities":[]}}"#);
+    private_file(&record_path(&e), raw.as_bytes());
+    assert_eq!(hold_note_for(&e.rs, proc_root.path()), warning());
+}
+
+#[test]
+fn an_unparsable_or_shared_record_gets_the_warning() {
+    let e = env();
+    let (_bins, old, _new) = binaries();
+    let proc_root = fake_rotator(&e, &old);
+    private_file(&record_path(&e), b"{ not json");
+    assert_eq!(
+        hold_note_for(&e.rs, proc_root.path()),
+        warning(),
+        "unparsable"
+    );
+    self_record::write(&e.rs, PID).unwrap();
+    fs::set_permissions(record_path(&e), fs::Permissions::from_mode(0o666)).unwrap();
+    assert_eq!(
+        hold_note_for(&e.rs, proc_root.path()),
+        warning(),
+        "not private"
+    );
 }
 
 #[test]
 fn no_running_rotator_gets_no_warning() {
     let e = env();
-    let (_bins, _old, new) = binaries();
     let empty_proc = tempfile::tempdir().unwrap();
-    assert_eq!(
-        foreign_note_for(&e.rs, empty_proc.path(), Some(&new)),
-        None,
-        "no pid file"
-    );
+    assert_eq!(hold_note_for(&e.rs, empty_proc.path()), None, "no pid file");
     private_file(&e.rs.pid, format!("{PID}\n").as_bytes());
     assert_eq!(
-        foreign_note_for(&e.rs, empty_proc.path(), Some(&new)),
+        hold_note_for(&e.rs, empty_proc.path()),
         None,
         "a stale pid file names no rotator"
     );
 }
 
 #[test]
-fn a_rotator_whose_build_cannot_be_checked_gets_the_warning() {
-    // Unknown counts as foreign: a silent hold that does not hold is worse
-    // than a spurious warning.
+fn the_record_round_trips_privately_and_names_the_capability() {
+    let e = env();
+    self_record::write(&e.rs, PID).unwrap();
+    let mode = fs::metadata(record_path(&e)).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    let r = self_record::load(&e.rs).unwrap().expect("written");
+    assert_eq!(r, self_record::SelfRecord::new(PID));
+    assert_eq!(r.pid, PID);
+    assert_eq!(r.amplihack, crate::VERSION);
+    assert!(r.capabilities.iter().any(|c| c == SWITCH_HOLD));
+}
+
+#[test]
+fn a_record_with_an_unknown_field_still_loads_and_is_honoured() {
+    // A later release may add fields; this release must not read that as
+    // damage and warn.
     let e = env();
     let (_bins, old, _new) = binaries();
     let proc_root = fake_rotator(&e, &old);
-    let note = foreign_note_for(&e.rs, proc_root.path(), None).expect("warned");
-    assert!(note.ends_with(FOREIGN_IGNORES_HOLD), "{note}");
+    let raw = format!(
+        r#"{{"version":1,"pid":{PID},"amplihack":"9.9.9","capabilities":["switch_hold","later"],"since":"x"}}"#
+    );
+    private_file(&record_path(&e), raw.as_bytes());
+    assert!(self_record::load(&e.rs).unwrap().is_some());
+    assert!(self_record::honours_hold(&e.rs, PID));
+    assert_eq!(hold_note_for(&e.rs, proc_root.path()), None);
 }
 
 // --- D-Release ----------------------------------------------------------------
 
+/// Issue #3691: the check for a pin is made under the lock, which release
+/// waits for; it then removes the default.
 #[test]
-fn release_without_a_pin_is_refused_under_a_held_lock() {
+fn release_without_a_pin_waits_under_a_held_lock() {
     let e = env();
     pointer::write(&e.root, &n("work")).unwrap();
-    let _held = hold_state_lock(&e.root);
-    assert!(
-        release(&e.store).is_err(),
-        "the check for a pin is made under the lock"
-    );
-    assert_eq!(pin::read(&e.rs), PinState::None);
-    assert_eq!(pointer::read(&e.root).unwrap(), Some(n("work")));
+    let seen = release_while_held(&e, Duration::from_millis(200));
+    assert!(seen.still_waiting, "{:?}", seen.out);
+    assert!(seen.default_held);
+    assert_eq!(seen.pin_held, PinState::None);
+    assert!(!seen.out.unwrap().pin);
+    assert_eq!(pointer::read(&e.root).unwrap(), None);
 }
 #[cfg(target_os = "linux")]
 #[test]
@@ -421,12 +488,14 @@ fn release_with_the_lock_free_reopens_the_gate_and_moves_nothing() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn release_under_a_held_lock_leaves_pin_and_pointer_alone() {
+fn release_under_a_held_lock_leaves_pin_and_pointer_until_the_lock_is_free() {
     let e = env();
     switch_to(&e, "spare");
-    let pin_bytes = fs::read(&e.rs.pin).unwrap();
-    let _held = hold_state_lock(&e.root);
-    assert!(release(&e.store).is_err());
-    assert_eq!(fs::read(&e.rs.pin).unwrap(), pin_bytes);
-    assert_eq!(pointer::read(&e.root).unwrap(), Some(n("spare")));
+    let seen = release_while_held(&e, Duration::from_millis(200));
+    assert!(seen.still_waiting, "{:?}", seen.out);
+    assert_eq!(seen.pin_held, PinState::Pinned(n("spare")));
+    assert!(seen.default_held);
+    assert!(seen.out.unwrap().pin);
+    assert_eq!(pin::gate(&pin::read(&e.rs)), pin::Gate::Open);
+    assert_eq!(pointer::read(&e.root).unwrap(), None);
 }

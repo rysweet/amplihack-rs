@@ -103,6 +103,8 @@ mod revalidate;
 #[cfg(unix)]
 pub(super) mod seed;
 #[cfg(unix)]
+mod self_record;
+#[cfg(unix)]
 mod sessions_daily;
 #[cfg(unix)]
 mod settings;
@@ -219,32 +221,30 @@ pub(super) use gate_record::effective_at as overflow_gate_at;
 pub(super) use gate_record::{GateSource, effective as overflow_gate, line as overflow_gate_line};
 
 /// The tail of the warning after `profile switch NAME` (#1691) while a rotator
-/// of another amplihack binary, which ignores the switch hold, runs.
+/// runs that has not recorded that it honours the switch hold (#3677).
 #[cfg(unix)]
-const FOREIGN_IGNORES_HOLD: &str = "runs another amplihack binary and ignores the switch \
-    hold; restart it: amplihack profile rotate stop && amplihack profile rotate start";
+const HOLD_NOT_RECORDED: &str = "has not recorded that it honours the switch hold and may \
+    swap away; restart it: amplihack profile rotate stop && amplihack profile rotate start";
 
 /// The switch-hold warning for the rotator of `rs`, judged against
-/// `proc_root` and this process's executable `exe`; `None` when no rotator
-/// runs or it runs this binary.
+/// `proc_root` and the rotator's own start-up record; `None` when no
+/// rotator runs or it recorded that it honours the hold.
 #[cfg(unix)]
-fn foreign_note_for(
-    rs: &ledger::RotateState,
-    proc_root: &std::path::Path,
-    exe: Option<&std::path::Path>,
-) -> Option<String> {
-    rs.foreign_rotator_at(proc_root, exe).map(|pid| {
-        format!("amplihack: the Claude login rotator (pid {pid}) {FOREIGN_IGNORES_HOLD}")
-    })
+fn hold_note_for(rs: &ledger::RotateState, proc_root: &std::path::Path) -> Option<String> {
+    match amplihack_utils::rotator_status::daemon_state(&rs.pid, proc_root, None) {
+        daemon::DaemonState::Running(pid) if !self_record::honours_hold(rs, pid) => Some(format!(
+            "amplihack: the Claude login rotator (pid {pid}) {HOLD_NOT_RECORDED}"
+        )),
+        _ => None,
+    }
 }
 
-/// After a successful switch: warn on stderr if the rotator would ignore
+/// After a successful switch: warn on stderr if the rotator may ignore
 /// the hold. The warning never changes the exit code.
 #[cfg(unix)]
 fn warn_switch_hold(root: &std::path::Path) {
-    let exe = std::env::current_exe().ok();
     let rs = ledger::RotateState::new(root);
-    if let Some(note) = foreign_note_for(&rs, &daemon::proc_root(), exe.as_deref()) {
+    if let Some(note) = hold_note_for(&rs, &daemon::proc_root()) {
         eprintln!("{note}");
     }
 }

@@ -90,6 +90,9 @@ mod issue_3642_run_prompt_launch;
 mod issue_3435_running_step_guidance;
 #[path = "issue_3457_extra_launch_hooks.rs"]
 mod issue_3457_extra_launch_hooks;
+// #3679: a launch nested in a hooked step records no guidance drop.
+#[path = "issue_3679_nested_claude_guidance.rs"]
+mod issue_3679_nested_claude_guidance;
 // #3599: the event that ends a run's wait for its model service.
 #[path = "issue_3599_service_wait_event.rs"]
 mod issue_3599_service_wait_event;
