@@ -13,8 +13,11 @@
 //! [`record_prompt`], called by the `UserPromptSubmit` hook), the session
 //! exits, a watch is lost or `MAX_WAIT` passes. It never polls and never
 //! sleeps. A record resumes only when
-//! [`judge_at`] says so: different from the snapshot, swapped after the
-//! stop, onto a login below 100% on both windows.
+//! [`judge_model_at`] says so: different from the snapshot, swapped after
+//! the stop, onto a login below 100% on both windows. Issue #3706: a stop
+//! that names one model's limit ([`decide::stop_model`]) resumes only onto a
+//! login the record does not list as without room for that model; a stop
+//! that names none is judged as before ([`swap_record::judge_at`]).
 //!
 //! On a resume the hook re-checks the toggle and moved-on, takes a verdict
 //! on its tmux pane ([`keys::PaneCheck`]) and, for a proved pane, on what
@@ -63,7 +66,7 @@ use amplihack_types::HookInput;
 use amplihack_utils::file_event::{PROMPT_MASK, SWAP_MASK, Waiter, Watch, Woke};
 use amplihack_utils::organisation_affinity::Affinity;
 use amplihack_utils::rotator_status::swap_record::{
-    self, Judgement, SWAP_FILE, SwapRecord, judge_at, rotate_dir, stopped_on_outgoing,
+    self, Judgement, SWAP_FILE, SwapRecord, judge_model_at, rotate_dir, stopped_on_outgoing,
 };
 use amplihack_utils::rotator_status::{self, CycleStatus, MAX_WAIT};
 use amplihack_utils::secure_files::{euid, read_bounded};
@@ -558,6 +561,10 @@ fn run_with_affinity<D: Deps + ?Sized>(
     }
 
     let session_id = session_id.as_deref().unwrap_or_default();
+    // Issue #3706: the one model whose own limit the stop names, read once
+    // and the text dropped. The resume then waits for a login with room for
+    // that model; a stop that names none is judged as before.
+    let model = decide::stop_model(message, details);
     let start = deps.now();
     let first = deps.read_cycle(start);
     let live_at_start = first.as_ref().and_then(|s| s.live.as_deref());
@@ -680,7 +687,9 @@ fn run_with_affinity<D: Deps + ?Sized>(
         match woke {
             Event::Swap => {
                 if let Some(r) = deps.read_swap(now) {
-                    let skipped = match judge_at(snapshot.as_ref(), &r, start, stop, resumed_at) {
+                    let judged =
+                        judge_model_at(snapshot.as_ref(), &r, start, stop, resumed_at, model);
+                    let skipped = match judged {
                         Judgement::Resume => break (now, r),
                         Judgement::Same => None,
                         Judgement::Stale => Some(Outcome::SwapStale),

@@ -3,6 +3,7 @@
 //! Whether a swap record resumes is
 //! [`amplihack_utils::rotator_status::swap_record::judge_at`].
 
+use amplihack_utils::limit_model::LimitModel;
 use sha2::{Digest, Sha256};
 
 /// The longest session id accepted.
@@ -55,6 +56,21 @@ fn hex_digest(domain: &str, fields: &[Option<&str>]) -> String {
         }
     }
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Issue #3706: the model whose own limit the stop names, read with the
+/// shared closed set ([`LimitModel::of`]) from `last_assistant_message`,
+/// then `error_details`; the first that names a model decides. `None` for a
+/// stop on the session, the week or a spend limit that names no model.
+///
+/// The payload is Claude Code's own stop record, so no shape is asked of
+/// it: a wrong reading can only make the hook wait for another swap. The
+/// text is matched and dropped; it is never logged, echoed or stored, and
+/// the event key is unchanged.
+pub fn stop_model(message: Option<&str>, details: Option<&str>) -> Option<LimitModel> {
+    message
+        .and_then(LimitModel::of)
+        .or_else(|| details.and_then(LimitModel::of))
 }
 
 /// The limit event: SHA-256 (lowercase hex) of the session id, `error`,

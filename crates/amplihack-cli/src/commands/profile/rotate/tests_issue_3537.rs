@@ -147,10 +147,12 @@ fn a_fable_limit_message_on_a_plan_login_writes_no_block() {
     assert_eq!(limit_model(FABLE.as_bytes(), b""), Some(LimitModel::Fable));
     for model in [LimitModel::Fable, LimitModel::Opus, LimitModel::Sonnet] {
         let r = root();
-        note_model_limit(&r.rs.root, &n("plan"), now(), model);
+        // Issue #3706: it is recorded for the model, until its end.
+        let at = now();
+        note_model_limit(&r.rs.root, &n("plan"), at, None, model);
         assert!(r.blocks().is_empty(), "{model:?}");
         let log = r.log();
-        let line = msg::step_model_limit(&n("plan"), model);
+        let line = msg::step_model_limit(&n("plan"), model, at + 7 * DAY);
         assert_eq!(lines_with(&log, &line).len(), 1, "{model:?}: {log}");
     }
     // Limits on the login name no model.

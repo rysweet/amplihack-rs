@@ -23,12 +23,25 @@
 //!  "overflow":{"tier":2,"spend_block":false}}
 //! ```
 //!
+//! Issue #3706 adds `no_room_models` when the login made live has no room
+//! for one or more models: a model week at or above `--week-at` with its
+//! reset ahead, or a step's standing record of a limit on that model. It
+//! holds sorted model nouns from [`LimitModel`]'s closed set:
+//!
+//! ```json
+//! {"seq":9,"live_login":"spare","from_login":"work","swapped_at":1792591460,
+//!  "reading":{"session":12,"week":40,"measured_at":1792591430},
+//!  "no_room_models":["Fable"]}
+//! ```
+//!
 //! Unknown fields are ignored, but every field above must be present and
-//! well typed. `overflow` may be left out; when it is there, both of its
-//! fields must be. Nothing here creates, changes or locks a file.
+//! well typed. `overflow` and `no_room_models` may be left out; when
+//! `overflow` is there, both of its fields must be. Nothing here creates,
+//! changes or locks a file.
 
 use super::ledger::MAX_SKEW_SECS;
 use super::valid_live_name;
+use crate::limit_model::LimitModel;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -87,6 +100,14 @@ pub struct SwapRecord {
     /// waits rather than resuming onto a window it knows nothing about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overflow: Option<OverflowTarget>,
+    /// Issue #3706: the models the login made live had no room for at the
+    /// swap, as sorted [`LimitModel`] nouns: a model week at or above
+    /// `--week-at` with its reset ahead, or a step's standing record of a
+    /// limit on that model. Empty, and left out, when it had room for every
+    /// model it reports. A reader without this field judges the record on
+    /// its figures alone, as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub no_room_models: Vec<String>,
 }
 
 impl SwapRecord {
@@ -100,6 +121,21 @@ impl SwapRecord {
             Some(o) => !o.spend_block,
             None => self.reading.session < 100 && self.reading.week < 100,
         }
+    }
+
+    /// Issue #3706: whether the login this record made live has room for a
+    /// session stopped by `model`'s own limit: [`Self::has_room`], and
+    /// `model` not among [`Self::no_room_models`]. A stop that names no
+    /// model is [`Self::has_room`] alone. A noun outside [`LimitModel`]'s
+    /// set, as a later writer might add, names no model this reader knows.
+    pub fn has_room_for(&self, model: Option<LimitModel>) -> bool {
+        self.has_room()
+            && model.is_none_or(|m| {
+                !self
+                    .no_room_models
+                    .iter()
+                    .any(|n| LimitModel::parse(n) == Some(m))
+            })
     }
 }
 
@@ -115,7 +151,8 @@ pub enum Judgement {
     Stale,
     /// The login swapped to has no room ([`SwapRecord::has_room`]): a
     /// window at or above 100%, or, for a marked overflow profile, a spend
-    /// block.
+    /// block. Issue #3706: for a stop on one model's limit
+    /// ([`judge_model_at`]), also no room for that model.
     NoRoom,
     /// A new swap after the stop, onto a login with room.
     Resume,
@@ -395,12 +432,29 @@ pub fn judge_at(
     stop: Option<i64>,
     resumed_at: Option<i64>,
 ) -> Judgement {
+    judge_model_at(snapshot, record, start, stop, resumed_at, None)
+}
+
+/// Issue #3706: [`judge_at`] for a session stopped by `model`'s own limit
+/// (`None` for a stop that names no model). The order is the same; the
+/// room test is [`SwapRecord::has_room_for`], so a session stopped by the
+/// Fable limit is not resumed onto a login the record lists as without room
+/// for Fable, and waits for the next swap as on any `NoRoom`. With `None`
+/// this is [`judge_at`] exactly.
+pub fn judge_model_at(
+    snapshot: Option<&SwapRecord>,
+    record: &SwapRecord,
+    start: i64,
+    stop: Option<i64>,
+    resumed_at: Option<i64>,
+    model: Option<LimitModel>,
+) -> Judgement {
     let after = after_stop_at(record.swapped_at, start, stop, resumed_at);
     if snapshot == Some(record) && !noted_after_stop(record, start, stop, resumed_at) {
         Judgement::Same
     } else if !after {
         Judgement::Stale
-    } else if !record.has_room() {
+    } else if !record.has_room_for(model) {
         Judgement::NoRoom
     } else {
         Judgement::Resume

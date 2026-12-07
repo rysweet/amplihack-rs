@@ -80,7 +80,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         snap,
         known,
         model_probes,
-        ledger.as_ref().map(|l| &l.high_water),
+        ledger.as_ref(), // Issue #3706: the high-water marks and the model records.
         measured_at,
         t,
     );

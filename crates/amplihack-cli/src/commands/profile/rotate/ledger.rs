@@ -20,6 +20,9 @@ use super::hand_fields::{valid_guidance, valid_hand_suspect, valid_lost_login, v
 pub use super::older_readers::for_older_readers;
 #[path = "high_water.rs"]
 pub mod high_water;
+/// Issue #3706: a step's limit on one model, recorded per login and model.
+#[path = "model_limit.rs"]
+pub mod model_limit;
 use super::plan_room::no_room::{self, NoRoom};
 #[cfg(test)]
 pub use super::spend_blocks::KEY_REASONS;
@@ -141,6 +144,9 @@ pub struct RotateLedger {
     /// Issue #3181: the highest reading of each login in its window.
     #[serde(default, skip_serializing_if = "high_water::HighWater::is_empty")]
     pub high_water: high_water::HighWater,
+    /// Issue #3706: a step's limit on one model, by login and model. Never a block.
+    #[serde(default, skip_serializing_if = "model_limit::ModelLimits::is_empty")]
+    pub model_limits: model_limit::ModelLimits,
 }
 
 impl Default for RotateLedger {
@@ -167,6 +173,7 @@ impl Default for RotateLedger {
             no_room: None,
             swapped_away: BTreeMap::new(),
             high_water: high_water::HighWater::default(),
+            model_limits: model_limit::ModelLimits::default(),
         }
     }
 }

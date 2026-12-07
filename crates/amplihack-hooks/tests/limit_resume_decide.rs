@@ -493,6 +493,7 @@ fn record_at(seq: u64, after: i64, session: u8, week: u8) -> SwapRecord {
             measured_at: START + after - 30,
         },
         overflow: None,
+        no_room_models: Vec::new(),
     }
 }
 
@@ -2427,6 +2428,10 @@ fn issue_2235_a_later_copy_of_the_same_stop_is_a_duplicate() {
 
 #[path = "support/issue_2136_delivery.rs"]
 mod issue_2136_delivery;
+
+// Issue #3706: a stop on one model resumes only onto room for that model.
+#[path = "support/issue_3706_model.rs"]
+mod issue_3706_model;
 
 // ── #3104: only a resume that reached the session is recorded ───────────────
 

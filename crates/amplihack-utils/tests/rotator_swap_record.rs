@@ -27,14 +27,22 @@
 //! - `judge_at(snapshot, record, start, stop, resumed_at)`: `judge` with the
 //!   stop; `judge` is `judge_at(.., None, ..)`.
 //!
+//! Issue #3706: `no_room_models`, the models the new login has no room for.
+//! - Optional; left out when empty; a wrongly typed list refuses the record.
+//! - `has_room_for(model)`: `has_room` and `model` not listed; a noun
+//!   outside `LimitModel` names no model.
+//! - `judge_model_at(.., model)`: `judge_at` with that room test; `judge_at`
+//!   is `judge_model_at(.., None)`.
+//!
 //! Every test uses a temporary root; nothing reads the real profile root.
 
 #![cfg(unix)]
 
+use amplihack_utils::limit_model::LimitModel;
 use amplihack_utils::rotator_status::swap_record::{
     Judgement, MAX_SWAP_BYTES, STOP_SLACK_SECS, STOP_TAIL_BYTES, SWAP_FILE, SwapReading,
-    SwapRecord, after_stop, after_stop_at, judge, judge_at, noted_after_stop, parse_swap,
-    read_stop_time, read_swap, rotate_dir, stopped_on_outgoing, swap_path,
+    SwapRecord, after_stop, after_stop_at, judge, judge_at, judge_model_at, noted_after_stop,
+    parse_swap, read_stop_time, read_swap, rotate_dir, stopped_on_outgoing, swap_path,
 };
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -59,6 +67,7 @@ fn record(seq: u64, swapped_at: i64, measured_at: i64, session: u8, week: u8) ->
             measured_at,
         },
         overflow: None,
+        no_room_models: Vec::new(),
     }
 }
 
@@ -459,6 +468,98 @@ fn judge_checks_same_then_stale_then_no_room() {
     );
     // Stale wins over NoRoom.
     assert_eq!(judge(None, &stale_full, START, None), Judgement::Stale);
+}
+
+// ── no_room_models (#3706) ──────────────────────────────────────────────────
+
+fn listing(models: &[&str]) -> SwapRecord {
+    SwapRecord {
+        no_room_models: models.iter().map(|m| (*m).to_string()).collect(),
+        ..fresh(2)
+    }
+}
+
+#[test]
+fn a_record_with_no_room_models_round_trips_and_one_without_reads_empty() {
+    let r = listing(&["Fable"]);
+    let v: serde_json::Value = serde_json::from_str(&json_of(&r)).unwrap();
+    assert_eq!(v["no_room_models"], serde_json::json!(["Fable"]));
+    assert_eq!(parse_swap(json_of(&r).as_bytes(), NOW), Some(r));
+    // The documented schema without the field: an empty list.
+    let raw = br#"{"seq":7,"live_login":"spare","from_login":"work","swapped_at":1792591460,
+        "reading":{"session":12,"week":40,"measured_at":1792591430}}"#;
+    assert!(parse_swap(raw, NOW).unwrap().no_room_models.is_empty());
+}
+
+#[test]
+fn a_wrongly_typed_no_room_models_is_none() {
+    let base: serde_json::Value = serde_json::from_str(&json_of(&fresh(2))).unwrap();
+    for bad in [
+        serde_json::json!("Fable"),
+        serde_json::json!([1]),
+        serde_json::json!({"Fable": true}),
+    ] {
+        let mut v = base.clone();
+        v["no_room_models"] = bad.clone();
+        assert_eq!(parse_swap(v.to_string().as_bytes(), NOW), None, "{bad}");
+    }
+}
+
+#[test]
+fn has_room_for_a_model_needs_room_and_the_model_not_listed() {
+    let r = listing(&["Fable"]);
+    assert!(r.has_room());
+    assert!(r.has_room_for(None));
+    assert!(!r.has_room_for(Some(LimitModel::Fable)));
+    assert!(r.has_room_for(Some(LimitModel::Opus)));
+    // A full window is no room whatever the model.
+    let full = record(2, START + 60, START + 30, 100, 10);
+    for m in [None, Some(LimitModel::Fable), Some(LimitModel::Sonnet)] {
+        assert!(!full.has_room_for(m), "{m:?}");
+    }
+    // A noun outside the closed set names no model this reader knows.
+    let later = listing(&["Haiku"]);
+    for m in [None, Some(LimitModel::Fable), Some(LimitModel::Opus)] {
+        assert!(later.has_room_for(m), "{m:?}");
+    }
+}
+
+#[test]
+fn judge_model_at_without_a_model_is_judge_at() {
+    let r = listing(&["Fable", "Opus"]);
+    for model in [Some(LimitModel::Fable), Some(LimitModel::Opus)] {
+        assert_eq!(
+            judge_model_at(None, &r, START, None, None, model),
+            Judgement::NoRoom
+        );
+    }
+    assert_eq!(
+        judge_model_at(None, &r, START, None, None, Some(LimitModel::Sonnet)),
+        Judgement::Resume
+    );
+    for rec in [
+        r.clone(),
+        fresh(3),
+        record(4, START + 60, START + 30, 100, 0),
+    ] {
+        assert_eq!(
+            judge_model_at(None, &rec, START, None, None, None),
+            judge_at(None, &rec, START, None, None)
+        );
+    }
+    // Same and Stale still come first.
+    assert_eq!(
+        judge_model_at(Some(&r), &r, START, None, None, Some(LimitModel::Fable)),
+        Judgement::Same
+    );
+    let stale = SwapRecord {
+        swapped_at: START - 600,
+        ..r
+    };
+    assert_eq!(
+        judge_model_at(None, &stale, START, None, None, Some(LimitModel::Fable)),
+        Judgement::Stale
+    );
 }
 
 // ── read_stop_time (#2236) ──────────────────────────────────────────────────

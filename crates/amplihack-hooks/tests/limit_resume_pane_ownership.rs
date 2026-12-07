@@ -405,6 +405,7 @@ fn write_swap(root: &Path, at: i64) {
             measured_at: at - 30,
         },
         overflow: None,
+        no_room_models: Vec::new(),
     };
     write_private_atomic(
         &dir,

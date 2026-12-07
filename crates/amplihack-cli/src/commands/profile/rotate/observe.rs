@@ -189,6 +189,9 @@ mod tests_issue_3689;
 #[cfg(test)]
 #[path = "tests_issue_3689_overflow.rs"]
 mod tests_issue_3689_overflow;
+#[cfg(test)]
+#[path = "tests_issue_3706_cycle.rs"]
+mod tests_issue_3706_cycle;
 
 pub fn live_name(id: &LiveId) -> Option<&ProfileName> {
     match id {
