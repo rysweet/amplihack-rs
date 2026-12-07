@@ -10,7 +10,7 @@ use crate::commands::recipe::run::limit_patterns::{LimitKind, LimitModel};
 #[path = "overflow_names.rs"]
 mod names;
 use names::unread_names;
-pub use names::{PlanNames, model_declined, not_measured};
+pub use names::{PlanNames, model_declined, model_way, not_measured};
 
 /// After `profile switch` onto API-key profile `name` (issue #1700).
 pub fn switch_platform_note(name: &ProfileName) -> String {

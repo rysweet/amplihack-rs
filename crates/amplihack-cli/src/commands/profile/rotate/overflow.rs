@@ -255,6 +255,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         overflow_held: overflow_held.clone(),
         credit_available: next_in(true).is_some(),
         model_declined: None,
+        model_way: None,
     };
     // Read passed resets before an alert or fallback, even without usable
     // credit. Only a fresh reading establishes whether capacity has returned.
@@ -306,19 +307,20 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         // Per-token profiles only when no plan login, live included, is room
         // (`overflow_near`); otherwise `d` stands. The API key also needs
         // every one measured and none eligible at or above `--session-at`.
-        let live_measured = Measured {
-            name: i
-                .live_name
-                .cloned()
-                .unwrap_or_else(|| ProfileName::parse("live").expect("a fixed valid profile name")),
-            reading: live.reading,
-            windows: live.windows.clone(),
-            spend_limit: live.spend_limit,
-            unknown: live.unknown,
-        };
-        let rooms = near::rooms(s, &live_measured, &plan);
+        let name = i.live_name.cloned();
+        let name = name.unwrap_or_else(|| ProfileName::parse("live").expect("a valid name"));
+        let rooms = near::rooms(s, &Measured::new(name, &live), &plan);
         if rooms.below_at {
             return verdict(d, None, None);
+        }
+        // Issue #3689: session and all-models room comes before overflow.
+        let paid = order.iter().any(|o| Some(*o) != i.live_name && !blocked(o));
+        if let Some((d, way)) = near::model_way(s, &targets, &d).filter(|_| paid) {
+            let model_way = Some(way);
+            return Verdict {
+                model_way,
+                ..verdict(d, None, None)
+            };
         }
         // An unknown plan probe (timed out, or `claude` could not run) or a
         // plan profile skipped as `directory refused` might have capacity,

@@ -484,6 +484,7 @@ fn verdict(decision: Decision) -> Verdict {
         overflow_held: Vec::new(),
         credit_available: false,
         model_declined: None,
+        model_way: None,
     }
 }
 

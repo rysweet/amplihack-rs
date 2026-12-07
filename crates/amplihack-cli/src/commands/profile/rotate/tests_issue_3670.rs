@@ -471,8 +471,6 @@ fn a_legacy_weekly_peak_cannot_hold_a_login_out_after_its_model_week_resets() {
     });
 }
 
-/// Issue #3689: the live login is past `--session-at`, so its spent model
-/// weeks are not the only reason to leave it, and overflow is entered.
 #[test]
 fn only_the_credit_login_has_room_at_the_model_threshold() {
     for used in [98.0, 100.0] {
@@ -480,7 +478,7 @@ fn only_the_credit_login_has_room_at_the_model_threshold() {
             f.mark_overflow("credit");
             let live = reading(
                 start,
-                96.0,
+                81.0,
                 80.0,
                 &[(used, start + 60), (98.0, start + 120)],
             );
@@ -497,7 +495,7 @@ fn only_the_credit_login_has_room_at_the_model_threshold() {
                 assert!(scene.rereads.is_empty());
                 let (_, decision, reset) = &scene.decisions[0];
                 assert!(matches!(decision, Decision::Swap { to, reason: Reason::OverflowIn } if to.as_str() == "credit"));
-                assert_eq!(*reset, Some(start + 180));
+                assert_eq!(*reset, Some(start + 120));
             });
         });
     }

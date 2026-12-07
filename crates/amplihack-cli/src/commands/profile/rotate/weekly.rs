@@ -1,5 +1,6 @@
 //! Weekly decision figures, independent of the all-models reset window.
 
+use super::super::settings::ModelSet;
 use super::{Probed, Reading, Win, Windows};
 use crate::commands::profile::usage_parse::{UsageReport, UsageWindow};
 
@@ -60,11 +61,16 @@ impl Windows {
     }
 
     /// Issue #3689: the label of the per-model week at or above `week_at`
-    /// with the highest use, `None` when no model week reaches it.
-    pub fn spent_model(&self, week_at: u8) -> Option<&str> {
-        self.week_models
-            .iter()
-            .filter(|w| w.used_percentage >= f64::from(week_at))
+    /// with the highest use, when every model week at or above it is one of
+    /// `named` (`--overflow-ignores-model-week`); `None` when no model week
+    /// reaches `week_at` or one that does is not named.
+    pub fn ignored_model(&self, week_at: u8, named: ModelSet) -> Option<&str> {
+        let spent = |w: &&UsageWindow| w.used_percentage >= f64::from(week_at);
+        let models = || self.week_models.iter().filter(spent);
+        if models().any(|w| !named.contains(&w.label)) {
+            return None;
+        }
+        models()
             .max_by(|a, b| a.used_percentage.total_cmp(&b.used_percentage))
             .map(|w| w.label.as_str())
     }

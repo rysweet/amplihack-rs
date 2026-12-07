@@ -40,3 +40,16 @@ pub fn model_declined(live: Option<&ProfileName>, model: &str) -> String {
          its all-models week and session have room"
     )
 }
+
+/// Issue #3689: the swap line's suffix when `way` names `to`, a plan login taken
+/// ahead of overflow although its week for the named model is at or above
+/// `--week-at`; empty otherwise.
+pub fn model_way(way: Option<&(ProfileName, String)>, to: &ProfileName) -> String {
+    let Some((_, model)) = way.filter(|(n, _)| n == to) else {
+        return String::new();
+    };
+    format!(
+        "; taken ahead of overflow: its session and all-models week have room, \
+         its {model} week is at or above --week-at, so {model} sessions there will meet their limit"
+    )
+}

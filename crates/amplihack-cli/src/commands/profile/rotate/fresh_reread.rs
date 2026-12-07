@@ -195,7 +195,7 @@ pub(super) fn passed(
             if let Some(l) = label {
                 extra.labels.insert(to.clone(), l);
             }
-        } else if model_rejects(ctx, &m, &p) {
+        } else if model_rejects(ctx, &m, &to, &p) {
             let s = &ctx.settings;
             lines.push(reject(&to, &Why::ModelWeek(s.week_at), s.target_week_max));
             extra.rejected.insert(to.clone());
@@ -288,11 +288,20 @@ pub(super) fn probe_full(ctx: &Ctx, p: &Probed) -> bool {
     p.windows.model_week_reached(ctx.settings.week_at)
 }
 
-/// Issue #3689: whether [`probe_full`] rejects the target. Off overflow it
-/// does not: that move is judged on the session and the all-models week, as
-/// the move onto overflow is.
-pub(super) fn model_rejects(ctx: &Ctx, m: &Measurement, p: &Probed) -> bool {
-    probe_full(ctx, p) && !matches!(m.tag, Some(Tag::On | Tag::Out))
+/// Issue #3689: whether [`probe_full`] rejects the target `to`. It does not
+/// when every spent model week of the fresh reading is a model
+/// `--overflow-ignores-model-week` names and the move is off overflow, or is
+/// the one the overflow rule took ahead of overflow (`Seen::model_way`):
+/// those moves are judged on the session and the all-models week, and the
+/// decision made again on the fresh reading judges them.
+pub(super) fn model_rejects(ctx: &Ctx, m: &Measurement, to: &ProfileName, p: &Probed) -> bool {
+    let s = &ctx.settings;
+    let ignored = p
+        .windows
+        .ignored_model(s.week_at, s.overflow_ignores_model_week);
+    let taken = m.seen.model_way.as_ref().is_some_and(|(n, _)| n == to);
+    let judged = taken || matches!(m.tag, Some(Tag::On | Tag::Out));
+    probe_full(ctx, p) && !(ignored.is_some() && judged)
 }
 
 /// The per-model weeks from the probe and the cycle's verified stored reading.
