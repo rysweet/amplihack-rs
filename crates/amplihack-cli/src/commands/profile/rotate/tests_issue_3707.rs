@@ -228,7 +228,7 @@ fn a_swap_that_is_not_due_stays_when_its_target_read_with_no_model_week_rereads_
 /// stays. Issue #3714: the target has no room at all, so the decision does
 /// not choose it and nothing is read again.
 #[test]
-fn a_due_swap_onto_a_target_with_a_model_limit_record_stays_when_its_reread_answers_429() {
+fn a_due_swap_onto_a_target_with_a_model_limit_record_stays_and_is_not_read_again() {
     stays_unchosen_with_a_standing_record(measured_no_model_week);
 }
 
@@ -244,7 +244,7 @@ fn with_fable_named_a_due_swap_onto_a_target_with_a_model_limit_record_stays_on_
 /// Issue #3714: the same two, where the cycle decides on the target's
 /// reading kept from a recent cycle with no per-model week (issue #3709).
 #[test]
-fn a_due_swap_onto_a_kept_target_with_a_model_limit_record_stays_when_its_reread_answers_429() {
+fn a_due_swap_onto_a_kept_target_with_a_model_limit_record_stays_and_is_not_read_again() {
     stays_unchosen_with_a_standing_record(kept_no_model_week);
 }
 
