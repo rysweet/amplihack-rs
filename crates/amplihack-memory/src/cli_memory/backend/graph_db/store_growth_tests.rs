@@ -33,18 +33,22 @@ const STOPS: usize = 40;
 
 /// Bytes the store may hold above a compacted copy, whatever the stops.
 ///
-/// Measured: after the seed, which is written with one checkpoint, the first
-/// two stops grew the store by 3.0 MB, with and without the fix, as the store
-/// made room for a second copy of the columns a checkpoint rewrites.
-const FIXED_ALLOWANCE_BYTES: u64 = 3_670_016;
+/// After the seed, which is written with one checkpoint, the first stops
+/// make room for a second copy of the columns a checkpoint rewrites. Measured
+/// with the fix, the store held 3.5 MB to 4.3 MB more than a compacted copy
+/// after these 40 stops, in eight runs with the engine on 4 or 72 threads.
+/// Over 160 stops the difference reached 4.25 MB at stop 80 and then fell,
+/// as the file kept its size while the records grew. Without the fix the
+/// difference was 10.9 MB after 40 stops, in four runs.
+const FIXED_ALLOWANCE_BYTES: u64 = 5 << 20;
 
-/// Bytes the store may grow at each stop beyond the fixed allowance.
+/// Bytes the bound grows at each stop: one 4 KiB page.
 ///
-/// Measured over these 40 stops, beyond the first 3.0 MB: 27 KB per stop
-/// with the fix, of which about 13 KB is the records the stop adds, and
-/// 200 KB per stop without it. The allowance is more than twice the first
-/// and less than a third of the second.
-const PER_STOP_ALLOWANCE_BYTES: u64 = 65_536;
+/// The compacted copy already counts the records each stop adds, and with
+/// the fix the store's size above that copy stops rising, so the bound needs
+/// little room per stop. Without the fix the store grew by about 215 KB at
+/// each stop after the sixth.
+const PER_STOP_ALLOWANCE_BYTES: u64 = 4_096;
 
 const AGENTS: [&str; 2] = ["general", "analyzer"];
 
