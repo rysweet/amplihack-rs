@@ -286,9 +286,9 @@ The store engine keeps the pages it reads and writes in a buffer pool. A
 session stop and `memory status` open the memory graph store with a pool of
 1 GiB. Without a setting, the engine sizes its pool at 80% of the machine's
 memory, and the work it does at each open, each checkpoint and each
-rolled-back write grows with that size. On a machine with 247 GB of memory,
-a stop took about 0.66 s with the engine's pool and takes about 0.18 s with
-1 GiB.
+rolled-back write grows with that size. In a debug build on a machine with
+247 GB of memory, a stop took about 0.66 s with the engine's pool and takes
+about 0.18 s with 1 GiB.
 
 A stop and `memory status` read only short values and counts. The engine
 evicts pages to make room and reads them again when it needs them, so a store

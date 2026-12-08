@@ -298,3 +298,72 @@ fn with_a_pool_several_times_smaller_than_the_store_a_stop_status_and_compaction
     );
     Ok(())
 }
+
+/// A buffer pool smaller than one 4 KiB page, which the engine refuses when
+/// it opens a store, whatever the host.
+const POOL_BELOW_ONE_PAGE: &str = "1024";
+
+/// A stop and `memory status` give the engine the pool set in
+/// `AMPLIHACK_GRAPH_DB_BUFFER_POOL_BYTES`, and fail with an error when it is
+/// not a number of bytes or too small for the engine. A failed stop writes
+/// nothing. The read of memories at session start keeps the engine's default
+/// pool, so it succeeds whatever the setting holds. A value of 0 gives a stop
+/// and `memory status` the engine's default pool.
+#[test]
+fn the_buffer_pool_setting_reaches_a_stop_and_status_and_no_other_open() -> Result<()> {
+    fn stop_learnings<'a>(content: &'a str, task: &'a str) -> [SessionLearning<'a>; 2] {
+        AGENTS.map(|agent_id| SessionLearning {
+            agent_id,
+            content,
+            task: Some(task),
+            success: true,
+        })
+    }
+    let env = GraphEnv::new();
+    let (first_content, first_task) = (learning_text("stop", 0), task_text("stop", 0));
+    let (second_content, second_task) = (learning_text("stop", 1), task_text("stop", 1));
+    let first = stop_learnings(&first_content, &first_task);
+    let second = stop_learnings(&second_content, &second_task);
+    store_session_learnings("session-before-the-setting", &first)?;
+    let held = records(&env.store);
+    let held_bytes = store_bytes(&env.store);
+
+    for value in [POOL_BELOW_ONE_PAGE, "1GiB"] {
+        // SAFETY: edition 2024 requires unsafe; `GraphEnv` holds the env lock
+        // and restores the variable on drop.
+        unsafe { std::env::set_var(GRAPH_DB_BUFFER_POOL_ENV, value) };
+
+        let stop = store_session_learnings("session-with-the-setting", &second);
+        let status = graph_store_status(&env.store);
+        let recalled = open_runtime_backend(BackendChoice::GraphDb)?
+            .load_prompt_context_memories("session-before-the-setting")
+            .with_context(|| format!("the read at session start with {value:?}"))?;
+
+        let stop_error = format!("{:#}", stop.err().context("the stop failed")?);
+        let status_error = format!("{:#}", status.err().context("status failed")?);
+        // A value that is not a number fails before the open, and the error
+        // names the setting. The engine refuses a pool below one page.
+        if value != POOL_BELOW_ONE_PAGE {
+            assert!(
+                stop_error.contains(GRAPH_DB_BUFFER_POOL_ENV),
+                "{stop_error}"
+            );
+            assert!(
+                status_error.contains(GRAPH_DB_BUFFER_POOL_ENV),
+                "{status_error}"
+            );
+        }
+        assert_eq!(recalled.len(), AGENTS.len(), "{value:?}");
+        assert_eq!(store_bytes(&env.store), held_bytes, "{value:?}");
+    }
+
+    // SAFETY: as above.
+    unsafe { std::env::set_var(GRAPH_DB_BUFFER_POOL_ENV, "0") };
+    let stored = store_session_learnings("session-with-the-setting", &second)?;
+    for result in &stored {
+        assert!(matches!(result, Ok(Some(_))), "{result:?}");
+    }
+    // The session node and one node per learning.
+    assert_eq!(records(&env.store), held + 1 + AGENTS.len() as u64);
+    Ok(())
+}
