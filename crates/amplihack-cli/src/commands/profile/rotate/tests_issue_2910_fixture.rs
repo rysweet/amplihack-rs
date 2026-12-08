@@ -115,20 +115,16 @@ pub(in crate::commands::profile::rotate) fn stub(
         snap.decision_overflow(),
         snap.measured_live(),
     );
-    let kept = |n: &ProfileName| ctx.stored.kept(n);
+    let kept = |n: &ProfileName| ctx.stored.kept(n).map(|(at, p)| (at, p.windows.clone()));
     let s = &ctx.settings;
     extra.full = super::stored_full::for_cycle(root, s, &probes, &overflow, live, kept, at);
     // Issue #3568: the accepted calls, by the context's check.
     extra.accepted =
         crate::commands::profile::rotate::spend_blocks::call_check::for_cycle(ctx, snap).accepted;
-    decide_with(
-        ctx,
-        snap,
-        sc.live.clone().expect("a live probe"),
-        probes,
-        at,
-        &extra,
-    )
+    let live_probe = sc.live.clone().expect("a live probe");
+    // Issue #3724: the live login's last good reading, as the cycle sets it.
+    extra.live_last_good = ctx.live_last_good(snap, &live_probe, at);
+    decide_with(ctx, snap, live_probe, probes, at, &extra)
 }
 
 fn confirm_fixture(

@@ -23,12 +23,14 @@ use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::probe_limits::ProbeMode;
-use crate::commands::profile::usage_parse::UsageWindow;
 use crate::commands::profile::usage_source::SourceEnv;
 use std::time::Duration;
 
 #[path = "target_due.rs"]
 mod due;
+#[path = "fresh_weeks.rs"]
+mod weeks;
+pub(super) use weeks::model_weeks;
 #[path = "fresh_join.rs"]
 pub(super) mod join;
 pub(super) use due::due;
@@ -256,6 +258,29 @@ pub(in crate::commands::profile::rotate) fn recent(
     })
 }
 
+/// [`model_weeks`] for the target `to` of the gate, with
+/// [`above_live`](weeks::ModelWeeks::above_live) set from the live probe
+/// the measurement `m` kept and the reading the decision used: `sub` for a
+/// failed probe `p`, else `p`.
+pub(super) fn unread_weeks(
+    ctx: &Ctx,
+    m: &Measurement,
+    to: &ProfileName,
+    p: &Probed,
+    used_at: Option<i64>,
+    now: i64,
+    sub: Option<&LastGood>,
+) -> weeks::ModelWeeks {
+    let above = m
+        .probed
+        .as_ref()
+        .is_some_and(|(live, _)| weeks::above_live(m, live, sub, p));
+    weeks::ModelWeeks {
+        above_live: above,
+        ..model_weeks(ctx, m, to, p, used_at, now)
+    }
+}
+
 /// Issue #2820: records `to` as accepted by the gate without a fresh
 /// reading, for `why`, so a later gate of the cycle accepts it again while
 /// the live login is still blocked; returns the cycle's `Seen::unconfirmed`.
@@ -266,28 +291,6 @@ pub(super) fn accept(
 ) -> (ProfileName, Unconfirmed) {
     extra.unconfirmed.insert(to.clone(), why);
     (to, why)
-}
-
-/// What the per-model weeks known for a target say about issue #2820's
-/// recovery: whether they are known for its current week, and whether one
-/// reaches `--week-at`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct ModelWeeks {
-    /// The target's per-model weeks of its current week are known (issue
-    /// #3347): one is in its stored reading, or in its probe with a reset
-    /// still to come and not observed after `now`. Issue #3707: or its probe
-    /// is a reading the rotator made that reported none, so none is spent.
-    pub known: bool,
-    /// A per-model week in its probe or stored reading reaches `--week-at`.
-    pub full: bool,
-}
-
-impl ModelWeeks {
-    /// Whether these weeks let the target be taken without a fresh reading:
-    /// they are known and none reaches `--week-at`.
-    pub fn allow_unread(&self) -> bool {
-        self.known && !self.full
-    }
 }
 
 /// A probe's per-model week reaches `--week-at`.
@@ -311,52 +314,21 @@ pub(super) fn model_rejects(ctx: &Ctx, m: &Measurement, to: &ProfileName, p: &Pr
     probe_full(ctx, p) && !(ignored.is_some() && judged)
 }
 
-/// The per-model weeks from the probe and the cycle's verified stored reading.
-/// Recovery after a failed probe (#2820) uses the stored windows because the
-/// probe has none. An applicable stored week must still be open.
-pub(super) fn model_weeks(
-    ctx: &Ctx,
-    m: &Measurement,
-    to: &ProfileName,
-    p: &Probed,
-    now: i64,
-) -> ModelWeeks {
-    let threshold = f64::from(ctx.settings.week_at);
-    let current = |w: &UsageWindow| {
-        w.resets_at.is_some_and(|r| r > now) && w.observed_at.is_none_or(|at| at <= now)
-    };
-    let unread = p.reading == Reading::Failed || p.unknown || p.still_running;
-    // Issue #3707: a reading the rotator made, not the status line's stored
-    // one, which may predate per-model weeks (#3347), and that reported none.
-    let none = !unread && !p.passive && p.windows.model_account.is_none();
-    let stored;
-    let models: &[UsageWindow] = if unread {
-        stored = super::super::observe::model_evidence::stored_for(ctx, m, to);
-        &stored
-    } else {
-        &p.windows.week_models
-    };
-    ModelWeeks {
-        known: (none && models.is_empty()) || models.iter().any(current),
-        full: models.iter().any(|w| {
-            (current(w) || (!unread && w.resets_at.is_none())) && w.used_percentage >= threshold
-        }),
-    }
-}
-
 /// [`target_confirm::after_unknown`] for a confirming read of `to` that came
 /// back unknown with `label`. That read, `p`, has no windows, so the stored
 /// reading, read again now, tells the model weeks; so does the reading the
-/// decision used, whose answer `facts` holds (issue #3707).
+/// decision used, taken at `used_at`, whose answer `facts` holds (issue
+/// #3707), and the watch's kept reading (issue #3724).
 pub(super) fn after_unknown(
     ctx: &Ctx,
     m: &Measurement,
     to: &ProfileName,
     p: &Probed,
+    used_at: Option<i64>,
     label: ProbeLabel,
     facts: Facts,
 ) -> Step {
-    let known = facts.model_known || model_weeks(ctx, m, to, p, (ctx.now)()).known;
+    let known = facts.model_known || model_weeks(ctx, m, to, p, used_at, (ctx.now)()).known;
     target_confirm::after_unknown(
         label,
         &Facts {

@@ -709,6 +709,7 @@ fn facts() -> Facts {
         model_known: true,
         label: None,
         recent: false,
+        above_live: false,
     }
 }
 

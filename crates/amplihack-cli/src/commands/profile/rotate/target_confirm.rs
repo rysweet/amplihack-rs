@@ -16,7 +16,8 @@
 //! ([`Facts::recent`]) is accepted on that reading without a fresh one,
 //! provided a per-model week of its current week is known
 //! ([`Facts::model_known`], issue #3347), or a reading the rotator made of it
-//! reported none (issue #3707), and none reaches `--week-at`
+//! reported none (issue #3707; for a target whose read in the cycle failed,
+//! the watch's kept reading, issue #3724), and none reaches `--week-at`
 //! ([`Facts::model_full`]). A target with no known per-model week is
 //! unknown, as any other unknown read is, so a used-up model week the
 //! rotator never saw cannot be swapped onto. Issue #3691 replaces the #3105
@@ -82,7 +83,10 @@ pub struct Facts {
     /// Issue #3347: a per-model week of the target's current week is known,
     /// from its probe or its stored reading (`fresh_reread::model_weeks`).
     /// Issue #3707: so is the absence of one, when a reading the rotator made
-    /// of the target reported no per-model week. Without either, a used-up
+    /// of the target reported no per-model week. Issue #3724: for a target
+    /// whose read in this cycle failed, that reading may be the watch's kept
+    /// one, when it was taken no earlier than the reading the decision used.
+    /// Without either, a used-up
     /// model week may be unseen, so the target cannot use the due-swap
     /// recovery exception either.
     pub model_known: bool,
@@ -93,15 +97,22 @@ pub struct Facts {
     /// later than when the target was last left or damped
     /// (`fresh_reread::recent`).
     pub recent: bool,
+    /// Issue #3724: the reading the decision used for the target shows more
+    /// session or week use than the live login's reading, and the live
+    /// login has no standing recorded block (`fresh_reread::above_live`).
+    /// Such a target cannot use the due-swap recovery exception: a move
+    /// onto it on an old reading may leave less room than staying.
+    pub above_live: bool,
 }
 
 impl Facts {
     /// Issue #2820: the target may be taken on the reading the decision
     /// used, without a fresh one: the swap is due (issue #3691), that
-    /// reading is recent, and a per-model week is known with none at
-    /// `--week-at` (issue #3347).
+    /// reading is recent, a per-model week is known with none at
+    /// `--week-at` (issue #3347), and that reading shows no more use than
+    /// the live login's (issue #3724).
     fn may_take_unread(&self) -> bool {
-        self.swap_due && self.recent && self.model_known && !self.model_full
+        self.swap_due && self.recent && self.model_known && !self.model_full && !self.above_live
     }
 }
 

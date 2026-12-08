@@ -2,8 +2,8 @@
 //!
 //! When a probe says nothing about a login's room (rate limited, failed in
 //! transport, timed out, still running), the rotator decides on what that
-//! login last showed instead of treating it as full or unread. It is used
-//! for candidates only, never for the live login, and never written back:
+//! login last showed instead of treating it as full or unread. It stands in
+//! for candidates only, never for the live login, and is never written back:
 //! the history, the capacity file and the ledger keep the probe's own
 //! reading. The age limit is a check on data, not a timer.
 //!
@@ -96,6 +96,27 @@ pub fn last_good(root: &Path, names: &[ProfileName], now: i64) -> BTreeMap<Profi
             ))
         })
         .collect()
+}
+
+/// Issue #3724: the live login `name`'s last good reading at `now`, for the
+/// comparison an unconfirmed swap makes when the live probe read nothing
+/// (`fresh_reread::above_live`). It never stands in for the live reading
+/// in the decision. It is the newer of `held`, the reading the watch keeps
+/// of the live login, when it is at most [`LAST_GOOD_MAX_AGE_SECS`] old and
+/// not in the future, and the login's usage-history point under the rules
+/// above; on an equal time the held reading.
+pub fn live_last_good(
+    root: &Path,
+    name: &ProfileName,
+    held: Option<LastGood>,
+    now: i64,
+) -> Option<LastGood> {
+    let held = held.filter(|h| now.saturating_sub(LAST_GOOD_MAX_AGE_SECS) <= h.at && h.at <= now);
+    let point = last_good(root, std::slice::from_ref(name), now).remove(name);
+    match (held, point) {
+        (Some(h), Some(p)) => Some(if p.at > h.at { p } else { h }),
+        (h, p) => h.or(p),
+    }
 }
 
 #[cfg(test)]

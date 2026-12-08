@@ -290,7 +290,10 @@ fn the_added_fable_week_is_not_kept_as_measured_evidence() {
             &[("other", other)],
         );
         assert!(fable_spent(&decided_live()), "the decision read it");
-        let kept = ctx.stored.kept(&name("work")).map(|(_, w)| w.week_models);
+        let kept = ctx
+            .stored
+            .kept(&name("work"))
+            .map(|(_, p)| p.windows.week_models.clone());
         assert!(kept.as_ref().is_none_or(|w| w.is_empty()), "{kept:?}");
         // The record itself is still in the ledger: it is the only place
         // the added week comes from.

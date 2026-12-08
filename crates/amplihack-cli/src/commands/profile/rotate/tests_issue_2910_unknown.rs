@@ -29,7 +29,8 @@
 //! ```text
 //! struct Facts { failed_now: bool, attempts: usize, can_read: bool,
 //!                swap_due: bool, model_full: bool, model_known: bool,
-//!                label: Option<ProbeLabel>, recent: bool }
+//!                label: Option<ProbeLabel>, recent: bool,
+//!                above_live: bool }
 //! enum Limit { Confirmation, Count, Time }
 //! enum Why { Unknown(ProbeLabel), Unfit(Unfit), Older(u64) }
 //! enum Step { AcceptUnconfirmed(ProbeLabel), AcceptStale(Limit),
@@ -72,6 +73,7 @@ fn facts() -> Facts {
         model_known: true,
         label: None,
         recent: false,
+        above_live: false,
     }
 }
 
@@ -176,6 +178,7 @@ fn at_the_cap_a_failed_target_is_not_tried_and_never_accepted() {
                     model_known: true,
                     label,
                     recent: false,
+                    above_live: false,
                 };
                 assert_eq!(next(&f), Step::NotTried(Limit::Count), "{f:?}");
             }
