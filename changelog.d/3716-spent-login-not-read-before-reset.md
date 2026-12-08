@@ -13,9 +13,11 @@
   not be chosen. A week at exactly the ceiling is not spent, because the
   target rule can still choose the login.
 - The cycle decides on the kept reading, which the confirmation reads again
-  before any swap to the login. The first cycle at or after the reset of any
-  window the reading reports reads the login once, and the new reading
-  replaces the kept one. No timer, retry, poll or setting is involved. The
+  before any swap to the login. The first cycle at or after the reset of the
+  reading's session or all-models window, or the reset of the last of its
+  spending windows, reads the login once, and the new reading replaces the
+  kept one. A per-model week's reset ends the skip only when no other
+  spending window is left. No timer, retry, poll or setting is involved. The
   live login, credit logins, a login with no kept reading and a login whose
   spending week has no stated reset are read in every cycle, and
   `amplihack profile usage`, the one-shot `rotate` and `--dry-run` read

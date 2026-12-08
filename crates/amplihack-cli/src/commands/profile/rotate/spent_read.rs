@@ -28,9 +28,11 @@
 //! login again before any swap to it.
 //!
 //! No timer, retry, poll or setting ends the skip. The first cycle whose
-//! clock is at or after the reset of any window the reading reports reads
-//! the login once, and that reading replaces the stored one
-//! ([`Stored::keep`]). The live login is never a candidate, so it is read in
+//! clock is at or after the reset of the reading's session or all-models
+//! window, or the reset of the last of its spending windows, reads the login
+//! once, and that reading replaces the stored one ([`Stored::keep`]). A
+//! per-model week's reset ends the skip only when no other spending window
+//! is left. The live login is never a candidate, so it is read in
 //! every cycle. Credit (overflow) logins are read as before: a credit login
 //! can be chosen whatever its plan week shows, and its read carries the
 //! spend-limit state. A one-shot `rotate` and `--dry-run` run in a new

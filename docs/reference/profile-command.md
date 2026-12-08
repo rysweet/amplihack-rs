@@ -1467,8 +1467,10 @@ the [confirmation](#rotate-confirmation) reads the login again before a swap
 to it.
 
 The reset ends the skip; no timer, retry or setting does. The first cycle
-whose clock has reached the reset of any window the reading reports reads
-the login once, and that reading replaces the kept one. An idle login
+whose clock has reached the reset of the reading's session or all-models
+window, or the reset of the last of its spending windows, reads the login
+once, and that reading replaces the kept one. A per-model week's reset ends
+the skip only when no other spending window is left. An idle login
 reports only its weeks, so it is read again when its spending week resets.
 A login whose session window was open when it was read is read again when
 that session resets. If its week is still spent, the new reading stands in
