@@ -45,7 +45,7 @@ pub fn seed_graph_learnings(
                     "task": learning.task,
                 }),
             };
-            ids.push(store_learning_graph_with_conn(conn, &record)?);
+            ids.push(store_learning_graph_with_conn(conn, &record, |_| Ok(()))?);
             if checkpoint_each {
                 conn.query("CHECKPOINT")?;
             }

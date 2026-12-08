@@ -13,6 +13,8 @@ mod schema;
 #[cfg(any(test, feature = "test-support"))]
 mod seed;
 #[cfg(test)]
+mod store_growth_tests;
+#[cfg(test)]
 mod store_size_tests;
 mod values;
 

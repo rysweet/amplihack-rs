@@ -1,8 +1,10 @@
 //! `memory compact`: write the memory graph store again into a new file that
 //! holds the same records, after keeping a copy of it.
 //!
-//! The engine does not reuse the space that rewritten or removed records
-//! leave behind, so the file only grows (#3694). An export of the database
+//! The store's file never shrinks. Each session stop lets the engine merge
+//! the space that earlier stops freed, so that the stop writes into it
+//! (#3720), but the file keeps the size it has reached. A store that grew
+//! before that change keeps the space it lost then. An export of the database
 //! and an import into a fresh file give that space back. Compaction runs only
 //! when the operator asks for it.
 

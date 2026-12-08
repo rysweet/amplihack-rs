@@ -24,15 +24,15 @@ const GRAPH_VARS: [&str; 4] = [
 
 /// `HOME` and the graph override in a temporary folder, the old alias
 /// override removed and the graph-db backend chosen, all restored on drop.
-struct GraphEnv {
-    store: PathBuf,
+pub(super) struct GraphEnv {
+    pub(super) store: PathBuf,
     previous: Vec<(&'static str, Option<OsString>)>,
     _dir: tempfile::TempDir,
     _lock: std::sync::MutexGuard<'static, ()>,
 }
 
 impl GraphEnv {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let lock = home_env_lock().lock().unwrap_or_else(|p| p.into_inner());
         let dir = tempfile::tempdir().expect("temporary folder");
         let store = dir.path().join(".amplihack").join("memory_graph.db");
@@ -71,7 +71,7 @@ impl Drop for GraphEnv {
 }
 
 /// The main file and every sidecar, in bytes; 0 when there is no store.
-fn store_bytes(store: &Path) -> u64 {
+pub(super) fn store_bytes(store: &Path) -> u64 {
     let main = fs::metadata(store).map(|meta| meta.len()).unwrap_or(0);
     let sidecars = existing_sidecars(store)
         .expect("sidecars readable")
@@ -81,7 +81,7 @@ fn store_bytes(store: &Path) -> u64 {
     main + sidecars
 }
 
-fn records(store: &Path) -> u64 {
+pub(super) fn records(store: &Path) -> u64 {
     graph_store_status(store)
         .expect("status")
         .expect("store exists")

@@ -175,10 +175,17 @@ relationships: 200
 ## `memory compact`
 
 `amplihack memory compact` writes the memory graph store into a new file that
-holds the same records, after it keeps a copy of the store. The store does not
-reuse the space that removed or rewritten records leave behind, so its file
-grows until it is compacted. The command runs only when the operator starts
-it. No hook or schedule runs it. It runs on Linux and macOS.
+holds the same records, after it keeps a copy of the store. The store's file
+never shrinks. At each session stop, before it writes, the store merges the
+space that earlier stops freed, and the stop writes into that space, so the
+file grows by about what the stop adds rather than by what the store already
+holds. A store that grew before this behaviour keeps its size: run
+`memory compact` once to give back the space it lost then.
+
+The command needs free space for a full backup copy of the store and a fresh
+copy beside it (see [Disk space](#disk-space)). Run it when no session is
+writing to the store. The command runs only when the operator starts it. No
+hook or schedule runs it. It runs on Linux and macOS.
 
 ```bash
 amplihack memory compact
@@ -267,6 +274,11 @@ characters of the session's first prompt. A learning whose agent and text the
 store already holds is not stored again: the session is linked to the record
 that exists. `memory clean` removes such a record only when no other session
 links to it.
+
+Before its first write, a stop lets the store merge the space that earlier
+stops freed, and the stop's checkpoint writes into it. The file therefore
+grows at each stop by about what the stop adds, however many records the store
+holds. A stop that stores nothing writes nothing.
 
 ## What Is Still Not Exposed by the Top-Level CLI
 
