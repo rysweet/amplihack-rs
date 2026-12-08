@@ -236,3 +236,58 @@ fn a_kept_reading_older_than_the_used_one_does_not_stand_for_the_candidate() {
         assert!(f.live_is("work"), "{label}: {log}");
     }
 }
+
+/// One watch cycle with `live` as the live probe, no block on it, and the
+/// candidate `aa` last read `age` seconds ago at session `s`% and week `w`%
+/// (its history point and the watch's kept reading), with every reading and
+/// re-read answering 429.
+fn cycle_unblocked(
+    f: &Fleet,
+    settings: Settings,
+    live: Probed,
+    age: i64,
+    s: u8,
+    w: u8,
+) -> CycleOutcome {
+    f.history("aa", age, s, w);
+    run_tuned(
+        f,
+        settings,
+        live,
+        &[("aa", unread())],
+        &[("aa", ProbeLabel::Http429)],
+        Mode::Watch,
+        &|ctx| {
+            ctx.reread = Some(reread_429);
+            keep_aa_as(ctx, age, rd(f64::from(s), f64::from(w), None));
+        },
+    )
+}
+
+/// The live login is at its session threshold with week 3% and no block.
+/// The only candidate last showed session 73% and week 8%, 32 seconds ago,
+/// and every reading answers 429. Its week use is above the live login's,
+/// so the swap cannot go ahead unconfirmed: the cycle stays.
+#[test]
+fn an_unconfirmed_swap_does_not_take_a_candidate_with_more_use_than_the_live_login() {
+    for (label, s) in BOTH {
+        let f = fleet(&["aa"], &[]);
+        let out = cycle_unblocked(&f, s(), rd(96.0, 3.0, None), 32, 73, 8);
+        let log = f.log();
+        assert_ne!(out, CycleOutcome::Swapped, "{label}: {log}");
+        assert!(f.live_is("work"), "{label}: {log}");
+    }
+}
+
+/// The same, with the live login's week at 10%: the candidate shows less
+/// use on both windows, so the swap goes ahead unconfirmed.
+#[test]
+fn an_unconfirmed_swap_takes_a_candidate_with_less_use_than_the_live_login() {
+    for (label, s) in BOTH {
+        let f = fleet(&["aa"], &[]);
+        let out = cycle_unblocked(&f, s(), rd(96.0, 10.0, None), 32, 73, 8);
+        let log = f.log();
+        assert_eq!(out, CycleOutcome::Swapped, "{label}: {log}");
+        assert!(f.live_is("aa"), "{label}: {log}");
+    }
+}

@@ -24,13 +24,19 @@ pub(in crate::commands::profile::rotate) struct ModelWeeks {
     pub known: bool,
     /// A per-model week in its probe or stored reading reaches `--week-at`.
     pub full: bool,
+    /// Issue #3724: the reading the decision used for the target shows more
+    /// session or week use than the live login's reading
+    /// (`super::above_live`). Always false from [`model_weeks`]; set by
+    /// `super::unread_weeks`.
+    pub above_live: bool,
 }
 
 impl ModelWeeks {
     /// Whether these weeks let the target be taken without a fresh reading:
-    /// they are known and none reaches `--week-at`.
+    /// they are known, none reaches `--week-at`, and the reading shows no
+    /// more use than the live login's.
     pub fn allow_unread(&self) -> bool {
-        self.known && !self.full
+        self.known && !self.full && !self.above_live
     }
 }
 
@@ -81,6 +87,7 @@ pub(in crate::commands::profile::rotate) fn model_weeks(
         full: models.iter().any(|w| {
             (current(w) || (!unread && w.resets_at.is_none())) && w.used_percentage >= threshold
         }),
+        above_live: false,
     }
 }
 

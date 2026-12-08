@@ -132,13 +132,12 @@ pub fn gated_target(d: &Decision) -> Option<&ProfileName> {
 /// Confirms the chosen target once, including a fresh passive target, using
 /// the configured direct reader. Issue #2820 permits a recent reading when
 /// the swap is due (#3691, `reread::due`) and confirmation is unavailable.
-/// A stored model week at or above `week_at`, or no known per-model week
-/// (issue #3347), excludes that exception.
-/// Locked revalidation reuses confirmation or the due-swap acceptance;
-/// it never reads another target.
-///
-/// The existing budget and stop handling apply. Ledger read failures remain
-/// errors; standing blocks add no probe and the failed live count is unchanged.
+/// A stored model week at or above `week_at`, no known per-model week (issue
+/// #3347), or more use than the live login's reading (issue #3724) excludes
+/// that exception. Locked revalidation reuses confirmation or the due-swap
+/// acceptance; it never reads another target. The existing budget and stop
+/// handling apply. Ledger read failures remain errors; standing blocks add no
+/// probe and the failed live count is unchanged.
 pub fn gate(
     ctx: &Ctx,
     snap: &Snap,
@@ -234,7 +233,7 @@ pub(super) fn settle_timed(
         // recent and with model weeks that allow it, as `Facts` requires.
         let sub = extra.substitute(&to, &probes[i].1);
         let at = reread::taken_at(&probes[i].1, m.measured_at, sub);
-        let weeks = reread::model_weeks(ctx, &m, &to, &probes[i].1, at, t);
+        let weeks = reread::unread_weeks(ctx, &m, &to, &probes[i].1, at, t, sub);
         let recent = reread::recent(at, left_or_damped, t);
         if (attempts > 0 || mode == Reread::Never || ctx.reread.is_none())
             && (!reread::due(&m) || !recent || !weeks.allow_unread() || done.contains(&to))
@@ -277,6 +276,7 @@ pub(super) fn settle_timed(
                 model_known: weeks.known,
                 label: known_label.or_else(|| extra.labels.get(&to).copied()),
                 recent,
+                above_live: weeks.above_live,
             };
             let step = if attempts > 0 && !failed_now {
                 confirmation_spent(&facts)

@@ -20,3 +20,10 @@
   needs a fresh reading, and the one-shot `rotate`, which keeps no reading,
   stays as before. No setting is added
   ([#3724](https://github.com/rysweet/amplihack-rs/issues/3724)).
+- While the live login can still run and every reading of the cycle
+  fails, an unconfirmed swap no longer takes a candidate whose reading
+  shows more session or week use than the live login's reading. Before, a
+  `threshold` or `projected` swap could move to a candidate at a higher
+  session and week on a reading taken before the 429 replies. When every
+  candidate shows more use, the rotator stays
+  ([#3724](https://github.com/rysweet/amplihack-rs/issues/3724)).
