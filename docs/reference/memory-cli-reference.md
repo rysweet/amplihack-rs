@@ -207,7 +207,8 @@ as `memory_graph.db.compact-new`, stops the next run until it is removed.
 A session that stops while compaction runs cannot open the store. Its
 session-stop hook prints a warning and stores no learning for that stop.
 
-Compaction keeps every record. It prints one `name: value` line per item:
+Compaction keeps every record. A store with little space to give back can
+come out a few kilobytes larger. It prints one `name: value` line per item:
 
 ```text
 path: /home/user/.amplihack/memory_graph.db
