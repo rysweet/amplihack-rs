@@ -5,6 +5,7 @@
 //! overrides into their own folder.
 
 use super::GraphDbHandle;
+use super::handle::GRAPH_DB_BUFFER_POOL_ENV;
 use super::queries::delete_graph_session_with_conn;
 use super::seed::{SeedLearning, seed_graph_learnings};
 use crate::cli_memory::learning::{SessionLearning, store_session_learnings};
@@ -15,24 +16,26 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const GRAPH_VARS: [&str; 4] = [
+const GRAPH_VARS: [&str; 5] = [
     "HOME",
     "AMPLIHACK_GRAPH_DB_PATH",
     "AMPLIHACK_KUZU_DB_PATH",
     "AMPLIHACK_MEMORY_BACKEND",
+    GRAPH_DB_BUFFER_POOL_ENV,
 ];
 
 /// `HOME` and the graph override in a temporary folder, the old alias
-/// override removed and the graph-db backend chosen, all restored on drop.
-struct GraphEnv {
-    store: PathBuf,
+/// override and the buffer pool setting removed and the graph-db backend
+/// chosen, all restored on drop.
+pub(super) struct GraphEnv {
+    pub(super) store: PathBuf,
     previous: Vec<(&'static str, Option<OsString>)>,
     _dir: tempfile::TempDir,
     _lock: std::sync::MutexGuard<'static, ()>,
 }
 
 impl GraphEnv {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let lock = home_env_lock().lock().unwrap_or_else(|p| p.into_inner());
         let dir = tempfile::tempdir().expect("temporary folder");
         let store = dir.path().join(".amplihack").join("memory_graph.db");
@@ -45,6 +48,7 @@ impl GraphEnv {
             std::env::set_var("HOME", dir.path());
             std::env::set_var("AMPLIHACK_GRAPH_DB_PATH", &store);
             std::env::remove_var("AMPLIHACK_KUZU_DB_PATH");
+            std::env::remove_var(GRAPH_DB_BUFFER_POOL_ENV);
             std::env::set_var("AMPLIHACK_MEMORY_BACKEND", "graph-db");
         }
         Self {
@@ -71,7 +75,7 @@ impl Drop for GraphEnv {
 }
 
 /// The main file and every sidecar, in bytes; 0 when there is no store.
-fn store_bytes(store: &Path) -> u64 {
+pub(super) fn store_bytes(store: &Path) -> u64 {
     let main = fs::metadata(store).map(|meta| meta.len()).unwrap_or(0);
     let sidecars = existing_sidecars(store)
         .expect("sidecars readable")
@@ -81,7 +85,7 @@ fn store_bytes(store: &Path) -> u64 {
     main + sidecars
 }
 
-fn records(store: &Path) -> u64 {
+pub(super) fn records(store: &Path) -> u64 {
     graph_store_status(store)
         .expect("status")
         .expect("store exists")

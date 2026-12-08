@@ -175,10 +175,17 @@ relationships: 200
 ## `memory compact`
 
 `amplihack memory compact` writes the memory graph store into a new file that
-holds the same records, after it keeps a copy of the store. The store does not
-reuse the space that removed or rewritten records leave behind, so its file
-grows until it is compacted. The command runs only when the operator starts
-it. No hook or schedule runs it. It runs on Linux and macOS.
+holds the same records, after it keeps a copy of the store. The store's file
+never shrinks. At each session stop, before it writes, the store merges the
+space that earlier stops freed, and the stop writes into that space, so the
+file grows by about what the stop adds rather than by what the store already
+holds. A store that grew before this behaviour keeps its size: run
+`memory compact` once to give back the space it lost then.
+
+The command needs free space for a full backup copy of the store and a fresh
+copy beside it (see [Disk space](#disk-space)). Run it when no session is
+writing to the store. The command runs only when the operator starts it. No
+hook or schedule runs it. It runs on Linux and macOS.
 
 ```bash
 amplihack memory compact
@@ -267,6 +274,42 @@ characters of the session's first prompt. A learning whose agent and text the
 store already holds is not stored again: the session is linked to the record
 that exists. `memory clean` removes such a record only when no other session
 links to it.
+
+Before its first write, a stop lets the store merge the space that earlier
+stops freed, and the stop's checkpoint writes into it. The file therefore
+grows at each stop by about what the stop adds, however many records the store
+holds. A stop that stores nothing writes nothing.
+
+## Buffer pool
+
+The store engine keeps the pages it reads and writes in a buffer pool. A
+session stop and `memory status` open the memory graph store with a pool of
+1 GiB. Without a setting, the engine sizes its pool at 80% of the machine's
+memory, and the work it does at each open, each checkpoint and each
+rolled-back write grows with that size. In a debug build on a machine with
+247 GB of memory, a stop took about 0.66 s with the engine's pool and takes
+about 0.18 s with 1 GiB.
+
+A stop and `memory status` read only short values and counts. The engine
+evicts pages to make room and reads them again when it needs them, so a store
+larger than the pool still takes a stop and reports its status. The read of
+memories at session start, `memory tree`, `memory clean` and
+`memory compact` keep the engine's default pool. They read whole memory
+records, which in stores written before the task was cut can hold long
+texts, or they export and import the whole store. With a smaller pool, these
+reads can fail on a large store.
+
+To set another size for a stop and `memory status`, give it in bytes in
+`AMPLIHACK_GRAPH_DB_BUFFER_POOL_BYTES`. A value of 0 keeps the engine's
+default pool.
+
+```bash
+AMPLIHACK_GRAPH_DB_BUFFER_POOL_BYTES=0 amplihack memory status
+```
+
+A value that is not a number of bytes, or a pool too small for the engine,
+makes `memory status` fail with an error. The session-stop hook then prints
+a warning and stores no learning for that stop.
 
 ## What Is Still Not Exposed by the Top-Level CLI
 

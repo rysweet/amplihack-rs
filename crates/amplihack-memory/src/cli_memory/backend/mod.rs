@@ -77,3 +77,14 @@ pub(crate) fn open_runtime_backend(choice: BackendChoice) -> Result<Box<dyn Memo
         |backend| -> Box<dyn MemoryRuntimeBackend> { Box::new(backend) },
     )
 }
+
+/// Open the backend that stores a session stop's learnings. The graph store
+/// opens with the smaller buffer pool of `learning_graph_db_config`.
+pub(crate) fn open_learning_backend(
+    choice: BackendChoice,
+) -> Result<Box<dyn MemoryRuntimeBackend>> {
+    match choice {
+        BackendChoice::Sqlite => Ok(Box::new(SqliteBackend::open()?)),
+        BackendChoice::GraphDb => Ok(Box::new(GraphDbBackend::open_for_learnings()?)),
+    }
+}

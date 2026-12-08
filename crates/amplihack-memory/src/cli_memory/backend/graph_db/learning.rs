@@ -6,9 +6,15 @@ use anyhow::Result;
 use chrono::{TimeZone as _, Utc};
 use time::OffsetDateTime;
 
+/// Store one learning, unless this session already holds it.
+///
+/// `before_write` runs once the checks find that the learning adds
+/// something, before the first statement that writes. It does not run when
+/// the learning adds nothing.
 pub(super) fn store_learning_graph_with_conn(
     conn: &GraphDbConnection<'_>,
     record: &SessionLearningRecord,
+    before_write: impl FnOnce(&GraphDbConnection<'_>) -> Result<()>,
 ) -> Result<Option<String>> {
     let duplicate_rows = graph_rows(
         conn,
@@ -29,6 +35,7 @@ pub(super) fn store_learning_graph_with_conn(
     if duplicate_count > 0 {
         return Ok(None);
     }
+    before_write(conn)?;
 
     // Single clock read: derive the RFC3339 string from the same OffsetDateTime used for
     // Kuzu TIMESTAMP parameters rather than taking a second snapshot with Utc::now().

@@ -13,6 +13,8 @@ mod schema;
 #[cfg(any(test, feature = "test-support"))]
 mod seed;
 #[cfg(test)]
+mod store_growth_tests;
+#[cfg(test)]
 mod store_size_tests;
 mod values;
 
@@ -24,7 +26,7 @@ pub(crate) use lbug::{
     SystemConfig as GraphDbSystemConfig,
 };
 
-pub(crate) use handle::{GraphDbBackend, GraphDbHandle};
+pub(crate) use handle::{GraphDbBackend, GraphDbHandle, learning_graph_db_config};
 // Only re-exported at this level for the gated `ffi_test_support` surface;
 // production code imports it directly from `queries`.
 #[cfg(any(test, feature = "test-support"))]

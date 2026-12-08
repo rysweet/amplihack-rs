@@ -98,6 +98,7 @@ A variable with a config key keeps working and outranks the config files. See
 | `AMPLIHACK_GOVERNOR_MANIFEST` | user preference |  | Usage manifest that `governor status` reads for `token_share`. |
 | `AMPLIHACK_GOVERNOR_PARENT` | internal |  | Tree id of the capacity governor slot held by the parent process; a start that matches a live slot runs nested under it. |
 | `AMPLIHACK_GOVERNOR_WAIT` | user preference |  | Default `--governor-wait`. Read by the governor itself; outranks `governor.wait_secs`. |
+| `AMPLIHACK_GRAPH_DB_BUFFER_POOL_BYTES` | user preference |  | Buffer pool in bytes when a session stop or `memory status` opens the memory graph store; 1 GiB when unset, the engine's default when 0. See [Buffer pool](./memory-cli-reference.md#buffer-pool). |
 | `AMPLIHACK_GRAPH_DB_PATH` | internal |  | Code-graph database path exported to children. |
 | `AMPLIHACK_HOME` | user preference | `paths.home` | Root for framework assets, hooks and runtime state. |
 | `AMPLIHACK_HOOK_CONTRACT` | internal |  | Not an env var: suffix of the `CANONICAL_AMPLIHACK_HOOK_CONTRACT` constant. |
