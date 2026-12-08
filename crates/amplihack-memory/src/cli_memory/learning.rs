@@ -44,6 +44,12 @@ fn heuristic_importance(content: &str) -> i64 {
     }
 }
 
+/// The most characters one learning keeps of its content and of its task.
+///
+/// The task is the session's first prompt. Uncapped, it made each record as
+/// large as that prompt, and the store rewrote it at every stop (#3694).
+pub(crate) const LEARNING_TEXT_CHARS: usize = 500;
+
 pub(super) fn build_learning_record(
     session_id: &str,
     agent_id: &str,
@@ -56,7 +62,15 @@ pub(super) fn build_learning_record(
         return None;
     }
 
-    let summary = trimmed.chars().take(500).collect::<String>();
+    let summary = trimmed
+        .chars()
+        .take(LEARNING_TEXT_CHARS)
+        .collect::<String>();
+    let task = task
+        .unwrap_or_default()
+        .chars()
+        .take(LEARNING_TEXT_CHARS)
+        .collect::<String>();
     let title = summary.chars().take(50).collect::<String>();
     let project_id =
         std::env::var("AMPLIHACK_PROJECT_ID").unwrap_or_else(|_| "amplihack".to_string());
@@ -69,12 +83,62 @@ pub(super) fn build_learning_record(
         metadata: serde_json::json!({
             "new_memory_type": "semantic",
             "tags": ["learning", "session_end"],
-            "task": task.unwrap_or_default(),
+            "task": task,
             "success": success,
             "project_id": project_id,
             "agent_type": agent_id,
         }),
     })
+}
+
+/// One learning from a session stop, before it is stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionLearning<'a> {
+    pub agent_id: &'a str,
+    pub content: &'a str,
+    pub task: Option<&'a str>,
+    pub success: bool,
+}
+
+/// Store the learnings of one session stop with one open of the store.
+///
+/// The store is opened once, so a stop with several learnings makes one
+/// checkpoint, not one per learning. When no learning is long enough to
+/// keep, the store is not opened.
+///
+/// Returns one result per learning, in order. `Ok(Some(id))` names a new
+/// record. `Ok(None)` means no new record: the learning was too short, or
+/// the store already holds the same agent and content. The outer error is a
+/// failure to resolve or open the store.
+pub fn store_session_learnings(
+    session_id: &str,
+    learnings: &[SessionLearning<'_>],
+) -> Result<Vec<Result<Option<String>>>> {
+    let records = learnings
+        .iter()
+        .map(|learning| {
+            build_learning_record(
+                session_id,
+                learning.agent_id,
+                learning.content,
+                learning.task,
+                learning.success,
+            )
+        })
+        .collect::<Vec<_>>();
+    if records.iter().all(Option::is_none) {
+        return Ok(records.iter().map(|_| Ok(None)).collect());
+    }
+
+    let choice = resolve_runtime_memory_backend_choice()?;
+    let backend = backend::open_runtime_backend(choice)?;
+    Ok(records
+        .iter()
+        .map(|record| match record {
+            Some(record) => backend.store_session_learning(record),
+            None => Ok(None),
+        })
+        .collect())
 }
 
 pub fn store_session_learning(

@@ -10,12 +10,14 @@ amplihack memory <subcommand> [options]
 
 ## Supported Subcommands
 
-| Subcommand | Purpose                                         |
-| ---------- | ----------------------------------------------- |
-| `tree`     | Visualize the top-level session memory graph    |
-| `clean`    | Delete matching top-level session-memory rows   |
-| `export`   | Export an agent-local hierarchical memory store |
-| `import`   | Import an agent-local hierarchical memory store |
+| Subcommand | Purpose                                                        |
+| ---------- | -------------------------------------------------------------- |
+| `tree`     | Visualize the top-level session memory graph                   |
+| `clean`    | Delete matching top-level session-memory rows                  |
+| `export`   | Export an agent-local hierarchical memory store                |
+| `import`   | Import an agent-local hierarchical memory store                |
+| `status`   | Report the memory graph store's size and record count          |
+| `compact`  | Write the memory graph store into a smaller file, after a copy |
 
 ## `memory tree`
 
@@ -132,6 +134,99 @@ amplihack memory import --agent AGENT --input INPUT [--format {json,kuzu}] [--me
 amplihack memory import --agent incident-memory-agent --input ./incident-memory.json --merge
 amplihack memory import --agent incident-memory-agent --input ./incident-memory-kuzu --format kuzu
 ```
+
+## `memory status`
+
+`amplihack memory status` reports the size and the record count of the
+memory graph store. The store is `~/.amplihack/memory_graph.db`, or the path
+in `AMPLIHACK_GRAPH_DB_PATH`.
+
+```bash
+amplihack memory status
+```
+
+It prints one `name: value` line per item:
+
+| Line              | Value                                                                                     |
+| ----------------- | ----------------------------------------------------------------------------------------- |
+| `path`            | The store's path                                                                          |
+| `main file bytes` | The size of the main file                                                                 |
+| `<file> bytes`    | The size of each sidecar file that exists: `.wal`, `.wal.checkpoint`, `.shadow` or `.tmp` |
+| `total bytes`     | The main file and the sidecar files together                                              |
+| `records`         | The nodes in all node tables                                                              |
+| `relationships`   | The relationships in all relationship tables                                              |
+
+When no store exists at the path, it prints `store: absent`, creates no file
+or folder and exits 0. It opens an existing store read-only and writes
+nothing to it. While a session has the store open for writing, the open
+fails: the command prints the error and exits non-zero.
+
+```text
+path: /home/user/.amplihack/memory_graph.db
+main file bytes: 9568256
+total bytes: 9568256
+records: 305
+relationships: 200
+```
+
+## `memory compact`
+
+`amplihack memory compact` writes the memory graph store into a new file that
+holds the same records, after it keeps a copy of the store. The store does not
+reuse the space that removed or rewritten records leave behind, so its file
+grows until it is compacted. The command runs only when the operator starts
+it. No hook or schedule runs it.
+
+```bash
+amplihack memory compact
+```
+
+It works in these steps:
+
+1. It opens the store for writing. This fails while a session has the store
+   open. It writes the write-ahead log into the main file and counts the nodes
+   and relationships.
+2. It stops if a sidecar file still holds bytes.
+3. It copies the main file to `memory_graph.db.backup-<UTC time>` beside the
+   store, for example `memory_graph.db.backup-20260101T120000Z`, and checks
+   the copy's size. The copy is always a new file: if anything exists at that
+   path, the command stops before it opens the store.
+4. It holds the store open read-only, so no session can write to it. It
+   exports the store to `memory_graph.db.compact-export/` and imports the
+   export into a fresh `memory_graph.db.compact-new`. It stops unless the
+   fresh file holds the same numbers of nodes and relationships.
+5. It stops if the store's size or modification time has changed.
+6. It renames the fresh file over the store.
+7. It removes the export folder. The backup stays.
+
+On a failure before step 6, it removes the export and the fresh file, leaves
+the store with its records and exits non-zero. It never removes the backup;
+remove it once the compacted store works. A file left by a stopped run, such
+as `memory_graph.db.compact-new`, stops the next run until it is removed.
+
+A session that stops while compaction runs cannot open the store. Its
+session-stop hook prints a warning and stores no learning for that stop.
+
+Compaction keeps every record. It prints one `name: value` line per item:
+
+```text
+path: /home/user/.amplihack/memory_graph.db
+bytes before: 124194816
+bytes after: 10141696
+records: 3001
+relationships: 1500
+backup: /home/user/.amplihack/memory_graph.db.backup-20260101T120000Z
+```
+
+## What the session-stop hook stores
+
+At each session stop, the session-stop hook stores one learning per agent it
+finds in the transcript. It opens the store once for all of them. Each
+learning keeps at most 500 characters of the conversation and at most 500
+characters of the session's first prompt. A learning whose agent and text the
+store already holds is not stored again: the session is linked to the record
+that exists. `memory clean` removes such a record only when no other session
+links to it.
 
 ## What Is Still Not Exposed by the Top-Level CLI
 

@@ -15,7 +15,7 @@ mod transcript;
 
 use crate::agent_memory::normalize_agent_name;
 use crate::protocol::{FailurePolicy, Hook};
-use amplihack_memory::cli_memory::store_session_learning;
+use amplihack_memory::cli_memory::{SessionLearning, store_session_learnings};
 use amplihack_types::HookInput;
 use serde_json::Value;
 use std::path::Path;
@@ -67,17 +67,23 @@ impl Hook for SessionStopHook {
         });
         match collect_session_learning_inputs(&session_id, transcript_path.as_deref(), &extra) {
             Ok(learnings) => {
-                for learning in learnings {
-                    if let Err(error) = store_session_learning(
-                        &session_id,
-                        &learning.agent_id,
-                        &learning.content,
-                        learning.task.as_deref(),
-                        learning.success,
-                    ) {
-                        eprintln!("WARNING: failed to store session learning: {error}");
-                        tracing::error!("Session-end learning store failed: {}", error);
-                    }
+                // One open of the store for all learnings of this stop (#3694).
+                let learnings = learnings
+                    .iter()
+                    .map(|learning| SessionLearning {
+                        agent_id: &learning.agent_id,
+                        content: &learning.content,
+                        task: learning.task.as_deref(),
+                        success: learning.success,
+                    })
+                    .collect::<Vec<_>>();
+                let errors = match store_session_learnings(&session_id, &learnings) {
+                    Ok(results) => results.into_iter().filter_map(Result::err).collect(),
+                    Err(error) => vec![error],
+                };
+                for error in errors {
+                    eprintln!("WARNING: failed to store session learning: {error}");
+                    tracing::error!("Session-end learning store failed: {}", error);
                 }
             }
             Err(error) => tracing::warn!("Could not derive session-end learnings: {}", error),

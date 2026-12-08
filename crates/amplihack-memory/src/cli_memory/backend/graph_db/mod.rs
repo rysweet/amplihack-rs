@@ -3,11 +3,17 @@
 // this directory module.  All items below are therefore only compiled
 // when lbug is available.
 
+#[cfg(test)]
+mod compact_tests;
 mod handle;
 mod learning;
 mod queries;
 mod resolve;
 mod schema;
+#[cfg(any(test, feature = "test-support"))]
+mod seed;
+#[cfg(test)]
+mod store_size_tests;
 mod values;
 
 #[cfg(test)]
@@ -25,6 +31,8 @@ pub(crate) use handle::{GraphDbBackend, GraphDbHandle};
 pub use queries::list_graph_sessions_from_conn;
 pub(crate) use resolve::resolve_memory_graph_db_path;
 pub use schema::init_graph_backend_schema;
+#[cfg(any(test, feature = "test-support"))]
+pub use seed::{SeedLearning, seed_graph_learnings};
 pub use values::graph_rows;
 pub(crate) use values::{graph_f64, graph_i64, graph_string};
 #[cfg(test)]

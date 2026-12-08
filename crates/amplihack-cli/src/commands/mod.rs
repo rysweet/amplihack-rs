@@ -696,6 +696,8 @@ fn dispatch_memory(command: MemoryCommands) -> Result<()> {
             no_dry_run,
             confirm,
         } => memory::run_clean(&pattern, &backend, !no_dry_run, confirm),
+        MemoryCommands::Status => memory::run_status(),
+        MemoryCommands::Compact => memory::run_compact(),
         MemoryCommands::Get {
             agent,
             session,

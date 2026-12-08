@@ -239,6 +239,10 @@ pub enum MemoryCommands {
         #[arg(long)]
         confirm: bool,
     },
+    /// Report the memory graph store's size in bytes and its record count
+    Status,
+    /// Rewrite the memory graph store into a smaller file, keeping a copy first
+    Compact,
     /// Get a value from agent memory
     Get {
         /// Agent name
