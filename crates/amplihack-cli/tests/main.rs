@@ -754,3 +754,7 @@ mod profile_issue_2885;
 mod bundle_root_decoy;
 #[path = "resolution_tests_with_decoy_bundle.rs"]
 mod resolution_tests_with_decoy_bundle;
+
+// Issue #3694: memory status and memory compact on the graph store.
+#[path = "issue_3694_memory_status.rs"]
+mod issue_3694_memory_status;

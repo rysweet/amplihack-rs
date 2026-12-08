@@ -1,6 +1,6 @@
 use super::super::super::learning::build_memory_id;
 use super::super::super::*;
-use super::values::{graph_i64, graph_rows};
+use super::values::{graph_i64, graph_rows, graph_string};
 use super::{GraphDbConnection, GraphDbValue};
 use anyhow::Result;
 use chrono::{TimeZone as _, Utc};
@@ -38,6 +38,15 @@ pub(super) fn store_learning_graph_with_conn(
         .single()
         .map(|dt| dt.to_rfc3339())
         .unwrap_or_else(|| Utc::now().to_rfc3339());
+
+    // The same agent and content from another session is held once: this
+    // session is linked to the existing record and no record is added.
+    if let Some(memory_id) = find_semantic_memory(conn, &record.agent_id, &record.content)? {
+        ensure_graph_session(conn, &record.session_id, now)?;
+        link_session_to_memory(conn, &record.session_id, &memory_id, now, LINK_REUSED)?;
+        return Ok(None);
+    }
+
     let memory_id = build_memory_id(record, &now_str);
     let metadata = serde_json::to_string(&record.metadata)?;
     let tags = serde_json::to_string(&["learning", "session_end"])?;
@@ -67,30 +76,59 @@ pub(super) fn store_learning_graph_with_conn(
         ],
     )?;
 
+    link_session_to_memory(conn, &record.session_id, &memory_id, now, LINK_CREATED)?;
+
+    Ok(Some(memory_id))
+}
+
+/// `(contribution_type, delta)` of a link to a record the session created.
+const LINK_CREATED: (&str, &str) = ("created", "initial_creation");
+/// `(contribution_type, delta)` of a link to a record another session created.
+const LINK_REUSED: (&str, &str) = ("reused", "same_agent_and_content");
+
+/// The oldest semantic record with this agent and content, from any session.
+fn find_semantic_memory(
+    conn: &GraphDbConnection<'_>,
+    agent_id: &str,
+    content: &str,
+) -> Result<Option<String>> {
+    let rows = graph_rows(
+        conn,
+        "MATCH (m:SemanticMemory) WHERE m.agent_id = $agent_id AND m.content = $content RETURN m.memory_id ORDER BY m.created_at ASC LIMIT 1",
+        vec![
+            ("agent_id", GraphDbValue::String(agent_id.to_string())),
+            ("content", GraphDbValue::String(content.to_string())),
+        ],
+    )?;
+    rows.first()
+        .map(|row| graph_string(row.first()))
+        .transpose()
+}
+
+fn link_session_to_memory(
+    conn: &GraphDbConnection<'_>,
+    session_id: &str,
+    memory_id: &str,
+    now: OffsetDateTime,
+    (contribution_type, delta): (&str, &str),
+) -> Result<()> {
     let mut create_link = conn.prepare(
         "MATCH (s:Session {session_id: $session_id}), (m:SemanticMemory {memory_id: $memory_id}) CREATE (s)-[:CONTRIBUTES_TO_SEMANTIC {contribution_type: $contribution_type, timestamp: $timestamp, delta: $delta}]->(m)",
     )?;
     conn.execute(
         &mut create_link,
         vec![
-            (
-                "session_id",
-                GraphDbValue::String(record.session_id.clone()),
-            ),
-            ("memory_id", GraphDbValue::String(memory_id.clone())),
+            ("session_id", GraphDbValue::String(session_id.to_string())),
+            ("memory_id", GraphDbValue::String(memory_id.to_string())),
             (
                 "contribution_type",
-                GraphDbValue::String("created".to_string()),
+                GraphDbValue::String(contribution_type.to_string()),
             ),
             ("timestamp", GraphDbValue::Timestamp(now)),
-            (
-                "delta",
-                GraphDbValue::String("initial_creation".to_string()),
-            ),
+            ("delta", GraphDbValue::String(delta.to_string())),
         ],
     )?;
-
-    Ok(Some(memory_id))
+    Ok(())
 }
 
 fn ensure_graph_session(

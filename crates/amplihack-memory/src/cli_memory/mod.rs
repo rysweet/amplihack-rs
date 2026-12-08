@@ -1,14 +1,17 @@
-//! Native memory commands (`tree`, `export`, `import`, `clean`).
+//! Native memory commands (`tree`, `export`, `import`, `clean`, `status`,
+//! `compact`).
 
 pub mod agent_kv;
 pub mod backend;
 pub mod clean;
 pub mod code_graph;
 mod command_error;
+pub mod compact;
 pub mod indexing_job;
 pub mod scip_indexing;
 pub mod source_files;
 pub mod staleness_detector;
+pub mod store_status;
 pub mod time_estimator;
 pub mod transfer;
 pub mod tree;
@@ -32,6 +35,7 @@ pub use code_graph::{
     default_code_graph_db_path_for_project, import_scip_file,
     resolve_code_graph_db_path_for_project, run_index_code, summarize_code_graph,
 };
+pub use compact::{CompactReport, compact_graph_store, run_compact};
 pub use indexing_job::{
     background_index_job_active, background_index_job_path, record_background_index_pid,
 };
@@ -39,13 +43,17 @@ pub use scip_indexing::{
     check_prerequisites, detect_project_languages, run_index_scip, run_native_scip_indexing,
 };
 pub use staleness_detector::{IndexStatus, check_index_status};
+pub use store_status::{GraphStoreStatus, graph_store_status, run_status};
 pub use time_estimator::{IndexTimeEstimate, estimate_indexing_time};
 pub use transfer::{run_export, run_import};
 pub use tree::run_tree;
 
 // --- Re-exports from new submodules ---
 
-pub use learning::{retrieve_prompt_context_memories, store_session_learning};
+pub use learning::{
+    SessionLearning, retrieve_prompt_context_memories, store_session_learning,
+    store_session_learnings,
+};
 pub use types::{PromptContextMemory, SessionSummary};
 
 pub(crate) use helpers::{
@@ -97,6 +105,7 @@ mod tests;
 #[doc(hidden)]
 pub mod ffi_test_support {
     pub use super::backend::graph_db::{
-        GraphDbValue, graph_rows, init_graph_backend_schema, list_graph_sessions_from_conn,
+        GraphDbValue, SeedLearning, graph_rows, init_graph_backend_schema,
+        list_graph_sessions_from_conn, seed_graph_learnings,
     };
 }

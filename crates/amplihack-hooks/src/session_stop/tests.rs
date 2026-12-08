@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::protocol::Hook;
-use crate::test_support::env_lock;
+use crate::test_support::{EnvVarGuard, env_lock};
 use std::fs;
 
 #[test]
@@ -104,6 +104,61 @@ fn session_stop_stores_learning_in_sqlite_backend() {
     assert!(result.as_object().unwrap().is_empty());
     assert_eq!(memories.len(), 1);
     assert!(memories[0].content.contains("Found the failing middleware"));
+}
+
+/// Issue #3694: with the default graph-db backend a stop stores a learning
+/// the next prompt can read, and the same stop again adds no record.
+#[test]
+fn session_stop_stores_a_retrievable_learning_in_the_graph_store() {
+    let _guard = env_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let _home = EnvVarGuard::set("HOME", dir.path());
+    let _backend = EnvVarGuard::unset("AMPLIHACK_MEMORY_BACKEND");
+    let _graph = EnvVarGuard::unset("AMPLIHACK_GRAPH_DB_PATH");
+    let _alias = EnvVarGuard::unset("AMPLIHACK_KUZU_DB_PATH");
+    let t = dir.path().join("session.jsonl");
+    fs::write(
+        &t,
+        r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Use /analyze the auth flow"}]}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Found the failing middleware and proposed a fix."}]}}
+"#,
+    )
+    .unwrap();
+    let stop = || {
+        SessionStopHook
+            .process(HookInput::SessionStop {
+                session_id: Some("graph-stop-test".to_string()),
+                transcript_path: Some(t.clone()),
+                extra: serde_json::json!({}),
+            })
+            .unwrap()
+    };
+    let store = dir.path().join(".amplihack").join("memory_graph.db");
+    let status = || {
+        amplihack_memory::cli_memory::graph_store_status(&store)
+            .unwrap()
+            .expect("the stop created the store")
+    };
+
+    stop();
+    // The prompt-time read opens the code-graph tables in the same file, so
+    // the size to compare with is taken after it.
+    let memories = amplihack_memory::cli_memory::retrieve_prompt_context_memories(
+        "graph-stop-test",
+        "auth flow",
+        2000,
+    )
+    .unwrap();
+    let first = status();
+    stop();
+    let second = status();
+
+    assert_eq!(memories.len(), 1);
+    assert!(memories[0].content.contains("Found the failing middleware"));
+    assert_eq!(second.records, first.records);
+    assert_eq!(second.total_bytes(), first.total_bytes());
 }
 
 #[test]

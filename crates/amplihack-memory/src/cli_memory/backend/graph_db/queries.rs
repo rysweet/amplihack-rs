@@ -147,8 +147,10 @@ pub(super) fn delete_graph_session_with_conn(
         return Ok(false);
     }
     for (label, rel_name, _) in GRAPH_MEMORY_TABLES {
+        // A record another session also links to stays; only this session's
+        // link to it goes, with the session below.
         let query = format!(
-            "MATCH (s:Session {{session_id: $session_id}})-[:{rel_name}]->(m:{label}) DETACH DELETE m"
+            "MATCH (s:Session {{session_id: $session_id}})-[:{rel_name}]->(m:{label}) WHERE NOT EXISTS {{ MATCH (o:Session)-[:{rel_name}]->(m) WHERE o.session_id <> $session_id }} DETACH DELETE m"
         );
         graph_rows(
             conn,
