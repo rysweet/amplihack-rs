@@ -158,8 +158,11 @@ It prints one `name: value` line per item:
 
 When no store exists at the path, it prints `store: absent`, creates no file
 or folder and exits 0. It opens an existing store read-only and writes
-nothing to it. While a session has the store open for writing, the open
-fails: the command prints the error and exits non-zero.
+nothing to it. A read-only open takes no lock: a session that is writing to
+the store neither stops the command nor is stopped by it. If a session writes
+to the store while the command reads it, the command may print an error and
+exit non-zero, or print counts from part-way through that write. Run it
+again once the session has stopped.
 
 ```text
 path: /home/user/.amplihack/memory_graph.db
@@ -175,7 +178,7 @@ relationships: 200
 holds the same records, after it keeps a copy of the store. The store does not
 reuse the space that removed or rewritten records leave behind, so its file
 grows until it is compacted. The command runs only when the operator starts
-it. No hook or schedule runs it.
+it. No hook or schedule runs it. It runs on Linux and macOS.
 
 ```bash
 amplihack memory compact
@@ -184,28 +187,29 @@ amplihack memory compact
 It works in these steps:
 
 1. It opens the store for writing. This fails while a session has the store
-   open. It writes the write-ahead log into the main file and counts the nodes
-   and relationships.
-2. It stops if a sidecar file still holds bytes.
+   open for writing. It writes the write-ahead log into the main file and
+   closes the store.
+2. It takes a write lock on the main file, the lock a session takes when it
+   opens the store for writing, and holds it until step 7. It stops if a
+   session opened the store for writing after step 1 and still has it open,
+   or if a sidecar file holds bytes.
 3. It copies the main file to `memory_graph.db.backup-<UTC time>` beside the
    store, for example `memory_graph.db.backup-20260101T120000Z`, and checks
    the copy's size. The copy is always a new file: if anything exists at that
    path, the command stops before it opens the store.
-4. It holds the store open read-only, so no session can write to it. It
-   exports the store to `memory_graph.db.compact-export/` and imports the
+4. It opens the backup read-only and counts its nodes and relationships. It
+   exports the backup to `memory_graph.db.compact-export/` and imports the
    export into a fresh `memory_graph.db.compact-new`. It stops unless the
    fresh file holds the same numbers of nodes and relationships.
-5. It stops if the store's size or modification time has changed.
+5. It stops if the store's size or modification time has changed, and
+   removes the store's empty sidecar files.
 6. It renames the fresh file over the store.
-7. It removes the export folder. The backup stays.
+7. It removes the export folder and releases the lock. The backup stays.
 
 On a failure before step 6, it removes the export and the fresh file, leaves
 the store with its records and exits non-zero. It never removes the backup;
 remove it once the compacted store works. A file left by a stopped run, such
 as `memory_graph.db.compact-new`, stops the next run until it is removed.
-
-A session that stops while compaction runs cannot open the store. Its
-session-stop hook prints a warning and stores no learning for that stop.
 
 Compaction keeps every record. A store with little space to give back can
 come out a few kilobytes larger. It prints one `name: value` line per item:
@@ -218,6 +222,41 @@ records: 3001
 relationships: 1500
 backup: /home/user/.amplihack/memory_graph.db.backup-20260101T120000Z
 ```
+
+### Sessions during compaction
+
+A read-only open of the store takes no lock, so it would not keep a session
+from writing. Compaction therefore holds the lock a writing session takes,
+from step 2 to step 7. It reads the store only through that lock's file
+descriptor, to copy it, and exports the backup: closing any other descriptor
+it held on the main file would release the lock.
+
+A session that stops while compaction holds the lock cannot open the store
+for writing. Its session-stop hook prints a warning and stores no learning
+for that stop. A command that opens the store read-only, such as
+`memory status`, still opens it, and reads either the store as it was before
+step 6 or the compacted store.
+
+The store engine opens the main file and then locks it, in two separate
+calls. A session that opened the file before step 6, and that reaches its
+lock only after compaction has released it, would write its learning into
+the replaced file, where it is lost. Compaction holds the lock until the
+export is removed to keep that window short.
+
+### Disk space
+
+A run writes three things beside the store: the backup, which is as large as
+the main file; the export, which holds only the records; and the fresh file,
+which is about as large as the main file when the store has little space to
+give back, and smaller otherwise. Before a run, leave free on the store's
+file system at least twice the main file's size, which `memory status`
+prints, and a margin for the export. In tests on stores of about 10 MB, the
+export was under a tenth of the main file's size.
+
+Every run that reaches step 3 leaves its own backup under its own time,
+whether it succeeds or fails. After a failure the store is unchanged, so
+that run's backup can be deleted. A run that fails for lack of space removes
+its export and fresh file, but not its backup.
 
 ## What the session-stop hook stores
 

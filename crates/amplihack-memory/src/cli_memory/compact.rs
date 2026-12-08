@@ -46,23 +46,37 @@ impl CompactReport {
 /// Compact the store at `store`, keeping a copy of it at `backup` first.
 ///
 /// The steps, in order:
-/// 1. Open the store for writing, which takes its lock and fails while a
-///    session holds it. Fold the write-ahead log into the main file, count
-///    the nodes and relationships, and close it.
-/// 2. Stop if any sidecar file still holds bytes.
-/// 3. Copy the main file to `backup`, which must not exist, and check the
-///    copy's size.
-/// 4. Open the store read-only and keep it open until the swap, so no
-///    writer gets in. Export it beside the store and import the export into a
-///    fresh file. Stop unless the fresh file has the same counts.
-/// 5. Stop if the store's size or modification time changed since step 1.
+/// 1. Open the store for writing, which fails while a session has it open
+///    for writing. Fold the write-ahead log into the main file and close it.
+/// 2. Take the lock a session takes to write (see `StoreLock`) and hold it
+///    to the end of step 7, so no session opens the store for writing
+///    meanwhile. Stop if a session took it first, or if a sidecar file holds
+///    bytes.
+/// 3. Copy the main file to `backup`, which must not exist, through the
+///    lock's descriptor, and check the copy's size.
+/// 4. Open the backup read-only, count its nodes and relationships, export
+///    it beside the store and import the export into a fresh file. Stop
+///    unless the fresh file has the same counts.
+/// 5. Stop if the store's size or modification time changed since step 2.
+///    Remove the store's empty sidecar files.
 /// 6. Rename the fresh file over the store.
-/// 7. Remove the export. The backup stays.
+/// 7. Remove the export and release the lock. The backup stays.
 ///
 /// When `backup` exists, it fails before step 1 and the store is not opened.
 /// On any failure before step 6 the temporary files are removed, the store
 /// keeps its records and an error is returned. The backup is never removed.
 pub fn compact_graph_store(store: &Path, backup: &Path) -> Result<CompactReport> {
+    compact_graph_store_with(store, backup, &mut || Ok(()))
+}
+
+/// [`compact_graph_store`], calling `while_locked` after the import and
+/// before step 5, while the run holds the store's lock. An error from it
+/// fails the run as a failure of step 4 does. Tests try a write there.
+pub(crate) fn compact_graph_store_with(
+    store: &Path,
+    backup: &Path,
+    while_locked: &mut dyn FnMut() -> Result<()>,
+) -> Result<CompactReport> {
     let meta = fs::symlink_metadata(store)
         .with_context(|| format!("no memory graph store at {}", store.display()))?;
     if !meta.is_file() {
@@ -98,7 +112,7 @@ pub fn compact_graph_store(store: &Path, backup: &Path) -> Result<CompactReport>
         }
     }
 
-    let result = compact_steps(store, backup, &export_dir, &fresh);
+    let result = compact_steps(store, backup, &export_dir, &fresh, while_locked);
     if result.is_err() {
         for path in &temporaries {
             remove_path(path);
@@ -112,9 +126,12 @@ fn compact_steps(
     backup: &Path,
     export_dir: &Path,
     fresh: &Path,
+    while_locked: &mut dyn FnMut() -> Result<()>,
 ) -> Result<CompactReport> {
-    // Step 1.
-    let counts = {
+    // Step 1. The run takes its own lock only once this database has
+    // closed: closing the engine's descriptor on the main file releases every
+    // lock this process holds on that file, the run's own included.
+    {
         let db =
             GraphDbDatabase::new(store, GraphDbSystemConfig::default()).with_context(|| {
                 format!(
@@ -122,16 +139,15 @@ fn compact_steps(
                     store.display()
                 )
             })?;
-        let conn = connect(&db)?;
-        conn.query("CHECKPOINT")
+        connect(&db)?
+            .query("CHECKPOINT")
             .context("cannot checkpoint the store")?;
-        count_graph(&conn)?
-    };
-    let before = FileState::read(store)?;
-    // The backup and the fresh file get the store's permissions.
-    let permissions = fs::metadata(store)?.permissions();
+    }
 
-    // Step 2.
+    // Step 2. A session that opened the store between step 1 and here has
+    // either stopped, and its writes are in the files checked below and in
+    // the copy, or still holds the lock, and taking it fails.
+    let lock = StoreLock::take(store)?;
     for (name, bytes) in existing_sidecars(store)? {
         if bytes > 0 {
             bail!(
@@ -139,17 +155,27 @@ fn compact_steps(
             );
         }
     }
+    let before = FileState::read(store)?;
+    // The backup and the fresh file get the store's permissions.
+    let permissions = fs::metadata(store)?.permissions();
 
     // Step 3.
-    copy_to_new_file(store, backup, before.len, &permissions)?;
+    copy_to_new_file(&lock.file, backup, before.len, &permissions)?;
 
-    // Step 4.
-    let reader = GraphDbDatabase::new(store, GraphDbSystemConfig::default().read_only(true))
-        .with_context(|| format!("cannot open {} read-only", store.display()))?;
-    before.ensure_unchanged(store)?;
-    connect(&reader)?
-        .query(&format!("EXPORT DATABASE {}", cypher_path(export_dir)?))
-        .context("cannot export the store")?;
+    // Step 4. The export reads the backup, not the store: the engine would
+    // open the store through a descriptor of its own, and closing that
+    // descriptor would release the lock.
+    let counts = {
+        let reader = GraphDbDatabase::new(backup, GraphDbSystemConfig::default().read_only(true))
+            .with_context(|| {
+            format!("cannot open the backup {} read-only", backup.display())
+        })?;
+        let conn = connect(&reader)?;
+        let counts = count_graph(&conn)?;
+        conn.query(&format!("EXPORT DATABASE {}", cypher_path(export_dir)?))
+            .context("cannot export the backup")?;
+        counts
+    };
     let fresh_counts = {
         let db = GraphDbDatabase::new(fresh, GraphDbSystemConfig::default())
             .with_context(|| format!("cannot create {}", fresh.display()))?;
@@ -170,32 +196,87 @@ fn compact_steps(
     remove_empty_sidecars(fresh)?;
     fs::set_permissions(fresh, permissions)
         .with_context(|| format!("cannot set the permissions of {}", fresh.display()))?;
+    while_locked()?;
 
-    // Step 5.
+    // Step 5. No session holds the store for writing, so an empty sidecar is
+    // not in use.
     before.ensure_unchanged(store)?;
     remove_empty_sidecars(store)?;
 
     // Step 6.
     fs::rename(fresh, store)
         .with_context(|| format!("cannot rename {} over {}", fresh.display(), store.display()))?;
-    drop(reader);
 
-    // Step 7.
+    // Step 7. The lock is on the replaced file, which no new open reaches.
+    // It is held to here because the engine opens a file and then locks it:
+    // a session that opened the replaced file just before the rename fails
+    // to lock it while the lock is held.
     if let Err(error) = fs::remove_dir_all(export_dir) {
         tracing::warn!(
             "compaction succeeded but {} was not removed: {error}",
             export_dir.display()
         );
     }
+    let bytes_after = fs::metadata(store)?.len();
+    drop(lock);
 
     Ok(CompactReport {
         store: store.to_path_buf(),
         backup: backup.to_path_buf(),
         bytes_before: before.len,
-        bytes_after: fs::metadata(store)?.len(),
+        bytes_after,
         records: counts.0,
         relationships: counts.1,
     })
+}
+
+/// A write lock over the whole main file, held through a descriptor of the
+/// run's own. It is the lock the engine takes when it opens a store for
+/// writing, an `fcntl` record lock of type `F_WRLCK` over the whole file, so
+/// a session's open for writing fails while it is held.
+///
+/// The engine takes no lock when it opens a store read-only, so a read-only
+/// open keeps no writer out. A record lock belongs to the process and the
+/// file: closing any descriptor this process holds on the main file releases
+/// it. While it is held, the run opens the main file through no other
+/// descriptor.
+struct StoreLock {
+    file: fs::File,
+}
+
+impl StoreLock {
+    #[cfg(unix)]
+    fn take(store: &Path) -> Result<Self> {
+        use std::os::fd::AsRawFd;
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(store)
+            .with_context(|| format!("cannot open {}", store.display()))?;
+        // SAFETY: `flock` is a plain C struct, for which all zeroes is a
+        // valid value.
+        let mut lock: libc::flock = unsafe { std::mem::zeroed() };
+        lock.l_type = libc::F_WRLCK as _;
+        lock.l_whence = libc::SEEK_SET as _;
+        // `l_start` and `l_len` stay 0: from the first byte to the end of
+        // the file, however long it grows, as the engine locks it.
+        // SAFETY: the descriptor is open for the whole call, and `lock` is a
+        // valid `flock` that outlives it.
+        if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETLK, &lock) } == -1 {
+            return Err(io::Error::last_os_error()).with_context(|| {
+                format!(
+                    "cannot lock {}; a session opened it for writing after the checkpoint, so run again once it has stopped",
+                    store.display()
+                )
+            });
+        }
+        Ok(Self { file })
+    }
+
+    #[cfg(not(unix))]
+    fn take(_store: &Path) -> Result<Self> {
+        bail!("memory compact runs only on Linux and macOS, where it can take the store's lock")
+    }
 }
 
 fn connect(db: &GraphDbDatabase) -> Result<GraphDbConnection<'_>> {
@@ -229,10 +310,11 @@ impl FileState {
     }
 }
 
-/// Copy `from` to `to`, which must not exist, and give the copy
-/// `permissions`. On failure, remove the partial copy and return an error.
+/// Copy `from`, from its first byte, to `to`, which must not exist, and give
+/// the copy `permissions`. On failure, remove the partial copy and return an
+/// error.
 fn copy_to_new_file(
-    from: &Path,
+    mut from: &fs::File,
     to: &Path,
     expected_len: u64,
     permissions: &fs::Permissions,
@@ -246,8 +328,7 @@ fn copy_to_new_file(
         .open(to)
         .with_context(|| format!("cannot create the backup {}", to.display()))?;
     let copied = (|| -> Result<()> {
-        let mut source = fs::File::open(from)?;
-        let copied = io::copy(&mut source, &mut target)?;
+        let copied = io::copy(&mut from, &mut target)?;
         target.set_permissions(permissions.clone())?;
         target.sync_all()?;
         if copied != expected_len || fs::metadata(to)?.len() != expected_len {

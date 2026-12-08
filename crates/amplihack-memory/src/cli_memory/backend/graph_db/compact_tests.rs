@@ -6,11 +6,13 @@ use super::GraphDbHandle;
 use super::queries::delete_graph_session_with_conn;
 use super::seed::{SeedLearning, seed_graph_learnings};
 use super::store_size_tests::{grow_store, leftovers, semantic_contents};
-use crate::cli_memory::compact::compact_graph_store;
+use crate::cli_memory::compact::{compact_graph_store, compact_graph_store_with};
 use crate::cli_memory::store_status::{existing_sidecars, graph_store_status};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::fs;
 use std::path::Path;
+use std::process::Command;
+use std::time::SystemTime;
 
 #[test]
 fn compaction_gives_back_the_space_of_removed_records() -> Result<()> {
@@ -58,6 +60,7 @@ fn compaction_gives_back_the_space_of_removed_records() -> Result<()> {
     assert!(kept_after.iter().all(|contents| contents.len() == 1));
     assert_eq!(fs::metadata(&backup)?.len(), size_before);
     assert!(existing_sidecars(&store)?.is_empty());
+    assert!(existing_sidecars(&backup)?.is_empty());
     assert_eq!(leftovers(dir.path(), &store), Vec::<String>::new());
     Ok(())
 }
@@ -145,5 +148,109 @@ fn compaction_keeps_the_store_private_and_makes_a_private_backup() -> Result<()>
     let mode = |path: &Path| fs::metadata(path).map(|meta| meta.permissions().mode() & 0o777);
     assert_eq!(mode(&store)?, 0o600);
     assert_eq!(mode(&backup)?, 0o600);
+    Ok(())
+}
+
+const WRITER_STORE: &str = "AMPLIHACK_COMPACT_TEST_WRITER_STORE";
+const WRITER_OUTCOME: &str = "AMPLIHACK_COMPACT_TEST_WRITER_OUTCOME";
+const WRITER_TEST: &str = "cli_memory::backend::graph_db::compact_tests::writer_in_another_process";
+
+/// The writer that `write_from_another_process` runs in a child process:
+/// it opens the store for writing, as a session-stop hook does, stores one
+/// learning and writes `stored`, or `refused: <error>`, to the outcome file.
+/// Run by the harness without the variables, it does nothing.
+#[test]
+fn writer_in_another_process() -> Result<()> {
+    let (Some(store), Some(outcome)) = (
+        std::env::var_os(WRITER_STORE),
+        std::env::var_os(WRITER_OUTCOME),
+    ) else {
+        return Ok(());
+    };
+    let learning = SeedLearning {
+        session_id: "session-stopping-during-compaction",
+        agent_id: "general",
+        content: "Agent general: stored while compaction ran",
+        task: "a task",
+    };
+    let result = match seed_graph_learnings(Path::new(&store), &[learning], false) {
+        Ok(_) => "stored".to_string(),
+        Err(error) => format!("refused: {error:#}"),
+    };
+    fs::write(outcome, result)?;
+    Ok(())
+}
+
+/// Run `writer_in_another_process` against `store` in a child process and
+/// return its outcome. A record lock does not keep out the process that
+/// holds it, so the writer has to be another process.
+fn write_from_another_process(store: &Path, scratch: &Path) -> Result<String> {
+    let outcome = scratch.join("writer-outcome");
+    if outcome.exists() {
+        fs::remove_file(&outcome)?;
+    }
+    let output = Command::new(std::env::current_exe()?)
+        .args(["--exact", WRITER_TEST, "--nocapture", "--test-threads=1"])
+        .env(WRITER_STORE, store)
+        .env(WRITER_OUTCOME, &outcome)
+        .output()?;
+    assert!(output.status.success(), "the writer failed: {output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "the writer did not run: {output:?}"
+    );
+    fs::read_to_string(&outcome).context("the writer wrote no outcome")
+}
+
+/// The size and modification time of `path`, read without opening it: an
+/// open and close in this process would release the run's lock.
+fn stat(path: &Path) -> Result<(u64, SystemTime)> {
+    let meta = fs::metadata(path)?;
+    Ok((meta.len(), meta.modified()?))
+}
+
+#[cfg(unix)]
+#[test]
+fn a_session_cannot_open_the_store_for_writing_while_compaction_holds_it() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let scratch = tempfile::tempdir()?;
+    let store = dir.path().join("memory_graph.db");
+    grow_store(&store, 3, 100)?;
+    let before = graph_store_status(&store)?.expect("store exists");
+    let backup = dir.path().join("memory_graph.db.backup-test");
+    let mut outcomes = Vec::new();
+
+    let report = compact_graph_store_with(&store, &backup, &mut || {
+        let state = stat(&store)?;
+        outcomes.push(write_from_another_process(&store, scratch.path())?);
+        assert_eq!(stat(&store)?, state, "the store changed under the lock");
+        Ok(())
+    })?;
+
+    assert_eq!(outcomes.len(), 1);
+    assert!(
+        outcomes[0].starts_with("refused: ") && outcomes[0].contains("lock"),
+        "the writer was not refused by the lock: {}",
+        outcomes[0]
+    );
+    assert_eq!(report.records, before.records);
+    assert_eq!(report.relationships, before.relationships);
+    let after = graph_store_status(&store)?.expect("store exists");
+    assert_eq!(
+        (after.records, after.relationships),
+        (before.records, before.relationships)
+    );
+    assert!(existing_sidecars(&store)?.is_empty());
+    assert_eq!(leftovers(dir.path(), &store), Vec::<String>::new());
+
+    // The same writer, once compaction has ended, stores its learning in the
+    // compacted store: it was refused by the lock and not by anything else.
+    assert_eq!(
+        write_from_another_process(&store, scratch.path())?,
+        "stored"
+    );
+    let written = graph_store_status(&store)?.expect("store exists");
+    assert!(written.records > after.records, "{written:?}");
+    assert!(written.relationships > after.relationships, "{written:?}");
     Ok(())
 }

@@ -98,9 +98,13 @@ pub(crate) fn count_graph(conn: &GraphDbConnection<'_>) -> Result<(u64, u64)> {
 
 /// The size and the counts of the store at `path`, read without writing.
 ///
-/// `Ok(None)` when nothing is at `path`; no file or folder is created. A
-/// store that is open for writing elsewhere holds a lock, and the read-only
-/// open then fails with an error.
+/// `Ok(None)` when nothing is at `path`; no file or folder is created.
+///
+/// The engine (lbug 0.15.4) takes no lock when it opens a store read-only.
+/// A session that has the store open for writing does not refuse this read,
+/// and this read does not keep a session from writing. If a session writes
+/// while it reads, the read may fail, or return counts from part-way through
+/// that write.
 pub fn graph_store_status(path: &Path) -> Result<Option<GraphStoreStatus>> {
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
