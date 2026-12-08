@@ -11,7 +11,7 @@
   its week reports no per-model week, so nothing was stored for it, and the
   due swap took its per-model weeks as unknown.
 - The kept reading counts only when the rotator made it, it has figures,
-  and it is the reading the decision used or a newer one. The existing
+  and it was taken no earlier than the reading the decision used. The existing
   bounds apply unchanged: the reading is at most five hours old and later
   than the candidate's last departure or damping, and a stored per-model
   week or model-limit record at or above `--week-at` still rejects the

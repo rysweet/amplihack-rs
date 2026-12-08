@@ -52,8 +52,13 @@ fn last_good(f: &Fleet, age: i64) {
 /// `age` seconds ago, as a watch cycle keeps it (`Stored::keep_cycle`):
 /// session 0% and week 0%, with no per-model week.
 fn keep_aa(ctx: &mut Ctx, age: i64) {
+    keep_aa_as(ctx, age, rd(0.0, 0.0, None));
+}
+
+/// The watch keeps `kept` as its reading of `aa`, taken `age` seconds ago.
+fn keep_aa_as(ctx: &mut Ctx, age: i64, kept: Probed) {
     let snap = snapshot(ctx, &State::new(ctx.store.root()).unwrap()).unwrap();
-    let probes = (unread(), vec![(name("aa"), rd(0.0, 0.0, None))]);
+    let probes = (unread(), vec![(name("aa"), kept)]);
     ctx.stored.keep_cycle(&snap, Some(&probes), clock() - age);
 }
 
@@ -71,6 +76,23 @@ fn cycle(f: &Fleet, s: Settings, live: Probed, age: i64) -> CycleOutcome {
         &|ctx| {
             ctx.reread = Some(reread_429);
             keep_aa(ctx, age);
+        },
+    )
+}
+
+/// One watch cycle like [`cycle`], with `kept` as the watch's kept reading
+/// of `aa`, `kept_age` seconds old.
+fn cycle_kept(f: &Fleet, s: Settings, kept: Probed, kept_age: i64) -> CycleOutcome {
+    run_tuned(
+        f,
+        s,
+        rd(94.0, 75.0, None),
+        &[("aa", unread())],
+        &[("aa", ProbeLabel::Http429)],
+        Mode::Watch,
+        &|ctx| {
+            ctx.reread = Some(reread_429);
+            keep_aa_as(ctx, kept_age, kept.clone());
         },
     )
 }
@@ -182,4 +204,35 @@ fn gate(f: &Fleet, age: i64) -> Measurement {
         |live, probes, extra, at| decide_with(&ctx, &snap, live, probes, at, extra),
     )
     .unwrap()
+}
+
+/// A kept reading from the status line, not one the rotator made, shows
+/// nothing about per-model weeks: the spend-blocked live login stays.
+#[test]
+fn a_passive_kept_reading_does_not_stand_for_the_candidate() {
+    for (label, s) in BOTH {
+        let f = fleet(&["aa"], &[]);
+        block_live(&f);
+        last_good(&f, RECENT);
+        let kept = rd(0.0, 0.0, Some(clock() - RECENT));
+        let out = cycle_kept(&f, s(), kept, RECENT);
+        let log = f.log();
+        assert_ne!(out, CycleOutcome::Swapped, "{label}: {log}");
+        assert!(f.live_is("work"), "{label}: {log}");
+    }
+}
+
+/// A kept reading older than the reading the decision used does not stand
+/// for the candidate: the spend-blocked live login stays.
+#[test]
+fn a_kept_reading_older_than_the_used_one_does_not_stand_for_the_candidate() {
+    for (label, s) in BOTH {
+        let f = fleet(&["aa"], &[]);
+        block_live(&f);
+        last_good(&f, RECENT);
+        let out = cycle_kept(&f, s(), rd(0.0, 0.0, None), RECENT + 180);
+        let log = f.log();
+        assert_ne!(out, CycleOutcome::Swapped, "{label}: {log}");
+        assert!(f.live_is("work"), "{label}: {log}");
+    }
 }

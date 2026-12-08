@@ -43,9 +43,12 @@ impl ModelWeeks {
 /// reading the watch kept of the target (`Ctx::stored`) is one the rotator
 /// made, with figures and no per-model week, taken no later than `now` and
 /// no earlier than `used_at`, the time of the reading the decision used
-/// ([`super::taken_at`]). So it is that reading or a newer one. A login at 0% of
-/// its week reports no per-model week, and nothing is stored for it, so
-/// without this rule its recent reading never stood for it. `full` is
+/// ([`super::taken_at`]). When a newer reading of the target is held, no
+/// last good reading is substituted for it (issue #3105), so in practice
+/// the kept reading qualifies only when it is the reading the decision
+/// used. A login at 0% of its week reports no per-model week, and nothing
+/// is stored for it, so without this rule its recent reading never stood
+/// for it. `full` is
 /// unchanged: a stored per-model week or a model-limit record at or above
 /// `--week-at` still rejects the target. The one-shot `rotate` keeps no
 /// reading.

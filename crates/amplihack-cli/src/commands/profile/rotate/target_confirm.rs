@@ -85,7 +85,8 @@ pub struct Facts {
     /// Issue #3707: so is the absence of one, when a reading the rotator made
     /// of the target reported no per-model week. Issue #3724: for a target
     /// whose read in this cycle failed, that reading may be the watch's kept
-    /// one, when it is the reading the decision used or a newer one. Without either, a used-up
+    /// one, when it was taken no earlier than the reading the decision used.
+    /// Without either, a used-up
     /// model week may be unseen, so the target cannot use the due-swap
     /// recovery exception either.
     pub model_known: bool,
