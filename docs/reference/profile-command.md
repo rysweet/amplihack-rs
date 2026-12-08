@@ -1438,10 +1438,54 @@ confirmation has not read is made unknown there and is not swapped to.
 Each login is therefore read for its figures at most once per `--interval`,
 however many events arrive, as well as once when a window it reported resets
 and once before it becomes the target. The live login is read in every cycle.
-A cycle after an interval wake reads every login, so a quiet rotator still
-reads each login once per `--interval`. The kept readings are held in the
-rotator's memory only: a rotator that starts reads every login in its first
-cycle, and the one-shot `rotate` and `--dry-run` read every login.
+A cycle after an interval wake reads every login but a spent one (below), so
+a quiet rotator still reads each other login once per `--interval`. The kept
+readings are held in the rotator's memory only: a rotator that starts reads
+every login in its first cycle, and the one-shot `rotate` and `--dry-run`
+read every login.
+
+A login whose week is spent is not read again before the week resets, in any
+cycle of a `watch`. The cycle takes the login's figures from the last reading
+the rotator took of it, with no `--interval` age limit, while all of these
+hold at the cycle's clock:
+
+- the reading has a spending window whose stated reset is still to come. A
+  spending window is the all-models week at 100% or above
+  `--target-week-max`, or a per-model week at 100% for a model not named in
+  `--overflow-ignores-model-week`;
+- every session and all-models window the reading reports has a stated reset
+  still to come;
+- the reading is dated no later than the cycle's clock;
+- the login is logged in to the account the reading was taken under, and any
+  per-model weeks in the reading were read under that account.
+
+A week at exactly `--target-week-max` is not spent. The
+[target rule](#rotate-target-choice) can still choose such a login, so it is
+read. A login above the ceiling or at 100% cannot be chosen, so no read of it
+can change the decision before a window resets. As with any kept reading,
+the [confirmation](#rotate-confirmation) reads the login again before a swap
+to it.
+
+The reset ends the skip; no timer, retry or setting does. The first cycle
+whose clock has reached the reset of the reading's session or all-models
+window, or the reset of the last of its spending windows, reads the login
+once, and that reading replaces the kept one. A per-model week's reset ends
+the skip only when no other spending window is left. An idle login
+reports only its weeks, so it is read again when its spending week resets.
+A login whose session window was open when it was read is read again when
+that session resets. If its week is still spent, the new reading stands in
+the same way until the next reset. A week that resets earlier than it
+stated, or a plan change, is seen at the stated reset or after the rotator
+restarts.
+
+The live login is read in every cycle, spent or not. A credit login (an
+[overflow](#rotate-overflow) profile) is read in every cycle, because it can
+be chosen whatever its plan week shows. A login with no kept reading is read,
+and so is a login whose spending window has no stated reset. `amplihack
+profile usage`, the one-shot `rotate` and `--dry-run` read every login on
+request. A cycle that took a spent login's figures from its kept reading
+writes the `wake: read` line above, and the login's entry on its `cycle` line
+carries `cached=<n>s`, the age of the kept reading.
 
 Kept readings and [last good readings](#last-good-reading) are separate. The
 rotator keeps only readings its own probes took, never a last good reading
@@ -1452,6 +1496,11 @@ never replaces it with a last good reading. Like a
 is written to the [usage history](#usage-history) under the time of the cycle
 that took it. A later last good reading drawn from that point has the figures
 the login last showed, and its age may be understated by up to 300 seconds.
+An older kept reading lists the login as unknown in the cycle's history
+entry. A spent login's kept reading is usually older than that, so while it
+is skipped the rotator's entries list it as unknown, and the
+[capacity line](#capacity-line) of `rotate status` reports those cycles as
+leaving it out and takes its runway from an entry that read every login.
 
 The rotator wakes on a block whoever records it, whatever `reason` the block
 carries. Today the writers of a block are the rotator itself, the API-key
@@ -3462,7 +3511,7 @@ Who writes it:
 | Writer | When |
 |--------|------|
 | `profile usage` | After the probes, when no profile names were given and `--raw` was not given. With or without `--json` and `--summary-json`. |
-| The [rotator](#rotate-cycle) | After every cycle that measured usage, once its state lock is released. It records the profiles it measured, and lists as unknown the plan logins it did not probe: those skipped as busy (a session running, leased, hosting or parked) and those whose login has no usable trusted account evidence (`no account`). The entry therefore says how many it did not read. Such an entry is not used as the start of the [rate](#rate-and-runway), and `rotate status` does not take a runway from it (see [Capacity line](#capacity-line)). The [live login](#rotate-live-profile) is recorded under its profile, and a login in `~/.claude` that belongs to no profile is not recorded. A cycle that measured nothing writes nothing. |
+| The [rotator](#rotate-cycle) | After every cycle that measured usage, once its state lock is released. It records the profiles it measured, and lists as unknown the plan logins it did not probe: those skipped as busy (a session running, leased, hosting or parked) and those whose login has no usable trusted account evidence (`no account`). It also lists as unknown a login whose figures came from a [kept reading](#rotate-wake) more than 300 seconds old, as a spent login's usually are while it is not read. The entry therefore says how many it did not read. Such an entry is not used as the start of the [rate](#rate-and-runway), and `rotate status` does not take a runway from it (see [Capacity line](#capacity-line)). The [live login](#rotate-live-profile) is recorded under its profile, and a login in `~/.claude` that belongs to no profile is not recorded. A cycle that measured nothing writes nothing. |
 
 Both writers record only when all of these hold, and otherwise write nothing
 and print nothing about the history:
@@ -8296,9 +8345,12 @@ cycle's measurement began. `<n>` is whole seconds:
 - a negative age is shown as `0`, and an unknown reading time omits the
   annotation rather than guess one.
 
-It is set for the live login only, never for a candidate, and the ALERT
+On the `cycle` line it is also set for a candidate whose figures come from
+a reading the rotator kept from an earlier cycle, an event cycle's kept
+reading or a spent login's (see [Rotate wake](#rotate-wake)), with the age of
+that reading. The `swap` line's target figures never carry it, and the ALERT
 lines are not annotated: the `cycle` line of the same cycle already gives
-the live figures and their age. Because a passive live reading is the
+the figures and their age. Because a passive live reading is the
 usual case in production, most `cycle` lines for the live login will carry
 `cached=` once this step is in place. Match `cycle live=` lines by prefix
 rather than by exact text. The annotation holds fixed text and one
@@ -11640,7 +11692,7 @@ run and prints their `reread:` lines; see
 
 | Message | Meaning |
 |---------|---------|
-| `cycle live=<name\|-> <name>:s=<n>%,w=<n>% ...` | One per cycle: every measured profile, live first, then by name. Percentages are rounded down and come from the windows read. The line is written after the [live reading freshness](#freshest-live-reading) step, so the live entry shows the figures the cycle decided on, and carries `,cached=<n>s` (whole seconds) when those figures were read before this cycle's measurement began, for example `work:s=5%,w=95%,cached=612s`. Candidate entries show their figures as measured when the probe succeeds. An exhausted profile (`session_exhausted` or `weekly_exhausted`) shows the figures read, with the window that ran out never below `100%`, for example `team:s=100%,w=55%` or `team:s=30%,w=100%`; see [Exhausted figures](#rotate-exhausted-figures). `w=?` means no weekly window was read. A profile whose probe did not read it shows `<name>:unknown, <label>` when the cause is one of the [labelled kinds](#rotate-unknown-readings) (`HTTP 429`, `transport`, `timeout`, `still running`, `probe error`; a login whose identity could not be read is not probed, so it is not on this line and is counted in the [no-target line](#rotate-no-target)), and `<name>:failed` for every other cause, never a percentage: its usage is unknown, and it is probed again on the next cycle. For a labelled failure, a last good reading up to 300 seconds old adds its figures and age, for example `login-al:unknown, HTTP 429, last s=78%,w=92%,cached=41s`. A profile whose read had not finished when the cycle stopped waiting shows `<name>:unknown, still running`; its result is used by the next cycle. `spend_limit`, `not_logged_in` and `unparsed` without a failure label also show `<name>:failed`. A measured profile that the [target rule](#rotate-target-choice) leaves out carries its reason after its figures: `above ceiling <n>%` when its week is above `--target-week-max`, or `blocked until <YYYY-MM-DDTHH:MMZ> (<kind>)` while it has a recorded block, where `<kind>` is the block's fixed label (`spend limit`, `session limit`, `week limit`, `credit limit`, `API key exhausted`, `API key revoked`, `API key rate limited`, or `a recorded limit` for any other recorded kind), for example `y:s=10%,w=40% blocked until 2026-11-26T00:00Z (week limit)`. A profile with [no session limit](#no-session-limit) shows `s=0%`. A skipped profile is not listed. A live profile in the auto-switch `exclude` list shows `<name>:excluded (not probed)`; see [Rotate excluded live profile](#rotate-excluded-live-profile). A login no profile owns is shown as `-`. An API-key profile is never probed. A marked one shows as `<name>:per-token`, live or not. An unmarked one is listed, as `<name>:per-token`, only while it is live; otherwise it is not listed. |
+| `cycle live=<name\|-> <name>:s=<n>%,w=<n>% ...` | One per cycle: every measured profile, live first, then by name. Percentages are rounded down and come from the windows read. The line is written after the [live reading freshness](#freshest-live-reading) step, so the live entry shows the figures the cycle decided on, and carries `,cached=<n>s` (whole seconds) when those figures were read before this cycle's measurement began, for example `work:s=5%,w=95%,cached=612s`. Candidate entries show their figures as measured when the probe succeeds. A candidate whose figures come from a reading the rotator kept from an earlier cycle (an event cycle's kept reading, or a spent login's; see [Rotate wake](#rotate-wake)) carries `,cached=<n>s`, the age of that reading, for example `alder:s=0%,w=99%,cached=3600s above ceiling 95%`. An exhausted profile (`session_exhausted` or `weekly_exhausted`) shows the figures read, with the window that ran out never below `100%`, for example `team:s=100%,w=55%` or `team:s=30%,w=100%`; see [Exhausted figures](#rotate-exhausted-figures). `w=?` means no weekly window was read. A profile whose probe did not read it shows `<name>:unknown, <label>` when the cause is one of the [labelled kinds](#rotate-unknown-readings) (`HTTP 429`, `transport`, `timeout`, `still running`, `probe error`; a login whose identity could not be read is not probed, so it is not on this line and is counted in the [no-target line](#rotate-no-target)), and `<name>:failed` for every other cause, never a percentage: its usage is unknown, and it is probed again on the next cycle. For a labelled failure, a last good reading up to 300 seconds old adds its figures and age, for example `login-al:unknown, HTTP 429, last s=78%,w=92%,cached=41s`. A profile whose read had not finished when the cycle stopped waiting shows `<name>:unknown, still running`; its result is used by the next cycle. `spend_limit`, `not_logged_in` and `unparsed` without a failure label also show `<name>:failed`. A measured profile that the [target rule](#rotate-target-choice) leaves out carries its reason after its figures: `above ceiling <n>%` when its week is above `--target-week-max`, or `blocked until <YYYY-MM-DDTHH:MMZ> (<kind>)` while it has a recorded block, where `<kind>` is the block's fixed label (`spend limit`, `session limit`, `week limit`, `credit limit`, `API key exhausted`, `API key revoked`, `API key rate limited`, or `a recorded limit` for any other recorded kind), for example `y:s=10%,w=40% blocked until 2026-11-26T00:00Z (week limit)`. A profile with [no session limit](#no-session-limit) shows `s=0%`. A skipped profile is not listed. A live profile in the auto-switch `exclude` list shows `<name>:excluded (not probed)`; see [Rotate excluded live profile](#rotate-excluded-live-profile). A login no profile owns is shown as `-`. An API-key profile is never probed. A marked one shows as `<name>:per-token`, live or not. An unmarked one is listed, as `<name>:per-token`, only while it is live; otherwise it is not listed. |
 | `swap <from>-><to> live s=<n>% w=<n>% target s=<n>% w=<n>% reason=threshold\|projected\|upgrade\|failed-probe\|plan-room\|overflow-in\|overflow-out` | A completed swap. The readings are formatted as in the `cycle` line, with a space in place of the comma, so an exhausted target can show `target s=100% w=55%`. The live figures carry ` cached=<n>s` under the same rule as the `cycle` line, for example `live s=5% w=95% cached=612s`; the target figures never do. For an adopted login, `<from>` is the new profile's name. A failed live probe shows `live failed`, one still running shows `live unknown, still running`, and an excluded live profile shows `live excluded (not probed)`. `reason=failed-probe` is a swap made after three consecutive failed live probes; see [Failed live probes](#rotate-failed-live-probes). `reason=projected` is a swap made because the live login's [projected session use](#projected-swap) reached `--session-at`, or because its last known reading was near `--session-at` when the live read failed or was stale and the stale reading would not itself have needed a swap (see [Failed or stale reading near the threshold](#failed-or-stale-reading-near-the-threshold)); the `live` figures are those the cycle decided on, as described in [Freshest live reading](#freshest-live-reading). A cycle that decides on a held reading at or above `--session-at` needs a swap on the reading itself, so it is labelled `reason=threshold`, not `reason=projected`. `reason=threshold` means the target is below both `--session-at` and `--week-at`; `reason=plan-room` is a [plan-room swap](#rotate-plan-room-swap), onto a target that has room but is at or above one of them. A `swap` line reports an ` unconfirmed (<label or limit>, reading <n>s old)` suffix when a due swap was made on a recent reading without a fresh one, where `<n>` is that reading's age in seconds; see [Rotate confirmation](#rotate-confirmation). `overflow-in` and `overflow-out` are swaps onto and off an [overflow](#rotate-overflow) profile. A swap onto a plan login at or above `--session-at`, off a live plan login with an active block or with `reason=overflow-out`, ends with `; no credit login was usable; plan target at or above --session-at` when no credit login was eligible and unblocked. When one was, and an overflow rule such as `--overflow-wait` kept the rotator off it, the line ends with `; credit move deferred by overflow policy; plan target at or above --session-at`. Either ending is followed by `; credit logins unavailable (session running): <profiles>` when a session runs on a credit login. A swap onto a plan login taken ahead of overflow under `--overflow-ignores-model-week` ends with `; taken ahead of overflow: its session and all-models week have room, its <model> week is at or above --week-at, so <model> sessions there will meet their limit` (issue #3689). |
 | `per-token <name>: no measured plan login below 100%, 0 not measured; <gate>; marked overflow tier <N>; <check>` | Written before the `swap` line of every move onto a per-token profile, credit or API key, by the rotator or by auto-switch. Auto-switch writes it before it swaps a session's login or starts a launch or a rerun on the profile, also prints it on stderr, and ends the line with `; auto-switch from <profile>`; the rotate log is created if no rotator has run. `<gate>` is `earliest reset <time> beyond overflow_wait`, with `--overflow-unknown-reset 1` `reset unknown`, or `leaving the API key, credits cost less` for a move off the API key, which passes no gate. `<N>` is the profile's [tier](#overflow-tiers), `10` for an API-key profile. `0 not measured` gives the count of plan logins the decision counted as not measured; when there are any, it reads `<N> not measured (<names>)` (issue #3689). `<check>` is `login check passed (<detail>)` for an API-key profile, with `<detail>` from [API-key login check](#api-key-login-check), or `probe ok, no spend limit` for a credit profile the rotator probed. Auto-switch runs no probe, so for a credit profile `<check>` is `no spend block`. When the rotator [counted a plan login full](#a-rejected-plan-login-counted-full) from a stored reading, its line ends with `; counted full from a stored reading: <names>`, and so do its `API key not used` and `overflow marked but held` ALERTs. When the rotator moved onto credits past eligible plan logins at or above `--session-at` ([Plan logins near their session limit](#plan-logins-near-their-session-limit)), its line reads `no measured plan login below --session-at (<names> at or above it)` in place of `no measured plan login below 100%`. The line never holds a key value. |
 | `key_check_refused <name>: <reason>` | The [API-key login check](#api-key-login-check) failed for the target `<name>`; no swap was made. |
@@ -11719,7 +11771,7 @@ run and prints their `reread:` lines; see
 | `skip: the external rotator is running` / `skip: <error>` | `watch` only: the cycle failed with that error and the rotator carries on. |
 | `skip: prototype ledger ignored (<reason>)` | See [Rotate live profile](#rotate-live-profile). Written only when the reason changes. |
 | `wake: ledger changed` / `wake: reset due` / `wake: interval` | `watch` only: why the wait after the last cycle ended, written before the next cycle; see [Rotate wake](#rotate-wake). `wake: interval` is written only when the previous wake had another reason. |
-| `wake: read <r> of <t> logins, the others from their last reading` | `watch` only: a cycle after a limit event or a reset read `<r>` of the `<t>` logins it decides on and took the others' figures from their last reading; written after the `cycle` line. See [Rotate wake](#rotate-wake). |
+| `wake: read <r> of <t> logins, the others from their last reading` | `watch` only: a cycle read `<r>` of the `<t>` logins it decides on and took the others' figures from their last reading, after a limit event or a reset, or for a login whose week is spent until a stated reset; written after the `cycle` line. See [Rotate wake](#rotate-wake). |
 | `wake: watch rebuilt` / `wake: unavailable (<cause>), using --interval` / `wake: lost (<cause>), using --interval` | `watch` only: the ledger watch was lost and rebuilt, could not be made, or stopped working. `<cause>` is fixed text; see [Rotate wake](#rotate-wake). Each is written at most once per process, and none ends the rotator. |
 | `stop: signal received; cycle abandoned` | `watch` stopped during measurement or before the swap; nothing was moved. |
 | `idle: auto-switch is off` | `watch` with auto-switch turned off; written once per change. |
@@ -12086,8 +12138,11 @@ profiles only` or `profile usage: all logins`. An entry written before the
 writer was recorded names none. When the entry lists logins its writer could
 not read, `, M unknown` follows the usable count; they are in no figure. A
 rotator entry lists there the logins it skipped as busy, those with no
-usable trusted identity and those whose probe failed, so `M` says how many
-logins the line leaves out.
+usable trusted identity, those whose probe failed and those whose figures
+came from a [kept reading](#rotate-wake) more than 300 seconds old, so `M`
+says how many logins the line leaves out. A login whose week is spent is
+usually among the last while the rotator does not read it, so a fleet with
+a spent login takes its runway from an entry that read every login.
 When a profile in that entry has a weight other than `1.0`, the line adds
 `   [weighted: X' of T]` after `(P%)`, as in the summary.
 
