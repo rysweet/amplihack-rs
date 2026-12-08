@@ -7,6 +7,11 @@
 //! before that change keeps the space it lost then. An export of the database
 //! and an import into a fresh file give that space back. Compaction runs only
 //! when the operator asks for it.
+//!
+//! Compaction opens the store with the engine's default buffer pool, not the
+//! smaller pool of `learning_graph_db_config`. The export and the import need
+//! memory that grows with the store. On a machine with 72 cores and a pool of
+//! 1 GiB, the import of a store holding 210 MB failed.
 
 use super::backend::graph_db::{
     GraphDbConnection, GraphDbDatabase, GraphDbSystemConfig, resolve_memory_graph_db_path,

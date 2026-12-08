@@ -17,8 +17,13 @@
 
 #### Changed
 
-- The memory graph store opens with a buffer pool of 1 GiB. The engine's
-  default pool is 80% of the machine's memory, and its cost grows with that
-  memory: on a machine with 256 GB, a session stop took about 0.66 s, and now
-  takes about 0.18 s.
+- A session stop and `amplihack memory status` open the memory graph store
+  with a buffer pool of 1 GiB. The engine's default pool is 80% of the
+  machine's memory, and its cost grows with that memory: on a machine with
+  247 GB, a session stop took about 0.66 s, and now takes about 0.18 s. A
+  store larger than the pool still works for both. The read of memories at
+  session start, `memory tree`, `memory clean` and `memory compact` keep the
+  engine's default pool, because they can need more memory on a large store.
+  `AMPLIHACK_GRAPH_DB_BUFFER_POOL_BYTES` sets the size in bytes, and 0 keeps
+  the engine's default.
   ([#3720](https://github.com/rysweet/amplihack-rs/issues/3720))

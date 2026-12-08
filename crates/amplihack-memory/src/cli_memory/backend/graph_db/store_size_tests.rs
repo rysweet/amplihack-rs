@@ -5,6 +5,7 @@
 //! overrides into their own folder.
 
 use super::GraphDbHandle;
+use super::handle::GRAPH_DB_BUFFER_POOL_ENV;
 use super::queries::delete_graph_session_with_conn;
 use super::seed::{SeedLearning, seed_graph_learnings};
 use crate::cli_memory::learning::{SessionLearning, store_session_learnings};
@@ -15,15 +16,17 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const GRAPH_VARS: [&str; 4] = [
+const GRAPH_VARS: [&str; 5] = [
     "HOME",
     "AMPLIHACK_GRAPH_DB_PATH",
     "AMPLIHACK_KUZU_DB_PATH",
     "AMPLIHACK_MEMORY_BACKEND",
+    GRAPH_DB_BUFFER_POOL_ENV,
 ];
 
 /// `HOME` and the graph override in a temporary folder, the old alias
-/// override removed and the graph-db backend chosen, all restored on drop.
+/// override and the buffer pool setting removed and the graph-db backend
+/// chosen, all restored on drop.
 pub(super) struct GraphEnv {
     pub(super) store: PathBuf,
     previous: Vec<(&'static str, Option<OsString>)>,
@@ -45,6 +48,7 @@ impl GraphEnv {
             std::env::set_var("HOME", dir.path());
             std::env::set_var("AMPLIHACK_GRAPH_DB_PATH", &store);
             std::env::remove_var("AMPLIHACK_KUZU_DB_PATH");
+            std::env::remove_var(GRAPH_DB_BUFFER_POOL_ENV);
             std::env::set_var("AMPLIHACK_MEMORY_BACKEND", "graph-db");
         }
         Self {

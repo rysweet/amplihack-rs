@@ -131,7 +131,7 @@ pub fn store_session_learnings(
     }
 
     let choice = resolve_runtime_memory_backend_choice()?;
-    let backend = backend::open_runtime_backend(choice)?;
+    let backend = backend::open_learning_backend(choice)?;
     Ok(records
         .iter()
         .map(|record| match record {
@@ -160,5 +160,5 @@ pub(super) fn store_learning_with_backend(
     choice: BackendChoice,
     record: &SessionLearningRecord,
 ) -> Result<Option<String>> {
-    backend::open_runtime_backend(choice)?.store_session_learning(record)
+    backend::open_learning_backend(choice)?.store_session_learning(record)
 }

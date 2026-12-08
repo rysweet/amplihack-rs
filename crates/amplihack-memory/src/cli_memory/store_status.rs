@@ -6,7 +6,7 @@
 //! records from growth in the files.
 
 use super::backend::graph_db::{
-    GraphDbConnection, GraphDbDatabase, GraphDbSystemConfig, graph_i64, graph_rows,
+    GraphDbConnection, GraphDbDatabase, graph_i64, graph_rows, learning_graph_db_config,
     resolve_memory_graph_db_path,
 };
 use anyhow::{Context, Result, bail};
@@ -117,13 +117,14 @@ pub fn graph_store_status(path: &Path) -> Result<Option<GraphStoreStatus>> {
         bail!("{} is not a single-file memory graph store", path.display());
     }
 
-    let db = GraphDbDatabase::new(path, GraphDbSystemConfig::default().read_only(true))
-        .with_context(|| {
+    let db = GraphDbDatabase::new(path, learning_graph_db_config()?.read_only(true)).with_context(
+        || {
             format!(
                 "cannot open the memory graph store {} read-only",
                 path.display()
             )
-        })?;
+        },
+    )?;
     let (records, relationships) = {
         let conn =
             GraphDbConnection::new(&db).context("cannot connect to the memory graph store")?;

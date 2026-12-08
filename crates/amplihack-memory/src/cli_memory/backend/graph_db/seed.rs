@@ -33,18 +33,7 @@ pub fn seed_graph_learnings(
     handle.with_initialized_conn(init_graph_backend_schema, |conn| {
         let mut ids = Vec::new();
         for learning in learnings {
-            let record = SessionLearningRecord {
-                session_id: learning.session_id.to_string(),
-                agent_id: learning.agent_id.to_string(),
-                content: learning.content.to_string(),
-                title: learning.content.chars().take(50).collect(),
-                importance: 6,
-                metadata: serde_json::json!({
-                    "new_memory_type": "semantic",
-                    "tags": ["learning", "session_end"],
-                    "task": learning.task,
-                }),
-            };
+            let record = seed_record(learning);
             ids.push(store_learning_graph_with_conn(conn, &record, |_| Ok(()))?);
             if checkpoint_each {
                 conn.query("CHECKPOINT")?;
@@ -52,4 +41,21 @@ pub fn seed_graph_learnings(
         }
         Ok(ids)
     })
+}
+
+/// The record the session-stop hook would build for `learning`, with its
+/// task uncut.
+pub(super) fn seed_record(learning: &SeedLearning<'_>) -> SessionLearningRecord {
+    SessionLearningRecord {
+        session_id: learning.session_id.to_string(),
+        agent_id: learning.agent_id.to_string(),
+        content: learning.content.to_string(),
+        title: learning.content.chars().take(50).collect(),
+        importance: 6,
+        metadata: serde_json::json!({
+            "new_memory_type": "semantic",
+            "tags": ["learning", "session_end"],
+            "task": learning.task,
+        }),
+    }
 }

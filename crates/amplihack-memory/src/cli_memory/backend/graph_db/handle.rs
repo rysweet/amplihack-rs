@@ -17,9 +17,12 @@ pub(crate) struct GraphDbHandle {
 }
 
 impl GraphDbHandle {
-    pub(crate) fn open_memory_db() -> Result<Self> {
+    /// Open the memory graph store with the engine settings `config`.
+    pub(crate) fn open_memory_db(config: GraphDbSystemConfig) -> Result<Self> {
         let path = resolve_memory_graph_db_path()?;
-        Self::open_at_path(&path)
+        Ok(Self {
+            db: open_graph_db_with(&path, config)?,
+        })
     }
 
     pub(crate) fn open_at_path(path: &Path) -> Result<Self> {
@@ -62,8 +65,19 @@ pub(crate) struct GraphDbBackend {
 }
 
 impl GraphDbBackend {
+    /// Open the memory graph store with the engine's default buffer pool.
     pub(crate) fn open() -> Result<Self> {
-        let handle = GraphDbHandle::open_memory_db()?;
+        Self::open_with(GraphDbSystemConfig::default())
+    }
+
+    /// Open the memory graph store to store a session stop's learnings, with
+    /// the buffer pool of `learning_graph_db_config`.
+    pub(crate) fn open_for_learnings() -> Result<Self> {
+        Self::open_with(learning_graph_db_config()?)
+    }
+
+    fn open_with(config: GraphDbSystemConfig) -> Result<Self> {
+        let handle = GraphDbHandle::open_memory_db(config)?;
         let backend = Self {
             handle,
             free_pages_merged: Cell::new(false),
@@ -166,19 +180,52 @@ impl MemoryRuntimeBackend for GraphDbBackend {
     }
 }
 
-/// The engine's buffer pool for an open of the memory graph store, in bytes.
+/// Sets the engine's buffer pool, in bytes, when a session stop or
+/// `memory status` opens the memory graph store.
+pub(crate) const GRAPH_DB_BUFFER_POOL_ENV: &str = "AMPLIHACK_GRAPH_DB_BUFFER_POOL_BYTES";
+
+/// The memory graph store's buffer pool when `GRAPH_DB_BUFFER_POOL_ENV` is
+/// not set.
 ///
 /// The engine's default pool is 80% of the machine's memory. At each open it
 /// allocates a queue with one entry per 4 KiB of the pool, and it scans that
 /// queue at each checkpoint and when a write transaction rolls back. On a
-/// machine with 256 GB of memory, that took about 0.5 s of each session stop
+/// machine with 247 GB of memory, that took about 0.5 s of each session stop
 /// (#3720). The store is far smaller than this pool; a page that does not fit
 /// is read from the file again when it is needed.
-const GRAPH_DB_BUFFER_POOL_BYTES: u64 = 1 << 30;
+const DEFAULT_GRAPH_DB_BUFFER_POOL_BYTES: u64 = 1 << 30;
+
+/// The engine settings for the opens of the memory graph store by a session
+/// stop and by `memory status`: the engine's defaults, with the buffer pool
+/// from `AMPLIHACK_GRAPH_DB_BUFFER_POOL_BYTES`, or 1 GiB when it is not set.
+/// A value of 0 keeps the engine's default pool.
+///
+/// These opens read only short values and counts, so the memory they need
+/// does not grow with the long texts a store holds: stops and status reads
+/// succeeded with a pool of 64 MiB on a store of 235 MB. Every other open
+/// keeps the engine's default pool. The read of memories at session start,
+/// `memory tree` and `memory clean` read whole memory nodes, and stores
+/// written before the task was cut hold it in full; the read at session
+/// start failed with that pool on that store. The export and import of
+/// `memory compact` need memory that grows with the store.
+pub(crate) fn learning_graph_db_config() -> Result<GraphDbSystemConfig> {
+    let bytes = match std::env::var(GRAPH_DB_BUFFER_POOL_ENV) {
+        Ok(value) if !value.trim().is_empty() => {
+            value.trim().parse::<u64>().with_context(|| {
+                format!("{GRAPH_DB_BUFFER_POOL_ENV} must be a number of bytes, not {value:?}")
+            })?
+        }
+        _ => DEFAULT_GRAPH_DB_BUFFER_POOL_BYTES,
+    };
+    Ok(GraphDbSystemConfig::default().buffer_pool_size(bytes))
+}
 
 pub(crate) fn open_graph_db_at_path(path: &Path) -> Result<GraphDbDatabase> {
+    open_graph_db_with(path, GraphDbSystemConfig::default())
+}
+
+fn open_graph_db_with(path: &Path, config: GraphDbSystemConfig) -> Result<GraphDbDatabase> {
     ensure_parent_dir(path)?;
-    let config = GraphDbSystemConfig::default().buffer_pool_size(GRAPH_DB_BUFFER_POOL_BYTES);
     Ok(GraphDbDatabase::new(path, config)?)
 }
 

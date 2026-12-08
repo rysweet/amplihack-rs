@@ -6,11 +6,17 @@
 //! environment, as the session-stop hook reaches it.
 
 use super::GraphDbHandle;
+use super::handle::GRAPH_DB_BUFFER_POOL_ENV;
+use super::learning::store_learning_graph_with_conn;
 use super::queries::query_graph_memories_for_session;
-use super::seed::{SeedLearning, seed_graph_learnings};
+use super::schema::init_graph_backend_schema;
+use super::seed::{SeedLearning, seed_graph_learnings, seed_record};
 use super::store_size_tests::{GraphEnv, records, store_bytes};
+use crate::cli_memory::backend::open_runtime_backend;
 use crate::cli_memory::compact::compact_graph_store;
 use crate::cli_memory::learning::{LEARNING_TEXT_CHARS, SessionLearning, store_session_learnings};
+use crate::cli_memory::store_status::graph_store_status;
+use crate::cli_memory::types::BackendChoice;
 use anyhow::{Context, Result};
 use std::collections::HashSet;
 use std::fs;
@@ -171,5 +177,116 @@ fn many_stops_on_a_store_with_many_records_store_each_learning_within_a_bound() 
         fresh_bytes(&env.store)? + FIXED_ALLOWANCE_BYTES + STOPS as u64 * PER_STOP_ALLOWANCE_BYTES;
     assert!(main_bytes <= bound, "main file {main_bytes} > {bound}");
     assert!(total_bytes <= bound, "store {total_bytes} > {bound}");
+    Ok(())
+}
+
+/// A buffer pool far below the 1 GiB default, set through the variable the
+/// code reads. With the engine's 72 threads on the machine that measured
+/// it, opens and queries failed below 32 MiB whatever the store's size, so
+/// the test uses twice that.
+const SMALL_POOL_BYTES: u64 = 64 << 20;
+
+/// Records seeded for the small pool, each with a task of `LONG_TASK_BYTES`,
+/// as stores written before the task was cut can hold. Together they hold
+/// about 235 MB, more than three times the pool.
+const LONG_TASK_RECORDS: usize = 900;
+const LONG_TASK_BYTES: usize = 250_000;
+
+/// Seed `LONG_TASK_RECORDS` learnings in one transaction, which takes less
+/// time than one transaction for each and leaves the store with no free
+/// space, so that its size is what its records need.
+fn seed_long_tasks(store: &Path) -> Result<()> {
+    let texts = (0..LONG_TASK_RECORDS)
+        .map(|i| {
+            let agent_id = AGENTS[i % AGENTS.len()];
+            let mut task = task_text("seed", i);
+            while task.len() < LONG_TASK_BYTES {
+                task.push_str(FILLER);
+            }
+            (
+                format!("seed-session-{i}"),
+                agent_id,
+                format!("Agent {agent_id}: {}", learning_text("seed", i)),
+                task,
+            )
+        })
+        .collect::<Vec<_>>();
+    let handle = GraphDbHandle::open_at_path(store)?;
+    handle.with_initialized_conn(init_graph_backend_schema, |conn| {
+        conn.query("BEGIN TRANSACTION")?;
+        for (session_id, agent_id, content, task) in &texts {
+            let learning = SeedLearning {
+                session_id,
+                agent_id,
+                content,
+                task,
+            };
+            store_learning_graph_with_conn(conn, &seed_record(&learning), |_| Ok(()))?;
+        }
+        conn.query("COMMIT")?;
+        Ok(())
+    })
+}
+
+/// With the buffer pool set far below the store's size, a stop and
+/// `memory status` succeed with that pool. The read of memories at session
+/// start and `memory compact` keep the engine's default pool and succeed too.
+#[test]
+fn with_a_pool_several_times_smaller_than_the_store_a_stop_status_and_compaction_succeed()
+-> Result<()> {
+    let env = GraphEnv::new();
+    seed_long_tasks(&env.store)?;
+    // SAFETY: edition 2024 requires unsafe; `GraphEnv` holds the env lock
+    // and restores the variable on drop.
+    unsafe { std::env::set_var(GRAPH_DB_BUFFER_POOL_ENV, SMALL_POOL_BYTES.to_string()) };
+
+    let before = graph_store_status(&env.store)
+        .context("status before the stop")?
+        .context("store exists")?;
+    let content = learning_text("stop", 0);
+    let task = task_text("stop", 0);
+    let learnings = AGENTS.map(|agent_id| SessionLearning {
+        agent_id,
+        content: &content,
+        task: Some(&task),
+        success: true,
+    });
+    let stored = store_session_learnings("small-pool-stop", &learnings).context("the stop")?;
+    let recalled = open_runtime_backend(BackendChoice::GraphDb)?
+        .load_prompt_context_memories("small-pool-stop")
+        .context("the read of memories at session start")?;
+    let after_stop = graph_store_status(&env.store)
+        .context("status after the stop")?
+        .context("store exists")?;
+    let report = compact_graph_store(&env.store, &env.store.with_file_name("backup"))
+        .context("compaction")?;
+    let after_compact = graph_store_status(&env.store)
+        .context("status after compaction")?
+        .context("store exists")?;
+
+    // The records need more than three times the pool.
+    assert!(
+        report.bytes_after > 3 * SMALL_POOL_BYTES,
+        "compacted store {} bytes",
+        report.bytes_after
+    );
+    for result in &stored {
+        assert!(matches!(result, Ok(Some(_))), "{result:?}");
+    }
+    assert_eq!(recalled.len(), AGENTS.len());
+    // The session node and one node per learning, each with one link.
+    assert_eq!(after_stop.records, before.records + 1 + AGENTS.len() as u64);
+    assert_eq!(
+        after_stop.relationships,
+        before.relationships + AGENTS.len() as u64
+    );
+    assert_eq!(
+        (report.records, report.relationships),
+        (after_stop.records, after_stop.relationships)
+    );
+    assert_eq!(
+        (after_compact.records, after_compact.relationships),
+        (after_stop.records, after_stop.relationships)
+    );
     Ok(())
 }
