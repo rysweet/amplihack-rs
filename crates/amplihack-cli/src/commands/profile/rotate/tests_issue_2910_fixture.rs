@@ -115,7 +115,7 @@ pub(in crate::commands::profile::rotate) fn stub(
         snap.decision_overflow(),
         snap.measured_live(),
     );
-    let kept = |n: &ProfileName| ctx.stored.kept(n);
+    let kept = |n: &ProfileName| ctx.stored.kept(n).map(|(at, p)| (at, p.windows.clone()));
     let s = &ctx.settings;
     extra.full = super::stored_full::for_cycle(root, s, &probes, &overflow, live, kept, at);
     // Issue #3568: the accepted calls, by the context's check.

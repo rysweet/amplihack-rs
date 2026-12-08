@@ -50,7 +50,7 @@
 //! and the read is only for the token refresh it may make.
 
 use super::super::decide::target_seen::{Extra, stored_full};
-use super::super::decide::{ModelAccount, Probed, Win, Windows};
+use super::super::decide::{ModelAccount, Probed, Win};
 use super::super::fresh::read_at;
 use super::super::identify::{Account, LiveId, Skip};
 use super::super::log::wake_msg;
@@ -180,10 +180,8 @@ impl Stored {
     }
 
     /// Issue #3538: the reading kept for `name`, with when it was taken.
-    pub fn kept(&self, name: &ProfileName) -> Option<(i64, Windows)> {
-        self.probes
-            .get(name)
-            .map(|(at, p)| (*at, p.windows.clone()))
+    pub fn kept(&self, name: &ProfileName) -> Option<(i64, &Probed)> {
+        self.probes.get(name).map(|(at, p)| (*at, p))
     }
 
     /// When each kept reading was taken, leaving out any dated after `now`
@@ -335,7 +333,7 @@ pub(in crate::commands::profile::rotate) fn measure_and_decide_by(
     );
     extra.live_label = live_label;
     // Issue #3538: the stored readings of the plan logins whose probe failed.
-    let kept = |n: &ProfileName| ctx.stored.kept(n);
+    let kept = |n: &ProfileName| ctx.stored.kept(n).map(|(at, p)| (at, p.windows.clone()));
     let (root, overflow) = (ctx.store.root(), snap.decision_overflow());
     extra.full = stored_full::for_cycle(
         root,

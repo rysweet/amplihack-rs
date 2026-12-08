@@ -291,9 +291,9 @@ fn the_first_cycle_at_the_reset_reads_the_login_once_and_keeps_the_new_reading()
         set("alder", fresh.clone());
         cycle(&mut c, reset, false);
         assert_eq!(reads("alder"), 2, "read once at its reset");
-        let (at, windows) = c.stored.kept(&name("alder")).expect("a stored reading");
+        let (at, kept) = c.stored.kept(&name("alder")).expect("a stored reading");
         assert_eq!(at, reset, "the new reading replaces the stored one");
-        assert_eq!(windows.week, fresh.windows.week);
+        assert_eq!(kept.windows.week, fresh.windows.week);
         assert!(!decided("alder").carried);
         assert_eq!(cached("alder"), None);
     });
