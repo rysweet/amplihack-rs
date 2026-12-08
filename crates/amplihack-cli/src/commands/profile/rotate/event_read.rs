@@ -332,6 +332,7 @@ pub(in crate::commands::profile::rotate) fn measure_and_decide_by(
         measured_at,
     );
     extra.live_label = live_label;
+    extra.live_last_good = ctx.live_last_good(snap, &probe, measured_at);
     // Issue #3538: the stored readings of the plan logins whose probe failed.
     let kept = |n: &ProfileName| ctx.stored.kept(n).map(|(at, p)| (at, p.windows.clone()));
     let (root, overflow) = (ctx.store.root(), snap.decision_overflow());

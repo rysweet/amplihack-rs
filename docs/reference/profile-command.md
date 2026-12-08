@@ -7126,7 +7126,7 @@ does not start another candidate's probe.
 | A model week is at or above `--week-at`, including equality | Reject the target and reconsider selection using the updated readings. |
 | Session or all-models limits make the target ineligible, or its standing block prevents a move | Reject the target under the existing eligibility rules and reconsider selection. |
 | Failed or unknown confirmation, on a due swap, with a recent usable target reading, the target's per-model weeks known and none at or above `--week-at` | Accept the target on that recent reading under issue #2820's recovery rule. The per-model weeks are known when a per-model week of the target's current week is in its probe or stored reading, or when a reading the rotator made of the target reported none. When the target's read in this cycle failed, a `watch` rotator's kept reading of the target counts as such a reading if it was taken no earlier than the reading the decision used. Otherwise the target is unknown and rejected. |
-| Failed or unknown confirmation, on a due swap, while the live login has a measured reading and no recorded block, with the target's reading showing more session or week use than the live login's | Reject the target and reconsider selection. When every target shows more use, stay. |
+| Failed or unknown confirmation, on a due swap, while the live login has no recorded block, with the target's reading showing more session or week use than the live login's reading, or than its last good reading when the live read also failed | Reject the target and reconsider selection. When every target shows more use, stay. |
 | Failed or unknown confirmation on a swap that is not due | Reject the target, as before. |
 | The target's measurement read is still running | Not a failed read. When that read is still in flight, the gate waits for it to end, with no timer of its own, and confirms on its result in the same cycle. When nothing is in flight for it, the gate reads the target again. Either is the target's one confirmation. |
 | Superseded or still-stale confirmation | Reject the target. |
@@ -7155,12 +7155,16 @@ status-line reading with no per-model week, such as one stored before model
 weeks were recorded, shows nothing about them. A target whose read failed,
 with no per-model week stored and no such kept reading, is unknown (issue
 #3347). The one-shot `rotate` keeps no reading, so for it such a target is
-unknown. While the live login has a measured reading and no recorded
-block, the reading the decision used for the target must show no more
-session use and no more week use than the live login's reading. A target
-with more use on either window is not taken unconfirmed, and the cycle
-stays when no other target qualifies (issue #3724). A blocked live login
-has no room to keep, so the comparison does not apply to it. A labelled measurement failure
+unknown. While the live login has no recorded block, the reading the
+decision used for the target must show no more session use and no more
+week use than the live login's reading. When the live login's own read
+also failed, its last good reading stands for it in this comparison only:
+the newer of the reading the watch holds of it and its usage-history
+point, at most five hours old. A target with more use on either window is
+not taken unconfirmed, and the cycle stays when no other target qualifies
+(issue #3724). A blocked or exhausted live login has no room to keep, and
+a live login with no reading and no last good reading gives nothing to
+compare, so the comparison does not apply to either. A labelled measurement failure
 can use its last good reading without a retry. A labelled confirming-read failure
 can use the reading selected before that read. A target's own block, an old
 reading or a superseded confirming read never qualifies.

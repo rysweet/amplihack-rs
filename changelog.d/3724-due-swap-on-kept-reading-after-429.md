@@ -22,7 +22,10 @@
   ([#3724](https://github.com/rysweet/amplihack-rs/issues/3724)).
 - While the live login can still run and every reading of the cycle
   fails, an unconfirmed swap no longer takes a candidate whose reading
-  shows more session or week use than the live login's reading. Before, a
+  shows more session or week use than the live login's reading. When the
+  live login's own read fails too, the comparison uses its last good
+  reading: the newer of the reading the watch holds of it and its
+  usage-history point, at most five hours old. Before, a
   `threshold` or `projected` swap could move to a candidate at a higher
   session and week on a reading taken before the 429 replies. When every
   candidate shows more use, the rotator stays

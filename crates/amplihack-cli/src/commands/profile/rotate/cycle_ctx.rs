@@ -1,11 +1,14 @@
 //! The state of a rotate cycle and of a watch process's retained readings.
 
 use super::super::cred_identity::{DEFAULT_READ, ReadFn};
+use super::super::decide::last_good::{LastGood, live_last_good};
+use super::super::decide::{Probed, Reading};
 use super::super::fresh::{RereadFn, live};
 use super::super::identify::Skip;
 use super::super::key_check::{self, KeyCheckFn};
 use super::super::ledger::RotateState;
 use super::super::log::Sink;
+use super::super::observe::Snap;
 use super::super::revalidate;
 use super::super::settings::Settings;
 use super::MeasureFn;
@@ -249,4 +252,32 @@ fn emit_new(out: &mut Sink, t: i64, prev: &mut Vec<String>, lines: Vec<String>) 
         out.emit(t, line);
     }
     *prev = lines;
+}
+
+impl Ctx {
+    /// Issue #3724: when the live probe `probe` measured nothing, the live
+    /// login's last good reading at `at` (the watch's held reading or its
+    /// usage-history point, `last_good::live_last_good`), which an
+    /// unconfirmed swap's target must not exceed. Only then is the usage
+    /// history read a second time in the cycle, for this one login.
+    pub(in crate::commands::profile::rotate) fn live_last_good(
+        &self,
+        snap: &Snap,
+        probe: &Probed,
+        at: i64,
+    ) -> Option<LastGood> {
+        if matches!(probe.reading, Reading::Measured { .. }) {
+            return None;
+        }
+        let live = snap.measured_live()?;
+        let held = self.live_series.held(live, at).map(|h| LastGood {
+            reading: Reading::Measured {
+                session: h.session,
+                week: h.week,
+            },
+            at: h.at,
+            observed_at: Some(h.at),
+        });
+        live_last_good(self.store.root(), live, held, at)
+    }
 }

@@ -58,6 +58,11 @@ pub struct Extra {
     /// Last good readings of the labelled candidates; `None` when the history
     /// was not read, so nothing is substituted.
     pub last_good: Option<BTreeMap<ProfileName, LastGood>>,
+    /// Issue #3724: the live login's last good reading, set only when its
+    /// probe in this cycle measured nothing (`last_good::live_last_good`).
+    /// An unconfirmed swap compares the target with it
+    /// (`fresh_reread::above_live`); the decision never uses it.
+    pub live_last_good: Option<LastGood>,
     /// The newest reading time already held for each candidate (issue
     /// #3105): its kept reading, or its history point if that is newer.
     pub newest: BTreeMap<ProfileName, i64>,

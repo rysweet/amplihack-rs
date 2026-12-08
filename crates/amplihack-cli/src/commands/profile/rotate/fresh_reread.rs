@@ -258,34 +258,6 @@ pub(in crate::commands::profile::rotate) fn recent(
     })
 }
 
-/// Issue #3724: whether the reading the decision used for the target (its
-/// last good reading `sub` standing in for a failed probe, else its probe
-/// `p`) shows more session or week use than the live login's reading
-/// `live`. An unconfirmed swap never takes such a target: the decision is
-/// made again without it, and the cycle stays when no target is lower.
-///
-/// The comparison applies only while the live login can run: it has a
-/// measured reading and no standing recorded block (`Seen::live_blocked`).
-/// A blocked or exhausted live login has no room to keep, and a live login
-/// with no reading gives nothing to compare.
-fn above_live(m: &Measurement, live: &Probed, sub: Option<&LastGood>, p: &Probed) -> bool {
-    if m.seen.live_blocked.is_some() {
-        return false;
-    }
-    let Reading::Measured {
-        session: ls,
-        week: lw,
-    } = live.reading
-    else {
-        return false;
-    };
-    match sub.map_or(&p.reading, |lg| &lg.reading) {
-        Reading::Measured { session, week } => *session > ls || *week > lw,
-        Reading::Exhausted { .. } => true,
-        Reading::Failed => false,
-    }
-}
-
 /// [`model_weeks`] for the target `to` of the gate, with
 /// [`above_live`](weeks::ModelWeeks::above_live) set from the live probe
 /// the measurement `m` kept and the reading the decision used: `sub` for a
@@ -302,7 +274,7 @@ pub(super) fn unread_weeks(
     let above = m
         .probed
         .as_ref()
-        .is_some_and(|(live, _)| above_live(m, live, sub, p));
+        .is_some_and(|(live, _)| weeks::above_live(m, live, sub, p));
     weeks::ModelWeeks {
         above_live: above,
         ..model_weeks(ctx, m, to, p, used_at, now)

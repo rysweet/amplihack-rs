@@ -291,3 +291,66 @@ fn an_unconfirmed_swap_takes_a_candidate_with_less_use_than_the_live_login() {
         assert!(f.live_is("aa"), "{label}: {log}");
     }
 }
+
+/// How long before the cycle the live login `work` was last read.
+const LIVE_AGE: i64 = 40;
+
+/// One watch cycle with no block on the live login and every reading and
+/// re-read answering 429, the live login's included, as in the 16:36Z case.
+/// The live login was last read `LIVE_AGE` seconds ago, one point below
+/// `--session-at` and at week `lw`%: the reading the watch holds of it and
+/// its usage-history point. That near-threshold figure stands in for the
+/// failed live reading (a substituted outlook), so the decision is a due
+/// `projected` swap. The only candidate `aa` was last read 32 seconds ago
+/// at session 73% and week `w`%.
+fn cycle_all_429(f: &Fleet, settings: Settings, lw: u8, w: u8) -> CycleOutcome {
+    let ls = settings.session_at - 1;
+    f.history("work", LIVE_AGE, ls, lw);
+    f.history("aa", 32, 73, w);
+    run_tuned(
+        f,
+        settings,
+        unread(),
+        &[("aa", unread())],
+        &[("aa", ProbeLabel::Http429)],
+        Mode::Watch,
+        &|ctx| {
+            ctx.reread = Some(reread_429);
+            ctx.reread_live = Some(reread_429);
+            let at = clock() - LIVE_AGE;
+            let (live_s, live_w) = (f64::from(ls), f64::from(lw));
+            ctx.live_series
+                .seed_direct(&name("work"), at, live_s, live_w, at);
+            keep_aa_as(ctx, 32, rd(73.0, f64::from(w), None));
+        },
+    )
+}
+
+/// Every reading answers 429, the live login's included. The live login's
+/// last good reading shows week 3%; the only candidate's shows week 8%.
+/// An unconfirmed swap may not take a candidate with more use than the
+/// live login's last good reading: the cycle stays.
+#[test]
+fn every_read_429_does_not_take_a_candidate_with_more_use_than_the_live_logins_last_reading() {
+    for (label, s) in BOTH {
+        let f = fleet(&["aa"], &[]);
+        let out = cycle_all_429(&f, s(), 3, 8);
+        let log = f.log();
+        assert_ne!(out, CycleOutcome::Swapped, "{label}: {log}");
+        assert!(f.live_is("work"), "{label}: {log}");
+    }
+}
+
+/// The same, with the live login's last good reading at week 10%: the
+/// candidate shows less use on both windows, so the due swap goes ahead
+/// unconfirmed.
+#[test]
+fn every_read_429_takes_a_candidate_with_less_use_than_the_live_logins_last_reading() {
+    for (label, s) in BOTH {
+        let f = fleet(&["aa"], &[]);
+        let out = cycle_all_429(&f, s(), 10, 8);
+        let log = f.log();
+        assert_eq!(out, CycleOutcome::Swapped, "{label}: {log}");
+        assert!(f.live_is("aa"), "{label}: {log}");
+    }
+}

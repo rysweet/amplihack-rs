@@ -3,6 +3,7 @@
 //! `--week-at`. Split from `fresh_reread.rs`.
 
 use super::super::super::cycle::Ctx;
+use super::super::super::decide::last_good::LastGood;
 use super::super::super::decide::{Probed, Reading};
 use super::super::super::observe::Measurement;
 use super::super::super::observe::model_evidence;
@@ -26,7 +27,7 @@ pub(in crate::commands::profile::rotate) struct ModelWeeks {
     pub full: bool,
     /// Issue #3724: the reading the decision used for the target shows more
     /// session or week use than the live login's reading
-    /// (`super::above_live`). Always false from [`model_weeks`]; set by
+    /// ([`above_live`]). Always false from [`model_weeks`]; set by
     /// `super::unread_weeks`.
     pub above_live: bool,
 }
@@ -103,4 +104,53 @@ fn kept_none(ctx: &Ctx, to: &ProfileName, used_at: Option<i64>, now: i64) -> boo
     let none = w.model_account.is_none() && w.week_models.is_empty();
     let dated = at <= now && used_at.is_some_and(|used| used <= at);
     !p.passive && !p.carried && figures && none && dated
+}
+
+/// Issue #3724: whether the reading the decision used for the target (its
+/// last good reading `sub` standing in for a failed probe, else its probe
+/// `p`) shows more session or week use than the live login's reading
+/// `live`. An unconfirmed swap never takes such a target: the decision is
+/// made again without it, and the cycle stays when no target is lower.
+///
+/// The live login's figures are its probe's when that measured it. When the
+/// live read failed too, they are the live login's last good reading
+/// (`Extra::live_last_good`: the watch's held reading or its usage-history
+/// point, at most `LAST_GOOD_MAX_AGE_SECS` old). A failed live reading
+/// under a substituted outlook gives a due `projected` swap
+/// (`live_outlook::map_reason`), so this case is reached when every reading
+/// of the cycle fails.
+///
+/// The comparison applies only while the live login can run: it has no
+/// standing recorded block (`Seen::live_blocked`). A blocked or exhausted
+/// live login has no room to keep, and a live login with neither a measured
+/// reading nor a last good one gives nothing to compare.
+pub(super) fn above_live(
+    m: &Measurement,
+    live: &Probed,
+    sub: Option<&LastGood>,
+    p: &Probed,
+) -> bool {
+    if m.seen.live_blocked.is_some() {
+        return false;
+    }
+    let live_reading = match live.reading {
+        Reading::Measured { .. } => live.reading,
+        Reading::Exhausted { .. } => return false,
+        Reading::Failed => match &m.seen.extra.live_last_good {
+            Some(lg) => lg.reading,
+            None => return false,
+        },
+    };
+    let Reading::Measured {
+        session: ls,
+        week: lw,
+    } = live_reading
+    else {
+        return false;
+    };
+    match sub.map_or(&p.reading, |lg| &lg.reading) {
+        Reading::Measured { session, week } => *session > ls || *week > lw,
+        Reading::Exhausted { .. } => true,
+        Reading::Failed => false,
+    }
 }
