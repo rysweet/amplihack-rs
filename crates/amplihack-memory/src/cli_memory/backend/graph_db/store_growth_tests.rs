@@ -181,9 +181,13 @@ fn many_stops_on_a_store_with_many_records_store_each_learning_within_a_bound() 
 }
 
 /// A buffer pool far below the 1 GiB default, set through the variable the
-/// code reads. With the engine's 72 threads on the machine that measured
-/// it, opens and queries failed below 32 MiB whatever the store's size, so
-/// the test uses twice that.
+/// code reads.
+///
+/// Measured: on a store of 10 records, the queries of a stop failed with a
+/// pool of 16 MiB and succeeded with 24 MiB. The figures were the same with
+/// the engine's thread count set to 72, 144 and 288, so the floor does not
+/// rise with a host's threads. This test passed with each of those thread
+/// counts. The test uses 64 MiB, more than twice the floor.
 const SMALL_POOL_BYTES: u64 = 64 << 20;
 
 /// Records seeded for the small pool, each with a task of `LONG_TASK_BYTES`,
