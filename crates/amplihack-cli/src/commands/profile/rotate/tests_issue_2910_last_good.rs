@@ -309,3 +309,52 @@ fn a_history_that_is_garbage_gives_no_reading_and_no_panic() {
     fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
     assert!(read(&e, &["a"], NOW).is_empty());
 }
+
+// --- Issue #3724: the live login's last good reading ------------------------------------
+
+fn kept(s: f64, w: f64, at: i64) -> LastGood {
+    LastGood {
+        reading: measured(s, w),
+        at,
+        observed_at: None,
+    }
+}
+
+fn live(e: &Env, held: Option<LastGood>) -> Option<LastGood> {
+    live_last_good(&e.root, &n("live"), held, NOW)
+}
+
+#[test]
+fn the_live_login_uses_the_newer_of_its_kept_reading_and_its_history_point() {
+    let e = env();
+    state_dir(&e);
+    put(
+        &e,
+        NOW - 600,
+        "live",
+        point(Some(20), 30, Some(NOW + 86_400)),
+    );
+    let older = live(&e, Some(kept(5.0, 6.0, NOW - 900))).unwrap();
+    assert_eq!((older.reading, older.at), (measured(20.0, 30.0), NOW - 600));
+    let newer = live(&e, Some(kept(5.0, 6.0, NOW - 300))).unwrap();
+    assert_eq!((newer.reading, newer.at), (measured(5.0, 6.0), NOW - 300));
+    let equal = live(&e, Some(kept(5.0, 6.0, NOW - 600))).unwrap();
+    assert_eq!(equal.reading, measured(5.0, 6.0));
+}
+
+#[test]
+fn a_kept_live_reading_too_old_or_in_the_future_is_not_used() {
+    let e = env();
+    state_dir(&e);
+    assert_eq!(live(&e, Some(kept(5.0, 6.0, NOW - MAX_AGE - 1))), None);
+    assert_eq!(live(&e, Some(kept(5.0, 6.0, NOW + 1))), None);
+    assert!(live(&e, Some(kept(5.0, 6.0, NOW - MAX_AGE))).is_some());
+    put(
+        &e,
+        NOW - 600,
+        "live",
+        point(Some(20), 30, Some(NOW + 86_400)),
+    );
+    let got = live(&e, Some(kept(5.0, 6.0, NOW + 1))).unwrap();
+    assert_eq!(got.reading, measured(20.0, 30.0));
+}

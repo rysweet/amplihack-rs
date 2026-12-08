@@ -7159,7 +7159,7 @@ unknown. While the live login has no recorded block, the reading the
 decision used for the target must show no more session use and no more
 week use than the live login's reading. When the live login's own read
 also failed, its last good reading stands for it in this comparison only:
-the newer of the reading the watch holds of it and its usage-history
+the newer of the reading the watch keeps of it and its usage-history
 point, at most five hours old. A target with more use on either window is
 not taken unconfirmed, and the cycle stays when no other target qualifies
 (issue #3724). A blocked or exhausted live login has no room to keep, and

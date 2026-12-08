@@ -298,7 +298,7 @@ const LIVE_AGE: i64 = 40;
 /// One watch cycle with no block on the live login and every reading and
 /// re-read answering 429, the live login's included, as in the 16:36Z case.
 /// The live login was last read `LIVE_AGE` seconds ago, one point below
-/// `--session-at` and at week `lw`%: the reading the watch holds of it and
+/// `--session-at` and at week `lw`%: the reading the watch keeps of it and
 /// its usage-history point. That near-threshold figure stands in for the
 /// failed live reading (a substituted outlook), so the decision is a due
 /// `projected` swap. The only candidate `aa` was last read 32 seconds ago

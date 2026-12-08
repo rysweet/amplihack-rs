@@ -101,7 +101,7 @@ pub fn last_good(root: &Path, names: &[ProfileName], now: i64) -> BTreeMap<Profi
 /// Issue #3724: the live login `name`'s last good reading at `now`, for the
 /// comparison an unconfirmed swap makes when the live probe read nothing
 /// (`fresh_reread::above_live`). It never stands in for the live reading
-/// in the decision. It is the newer of `held`, the reading the watch holds
+/// in the decision. It is the newer of `held`, the reading the watch keeps
 /// of the live login, when it is at most [`LAST_GOOD_MAX_AGE_SECS`] old and
 /// not in the future, and the login's usage-history point under the rules
 /// above; on an equal time the held reading.
