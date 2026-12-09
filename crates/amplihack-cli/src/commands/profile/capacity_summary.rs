@@ -777,6 +777,12 @@ impl Summary {
         self.weighted_points / 100.0
     }
 
+    /// The weight total, for tests that check it as a figure.
+    #[cfg(test)]
+    pub(super) fn weight_total(&self) -> f64 {
+        self.weight_total
+    }
+
     /// `X login-weeks of N (P%)` with the weighted figure when shown, or
     /// `unknown (no valid readings)`.
     fn headroom_text(&self) -> String {

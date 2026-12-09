@@ -350,12 +350,10 @@ fn a_spent_login_counts_in_n_with_no_room_and_gives_back_its_week_at_until() {
         v["weekly_resets_next_24h"],
         serde_json::json!([{"at": "2026-10-30T17:15:00Z", "profile": "b", "restores": 1.2}])
     );
-    assert!(
-        s.status_line(T, T, None, None).starts_with(
-            "capacity: headroom 0.60 login-weeks of 4 (15%)   [weighted: 0.60 of 5.00]"
-        ),
-        "the spent logins' weights are in the total"
-    );
+    // The spent logins' weights are in the total: 1 for a, 2 for b and 1
+    // each for c and d. Only a adds to the weighted headroom.
+    assert_eq!(v["weighted_headroom_login_weeks"], 0.6);
+    assert_eq!(s.weight_total(), 5.0);
 }
 
 #[test]
