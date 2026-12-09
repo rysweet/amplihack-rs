@@ -241,3 +241,33 @@ fn shared_names_are_never_written_into_the_settings_file() {
     let shared = super::config::shared_exclude(d.path(), read.exclude_file.as_deref(), &no_env);
     assert_eq!(shared, SharedExclude::Read(names(&["cedar"])));
 }
+
+/// Inside `one_shared_read` the first read is returned to every later
+/// reader, even after the file changes or becomes unsafe, and a nested call
+/// keeps it; the next call reads the file afresh.
+#[test]
+fn one_shared_read_holds_the_first_read_until_it_returns() {
+    let d = root();
+    let path = d.path().join("shared");
+    write_mode(&path, b"aspen\n", 0o600);
+    let read = || shared_exclude(d.path(), Some("shared"), &no_env);
+    config::one_shared_read(|| {
+        assert_eq!(read(), SharedExclude::Read(names(&["aspen"])));
+        // Half written: a valid but shorter list.
+        write_mode(&path, b"", 0o600);
+        assert_eq!(read(), SharedExclude::Read(names(&["aspen"])));
+        // Now unsafe.
+        write_mode(&path, b"aspen\n", 0o666);
+        config::one_shared_read(|| {
+            assert_eq!(read(), SharedExclude::Read(names(&["aspen"])));
+        });
+        assert_eq!(read(), SharedExclude::Read(names(&["aspen"])));
+    });
+    assert_eq!(read(), SharedExclude::Unreadable, "read afresh");
+    config::one_shared_read(|| {
+        assert_eq!(read(), SharedExclude::Unreadable);
+        write_mode(&path, b"birch\n", 0o600);
+        assert_eq!(read(), SharedExclude::Unreadable, "held as first read");
+    });
+    assert_eq!(read(), SharedExclude::Read(names(&["birch"])));
+}

@@ -5262,8 +5262,34 @@ every read of that list: each rotate cycle, including the
 `profile usage`, `profile verify`, auto-switch candidate selection and the
 capacity and status-line readers. A login named in either list is never
 probed, read or chosen. The names are never written into
-`<root>/.auto-switch`: `auto-switch exclude` and `status` show and change
-the local list only.
+`<root>/.auto-switch`, and `auto-switch exclude` changes the local list
+only.
+
+`auto-switch status` shows both. Its `exclude:` line is the list in force:
+the local list followed by the shared names it does not already hold. When a
+shared exclude file is named, a second line shows what the file holds, or
+that it is unreadable:
+
+```
+exclude: review, shared, review-2
+shared exclude file: shared, review-2
+```
+
+```
+exclude: review
+shared exclude file: unreadable; only the local list applies
+```
+
+The file is read once for each rotate cycle, and once for each `status`.
+Every step of a cycle (measuring, the confirming re-read, the walk, the
+choice and the history) uses that one read, even if the file changes or
+becomes unreadable while the cycle runs. The next cycle reads it afresh.
+
+amplihack takes no lock on the file. A tool that writes it must replace it
+atomically: write the new list to a temporary file in the same directory,
+then `rename` it over the old one. A file rewritten in place can be read
+while half written; its first lines are then a valid but shorter list, and
+a login named only in the missing part is not excluded for that cycle.
 
 The file is unreadable when it is missing, larger than 64 KiB, not UTF-8 or
 cannot be read, and also when it is not a regular file owned by you or

@@ -21,6 +21,15 @@
   profile, and rotation is not paused. Each rotate cycle writes one line to
   the rotate log, and `profile usage` and `profile verify` print one line
   on stderr.
+- The file is read once for each rotate cycle, and every step of the cycle
+  uses that read, so a file that changes or becomes unreadable while the
+  cycle runs does not change its list. amplihack takes no lock on the file:
+  a tool that writes it must replace it atomically, by writing a temporary
+  file and renaming it over the old one.
+- `amplihack profile auto-switch status` shows the list in force on its
+  `exclude:` line and, when a shared file is named, a
+  `shared exclude file:` line with its names or `unreadable`.
+  `auto-switch exclude` changes the local list only.
 - With neither the variable nor the key set, nothing changes. An older
   `amplihack` binary counts a settings file with the new key as corrupt and
   excludes every profile.

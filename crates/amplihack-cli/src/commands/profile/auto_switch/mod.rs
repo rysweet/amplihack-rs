@@ -18,7 +18,7 @@ pub(super) mod capacity;
 #[cfg(unix)]
 mod capacity_line;
 #[cfg(unix)]
-mod cli;
+pub(super) mod cli;
 #[cfg(unix)]
 pub(super) mod config;
 #[cfg(unix)]

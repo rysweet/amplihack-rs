@@ -146,3 +146,76 @@ fn the_overflow_and_last_good_reading_walk_skips_a_login_named_in_the_shared_fil
         );
     });
 }
+
+/// The stand-in measurement of the test below: before measuring, it makes
+/// the shared file unsafe, as an outside tool rewriting it mid-cycle would.
+fn measure_after_shared_file_turns_unsafe(
+    ctx: &Ctx,
+    snap: &Snap,
+) -> Result<Measurement, ProfileError> {
+    let path = ctx.store.root().join("shared-exclude");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666)).unwrap();
+    measure(ctx, snap)
+}
+
+/// The shared file is read once per cycle. It becomes unsafe after the
+/// cycle's first read and before the measurement: the cycle still measures
+/// and chooses on the list it first read, so `aspen` is never read and no
+/// warning is logged. The next cycle reads the file afresh and logs it.
+#[test]
+fn a_shared_file_that_changes_during_a_cycle_does_not_change_that_cycles_list() {
+    let f = fleet(&["aspen", "birch"], &[]);
+    private_run(&f, |t| {
+        settings(&f, &[], Some("shared-exclude"));
+        shared(&f, "shared-exclude", "aspen\n", 0o600);
+        let mut c = watch(&f);
+        c.measure = Some(measure_after_shared_file_turns_unsafe);
+        readings(t);
+        let outcome = cycle(&mut c, t, Mode::Watch);
+        let log = f.log();
+        assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
+        assert_eq!(reads("aspen"), 0, "measured on the first read: {log}");
+        assert!(f.live_is("birch"), "{log}");
+        assert_eq!(entries(&log), 0, "the cycle's read was good: {log}");
+        let mut warned = Vec::new();
+        let list = exclude_list(&f.e.root, |w| warned.push(w.to_string())).unwrap();
+        assert!(list.is_empty(), "outside a cycle the file is read afresh");
+        assert_eq!(warned, vec![SHARED_EXCLUDE_UNREADABLE.to_string()]);
+        let _ = cycle(&mut c, t + 600, Mode::Watch);
+        assert_eq!(entries(&f.log()), 1, "the next cycle logs it: {}", f.log());
+    });
+}
+
+/// `auto-switch status`: the `exclude:` line is the list in force, the
+/// local list with the shared names, and a `shared exclude file:` line
+/// names what the file adds, or says it is unreadable. With no file named
+/// there is no such line.
+#[test]
+fn auto_switch_status_shows_the_list_in_force_and_the_shared_file_apart() {
+    use crate::commands::profile::auto_switch::cli::status;
+    let f = fleet(&["aspen", "birch"], &[]);
+    private_run(&f, |_| {
+        settings(&f, &["birch"], None);
+        let out = status(&f.e.store).unwrap();
+        assert!(out.contains("\nexclude: birch\n"), "{out}");
+        assert!(!out.contains("shared exclude file"), "{out}");
+
+        settings(&f, &["birch"], Some("shared-exclude"));
+        shared(&f, "shared-exclude", "aspen\nbirch\n", 0o600);
+        let out = status(&f.e.store).unwrap();
+        assert!(out.contains("\nexclude: birch, aspen\n"), "{out}");
+        assert!(
+            out.contains("\nshared exclude file: aspen, birch\n"),
+            "{out}"
+        );
+
+        shared(&f, "shared-exclude", "aspen\n", 0o666);
+        let out = status(&f.e.store).unwrap();
+        assert!(out.contains("\nexclude: birch\n"), "{out}");
+        let line = "\nshared exclude file: unreadable; only the local list applies\n";
+        assert!(out.contains(line), "{out}");
+        // `auto-switch exclude` changes the local list only.
+        let text = std::fs::read_to_string(f.e.root.join(config::FILE)).unwrap();
+        assert!(text.contains("exclude=birch\n"), "{text}");
+    });
+}

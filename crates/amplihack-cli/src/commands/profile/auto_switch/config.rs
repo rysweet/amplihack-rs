@@ -428,6 +428,8 @@ pub fn shared_exclude_path(
 
 /// Issue #3695: the one reader of the shared exclude file, used by every
 /// reader of the exclude list through [`excluded_from`] and [`effective`].
+/// Inside [`one_shared_read`] the file is read once and that read is
+/// returned to every later caller on the same thread.
 pub fn shared_exclude(
     root: &Path,
     setting: Option<&str>,
@@ -435,8 +437,76 @@ pub fn shared_exclude(
 ) -> SharedExclude {
     match shared_exclude_path(root, setting, env) {
         None => SharedExclude::Unset,
-        Some(path) => read_shared(&path).map_or(SharedExclude::Unreadable, SharedExclude::Read),
+        Some(path) => held_or_read(path),
     }
+}
+
+thread_local! {
+    /// The reads held by [`one_shared_read`] on this thread, by path, or
+    /// `None` outside it.
+    static HELD: std::cell::RefCell<Option<Vec<(std::path::PathBuf, SharedExclude)>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Issue #3695: runs `f` with each shared exclude file read at most once.
+/// The file is written by a tool outside amplihack, without amplihack's
+/// lock, so two reads in one rotate cycle could differ: the second could
+/// find it unreadable after the first was logged as read, or find a
+/// shorter list. Within `f`, every reader of the exclude list on this
+/// thread gets the first read, so the steps of one cycle (or one `status`)
+/// decide on the same list and the one warning the cycle logs is true for
+/// all of them. A call nested in another keeps the outer reads. The next
+/// call reads the file afresh.
+pub fn one_shared_read<R>(f: impl FnOnce() -> R) -> R {
+    let _held = hold_shared_reads();
+    f()
+}
+
+/// Issue #3695: the guard form of [`one_shared_read`], taken at the top of
+/// each rotate cycle: until the guard is dropped, every reader on this
+/// thread gets the first read of each shared exclude file.
+#[must_use = "reads are held only until the guard is dropped"]
+pub fn hold_shared_reads() -> HeldSharedReads {
+    HELD.with(|h| {
+        let mut h = h.borrow_mut();
+        let outer = h.is_none();
+        if outer {
+            *h = Some(Vec::new());
+        }
+        HeldSharedReads(outer)
+    })
+}
+
+/// Returned by [`hold_shared_reads`]. Only the outermost guard releases the
+/// held reads when it is dropped.
+pub struct HeldSharedReads(bool);
+
+impl Drop for HeldSharedReads {
+    fn drop(&mut self) {
+        if self.0 {
+            HELD.with(|h| *h.borrow_mut() = None);
+        }
+    }
+}
+
+/// The read of `path` held by [`one_shared_read`], else a fresh read, which
+/// is held when inside it.
+fn held_or_read(path: std::path::PathBuf) -> SharedExclude {
+    let held = HELD.with(|h| {
+        let h = h.borrow();
+        let found = h.as_ref()?.iter().find(|(p, _)| *p == path);
+        found.map(|(_, s)| s.clone())
+    });
+    if let Some(s) = held {
+        return s;
+    }
+    let read = read_shared(&path).map_or(SharedExclude::Unreadable, SharedExclude::Read);
+    HELD.with(|h| {
+        if let Some(v) = h.borrow_mut().as_mut() {
+            v.push((path, read.clone()));
+        }
+    });
+    read
 }
 
 /// The names in the file at `path`, or `None` when it is unreadable. A
