@@ -302,6 +302,7 @@ pub(in crate::commands::profile::rotate) fn measure_and_decide_by(
         .collect();
     let own = usize::from(live.probed());
     let (to_read, spent) = spent::split(ctx, snap, &to_probe, measured_at);
+    let marks = spent::marks(&spent, &ctx.settings, measured_at); // Issue #3717.
     let ((probe, live_label, read_probes, labels), mut stored) = if ctx.event {
         event_reads(ctx, snap, live, &to_read, measured_at, read)
     } else {
@@ -333,6 +334,7 @@ pub(in crate::commands::profile::rotate) fn measure_and_decide_by(
     );
     extra.live_label = live_label;
     extra.live_last_good = ctx.live_last_good(snap, &probe, measured_at);
+    extra.spent = marks;
     // Issue #3538: the stored readings of the plan logins whose probe failed.
     let kept = |n: &ProfileName| ctx.stored.kept(n).map(|(at, p)| (at, p.windows.clone()));
     let (root, overflow) = (ctx.store.root(), snap.decision_overflow());

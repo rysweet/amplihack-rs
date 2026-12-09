@@ -16,7 +16,8 @@
 //!
 //! The tests assert on read counts, the decision's probes (`carried`,
 //! `observed_at`), the cycle line's `Shown::cached`, `Stored::kept` and the
-//! `wake_msg::stored` line. None compares a sentence.
+//! `wake_msg::stored` line. None compares a sentence. The issue #3717 cycle
+//! test (`tests_issue_3717_cycle.rs`) shares this fixture.
 
 use super::super::measure_and_decide_by;
 use crate::commands::profile::ProfileError;
@@ -39,8 +40,8 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-const DAY: i64 = 86_400;
-const STEP: i64 = 60;
+pub(super) const DAY: i64 = 86_400;
+pub(super) const STEP: i64 = 60;
 
 thread_local! {
     /// What each login gives when it is read.
@@ -57,7 +58,7 @@ thread_local! {
 /// window resetting at the given time, or no session window (an idle login,
 /// whose session the parser drops), and the all-models week at `week`
 /// percent resetting at `week_reset`.
-fn reading(session: Option<(f64, i64)>, week: f64, week_reset: Option<i64>) -> Probed {
+pub(super) fn reading(session: Option<(f64, i64)>, week: f64, week_reset: Option<i64>) -> Probed {
     let used = session.map_or(0.0, |(u, _)| u);
     let reading = if used >= 100.0 || week >= 100.0 {
         Reading::Exhausted {
@@ -95,7 +96,7 @@ fn reading(session: Option<(f64, i64)>, week: f64, week_reset: Option<i64>) -> P
 }
 
 /// An idle login with its all-models week at `week` percent until `reset`.
-fn week_at(week: f64, reset: i64) -> Probed {
+pub(super) fn week_at(week: f64, reset: i64) -> Probed {
     reading(None, week, Some(reset))
 }
 
@@ -113,11 +114,11 @@ fn fable_spent(reset: i64) -> Probed {
     p
 }
 
-fn set(who: &str, p: Probed) {
+pub(super) fn set(who: &str, p: Probed) {
     TABLE.with(|t| t.borrow_mut().insert(who.into(), p));
 }
 
-fn reads(who: &str) -> usize {
+pub(super) fn reads(who: &str) -> usize {
     READS.with(|r| r.borrow().get(who).copied().unwrap_or(0))
 }
 
@@ -199,7 +200,7 @@ fn cached(who: &str) -> Option<u64> {
 }
 
 /// A watch on `f` with the settings `s`: one context for every cycle.
-fn watch(f: &Fleet, s: Settings) -> Ctx {
+pub(super) fn watch(f: &Fleet, s: Settings) -> Ctx {
     let mut c = ctx_with(&f.e, measure);
     c.settings = s;
     c.now = clock;
@@ -208,7 +209,7 @@ fn watch(f: &Fleet, s: Settings) -> Ctx {
 }
 
 /// One cycle of the watch at the clock `t`, woken by an event or not.
-fn cycle(c: &mut Ctx, t: i64, event: bool) {
+pub(super) fn cycle(c: &mut Ctx, t: i64, event: bool) {
     set_clock(t);
     c.event = event;
     run_cycle(c, Mode::Watch).expect("the cycle runs");
@@ -217,7 +218,7 @@ fn cycle(c: &mut Ctx, t: i64, event: bool) {
 /// Runs `body` with the test's private environment: `HOME` and the profile
 /// root in the test's folder, and no inherited configuration or credential
 /// variable. The live login `work` and `spare` have room.
-fn private_run(f: &Fleet, body: impl FnOnce(i64)) {
+pub(super) fn private_run(f: &Fleet, body: impl FnOnce(i64)) {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let mut g = EnvGuard::set([
         ("HOME", f.e.home.to_str().unwrap()),

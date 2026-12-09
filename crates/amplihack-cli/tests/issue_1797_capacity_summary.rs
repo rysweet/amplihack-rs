@@ -51,6 +51,34 @@ fn counting(f: &Fixture) {
     );
 }
 
+/// Issue #3717: the figures of a `capacity:` line, read field by field so a
+/// test checks the figures rather than the sentence: the headroom in
+/// login-weeks, `N`, the usable count, the unknown count, the count from
+/// older readings and the runway (`unknown`, or `~H h` and what follows).
+fn capacity_figures(cap: &str) -> (String, u32, u32, u32, u32, String) {
+    let (body, runway) = cap.split_once(", runway ").expect("a runway field");
+    let runway = runway.split(" (as of ").next().unwrap_or_default();
+    let words =
+        |clause: &str| -> Vec<String> { clause.split_whitespace().map(str::to_string).collect() };
+    let count = |clause: &str| words(clause)[0].parse::<u32>().expect("a count");
+    let mut fields = (String::new(), 0, 0, 0, 0, runway.to_string());
+    for clause in body.split(", ") {
+        let w = words(clause);
+        if let Some(rest) = clause.strip_prefix("capacity: headroom ") {
+            let w = words(rest);
+            fields.0 = w[0].clone();
+            fields.1 = w[3].parse().expect("N");
+        } else if clause.starts_with("usable ") {
+            fields.2 = w[1].parse().expect("usable");
+        } else if clause.ends_with(" unknown") {
+            fields.3 = count(clause);
+        } else if clause.contains(" from older readings ") {
+            fields.4 = count(clause);
+        }
+    }
+    fields
+}
+
 fn starts(f: &Fixture) -> usize {
     fs::read_to_string(f.records.join("starts"))
         .unwrap_or_default()
@@ -464,6 +492,48 @@ fn rotate_status_prints_the_capacity_line_and_starts_nothing() {
     assert!(
         last < out.find("\ncapacity: ").unwrap(),
         "after last cycle: {out}"
+    );
+    assert_eq!(starts(&f), 0, "status started claude");
+
+    // Issue #3717: a rotator line that did not read `spare` and marked
+    // `extra` spent. `spare` counts from the `profile usage` line two hours
+    // earlier, `extra` with no room. The status reads the history and
+    // changes nothing: no byte of it, no writers' lock, no `claude`.
+    let time = |ago: chrono::Duration| (chrono::Utc::now() - ago).format("%Y-%m-%dT%H:%M:%SZ");
+    let p = |w: u32| format!(r#"{{"s":10,"w":{w},"w_reset":null}}"#);
+    let body = format!(
+        "{}\n{}\n",
+        format_args!(
+            r#"{{"at":"{}","by":"usage","profiles":{{"work":{},"spare":{},"extra":{}}}}}"#,
+            time(chrono::Duration::hours(2)),
+            p(30),
+            p(40),
+            p(50)
+        ),
+        format_args!(
+            r#"{{"at":"{}","by":"rotate","profiles":{{"work":{}}},"unknown":["spare"],"spent":{{"extra":{{"reset_in":172800,"w_after":0}}}}}}"#,
+            time(chrono::Duration::minutes(1)),
+            p(31)
+        ),
+    );
+    fs::write(history(&f), &body).unwrap();
+    fs::set_permissions(history(&f), fs::Permissions::from_mode(0o600)).unwrap();
+    let out = status(&f);
+    let cap = out
+        .lines()
+        .find(|l| l.starts_with("capacity: "))
+        .unwrap_or_else(|| panic!("no capacity line: {out}"));
+    // 69 + 60 + 0 points of 3 logins, `spare` from the older line. It had
+    // room, so the runway is that line's, which has no history for a rate.
+    assert_eq!(
+        capacity_figures(cap),
+        ("1.29".to_string(), 3, 2, 0, 1, "unknown".to_string()),
+        "{cap}"
+    );
+    assert_eq!(fs::read_to_string(history(&f)).unwrap(), body, "unchanged");
+    assert!(
+        !state_dir(&f).join("usage-history.lock").exists(),
+        "status took no writers' lock"
     );
     assert_eq!(starts(&f), 0, "status started claude");
 }

@@ -72,6 +72,7 @@ fn put_many(e: &Env, at: i64, points: &[(&str, Point)]) {
             .collect::<BTreeMap<_, _>>(),
         by: Some(Writer::Rotate),
         unknown: Vec::new(),
+        spent: BTreeMap::new(),
     };
     usage_history::append_with(&e.root, &entry, NOW, None).unwrap();
 }

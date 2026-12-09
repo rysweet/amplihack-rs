@@ -116,6 +116,7 @@ mod status_history {
                 .collect::<BTreeMap<_, _>>(),
             by: Some(by),
             unknown: unknown.iter().map(|s| s.to_string()).collect(),
+            spent: BTreeMap::new(),
         }
     }
 
