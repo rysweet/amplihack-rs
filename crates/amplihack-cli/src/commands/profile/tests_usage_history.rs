@@ -102,6 +102,7 @@ fn entry(at: i64, points: &[(&str, Point)]) -> Entry {
             .collect::<BTreeMap<_, _>>(),
         by: None,
         unknown: Vec::new(),
+        spent: BTreeMap::new(),
     }
 }
 
@@ -1778,15 +1779,15 @@ mod stale_file {
         assert_eq!(newest.by, Some(Writer::Rotate));
         let line = status_line(newest, earlier, &Weights::default(), 95, T + 60);
 
-        // The cycle read every login, so the line says none was left out
-        // and none is unknown. Headroom counts `work` at its recorded 50,
+        // The cycle read every login, so no login is unknown or counted
+        // from an older reading. Headroom counts `work` at its recorded 50,
         // not the cached 38: (50 + 80) points of 2 logins. Its runway is
         // its own: 10 points used over 5 h, 0.02 login-weeks an hour, and
         // 1.30 login-weeks of headroom last about 65 h.
         assert_eq!(
             line,
             "capacity: headroom 1.30 login-weeks of 2 (65%), usable 2 of 2 logins, \
-             runway ~65 h (as of 2026-10-30T16:15:00Z, 1m ago, rotate cycle: probed profiles only)"
+             runway ~65 h (as of 2026-10-30T16:15:00Z, 1m ago, rotate cycle)"
         );
     }
 }

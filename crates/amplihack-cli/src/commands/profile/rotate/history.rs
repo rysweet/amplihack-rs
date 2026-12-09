@@ -6,12 +6,18 @@
 use super::log::Sink;
 use super::observe::{Probes, Snap};
 use crate::commands::profile::auto_switch::kit::now;
+use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::usage_history::Spent;
 use crate::commands::profile::{capacity_summary, capacity_weight, usage_cmd, usage_history};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 #[cfg(test)]
 #[path = "tests_capacity_history.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "tests_issue_3717_status.rs"]
+mod tests_issue_3717;
 
 /// Appends the cycle's probes, measured at `at`, to the usage history. The
 /// live probe is recorded only under a profile whose login is identified as
@@ -20,12 +26,25 @@ mod tests;
 /// root, a private `.auto-switch.d` and no credential variable), so nothing
 /// is written while a credential variable is set. A line that cannot be
 /// written puts one fixed line in the rotate log and never fails the cycle.
-pub fn record(root: &Path, out: &mut Sink, first: &Snap, probes: &Probes, at: i64) {
+///
+/// Issue #3717: `spent` holds the logins the cycle took from a kept reading
+/// that shows a week spent until a stated reset (`Extra::spent`); each is
+/// recorded under the line's `spent` key while its probe is still that kept
+/// reading (`usage_history::from_probes`).
+pub fn record(
+    root: &Path,
+    out: &mut Sink,
+    first: &Snap,
+    probes: &Probes,
+    spent: &BTreeMap<ProfileName, Spent>,
+    at: i64,
+) {
     // Issue #2218: an excluded live login was not probed, so its synthetic
     // reading is never recorded.
     let live = first.measured_live();
     let unmeasured = first.unmeasured_plan();
-    let entry = usage_history::from_probes(at, live, probes, first.platform(), &unmeasured)
+    let platform = first.platform();
+    let entry = usage_history::from_probes(at, live, probes, platform, &unmeasured, spent)
         .entry(usage_history::Writer::Rotate);
     if let Err(e) = usage_history::append(root, &entry, now())
         && let Some(w) = e.warning()
@@ -35,16 +54,18 @@ pub fn record(root: &Path, out: &mut Sink, first: &Snap, probes: &Probes, at: i6
 }
 
 /// The `capacity:` line and the threshold and weights warnings. The newest
-/// history entry is "now" for the figures and the entries up to six hours
-/// before it are the history (see [`capacity_summary::status_line`] for
-/// where the runway comes from when that entry left logins out); the threshold comes from the variable alone
-/// and the weights from the weights file. The age is measured at `now`.
-/// With no readable entry the line is `capacity: no recorded cycle`, with
-/// the history's warning when it exists but was refused.
+/// history entry is "now" for the figures and names the logins counted; the
+/// entries before it give the rate and the older readings of the logins it
+/// did not read (see [`capacity_summary::status_line`]). The threshold comes
+/// from the variable alone and the weights from the weights file. The ages
+/// are measured at `now`. With no readable entry the line is `capacity: no
+/// recorded cycle`, with the history's warning when it exists but was
+/// refused.
 ///
 /// Issue #2218: profiles in the current exclude list are left out of the
-/// figures, even where an older entry holds a reading for them. The entries
-/// are read unchanged (D7); only the summary's copy leaves them out.
+/// figures, even where an older entry holds a reading or a spent mark for
+/// them. The entries are read unchanged (D7); only the summary's copy leaves
+/// them out.
 pub fn capacity(root: &Path, now: i64) -> (String, Vec<String>) {
     // One read: the newest entry is "now", the rest are the history.
     let (mut entries, refused) = usage_history::read_all(root, now);
@@ -59,6 +80,7 @@ pub fn capacity(root: &Path, now: i64) -> (String, Vec<String>) {
         for e in &mut entries {
             e.profiles.retain(|n, _| !is_excluded(n));
             e.unknown.retain(|n| !is_excluded(n));
+            e.spent.retain(|n, _| !is_excluded(n));
         }
     }
     let Some(newest) = entries.pop() else {

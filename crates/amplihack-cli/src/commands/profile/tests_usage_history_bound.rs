@@ -40,6 +40,7 @@ fn cycle(at: i64) -> Entry {
         profiles,
         by: Some(Writer::Usage),
         unknown: Vec::new(),
+        spent: BTreeMap::new(),
     }
 }
 

@@ -27,14 +27,15 @@
 //!   adding each renewal, and gives the time the room first reaches zero,
 //!   or says the room lasts beyond 24 h with the lowest room on the way.
 //!   With no renewal listed it is the plain runway.
-//! - `rotate status` takes no runway from a rotator line that left logins
-//!   out; see [`status_line`].
+//! - Issue #3717: `rotate status` counts every login the newest entry names,
+//!   each from its last good reading, and a login a rotator cycle skipped as
+//!   spent as one with no room until a stated time; see [`status_line`].
 //! - Rounding is half away from zero and happens only when printed; a value
 //!   that is not finite prints as `null`.
 
 use super::capacity_weight::Weights;
 use super::usage_cmd::{sanitize_display, utc_time as iso};
-use super::usage_history::{Entry, Point, SAME_WEEK_SLACK, Snapshot, Writer, stale};
+use super::usage_history::{Entry, Point, SAME_WEEK_SLACK, Snapshot, Spent, Writer, stale};
 use serde::{Serialize, Serializer};
 use std::collections::BTreeMap;
 
@@ -349,11 +350,17 @@ pub(super) fn usable_now(p: &Point, threshold: u8) -> bool {
 }
 
 /// Works out the summary.
+///
+/// Issue #3717: a login in `current.spent` counts in `N` and in the weight
+/// total with no headroom, is not usable and is in no rate. When its `until`
+/// falls in the next 24 h, the runway gets back what the week still holds
+/// then (`w_after`) at that time.
 pub(super) fn compute(i: &Inputs<'_>) -> Summary {
     let points = &i.current.points;
+    let spent = &i.current.spent;
     let mut headroom_points = 0u32;
     let mut weighted_points = 0.0;
-    let mut weight_total = 0.0;
+    let mut weight_total: f64 = spent.keys().map(|n| i.weights.of(n)).sum();
     let mut usable = 0;
     for (name, p) in points {
         let left = 100 - p.w.min(100);
@@ -394,6 +401,15 @@ pub(super) fn compute(i: &Inputs<'_>) -> Summary {
             })
         })
         .collect();
+    resets.extend(spent.iter().filter_map(|(n, m)| {
+        let at = Some(m.until).filter(|r| *r > i.now && *r <= until)?;
+        let restores = i.weights.of(n) * f64::from(100 - m.w_after.min(100)) / 100.0;
+        (restores > 0.0).then(|| WeeklyReset {
+            at,
+            profile: n.clone(),
+            restores,
+        })
+    }));
     resets.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.profile.cmp(&b.profile)));
 
     let rate = rate_of(i);
@@ -404,13 +420,13 @@ pub(super) fn compute(i: &Inputs<'_>) -> Summary {
     let mut unknown = i.current.unknown.clone();
     unknown.sort();
     Summary {
-        valid: points.len(),
+        valid: points.len() + spent.len(),
         headroom_points,
         weighted_points,
         weight_total,
         show_weighted: i
             .weights
-            .any_differs_among(i.current.points.keys().map(String::as_str)),
+            .any_differs_among(points.keys().chain(spent.keys()).map(String::as_str)),
         usable,
         threshold: i.threshold,
         unknown,
@@ -425,7 +441,9 @@ pub(super) fn compute(i: &Inputs<'_>) -> Summary {
 /// Whether `e` read every login it covers. A rotator line that lists a
 /// login as unknown left it out: skipped as busy (and so likely being used
 /// up) or a failed probe. A `profile usage` line, or an older line without
-/// a writer, tried every login; its unknowns are failed readings.
+/// a writer, tried every login; its unknowns are failed readings. A login a
+/// rotator line marks spent (issue #3717) has a known state and is not
+/// left out.
 ///
 /// A stale passive reading does not make its login unknown while the
 /// history holds a figure of the week now running: the writer records that
@@ -435,13 +453,15 @@ fn reads_every_login(e: &Entry) -> bool {
     e.by != Some(Writer::Rotate) || e.unknown.is_empty()
 }
 
-/// The summary of entry `e`, with `history` (entries at or after `e.at` are
-/// ignored by the rate) as the earlier entries.
+/// The summary of entry `e`, with its spent marks, and with `history`
+/// (entries at or after `e.at` are ignored by the rate) as the earlier
+/// entries.
 fn summary_of(e: &Entry, history: &[Entry], weights: &Weights, threshold: u8) -> Summary {
     let current = Snapshot {
         at: e.at,
         points: e.profiles.clone(),
         unknown: e.unknown.clone(),
+        spent: e.spent.clone(),
     };
     compute(&Inputs {
         current: &current,
@@ -452,19 +472,108 @@ fn summary_of(e: &Entry, history: &[Entry], weights: &Weights, threshold: u8) ->
     })
 }
 
+/// Issue #3717: what an earlier entry holds for a login the newest entry did
+/// not read.
+enum Older {
+    /// A reading, with when it was taken.
+    Point(i64, Point),
+    /// A spent mark, with its entry's time.
+    Spent(i64, Spent),
+}
+
+/// The reading `rotate status` counts for `name`, which the newest entry,
+/// taken at `t`, names as unknown: the newest of the `earlier` entries
+/// (oldest first) that holds a point for it or a spent mark whose `until` is
+/// after `t`. A mark that has run out by `t` is passed over. A point from a
+/// week whose stated reset is at or before `t` says nothing of the week now
+/// running, so the login is unknown (`None`), never 0% or 100%.
+fn older_reading(name: &str, earlier: &[Entry], t: i64) -> Option<Older> {
+    for e in earlier.iter().rev() {
+        if let Some(p) = e.profiles.get(name) {
+            let current = p.w_reset.is_none_or(|r| r > t);
+            return current.then(|| Older::Point(p.observed_at.unwrap_or(e.at), p.clone()));
+        }
+        if let Some(m) = e.spent.get(name).filter(|m| m.until > t) {
+            return Some(Older::Spent(e.at, *m));
+        }
+    }
+    None
+}
+
+/// Issue #3717: every login the newest entry names, as `rotate status`
+/// counts it.
+struct Counted {
+    /// The newest entry's points and spent marks, with the older reading of
+    /// each login it did not read added; `unknown` holds the logins with
+    /// none.
+    current: Snapshot,
+    /// How many logins were counted from an earlier entry.
+    older: usize,
+    /// When the oldest of those readings was taken.
+    oldest: Option<i64>,
+    /// Whether any login counted from an earlier entry had headroom.
+    older_room: bool,
+}
+
+/// Counts each login `newest` names: from its point or spent mark in
+/// `newest`, else from [`older_reading`] in `earlier`, else as unknown.
+fn counted(newest: &Entry, earlier: &[Entry]) -> Counted {
+    let mut c = Counted {
+        current: Snapshot {
+            at: newest.at,
+            points: newest.profiles.clone(),
+            unknown: Vec::new(),
+            spent: newest.spent.clone(),
+        },
+        older: 0,
+        oldest: None,
+        older_room: false,
+    };
+    for name in &newest.unknown {
+        if c.current.points.contains_key(name) || c.current.spent.contains_key(name) {
+            continue;
+        }
+        let at = match older_reading(name, earlier, newest.at) {
+            Some(Older::Point(at, p)) => {
+                c.older_room |= p.w < 100;
+                c.current.points.insert(name.clone(), p);
+                at
+            }
+            Some(Older::Spent(at, m)) => {
+                c.current.spent.insert(name.clone(), m);
+                at
+            }
+            None => {
+                c.current.unknown.push(name.clone());
+                continue;
+            }
+        };
+        c.older += 1;
+        c.oldest = Some(c.oldest.map_or(at, |o| o.min(at)));
+    }
+    c.current.unknown.sort();
+    c
+}
+
 /// The `capacity:` line of `rotate status`: `newest` is the newest history
 /// entry, standing in for now, and `earlier` the entries before it, oldest
-/// first; `now` gives the age.
+/// first; `now` gives the ages.
 ///
-/// Headroom and usable count are always those of `newest`. The runway is
-/// too, when `newest` read every login. A rotator line that left logins out
-/// holds only the idle ones, so its own runway would divide their headroom
-/// by their near-zero use and come out far too long, or not at all, just
-/// while the busy logins are being used up. Its runway is therefore taken
-/// from the newest entry no more than six hours older that read every
+/// Issue #3717: the line counts every login `newest` names ([`counted`]).
+/// A login `newest` read counts from that reading, and one it marks spent
+/// counts as spent. Any other login counts from its newest good reading in
+/// an earlier entry, with that reading's figures, or as spent from an
+/// earlier mark still running; with neither it is unknown, in no figure.
+/// The line says how many logins came from an earlier entry and how old the
+/// oldest such reading is.
+///
+/// The runway comes from these merged figures unless a login counted from an
+/// earlier entry had room in that reading. Its use since then is not seen,
+/// so a runway from the merged figures would divide its room by none of its
+/// use and come out too long while it is being used up. The runway is then
+/// taken from the newest entry no more than six hours older that read every
 /// login, and printed with that entry's time; with no such entry, or none
-/// with a runway, it is `unknown`. Either way the line says how many logins
-/// the newest cycle left out.
+/// with a runway, it is `unknown`.
 pub(super) fn status_line(
     newest: &Entry,
     earlier: &[Entry],
@@ -472,15 +581,18 @@ pub(super) fn status_line(
     threshold: u8,
     now: i64,
 ) -> String {
-    let summary = summary_of(newest, earlier, weights, threshold);
-    if reads_every_login(newest) {
-        return summary.status_line(newest.at, now, newest.by);
+    let c = counted(newest, earlier);
+    let summary = compute(&Inputs {
+        current: &c.current,
+        weights,
+        threshold,
+        history: earlier,
+        now: newest.at,
+    });
+    let older = c.oldest.map(|at| (c.older, now.saturating_sub(at)));
+    if !c.older_room {
+        return summary.status_line(newest.at, now, newest.by, older);
     }
-    let m = newest.unknown.len();
-    let left_out = format!(
-        "this cycle left out {m} login{}",
-        if m == 1 { "" } else { "s" }
-    );
     let from = newest.at.saturating_sub(RATE_WINDOW);
     let runway = earlier
         .iter()
@@ -489,10 +601,20 @@ pub(super) fn status_line(
         .find(|e| reads_every_login(e))
         .and_then(|e| {
             let h = summary_of(e, earlier, weights, threshold).runway_short()?;
-            Some(format!("{h} from the {} entry ({left_out})", iso(e.at)))
+            Some(format!("{h} from the {} entry", iso(e.at)))
         })
-        .unwrap_or_else(|| format!("unknown ({left_out})"));
-    summary.status_line_with_runway(newest.at, now, newest.by, &runway)
+        .unwrap_or_else(|| "unknown".to_string());
+    summary.status_line_with(newest.at, now, newest.by, &runway, older)
+}
+
+/// An age of `secs` seconds as `45s`, `3m`, `2h` or `1d`; never negative.
+fn age_text(secs: i64) -> String {
+    match secs.max(0) {
+        a if a < 60 => format!("{a}s"),
+        a if a < 3600 => format!("{}m", a / 60),
+        a if a < 86_400 => format!("{}h", a / 3600),
+        a => format!("{}d", a / 86_400),
+    }
 }
 
 impl Summary {
@@ -630,42 +752,50 @@ impl Summary {
     }
 
     /// The `rotate status` line for a summary of the entry taken at `at`,
-    /// with its age at `now`. `by` names the writer, because `N` differs:
-    /// `profile usage` reads every subscription login, a rotate cycle only
-    /// the profiles it probed. A line with no known writer names none.
-    pub(super) fn status_line(&self, at: i64, now: i64, by: Option<Writer>) -> String {
+    /// with its age at `now` and the summary's own runway. `by` names the
+    /// writer; a line with no known writer names none. `older` is how many
+    /// logins were counted from an earlier entry and the age at `now` of the
+    /// oldest such reading (issue #3717).
+    pub(super) fn status_line(
+        &self,
+        at: i64,
+        now: i64,
+        by: Option<Writer>,
+        older: Option<(usize, i64)>,
+    ) -> String {
         let runway = self.runway_short().unwrap_or_else(|| "unknown".to_string());
-        self.status_line_with_runway(at, now, by, &runway)
+        self.status_line_with(at, now, by, &runway, older)
     }
 
     /// [`Self::status_line`] with the runway text given by the caller.
-    fn status_line_with_runway(
+    fn status_line_with(
         &self,
         at: i64,
         now: i64,
         by: Option<Writer>,
         runway: &str,
+        older: Option<(usize, i64)>,
     ) -> String {
-        let age = now.saturating_sub(at).max(0);
-        let age = match age {
-            a if a < 60 => format!("{a}s"),
-            a if a < 3600 => format!("{}m", a / 60),
-            a if a < 86_400 => format!("{}h", a / 3600),
-            a => format!("{}d", a / 86_400),
-        };
         format!(
-            "capacity: headroom {}, usable {}{}, runway {} (as of {}, {age} ago{})",
+            "capacity: headroom {}, usable {}{}{}, runway {} (as of {}, {} ago{})",
             self.headroom_text(),
             self.usable_text(),
             match self.unknown.len() {
                 0 => String::new(),
                 m => format!(", {m} unknown"),
             },
+            match older {
+                Some((k, age)) if k > 0 => {
+                    format!(", {k} from older readings (oldest {} old)", age_text(age))
+                }
+                _ => String::new(),
+            },
             runway,
             iso(at),
+            age_text(now.saturating_sub(at)),
             match by {
                 Some(Writer::Usage) => ", profile usage: all logins",
-                Some(Writer::Rotate) => ", rotate cycle: probed profiles only",
+                Some(Writer::Rotate) => ", rotate cycle",
                 None => "",
             }
         )

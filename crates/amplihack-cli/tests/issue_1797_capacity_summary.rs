@@ -466,6 +466,49 @@ fn rotate_status_prints_the_capacity_line_and_starts_nothing() {
         "after last cycle: {out}"
     );
     assert_eq!(starts(&f), 0, "status started claude");
+
+    // Issue #3717: a rotator line that did not read `spare` and marked
+    // `extra` spent. `spare` counts from the `profile usage` line two hours
+    // earlier, `extra` with no room. The status reads the history and
+    // changes nothing: no byte of it, no writers' lock, no `claude`.
+    let time = |ago: chrono::Duration| (chrono::Utc::now() - ago).format("%Y-%m-%dT%H:%M:%SZ");
+    let p = |w: u32| format!(r#"{{"s":10,"w":{w},"w_reset":null}}"#);
+    let body = format!(
+        "{}\n{}\n",
+        format_args!(
+            r#"{{"at":"{}","by":"usage","profiles":{{"work":{},"spare":{},"extra":{}}}}}"#,
+            time(chrono::Duration::hours(2)),
+            p(30),
+            p(40),
+            p(50)
+        ),
+        format_args!(
+            r#"{{"at":"{}","by":"rotate","profiles":{{"work":{}}},"unknown":["spare"],"spent":{{"extra":{{"reset_in":172800,"w_after":0}}}}}}"#,
+            time(chrono::Duration::minutes(1)),
+            p(31)
+        ),
+    );
+    fs::write(history(&f), &body).unwrap();
+    fs::set_permissions(history(&f), fs::Permissions::from_mode(0o600)).unwrap();
+    let out = status(&f);
+    let cap = out
+        .lines()
+        .find(|l| l.starts_with("capacity: "))
+        .unwrap_or_else(|| panic!("no capacity line: {out}"));
+    assert!(
+        cap.starts_with(
+            "capacity: headroom 1.29 login-weeks of 3 (43%), usable 2 of 3 logins, \
+             1 from older readings (oldest 2h old), runway unknown (as of "
+        ),
+        "{cap}"
+    );
+    assert!(cap.ends_with(", rotate cycle)"), "{cap}");
+    assert_eq!(fs::read_to_string(history(&f)).unwrap(), body, "unchanged");
+    assert!(
+        !state_dir(&f).join("usage-history.lock").exists(),
+        "status took no writers' lock"
+    );
+    assert_eq!(starts(&f), 0, "status started claude");
 }
 
 #[test]

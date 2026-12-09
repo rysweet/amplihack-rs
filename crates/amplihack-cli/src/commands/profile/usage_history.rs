@@ -3,8 +3,10 @@
 //! status` for its `capacity:` line.
 //!
 //! A line holds the batch time, profile names, whole-number session and weekly
-//! percentages, observation times and weekly reset times. It excludes login
-//! identities, plans, error text and Claude output.
+//! percentages, observation times and weekly reset times, and (issue #3717)
+//! for each login a rotator cycle skipped as spent, when it regains room and
+//! the week it then still holds. It excludes login identities, plans, error
+//! text and Claude output.
 //!
 //! [`entry_of`] is the one validity rule. Readers take the last 4 MiB and
 //! skip whatever they cannot trust; a history that exists but is refused
@@ -118,8 +120,8 @@ pub(super) struct Point {
 }
 
 /// Which command wrote a history line. `profile usage` reads every
-/// subscription login; a rotate cycle records only the profiles it probed,
-/// so the two give different `N` and `rotate status` names the writer.
+/// subscription login; a rotate cycle names the logins it covers, read or
+/// not, and `rotate status` names the writer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Writer {
     Usage,
@@ -143,6 +145,20 @@ impl Writer {
     }
 }
 
+/// Issue #3717: a login a rotator cycle did not read because the reading its
+/// watch keeps shows a week spent until a stated reset (issue #3716,
+/// `rotate/spent_read.rs`). The login has no room until `until`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Spent {
+    /// When no spending window of the kept reading is left, epoch seconds:
+    /// the latest stated reset among them. Always after the line's `at`.
+    pub(super) until: i64,
+    /// The all-models week percentage still used at `until`, 0-100: 0 when
+    /// that week resets by then, its figure when it resets later, and 100
+    /// when the reading has no all-models week or no stated reset for it.
+    pub(super) w_after: u8,
+}
+
 /// One history line: the valid readings of one cycle.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Entry {
@@ -154,26 +170,35 @@ pub(super) struct Entry {
     /// The logins this writer tried and could not read, sorted by name.
     /// Only names: never counted in a figure. Empty for older lines.
     pub(super) unknown: Vec<String>,
+    /// Issue #3717: the logins a rotator cycle did not read because their
+    /// kept reading shows a week spent until a stated reset. A name is in at
+    /// most one of `profiles`, `unknown` and `spent`. Read only by `rotate
+    /// status` (`capacity_summary::status_line`); empty for older lines.
+    pub(super) spent: BTreeMap<String, Spent>,
 }
 
-/// One cycle as the summary sees it: the valid readings, and the logins
-/// whose reading is unknown (sorted by name).
+/// One cycle as the summary sees it: the valid readings, the logins whose
+/// reading is unknown (sorted by name), and the logins counted as spent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Snapshot {
     pub(super) at: i64,
     pub(super) points: BTreeMap<String, Point>,
     pub(super) unknown: Vec<String>,
+    /// Issue #3717: logins with no room until a stated time. Always empty
+    /// for `profile usage`, which reads every login.
+    pub(super) spent: BTreeMap<String, Spent>,
 }
 
 impl Snapshot {
     /// The history entry of this cycle, written by `by`: its valid
-    /// readings only.
+    /// readings, its unknown logins and its spent marks.
     pub(super) fn entry(&self, by: Writer) -> Entry {
         Entry {
             at: self.at,
             profiles: self.points.clone(),
             by: Some(by),
             unknown: self.unknown.clone(),
+            spent: self.spent.clone(),
         }
     }
 }
@@ -220,7 +245,7 @@ impl HistoryError {
 
 /// A percentage clamped to 0-100 and rounded half away from zero; `None`
 /// for NaN.
-fn whole_pct(p: f64) -> Option<u8> {
+pub(super) fn whole_pct(p: f64) -> Option<u8> {
     if p.is_nan() {
         return None;
     }
@@ -328,6 +353,7 @@ pub(super) fn from_rows(
         at,
         points,
         unknown,
+        spent: BTreeMap::new(),
     })
 }
 
@@ -336,9 +362,15 @@ pub(super) fn from_rows(
 /// no profile. The API-key profile `platform` is not a login and is never
 /// recorded or counted as unknown. `unmeasured` are the plan logins the
 /// cycle did not probe (`Snap::unmeasured_plan`: skipped as busy, or a
-/// `Skip::NoAccount` profile): they were not read, so
-/// they are listed as unknown and the line says how many it left out. A
-/// passive reading older than [`READING_MAX_AGE`] is unknown too.
+/// `Skip::NoAccount` profile): they were not read, so they are listed as
+/// unknown. A passive reading older than [`READING_MAX_AGE`] is unknown too.
+///
+/// Issue #3717: `spent` holds the logins the cycle did not read because
+/// their kept reading shows a week spent until a stated reset
+/// (`rotate/spent_read.rs`). Each whose probe is still that kept reading
+/// (`carried`) is recorded under `spent`, whatever the reading's age, and
+/// neither as a point nor as unknown. One the cycle read after all, and a
+/// mark whose `until` is not after `at`, is recorded from its probe.
 #[cfg(unix)]
 pub(super) fn from_probes(
     at: i64,
@@ -346,15 +378,22 @@ pub(super) fn from_probes(
     probes: &super::rotate::Probes,
     platform: Option<&ProfileName>,
     unmeasured: &[ProfileName],
+    spent: &BTreeMap<ProfileName, Spent>,
 ) -> Snapshot {
     let (live_probe, others) = probes;
     let mut points = BTreeMap::new();
     let mut unknown = Vec::new();
+    let mut marks = BTreeMap::new();
     let named = live
         .map(|n| (n, live_probe))
         .into_iter()
         .chain(others.iter().map(|(n, p)| (n, p)));
     for (name, probe) in named.filter(|(n, _)| platform != Some(*n)) {
+        let mark = spent.get(name).filter(|m| probe.carried && m.until > at);
+        if let Some(mark) = mark {
+            marks.insert(name.as_str().to_string(), *mark);
+            continue;
+        }
         match point_of_probe(probe).filter(|_| recent_enough(probe.observed_at, at)) {
             Some(mut p) => {
                 if !probe.carried {
@@ -366,7 +405,7 @@ pub(super) fn from_probes(
         }
     }
     for name in unmeasured.iter().filter(|n| platform != Some(*n)) {
-        if !points.contains_key(name.as_str()) {
+        if !points.contains_key(name.as_str()) && !marks.contains_key(name.as_str()) {
             unknown.push(name.as_str().to_string());
         }
     }
@@ -376,6 +415,7 @@ pub(super) fn from_probes(
         at,
         points,
         unknown,
+        spent: marks,
     }
 }
 
@@ -539,6 +579,9 @@ struct LineOut<'a> {
     profiles: BTreeMap<&'a str, PointOut>,
     #[serde(skip_serializing_if = "<[String]>::is_empty")]
     unknown: &'a [String],
+    /// Issue #3717: written only when a login is marked spent.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    spent: BTreeMap<&'a str, SpentOut>,
     /// Written as `true` when every point's observation time is the line's
     /// own time, which the points then leave out. A reader gives a point
     /// with no time the line's time only when this is `true`.
@@ -560,6 +603,16 @@ struct PointOut {
     /// observed at or before the line's time on a line that is not a batch.
     #[serde(skip_serializing_if = "Option::is_none")]
     observed_ago: Option<u64>,
+}
+
+/// Issue #3717: one spent mark. `reset_in` is the whole seconds from the
+/// line's `at` to the mark's `until`, above 0, so a mark is shorter than a
+/// point and a line that holds marks is no longer than one that read every
+/// login.
+#[derive(Serialize)]
+struct SpentOut {
+    reset_in: u64,
+    w_after: u8,
 }
 
 /// One history line, without the newline. The session reset is not kept.
@@ -595,6 +648,18 @@ pub(super) fn to_line(e: &Entry) -> String {
             })
             .collect(),
         unknown: &e.unknown,
+        spent: e
+            .spent
+            .iter()
+            .filter(|(_, m)| m.until > e.at)
+            .map(|(n, m)| {
+                let out = SpentOut {
+                    reset_in: m.until.abs_diff(e.at),
+                    w_after: m.w_after.min(100),
+                };
+                (n.as_str(), out)
+            })
+            .collect(),
     };
     // Strings, small integers and options always serialise.
     serde_json::to_string(&out).expect("a history entry serialises to JSON")
@@ -649,6 +714,22 @@ fn point_in(v: &serde_json::Value, now: i64, at: i64, batch_at: Option<i64>) -> 
     })
 }
 
+/// Issue #3717: one spent mark of a line taken at `at`; `None` drops that
+/// login only. `reset_in` must be a whole number of seconds above 0 and
+/// `w_after` a whole percentage up to 100.
+fn spent_in(v: &serde_json::Value, now: i64, at: i64) -> Option<Spent> {
+    let o = v.as_object()?;
+    let reset_in = o.get("reset_in")?.as_i64().filter(|r| *r > 0)?;
+    let until = at.checked_add(reset_in)?;
+    if until.saturating_sub(now).abs() > MAX_SKEW {
+        return None;
+    }
+    Some(Spent {
+        until,
+        w_after: pct_in(o.get("w_after")?)?,
+    })
+}
+
 /// Reads one line. `None` for a line over 64 KiB, one that is not a JSON
 /// object with a believable `at` and a `profiles` object. A profile whose
 /// name fails the name rules or whose numbers are out of range is dropped
@@ -685,6 +766,18 @@ pub(super) fn parse_line(line: &str, now: i64) -> Option<Entry> {
         .filter(|n| ProfileName::parse(n).is_ok() && !profiles.contains_key(*n))
         .map(str::to_string)
         .collect();
+    // Issue #3717: spent marks by name. A name with a point keeps the point;
+    // a name with a mark is not also unknown. A value that is not an object
+    // is ignored, as an unknown key would be.
+    let spent: BTreeMap<String, Spent> = o
+        .get("spent")
+        .and_then(serde_json::Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(n, _)| ProfileName::parse(n).is_ok() && !profiles.contains_key(*n))
+        .filter_map(|(n, v)| spent_in(v, now, at).map(|m| (n.clone(), m)))
+        .collect();
+    unknown.retain(|n| !spent.contains_key(n));
     unknown.sort();
     unknown.dedup();
     Some(Entry {
@@ -692,6 +785,7 @@ pub(super) fn parse_line(line: &str, now: i64) -> Option<Entry> {
         profiles,
         by,
         unknown,
+        spent,
     })
 }
 

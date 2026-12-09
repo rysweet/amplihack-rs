@@ -1493,14 +1493,16 @@ that stood in for a failed probe. A kept reading is not a probe of the cycle
 that takes it, so it has no [label](#rotate-unknown-readings) and the cycle
 never replaces it with a last good reading. Like a
 [passive reading](#passive-readings), a kept reading at most 300 seconds old
-is written to the [usage history](#usage-history) under the time of the cycle
-that took it. A later last good reading drawn from that point has the figures
-the login last showed, and its age may be understated by up to 300 seconds.
-An older kept reading lists the login as unknown in the cycle's history
-entry. A spent login's kept reading is usually older than that, so while it
-is skipped the rotator's entries list it as unknown, and the
-[capacity line](#capacity-line) of `rotate status` reports those cycles as
-leaving it out and takes its runway from an entry that read every login.
+that an event cycle takes is written to the [usage history](#usage-history)
+under the time of the cycle that took it. A later last good reading drawn
+from that point has the figures the login last showed, and its age may be
+understated by up to 300 seconds. An older one lists the login as unknown in
+the cycle's history entry. A spent login's kept reading is not written as a
+reading at any age. While the login is skipped, each cycle's history entry
+records it under `spent`, with the time its last spending window resets and
+the all-models week it then still holds, and the
+[capacity line](#capacity-line) of `rotate status` counts it as a login with
+no headroom until that time.
 
 The rotator wakes on a block whoever records it, whatever `reason` the block
 carries. Today the writers of a block are the rotator itself, the API-key
@@ -3444,7 +3446,7 @@ one line per measured cycle to `<root>/.auto-switch.d/usage-history.jsonl`
 | Key | Meaning |
 |-----|---------|
 | `at` | When the cycle was measured, UTC. |
-| `by` | Which command wrote the line: `usage` for `profile usage`, which reads every subscription login, or `rotate` for a rotator cycle, which records only the profiles it probed. Absent in lines written before this key existed; such a line, or one with another value, has no known writer. |
+| `by` | Which command wrote the line: `usage` for `profile usage`, which reads every subscription login, or `rotate` for a rotator cycle, which names each plan login it covers under `profiles`, `unknown` or `spent`. Absent in lines written before this key existed; such a line, or one with another value, has no known writer. |
 | `profiles` | Profile name to reading, for valid readings only. Unknown readings are left out, not written as 0 or 100. [Excluded profiles](#excluded-profiles) are never written, here or under `unknown`, and a name in the current `exclude` list is dropped from both on read, so older lines never count it. |
 | `s` | Session percentage, a whole number `0`–`100`, or `null` when not read. `session_exhausted` is written as `100`. |
 | `session_limit` | Written only as `false`, beside `"s":null`, when the reading showed no session window (see [Usable now](#usable-now)). Absent otherwise. A missing key, `null`, or `false` beside a session figure, reads as "not read". |
@@ -3452,7 +3454,8 @@ one line per measured cycle to `<root>/.auto-switch.d/usage-history.jsonl`
 | `w_reset` | When the week resets, UTC, or `null` when not known. |
 | `observed_at` | When the figures were observed, UTC. For a fresh probe with no separate timestamp, this is the batch time. Older points may omit this field. |
 | `observed_ago` | Seconds from the observation to the line's `at`, written in place of `observed_at` for a point observed at or before the line's time. |
-| `unknown` | Names of the logins the writer tried and could not read, or whose reading was a [stale reading](#stale-readings), sorted. Absent when there are none. Never counted in a figure; a name that also has a reading is ignored on read. |
+| `unknown` | Names of the logins the writer tried and could not read, did not read, or whose reading was a [stale reading](#stale-readings), sorted. Absent when there are none. Never counted as a figure of this line; a name that also has a reading or a `spent` mark is ignored here on read. The [capacity line](#capacity-line) counts such a login from an earlier line. |
+| `spent` | Written only by the rotator. Login name to `{"reset_in": <seconds>, "w_after": <percentage>}`, for each login a cycle did not read because the reading its watch keeps shows a week spent until a stated reset (see [Rotate wake](#rotate-wake)). `reset_in` is the whole seconds from `at` to the time no spending window of that reading is left, the latest stated reset among them, and is above `0`. `w_after` is the all-models week percentage still used at that time, a whole number `0`–`100`: `0` when the reading's all-models week resets by then, its figure when that week resets later, and `100` when the reading has no all-models week or no stated reset for it. A login here is under neither `profiles` nor `unknown`. Absent when there are none. A value that cannot be read, a `reset_in` of `0` or less, or a `w_after` above `100` drops that login only, and a name that also has a reading keeps the reading. Only the [capacity line](#capacity-line) reads this key. |
 
 ##### Reading times in the history
 
@@ -3511,7 +3514,7 @@ Who writes it:
 | Writer | When |
 |--------|------|
 | `profile usage` | After the probes, when no profile names were given and `--raw` was not given. With or without `--json` and `--summary-json`. |
-| The [rotator](#rotate-cycle) | After every cycle that measured usage, once its state lock is released. It records the profiles it measured, and lists as unknown the plan logins it did not probe: those skipped as busy (a session running, leased, hosting or parked) and those whose login has no usable trusted account evidence (`no account`). It also lists as unknown a login whose figures came from a [kept reading](#rotate-wake) more than 300 seconds old, as a spent login's usually are while it is not read. The entry therefore says how many it did not read. Such an entry is not used as the start of the [rate](#rate-and-runway), and `rotate status` does not take a runway from it (see [Capacity line](#capacity-line)). The [live login](#rotate-live-profile) is recorded under its profile, and a login in `~/.claude` that belongs to no profile is not recorded. A cycle that measured nothing writes nothing. |
+| The [rotator](#rotate-cycle) | After every cycle that measured usage, once its state lock is released. It records the profiles it measured, and lists as unknown the plan logins it did not probe: those skipped as busy (a session running, leased, hosting or parked) and those whose login has no usable trusted account evidence (`no account`). A login it did not read because its [kept reading](#rotate-wake) shows a week spent until a stated reset is recorded under `spent`, whatever the reading's age. Any other login whose figures came from a kept reading more than 300 seconds old is listed as unknown. The entry therefore names every plan login it covers. An entry with unknown logins is not used as the start of the [rate](#rate-and-runway), and `rotate status` counts each of its unknown logins from an earlier entry (see [Capacity line](#capacity-line)). The [live login](#rotate-live-profile) is recorded under its profile, and a login in `~/.claude` that belongs to no profile is not recorded. A cycle that measured nothing writes nothing. |
 
 Both writers record only when all of these hold, and otherwise write nothing
 and print nothing about the history:
@@ -3644,9 +3647,10 @@ A stale reading is not written. In its place the line holds that login's
 newest recorded reading (its `s`, `w`, `w_reset` and `observed_at`), so the
 login stays in the line. A stale status-line reading belongs to a login in use.
 Leaving it out can underestimate usage. A `profile usage` line at the start of the
-[rate](#rate-and-runway) would leave it out of the rate, and
-[`rotate status`](#rotate-status) would say the rotator cycle left a login
-out and leave its headroom out of the `capacity:` line. The recorded figure
+[rate](#rate-and-runway) would leave it out of the rate, and the
+`capacity:` line of [`rotate status`](#rotate-status) would count the login
+from an earlier, lower reading and take its runway from an earlier entry.
+The recorded figure
 adds nothing to the rate, since the week has not risen above it, and the
 true figure is at least that high, because within a week it only rises.
 
@@ -12012,7 +12016,7 @@ owner: none
 pid: 48213
 live: spare
 last cycle: 2026-10-18T12:50:05Z stayed
-capacity: headroom 2.07 login-weeks of 4 (52%), usable 2 of 4 logins, runway ~9 h (as of 2026-10-18T12:50:05Z, 3m ago, rotate cycle: probed profiles only)
+capacity: headroom 2.07 login-weeks of 4 (52%), usable 2 of 4 logins, runway ~9 h (as of 2026-10-18T12:50:05Z, 3m ago, rotate cycle)
 overflow: -
 on overflow: no
 hooks repaired: none in the last 24h
@@ -12106,61 +12110,90 @@ log: /home/you/.claude-profiles/.auto-switch.d/rotate/rotate.log
 
 #### Capacity line
 
-`status` runs no probe, starts no process and does not look for `claude`. The
-`capacity:` line comes from the [usage history](#usage-history) alone, and
-follows `last cycle:`:
+`status` runs no probe, starts no process, takes no lock and does not look
+for `claude`. The `capacity:` line comes from the
+[usage history](#usage-history), the [weights file](#capacity-weights) and
+the auto-switch config alone, and follows `last cycle:`:
 
 ```
-capacity: headroom X login-weeks of N (P%), usable U of N logins[, M unknown], runway ~H h (as of <time>, <age> ago[, <writer>])
+capacity: headroom X login-weeks of N (P%), usable U of N logins[, M unknown][, K from older readings (oldest <age> old)], runway ~H h (as of <time>, <age> ago[, <writer>])
 ```
 
-The runway allows for the weekly resets of the next 24 hours, as on the
-summary's `runway` line (see [Rate and runway](#rate-and-runway)). When the
-headroom lasts the 24 hours it reads `runway beyond 24 h (lowest L
-login-weeks)` in place of `~H h`. When the newest entry is a rotator entry
-that left logins out, the runway reads `runway ~H h from the <time> entry
-(this cycle left out M logins)` or `runway unknown (this cycle left out M
-logins)` instead; that entry's runway uses the resets listed in it,
-counted from its own time.
+For example, on a host with 48 logins whose last rotator cycle read 12,
+skipped 15 as spent and did not read 21, of which 20 have a good reading in
+an earlier entry and one has none:
+
+```
+capacity: headroom 9.40 login-weeks of 47 (20%), usable 12 of 47 logins, 1 unknown, 20 from older readings (oldest 3h old), runway ~11 h from the 2026-10-18T09:50:05Z entry (as of 2026-10-18T12:50:05Z, 3m ago, rotate cycle)
+```
 
 The newest valid entry stands in for this run's readings, and its `at` for
-now: `N` is the number of profiles in that entry, the headroom and usable
-count are worked out from it as in the [summary](#capacity-summary), and the
-[rate](#rate-and-runway) uses the entries up to six hours before it. The
-runway is `runway unknown` when the rate is.
+now. It names the logins the line counts: each name under its `profiles`,
+`spent` and `unknown`. Each writer names every login it covers. No writer
+names an [excluded profile](#excluded-profiles) or the API-key profile, and
+a name in the current `exclude` list is dropped from every entry on read, so
+neither is counted, even where an older entry holds a reading of it. Each
+login named counts as follows:
 
-A rotator entry that lists logins as unknown holds only the logins it
-probed, which are the idle ones; the busy logins being used up are the ones
-it left out. Its own runway would divide the idle logins' headroom by their
-small use and come out far too long, or `unknown`, just while capacity is
-being used. So the runway of such an entry is not printed. Instead the line
-takes the runway of the newest entry no more than six hours older that read
-every login (a `profile usage` entry, or a rotator entry with no unknown
-logins) and names that entry's time: `runway ~H h from the <time> entry
-(this cycle left out M logins)`. With no such entry, or one with too little
-history for a rate, it prints `runway unknown (this cycle left out M
-logins)`. Running `amplihack profile usage` every few hours while logins
-are busy gives the line a runway. Weights come from
-[`capacity-weights.json`](#capacity-weights); the usable threshold comes from
-`AMPLIHACK_PROFILE_USAGE_USABLE_SESSION_PCT`, or `95`. `<age>` is how long
-before the clock now that entry was written, in the largest whole unit:
-`45s`, `3m`, `2h` or `1d`. An old entry is shown as it is, with its age.
-When the newest entry came from a [rotator cycle](#usage-history), it holds
-only the profiles that cycle measured, so `N` may be fewer than all
-profiles; `profile usage` with no names records every profile it could read.
-So that a change in `N` between cycles is not read as a change in usage, the
-line names the writer of the entry after its age: `rotate cycle: probed
-profiles only` or `profile usage: all logins`. An entry written before the
-writer was recorded names none. When the entry lists logins its writer could
-not read, `, M unknown` follows the usable count; they are in no figure. A
-rotator entry lists there the logins it skipped as busy, those with no
-usable trusted identity, those whose probe failed and those whose figures
-came from a [kept reading](#rotate-wake) more than 300 seconds old, so `M`
-says how many logins the line leaves out. A login whose week is spent is
-usually among the last while the rotator does not read it, so a fleet with
-a spent login takes its runway from an entry that read every login.
-When a profile in that entry has a weight other than `1.0`, the line adds
-`   [weighted: X' of T]` after `(P%)`, as in the summary.
+1. A reading in the newest entry counts as in the
+   [summary](#capacity-summary).
+2. A `spent` mark in the newest entry counts the login as spent.
+3. Otherwise the earlier entries are searched from the newest back. The first
+   one that holds a reading of the login decides. When that reading's
+   `w_reset` is at or before the newest entry's `at`, its week has ended and
+   the login is unknown; otherwise the login counts with that reading's
+   figures. A `spent` mark found first counts the login as spent while the
+   time it gives is after the newest entry's `at`, and is passed over once
+   that time has come.
+4. With nothing found, the login is unknown.
+
+`N` is the number of logins counted by steps 1 to 3, and the headroom and
+usable count are worked out from them as in the summary. A spent login is in
+`N` and in the weight total with no headroom, is not usable and adds no use
+to the rate. When its mark runs out within 24 hours, the runway adds back
+at that time its weight times the part of its all-models week then free,
+`(100 - w_after) / 100`. `, M unknown` follows the usable count when step 4
+found logins; they are in no figure and are never counted as 0% or 100%.
+`, K from older readings (oldest <age> old)` follows when step 3 counted
+`K` logins. The age is that of the oldest reading step 3 used, from its
+`observed_at` (or its line's `at`), or the entry's `at` for a mark. No age
+limit applies: a reading of any age in the history counts, and the line
+says how old the oldest is.
+
+The [rate](#rate-and-runway) uses the entries up to six hours before the
+newest one, over the logins counted with a reading. Each login's rise comes
+from its own readings only, and a spent login has none. The runway allows
+for the weekly resets of the next 24 hours, as on the summary's `runway`
+line. When the headroom lasts the 24 hours it reads `runway beyond 24 h
+(lowest L login-weeks)` in place of `~H h`. The runway is `runway unknown`
+when the rate is.
+
+A login counted from an earlier reading may have been in use since that
+reading, and that use is not in the history. While it has headroom, a runway
+from these figures would divide its room by none of its use, and would come
+out too long while the login is being used up. So when any login counted by
+step 3 had headroom in its reading, the line takes instead the runway of the
+newest entry no more than six hours older that read every login (a `profile
+usage` entry, or a rotator entry with no unknown logins, counted with its
+own spent marks) and names that entry's time: `runway ~H h from the <time>
+entry`. That entry's runway uses the resets listed in it, counted from its
+own time. With no such entry, or one with too little history for a rate, it
+prints `runway unknown`. Running `amplihack profile usage` every few hours
+while logins are busy gives the line a runway. A spent login, or one counted
+from a reading with no headroom, cannot lengthen the runway, so the runway
+comes from the figures above whenever only such logins come from earlier
+entries.
+
+The usable threshold comes from
+`AMPLIHACK_PROFILE_USAGE_USABLE_SESSION_PCT`, or `95`. `<age>` after the
+entry's time is how long before the clock now that entry was written, in
+the largest whole unit: `45s`, `3m`, `2h` or `1d`, and the age in the
+older-readings clause uses the same units. An old entry is shown as it is, with its
+age. The line names the writer of the newest entry after its age: `rotate
+cycle` or `profile usage: all logins`. An entry written before the writer
+was recorded names none. When a login counted has a weight other than
+`1.0`, the line adds `   [weighted: X' of T]` after `(P%)`, as in the
+summary; `T` includes the weights of the spent logins.
 
 | History | Line |
 |---------|------|
