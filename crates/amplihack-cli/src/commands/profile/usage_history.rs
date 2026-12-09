@@ -42,9 +42,12 @@ const TAIL: u64 = 4 * 1024 * 1024;
 /// The file's bound in bytes, under 2 MiB (2,097,152). A write that would
 /// take the file past it starts a rewrite first.
 ///
-/// The longest span any reader uses is the capacity summary's six hours
-/// (`RATE_WINDOW`); the last-good reader needs five and `rotate status`
-/// reads the same six. At the measured 128 lines an hour that is 768 lines.
+/// The rate's span is the capacity summary's six hours (`RATE_WINDOW`);
+/// the last-good reader needs five. At the measured 128 lines an hour that
+/// is 768 lines. `rotate status` also searches the whole kept history for a
+/// login the newest entry did not read (issue #3717), so this bound sets how
+/// far back that reading can come from; with more logins to a line, fewer
+/// hours fit.
 /// A line written now is at most about 2.3 KiB whatever the mix of
 /// observation times (see [`to_line`]), so the span takes under 1.8 MB,
 /// inside [`FILE_LOW`]. Where lines are longer, the bound governs and the

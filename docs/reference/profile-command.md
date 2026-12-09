@@ -3542,8 +3542,10 @@ older than that or cannot be read, or the new line would take the file past
 2,000,000 bytes, the file is rewritten atomically without entries older than
 eight days or lines that cannot be read, dropping the oldest entries until it
 is under 1,800,000 bytes. The bound is under 2 MiB (2,097,152 bytes) and holds
-the longest span a reader uses, the six hours of the capacity summary's rate
-window, at 128 lines an hour (768 lines). To fit, a line leaves out the full
+the six hours of the capacity summary's rate window at 128 lines an hour (768
+lines). The [capacity line](#capacity-line) also searches the whole kept
+history for a login the newest entry did not read, so the bound sets how far
+back that reading can come from. To fit, a line leaves out the full
 time of each point. When every point was observed at the line's own time, the
 points carry no time and the line says so with `"observed_at_batch": true`.
 Otherwise each point observed at or before the line's time gives its age in
@@ -12164,7 +12166,9 @@ as 0% or 100%. `, K from older readings (oldest <age> old)` follows when
 step 3 counted `K` logins. The age is that of the oldest reading step 3
 used, from its `observed_at` (or its line's `at`), or the entry's `at` for a
 mark. No age limit applies: a reading of any age in the history counts, and
-the line says how old the oldest is.
+the line says how old the oldest is. How far back the history reaches is set
+by its [size bound](#usage-history). It holds six hours of lines of 29 logins,
+and fewer hours when lines name more logins.
 
 The [rate](#rate-and-runway) uses the entries up to six hours before the
 newest one. Each login's rise comes from its own readings only. A login

@@ -523,7 +523,7 @@ fn rotate_status_prints_the_capacity_line_and_starts_nothing() {
         .lines()
         .find(|l| l.starts_with("capacity: "))
         .unwrap_or_else(|| panic!("no capacity line: {out}"));
-    // 70 + 60 + 0 points of 3 logins, `spare` from the older line. It had
+    // 69 + 60 + 0 points of 3 logins, `spare` from the older line. It had
     // room, so the runway is that line's, which has no history for a rate.
     assert_eq!(
         capacity_figures(cap),
