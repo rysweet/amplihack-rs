@@ -12226,7 +12226,8 @@ summary; `T` includes the weights of the spent logins.
 |---------|------|
 | No file, or no readable entry | `capacity: no recorded cycle` |
 | A file that is refused (see [Usage history](#usage-history)) | `capacity: no recorded cycle`, and `warning: usage history ignored (unsafe file)` on stderr |
-| Newest entry has no profiles | `capacity: headroom unknown (no valid readings), usable 0 of 0 logins, runway unknown (as of <time>, <age> ago)` |
+| The newest entry counts no login: it names none, or each login it names is unknown | `capacity: headroom unknown (no valid readings), usable 0 of 0 logins[, M unknown], runway unknown (as of <time>, <age> ago[, <writer>])`. A rotator entry that left a login unknown takes the runway of an earlier entry as above, so its line can end `runway ~H h from the <time> entry (...)`. |
+| Each login counted is spent | `capacity: headroom 0.00 login-weeks of N (0%), usable 0 of N logins, ...` |
 
 A pending or inconsistent journal adds a line `journal: pending (phase <phase>)`
 or `journal: inconsistent`, and one that cannot be read `journal: damaged`. A
