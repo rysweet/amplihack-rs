@@ -225,6 +225,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
         }
     };
     let (live_shown, others_shown) = shown(&m, first.live_excluded, (ctx.now)());
+    let unread = overflow_record::unmeasured(&first, &m.seen, &m.unknown_plan); // Issue #3728.
     let Measurement {
         live,
         others,
@@ -233,7 +234,6 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
         mut tag,
         new_blocks,
         next_plan_reset,
-        unknown_plan,
         key_held,
         overflow_held,
         measured_at,
@@ -246,8 +246,8 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
     let (mut l, lifted) = lift_locked(ctx, &mut out, &first, probes, accepted, measured_at, t)?;
     let blocked = capacity::spend_blocked(&l, live_name(&first.live), &new_blocks, t);
     let room = Room::live(probed.as_ref(), &live, first.platform_live(), tag, blocked);
-    let at = (next_plan_reset, &saw.extra.near[..], &unknown_plan[..]); // #3538, #3689.
-    let stay_line = stay_note(&l, tag, live_name(&first.live), at);
+    let at = (next_plan_reset, &saw.extra.near[..], &unread[..]); // #3538, #3689.
+    let stay_line = stay_note(tag, live_name(&first.live), saw.live_spent, at);
     if block_spend_limited(&mut out, &mut l, &new_blocks, t) || lifted {
         ctx.rs.save_ledger(&l)?; // Before any swap, which reloads the ledger.
     }
@@ -322,7 +322,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
             if first.live_excluded {
                 out.emit(now(), &msg::excluded_moving_off(&from));
             }
-            let seen = (next_plan_reset, &unknown_plan[..], &saw.extra);
+            let seen = (next_plan_reset, &unread[..], &saw.extra);
             note_per_token(&mut out, &first, tag, &to, seen, check);
             let shown = shown_of(&others_shown, &to);
             let context = (&first, &ctx.settings);

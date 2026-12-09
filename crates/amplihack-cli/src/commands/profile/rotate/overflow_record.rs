@@ -21,6 +21,11 @@ use crate::commands::profile::auto_switch::kit::{Rotated, capacity_from_rotation
 use crate::commands::profile::name::ProfileName;
 use std::path::Path;
 
+/// Issue #3728: why each plan login counted as not measured was not.
+#[path = "overflow_why.rs"]
+mod why;
+pub use why::unmeasured;
+
 /// Stores a spend block for each of `names` that has no active one, with
 /// one ALERT per block. The block record, not `ledger.alert`, prevents a
 /// repeat, so the hook still sees capacity when the cycle moves elsewhere.
@@ -87,12 +92,6 @@ fn block_with(
     changed
 }
 
-/// The previous recorded cycle left the live login `live` on credits.
-fn was_on_overflow(l: &RotateLedger, live: Option<&ProfileName>) -> bool {
-    let tag = l.last_cycle.as_ref().and_then(|c| c.overflow.as_deref());
-    matches!(tag, Some("in" | "on")) && live.is_some_and(|n| l.live.as_deref() == Some(n.as_str()))
-}
-
 /// The login check for a swap onto `to` (issue #1804): under the lock, after
 /// revalidation and before the journal. Only the API-key profile has one.
 pub fn target_check(ctx: &Ctx, snap: &Snap, to: &ProfileName) -> Result<CheckNote, String> {
@@ -150,7 +149,7 @@ pub fn note_per_token(
     snap: &Snap,
     tag: Option<Tag>,
     to: &ProfileName,
-    (next_plan_reset, unmeasured, extra): (Option<i64>, &[ProfileName], &Extra),
+    (next_plan_reset, unmeasured, extra): (Option<i64>, &[msg::Unmeasured], &Extra),
     check: CheckNote,
 ) {
     let Some(e) = snap.overflow.iter().find(|e| &e.name == to) else {
@@ -158,8 +157,7 @@ pub fn note_per_token(
     };
     let line = if tag == Some(Tag::In) {
         let at = (next_plan_reset, &extra.near[..]);
-        let unmeasured: Vec<&ProfileName> = unmeasured.iter().collect();
-        let line = msg::per_token_near(to, e.tier, at, &unmeasured, check);
+        let line = msg::per_token_near(to, e.tier, at, unmeasured, check);
         format!("{line}{}", msg::counted_full(extra.full.keys()))
     } else {
         msg::per_token_off_key(to, e.tier, check)
@@ -207,17 +205,17 @@ pub fn note_move(
     }
 }
 
-/// The `credits: staying on` line for a stay on overflow profile `live`,
-/// when the previous recorded cycle in `l` did not leave it on credits.
-/// Computed from the ledger as it was before this cycle changes it.
+/// Issue #3728, point 2: the `overflow:` line of every cycle that stays on
+/// the overflow profile `live` (`msg::stay_on_credit`). `spent` when the
+/// login is at a threshold or blocked (`Seen::live_spent`).
 pub fn stay_note(
-    l: &RotateLedger,
     tag: Option<Tag>,
     live: Option<&ProfileName>,
-    next_plan_reset: msg::PlanNames<'_>,
+    spent: bool,
+    plan: msg::PlanNames<'_>,
 ) -> Option<String> {
-    let live = live.filter(|_| tag == Some(Tag::On) && !was_on_overflow(l, live))?;
-    Some(msg::stay_on_overflow_near(live, next_plan_reset))
+    let live = live.filter(|_| tag == Some(Tag::On))?;
+    Some(msg::stay_on_credit(live, spent, plan))
 }
 
 /// Rewrites the no-capacity file from this cycle's readings: the live

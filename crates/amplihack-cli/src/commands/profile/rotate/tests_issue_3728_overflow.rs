@@ -10,6 +10,7 @@
 //! sentence.
 
 use super::super::cycle::{Ctx, CycleOutcome};
+use super::super::decide::target_seen::tests_issue_2910_fixture::Fleet;
 use super::super::decide::{Decision, Probed, Reason};
 use super::tests_issue_3670::{SCENARIO, cycle, exercise, reading};
 
@@ -131,6 +132,48 @@ fn a_live_credit_login_below_its_thresholds_stays() {
         ];
         let live = reading(t, 50.0, 30.0, &[]);
         assert_eq!(cycle(ctx, t, live, &table), CycleOutcome::Stayed);
+        assert!(f.live_is("credit-b"));
+    });
+}
+
+/// The `overflow: staying on` lines of the rotate log.
+fn stay_lines(f: &Fleet) -> Vec<String> {
+    let log = f.log();
+    let lines = log.lines().filter(|l| l.contains("overflow: staying on"));
+    lines.map(String::from).collect()
+}
+
+/// Scenario (f): every cycle that stays on a credit login writes one stay
+/// line naming the login and why it stays, not only the first.
+#[test]
+fn each_cycle_that_stays_on_a_credit_login_writes_one_line_naming_why() {
+    exercise(&["credit-a", "credit-b"], |f, ctx, start| {
+        f.mark_overflow("credit-b");
+        f.mark_overflow("credit-a");
+        onto_credit_b(ctx, start, &[]);
+        for i in 1..=3 {
+            let t = start + 60 * i;
+            let table = [
+                ("spare", reading(t, 100.0, 60.0, &[])),
+                ("work", reading(t, 100.0, 40.0, &[])),
+                ("credit-a", reading(t, 10.0, 30.0, &[(100.0, t + 600)])),
+            ];
+            // Below its thresholds, then at its session threshold with the
+            // other credit login's model week spent and no plan room.
+            let session = if i < 3 { 50.0 } else { 96.0 };
+            let live = reading(t, session, 30.0, &[]);
+            assert_eq!(cycle(ctx, t, live, &table), CycleOutcome::Stayed);
+            let lines = stay_lines(f);
+            assert_eq!(lines.len(), i as usize, "one line per staying cycle");
+            let last = lines.last().unwrap();
+            assert!(last.contains("credit-b"), "{last}");
+            let why = if i < 3 {
+                "below its thresholds"
+            } else {
+                "no login with room"
+            };
+            assert!(last.contains(why), "{last}");
+        }
         assert!(f.live_is("credit-b"));
     });
 }
