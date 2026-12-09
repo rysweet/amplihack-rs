@@ -2123,11 +2123,12 @@ login it did not read for another reason, such as a busy one or one whose
 read failed, counts from its newest good reading in the usage history, and
 the line says how many logins it counted that way and how old the oldest
 such reading is (`2 from older readings (oldest 3h old)`). A login with no
-good reading in the history counts in `unknown`. When a login counted from
-an older reading had headroom then, its use since is not seen, so the line
-shows the runway of the newest line that read every login, with that line's
-time (`runway ~14 h from the <time> entry`), or `runway unknown` when there
-is none in the last six hours. A `profile usage` line with a failed read is
+good reading in the history, or only one from a week that has since reset,
+counts in `unknown`. When a login counted from an older reading had headroom
+then, or the cycle left out a login that counts in `unknown`, that login's
+use since is not seen, so the line shows the runway of the newest line that
+read every login, with that line's time (`runway ~14 h from the <time>
+entry`), or `runway unknown` when there is none in the last six hours. A `profile usage` line with a failed read is
 such a line, and gives the runway of the logins it read.
 
 If your logins are on different plans, give the larger ones more weight in

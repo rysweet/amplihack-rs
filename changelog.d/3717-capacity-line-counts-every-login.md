@@ -24,7 +24,8 @@
   no headroom. Before, such a login was listed as unknown once its kept
   reading was more than 300 seconds old.
 - The runway comes from the counted figures unless a login counted from an
-  older reading had headroom in it; then it comes from the newest entry
+  older reading had headroom in it, or the newest entry is a rotator cycle
+  that left out a login now unknown; then it comes from the newest entry
   that read every login, within six hours. That is the newest entry itself
   when it is a `profile usage` line with a failed read, which gives the
   runway of the logins it read, as before. The rotator writer is named

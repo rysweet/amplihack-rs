@@ -16,7 +16,8 @@
 //!   figure. The line gives how many logins came from an earlier entry and
 //!   the time of the oldest such reading.
 //! - The runway comes from the counted figures unless a login counted from
-//!   an earlier entry had room; then it comes from the newest entry that
+//!   an earlier entry had room, or the newest entry is a rotator line that
+//!   left out a login now unknown; then it comes from the newest entry that
 //!   read every login, the newest itself included, within six hours.
 //! - Profiles in the exclude list are counted nowhere.
 //!
@@ -389,16 +390,80 @@ fn a_login_never_read_or_read_only_in_an_ended_week_is_unknown() {
             ),
         ],
     );
-    // No rotator entry before the newest read `a`, so the rate has no
-    // start and the runway is unknown.
+    // The newest entry is a rotator line that left out logins now unknown,
+    // so the runway is that of the newest entry that read every login, the
+    // 14:15 one, which has an hour of history: too little for a rate.
     assert_eq!(
         capacity_figures(&e.root, T + 60),
         json!({
             "n": 1, "headroom": 0.5, "usable": 1,
             "unknown": ["ended", "ended-early", "never"],
-            "older": 0, "oldest": null, "runway_from": "counted",
+            "older": 0, "oldest": null, "runway_from": "2026-10-30T14:15:00Z",
             "rate": null, "runway_h": null, "beyond_24h": false, "lowest": null,
         })
+    );
+}
+
+#[test]
+fn a_busy_login_with_no_reading_of_this_week_does_not_lengthen_the_runway() {
+    let e = env();
+    let (idle, busy) = (names(&["idle"]), names(&["busy"]));
+    // `busy` runs a session the whole time, so the rotator never probes it.
+    // `idle` moves by one point in the last six hours.
+    let cycles = [
+        line(T - 3 * HOUR, Writer::Rotate, &[(&idle, 10)], &[&busy], &[]),
+        line(T, Writer::Rotate, &[(&idle, 11)], &[&busy], &[]),
+    ];
+    // In both histories `busy` is unknown now and in no figure, and the
+    // `profile usage` line six hours ago is the start of the rate. A runway
+    // from the counted figures would be `idle`'s 0.89 login-weeks at its
+    // 0.0017 an hour, about 534 hours, while `busy` is being used up. The
+    // runway is that of the 10:15 line, which read every login.
+    let want = |rate: serde_json::Value, runway_h: serde_json::Value| {
+        json!({
+            "n": 1, "headroom": 0.89, "usable": 1, "unknown": ["busy"],
+            "older": 0, "oldest": null, "runway_from": "2026-10-30T10:15:00Z",
+            "rate": rate, "runway_h": runway_h, "beyond_24h": false, "lowest": null,
+        })
+    };
+
+    // `busy` was added after the last line that read every login, and has
+    // never been read. That line has no history for a rate.
+    let never = line(T - 6 * HOUR, Writer::Usage, &[(&idle, 10)], &[], &[]);
+    write_history(&e, &[never, cycles[0].clone(), cycles[1].clone()]);
+    assert_eq!(
+        capacity_figures(&e.root, T + 60),
+        want(json!(null), json!(null)),
+        "never read"
+    );
+
+    // `busy` was read rising from 0% to 50%, and that week reset an hour
+    // ago. Its old reading says nothing of the week now running.
+    let ended = |at: i64, w_idle: u8, w_busy: u8| {
+        let mut x = line(at, Writer::Usage, &[(&idle, w_idle)], &[], &[]);
+        let p = Point {
+            w_reset: Some(T - HOUR),
+            ..pt(at, w_busy)
+        };
+        x.profiles.insert("busy".to_string(), p);
+        x
+    };
+    write_history(
+        &e,
+        &[
+            ended(T - 12 * HOUR, 9, 0),
+            ended(T - 6 * HOUR, 10, 50),
+            cycles[0].clone(),
+            cycles[1].clone(),
+        ],
+    );
+    // The 10:15 line: 1 + 50 points in 6 h, 0.085 login-weeks an hour, and
+    // 1.40 left. Five hours on, 0.975 is left and `busy`'s week gives back
+    // 0.50; 1.475 more lasts about 17.4 hours, about 22.4 in all.
+    assert_eq!(
+        capacity_figures(&e.root, T + 60),
+        want(json!(0.085), json!(22.4)),
+        "read only in an ended week"
     );
 }
 

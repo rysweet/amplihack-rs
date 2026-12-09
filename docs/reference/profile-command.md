@@ -12185,11 +12185,16 @@ rate is.
 A login counted from an earlier reading may have been in use since that
 reading, and that use is not in the history. While it has headroom, a runway
 from these figures would divide its room by none of its use, and would come
-out too long while the login is being used up. So when any login counted by
-step 3 had headroom in its reading, the line takes instead the runway of the
-newest entry that read every login, worked out from that entry's own
-readings, and names that entry's time: `runway ~H h from the <time>
-entry`. When the newest entry itself read every login, it is that entry: a
+out too long while the login is being used up. A login that a rotator entry
+did not read, and that step 3 found no reading of for the week now running
+(step 4), may have been in use in the same way, often busy throughout. The
+figures then hold only the logins that entry read, often idle ones, with
+their small use, and a runway from them would also come out too long. So
+when any login counted by step 3 had headroom in its reading, or the newest
+entry is a rotator entry that left a login unknown, the line takes instead
+the runway of the newest entry that read every login, worked out from that
+entry's own readings, and names that entry's time: `runway ~H h from the
+<time> entry`. When the newest entry itself read every login, it is that entry: a
 `profile usage` entry with a failed read, such as one that answered HTTP
 429, gives the runway of the logins it read. Otherwise it is the newest
 earlier entry no more than six hours older that read every login (a
@@ -12201,7 +12206,10 @@ few hours while logins are busy gives the line a runway, also when some of
 its reads fail. A spent login, or one counted from a reading with no
 headroom, adds no headroom and keeps the rise its readings show, so it
 cannot lengthen the runway; the runway comes from the figures above
-whenever only such logins come from earlier entries.
+whenever only such logins come from earlier entries and the newest entry,
+if a rotator entry, left no login unknown. A login unknown in a `profile
+usage` entry was tried and could not be read; that entry gives its own
+runway, as above.
 
 The usable threshold comes from
 `AMPLIHACK_PROFILE_USAGE_USABLE_SESSION_PCT`, or `95`. `<age>` after the

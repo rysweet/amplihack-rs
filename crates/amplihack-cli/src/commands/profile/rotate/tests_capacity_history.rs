@@ -578,8 +578,8 @@ fn the_capacity_line_counts_a_no_limit_login_as_usable_and_names_the_writer() {
     newest.unknown = vec!["slow".to_string()];
     write_history(&e, &[newest]);
     // Issue #3717: `slow` has no reading anywhere, so it is unknown and in
-    // no figure; no login comes from an older reading, so the runway is the
-    // entry's own, unknown without history.
+    // no figure. The cycle left it out, so the runway is that of an entry
+    // that read every login; there is none, so it is unknown.
     assert_eq!(
         capacity_line(&e.root, T + 60),
         "capacity: headroom 1.20 login-weeks of 2 (60%), usable 1 of 2 logins, 1 unknown, \
@@ -605,8 +605,9 @@ fn the_capacity_line_names_profile_usage_as_covering_all_logins() {
 // ---------------------------------------------------------------------------
 //
 // Issue #3717: the skipped login is counted from its newest good reading in
-// an earlier entry. While such a login had room in that reading, the runway
-// is not taken from the merged figures, which see none of its use since.
+// an earlier entry. While such a login had room in that reading, or has no
+// reading of the week now running, the runway is not taken from the merged
+// figures, which see none of its use since.
 
 fn rotator(at: i64, points: &[(&str, Point)], skipped: &[&str]) -> Entry {
     let mut x = entry(at, points);

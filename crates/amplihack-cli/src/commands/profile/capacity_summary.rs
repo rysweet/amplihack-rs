@@ -549,6 +549,10 @@ struct Counted {
     oldest: Option<i64>,
     /// Whether any login counted from an earlier entry had headroom.
     older_room: bool,
+    /// Whether `newest` is a rotator line that left out a login now
+    /// unknown: one with no reading in the history, or whose newest reading
+    /// is from a week that has since reset. Its use is not seen either.
+    unread_unknown: bool,
 }
 
 /// Counts each login `newest` names: from its point or spent mark in
@@ -564,6 +568,7 @@ fn counted(newest: &Entry, earlier: &[Entry]) -> Counted {
         older: 0,
         oldest: None,
         older_room: false,
+        unread_unknown: false,
     };
     for name in &newest.unknown {
         if c.current.points.contains_key(name) || c.current.spent.contains_key(name) {
@@ -580,6 +585,7 @@ fn counted(newest: &Entry, earlier: &[Entry]) -> Counted {
                 at
             }
             None => {
+                c.unread_unknown |= !reads_every_login(newest);
                 c.current.unknown.push(name.clone());
                 continue;
             }
@@ -635,18 +641,23 @@ pub(super) enum Runway {
 /// oldest such reading is.
 ///
 /// The runway comes from these counted figures unless a login counted from
-/// an earlier entry had room in that reading. Its use since then is not
-/// seen, so a runway from the counted figures would divide its room by none
-/// of its use and come out too long while it is being used up. The runway
-/// is then that of the newest entry that read every login, from its own
-/// readings: `newest` itself when it read every login (a `profile usage`
-/// line whose failed reads were counted from earlier entries), or else the
-/// newest earlier entry no more than six hours older that did. It is
-/// printed with that entry's time; with no such entry, or none with a
-/// runway, it is `unknown`. A login counted as spent, or from a reading
-/// with no room, adds no headroom and keeps the rise its readings show, so
-/// it cannot lengthen the runway; when only such logins come from earlier
-/// entries the runway is the counted one.
+/// an earlier entry had room in that reading, or `newest` is a rotator line
+/// that left out a login now unknown. The use of either login since its
+/// last reading is not seen. In the first case a runway from the counted
+/// figures would divide its room by none of its use; in the second it would
+/// divide the room of the logins read, often the idle ones, by their small
+/// use, while the login left out, often a busy one, is being used up
+/// (issue #1797). Either way it would come out too long. The runway is then
+/// that of the newest entry that read every login, from its own readings:
+/// `newest` itself when it read every login (a `profile usage` line whose
+/// failed reads were counted from earlier entries, or left unknown), or
+/// else the newest earlier entry no more than six hours older that did. It
+/// is printed with that entry's time; with no such entry, or none with a
+/// runway, it is `unknown`. A login counted as spent, or from a reading with
+/// no room, adds no headroom and keeps the rise its readings show, so it
+/// cannot lengthen the runway; when only such logins come from earlier
+/// entries, and a rotator `newest` left no login unknown, the runway is the
+/// counted one.
 pub(super) fn status(
     newest: &Entry,
     earlier: &[Entry],
@@ -661,7 +672,7 @@ pub(super) fn status(
         history: earlier,
         now: newest.at,
     });
-    let runway = if c.older_room {
+    let runway = if c.older_room || c.unread_unknown {
         let from = newest.at.saturating_sub(RATE_WINDOW);
         let window = earlier
             .iter()
