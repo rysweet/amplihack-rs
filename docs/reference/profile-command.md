@@ -1443,22 +1443,23 @@ plan logins in name order, then the credit logins by tier. A plan login is
 confirmed when its read in the cycle shows it eligible under the
 [target rule](#rotate-target-choice), with its session below `--session-at`
 and no per-model week at or above `--week-at`. A plan login whose read in the
-cycle says nothing, for example an HTTP 429, is confirmed when the reading
-the rotator kept of it shows that room and was taken after its windows'
-stated resets: every session and all-models window it reports resets later
-than the cycle's clock, and it is at most five hours old.
+cycle fails, for example with HTTP 429, is confirmed when the reading the
+rotator kept of it shows that room and was taken after its windows' stated
+resets: every session and all-models window it reports resets later than the
+cycle's clock, and it is at most five hours old.
 
-At a confirmed candidate, or when none is left, the cycle decides. When the
-decision still needs a target, which is an ALERT, a move onto credits or a
-stay on credits, the cycle reads the next candidate and decides again. A candidate the
-cycle did not reach is decided on the reading the rotator kept of it while
-every window that reading reports is still open, and is otherwise left out
-of the decision. A target read in the cycle is not read again before the
-swap, so no login is read twice in one cycle. The cycle has no delay, timer,
-poll or retry of its own. The number of reads in a cycle depends on how far
-down the order the first login with room is. With 40 logins and the first
-plan login with room third in candidate order, a cycle reads 4 logins. A one-shot `rotate` on the same logins reads 41: the live login,
-the 39 candidates, and the chosen target again before the swap.
+The cycle decides once a candidate is confirmed or none is left. A decision
+that is an ALERT, a move onto credits or a stay on credits still needs a
+target, so the cycle then reads the next candidate and decides again. A
+candidate the cycle did not reach is decided on the reading the rotator kept
+of it while every window that reading reports is still open, and is
+otherwise left out of the decision. A target read in the cycle is not read
+again before the swap, so no login is read twice in one cycle. The cycle has
+no delay, timer, poll or retry of its own. The number of reads in a cycle
+depends on how far down the order the first login with room is. With 40
+logins and the first plan login with room third in candidate order, a cycle
+reads 4 logins. A one-shot `rotate` on the same logins reads 41: the live
+login, the 39 candidates, and the chosen target again before the swap.
 
 When the cycle left candidates unread, it writes `wake: read <r> of <t>
 logins, <c> from their last reading, <u> not read after a confirmed
@@ -9001,8 +9002,9 @@ earliest plan reset, and the login counts as
 API key as an unknown probe does.
 
 The cycle reads such a login again before it settles a decision that the
-login could change: an ALERT, a move onto credits, or a move onto a plan login
-at or above `--session-at`. The same applies off a live plan login with no
+login could change: an ALERT, a move onto credits, a stay on credits, or a
+move onto a plan login at or above `--session-at`, and also when the stored
+reading showed the login at 100%. The same applies off a live plan login with no
 plan login below `--session-at`, and off a credit profile that cannot spend.
 It applies whether or not a credit profile is usable, when the live probe failed,
 and when the ALERT comes from the live login's
@@ -11751,7 +11753,7 @@ run and prints their `reread:` lines; see
 | `key_check_refused <name>: <reason>` | The [API-key login check](#api-key-login-check) failed for the target `<name>`; no swap was made. |
 | `ALERT: home_key (<detail>): <effect>` | A key is in `~/.claude.json` or `~/.claude/settings.json` while a plan login is live, so sessions bill per token. Written once, and again if the setting changes; see [API-key login check](#api-key-login-check). The cycle carries on. |
 | `auto-switch: profile <name> was passed over: it has no login file and the macOS Keychain could not be read (<cause>)` | macOS only. This cycle's [capacity file](#capacity-writers) write left overflow profile `<name>` out because its [Keychain could not be read](#keychain-unreadable). Written once while that lasts, and again when the Keychain is unreadable again after a cycle in which it answered, or after the rotator restarts. An excluded profile gets no line. The cycle goes on. |
-| `overflow: on <name>; no measured plan login below 100%, next plan reset <time\|unknown>` | Written after an `overflow-in` swap. When eligible plan logins at or above `--session-at` were passed over, it reads `no measured plan login below --session-at (<names> at or above it)` in place of `no measured plan login below 100%`, and so does the `overflow: staying on` line. When plan logins were counted as not measured, both lines end with `; <N> not measured (<name> (<why>), ...)` (issue #3689). `<why>` is the candidate skip, such as `session running by process <pid> (<exe>)`, `leased`, `hosting`, `parked`, `no account` or `directory refused`; `reset passed, not read again`; or the label of a read that said nothing, such as `HTTP 429`, with `test call accepted` or `test call not accepted` when the cycle made one (issue #3728). The `per-token` line names them in the same way. |
+| `overflow: on <name>; no measured plan login below 100%, next plan reset <time\|unknown>` | Written after an `overflow-in` swap. When eligible plan logins at or above `--session-at` were passed over, it reads `no measured plan login below --session-at (<names> at or above it)` in place of `no measured plan login below 100%`, and so does the `overflow: staying on` line. When plan logins were counted as not measured, both lines end with `; <N> not measured (<name> (<why>), ...)` (issue #3689). `<why>` is the candidate skip, such as `session running by process <pid> (<exe>)`, `leased`, `hosting`, `parked`, `no account` or `directory refused`; `reset passed, not read again`; or the label of a failed read, such as `HTTP 429`, with `test call accepted` or `test call not accepted` when the cycle made one (issue #3728). The `per-token` line names them in the same way. |
 | `overflow: staying on <name>; <why>; no measured plan login below 100%, next plan reset <time\|unknown>` | Written in every cycle that stays on overflow profile `<name>`. `<why>` is `below its thresholds`, or `at a threshold, no login with room` when the login's session or a week is at a threshold or its projected session reaches `--session-at` and no login can take its place. After `overflow-in` the `overflow: on` line is written instead (issue #3728). |
 | `overflow: not entered for <name>; only its <model> week is at or above --week-at, its all-models week and session have room` | The live plan login's week for `<model>`, a model `--overflow-ignores-model-week` names, alone would have moved it onto a marked overflow profile, and the rule declined it: its session and all-models week leave it room. Written in each such cycle, which stays on the plan login (issue #3689). See [Rotate overflow](#rotate-overflow). |
 | `overflow: off <name>; back on plan profile <name>` | Written after an `overflow-out` swap. |

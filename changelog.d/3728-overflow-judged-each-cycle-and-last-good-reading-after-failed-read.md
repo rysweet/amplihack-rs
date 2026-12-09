@@ -17,8 +17,8 @@
   never led to a move.
 - Each plan login counted as not measured is named with why on the lines
   that name it: the candidate skip, with the process that holds a running
-  session, a passed reset that was not read again, or the label of a read
-  that said nothing and the answer of the cycle's test call.
+  session, a passed reset that was not read again, or the label of a failed
+  read and the answer to the cycle's test call.
 - When a plan login's read in the cycle fails, for example with HTTP 429,
   and the reading the rotator kept of it was taken after its windows'
   stated resets and shows room, the cycle makes one test call on it before
