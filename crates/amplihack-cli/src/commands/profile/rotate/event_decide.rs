@@ -26,16 +26,19 @@ use super::super::super::spend_blocks::call_check::{self, Calls};
 use super::super::Ctx;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::usage_history::Spent;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// What a cycle decides with besides its reads: the candidates it could
 /// read, whether the live login is read, the calls made on blocked credit
-/// logins (issue #3568), and when it started measuring.
+/// logins (issue #3568), when it started measuring, and the spent marks of
+/// the candidates the spent rule took from a kept reading (issue #3717).
 pub(super) struct Cycle<'a> {
     pub to_probe: &'a [ProfileName],
     pub own: usize,
     pub calls: &'a Calls,
     pub at: i64,
+    pub spent: BTreeMap<ProfileName, Spent>,
 }
 
 /// Issue #3728: what a watch cycle's walk of the candidates adds.
@@ -101,6 +104,7 @@ pub(super) fn on(
     }
     extra.live_label = live_label;
     extra.live_last_good = ctx.live_last_good(snap, &probe, c.at);
+    extra.spent = c.spent.clone();
     // Issue #3538: the stored readings of the plan logins whose probe failed.
     let kept = |n: &ProfileName| ctx.stored.kept(n).map(|(at, p)| (at, p.windows.clone()));
     let (root, overflow) = (ctx.store.root(), snap.decision_overflow());

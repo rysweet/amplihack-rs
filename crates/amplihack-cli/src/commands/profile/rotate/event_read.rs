@@ -332,6 +332,7 @@ pub(in crate::commands::profile::rotate) fn measure_and_decide_by(
         own: usize::from(live.probed()),
         calls: &calls,
         at: measured_at,
+        spent: spent::marks(&spent, &ctx.settings, measured_at), // Issue #3717.
     };
     if ctx.watch && !ctx.read_only {
         return walk::measure(ctx, snap, read, live, &c, (to_read, spent), &unbound);

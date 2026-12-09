@@ -34,6 +34,14 @@
 //! are. It has no reading time in the cycle, so the freshness gate reads the
 //! login again before any swap to it.
 //!
+//! Issue #3717: each login taken this way for a spending window is recorded
+//! in the usage history as spent ([`mark`]), with when no spending window of
+//! its reading is left and the all-models week it then holds, so `rotate
+//! status` counts it as a login with no room rather than as one the cycle
+//! did not read. A login taken for its session alone (#3728) is not spent:
+//! its week can have room, so the history records its kept reading as any
+//! cycle's stored reading, and `rotate status` counts it from that reading.
+//!
 //! No timer, retry, poll or setting ends the skip. The first cycle whose
 //! clock is at or after the reset of the reading's session or all-models
 //! window, or the reset of the last of its spending windows, reads the login
@@ -51,10 +59,15 @@ use super::super::super::settings::Settings;
 use super::super::Ctx;
 use super::Stored;
 use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::usage_history::{Spent, whole_pct};
+use std::collections::BTreeMap;
 
 #[cfg(test)]
 #[path = "tests_issue_3716_cycle.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "tests_issue_3717_cycle.rs"]
+mod tests_3717;
 
 impl Stored {
     /// The reading kept for `name`, marked as [`Stored::usable`] marks it,
@@ -76,30 +89,70 @@ impl Stored {
             return None;
         }
         let p = self.usable(name, now, i64::MAX)?;
-        spending(&p, s, now).then_some(p)
+        (spent_until(&p, s, now).is_some() || session_full(&p, s, now)).then_some(p)
     }
 }
 
-/// Whether `p` has a window that leaves the login no room below the lines
-/// until a stated reset after `now`: the all-models week at 100% or above
-/// `--target-week-max`, a per-model week at 100% for a model not named in
-/// `--overflow-ignores-model-week`, or (issue #3728) the session at or above
-/// `--session-at`.
-fn spending(p: &Probed, s: &Settings, now: i64) -> bool {
-    let open = |reset: Option<i64>| reset.is_some_and(|r| r > now);
+/// When the last window of `p` that leaves the login no room as a target
+/// resets, if any has a stated reset after `now`: the all-models week at 100%
+/// or above `--target-week-max`, or a per-model week at 100% for a model not
+/// named in `--overflow-ignores-model-week`. `None` when no such window is
+/// open.
+fn spent_until(p: &Probed, s: &Settings, now: i64) -> Option<i64> {
+    let open = |reset: Option<i64>| reset.filter(|r| *r > now);
     let ceiling = f64::from(s.target_week_max);
-    let line = f64::from(s.session_at);
-    let session = (p.windows.session).is_some_and(|w| open(w.resets_at) && w.used >= line);
     let week = p
         .windows
         .week
-        .is_some_and(|w| open(w.resets_at) && (w.used >= 100.0 || w.used > ceiling));
-    let model = p.windows.week_models.iter().any(|w| {
-        open(w.resets_at)
-            && w.used_percentage >= 100.0
-            && !s.overflow_ignores_model_week.contains(&w.label)
+        .filter(|w| w.used >= 100.0 || w.used > ceiling)
+        .and_then(|w| open(w.resets_at));
+    let models = p.windows.week_models.iter().filter_map(|w| {
+        let spending =
+            w.used_percentage >= 100.0 && !s.overflow_ignores_model_week.contains(&w.label);
+        open(w.resets_at).filter(|_| spending)
     });
-    session || week || model
+    week.into_iter().chain(models).max()
+}
+
+/// Issue #3728: whether the session of `p` is at or above `--session-at`
+/// with a stated reset after `now`. Such a login is not read, but it is not
+/// spent: its week can have room, so it gets no [`mark`].
+fn session_full(p: &Probed, s: &Settings, now: i64) -> bool {
+    let line = f64::from(s.session_at);
+    let open = |reset: Option<i64>| reset.is_some_and(|r| r > now);
+    p.windows
+        .session
+        .is_some_and(|w| open(w.resets_at) && w.used >= line)
+}
+
+/// Issue #3717: the spent mark of `p`, a reading [`split`] took in place of a
+/// read at `now`. `until` is when no spending window of it is left
+/// ([`spent_until`]). `w_after` is the all-models week still used then: 0
+/// when that week's stated reset is at or before `until`, its figure (whole,
+/// half away from zero) when it resets later, and 100 when the reading has
+/// no all-models week or no stated reset for it.
+fn mark(p: &Probed, s: &Settings, now: i64) -> Option<Spent> {
+    let until = spent_until(p, s, now)?;
+    let w_after = match p.windows.week.and_then(|w| Some((w.used, w.resets_at?))) {
+        Some((_, reset)) if reset <= until => 0,
+        Some((used, _)) => whole_pct(used).unwrap_or(100),
+        None => 100,
+    };
+    Some(Spent { until, w_after })
+}
+
+/// Issue #3717: the spent mark of each stored reading [`split`] kept, by
+/// login, for the usage history line of the watch cycle at `now`. A reading
+/// kept for its session alone has none.
+pub(super) fn marks(
+    spent: &[(ProfileName, Probed)],
+    s: &Settings,
+    now: i64,
+) -> BTreeMap<ProfileName, Spent> {
+    spent
+        .iter()
+        .filter_map(|(name, p)| Some((name.clone(), mark(p, s, now)?)))
+        .collect()
 }
 
 /// `candidates` split into the logins a watch cycle at `now` reads and the

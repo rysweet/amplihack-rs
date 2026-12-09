@@ -56,7 +56,9 @@
   those with room, most room first, then those it has no reading of, then
   those without room, then credit logins by tier. A plan login whose kept
   reading shows its session at or above `--session-at`, or a week spent,
-  is not read until the reset that reading states. A stay on a credit
+  is not read until the reset that reading states; one skipped for its
+  session alone is not recorded as spent in the usage history, since its
+  week can have room. A stay on a credit
   login below its thresholds reads no credit login. The walk reads no
   further after a read answers HTTP 429, after the cycle's one deadline
   (shared by every read of the cycle), or once a stop is requested. A

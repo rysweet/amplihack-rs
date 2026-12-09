@@ -259,6 +259,7 @@ impl Fleet {
             profiles: BTreeMap::from([(who.to_string(), point)]),
             by: Some(Writer::Rotate),
             unknown: Vec::new(),
+            spent: BTreeMap::new(),
         };
         usage_history::append_with(&self.e.root, &entry, clock(), None).unwrap();
     }

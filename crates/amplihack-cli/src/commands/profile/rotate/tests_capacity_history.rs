@@ -84,7 +84,7 @@ fn pt(s: Option<u8>, w: u8, w_reset: Option<i64>, s_reset: Option<i64>) -> Point
 #[test]
 fn from_probes_records_the_live_profile_under_its_name() {
     let probes = (probed(10.0, 20.0), vec![(n("spare"), probed(30.4, 40.5))]);
-    let s = from_probes(T, Some(&n("work")), &probes, None, &[]);
+    let s = from_probes(T, Some(&n("work")), &probes, None, &[], &BTreeMap::new());
     assert_eq!(s.at, T);
     assert_eq!(
         s.points["work"],
@@ -110,7 +110,7 @@ fn from_probes_keeps_an_earlier_cycles_observation_time() {
     let mut dated = pending.clone();
     dated.observed_at = Some(T - 60);
     let probes = (pending, vec![(n("example"), dated)]);
-    let s = from_probes(T, Some(&n("work")), &probes, None, &[]);
+    let s = from_probes(T, Some(&n("work")), &probes, None, &[], &BTreeMap::new());
     assert_eq!(s.points["work"].observed_at, None);
     assert_eq!(s.points["example"].observed_at, Some(T - 60));
 }
@@ -118,7 +118,7 @@ fn from_probes_keeps_an_earlier_cycles_observation_time() {
 #[test]
 fn from_probes_drops_an_unowned_live_login() {
     let probes = (probed(10.0, 20.0), vec![(n("spare"), probed(30.0, 40.0))]);
-    let s = from_probes(T, None, &probes, None, &[]);
+    let s = from_probes(T, None, &probes, None, &[], &BTreeMap::new());
     assert_eq!(s.points.keys().collect::<Vec<_>>(), ["spare"]);
 }
 
@@ -131,7 +131,7 @@ fn from_probes_never_records_the_api_key_profile() {
             (n("spare"), probed(30.0, 40.0)),
         ],
     );
-    let s = from_probes(T, None, &probes, Some(&n("key")), &[]);
+    let s = from_probes(T, None, &probes, Some(&n("key")), &[], &BTreeMap::new());
     assert_eq!(s.points.keys().collect::<Vec<_>>(), ["spare"]);
     assert!(
         !s.unknown.iter().any(|u| u == "key"),
@@ -155,7 +155,7 @@ fn from_probes_leaves_failed_spend_limited_and_weekless_probes_out() {
             (n("weekless"), weekless),
         ],
     );
-    let s = from_probes(T, Some(&n("live")), &probes, None, &[]);
+    let s = from_probes(T, Some(&n("live")), &probes, None, &[], &BTreeMap::new());
     assert_eq!(s.points.keys().collect::<Vec<_>>(), ["live"]);
     assert_eq!(s.unknown, ["failed", "spend", "weekless"]);
 }
@@ -167,7 +167,14 @@ fn from_probes_lists_busy_skipped_logins_as_unknown() {
     // A name that was also read, and the API-key profile, are not added.
     let probes = (probed(1.0, 2.0), vec![(n("spare"), probed(30.0, 40.0))]);
     let busy = [n("busy-b"), n("busy-a"), n("spare"), n("key")];
-    let s = from_probes(T, Some(&n("live")), &probes, Some(&n("key")), &busy);
+    let s = from_probes(
+        T,
+        Some(&n("live")),
+        &probes,
+        Some(&n("key")),
+        &busy,
+        &BTreeMap::new(),
+    );
     assert_eq!(s.points.keys().collect::<Vec<_>>(), ["live", "spare"]);
     assert_eq!(s.unknown, ["busy-a", "busy-b"]);
 }
@@ -177,7 +184,7 @@ fn from_probes_records_an_exhausted_week_as_100() {
     let mut out = probed(40.0, 100.0);
     out.reading = Reading::EXHAUSTED;
     let probes = (probed(1.0, 2.0), vec![(n("out"), out)]);
-    let s = from_probes(T, None, &probes, None, &[]);
+    let s = from_probes(T, None, &probes, None, &[], &BTreeMap::new());
     assert_eq!(s.points["out"].w, 100);
 }
 
@@ -189,7 +196,7 @@ fn from_probes_counts_an_exhausted_probe_without_a_week_as_unknown() {
         out.reading = Reading::EXHAUSTED;
         out.windows.week = None;
         let probes = (probed(1.0, 2.0), vec![(n("out"), out)]);
-        let snap = from_probes(T, None, &probes, None, &[]);
+        let snap = from_probes(T, None, &probes, None, &[], &BTreeMap::new());
         assert!(snap.points.is_empty(), "{s}: {:?}", snap.points);
         assert_eq!(snap.unknown, ["out"]);
     }
@@ -215,7 +222,7 @@ fn from_probes_counts_a_passive_reading_over_300_s_old_as_unknown() {
             (n("direct"), probed(30.0, 40.0)),
         ],
     );
-    let s = from_probes(T, Some(&n("live")), &probes, None, &[]);
+    let s = from_probes(T, Some(&n("live")), &probes, None, &[], &BTreeMap::new());
     assert_eq!(s.points.keys().collect::<Vec<_>>(), ["direct", "edge"]);
     assert_eq!(s.unknown, ["hour", "live"]);
     let e = s.entry(Writer::Rotate);
@@ -238,7 +245,7 @@ fn from_probes_marks_passive_readings_and_only_those() {
         cached,
         vec![(n("direct"), probed(30.0, 40.0)), (n("reread"), reread)],
     );
-    let s = from_probes(T, Some(&n("live")), &probes, None, &[]);
+    let s = from_probes(T, Some(&n("live")), &probes, None, &[], &BTreeMap::new());
     assert!(s.points["live"].passive);
     assert!(!s.points["direct"].passive);
     assert!(!s.points["reread"].passive);
@@ -426,6 +433,7 @@ fn entry(at: i64, points: &[(&str, Point)]) -> Entry {
             .collect::<BTreeMap<_, _>>(),
         by: None,
         unknown: Vec::new(),
+        spent: BTreeMap::new(),
     }
 }
 
@@ -540,7 +548,7 @@ fn from_probes_a_login_with_no_session_limit_is_usable_now() {
         probed(10.0, 20.0),
         vec![(n("free"), weekly_only(40.0, true))],
     );
-    let s = from_probes(T, None, &probes, None, &[]);
+    let s = from_probes(T, None, &probes, None, &[], &BTreeMap::new());
     let p = &s.points["free"];
     assert_eq!((p.s, p.w, p.no_session_limit), (None, 40, true));
     assert!(capacity_summary::usable_now(p, 95));
@@ -552,7 +560,7 @@ fn from_probes_a_session_not_read_is_not_usable_now() {
         probed(10.0, 20.0),
         vec![(n("blank"), weekly_only(40.0, false))],
     );
-    let s = from_probes(T, None, &probes, None, &[]);
+    let s = from_probes(T, None, &probes, None, &[], &BTreeMap::new());
     let p = &s.points["blank"];
     assert_eq!((p.s, p.no_session_limit), (None, false));
     assert!(!capacity_summary::usable_now(p, 95));
@@ -569,11 +577,13 @@ fn the_capacity_line_counts_a_no_limit_login_as_usable_and_names_the_writer() {
     newest.by = Some(Writer::Rotate);
     newest.unknown = vec!["slow".to_string()];
     write_history(&e, &[newest]);
+    // Issue #3717: `slow` has no reading anywhere, so it is unknown and in
+    // no figure. The cycle left it out, so the runway is that of an entry
+    // that read every login; there is none, so it is unknown.
     assert_eq!(
         capacity_line(&e.root, T + 60),
         "capacity: headroom 1.20 login-weeks of 2 (60%), usable 1 of 2 logins, 1 unknown, \
-         runway unknown (this cycle left out 1 login) (as of 2026-10-30T16:15:00Z, 1m ago, \
-         rotate cycle: probed profiles only)"
+         runway unknown (as of 2026-10-30T16:15:00Z, 1m ago, rotate cycle)"
     );
 }
 
@@ -593,6 +603,11 @@ fn the_capacity_line_names_profile_usage_as_covering_all_logins() {
 // ---------------------------------------------------------------------------
 // A rotator line that skipped busy logins never gives its own runway
 // ---------------------------------------------------------------------------
+//
+// Issue #3717: the skipped login is counted from its newest good reading in
+// an earlier entry. While such a login had room in that reading, or has no
+// reading of the week now running, the runway is not taken from the merged
+// figures, which see none of its use since.
 
 fn rotator(at: i64, points: &[(&str, Point)], skipped: &[&str]) -> Entry {
     let mut x = entry(at, points);
@@ -613,7 +628,10 @@ fn a_busy_login_used_up_through_the_window_does_not_lengthen_the_runway() {
     // `busy` runs a session the whole time and climbs from 0% to 90%; the
     // rotator never probes it. `idle` moves by one point. A runway from the
     // rotator lines alone would be 0.89 login-weeks at 0.0017 an hour,
-    // about 534 hours.
+    // about 534 hours. Counted from its 0% reading of six hours ago, `busy`
+    // adds a login-week of headroom and no use, which would make it about
+    // 1134 hours. Neither is printed: the only entry that read both logins
+    // is the six-hour-old one, which has no history for a rate.
     write_history(
         &e,
         &[
@@ -635,9 +653,9 @@ fn a_busy_login_used_up_through_the_window_does_not_lengthen_the_runway() {
     let line = capacity_line(&e.root, T + 60);
     assert_eq!(
         line,
-        "capacity: headroom 0.89 login-weeks of 1 (89%), usable 1 of 1 logins, 1 unknown, \
-         runway unknown (this cycle left out 1 login) (as of 2026-10-30T16:15:00Z, 1m ago, \
-         rotate cycle: probed profiles only)"
+        "capacity: headroom 1.89 login-weeks of 2 (95%), usable 2 of 2 logins, \
+         1 from older readings (oldest 6h old), runway unknown \
+         (as of 2026-10-30T16:15:00Z, 1m ago, rotate cycle)"
     );
 }
 
@@ -646,7 +664,8 @@ fn the_runway_comes_from_the_newest_entry_that_read_every_login() {
     let e = env();
     // The 11:15 `profile usage` line read both logins and has six hours of
     // history behind it: 1 + 60 points in 6 h is 0.102 login-weeks an
-    // hour, and 1.39 left then is about 14 hours.
+    // hour, and 1.39 left then is about 14 hours. `busy` counts from its
+    // 60% reading of that line, five hours old, which had room.
     write_history(
         &e,
         &[
@@ -670,9 +689,10 @@ fn the_runway_comes_from_the_newest_entry_that_read_every_login() {
     );
     assert_eq!(
         capacity_line(&e.root, T + 60),
-        "capacity: headroom 0.98 login-weeks of 1 (98%), usable 1 of 1 logins, 1 unknown, \
-         runway ~14 h from the 2026-10-30T11:15:00Z entry (this cycle left out 1 login) \
-         (as of 2026-10-30T16:15:00Z, 1m ago, rotate cycle: probed profiles only)"
+        "capacity: headroom 1.38 login-weeks of 2 (69%), usable 2 of 2 logins, \
+         1 from older readings (oldest 5h old), \
+         runway ~14 h from the 2026-10-30T11:15:00Z entry \
+         (as of 2026-10-30T16:15:00Z, 1m ago, rotate cycle)"
     );
 }
 
@@ -689,7 +709,7 @@ fn a_rotator_line_that_skipped_none_gives_its_own_runway() {
     assert_eq!(
         capacity_line(&e.root, T + 60),
         "capacity: headroom 0.40 login-weeks of 1 (40%), usable 1 of 1 logins, runway ~4 h \
-         (as of 2026-10-30T16:15:00Z, 1m ago, rotate cycle: probed profiles only)"
+         (as of 2026-10-30T16:15:00Z, 1m ago, rotate cycle)"
     );
 }
 
@@ -716,7 +736,9 @@ fn an_entry_that_read_every_login_older_than_six_hours_gives_no_runway() {
             rotator(T, &[("a", pt(Some(0), 2, None, None))], &["b"]),
         ],
     );
+    let line = capacity_line(&e.root, T + 60);
     assert!(
-        capacity_line(&e.root, T + 60).contains("runway unknown (this cycle left out 1 login)")
+        line.contains(", 1 from older readings (oldest 7h old), runway unknown (as of "),
+        "{line}"
     );
 }
