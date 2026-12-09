@@ -86,6 +86,8 @@ mod tests_platform_candidate;
 #[cfg(all(test, unix))]
 mod tests_record;
 #[cfg(all(test, unix))]
+mod tests_shared_exclude;
+#[cfg(all(test, unix))]
 mod tests_takeover;
 #[cfg(all(test, unix))]
 mod tests_unreadable;

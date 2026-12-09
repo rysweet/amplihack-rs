@@ -41,6 +41,10 @@ pub struct Toggle {
     /// reader ignores it; amplihack's own reader treats the file as
     /// corrupt, so a mistyped override never leaves a profile to detection.
     pub unknown_kind: bool,
+    /// Issue #3695: the optional shared exclude file, the `exclude_file=`
+    /// line, as written. A relative path is resolved against the profile
+    /// root by its reader; this parser only checks that it is not empty.
+    pub exclude_file: Option<String>,
 }
 
 /// The toggle file as read from disk.
@@ -118,8 +122,8 @@ pub fn read_toggle(_root: &Path) -> ToggleFile {
 /// `on`/`off`), `threshold` (`1`..=`100`), `exclude` (comma-separated
 /// profile names) and `overflow` (comma-separated `name` or `name:tier`,
 /// tier `1`..=`9`, no name twice) and `kind` (comma-separated
-/// `name:kind`, no name twice), each at most once, one optional final
-/// newline. The error is a short reason that never quotes the input.
+/// `name:kind`, no name twice) and `exclude_file` (a path, not empty;
+/// issue #3695), each at most once, one optional final newline. The error is a short reason that never quotes the input.
 pub fn parse_toggle(raw: &[u8]) -> Result<Toggle, &'static str> {
     if raw.len() as u64 > MAX_TOGGLE_BYTES {
         return Err("file too large");
@@ -128,6 +132,7 @@ pub fn parse_toggle(raw: &[u8]) -> Result<Toggle, &'static str> {
     let body = text.strip_suffix('\n').unwrap_or(text);
     let (mut enabled, mut threshold, mut exclude, mut overflow) = (None, None, None, None);
     let mut kind = None;
+    let mut exclude_file = None;
     for line in body.split('\n') {
         let (key, value) = line.split_once('=').ok_or("line without '='")?;
         let repeated = match key {
@@ -142,6 +147,7 @@ pub fn parse_toggle(raw: &[u8]) -> Result<Toggle, &'static str> {
             "exclude" => exclude.replace(parse_exclude(value)?).is_some(),
             "overflow" => overflow.replace(parse_overflow(value)?).is_some(),
             "kind" => kind.replace(parse_kind(value)?).is_some(),
+            "exclude_file" => exclude_file.replace(parse_exclude_file(value)?).is_some(),
             _ => return Err("unknown key"),
         };
         if repeated {
@@ -156,7 +162,17 @@ pub fn parse_toggle(raw: &[u8]) -> Result<Toggle, &'static str> {
         overflow: overflow.unwrap_or_default(),
         kind,
         unknown_kind,
+        exclude_file,
     })
+}
+
+/// Issue #3695: the `exclude_file=` value, a path that is not empty and
+/// holds no NUL byte. Nothing else about it is checked here.
+fn parse_exclude_file(value: &str) -> Result<String, &'static str> {
+    if value.is_empty() || value.contains('\0') {
+        return Err("exclude_file must be a path");
+    }
+    Ok(value.to_string())
 }
 
 /// The kinds a `kind=` entry may name, with the spelling stored.

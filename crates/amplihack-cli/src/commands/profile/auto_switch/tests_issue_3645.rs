@@ -282,6 +282,7 @@ fn a_start_over_the_threshold_is_not_moved_to_a_login_that_failed_its_probe() {
         exclude: Vec::new(),
         overflow: Vec::new(),
         kind: Default::default(),
+        exclude_file: None,
     };
     let mut readings = BTreeMap::new();
     readings.insert("work".to_string(), reading(10.0, 95.0, 30, now));

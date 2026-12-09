@@ -1814,9 +1814,10 @@ Issue [#2218](https://github.com/rysweet/amplihack-rs/issues/2218) made
 this rule apply to every reader.
 
 The list is read once per command from `<root>/.auto-switch`, the file the
-rotator reads, whether auto-switch is on or off. There is no second list
-and no other setting. A name in the list that is not a profile under the
-root is ignored, as before.
+rotator reads, whether auto-switch is on or off, together with the names in
+the optional [shared exclude file](#shared-exclude-file) when one is named.
+A name in either list that is not a profile under the root is ignored, as
+before.
 
 For an excluded profile, `profile usage` makes no usage request, no token
 request and no identity request, does not open its `.credentials.json` or
@@ -4129,6 +4130,7 @@ interactive `claude` session is running in your home directory. See
 | Root directory | Created with mode `0700` on Unix; Windows uses its inherited ACL. A symlinked root is refused. An existing custom root is trusted input. |
 | `<root>/.default` | Pointer file: only the profile name (mode `0600` on Unix, max 256 bytes). Windows uses its inherited ACL. Written by creating a new temp file (`create_new`, never through a symlink) and renaming it over the pointer. |
 | `AMPLIHACK_CLAUDE_AUTO_SWITCH` | `1` turns auto-switch on and `0` turns it off for this process and its children, overriding `<root>/.auto-switch`. Empty means unset. See [Toggle and precedence](#toggle-and-precedence). |
+| `AMPLIHACK_CLAUDE_EXCLUDE_FILE` | Path of a [shared exclude file](#shared-exclude-file) whose names are excluded with the `exclude` list. Overrides the `exclude_file` setting. A relative path is taken from the profile root. Empty means unset. |
 | `<root>/.auto-switch` | Auto-switch settings. See [Settings file](#settings-file). |
 | `<root>/.auto-switch.d/` | Auto-switch state. See [State directory](#state-directory). |
 | `AMPLIHACK_ROTATE_AUTOSTART` | `0`/`off` stops launches from starting the rotator, and `1`/`on` lets them, overriding `<root>/.auto-switch.d/rotate/autostart`. Empty means unset. See [Rotate autostart](#rotate-autostart). |
@@ -5165,6 +5167,7 @@ overflow=login-aw
 | `threshold` | Integer `1` to `100`, in percent. | `90` |
 | `exclude` | Comma-separated profile names, may be empty. An excluded profile is never chosen, and no amplihack command probes it or refreshes its token; see [Excluded profiles](#excluded-profiles) and [Rotate excluded live profile](#rotate-excluded-live-profile). | empty |
 | `overflow` | Comma-separated profile names, in the order the rotator tries them. See [Rotate overflow](#rotate-overflow). Written only by [`profile overflow`](#overflow-commands). | empty |
+| `exclude_file` | Path of a [shared exclude file](#shared-exclude-file), not empty. A relative path is taken from the profile root. Written by hand; every command that rewrites the file keeps it. | unset |
 
 `overflow` is written last, and only when the list is not empty, so a file
 with no overflow profiles is byte-identical to one written before the key
@@ -5221,6 +5224,72 @@ is never replaced.
 
 The file is read again on every check and never cached, so a change applies
 to running sessions from their next check.
+
+### Shared exclude file
+
+A second exclude list can be kept in a file of its own, for example one that
+several hosts sharing logins keep in step by their own means. amplihack only
+reads it: it never writes, copies or fetches the file.
+
+The file is named by `AMPLIHACK_CLAUDE_EXCLUDE_FILE` or by the
+`exclude_file` key in `<root>/.auto-switch`. A value of the variable that is
+not empty wins over the key; an empty value counts as unset. When neither
+names a file, nothing changes. A relative path is taken from the profile
+root, and an absolute path is used as given. The key is written by hand
+after the other keys:
+
+```
+enabled=on
+threshold=90
+exclude=review
+exclude_file=shared-exclude
+```
+
+The file is UTF-8 text with one profile name per line. Whitespace around a
+name is ignored, as are blank lines and lines that start with `#`. A line
+that is not a valid profile name is skipped, and the other lines still
+apply. A file larger than 64 KiB is not read.
+
+```
+# logins used by the build hosts
+shared
+review-2
+```
+
+The names in the file are excluded together with the `exclude` list, at
+every read of that list: each rotate cycle, including the
+[confirming re-read](#rotate-reading-freshness-and-swap-back-damping) and the walk of the candidates,
+`profile usage`, `profile verify`, auto-switch candidate selection and the
+capacity and status-line readers. A login named in either list is never
+probed, read or chosen. The names are never written into
+`<root>/.auto-switch`: `auto-switch exclude` and `status` show and change
+the local list only.
+
+The file is unreadable when it is missing, larger than 64 KiB, not UTF-8 or
+cannot be read, and also when it is not a regular file owned by you or
+group or others can write it (group write by your own private group is
+allowed, as for the settings file). A symlink is followed and its target is
+checked. An unreadable file is never read as an empty list and never as
+every profile: the local `exclude` list alone applies, and rotation is not
+paused. Each rotate cycle writes one line to the rotate log, and
+`profile usage` and `profile verify` print it once on stderr:
+
+```
+warning: shared exclude file unreadable or unsafe; only the auto-switch exclude list applied
+```
+
+When `<root>/.auto-switch` itself is unreadable, every profile counts as
+excluded and rotation is paused, as described under
+[Unreadable exclude list](#unreadable-exclude-list); the shared file is
+not read then. A private settings file of yours that parses but is invalid
+for its other settings keeps its `exclude_file` key, as it keeps its
+`exclude` list.
+
+An `amplihack` binary older than the `exclude_file` key counts a file that
+has the key as corrupt: every profile then counts as excluded for that
+binary and its rotation is paused. Upgrade every `amplihack` binary that
+uses the root before adding the key, or name the file with the variable
+instead.
 
 ### Toggle and precedence
 
