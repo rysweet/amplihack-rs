@@ -19,7 +19,7 @@
 use super::super::super::decide::Probed;
 use super::super::super::decide::target_seen::{Extra, stored_full};
 use super::super::super::fresh::read_at;
-use super::super::super::log::wake_msg;
+use super::super::super::log::wake_msg::{self, Unread};
 use super::super::super::measure::Gathered;
 use super::super::super::observe::{Measurement, Snap, decide_with};
 use super::super::super::spend_blocks::call_check::{self, Calls};
@@ -51,6 +51,9 @@ pub(super) struct Walked {
     pub rejected: BTreeSet<ProfileName>,
     /// The candidates left unread with no kept reading that could stand.
     pub unread: usize,
+    /// Why the walk read no further while candidates were left; `None` when
+    /// it read every candidate.
+    pub why: Option<Unread>,
 }
 
 /// The decision on the live probe and the candidates' probes in `g`, with
@@ -73,9 +76,14 @@ pub(super) fn on(
     let of = c.own + c.to_probe.len();
     let unread = walked.map_or(0, |w| w.unread);
     let carried = stored.len();
-    let line = match unread {
-        0 => (carried > 0).then(|| wake_msg::stored(of - carried, of)),
-        _ => Some(wake_msg::walked(of - carried - unread, of, carried, unread)),
+    // Issue #3728: a walk that stopped early says so, whatever it left.
+    let early = |w: &Unread| matches!(w, Unread::Refused | Unread::Deadline | Unread::Stop);
+    let line = match walked.and_then(|w| w.why) {
+        Some(why) if unread > 0 || early(&why) => {
+            let read = of - carried - unread;
+            Some(wake_msg::walked(read, of, carried, unread, why))
+        }
+        _ => (carried > 0).then(|| wake_msg::stored(of - carried, of)),
     };
     let platform = snap.platform();
     let mut got: HashMap<ProfileName, Probed> = read_probes.into_iter().chain(stored).collect();

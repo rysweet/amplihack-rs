@@ -65,13 +65,21 @@
 //! endpoint is refusing reads, and one more read adds to its load), once the
 //! cycle's one deadline has passed (`measure::cycle_deadline` from the
 //! instant the walk began, shared by every read of the walk), or once a stop
-//! is requested. It then decides on what it has.
+//! is requested. It then decides on what it has, and the `wake:` line says
+//! which of the three ended it (`wake_msg::Unread`), even when every
+//! candidate left has a kept reading.
 //!
 //! A candidate the walk did not reach is decided on the reading the watch
 //! kept of it when that reading can still stand (`Stored::usable` with no
-//! age limit), marked `carried`, so the freshness gate reads it before any
-//! swap to it. One with no such reading is left out of the decision, and the
-//! `wake:` line counts it.
+//! age limit), marked `carried`. The freshness gate reads such a candidate
+//! before any swap to it: a plan login as a target chosen by reading
+//! (`fresh::gate`), and a credit login before an `overflow-in` move onto it
+//! (`fresh_credit.rs`, point 12). That covers a move the walk returns after
+//! it ended, and one the live step decides after the walk on the live
+//! login's projected session. A candidate with no such reading is left out
+//! of the decision, and the `wake:` line counts it with the reason the walk
+//! read no further: a confirmed candidate, a decision that needed no credit
+//! login, or one of the three above.
 //!
 //! A cycle woken by an event takes a candidate's figures from a kept reading
 //! taken within `--interval` (issue #2909). No candidate is read twice in
@@ -82,6 +90,7 @@
 
 use super::super::super::decide::{Decision, Measured, Probed, Reading, Reason, target};
 use super::super::super::fresh::{self, read_at};
+use super::super::super::log::wake_msg::Unread;
 use super::super::super::measure::{Gathered, Live, ProbeLabel, cycle_deadline};
 use super::super::super::observe::{Measurement, Snap};
 use super::super::super::overflow::{Tag, credit};
@@ -133,13 +142,20 @@ pub(super) fn measure(
     let mut refused = live_label.is_some_and(refusal) || labels.iter().any(|(_, l)| refusal(*l));
     let mut walked = Walked::default();
     let plan_done = |queue: &VecDeque<ProfileName>| queue.front().is_none_or(is_credit);
-    let mut decide_now =
-        first.iter().any(|n| confirms(ctx, snap, n, &got, at)) || plan_done(&queue);
+    let mut confirmed = first.iter().any(|n| confirms(ctx, snap, n, &got, at));
+    let mut decide_now = confirmed || plan_done(&queue);
     loop {
-        let ended = refused || queue.is_empty() || Instant::now() >= deadline || ctx.stopping();
+        let end = end(ctx, refused, deadline);
+        let ended = end.is_some() || queue.is_empty();
         if decide_now || ended {
             let (rest, unread) = rest(ctx, snap, &queue, at);
             walked.unread = unread;
+            let settled = if confirmed {
+                Unread::Confirmed
+            } else {
+                Unread::Settled
+            };
+            walked.why = (!queue.is_empty()).then_some(end.unwrap_or(settled));
             let stored = carried.iter().cloned().chain(rest).collect();
             let g = (probe.clone(), live_label, got.clone(), labels.clone());
             let mut m = decide::on(ctx, snap, c, g, stored, Some(&walked))?;
@@ -167,8 +183,20 @@ pub(super) fn measure(
         refused |= l.iter().any(|(_, l)| refusal(*l));
         got.extend(g);
         labels.extend(l);
-        decide_now =
-            confirms(ctx, snap, &next, &got, at) || (!is_credit(&next) && plan_done(&queue));
+        confirmed = confirms(ctx, snap, &next, &got, at);
+        decide_now = confirmed || (!is_credit(&next) && plan_done(&queue));
+    }
+}
+
+/// Why the walk can read no further candidate: a read the endpoint refused,
+/// the cycle's deadline, or a stop request, in that order.
+fn end(ctx: &Ctx, refused: bool, deadline: Instant) -> Option<Unread> {
+    if refused {
+        Some(Unread::Refused)
+    } else if Instant::now() >= deadline {
+        Some(Unread::Deadline)
+    } else {
+        ctx.stopping().then_some(Unread::Stop)
     }
 }
 

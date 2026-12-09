@@ -39,6 +39,10 @@ use std::time::{Duration, Instant};
 
 const DAY: i64 = 86_400;
 
+/// After the walk ends early, and the second event in the walk's own order.
+#[path = "tests_issue_3728_walk_end.rs"]
+mod end;
+
 thread_local! {
     /// What each login gives when it is read, with the read's label.
     static TABLE: RefCell<BTreeMap<String, (Probed, Option<ProbeLabel>)>> =
@@ -275,6 +279,12 @@ fn forty_logins_read_the_live_login_and_the_candidates_up_to_the_first_with_room
         assert_eq!(reads("work"), 1);
         assert!(names[..3].iter().all(|who| reads(who) == 1));
         assert_eq!(total_reads(), 4, "the live login and three candidates");
+        let log = f.log();
+        let confirmed = "36 not read after a confirmed candidate";
+        assert!(
+            lines_with(&log, "wake: read")[0].contains(confirmed),
+            "{log}"
+        );
         let starts = STARTS.with(|s| s.take());
         assert_eq!(starts.len(), 3, "one read of two logins, then one each");
         assert!(starts.iter().all(|s| *s == starts[0]), "one deadline");
@@ -425,6 +435,10 @@ fn a_stay_on_a_credit_login_reads_a_credit_login_only_at_a_threshold() {
         assert_eq!(cycle(&mut c, t0, Mode::Watch), CycleOutcome::Stayed);
         assert_eq!((reads("work"), reads("alder"), reads("spare")), (1, 1, 1));
         assert_eq!(reads("damson"), 0, "a stay below the thresholds");
+        let log = f.log();
+        let wake = lines_with(&log, "wake: read");
+        let settled = "1 not read as the decision needed no credit login";
+        assert!(wake.iter().any(|l| l.contains(settled)), "{log}");
         let t1 = t0 + 60;
         set("work", rd(t1, 20.0, 20.0));
         assert_eq!(cycle(&mut c, t1, Mode::Watch), CycleOutcome::Stayed);
@@ -468,6 +482,11 @@ fn a_refused_read_ends_the_walk() {
         assert_eq!((reads("work"), reads(&names[0])), (1, 1));
         assert_eq!(total_reads(), 2);
         assert!(calls().is_empty(), "no kept reading, so no test call");
+        // Point 4: the line says what ended the walk, not a confirmation.
+        let log = f.log();
+        let wake = lines_with(&log, "wake: read");
+        assert_eq!(wake.len(), 1, "{log}");
+        assert!(wake[0].contains("38 not read after a read answered HTTP 429"));
     });
 }
 
@@ -484,6 +503,10 @@ fn a_stop_requested_during_the_walk_ends_it_before_the_next_read() {
         assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Stopped);
         assert_eq!(total_reads(), 2, "the live login and the first candidate");
         assert!(f.live_is("work"));
+        let log = f.log();
+        let wake = lines_with(&log, "wake: read");
+        assert!(wake.iter().all(|l| l.contains("after a stop request")));
+        assert_eq!(wake.len(), 1, "{log}");
     });
 }
 
@@ -502,5 +525,12 @@ fn the_walk_reads_no_further_after_the_cycle_deadline() {
         let outcome = cycle(&mut c, t, Mode::Watch);
         assert!(f.live_is("work"), "{outcome:?}");
         assert_eq!(total_reads(), 2, "the live login and the first candidate");
+        let log = f.log();
+        let wake = lines_with(&log, "wake: read");
+        assert!(
+            wake.iter()
+                .all(|l| l.contains("after the cycle's deadline"))
+        );
+        assert_eq!(wake.len(), 1, "{log}");
     });
 }

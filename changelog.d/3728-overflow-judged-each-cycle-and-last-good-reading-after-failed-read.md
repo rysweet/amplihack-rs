@@ -48,6 +48,19 @@
 - A swap taken on a reading without a fresh read now writes its swap
   record from the reading the decision used. Before, the log read
   `swap record not written: <login> has no finite measured reading`.
+- An `overflow-in` move onto a credit login whose figures come from the
+  reading the watch kept is made only after the cycle reads that login,
+  and is decided again on what the read finds. This covers a move decided
+  after the cycle stopped reading candidates and a move off a live credit
+  login on its projected session. A read that says nothing, HTTP 429
+  included, leaves the credit login out as a target for the cycle. Before,
+  such a move could take a credit login on a kept reading that showed its
+  session below `--session-at` when it was already above it.
+- The `wake: read` line says why the cycle read no further candidate:
+  `after a confirmed candidate`, `as the decision needed no credit login`,
+  `after a read answered HTTP 429`, `after the cycle's deadline passed` or
+  `after a stop request`. The last three are written even when every
+  candidate left had a kept reading.
 - A `watch` cycle reads the live login, then the candidates one at a time,
   and decides as soon as it has what the decision needs: at the first
   candidate confirmed with room, after the last plan login and before any

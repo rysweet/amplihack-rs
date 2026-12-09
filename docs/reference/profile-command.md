@@ -1439,6 +1439,23 @@ reading has overtaken cannot come back as the live reading. The check under
 the lock before a swap takes no reading, so a kept target that the
 confirmation has not read is made unknown there and is not swapped to.
 
+A credit login is chosen as a target by tier, not by its reading, so the
+confirmation does not read it. Before an `overflow-in` move onto a credit
+login whose figures come from a kept reading, the cycle reads that login
+once, within the confirmation's one time limit, logged as `reread: <name>
+reading stale ...; fresh ...`, and decides again on what the read finds. A
+move off a live credit login on its projected session is decided after the
+cycle's other reads, and is covered in the same way. A read that says
+nothing about the login, HTTP 429 included, leaves it out as a target for
+the rest of the cycle, logged as `reread: <name> failed; treated as
+unknown`, as a credit login whose read in the cycle failed is left out.
+When nothing is left of the time limit the login is left out too, logged as
+`reread: <name> time limit reached; treated as unknown`. The check under the
+lock takes no reading, so a credit login not read in the cycle is not moved
+onto there either. The [entry call](#entering-a-credit-login) is still made
+before the move, but an accepted call says nothing about the login's
+session.
+
 The live login is read in every cycle. A cycle after an interval wake reads
 the live login, then the candidates one at a time, and decides as soon as it
 has what the decision needs. The candidate order follows the readings the
@@ -1484,8 +1501,10 @@ or once the rotator is asked to stop. It then decides on what it has.
 
 A candidate the cycle did not reach is decided on the reading the rotator
 kept of it while every window that reading reports is still open, and is
-otherwise left out of the decision. A target read in the cycle is not read
-again before the swap, so no login is read twice in one cycle. The cycle has
+otherwise left out of the decision. Such a plan login is read by the
+confirmation before any swap to it, and such a credit login before any
+`overflow-in` move onto it, as described above. A target read in the cycle
+is not read again before the swap, so no login is read twice in one cycle. The cycle has
 no delay, timer, poll or retry of its own.
 
 The number of reads in a cycle depends on how far down the order the first
@@ -1504,10 +1523,22 @@ another's since its kept reading. Until the rotator has read a login, the
 cycle takes the first login with room in this order, so `--dry-run`, which
 reads every login, can name a different target from the next real cycle.
 
-When the cycle left candidates unread, it writes `wake: read <r> of <t>
-logins, <c> from their last reading, <u> not read after a confirmed
-candidate` after its `cycle` line. `<c>` counts the candidates decided on a
-kept reading and `<u>` those left out. The kept readings are held in the
+When the cycle left candidates unread, or stopped reading early, it writes
+`wake: read <r> of <t> logins, <c> from their last reading, <u> not read
+<why>` after its `cycle` line. `<c>` counts the candidates decided on a kept
+reading and `<u>` those left out. `<why>` is fixed text that says why the
+cycle read no further candidate:
+
+| `<why>` | The cycle read no further because |
+|---------|-----------------------------------|
+| `after a confirmed candidate` | a candidate it read was confirmed and the decision stood |
+| `as the decision needed no credit login` | no plan login was left to read, and the decision needed no credit login |
+| `after a read answered HTTP 429` | a read answered HTTP 429 or `retry not saved` |
+| `after the cycle's deadline passed` | the cycle's one deadline for its reads passed |
+| `after a stop request` | the rotator was asked to stop |
+
+The last three are written even when `<u>` is `0`, so the log shows when the
+usage endpoint, the deadline or a stop request ended the reads. The kept readings are held in the
 rotator's memory only: a rotator that starts has none, so its first cycle
 decides on the logins it reads. The one-shot `rotate` and `--dry-run` read
 every login.
@@ -7484,10 +7515,7 @@ Issue [#3728](https://github.com/rysweet/amplihack-rs/issues/3728), point
 13: the post-swap hold stops swaps between logins that can both run. It
 does not keep a live login whose probe has failed three times in a row, or
 whose session or weekly limit a step has recorded: the failures, or the
-record, are the event that ends it. No timer is added or shortened. Before,
-the third failure inside the hold gave
-`stay: live probe failed; held after last swap (<N>s left)` and kept the
-login for the rest of the hold.
+record, are the event that ends it. No timer is added or shortened.
 
 The usage evidence a swap inside the hold reports: use counts as high if
 either figure from the last accepted post-swap reading meets its threshold (`--session-at` or `--week-at`) while its own
@@ -9132,7 +9160,7 @@ does it consider overflow:
 | A plan candidate's probe failed or was unknown, it has no active block, and its newest [stored reading](#a-rejected-plan-login-counted-full) shows its session at or above `--session-at`, or its all-models week at 100% or more or above `--target-week-max`, with a stated reset still ahead | The login counts as measured and full: it does not hold a credit tier or the API-key tier, and its stated reset counts towards the [earliest plan reset](#earliest-plan-reset). The `per-token` line, and an `API key not used` or `overflow marked but held` ALERT, end with `; counted full from a stored reading: <names>`. |
 | A plan profile is skipped as [`directory refused`](#rotate-candidates) | As without overflow. Its login cannot be checked and might have capacity. The skip, and so the hold, comes back on every cycle until the directory is fixed. |
 | An [unmeasured plan login](#rotate-plan-room-swap), and the only usable overflow profile is the API key | No move onto the key. `ALERT: API key not used` names the logins. |
-| No plan login has room, `earliest plan reset - now > overflow-wait`, and an overflow candidate is eligible | Swap to the first eligible one by tier whose session is below `--session-at`, `reason=overflow-in`. A credit login at or above `--session-at` is taken only when no plan login, the live one included, is eligible and no credit login is below the line, as a plan login at or above the line is taken only when nothing below it has room; that swap line ends with `; no login below --session-at had room; credit target at or above --session-at`. A candidate's session is judged on its reading, not projected. A credit login whose reading in use shows a per-model week at or above `--week-at`, model-limit records included, is not eligible unless every such model is named in `--overflow-ignores-model-week`, as for plan targets. The order is credit tiers 1 to 9, then the marked API-key profile at tier 10 if its [login check](#api-key-login-check) passes; the API key states no session and comes after every credit login. The `--hold` does not apply. |
+| No plan login has room, `earliest plan reset - now > overflow-wait`, and an overflow candidate is eligible | Swap to the first eligible one by tier whose session is below `--session-at`, `reason=overflow-in`. A credit login at or above `--session-at` is taken only when no plan login, the live one included, is eligible and no credit login is below the line, as a plan login at or above the line is taken only when nothing below it has room; that swap line ends with `; no login below --session-at had room; credit target at or above --session-at`. A candidate's session is judged on its reading, not projected; a credit login whose figures come from a reading the rotator kept is read first, and judged on that read (see [Rotate wake](#rotate-wake)). A credit login whose reading in use shows a per-model week at or above `--week-at`, model-limit records included, is not eligible unless every such model is named in `--overflow-ignores-model-week`, as for plan targets. The order is credit tiers 1 to 9, then the marked API-key profile at tier 10 if its [login check](#api-key-login-check) passes; the API key states no session and comes after every credit login. The `--hold` does not apply. |
 | A plan login's stored reset has passed | That login is unknown until the cycle [reads it again](#a-stored-reset-that-has-passed), and the rows above and below apply to the fresh reading. |
 | `earliest plan reset - now <= overflow-wait`, for a reset still ahead | As without overflow: the ALERT, or the threshold swap onto the plan candidate without capacity, which costs nothing. |
 | Earliest plan reset unknown | As without overflow. With `--overflow-unknown-reset 1`, as for a reset beyond the wait. |
@@ -11898,7 +11926,7 @@ run and prints their `reread:` lines; see
 | `skip: prototype ledger ignored (<reason>)` | See [Rotate live profile](#rotate-live-profile). Written only when the reason changes. |
 | `wake: ledger changed` / `wake: reset due` / `wake: interval` | `watch` only: why the wait after the last cycle ended, written before the next cycle; see [Rotate wake](#rotate-wake). `wake: interval` is written only when the previous wake had another reason. |
 | `wake: read <r> of <t> logins, the others from their last reading` | `watch` only: a cycle read `<r>` of the `<t>` logins it decides on and took the others' figures from their last reading, after a limit event or a reset, or for a login whose week is spent until a stated reset; written after the `cycle` line. See [Rotate wake](#rotate-wake). |
-| `wake: read <r> of <t> logins, <c> from their last reading, <u> not read after a confirmed candidate` | `watch` only: the cycle read the live login and the candidates in order up to a confirmed one, took `<c>` candidates' figures from their last reading and left `<u>` out of the decision; written after the `cycle` line. See [Rotate wake](#rotate-wake). |
+| `wake: read <r> of <t> logins, <c> from their last reading, <u> not read <why>` | `watch` only: the cycle read the live login and the candidates in order, took `<c>` candidates' figures from their last reading and left `<u>` out of the decision. `<why>` says why it read no further: `after a confirmed candidate`, `as the decision needed no credit login`, `after a read answered HTTP 429`, `after the cycle's deadline passed` or `after a stop request`; the last three are written even when `<u>` is `0`. Written after the `cycle` line. See [Rotate wake](#rotate-wake). |
 | `wake: watch rebuilt` / `wake: unavailable (<cause>), using --interval` / `wake: lost (<cause>), using --interval` | `watch` only: the ledger watch was lost and rebuilt, could not be made, or stopped working. `<cause>` is fixed text; see [Rotate wake](#rotate-wake). Each is written at most once per process, and none ends the rotator. |
 | `stop: signal received; cycle abandoned` | `watch` stopped during measurement or before the swap; nothing was moved. |
 | `idle: auto-switch is off` | `watch` with auto-switch turned off; written once per change. |

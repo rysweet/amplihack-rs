@@ -10,6 +10,9 @@
 //! readings off, and the decision is made again on the new figures. See
 //! "Rotate reading freshness and swap-back damping" in docs/reference/profile-command.md.
 //!
+//! Issue #3728, point 12: an `overflow-in` move onto a credit login whose
+//! reading is carried reads that login first (`fresh_credit.rs`).
+//!
 //! The gate writes nothing; its lines go to [`Measurement::fresh_lines`].
 
 use super::cycle::Ctx;
@@ -28,6 +31,9 @@ use crate::commands::profile::name::ProfileName;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
+/// Issue #3728, point 12: an `overflow-in` target read in the cycle.
+#[path = "fresh_credit.rs"]
+mod credit;
 #[path = "live_fresh.rs"]
 pub(in crate::commands::profile) mod live;
 /// Issue #3728: a failed target's last good reading after its resets.
@@ -133,6 +139,7 @@ pub(super) fn settle_timed(
     mut decide: impl FnMut(Probed, Probes, &Extra, i64) -> Result<Measurement, ProfileError>,
 ) -> Result<Measurement, ProfileError> {
     m = reread::passed(ctx, m, mode, budget, &mut spent, &mut decide)?; // Issue #3558.
+    m = credit::read(ctx, m, mode, budget, &mut spent, &mut decide)?; // Issue #3728.
     if gated_target(&m.decision).is_none() {
         return Ok(m);
     }
@@ -343,6 +350,17 @@ pub(super) fn settle_timed(
             lines.push(reject(&to, &Why::Unfit(unfit), week_max));
         }
         m = again;
+        // Issue #3728, point 12: a decision made again that moves onto a
+        // credit login on a carried reading reads that login first.
+        while let Some(c) = credit::carried(&m) {
+            let left = budget.saturating_sub(spent());
+            let state = (&mut probes, &mut extra, &mut lines);
+            if !credit::read_into(ctx, &m, &c, state, (mode, left)) {
+                m.decision = Decision::Stay;
+                break;
+            }
+            m = decide(live.clone(), probes.clone(), &extra, m.measured_at)?;
+        }
     }
     // D10: a cycle left with nothing because every qualifying login's
     // reading was unknown or superseded is a stay with that note, not the
