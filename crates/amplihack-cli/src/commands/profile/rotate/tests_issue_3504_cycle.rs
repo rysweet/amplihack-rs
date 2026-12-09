@@ -192,14 +192,15 @@ fn a_credit_login_declined_for_spend_moves_to_tier_2_and_is_listed_as_blocked() 
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_credit_login_with_a_full_session_window_is_not_blocked_and_stays() {
-    // Issue #3627: a full session window is not a limit on a credit login,
-    // whose extra usage pays past the plan windows.
+fn a_credit_login_with_a_full_session_window_is_not_blocked_and_moves_to_tier_2() {
+    // Issue #3627: a full session window is not a block on a credit login.
+    // Issue #3728: it is judged as a plan login is, so tier 1 at its session
+    // limit is left for tier 2, which has room.
     let (f, mut c) = tier1_live(&format!("{TIER1}:1,{CREDITS}:2"));
-    let tier1 = f.home_login();
+    let tier2 = live_login(&f, CREDITS);
     let (got, log) = run(&f, &mut c, tier1_full);
-    assert_eq!(got, CycleOutcome::Stayed, "{log:?}");
-    assert_eq!(f.home_login(), tier1, "tier 1 stays live: {log:?}");
+    assert_eq!(got, CycleOutcome::Swapped, "{log:?}");
+    assert_eq!(f.home_login(), tier2, "tier 2 is live: {log:?}");
     assert_eq!(listed(&f, TIER1), None, "tier 1 is not blocked");
 }
 

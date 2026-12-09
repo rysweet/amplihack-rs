@@ -161,13 +161,11 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let need = Need::of(on_overflow, !on_overflow && needs_swap(s, &live_reading));
     let room = target::live_room(&decided.reading, live_blocked);
     // The crossing test. A relief move may cross organisations when the live
-    // login has no room now, or when its week use is at or above `--week-at`
-    // (issue #3368): the crossing test then counts it as having no room,
-    // because its week does not reset within hours. A live login past
-    // `--session-at` alone, with room, does not cross. A live login whose
-    // probe failed may cross as before #2910, and only by the failed-probe
-    // swap, which `damp` holds until three failures in a row and the outlook
-    // never makes sooner (`outlook_failed`). An upgrade never crosses.
+    // login has no room now, or its week use is at or above `--week-at` (issue
+    // #3368: its week does not reset within hours). A live login past
+    // `--session-at` alone, with room, does not cross. A failed live probe may
+    // cross only by the failed-probe swap, which `damp` holds until three
+    // failures in a row and the outlook never makes sooner. An upgrade never crosses.
     let may_cross = match need {
         Need::LeaveOverflow => true,
         Need::Relief => {
@@ -191,9 +189,8 @@ pub(in crate::commands::profile::rotate) fn decide_with(
             !spent && !blocked(&c.name) && !extra.declined.contains(&c.name)
         })
         .collect();
-    // A ledger that cannot be read ends the cycle here, before any move onto
-    // credits: its spend blocks are unknown. Only a missing ledger means no
-    // blocks.
+    // An unreadable ledger ends the cycle here, before any move onto credits:
+    // its spend blocks are unknown. Only a missing ledger means no blocks.
     let swapped_at = ledger.as_ref().and_then(|l| l.swapped_at);
     let platform_block = ledger.as_ref().and_then(|l| l.platform_block.clone());
     let mut blocks = ledger
@@ -221,6 +218,10 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         overflow: &overflow,
         blocks: &blocks,
         platform_block: platform_block.as_ref(),
+        live_projected: ctx.live_outlook.as_ref().and_then(|o| {
+            let mine = live_over && live_name == Some(&o.name) && !snap.platform_live();
+            (mine && o.basis == super::super::fresh::live::Basis::Projected).then_some(o.session)
+        }),
         swapped_at,
         now: t,
     };

@@ -207,6 +207,7 @@ impl Case {
             platform_block: None,
             unmeasured_plan: &self.unmeasured,
             refused: &self.refused,
+            live_projected: None,
             swapped_at: Some(NOW - 60),
             now: NOW,
         })

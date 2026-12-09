@@ -339,6 +339,7 @@ fn decide_on_unmarked(
         platform_block: None,
         unmeasured_plan: &[],
         refused: &[],
+        live_projected: None,
         swapped_at: Some(NOW - 60),
         now: NOW,
     })

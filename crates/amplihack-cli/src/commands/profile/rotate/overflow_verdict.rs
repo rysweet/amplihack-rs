@@ -1,9 +1,43 @@
-//! The overflow policy's output types, split from [`super`] for its line
-//! budget: the cycle's overflow [`Tag`], why a plan login keeps a marked
-//! overflow profile unused ([`Hold`]), and the [`Verdict`].
+//! The overflow policy's input and output types, split from [`super`] for
+//! its line budget: the [`OverflowInput`], the cycle's overflow [`Tag`], why
+//! a plan login keeps a marked overflow profile unused ([`Hold`]), and the
+//! [`Verdict`].
 
-use super::super::decide::Decision;
+use super::super::decide::{Decision, Measured, Probed};
+use super::super::ledger::OverflowBlock;
+use super::super::settings::Settings;
 use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::overflow::OverflowEntry;
+use std::collections::BTreeMap;
+
+pub struct OverflowInput<'a> {
+    pub settings: &'a Settings,
+    /// The profile live in `~/.claude`; `None` when no profile owns it.
+    pub live_name: Option<&'a ProfileName>,
+    pub live: &'a Probed,
+    pub candidates: &'a [Measured],
+    /// Plan logins left unmeasured this cycle because they are busy: they
+    /// may have room, so they hold back the API key.
+    pub unmeasured_plan: &'a [ProfileName],
+    /// Profiles skipped as `directory refused` (issue #1698). Their logins
+    /// cannot be checked, so a plan profile among them holds a move onto
+    /// overflow, as an unknown probe does, until its directory is fixed.
+    /// Overflow profiles among them are ignored.
+    pub refused: &'a [ProfileName],
+    /// The overflow entries, in any order: they are tried by tier, then in
+    /// the order given within a tier.
+    pub overflow: &'a [OverflowEntry],
+    /// The ledger's spend blocks, by profile name; expired ones are ignored.
+    pub blocks: &'a BTreeMap<String, OverflowBlock>,
+    /// The API-key block (issue #1700); it covers the entry at
+    /// `PLATFORM_TIER` while `now < until`.
+    pub platform_block: Option<&'a OverflowBlock>,
+    /// Issue #3728: the live login's session use projected one interval
+    /// ahead (#2211), set only for a live credit login; `credit::trigger`.
+    pub live_projected: Option<f64>,
+    pub swapped_at: Option<i64>,
+    pub now: i64,
+}
 
 /// What a cycle records about overflow in `last_cycle.overflow`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -487,6 +487,7 @@ fn cycle(
         overflow: &[],
         blocks,
         platform_block: None,
+        live_projected: None,
         swapped_at: None,
         now,
     })
@@ -591,6 +592,7 @@ fn the_swap_off_a_blocked_login_is_not_held_by_the_swap_hold() {
         overflow: &[],
         blocks: &blocks,
         platform_block: None,
+        live_projected: None,
         swapped_at: Some(NOW - 10),
         now: NOW,
     })

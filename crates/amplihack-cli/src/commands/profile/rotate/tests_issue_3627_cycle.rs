@@ -347,20 +347,22 @@ fn tier2_spend_page(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError>
 const TIER2_READINGS: [MeasureFn; 2] = [tier2_full, tier2_spend_page];
 
 #[test]
-fn a_live_credit_login_at_a_full_session_window_is_not_blocked_and_stays() {
+fn a_live_credit_login_at_a_full_session_window_is_not_blocked_and_moves_to_tier_2() {
+    // Issue #3728: a live credit login at its session limit is judged as a
+    // plan login is and left for the next credit login with room.
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, mut c) = start(CallAnswer::Accepted);
     let _env = private_env(&f, &c);
-    let tier1 = f.home_login();
+    let tier2 = live_login(&f, CREDITS);
     let got = cycle(&mut c, tier1_full, Mode::Watch);
-    assert_eq!(got, CycleOutcome::Stayed);
+    assert_eq!(got, CycleOutcome::Swapped);
     assert_eq!(
         listed(&f, TIER1),
         None,
         "a full session blocks no credit login"
     );
-    assert!(checked().is_empty(), "no move, so no call");
-    assert_eq!(f.home_login(), tier1, "tier 1 stays live");
+    assert_eq!(checked(), vec![n(CREDITS)], "one call, on tier 2");
+    assert_eq!(f.home_login(), tier2, "tier 2 is live");
 }
 
 #[test]

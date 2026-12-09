@@ -263,6 +263,7 @@ impl<'a> Case<'a> {
             blocks: &self.blocks,
             platform_block: None,
             unmeasured_plan: &self.unmeasured,
+            live_projected: None,
             swapped_at: self.swapped_at,
             now: NOW,
         })
@@ -1112,11 +1113,13 @@ fn a_full_session_window_is_left_for_a_plan_target_without_a_block() {
 #[test]
 fn a_full_session_window_or_a_spend_reading_on_a_live_credit_login_blocks_nothing() {
     // Issue #3627: neither reading is a limit on a credit login, before or
-    // after the session's stated reset.
-    for live in [
-        exhausted(FAR, FAR),
-        exhausted(Some(NOW), FAR),
-        spend_limited(),
+    // after the session's stated reset. Issue #3728: a full session is a
+    // threshold, so the live credit login is left for `cred2`; a spend
+    // reading reads as failed and is left to the failed-probe rules.
+    for (live, moves) in [
+        (exhausted(FAR, FAR), true),
+        (exhausted(Some(NOW), FAR), true),
+        (spend_limited(), false),
     ] {
         let v = Case::new("cred", live)
             .cand("cred2", measured(10.0, 10.0, None, None))
@@ -1124,7 +1127,12 @@ fn a_full_session_window_or_a_spend_reading_on_a_live_credit_login_blocks_nothin
             .overflow(&["cred", "cred2"])
             .run();
         assert!(v.new_blocks.is_empty(), "{:?}", v.new_blocks);
-        assert_eq!(v.decision, Decision::Stay);
+        assert_eq!(
+            matches!(v.decision, Decision::Swap { .. }),
+            moves,
+            "{:?}",
+            v.decision
+        );
     }
 }
 
@@ -1445,6 +1453,7 @@ fn issue_2136_blocked_overflow_room_fallback_ranks_only_its_pool() {
                 blocks: &case.blocks,
                 platform_block: None,
                 unmeasured_plan: &[],
+                live_projected: None,
                 swapped_at: None,
                 now: NOW,
             },
