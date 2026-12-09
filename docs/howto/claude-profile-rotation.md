@@ -1379,7 +1379,10 @@ amplihack reads the file; keeping it up to date on each host is up to you.
 Name the file in `<root>/.auto-switch` with an `exclude_file=` line, added by
 hand after the other keys, or with `AMPLIHACK_CLAUDE_EXCLUDE_FILE`, which
 wins when it is set and not empty. A relative path is taken from the profile
-root.
+root. A rotator that is already running keeps the variable it was started
+with, so `profile usage` run from a shell with another value can apply a
+different list. The `exclude_file=` line is read afresh at each cycle by
+every command, so prefer it when a watch rotator runs.
 
 ```bash
 printf 'shared\nreview-2\n' > ~/.amplihack/claude-profiles/shared-exclude

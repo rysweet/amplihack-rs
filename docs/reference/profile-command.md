@@ -5235,8 +5235,11 @@ The file is named by `AMPLIHACK_CLAUDE_EXCLUDE_FILE` or by the
 `exclude_file` key in `<root>/.auto-switch`. A value of the variable that is
 not empty wins over the key; an empty value counts as unset. When neither
 names a file, nothing changes. A relative path is taken from the profile
-root, and an absolute path is used as given. The key is written by hand
-after the other keys:
+root, and an absolute path is used as given. A process reads the variable
+from its own environment, so a `profile rotate watch` started earlier keeps
+the value it was launched with while another shell may set a different one.
+The key in `.auto-switch` is read again at each cycle by every command. The
+key is written by hand after the other keys:
 
 ```
 enabled=on
