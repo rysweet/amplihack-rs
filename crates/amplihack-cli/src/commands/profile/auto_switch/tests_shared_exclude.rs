@@ -75,8 +75,8 @@ fn a_relative_path_is_taken_from_the_profile_root_and_an_absolute_one_as_given()
 }
 
 #[test]
-fn the_format_skips_blanks_comments_and_invalid_lines() {
-    let raw = b"# shared logins\n\n  aspen  \nbirch\r\n../bad\n#cedar\nbirch\nnot a name\ndune\n";
+fn the_format_skips_blanks_and_comments() {
+    let raw = b"# shared logins\n\n  aspen  \nbirch\r\n#cedar\nbirch\ndune\n";
     assert_eq!(
         config::parse_shared(raw),
         Some(names(&["aspen", "birch", "dune"]))
@@ -130,9 +130,11 @@ fn a_missing_large_binary_writable_or_non_regular_file_is_unreadable() {
     let big = vec![b'a'; usize::try_from(MAX_SHARED_EXCLUDE_BYTES).unwrap() + 1];
     write_mode(&d.path().join("big"), &big, 0o600);
     assert_eq!(unreadable("big"), SharedExclude::Unreadable);
-    let at_limit = vec![b'a'; usize::try_from(MAX_SHARED_EXCLUDE_BYTES).unwrap()];
+    // Valid lines filling the limit exactly are read.
+    let at_limit = b"a\n".repeat(usize::try_from(MAX_SHARED_EXCLUDE_BYTES).unwrap() / 2);
+    assert_eq!(at_limit.len() as u64, MAX_SHARED_EXCLUDE_BYTES);
     write_mode(&d.path().join("limit"), &at_limit, 0o600);
-    assert_eq!(unreadable("limit"), SharedExclude::Read(Vec::new()));
+    assert_eq!(unreadable("limit"), SharedExclude::Read(names(&["a"])));
     write_mode(&d.path().join("binary"), b"aspen\n\xff\n", 0o600);
     assert_eq!(unreadable("binary"), SharedExclude::Unreadable);
     write_mode(&d.path().join("world"), b"aspen\n", 0o602);
@@ -270,4 +272,72 @@ fn one_shared_read_holds_the_first_read_until_it_returns() {
         assert_eq!(read(), SharedExclude::Unreadable, "held as first read");
     });
     assert_eq!(read(), SharedExclude::Read(names(&["birch"])));
+}
+
+/// Like the settings file's `exclude` list, one invalid name makes the
+/// whole shared file unreadable: a line such as `aspen,birch` or
+/// `aspen  # retired` was meant to exclude a login, and skipping it would
+/// leave that login eligible with no warning.
+#[test]
+fn an_invalid_name_line_makes_the_shared_file_unreadable() {
+    for bad in [
+        &b"cedar\naspen,birch\n"[..],
+        b"cedar\naspen  # retired\n",
+        b"cedar\n../bad\n",
+        b"cedar\nnot a name\n",
+    ] {
+        assert_eq!(
+            config::parse_shared(bad),
+            None,
+            "{}",
+            String::from_utf8_lossy(bad)
+        );
+    }
+    let d = root();
+    write_mode(&d.path().join("shared"), b"cedar\naspen,birch\n", 0o600);
+    let shared = shared_exclude(d.path(), Some("shared"), &no_env);
+    assert_eq!(shared, SharedExclude::Unreadable);
+    // The local list alone then applies, never an empty or a wider one.
+    let file = ExcludeFile::Read {
+        names: names(&["dune"]),
+        trusted: true,
+        exclude_file: Some("shared".into()),
+    };
+    assert_eq!(
+        config::excluded_with(file, shared, d.path()).unwrap(),
+        names(&["dune"])
+    );
+}
+
+/// `auto-switch on` and `off` over a private file of yours that parses but
+/// is invalid keep its `exclude_file=` setting with its `exclude` list, so
+/// the shared names stay excluded after the rewrite.
+#[test]
+fn recovering_a_corrupt_settings_file_keeps_the_exclude_file_setting() {
+    let _proc = crate::test_support::proc::fake_proc_scope();
+    for (enabled, extra) in [(true, None), (false, None), (true, Some(names(&["birch"])))] {
+        let d = root();
+        write_mode(
+            &d.path().join(config::FILE),
+            b"enabled=on\nexclude=aspen\nkind=aspen:enterprise\nexclude_file=shared\n",
+            0o600,
+        );
+        assert_eq!(config::read(d.path()), config::FileState::Corrupt);
+        write_mode(&d.path().join("shared"), b"cedar\n", 0o600);
+        let c = config::update(d.path(), ReadMode::DefaultOnInvalid, |c| {
+            c.enabled = enabled;
+            if let Some(e) = extra.clone() {
+                c.exclude = e;
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(c.exclude_file.as_deref(), Some("shared"));
+        let text = fs::read_to_string(d.path().join(config::FILE)).unwrap();
+        assert!(text.ends_with("exclude_file=shared\n"), "{text}");
+        let local = extra.clone().unwrap_or_else(|| names(&["aspen"]));
+        let mut want = local;
+        want.extend(names(&["cedar"]));
+        assert_eq!(config::excluded_profiles(d.path()).unwrap(), want);
+    }
 }

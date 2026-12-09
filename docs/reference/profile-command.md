@@ -5249,9 +5249,12 @@ exclude_file=shared-exclude
 ```
 
 The file is UTF-8 text with one profile name per line. Whitespace around a
-name is ignored, as are blank lines and lines that start with `#`. A line
-that is not a valid profile name is skipped, and the other lines still
-apply. A file larger than 64 KiB is not read.
+name is ignored, as are blank lines and lines that start with `#`. Every
+other line must be a valid profile name, as every name in the `exclude` list
+must be: a line such as `review,shared` or `shared  # retired` makes the
+whole file unreadable (below), so a login it was meant to name is never
+quietly left out. A comment must be on a line of its own. A file larger than
+64 KiB is not read.
 
 ```
 # logins used by the build hosts
@@ -5294,8 +5297,8 @@ then `rename` it over the old one. A file rewritten in place can be read
 while half written; its first lines are then a valid but shorter list, and
 a login named only in the missing part is not excluded for that cycle.
 
-The file is unreadable when it is missing, larger than 64 KiB, not UTF-8 or
-cannot be read, and also when it is not a regular file owned by you or
+The file is unreadable when it is missing, larger than 64 KiB, not UTF-8,
+has a line that is not a valid profile name or cannot be read, and also when it is not a regular file owned by you or
 group or others can write it (group write by your own private group is
 allowed, as for the settings file). A symlink is followed and its target is
 checked. An unreadable file is never read as an empty list and never as
@@ -5312,7 +5315,8 @@ excluded and rotation is paused, as described under
 [Unreadable exclude list](#unreadable-exclude-list); the shared file is
 not read then. A private settings file of yours that parses but is invalid
 for its other settings keeps its `exclude_file` key, as it keeps its
-`exclude` list.
+`exclude` list, and `auto-switch on` or `off` recovering that file writes
+both back.
 
 An `amplihack` binary older than the `exclude_file` key counts a file that
 has the key as corrupt: every profile then counts as excluded for that

@@ -1393,10 +1393,11 @@ echo 'exclude_file=shared-exclude' >> ~/.amplihack/claude-profiles/.auto-switch
 From the next cycle, the rotator, `profile usage` and `profile verify` treat
 every name in the file as if it were in the `exclude` list: it is never
 probed, read or chosen. Blank lines and lines that start with `#` are
-ignored.
+ignored. Every other line must be one profile name; a line such as
+`review,shared` or `shared  # retired` makes the whole file unreadable.
 
 The file must be a regular file of yours that group and others cannot
-write. When it is missing or unsafe, the local `exclude` list still
+write. When it is missing, unsafe or has an invalid line, the local `exclude` list still
 applies, rotation goes on, and the rotate log and the stderr of
 `profile usage` say so with `shared exclude file unreadable or unsafe`.
 Older `amplihack` binaries count a settings file with `exclude_file=` as

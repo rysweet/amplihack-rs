@@ -539,8 +539,12 @@ fn read_shared(_: &Path) -> Option<Vec<ProfileName>> {
 }
 
 /// The names in a shared exclude file: one per line, surrounding
-/// whitespace trimmed; blank lines, lines starting with `#` and lines that
-/// are not a valid profile name are skipped. `None` when it is not UTF-8.
+/// whitespace trimmed; blank lines and lines starting with `#` are skipped.
+/// `None` when it is not UTF-8 or any other line is not a valid profile
+/// name, as one invalid name makes the settings file's `exclude` list
+/// unreadable: a line such as `alice,bob` or `alice # retired` was meant to
+/// exclude someone, so it is never silently dropped. The caller then applies
+/// the local list alone and warns.
 pub fn parse_shared(raw: &[u8]) -> Option<Vec<ProfileName>> {
     let text = std::str::from_utf8(raw).ok()?;
     let mut out: Vec<ProfileName> = Vec::new();
@@ -548,9 +552,8 @@ pub fn parse_shared(raw: &[u8]) -> Option<Vec<ProfileName>> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        if let Ok(name) = ProfileName::parse(line)
-            && !out.contains(&name)
-        {
+        let name = ProfileName::parse(line).ok()?;
+        if !out.contains(&name) {
             out.push(name);
         }
     }
@@ -673,16 +676,23 @@ pub fn update_within(
 /// Issue #2218: what `on` and `off` start from over a corrupt or unsafe
 /// file: the defaults, but with the `exclude` list kept when it is a
 /// private file of yours that still parses, so recovering the file does not
-/// drop its exclusions. A file that does not parse, or that others could
-/// have edited, has no list to keep; `auto-switch on` and `off` refuse it
-/// unless `--exclude` names the list ([`exclude_recoverable`]).
+/// drop its exclusions. Issue #3695: the `exclude_file` setting is kept
+/// with it, so the shared file's names stay excluded after the rewrite. A
+/// file that does not parse, or that others could have edited, has no list
+/// to keep; `auto-switch on` and `off` refuse it unless `--exclude` names
+/// the list ([`exclude_recoverable`]).
 fn recovered(root: &Path) -> Config {
-    let exclude = match read_exclude(root) {
-        ExcludeFile::Read { names, .. } => names,
-        ExcludeFile::Unreadable => Vec::new(),
+    let (exclude, exclude_file) = match read_exclude(root) {
+        ExcludeFile::Read {
+            names,
+            exclude_file,
+            ..
+        } => (names, exclude_file),
+        ExcludeFile::Unreadable => (Vec::new(), None),
     };
     Config {
         exclude,
+        exclude_file,
         ..Config::default()
     }
 }
