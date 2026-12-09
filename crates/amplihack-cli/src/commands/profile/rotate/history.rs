@@ -56,17 +56,45 @@ pub fn record(
 /// The `capacity:` line and the threshold and weights warnings. The newest
 /// history entry is "now" for the figures and names the logins counted; the
 /// entries before it give the rate and the older readings of the logins it
-/// did not read (see [`capacity_summary::status_line`]). The threshold comes
+/// did not read (see [`capacity_summary::status`]). The threshold comes
 /// from the variable alone and the weights from the weights file. The ages
 /// are measured at `now`. With no readable entry the line is `capacity: no
 /// recorded cycle`, with the history's warning when it exists but was
 /// refused.
+pub fn capacity(root: &Path, now: i64) -> (String, Vec<String>) {
+    match load(root, now) {
+        Ok(h) => (
+            capacity_summary::status_line(&h.newest, &h.earlier, &h.weights, h.threshold, now),
+            h.warnings,
+        ),
+        Err(refused) => (
+            "capacity: no recorded cycle".to_string(),
+            refused.into_iter().collect(),
+        ),
+    }
+}
+
+/// What the `capacity:` line is worked out from.
+struct History {
+    /// The newest entry, "now".
+    newest: usage_history::Entry,
+    /// The entries before it, oldest first.
+    earlier: Vec<usage_history::Entry>,
+    weights: capacity_weight::Weights,
+    threshold: u8,
+    /// The threshold and weights warnings.
+    warnings: Vec<String>,
+}
+
+/// Reads the history, the exclude list, the weights file and the threshold
+/// variable once; `Err` with the history's warning, if any, when no entry
+/// can be read.
 ///
 /// Issue #2218: profiles in the current exclude list are left out of the
 /// figures, even where an older entry holds a reading or a spent mark for
 /// them. The entries are read unchanged (D7); only the summary's copy leaves
 /// them out.
-pub fn capacity(root: &Path, now: i64) -> (String, Vec<String>) {
+fn load(root: &Path, now: i64) -> Result<History, Option<String>> {
     // One read: the newest entry is "now", the rest are the history.
     let (mut entries, refused) = usage_history::read_all(root, now);
     // An unknown list (`Err`) leaves every profile out (issue #2218).
@@ -83,22 +111,30 @@ pub fn capacity(root: &Path, now: i64) -> (String, Vec<String>) {
             e.spent.retain(|n, _| !is_excluded(n));
         }
     }
-    let Some(newest) = entries.pop() else {
-        return (
-            "capacity: no recorded cycle".to_string(),
-            refused.into_iter().collect(),
-        );
-    };
+    let newest = entries.pop().ok_or(refused)?;
     let env = std::env::var_os(capacity_weight::ENV);
     let (threshold, warning) = capacity_weight::usable_threshold(None, env.as_deref());
     let (weights, weight_warnings) = capacity_weight::load(root);
-    let warnings = warning.into_iter().chain(weight_warnings).collect();
-    let line = capacity_summary::status_line(&newest, &entries, &weights, threshold, now);
-    (line, warnings)
+    Ok(History {
+        newest,
+        earlier: entries,
+        weights,
+        threshold,
+        warnings: warning.into_iter().chain(weight_warnings).collect(),
+    })
 }
 
 /// The `capacity:` line of `rotate status` alone, without its warnings.
 #[cfg(test)]
 pub fn capacity_line(root: &Path, now: i64) -> String {
     capacity(root, now).0
+}
+
+/// Issue #3717: the figures of the `capacity:` line, as
+/// `capacity_summary::Status::figures` gives them, for tests that check
+/// figures rather than wording.
+#[cfg(test)]
+pub fn capacity_figures(root: &Path, now: i64) -> serde_json::Value {
+    let h = load(root, now).expect("a recorded cycle");
+    capacity_summary::status(&h.newest, &h.earlier, &h.weights, h.threshold).figures()
 }

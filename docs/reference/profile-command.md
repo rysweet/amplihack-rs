@@ -12149,40 +12149,59 @@ login named counts as follows:
 
 `N` is the number of logins counted by steps 1 to 3, and the headroom and
 usable count are worked out from them as in the summary. A spent login is in
-`N` and in the weight total with no headroom, is not usable and adds no use
-to the rate. When its mark runs out within 24 hours, the runway adds back
-at that time its weight times the part of its all-models week then free,
-`(100 - w_after) / 100`. `, M unknown` follows the usable count when step 4
-found logins; they are in no figure and are never counted as 0% or 100%.
-`, K from older readings (oldest <age> old)` follows when step 3 counted
-`K` logins. The age is that of the oldest reading step 3 used, from its
+`N` and in the weight total with no headroom and is not usable. The rotator
+marks a login spent when the reading it keeps shows the all-models week at
+100% or above `--target-week-max`, or a per-model week at 100% for a model
+not named in `--overflow-ignores-model-week` (see [Rotate wake](#rotate-wake)),
+so a login can count here with no headroom while its all-models week still
+has room. With `--target-week-max 80`, for example, a login whose week is
+at 81% counts with no headroom on this line, while `profile usage` shows
+19 points of headroom for it. When its mark runs out within 24 hours, the
+runway adds back at that time its weight times the part of its all-models
+week then free, `(100 - w_after) / 100`. `, M unknown` follows the usable
+count when step 4 found logins; they are in no figure and are never counted
+as 0% or 100%. `, K from older readings (oldest <age> old)` follows when
+step 3 counted `K` logins. The age is that of the oldest reading step 3 used, from its
 `observed_at` (or its line's `at`), or the entry's `at` for a mark. No age
-limit applies: a reading of any age in the history counts, and the line
-says how old the oldest is.
+limit applies: a reading of any age in the history counts, and the line says
+how old the oldest is.
 
 The [rate](#rate-and-runway) uses the entries up to six hours before the
-newest one, over the logins counted with a reading. Each login's rise comes
-from its own readings only, and a spent login has none. The runway allows
-for the weekly resets of the next 24 hours, as on the summary's `runway`
-line. When the headroom lasts the 24 hours it reads `runway beyond 24 h
-(lowest L login-weeks)` in place of `~H h`. The runway is `runway unknown`
-when the rate is.
+newest one. Each login's rise comes from its own readings only. A login
+counted with a reading counts its rise as in the summary. A spent login has
+no reading now, so it counts the rise its readings in the window show, from
+the start of the rate to its last reading, the rise that spent it included,
+and adds none after that. Marking a login spent therefore takes none of
+its seen use out of the rate: after a reading at 100%, the login read at
+100% again and the login marked spent give the same rate, and the mark does
+not lengthen the runway. A rotator entry is the start of the rate only when
+it names each spent login with a reading or a `spent` mark; a login that the
+start already marks spent adds no use. The runway allows for the weekly
+resets of the next 24 hours, as on the summary's `runway` line. When the
+headroom lasts the 24 hours it reads `runway beyond 24 h (lowest L
+login-weeks)` in place of `~H h`. The runway is `runway unknown` when the
+rate is.
 
 A login counted from an earlier reading may have been in use since that
 reading, and that use is not in the history. While it has headroom, a runway
 from these figures would divide its room by none of its use, and would come
 out too long while the login is being used up. So when any login counted by
 step 3 had headroom in its reading, the line takes instead the runway of the
-newest entry no more than six hours older that read every login (a `profile
-usage` entry, or a rotator entry with no unknown logins, counted with its
-own spent marks) and names that entry's time: `runway ~H h from the <time>
-entry`. That entry's runway uses the resets listed in it, counted from its
-own time. With no such entry, or one with too little history for a rate, it
-prints `runway unknown`. Running `amplihack profile usage` every few hours
-while logins are busy gives the line a runway. A spent login, or one counted
-from a reading with no headroom, cannot lengthen the runway, so the runway
-comes from the figures above whenever only such logins come from earlier
-entries.
+newest entry that read every login, worked out from that entry's own
+readings, and names that entry's time: `runway ~H h from the <time>
+entry`. When the newest entry itself read every login, it is that entry: a
+`profile usage` entry with a failed read, such as one that answered HTTP
+429, gives the runway of the logins it read. Otherwise it is the newest
+earlier entry no more than six hours older that read every login (a
+`profile usage` entry, or a rotator entry with no unknown logins, counted
+with its own spent marks). That entry's runway uses the resets listed in
+it, counted from its own time. With no such entry, or one with too little history for
+a rate, it prints `runway unknown`. Running `amplihack profile usage` every
+few hours while logins are busy gives the line a runway, also when some of
+its reads fail. A spent login, or one counted from a reading with no
+headroom, adds no headroom and keeps the rise its readings show, so it
+cannot lengthen the runway; the runway comes from the figures above
+whenever only such logins come from earlier entries.
 
 The usable threshold comes from
 `AMPLIHACK_PROFILE_USAGE_USABLE_SESSION_PCT`, or `95`. `<age>` after the

@@ -4,28 +4,35 @@
 //! Contract (docs/reference/profile-command.md, "Capacity line"):
 //! - A login the newest entry read counts from that reading, and one it
 //!   marks spent counts as spent: in `N` and the weight total, with no
-//!   headroom, not usable and with no rise in use.
+//!   headroom and not usable. A spent login keeps in the rate the rise its
+//!   readings in the window show, up to its last reading, and adds none
+//!   after it, so a login read at 100% and the same login marked spent give
+//!   the same figures. A rotator line is the start of the rate only when it
+//!   names each spent login with a reading or a spent mark.
 //! - Any other login it names counts from the newest earlier entry that
 //!   holds a point for it, unless that point's week reset at or before the
 //!   newest entry's time, or as spent from an earlier mark still running. A
 //!   mark that has run out is passed over. With neither it is unknown, in no
-//!   figure. The line says how many logins came from an earlier entry and
-//!   the age of the oldest such reading, and never says "left out".
-//! - The runway comes from the merged figures unless a login counted from
-//!   an earlier entry had room; then it comes from the newest entry within
-//!   six hours that read every login.
+//!   figure. The line gives how many logins came from an earlier entry and
+//!   the time of the oldest such reading.
+//! - The runway comes from the counted figures unless a login counted from
+//!   an earlier entry had room; then it comes from the newest entry that
+//!   read every login, the newest itself included, within six hours.
 //! - Profiles in the exclude list are counted nowhere.
 //!
-//! Each test writes a history into a scratch profile root under `TMPDIR`
-//! (`tests_swap::env`) and reads the line with `history::capacity_line`,
-//! which reads the history, the weights file and the exclude list only.
+//! Each test checks the figures (`capacity_summary::Status::figures`), not
+//! the wording. Those that read a history write it into a scratch profile
+//! root under `TMPDIR` (`tests_swap::env`) and read it with
+//! `history::capacity_figures`, which reads the history, the weights file
+//! and the exclude list only, as the line does.
 
 use super::super::tests_swap::{Env, env, n};
-use super::capacity_line;
+use super::capacity_figures;
 use crate::commands::profile::auto_switch::config::{self, ReadMode};
-use crate::commands::profile::capacity_summary::{Inputs, compute};
+use crate::commands::profile::capacity_summary::{Inputs, compute, status};
 use crate::commands::profile::capacity_weight::Weights;
 use crate::commands::profile::usage_history::{self, Entry, Point, Snapshot, Spent, Writer};
+use serde_json::json;
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -145,50 +152,170 @@ fn a_cycle_that_read_15_of_47_logins_counts_all_47_from_their_last_good_readings
     // 15 at 40, 16 at 30 (2 h old) and 16 at 25 (3 h old): 900 + 1120 +
     // 1200 points of 47 logins. The 32 had room, so the runway is the
     // 12:15 entry's.
-    let got = capacity_line(&e.root, T + 60);
     assert_eq!(
-        got,
-        "capacity: headroom 32.20 login-weeks of 47 (69%), usable 47 of 47 logins, \
-         32 from older readings (oldest 3h old), \
-         runway ~48 h from the 2026-10-30T12:15:00Z entry \
-         (as of 2026-10-30T16:15:00Z, 1m ago, rotate cycle)"
+        capacity_figures(&e.root, T + 60),
+        json!({
+            "n": 47, "headroom": 32.2, "usable": 47, "unknown": [],
+            "older": 32, "oldest": "2026-10-30T13:15:00Z",
+            "runway_from": "2026-10-30T12:15:00Z",
+            "rate": 0.783, "runway_h": 48.0, "beyond_24h": false, "lowest": null,
+        })
     );
-    assert!(!got.contains("left out"), "{got}");
 }
 
 #[test]
-fn a_cycle_that_marked_32_of_47_logins_spent_counts_them_with_no_room() {
+fn a_cycle_that_marked_32_of_47_logins_spent_counts_them_with_no_room_and_their_rise() {
     let e = env();
     let (first, mid, last) = (logins(1, 15), logins(16, 31), logins(32, 47));
-    let all = [first.clone(), mid.clone(), last.clone()].concat();
     write_history(
         &e,
         &[
-            line(T - 6 * HOUR, Writer::Usage, &[(&all, 30)], &[], &[]),
+            line(
+                T - 6 * HOUR,
+                Writer::Usage,
+                &[(&first, 30), (&mid, 30), (&last, 90)],
+                &[],
+                &[],
+            ),
+            // The watch read every login an hour ago: `mid` with its
+            // all-models week at 35 (a per-model week spent), `last` at 100.
+            line(
+                T - HOUR,
+                Writer::Rotate,
+                &[(&first, 38), (&mid, 35), (&last, 100)],
+                &[],
+                &[],
+            ),
+            // Then it skipped the 32 as spent.
             line(
                 T,
                 Writer::Rotate,
                 &[(&first, 40)],
                 &[],
                 &[
-                    (&mid, mark(T + 12 * HOUR, 40)),
-                    (&last, mark(T + 2 * DAY, 0)),
+                    (&mid, mark(T + 12 * HOUR, 35)),
+                    (&last, mark(T + 3 * DAY, 0)),
                 ],
             ),
         ],
     );
     // Headroom and usable come from the 15 read logins only: 900 points of
-    // 47. The rate is theirs alone, 150 points in 6 h, 0.25 login-weeks an
-    // hour, though the 32 were at 30 six hours ago too. The room goes from
-    // 9.00 to 6.00 by the 12 h mark, when the 16 marked until then give
-    // back 0.60 each (their weeks still hold 40%); the other 16 come back
-    // after 24 h. The room lasts the 24 h, lowest 6.00.
-    let got = capacity_line(&e.root, T + 60);
+    // 47. The rate keeps the rise each spent login showed while it was
+    // read: 15 x 10 + 16 x 5 + 16 x 10 = 390 points in 6 h, 0.65
+    // login-weeks an hour. The room goes from 9.00 to 1.20 by the 12 h
+    // mark, when the 16 marked until then give back 0.65 each (their weeks
+    // still hold 35%); the other 16 come back after 24 h. The room lasts the
+    // 24 h, lowest 1.20. With the 32 left out of the rate it would be the
+    // 15's 0.25 an hour, lowest 6.00; with no renewal, the room would last
+    // about 14 hours.
     assert_eq!(
-        got,
-        "capacity: headroom 9.00 login-weeks of 47 (19%), usable 15 of 47 logins, \
-         runway beyond 24 h (lowest 6.00 login-weeks) \
-         (as of 2026-10-30T16:15:00Z, 1m ago, rotate cycle)"
+        capacity_figures(&e.root, T + 60),
+        json!({
+            "n": 47, "headroom": 9.0, "usable": 15, "unknown": [],
+            "older": 0, "oldest": null, "runway_from": "counted",
+            "rate": 0.65, "runway_h": null, "beyond_24h": true, "lowest": 1.2,
+        })
+    );
+}
+
+#[test]
+fn a_login_read_at_100_and_the_same_login_marked_spent_give_the_same_figures() {
+    let (a, b) = (names(&["a"]), names(&["b"]));
+    // `a` rises 20 points in 6 h; `b` rises from 30 to 100 and is then
+    // read at 100 again, or marked spent until its week resets.
+    let earlier = [
+        line(T - 6 * HOUR, Writer::Usage, &[(&a, 40), (&b, 30)], &[], &[]),
+        line(
+            T - 2 * HOUR,
+            Writer::Rotate,
+            &[(&a, 50), (&b, 100)],
+            &[],
+            &[],
+        ),
+    ];
+    let read = line(T, Writer::Rotate, &[(&a, 60), (&b, 100)], &[], &[]);
+    let marked = line(
+        T,
+        Writer::Rotate,
+        &[(&a, 60)],
+        &[],
+        &[(&b, mark(T + 3 * DAY, 0))],
+    );
+    let weights = Weights::default();
+    let figures = |newest: &Entry| status(newest, &earlier, &weights, 95).figures();
+    // 20 + 70 points in 6 h, 0.15 login-weeks an hour, and 0.40 left:
+    // about 2.7 hours. Without `b`'s rise it would be `a`'s 20 points
+    // alone, about 12 hours.
+    let want = json!({
+        "n": 2, "headroom": 0.4, "usable": 1, "unknown": [],
+        "older": 0, "oldest": null, "runway_from": "counted",
+        "rate": 0.15, "runway_h": 2.7, "beyond_24h": false, "lowest": null,
+    });
+    assert_eq!(figures(&read), want, "read at 100");
+    assert_eq!(figures(&marked), want, "marked spent");
+}
+
+#[test]
+fn a_rotator_line_that_left_a_spent_login_out_is_no_start_of_the_rate() {
+    let (a, b) = (names(&["a"]), names(&["b"]));
+    let newest = line(
+        T,
+        Writer::Rotate,
+        &[(&a, 50)],
+        &[],
+        &[(&b, mark(T + 3 * DAY, 0))],
+    );
+    let weights = Weights::default();
+    let rate = |earlier: &[Entry]| {
+        let f = status(&newest, earlier, &weights, 95).figures();
+        (f["rate"].clone(), f["runway_h"].clone())
+    };
+    // Six hours ago the cycle skipped `b` as busy: its use since is not
+    // seen, so that line is no start and the runway is unknown, not `a`'s
+    // 0.50 login-weeks at its 10 points in 6 h, 30 hours.
+    let busy = line(T - 6 * HOUR, Writer::Rotate, &[(&a, 40)], &[&b], &[]);
+    assert_eq!(rate(&[busy]), (json!(null), json!(null)));
+    // A line that already marked `b` spent is a start, and `b` adds no use.
+    let spent = line(
+        T - 6 * HOUR,
+        Writer::Rotate,
+        &[(&a, 40)],
+        &[],
+        &[(&b, mark(T + 3 * DAY, 0))],
+    );
+    assert_eq!(rate(&[spent]), (json!(0.017), json!(30.0)));
+}
+
+#[test]
+fn a_profile_usage_line_with_a_failed_read_gives_its_own_runway() {
+    let e = env();
+    let (a, b, c) = (names(&["a"]), names(&["b"]), names(&["c"]));
+    write_history(
+        &e,
+        &[
+            line(
+                T - 5 * HOUR,
+                Writer::Usage,
+                &[(&a, 20), (&b, 30), (&c, 40)],
+                &[],
+                &[],
+            ),
+            // `profile usage` now: `c` answered HTTP 429.
+            line(T, Writer::Usage, &[(&a, 30), (&b, 45)], &[&c], &[]),
+        ],
+    );
+    // `c` counts from its 5 h old reading at 40%: 70 + 55 + 60 points of 3.
+    // It had room, so the runway is not the counted one. The newest entry
+    // tried every login, so the runway is its own, from `a` and `b`: 25
+    // points in 5 h, 0.05 login-weeks an hour, and 1.25 left, 25 hours.
+    assert_eq!(
+        capacity_figures(&e.root, T + 60),
+        json!({
+            "n": 3, "headroom": 1.85, "usable": 3, "unknown": [],
+            "older": 1, "oldest": "2026-10-30T11:15:00Z",
+            "runway_from": "2026-10-30T16:15:00Z",
+            "rate": 0.05, "runway_h": 25.0, "beyond_24h": false, "lowest": null,
+        })
     );
 }
 
@@ -264,10 +391,16 @@ fn a_login_never_read_or_read_only_in_an_ended_week_is_unknown() {
             ),
         ],
     );
+    // No rotator entry before the newest read `a`, so the rate has no
+    // start and the runway is unknown.
     assert_eq!(
-        capacity_line(&e.root, T + 60),
-        "capacity: headroom 0.50 login-weeks of 1 (50%), usable 1 of 1 logins, 3 unknown, \
-         runway unknown (as of 2026-10-30T16:15:00Z, 1m ago, rotate cycle)"
+        capacity_figures(&e.root, T + 60),
+        json!({
+            "n": 1, "headroom": 0.5, "usable": 1,
+            "unknown": ["ended", "ended-early", "never"],
+            "older": 0, "oldest": null, "runway_from": "counted",
+            "rate": null, "runway_h": null, "beyond_24h": false, "lowest": null,
+        })
     );
 }
 
@@ -306,13 +439,16 @@ fn a_spent_mark_that_has_run_out_is_passed_over() {
     );
     // `lapsed` has nothing older than its run-out mark: unknown. `came-back`
     // counts from its 2 h old reading at 40%, and `still` as spent from the
-    // 1 h old mark. `came-back` had room, so the runway is the 15:15
-    // entry's, which has no history for a rate.
+    // 1 h old mark: 50 + 60 points of 3. `came-back` had room, so the
+    // runway is the 15:15 entry's, which has no history for a rate.
     assert_eq!(
-        capacity_line(&e.root, T + 60),
-        "capacity: headroom 1.10 login-weeks of 3 (37%), usable 2 of 3 logins, 1 unknown, \
-         2 from older readings (oldest 2h old), runway unknown \
-         (as of 2026-10-30T16:15:00Z, 1m ago, rotate cycle)"
+        capacity_figures(&e.root, T + 60),
+        json!({
+            "n": 3, "headroom": 1.1, "usable": 2, "unknown": ["lapsed"],
+            "older": 2, "oldest": "2026-10-30T14:15:00Z",
+            "runway_from": "2026-10-30T15:15:00Z",
+            "rate": null, "runway_h": null, "beyond_24h": false, "lowest": null,
+        })
     );
 }
 
@@ -347,21 +483,28 @@ fn an_excluded_profile_with_an_older_reading_or_a_spent_mark_is_counted_nowhere(
             &[(&spare, mark(T + 2 * DAY, 0))],
         ),
     ];
-    for x in &newest {
+    // Counted, `spare` is spent: `work`'s 60 points of 2 logins.
+    for (x, older_count) in newest.iter().zip([1, 0]) {
         write_history(&e, &[older[0].clone(), older[1].clone(), x.clone()]);
-        let before = capacity_line(&e.root, T + 60);
-        assert!(
-            before.starts_with("capacity: headroom 0.60 login-weeks of 2 (30%), usable 1 of 2"),
+        let before = capacity_figures(&e.root, T + 60);
+        let seen = (&before["n"], &before["headroom"], &before["usable"]);
+        assert_eq!(
+            seen,
+            (&json!(2), &json!(0.6), &json!(1)),
             "seeded: {before}"
         );
+        assert_eq!(before["older"], older_count, "seeded: {before}");
     }
     exclude(&e, "spare");
     for x in &newest {
         write_history(&e, &[older[0].clone(), older[1].clone(), x.clone()]);
         assert_eq!(
-            capacity_line(&e.root, T + 60),
-            "capacity: headroom 0.60 login-weeks of 1 (60%), usable 1 of 1 logins, \
-             runway unknown (as of 2026-10-30T16:15:00Z, 1m ago, rotate cycle)"
+            capacity_figures(&e.root, T + 60),
+            json!({
+                "n": 1, "headroom": 0.6, "usable": 1, "unknown": [],
+                "older": 0, "oldest": null, "runway_from": "counted",
+                "rate": null, "runway_h": null, "beyond_24h": false, "lowest": null,
+            })
         );
     }
 }

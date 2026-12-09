@@ -1,6 +1,7 @@
 //! Issue #3717: a login a watch skips as spent (issue #3716) is recorded in
 //! the usage history as spent, and `rotate status` counts it as a login with
-//! no room. Wired from `spent_read.rs`.
+//! no room whose rise while it was read stays in the rate. Wired from
+//! `spent_read.rs`.
 //!
 //! The test runs the real `run_cycle` of a watch several times on one
 //! context with the fixture of `tests_issue_3716_cycle.rs`: the real profile
@@ -10,15 +11,17 @@
 //! clock is synthetic.
 
 use super::tests::{DAY, STEP, cycle, private_run, reads, set, watch, week_at};
+use crate::commands::profile::capacity_summary::status;
+use crate::commands::profile::capacity_weight::Weights;
 use crate::commands::profile::rotate::decide::Probed;
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
     clock, fleet, reporter,
 };
-use crate::commands::profile::rotate::history::capacity_line;
+use crate::commands::profile::rotate::history::capacity_figures;
 use crate::commands::profile::rotate::settings::ModelSet;
-use crate::commands::profile::usage_cmd::utc_time;
 use crate::commands::profile::usage_history::{self, Entry, Point, Spent, Writer};
 use crate::commands::profile::usage_parse::UsageWindow;
+use serde_json::json;
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -101,18 +104,28 @@ fn a_login_skipped_as_spent_is_recorded_spent_and_counted_with_no_room() {
         }
 
         // `alder` is in N with no headroom and is not usable or unknown:
-        // 80 + 70 + 0 points of 3 logins. The rate is `work`'s 10 points
-        // since the `profile usage` line, 5 h 7 min before the newest:
-        // 0.0195 login-weeks an hour and about 77 hours. Counting `alder`'s
-        // rise from 50 to 99 would make it about 13 hours.
+        // 80 + 70 + 0 points of 3 logins. The rate keeps `alder`'s rise from
+        // 50 to 99 while it was read, beside `work`'s 10 points, since the
+        // `profile usage` line 5 h 7 min before the newest: 0.115
+        // login-weeks an hour and about 13 hours. Leaving that rise out
+        // would give `work`'s 0.0195 an hour alone, about 77 hours.
         let last = t0 + 7 * STEP;
         assert_eq!(
-            capacity_line(&f.e.root, last + 60),
-            format!(
-                "capacity: headroom 1.50 login-weeks of 3 (50%), usable 2 of 3 logins, \
-                 runway ~77 h (as of {}, 1m ago, rotate cycle)",
-                utc_time(last)
-            )
+            capacity_figures(&f.e.root, last + 60),
+            json!({
+                "n": 3, "headroom": 1.5, "usable": 2, "unknown": [],
+                "older": 0, "oldest": null, "runway_from": "counted",
+                "rate": 0.115, "runway_h": 13.0, "beyond_24h": false, "lowest": null,
+            })
+        );
+        // The cycle that read `alder` at 99 had the same rise in five hours:
+        // 0.118 an hour, and its 1.51 login-weeks lasted about 13 hours too.
+        // Marking the login spent does not lengthen the runway.
+        let read = status(&entries[1], &entries[..1], &Weights::default(), 95).figures();
+        assert_eq!(
+            (&read["headroom"], &read["rate"], &read["runway_h"]),
+            (&json!(1.51), &json!(0.118), &json!(12.8)),
+            "{read}"
         );
     });
 }

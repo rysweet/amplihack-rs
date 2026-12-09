@@ -2115,16 +2115,20 @@ to give the runway a starting point.
 `capacity:` line from the rotator's last cycle, without probing anything.
 It counts every login that cycle covered. A login the cycle read counts
 from that reading. A login it skipped because its week is spent until a
-stated reset counts with no headroom until then. A login it did not read
-for another reason, such as a busy one or one whose read failed, counts
-from its newest good reading in the usage history, and the line says how
-many logins it counted that way and how old the oldest such reading is
-(`2 from older readings (oldest 3h old)`). A login with no good reading in
-the history counts in `unknown`. When a login counted from an older
-reading had headroom then, its use since is not seen, so the line shows the
-runway of the newest line that read every login, with that line's time
-(`runway ~14 h from the <time> entry`), or `runway unknown` when there is
-none in the last six hours.
+stated reset counts with no headroom until then, and the rise it showed
+while it was read stays in the rate. The rotator skips a login as spent
+when its week is above `--target-week-max`, not only at 100%, so such a
+login counts here with no headroom although `profile usage` shows some. A
+login it did not read for another reason, such as a busy one or one whose
+read failed, counts from its newest good reading in the usage history, and
+the line says how many logins it counted that way and how old the oldest
+such reading is (`2 from older readings (oldest 3h old)`). A login with no
+good reading in the history counts in `unknown`. When a login counted from
+an older reading had headroom then, its use since is not seen, so the line
+shows the runway of the newest line that read every login, with that line's
+time (`runway ~14 h from the <time> entry`), or `runway unknown` when there
+is none in the last six hours. A `profile usage` line with a failed read is
+such a line, and gives the runway of the logins it read.
 
 If your logins are on different plans, give the larger ones more weight in
 `<root>/.auto-switch.d/capacity-weights.json`, for example

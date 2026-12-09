@@ -51,6 +51,34 @@ fn counting(f: &Fixture) {
     );
 }
 
+/// Issue #3717: the figures of a `capacity:` line, read field by field so a
+/// test checks the figures rather than the sentence: the headroom in
+/// login-weeks, `N`, the usable count, the unknown count, the count from
+/// older readings and the runway (`unknown`, or `~H h` and what follows).
+fn capacity_figures(cap: &str) -> (String, u32, u32, u32, u32, String) {
+    let (body, runway) = cap.split_once(", runway ").expect("a runway field");
+    let runway = runway.split(" (as of ").next().unwrap_or_default();
+    let words =
+        |clause: &str| -> Vec<String> { clause.split_whitespace().map(str::to_string).collect() };
+    let count = |clause: &str| words(clause)[0].parse::<u32>().expect("a count");
+    let mut fields = (String::new(), 0, 0, 0, 0, runway.to_string());
+    for clause in body.split(", ") {
+        let w = words(clause);
+        if let Some(rest) = clause.strip_prefix("capacity: headroom ") {
+            let w = words(rest);
+            fields.0 = w[0].clone();
+            fields.1 = w[3].parse().expect("N");
+        } else if clause.starts_with("usable ") {
+            fields.2 = w[1].parse().expect("usable");
+        } else if clause.ends_with(" unknown") {
+            fields.3 = count(clause);
+        } else if clause.contains(" from older readings ") {
+            fields.4 = count(clause);
+        }
+    }
+    fields
+}
+
 fn starts(f: &Fixture) -> usize {
     fs::read_to_string(f.records.join("starts"))
         .unwrap_or_default()
@@ -495,14 +523,13 @@ fn rotate_status_prints_the_capacity_line_and_starts_nothing() {
         .lines()
         .find(|l| l.starts_with("capacity: "))
         .unwrap_or_else(|| panic!("no capacity line: {out}"));
-    assert!(
-        cap.starts_with(
-            "capacity: headroom 1.29 login-weeks of 3 (43%), usable 2 of 3 logins, \
-             1 from older readings (oldest 2h old), runway unknown (as of "
-        ),
+    // 70 + 60 + 0 points of 3 logins, `spare` from the older line. It had
+    // room, so the runway is that line's, which has no history for a rate.
+    assert_eq!(
+        capacity_figures(cap),
+        ("1.29".to_string(), 3, 2, 0, 1, "unknown".to_string()),
         "{cap}"
     );
-    assert!(cap.ends_with(", rotate cycle)"), "{cap}");
     assert_eq!(fs::read_to_string(history(&f)).unwrap(), body, "unchanged");
     assert!(
         !state_dir(&f).join("usage-history.lock").exists(),

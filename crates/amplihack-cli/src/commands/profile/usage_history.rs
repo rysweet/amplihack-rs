@@ -173,7 +173,7 @@ pub(super) struct Entry {
     /// Issue #3717: the logins a rotator cycle did not read because their
     /// kept reading shows a week spent until a stated reset. A name is in at
     /// most one of `profiles`, `unknown` and `spent`. Read only by `rotate
-    /// status` (`capacity_summary::status_line`); empty for older lines.
+    /// status` (`capacity_summary::status`); empty for older lines.
     pub(super) spent: BTreeMap<String, Spent>,
 }
 
@@ -533,8 +533,9 @@ fn newest_points(bytes: &[u8], now: i64) -> BTreeMap<String, (i64, Point)> {
 /// The login stays in the line. Passive readings come from Claude's status
 /// line, so a stale one belongs to a login in use, and a line without it
 /// would leave the busiest login out: a `profile usage` start would drop it
-/// from the rate, and `rotate status` would report a rotator line as having
-/// left a login out (`capacity_summary::status_line`). The recorded figure
+/// from the rate, and the `capacity:` line of `rotate status` would count
+/// the login from an earlier, lower reading and take its runway from an
+/// earlier entry (`capacity_summary::status`). The recorded figure
 /// adds nothing to the rate, because the week has not risen above it, and
 /// it is a lower bound of the true figure, which only rises within a week,
 /// so headroom is never overstated by the cached figure.
