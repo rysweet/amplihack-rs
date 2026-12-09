@@ -198,6 +198,47 @@ pub(super) fn model_way(
         })
 }
 
+/// Issue #3736: the session use of a live plan login that can still run,
+/// which a move off it must not fall below when its target is at or above
+/// `--session-at` ([`past_live`]). It can still run when its probe read it,
+/// it has no standing block (`blocked` false) and its session and
+/// all-models week are below 100%; a spent per-model week does not stop it.
+/// The session is the one the decision reads: a measured reading's, which
+/// is the projected or substituted figure on an outlook (#2211), else the
+/// session window's. `None` for any other live login, or one with no
+/// session reading.
+fn run_line(live: &Probed, blocked: bool) -> Option<f64> {
+    let session = match live.reading {
+        Reading::Measured { session, .. } => Some(session),
+        _ => live.windows.session.map(|w| w.used),
+    }?;
+    let week_open = live.windows.week.is_none_or(|w| w.used < 100.0);
+    (!blocked && live.reading != Reading::Failed && session < 100.0 && week_open).then_some(session)
+}
+
+/// Issue #3736: the plan candidates `plan` without those [`past_live`] for
+/// the live login `live` (`blocked` when it is a credit login or blocked).
+pub(super) fn guard(
+    s: &Settings,
+    live: &Probed,
+    blocked: bool,
+    plan: &[Measured],
+) -> Vec<Measured> {
+    let line = run_line(live, blocked);
+    plan.iter()
+        .filter(|c| !past_live(s, line, c))
+        .cloned()
+        .collect()
+}
+
+/// Issue #3736: whether the plan target `c` is at or above `--session-at`
+/// with more session use than the live login's `line` ([`run_line`]).
+fn past_live(s: &Settings, line: Option<f64>, c: &Measured) -> bool {
+    let at = f64::from(s.session_at);
+    line.zip(super::credit::session(c))
+        .is_some_and(|(live, used)| used >= at && used > live)
+}
+
 /// Whether a plan move may give way to overflow entry.
 pub(super) fn onto_near(s: &Settings, d: &Decision, targets: &[Measured]) -> bool {
     let Decision::Swap { to, reason } = d else {

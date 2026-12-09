@@ -137,7 +137,11 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
             c
         })
         .collect();
-    let targets: Vec<Measured> = plan.iter().filter(|c| allowed(&c.name)).cloned().collect();
+    // Issue #3736: the plan-room guard (`near::guard`).
+    let not_run = live_over || i.live_name.is_some_and(|n| active(i.blocks, n, i.now));
+    let guarded = near::guard(s, i.live, not_run, &plan);
+    let mut targets = guarded.clone();
+    targets.retain(|c| allowed(&c.name));
     let room = near::room(s, &targets); // Issue #3538: below `--session-at`.
     // Issue #3627: a spend-limit reading counts only on the API-key profile.
     // On a credit login it is not a limit: only a declined call is.
@@ -202,7 +206,8 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         next_where(true, true).or_else(at_or_above).or_else(key)
     };
     let trigger = credit::trigger(s, i.live, i.live_projected);
-    let live_spent = live_over && (i.live_name.is_some_and(blocked) || trigger.is_some());
+    let live_spent = live_over && i.live_name.is_some_and(blocked);
+    let move_due = live_over && trigger.is_some();
     // Issue #2910 (F7): a probe that said nothing is unknown even when its
     // last good reading stands in for it. Issue #3494: a plan login with an
     // active block is never unknown, whatever its probe or skip returned.
@@ -240,6 +245,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         model_declined: None,
         model_way: None,
         live_spent,
+        move_due,
     };
     // Read passed resets before an alert or fallback, even without usable
     // credit. Only a fresh reading establishes whether capacity has returned.
@@ -293,7 +299,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         // every one measured and none eligible at or above `--session-at`.
         let name = i.live_name.cloned();
         let name = name.unwrap_or_else(|| ProfileName::parse("live").expect("a valid name"));
-        let rooms = near::rooms(s, &Measured::new(name, &live), &plan);
+        let rooms = near::rooms(s, &Measured::new(name, &live), &guarded);
         if rooms.below_at {
             return verdict(d, None, None);
         }
@@ -380,18 +386,12 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         return verdict(d, Some(Tag::Out), None);
     }
     // Issue #3728: a live credit login at a threshold, or projected to reach
-    // `--session-at`, is left for the next credit login below `--session-at`,
-    // else (no plan login is below it here) for the best plan login with
-    // more room than it has (`credit`).
-    if trigger.is_some() {
-        if let Some(to) = next_where(true, true) {
-            let v = verdict(swap(to, Reason::OverflowIn), Some(Tag::In), earliest);
-            return reread(v);
-        }
-        let ways = credit::plan_ways(s, &targets);
-        if let Some((to, _)) = target::ranked(s, &ways, credit::floor(s, i.live)).first() {
-            return reread(out(swap((*to).clone(), Reason::OverflowOut)));
-        }
+    // `--session-at`, is left only for a credit login below the line (#3736).
+    if trigger.is_some()
+        && let Some(to) = next_where(true, true)
+    {
+        let v = verdict(swap(to, Reason::OverflowIn), Some(Tag::In), earliest);
+        return reread(v);
     }
     // Otherwise stay on overflow. Issue #3728: a stated plan reset that has
     // passed is read again first, as before a fallback (#3558).

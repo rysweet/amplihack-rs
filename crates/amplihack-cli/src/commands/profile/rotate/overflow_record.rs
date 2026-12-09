@@ -207,7 +207,7 @@ pub fn note_move(
 
 /// Issue #3728, point 2: the `overflow:` line of every cycle that stays on
 /// the overflow profile `live` (`msg::stay_on_credit`). `spent` when the
-/// login is at a threshold or blocked (`Seen::live_spent`).
+/// login is blocked or at a threshold (`Seen::live_spent`, `Seen::move_due`).
 pub fn stay_note(
     tag: Option<Tag>,
     live: Option<&ProfileName>,

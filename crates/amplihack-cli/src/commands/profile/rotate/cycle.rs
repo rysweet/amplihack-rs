@@ -247,7 +247,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
     let blocked = capacity::spend_blocked(&l, live_name(&first.live), &new_blocks, t);
     let room = Room::live(probed.as_ref(), &live, first.platform_live(), tag, blocked);
     let at = (next_plan_reset, &saw.extra.near[..], &unread[..]); // #3538, #3689.
-    let stay_line = stay_note(tag, live_name(&first.live), saw.live_spent, at);
+    let stay_line = stay_note(tag, live_name(&first.live), saw.leave_due(), at);
     if block_spend_limited(&mut out, &mut l, &new_blocks, t) || lifted {
         ctx.rs.save_ledger(&l)?; // Before any swap, which reloads the ledger.
     }

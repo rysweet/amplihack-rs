@@ -6,6 +6,7 @@ use super::super::decide::target_seen::tests_issue_2910_fixture::{
 };
 use super::super::decide::{Decision, ModelAccount, Probed, Reading, Reason};
 use super::super::measure::ProbeLabel;
+use super::super::overflow::Tag;
 use super::super::settings::Settings;
 use super::super::tests::tests_fixture_identity;
 use super::super::tests_revalidate_cause::{ctx_with, probes_for};
@@ -27,6 +28,10 @@ pub(super) struct Scenario {
     pub(super) decisions: Vec<(Probed, Decision, Option<i64>)>,
     pub(super) rereads: Vec<String>,
     pub(super) calls: Vec<String>,
+    /// The overflow tag of each decision, and whether it marked the live
+    /// login as one that cannot still run (`Seen::live_spent`) and whether a
+    /// move off it is due (`Seen::move_due`).
+    pub(super) tags: Vec<(Option<Tag>, bool, bool)>,
 }
 
 thread_local! {
@@ -41,6 +46,11 @@ fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
         s.borrow_mut()
             .decisions
             .push((probe, measured.decision.clone(), measured.next_plan_reset));
+        s.borrow_mut().tags.push((
+            measured.tag,
+            measured.seen.live_spent,
+            measured.seen.move_due,
+        ));
     });
     Ok(measured)
 }

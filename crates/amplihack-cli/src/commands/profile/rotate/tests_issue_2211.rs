@@ -486,6 +486,7 @@ fn verdict(decision: Decision) -> Verdict {
         model_declined: None,
         model_way: None,
         live_spent: false,
+        move_due: false,
     }
 }
 

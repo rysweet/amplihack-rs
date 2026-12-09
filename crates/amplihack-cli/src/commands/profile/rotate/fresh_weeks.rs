@@ -130,7 +130,8 @@ pub(super) fn above_live(
     sub: Option<&LastGood>,
     p: &Probed,
 ) -> bool {
-    // Issue #3728: nor while it is a credit login at a threshold or blocked.
+    // Issue #3728: nor while it is a blocked credit login. Issue #3736: a
+    // credit login at a threshold can still run, so it is compared.
     if m.seen.live_blocked.is_some() || m.seen.live_spent {
         return false;
     }
