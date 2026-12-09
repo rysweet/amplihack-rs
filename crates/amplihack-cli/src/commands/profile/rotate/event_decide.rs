@@ -9,6 +9,12 @@
 //! its session reset was decided on its session as it stood before the
 //! reset, at 100%, until a read succeeded. Such a reading is not used: the
 //! login is unknown, with its probe's label, until a read shows the reset.
+//!
+//! The rule needs a reading this watch kept of the login that states the
+//! reset (`Stored::reset_since`). A watch that has not yet read the login
+//! successfully, after a restart for example, keeps none, and the history
+//! states no session reset, so there the history point is still used, as
+//! before, until a read of the login succeeds.
 
 use super::super::super::decide::Probed;
 use super::super::super::decide::target_seen::{Extra, stored_full};

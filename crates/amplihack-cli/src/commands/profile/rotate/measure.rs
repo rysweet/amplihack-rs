@@ -262,17 +262,18 @@ where
 /// The live login and each candidate read in order (passive, direct,
 /// `claude`), as `profile usage` reads them. A watching rotator keeps reads
 /// that outlast the cycle in `ctx.in_flight` and waits only until two
-/// seconds before the next cycle; any other cycle waits for every read.
+/// seconds before the next cycle is due from `start`; any other cycle waits
+/// for every read. Issue #3728: a watch cycle's walk passes the instant it
+/// started for each of its reads, so they share one deadline.
 /// Issue #2910: also the label of each candidate whose probe said nothing.
 pub fn measure_ordered(
     ctx: &Ctx,
     snap: &Snap,
     live: Live<'_>,
-    candidates: &[ProfileName],
-    unbound: &[ProfileName],
+    (candidates, unbound): (&[ProfileName], &[ProfileName]),
     now: i64,
+    start: Instant,
 ) -> Gathered {
-    let start = Instant::now();
     let mode = ctx.read_only_mode().unwrap_or_else(mode);
     let timeout = timeout();
     let n = candidates.len() + unbound.len() + usize::from(live.probed());

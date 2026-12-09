@@ -7,14 +7,29 @@
 //!   model-limit records counted (#3706), unless every such week is a model
 //!   `--overflow-ignores-model-week` names. This is the per-model ceiling
 //!   plan targets meet (#3708).
+//! - Point 12: a credit target is judged by the session line a plan target
+//!   meets. Every overflow move takes the first credit login by tier whose
+//!   session is [`below`] `--session-at`. One at or above it is taken only
+//!   when no plan login is eligible at all and no credit login is below the
+//!   line, as a plan login at or above the line is taken only when nothing
+//!   below it has room; its swap line then says that no login below
+//!   `--session-at` had room. A plan login eligible at or above the line is
+//!   taken before a credit login at or above it: it costs nothing. The API
+//!   key states no session and still comes after every credit login
+//!   (#1700). A candidate's session is not projected (only the live login
+//!   has a series of readings), so it is judged on its reading. Issue
+//!   #3627 still holds in that last case: a full session on a credit login
+//!   is no block, so one at 100% is taken when nothing else can be.
 //! - While the live login is a credit login, each cycle applies the plan
 //!   login's tests to it ([`trigger`]): its session or week at a threshold,
 //!   per-model weeks counted as above, or its projected session (#2211)
-//!   reaching `--session-at`. At a threshold it is left for the best plan
-//!   login with more room than it has ([`plan_ways`], the one ranking, those
-//!   below `--session-at` first), else for the next credit login by tier
-//!   that [`takes`] the work and whose session is [`below`] `--session-at`.
-//!   Otherwise it stays, and the cycle says why.
+//!   reaching `--session-at`. A plan login below `--session-at` is taken
+//!   first, as off any credit login. Else, at a threshold, the live login is
+//!   left for the next credit login by tier that [`takes`] the work and is
+//!   [`below`] `--session-at`, else for the best plan login with more room
+//!   than it has ([`plan_ways`], the one ranking), which is then at or above
+//!   the line and whose swap line says so. Otherwise it stays, and the
+//!   cycle's `overflow: staying on` line says why.
 //!
 //! A failed live reading is left to the failed-probe rules. The rule reads
 //! the readings the decision has and the settings; no clock and no I/O.

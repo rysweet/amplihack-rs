@@ -7,14 +7,22 @@
   model is named in `--overflow-ignores-model-week`. Plan targets already
   met this rule. Before, a credit login whose week for one model was spent
   could be chosen, and sessions on that model met their limit there.
+- A credit target is judged by the session line a plan target meets. A
+  move onto credits takes the first credit login by tier whose session is
+  below `--session-at`; one at or above the line is taken only when no
+  plan login is eligible and no credit login is below the line, and its
+  swap line then ends `; no login below --session-at had room; credit
+  target at or above --session-at`. The API key still comes after every
+  credit login. Before, the first credit login by tier was taken whatever
+  its session, so a login at 95% was chosen over one at 40%.
 - A live credit login is judged in every cycle as a live plan login is: its
   session against `--session-at`, its weeks against `--week-at`, and its
-  projected session. At a threshold it is left for the plan login with the
-  most room, else for the next credit login below `--session-at`. Each
-  cycle that stays on credits writes one `overflow: staying on` line with
-  the reason, naming the plan logins passed over. Before, the line was
-  written only in the first cycle on credits, and a full credit session
-  never led to a move.
+  projected session. At a threshold it is left for the next credit login
+  below `--session-at`, else for the plan login with the most room, which
+  is then at or above the line. Each cycle that stays on credits writes one
+  `overflow: staying on` line with the reason, naming the plan logins
+  passed over. Before, the line was written only in the first cycle on
+  credits, and a full credit session never led to a move.
 - Each plan login counted as not measured is named with why on the lines
   that name it: the candidate skip, with the process that holds a running
   session, a passed reset that was not read again, or the label of a failed
@@ -27,15 +35,38 @@
   the reading is at most five hours old and later than the login's last
   departure, its per-model weeks are known with none at or above
   `--week-at`, and it shows no more use than a live login that can still
-  run. A usage-history point taken before a reset that has passed is no
-  longer used as a last good reading.
+  run. A usage-history point taken before a reset that has passed is not
+  used as a last good reading when a reading the watch kept of the login
+  states that reset. The usage history records no session reset, so after
+  a restart, until a read of the login succeeds, such a point is still
+  used.
+- The third failed live probe in a row swaps off the live login within
+  `--hold` of the last swap too, and that swap line ends `; hold ended:
+  live probe of <login> failed <k> times in a row`. Before, the hold kept
+  the cycle on a login whose probe kept failing and logged `stay: live
+  probe failed; held after last swap`.
 - A swap taken on a reading without a fresh read now writes its swap
   record from the reading the decision used. Before, the log read
   `swap record not written: <login> has no finite measured reading`.
-- A `watch` cycle reads the live login, then the candidates one at a time
-  in candidate order, and stops at the first one confirmed with room. A
+- A `watch` cycle reads the live login, then the candidates one at a time,
+  and decides as soon as it has what the decision needs: at the first
+  candidate confirmed with room, after the last plan login and before any
+  credit login, or when no candidate is left. The order follows the
+  readings the watch kept: logins whose windows have reset since, then
+  those with room, most room first, then those it has no reading of, then
+  those without room, then credit logins by tier. A plan login whose kept
+  reading shows its session at or above `--session-at`, or a week spent,
+  is not read until the reset that reading states. A stay on a credit
+  login below its thresholds reads no credit login. The walk reads no
+  further after a read answers HTTP 429, after the cycle's one deadline
+  (shared by every read of the cycle), or once a stop is requested. A
   target read in the cycle is not read again before the swap. With 40
   logins and the first login with room third in order, a cycle makes 4
-  usage reads where it made 41. No delay, timer, poll or retry is added.
-  The one-shot `rotate` and `--dry-run` read every login, as before
+  usage reads where it made 41. When no login has room the walk can still
+  read every plan login whose kept reading does not rule it out, for
+  example in a watch that has just started. Until the watch has read a
+  login, it takes the first login with room in this order, so `--dry-run`,
+  which reads every login, can name another target. No delay, timer, poll
+  or retry is added. The one-shot `rotate` and `--dry-run` read every
+  login, as before
   ([#3728](https://github.com/rysweet/amplihack-rs/issues/3728)).

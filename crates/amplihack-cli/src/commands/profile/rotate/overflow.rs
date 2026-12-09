@@ -26,11 +26,8 @@
 //! - Off overflow as soon as a plan login is room, the first of the one
 //!   ranking, ignoring `--hold` and both margins (P2); onto a login at or
 //!   above `--session-at` only off the API key or a blocked credit login.
-//! - Issue #3728: a credit login is a target only when it takes the work
-//!   (`credit::takes`: the per-model week ceiling, and its session below
-//!   `--session-at`). A live credit login at a threshold, or projected to
-//!   reach `--session-at`, is left for a plan login with more room, else for
-//!   the next credit login that takes the work (`credit::trigger`).
+//! - Issue #3728: credit targets, and a live credit login each cycle, are
+//!   judged by the plan logins' lines; see [`credit`].
 //! - A `profile switch` pin (`rotate::pin`, #1691) wins over every rule here:
 //!   the cycle stops on it before measuring, so none runs (`tests_pin_overflow`).
 //! - A spend-limit reading on the API-key profile blocks it, once per block.
@@ -114,13 +111,10 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
     let platform_blocked = i.platform_block.is_some_and(|b| i.now < b.until);
     let live_platform = platform.is_some() && i.live_name == platform;
 
-    // Issue #2890: a plan login with an active spend block contributes a
-    // reading with no room, whatever its probe said. One substitution on
-    // the inputs, made in the two places a plan login is read from: the
-    // live login here and the plan candidates in `plan` below. Every rule
-    // under those reads the substituted values and is itself unchanged.
-    // Overflow profiles keep the block rules they already have (`blocked`
-    // below), which is why the substitution asks `!is_overflow`.
+    // Issue #2890: a plan login with an active spend block reads no room,
+    // whatever its probe said: one substitution, on the live login here and
+    // the plan candidates in `plan` below. Overflow profiles keep their own
+    // block rules (`blocked` below), hence `!is_overflow`.
     let mut live = i.live.clone();
     if i.live_name
         .is_some_and(|n| !is_overflow(n) && active(i.blocks, n, i.now))
@@ -128,11 +122,8 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         (live.reading, live.windows) = no_room();
     }
 
-    // The plan candidates, carrying the issue #2890 substitution: the
-    // filter has already established that none of these is an overflow
-    // profile, so an active block on one is a block on a plan login. The
-    // lookups below read `i.candidates` because they search by an overflow
-    // name, which this never rewrites.
+    // The plan candidates, with the issue #2890 substitution. The lookups
+    // below read `i.candidates`: they search by an overflow name.
     let plan: Vec<Measured> = i
         .candidates
         .iter()
@@ -179,11 +170,10 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
     };
     // The first overflow profile by tier, then given order, that may be
     // moved to: a candidate, not live, not blocked, its probe did not fail.
-    // Issue #3627: a credit login whose usage page matched a spend-limit
-    // phrase reads as failed, but the phrase is not a limit on it; the entry
-    // call decides. `credit_only` leaves the API-key profile out. Issue
-    // #3728: only a credit login that `credit::takes` the work, and with
-    // `below` only one whose session is below `--session-at`.
+    // Issue #3627: a spend-limit phrase on a credit login is not a limit on
+    // it; the entry call decides. `credit_only` leaves the API-key profile
+    // out. Issue #3728: only a credit login that `credit::takes` the work,
+    // and with `below` only one whose session is below `--session-at`.
     let next_where = |credit_only: bool, below: bool| {
         order
             .iter()
@@ -202,6 +192,15 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
             .map(|c| c.name.clone())
     };
     let next_in = |credit_only: bool| next_where(credit_only, false);
+    // Issue #3728, point 12: a credit target is judged by a plan target's
+    // session line. One below `--session-at` first; one at or above it only
+    // when no plan login is eligible (`near`); the API key, which states no
+    // session, after every credit login, as before (#1700).
+    let next_by_line = |credit_only: bool, near: bool| {
+        let at_or_above = || next_where(true, false).filter(|_| !near);
+        let key = || next_where(credit_only, true);
+        next_where(true, true).or_else(at_or_above).or_else(key)
+    };
     let trigger = credit::trigger(s, i.live, i.live_projected);
     let live_spent = live_over && (i.live_name.is_some_and(blocked) || trigger.is_some());
     // Issue #2910 (F7): a probe that said nothing is unknown even when its
@@ -250,7 +249,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
     };
     // The next per-token profile; the API key only with every plan login known
     // and, issue #3538, none `near` (eligible, at or above `--session-at`).
-    let next_paid = |near: bool| next_in(near || !unknown_plan.is_empty());
+    let next_paid = |near: bool| next_by_line(near || !unknown_plan.is_empty(), near);
     // No per-token move: `d`, naming the unknown logins if only they stopped it.
     let no_move = |d, earliest: Option<i64>| {
         let held = gate.far(earliest, i.now) && next_in(true).is_none() && next_in(false).is_some();
@@ -349,7 +348,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         // On the API key: credits cost less, so a usable credit profile is a
         // way off, at once, and else `last`. Blocked, with nowhere to go, an
         // ALERT that stays: no swap is attempted.
-        if let Some(to) = next_in(true) {
+        if let Some(to) = next_by_line(true, near_out.is_some()) {
             return verdict(swap(to, Reason::OverflowOut), Some(Tag::Out), None);
         }
         if platform_blocked {
@@ -381,16 +380,17 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         return verdict(d, Some(Tag::Out), None);
     }
     // Issue #3728: a live credit login at a threshold, or projected to reach
-    // `--session-at`, is left for the best plan login with more room than it
-    // has, else for the next credit login below `--session-at` (`credit`).
+    // `--session-at`, is left for the next credit login below `--session-at`,
+    // else (no plan login is below it here) for the best plan login with
+    // more room than it has (`credit`).
     if trigger.is_some() {
-        let ways = credit::plan_ways(s, &targets);
-        if let Some((to, _)) = target::ranked(s, &ways, credit::floor(s, i.live)).first() {
-            return reread(out(swap((*to).clone(), Reason::OverflowOut)));
-        }
         if let Some(to) = next_where(true, true) {
             let v = verdict(swap(to, Reason::OverflowIn), Some(Tag::In), earliest);
             return reread(v);
+        }
+        let ways = credit::plan_ways(s, &targets);
+        if let Some((to, _)) = target::ranked(s, &ways, credit::floor(s, i.live)).first() {
+            return reread(out(swap((*to).clone(), Reason::OverflowOut)));
         }
     }
     // Otherwise stay on overflow. Issue #3728: a stated plan reset that has

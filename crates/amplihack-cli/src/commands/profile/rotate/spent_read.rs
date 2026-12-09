@@ -11,7 +11,14 @@
 //! - a spending window has a stated reset after `now`. A spending window is
 //!   the all-models week at 100% or above `--target-week-max`, or a per-model
 //!   week at 100% whose model is not named in `--overflow-ignores-model-week`.
-//!   A login at exactly the ceiling can still be chosen, so it is read;
+//!   A login at exactly the ceiling can still be chosen, so it is read.
+//!   Issue #3728: so is the session at or above `--session-at` (a session at
+//!   100% included). Use only rises until the session resets, so until then
+//!   a read cannot show the login below the line, which is what a watch
+//!   cycle's walk needs to stop at it (`walk_read`). Such a login can still
+//!   be chosen as a target at or above the line when no login below it has
+//!   room: it is decided on the stored reading, and the freshness gate reads
+//!   it before any swap to it, as below;
 //! - every session and all-models window the reading reports has a stated
 //!   reset after `now`, the rule of [`Stored::usable`], with no `--interval`
 //!   age limit. The no-room record and the overflow regain time take a full
@@ -73,13 +80,16 @@ impl Stored {
     }
 }
 
-/// Whether `p` has a window that leaves the login no room as a target until
-/// a stated reset after `now`: the all-models week at 100% or above
-/// `--target-week-max`, or a per-model week at 100% for a model not named in
-/// `--overflow-ignores-model-week`.
+/// Whether `p` has a window that leaves the login no room below the lines
+/// until a stated reset after `now`: the all-models week at 100% or above
+/// `--target-week-max`, a per-model week at 100% for a model not named in
+/// `--overflow-ignores-model-week`, or (issue #3728) the session at or above
+/// `--session-at`.
 fn spending(p: &Probed, s: &Settings, now: i64) -> bool {
     let open = |reset: Option<i64>| reset.is_some_and(|r| r > now);
     let ceiling = f64::from(s.target_week_max);
+    let line = f64::from(s.session_at);
+    let session = (p.windows.session).is_some_and(|w| open(w.resets_at) && w.used >= line);
     let week = p
         .windows
         .week
@@ -89,7 +99,7 @@ fn spending(p: &Probed, s: &Settings, now: i64) -> bool {
             && w.used_percentage >= 100.0
             && !s.overflow_ignores_model_week.contains(&w.label)
     });
-    week || model
+    session || week || model
 }
 
 /// `candidates` split into the logins a watch cycle at `now` reads and the

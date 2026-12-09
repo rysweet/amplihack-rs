@@ -1,7 +1,9 @@
-//! Issue #3663: the hold-end cause shares damp's hold rule and records
-//! nothing when a reading's high-use evidence also stands behind the swap.
+//! Issue #3663: the hold-end cause shares damp's hold rule and records no
+//! step cause when a reading's high-use evidence also stands behind the
+//! swap. Issue #3728, point 13: a failed-probe swap inside the hold records
+//! the failed probe as what ended it.
 
-use super::{Facts, HoldEnd, by_step};
+use super::{Facts, HoldEnd, cause as hold_cause};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::damp::FAILED_PROBE_LIMIT;
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::reporter;
@@ -26,14 +28,28 @@ fn ledger(kind: &str) -> RotateLedger {
     l
 }
 
-fn swap() -> Decision {
+fn swap_for(reason: Reason) -> Decision {
     Decision::Swap {
         to: ProfileName::parse("aa").unwrap(),
-        reason: Reason::Threshold,
+        reason,
     }
 }
 
+fn swap() -> Decision {
+    swap_for(Reason::Threshold)
+}
+
 fn cause(l: &RotateLedger, failed: u32, swapped_at: i64, evidence: bool) -> Option<HoldEnd> {
+    cause_of(l, failed, swapped_at, evidence, &swap())
+}
+
+fn cause_of(
+    l: &RotateLedger,
+    failed: u32,
+    swapped_at: i64,
+    evidence: bool,
+    decision: &Decision,
+) -> Option<HoldEnd> {
     let live = ProfileName::parse("work").unwrap();
     let f = Facts {
         ledger: Some(l),
@@ -44,7 +60,7 @@ fn cause(l: &RotateLedger, failed: u32, swapped_at: i64, evidence: bool) -> Opti
         now: NOW,
         evidence,
     };
-    by_step(&f, &swap(), &reporter())
+    hold_cause(&f, decision, &reporter())
 }
 
 #[test]
@@ -75,4 +91,29 @@ fn no_cause_where_damp_would_not_hold() {
 fn a_credit_block_records_no_cause() {
     let got = cause(&ledger(CREDIT_LIMIT), FAILED_PROBE_LIMIT, NOW - 600, false);
     assert_eq!(got, None);
+}
+
+/// Issue #3728, point 13: the failed-probe swap inside the hold records the
+/// failed probe, with or without high-use evidence; outside the hold, or
+/// below the failure count, it records nothing.
+#[test]
+fn a_failed_probe_swap_inside_the_hold_records_the_failed_probe() {
+    let l = RotateLedger::default();
+    let d = swap_for(Reason::FailedProbe);
+    let want = Some(HoldEnd::ProbeFailed {
+        count: FAILED_PROBE_LIMIT,
+    });
+    for evidence in [false, true] {
+        let got = cause_of(&l, FAILED_PROBE_LIMIT, NOW - 600, evidence, &d);
+        assert_eq!(got, want, "evidence={evidence}");
+    }
+    let hold = i64::try_from(reporter().hold).unwrap();
+    assert_eq!(
+        cause_of(&l, FAILED_PROBE_LIMIT, NOW - hold, false, &d),
+        None
+    );
+    assert_eq!(
+        cause_of(&l, FAILED_PROBE_LIMIT - 1, NOW - 600, false, &d),
+        None
+    );
 }

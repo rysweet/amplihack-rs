@@ -326,7 +326,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         .filter(|_| !on_overflow && live_blocked)
         .and_then(active_block);
     seen.may_cross = may_cross;
-    // Issue #3663: a step's session or week block let the swap through the hold.
+    // Issues #3663, #3728: what ended the hold for a swap inside it.
     let facts = Facts {
         ledger: ledger.as_ref(),
         live: live_name.filter(|_| !on_overflow && live_blocked),
@@ -336,7 +336,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         now: t,
         evidence: seen.failed_probe_use.is_some(),
     };
-    seen.hold_ended = hold_end::by_step(&facts, &decision, s);
+    seen.hold_ended = hold_end::cause(&facts, &decision, s);
     seen.passed = verdict.passed; // Issue #3558: read again before the swap.
     (seen.credit_available, seen.live_spent) = (verdict.credit_available, verdict.live_spent);
     seen.model_way = verdict.model_way.clone();

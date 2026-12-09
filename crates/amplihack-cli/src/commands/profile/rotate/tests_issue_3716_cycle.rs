@@ -37,7 +37,7 @@ use crate::commands::profile::usage_parse::UsageWindow;
 use crate::test_support::{EnvGuard, env_lock};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const DAY: i64 = 86_400;
 const STEP: i64 = 60;
@@ -141,9 +141,9 @@ fn read(
     _: &Ctx,
     snap: &Snap,
     live: Live<'_>,
-    candidates: &[ProfileName],
-    _: &[ProfileName],
+    (candidates, _): (&[ProfileName], &[ProfileName]),
     _: i64,
+    _: Instant,
 ) -> Gathered {
     let live = match live {
         Live::Profile(who) => answer(who.as_str(), snap),
@@ -335,10 +335,21 @@ fn a_login_with_no_stored_reading_is_read_after_a_restart() {
     });
 }
 
+/// Issue #3728: `spare` here is past `--session-at` until its session
+/// resets, so after its first read the walk does not read it, and no
+/// candidate stops the walk before the login the test is about.
+fn spare_busy(t0: i64) {
+    set(
+        "spare",
+        reading(Some((90.0, t0 + 3600)), 30.0, Some(t0 + 3 * DAY)),
+    );
+}
+
 #[test]
 fn a_spent_week_with_no_stated_reset_is_read_in_every_cycle() {
     let f = fleet(&["alder"], &[]);
     private_run(&f, |t0| {
+        spare_busy(t0);
         set("alder", reading(None, 99.0, None));
         let mut c = watch(&f, reporter());
         for i in 0..3 {
@@ -352,6 +363,7 @@ fn a_spent_week_with_no_stated_reset_is_read_in_every_cycle() {
 fn a_spent_model_week_is_skipped_until_its_reset_unless_the_model_is_named() {
     let f = fleet(&["birch"], &[]);
     private_run(&f, |t0| {
+        spare_busy(t0);
         let reset = t0 + 4 * STEP;
         set("birch", fable_spent(reset));
         let mut c = watch(&f, reporter());
@@ -375,27 +387,62 @@ fn a_spent_model_week_is_skipped_until_its_reset_unless_the_model_is_named() {
     });
 }
 
+/// A login whose week is exactly at `--target-week-max` can still be chosen,
+/// so the spent rule does not skip it: the walk reads it in each cycle.
 #[test]
-fn a_login_at_the_ceiling_a_credit_login_and_a_login_with_a_new_account_are_read() {
-    let f = fleet(&["cedar", "damson", "elm"], &[]);
-    f.mark_overflow("damson");
+fn a_login_at_the_ceiling_is_read_in_each_cycle() {
+    let f = fleet(&["cedar"], &[]);
     private_run(&f, |t0| {
         let s = reporter();
-        // Issue #3728: a watch reads the candidates in order until one has
-        // room, so no candidate here has room: each session is past
-        // --session-at, and the walk reaches every login.
-        let busy = Some((90.0, t0 + 3600));
-        set(
-            "cedar",
-            reading(busy, f64::from(s.target_week_max), Some(t0 + 3 * DAY)),
-        );
-        set("spare", reading(busy, 30.0, Some(t0 + 3 * DAY)));
-        set("damson", week_at(100.0, t0 + 3 * DAY));
-        set("elm", week_at(99.0, t0 + 3 * DAY));
+        spare_busy(t0);
+        set("cedar", week_at(f64::from(s.target_week_max), t0 + 3 * DAY));
         let mut c = watch(&f, s);
         cycle(&mut c, t0, false);
         cycle(&mut c, t0 + STEP, false);
-        assert_eq!((reads("cedar"), reads("damson"), reads("elm")), (2, 2, 1));
+        assert_eq!(reads("cedar"), 2);
+    });
+}
+
+/// A credit login is never skipped by the spent rule, whatever its plan
+/// week shows: each cycle that needs a credit login reads it. `work` is at
+/// its session threshold with no plan room, and a plan reset inside
+/// `--overflow-wait` keeps the move onto credits from being made, so each
+/// cycle ends in the ALERT after reading `damson`.
+#[test]
+fn a_credit_login_with_a_spent_week_is_read_when_the_cycle_needs_one() {
+    let f = fleet(&["damson"], &[]);
+    f.mark_overflow("damson");
+    private_run(&f, |t0| {
+        set(
+            "work",
+            reading(Some((90.0, t0 + 3600)), 20.0, Some(t0 + 3 * DAY)),
+        );
+        set(
+            "spare",
+            reading(Some((100.0, t0 + 600)), 30.0, Some(t0 + 3 * DAY)),
+        );
+        set("damson", week_at(100.0, t0 + 3 * DAY));
+        let mut c = watch(&f, reporter());
+        cycle(&mut c, t0, false);
+        cycle(&mut c, t0 + STEP, false);
+        assert_eq!(reads("damson"), 2);
+        assert_eq!(reads("spare"), 1, "full until its reset: read once");
+        assert!(f.live_is("work"));
+    });
+}
+
+/// A spent login logged in again under another account is read again, once,
+/// and its new reading is kept under the new account.
+#[test]
+fn a_login_with_a_new_account_is_read_again() {
+    let f = fleet(&["elm"], &[]);
+    private_run(&f, |t0| {
+        spare_busy(t0);
+        set("elm", week_at(99.0, t0 + 3 * DAY));
+        let mut c = watch(&f, reporter());
+        cycle(&mut c, t0, false);
+        cycle(&mut c, t0 + STEP, false);
+        assert_eq!(reads("elm"), 1);
         // `elm` is logged in again under another account.
         let slot = f.e.root.join("elm");
         let account = serde_json::json!({"oauthAccount": {
@@ -405,7 +452,7 @@ fn a_login_at_the_ceiling_a_credit_login_and_a_login_with_a_new_account_are_read
         private(&slot.join(".claude.json"), &account.to_string());
         login(&slot.join(CREDS));
         cycle(&mut c, t0 + 2 * STEP, false);
-        assert_eq!((reads("cedar"), reads("damson"), reads("elm")), (3, 3, 2));
+        assert_eq!(reads("elm"), 2);
         cycle(&mut c, t0 + 3 * STEP, false);
         assert_eq!(reads("elm"), 2, "kept again under the new account");
     });

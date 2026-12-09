@@ -6,10 +6,12 @@
 //! cycle, [`wake_msg::Reason::event`]) reads the live login. Each other
 //! login's figures come from the last reading this watch took of it
 //! ([`Stored`]) while that reading can still stand for the login; a login
-//! without one is read, as in every cycle. An interval cycle, the first
-//! cycle of a watch, the one-shot `rotate` and `--dry-run` read every login,
-//! except that no watch cycle reads a login whose stored reading shows a week
-//! spent until a stated reset (issue #3716, `spent_read.rs`).
+//! without one is read when the cycle reaches it. Issue #3728: every watch
+//! cycle reads the live login and the candidates one at a time, in the
+//! order and only as far as `walk_read.rs` says; the one-shot `rotate` and
+//! `--dry-run` read every login. No watch cycle reads a login whose stored
+//! reading shows a week spent, or its session at or above `--session-at`,
+//! until a stated reset (issues #3716 and #3728, `spent_read.rs`).
 //!
 //! Why a stored reading is safe to decide on. Within one window a login's
 //! use only rises until that window resets. While every window a stored
@@ -60,11 +62,13 @@ use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_parse::UsageWindow;
 use std::collections::HashMap;
+use std::time::Instant;
 
 /// The decision on what the reads gathered.
 #[path = "event_decide.rs"]
 mod decide;
-/// Issue #3716: a spent login is not read again before its stated reset.
+/// Issues #3716, #3728: a login with no room below the lines is not read
+/// again before its stated reset.
 #[path = "spent_read.rs"]
 mod spent;
 #[cfg(test)]
@@ -264,8 +268,9 @@ impl Stored {
 }
 
 /// Steps 4 and 5 of a cycle: measure without the lock, then decide. A
-/// candidate whose stored reading shows a week spent until a stated reset is
-/// not read (issue #3716, [`spent`]). Of the rest, a watch cycle reads as
+/// candidate whose stored reading shows no room below the lines until a
+/// stated reset is not read (issues #3716, #3728, [`spent`]). Of the rest, a
+/// watch cycle reads as
 /// [`walk`] says (issue #3728); the one-shot `rotate` and `--dry-run` read
 /// the live login and every candidate.
 ///
@@ -279,10 +284,12 @@ pub fn measure_and_decide(ctx: &Ctx, snap: &Snap) -> Result<Measurement, Profile
     measure_and_decide_by(ctx, snap, measure::measure_ordered)
 }
 
-/// How a cycle reads the live login and the candidates it reads:
-/// [`measure::measure_ordered`], or a test's stand-in for it.
+/// How a cycle reads the live login and the candidates it reads, with the
+/// logins read only for a token refresh, at the cycle's clock and from the
+/// instant its reads began: [`measure::measure_ordered`], or a test's
+/// stand-in for it.
 pub(in crate::commands::profile::rotate) type ReadFn =
-    fn(&Ctx, &Snap, Live<'_>, &[ProfileName], &[ProfileName], i64) -> Gathered;
+    fn(&Ctx, &Snap, Live<'_>, (&[ProfileName], &[ProfileName]), i64, Instant) -> Gathered;
 
 /// [`measure_and_decide`] with the reads made by `read`.
 pub(in crate::commands::profile::rotate) fn measure_and_decide_by(
@@ -329,7 +336,14 @@ pub(in crate::commands::profile::rotate) fn measure_and_decide_by(
     if ctx.watch && !ctx.read_only {
         return walk::measure(ctx, snap, read, live, &c, (to_read, spent), &unbound);
     }
-    let gathered = read(ctx, snap, live, &to_read, &unbound, measured_at);
+    let gathered = read(
+        ctx,
+        snap,
+        live,
+        (&to_read, &unbound),
+        measured_at,
+        Instant::now(),
+    );
     decide::on(ctx, snap, &c, gathered, spent, None)
 }
 

@@ -13,7 +13,8 @@
 //! `CODEX_HOME` and every credential variable are removed for the run.
 //!
 //! The tests assert on read and call counts, the outcome, the swap reason,
-//! which login is live and the swap record. None compares a sentence.
+//! which login is live, the swap record and the login a log line names. None
+//! compares a sentence.
 
 use super::super::measure_and_decide_by;
 use crate::commands::profile::ProfileError;
@@ -21,7 +22,7 @@ use crate::commands::profile::auto_switch::kit::State;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
-    Fleet, clock, fleet, name, reporter, set_clock, unread,
+    Fleet, clock, fleet, lines_with, name, reporter, set_clock, unread,
 };
 use crate::commands::profile::rotate::decide::{Decision, Probed, Reading, Reason, Win, Windows};
 use crate::commands::profile::rotate::measure::{Gathered, Live, ProbeLabel};
@@ -32,7 +33,9 @@ use crate::test_support::{EnvGuard, env_lock};
 use amplihack_utils::rotator_status::swap_record::parse_swap;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 const DAY: i64 = 86_400;
 
@@ -48,6 +51,10 @@ thread_local! {
     static ACCEPT: RefCell<bool> = const { RefCell::new(true) };
     /// The decisions of the cycles' measurements, in order.
     static DECIDED: RefCell<Vec<Decision>> = const { RefCell::new(Vec::new()) };
+    /// The instant each read of the cycle was given to time itself from.
+    static STARTS: RefCell<Vec<Instant>> = const { RefCell::new(Vec::new()) };
+    /// How long each read takes.
+    static SLOW: RefCell<Duration> = const { RefCell::new(Duration::ZERO) };
 }
 
 /// A reading taken at `t`: the session at `session` percent of a window
@@ -114,15 +121,22 @@ fn answer(who: &str) -> (Probed, Option<ProbeLabel>) {
 }
 
 /// The stand-in for `measure::measure_ordered`: one read of the live login,
-/// when given, and of each candidate given.
+/// when given, and of each candidate given, taking [`SLOW`]. It records the
+/// instant it was given, and raises the context's stop flag when the test
+/// gave one, as a signal arriving during the read would.
 fn read(
-    _: &Ctx,
+    ctx: &Ctx,
     _: &Snap,
     live: Live<'_>,
-    candidates: &[ProfileName],
-    _: &[ProfileName],
+    (candidates, _): (&[ProfileName], &[ProfileName]),
     _: i64,
+    start: Instant,
 ) -> Gathered {
+    STARTS.with(|s| s.borrow_mut().push(start));
+    std::thread::sleep(SLOW.with(|s| *s.borrow()));
+    if let Some(stop) = &ctx.stop {
+        stop.store(true, Ordering::Relaxed);
+    }
     let (live, live_label) = match live {
         Live::Profile(who) => answer(who.as_str()),
         // A later read of the walk, whose live reading is not used.
@@ -215,6 +229,8 @@ fn private_run(f: &Fleet, body: impl FnOnce(i64)) {
     READS.with(|r| r.borrow_mut().clear());
     CALLS.with(|c| c.borrow_mut().clear());
     DECIDED.with(|d| d.borrow_mut().clear());
+    STARTS.with(|s| s.borrow_mut().clear());
+    SLOW.with(|s| *s.borrow_mut() = Duration::ZERO);
     ACCEPT.with(|a| *a.borrow_mut() = true);
     body(clock());
 }
@@ -235,32 +251,57 @@ fn first_two_busy(t: i64, names: &[String]) {
     set("spare", rd(t, 10.0, 30.0));
 }
 
-/// Guidance test (a): with 40 logins, each watch cycle reads the live login
-/// and the candidates in order up to the first with room, three here; the
-/// other 36 are not read, and no login is read twice in a cycle.
+/// Guidance test (a): with 40 logins, a watch cycle reads the live login and
+/// the candidates in order up to the first with room; the rest are not read,
+/// and no login is read twice in a cycle.
+///
+/// The first cycle has kept nothing, so it reads in name order: `work`,
+/// `aspen-00` and `aspen-01` (at 96%, above `--session-at`) and `aspen-02`.
+/// The next two read `work` and `aspen-02` only: its kept reading shows the
+/// most room, and the two busy logins are not read until the session reset
+/// their reading states, since no read before it can show them below the
+/// line. After that reset they are read first again. Every read of a cycle
+/// is timed from the one instant the walk began.
 #[test]
-fn forty_logins_read_the_live_login_and_three_candidates_each_cycle() {
+fn forty_logins_read_the_live_login_and_the_candidates_up_to_the_first_with_room() {
     let names = many();
     let refs: Vec<&str> = names.iter().map(String::as_str).collect();
     let f = fleet(&refs, &[]);
     private_run(&f, |t0| {
         let mut c = watch(&f);
-        for i in 0..3 {
+        set("work", rd(t0, 10.0, 20.0));
+        first_two_busy(t0, &names);
+        assert_eq!(cycle(&mut c, t0, Mode::Watch), CycleOutcome::Stayed);
+        assert_eq!(reads("work"), 1);
+        assert!(names[..3].iter().all(|who| reads(who) == 1));
+        assert_eq!(total_reads(), 4, "the live login and three candidates");
+        let starts = STARTS.with(|s| s.take());
+        assert_eq!(starts.len(), 3, "one read of two logins, then one each");
+        assert!(starts.iter().all(|s| *s == starts[0]), "one deadline");
+        for i in 1..3 {
             let t = t0 + 60 * i;
             set("work", rd(t, 10.0, 20.0));
-            first_two_busy(t, &names);
+            set(&names[2], rd(t, 10.0, 30.0));
             assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Stayed);
             let n = usize::try_from(i + 1).unwrap();
-            assert_eq!(reads("work"), n);
-            for who in &names[..3] {
-                assert_eq!(reads(who), n, "{who} is read once in each cycle");
-            }
+            assert_eq!((reads("work"), reads(&names[2])), (n, n));
             assert_eq!(
-                total_reads(),
-                4 * n,
-                "only the live login and three candidates"
+                (reads(&names[0]), reads(&names[1])),
+                (1, 1),
+                "until the reset"
             );
+            assert_eq!(total_reads(), 4 + 2 * (n - 1));
         }
+        let t = t0 + 3600;
+        set("work", rd(t, 10.0, 20.0));
+        set(&names[0], rd(t, 0.0, 30.0));
+        assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Stayed);
+        assert_eq!(
+            (reads("work"), reads(&names[0])),
+            (4, 2),
+            "the reset login first"
+        );
+        assert_eq!(total_reads(), 10);
         assert_eq!(reads("spare"), 0);
         assert!(names[3..].iter().all(|who| reads(who) == 0));
     });
@@ -331,8 +372,9 @@ fn a_failed_read_and_an_accepted_test_call_leave_overflow_on_the_last_good_readi
 }
 
 /// Point 6: a test call that is not accepted passes the candidate over for
-/// the cycle. Each candidate is called at most once, and the cycle does not
-/// move to a plan login it could not confirm.
+/// the cycle. Each candidate is called at most once, the cycle does not move
+/// to a plan login it could not confirm, and the stay line names `alder`
+/// with the call that was not accepted.
 #[test]
 fn a_test_call_that_is_not_accepted_passes_the_candidate_over() {
     let f = fleet(&["alder", "birch"], &[]);
@@ -340,13 +382,125 @@ fn a_test_call_that_is_not_accepted_passes_the_candidate_over() {
         let mut c = watch(&f);
         second_event(&f, &mut c, t);
         ACCEPT.with(|a| *a.borrow_mut() = false);
-        cycle(&mut c, t, Mode::Watch);
-        assert!(!f.live_is("alder") && !f.live_is("birch"));
+        let outcome = cycle(&mut c, t, Mode::Watch);
+        assert!(
+            matches!(outcome, CycleOutcome::Stayed | CycleOutcome::StayedUnread),
+            "{outcome:?}"
+        );
+        assert!(f.live_is("work"));
         let made = calls();
-        assert!(made.contains(&"alder".to_string()), "{made:?}");
+        assert_eq!(made.first().map(String::as_str), Some("alder"), "{made:?}");
         let mut unique = made.clone();
+        unique.sort();
         unique.dedup();
         assert_eq!(made.len(), unique.len(), "at most one call per login");
         assert!(["work", "alder", "birch"].iter().all(|w| reads(w) <= 1));
+        let log = f.log();
+        let stay = lines_with(&log, "overflow: staying on work");
+        assert!(
+            stay.iter()
+                .any(|l| l.contains("alder") && l.contains("not accepted")),
+            "{log}"
+        );
+    });
+}
+
+/// A stay on a credit login below its thresholds needs no target. Once each
+/// plan login is known to be at or above `--session-at` until a stated
+/// reset, a cycle reads the live login only, and no credit login. When the
+/// live login reaches a threshold, the cycle reads the credit login it moves
+/// to, and still no plan login.
+#[test]
+fn a_stay_on_a_credit_login_reads_a_credit_login_only_at_a_threshold() {
+    let f = fleet(&["alder", "damson"], &[]);
+    private_run(&f, |t0| {
+        let mut c = watch(&f);
+        f.mark_overflow("work");
+        f.mark_overflow("damson");
+        for who in ["alder", "spare"] {
+            set(who, rd(t0, 96.0, 30.0));
+        }
+        set("damson", rd(t0, 5.0, 10.0));
+        set("work", rd(t0, 10.0, 20.0));
+        assert_eq!(cycle(&mut c, t0, Mode::Watch), CycleOutcome::Stayed);
+        assert_eq!((reads("work"), reads("alder"), reads("spare")), (1, 1, 1));
+        assert_eq!(reads("damson"), 0, "a stay below the thresholds");
+        let t1 = t0 + 60;
+        set("work", rd(t1, 20.0, 20.0));
+        assert_eq!(cycle(&mut c, t1, Mode::Watch), CycleOutcome::Stayed);
+        assert_eq!(
+            (reads("work"), total_reads()),
+            (2, 4),
+            "the live login only"
+        );
+        let t2 = t1 + 60;
+        set("work", rd(t2, 90.0, 20.0));
+        set("damson", rd(t2, 5.0, 10.0));
+        assert_eq!(cycle(&mut c, t2, Mode::Watch), CycleOutcome::Swapped);
+        assert!(f.live_is("damson"));
+        assert_eq!((reads("damson"), reads("alder"), reads("spare")), (1, 1, 1));
+        assert_eq!(total_reads(), 6);
+    });
+}
+
+/// The 40 logins of guidance test (a), and their fleet.
+fn forty() -> (Vec<String>, Fleet) {
+    let names = many();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let f = fleet(&refs, &[]);
+    (names, f)
+}
+
+/// A read that answers HTTP 429 ends the walk: the endpoint is refusing
+/// reads. With 40 logins, none read before and every read refused, the
+/// cycle reads the live login and the first candidate, and does not move.
+#[test]
+fn a_refused_read_ends_the_walk() {
+    let (names, f) = forty();
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        set("work", rd(t, 96.0, 20.0));
+        for who in names.iter().map(String::as_str).chain(["spare"]) {
+            refuse(who);
+        }
+        let outcome = cycle(&mut c, t, Mode::Watch);
+        assert!(f.live_is("work"), "{outcome:?}");
+        assert_eq!((reads("work"), reads(&names[0])), (1, 1));
+        assert_eq!(total_reads(), 2);
+        assert!(calls().is_empty(), "no kept reading, so no test call");
+    });
+}
+
+/// A stop requested while the walk reads ends it before the next read, and
+/// the cycle stops without a swap.
+#[test]
+fn a_stop_requested_during_the_walk_ends_it_before_the_next_read() {
+    let (names, f) = forty();
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        c.stop = Some(Arc::new(AtomicBool::new(false)));
+        set("work", rd(t, 96.0, 20.0));
+        first_two_busy(t, &names);
+        assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Stopped);
+        assert_eq!(total_reads(), 2, "the live login and the first candidate");
+        assert!(f.live_is("work"));
+    });
+}
+
+/// The walk reads no further once the cycle's one deadline has passed: with
+/// `--interval 1` the deadline is one second after the walk began, and the
+/// first read takes longer, so no candidate after the first is read.
+#[test]
+fn the_walk_reads_no_further_after_the_cycle_deadline() {
+    let (names, f) = forty();
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        c.settings.interval = 1;
+        SLOW.with(|s| *s.borrow_mut() = Duration::from_millis(1100));
+        set("work", rd(t, 96.0, 20.0));
+        first_two_busy(t, &names);
+        let outcome = cycle(&mut c, t, Mode::Watch);
+        assert!(f.live_is("work"), "{outcome:?}");
+        assert_eq!(total_reads(), 2, "the live login and the first candidate");
     });
 }

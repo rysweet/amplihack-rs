@@ -269,11 +269,6 @@ pub mod msg {
         format!("stay: live probe failed ({k}/{limit})")
     }
 
-    /// Failed live probes would swap, but the last swap is `secs` too recent.
-    pub fn stay_held_failed(secs: u64) -> String {
-        format!("stay: live probe failed; held after last swap ({secs}s left)")
-    }
-
     /// Failed live probes would swap, but a `$HOME` key applies to whichever
     /// login is live, so the next one would fail its live probe and bill the
     /// same. Candidates still read normally: they have their own directory.
