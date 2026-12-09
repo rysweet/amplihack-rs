@@ -45,6 +45,7 @@ use super::super::cycle::Ctx;
 use super::super::decide::last_good::LAST_GOOD_MAX_AGE_SECS;
 use super::super::decide::target_confirm::Facts;
 use super::super::decide::{Measured, Probed, Reading, target};
+use super::super::measure::timeout_quiet;
 use super::super::settings::Settings;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_cmd::CallAnswer;
@@ -89,7 +90,8 @@ pub(in crate::commands::profile::rotate) fn below(
 
 /// One test call on `name`, at most once per cycle: the answer `tested`
 /// holds, or a new call when a check is installed, the cycle may write, time
-/// is `left` and no stop has been requested. Whether the call was accepted.
+/// is `left` and no stop has been requested. The call is given `left`, the
+/// probe timeout at most, and ends there. Whether the call was accepted.
 pub(in crate::commands::profile::rotate) fn test_call(
     ctx: &Ctx,
     name: &ProfileName,
@@ -103,7 +105,8 @@ pub(in crate::commands::profile::rotate) fn test_call(
     let Some(call) = ctx.call_check.filter(|_| may) else {
         return false;
     };
-    let accepted = call(ctx, name, false) == CallAnswer::Accepted;
+    let timeout = left.min(timeout_quiet());
+    let accepted = call(ctx, name, false, timeout) == CallAnswer::Accepted;
     tested.insert(name.clone(), accepted);
     accepted
 }

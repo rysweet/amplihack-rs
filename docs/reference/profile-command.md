@@ -1494,7 +1494,16 @@ included, ends the reads, and so does a move to a plan login or onto a
 credit login read in the cycle. A decision that is an ALERT, a move onto a
 credit login not read in the cycle, or a stay on a credit login at a
 threshold still needs a target, so the cycle reads the next candidate and
-decides again. The cycle reads no further candidate once a request answers
+decides again. The API key is never read, and a credit login the cycle has
+not reached and holds no reading of is left out of a decision that looks
+settled, so the cycle also reads on, while a credit login is left to read,
+from a move onto the API key, and, with the API key live, from a stay on it
+or from a move to a plan login it did not confirm. The API key comes after
+every credit login, and off the API key a credit login below `--session-at`
+comes before a plan login at or above it. The cycle reads the credit logins
+by tier, so it moves onto the API key only after reading all of them,
+unless it stopped reading early for one of the reasons below. The cycle
+reads no further candidate once a request answers
 HTTP 429 or `retry not saved`, once the cycle's one deadline for all its
 reads has passed ([Reads that outlast a cycle](#reads-that-outlast-a-cycle)),
 or once the rotator is asked to stop. It then decides on what it has. A read
@@ -1518,13 +1527,18 @@ never writes `no profile has capacity`: the
 counting such logins by their label, and the line that names the plan logins
 holding a marked overflow login back names each of them as `not measured`.
 That line is an ALERT, as it is for a read still running at the deadline.
+Such a credit login is not a target, as a credit login whose read failed is
+not, so after an early stop the API key can be taken while it is unread.
 The `no-capacity/unconfirmed` stay note is for a target the confirmation
 rejected, and here no target was chosen. When the cycle stopped because
 its decision was settled (a confirmed candidate, or a decision that needed
 no credit login), such a candidate is left out of the decision, which did
 not need it. A test call is not started after a stop request, and the cycle
 starts none of its own once its deadline has passed; the confirmation then
-decides on the target within its own time limit. A target read in the cycle
+decides on the target within its own time limit. A test call the cycle
+starts is given what is left before that deadline and ends there; one the
+confirmation starts is given what is left of its own time limit. Neither
+runs longer than the probe timeout. A target read in the cycle
 is not read again before the swap, so no login is read twice in one cycle.
 The cycle has no delay, timer, poll or retry of its own.
 

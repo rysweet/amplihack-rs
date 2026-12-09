@@ -71,7 +71,7 @@ static ANSWER: Mutex<CallAnswer> = Mutex::new(CallAnswer::Declined);
 static MORE_ANSWER: Mutex<Option<CallAnswer>> = Mutex::new(None);
 static CHECKED: Mutex<Vec<ProfileName>> = Mutex::new(Vec::new());
 
-fn stub(_: &Ctx, who: &ProfileName, _live: bool) -> CallAnswer {
+fn stub(_: &Ctx, who: &ProfileName, _live: bool, _: std::time::Duration) -> CallAnswer {
     if who.as_str() == TIER1 {
         return CallAnswer::Declined;
     }

@@ -29,15 +29,34 @@
 //! stay on a credit login below its thresholds included), a move to a plan
 //! login, or a move onto a credit login read in the cycle. A decision that
 //! still needs a target (an ALERT, a move onto a credit login not read in
-//! the cycle, or a stay on a credit login at a threshold) reads on. When the
-//! decision moves to a plan login whose read failed, the swap is not due, no
-//! test call was made on it in the cycle, and the reading the watch kept of
-//! it after its windows' resets shows room, the walk makes one test call on
-//! it (`fresh::post::test_call`, point 6), the condition under which the
-//! freshness gate counts the answer. An accepted call settles the decision,
-//! and the gate takes the target on its last good reading. Any other answer
-//! leaves the candidate out as a target for the rest of the cycle, and the
-//! cycle decides again.
+//! the cycle, or a stay on a credit login at a threshold) reads on.
+//!
+//! A decision that turns on the credit logins also reads on while one is
+//! left unread ([`waits_for_credit`]). The API key is never read: its
+//! reading is the synthetic one (`Probed::platform`), which no read in the
+//! cycle replaces, and a credit login with no reading that can stand is left
+//! out of a settled decision. So, on the readings the walk has, the API key
+//! can look like the only per-token target while a credit login, which comes
+//! before it (#1700), was never asked. The walk therefore reads on from:
+//!
+//! - a move onto the API key, from any live login;
+//! - with the API key live, a stay on it, or a move to a plan login the walk
+//!   did not confirm (one at or above `--session-at`): off the API key a
+//!   credit login below `--session-at` comes before such a plan login, and
+//!   any credit login before a stay on the key.
+//!
+//! It reads the credit logins by tier, so a decision it ends on has read
+//! every credit login ahead of the one it takes, and the API key only
+//! after all of them. A walk that ends early is the exception below.
+//!
+//! When the decision moves to a plan login whose read failed, the swap is
+//! not due, no test call was made on it in the cycle, and the reading the
+//! watch kept of it after its windows' resets shows room, the walk makes
+//! one test call on it (`fresh::post::test_call`, point 6), the condition
+//! under which the freshness gate counts the answer. An accepted call
+//! settles the decision, and the gate takes the target on its last good
+//! reading. Any other answer leaves the candidate out as a target for the
+//! rest of the cycle, and the cycle decides again.
 //!
 //! The walk reads no further candidate once a request answers HTTP 429 (the
 //! endpoint is refusing reads, and one more read adds to its load), once the
@@ -74,11 +93,14 @@
 //! of D10 (`fresh::gate`, `NoMove::after_rejection`) does not apply: it
 //! turns an ALERT into a stay only when the gate rejected a chosen target
 //! on an unknown reading, and here no target was chosen. The cycle line
-//! names each such login with its label. When the walk ended because the
-//! decision was settled (a confirmed candidate, or a decision that needed
-//! no credit login) such a candidate is left out of the decision, which
-//! did not need it. Either way the `wake:` line counts it with the reason
-//! the walk read no further.
+//! names each such login with its label. A credit login left so is not a
+//! target, as a credit login whose read failed is not (#1700), and as one
+//! still being read at the deadline was not before the walk: an early end
+//! can reach the API key with it unread, which a settled walk cannot. When
+//! the walk ended because the decision was settled (a confirmed candidate,
+//! or a decision that needed no credit login) such a candidate is left out
+//! of the decision, which did not need it. Either way the `wake:` line
+//! counts it with the reason the walk read no further.
 //!
 //! A cycle woken by an event takes a candidate's figures from a kept reading
 //! taken within `--interval` (issue #2909), and does not read the logins
@@ -169,7 +191,12 @@ pub(super) fn measure(
             }
             let g = (probe.clone(), live_label, probes, said);
             let mut m = decide::on(ctx, snap, c, g, stored, Some(&walked))?;
-            let step = settle(ctx, &m, &mut walked, deadline);
+            let credit_left = queue.iter().any(is_credit);
+            let step = if credit_left && waits_for_credit(snap, &m, confirmed) {
+                Settle::ReadOn
+            } else {
+                settle(ctx, &m, &mut walked, deadline)
+            };
             // The gate sees the answer of a call made after this decision.
             m.seen.extra.tested.extend(walked.tested.clone());
             match step {
@@ -273,6 +300,21 @@ fn confirms(
     p.unknown && fresh::post::room(ctx, name, at)
 }
 
+/// Whether the decision `m` turns on the credit logins the walk has not
+/// read (module documentation): a move onto the API key; and, with the API
+/// key live, a stay or an ALERT, or a move to a plan login when the last
+/// candidate read was not `confirmed`. A move onto a credit login is
+/// [`settle`]'s to judge, as is any decision off another live login.
+fn waits_for_credit(snap: &Snap, m: &Measurement, confirmed: bool) -> bool {
+    let key = snap.platform();
+    let credit = |n: &ProfileName| snap.decision_overflow().iter().any(|e| &e.name == n);
+    match &m.decision {
+        Decision::Swap { to, .. } if key == Some(to) => true,
+        Decision::Swap { to, .. } => snap.platform_live() && !confirmed && !credit(to),
+        Decision::Stay | Decision::Alert => snap.platform_live(),
+    }
+}
+
 /// What the walk does after the decision `m`, with `deadline` the cycle's
 /// one deadline.
 fn settle(ctx: &Ctx, m: &Measurement, walked: &mut Walked, deadline: Instant) -> Settle {
@@ -311,7 +353,8 @@ fn read_now(m: &Measurement, to: &ProfileName) -> bool {
 /// step, so none is made. No call is started after a stop request or once
 /// the cycle's `deadline` has passed ([`call_time`]): the decision then
 /// stands, and the freshness gate decides on the target within its own
-/// time limit, as for any target.
+/// time limit, as for any target. A call that is started is given what is
+/// left before the deadline (`CallCheckFn`'s timeout), so it ends by then.
 fn test_call(
     ctx: &Ctx,
     m: &Measurement,

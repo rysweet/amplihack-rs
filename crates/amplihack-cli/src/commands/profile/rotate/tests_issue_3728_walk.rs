@@ -70,6 +70,8 @@ thread_local! {
     static UNKNOWN: RefCell<Vec<ProfileName>> = const { RefCell::new(Vec::new()) };
     /// The logins with no bound account each read was given, in order.
     static UNBOUND: RefCell<Vec<Vec<String>>> = const { RefCell::new(Vec::new()) };
+    /// The time each test call was given, in order.
+    static GIVEN: RefCell<Vec<Duration>> = const { RefCell::new(Vec::new()) };
 }
 
 /// A reading taken at `t`: the session at `session` percent of a window
@@ -158,7 +160,9 @@ fn read(
         Live::Profile(who) => answer(who.as_str()),
         // A later read of the walk, whose live reading is not used.
         Live::Done => (Probed::platform(), None),
-        _ => panic!("the live login is a profile in these tests"),
+        // The API key, which is never read.
+        Live::Platform => (Probed::platform(), None),
+        _ => panic!("the live login is a profile or the API key in these tests"),
     };
     let (mut others, mut labels) = (Vec::new(), Vec::new());
     for who in candidates {
@@ -176,10 +180,12 @@ fn reread(_: &Ctx, who: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel
     answer(who.as_str())
 }
 
-/// The stand-in test call: counted, and accepted when [`ACCEPT`] says so.
-fn call(_: &Ctx, who: &ProfileName, live: bool) -> CallAnswer {
+/// The stand-in test call: counted with the time it was given, and accepted
+/// when [`ACCEPT`] says so.
+fn call(_: &Ctx, who: &ProfileName, live: bool, timeout: Duration) -> CallAnswer {
     assert!(!live, "the test call is never made on the live login");
     CALLS.with(|c| c.borrow_mut().push(who.to_string()));
+    GIVEN.with(|g| g.borrow_mut().push(timeout));
     if ACCEPT.with(|a| *a.borrow()) {
         CallAnswer::Accepted
     } else {
@@ -237,7 +243,15 @@ fn api_key(f: &Fleet, c: &mut Ctx) {
 /// known to have room, as it did for reads still running at the deadline
 /// before the walk; D10's stay is only for a target the gate rejected, and
 /// none was chosen. It is never the `no profile has capacity` wording (D9),
-/// and it names the logins left or counts them by `label`.
+/// and it names the logins left (as holding an overflow login back, or as
+/// not measured on the line that keeps the API key unused) or counts them
+/// by `label`.
+///
+/// The callers' live login has its week at or above `--target-week-max`,
+/// so it is no eligible plan login, and every plan login the walk read is
+/// known to have no room. The #3538 rule that an eligible plan login at or
+/// above `--session-at` keeps the API key unused does not apply, so only
+/// the logins left unknown keep it unused.
 fn assert_left_unknown(f: &Fleet, left: &[String], label: ProbeLabel) {
     let log = f.log();
     assert_eq!(key_moves(), 0, "no API-key move on part of the pool");
@@ -251,7 +265,9 @@ fn assert_left_unknown(f: &Fleet, left: &[String], label: ProbeLabel) {
         assert!(!line.contains("no profile has capacity"), "{line}");
         let counted = format!("{} unknown ({})", left.len(), label.as_str());
         let named = left.iter().all(|who| line.contains(&format!("{who} (")));
-        assert!(line.contains(&counted) || named, "{line}");
+        let not_measured =
+            line.contains("may have: ") && left.iter().all(|who| line.contains(who.as_str()));
+        assert!(line.contains(&counted) || named || not_measured, "{line}");
     }
 }
 
@@ -311,6 +327,7 @@ fn private_run(f: &Fleet, body: impl FnOnce(i64)) {
     STARTS.with(|s| s.borrow_mut().clear());
     UNKNOWN.with(|u| u.borrow_mut().clear());
     UNBOUND.with(|u| u.borrow_mut().clear());
+    GIVEN.with(|g| g.borrow_mut().clear());
     SLOW.with(|s| *s.borrow_mut() = Duration::ZERO);
     ACCEPT.with(|a| *a.borrow_mut() = true);
     body(clock());
@@ -545,19 +562,23 @@ fn forty() -> (Vec<String>, Fleet) {
 /// A read that answers HTTP 429 ends the walk: the endpoint is refusing
 /// reads. With 40 logins, none read before and every read refused, the
 /// cycle reads the live login and the first candidate, and does not move.
-/// The 38 logins it did not reach are unknown, so the cycle does not move
-/// onto the API key, and its ALERT is the `no capacity known` wording that
-/// counts them as `not read after HTTP 429`.
+/// The live login's week is at 96%, above `--target-week-max`, and the
+/// usage history shows the first candidate's week spent until a reset
+/// still to come, so that candidate counts as known to have no room
+/// (#3538, `stored_full`) although its read said nothing. The 38 logins the
+/// walk did not reach are unknown, and only they keep the cycle off the
+/// API key; its ALERT names them as not measured.
 #[test]
 fn a_refused_read_ends_the_walk() {
     let (names, f) = forty();
     private_run(&f, |t| {
         let mut c = watch(&f);
         api_key(&f, &mut c);
-        set("work", rd(t, 96.0, 20.0));
+        set("work", rd(t, 50.0, 96.0));
         for who in names.iter().map(String::as_str).chain(["spare"]) {
             refuse(who);
         }
+        f.history(&names[0], 240, 50, 100);
         let outcome = cycle(&mut c, t, Mode::Watch);
         assert!(f.live_is("work"), "{outcome:?}");
         assert_eq!((reads("work"), reads(&names[0])), (1, 1));
@@ -596,10 +617,11 @@ fn a_stop_requested_during_the_walk_ends_it_before_the_next_read() {
 /// The walk reads no further once the cycle's one deadline has passed: with
 /// `--interval 1` the deadline is one second after the walk began, and the
 /// first read takes longer, so no candidate after the first is read. The
-/// first candidate reads 96%, above `--session-at`, and the 38 logins not
-/// reached are unknown, so the cycle does not move onto the API key on that
-/// one reading. Its ALERT names each of them as not measured among the plan
-/// logins holding the marked API key back.
+/// live login's week is at 96%, above `--target-week-max`, and the first
+/// candidate's week is spent, so no login read is an eligible plan login.
+/// The 38 logins not reached are unknown, and only they keep the cycle off
+/// the API key on that one reading. Its ALERT names each of them as not
+/// measured.
 #[test]
 fn the_walk_reads_no_further_after_the_cycle_deadline() {
     let (names, f) = forty();
@@ -608,8 +630,9 @@ fn the_walk_reads_no_further_after_the_cycle_deadline() {
         api_key(&f, &mut c);
         c.settings.interval = 1;
         SLOW.with(|s| *s.borrow_mut() = Duration::from_millis(1100));
-        set("work", rd(t, 96.0, 20.0));
+        set("work", rd(t, 50.0, 96.0));
         first_two_busy(t, &names);
+        set(&names[0], rd(t, 50.0, 100.0));
         let outcome = cycle(&mut c, t, Mode::Watch);
         assert!(f.live_is("work"), "{outcome:?}");
         assert_eq!(total_reads(), 2, "the live login and the first candidate");

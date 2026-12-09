@@ -146,7 +146,7 @@ fn reread(_: &Ctx, _: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel>)
 
 /// The stand-in test call: accepted, and leaves a `claude` process on the
 /// login it was made on in the stand-in table, marked as [`CALLED`] says.
-fn call(_: &Ctx, who: &ProfileName, live: bool) -> CallAnswer {
+fn call(_: &Ctx, who: &ProfileName, live: bool, _: Duration) -> CallAnswer {
     assert!(!live, "the test call is never made on the live login");
     CALLS.with(|c| c.borrow_mut().push(who.to_string()));
     CALLED.with(|c| {

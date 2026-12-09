@@ -72,7 +72,10 @@
   is not read until the reset that reading states; one skipped for its
   session alone is not recorded as spent in the usage history, since its
   week can have room. A stay on a credit
-  login below its thresholds reads no credit login. The walk reads no
+  login below its thresholds reads no credit login. A move onto the API
+  key, and with the API key live a stay on it or a move to a plan login
+  at or above `--session-at`, is made only after the walk has read the
+  credit logins left, which come before it. The walk reads no
   further after a request answers HTTP 429, after the cycle's one deadline
   (shared by every read of the cycle), or once a stop is requested. A read
   declined under the login's own saved retry deadline sends no request, so
@@ -82,8 +85,11 @@
   `not read after HTTP 429`, `not read by the cycle's deadline` or `not
   read after a stop request`, so the API key is not taken and
   `--overflow-wait` waits for it, as for a read still running at the
-  deadline before. No test call is started after a stop request, and the
-  walk starts none once the deadline has passed. A cycle woken by an event
+  deadline before. Such a credit login is not a target, so after an early
+  end the API key can still be taken while it is unread. No test call is
+  started after a stop request, and the walk starts none once the deadline
+  has passed; a test call it starts is given only the time left before
+  that deadline. A cycle woken by an event
   does not read the logins with no bound account. A target read in the
   cycle is not read again before the swap. With 40
   logins and the first login with room third in order, a cycle makes 4
