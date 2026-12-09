@@ -47,9 +47,11 @@
 //! resets), once when a window it reported resets, and once before it
 //! becomes the target. The live login is read every cycle.
 //!
-//! Logins whose identity is not yet bound (`Skip::NoAccount`) are read only
-//! by a cycle that reads every login: their readings never enter a decision,
-//! and the read is only for the token refresh it may make.
+//! Logins whose identity is not yet bound (`Skip::NoAccount`) are read by
+//! the one-shot `rotate` and `--dry-run`, and by a watch cycle woken by
+//! `--interval` in its first read, never by a cycle woken by an event: their
+//! readings never enter a decision, and the read is only for the token
+//! refresh it may make.
 
 use super::super::decide::{ModelAccount, Probed, Win};
 use super::super::fresh::read_at;

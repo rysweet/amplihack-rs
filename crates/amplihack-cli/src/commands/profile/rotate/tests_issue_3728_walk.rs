@@ -22,7 +22,7 @@ use crate::commands::profile::auto_switch::kit::State;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
-    Fleet, clock, fleet, lines_with, name, reporter, set_clock, unread,
+    Fleet, alerts, clock, fleet, lines_with, name, reporter, set_clock, unread,
 };
 use crate::commands::profile::rotate::decide::{Decision, Probed, Reading, Reason, Win, Windows};
 use crate::commands::profile::rotate::measure::{Gathered, Live, ProbeLabel};
@@ -42,6 +42,13 @@ const DAY: i64 = 86_400;
 /// After the walk ends early, and the second event in the walk's own order.
 #[path = "tests_issue_3728_walk_end.rs"]
 mod end;
+/// The logins the walk did not reach, a read declined under a saved retry
+/// deadline, the API key after credit logins, and what a walk may start.
+#[path = "tests_issue_3728_walk_unread.rs"]
+mod unread_logins;
+
+/// The API-key profile the tests that add one mark.
+const KEY: &str = "api-key";
 
 thread_local! {
     /// What each login gives when it is read, with the read's label.
@@ -59,6 +66,10 @@ thread_local! {
     static STARTS: RefCell<Vec<Instant>> = const { RefCell::new(Vec::new()) };
     /// How long each read takes.
     static SLOW: RefCell<Duration> = const { RefCell::new(Duration::ZERO) };
+    /// The plan logins the last measurement counted as unknown.
+    static UNKNOWN: RefCell<Vec<ProfileName>> = const { RefCell::new(Vec::new()) };
+    /// The logins with no bound account each read was given, in order.
+    static UNBOUND: RefCell<Vec<Vec<String>>> = const { RefCell::new(Vec::new()) };
 }
 
 /// A reading taken at `t`: the session at `session` percent of a window
@@ -132,11 +143,13 @@ fn read(
     ctx: &Ctx,
     _: &Snap,
     live: Live<'_>,
-    (candidates, _): (&[ProfileName], &[ProfileName]),
+    (candidates, unbound): (&[ProfileName], &[ProfileName]),
     _: i64,
     start: Instant,
 ) -> Gathered {
     STARTS.with(|s| s.borrow_mut().push(start));
+    let unbound = unbound.iter().map(ToString::to_string).collect();
+    UNBOUND.with(|u| u.borrow_mut().push(unbound));
     std::thread::sleep(SLOW.with(|s| *s.borrow()));
     if let Some(stop) = &ctx.stop {
         stop.store(true, Ordering::Relaxed);
@@ -177,7 +190,69 @@ fn call(_: &Ctx, who: &ProfileName, live: bool) -> CallAnswer {
 fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     let m = measure_and_decide_by(ctx, snap, read)?;
     DECIDED.with(|d| d.borrow_mut().push(m.decision.clone()));
+    UNKNOWN.with(|u| *u.borrow_mut() = m.unknown_plan.clone());
     Ok(m)
+}
+
+/// The plan logins the last measurement counted as unknown.
+fn unknown() -> Vec<ProfileName> {
+    UNKNOWN.with(|u| u.borrow().clone())
+}
+
+/// How many of the cycles' measurements decided a move onto the API key.
+fn key_moves() -> usize {
+    DECIDED.with(|d| {
+        let d = d.borrow();
+        let key = name(KEY);
+        d.iter()
+            .filter(|d| matches!(d, Decision::Swap { to, .. } if *to == key))
+            .count()
+    })
+}
+
+/// Adds the API-key profile `api-key`, a login with no OAuth, and marks it
+/// as overflow; the snapshot places it at the API-key tier by its kind. The
+/// watch's login check of the key passes, so the key is a target.
+fn api_key(f: &Fleet, c: &mut Ctx) {
+    c.key_check = |_| Ok("fake");
+    use crate::commands::profile::auto_switch::config::{self, ReadMode};
+    use crate::commands::profile::overflow::OverflowEntry;
+    use crate::commands::profile::rotate::tests_swap::{CREDS, private};
+    f.e.store.add(&name(KEY)).unwrap();
+    private(
+        &f.e.root.join(KEY).join(".claude.json"),
+        r#"{"numStartups":3}"#,
+    );
+    private(&f.e.root.join(KEY).join(CREDS), "{}");
+    config::update(&f.e.root, ReadMode::Editable, |c| {
+        c.overflow.push(OverflowEntry::new(name(KEY), 1));
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The walk ended early with no kept reading of `left`: each is counted
+/// unknown, so no move onto the API key is decided (#3538), and the cycle
+/// line names each with `label`. An ALERT may follow, since no login is
+/// known to have room, as it did for reads still running at the deadline
+/// before the walk; D10's stay is only for a target the gate rejected, and
+/// none was chosen. It is never the `no profile has capacity` wording (D9),
+/// and it names the logins left or counts them by `label`.
+fn assert_left_unknown(f: &Fleet, left: &[String], label: ProbeLabel) {
+    let log = f.log();
+    assert_eq!(key_moves(), 0, "no API-key move on part of the pool");
+    let unknown = unknown();
+    for who in left {
+        assert!(unknown.contains(&name(who)), "{who}: {unknown:?}");
+        let named = format!("{who}:unknown, {}", label.as_str());
+        assert!(log.contains(&named), "{named}: {log}");
+    }
+    for line in alerts(&log) {
+        assert!(!line.contains("no profile has capacity"), "{line}");
+        let counted = format!("{} unknown ({})", left.len(), label.as_str());
+        let named = left.iter().all(|who| line.contains(&format!("{who} (")));
+        assert!(line.contains(&counted) || named, "{line}");
+    }
 }
 
 /// The swap reasons the cycles' measurements decided, in order.
@@ -234,6 +309,8 @@ fn private_run(f: &Fleet, body: impl FnOnce(i64)) {
     CALLS.with(|c| c.borrow_mut().clear());
     DECIDED.with(|d| d.borrow_mut().clear());
     STARTS.with(|s| s.borrow_mut().clear());
+    UNKNOWN.with(|u| u.borrow_mut().clear());
+    UNBOUND.with(|u| u.borrow_mut().clear());
     SLOW.with(|s| *s.borrow_mut() = Duration::ZERO);
     ACCEPT.with(|a| *a.borrow_mut() = true);
     body(clock());
@@ -468,11 +545,15 @@ fn forty() -> (Vec<String>, Fleet) {
 /// A read that answers HTTP 429 ends the walk: the endpoint is refusing
 /// reads. With 40 logins, none read before and every read refused, the
 /// cycle reads the live login and the first candidate, and does not move.
+/// The 38 logins it did not reach are unknown, so the cycle does not move
+/// onto the API key, and its ALERT is the `no capacity known` wording that
+/// counts them as `not read after HTTP 429`.
 #[test]
 fn a_refused_read_ends_the_walk() {
     let (names, f) = forty();
     private_run(&f, |t| {
         let mut c = watch(&f);
+        api_key(&f, &mut c);
         set("work", rd(t, 96.0, 20.0));
         for who in names.iter().map(String::as_str).chain(["spare"]) {
             refuse(who);
@@ -487,6 +568,8 @@ fn a_refused_read_ends_the_walk() {
         let wake = lines_with(&log, "wake: read");
         assert_eq!(wake.len(), 1, "{log}");
         assert!(wake[0].contains("38 not read after a read answered HTTP 429"));
+        let left: Vec<String> = names[1..].iter().cloned().chain(["spare".into()]).collect();
+        assert_left_unknown(&f, &left, ProbeLabel::NotReadRefused);
     });
 }
 
@@ -512,12 +595,17 @@ fn a_stop_requested_during_the_walk_ends_it_before_the_next_read() {
 
 /// The walk reads no further once the cycle's one deadline has passed: with
 /// `--interval 1` the deadline is one second after the walk began, and the
-/// first read takes longer, so no candidate after the first is read.
+/// first read takes longer, so no candidate after the first is read. The
+/// first candidate reads 96%, above `--session-at`, and the 38 logins not
+/// reached are unknown, so the cycle does not move onto the API key on that
+/// one reading. Its ALERT names each of them as not measured among the plan
+/// logins holding the marked API key back.
 #[test]
 fn the_walk_reads_no_further_after_the_cycle_deadline() {
     let (names, f) = forty();
     private_run(&f, |t| {
         let mut c = watch(&f);
+        api_key(&f, &mut c);
         c.settings.interval = 1;
         SLOW.with(|s| *s.borrow_mut() = Duration::from_millis(1100));
         set("work", rd(t, 96.0, 20.0));
@@ -532,5 +620,7 @@ fn the_walk_reads_no_further_after_the_cycle_deadline() {
                 .all(|l| l.contains("after the cycle's deadline"))
         );
         assert_eq!(wake.len(), 1, "{log}");
+        let left: Vec<String> = names[1..].iter().cloned().chain(["spare".into()]).collect();
+        assert_left_unknown(&f, &left, ProbeLabel::NotReadDeadline);
     });
 }

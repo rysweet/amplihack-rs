@@ -1494,18 +1494,39 @@ included, ends the reads, and so does a move to a plan login or onto a
 credit login read in the cycle. A decision that is an ALERT, a move onto a
 credit login not read in the cycle, or a stay on a credit login at a
 threshold still needs a target, so the cycle reads the next candidate and
-decides again. The cycle reads no further candidate once a read answers
+decides again. The cycle reads no further candidate once a request answers
 HTTP 429 or `retry not saved`, once the cycle's one deadline for all its
 reads has passed ([Reads that outlast a cycle](#reads-that-outlast-a-cycle)),
-or once the rotator is asked to stop. It then decides on what it has.
+or once the rotator is asked to stop. It then decides on what it has. A read
+that the rotator declined because the retry deadline the server set for that
+login's token has not passed sends no request: that deadline belongs to one
+login, so the login is unknown, labelled `HTTP 429 (usage retry deadline not
+passed)`, and the cycle reads the next candidate.
 
 A candidate the cycle did not reach is decided on the reading the rotator
-kept of it while every window that reading reports is still open, and is
-otherwise left out of the decision. Such a plan login is read by the
-confirmation before any swap to it, and such a credit login before any
-`overflow-in` move onto it, as described above. A target read in the cycle
-is not read again before the swap, so no login is read twice in one cycle. The cycle has
-no delay, timer, poll or retry of its own.
+kept of it while every window that reading reports is still open. Such a
+plan login is read by the confirmation before any swap to it, and such a
+credit login before any `overflow-in` move onto it, as described above. A
+candidate with no such reading is unknown when the cycle stopped reading
+for one of the three reasons above, labelled `not read after HTTP 429`,
+`not read by the cycle's deadline` or `not read after a stop request`, as a
+read still running at the deadline is. The rules that need every plan login
+known then apply to it: the API key is not taken, and the earliest plan
+reset for `--overflow-wait` waits for it. A cycle that finds no target then
+never writes `no profile has capacity`: the
+[no-target line](#rotate-no-target) takes its `no capacity known` wording,
+counting such logins by their label, and the line that names the plan logins
+holding a marked overflow login back names each of them as `not measured`.
+That line is an ALERT, as it is for a read still running at the deadline.
+The `no-capacity/unconfirmed` stay note is for a target the confirmation
+rejected, and here no target was chosen. When the cycle stopped because
+its decision was settled (a confirmed candidate, or a decision that needed
+no credit login), such a candidate is left out of the decision, which did
+not need it. A test call is not started after a stop request, and the cycle
+starts none of its own once its deadline has passed; the confirmation then
+decides on the target within its own time limit. A target read in the cycle
+is not read again before the swap, so no login is read twice in one cycle.
+The cycle has no delay, timer, poll or retry of its own.
 
 The number of reads in a cycle depends on how far down the order the first
 login with room is. With 40 logins and the first plan login with room third
@@ -7129,6 +7150,8 @@ rotator keeps that apart from a login that read as full.
 | `timeout` | timed out |
 | `still running` | had not finished when the cycle stopped waiting |
 | `probe error` | ended another way: an HTTP 3xx or 5xx answer, an answer that could not be parsed, or `claude` that could not be started, written to, read or waited for |
+| `HTTP 429 (usage retry deadline not passed)` | was not sent, because the retry deadline the server set for the login's token in an earlier read has not passed; `profile usage` shows `HTTP 429` for it |
+| `not read after HTTP 429`, `not read by the cycle's deadline`, `not read after a stop request` | was not made: a `watch` cycle stopped reading candidates for that reason before it reached the login, and the rotator kept no reading of it that can stand ([Rotate wake](#rotate-wake)) |
 
 A login with a label is *unknown*. A probe that failed for a credential
 reason (an expired token, HTTP 401 or 403, a refused or failed refresh, an
@@ -7400,7 +7423,8 @@ the ceiling or not tried, the rotator has not seen that no login has room.
 
 1. `<N> unknown (<label>)`, one part for each [label](#rotate-unknown-readings)
    in the order `HTTP 429`, `transport`, `identity unavailable`, `timeout`,
-   `still running`, `probe error`;
+   `still running`, `probe error`, then the usage retry labels and the three
+   `not read ...` labels of a `watch` cycle that stopped reading early;
 2. `<N> not read (<reason>)`, one part for each reason a plan login was
    skipped before any probe, in the wording of the cycle's own `skip:` line:
    `directory refused`, `session running`, `leased`, `hosting` or `parked`.

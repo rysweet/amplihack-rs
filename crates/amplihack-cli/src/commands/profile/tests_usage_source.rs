@@ -197,6 +197,7 @@ impl Fallback {
             source: Some(Source::Fallback),
             direct_failure: None,
             retry_until_ms: None,
+            retry_held: false,
             spend: self.spend,
             extra_shape: None,
             model_login: None,

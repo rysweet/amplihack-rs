@@ -132,10 +132,16 @@ fn without_a_block_the_failed_live_probe_ends_the_hold() {
     }
 }
 
-/// Issue #3728, point 13, as the maintainer set it: a swap, then the live
-/// probe fails inside the hold. The cycles count the failures as before,
-/// and the third in a row moves the rotator at once, its swap line naming
-/// the failed probe. No cycle writes a held stay.
+/// Issue #3728, point 13, in the reading the maintainer accepted on the
+/// issue: a swap, then the live probe fails inside the hold. "The next
+/// cycle may move" means the failure that ends the existing count
+/// (`FAILED_PROBE_LIMIT`, which predates the issue) moves the rotator, as
+/// outside the hold. The first two failures stay, since one refused read
+/// says nothing of the live login's room; the third moves at once, its swap
+/// line naming the failed probe. No cycle writes a held stay. A recorded
+/// limit on the live login moves it at the next cycle with no count, inside
+/// the hold or not (`tests_step_block`, the swap off a blocked login is not
+/// held; `tests_issue_2820_cycle`, AC5 (ii)).
 #[test]
 fn a_swap_then_a_failed_live_probe_inside_the_hold_moves_and_names_it() {
     for (label, s) in BOTH {

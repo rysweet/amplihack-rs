@@ -844,6 +844,10 @@ pub(super) struct Direct {
 pub(super) struct Failure {
     pub(super) why: &'static str,
     pub(super) retry_until_ms: Option<i64>,
+    /// Issue #3728: the read was declined under a retry deadline saved before
+    /// it ([`check_retry`]), so no request was sent. A 429 the server sent
+    /// now leaves it `false`.
+    pub(super) held: bool,
 }
 
 impl From<&'static str> for Failure {
@@ -851,6 +855,7 @@ impl From<&'static str> for Failure {
         Self {
             why,
             retry_until_ms: None,
+            held: false,
         }
     }
 }
@@ -860,6 +865,15 @@ impl Failure {
         Self {
             why: reason::HTTP_429,
             retry_until_ms,
+            held: false,
+        }
+    }
+
+    /// Declined under the saved retry deadline `until`, with nothing sent.
+    fn held(until: i64) -> Self {
+        Self {
+            held: true,
+            ..Self::declined(Some(until))
         }
     }
 }
@@ -896,7 +910,7 @@ fn slot_retry(
 fn check_retry(held: &usage_retry::Held, now_ms: &impl Fn() -> i64) -> Result<(), Failure> {
     let deadline = held.deadline(now_ms()).map_err(|_| reason::RETRY_STATE)?;
     match deadline {
-        Some(until) => Err(Failure::declined(Some(until))),
+        Some(until) => Err(Failure::held(until)),
         None => Ok(()),
     }
 }
@@ -1265,6 +1279,7 @@ fn get_usage(
             Some(until) => ctx.publish_retry(record, until).map_err(|_| Failure {
                 why: reason::RETRY_NOT_SAVED,
                 retry_until_ms,
+                held: false,
             })?,
             None => held.clear().map_err(|_| reason::RETRY_STATE)?,
         }

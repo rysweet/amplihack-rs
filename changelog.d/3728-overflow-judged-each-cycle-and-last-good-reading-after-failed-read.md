@@ -73,9 +73,19 @@
   session alone is not recorded as spent in the usage history, since its
   week can have room. A stay on a credit
   login below its thresholds reads no credit login. The walk reads no
-  further after a read answers HTTP 429, after the cycle's one deadline
-  (shared by every read of the cycle), or once a stop is requested. A
-  target read in the cycle is not read again before the swap. With 40
+  further after a request answers HTTP 429, after the cycle's one deadline
+  (shared by every read of the cycle), or once a stop is requested. A read
+  declined under the login's own saved retry deadline sends no request, so
+  it does not end the walk: the login is unknown, labelled `HTTP 429 (usage
+  retry deadline not passed)`. A candidate the walk did not reach after
+  such an early end, and that has no kept reading, is unknown, labelled
+  `not read after HTTP 429`, `not read by the cycle's deadline` or `not
+  read after a stop request`, so the API key is not taken and
+  `--overflow-wait` waits for it, as for a read still running at the
+  deadline before. No test call is started after a stop request, and the
+  walk starts none once the deadline has passed. A cycle woken by an event
+  does not read the logins with no bound account. A target read in the
+  cycle is not read again before the swap. With 40
   logins and the first login with room third in order, a cycle makes 4
   usage reads where it made 41. When no login has room the walk can still
   read every plan login whose kept reading does not rule it out, for

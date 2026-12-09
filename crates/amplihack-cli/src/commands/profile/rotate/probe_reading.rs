@@ -144,6 +144,19 @@ pub enum ProbeLabel {
     ProbeError,
     RetryBusy,
     RetryNotSaved,
+    /// Issue #3728: the direct read was declined under the retry deadline
+    /// the server set for this login's token in an earlier read, which has
+    /// not passed, so no request was sent. Unlike [`Self::Http429`] it says
+    /// nothing new about the usage endpoint's load.
+    RetryHeld,
+    /// Issue #3728: a watch cycle's walk of the candidates ended before it
+    /// reached the login, after a read answered HTTP 429.
+    NotReadRefused,
+    /// Issue #3728: as [`Self::NotReadRefused`], after the cycle's deadline
+    /// for its reads passed.
+    NotReadDeadline,
+    /// Issue #3728: as [`Self::NotReadRefused`], after a stop request.
+    NotReadStop,
 }
 
 impl ProbeLabel {
@@ -157,6 +170,10 @@ impl ProbeLabel {
             Self::ProbeError => "probe error",
             Self::RetryBusy => "usage retry lock busy",
             Self::RetryNotSaved => "HTTP 429 (usage retry deadline not saved)",
+            Self::RetryHeld => "HTTP 429 (usage retry deadline not passed)",
+            Self::NotReadRefused => "not read after HTTP 429",
+            Self::NotReadDeadline => "not read by the cycle's deadline",
+            Self::NotReadStop => "not read after a stop request",
         }
     }
 }
@@ -208,8 +225,16 @@ fn direct_label(why: &str) -> Option<ProbeLabel> {
 /// the direct cause is labelable and the endpoint did not answer HTTP 429.
 /// Without a direct cause, a failure to start, read or wait for `claude`
 /// gives the probe-error label, and a timeout gives the timeout label.
+///
+/// Issue #3728: an HTTP 429 the reader gave under the login's own saved
+/// retry deadline, with no request sent, is [`ProbeLabel::RetryHeld`]. The
+/// `profile usage` table keeps `HTTP 429` for it ([`label_for`]).
 pub fn label_of(p: &Probe) -> Option<ProbeLabel> {
-    label_for(p.report.state, p.error, p.direct_failure)
+    let label = label_for(p.report.state, p.error, p.direct_failure);
+    if p.retry_held && label == Some(ProbeLabel::Http429) {
+        return Some(ProbeLabel::RetryHeld);
+    }
+    label
 }
 
 pub fn label_for(

@@ -778,6 +778,7 @@ fn a_refused_plan_profile_directory_blocks_overflow() {
         source: None,
         direct_failure: None,
         retry_until_ms: None,
+        retry_held: false,
         spend: crate::commands::profile::usage_source::Spend::Unknown,
         extra_shape: None,
         model_login: None,

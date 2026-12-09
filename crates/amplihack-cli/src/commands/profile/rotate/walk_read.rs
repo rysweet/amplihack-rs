@@ -6,32 +6,10 @@
 //! with the number of logins and one cycle could meet the usage endpoint's
 //! rate limit for most of them.
 //!
-//! The order ([`order`]) is the one the decision ranks targets in, on the
-//! readings the watch kept (`Stored`):
-//!
-//! 1. plan logins whose kept reading states a window, per-model weeks
-//!    included, that has reset since, in name order: their use has started
-//!    again, so they are read first;
-//! 2. plan logins whose kept reading still stands (`Stored::usable`, kept
-//!    under the login's account) and shows room below the lines
-//!    (`fresh::post::below`), most room first by the one ranking
-//!    (`target::ranked`), name order breaking ties;
-//! 3. plan logins with no such reading (never read by this watch, every read
-//!    failed, or logged in again under another account), then those whose
-//!    kept reading stands without room below the lines, in name order;
-//! 4. credit logins by tier.
-//!
-//! A plan login whose kept reading shows its session at or above
-//! `--session-at`, or a week spent, until a stated reset is not read at all
-//! (`spent_read`): until that reset no read can show it below the lines.
-//!
-//! Within one window use only rises, so the first candidate of (2) whose
-//! read shows room is the one a cycle that read every login would rank
-//! first, unless a login of (3) has more, or a login's room fell below
-//! another's since its kept reading. A login the watch has never read is
-//! read only when the walk reaches it, so a watch that has just started
-//! takes the first login with room in name order, and `--dry-run`, which
-//! reads every login, can name another target in that case.
+//! The order is the one the decision ranks targets in, on the readings the
+//! watch kept (`walk_order.rs`): plan logins whose windows have reset since,
+//! then those with room, most room first, then those with no reading that
+//! can stand, then those without room, then credit logins by tier.
 //!
 //! A candidate is confirmed when:
 //!
@@ -61,13 +39,16 @@
 //! leaves the candidate out as a target for the rest of the cycle, and the
 //! cycle decides again.
 //!
-//! The walk reads no further candidate once a read answers HTTP 429 (the
+//! The walk reads no further candidate once a request answers HTTP 429 (the
 //! endpoint is refusing reads, and one more read adds to its load), once the
 //! cycle's one deadline has passed (`measure::cycle_deadline` from the
 //! instant the walk began, shared by every read of the walk), or once a stop
 //! is requested. It then decides on what it has, and the `wake:` line says
 //! which of the three ended it (`wake_msg::Unread`), even when every
-//! candidate left has a kept reading.
+//! candidate left has a kept reading. A read the reader declined under the
+//! login's own saved retry deadline sent no request
+//! (`ProbeLabel::RetryHeld`): that deadline belongs to one login's token,
+//! so the login is unknown and the walk goes on.
 //!
 //! A candidate the walk did not reach is decided on the reading the watch
 //! kept of it when that reading can still stand (`Stored::usable` with no
@@ -76,19 +57,39 @@
 //! (`fresh::gate`), and a credit login before an `overflow-in` move onto it
 //! (`fresh_credit.rs`, point 12). That covers a move the walk returns after
 //! it ended, and one the live step decides after the walk on the live
-//! login's projected session. A candidate with no such reading is left out
-//! of the decision, and the `wake:` line counts it with the reason the walk
-//! read no further: a confirmed candidate, a decision that needed no credit
-//! login, or one of the three above.
+//! login's projected session.
+//!
+//! A candidate with no such reading, when the walk ended early for one of
+//! the three reasons above, is decided on as unknown: a failed read with
+//! the label of what ended the walk (`ProbeLabel::NotReadRefused`,
+//! `NotReadDeadline`, `NotReadStop`), as a read still running at the
+//! deadline was before the walk. So the rules that need every plan login
+//! known apply to it: the API key is not taken (#3538) and the earliest
+//! reset for `--overflow-wait` waits for it. A cycle that then finds no
+//! target never writes `no profile has capacity` (D9): its no-target line
+//! takes the `no capacity known` wording and counts such logins by that
+//! label, and a line that names the plan logins holding an overflow login
+//! back names each of them as not measured. That line is an ALERT, as it
+//! was for a read still running at the deadline before the walk. The stay
+//! of D10 (`fresh::gate`, `NoMove::after_rejection`) does not apply: it
+//! turns an ALERT into a stay only when the gate rejected a chosen target
+//! on an unknown reading, and here no target was chosen. The cycle line
+//! names each such login with its label. When the walk ended because the
+//! decision was settled (a confirmed candidate, or a decision that needed
+//! no credit login) such a candidate is left out of the decision, which
+//! did not need it. Either way the `wake:` line counts it with the reason
+//! the walk read no further.
 //!
 //! A cycle woken by an event takes a candidate's figures from a kept reading
-//! taken within `--interval` (issue #2909). No candidate is read twice in
-//! one cycle: the gate's confirming read of a target read in the walk is not
-//! made, and the gate reads only a target the walk did not read. No delay,
-//! interval, timer, poll or retry is added. The one-shot `rotate` and
-//! `--dry-run` read every login.
+//! taken within `--interval` (issue #2909), and does not read the logins
+//! with no bound account; a cycle woken by `--interval` reads those in its
+//! first read, for the token refresh it may make. No candidate is read
+//! twice in one cycle: the gate's confirming read of a target read in the
+//! walk is not made, and the gate reads only a target the walk did not
+//! read. No delay, interval, timer, poll or retry is added. The one-shot
+//! `rotate` and `--dry-run` read every login.
 
-use super::super::super::decide::{Decision, Measured, Probed, Reading, Reason, target};
+use super::super::super::decide::{Decision, Measured, Probed, Reading, Reason};
 use super::super::super::fresh::{self, read_at};
 use super::super::super::log::wake_msg::Unread;
 use super::super::super::measure::{Gathered, Live, ProbeLabel, cycle_deadline};
@@ -126,7 +127,8 @@ pub(super) fn measure(
 ) -> Result<Measurement, ProfileError> {
     let (at, start) = (c.at, Instant::now());
     let deadline = cycle_deadline(start, Duration::from_secs(ctx.settings.interval));
-    let (queue, mut carried) = event_split(ctx, snap, order(ctx, snap, to_read, at), at);
+    let (queue, mut carried) =
+        order::event_split(ctx, snap, order::order(ctx, snap, to_read, at), at);
     carried.extend(spent);
     let mut queue: VecDeque<ProfileName> = queue.into();
     let is_credit = |n: &ProfileName| snap.decision_overflow().iter().any(|e| &e.name == n);
@@ -137,6 +139,9 @@ pub(super) fn measure(
         .into_iter()
         .collect();
     queue.drain(..first.len());
+    // Only a cycle woken by `--interval` reads the logins with no bound
+    // account, for the token refresh the read may make (`event_read.rs`).
+    let unbound = if ctx.event { &[] } else { unbound };
     let (probe, live_label, mut got, mut labels): Gathered =
         read(ctx, snap, live, (&first, unbound), at, start);
     let mut refused = live_label.is_some_and(refusal) || labels.iter().any(|(_, l)| refusal(*l));
@@ -149,7 +154,7 @@ pub(super) fn measure(
         let ended = end.is_some() || queue.is_empty();
         if decide_now || ended {
             let (rest, unread) = rest(ctx, snap, &queue, at);
-            walked.unread = unread;
+            walked.unread = unread.len();
             let settled = if confirmed {
                 Unread::Confirmed
             } else {
@@ -157,9 +162,14 @@ pub(super) fn measure(
             };
             walked.why = (!queue.is_empty()).then_some(end.unwrap_or(settled));
             let stored = carried.iter().cloned().chain(rest).collect();
-            let g = (probe.clone(), live_label, got.clone(), labels.clone());
+            let (mut probes, mut said) = (got.clone(), labels.clone());
+            if let Some(label) = end.and_then(not_read) {
+                probes.extend(unread.iter().map(|n| (n.clone(), Probed::failed())));
+                said.extend(unread.into_iter().map(|n| (n, label)));
+            }
+            let g = (probe.clone(), live_label, probes, said);
             let mut m = decide::on(ctx, snap, c, g, stored, Some(&walked))?;
-            let step = settle(ctx, &m, &mut walked);
+            let step = settle(ctx, &m, &mut walked, deadline);
             // The gate sees the answer of a call made after this decision.
             m.seen.extra.tested.extend(walked.tested.clone());
             match step {
@@ -201,100 +211,38 @@ fn end(ctx: &Ctx, refused: bool, deadline: Instant) -> Option<Unread> {
 }
 
 /// Whether a read's label says the usage endpoint refused it (HTTP 429).
+/// A read declined under the login's own saved retry deadline sent no
+/// request (`ProbeLabel::RetryHeld`): it says nothing new about the
+/// endpoint, so the login is unknown and the walk goes on.
 fn refusal(label: ProbeLabel) -> bool {
     matches!(label, ProbeLabel::Http429 | ProbeLabel::RetryNotSaved)
 }
 
-/// The candidate order of the module documentation, from the readings the
-/// watch kept at `at`.
-fn order(ctx: &Ctx, snap: &Snap, to_read: Vec<ProfileName>, at: i64) -> Vec<ProfileName> {
-    let overflow = snap.decision_overflow();
-    let tier = |n: &ProfileName| overflow.iter().find(|e| &e.name == n).map(|e| e.tier);
-    let (mut credit, mut plan): (Vec<_>, Vec<_>) =
-        to_read.into_iter().partition(|n| tier(n).is_some());
-    credit.sort_by_key(|n| tier(n));
-    plan.sort();
-    let s = &ctx.settings;
-    let (mut reset, mut room, mut unknown, mut without) = (vec![], vec![], vec![], vec![]);
-    for name in plan {
-        let same = snap.measured_account(&name).is_some_and(|a| {
-            let kept = ctx.stored.accounts.get(&name);
-            kept.is_some_and(|old| old.same(a))
-        });
-        let kept = ctx.stored.kept(&name).filter(|_| same);
-        if kept.is_some_and(|(_, p)| reset_since(p, at)) {
-            reset.push(name);
-            continue;
-        }
-        let standing = kept.and_then(|_| ctx.stored.usable(&name, at, i64::MAX));
-        match standing.filter(|p| models_belong(ctx, snap, &name, p)) {
-            Some(p) if fresh::post::below(s, &name, &p) => room.push(Measured::new(name, &p)),
-            Some(_) => without.push(name),
-            None => unknown.push(name),
-        }
+/// The label of a candidate the walk did not reach and has no kept reading
+/// for, when the walk ended early for `why`; `None` when it ended because
+/// the decision was settled, which did not need the candidate.
+fn not_read(why: Unread) -> Option<ProbeLabel> {
+    match why {
+        Unread::Refused => Some(ProbeLabel::NotReadRefused),
+        Unread::Deadline => Some(ProbeLabel::NotReadDeadline),
+        Unread::Stop => Some(ProbeLabel::NotReadStop),
+        Unread::Confirmed | Unread::Settled => None,
     }
-    let ranked = target::ranked(s, &room, 0)
-        .into_iter()
-        .map(|(n, _)| n.clone());
-    let ranked: Vec<ProfileName> = ranked.collect();
-    reset
-        .into_iter()
-        .chain(ranked)
-        .chain(unknown)
-        .chain(without)
-        .chain(credit)
-        .collect()
-}
-
-/// Whether the kept reading `p` states a session, all-models or per-model
-/// week window that has reset by `at`.
-fn reset_since(p: &Probed, at: i64) -> bool {
-    let w = &p.windows;
-    let passed = |r: Option<i64>| r.is_some_and(|r| r <= at);
-    let windows = [&w.session, &w.week].into_iter().flatten();
-    windows.into_iter().any(|w| passed(w.resets_at))
-        || w.week_models.iter().any(|m| passed(m.resets_at))
-}
-
-/// In a cycle woken by an event, the candidates of `order` whose kept
-/// reading stands within `--interval` are taken from it (issue #2909); the
-/// others are read. In order, each part.
-fn event_split(
-    ctx: &Ctx,
-    snap: &Snap,
-    order: Vec<ProfileName>,
-    at: i64,
-) -> (Vec<ProfileName>, Vec<(ProfileName, Probed)>) {
-    if !ctx.event {
-        return (order, Vec::new());
-    }
-    let max_age = i64::try_from(ctx.settings.interval).unwrap_or(i64::MAX);
-    let (mut to_read, mut stored) = ctx.stored.split(&order, at, max_age);
-    stored.retain(|(name, p)| {
-        let same = models_belong(ctx, snap, name, p);
-        if !same {
-            to_read.push(name.clone());
-        }
-        same
-    });
-    let to_read = order.into_iter().filter(|n| to_read.contains(n)).collect();
-    (to_read, stored)
 }
 
 /// The kept readings that stand for the candidates the walk did not reach,
-/// and how many of them have none.
+/// and the candidates that have none.
 fn rest(
     ctx: &Ctx,
     snap: &Snap,
     queue: &VecDeque<ProfileName>,
     at: i64,
-) -> (Vec<(ProfileName, Probed)>, usize) {
-    let mut unread = 0;
-    let mut kept = Vec::new();
+) -> (Vec<(ProfileName, Probed)>, Vec<ProfileName>) {
+    let (mut kept, mut unread) = (Vec::new(), Vec::new());
     for name in queue {
         match ctx.stored.usable(name, at, i64::MAX) {
             Some(p) if models_belong(ctx, snap, name, &p) => kept.push((name.clone(), p)),
-            _ => unread += 1,
+            _ => unread.push(name.clone()),
         }
     }
     (kept, unread)
@@ -325,8 +273,9 @@ fn confirms(
     p.unknown && fresh::post::room(ctx, name, at)
 }
 
-/// What the walk does after the decision `m`.
-fn settle(ctx: &Ctx, m: &Measurement, walked: &mut Walked) -> Settle {
+/// What the walk does after the decision `m`, with `deadline` the cycle's
+/// one deadline.
+fn settle(ctx: &Ctx, m: &Measurement, walked: &mut Walked, deadline: Instant) -> Settle {
     match &m.decision {
         Decision::Swap {
             reason: Reason::OverflowIn,
@@ -339,7 +288,7 @@ fn settle(ctx: &Ctx, m: &Measurement, walked: &mut Walked) -> Settle {
         | Decision::Alert => Settle::ReadOn,
         Decision::Stay if m.tag == Some(Tag::On) && m.seen.live_spent => Settle::ReadOn,
         Decision::Stay => Settle::Done,
-        Decision::Swap { to, .. } => test_call(ctx, m, to, walked),
+        Decision::Swap { to, .. } => test_call(ctx, m, to, walked, deadline),
     }
 }
 
@@ -359,14 +308,25 @@ fn read_now(m: &Measurement, to: &ProfileName) -> bool {
 /// reading the watch kept of it after its windows' resets shows room
 /// (`fresh::post::room`): the condition under which the gate counts an
 /// accepted call. Without that reading a call could not change the gate's
-/// step, so none is made.
-fn test_call(ctx: &Ctx, m: &Measurement, to: &ProfileName, walked: &mut Walked) -> Settle {
+/// step, so none is made. No call is started after a stop request or once
+/// the cycle's `deadline` has passed ([`call_time`]): the decision then
+/// stands, and the freshness gate decides on the target within its own
+/// time limit, as for any target.
+fn test_call(
+    ctx: &Ctx,
+    m: &Measurement,
+    to: &ProfileName,
+    walked: &mut Walked,
+    deadline: Instant,
+) -> Settle {
     let failed = probe_of(m, to).is_some_and(|p| p.reading == Reading::Failed && p.unknown);
     let post = fresh::post::room(ctx, to, m.measured_at);
     if !failed || !post || fresh::due(m) || walked.tested.contains_key(to) {
         return Settle::Done;
     }
-    let left = super::super::super::measure::timeout_quiet();
+    let Some(left) = call_time(ctx, deadline, Instant::now()) else {
+        return Settle::Done;
+    };
     if fresh::post::test_call(ctx, to, &mut walked.tested, left) {
         return Settle::Done;
     }
@@ -376,6 +336,19 @@ fn test_call(ctx: &Ctx, m: &Measurement, to: &ProfileName, walked: &mut Walked) 
     }
     Settle::Done
 }
+
+/// The time the walk may give a test call at `now`: what is left before the
+/// cycle's `deadline`, the probe timeout at most; `None` after a stop
+/// request or once the deadline has passed.
+fn call_time(ctx: &Ctx, deadline: Instant, now: Instant) -> Option<Duration> {
+    let left = deadline.saturating_duration_since(now);
+    let quiet = super::super::super::measure::timeout_quiet();
+    (!ctx.stopping() && !left.is_zero()).then(|| left.min(quiet))
+}
+
+/// The order the walk reads the candidates in.
+#[path = "walk_order.rs"]
+mod order;
 
 #[cfg(test)]
 #[path = "tests_issue_3728_walk.rs"]

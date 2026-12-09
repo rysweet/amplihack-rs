@@ -27,7 +27,8 @@
 //! (`Ctx::call_check`, the call the rotator already makes on credit logins,
 //! issue #3568), at most once per login per cycle. No call is made in a
 //! read-only cycle, with no check installed, when nothing is left of the
-//! gate's time limit, or when the answer could not change the step. The
+//! gate's time limit, after a stop request, or when the answer could not
+//! change the step. The
 //! answer is kept in `Extra::tested`, so a later pass of the gate and the
 //! revalidation do not call again. An accepted call stands in for a due
 //! swap in `target_confirm::Facts`, so the target is taken on the reading
@@ -87,8 +88,8 @@ pub(in crate::commands::profile::rotate) fn below(
 }
 
 /// One test call on `name`, at most once per cycle: the answer `tested`
-/// holds, or a new call when a check is installed, the cycle may write, and
-/// time is `left`. Whether the call was accepted.
+/// holds, or a new call when a check is installed, the cycle may write, time
+/// is `left` and no stop has been requested. Whether the call was accepted.
 pub(in crate::commands::profile::rotate) fn test_call(
     ctx: &Ctx,
     name: &ProfileName,
@@ -98,7 +99,8 @@ pub(in crate::commands::profile::rotate) fn test_call(
     if let Some(accepted) = tested.get(name) {
         return *accepted;
     }
-    let Some(call) = ctx.call_check.filter(|_| !ctx.read_only && !left.is_zero()) else {
+    let may = !ctx.read_only && !left.is_zero() && !ctx.stopping();
+    let Some(call) = ctx.call_check.filter(|_| may) else {
         return false;
     };
     let accepted = call(ctx, name, false) == CallAnswer::Accepted;
