@@ -13,6 +13,7 @@
 //! the overflow tag and which login is live; none reads a log line.
 
 use super::super::cycle::{Ctx, CycleOutcome};
+use super::super::decide::target::NoMove;
 use super::super::decide::target_seen::tests_issue_2910_fixture::{Fleet, reporter};
 use super::super::decide::{Decision, Measured, Probed, Reason};
 use super::super::overflow::{OverflowInput, Tag, Verdict, decide_overflow};
@@ -39,6 +40,15 @@ fn swaps() -> Vec<Reason> {
 /// one that cannot still run, and whether a move off it is due.
 fn last_tag() -> (Option<Tag>, bool, bool) {
     SCENARIO.with(|s| *s.borrow().tags.last().expect("a decision"))
+}
+
+/// The last decision, and why it made no move.
+fn last_no_move() -> (Decision, Option<NoMove>) {
+    SCENARIO.with(|s| {
+        let s = s.borrow();
+        let decision = s.decisions.last().expect("a decision").1.clone();
+        (decision, s.whys.last().cloned().flatten())
+    })
 }
 
 /// The plan logins of the issue: `plan-a` at 98% session and 93% week,
@@ -125,7 +135,8 @@ fn the_issues_two_cycles_both_stay_on_the_credit_login() {
 /// (b) The issue's second move: a live plan login at 98% session with a
 /// per-model week spent, no usable credit login, and `plan-b` at 99%. No
 /// plan-room move takes `plan-b`, which has less session room than the
-/// live login. Before the fix it moved `plan-room` to `plan-b`.
+/// live login, and the cycle alerts with its no-move reason. Before the
+/// fix it moved `plan-room` to `plan-b`.
 #[test]
 fn a_plan_room_move_never_takes_a_login_with_less_session_room_at_the_line() {
     exercise(&["credit-1", "plan-a", "plan-b"], |f, ctx, start| {
@@ -153,7 +164,11 @@ fn a_plan_room_move_never_takes_a_login_with_less_session_room_at_the_line() {
         let confirmation = Some(reading(t, 99.0, 74.0, &[]));
         SCENARIO.with(|s| s.borrow_mut().confirmation = confirmation);
         let live = reading(t, 98.0, 93.0, &[(100.0, t + 600)]);
-        assert_ne!(cycle(ctx, t, live, &table), CycleOutcome::Swapped);
+        // No other login has room: the cycle alerts with its no-move reason.
+        assert_eq!(cycle(ctx, t, live, &table), CycleOutcome::Alerted);
+        let (decision, why) = last_no_move();
+        assert_eq!(decision, Decision::Alert);
+        assert!(matches!(why, Some(NoMove::LessRoom { .. })), "{why:?}");
         assert!(f.live_is("plan-a"));
         assert_eq!(swaps(), vec![Reason::Threshold]);
     });

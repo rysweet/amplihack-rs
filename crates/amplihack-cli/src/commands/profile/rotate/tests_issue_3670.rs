@@ -1,6 +1,7 @@
 //! Rotation scenarios with scripted usage, confirmation and credit calls.
 
 use super::super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
+use super::super::decide::target::NoMove;
 use super::super::decide::target_seen::tests_issue_2910_fixture::{
     Fleet, clock, fleet, reporter, set_clock,
 };
@@ -32,6 +33,8 @@ pub(super) struct Scenario {
     /// login as one that cannot still run (`Seen::live_spent`) and whether a
     /// move off it is due (`Seen::move_due`).
     pub(super) tags: Vec<(Option<Tag>, bool, bool)>,
+    /// Why each decision made no move (`Seen::why`).
+    pub(super) whys: Vec<Option<NoMove>>,
 }
 
 thread_local! {
@@ -51,6 +54,7 @@ fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
             measured.seen.live_spent,
             measured.seen.move_due,
         ));
+        s.borrow_mut().whys.push(measured.seen.why.clone());
     });
     Ok(measured)
 }
