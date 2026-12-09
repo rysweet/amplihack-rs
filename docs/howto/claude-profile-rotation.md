@@ -2128,8 +2128,9 @@ counts in `unknown`. When a login counted from an older reading had headroom
 then, or the cycle left out a login that counts in `unknown`, that login's
 use since is not seen, so the line shows the runway of the newest line that
 read every login, with that line's time (`runway ~14 h from the <time>
-entry`), or `runway unknown` when there is none in the last six hours. A `profile usage` line with a failed read is
-such a line, and gives the runway of the logins it read.
+entry`), or `runway unknown` when there is none in the last six hours. A
+`profile usage` line with a failed read is such a line, and gives the runway
+of the logins it read.
 
 If your logins are on different plans, give the larger ones more weight in
 `<root>/.auto-switch.d/capacity-weights.json`, for example

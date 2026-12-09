@@ -12161,10 +12161,10 @@ runway adds back at that time its weight times the part of its all-models
 week then free, `(100 - w_after) / 100`. `, M unknown` follows the usable
 count when step 4 found logins; they are in no figure and are never counted
 as 0% or 100%. `, K from older readings (oldest <age> old)` follows when
-step 3 counted `K` logins. The age is that of the oldest reading step 3 used, from its
-`observed_at` (or its line's `at`), or the entry's `at` for a mark. No age
-limit applies: a reading of any age in the history counts, and the line says
-how old the oldest is.
+step 3 counted `K` logins. The age is that of the oldest reading step 3
+used, from its `observed_at` (or its line's `at`), or the entry's `at` for a
+mark. No age limit applies: a reading of any age in the history counts, and
+the line says how old the oldest is.
 
 The [rate](#rate-and-runway) uses the entries up to six hours before the
 newest one. Each login's rise comes from its own readings only. A login
@@ -12194,18 +12194,18 @@ when any login counted by step 3 had headroom in its reading, or the newest
 entry is a rotator entry that left a login unknown, the line takes instead
 the runway of the newest entry that read every login, worked out from that
 entry's own readings, and names that entry's time: `runway ~H h from the
-<time> entry`. When the newest entry itself read every login, it is that entry: a
-`profile usage` entry with a failed read, such as one that answered HTTP
-429, gives the runway of the logins it read. Otherwise it is the newest
+<time> entry`. When the newest entry itself read every login, it is that
+entry: a `profile usage` entry with a failed read, such as one that answered
+HTTP 429, gives the runway of the logins it read. Otherwise it is the newest
 earlier entry no more than six hours older that read every login (a
 `profile usage` entry, or a rotator entry with no unknown logins, counted
 with its own spent marks). That entry's runway uses the resets listed in
-it, counted from its own time. With no such entry, or one with too little history for
-a rate, it prints `runway unknown`. Running `amplihack profile usage` every
-few hours while logins are busy gives the line a runway, also when some of
-its reads fail. A spent login, or one counted from a reading with no
-headroom, adds no headroom and keeps the rise its readings show, so it
-cannot lengthen the runway; the runway comes from the figures above
+it, counted from its own time. With no such entry, or one with too little
+history for a rate, it prints `runway unknown`. Running `amplihack profile
+usage` every few hours while logins are busy gives the line a runway, also
+when some of its reads fail. A spent login, or one counted from a reading
+with no headroom, adds no headroom and keeps the rise its readings show, so
+it cannot lengthen the runway; the runway comes from the figures above
 whenever only such logins come from earlier entries and the newest entry,
 if a rotator entry, left no login unknown. A login unknown in a `profile
 usage` entry was tried and could not be read; that entry gives its own
@@ -12215,10 +12215,10 @@ The usable threshold comes from
 `AMPLIHACK_PROFILE_USAGE_USABLE_SESSION_PCT`, or `95`. `<age>` after the
 entry's time is how long before the clock now that entry was written, in
 the largest whole unit: `45s`, `3m`, `2h` or `1d`, and the age in the
-older-readings clause uses the same units. An old entry is shown as it is, with its
-age. The line names the writer of the newest entry after its age: `rotate
-cycle` or `profile usage: all logins`. An entry written before the writer
-was recorded names none. When a login counted has a weight other than
+older-readings clause uses the same units. An old entry is shown as it is,
+with its age. The line names the writer of the newest entry after its age:
+`rotate cycle` or `profile usage: all logins`. An entry written before the
+writer was recorded names none. When a login counted has a weight other than
 `1.0`, the line adds `   [weighted: X' of T]` after `(P%)`, as in the
 summary; `T` includes the weights of the spent logins.
 
