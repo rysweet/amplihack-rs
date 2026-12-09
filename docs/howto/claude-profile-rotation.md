@@ -1264,7 +1264,9 @@ when a new limit is recorded in the ledger, a recorded reset falls due or
 leaves the recorded limits as they were does not start one. A cycle after a
 limit record or a reset reads the live login, takes the other logins' figures
 from their last reading while it can still stand, and reads the login it
-chooses before it swaps; a cycle after `--interval` reads every login. See
+chooses before it swaps. A cycle after `--interval` reads the live login,
+then the other logins in candidate order up to the first one with room, so
+the number of reads does not grow with the number of logins. See
 [Rotate wake](../reference/profile-command.md#rotate-wake).
 
 Each cycle stores the readings it took, and later cycles use a stored
