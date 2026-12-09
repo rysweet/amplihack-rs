@@ -553,9 +553,13 @@ fn an_abandoned_request_leaves_the_next_caller_eligible() {
     let first = read();
     assert_eq!(first.why, reason::HTTP_429);
     assert_eq!(first.retry_until_ms, Some(req.now_ms + 60_000));
+    // Issue #3728: the server's 429 is not held; the second read, declined
+    // under the deadline the first saved, is held and sends nothing.
+    assert!(!first.held);
     let deferred = read();
     assert_eq!(deferred.why, reason::HTTP_429);
     assert_eq!(deferred.retry_until_ms, first.retry_until_ms);
+    assert!(deferred.held);
     assert_eq!(gets(&fake).len(), 1);
 }
 

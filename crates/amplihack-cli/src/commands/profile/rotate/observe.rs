@@ -192,6 +192,9 @@ mod tests_issue_3689_overflow;
 #[cfg(test)]
 #[path = "tests_issue_3706_cycle.rs"]
 mod tests_issue_3706_cycle;
+#[cfg(test)]
+#[path = "tests_issue_3728_overflow.rs"]
+mod tests_issue_3728_overflow;
 
 pub fn live_name(id: &LiveId) -> Option<&ProfileName> {
     match id {

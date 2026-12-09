@@ -154,6 +154,10 @@ pub(super) struct Probe {
     pub(super) direct_failure: Option<&'static str>,
     /// The server's next eligible time for a direct usage read.
     pub(super) retry_until_ms: Option<i64>,
+    /// Issue #3728: the direct read was declined under a retry deadline
+    /// saved before it, so no request was sent. A 429 the server sent in
+    /// this read leaves it `false`.
+    pub(super) retry_held: bool,
     /// Issue #1856: what is known of the usage-credit spend limit.
     pub(super) spend: Spend,
     /// Issue #1856: the redacted `extra_usage` shape of a credits-on direct
@@ -172,6 +176,7 @@ impl Probe {
             source: None,
             direct_failure: None,
             retry_until_ms: None,
+            retry_held: false,
             spend: Spend::Unknown,
             extra_shape: None,
             model_login: None,
@@ -188,6 +193,7 @@ impl Probe {
             source: Some(source),
             direct_failure: None,
             retry_until_ms: None,
+            retry_held: false,
             spend: Spend::NotApplicable,
             extra_shape: None,
             model_login: None,
@@ -1716,6 +1722,7 @@ pub(super) fn probe_with_sandbox(
         source: None,
         direct_failure: None,
         retry_until_ms: None,
+        retry_held: false,
         spend,
         extra_shape: None,
         model_login: None,
@@ -1862,6 +1869,7 @@ fn text_probe(a: Attempt, now: i64, keep_raw: bool) -> Probe {
         source: None,
         direct_failure: None,
         retry_until_ms: None,
+        retry_held: false,
         spend: Spend::Unknown,
         extra_shape: None,
         model_login: None,

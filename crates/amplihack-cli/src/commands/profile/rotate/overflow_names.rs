@@ -4,30 +4,53 @@
 //! `overflow_msg` for its line budget.
 
 use crate::commands::profile::name::ProfileName;
+use std::fmt;
 
 /// The plan logins an `overflow:` line names: the earliest plan reset, the
 /// eligible ones at or above `--session-at` (`no_plan_room`) and, issue
 /// #3689, those counted as not measured.
-pub type PlanNames<'a> = (Option<i64>, &'a [ProfileName], &'a [ProfileName]);
+pub type PlanNames<'a> = (Option<i64>, &'a [ProfileName], &'a [Unmeasured]);
+
+/// Issue #3728, point 4: a plan login the cycle counts as not measured, and
+/// why, when the cycle knows (`overflow_why`). It reads `name (why)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unmeasured {
+    pub name: ProfileName,
+    pub why: Option<String>,
+}
+
+impl From<ProfileName> for Unmeasured {
+    fn from(name: ProfileName) -> Self {
+        Self { name, why: None }
+    }
+}
+
+impl fmt::Display for Unmeasured {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.why {
+            Some(why) => write!(f, "{} ({why})", self.name),
+            None => write!(f, "{}", self.name),
+        }
+    }
+}
 
 /// Issue #3689: how many plan logins were counted as not measured, with
 /// their names.
-pub fn not_measured(names: &[&ProfileName]) -> String {
+pub fn not_measured<T: fmt::Display>(names: &[T]) -> String {
     if names.is_empty() {
         return "0 not measured".to_string();
     }
-    let list: Vec<&str> = names.iter().map(|n| n.as_str()).collect();
+    let list: Vec<String> = names.iter().map(ToString::to_string).collect();
     format!("{} not measured ({})", names.len(), list.join(", "))
 }
 
 /// Issue #3689: the end of an `overflow:` line naming the plan logins counted
 /// as not measured; empty when there are none.
-pub(super) fn unread_names(unknown: &[ProfileName]) -> String {
+pub(super) fn unread_names(unknown: &[Unmeasured]) -> String {
     if unknown.is_empty() {
         return String::new();
     }
-    let names: Vec<&ProfileName> = unknown.iter().collect();
-    format!("; {}", not_measured(&names))
+    format!("; {}", not_measured(unknown))
 }
 
 /// Issue #3689: a live plan login with room on its session and all-models
@@ -52,4 +75,24 @@ pub fn model_way(way: Option<&(ProfileName, String)>, to: &ProfileName) -> Strin
         "; taken ahead of overflow: its session and all-models week have room, \
          its {model} week is at or above --week-at, so {model} sessions there will meet their limit"
     )
+}
+
+/// Issue #3728, point 2: the `overflow:` line of every cycle that stays on
+/// the credit login `live`. It says why: `spent` when the login is at a
+/// threshold or blocked and no login has room, else that it is below its
+/// thresholds; then the plan logins passed over, with why each was not
+/// measured, and the earliest plan reset.
+pub fn stay_on_credit(
+    live: &ProfileName,
+    spent: bool,
+    (at, near, unknown): PlanNames<'_>,
+) -> String {
+    let why = if spent {
+        "at a threshold, no login with room"
+    } else {
+        "below its thresholds"
+    };
+    let (plan, reset) = (super::no_plan_room(near), super::reset(at));
+    let unread = unread_names(unknown);
+    format!("overflow: staying on {live}; {why}; {plan}, next plan reset {reset}{unread}")
 }

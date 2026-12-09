@@ -82,6 +82,9 @@ pub struct Extra {
     /// not accepted this cycle (`credit_entry::check`). The decision counts
     /// each as a login without room.
     pub declined: BTreeSet<ProfileName>,
+    /// Issue #3728: the plan logins a test call was made on this cycle, and
+    /// whether it was accepted (`fresh::post::test_call`).
+    pub tested: BTreeMap<ProfileName, bool>,
     /// Issue #3717: the candidates this cycle took from a kept reading that
     /// shows a week spent until a stated reset (`spent_read.rs`), with when
     /// no spending window of it is left and the week it then holds. The
@@ -226,18 +229,19 @@ pub struct Seen {
     pub model_way: Option<(ProfileName, String)>,
     /// `--target-week-max`, for the lines.
     pub week_max: u8,
+    /// Issue #3728: the live login is a credit login at a threshold or
+    /// blocked (`overflow::Verdict::live_spent`), so it cannot still run.
+    pub live_spent: bool,
 }
 
 impl Seen {
-    /// The readings the cycle records: the capacity file, the no-room marks,
-    /// `live_room` and the swap record. A swap target accepted without a fresh
-    /// reading (issue #2820) has no measured figures, whether its probe
-    /// failed or the stale reading it was chosen on stood, so it is recorded
-    /// as read nothing: no room claimed for the login now live, so a waiting
-    /// step is not woken onto it until a cycle reads it with room, and no
-    /// swap record for a plan login. A marked overflow profile still gets a
-    /// swap record, with the unread figures written as 100: its room there
-    /// is its spend-block state, not its plan figures (issue #3484).
+    /// The readings the cycle records: the capacity file, the no-room marks
+    /// and `live_room`. A swap target accepted without a fresh reading (issue
+    /// #2820) has no measured figures, whether its probe failed or the stale
+    /// reading it was chosen on stood, so it is recorded as read nothing: no
+    /// room claimed for the login now live, so a waiting step is not woken
+    /// onto it until a cycle reads it with room. The swap record is written
+    /// from the reading the decision used ([`Self::used`], issue #3728).
     pub fn recorded(&self, others: &[(ProfileName, Reading)]) -> Vec<(ProfileName, Reading)> {
         let unconfirmed = self.unconfirmed.as_ref().map(|(n, _)| n);
         others
@@ -246,6 +250,28 @@ impl Seen {
                 let unread = unconfirmed == Some(n);
                 (n.clone(), if unread { Reading::Failed } else { *r })
             })
+            .collect()
+    }
+
+    /// Issue #3728, point 11: the readings the swap record is written from:
+    /// `others`, with the reading the decision used for a target taken
+    /// without a fresh reading ([`reading_used`], its last good reading), so
+    /// a move on such a reading still writes its record. The probes are the
+    /// cycle's (`Measurement::probed`); without them `others` stand.
+    pub fn used(
+        &self,
+        others: &[(ProfileName, Reading)],
+        probes: Option<&[(ProfileName, Probed)]>,
+    ) -> Vec<(ProfileName, Reading)> {
+        let unconfirmed = self.unconfirmed.as_ref().map(|(n, _)| n);
+        let probe = |n: &ProfileName| probes?.iter().find(|(p, _)| p == n).map(|(_, p)| p);
+        let used = |n: &ProfileName, r: Reading| match probe(n) {
+            Some(p) if unconfirmed == Some(n) => reading_used(&self.extra, n, p),
+            _ => r,
+        };
+        others
+            .iter()
+            .map(|(n, r)| (n.clone(), used(n, *r)))
             .collect()
     }
 }

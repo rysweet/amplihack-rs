@@ -10,13 +10,13 @@
 //! login is read, no `claude` starts and no request is made. The decision
 //! clock is synthetic.
 
-use super::tests::{DAY, STEP, cycle, private_run, reads, set, watch, week_at};
+use super::tests::{DAY, STEP, cycle, private_run, reading, reads, set, watch, week_at};
 use crate::commands::profile::capacity_summary::status;
 use crate::commands::profile::capacity_weight::Weights;
-use crate::commands::profile::rotate::decide::Probed;
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
     clock, fleet, reporter,
 };
+use crate::commands::profile::rotate::decide::{Probed, Win};
 use crate::commands::profile::rotate::history::capacity_figures;
 use crate::commands::profile::rotate::settings::ModelSet;
 use crate::commands::profile::usage_history::{self, Entry, Point, Spent, Writer};
@@ -183,6 +183,15 @@ fn the_mark_is_the_last_spending_reset_and_the_week_still_used_then() {
         "at the ceiling"
     );
     assert_eq!(mark(&kept(Some((99.0, now)), None)), None, "reset already");
+    // Issue #3728: a session at or above `--session-at` is not read again
+    // before its reset, but it is not spent: the week has room.
+    let mut busy = kept(Some((40.0, later)), None);
+    busy.windows.session = Some(Win {
+        used: 90.0,
+        resets_at: Some(soon),
+    });
+    assert_eq!(mark(&busy), None, "a session at the line alone");
+    assert!(super::session_full(&busy, &s, now));
     let mut ignored = reporter();
     ignored.overflow_ignores_model_week = ModelSet::of(&["Fable"]);
     let fable_only = kept(Some((40.0, later)), Some((100.0, soon)));
@@ -191,4 +200,38 @@ fn the_mark_is_the_last_spending_reset_and_the_week_still_used_then() {
         None,
         "a named model"
     );
+}
+
+/// Issue #3728: a login the watch does not read because its kept reading
+/// shows its session at or above `--session-at` is not recorded as spent:
+/// its week has room. The history lists it from that reading while the
+/// reading is at most 300 s old, as any carried reading, then as unknown.
+#[test]
+fn a_login_skipped_for_its_session_alone_is_not_recorded_spent() {
+    let f = fleet(&["alder"], &[]);
+    private_run(&f, |t0| {
+        set(
+            "alder",
+            reading(Some((90.0, t0 + HOUR)), 30.0, Some(t0 + 3 * DAY)),
+        );
+        let mut c = watch(&f, reporter());
+        let times = [t0, t0 + STEP, t0 + 2 * STEP, t0 + 7 * STEP];
+        for t in times {
+            cycle(&mut c, t, false);
+        }
+        assert_eq!(reads("alder"), 1, "read once, then not before its reset");
+        let (entries, warning) = usage_history::read_all(&f.e.root, clock());
+        assert_eq!(warning, None);
+        assert_eq!(entries.len(), times.len(), "one line a cycle");
+        assert_eq!(entries[0].profiles["alder"].s, Some(90));
+        for e in &entries {
+            assert!(e.spent.is_empty(), "no spent mark at {}", e.at);
+        }
+        for e in &entries[1..3] {
+            assert_eq!(e.profiles["alder"].w, 30, "its kept reading at {}", e.at);
+        }
+        let last = &entries[3];
+        assert!(!last.profiles.contains_key("alder"));
+        assert!(last.unknown.iter().any(|n| n == "alder"), "past 300 s");
+    });
 }

@@ -36,16 +36,22 @@ pub(super) fn session_alert(snap: &Snap, name: &str, seen: &Seen) -> Option<Line
 
 /// The ending of a swap onto a plan login at or above `--session-at`, off a
 /// live login with an active block or out of overflow: whether a credit
-/// login was usable, then [`suffix`]. Nothing for any other swap.
+/// login was usable, then [`suffix`]. Issue #3728,
+/// point 12: a move onto a credit login at or above `--session-at` says that
+/// no login below it had room. Nothing for any other swap.
 pub(super) fn fallback(
     (seen, snap, settings): (&Seen, &Snap, &Settings),
     to: &ProfileName,
     session: Option<f64>,
     reason: Reason,
 ) -> String {
-    let near = seen.logins.contains_key(to)
-        && session.is_some_and(|v| v >= f64::from(settings.session_at))
-        && (seen.live_blocked.is_some() || reason == Reason::OverflowOut);
+    let past = session.is_some_and(|v| v >= f64::from(settings.session_at));
+    let plan = seen.logins.contains_key(to);
+    if past && !plan && matches!(reason, Reason::OverflowIn | Reason::OverflowOut) {
+        return "; no login below --session-at had room; credit target at or above --session-at"
+            .to_string();
+    }
+    let near = plan && past && (seen.live_blocked.is_some() || reason == Reason::OverflowOut);
     if !near {
         return String::new();
     }

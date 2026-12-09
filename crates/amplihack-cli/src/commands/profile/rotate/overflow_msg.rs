@@ -10,7 +10,7 @@ use crate::commands::recipe::run::limit_patterns::LimitKind;
 #[path = "overflow_names.rs"]
 mod names;
 use names::unread_names;
-pub use names::{PlanNames, model_declined, model_way, not_measured};
+pub use names::{PlanNames, Unmeasured, model_declined, model_way, not_measured, stay_on_credit};
 
 /// After `profile switch` onto API-key profile `name` (issue #1700).
 pub fn switch_platform_note(name: &ProfileName) -> String {
@@ -50,11 +50,11 @@ pub fn per_token_reason(
 
 /// [`per_token_reason`] with the eligible plan logins at or above
 /// `--session-at` that the move passed over (issue #3538, [`no_plan_room`]).
-pub fn per_token_near(
+pub fn per_token_near<T: std::fmt::Display>(
     to: &ProfileName,
     tier: u8,
     (earliest, near): (Option<i64>, &[ProfileName]),
-    unmeasured: &[&ProfileName],
+    unmeasured: &[T],
     check: CheckNote,
 ) -> String {
     let gate = earliest.map_or_else(
@@ -214,24 +214,6 @@ pub fn onto_overflow_near(to: &ProfileName, (at, near, unknown): PlanNames<'_>) 
     let unread = unread_names(unknown);
     format!(
         "overflow: on {to}; {plan}, next plan reset {}{unread}",
-        reset(at)
-    )
-}
-
-/// A stay on overflow profile `live` that the previous cycle did not
-/// record as on credits.
-#[cfg(test)]
-pub fn stay_on_overflow(live: &ProfileName, next_reset: Option<i64>) -> String {
-    stay_on_overflow_near(live, (next_reset, &[], &[]))
-}
-
-/// A stay on overflow profile `live` that the previous cycle did not record
-/// as on credits, naming the plan logins of `names`.
-pub fn stay_on_overflow_near(live: &ProfileName, (at, near, unknown): PlanNames<'_>) -> String {
-    let plan = no_plan_room(near);
-    let unread = unread_names(unknown);
-    format!(
-        "overflow: staying on {live}; {plan}, next plan reset {}{unread}",
         reset(at)
     )
 }

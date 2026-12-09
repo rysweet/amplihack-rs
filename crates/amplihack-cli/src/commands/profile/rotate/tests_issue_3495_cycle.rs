@@ -23,10 +23,12 @@ use crate::commands::profile::rotate::log::{Sink, open_or_warn};
 use crate::commands::profile::rotate::observe::{Snap, snapshot};
 use crate::commands::profile::rotate::tests_revalidate_cause::ctx_with;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[path = "tests_issue_3601_sessions.rs"]
 mod tests_issue_3601_sessions;
+#[path = "tests_issue_3728_call.rs"]
+mod tests_issue_3728_call;
 
 /// The first pid of the stand-in processes: above the largest `pid_max`
 /// (2^22), so it is never this test's own process.
@@ -50,27 +52,30 @@ impl Table {
     /// A readable process named `comm` in `status`, with `argv` and
     /// `CLAUDE_CONFIG_DIR` set to the profile `profile` of `f`.
     fn process(&self, f: &Fleet, pid: u32, comm: &str, argv: &[&str], profile: &str) {
-        // SAFETY: getuid has no preconditions.
-        let uid = unsafe { libc::getuid() };
-        let dir = self.root.join(pid.to_string());
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(
-            dir.join("status"),
-            format!("Name:\t{comm}\nState:\tS (sleeping)\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n"),
-        )
-        .unwrap();
-        let mut raw = Vec::new();
-        for a in argv {
-            raw.extend_from_slice(a.as_bytes());
-            raw.push(0);
-        }
-        fs::write(dir.join("cmdline"), raw).unwrap();
-        let env = format!(
-            "TERM=screen\0CLAUDE_CONFIG_DIR={}\0",
-            f.e.root.join(profile).display()
-        );
-        fs::write(dir.join("environ"), env).unwrap();
+        write_process(&self.root, pid, comm, argv, &f.e.root.join(profile));
     }
+}
+
+/// [`Table::process`] in the stand-in `/proc` at `root`, with
+/// `CLAUDE_CONFIG_DIR` set to `config`.
+fn write_process(root: &Path, pid: u32, comm: &str, argv: &[&str], config: &Path) {
+    // SAFETY: getuid has no preconditions.
+    let uid = unsafe { libc::getuid() };
+    let dir = root.join(pid.to_string());
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("status"),
+        format!("Name:\t{comm}\nState:\tS (sleeping)\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n"),
+    )
+    .unwrap();
+    let mut raw = Vec::new();
+    for a in argv {
+        raw.extend_from_slice(a.as_bytes());
+        raw.push(0);
+    }
+    fs::write(dir.join("cmdline"), raw).unwrap();
+    let env = format!("TERM=screen\0CLAUDE_CONFIG_DIR={}\0", config.display());
+    fs::write(dir.join("environ"), env).unwrap();
 }
 
 /// A context that reads sessions through the real scan of the stand-in table.

@@ -1,5 +1,12 @@
 //! Post-swap failure scenarios through the real watch cycle, with an injected
 //! clock, a stand-in usage source and a temporary profile store.
+//!
+//! Issue #3728, point 13: the post-swap hold no longer keeps a live login
+//! whose probe has failed three times in a row. Before, the third failure
+//! inside the hold moved the rotator only with high-use evidence (#3217);
+//! now it moves whenever a target is confirmed, and the evidence, when there
+//! is some, goes on the swap line. The scenarios below keep their readings
+//! and state the new outcome.
 
 use super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use super::damp::high_use::{Evidence, known_high};
@@ -244,7 +251,7 @@ fn rising_use_swaps_on_the_third_counted_failure_after_cached_cycles() {
 }
 
 #[test]
-fn a_brief_rise_at_low_usage_preserves_the_hold_after_failed_probes() {
+fn a_brief_rise_at_low_usage_no_longer_holds_three_failed_probes() {
     after_swap(|f, ctx, t| {
         for (offset, session) in [(37, 5.0), (42, 6.0)] {
             let (outcome, calls) = cycle(
@@ -267,17 +274,26 @@ fn a_brief_rise_at_low_usage_preserves_the_hold_after_failed_probes() {
                 Some(rd(0.0, 77.0, None)),
                 rd(0.0, 77.0, Some(at)),
             );
-            assert_eq!(outcome, CycleOutcome::StayedUnread);
-            assert_eq!(ctx.failed_live, i as u32 + 1);
-            assert!(calls.is_empty());
-            assert!(f.live_is("target"));
+            if i < 2 {
+                assert_eq!(outcome, CycleOutcome::StayedUnread);
+                assert_eq!(ctx.failed_live, i as u32 + 1);
+                assert!(calls.is_empty());
+                assert!(f.live_is("target"));
+            } else {
+                // Issue #3728, point 13: the third failure ends the hold.
+                assert_eq!(outcome, CycleOutcome::Swapped);
+                assert_eq!(calls, [name("reserve")]);
+                assert!(f.live_is("reserve"));
+            }
         }
     });
 }
 
+/// Before issue #3728 only the open weekly peak let the third failure move
+/// the rotator inside the hold; now each case does (point 13).
 #[test]
-fn first_incident_timing_allows_a_third_failure_swap_given_an_open_weekly_peak() {
-    for (peak_reset, expect_swap) in [(Some(7200), true), (Some(1000), false), (None, false)] {
+fn first_incident_timing_swaps_on_the_third_failure_with_or_without_a_weekly_peak() {
+    for peak_reset in [Some(7200), Some(1000), None] {
         after_swap(|f, ctx, t| {
             // #3181 records held cycles from 20:51:26 to 20:57:48 UTC
             // and a 100% session reading at 20:59:08 UTC. It gives no
@@ -300,7 +316,7 @@ fn first_incident_timing_allows_a_third_failure_swap_given_an_open_weekly_peak()
                     Some(rd(0.0, 0.0, None)),
                     rd(0.0, 0.0, Some(at)),
                 );
-                if expect_swap && i == 2 {
+                if i == 2 {
                     assert_eq!(outcome, CycleOutcome::Swapped);
                     assert_eq!(calls, [name("reserve")]);
                     assert!(f.live_is("reserve"));
@@ -354,9 +370,11 @@ fn a_last_weekly_reading_at_the_threshold_is_enough_without_a_peak() {
     });
 }
 
+/// Before issue #3728 the third failure moved the rotator only while the
+/// weekly reading stood (`week_reset` 7200); now it moves either way.
 #[test]
 fn a_weekly_reading_can_trigger_a_swap_after_session_reset_and_peak_eviction() {
-    for (week_reset, expect_swap) in [(7200, true), (181, false)] {
+    for week_reset in [7200, 181] {
         after_swap(|f, ctx, t| {
             let mut live = reading(5.0, f64::from(ctx.settings.week_at), t + 37, t + 133);
             live.windows.week.as_mut().unwrap().resets_at = Some(t + week_reset);
@@ -402,16 +420,9 @@ fn a_weekly_reading_can_trigger_a_swap_after_session_reset_and_peak_eviction() {
                 Some(rd(0.0, 77.0, None)),
                 rd(0.0, 77.0, Some(at)),
             );
-            if expect_swap {
-                assert_eq!(outcome, CycleOutcome::Swapped);
-                assert_eq!(calls, [name("reserve")]);
-                assert!(f.live_is("reserve"));
-            } else {
-                assert_eq!(outcome, CycleOutcome::StayedUnread);
-                assert_eq!(ctx.failed_live, 3);
-                assert!(calls.is_empty());
-                assert!(f.live_is("target"));
-            }
+            assert_eq!(outcome, CycleOutcome::Swapped, "week_reset={week_reset}");
+            assert_eq!(calls, [name("reserve")]);
+            assert!(f.live_is("reserve"));
         });
     }
 }
@@ -441,8 +452,11 @@ fn a_session_reading_still_counts_after_the_week_resets() {
     ));
 }
 
+/// Flat low use, or a projection past the reset, was no evidence, so before
+/// issue #3728 the hold kept the live login after three failed probes. Now
+/// the third failure moves it to the confirmed target (point 13).
 #[test]
-fn flat_low_use_and_a_projection_past_the_reset_leave_the_live_login_in_place() {
+fn flat_low_use_and_a_projection_past_the_reset_no_longer_hold_three_failed_probes() {
     for rising in [false, true] {
         after_swap(|f, ctx, t| {
             if rising {
@@ -461,7 +475,7 @@ fn flat_low_use_and_a_projection_past_the_reset_leave_the_live_login_in_place() 
                     assert!(calls.is_empty());
                 }
             }
-            for offset in [1528, 1578, 1627] {
+            for offset in [1528, 1578] {
                 let (outcome, calls) = fail(
                     ctx,
                     t + offset,
@@ -473,6 +487,12 @@ fn flat_low_use_and_a_projection_past_the_reset_leave_the_live_login_in_place() 
                 assert!(calls.is_empty());
                 assert!(f.live_is("target"));
             }
+            let at = t + 1627;
+            let target = Some(rd(0.0, 77.0, None));
+            let (outcome, calls) = fail(ctx, at, None, target, rd(0.0, 77.0, Some(at)));
+            assert_eq!(outcome, CycleOutcome::Swapped, "rising={rising}");
+            assert_eq!(calls, [name("reserve")]);
+            assert!(f.live_is("reserve"));
         });
     }
 }

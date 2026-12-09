@@ -135,8 +135,10 @@ fn a_limit_record_makes_the_rotator_swap_inside_its_interval() {
             .any(|l| l.contains(" swap ") && l.contains("work->"))
     });
     let log = f.log();
-    // spare (10/20) has more room than extra (50/50), so it is the target.
-    assert!(log.contains(" swap work->spare live "), "{log}");
+    // Issue #3728: a watch cycle reads the candidates in name order and
+    // stops at the first with room, so extra (50/50) is read and is the
+    // target; spare, after it, is not read.
+    assert!(log.contains(" swap work->extra live "), "{log}");
     // With `--interval 3600` the only way to a second cycle inside the
     // test's ceiling is a wake, and the wake the log names is the record.
     let woke = first(&log, "wake: ledger changed").expect("the record woke the rotator");
@@ -349,8 +351,11 @@ fn readings_with_resets(f: &Fixture) {
 
 /// Issue #2909, "Wanted" item 3: fewer probes. A cycle woken by a limit
 /// record reads the live login, takes the other logins' figures from the
-/// readings the first cycle kept, and reads the target it chose once before
-/// the swap. extra, which it did not choose, is not read again.
+/// readings the first cycle kept, and reads a login it has no kept reading
+/// of. Issue #3728: the first cycle reads the candidates in name order up
+/// to the first with room, extra, so spare is first read in the event
+/// cycle; that read is its one read before the swap, and extra, which the
+/// event cycle did not choose, is not read again.
 #[test]
 fn an_event_cycle_reads_the_live_login_and_the_chosen_target_only() {
     let f = Fixture::new();
@@ -361,8 +366,8 @@ fn an_event_cycle_reads_the_live_login_and_the_chosen_target_only() {
     });
     let before = reads(&f);
     assert!(
-        before.iter().all(|n| *n >= 1),
-        "the first cycle reads every login: {before:?}\n{}",
+        before[0] >= 1 && before[2] >= 1 && before[1] == 0,
+        "the first cycle reads work and extra, the first candidate with room: {before:?}\n{}",
         f.log()
     );
     assert!(!f.log().contains(" swap "), "work has room: {}", f.log());
@@ -386,17 +391,15 @@ fn an_event_cycle_reads_the_live_login_and_the_chosen_target_only() {
         "spare, the target, is read once before the swap:\n{log}"
     );
     assert_eq!(after[2], before[2], "extra is not read again:\n{log}");
-    // The record woke the rotator, the cycle said what it read, the target
-    // was read, and only then did the swap happen.
+    // The record woke the rotator, the cycle said what it read, and only
+    // then did the swap happen. The cycle read spare, so the gate does not
+    // read it again.
     let at = |needle: &str| first(&log, needle).unwrap_or_else(|| panic!("{needle}:\n{log}"));
     let woke = at("wake: ledger changed");
-    let narrowed = at("wake: read 1 of 3 logins, the others from their last reading");
-    let confirmed = at("reread: spare reading stale");
+    let narrowed = at("wake: read 2 of 3 logins, the others from their last reading");
     let swap = at(" swap work->spare ");
-    assert!(
-        woke < narrowed && narrowed < confirmed && confirmed < swap,
-        "{log}"
-    );
+    assert!(woke < narrowed && narrowed < swap, "{log}");
+    assert!(!log.contains("reread: spare"), "{log}");
     assert_eq!(measured(&f), 2, "the first cycle and the record's:\n{log}");
     println!("[#2909 reads] {}", log.replace('\n', "\n[#2909 reads] "));
     for l in log.lines() {
@@ -404,11 +407,14 @@ fn an_event_cycle_reads_the_live_login_and_the_chosen_target_only() {
     }
 }
 
-/// Issue #2909, item 3, the other side: a cycle woken by `--interval` reads
-/// every login, as before, and writes no `wake: read` line. With no record
-/// at all, every cycle after the first is an interval cycle.
+/// Issue #2909, item 3, the other side, as issue #3728 changes it: a cycle
+/// woken by `--interval` takes no kept reading of a login it reaches, and
+/// reads the live login and the candidates in name order up to the first
+/// with room, extra; its `wake: read` line counts the logins it left
+/// unread. With no record at all, every cycle after the first is an
+/// interval cycle.
 #[test]
-fn an_interval_cycle_reads_every_login() {
+fn an_interval_cycle_reads_the_live_login_and_the_candidates_up_to_one_with_room() {
     let f = Fixture::new();
     readings_with_resets(&f);
     let (_r, pid) = start_every(&f, "3");
@@ -418,13 +424,14 @@ fn an_interval_cycle_reads_every_login() {
     let log = f.log();
     assert!(log.contains("wake: interval"), "{log}");
     assert!(
-        !log.contains("wake: read "),
-        "an interval cycle takes no kept reading:\n{log}"
+        log.contains("not read after a confirmed candidate"),
+        "the cycle names the logins it left unread:\n{log}"
     );
     // A read still running when a cycle stops waiting is not started again
-    // by the next, so three cycles start at least two reads of each login.
+    // by the next, so three cycles start at least two reads of work and of
+    // extra. A cycle reaches spare only while extra's read is still running.
     let got = reads(&f);
-    assert!(got.iter().all(|n| *n >= 2), "{got:?}\n{log}");
+    assert!(got[0] >= 2 && got[2] >= 2, "{got:?}\n{log}");
     println!(
         "[#2909 interval] {}",
         log.replace('\n', "\n[#2909 interval] ")

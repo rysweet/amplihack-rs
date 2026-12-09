@@ -11,7 +11,14 @@
 //! - a spending window has a stated reset after `now`. A spending window is
 //!   the all-models week at 100% or above `--target-week-max`, or a per-model
 //!   week at 100% whose model is not named in `--overflow-ignores-model-week`.
-//!   A login at exactly the ceiling can still be chosen, so it is read;
+//!   A login at exactly the ceiling can still be chosen, so it is read.
+//!   Issue #3728: so is the session at or above `--session-at` (a session at
+//!   100% included). Use only rises until the session resets, so until then
+//!   a read cannot show the login below the line, which is what a watch
+//!   cycle's walk needs to stop at it (`walk_read`). Such a login can still
+//!   be chosen as a target at or above the line when no login below it has
+//!   room: it is decided on the stored reading, and the freshness gate reads
+//!   it before any swap to it, as below;
 //! - every session and all-models window the reading reports has a stated
 //!   reset after `now`, the rule of [`Stored::usable`], with no `--interval`
 //!   age limit. The no-room record and the overflow regain time take a full
@@ -27,10 +34,13 @@
 //! are. It has no reading time in the cycle, so the freshness gate reads the
 //! login again before any swap to it.
 //!
-//! Issue #3717: each login taken this way is recorded in the usage history
-//! as spent ([`mark`]), with when no spending window of its reading is left
-//! and the all-models week it then holds, so `rotate status` counts it as a
-//! login with no room rather than as one the cycle did not read.
+//! Issue #3717: each login taken this way for a spending window is recorded
+//! in the usage history as spent ([`mark`]), with when no spending window of
+//! its reading is left and the all-models week it then holds, so `rotate
+//! status` counts it as a login with no room rather than as one the cycle
+//! did not read. A login taken for its session alone (#3728) is not spent:
+//! its week can have room, so the history records its kept reading as any
+//! cycle's stored reading, and `rotate status` counts it from that reading.
 //!
 //! No timer, retry, poll or setting ends the skip. The first cycle whose
 //! clock is at or after the reset of the reading's session or all-models
@@ -79,7 +89,7 @@ impl Stored {
             return None;
         }
         let p = self.usable(name, now, i64::MAX)?;
-        spent_until(&p, s, now).is_some().then_some(p)
+        (spent_until(&p, s, now).is_some() || session_full(&p, s, now)).then_some(p)
     }
 }
 
@@ -104,6 +114,17 @@ fn spent_until(p: &Probed, s: &Settings, now: i64) -> Option<i64> {
     week.into_iter().chain(models).max()
 }
 
+/// Issue #3728: whether the session of `p` is at or above `--session-at`
+/// with a stated reset after `now`. Such a login is not read, but it is not
+/// spent: its week can have room, so it gets no [`mark`].
+fn session_full(p: &Probed, s: &Settings, now: i64) -> bool {
+    let line = f64::from(s.session_at);
+    let open = |reset: Option<i64>| reset.is_some_and(|r| r > now);
+    p.windows
+        .session
+        .is_some_and(|w| open(w.resets_at) && w.used >= line)
+}
+
 /// Issue #3717: the spent mark of `p`, a reading [`split`] took in place of a
 /// read at `now`. `until` is when no spending window of it is left
 /// ([`spent_until`]). `w_after` is the all-models week still used then: 0
@@ -121,7 +142,8 @@ fn mark(p: &Probed, s: &Settings, now: i64) -> Option<Spent> {
 }
 
 /// Issue #3717: the spent mark of each stored reading [`split`] kept, by
-/// login, for the usage history line of the watch cycle at `now`.
+/// login, for the usage history line of the watch cycle at `now`. A reading
+/// kept for its session alone has none.
 pub(super) fn marks(
     spent: &[(ProfileName, Probed)],
     s: &Settings,

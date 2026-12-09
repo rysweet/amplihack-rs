@@ -263,6 +263,7 @@ impl<'a> Case<'a> {
             blocks: &self.blocks,
             platform_block: None,
             unmeasured_plan: &self.unmeasured,
+            live_projected: None,
             swapped_at: self.swapped_at,
             now: NOW,
         })
@@ -777,6 +778,7 @@ fn a_refused_plan_profile_directory_blocks_overflow() {
         source: None,
         direct_failure: None,
         retry_until_ms: None,
+        retry_held: false,
         spend: crate::commands::profile::usage_source::Spend::Unknown,
         extra_shape: None,
         model_login: None,
@@ -941,13 +943,33 @@ fn a_lower_tier_is_tried_first_whatever_the_order_given() {
 fn config_order_ranks_overflow_profiles() {
     let v = Case::new("work", exhausted(FAR, FAR))
         .cand("alpha", measured(0.0, 0.0, None, None))
-        .cand("zeta", exhausted(None, None))
+        .cand("zeta", measured(40.0, 10.0, None, None))
         .overflow(&["zeta", "alpha"])
         .run();
     assert_eq!(
         v.decision,
         swap("zeta", Reason::OverflowIn),
         "first eligible in config order"
+    );
+    // Issue #3728, point 12: config order ranks the credit logins below
+    // `--session-at`; one at or above it comes after them all, and is taken
+    // when it is the only one.
+    let full = || {
+        Case::new("work", exhausted(FAR, FAR))
+            .cand("zeta", exhausted(None, None))
+            .overflow(&["zeta", "alpha"])
+    };
+    let v = full().cand("alpha", measured(0.0, 0.0, None, None)).run();
+    assert_eq!(
+        v.decision,
+        swap("alpha", Reason::OverflowIn),
+        "below the line first"
+    );
+    let v = full().run();
+    assert_eq!(
+        v.decision,
+        swap("zeta", Reason::OverflowIn),
+        "else at or above it"
     );
 }
 
@@ -1112,11 +1134,13 @@ fn a_full_session_window_is_left_for_a_plan_target_without_a_block() {
 #[test]
 fn a_full_session_window_or_a_spend_reading_on_a_live_credit_login_blocks_nothing() {
     // Issue #3627: neither reading is a limit on a credit login, before or
-    // after the session's stated reset.
-    for live in [
-        exhausted(FAR, FAR),
-        exhausted(Some(NOW), FAR),
-        spend_limited(),
+    // after the session's stated reset. Issue #3728: a full session is a
+    // threshold, so the live credit login is left for `cred2`; a spend
+    // reading reads as failed and is left to the failed-probe rules.
+    for (live, moves) in [
+        (exhausted(FAR, FAR), true),
+        (exhausted(Some(NOW), FAR), true),
+        (spend_limited(), false),
     ] {
         let v = Case::new("cred", live)
             .cand("cred2", measured(10.0, 10.0, None, None))
@@ -1124,7 +1148,12 @@ fn a_full_session_window_or_a_spend_reading_on_a_live_credit_login_blocks_nothin
             .overflow(&["cred", "cred2"])
             .run();
         assert!(v.new_blocks.is_empty(), "{:?}", v.new_blocks);
-        assert_eq!(v.decision, Decision::Stay);
+        assert_eq!(
+            matches!(v.decision, Decision::Swap { .. }),
+            moves,
+            "{:?}",
+            v.decision
+        );
     }
 }
 
@@ -1272,21 +1301,43 @@ fn either_plan_limit_takes_away_capacity() {
 }
 
 /// Issue #2910 moved this case onto spare at 86% session (ruling D2). Issue
-/// #3538 changed the expectation and kept the fixture: spare is at or above
-/// `--session-at`, so it is no room for the credit tier. With the plan
-/// resets far the move goes onto credits; with them inside
-/// `--overflow-wait` the credit move cannot be made, and the move onto
-/// spare stands, as before.
+/// #3538 changed the expectation: spare is at or above `--session-at`, so it
+/// is no room for the credit tier. With the plan resets far the move goes
+/// onto credits; with them inside `--overflow-wait` the credit move cannot
+/// be made, and the move onto spare stands, as before. Issue #3728, point
+/// 12: the credit login is judged by the same line. One below it (`cred` at
+/// 20%) takes the move; one at 100% is no better than spare, which costs
+/// nothing, so the move onto spare stands with the resets far too.
 #[test]
 fn a_plan_login_over_a_threshold_gives_way_to_overflow_while_the_plan_resets_are_far() {
-    for (reset, to, reason, tag) in [
-        (NOW + 5 * HOUR, "cred", Reason::OverflowIn, Some(Tag::In)),
-        (NOW + 600, "spare", Reason::Threshold, None),
+    let below = |r| measured(20.0, 10.0, r, r);
+    for (reset, cred, to, reason, tag) in [
+        (
+            NOW + 5 * HOUR,
+            below(Some(NOW + 5 * HOUR)),
+            "cred",
+            Reason::OverflowIn,
+            Some(Tag::In),
+        ),
+        (
+            NOW + 600,
+            below(Some(NOW + 600)),
+            "spare",
+            Reason::Threshold,
+            None,
+        ),
+        (
+            NOW + 5 * HOUR,
+            exhausted(Some(NOW + 5 * HOUR), Some(NOW + 5 * HOUR)),
+            "spare",
+            Reason::Threshold,
+            None,
+        ),
     ] {
         let reset = Some(reset);
         let v = Case::new("work", exhausted(reset, reset))
             .cand("spare", measured(86.0, 10.0, reset, reset))
-            .cand("cred", exhausted(reset, reset))
+            .cand("cred", cred)
             .overflow(&["cred"])
             .run();
         assert_eq!(v.decision, swap(to, reason), "{v:?}");
@@ -1445,6 +1496,7 @@ fn issue_2136_blocked_overflow_room_fallback_ranks_only_its_pool() {
                 blocks: &case.blocks,
                 platform_block: None,
                 unmeasured_plan: &[],
+                live_projected: None,
                 swapped_at: None,
                 now: NOW,
             },

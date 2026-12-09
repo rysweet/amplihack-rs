@@ -33,6 +33,7 @@ pub(super) use probe_reading::reading;
 pub use probe_reading::{ProbeLabel, label_for, label_of};
 
 /// Whose login is in `~/.claude`.
+#[derive(Clone, Copy)]
 pub enum Live<'a> {
     Profile(&'a ProfileName),
     /// No profile owns it yet.
@@ -42,12 +43,15 @@ pub enum Live<'a> {
     Platform,
     /// An excluded profile (issue #2218): never probed; [`Probed::excluded`].
     Excluded,
+    /// Issue #3728: read earlier in the same cycle; only the candidates are
+    /// read, and the live reading returned is a placeholder to be dropped.
+    Done,
 }
 
 impl Live<'_> {
     /// Whether the live login is probed: API-key and excluded ones are not.
     pub fn probed(&self) -> bool {
-        !matches!(self, Self::Platform | Self::Excluded)
+        !matches!(self, Self::Platform | Self::Excluded | Self::Done)
     }
 
     /// The reading of a live login that is not probed.
@@ -141,7 +145,7 @@ pub(super) fn measure_with(
 ) -> (Probed, Vec<(ProfileName, Probed)>) {
     let probe_live = || {
         let p = match live {
-            Live::Platform | Live::Excluded => return live.unprobed(),
+            Live::Platform | Live::Excluded | Live::Done => return live.unprobed(),
             Live::Profile(name) => {
                 usage_cmd::probe_profile(store, binary, name, true, mode, timeout, now, false)
             }
@@ -258,17 +262,18 @@ where
 /// The live login and each candidate read in order (passive, direct,
 /// `claude`), as `profile usage` reads them. A watching rotator keeps reads
 /// that outlast the cycle in `ctx.in_flight` and waits only until two
-/// seconds before the next cycle; any other cycle waits for every read.
+/// seconds before the next cycle is due from `start`; any other cycle waits
+/// for every read. Issue #3728: a watch cycle's walk passes the instant it
+/// started for each of its reads, so they share one deadline.
 /// Issue #2910: also the label of each candidate whose probe said nothing.
 pub fn measure_ordered(
     ctx: &Ctx,
     snap: &Snap,
     live: Live<'_>,
-    candidates: &[ProfileName],
-    unbound: &[ProfileName],
+    (candidates, unbound): (&[ProfileName], &[ProfileName]),
     now: i64,
+    start: Instant,
 ) -> Gathered {
-    let start = Instant::now();
     let mode = ctx.read_only_mode().unwrap_or_else(mode);
     let timeout = timeout();
     let n = candidates.len() + unbound.len() + usize::from(live.probed());
@@ -298,7 +303,7 @@ pub fn measure_ordered(
     match live {
         Live::Profile(name) => keys.push(Key::Live(name.clone(), login(name))),
         Live::Unowned => keys.push(Key::Unowned),
-        Live::Platform | Live::Excluded => {}
+        Live::Platform | Live::Excluded | Live::Done => {}
     }
     keys.extend(
         candidates

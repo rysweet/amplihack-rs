@@ -10,6 +10,9 @@
 //! readings off, and the decision is made again on the new figures. See
 //! "Rotate reading freshness and swap-back damping" in docs/reference/profile-command.md.
 //!
+//! Issue #3728, point 12: an `overflow-in` move onto a credit login whose
+//! reading is carried reads that login first (`fresh_credit.rs`).
+//!
 //! The gate writes nothing; its lines go to [`Measurement::fresh_lines`].
 
 use super::cycle::Ctx;
@@ -19,7 +22,7 @@ use super::decide::target_confirm::{
 };
 use super::decide::target_msg::{blocked, reject};
 use super::decide::target_seen::Extra;
-use super::decide::{Decision, Measured, Probed, Reading, Reason};
+use super::decide::{Decision, Measured, Probed, Reading};
 use super::fresh_msg;
 use super::measure::{self, ProbeLabel};
 use super::observe::{Measurement, Snap, decide_with};
@@ -28,8 +31,18 @@ use crate::commands::profile::name::ProfileName;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
+/// Issue #3728, point 12: an `overflow-in` target read in the cycle.
+#[path = "fresh_credit.rs"]
+mod credit;
 #[path = "live_fresh.rs"]
 pub(in crate::commands::profile) mod live;
+/// Issue #3728: a failed target's last good reading after its resets.
+#[path = "fresh_post_reset.rs"]
+pub(super) mod post;
+#[path = "fresh_time.rs"]
+mod time;
+pub(super) use reread::due;
+pub use time::{gated_target, live_time, read_at, stale};
 #[path = "fresh_reread.rs"]
 mod reread;
 #[cfg(test)]
@@ -66,67 +79,6 @@ pub enum Reread {
     Allowed,
     /// Under the lock (revalidation): never read; a stale target is unknown.
     Never,
-}
-
-/// When `p` was read: its `observed_at` for a passive reading, else
-/// `measured_at` for a read made in this cycle. `None` for a result carried
-/// from an earlier cycle and for a still-running, unknown or failed probe.
-pub fn read_at(p: &Probed, measured_at: i64) -> Option<i64> {
-    if p.carried || p.still_running || p.unknown || p.reading == Reading::Failed {
-        return None;
-    }
-    Some(p.observed_at.unwrap_or(measured_at))
-}
-
-/// The live reading time the gate compares targets with: the live probe's
-/// reading time ([`read_at`]), but never later than `measured_at`, when the
-/// cycle started measuring. `None` when the live probe has no reading time.
-///
-/// The cap is for the issue #2211 live re-read. It runs after the
-/// measurement, so it is dated after `measured_at`, while a target read
-/// directly in the same measurement is dated `measured_at`. Without the cap
-/// every such target would be "older than the live reading" whenever the
-/// measurement crossed a second boundary: one more usage read per target,
-/// and a false `no-capacity` ALERT when that read failed. A target passive
-/// reading taken before the measurement is still older than the live
-/// reading, as it is next to a direct live read.
-pub fn live_time(live: &Probed, measured_at: i64) -> Option<i64> {
-    read_at(live, measured_at).map(|at| at.min(measured_at))
-}
-
-/// Whether a reading taken at `read_at` is stale `now`: no reading time,
-/// more than [`MAX_READING_AGE_SECS`] old, strictly older than the live
-/// reading (`None` when the live probe failed), or, for a damped login, not
-/// strictly later than `damped_at`.
-pub fn stale(
-    read_at: Option<i64>,
-    live_read_at: Option<i64>,
-    damped_at: Option<i64>,
-    now: i64,
-) -> bool {
-    let Some(at) = read_at else {
-        return true;
-    };
-    now.saturating_sub(at) > MAX_READING_AGE_SECS
-        || live_read_at.is_some_and(|live| at < live)
-        || damped_at.is_some_and(|d| at <= d)
-}
-
-/// The target of a swap chosen by reading; `None` for `overflow-in`, whose
-/// target is chosen by tier, and for a stay or an ALERT.
-pub fn gated_target(d: &Decision) -> Option<&ProfileName> {
-    match d {
-        Decision::Swap { to, reason } => match reason {
-            Reason::Threshold
-            | Reason::Upgrade
-            | Reason::PlanRoom
-            | Reason::FailedProbe
-            | Reason::OverflowOut
-            | Reason::Projected => Some(to),
-            Reason::OverflowIn => None,
-        },
-        Decision::Stay | Decision::Alert => None,
-    }
 }
 
 /// Confirms the chosen target once, including a fresh passive target, using
@@ -187,6 +139,7 @@ pub(super) fn settle_timed(
     mut decide: impl FnMut(Probed, Probes, &Extra, i64) -> Result<Measurement, ProfileError>,
 ) -> Result<Measurement, ProfileError> {
     m = reread::passed(ctx, m, mode, budget, &mut spent, &mut decide)?; // Issue #3558.
+    m = credit::read(ctx, m, mode, budget, &mut spent, &mut decide)?; // Issue #3728.
     if gated_target(&m.decision).is_none() {
         return Ok(m);
     }
@@ -235,15 +188,19 @@ pub(super) fn settle_timed(
         let at = reread::taken_at(&probes[i].1, m.measured_at, sub);
         let weeks = reread::unread_weeks(ctx, &m, &to, &probes[i].1, at, t, sub);
         let recent = reread::recent(at, left_or_damped, t);
+        // Issue #3728: a test call accepted this cycle on a target whose last
+        // good reading followed its windows' resets stands in for a due swap.
+        let post = post::post_reset(ctx, &to, t).is_some();
+        let due = reread::due(&m) || (post && extra.tested.get(&to) == Some(&true));
         if (attempts > 0 || mode == Reread::Never || ctx.reread.is_none())
-            && (!reread::due(&m) || !recent || !weeks.allow_unread() || done.contains(&to))
+            && (!due || !recent || !weeks.allow_unread() || done.contains(&to))
         {
             reread::stay_unconfirmed(ctx, &mut m);
             break;
         }
         let known = extra.unconfirmed.get(&to).copied();
         if let Some(why) = known
-            && reread::due(&m)
+            && due
             && weeks.allow_unread()
         {
             unconfirmed = Some((to, why));
@@ -271,12 +228,17 @@ pub(super) fn settle_timed(
                 failed_now,
                 attempts,
                 can_read: !remaining.is_zero(),
-                swap_due: reread::due(&m),
+                swap_due: due,
                 model_full: weeks.full,
                 model_known: weeks.known,
                 label: known_label.or_else(|| extra.labels.get(&to).copied()),
                 recent,
                 above_live: weeks.above_live,
+            };
+            let facts = if failed_now {
+                post::with_call(ctx, &to, facts, post, &mut extra.tested, remaining)
+            } else {
+                facts
             };
             let step = if attempts > 0 && !failed_now {
                 confirmation_spent(&facts)
@@ -345,6 +307,9 @@ pub(super) fn settle_timed(
                         let why = match (older, label) {
                             (Some(n), _) => Why::Older(n),
                             (None, Some(l)) => {
+                                let left = budget.saturating_sub(spent());
+                                let tested = &mut extra.tested;
+                                let facts = post::with_call(ctx, &to, facts, post, tested, left);
                                 let step = reread::after_unknown(ctx, &m, &to, &p, at, l, facts);
                                 if let Step::AcceptUnconfirmed(label) = step {
                                     let why = Unconfirmed::Unknown { label, age };
@@ -385,6 +350,17 @@ pub(super) fn settle_timed(
             lines.push(reject(&to, &Why::Unfit(unfit), week_max));
         }
         m = again;
+        // Issue #3728, point 12: a decision made again that moves onto a
+        // credit login on a carried reading reads that login first.
+        while let Some(c) = credit::carried(&m) {
+            let left = budget.saturating_sub(spent());
+            let state = (&mut probes, &mut extra, &mut lines);
+            if !credit::read_into(ctx, &m, &c, state, (mode, left)) {
+                m.decision = Decision::Stay;
+                break;
+            }
+            m = decide(live.clone(), probes.clone(), &extra, m.measured_at)?;
+        }
     }
     // D10: a cycle left with nothing because every qualifying login's
     // reading was unknown or superseded is a stay with that note, not the

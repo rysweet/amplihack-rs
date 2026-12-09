@@ -10,10 +10,10 @@
 //!   Option<String>, Option<Evidence>)`. Acts only on `(Reading::Failed, Swap { reason:
 //!   Threshold, .. })`:
 //!   1. `k < 3`: `Stay`, note `stay: live probe failed (k/3)`;
-//!   2. `decide::held(s.hold, swapped_at, now)` and no high-use evidence: `Stay`, note
-//!      `stay: live probe failed; held after last swap (Ns left)`, with
-//!      `N = hold - (now - swapped_at)`, or `hold` for a future `swapped_at`;
-//!   3. otherwise `Swap { to, reason: Reason::FailedProbe }`, no note.
+//!   2. otherwise `Swap { to, reason: Reason::FailedProbe }`, no note, with
+//!      the readings' high-use evidence when `decide::held(s.hold,
+//!      swapped_at, now)`. Issue #3728, point 13: the post-swap hold never
+//!      keeps a live login whose probe has failed three times in a row.
 //!
 //!   Every other input comes back unchanged with no note.
 //! - `decide::held(hold: u64, swapped_at: Option<i64>, now: i64) -> bool` is
@@ -173,73 +173,44 @@ fn the_third_failure_swaps_with_the_failed_probe_reason() {
     }
 }
 
+/// Issue #3728, point 13: inside the hold, at any time left in it or for a
+/// future swap time, the third failure swaps. The hold only decides whether
+/// the readings' high-use evidence is looked up for the swap line.
 #[test]
-fn a_recent_swap_holds_a_failed_probe_swap() {
-    let (d, note, _) = damp(
-        threshold_swap(),
-        &Reading::Failed,
-        3,
-        Some(NOW - 1800),
-        NOW,
-        &settings(),
-        |_| None,
-    );
-    assert_eq!(d, Decision::Stay);
-    assert_eq!(
-        note.as_deref(),
-        Some("stay: live probe failed; held after last swap (1800s left)")
-    );
+fn a_recent_swap_does_not_hold_a_failed_probe_swap() {
+    for swapped_at in [NOW - 1800, NOW - 3599, NOW + 10_000] {
+        let mut asked = Vec::new();
+        let (d, note, _) = damp(
+            threshold_swap(),
+            &Reading::Failed,
+            3,
+            Some(swapped_at),
+            NOW,
+            &settings(),
+            |t| {
+                asked.push(t);
+                None
+            },
+        );
+        assert_eq!(d, swap("spare", Reason::FailedProbe), "{swapped_at}");
+        assert_eq!(note, None, "no held stay: {swapped_at}");
+        assert_eq!(asked, [swapped_at], "evidence is looked up inside the hold");
+    }
 }
 
 #[test]
-fn one_second_left_still_holds() {
-    let (d, note, _) = damp(
-        threshold_swap(),
-        &Reading::Failed,
-        3,
-        Some(NOW - 3599),
-        NOW,
-        &settings(),
-        |_| None,
-    );
-    assert_eq!(d, Decision::Stay);
-    assert_eq!(
-        note.as_deref(),
-        Some("stay: live probe failed; held after last swap (1s left)")
-    );
-}
-
-#[test]
-fn no_time_left_swaps() {
-    let (d, note, _) = damp(
+fn no_time_left_swaps_without_looking_up_evidence() {
+    let (d, note, evidence) = damp(
         threshold_swap(),
         &Reading::Failed,
         3,
         Some(NOW - 3600),
         NOW,
         &settings(),
-        |_| None,
+        |_| panic!("no evidence is looked up outside the hold"),
     );
     assert_eq!(d, swap("spare", Reason::FailedProbe));
-    assert_eq!(note, None);
-}
-
-#[test]
-fn a_future_swap_time_holds_for_the_whole_hold() {
-    let (d, note, _) = damp(
-        threshold_swap(),
-        &Reading::Failed,
-        3,
-        Some(NOW + 10_000),
-        NOW,
-        &settings(),
-        |_| None,
-    );
-    assert_eq!(d, Decision::Stay);
-    assert_eq!(
-        note.as_deref(),
-        Some("stay: live probe failed; held after last swap (3600s left)")
-    );
+    assert_eq!((note, evidence), (None, None));
 }
 
 #[test]
@@ -321,10 +292,6 @@ fn failed_probe_log_lines() {
     assert_eq!(
         msg::stay_failed_probe(2, 3),
         "stay: live probe failed (2/3)"
-    );
-    assert_eq!(
-        msg::stay_held_failed(1800),
-        "stay: live probe failed; held after last swap (1800s left)"
     );
     assert_eq!(
         msg::swap(
@@ -411,13 +378,11 @@ fn damping_breaks_the_swap_loop() {
     assert_eq!(decisions[0], Decision::Stay, "cycle 1");
     assert_eq!(decisions[1], Decision::Stay, "cycle 2");
     assert_eq!(decisions[2], swap("spare", Reason::FailedProbe), "cycle 3");
-    assert!(sim.swaps.len() <= 2, "swaps at {:?}", sim.swaps);
+    // Issue #3728, point 13: the hold does not keep a login whose probe
+    // keeps failing, so the count alone spaces the swaps: one in three.
+    assert_eq!(sim.swaps.len(), 3, "cycles 3, 6 and 9: {:?}", sim.swaps);
     for pair in sim.swaps.windows(2) {
-        assert!(
-            pair[1] - pair[0] >= i64::try_from(s.hold).unwrap(),
-            "two swaps inside one hold window: {:?}",
-            sim.swaps
-        );
+        assert!(pair[1] - pair[0] >= 3 * INTERVAL, "{:?}", sim.swaps);
     }
     assert_eq!(
         &sim.notes[..5],
@@ -426,7 +391,7 @@ fn damping_breaks_the_swap_loop() {
             "stay: live probe failed (2/3)",
             "stay: live probe failed (1/3)",
             "stay: live probe failed (2/3)",
-            "stay: live probe failed; held after last swap (1800s left)",
+            "stay: live probe failed (1/3)",
         ],
         "matches the example in docs/howto/claude-profile-rotation.md"
     );

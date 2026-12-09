@@ -1,22 +1,26 @@
-//! Issue #3663: why a swap went ahead that the post-swap hold of a failed
-//! live probe would otherwise have stopped. A step that meets its session
-//! or week limit on the live plan login writes a block
-//! (`step_block::note_limit_block`). That block counts as no room (E11), so
-//! the failed-probe damping does not apply and the swap goes ahead on the
-//! normal target rules. This module names that cause, so the swap line says
-//! that a step's limit moved the rotator and not a reading.
+//! What ended the post-swap hold for a swap made inside it on a failed live
+//! probe, for the swap line.
 //!
-//! A swap that also carries high-use evidence from a reading records no
-//! cause: the reading would have ended the hold on its own, so the line
-//! must not say that no reading moved the rotator.
+//! Issue #3728, point 13: the hold stops swaps between logins that can both
+//! run. It never keeps a live login whose probe has failed
+//! `FAILED_PROBE_LIMIT` times in a row, or whose session or week limit a
+//! step has recorded: the failure or the record is the event that ends it,
+//! and no timer is added or shortened. A failed-probe swap inside the hold
+//! records [`HoldEnd::ProbeFailed`], and its line names the failed probe.
 //!
-//! Only a standing block whose `kind` is `session_limit` or `week_limit`
-//! is such a cause. A model limit writes no block. A spend or credit block,
-//! a block with no kind and a block on a login that is not live record no
-//! cause; their behaviour is unchanged.
+//! Issue #3663: a step that meets its session or week limit on the live plan
+//! login writes a block (`step_block::note_limit_block`). That block counts
+//! as no room (E11), so the move off the login is a threshold move on the
+//! normal target rules, and its line says that a step's limit moved the
+//! rotator and not a reading ([`HoldEnd::StepLimit`]). A swap that also
+//! carries high-use evidence from a reading records no step cause: the
+//! reading would have moved the rotator on its own. Only a standing block
+//! whose `kind` is `session_limit` or `week_limit` is such a cause. A model
+//! limit writes no block. A spend or credit block, a block with no kind and
+//! a block on a login that is not live record no step cause.
 
 use super::super::decide::target_msg::utc_minute;
-use super::super::decide::{Decision, Reading};
+use super::super::decide::{Decision, Reading, Reason};
 use super::super::ledger::RotateLedger;
 use super::super::settings::Settings;
 use super::super::spend_blocks::{SESSION_LIMIT, WEEK_LIMIT, kind_label};
@@ -29,6 +33,9 @@ pub enum HoldEnd {
     /// A step's block on the live login: its `kind` token
     /// (`session_limit` or `week_limit`) and when it ends.
     StepLimit { kind: &'static str, until: i64 },
+    /// Issue #3728, point 13: the live probe failed this many times in a
+    /// row, and the swap is the failed-probe swap.
+    ProbeFailed { count: u32 },
 }
 
 /// The cycle's facts the cause is judged on.
@@ -48,26 +55,33 @@ pub struct Facts<'a> {
     pub evidence: bool,
 }
 
-/// The cause when `decision` is a swap that the hold would have turned into
-/// a stay on the raw live probe, and the live login has a standing step
-/// block of a session or week limit, and no reading's high-use evidence
-/// stands behind the swap. `None` otherwise.
-pub fn by_step(f: &Facts, decision: &Decision, s: &Settings) -> Option<HoldEnd> {
-    let would_hold =
-        *f.probe == Reading::Failed && hold_stops(f.failed, f.swapped_at, f.now, s) && !f.evidence;
-    if !would_hold || !matches!(decision, Decision::Swap { .. }) {
+/// The cause when `decision` is a swap inside the hold on a failed live
+/// probe ([`hold_stops`]): a step's standing session or week block on the
+/// live login when no reading's high-use evidence stands behind the swap,
+/// else the failed probe itself for the failed-probe swap. `None` otherwise.
+pub fn cause(f: &Facts, decision: &Decision, s: &Settings) -> Option<HoldEnd> {
+    let in_hold = *f.probe == Reading::Failed && hold_stops(f.failed, f.swapped_at, f.now, s);
+    let Decision::Swap { reason, .. } = decision else {
+        return None;
+    };
+    if !in_hold {
         return None;
     }
-    let b = f.ledger?.overflow_blocked.get(f.live?.as_str())?;
-    let kind = match b.kind.as_deref() {
-        Some(SESSION_LIMIT) => SESSION_LIMIT,
-        Some(WEEK_LIMIT) => WEEK_LIMIT,
-        _ => return None,
+    let step = || {
+        let b = f.ledger?.overflow_blocked.get(f.live?.as_str())?;
+        let kind = match b.kind.as_deref() {
+            Some(SESSION_LIMIT) => SESSION_LIMIT,
+            Some(WEEK_LIMIT) => WEEK_LIMIT,
+            _ => return None,
+        };
+        (f.now < b.until).then_some(HoldEnd::StepLimit {
+            kind,
+            until: b.until,
+        })
     };
-    (f.now < b.until).then_some(HoldEnd::StepLimit {
-        kind,
-        until: b.until,
-    })
+    let probe =
+        (*reason == Reason::FailedProbe).then_some(HoldEnd::ProbeFailed { count: f.failed });
+    (!f.evidence).then(step).flatten().or(probe)
 }
 
 /// The swap line's suffix for `end` on the login moved off, `from`; empty
@@ -79,6 +93,9 @@ pub fn suffix(end: Option<&HoldEnd>, from: &ProfileName) -> String {
             kind_label(kind),
             utc_minute(*until)
         ),
+        Some(HoldEnd::ProbeFailed { count }) => {
+            format!("; hold ended: live probe of {from} failed {count} times in a row")
+        }
         None => String::new(),
     }
 }

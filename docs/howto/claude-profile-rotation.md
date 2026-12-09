@@ -1040,14 +1040,17 @@ never stops the failed-probe swap after three failures.
 If the probe of the live login fails, the rotator cannot tell whether the
 account is near its limit. A failure that follows whichever login is live
 would otherwise make it swap on every cycle. So a failed live probe leads to
-a swap only when:
+a swap only on the **third failure in a row**. Until then the rotator stays
+and logs why.
 
-- it is the **third failure in a row**, and
-- at least `--hold` seconds have passed since the last swap.
-
-Until then the rotator stays and logs why. In this example the new live
-login fails too. The count starts again after the swap, and the third failure
-comes inside the hold:
+The post-swap hold (`--hold`) does not keep a live login whose probe has
+failed three times in a row: the hold is for logins that can both run, and
+the failures are the event that ends it. No timer is added or shortened.
+A swap made inside the hold ends its line with
+`; hold ended: live probe of <login> failed <n> times in a row`
+([#3728](https://github.com/rysweet/amplihack-rs/issues/3728)). In this
+example the new live login fails too. The count starts again after the swap,
+and the third failure comes inside the hold:
 
 ```
 2026-10-20T09:00:05Z cycle live=work work:failed personal:s=20%,w=35% spare:s=0%,w=12%
@@ -1056,14 +1059,14 @@ comes inside the hold:
 2026-10-20T09:20:05Z swap work->spare live failed target s=0% w=12% reason=failed-probe
 2026-10-20T09:30:05Z stay: live probe failed (1/3)
 2026-10-20T09:40:05Z stay: live probe failed (2/3)
-2026-10-20T09:50:05Z stay: live probe failed; held after last swap (1800s left)
+2026-10-20T09:50:05Z swap spare->personal live failed target s=20% w=35% reason=failed-probe; hold ended: live probe of spare failed 3 times in a row
 ```
 
 The count is kept by the running `watch` process. It goes back to zero when
 the live login is measured, after any swap, and when the rotator restarts.
 The one-shot `amplihack profile rotate` counts every failure as the first, so
-it never swaps because of a failed probe alone. Even with `--hold 0`, the
-rotator swaps for this reason at most once every three cycles.
+it never swaps because of a failed probe alone. The rotator swaps for this
+reason at most once every three cycles.
 
 A failed probe of a *candidate* only stops that candidate being chosen, as
 before. When every account is at or above a threshold, the rotator writes
@@ -1264,7 +1267,15 @@ when a new limit is recorded in the ledger, a recorded reset falls due or
 leaves the recorded limits as they were does not start one. A cycle after a
 limit record or a reset reads the live login, takes the other logins' figures
 from their last reading while it can still stand, and reads the login it
-chooses before it swaps; a cycle after `--interval` reads every login. See
+chooses before it swaps. A cycle after `--interval` reads the live login,
+then the other logins one at a time, those with the most room on their last
+reading first, and stops reading once it has a login with room. A login
+whose last reading shows its session at or above `--session-at`, or its week
+spent, is not read until the reset that reading states. When the first login
+read has room, a cycle makes two reads however many logins there are. When
+none has room, for example in a rotator that has just started, a cycle can
+still read every login its last readings do not rule out, unless a read
+answers HTTP 429: the cycle then reads no further. See
 [Rotate wake](../reference/profile-command.md#rotate-wake).
 
 Each cycle stores the readings it took, and later cycles use a stored

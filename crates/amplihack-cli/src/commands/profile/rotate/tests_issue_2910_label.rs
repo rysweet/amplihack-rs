@@ -43,6 +43,7 @@ fn probe(state: UsageState, error: Option<ErrorReason>, direct: Option<&'static 
         source: None,
         direct_failure: direct,
         retry_until_ms: None,
+        retry_held: false,
         spend: Spend::Unknown,
         extra_shape: None,
         model_login: None,
@@ -59,7 +60,10 @@ fn fell_back(why: &'static str) -> Probe {
     probe(UsageState::Error, Some(ErrorReason::NoClaude), Some(why))
 }
 
-use ProbeLabel::{Http429, IdentityUnavailable, ProbeError, StillRunning, Timeout, Transport};
+use ProbeLabel::{
+    Http429, IdentityUnavailable, NotReadDeadline, NotReadRefused, NotReadStop, ProbeError,
+    RetryHeld, StillRunning, Timeout, Transport,
+};
 
 /// One row for every `Reason`: the label, or `None` for a reason that is not
 /// a transient failure of the probe itself.
@@ -327,5 +331,32 @@ fn a_fallback_timeout_preserves_a_rate_limit_label() {
     for why in [reason::EXPIRED, reason::HTTP_401, reason::NO_TOKEN] {
         let p = probe(UsageState::Timeout, None, Some(why));
         assert_eq!(label_of(&p), None, "after {why}");
+    }
+}
+
+/// Issue #3728: an HTTP 429 the reader gave under the login's own saved
+/// retry deadline, with no request sent, has its own label, so a watch
+/// cycle's walk does not take it as the endpoint refusing reads. A 429 the
+/// server sent keeps `HTTP 429`, and the `profile usage` label is `HTTP 429`
+/// for both.
+#[test]
+fn a_read_declined_under_its_own_saved_retry_deadline_has_its_own_label() {
+    let mut sent = direct_error(reason::HTTP_429);
+    sent.retry_until_ms = Some(1);
+    let mut held = sent.clone();
+    held.retry_held = true;
+    assert_eq!(label_of(&sent), Some(Http429));
+    assert_eq!(label_of(&held), Some(RetryHeld));
+    for p in [&sent, &held] {
+        let shown = label_for(p.report.state, p.error, p.direct_failure);
+        assert_eq!(shown, Some(Http429));
+    }
+    // A held flag on any other failure changes nothing.
+    let mut transport = direct_error(reason::TRANSPORT);
+    transport.retry_held = true;
+    assert_eq!(label_of(&transport), Some(Transport));
+    for l in [RetryHeld, NotReadRefused, NotReadDeadline, NotReadStop] {
+        let t = l.as_str();
+        assert!(t.is_ascii() && !t.contains('\n'), "{t:?}");
     }
 }

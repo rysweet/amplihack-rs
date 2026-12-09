@@ -206,10 +206,10 @@ pub mod msg {
     use crate::commands::profile::name::ProfileName;
 
     pub(in super::super) use super::shown::{pct, usage};
-    /// Issue #3495: the line naming the process that holds a profile.
-    pub use super::unreadable_msg::counted_line;
     /// Issue #2820: the `unreadable process` lines.
     pub use super::unreadable_msg::lines as unreadable_lines;
+    /// Issue #3495: the line naming the process that holds a profile.
+    pub use super::unreadable_msg::{counted_line, held_by};
 
     pub fn swap(
         from: &ProfileName,
@@ -267,11 +267,6 @@ pub mod msg {
     /// The live probe failed for the `k`th cycle in a row; no swap yet.
     pub fn stay_failed_probe(k: u32, limit: u32) -> String {
         format!("stay: live probe failed ({k}/{limit})")
-    }
-
-    /// Failed live probes would swap, but the last swap is `secs` too recent.
-    pub fn stay_held_failed(secs: u64) -> String {
-        format!("stay: live probe failed; held after last swap ({secs}s left)")
     }
 
     /// Failed live probes would swap, but a `$HOME` key applies to whichever

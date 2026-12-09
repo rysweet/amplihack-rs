@@ -420,7 +420,8 @@ fn rotate_autostart_and_failed_probe_damping_are_documented() {
         "reason=failed-probe",
         "live probe failed",
         "stay: live probe failed (<k>/3)",
-        "stay: live probe failed; held after last swap (<N>s left)",
+        // Issue #3728, point 13: a failed live probe ends the hold.
+        "; hold ended: live probe of <from> failed <k> times in a row",
     ] {
         assert!(REFERENCE.contains(s), "reference is missing `{s}`");
     }
@@ -430,10 +431,14 @@ fn rotate_autostart_and_failed_probe_damping_are_documented() {
         "autostart: on (default)",
         "stay: live probe failed (1/3)",
         "reason=failed-probe",
-        "stay: live probe failed; held after last swap (",
+        "; hold ended: live probe of spare failed 3 times in a row",
     ] {
         assert!(ROTATE_HOWTO.contains(s), "rotate how-to is missing `{s}`");
     }
+    assert!(
+        !ROTATE_HOWTO.contains("stay: live probe failed; held after last swap ("),
+        "issue #3728: the how-to no longer shows a failed live probe held"
+    );
     assert!(
         !ROTATE_HOWTO.contains("does not start again after a reboot"),
         "the reboot caveat is replaced by the autostart section"

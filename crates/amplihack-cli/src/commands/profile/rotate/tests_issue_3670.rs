@@ -56,7 +56,7 @@ fn confirm(_: &Ctx, target: &ProfileName, _: Duration) -> (Probed, Option<ProbeL
     })
 }
 
-fn call(_: &Ctx, target: &ProfileName, live: bool) -> CallAnswer {
+fn call(_: &Ctx, target: &ProfileName, live: bool, _: Duration) -> CallAnswer {
     assert!(!live);
     SCENARIO.with(|s| s.borrow_mut().calls.push(target.to_string()));
     CallAnswer::Accepted

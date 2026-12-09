@@ -1,5 +1,7 @@
 //! Issue #3663: a step's session or week limit block on the live login ends
-//! the post-swap hold of a failed live probe. Wired from `prelude.rs`.
+//! the post-swap hold of a failed live probe. Issue #3728, point 13: the
+//! failed live probe ends the hold itself, and the swap line names it.
+//! Wired from `prelude.rs`.
 //!
 //! The fixture is `tests_issue_2910_fixture`: the real swap, ledger and log
 //! under a temporary HOME and profile root, a stubbed probe and a synthetic
@@ -13,10 +15,9 @@ use crate::commands::profile::rotate::cycle::{CycleOutcome, Mode};
 use crate::commands::profile::rotate::damp::FAILED_PROBE_LIMIT;
 use crate::commands::profile::rotate::damp::hold_end::{HoldEnd, suffix};
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
-    BOTH, Fleet, clock, fleet, name, run_traced, run_tuned, unread,
+    BOTH, Fleet, clock, fleet, name, run_traced, run_tuned, set_clock, unread,
 };
 use crate::commands::profile::rotate::ledger::LastCycle;
-use crate::commands::profile::rotate::log::msg;
 use crate::commands::profile::rotate::measure::ProbeLabel;
 use crate::commands::profile::rotate::settings::Settings;
 use crate::commands::profile::rotate::spend_blocks::{SESSION_LIMIT, WEEK_LIMIT};
@@ -85,16 +86,21 @@ fn held_cycle(f: &Fleet, s: Settings) -> (CycleOutcome, Vec<HoldEnd>) {
     )
 }
 
-/// A held stay on an unread live login: no swap, the live login kept, no
-/// hold end recorded, and the held stay's note in the log (no silent stay).
-fn assert_held(label: &str, f: &Fleet, s: &Settings, (out, ends): (CycleOutcome, Vec<HoldEnd>)) {
+/// Issue #3728, point 13: the failed live probe ends the hold. The cycle
+/// moves to `aa`, records the failed probe as what ended the hold, names it
+/// on the swap line, and writes no held stay.
+fn assert_probe_ended(label: &str, f: &Fleet, (out, ends): (CycleOutcome, Vec<HoldEnd>)) {
+    assert_swapped(label, f, out);
+    let want = HoldEnd::ProbeFailed {
+        count: FAILED_PROBE_LIMIT,
+    };
+    assert_eq!(ends, vec![want], "{label}: the recorded cause");
     let log = f.log();
-    assert_eq!(out, CycleOutcome::StayedUnread, "{label}: {log}");
-    assert!(f.live_is("work"), "{label}: {log}");
-    assert!(ends.is_empty(), "{label}: {ends:?}");
-    let left = s.hold - u64::try_from(SINCE_SWAP).unwrap();
-    let note = msg::stay_held_failed(left);
-    assert!(log.contains(&note), "{label}: the held stay's note: {log}");
+    assert!(
+        log.contains(&suffix(Some(&want), &name("work"))),
+        "{label}: {log}"
+    );
+    assert!(!log.contains("held after last swap"), "{label}: {log}");
 }
 
 fn assert_swapped(label: &str, f: &Fleet, out: CycleOutcome) {
@@ -116,13 +122,93 @@ fn assert_ended(label: &str, f: &Fleet, got: (CycleOutcome, Vec<HoldEnd>), want:
     );
 }
 
-/// The baseline: with no block, the hold keeps the live login.
+/// The baseline, issue #3728 point 13: with no block, the failed live
+/// probe ends the hold.
 #[test]
-fn without_a_block_the_hold_keeps_the_live_login() {
+fn without_a_block_the_failed_live_probe_ends_the_hold() {
     for (label, s) in BOTH {
         let f = fleet(&["aa"], &[]);
-        let s = s();
-        assert_held(label, &f, &s, held_cycle(&f, s));
+        assert_probe_ended(label, &f, held_cycle(&f, s()));
+    }
+}
+
+/// Issue #3728, point 13, in the reading the maintainer accepted on the
+/// issue: a swap, then the live probe fails inside the hold. "The next
+/// cycle may move" means the failure that ends the existing count
+/// (`FAILED_PROBE_LIMIT`, which predates the issue) moves the rotator, as
+/// outside the hold. The first two failures stay, since one refused read
+/// says nothing of the live login's room; the third moves at once, its swap
+/// line naming the failed probe. No cycle writes a held stay. A recorded
+/// limit on the live login moves it at the next cycle with no count, inside
+/// the hold or not (`tests_step_block`, the swap off a blocked login is not
+/// held; `tests_issue_2820_cycle`, AC5 (ii)).
+#[test]
+fn a_swap_then_a_failed_live_probe_inside_the_hold_moves_and_names_it() {
+    for (label, s) in BOTH {
+        let f = fleet(&["aa", "bb"], &[]);
+        let t0 = clock();
+        let table = [("aa", rd(10.0, 20.0, None)), ("bb", rd(30.0, 40.0, None))];
+        let out = run_tuned(
+            &f,
+            s(),
+            rd(99.0, 40.0, None),
+            &table,
+            &[],
+            Mode::Watch,
+            &|_| {},
+        );
+        assert_eq!(out, CycleOutcome::Swapped, "{label}: {}", f.log());
+        assert!(f.live_is("aa"), "{label}: {}", f.log());
+        let table = [("work", rd(99.0, 40.0, None)), ("bb", rd(30.0, 40.0, None))];
+        let mut got = Vec::new();
+        for k in 1..=FAILED_PROBE_LIMIT {
+            set_clock(t0 + 60 * i64::from(k));
+            let before = k - 1;
+            let tune = move |ctx: &mut crate::commands::profile::rotate::cycle::Ctx| {
+                ctx.failed_live = before;
+            };
+            got.push(run_traced(
+                &f,
+                s(),
+                unread(),
+                &table,
+                &[],
+                Mode::Watch,
+                &tune,
+            ));
+        }
+        set_clock(t0);
+        let log = f.log();
+        for (k, (out, ends)) in got.iter().take(2).enumerate() {
+            assert_eq!(
+                *out,
+                CycleOutcome::StayedUnread,
+                "{label} k={}: {log}",
+                k + 1
+            );
+            assert!(ends.is_empty(), "{label}: {ends:?}");
+        }
+        let (out, ends) = got.pop().expect("the third cycle");
+        assert_eq!(out, CycleOutcome::Swapped, "{label}: {log}");
+        assert!(f.live_is("bb"), "{label}: {log}");
+        let want = HoldEnd::ProbeFailed {
+            count: FAILED_PROBE_LIMIT,
+        };
+        assert_eq!(ends, vec![want], "{label}");
+        let swap = log.lines().filter(|l| l.contains(" swap aa->bb "));
+        let swap: Vec<&str> = swap.collect();
+        assert_eq!(swap.len(), 1, "{label}: {log}");
+        assert!(
+            swap[0].contains("reason=failed-probe"),
+            "{label}: {}",
+            swap[0]
+        );
+        assert!(
+            swap[0].ends_with(&suffix(Some(&want), &name("aa"))),
+            "{label}: {}",
+            swap[0]
+        );
+        assert!(!log.contains("held after last swap"), "{label}: {log}");
     }
 }
 
@@ -148,27 +234,27 @@ fn a_step_week_block_on_the_live_login_ends_the_hold() {
     }
 }
 
-/// (b) A limit on one model writes no block, so the hold stands.
+/// (b) A limit on one model writes no block, so no step cause: the failed
+/// probe ends the hold (issue #3728, point 13).
 #[test]
-fn a_model_limit_on_the_live_login_leaves_the_hold() {
+fn a_model_limit_on_the_live_login_leaves_the_failed_probe_as_the_cause() {
     for (label, s) in BOTH {
         let f = fleet(&["aa"], &[]);
         as_step(&f, || {
             note_model_limit(&f.e.root, &name("work"), clock(), None, LimitModel::Fable);
         });
-        let s = s();
-        assert_held(label, &f, &s, held_cycle(&f, s));
+        assert_probe_ended(label, &f, held_cycle(&f, s()));
     }
 }
 
-/// (c) A step's block on a login that is not live leaves the hold.
+/// (c) A step's block on a login that is not live is no step cause: the
+/// failed probe ends the hold (issue #3728, point 13).
 #[test]
-fn a_step_block_on_a_login_that_is_not_live_leaves_the_hold() {
+fn a_step_block_on_a_login_that_is_not_live_leaves_the_failed_probe_as_the_cause() {
     for (label, s) in BOTH {
         let f = fleet(&["aa", "bb"], &[]);
         step_block(&f, "bb", LimitKind::Session);
-        let s = s();
-        assert_held(label, &f, &s, held_cycle(&f, s));
+        assert_probe_ended(label, &f, held_cycle(&f, s()));
     }
 }
 

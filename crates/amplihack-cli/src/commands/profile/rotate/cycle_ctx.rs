@@ -95,6 +95,10 @@ pub struct Ctx {
     /// reset, so it reads the live login and takes the other logins' figures
     /// from `stored` where it can (`event_read`). Only the watch loop sets it.
     pub(in crate::commands::profile::rotate) event: bool,
+    /// Issue #3728: a watch cycle, which reads the live login and the
+    /// candidates in order only until one is confirmed (`walk_read`). Set
+    /// by `run_cycle` for each run; the one-shot `rotate` reads every login.
+    pub(in crate::commands::profile::rotate) watch: bool,
     /// Issue #2909: the last reading this process took of each login.
     pub(in crate::commands::profile::rotate) stored: super::event_read::Stored,
     /// The clock of the decision; tests set a synthetic one.
@@ -143,6 +147,7 @@ impl Ctx {
             live_series: live::Series::default(),
             live_outlook: None,
             event: false,
+            watch: false,
             stored: super::event_read::Stored::default(),
             now: crate::commands::profile::auto_switch::kit::now,
             call_check: None,

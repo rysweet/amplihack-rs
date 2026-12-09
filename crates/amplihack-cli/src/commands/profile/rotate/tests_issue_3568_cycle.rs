@@ -135,13 +135,13 @@ fn reread(_: &Ctx, who: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel
     (p.expect("a target the decision read"), None)
 }
 
-fn accepted(_: &Ctx, who: &ProfileName, live: bool) -> CallAnswer {
+fn accepted(_: &Ctx, who: &ProfileName, live: bool, _: Duration) -> CallAnswer {
     CALLS.fetch_add(1, Ordering::SeqCst);
     CHECKED.lock().unwrap().push((who.clone(), live));
     CallAnswer::Accepted
 }
 
-fn declined(_: &Ctx, who: &ProfileName, live: bool) -> CallAnswer {
+fn declined(_: &Ctx, who: &ProfileName, live: bool, _: Duration) -> CallAnswer {
     CALLS.fetch_add(1, Ordering::SeqCst);
     CHECKED.lock().unwrap().push((who.clone(), live));
     CallAnswer::Declined

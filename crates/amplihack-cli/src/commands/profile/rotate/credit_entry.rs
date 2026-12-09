@@ -37,6 +37,7 @@ use super::super::cycle::Ctx;
 use super::super::decide::Decision;
 use super::super::fresh::{self, Reread};
 use super::super::log::Sink;
+use super::super::measure::timeout_quiet;
 use super::super::observe::{Measurement, Snap, decide_with};
 use super::super::step_block::handoff;
 use crate::commands::profile::ProfileError;
@@ -71,7 +72,7 @@ pub(in crate::commands::profile::rotate) fn check(
         return Ok(m);
     };
     while let Some(to) = unchecked(snap, &m).cloned() {
-        let answer = call(ctx, &to, false);
+        let answer = call(ctx, &to, false, timeout_quiet());
         let t = (ctx.now)();
         if answer == CallAnswer::Accepted {
             m.seen.extra.accepted.insert(to, t);

@@ -251,10 +251,10 @@ fn the_overflow_lines_name_each_login_counted_as_not_measured() {
         ProfileName::parse("odd").unwrap(),
     );
     let to = ProfileName::parse("credit").unwrap();
-    let unknown = [busy.clone(), odd.clone()];
+    let unknown = [busy.clone().into(), odd.clone().into()];
     let lines = [
         msg::onto_overflow_near(&to, (None, &[], &unknown)),
-        msg::stay_on_overflow_near(&to, (None, &[], &unknown)),
+        msg::stay_on_credit(&to, false, (None, &[], &unknown)),
         msg::per_token_reason(&to, 1, None, &[&busy, &odd], msg::CheckNote::Credit),
     ];
     for line in lines {

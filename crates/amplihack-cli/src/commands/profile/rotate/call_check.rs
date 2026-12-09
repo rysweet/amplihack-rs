@@ -43,21 +43,25 @@ use super::{OverflowBlock, SPEND_LIMIT, active_blocks};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_cmd::{self, CallAnswer, CallFault};
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 /// The accepted-call check: what one call on the login showed (issue
 /// #3627: accepted, a spend limit, or declined).
-/// `live` says the login is the one in `~/.claude`.
+/// `live` says the login is the one in `~/.claude`, and the call runs for
+/// `timeout` at most: the probe timeout ([`timeout_quiet`]), or less when
+/// the caller has less time left (issue #3728, `fresh::post::test_call`).
 pub(in crate::commands::profile::rotate) type CallCheckFn =
-    fn(&Ctx, &ProfileName, bool) -> CallAnswer;
+    fn(&Ctx, &ProfileName, bool, Duration) -> CallAnswer;
 
 /// The production check: one short `claude -p` call under `name`'s login,
-/// within the probe deadline.
+/// ended at `timeout`.
 pub(in crate::commands::profile::rotate) fn check(
     ctx: &Ctx,
     name: &ProfileName,
     live: bool,
+    timeout: Duration,
 ) -> CallAnswer {
-    usage_cmd::call_accepted(&ctx.store, name, live, timeout_quiet())
+    usage_cmd::call_accepted(&ctx.store, name, live, timeout)
 }
 
 /// What the cycle's calls on credit logins with a standing block showed:
@@ -94,7 +98,7 @@ pub(in crate::commands::profile::rotate) fn for_cycle(ctx: &Ctx, snap: &Snap) ->
             .is_some_and(|b| step_written(b) || (call_lifts(b) && snap.platform() != Some(n)))
     });
     for n in called {
-        match call(ctx, &n, live == Some(&n)) {
+        match call(ctx, &n, live == Some(&n), timeout_quiet()) {
             CallAnswer::Accepted => {
                 calls.accepted.insert(n, (ctx.now)());
             }

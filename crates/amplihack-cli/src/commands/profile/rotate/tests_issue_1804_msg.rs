@@ -16,7 +16,7 @@
 //!   (billed per token)` with nothing appended.
 //! - `key_check_refused(name, reason)` and `would_refuse(name, reason)` are
 //!   `key_check_refused <name>: <reason>` and `would_refuse <name>: <reason>`.
-//! - `onto_overflow` and `stay_on_overflow` give the rule as `no plan login
+//! - `onto_overflow` and `stay_on_credit` give the rule as `no plan login
 //!   below 100%`, not `no plan profile has capacity`.
 //!
 //! Contract (`Snap`), legacy live state: an unmarked API-key profile left
@@ -193,10 +193,12 @@ fn the_overflow_on_line_states_the_room_rule() {
 #[test]
 fn the_staying_line_states_the_room_rule() {
     assert_eq!(
-        msg::stay_on_overflow(&n("extra"), None),
-        "overflow: staying on extra; no measured plan login below 100%, next plan reset unknown"
+        msg::stay_on_credit(&n("extra"), false, (None, &[], &[])),
+        "overflow: staying on extra; below its thresholds; no measured plan login below 100%, \
+         next plan reset unknown"
     );
-    assert!(!msg::stay_on_overflow(&n("extra"), Some(NOW)).contains("has capacity"));
+    let at = (Some(NOW), &[][..], &[][..]);
+    assert!(!msg::stay_on_credit(&n("extra"), false, at).contains("has capacity"));
 }
 
 #[test]
@@ -339,6 +341,7 @@ fn decide_on_unmarked(
         platform_block: None,
         unmeasured_plan: &[],
         refused: &[],
+        live_projected: None,
         swapped_at: Some(NOW - 60),
         now: NOW,
     })

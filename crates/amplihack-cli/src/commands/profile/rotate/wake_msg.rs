@@ -64,6 +64,47 @@ pub fn stored(read: usize, of: usize) -> String {
     format!("wake: read {read} of {of} logins, the others from their last reading")
 }
 
+/// Issue #3728: why a watch cycle's walk of the candidates read no further
+/// while candidates were left. [`Unread::words`] ends the [`walked`] line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unread {
+    /// A candidate read in the cycle was confirmed and the decision stood.
+    Confirmed,
+    /// No plan login was left to read, and the decision needed no credit
+    /// login.
+    Settled,
+    /// A read answered HTTP 429 or `retry not saved`.
+    Refused,
+    /// The cycle's one deadline for its reads passed.
+    Deadline,
+    /// A stop was requested.
+    Stop,
+}
+
+impl Unread {
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Confirmed => "after a confirmed candidate",
+            Self::Settled => "as the decision needed no credit login",
+            Self::Refused => "after a read answered HTTP 429",
+            Self::Deadline => "after the cycle's deadline passed",
+            Self::Stop => "after a stop request",
+        }
+    }
+}
+
+/// Issue #3728: a watch cycle read `read` of the `of` logins it could
+/// decide on, took `carried` of the others' figures from the last reading
+/// the watch took of each, and left `unread` unread, for the reason `why`.
+/// Only counts and fixed words, never a name or a figure.
+pub fn walked(read: usize, of: usize, carried: usize, unread: usize, why: Unread) -> String {
+    format!(
+        "wake: read {read} of {of} logins, {carried} from their last reading, \
+         {unread} not read {}",
+        why.words()
+    )
+}
+
 /// The watch was lost or its queue overflowed, and a new one replaced it.
 pub const WAKE_REARMED: &str = "wake: watch rebuilt";
 

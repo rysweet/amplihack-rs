@@ -239,13 +239,14 @@ pub(super) fn read_from(
     }
     match read_without_claude(env, plan, root, retry_parent, now) {
         Ok(p) => p,
-        Err((why, _)) if not_signed_in(why, plan) => Probe::not_signed_in(why),
-        Err((why, until)) if direct_only || until.is_some() || retry_state_failed(why) => {
+        Err((why, _, _)) if not_signed_in(why, plan) => Probe::not_signed_in(why),
+        Err((why, until, held)) if direct_only || until.is_some() || retry_state_failed(why) => {
             let mut p = Probe::direct_error(why);
             p.retry_until_ms = until;
+            p.retry_held = held;
             p
         }
-        Err((why, _)) => {
+        Err((why, _, _)) => {
             let mode = if rate_limited(why) {
                 ProbeMode::ControlOnly
             } else if credits_on(why) {
@@ -285,6 +286,8 @@ pub(super) fn declined(
         Ok(Some(until)) => {
             let mut p = Probe::direct_error(usage_direct::reason::HTTP_429);
             p.retry_until_ms = Some(until);
+            // Issue #3728: declined under the saved deadline, with nothing sent.
+            p.retry_held = true;
             Some(p)
         }
         Err(why) => Some(Probe::direct_error(why)),
@@ -374,7 +377,7 @@ fn read_without_claude(
     root: &Path,
     retry_parent: &Path,
     now: i64,
-) -> Result<Probe, (&'static str, Option<i64>)> {
+) -> Result<Probe, (&'static str, Option<i64>, bool)> {
     if let Some(name) = &plan.passive
         && let Some(report) = super::usage_passive::fresh(root, name, env.passive_max_age, now)
     {
@@ -398,7 +401,7 @@ fn read_without_claude(
     };
     usage_direct::read(&env.endpoints, &req, location)
         .map(Probe::direct)
-        .map_err(|failure| (failure.why, failure.retry_until_ms))
+        .map_err(|failure| (failure.why, failure.retry_until_ms, failure.held))
 }
 
 /// No direct read off Unix: the credentials checks it needs are Unix-only.
@@ -409,8 +412,8 @@ fn read_without_claude(
     _root: &Path,
     _retry_parent: &Path,
     _now: i64,
-) -> Result<Probe, (&'static str, Option<i64>)> {
-    Err(("unsupported platform", None))
+) -> Result<Probe, (&'static str, Option<i64>, bool)> {
+    Err(("unsupported platform", None, false))
 }
 
 // ---------------------------------------------------------------------------
