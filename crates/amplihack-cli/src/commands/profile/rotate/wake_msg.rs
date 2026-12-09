@@ -64,6 +64,17 @@ pub fn stored(read: usize, of: usize) -> String {
     format!("wake: read {read} of {of} logins, the others from their last reading")
 }
 
+/// Issue #3728: a watch cycle read `read` of the `of` logins it could
+/// decide on, took `carried` of the others' figures from the last reading
+/// the watch took of each, and left `unread` unread because a candidate
+/// read before them was confirmed. Only counts, never a name or a figure.
+pub fn walked(read: usize, of: usize, carried: usize, unread: usize) -> String {
+    format!(
+        "wake: read {read} of {of} logins, {carried} from their last reading, \
+         {unread} not read after a confirmed candidate"
+    )
+}
+
 /// The watch was lost or its queue overflowed, and a new one replaced it.
 pub const WAKE_REARMED: &str = "wake: watch rebuilt";
 

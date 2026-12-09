@@ -338,7 +338,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     };
     seen.hold_ended = hold_end::by_step(&facts, &decision, s);
     seen.passed = verdict.passed; // Issue #3558: read again before the swap.
-    seen.credit_available = verdict.credit_available;
+    (seen.credit_available, seen.live_spent) = (verdict.credit_available, verdict.live_spent);
     seen.model_way = verdict.model_way.clone();
     if decision == Decision::Alert {
         // Why no move: on the logins the rotator may move to (plan logins it

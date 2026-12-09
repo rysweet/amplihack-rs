@@ -69,7 +69,7 @@ pub(super) fn save(
 
 pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> {
     // Issue #1962: set for each run, so a real cycle never inherits it.
-    ctx.read_only = mode == Mode::DryRun;
+    (ctx.read_only, ctx.watch) = (mode == Mode::DryRun, mode == Mode::Watch);
     if mode == Mode::DryRun {
         return dry_run(ctx);
     }

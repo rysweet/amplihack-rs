@@ -130,7 +130,8 @@ pub(super) fn above_live(
     sub: Option<&LastGood>,
     p: &Probed,
 ) -> bool {
-    if m.seen.live_blocked.is_some() {
+    // Issue #3728: nor while it is a credit login at a threshold or blocked.
+    if m.seen.live_blocked.is_some() || m.seen.live_spent {
         return false;
     }
     let live_reading = match live.reading {

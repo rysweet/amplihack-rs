@@ -82,6 +82,9 @@ pub struct Extra {
     /// not accepted this cycle (`credit_entry::check`). The decision counts
     /// each as a login without room.
     pub declined: BTreeSet<ProfileName>,
+    /// Issue #3728: the plan logins a test call was made on this cycle, and
+    /// whether it was accepted (`fresh::post::test_call`).
+    pub tested: BTreeMap<ProfileName, bool>,
 }
 
 impl Extra {
@@ -219,6 +222,9 @@ pub struct Seen {
     pub model_way: Option<(ProfileName, String)>,
     /// `--target-week-max`, for the lines.
     pub week_max: u8,
+    /// Issue #3728: the live login is a credit login at a threshold or
+    /// blocked (`overflow::Verdict::live_spent`), so it cannot still run.
+    pub live_spent: bool,
 }
 
 impl Seen {

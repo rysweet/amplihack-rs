@@ -49,13 +49,11 @@
 //! by a cycle that reads every login: their readings never enter a decision,
 //! and the read is only for the token refresh it may make.
 
-use super::super::decide::target_seen::{Extra, stored_full};
 use super::super::decide::{ModelAccount, Probed, Win};
 use super::super::fresh::read_at;
 use super::super::identify::{Account, LiveId, Skip};
-use super::super::log::wake_msg;
 use super::super::measure::{self, Gathered, Live};
-use super::super::observe::{Measurement, Probes, Snap, decide_with, model_evidence};
+use super::super::observe::{Measurement, Probes, Snap, model_evidence};
 use super::super::spend_blocks::call_check;
 use super::Ctx;
 use crate::commands::profile::ProfileError;
@@ -63,6 +61,9 @@ use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_parse::UsageWindow;
 use std::collections::HashMap;
 
+/// The decision on what the reads gathered.
+#[path = "event_decide.rs"]
+mod decide;
 /// Issue #3716: a spent login is not read again before its stated reset.
 #[path = "spent_read.rs"]
 mod spent;
@@ -72,6 +73,9 @@ mod tests;
 #[cfg(test)]
 #[path = "tests_issue_2909_confirm.rs"]
 mod tests_confirm;
+/// Issue #3728: a watch cycle reads candidates in order until one is confirmed.
+#[path = "walk_read.rs"]
+mod walk;
 
 /// The last reading this watch took of each login, and when it was taken.
 /// Held in memory for the life of the watch process only: nothing is written,
@@ -179,6 +183,19 @@ impl Stored {
         }
     }
 
+    /// Issue #3728: whether the reading kept for `name` states a session or
+    /// all-models window that reset after `at` and no later than `now`, so a
+    /// reading of the login taken at `at` predates that reset.
+    pub fn reset_since(&self, name: &ProfileName, at: i64, now: i64) -> bool {
+        self.probes.get(name).is_some_and(|(_, p)| {
+            let w = &p.windows;
+            [&w.session, &w.week]
+                .into_iter()
+                .flatten()
+                .any(|w| w.resets_at.is_some_and(|r| at < r && r <= now))
+        })
+    }
+
     /// Issue #3538: the reading kept for `name`, with when it was taken.
     pub fn kept(&self, name: &ProfileName) -> Option<(i64, &Probed)> {
         self.probes.get(name).map(|(at, p)| (*at, p))
@@ -248,11 +265,11 @@ impl Stored {
 
 /// Steps 4 and 5 of a cycle: measure without the lock, then decide. A
 /// candidate whose stored reading shows a week spent until a stated reset is
-/// not read (issue #3716, [`spent`]). Of the rest, an event cycle
-/// (`Ctx::event`) reads as [`event_reads`] says; every other cycle reads the
-/// live login and every candidate.
+/// not read (issue #3716, [`spent`]). Of the rest, a watch cycle reads as
+/// [`walk`] says (issue #3728); the one-shot `rotate` and `--dry-run` read
+/// the live login and every candidate.
 ///
-/// Issue #2910: the decision is made with the cycle's [`Extra`], built from
+/// Issue #2910: the decision is made with the cycle's `Extra`, built from
 /// the labels of the probes this cycle made that said nothing, with one read
 /// of the usage history for their last good readings. A stored reading is
 /// not a probe of this cycle, so it has no label and is never replaced by a
@@ -300,93 +317,27 @@ pub(in crate::commands::profile::rotate) fn measure_and_decide_by(
         .filter(|(_, reason)| matches!(reason, Skip::NoAccount))
         .map(|(name, _)| name.clone())
         .collect();
-    let own = usize::from(live.probed());
     let (to_read, spent) = spent::split(ctx, snap, &to_probe, measured_at);
-    let ((probe, live_label, read_probes, labels), mut stored) = if ctx.event {
-        event_reads(ctx, snap, live, &to_read, measured_at, read)
-    } else {
-        let gathered = read(ctx, snap, live, &to_read, &unbound, measured_at);
-        (gathered, Vec::new())
-    };
-    stored.extend(spent);
-    let of = own + to_probe.len();
-    let line = (!stored.is_empty()).then(|| wake_msg::stored(of - stored.len(), of));
-    let mut got: HashMap<ProfileName, Probed> = read_probes.into_iter().chain(stored).collect();
-    let mut probes: Vec<(ProfileName, Probed)> = to_probe
-        .iter()
-        .filter_map(|c| got.remove(c).map(|p| (c.clone(), p)))
-        .collect();
-    if let Some(p) = platform.filter(|p| snap.candidates.contains(p)) {
-        probes.push((p.clone(), Probed::platform()));
-    }
-    // Issue #2910: the cycle's one read of the usage history, for the last
-    // good readings of the candidates whose probe said nothing. Issue #3105:
-    // with the times of the watch's kept readings, so no older reading is
-    // decided on.
-    let mut extra = Extra::for_cycle(
-        ctx.store.root(),
-        labels,
-        ctx.stored.times(measured_at),
-        &snap.decision_overflow(),
-        snap.measured_live(),
-        measured_at,
-    );
-    extra.live_label = live_label;
-    extra.live_last_good = ctx.live_last_good(snap, &probe, measured_at);
-    // Issue #3538: the stored readings of the plan logins whose probe failed.
-    let kept = |n: &ProfileName| ctx.stored.kept(n).map(|(at, p)| (at, p.windows.clone()));
-    let (root, overflow) = (ctx.store.root(), snap.decision_overflow());
-    extra.full = stored_full::for_cycle(
-        root,
-        &ctx.settings,
-        &probes,
-        &overflow,
-        snap.measured_live(),
-        kept,
-        measured_at,
-    );
     // Issue #3568: one call on each credit login a step's block stands on.
     let calls = call_check::for_cycle(ctx, snap);
-    extra.accepted = calls.accepted;
-    let mut m = decide_with(ctx, snap, probe, probes, measured_at, &extra)?;
-    // Written after the cycle line, before the freshness gate's lines.
-    m.fresh_lines.extend(line);
-    let unanswered = calls.unanswered.iter();
-    m.fresh_lines
-        .extend(unanswered.map(|(n, fault)| call_check::not_lifted(n, *fault)));
-    Ok(m)
-}
-
-/// An event cycle's reads: the live login, and each of `candidates` that has
-/// no [`Stored::usable`] reading, within `--interval`. The probes of the
-/// logins read come back with the labels of the reads that said nothing
-/// (issue #2910; a stored reading has none), and beside them the stored
-/// readings taken in place of a read.
-fn event_reads(
-    ctx: &Ctx,
-    snap: &Snap,
-    live: Live<'_>,
-    candidates: &[ProfileName],
-    measured_at: i64,
-    read: ReadFn,
-) -> (Gathered, Vec<(ProfileName, Probed)>) {
-    let max_age = i64::try_from(ctx.settings.interval).unwrap_or(i64::MAX);
-    let (mut to_read, mut stored) = ctx.stored.split(candidates, measured_at, max_age);
-    stored.retain(|(name, p)| {
-        let same = models_belong(ctx, snap, name, p);
-        if !same {
-            to_read.push(name.clone());
-        }
-        same
-    });
-    (read(ctx, snap, live, &to_read, &[], measured_at), stored)
+    let c = decide::Cycle {
+        to_probe: &to_probe,
+        own: usize::from(live.probed()),
+        calls: &calls,
+        at: measured_at,
+    };
+    if ctx.watch && !ctx.read_only {
+        return walk::measure(ctx, snap, read, live, &c, (to_read, spent), &unbound);
+    }
+    let gathered = read(ctx, snap, live, &to_read, &unbound, measured_at);
+    decide::on(ctx, snap, &c, gathered, spent, None)
 }
 
 /// Whether the per-model weeks of the stored reading `p` may stand for
 /// `name` now: it reports none, or they were read under the login's bound
 /// account and the login's record still names that account
 /// ([`model_evidence::expected`]).
-fn models_belong(ctx: &Ctx, snap: &Snap, name: &ProfileName, p: &Probed) -> bool {
+pub(super) fn models_belong(ctx: &Ctx, snap: &Snap, name: &ProfileName, p: &Probed) -> bool {
     p.windows.week_models.is_empty()
         || snap
             .measured_account(name)

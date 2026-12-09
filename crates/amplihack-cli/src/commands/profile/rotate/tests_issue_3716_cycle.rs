@@ -147,6 +147,9 @@ fn read(
 ) -> Gathered {
     let live = match live {
         Live::Profile(who) => answer(who.as_str(), snap),
+        // Issue #3728: a later read of a watch cycle's walk, whose live
+        // reading is not used.
+        Live::Done => Probed::platform(),
         _ => panic!("the live login is a profile in these tests"),
     };
     let others = candidates
@@ -378,7 +381,15 @@ fn a_login_at_the_ceiling_a_credit_login_and_a_login_with_a_new_account_are_read
     f.mark_overflow("damson");
     private_run(&f, |t0| {
         let s = reporter();
-        set("cedar", week_at(f64::from(s.target_week_max), t0 + 3 * DAY));
+        // Issue #3728: a watch reads the candidates in order until one has
+        // room, so no candidate here has room: each session is past
+        // --session-at, and the walk reaches every login.
+        let busy = Some((90.0, t0 + 3600));
+        set(
+            "cedar",
+            reading(busy, f64::from(s.target_week_max), Some(t0 + 3 * DAY)),
+        );
+        set("spare", reading(busy, 30.0, Some(t0 + 3 * DAY)));
         set("damson", week_at(100.0, t0 + 3 * DAY));
         set("elm", week_at(99.0, t0 + 3 * DAY));
         let mut c = watch(&f, s);

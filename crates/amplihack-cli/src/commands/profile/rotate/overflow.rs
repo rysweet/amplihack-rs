@@ -202,6 +202,8 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
             .map(|c| c.name.clone())
     };
     let next_in = |credit_only: bool| next_where(credit_only, false);
+    let trigger = credit::trigger(s, i.live, i.live_projected);
+    let live_spent = live_over && (i.live_name.is_some_and(blocked) || trigger.is_some());
     // Issue #2910 (F7): a probe that said nothing is unknown even when its
     // last good reading stands in for it. Issue #3494: a plan login with an
     // active block is never unknown, whatever its probe or skip returned.
@@ -238,6 +240,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         credit_available: next_in(true).is_some(),
         model_declined: None,
         model_way: None,
+        live_spent,
     };
     // Read passed resets before an alert or fallback, even without usable
     // credit. Only a fresh reading establishes whether capacity has returned.
@@ -380,7 +383,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
     // Issue #3728: a live credit login at a threshold, or projected to reach
     // `--session-at`, is left for the best plan login with more room than it
     // has, else for the next credit login below `--session-at` (`credit`).
-    if credit::trigger(s, i.live, i.live_projected).is_some() {
+    if trigger.is_some() {
         let ways = credit::plan_ways(s, &targets);
         if let Some((to, _)) = target::ranked(s, &ways, credit::floor(s, i.live)).first() {
             return reread(out(swap((*to).clone(), Reason::OverflowOut)));

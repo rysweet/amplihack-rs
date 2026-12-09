@@ -110,4 +110,7 @@ pub struct Verdict {
     /// its week for the named model is at or above `--week-at`; its session
     /// and all-models week pass `plan_capacity`. `None` otherwise.
     pub model_way: Option<(ProfileName, String)>,
+    /// Issue #3728: the live login is a credit login at a threshold
+    /// (`credit::trigger`) or blocked, so it cannot still run.
+    pub live_spent: bool,
 }

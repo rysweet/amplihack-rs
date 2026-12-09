@@ -33,7 +33,7 @@ mod weeks;
 pub(super) use weeks::model_weeks;
 #[path = "fresh_join.rs"]
 pub(super) mod join;
-pub(super) use due::due;
+pub(in crate::commands::profile::rotate) use due::due;
 
 /// The settings of a re-read: the user's probe method `mode`
 /// (`AMPLIHACK_PROFILE_USAGE_PROBE`), with passive readings off and the

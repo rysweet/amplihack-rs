@@ -485,6 +485,7 @@ fn verdict(decision: Decision) -> Verdict {
         credit_available: false,
         model_declined: None,
         model_way: None,
+        live_spent: false,
     }
 }
 
