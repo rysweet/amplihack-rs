@@ -366,9 +366,8 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
             room.alert(&mut out, &mut l, line.kind, &key, t, &line.text)
         }
     };
-    // Issue #2820: a target accepted on no fresh reading, off a blocked live
-    // login, is recorded unread, so no waiting step is woken onto it yet.
-    let others = saw.recorded(&others);
+    let used = saw.used(&others, probed.as_ref().map(|(_, p)| &p[..])); // #3728: swap record.
+    let others = saw.recorded(&others); // #2820: a target taken on no fresh reading reads unread.
     record::record(
         ctx,
         &mut out,
@@ -378,6 +377,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
             first: &first,
             live: &live,
             others: &others,
+            used: &used,
             probed: probed.as_ref(),
             measured_at,
             t,

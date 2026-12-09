@@ -29,6 +29,10 @@ pub(super) struct Done<'a> {
     /// The live login's reading, and the other logins' by name.
     pub live: &'a Reading,
     pub others: &'a [(ProfileName, Reading)],
+    /// Issue #3728, point 11: the readings the decision used, before an
+    /// unconfirmed target is recorded unread; the swap record is written
+    /// from these.
+    pub used: &'a [(ProfileName, Reading)],
     /// The probes the readings came from; `None` from a stubbed measure.
     pub probed: Option<&'a Probes>,
     /// When measuring started, epoch seconds.
@@ -121,7 +125,7 @@ pub(super) fn record(
             out,
             from,
             to,
-            d.others,
+            d.used,
             d.measured_at,
             d.swapped_at,
             (d.first.source_org(), d.first.org_of(to)),

@@ -27,6 +27,8 @@ use std::path::PathBuf;
 
 #[path = "tests_issue_3601_sessions.rs"]
 mod tests_issue_3601_sessions;
+#[path = "tests_issue_3728_call.rs"]
+mod tests_issue_3728_call;
 
 /// The first pid of the stand-in processes: above the largest `pid_max`
 /// (2^22), so it is never this test's own process.

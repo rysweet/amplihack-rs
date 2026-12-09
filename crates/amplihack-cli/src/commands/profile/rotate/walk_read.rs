@@ -92,8 +92,11 @@ pub(super) fn measure(
             walked.unread = unread;
             let stored = carried.iter().cloned().chain(rest).collect();
             let g = (probe.clone(), live_label, got.clone(), labels.clone());
-            let m = decide::on(ctx, snap, c, g, stored, Some(&walked))?;
-            match settle(ctx, &m, &mut walked) {
+            let mut m = decide::on(ctx, snap, c, g, stored, Some(&walked))?;
+            let step = settle(ctx, &m, &mut walked);
+            // The gate sees the answer of a call made after this decision.
+            m.seen.extra.tested.extend(walked.tested.clone());
+            match step {
                 Settle::Done => return Ok(m),
                 Settle::Again => continue,
                 Settle::ReadOn if queue.is_empty() => return Ok(m),
@@ -221,3 +224,7 @@ fn test_call(ctx: &Ctx, m: &Measurement, to: &ProfileName, walked: &mut Walked) 
     }
     Settle::Done
 }
+
+#[cfg(test)]
+#[path = "tests_issue_3728_walk.rs"]
+mod tests;
