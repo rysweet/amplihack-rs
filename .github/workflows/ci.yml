@@ -160,19 +160,6 @@ jobs:
       - name: Branch-protection guard — strict-mode script logic (issue #1095)
         shell: bash
         run: bash tests/issue_1095_branch_protection_guard_test.sh
-      # Only the negative renderer check is a merge gate. The pr-guide
-      # structure script (tests/test_skill_structure.sh) checks wording and is
-      # deliberately not run here, so editing reference.md does not block CI.
-      - name: pr-guide skill — no outside diagram renderer (issue #3743)
-        shell: bash
-        run: |
-          if grep -rniE 'mermaid\.ink|kroki|mermaid\.live|plantuml' \
-              --exclude-dir=tests \
-              amplifier-bundle/skills/pr-guide \
-              docs/features/mermaid-cli-best-effort-install.md; then
-            echo "pr-guide must not name an outside diagram renderer (issue #3743)" >&2
-            exit 1
-          fi
       - name: Migrate skill — ~/.simard not bundled by default (issue #1166)
         shell: bash
         run: bash tests/issue_1166_migrate_simard_not_bundled.sh

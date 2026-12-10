@@ -503,8 +503,7 @@ fn an_implicit_restage_starts_no_probe_and_no_npm_install() {
 // Without mmdc, install continues and no notice names an outside site
 // ---------------------------------------------------------------------------
 
-/// Hosted diagram renderers that must never appear in an install notice.
-/// The same list is banned in the pr-guide docs by the CI step for #3743.
+/// Hosted diagram renderers that must never appear in an install notice (#3743).
 const OUTSIDE_RENDERERS: &[&str] = &["mermaid.ink", "kroki", "mermaid.live", "plantuml"];
 
 /// True when `line` points at an outside site: a URL scheme or the name of a

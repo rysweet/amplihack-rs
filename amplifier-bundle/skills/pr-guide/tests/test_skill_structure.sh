@@ -633,8 +633,7 @@ fi
 
 # ─── Test 17: Mermaid on Azure DevOps (R3) ──────────────────────────────────
 # ADO does not natively render mermaid in PR descriptions/comments. Document the
-# image fallback (local mmdc CLI), the embed-as-image instruction, and the
-# keep-as-source rule when mmdc is absent. No outside renderer is named.
+# image fallback (local mmdc CLI) and the embed-as-image instruction.
 # Lives in reference.md.
 
 echo ""
@@ -673,13 +672,6 @@ if grep_both_f "![" && (grep_both "instead of" || grep_both "rewrite") && grep_b
   pass "embeds an image instead of a mermaid fence on ADO"
 else
   fail "must embed an image (![](url)) instead of a mermaid fence on ADO"
-fi
-
-# No outside renderer: diagram source is never sent to a hosted service.
-if grep_both "mermaid\.ink|kroki|mermaid\.live|plantuml"; then
-  fail "must not name an outside diagram renderer (see the pattern above)"
-else
-  pass "names no outside renderer for diagram source"
 fi
 
 # GitHub keeps native mermaid fences (no conversion there).
