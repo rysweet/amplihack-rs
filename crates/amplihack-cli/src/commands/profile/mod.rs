@@ -712,6 +712,9 @@ fn handle(cmd: ProfileCommands) -> Result<()> {
             // `launch` and `claude` redirect that profile to `~/.claude`.
             #[cfg(unix)]
             kind_guard(&store, &name, usage_cmd::home_dir().as_deref(), true)?;
+            // Nothing before this call writes `.default`. The switch writes
+            // it only after it has succeeded, under the rotate lock, so a
+            // refused switch leaves the default as it was (issue #3732).
             rotate::switch_live(&store, &name)?;
         }
         ProfileCommands::Remove { name, yes } => {

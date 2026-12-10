@@ -431,10 +431,12 @@ amplihack profile switch --none   # no default, rotation released
 [`profile rotate`](claude-profile-rotation.md) uses, and holds rotation on
 `work` until you run `switch --none`. Claude launches that use `~/.claude`
 then run as `work`. Moving the login needs Linux and a profile that has a
-login of its own. When the login cannot be moved
-(on macOS or Windows, or when `work` is open in a session of its own),
-`switch` still makes `work` the default for launches outside recipes, prints
-`Live login not moved; ...`, holds nothing, and exits 1; see
+login of its own. A refused switch (on macOS, or when `work` is open in a
+session of its own) changes nothing: the default, the hold and the live
+login stay as they were, and it exits 1 with the reason. `.default` is
+written only after a successful switch. On Windows, where no login can be
+moved, `switch` is refused with `RotateUnsupported`, sets no default and
+exits 1. See
 [Switch to a login by hand](claude-profile-rotation.md#switch-to-a-login-by-hand)
 for the details and the refusals.
 

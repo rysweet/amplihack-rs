@@ -73,47 +73,6 @@ fn assert_refused_cleanly(f: &Fixture, args: &[&str], want: &str) {
     assert_log_clean(f);
 }
 
-/// The live login cannot be moved: exit 1 with `want` on stderr, but
-/// `target` is still made the default for new launches (issue #1691, "keeps
-/// the `.default` pointer behaviour"). Nothing else changes, `held` names
-/// the profile an earlier switch still holds rotation on.
-#[track_caller]
-fn assert_refused_default_only(f: &Fixture, target: &str, held: Option<&str>, want: &str) {
-    let mut before = (state(f), f.logins());
-    let out = f.run(&["profile", "switch", target]);
-    assert_eq!(
-        out.status.code(),
-        Some(1),
-        "`switch {target}` must refuse\nstdout: {}\nstderr: {}",
-        text(&out.stdout),
-        text(&out.stderr)
-    );
-    let err = text(&out.stderr);
-    assert!(err.contains(want), "stderr lacks {want:?}: {err}");
-    let second = match held {
-        Some(h) => {
-            format!("Live login not moved; rotation still held on {h} until {RELEASE_HINT}.")
-        }
-        None => "Live login not moved; rotation not held.".to_string(),
-    };
-    assert_eq!(
-        text(&out.stdout),
-        format!("Default for new launches: {target}\n{second}\n")
-    );
-    for (label, v) in &mut before.0 {
-        if *label == ".default" {
-            *v = Some(format!("{target}\n").into_bytes());
-        }
-    }
-    assert_eq!(
-        (state(f), f.logins()),
-        before,
-        "a refused live move changed something other than .default"
-    );
-    assert!(f.probe_envs().is_empty(), "switch never runs claude");
-    assert_log_clean(f);
-}
-
 // --- AC1/AC2: the live login moves -----------------------------------------
 
 #[test]
@@ -437,7 +396,7 @@ fn switch_to_a_profile_without_a_stored_login_is_refused() {
 fn switch_with_no_login_in_home_is_refused() {
     let f = Fixture::new();
     fs::remove_file(f.home_login()).unwrap();
-    assert_refused_default_only(&f, "spare", None, "no login in ~/.claude");
+    assert_refused_cleanly(&f, &["profile", "switch", "spare"], "no login in ~/.claude");
 }
 
 #[test]
@@ -445,26 +404,65 @@ fn a_refused_swap_is_passed_through() {
     let f = Fixture::new();
     // Claude holds its refresh lock in ~/.claude: the swap refuses.
     fs::create_dir(f.home.join(".claude").join(".oauth_refresh.lock")).unwrap();
-    assert_refused_default_only(&f, "spare", None, "refresh lock");
+    assert_refused_cleanly(&f, &["profile", "switch", "spare"], "refresh lock");
 }
 
-#[test]
-fn a_profile_open_in_a_session_still_becomes_the_default() {
-    // The usual way a profile is used: a session runs with CLAUDE_CONFIG_DIR
-    // set to it. Its login cannot be moved, but new launches can default to
-    // it, as before #1691. An earlier hold on work stays and is named.
-    // The session is a static entry in the fixture's fake process table
-    // (issue #2042), so the scan never reads the host's processes.
-    let f = Fixture::new();
-    f.ok(&["profile", "switch", "work"]);
+// --- Issue #3732: a refused switch leaves the default as it was ------------
+
+/// A fake session on `spare`, as a session started with CLAUDE_CONFIG_DIR
+/// set to its directory. A static entry in the fixture's fake process
+/// table (issue #2042), so the scan never reads the host's processes.
+fn session_on_spare(f: &Fixture) -> FakeProc {
     let fake = FakeProc::new();
     fake.process(FAKE_PID_BASE)
         .cmdline(&["claude"])
         .status('S')
         .environ(&[("CLAUDE_CONFIG_DIR", f.root.join("spare").to_str().unwrap())]);
     f.with_proc(&fake);
-    assert_refused_default_only(&f, "spare", Some("work"), "(session running)");
+    fake
+}
+
+#[test]
+fn a_switch_refused_for_a_running_session_leaves_the_default_unchanged() {
+    // work is the default and held by an earlier switch. spare is open in
+    // a session, so its login cannot move: the switch exits non-zero and
+    // the default, the pin, the ledger and every login stay as they were.
+    let f = Fixture::new();
+    f.ok(&["profile", "switch", "work"]);
+    let default_before = fs::read(f.root.join(".default")).unwrap();
+    let _fake = session_on_spare(&f);
+    assert_refused_cleanly(&f, &["profile", "switch", "spare"], "(session running)");
+    assert_eq!(fs::read(f.root.join(".default")).unwrap(), default_before);
+    assert_eq!(
+        fs::read_to_string(f.root.join(".default")).unwrap(),
+        "work\n"
+    );
     assert_eq!(fs::read_to_string(pin_path(&f)).unwrap(), "work\n");
+    assert_eq!(ino(&f.home_login()), Some(f.live_ino), "work stays live");
+}
+
+#[test]
+fn a_switch_refused_for_a_running_session_sets_no_default() {
+    // Nothing was switched before: a refusal must not create `.default`.
+    let f = Fixture::new();
+    let _fake = session_on_spare(&f);
+    assert_refused_cleanly(&f, &["profile", "switch", "spare"], "(session running)");
+    assert!(!f.root.join(".default").exists(), "no default was set");
+    assert!(!pin_path(&f).exists(), "nothing is held");
+}
+
+#[test]
+fn a_successful_switch_sets_the_default() {
+    let f = Fixture::new();
+    assert!(!f.root.join(".default").exists());
+    let out = f.run(&["profile", "switch", "spare"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(
+        fs::read_to_string(f.root.join(".default")).unwrap(),
+        "spare\n"
+    );
+    assert_eq!(fs::read_to_string(pin_path(&f)).unwrap(), "spare\n");
+    assert_eq!(ino(&f.home_login()), Some(f.spare_ino));
 }
 
 // --- D5: a failure after the swap is reported truthfully --------------------
@@ -606,8 +604,11 @@ fn switch_under_a_held_state_lock_is_refused_and_changes_nothing() {
 fn switch_under_a_held_lock_after_an_earlier_switch_keeps_the_old_hold() {
     let f = Fixture::new();
     f.ok(&["profile", "switch", "spare"]);
+    let default_before = fs::read(f.root.join(".default")).unwrap();
     let lock = hold_state_lock(&f);
     assert_refused_cleanly(&f, &["profile", "switch", "extra"], "lock busy");
+    // Issue #3732: the default set by the earlier switch stays as it was.
+    assert_eq!(fs::read(f.root.join(".default")).unwrap(), default_before);
     assert_eq!(fs::read_to_string(pin_path(&f)).unwrap(), "spare\n");
     assert_eq!(ino(&f.home_login()), Some(f.spare_ino));
     drop(lock);

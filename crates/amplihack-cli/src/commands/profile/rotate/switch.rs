@@ -3,10 +3,9 @@
 //! check and swap, then,
 //! still under the lock, pins rotation to NAME, makes it the default and
 //! records the switch as the ledger's last cycle, so the limit-resume hook
-//! wakes sessions stopped before it. When the live login cannot be moved
-//! for a reason about the live login or the target, it still makes NAME the
-//! default for new launches, under the lock, and holds nothing
-//! ([`Switched::DefaultOnly`]). `release` removes the pin and the
+//! wakes sessions stopped before it. A refused switch is an error and
+//! changes nothing: not the default, not the pin, not the ledger and not
+//! the live login (issue #3732). `release` removes the pin and the
 //! default together, under the same lock, for `profile switch --none`. Prints nothing,
 //! never looks for `claude` and never starts the rotator; see "Rotate
 //! switch" in docs/reference/profile-command.md.
@@ -34,20 +33,8 @@ use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Switched {
-    Moved {
-        from: ProfileName,
-        to: ProfileName,
-    },
+    Moved { from: ProfileName, to: ProfileName },
     AlreadyLive(ProfileName),
-    /// The live login was not moved, for `reason` (a refusal about the live
-    /// login or the target, taken under the lock after recovery). Only
-    /// `.default` was written: no pin, no ledger record, no swap. `held` is
-    /// the profile an earlier switch still holds rotation on, if any. The
-    /// caller still exits non-zero.
-    DefaultOnly {
-        reason: String,
-        held: Option<ProfileName>,
-    },
 }
 
 /// The login moved, but a write after the swap failed; `what` names it.
@@ -78,16 +65,15 @@ fn lock_busy() -> ProfileError {
     refused(msg::LOCK_BUSY)
 }
 
-/// Moves `name`'s login into `~/.claude` and pins rotation to it. A refusal
-/// before the lock is held and recovery has settled (lock busy, prototype,
-/// inconsistent recovery), or a platform block on `name` (issue #1700), is
-/// an error and writes nothing. Any other refusal after that, about the live
-/// login or `name` (`LiveUnusable`, a candidate skip reason, a swap refusal,
-/// which moves nothing), still writes
-/// `.default` under the lock and returns [`Switched::DefaultOnly`]: setting
-/// the default for new launches does not depend on moving the live login
-/// (issue #1691, "keeps the `.default` pointer behaviour"). No refusal writes
-/// a pin or an ALERT; recovery of an interrupted swap may already have run
+/// Moves `name`'s login into `~/.claude` and pins rotation to it. Every
+/// refusal is an error and writes nothing: lock busy, prototype,
+/// inconsistent recovery, an unreadable ledger, a platform block on `name`
+/// (issue #1700), `LiveUnusable`, a spend block, a candidate skip reason
+/// (a running session included) and a swap refusal. `.default` is written
+/// only after the switch has succeeded, with the pin and still under the
+/// lock (issue #3732), so a refusal never leaves the default naming a login
+/// that was not switched to. No refusal writes a pin, `.default`, a ledger
+/// record or an ALERT; recovery of an interrupted swap may already have run
 /// and stays done. Hand-change recovery (issue #1693) is left to the next
 /// rotate cycle: a hand-changed login is refused here as `LiveUnusable`.
 pub fn switch_live(
@@ -111,8 +97,7 @@ pub(super) fn switch_in(
     let (mut out, prelude) = locked_prelude(&mut ctx, false, false)?;
     // Issue #1700: a pinned API key that cannot work would hold the login
     // there, and `.default` would launch it directly, so a blocked key
-    // refuses the whole switch and writes nothing, before any of the
-    // `.default`-only exits below.
+    // refuses the whole switch and writes nothing.
     if !matches!(
         prelude,
         Prelude::LockBusy | Prelude::LedgerUnreadable { .. }
@@ -125,12 +110,10 @@ pub(super) fn switch_in(
         Prelude::AutoSwitchInconsistent => return Err(refused(msg::AUTO_SWITCH_INCONSISTENT)),
         Prelude::Inconsistent(reason) => return Err(refused(&msg::inconsistent(&reason))),
         Prelude::LedgerUnreadable { line } => return Err(refused(&line)),
-        Prelude::LiveUnusable { line, .. } => {
-            return default_only(&ctx.rs, store, name, reason_of(&line));
-        }
+        Prelude::LiveUnusable { line, .. } => return Err(refused(&line)),
         // Hand-change recovery is not asked for here, so this is not
         // reached; a hand change arrives as `LiveUnusable` (issue #1693).
-        Prelude::Guided => return default_only(&ctx.rs, store, name, GUIDED.into()),
+        Prelude::Guided => return Err(ProfileError::RotateRefused(GUIDED.into())),
     };
     let source = match &first.live {
         LiveId::Known(live) if live == name => None,
@@ -140,14 +123,14 @@ pub(super) fn switch_in(
         other => {
             let line = live_alert_for(other, first.home_no_oauth)
                 .map_or_else(|| msg::NO_LOGIN.to_string(), |a| a.1);
-            return default_only(&ctx.rs, store, name, reason_of(&line));
+            return Err(refused(&line));
         }
     };
     // A pin stops every rotator move, so pinning an overflow profile whose
     // credits are known to be spent would hold the login where it cannot
     // work. Refused like a skip reason, for the already-live case too.
     if let Some(reason) = spend_blocked(&ctx.rs, &first, name)? {
-        return default_only(&ctx.rs, store, name, reason);
+        return Err(ProfileError::RotateRefused(reason));
     }
     let switched = match source {
         None => {
@@ -156,9 +139,11 @@ pub(super) fn switch_in(
         }
         Some(source) => {
             if let Some(reason) = not_a_candidate(store, &first, name) {
-                return default_only(&ctx.rs, store, name, reason);
+                return Err(ProfileError::RotateRefused(reason));
             }
-            let from = match swap::swap_with(
+            // A swap refusal changes nothing (see `swap::swap`), so it is
+            // returned as it is, before the pin and the pointer.
+            let from = swap::swap_with(
                 store,
                 &ctx.rs,
                 home,
@@ -170,14 +155,7 @@ pub(super) fn switch_in(
                 // A hand switch is the person's choice: no organisation rule.
                 None,
                 ctx.exchange.as_ref(),
-            ) {
-                Ok(from) => from,
-                // A swap refusal changes nothing (see `swap::swap`).
-                Err(ProfileError::RotateRefused(reason)) => {
-                    return default_only(&ctx.rs, store, name, reason);
-                }
-                Err(e) => return Err(e),
-            };
+            )?;
             out.emit(now(), &msg::switched(&from, name));
             Switched::Moved {
                 from,
@@ -185,8 +163,9 @@ pub(super) fn switch_in(
             }
         }
     };
-    // Pin and pointer under the lock, so two switches cannot leave them
-    // naming different profiles. Already live, nothing moved: a failure is a
+    // The switch has succeeded. Pin and pointer under the lock, so two
+    // switches cannot leave them naming different profiles, and a refusal
+    // above never reaches the pointer (issue #3732). Already live, nothing moved: a failure is a
     // plain error.
     let moved = matches!(switched, Switched::Moved { .. });
     let after = |what: &'static str, err: ProfileError| {
@@ -217,27 +196,6 @@ pub(super) fn switch_in(
         shared_dirs::ensure_for(store, from);
     }
     Ok(Ok(switched))
-}
-
-/// The live login stays where it is; make `name` the default for new
-/// launches anyway, still under the caller's lock, and write nothing else.
-/// When the pointer cannot be written either, the refusal says both.
-fn default_only(
-    rs: &RotateState,
-    store: &ProfileStore,
-    name: &ProfileName,
-    reason: String,
-) -> Result<Result<Switched, AfterSwapFailure>, ProfileError> {
-    if let Err(e) = pointer::write(store.root(), name) {
-        return Err(ProfileError::RotateRefused(format!(
-            "{reason}; writing the default pointer also failed: {e}"
-        )));
-    }
-    let held = match pin::read(rs) {
-        pin::PinState::Pinned(p) | pin::PinState::Missing(p) => Some(p),
-        pin::PinState::None | pin::PinState::Unreadable => None,
-    };
-    Ok(Ok(Switched::DefaultOnly { reason, held }))
 }
 
 /// Why the rotator would not swap to `name`, if it would not: the reason
@@ -374,9 +332,7 @@ fn record_switch(rs: &RotateState) -> Result<(), ProfileError> {
 /// `profile switch --none`: under the rotate lock that `switch_live` holds
 /// while it writes the pin and the default pointer, checks for and removes
 /// both, so a concurrent switch either finishes first (and is undone) or
-/// starts after (and stands), and neither is left behind. (A default-only
-/// refusal writes `.default` and leaves an earlier pin, so the two can name
-/// different profiles until the next switch; this removes both.) Issue
+/// starts after (and stands), and neither is left behind. Issue
 /// #3691: a busy lock is waited for with a blocking lock and no timer, never
 /// refused. An error before the pin is removed leaves both files and says
 /// the rotation hold is still in place; an error removing `.default` after

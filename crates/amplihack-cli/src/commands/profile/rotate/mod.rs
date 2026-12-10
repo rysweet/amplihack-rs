@@ -300,9 +300,10 @@ pub fn run(store: &ProfileStore, source: RootSource, args: RotateArgs) -> anyhow
     }
 }
 
-/// `profile switch NAME` swaps the login and pins rotation. A later failed
-/// write is an error, not a refusal. If the login cannot move, NAME is still
-/// made the default for new launches and printed, then the refusal exits 1.
+/// `profile switch NAME` swaps the login, pins rotation and makes NAME the
+/// default for new launches. A refused switch changes nothing and exits 1
+/// with the reason (issue #3732). A failed write after the swap is an error,
+/// not a refusal.
 pub(in crate::commands::profile) fn switch_live(
     store: &ProfileStore,
     name: &ProfileName,
@@ -319,17 +320,6 @@ pub(in crate::commands::profile) fn switch_live(
             }
         };
         match switch::switch_live(store, &home, name)? {
-            Ok(switch::Switched::DefaultOnly { reason, held }) => {
-                println!("Default for new launches: {name}");
-                match held {
-                    Some(h) => println!(
-                        "Live login not moved; rotation still held on {h} until \
-                         `amplihack profile switch --none`."
-                    ),
-                    None => println!("Live login not moved; rotation not held."),
-                }
-                Err(super::ProfileError::RotateRefused(reason).into())
-            }
             Ok(switch::Switched::Moved { from, to }) => {
                 println!("Live login moved: {from} -> {to}");
                 print_held(store, name);
@@ -353,11 +343,10 @@ pub(in crate::commands::profile) fn switch_live(
     }
     #[cfg(not(unix))]
     {
-        // No live login can be moved here, but the default for new launches
-        // is still set, as `switch` always did.
-        crate::commands::profile::pointer::write(store.root(), name)?;
-        println!("Default for new launches: {name}");
-        println!("Live login not moved; rotation not held.");
+        // No live login can be moved here, so the switch is refused, and a
+        // refused switch writes nothing: not `.default`, not a pin (issue
+        // #3732). A non-zero exit never comes with a changed default.
+        let _ = (store, name);
         Err(super::ProfileError::RotateUnsupported.into())
     }
 }
