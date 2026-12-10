@@ -97,8 +97,10 @@ fn a_live_credit_login_at_its_session_limit_moves_to_a_credit_login_with_room() 
     });
 }
 
+/// Issue #3736: a live credit login with a spent model week can still run,
+/// so it stays rather than leave for a plan login at or above the line.
 #[test]
-fn a_live_credit_login_with_a_spent_model_week_leaves_for_a_plan_login_with_more_room() {
+fn a_live_credit_login_with_a_spent_model_week_stays_off_a_plan_login_at_the_line() {
     exercise(&["credit-b", "other"], |f, ctx, start| {
         f.mark_overflow("credit-b");
         let (live, spare) = plan_full(start);
@@ -113,15 +115,9 @@ fn a_live_credit_login_with_a_spent_model_week_leaves_for_a_plan_login_with_more
         let confirmation = Some(reading(t, 96.0, 60.0, &[]));
         SCENARIO.with(|s| s.borrow_mut().confirmation = confirmation);
         let live = reading(t, 40.0, 30.0, &[(100.0, t + 600)]);
-        assert_eq!(cycle(ctx, t, live, &table), CycleOutcome::Swapped);
-        assert!(f.live_is("other"));
-        assert_eq!(swaps(), vec![Reason::OverflowIn, Reason::OverflowOut]);
-        let lines = swap_lines(f);
-        let last = lines.last().expect("a swap line");
-        assert!(
-            last.contains("plan target at or above --session-at"),
-            "{last}"
-        );
+        assert_eq!(cycle(ctx, t, live, &table), CycleOutcome::Stayed);
+        assert!(f.live_is("credit-b"));
+        assert_eq!(swaps(), vec![Reason::OverflowIn]);
     });
 }
 

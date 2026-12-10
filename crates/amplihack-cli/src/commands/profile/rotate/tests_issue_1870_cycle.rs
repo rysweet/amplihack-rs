@@ -343,7 +343,7 @@ fn measure_e(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     // reading (86/40, room 14) qualifies and is past --session-at, so the
     // move is labelled plan-room (on 2 Nov the stale reading was 11/93).
     let probes = probes_for(snap, &[("spare", rd(86.0, 40.0, Some(at - 90)))]);
-    let m = decide_measured(ctx, snap, rd(0.0, 97.0, None), probes, at)?;
+    let m = decide_measured(ctx, snap, rd(90.0, 97.0, None), probes, at)?;
     assert_eq!(
         m.decision,
         Decision::Swap {

@@ -36,7 +36,7 @@
 //! recent and later than the login's last departure or damping, its
 //! per-model weeks are known with none at or above `--week-at`, and it shows
 //! no more use than a live login that can still run. A live credit login at
-//! a threshold, or a blocked one, cannot still run (`Seen::live_spent`).
+//! a threshold can still run (#3736); a blocked one cannot (`Seen::live_spent`).
 //! Any other answer leaves the target to the step it had, and the gate
 //! passes it over with its `reject:` line. A due swap is taken as before,
 //! with no call.

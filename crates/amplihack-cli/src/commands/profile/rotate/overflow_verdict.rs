@@ -110,7 +110,15 @@ pub struct Verdict {
     /// its week for the named model is at or above `--week-at`; its session
     /// and all-models week pass `plan_capacity`. `None` otherwise.
     pub model_way: Option<(ProfileName, String)>,
-    /// Issue #3728: the live login is a credit login at a threshold
-    /// (`credit::trigger`) or blocked, so it cannot still run.
+    /// Issue #3728: the live login is a blocked credit login, so it cannot
+    /// still run. Issue #3736: a threshold never sets it ([`Self::move_due`]).
     pub live_spent: bool,
+    /// Issue #3736: the live login is a credit login at a threshold or
+    /// projected to reach `--session-at` (`credit::trigger`): a move is due,
+    /// to a credit login below the line only. It can still run.
+    pub move_due: bool,
+    /// Issue #3736: the plan logins the plan-room guard left out of the
+    /// targets (`overflow_near::guard`): at or above `--session-at` with
+    /// more session use than a live plan login that can still run.
+    pub session_line: Vec<ProfileName>,
 }

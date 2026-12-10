@@ -328,7 +328,7 @@ fn settle(ctx: &Ctx, m: &Measurement, walked: &mut Walked, deadline: Instant) ->
             ..
         }
         | Decision::Alert => Settle::ReadOn,
-        Decision::Stay if m.tag == Some(Tag::On) && m.seen.live_spent => Settle::ReadOn,
+        Decision::Stay if m.tag == Some(Tag::On) && m.seen.leave_due() => Settle::ReadOn,
         Decision::Stay => Settle::Done,
         Decision::Swap { to, .. } => test_call(ctx, m, to, walked, deadline),
     }

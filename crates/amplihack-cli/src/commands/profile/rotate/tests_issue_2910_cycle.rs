@@ -175,7 +175,7 @@ fn ac9_the_stay_note_is_written_once_per_key() {
     );
 }
 
-/// One cycle after the swap: the live login is login-al (0/95, room 5). login-ar
+/// One cycle after the swap: the live login is login-al (90/95, room 5). login-ar
 /// has room 12 and is past `--session-at`, so inside `--hold` the rotator stays
 /// and says why; once the hold has run out it moves.
 fn after_the_swap_table() -> Vec<(&'static str, Probed)> {
@@ -199,7 +199,7 @@ fn ac9_after_the_swap_the_hold_keeps_the_rotator_on_login_al() {
     let out = run(
         &f,
         reporter(),
-        rd(0.0, 95.0, None),
+        rd(90.0, 95.0, None),
         &after_the_swap_table(),
         STILL_RUNNING,
     );
@@ -224,7 +224,7 @@ fn ac9_once_the_hold_has_run_out_the_rotator_moves_on() {
     let out = run(
         &f,
         reporter(),
-        rd(0.0, 95.0, None),
+        rd(90.0, 95.0, None),
         &after_the_swap_table(),
         STILL_RUNNING,
     );
@@ -242,7 +242,7 @@ fn ac9_a_ledger_with_no_swap_time_holds_nothing() {
     let out = run(
         &f,
         reporter(),
-        rd(0.0, 95.0, None),
+        rd(90.0, 95.0, None),
         &after_the_swap_table(),
         STILL_RUNNING,
     );
@@ -261,7 +261,7 @@ fn ac9_hold_zero_turns_the_hold_off() {
     let out = run(
         &f,
         s,
-        rd(0.0, 95.0, None),
+        rd(90.0, 95.0, None),
         &after_the_swap_table(),
         STILL_RUNNING,
     );

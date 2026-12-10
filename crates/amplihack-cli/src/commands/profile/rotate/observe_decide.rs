@@ -337,9 +337,9 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         evidence: seen.failed_probe_use.is_some(),
     };
     seen.hold_ended = hold_end::cause(&facts, &decision, s);
-    seen.passed = verdict.passed; // Issue #3558: read again before the swap.
-    (seen.credit_available, seen.live_spent) = (verdict.credit_available, verdict.live_spent);
-    seen.model_way = verdict.model_way.clone();
+    (seen.passed, seen.session_line) = (verdict.passed, verdict.session_line); // #3558, #3736.
+    (seen.live_spent, seen.move_due) = (verdict.live_spent, verdict.move_due);
+    (seen.credit_available, seen.model_way) = (verdict.credit_available, verdict.model_way.clone());
     if decision == Decision::Alert {
         // Why no move: on the logins the rotator may move to (plan logins it
         // may reach by organisation, a blocked one with no room), and on the

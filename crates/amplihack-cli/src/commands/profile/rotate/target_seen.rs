@@ -229,12 +229,23 @@ pub struct Seen {
     pub model_way: Option<(ProfileName, String)>,
     /// `--target-week-max`, for the lines.
     pub week_max: u8,
-    /// Issue #3728: the live login is a credit login at a threshold or
-    /// blocked (`overflow::Verdict::live_spent`), so it cannot still run.
+    /// Issue #3728: the live login is a blocked credit login
+    /// (`overflow::Verdict::live_spent`), so it cannot still run.
     pub live_spent: bool,
+    /// Issue #3736: the live credit login is at a threshold or projected to
+    /// reach `--session-at` (`overflow::Verdict::move_due`); it can still run.
+    pub move_due: bool,
+    /// Issue #3736: the plan logins held back by the session line
+    /// (`overflow::Verdict::session_line`), which the ALERT line names.
+    pub session_line: Vec<ProfileName>,
 }
 
 impl Seen {
+    /// Issue #3736: the live credit login is blocked or a move off it is due.
+    pub fn leave_due(&self) -> bool {
+        self.live_spent || self.move_due
+    }
+
     /// The readings the cycle records: the capacity file, the no-room marks
     /// and `live_room`. A swap target accepted without a fresh reading (issue
     /// #2820) has no measured figures, whether its probe failed or the stale
