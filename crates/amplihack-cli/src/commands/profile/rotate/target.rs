@@ -20,10 +20,11 @@
 //!   room now takes any eligible login; one with room needs a login with
 //!   `max(--margin, 1)` more room now; below both thresholds the upgrade
 //!   rule applies.
-//! - Session room (issue #1906, `overflow::session_room`): while the live
+//! - Session room (issue #1906, `decide::session_room`): while the live
 //!   login can still run, a threshold or projected swap takes only a plan
-//!   login whose session is below `--session-at` and at or below
-//!   `--session-at` minus `--margin`; with none, the cycle stays
+//!   login whose session is below `--session-at`, at or below
+//!   `--session-at` minus `--margin`, and below the live login's session,
+//!   whatever either week; with none, the cycle stays
 //!   ([`NoMove::NoSessionRoom`]).
 //! - Ranked ([`order`]): room in every per-model week first (issue #3689),
 //!   then session below `--session-at`, then the larger room now, then the

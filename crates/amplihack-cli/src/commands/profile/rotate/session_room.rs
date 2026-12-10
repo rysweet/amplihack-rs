@@ -5,10 +5,13 @@
 //! While the live plan login can still run ([`live_session`]), a threshold
 //! or projected swap (`needs_swap` on the figures the decision uses) may take
 //! a plan target only when its session is below `--session-at`, at or below
-//! `--session-at` minus `--margin`, and, when the figures are at or past
-//! `--session-at`, below the live login's measured session, whatever its
-//! week ([`has_room`]). A swap the week alone makes due gains week room, so
-//! the target is not held to less session use than the live login there. The relief rule
+//! `--session-at` minus `--margin`, and below the live login's measured
+//! session, whatever either login's week ([`has_room`]). This holds for a
+//! threshold swap the week alone makes due as well: a live login whose
+//! session is near 0 then has no target, and the cycle stays on it (the
+//! maintainer's rule on #1906 of 10 December 21:35Z, "never ... whatever its
+//! week figure"). The overflow rules, which take over once a window is full,
+//! are not held by it. The relief rule
 //! (`target::relief_floor`) compares a target only with the live login's
 //! room, so without this guard a live login at 91% projected past the line
 //! could move to a login at 93%, and a login at 97% back to one at 94%.
@@ -29,10 +32,10 @@ use super::super::settings::Settings;
 use super::target::{self, NoMove};
 use super::{Decision, Measured, Probed, Reading, Windows, needs_swap};
 
-/// The bound a target's session must stay below when the guard applies to a
-/// decision on `live`, `None` when it does not. The bound is the live
-/// login's measured session when the figures the decision uses are at or
-/// past `--session-at`, and no bound when only the week makes the swap due. `live` holds the figures the decision
+/// The live login's measured session, the bound a target's session must
+/// stay below, when the guard applies to a decision on `live`; `None` when
+/// it does not. The bound is the same whether the session or only the week
+/// makes the swap due. `live` holds the figures the decision
 /// uses (an outlook's projected figure included) with the live login's real
 /// windows; `not_run` is a live overflow login or a standing block on the
 /// live login. The guard applies when those figures need a swap, the live
@@ -45,30 +48,19 @@ pub(in crate::commands::profile::rotate) fn live_session(
     live: &Probed,
     not_run: bool,
 ) -> Option<f64> {
-    let Reading::Measured {
-        session: figure,
-        week,
-    } = live.reading
-    else {
+    let Reading::Measured { session, week } = live.reading else {
         return None;
     };
-    let session = live.windows.session.map_or(figure, |w| w.used);
+    let session = live.windows.session.map_or(session, |w| w.used);
     let week = live.windows.week.map_or(week, |w| w.used);
     let runs = !not_run && session < 100.0 && week < 100.0;
-    // A swap the week alone makes due gains week room, not session room, so
-    // the target is not held to less session use than the live login.
-    let bound = if figure >= f64::from(s.session_at) {
-        session
-    } else {
-        f64::INFINITY
-    };
-    (runs && needs_swap(s, &live.reading)).then_some(bound)
+    (runs && needs_swap(s, &live.reading)).then_some(session)
 }
 
 /// Whether the plan target `c` has session room for a move off a live login
 /// at `live` session use: its session below `--session-at`, at or below
 /// `--session-at` minus `--margin`, and below `live` (the bound
-/// [`live_session`] gives). A login with no
+/// [`live_session`] gives), whatever its week. A login with no
 /// measured reading is kept: `target::fit` rules it out anyway.
 pub(in crate::commands::profile::rotate) fn has_room(
     s: &Settings,

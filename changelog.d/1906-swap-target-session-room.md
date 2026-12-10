@@ -4,8 +4,9 @@
 
 - A `threshold` or `projected` swap off a live plan login that can still
   run now takes only a plan login whose session is below `--session-at` by
-  at least `--margin`. When the live session is at or past the line, the
-  target's session must also be below the live login's, whatever its week.
+  at least `--margin`, and below the live login's session, whatever either
+  login's week. This holds when the week alone made the swap due, so a live
+  login whose session is near 0 stays put until a window fills.
   Before, release 1.2.338 moved from a login at 91% to one at 93%, and 50
   seconds later back to the first at 94%
   ([#1906](https://github.com/rysweet/amplihack-rs/issues/1906)).

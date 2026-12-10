@@ -7128,13 +7128,16 @@ A plan login has session room when all of these hold:
 
 1. its session is below `--session-at`;
 2. its session is at or below `--session-at` minus `--margin`;
-3. when the figures the swap was decided on are at or past `--session-at`,
-   its session is below the live login's, whatever its week.
+3. its session is below the live login's, whatever either login's week.
 
 With `--session-at 95 --margin 3`, a target qualifies at 92% or lower. A
 live login at 93% never moves to a login at 95%, and a login at 97% never
-moves back to one at 94%. A swap due on the week alone is not held to the
-third part, because it gains week room. The rule applies after the
+moves back to one at 94%. The third part holds for a `threshold` swap due
+on the week alone as well: a live login at 40% of its session and 99% of
+its week does not move to a login at 85% of its session and 10% of its
+week, and a live login whose session is near 0 has no target, so the
+rotator stays on it until a window fills and the overflow rules apply. The
+rule applies after the
 qualifying test above, so the room a relief needs, the ranking and the
 [hold](#rotate-hold) are unchanged. It does not apply to an upgrade, a
 `failed-probe` move, a move off a live login that cannot run, or the

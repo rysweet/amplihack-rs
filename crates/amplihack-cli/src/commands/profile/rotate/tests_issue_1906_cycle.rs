@@ -209,6 +209,9 @@ fn a_projected_swap_never_takes_a_login_without_session_room() {
 
 /// The 21:33Z case: live `work` at 93% session (week 54%) projected past
 /// `--session-at`, and `spare` read fresh in the same cycle at 95%. No swap.
+/// The 95% target fails the room rule (95 is above 92) as well as the
+/// less-session rule, so this pins the reported case, not the less-session
+/// rule alone; the 85/88 case below is the one that pins that rule.
 #[test]
 fn a_projected_swap_never_takes_a_target_at_95_from_a_live_login_at_93() {
     exercise(&[], |f, ctx, start| {
@@ -238,6 +241,48 @@ fn a_threshold_swap_never_takes_a_login_without_session_room() {
         let first = SCENARIO.with(|s| s.borrow().decisions[0].clone());
         assert_eq!(first, Decision::Alert);
         stayed_for_session_room(f, outcome);
+    });
+}
+
+/// A threshold swap the week alone makes due is held to the less-session
+/// rule too, whatever the target's week (#1906, 21:35Z: "never ... whatever
+/// its week figure"): live `work` at 40% session and 99% week (past
+/// `--week-at` 98, its session far below `--session-at`), `spare` at 85%
+/// session and 10% week. `spare` passes the room rule (85 is at or below
+/// 92) but has more session use than `work`, so no swap is taken.
+#[test]
+fn a_week_only_threshold_swap_never_takes_a_target_with_more_session_use() {
+    exercise(&[], |f, ctx, start| {
+        let table = [("spare", at(start, 85.0, 10.0))];
+        let outcome = cycle(ctx, start, at(start, 40.0, 99.0), &table);
+        let first = SCENARIO.with(|s| s.borrow().decisions[0].clone());
+        assert_eq!(first, Decision::Alert);
+        stayed_for_session_room(f, outcome);
+    });
+}
+
+/// The consequence the rule as written has for a live session near 0: live
+/// `work` at 2% session and 99% week has no target, even one with an almost
+/// empty week, unless its session is lower still. The cycle stays on `work`.
+#[test]
+fn a_week_only_threshold_swap_off_a_session_near_0_has_no_target() {
+    exercise(&[], |f, ctx, start| {
+        let table = [("spare", at(start, 5.0, 10.0))];
+        let outcome = cycle(ctx, start, at(start, 2.0, 99.0), &table);
+        stayed_for_session_room(f, outcome);
+    });
+}
+
+/// A threshold swap the week alone makes due still takes a target with less
+/// session use than the live login: live `work` at 40% session and 99% week,
+/// `spare` at 30% session and 10% week.
+#[test]
+fn a_week_only_threshold_swap_takes_a_target_with_less_session_use() {
+    exercise(&[], |f, ctx, start| {
+        let table = [("spare", at(start, 30.0, 10.0))];
+        let outcome = cycle(ctx, start, at(start, 40.0, 99.0), &table);
+        assert_eq!(outcome, CycleOutcome::Swapped);
+        assert!(f.live_is("spare"));
     });
 }
 
