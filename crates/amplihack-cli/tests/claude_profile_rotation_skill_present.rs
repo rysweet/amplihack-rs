@@ -108,11 +108,14 @@ fn every_flag_the_skill_cites_exists() {
     let content = skill_md();
     // `profile usage` too: the skill cites its `--utc` and `--table`
     // (issue #1813).
+    // `profile auto-switch exclude` too: the skill cites its `--add`,
+    // `--remove` and `--clear` (issue #3696).
     let known = format!(
-        "{}\n{}\n{}",
+        "{}\n{}\n{}\n{}",
         help(&["profile", "rotate"]),
         help(&["profile", "rotate", "start"]),
-        help(&["profile", "usage"])
+        help(&["profile", "usage"]),
+        help(&["profile", "auto-switch", "exclude"])
     );
     let re = regex::Regex::new(r"(?:^|[\s`(])(--[a-z][a-z-]+)").unwrap();
     let mut cited: Vec<&str> = re

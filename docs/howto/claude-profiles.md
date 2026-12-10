@@ -1515,8 +1515,11 @@ stop some profiles from ever being chosen:
 
 ```bash
 amplihack profile auto-switch threshold 80
-amplihack profile auto-switch exclude review shared   # never switch *to* these
-amplihack profile auto-switch exclude                 # clear the list
+amplihack profile auto-switch exclude                 # show the list
+amplihack profile auto-switch exclude review shared   # never switch *to* these (replaces the list)
+amplihack profile auto-switch exclude --add spare     # exclude one more
+amplihack profile auto-switch exclude --remove review # stop excluding one
+amplihack profile auto-switch exclude --clear         # clear the list
 amplihack profile auto-switch on --threshold 85 --exclude review
 ```
 
@@ -2207,8 +2210,8 @@ the one it started on. That matters if you rely on that profile for billing
 or data separation. To hold a step on its own login, either turn
 auto-switch off (`amplihack profile auto-switch off`),
 or put the other profiles in the auto-switch exclude list
-(`amplihack profile auto-switch exclude <name>…`, which replaces the list,
-so name every profile you want excluded in one call).
+(`amplihack profile auto-switch exclude --add <name>,…`, which keeps the
+names already in it).
 
 ### One shared login on the host
 

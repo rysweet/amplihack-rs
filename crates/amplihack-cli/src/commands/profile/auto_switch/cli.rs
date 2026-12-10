@@ -2,6 +2,7 @@
 //! `status`, `install` and `repair`.
 
 use super::config::{self, ReadMode};
+use super::exclude::{self, list};
 use super::fsx;
 use super::liveness::{self, Liveness};
 use super::own_login::{OwnLogin, OwnLogins};
@@ -44,8 +45,26 @@ pub enum AutoSwitchCommand {
         #[arg(allow_hyphen_values = true)]
         value: String,
     },
-    /// Replace the exclusion list; no names clears it
-    Exclude { names: Vec<String> },
+    /// Show the exclusion list, or change it. With no arguments it prints
+    /// the list and changes nothing. Names given without a flag replace the
+    /// list; --clear empties it, --add appends names and --remove drops
+    /// them. A change prints the list before and after.
+    Exclude {
+        /// Replace the list with these names
+        #[arg(conflicts_with_all = ["clear", "add", "remove"])]
+        names: Vec<String>,
+        /// Empty the list
+        #[arg(long, conflicts_with_all = ["add", "remove"])]
+        clear: bool,
+        /// Append these names to the list (comma-separated or repeated); a
+        /// name already in it is kept once
+        #[arg(long, value_delimiter = ',', num_args = 1.., conflicts_with = "remove")]
+        add: Option<Vec<String>>,
+        /// Drop these names from the list (comma-separated or repeated) and
+        /// keep every other entry
+        #[arg(long, value_delimiter = ',', num_args = 1..)]
+        remove: Option<Vec<String>>,
+    },
     /// Install the status-line wrapper in every profile that lacks it
     Install,
     /// Finish interrupted swaps, return logins whose session ended, and
@@ -145,14 +164,21 @@ pub fn handle(store: &ProfileStore, cmd: AutoSwitchCommand) -> Result<()> {
             })?;
             println!("auto-switch threshold: {t}%");
         }
-        AutoSwitchCommand::Exclude { names } => {
-            let exclude = exclude_arg(&names)?;
-            let c = config::update(root, ReadMode::Editable, |c| {
-                c.exclude = exclude;
-                Ok(())
-            })?;
-            println!("auto-switch exclusions: {}", list(&c.exclude));
-        }
+        AutoSwitchCommand::Exclude {
+            names,
+            clear,
+            add,
+            remove,
+        } => match exclude::edit_from(&names, clear, add.as_deref(), remove.as_deref())? {
+            None => print!("{}", exclude::listing(root)?),
+            Some(edit) => {
+                let (out, notes) = exclude::change(root, &edit)?;
+                print!("{out}");
+                for note in notes {
+                    eprintln!("{note}");
+                }
+            }
+        },
         AutoSwitchCommand::Status => print!("{}", status(store)?),
         AutoSwitchCommand::Install => statusline::install(store, false)?,
         AutoSwitchCommand::Repair => repair(store)?,
@@ -211,18 +237,6 @@ fn warn_env_override(file_on: bool) {
             );
         }
         _ => {}
-    }
-}
-
-fn list(names: &[ProfileName]) -> String {
-    if names.is_empty() {
-        "none".into()
-    } else {
-        names
-            .iter()
-            .map(ProfileName::as_str)
-            .collect::<Vec<_>>()
-            .join(", ")
     }
 }
 
