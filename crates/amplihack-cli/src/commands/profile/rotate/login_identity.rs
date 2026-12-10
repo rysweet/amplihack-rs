@@ -4,7 +4,7 @@
 use super::cred_identity::{ReadFn, identity_budget, identity_read_timeout};
 use super::identify::{Account, LoginKind, login_kind};
 use crate::commands::profile::auto_switch::kit::{CREDS, dir_writable_by_others, euid};
-use crate::commands::profile::usage_direct::reason;
+use crate::commands::profile::usage_direct::{Refused, reason};
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
 use std::fs;
@@ -158,14 +158,8 @@ pub struct Budget {
     home: RefCell<Option<PathBuf>>,
     /// Issue #2378: each folder this cycle tried to renew, with the reason
     /// the renewal failed (`None` when it did not), so a second snapshot of
-    /// the same cycle sends no second refresh. Issue #3748: with the token
-    /// server's refusal, for the folder's needs-sign-in alert.
-    renewed: RefCell<
-        Vec<(
-            PathBuf,
-            Option<crate::commands::profile::usage_direct::Refused>,
-        )>,
-    >,
+    /// the same cycle sends no second refresh. Issue #3748: with the server's refusal.
+    renewed: RefCell<Vec<(PathBuf, Option<Refused>)>>,
 }
 impl Budget {
     /// Start a new identity-work budget, with no local-only folder.
