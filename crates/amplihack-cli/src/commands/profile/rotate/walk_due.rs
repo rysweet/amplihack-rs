@@ -137,3 +137,7 @@ fn ahead(s: &Settings, a: (&Measured, u8), b: (&Measured, u8)) -> Won {
         Won::Name
     }
 }
+
+#[cfg(test)]
+#[path = "tests_issue_1906_won.rs"]
+mod tests_issue_1906_won;
