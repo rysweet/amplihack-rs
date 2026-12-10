@@ -10866,10 +10866,18 @@ A token that has not expired is left alone, and nothing is logged for it;
 Claude refreshes it. The log says
 `refresh: expired login in ~/.claude refreshed; identity read again`, or
 `refresh: expired login in ~/.claude not refreshed (<reason>)` with one of the
-direct read's reasons. When the token server rejected the refresh, the line
-also gives `; error <value>` with the answer's `error` value, when one is
-kept, and `; refused at <time>` in UTC, as the
-[needs-sign-in alert](#rotate-log) does.
+direct read's reasons. When the rotate ledger names the live profile, the
+line gives `; profile <name>` after the reason, so a refused refresh of the
+login in use names its profile; the identity alert that follows,
+`ALERT: trusted login identity unavailable: <cause>`, does not. When the
+token server rejected the refresh, the line also gives `; error <value>` with
+the answer's `error` value, when one is kept, and `; refused at <time>` in
+UTC, the time the answer was seen on the refresh's own clock, as the
+[needs-sign-in alert](#rotate-log) does:
+
+```
+2026-12-10T08:00:05Z refresh: expired login in ~/.claude not refreshed (refresh rejected (http 400)); profile work; error invalid_grant; refused at 2026-12-10T08:00:04Z
+```
 
 #### A login changed outside amplihack
 
@@ -10890,7 +10898,10 @@ The record is taken again after the cycle's own refresh, recovery and seed,
 so a file amplihack wrote is never read as a change from outside. The first
 cycle with no record writes nothing, and a login stays silent until it holds
 OAuth tokens again and then loses them. The ALERT does not change the
-cycle's outcome.
+cycle's outcome. When the record cannot be saved, the cycle writes
+`skip: login file record not saved; a login-changed ALERT may repeat
+(<error>)`: the next cycle compares against the older record, so the same
+ALERT can be written again until a save succeeds.
 
 ```
 2026-12-10T08:10:00Z ALERT: profile personal login changed outside amplihack: the OAuth login was replaced by one without OAuth tokens; changed 2026-12-10T08:04:17Z; size 471 -> 2 bytes; the login needs a new sign-in (amplihack profile login personal)
@@ -12089,6 +12100,7 @@ run and prints their `reread:` lines; see
 | `ALERT: rotate recovery is inconsistent: <reason>; no swap until it is resolved` | See [Rotate recovery](#rotate-recovery). |
 | `ALERT: auto-switch recovery is inconsistent; no swap` | Auto-switch state needs `auto-switch repair`. |
 | `recovery: rolled back an interrupted swap <from>-><to>` / `recovery: finished an interrupted swap <from>-><to>` | Recovery acted. |
+| `skip: login file record not saved; a login-changed ALERT may repeat (<error>)` | The cycle could not save the [login file record](#a-login-changed-outside-amplihack). Until a save succeeds, a `login changed outside amplihack` ALERT already written can be written again on each cycle. |
 | `skip: state lock busy` / `skip: <name> (<reason>)` / `skip: cannot see running sessions; no candidates` | The cycle or a candidate was skipped. |
 | `skip: <name> (session running) by process <pid> (<exe>)` | The readable process that makes `<name>` live: the one with the lowest pid when several do. Written when a profile is first skipped this way and again when another process holds it (issue #3495). |
 | `unreadable process <pid> (<exe>) "<command>": <verdict>` | A process of yours whose environment the liveness scan could not read, and what it counted for: `counted as a session on <a>, <b>`, `not counted (not a Claude executable)` or `not counted (profile cannot be told)`. Written once per process; see [Unreadable process lines](#unreadable-process-lines). |

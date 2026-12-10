@@ -11,7 +11,10 @@
 //! process TMPDIR, and nothing reaches a real endpoint.
 
 use crate::commands::profile::rotate::cycle::{Ctx, Mode, run_cycle};
-use crate::commands::profile::rotate::login_files::{LoginFile, LoginFiles, changed_outside};
+use crate::commands::profile::rotate::log::{RotateLog, Sink, msg};
+use crate::commands::profile::rotate::login_files::{
+    LoginFile, LoginFiles, changed_outside, check,
+};
 use crate::commands::profile::rotate::observe::{Measurement, Snap, decide_measured};
 use crate::commands::profile::rotate::tests::tests_fixture_identity;
 use crate::commands::profile::rotate::tests_issue_1870::rd;
@@ -104,6 +107,18 @@ fn expire_spare(e: &Env) {
     private(&path, &doc.to_string());
 }
 
+/// Gives the live login in `~/.claude`, `work`'s, an access token that
+/// expired an hour ago and a refresh token.
+fn expire_live(e: &Env) {
+    let path = e.live();
+    let mut doc = json(&path);
+    let oauth = doc["claudeAiOauth"].as_object_mut().unwrap();
+    oauth.insert("accessToken".into(), "FAKE-ACCESS-3748-live".into());
+    oauth.insert("refreshToken".into(), "FAKE-REFRESH-3748-live".into());
+    oauth.insert("expiresAt".into(), ((now() - 3600) * 1000).into());
+    private(&path, &doc.to_string());
+}
+
 /// Adds a plan profile `gone` with an OAuth fixture login.
 fn add_gone(e: &Env) {
     e.store.add(&n("gone")).unwrap();
@@ -162,11 +177,68 @@ fn a_refused_refresh_gives_the_error_value_the_status_and_the_time() {
     let line = sign_in_alert(&e, "spare");
     assert!(line.contains("refresh rejected (http 400)"), "{line}");
     assert!(line.contains("; error invalid_grant;"), "{line}");
-    assert!(refused_at(&line).timestamp() >= before, "{line}");
+    // The time is the refresh's own clock: the stand-in starts it at now().
+    assert_eq!(refused_at(&line).timestamp(), now(), "{line}");
+    assert!(now() >= before, "{line}");
     let parts: Vec<_> = line.split("; ").collect();
     let at = parts.iter().position(|p| p.starts_with("refused at "));
     let expiry = parts.iter().position(|p| p.starts_with("expiresAt "));
     assert!(at < expiry, "the refusal comes before the expiry: {line}");
+}
+
+#[test]
+fn a_refused_refresh_of_the_live_login_names_the_profile_and_the_refusal() {
+    let (e, mut ctx) = setup(400, json!({"error": "invalid_grant"}));
+    expire_live(&e);
+    run_cycle(&mut ctx, Mode::Watch).unwrap();
+    let log = log_of(&e);
+    let line = log
+        .lines()
+        .find(|l| l.contains(msg::LIVE_REFRESH_FAILED))
+        .unwrap_or_else(|| panic!("no live refresh line:\n{log}"));
+    let tail = format!(
+        "{} (refresh rejected (http 400)); profile work; error invalid_grant; refused at ",
+        msg::LIVE_REFRESH_FAILED
+    );
+    assert!(line.contains(&tail), "{line}");
+    assert_eq!(refused_at(line).timestamp(), now(), "{line}");
+    for value in ["FAKE-ACCESS-3748", "FAKE-REFRESH-3748"] {
+        assert!(!log.contains(value), "{value} was written");
+    }
+}
+
+#[test]
+fn a_record_that_cannot_be_saved_is_logged_and_its_alert_comes_again() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (e, mut ctx) = setup(200, Value::Null);
+    add_gone(&e);
+    run_cycle(&mut ctx, Mode::Watch).unwrap();
+    assert!(e.rs.load_ledger().unwrap().unwrap().login_files["gone"].oauth);
+    strip_gone(&e);
+    // A rotate state folder the owner cannot write refuses the save; the
+    // ledger is still read and the open log still appended to.
+    let mode = |m| std::fs::set_permissions(&e.rs.dir, std::fs::Permissions::from_mode(m)).unwrap();
+    let mut out = Sink::new(RotateLog::open(&e.rs.log, &e.rs.log1).ok(), false, false);
+    mode(0o500);
+    check(&ctx, &mut out);
+    check(&ctx, &mut out);
+    mode(0o700);
+    // The record still holds the OAuth login, so the ALERT came twice.
+    assert_eq!(changed_alerts(&e).len(), 2, "{}", log_of(&e));
+    let log = log_of(&e);
+    let refused = log
+        .lines()
+        .filter(|l| {
+            l.contains("skip: login file record not saved; a login-changed ALERT may repeat (")
+        })
+        .count();
+    assert_eq!(refused, 2, "{log}");
+    assert!(e.rs.load_ledger().unwrap().unwrap().login_files["gone"].oauth);
+    // Once a save succeeds the record is up to date and the ALERT stops.
+    check(&ctx, &mut out);
+    check(&ctx, &mut out);
+    assert_eq!(changed_alerts(&e).len(), 3, "{}", log_of(&e));
+    assert!(!e.rs.load_ledger().unwrap().unwrap().login_files["gone"].oauth);
 }
 
 #[test]

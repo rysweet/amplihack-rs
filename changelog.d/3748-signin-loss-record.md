@@ -6,7 +6,9 @@
   `needs sign-in` alert keeps the `error` value of the server's JSON answer,
   such as `invalid_grant`, with the HTTP status and the UTC time of the
   refusal: `; error <value>; refused at <time>` comes before the
-  `expiresAt` part. The live `~/.claude` refresh line gets the same parts.
+  `expiresAt` part. The live `~/.claude` refresh line gets the same parts
+  and names the live profile: `; profile <name>`. The refusal time is read
+  on the refresh's own clock.
   Only that value is kept: a JSON string, reduced to printable ASCII other
   than `"` and `\`, trimmed and cut to 64 characters, and left out when
   nothing remains. No token, no other field and no other part of the answer
@@ -20,7 +22,8 @@
   field: whether it holds OAuth tokens, its size, its modification time and
   where it is. Only metadata and the presence of keys are read. A file
   amplihack wrote never gives the ALERT, and the first cycle with no record
-  writes none.
+  writes none. A record that cannot be saved is logged as
+  `skip: login file record not saved; a login-changed ALERT may repeat`.
 - The `profile verify` reference and the rotation how-to say that account
   comparison cannot tell shared grants apart, and that an `invalid_grant`
   value in the alert is the sign of a retired refresh token

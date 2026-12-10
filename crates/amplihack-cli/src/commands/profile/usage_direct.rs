@@ -669,8 +669,9 @@ impl From<&'static str> for Refused {
 
 /// The [`Rejection`] for a refresh answered with `code`: `None` unless the
 /// status is a rejection of the grant (400 or 401). The body is read up to
-/// [`MAX_BODY`] and only its `error` value leaves this function.
-fn rejection(code: u16, resp: ureq::Response) -> Option<Rejection> {
+/// [`MAX_BODY`] and only its `error` value leaves this function. `at_ms` is
+/// the time the answer was seen, on the read's clock.
+fn rejection(code: u16, resp: ureq::Response, at_ms: i64) -> Option<Rejection> {
     if !reason::refresh_rejected(refresh_status(code)) {
         return None;
     }
@@ -678,7 +679,7 @@ fn rejection(code: u16, resp: ureq::Response) -> Option<Rejection> {
     Some(Rejection {
         status: code,
         error,
-        at_ms: chrono::Utc::now().timestamp_millis(),
+        at_ms,
     })
 }
 
@@ -897,6 +898,7 @@ impl<'a> Ctx<'a> {
 /// read's one deadline, not one deadline each.
 #[derive(Clone, Copy)]
 struct Deadline<'a> {
+    start: Instant,
     end: Instant,
     clock: &'a dyn Clock,
     #[cfg(test)]
@@ -908,11 +910,19 @@ impl<'a> Deadline<'a> {
     fn after(timeout: Duration, clock: &'a dyn Clock) -> Self {
         let now = clock.now();
         Self {
+            start: now,
             end: now.checked_add(timeout).unwrap_or(now),
             clock,
             #[cfg(test)]
             transport_guard: None,
         }
+    }
+
+    /// Issue #3748: the wall time now, in epoch milliseconds, measured on
+    /// the read's clock from `start_ms`, the wall time the read started at.
+    fn wall_ms(self, start_ms: i64) -> i64 {
+        let elapsed = self.clock.now().saturating_duration_since(self.start);
+        start_ms.saturating_add(i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
     }
 
     /// The time left, or `timeout` once none is: no request starts then.
@@ -1652,7 +1662,7 @@ fn refresh(
         Err(e) => {
             let why = post_failure(&e);
             if let (Some(slot), HttpError::Status(code, resp)) = (rejected, *e) {
-                *slot = rejection(code, resp);
+                *slot = rejection(code, resp, deadline.wall_ms(req.now_ms));
             }
             return Err(why);
         }
@@ -1660,7 +1670,7 @@ fn refresh(
     if resp.status() != 200 {
         let code = resp.status();
         if let Some(slot) = rejected {
-            *slot = rejection(code, resp);
+            *slot = rejection(code, resp, deadline.wall_ms(req.now_ms));
         }
         return Err(refresh_status(code));
     }

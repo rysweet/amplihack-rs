@@ -158,16 +158,15 @@ pub fn check(ctx: &Ctx, out: &mut Sink) {
         out.emit(now(), &changed_alert(name, previous, now_file));
     }
     // A swap under way is finished by recovery; `settle` records after it.
-    if !journal && ledger.login_files != current {
-        ledger.login_files = current;
-        let _ = ctx.rs.save_ledger(&ledger);
+    if !journal {
+        record(ctx, &mut ledger, current, out);
     }
 }
 
 /// After the cycle's own refresh, recovery, hand-change step and seed: the
 /// record is taken again, so those writes are the next cycle's starting
 /// point and never read as a change from outside.
-pub fn settle(ctx: &Ctx) {
+pub fn settle(ctx: &Ctx, out: &mut Sink) {
     let Ok(Some(mut ledger)) = ctx.rs.load_ledger() else {
         return;
     };
@@ -175,9 +174,25 @@ pub fn settle(ctx: &Ctx) {
         return;
     }
     let current = read_all(ctx, &ledger);
-    if ledger.login_files != current {
-        ledger.login_files = current;
-        let _ = ctx.rs.save_ledger(&ledger);
+    record(ctx, &mut ledger, current, out);
+}
+
+/// The line written when the record could not be saved: the next cycle
+/// compares against the older record, so an ALERT already written can be
+/// written again, and this line says why.
+pub fn not_saved(e: &impl std::fmt::Display) -> String {
+    format!("skip: login file record not saved; a login-changed ALERT may repeat ({e})")
+}
+
+/// Saves `current` as the record when it differs from the ledger's. A save
+/// that fails is logged with [`not_saved`].
+fn record(ctx: &Ctx, ledger: &mut RotateLedger, current: LoginFiles, out: &mut Sink) {
+    if ledger.login_files == current {
+        return;
+    }
+    ledger.login_files = current;
+    if let Err(e) = ctx.rs.save_ledger(ledger) {
+        out.emit(now(), &not_saved(&e));
     }
 }
 

@@ -146,7 +146,7 @@ pub fn locked_prelude(
         && !ctx.home_local_only()
         && handfix::step(ctx, &state, &mut out, now())? == handfix::Step::Guided
     {
-        super::login_files::settle(ctx);
+        super::login_files::settle(ctx, &mut out);
         return Ok((out, Prelude::Guided));
     }
     let first = snapshot(ctx, &state)?;
@@ -168,7 +168,7 @@ pub fn locked_prelude(
     };
     // Issue #3748: this cycle's own writes are the next cycle's start.
     if hand_change {
-        super::login_files::settle(ctx);
+        super::login_files::settle(ctx, &mut out);
     }
     if let Some(line) = seeded {
         let live = live_name(&first.live).cloned();

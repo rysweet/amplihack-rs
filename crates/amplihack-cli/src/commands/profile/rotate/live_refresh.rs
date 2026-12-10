@@ -90,10 +90,11 @@ pub fn refresh_expired_live(ctx: &Ctx, out: &mut Sink) {
         Ok(false) => {}
         Ok(true) => out.emit(now(), msg::LIVE_REFRESHED),
         Err(Refused { why, rejection }) => {
+            let profile = live_profile(ctx).map_or_else(String::new, |n| format!("; profile {n}"));
             let parts = rejection_parts(rejection.as_ref());
             out.emit(
                 now(),
-                &format!("{} ({why}){parts}", msg::LIVE_REFRESH_FAILED),
+                &format!("{} ({why}){profile}{parts}", msg::LIVE_REFRESH_FAILED),
             );
         }
     }
@@ -119,6 +120,14 @@ pub(in crate::commands::profile::rotate) fn rejection_parts(
         )
     });
     format!("{error}{at}")
+}
+
+/// Issue #3748: the profile the rotate ledger records as live, whose login
+/// is the one in `~/.claude`; `None` when the ledger names none or cannot be
+/// read. Only a valid profile name is given.
+fn live_profile(ctx: &Ctx) -> Option<ProfileName> {
+    let ledger = ctx.rs.load_ledger().ok()??;
+    ProfileName::parse(ledger.live.as_deref()?).ok()
 }
 
 /// The excluded profile whose login is in `~/.claude`, by any rule of the
