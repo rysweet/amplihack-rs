@@ -173,6 +173,17 @@ impl Budget {
             renewed: RefCell::new(Vec::new()),
         }
     }
+    /// Test only: a budget whose clock is `now`, so a test can let time
+    /// pass during a refresh without waiting for it.
+    #[cfg(test)]
+    pub fn with_clock(now: fn() -> Instant) -> Self {
+        let budget = Self::new();
+        Self {
+            started: Cell::new(now()),
+            now,
+            ..budget
+        }
+    }
     /// Begin the next cycle's identity work: a full allowance, no waiver,
     /// and no renewal tried yet.
     pub fn reset(&self) {

@@ -6,6 +6,9 @@
   `expiresAt` is refreshed once before its identity is read. The refresh is
   the one the usage read uses, under the login's `.oauth_refresh.lock` and
   within the same identity budget, and the identity is then read once. A
+  refresh that succeeds is not charged to the identity budget, and one that
+  fails is charged at most one identity read's time limit, so a slow or
+  failing token server cannot leave the unexpired logins unread. A
   later snapshot in the same cycle sends no second refresh. A `--dry-run`
   cycle refreshes nothing, and a local-only login is not refreshed.
 - A login whose refresh the token server rejects, which includes a login
@@ -16,8 +19,10 @@
   as `N needs sign-in`, apart from the unknown, failed and not read counts.
 - Each such login gets one alert per cycle, which gives the profile, the
   check that failed with its reason and the `expiresAt` the login's own
-  record shows, in UTC, or `none recorded`. No token and no server answer
-  is printed. A login with no access token keeps its single alert when the
+  record shows, in UTC, or `none recorded`. A refresh the server rejected
+  now reads `refresh rejected (http 400)` or `refresh rejected (http 401)`,
+  here and in `profile usage`, in place of `refresh rejected`. No token and
+  nothing of the server's answer but its status is printed. A login with no access token keeps its single alert when the
   token goes missing.
 - A refresh of an expired access token with no refresh token on file ends
   as `no refresh token`, and no request is sent. Every expiry check

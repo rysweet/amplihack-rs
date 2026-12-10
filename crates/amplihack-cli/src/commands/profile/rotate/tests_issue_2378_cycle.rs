@@ -10,8 +10,11 @@
 
 use crate::commands::profile::auto_switch::kit::State;
 use crate::commands::profile::rotate::cycle::{Ctx, Mode, run_cycle};
+use crate::commands::profile::rotate::decide::target_msg::tally;
 use crate::commands::profile::rotate::decide::target_seen::{Basis, Extra, build};
 use crate::commands::profile::rotate::identify::{Account, Skip};
+use crate::commands::profile::rotate::login_identity::Budget;
+use crate::commands::profile::rotate::measure::ProbeLabel;
 use crate::commands::profile::rotate::observe::{Measurement, Snap, decide_measured, snapshot};
 use crate::commands::profile::rotate::tests::tests_fixture_identity;
 use crate::commands::profile::rotate::tests_issue_1870::rd;
@@ -28,7 +31,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const OLD_ACCESS: &str = "FAKE-ACCESS-2378-old";
 const OLD_REFRESH: &str = "FAKE-REFRESH-2378-old";
@@ -47,6 +50,34 @@ thread_local! {
     static POSTS: RefCell<Vec<(PathBuf, bool)>> = const { RefCell::new(Vec::new()) };
     /// Each identity read of a profile folder.
     static READS: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
+    /// The identity budget's stand-in clock: a fixed origin and the time
+    /// the stand-in refreshes have let pass since.
+    static ORIGIN: Instant = Instant::now();
+    static PASSED: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+}
+
+fn budget_now() -> Instant {
+    ORIGIN.with(|o| *o) + PASSED.with(Cell::get)
+}
+
+/// A refresh that runs to its full limit (`LIVE_REFRESH_TIMEOUT`, 10 s)
+/// on the budget's clock and then fails as a request whose answer never
+/// came does: `refresh not saved`. Nothing is sent.
+fn hung_refresh(root: &Path, dir: &Path) -> Result<bool, &'static str> {
+    let _ = root;
+    POSTS.with(|p| {
+        p.borrow_mut()
+            .push((dir.to_path_buf(), dir.join(".oauth_refresh.lock").exists()))
+    });
+    PASSED.with(|p| p.set(p.get() + Duration::from_secs(10)));
+    Err(reason::REFRESH_NOT_SAVED)
+}
+
+/// The real refresh against the stand-in server, after 10 s on the
+/// budget's clock: a slow token server that does renew the login.
+fn slow_refresh(root: &Path, dir: &Path) -> Result<bool, &'static str> {
+    PASSED.with(|p| p.set(p.get() + Duration::from_secs(10)));
+    stand_in_refresh(root, dir)
 }
 
 fn now() -> i64 {
@@ -169,6 +200,18 @@ fn alerts_for(e: &Env, name: &str) -> usize {
         .count()
 }
 
+/// The HTTP status of the refresh answer that the `needs sign-in` alert
+/// for `name` gives, if it gives one.
+fn alert_status(e: &Env, name: &str) -> Option<u16> {
+    let log = log_of(e);
+    let line = log
+        .lines()
+        .find(|l| l.contains(&format!("ALERT: profile {name} needs sign-in")))?;
+    [400u16, 401]
+        .into_iter()
+        .find(|code| line.contains(&format!("refresh rejected (http {code})")))
+}
+
 fn assert_no_token_text(e: &Env) {
     let log = log_of(e);
     for token in [OLD_ACCESS, OLD_REFRESH, NEW_ACCESS, NEW_REFRESH] {
@@ -223,6 +266,11 @@ fn a_refresh_the_server_refuses_needs_sign_in_with_one_alert_per_cycle() {
     ctx.identity_budget.reset();
     run_cycle(&mut ctx, Mode::Watch).unwrap();
     assert_eq!(alerts_for(&e, "spare"), 1);
+    assert_eq!(
+        alert_status(&e, "spare"),
+        Some(400),
+        "the alert gives the answer"
+    );
     run_cycle(&mut ctx, Mode::Watch).unwrap();
     assert_eq!(alerts_for(&e, "spare"), 2, "one alert in each cycle");
     assert_no_token_text(&e);
@@ -253,9 +301,18 @@ fn a_login_past_its_time_limit_needs_sign_in_with_one_alert() {
     run_cycle(&mut ctx, Mode::Watch).unwrap();
     assert_eq!(posts().len(), 1, "one refresh in the cycle");
     assert_eq!(alerts_for(&e, "spare"), 1);
+    assert_eq!(
+        alert_status(&e, "spare"),
+        Some(401),
+        "the alert gives the answer"
+    );
     ctx.identity_budget.reset();
     let snap = first_snapshot(&e, &ctx);
     assert_eq!(skip_of(&snap, "spare"), Some(Skip::NeedsSignIn));
+    assert!(
+        snap.candidate_refusals
+            .contains(&(n("spare"), reason::REFRESH_UNAUTHORIZED))
+    );
     assert!(
         !snap.unmeasured_plan().contains(&n("spare")),
         "it holds no move"
@@ -298,6 +355,96 @@ fn the_summary_counts_needs_sign_in_apart_from_unknown() {
     assert_eq!(count(|b| *b == Basis::NeedsSignIn), 1);
     assert_eq!(count(|b| *b == Basis::IdentityUnavailable), 1);
     assert_eq!(count(|b| *b == Basis::Probe), 1);
+    // The summary line's own counting (`target_msg::counts` renders this).
+    let t = tally(&seen);
+    assert_eq!(t.sign_in, 1, "needs sign-in has its own count");
+    assert_eq!(
+        t.unknown.get(&ProbeLabel::IdentityUnavailable),
+        Some(&1),
+        "only the unreadable identity is unknown"
+    );
+    assert_eq!(t.unknown.values().sum::<usize>(), 1);
+    assert_eq!(t.failed, 0, "needs sign-in is not counted as failed");
+    assert!(t.not_read.is_empty());
     assert!(!snap.unmeasured_plan().contains(&n("spare")));
     assert!(snap.unmeasured_plan().contains(&n("odd")));
+}
+
+/// Adds a plan profile `name` with a fixture login and identity; `expired`
+/// gives it an access token that expired an hour ago and a refresh token.
+fn add_login(e: &Env, name: &str, expired: bool) {
+    e.store.add(&n(name)).unwrap();
+    let dir = e.root.join(name);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    private(
+        &dir.join(".claude.json"),
+        &json!({"oauthAccount": {"accountUuid": format!("u-{name}"), "emailAddress": format!("{name}@example.com")}})
+            .to_string(),
+    );
+    login(&dir.join(CREDS));
+    if expired {
+        expire(&dir.join(CREDS), true);
+    }
+}
+
+/// `spare` and two more expired logins whose renewals each run 10 s on the
+/// budget's clock, and `zeta`, an unexpired login that sorts after them.
+fn three_slow_renewals(
+    refresh: crate::commands::profile::rotate::prelude::live_refresh::RefreshFn,
+) -> (Env, Ctx) {
+    let (e, mut ctx) = setup(200, true);
+    for name in ["alpha", "beta"] {
+        add_login(&e, name, true);
+    }
+    add_login(&e, "zeta", false);
+    PASSED.with(|p| p.set(Duration::ZERO));
+    ctx.identity_budget = Budget::with_clock(budget_now);
+    ctx.refresh = refresh;
+    (e, ctx)
+}
+
+#[test]
+fn refreshes_that_hang_do_not_leave_an_unexpired_login_unread() {
+    // Three renewals at their full 10 s would be the whole 30 s allowance;
+    // each failure is charged at most an identity read's time limit.
+    let (e, ctx) = three_slow_renewals(hung_refresh);
+    let snap = first_snapshot(&e, &ctx);
+    assert_eq!(posts().len(), 3, "each expired login is tried once");
+    assert!(
+        PASSED.with(Cell::get) >= Duration::from_secs(30),
+        "the renewals ran past the allowance on the clock"
+    );
+    assert_eq!(
+        reads_of(&e.root.join("zeta")),
+        1,
+        "the unexpired login is read"
+    );
+    assert!(snap.candidates.contains(&n("zeta")), "{:?}", snap.skips);
+    assert!(snap.measured_account(&n("zeta")).is_some());
+    assert_eq!(skip_of(&snap, "zeta"), None);
+    for name in ["alpha", "beta", "spare"] {
+        assert!(!snap.candidates.contains(&n(name)), "{name}");
+        assert_ne!(
+            skip_of(&snap, name),
+            Some(Skip::NeedsSignIn),
+            "{name}: a hung refresh is not a verdict"
+        );
+    }
+    assert!(ctx.identity_budget.available());
+}
+
+#[test]
+fn slow_renewals_that_succeed_are_not_charged_to_the_identity_budget() {
+    let (e, ctx) = three_slow_renewals(slow_refresh);
+    let snap = first_snapshot(&e, &ctx);
+    assert_eq!(posts().len(), 3, "each expired login is renewed once");
+    for name in ["alpha", "beta", "spare", "zeta"] {
+        assert!(
+            snap.candidates.contains(&n(name)),
+            "{name}: {:?}",
+            snap.skips
+        );
+        assert!(snap.measured_account(&n(name)).is_some(), "{name}");
+    }
+    assert!(ctx.identity_budget.available());
 }

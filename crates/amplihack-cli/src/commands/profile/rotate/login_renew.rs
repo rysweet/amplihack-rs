@@ -1,7 +1,8 @@
 //! Issue #2378: the one renewal of an expired candidate login before its
 //! identity is read, and the cycle context's access to the identity reader.
 
-use super::Reader;
+use super::identity_read_timeout;
+use super::{Budget, Reader};
 use crate::commands::profile::auto_switch::kit::CREDS;
 use crate::commands::profile::rotate::identify::{Account, LoginKind, login_kind};
 use crate::commands::profile::rotate::prelude::live_refresh::RefreshFn;
@@ -56,12 +57,46 @@ impl Reader<'_> {
         if !due {
             return Ok(());
         }
-        let failed = refresh(root, dir).err();
+        let failed = self.budget.renewal(|| refresh(root, dir)).err();
         self.budget
             .renewed
             .borrow_mut()
             .push((dir.to_path_buf(), failed));
         failed.map_or(Ok(()), Err)
+    }
+}
+
+impl Budget {
+    /// Issue #2378: runs one renewal and charges it to the identity budget
+    /// no more than an identity read could cost.
+    ///
+    /// A renewal that succeeds is charged nothing. Before #2378 the usage
+    /// read made this same refresh, and the cycle excludes usage measurement
+    /// from the budget (`exclude_measurement`); the renewal only moves that
+    /// work ahead of the identity read, so a cycle with many expired but
+    /// renewable logins has the same allowance for identity reads as before.
+    ///
+    /// A renewal that fails, by a refusal or a slow or failing token server,
+    /// is charged at most [`identity_read_timeout`], the cost
+    /// [`Budget::read`] allows an identity read that fails in transport.
+    /// The refresh may run for up to its own limit (`LIVE_REFRESH_TIMEOUT`,
+    /// 10 s); the excess is excluded. A few logins whose refresh hangs
+    /// therefore cannot use up the allowance and leave the unexpired logins
+    /// after them unread.
+    pub(in crate::commands::profile::rotate) fn renewal(
+        &self,
+        refresh: impl FnOnce() -> Result<bool, &'static str>,
+    ) -> Result<bool, &'static str> {
+        let started = (self.now)();
+        let result = refresh();
+        let elapsed = (self.now)().saturating_duration_since(started);
+        let charged = if result.is_ok() {
+            std::time::Duration::ZERO
+        } else {
+            identity_read_timeout()
+        };
+        self.exclude(elapsed.saturating_sub(charged));
+        result
     }
 }
 

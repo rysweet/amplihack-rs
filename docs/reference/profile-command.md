@@ -402,7 +402,8 @@ when the endpoint settings are unusable, and never `transport`.
 | `refresh busy` | The token needs a refresh, but the refresh lock is held or a swap is in progress. |
 | `refresh refused` | The checks before a refresh failed (see [Token refresh](#token-refresh)). |
 | `refresh failed` | A token that is still valid needed a refresh (it is due within the refresh margin, or the endpoint answered `401`) and the file has no usable refresh token; or the refresh request did not reach the token server (a DNS lookup that failed or ran out of time, or a failed connection or TLS handshake), or the server turned it away with a `3xx` or a `4xx` status other than `400` and `401` (a `429`, for example). When a refresh request was sent, the old refresh token is still on file. |
-| `refresh rejected` | The token server answered the refresh request with `400` or `401`, the statuses [RFC 6749 section 5.2](https://www.rfc-editor.org/rfc/rfc6749#section-5.2) gives a rejected grant or client (`invalid_grant`, `invalid_client`). The old refresh token is still on file. Unlike `refresh failed`, this is the server's answer about the login; see [Failed probes and old readings](#failed-probes-and-old-readings). |
+| `refresh rejected (http 400)` | The token server answered the refresh request with `400`, the status [RFC 6749 section 5.2](https://www.rfc-editor.org/rfc/rfc6749#section-5.2) gives a rejected grant (`invalid_grant`, which includes a login past its time limit) or a malformed request. The old refresh token is still on file. Unlike `refresh failed`, this is the server's answer about the login; see [Failed probes and old readings](#failed-probes-and-old-readings). |
+| `refresh rejected (http 401)` | As `refresh rejected (http 400)`, for a `401`, the status RFC 6749 section 5.2 gives a client the server did not accept (`invalid_client`). |
 | `refresh not saved` | The refresh request may have reached the token server, but its new login was not written: the answer was a `5xx` or a `2xx` other than `200`, the answer did not arrive before the deadline, the connection failed after the request was sent, a `200` answer was not usable, or the write failed. |
 
 Except under `AMPLIHACK_PROFILE_USAGE_PROBE=direct`, a failed direct read
@@ -446,7 +447,7 @@ Every other reason still goes to the fallback, including
 `credentials refused` (the file exists but is a symlink, has loose
 permissions or could not be read: a login may be there), `token expired`
 (the token has expired but has a refresh token, and `claude` can refresh
-it), `refresh refused`, `refresh failed`, `refresh rejected`, `refresh busy`,
+it), `refresh refused`, `refresh failed`, `refresh rejected (http 400)`, `refresh rejected (http 401)`, `refresh busy`,
 `refresh not saved`, `unreadable credentials` (the file did not parse or held a token the read rejects: a statement about this read, not about the login), `timeout`, `transport`, `unparseable`,
 `usage credits on` and every `http` status: these can be passing
 conditions, or ones `claude` can still get past. Only the reason is used to
@@ -714,7 +715,8 @@ in step 4 makes an unanswered refresh less likely but cannot rule it out.
 The token server may retire the old refresh token as soon as it handles the
 request, so when the request failed before it could reach the server, or the
 server turned it away with a `3xx` or `4xx` status, the reason is
-`refresh rejected` for a `400` or `401` and `refresh failed` otherwise; in
+`refresh rejected (http 400)` or `refresh rejected (http 401)` for those
+two statuses and `refresh failed` otherwise; in
 every other case the reason is `refresh not saved`.
 Those cases are a `5xx` answer (a `502`, `504`, `520` or `524` from a proxy
 in front of the token server can follow a request the server received and
@@ -5503,7 +5505,8 @@ account's own reading, which decides whether to leave.
 - An account whose latest probe failed on authentication is left out, as an
   excluded one is. A probe fails on authentication when it finds no login it
   can use (`not_logged_in`, from the direct read or from `claude`), or when
-  the token server rejected the login's refresh grant (`refresh rejected`)
+  the token server rejected the login's refresh grant (`refresh rejected
+  (http 400)` or `refresh rejected (http 401)`)
   and the `claude` fallback neither read the login nor timed out. Nothing
   else counts: not `refresh failed` (a `429`, a redirect, or a request that
   never reached the server), not a rate limit or a timeout, since each of

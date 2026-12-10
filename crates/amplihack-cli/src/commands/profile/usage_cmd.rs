@@ -2916,7 +2916,7 @@ pub(super) fn auth_failed(
     #[cfg(unix)]
     let rejected = error.is_some()
         && report.state != UsageState::Timeout
-        && direct_failure == Some(super::usage_direct::reason::REFRESH_REJECTED);
+        && direct_failure.is_some_and(super::usage_direct::reason::refresh_rejected);
     #[cfg(not(unix))]
     let rejected = {
         let _ = (error, direct_failure);

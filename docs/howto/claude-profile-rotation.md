@@ -2503,37 +2503,13 @@ A plan probe that timed out or could not run never moves work onto
 credits. If the probes keep timing out, see
 [When the host is heavily loaded](#when-the-host-is-heavily-loaded).
 
-A plan profile with no login to use (no token, no refresh token, or on
-Linux no credentials file) is not in this group. Its login is known to be
-absent, so it shows as `<name>:failed` but does not hold the move onto
-credits; see
+A plan profile with no login to use is not in this group either. On Linux,
+one with no credentials file is known to have no login, so it shows as
+`<name>:failed` but does not hold the move onto credits; see
 [Logins with no token](../reference/profile-command.md#logins-with-no-token).
-
-#### Logins that need sign-in
-
-Before it reads a stored login's identity, a cycle checks the login's
-`expiresAt` against the current UTC time, both in epoch milliseconds. When
-the access token is at or past its expiry, the cycle refreshes it once, in
-the same way as a usage read: under the login's `.oauth_refresh.lock` and
-within the cycle's identity budget. It then reads the identity once. A
-`--dry-run` cycle refreshes nothing.
-
-A login that cannot be renewed is skipped as `needs sign-in`. That is a
-login whose refresh the token server rejects (this includes a login past its
-time limit), one with an expired access token and no refresh token, or one
-with no access token. The cycle writes one alert for it, which names the
-check that failed and the `expiresAt` its record shows:
-
-```
-2026-12-10T08:00:05Z ALERT: profile personal needs sign-in: identity read: refresh rejected; expiresAt 2026-12-10T07:12:40Z
-2026-12-10T08:00:05Z skip: personal (needs sign-in)
-```
-
-The alert shows no token. A login with no access token keeps the single
-alert it gets when its token goes missing. A login that needs sign-in is
-counted as `needs sign-in` on the no-capacity line, not as unknown, and it
-does not hold the move onto credits. Log it in again with
-`amplihack profile login <name>`.
+One whose credentials file holds no access token, or an expired access
+token and no refresh token, is skipped as `needs sign-in` and is not shown
+on the `cycle` line; see [Logins that need sign-in](#logins-that-need-sign-in).
 
 A plan profile whose directory fails the ownership and mode check (it is a
 symlink, is not yours, or is open to group or other users) is skipped
@@ -2579,6 +2555,44 @@ already reset, the login still holds the move. See
 
 Auto-switch does not apply this rule. It decides from the readings it has
 recorded, and a probe that timed out or could not run is never recorded.
+
+### Logins that need sign-in
+
+Before it reads a stored login's identity, a cycle checks the login's
+`expiresAt` against the current UTC time, both in epoch milliseconds. When
+the access token is at or past its expiry, the cycle refreshes it once, in
+the same way as a usage read: under the login's `.oauth_refresh.lock` and
+within the cycle's identity budget. It then reads the identity once. A
+`--dry-run` cycle refreshes nothing, and neither does a cycle for a profile
+whose identity it takes from local files only.
+
+A refresh that succeeds is not charged to the identity budget: it is the
+refresh the usage read would otherwise make. A refresh that fails, however
+long the token server takes, is charged no more than one identity read's
+time limit, so a slow or failing token server cannot use up the budget and
+leave the logins whose tokens have not expired unread.
+
+A login that cannot be renewed is skipped as `needs sign-in`. That is a
+login whose refresh the token server rejects (this includes a login past its
+time limit), one with an expired access token and no refresh token, or one
+with no access token. The cycle writes one alert for it, which names the
+check that failed, with the HTTP status of a rejected refresh, and the
+`expiresAt` its record shows:
+
+```
+2026-12-10T08:00:05Z ALERT: profile personal needs sign-in: identity read: refresh rejected (http 400); expiresAt 2026-12-10T07:12:40Z
+2026-12-10T08:00:05Z skip: personal (needs sign-in)
+```
+
+A `400` is the server rejecting the grant, which includes a login past its
+time limit, or a request it found malformed; a `401` is the server not
+accepting the client. The alert shows no token and no part of the server's
+answer but its status. A login with no access token keeps the single
+alert it gets when its token goes missing. A login that needs sign-in is
+counted as `needs sign-in` on the no-capacity line, not as unknown or
+failed. It is left off the `cycle` line, as other skipped logins are, and it
+does not hold the move onto credits. Log it in again with
+`amplihack profile login <name>`.
 
 ### Rank overflow profiles
 

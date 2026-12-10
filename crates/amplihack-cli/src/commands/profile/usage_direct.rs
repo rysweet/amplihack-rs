@@ -134,12 +134,18 @@ pub(super) mod reason {
         REFRESH_REFUSED = RefreshRefused: "refresh refused";
         REFRESH_FAILED = RefreshFailed: "refresh failed";
         /// Issue #3645: the token server answered the refresh request with
-        /// `400` or `401`, the statuses RFC 6749 section 5.2 gives a
-        /// rejected grant or client (`invalid_grant`, `invalid_client`). As
-        /// with `refresh failed`, the old refresh token is still on file;
-        /// unlike it, this is the server's verdict on the login and not a
-        /// rate limit, a redirect or a request that never arrived.
-        REFRESH_REJECTED = RefreshRejected: "refresh rejected";
+        /// `400`, the status RFC 6749 section 5.2 gives a rejected grant
+        /// (`invalid_grant`, which includes a refresh token past its time
+        /// limit) or a malformed request. As with `refresh failed`, the old
+        /// refresh token is still on file; unlike it, this is the server's
+        /// verdict on the login and not a rate limit, a redirect or a
+        /// request that never arrived. Issue #2378: the status is in the
+        /// text, so the `needs sign-in` alert gives the refresh answer.
+        REFRESH_REJECTED = RefreshRejected: "refresh rejected (http 400)";
+        /// Issue #2378: as [`REFRESH_REJECTED`], for a `401`, the status RFC
+        /// 6749 section 5.2 gives a client the server did not authenticate
+        /// (`invalid_client`). Use [`refresh_rejected`] to test for either.
+        REFRESH_UNAUTHORIZED = RefreshUnauthorized: "refresh rejected (http 401)";
         REFRESH_NOT_SAVED = RefreshNotSaved: "refresh not saved";
         /// Issue #2271: the token is at or past its `expiresAt` and the login
         /// holds no usable refresh token, so nothing can renew it. [`read`]
@@ -165,12 +171,19 @@ pub(super) mod reason {
 
     /// Issue #2378: whether a read that ended with `why` leaves a login only
     /// a fresh sign-in can renew: the token server rejected its refresh
-    /// (`refresh rejected`, which includes a login past its time limit), it
+    /// (`refresh rejected (http 400)`, which includes a login past its time
+    /// limit, or `refresh rejected (http 401)`), it
     /// holds no refresh token for an expired access token (`no refresh
     /// token`), or it holds no access token (`no oauth token`). Every other
     /// reason says nothing final about the login.
     pub fn needs_sign_in(why: &str) -> bool {
-        matches!(why, REFRESH_REJECTED | NO_REFRESH_TOKEN | NO_TOKEN)
+        refresh_rejected(why) || matches!(why, NO_REFRESH_TOKEN | NO_TOKEN)
+    }
+
+    /// Issue #3645: whether `why` is the token server rejecting a refresh,
+    /// with `400` ([`REFRESH_REJECTED`]) or `401` ([`REFRESH_UNAUTHORIZED`]).
+    pub fn refresh_rejected(why: &str) -> bool {
+        matches!(why, REFRESH_REJECTED | REFRESH_UNAUTHORIZED)
     }
 }
 
@@ -608,12 +621,15 @@ pub(super) fn post_failure(e: &ureq::Error) -> &'static str {
 /// The reason for a refresh answer with a status other than 200. A 3xx (a
 /// redirect, not followed) or 4xx is the request turned away: the old
 /// refresh token is still in force. Of those, `400` and `401` are the
-/// server rejecting the grant (`refresh rejected`, RFC 6749 section 5.2);
+/// server rejecting the grant (RFC 6749 section 5.2): `refresh rejected
+/// (http 400)` and `refresh rejected (http 401)`, kept apart so the status
+/// reaches the `needs sign-in` alert (issue #2378);
 /// the rest, a `429` among them, are `refresh failed`. A 5xx, another 2xx,
 /// or any other code may follow a request the server acted on.
 pub(super) fn refresh_status(code: u16) -> &'static str {
     match code {
-        400 | 401 => reason::REFRESH_REJECTED,
+        400 => reason::REFRESH_REJECTED,
+        401 => reason::REFRESH_UNAUTHORIZED,
         300..=499 => reason::REFRESH_FAILED,
         _ => reason::REFRESH_NOT_SAVED,
     }
