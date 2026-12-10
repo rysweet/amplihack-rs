@@ -16,7 +16,9 @@
 use super::backend::graph_db::{
     GraphDbConnection, GraphDbDatabase, GraphDbSystemConfig, resolve_memory_graph_db_path,
 };
-use super::store_status::{SIDECAR_SUFFIXES, count_graph, existing_sidecars, path_with_suffix};
+use super::store_status::{
+    SIDECAR_SUFFIXES, count_graph, existing_sidecars, path_with_suffix, resolve_store_link,
+};
 use anyhow::{Context, Result, bail};
 use std::fs::{self, OpenOptions};
 use std::io;
@@ -395,12 +397,15 @@ pub fn default_backup_path(store: &Path, now: chrono::DateTime<chrono::Utc>) -> 
 
 /// `amplihack memory compact`.
 pub fn run_compact() -> Result<()> {
-    let store = resolve_memory_graph_db_path()?;
-    if fs::symlink_metadata(&store).is_err() {
-        println!("path: {}", store.display());
+    let path = resolve_memory_graph_db_path()?;
+    // A store reached through a symbolic link is compacted where the link
+    // points: the backup and the temporary files go beside the target, and
+    // the link is left as it is.
+    let Some(store) = resolve_store_link(&path)? else {
+        println!("path: {}", path.display());
         println!("store: absent");
         return Ok(());
-    }
+    };
     let backup = default_backup_path(&store, chrono::Utc::now());
     let report = compact_graph_store(&store, &backup)?;
     for line in report.lines() {

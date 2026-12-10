@@ -141,10 +141,55 @@ pub fn graph_store_status(path: &Path) -> Result<Option<GraphStoreStatus>> {
     }))
 }
 
+/// The store file the commands work on, for the store path `path`.
+///
+/// `Ok(None)` when nothing is at `path`. A path that is not a symbolic link
+/// comes back unchanged. A symbolic link is resolved once, through any chain
+/// of links, and the resolved path comes back when it names a regular file.
+/// A broken link, or a link to anything other than a regular file, is an
+/// error naming the path. Nothing is created or changed.
+pub(crate) fn resolve_store_link(path: &Path) -> Result<Option<PathBuf>> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(error).with_context(|| format!("cannot read {}", path.display()));
+        }
+    };
+    if !meta.file_type().is_symlink() {
+        return Ok(Some(path.to_path_buf()));
+    }
+    let target = fs::canonicalize(path).map_err(|error| {
+        anyhow::anyhow!(
+            "{} is a symbolic link whose target cannot be reached: {error}",
+            path.display()
+        )
+    })?;
+    let target_meta = fs::symlink_metadata(&target).with_context(|| {
+        format!(
+            "cannot read {}, the target of {}",
+            target.display(),
+            path.display()
+        )
+    })?;
+    if !target_meta.is_file() {
+        bail!(
+            "{} is a symbolic link to {}, which is not a single-file memory graph store",
+            path.display(),
+            target.display()
+        );
+    }
+    Ok(Some(target))
+}
+
 /// `amplihack memory status`.
 pub fn run_status() -> Result<()> {
     let path = resolve_memory_graph_db_path()?;
-    match graph_store_status(&path)? {
+    let status = match resolve_store_link(&path)? {
+        Some(store) => graph_store_status(&store)?,
+        None => None,
+    };
+    match status {
         Some(status) => {
             for line in status.lines() {
                 println!("{line}");
@@ -156,4 +201,61 @@ pub fn run_status() -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod resolve_store_link_tests {
+    use super::resolve_store_link;
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn absent_path_is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("memory_graph.db");
+        assert_eq!(resolve_store_link(&path).unwrap(), None);
+    }
+
+    #[test]
+    fn plain_file_comes_back_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("memory_graph.db");
+        fs::write(&path, b"x").unwrap();
+        assert_eq!(resolve_store_link(&path).unwrap(), Some(path));
+    }
+
+    #[test]
+    fn link_to_a_file_resolves_to_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target.db");
+        fs::write(&target, b"x").unwrap();
+        let first = dir.path().join("first");
+        let link = dir.path().join("memory_graph.db");
+        symlink(&target, &first).unwrap();
+        symlink(&first, &link).unwrap();
+        assert_eq!(
+            resolve_store_link(&link).unwrap(),
+            Some(fs::canonicalize(&target).unwrap())
+        );
+    }
+
+    #[test]
+    fn broken_link_is_an_error_naming_the_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("memory_graph.db");
+        symlink(dir.path().join("missing.db"), &link).unwrap();
+        let error = resolve_store_link(&link).unwrap_err().to_string();
+        assert!(error.contains(&link.display().to_string()), "{error}");
+    }
+
+    #[test]
+    fn link_to_a_folder_is_an_error_naming_the_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("folder");
+        fs::create_dir(&folder).unwrap();
+        let link = dir.path().join("memory_graph.db");
+        symlink(&folder, &link).unwrap();
+        let error = resolve_store_link(&link).unwrap_err().to_string();
+        assert!(error.contains(&link.display().to_string()), "{error}");
+    }
 }
