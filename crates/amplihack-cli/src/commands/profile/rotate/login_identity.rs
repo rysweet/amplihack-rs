@@ -156,6 +156,10 @@ pub struct Budget {
     waived: Cell<bool>,
     local_only: RefCell<Vec<PathBuf>>,
     home: RefCell<Option<PathBuf>>,
+    /// Issue #2378: each folder this cycle tried to renew, with the reason
+    /// the renewal failed (`None` when it did not), so a second snapshot of
+    /// the same cycle sends no second refresh.
+    renewed: RefCell<Vec<(PathBuf, Option<&'static str>)>>,
 }
 impl Budget {
     /// Start a new identity-work budget, with no local-only folder.
@@ -166,12 +170,26 @@ impl Budget {
             waived: Cell::new(false),
             local_only: RefCell::new(Vec::new()),
             home: RefCell::new(None),
+            renewed: RefCell::new(Vec::new()),
         }
     }
-    /// Begin the next cycle's identity work: a full allowance, no waiver.
+    /// Test only: a budget whose clock is `now`, so a test can let time
+    /// pass during a refresh without waiting for it.
+    #[cfg(test)]
+    pub fn with_clock(now: fn() -> Instant) -> Self {
+        let budget = Self::new();
+        Self {
+            started: Cell::new(now()),
+            now,
+            ..budget
+        }
+    }
+    /// Begin the next cycle's identity work: a full allowance, no waiver,
+    /// and no renewal tried yet.
     pub fn reset(&self) {
         self.started.set((self.now)());
         self.waived.set(false);
+        self.renewed.borrow_mut().clear();
     }
     /// Issue #3181: the rest of this cycle's identity reads are not bound
     /// by the allowance. Each read stays bound by its own timeout, and every
@@ -368,29 +386,6 @@ pub fn default_read() -> ReadFn {
     super::cred_identity::DEFAULT_READ
 }
 
-impl super::cycle::Ctx {
-    pub(super) fn identity_reader(&self) -> super::login_identity::Reader<'_> {
-        super::login_identity::Reader {
-            read: &self.identity,
-            budget: &self.identity_budget,
-        }
-    }
-
-    /// Issue #2218: the folders whose identity this cycle takes from local
-    /// files only; replaces the previous set.
-    pub(super) fn set_excluded_dirs(&self, dirs: Vec<PathBuf>) {
-        self.identity_budget.set_local_only(&self.home, dirs);
-    }
-
-    /// Issue #2218: whether `~/.claude` holds an excluded login this cycle,
-    /// so its identity is local evidence only and hand-change recovery,
-    /// which would move logins on that evidence, does not run.
-    pub(super) fn home_local_only(&self) -> bool {
-        self.identity_budget
-            .is_local_only(&self.home.join(".claude"))
-    }
-}
-
 #[cfg(test)]
 #[path = "tests_bound_identity.rs"]
 mod tests;
@@ -398,3 +393,6 @@ mod tests;
 #[cfg(test)]
 #[path = "tests_identity_budget.rs"]
 mod budget_tests;
+
+#[path = "login_renew.rs"]
+mod renew;

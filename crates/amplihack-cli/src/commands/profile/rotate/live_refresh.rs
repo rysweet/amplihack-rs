@@ -30,9 +30,9 @@ pub const LIVE_REFRESH_TIMEOUT: Duration = Duration::from_secs(10);
 /// The refresh a cycle uses: [`refresh_direct`], except in unit tests,
 /// where nothing is sent and no login is written.
 #[cfg(not(test))]
-const DEFAULT_REFRESH: RefreshFn = refresh_direct;
+pub(in crate::commands::profile::rotate) const DEFAULT_REFRESH: RefreshFn = refresh_direct;
 #[cfg(test)]
-const DEFAULT_REFRESH: RefreshFn = |_, _| Ok(false);
+pub(in crate::commands::profile::rotate) const DEFAULT_REFRESH: RefreshFn = |_, _| Ok(false);
 
 /// `usage_direct::refresh_expired` against the endpoints the environment
 /// sets, with the direct read's refusals: a pending swap journal under
@@ -84,7 +84,7 @@ pub fn refresh_expired_live(ctx: &Ctx, out: &mut Sink) {
     if login_kind(&dir.join(CREDS)) != LoginKind::OAuth {
         return;
     }
-    match DEFAULT_REFRESH(ctx.store.root(), &dir) {
+    match (ctx.refresh)(ctx.store.root(), &dir) {
         Ok(false) => {}
         Ok(true) => out.emit(now(), msg::LIVE_REFRESHED),
         Err(why) => out.emit(now(), &format!("{} ({why})", msg::LIVE_REFRESH_FAILED)),

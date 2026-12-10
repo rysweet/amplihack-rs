@@ -24,10 +24,12 @@ use super::target::{NoMove, Unfit};
 use super::target_confirm::Unconfirmed;
 use super::target_seen::{Basis, Seen};
 use crate::commands::profile::name::ProfileName;
-use std::collections::BTreeMap;
 
 #[path = "target_msg_credit.rs"]
 mod credit;
+#[path = "target_msg_tally.rs"]
+mod tally;
+pub(in crate::commands::profile::rotate) use tally::tally;
 #[path = "target_msg_reject.rs"]
 mod reject;
 pub use reject::{blocked, reject, unconfirmed};
@@ -100,40 +102,13 @@ pub fn stay_note(m: &NoMove, s: &Settings) -> Option<String> {
 /// The counts of the no-target line (D9) and whether every login counted is
 /// known to have no room (a window at 100%, a spend limit or a block).
 fn counts(seen: &Seen) -> (String, bool) {
-    let mut unknown: BTreeMap<ProbeLabel, usize> = BTreeMap::new();
-    // Issue #2910: plan logins the cycle did not read, by the reason its own
-    // `skip:` line gives. Any of these makes the stronger wording untrue.
-    let mut not_read: BTreeMap<&'static str, usize> = BTreeMap::new();
-    let (mut failed, mut blocked, mut exhausted, mut above, mut not_tried) = (0, 0, 0, 0, 0);
-    let mut earliest: Option<i64> = None;
-    let mut other = 0;
-    for (name, st) in &seen.logins {
-        if seen.not_tried.contains(name) {
-            not_tried += 1;
-            continue;
-        }
-        if let Some((until, _)) = st.block {
-            blocked += 1;
-            earliest = Some(earliest.map_or(until, |e| e.min(until)));
-            continue;
-        }
-        match (&st.basis, st.fit) {
-            (Basis::Unknown(label), _) => *unknown.entry(*label).or_insert(0) += 1,
-            (Basis::IdentityUnavailable, _) => {
-                *unknown.entry(ProbeLabel::IdentityUnavailable).or_insert(0) += 1;
-            }
-            (Basis::NotRead(reason), _) => *not_read.entry(reason).or_insert(0) += 1,
-            (Basis::Failed, _) | (_, Err(Unfit::NoReading)) => failed += 1,
-            (_, Err(Unfit::Full | Unfit::SpendLimit | Unfit::Blocked { .. })) => exhausted += 1,
-            (_, Err(Unfit::AboveCeiling)) => above += 1,
-            (_, Ok(_)) => other += 1,
-        }
-    }
-    let mut parts: Vec<String> = unknown
+    let t = tally(seen);
+    let mut parts: Vec<String> = t
+        .unknown
         .iter()
         .map(|(label, n)| format!("{n} unknown ({})", label.as_str()))
         .collect();
-    for (reason, n) in &not_read {
+    for (reason, n) in &t.not_read {
         parts.push(format!("{n} not read ({reason})"));
     }
     let mut push = |n: usize, text: String| {
@@ -141,17 +116,19 @@ fn counts(seen: &Seen) -> (String, bool) {
             parts.push(format!("{n} {text}"));
         }
     };
-    push(failed, "failed".to_string());
-    let when = earliest.map_or_else(|| NO_TIME.to_string(), utc_minute);
-    push(blocked, format!("blocked until {when}"));
-    push(exhausted, "exhausted".to_string());
-    push(above, format!("above week ceiling {}%", seen.week_max));
+    push(t.sign_in, "needs sign-in".to_string());
+    push(t.failed, "failed".to_string());
+    let when = t.earliest.map_or_else(|| NO_TIME.to_string(), utc_minute);
+    push(t.blocked, format!("blocked until {when}"));
+    push(t.exhausted, "exhausted".to_string());
+    push(t.above, format!("above week ceiling {}%", seen.week_max));
     push(
-        not_tried,
+        t.not_tried,
         format!("not tried (re-read limit {MAX_REREADS_PER_CYCLE})"),
     );
-    let known =
-        unknown.is_empty() && not_read.is_empty() && failed + above + not_tried + other == 0;
+    let known = t.unknown.is_empty()
+        && t.not_read.is_empty()
+        && t.failed + t.above + t.not_tried + t.other == 0;
     let text = if parts.is_empty() {
         "none".to_string()
     } else {
@@ -296,7 +273,7 @@ pub fn annotate(seen: &Seen, name: &ProfileName, shown: &mut Shown) {
         Basis::Unknown(label) => shown.label = Some(label.as_str()),
         // A login the cycle did not read is not on the `cycle` line at all:
         // its `skip:` line says why, and the no-target counts carry it.
-        Basis::Failed | Basis::NotRead(_) | Basis::IdentityUnavailable => {}
+        Basis::Failed | Basis::NotRead(_) | Basis::IdentityUnavailable | Basis::NeedsSignIn => {}
         Basis::Probe => {
             if let Some((until, kind)) = st.block {
                 shown.note = Some(format!("blocked until {} ({kind})", utc_minute(until)));

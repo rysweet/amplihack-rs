@@ -24,7 +24,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 #[path = "live_refresh.rs"]
-mod live_refresh;
+pub(super) mod live_refresh;
 #[cfg(test)]
 #[path = "tests_issue_2820_cycle.rs"]
 mod tests_issue_2820_cycle;
@@ -151,10 +151,7 @@ pub fn locked_prelude(
         .iter()
         .filter(|(_, cause)| *cause != crate::commands::profile::usage_direct::reason::NO_TOKEN)
     {
-        out.emit(
-            now(),
-            &format!("ALERT: trusted login identity unavailable for profile {name}: {cause}"),
-        );
+        out.emit(now(), &refusal_alert(ctx, name, cause));
     }
     // Issue #1962: a rotate cycle only; `profile switch` never seeds.
     // Issue #2218: no record is seeded for an excluded login.
@@ -193,6 +190,28 @@ pub(super) fn ledger_stop(ctx: &Ctx, load: &ProfileError) -> String {
 
 /// The live-identity part of [`ledger_stop`] when `~/.claude` could be read.
 const LIVE_READABLE: &str = "readable";
+
+/// The alert for a candidate whose identity read failed for `cause`. Issue
+/// #2378: a login only a fresh sign-in can renew gets its own alert, giving
+/// the check that failed, its reason and the `expiresAt` its own record
+/// shows, in UTC. Nothing from a token or a server answer is in it.
+fn refusal_alert(ctx: &Ctx, name: &ProfileName, cause: &str) -> String {
+    use crate::commands::profile::usage_direct::{self, reason};
+    if !reason::needs_sign_in(cause) {
+        return format!("ALERT: trusted login identity unavailable for profile {name}: {cause}");
+    }
+    let expiry = ctx
+        .store
+        .verify_profile_dir(name)
+        .ok()
+        .and_then(|dir| usage_direct::recorded_expiry(&dir))
+        .and_then(chrono::DateTime::from_timestamp_millis)
+        .map_or_else(
+            || "none recorded".to_string(),
+            |at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        );
+    format!("ALERT: profile {name} needs sign-in: identity read: {cause}; expiresAt {expiry}")
+}
 
 /// Logs the skipped profiles and the ignored prototype ledger when they
 /// differ from what this process last logged, and each API-key profile

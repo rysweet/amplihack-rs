@@ -1,0 +1,129 @@
+//! Issue #2378: the one renewal of an expired candidate login before its
+//! identity is read, and the cycle context's access to the identity reader.
+
+use super::identity_read_timeout;
+use super::{Budget, Reader};
+use crate::commands::profile::auto_switch::kit::CREDS;
+use crate::commands::profile::rotate::identify::{Account, LoginKind, login_kind};
+use crate::commands::profile::rotate::prelude::live_refresh::RefreshFn;
+use std::path::{Path, PathBuf};
+
+impl Reader<'_> {
+    /// Issue #2378: [`Self::oauth`], after one renewal of an expired login.
+    /// When `renew` is given, the folder holds an OAuth login that is not
+    /// local-only (#2218), the budget allows another read and the token's
+    /// `expiresAt` is at or before `now_ms` (epoch milliseconds, UTC), the
+    /// login is refreshed once through `renew` (the usage read's refresh,
+    /// under `.oauth_refresh.lock`) before [`Self::bound`] takes its stamp,
+    /// and then read once. A refresh that fails ends the read with its
+    /// reason, with no identity request. A folder already tried this cycle is
+    /// not refreshed again: a failure gives the same reason, and a success
+    /// only the read. [`Budget::reset`] clears the record at each cycle start,
+    /// so a login the server rejected is tried once in every cycle.
+    pub fn oauth_renewed(
+        &self,
+        dir: &Path,
+        renew: Option<(&Path, RefreshFn)>,
+        now_ms: i64,
+    ) -> Result<Account, &'static str> {
+        if let Some((root, refresh)) = renew
+            && let Err(why) = self.renew_once(dir, root, refresh, now_ms)
+        {
+            return Err(why);
+        }
+        self.oauth(dir)
+    }
+
+    fn renew_once(
+        &self,
+        dir: &Path,
+        root: &Path,
+        refresh: RefreshFn,
+        now_ms: i64,
+    ) -> Result<(), &'static str> {
+        let tried = self
+            .budget
+            .renewed
+            .borrow()
+            .iter()
+            .find(|(d, _)| d == dir)
+            .map(|(_, r)| *r);
+        if let Some(previous) = tried {
+            return previous.map_or(Ok(()), Err);
+        }
+        let due = login_kind(&dir.join(CREDS)) == LoginKind::OAuth
+            && !self.budget.is_local_only(dir)
+            && self.budget.available()
+            && crate::commands::profile::usage_direct::expired(dir, now_ms);
+        if !due {
+            return Ok(());
+        }
+        let failed = self.budget.renewal(|| refresh(root, dir)).err();
+        self.budget
+            .renewed
+            .borrow_mut()
+            .push((dir.to_path_buf(), failed));
+        failed.map_or(Ok(()), Err)
+    }
+}
+
+impl Budget {
+    /// Issue #2378: runs one renewal and charges it to the identity budget
+    /// no more than an identity read could cost.
+    ///
+    /// A renewal that succeeds is charged nothing. Before #2378 the usage
+    /// read made this same refresh, and the cycle excludes usage measurement
+    /// from the budget (`exclude_measurement`); the renewal only moves that
+    /// work ahead of the identity read, so a cycle with many expired but
+    /// renewable logins has the same allowance for identity reads as before.
+    ///
+    /// A renewal that fails, by a refusal or a slow or failing token server,
+    /// is charged at most [`identity_read_timeout`], the cost
+    /// [`Budget::read`] allows an identity read that fails in transport.
+    /// The refresh may run for up to its own limit (`LIVE_REFRESH_TIMEOUT`,
+    /// 10 s); the excess is excluded. A few logins whose refresh hangs
+    /// therefore cannot use up the allowance and leave the unexpired logins
+    /// after them unread.
+    pub(in crate::commands::profile::rotate) fn renewal(
+        &self,
+        refresh: impl FnOnce() -> Result<bool, &'static str>,
+    ) -> Result<bool, &'static str> {
+        let started = (self.now)();
+        let result = refresh();
+        let elapsed = (self.now)().saturating_duration_since(started);
+        let charged = if result.is_ok() {
+            std::time::Duration::ZERO
+        } else {
+            identity_read_timeout()
+        };
+        self.exclude(elapsed.saturating_sub(charged));
+        result
+    }
+}
+
+impl crate::commands::profile::rotate::cycle::Ctx {
+    pub(in crate::commands::profile::rotate) fn identity_reader(&self) -> Reader<'_> {
+        Reader {
+            read: &self.identity,
+            budget: &self.identity_budget,
+        }
+    }
+
+    /// Issue #2218: the folders whose identity this cycle takes from local
+    /// files only; replaces the previous set.
+    pub(in crate::commands::profile::rotate) fn set_excluded_dirs(&self, dirs: Vec<PathBuf>) {
+        self.identity_budget.set_local_only(&self.home, dirs);
+    }
+
+    /// Issue #2218: whether `~/.claude` holds an excluded login this cycle,
+    /// so its identity is local evidence only and hand-change recovery,
+    /// which would move logins on that evidence, does not run.
+    pub(in crate::commands::profile::rotate) fn home_local_only(&self) -> bool {
+        self.identity_budget
+            .is_local_only(&self.home.join(".claude"))
+    }
+}
+
+#[cfg(all(test, unix))]
+#[path = "tests_issue_2378_cycle.rs"]
+mod tests_issue_2378_cycle;
