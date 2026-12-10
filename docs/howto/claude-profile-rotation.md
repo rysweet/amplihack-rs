@@ -3913,9 +3913,7 @@ full rule is in
   exits 1. On Windows every `profile switch <name>` is refused the same way:
   it changes nothing, the default included, and exits 1.
   These hosts have no command that sets the default to a profile that is
-  not live. Before #3732 a refused `switch` set the default as a side
-  effect; that side effect is gone on purpose, because a command that
-  reports failure must not change state.
+  not live.
 - **Token refresh race.** A `claude` process that refreshes its token during
   the two renames of a swap can write the old account's token into
   `~/.claude`. The rotator swaps only after taking Claude's refresh lock in
