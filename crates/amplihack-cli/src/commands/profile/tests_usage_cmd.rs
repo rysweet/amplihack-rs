@@ -43,7 +43,7 @@ fn report(
     }
 }
 
-fn row(name: &str, rep: UsageReport) -> Row {
+pub(super) fn row(name: &str, rep: UsageReport) -> Row {
     Row {
         profile: name.to_string(),
         account: name.to_string(),
@@ -65,6 +65,7 @@ fn row(name: &str, rep: UsageReport) -> Row {
         spend: Spend::NotApplicable,
         extra_shape: None,
         model_login: None,
+        sign_in_ends: None,
     }
 }
 
@@ -793,6 +794,7 @@ fn json_claude_is_an_array_of_rows_with_the_exact_keys() {
                 "profile",
                 "session",
                 "session_limit",
+                "sign_in_ends",
                 "source",
                 "spend",
                 "stale",
@@ -2361,6 +2363,8 @@ fn golden_rows() -> Vec<Row> {
     extra.source = Some(Source::Fallback);
     slow.source = Some(Source::Fallback);
     odd.source = Some(Source::Direct);
+    // Issue #3750: a known sign-in end time; every other row's is unknown.
+    work.sign_in_ends = Some(1_797_163_200);
     vec![work, spare, extra, home_row(), slow, key, odd]
 }
 

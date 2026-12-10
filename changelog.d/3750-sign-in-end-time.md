@@ -1,0 +1,19 @@
+### Each login's sign-in end time is shown, and the rotator acts before it
+
+#### Added
+
+- `amplihack profile usage` and `amplihack profile rotate status` show each
+  profile's Claude sign-in end time in UTC, or `unknown` when it cannot be
+  read. `--json` gives it as `sign_in_ends`. The rotator reads the time from
+  `claude auth status`, at most once for each change of the profile's login
+  file, and keeps it in `.auto-switch.d/rotate/sign-in-end.json`; the two
+  views read that file and start no `claude`. The stored
+  login has no field for it.
+- `amplihack profile rotate --sign-in-end-margin DURATION` (default `2h`,
+  `0` off): a login within the margin of its end is no target, and a live
+  login within it makes a swap due with `reason=sign-in-end`.
+- `amplihack profile rotate --sign-in-end-alert-days N` (default `3`): one
+  ALERT for each login and end time when the end comes within N days, and
+  one more when it comes within the margin. The ledger records each.
+- An end time that cannot be read changes no choice and writes no ALERT
+  ([#3750](https://github.com/rysweet/amplihack-rs/issues/3750)).

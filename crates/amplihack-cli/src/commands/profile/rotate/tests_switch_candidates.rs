@@ -256,6 +256,7 @@ fn snap_with(skip: Skip, sees_sessions: bool) -> Snap {
         home_no_oauth: false,
         candidate_accounts: Vec::new(),
         live_excluded: false,
+        sign_in_ends: Default::default(),
     }
 }
 
@@ -271,6 +272,7 @@ fn every_skip_reason_but_live_refuses_with_the_rotator_reason() {
         Skip::Hosting,
         Skip::Parked,
         Skip::NoAccount,
+        Skip::SignInEnd,
     ] {
         let why = not_a_candidate(&e.store, &snap_with(skip, true), &n("spare"))
             .unwrap_or_else(|| panic!("{skip:?} must refuse"));

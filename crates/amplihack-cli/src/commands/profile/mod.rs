@@ -48,6 +48,9 @@ mod run;
 mod seed_cmd;
 mod settings_refresh;
 mod shared_dirs;
+/// Issue #3750: each login's sign-in end time.
+#[cfg(unix)]
+mod sign_in_end;
 mod store;
 mod supervise_gate;
 mod usage_cmd;
@@ -122,6 +125,8 @@ mod tests_seed;
 mod tests_settings_refresh;
 #[cfg(all(test, unix))]
 mod tests_shared_dirs;
+#[cfg(all(test, unix))]
+mod tests_sign_in_end;
 #[cfg(test)]
 mod tests_store;
 #[cfg(test)]

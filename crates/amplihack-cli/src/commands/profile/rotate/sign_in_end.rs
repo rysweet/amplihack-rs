@@ -1,0 +1,297 @@
+//! Issue #3750: what the rotator does with each login's sign-in end time
+//! (`profile::sign_in_end`).
+//!
+//! - A candidate whose end time is within `--sign-in-end-margin` is no
+//!   target ([`Skip::SignInEnd`]).
+//! - A live login whose end time is within the margin makes a swap due
+//!   ([`Reason::SignInEnd`]) to the best login the threshold rule would
+//!   take; with none, the rotator stays.
+//! - One ALERT is written for each login and end time when the end time
+//!   first comes within `--sign-in-end-alert-days`, and one more when it
+//!   first comes within the margin. The ledger records each.
+//!
+//! An end time that cannot be read changes no choice, makes no swap due,
+//! writes no ALERT and leaves no ledger entry.
+
+use super::cycle::Ctx;
+use super::decide::target::{self, LiveRoom};
+use super::decide::{Decision, Measured, Reason};
+use super::identify::Skip;
+use super::ledger::{MAX_BLOCKS, RotateLedger};
+use super::log::Sink;
+use super::observe::Snap;
+use super::overflow::{OverflowInput, Verdict};
+use super::settings::{Settings, shown};
+use crate::commands::profile::ProfileError;
+use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::sign_in_end::{Claude, Place, Reader, timeout, utc};
+use amplihack_utils::organisation_affinity::Affinity;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+
+/// `--sign-in-end-margin` and its variable.
+pub(super) const MARGIN: (&str, &str) = (
+    "--sign-in-end-margin",
+    "AMPLIHACK_ROTATE_SIGN_IN_END_MARGIN",
+);
+/// The default margin: 2 hours.
+const DEFAULT_MARGIN: u64 = 2 * 3600;
+/// The largest margin: 30 days.
+const MAX_MARGIN: u64 = 30 * 86_400;
+const DAY: i64 = 86_400;
+
+/// The margin in seconds: the flag, then its variable, then 2 hours. A
+/// whole number with an optional `s`, `m`, `h` or `d`; a bare number is
+/// seconds. Anything else, or more than 30 days, is an error naming the
+/// flag or variable.
+pub(super) fn margin(
+    flag: Option<&str>,
+    env: &dyn Fn(&str) -> Option<OsString>,
+) -> Result<u64, ProfileError> {
+    let var = env(MARGIN.1).filter(|v| !v.is_empty());
+    let (name, raw) = match (flag, &var) {
+        (Some(raw), _) => (MARGIN.0, raw.to_string()),
+        (None, Some(v)) => (MARGIN.1, v.to_string_lossy().into_owned()),
+        (None, None) => return Ok(DEFAULT_MARGIN),
+    };
+    parse_duration(&raw)
+        .filter(|v| *v <= MAX_MARGIN)
+        .ok_or_else(|| {
+            ProfileError::RotateConfig(format!(
+                "invalid rotate setting {name} {}: expected a whole number with an optional \
+             s, m, h or d, at most 30d",
+                shown(&raw)
+            ))
+        })
+}
+
+fn parse_duration(raw: &str) -> Option<u64> {
+    let (digits, unit) = match raw.as_bytes().last()? {
+        b's' => (&raw[..raw.len() - 1], 1),
+        b'm' => (&raw[..raw.len() - 1], 60),
+        b'h' => (&raw[..raw.len() - 1], 3600),
+        b'd' => (&raw[..raw.len() - 1], 86_400),
+        _ => (raw, 1),
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u64>().ok()?.checked_mul(unit)
+}
+
+/// Whether `end` is within the margin at `now`. An end in the past is.
+pub(super) fn within_margin(s: &Settings, end: i64, now: i64) -> bool {
+    let margin = i64::try_from(s.sign_in_end_margin).unwrap_or(i64::MAX);
+    margin > 0 && end.saturating_sub(now) <= margin
+}
+
+/// Whether `end` is within the alert days at `now`. An end in the past is.
+pub(super) fn within_days(s: &Settings, end: i64, now: i64) -> bool {
+    let days = i64::try_from(s.sign_in_end_alert_days).unwrap_or(i64::MAX);
+    days > 0 && end.saturating_sub(now) <= days.saturating_mul(DAY)
+}
+
+/// Which `claude` a cycle runs for an end time: none in a dry run.
+fn claude(ctx: &Ctx) -> Claude {
+    if ctx.read_only {
+        Claude::CacheOnly
+    } else {
+        ctx.sign_in_claude.clone()
+    }
+}
+
+/// The known end times of the live login (when given) and of `candidates`,
+/// by profile name. Unknown ones are left out.
+pub(super) fn read<'a>(
+    ctx: &Ctx,
+    live: Option<&ProfileName>,
+    candidates: impl IntoIterator<Item = &'a ProfileName>,
+) -> BTreeMap<String, i64> {
+    let mut r = Reader::new(&ctx.store, &ctx.home, claude(ctx), timeout());
+    let logins = live
+        .map(|n| (n, Place::Live))
+        .into_iter()
+        .chain(candidates.into_iter().map(|n| (n, Place::Parked)));
+    let mut ends = BTreeMap::new();
+    for (n, place) in logins {
+        if let Some(end) = r.end(n, place) {
+            ends.insert(n.to_string(), end);
+        }
+    }
+    r.save();
+    ends
+}
+
+/// Moves each candidate whose end time is within the margin to `skips`.
+pub(super) fn leave_out(
+    s: &Settings,
+    ends: &BTreeMap<String, i64>,
+    now: i64,
+    candidates: &mut Vec<ProfileName>,
+    skips: &mut Vec<(ProfileName, Skip)>,
+) {
+    candidates.retain(|n| {
+        let out = ends
+            .get(n.as_str())
+            .is_some_and(|e| within_margin(s, *e, now));
+        if out {
+            skips.push((n.clone(), Skip::SignInEnd));
+        }
+        !out
+    });
+}
+
+/// The `skip:` line that gives a left-out login's end time.
+pub(super) fn skip_line(name: &ProfileName, snap: &Snap) -> Option<String> {
+    let end = snap.sign_in_ends.get(name.as_str())?;
+    Some(format!("skip: {name} sign-in ends {}", utc(Some(*end))))
+}
+
+/// A stay of a live plan login whose end time is within the margin becomes
+/// a swap to the top of the threshold ranking, at the relief floor for the
+/// live login's room, unless the hold stops it as it stops a threshold
+/// swap. Never across organisations. Any other verdict is returned as is.
+pub(super) fn live_due(
+    snap: &Snap,
+    i: &OverflowInput<'_>,
+    mut v: Verdict,
+    measured: &[Measured],
+    eligible: &[bool],
+) -> Verdict {
+    let s = i.settings;
+    let Some(live) = i.live_name.filter(|_| v.decision == Decision::Stay) else {
+        return v;
+    };
+    let on_paid = |n: &ProfileName| i.overflow.iter().any(|e| &e.name == n);
+    let ending = snap
+        .sign_in_ends
+        .get(live.as_str())
+        .is_some_and(|e| within_margin(s, *e, i.now));
+    if !ending || on_paid(live) || snap.platform_live() {
+        return v;
+    }
+    let source = snap.source_org();
+    let plan: Vec<Measured> = measured
+        .iter()
+        .zip(eligible)
+        .filter(|(c, ok)| **ok && !on_paid(&c.name))
+        .filter(|(c, _)| Affinity::between(source, snap.org_of(&c.name)) != Affinity::Crossing)
+        .map(|(c, _)| c.clone())
+        .collect();
+    let room = target::live_room(&i.live.reading, false);
+    let ranked = target::ranked(s, &plan, target::relief_floor(room, s.margin));
+    let Some((to, _)) = ranked.first() else {
+        return v;
+    };
+    if matches!(room, LiveRoom::Room(_))
+        && target::past_session_at(s, &plan, to)
+        && target::held_move(s.hold, i.swapped_at, i.now)
+    {
+        return v;
+    }
+    v.decision = Decision::Swap {
+        to: (*to).clone(),
+        reason: Reason::SignInEnd,
+    };
+    v
+}
+
+/// What the ledger records of the ALERTs written for one login's end time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignInEndAlert {
+    /// The end time the ALERTs were written for, epoch seconds.
+    pub end: i64,
+    /// The ALERT for the alert days was written.
+    pub days: bool,
+    /// The ALERT for the margin was written.
+    pub margin: bool,
+}
+
+/// The ledger's records: safe profile names, at most [`MAX_BLOCKS`].
+pub(super) fn valid(records: &BTreeMap<String, SignInEndAlert>) -> bool {
+    records.len() <= MAX_BLOCKS && records.keys().all(|k| ProfileName::parse(k).is_ok())
+}
+
+/// Writes each ALERT due for the end times in `snap` and records it in `l`,
+/// which the cycle saves under its lock. Records of profiles no longer in
+/// the store are dropped. A record for another end time is replaced, since
+/// that is another sign-in. These ALERTs end nothing: the cycle goes on.
+pub(super) fn alerts(
+    ctx: &Ctx,
+    out: &mut Sink,
+    l: &mut RotateLedger,
+    snap: &Snap,
+) -> Result<(), ProfileError> {
+    let (s, t) = (&ctx.settings, (ctx.now)());
+    // A store that cannot be listed drops nothing, so nothing is written twice.
+    if let Ok(names) = ctx.store.list() {
+        l.sign_in_end_alerts
+            .retain(|k, _| names.iter().any(|n| n == k));
+    }
+    for (name, &end) in &snap.sign_in_ends {
+        let fresh = SignInEndAlert {
+            end,
+            days: false,
+            margin: false,
+        };
+        let old = l.sign_in_end_alerts.get(name).copied();
+        let mut a = old.filter(|a| a.end == end).unwrap_or(fresh);
+        let when = utc(Some(end));
+        if !a.days && within_days(s, end, t) {
+            let days = s.sign_in_end_alert_days;
+            out.emit(
+                t,
+                &format!("ALERT: profile {name} sign-in ends {when} (within {days} days)"),
+            );
+            a.days = true;
+        }
+        if !a.margin && within_margin(s, end, t) {
+            let line = format!(
+                "ALERT: profile {name} sign-in ends {when} (within the sign-in end margin)"
+            );
+            out.emit(t, &line);
+            a.margin = true;
+        }
+        if a.days || a.margin {
+            l.sign_in_end_alerts.insert(name.clone(), a);
+        } else {
+            l.sign_in_end_alerts.remove(name);
+        }
+    }
+    Ok(())
+}
+
+/// The `sign-in ends:` lines of `profile rotate status`, one for each
+/// profile in the store: the live one (the ledger's) read in `~/.claude`.
+/// A profile in the auto-switch `exclude` list is never read: `unknown`.
+pub(super) fn status_lines(
+    store: &crate::commands::profile::store::ProfileStore,
+    home: Option<&std::path::Path>,
+    live: Option<&str>,
+    claude: Claude,
+) -> Vec<String> {
+    let Some(home) = home else {
+        return Vec::new();
+    };
+    let mut r = Reader::new(store, home, claude, timeout());
+    let names = store.list().unwrap_or_default();
+    // An unreadable exclude list excludes every profile, as it does for a read.
+    let excluded = crate::commands::profile::usage_cmd::exclude_list(store.root(), |_| {});
+    let lines = names
+        .iter()
+        .filter_map(|n| ProfileName::parse(n).ok())
+        .map(|n| {
+            let place = if live == Some(n.as_str()) {
+                Place::Live
+            } else {
+                Place::Parked
+            };
+            let read = excluded.as_ref().is_ok_and(|x| !x.contains(&n));
+            let end = if read { r.end(&n, place) } else { None };
+            format!("sign-in ends: {n} {}", utc(end))
+        })
+        .collect();
+    r.save();
+    lines
+}

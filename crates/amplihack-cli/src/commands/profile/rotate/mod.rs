@@ -109,6 +109,8 @@ mod sessions_daily;
 #[cfg(unix)]
 mod settings;
 #[cfg(unix)]
+mod sign_in_end;
+#[cfg(unix)]
 mod spend_blocks;
 #[cfg(unix)]
 pub(super) mod step_block;
@@ -171,6 +173,8 @@ mod tests_issue_1870_probe;
 mod tests_issue_1886;
 #[cfg(all(test, unix))]
 mod tests_issue_1886_cycle;
+#[cfg(all(test, unix))]
+mod tests_issue_3750_cycle;
 #[cfg(all(test, unix))]
 mod tests_key_check;
 #[cfg(all(test, unix))]

@@ -54,6 +54,7 @@ fn base() -> Snap {
             .map(|c| (n(c), acct(&format!("u-{c}"), &format!("{c}@example.com"))))
             .collect(),
         live_excluded: false,
+        sign_in_ends: Default::default(),
     }
 }
 
@@ -196,6 +197,7 @@ fn a_swap_target_that_is_skipped_names_its_reason() {
         Skip::Parked,
         Skip::NoAccount,
         Skip::NotOAuth,
+        Skip::SignInEnd,
         Skip::Live,
     ] {
         let fresh = skipped(base(), "spare", why);

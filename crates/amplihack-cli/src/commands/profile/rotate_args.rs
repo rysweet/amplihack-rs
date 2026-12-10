@@ -76,6 +76,12 @@ pub struct TuneFlags {
     /// Models whose spent week alone never moves the host onto a pay-per-token profile while a plan login has session and all-models room, comma-separated (default: none, every model week counts)
     #[arg(long, value_name = "MODEL[,MODEL]")]
     pub overflow_ignores_model_week: Option<String>,
+    /// Leave a login out of the choice of target from this long before its sign-in end time, and move off the live login then; a whole number with s, m, h or d (bare: seconds); 0 turns it off (default 2h)
+    #[arg(long, value_name = "DURATION")]
+    pub sign_in_end_margin: Option<String>,
+    /// Write an ALERT when a login's sign-in end time comes within N days; 0 turns this ALERT off (default 3)
+    #[arg(long, value_name = "N")]
+    pub sign_in_end_alert_days: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, clap::Args)]

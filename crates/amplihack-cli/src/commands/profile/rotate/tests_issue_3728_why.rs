@@ -46,6 +46,7 @@ fn snap() -> Snap {
         home_no_oauth: false,
         candidate_accounts: Vec::new(),
         live_excluded: false,
+        sign_in_ends: Default::default(),
     }
 }
 

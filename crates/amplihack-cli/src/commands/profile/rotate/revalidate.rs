@@ -168,6 +168,9 @@ pub fn changed(first: &Snap, fresh: &Snap, decision: &Decision, journal: bool) -
         home_no_oauth,
         // A swap's target only, through `still_eligible` below.
         candidate_accounts: _,
+        // Issue #3750: read again by each snapshot; a target within the
+        // margin is left out of `candidates`, which `still_eligible` checks.
+        sign_in_ends: _,
         // Read from config; not compared (#2218 decision 11).
         live_excluded: _,
     } = first;

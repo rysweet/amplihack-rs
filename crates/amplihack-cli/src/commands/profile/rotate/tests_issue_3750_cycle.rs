@@ -1,0 +1,323 @@
+//! Issue #3750: the rotator and each login's sign-in end time. `work` is
+//! live in `~/.claude` and `spare` is parked, in a temporary home and
+//! profile root; a stand-in `claude auth status` reports the end times and
+//! a stand-in clock moves them closer. Nothing reads a real login or tool.
+
+use super::cycle::{Ctx, Mode, run_cycle};
+use super::decide::{Decision, Reason};
+use super::identify::Skip;
+use super::observe::{Measurement, Snap, decide_measured, snapshot};
+use super::settings::{self, Settings};
+use super::tests::tests_fixture_identity;
+use super::tests_issue_1870::rd;
+use super::tests_revalidate_cause::{ctx_with, log_of, probes_for};
+use super::tests_swap::{Env, env, login, n};
+use crate::commands::profile::ProfileError;
+use crate::commands::profile::auto_switch::kit::State;
+use crate::commands::profile::sign_in_end::{Claude, cache_path, utc};
+use crate::commands::profile::tests_sign_in_end::{SENTINEL, StandIn};
+use std::cell::Cell;
+use std::ffi::OsString;
+
+const HOUR: i64 = 3600;
+const DAY: i64 = 86_400;
+
+thread_local! {
+    static NOW: Cell<i64> = const { Cell::new(0) };
+    /// The live login's session and week use, as the stand-in probe reads.
+    static LIVE: Cell<(f64, f64)> = const { Cell::new((10.0, 10.0)) };
+}
+
+fn now() -> i64 {
+    NOW.with(Cell::get)
+}
+
+/// `spare` always reads 10% of both windows.
+fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    let (session, week) = LIVE.with(Cell::get);
+    let probes = probes_for(snap, &[("spare", rd(10.0, 10.0, None))]);
+    decide_measured(ctx, snap, rd(session, week, None), probes, (ctx.now)())
+}
+
+/// The end time `secs` from the stand-in clock's now, as `claude` prints it.
+fn at(secs: i64) -> String {
+    utc(Some(now() + secs))
+}
+
+fn ctx_for(e: &Env, claude: Claude) -> Ctx {
+    let mut ctx = ctx_with(e, measure);
+    ctx.pause = |_| {};
+    ctx.now = now;
+    ctx.identity = tests_fixture_identity::read;
+    ctx.sign_in_claude = claude;
+    // No upgrade: below the thresholds only an end time makes a swap due.
+    ctx.settings.upgrade_margin = 100;
+    ctx
+}
+
+/// The fixture, a stand-in that reports `work` (live) ending in 30 days,
+/// and a context that reads it.
+fn setup() -> (Env, StandIn, Ctx) {
+    NOW.with(|c| c.set(chrono::Utc::now().timestamp()));
+    LIVE.with(|c| c.set((10.0, 10.0)));
+    let (e, s) = (env(), StandIn::new());
+    s.answer("live", &at(30 * DAY));
+    let ctx = ctx_for(&e, s.claude());
+    (e, s, ctx)
+}
+
+fn snap_of(e: &Env, ctx: &Ctx) -> Snap {
+    snapshot(ctx, &State::new(&e.root).unwrap()).unwrap()
+}
+
+fn cycle(ctx: &mut Ctx) {
+    ctx.identity_budget.reset();
+    run_cycle(ctx, Mode::Watch).unwrap();
+}
+
+fn live_of(e: &Env) -> Option<String> {
+    e.rs.load_ledger().unwrap().unwrap().live
+}
+
+fn sign_in_alerts(e: &Env, name: &str) -> Vec<String> {
+    let start = format!("ALERT: profile {name} sign-in ends ");
+    log_of(e)
+        .lines()
+        .filter_map(|l| l.find(&start).map(|i| l[i..].to_string()))
+        .collect()
+}
+
+#[test]
+fn a_target_within_the_margin_is_left_out_and_the_cycle_line_says_so() {
+    let (e, s, mut ctx) = setup();
+    let end = at(HOUR);
+    s.answer("spare", &end);
+    let snap = snap_of(&e, &ctx);
+    assert!(!snap.candidates.contains(&n("spare")));
+    assert!(snap.skips.contains(&(n("spare"), Skip::SignInEnd)));
+    // The live login is at its session threshold; the one other login is
+    // left out, so nothing moves.
+    LIVE.with(|c| c.set((90.0, 10.0)));
+    cycle(&mut ctx);
+    assert_eq!(live_of(&e).as_deref(), Some("work"));
+    let log = log_of(&e);
+    assert!(
+        log.contains("skip: spare (sign-in ends within margin)"),
+        "{log}"
+    );
+    assert!(
+        log.contains(&format!("skip: spare sign-in ends {end}")),
+        "{log}"
+    );
+    // With the margin off, the same login is chosen.
+    ctx.settings.sign_in_end_margin = 0;
+    assert!(snap_of(&e, &ctx).candidates.contains(&n("spare")));
+    cycle(&mut ctx);
+    assert_eq!(live_of(&e).as_deref(), Some("spare"));
+}
+
+#[test]
+fn a_live_login_within_the_margin_makes_a_swap_due() {
+    let (e, s, mut ctx) = setup();
+    s.answer("live", &at(HOUR));
+    s.answer("spare", &at(20 * DAY));
+    // Below every threshold, with room: only the end time makes it due.
+    LIVE.with(|c| c.set((40.0, 10.0)));
+    let snap = snap_of(&e, &ctx);
+    let m = measure(&ctx, &snap).unwrap();
+    let due = Decision::Swap {
+        to: n("spare"),
+        reason: Reason::SignInEnd,
+    };
+    assert_eq!(m.decision, due);
+    assert!(Reason::SignInEnd.live_needs_it());
+    ctx.settings.sign_in_end_margin = 0;
+    assert_eq!(measure(&ctx, &snap).unwrap().decision, Decision::Stay);
+    ctx.settings.sign_in_end_margin = 2 * HOUR as u64;
+    cycle(&mut ctx);
+    assert_eq!(live_of(&e).as_deref(), Some("spare"));
+    assert!(log_of(&e).contains("sign-in-end"), "{}", log_of(&e));
+}
+
+#[test]
+fn a_live_login_within_the_margin_with_no_target_stays_without_a_capacity_alert() {
+    let (e, s, mut ctx) = setup();
+    s.answer("live", &at(HOUR));
+    s.answer("spare", &at(HOUR));
+    cycle(&mut ctx);
+    assert_eq!(live_of(&e).as_deref(), Some("work"));
+    let l = e.rs.load_ledger().unwrap().unwrap();
+    assert_eq!(
+        l.alert, None,
+        "the margin ALERT reports it; no hook is blocked"
+    );
+    assert_eq!(sign_in_alerts(&e, "work").len(), 2);
+}
+
+#[test]
+fn each_alert_is_written_once_for_each_login_and_end_time() {
+    let (e, s, mut ctx) = setup();
+    let end = now() + 2 * DAY;
+    s.answer("spare", &utc(Some(end)));
+    cycle(&mut ctx);
+    cycle(&mut ctx);
+    let days = format!(
+        "ALERT: profile spare sign-in ends {} (within 3 days)",
+        utc(Some(end))
+    );
+    assert_eq!(sign_in_alerts(&e, "spare"), std::slice::from_ref(&days));
+    let l = e.rs.load_ledger().unwrap().unwrap();
+    let rec = l.sign_in_end_alerts.get("spare").copied().unwrap();
+    assert_eq!((rec.end, rec.days, rec.margin), (end, true, false));
+    assert!(sign_in_alerts(&e, "work").is_empty(), "30 days away");
+    // A restarted rotator reads the ledger and writes nothing again.
+    let mut restarted = ctx_for(&e, s.claude());
+    cycle(&mut restarted);
+    assert_eq!(sign_in_alerts(&e, "spare").len(), 1);
+    // Within the margin: one more, once.
+    NOW.with(|c| c.set(end - HOUR));
+    cycle(&mut restarted);
+    cycle(&mut restarted);
+    let alerts = sign_in_alerts(&e, "spare");
+    assert_eq!(alerts.len(), 2, "{alerts:?}");
+    assert!(alerts[1].ends_with("(within the sign-in end margin)"));
+    // A new sign-in has a new end time, and its own ALERTs.
+    s.answer("spare", &at(DAY));
+    login(&e.slot("spare"));
+    cycle(&mut restarted);
+    cycle(&mut restarted);
+    assert_eq!(sign_in_alerts(&e, "spare").len(), 3);
+    let l = e.rs.load_ledger().unwrap().unwrap();
+    assert_eq!(l.sign_in_end_alerts["spare"].end, now() + DAY);
+    assert_eq!(s.count("spare"), 2, "one run for each login file");
+}
+
+#[test]
+fn an_end_time_that_cannot_be_read_changes_nothing() {
+    let (e, s, mut ctx) = setup();
+    s.fail("live");
+    s.raw("spare", "{\"loggedIn\": true}");
+    let unread = ctx_for(&e, Claude::CacheOnly);
+    let (with, without) = (snap_of(&e, &ctx), snap_of(&e, &unread));
+    assert!(with.sign_in_ends.is_empty());
+    assert_eq!(
+        (&with.candidates, &with.skips),
+        (&without.candidates, &without.skips)
+    );
+    for live in [(40.0, 10.0), (90.0, 10.0)] {
+        LIVE.with(|c| c.set(live));
+        let (a, b) = (
+            measure(&ctx, &with).unwrap(),
+            measure(&unread, &without).unwrap(),
+        );
+        assert_eq!(a.decision, b.decision);
+    }
+    LIVE.with(|c| c.set((40.0, 10.0)));
+    cycle(&mut ctx);
+    assert_eq!(live_of(&e).as_deref(), Some("work"));
+    assert!(!log_of(&e).contains("sign-in ends"), "{}", log_of(&e));
+    let l = e.rs.load_ledger().unwrap().unwrap();
+    assert!(l.sign_in_end_alerts.is_empty());
+}
+
+#[test]
+fn rotate_status_shows_each_end_time_and_no_token_is_kept() {
+    let (e, s, mut ctx) = setup();
+    let end = at(2 * DAY);
+    s.answer("spare", &end);
+    cycle(&mut ctx);
+    let lines = super::sign_in_end::status_lines(&e.store, Some(&e.home), Some("work"), s.claude());
+    assert_eq!(
+        lines,
+        [
+            format!("sign-in ends: spare {end}"),
+            format!("sign-in ends: work {}", at(30 * DAY)),
+        ]
+    );
+    assert_eq!(s.count("spare"), 1, "status read the cache");
+    s.fail("spare");
+    login(&e.slot("spare"));
+    let lines = super::sign_in_end::status_lines(&e.store, Some(&e.home), Some("work"), s.claude());
+    assert_eq!(lines[0], "sign-in ends: spare unknown");
+    let ledger = std::fs::read_to_string(&e.rs.ledger).unwrap();
+    let cache = std::fs::read_to_string(cache_path(&e.root)).unwrap();
+    for text in [log_of(&e), ledger, cache, lines.join("\n")] {
+        assert!(!text.contains(SENTINEL), "a token was shown or kept");
+    }
+}
+
+fn resolve(flag: (Option<&str>, Option<&str>), env: &[(&str, &str)]) -> Result<Settings, String> {
+    let tune = super::TuneFlags {
+        sign_in_end_margin: flag.0.map(str::to_string),
+        sign_in_end_alert_days: flag.1.map(str::to_string),
+        ..Default::default()
+    };
+    let env: Vec<(String, OsString)> = env.iter().map(|(k, v)| (k.to_string(), v.into())).collect();
+    let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    settings::resolve(&tune, None, &get).map_err(|e| e.to_string())
+}
+
+#[test]
+fn the_flags_take_their_defaults_forms_and_ranges() {
+    let s = resolve((None, None), &[]).unwrap();
+    assert_eq!((s.sign_in_end_margin, s.sign_in_end_alert_days), (7200, 3));
+    let cases = [
+        ("0", 0),
+        ("45", 45),
+        ("90s", 90),
+        ("90m", 5400),
+        ("3h", 10_800),
+        ("30d", 2_592_000),
+    ];
+    for (raw, secs) in cases {
+        assert_eq!(
+            resolve((Some(raw), None), &[]).unwrap().sign_in_end_margin,
+            secs
+        );
+    }
+    let var = [("AMPLIHACK_ROTATE_SIGN_IN_END_MARGIN", "1h")];
+    assert_eq!(
+        resolve((None, None), &var).unwrap().sign_in_end_margin,
+        3600
+    );
+    assert_eq!(
+        resolve((None, Some("0")), &[])
+            .unwrap()
+            .sign_in_end_alert_days,
+        0
+    );
+    let days = [("AMPLIHACK_ROTATE_SIGN_IN_END_ALERT_DAYS", "7")];
+    assert_eq!(
+        resolve((None, None), &days).unwrap().sign_in_end_alert_days,
+        7
+    );
+    let args = s.to_args(false);
+    let pair = |f: &str| {
+        args.iter()
+            .position(|a| a == f)
+            .map(|i| args[i + 1].clone())
+    };
+    assert_eq!(pair("--sign-in-end-margin").as_deref(), Some("7200"));
+    assert_eq!(pair("--sign-in-end-alert-days").as_deref(), Some("3"));
+}
+
+#[test]
+fn an_invalid_value_fails_naming_its_flag_or_variable() {
+    for raw in ["", "2x", "h", "-1", "31d", "1.5h", "2 h"] {
+        let err = resolve((Some(raw), None), &[]).unwrap_err();
+        assert!(err.contains("--sign-in-end-margin"), "{raw}: {err}");
+    }
+    for raw in ["366", "x", "-1"] {
+        let err = resolve((None, Some(raw)), &[]).unwrap_err();
+        assert!(err.contains("--sign-in-end-alert-days"), "{raw}: {err}");
+    }
+    let var = [("AMPLIHACK_ROTATE_SIGN_IN_END_MARGIN", "soon")];
+    let err = resolve((None, None), &var).unwrap_err();
+    assert!(err.contains("AMPLIHACK_ROTATE_SIGN_IN_END_MARGIN"), "{err}");
+    let var = [("AMPLIHACK_ROTATE_SIGN_IN_END_ALERT_DAYS", "400")];
+    let err = resolve((None, None), &var).unwrap_err();
+    assert!(
+        err.contains("AMPLIHACK_ROTATE_SIGN_IN_END_ALERT_DAYS"),
+        "{err}"
+    );
+}

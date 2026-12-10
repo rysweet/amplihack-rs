@@ -186,6 +186,14 @@ pub fn status(store: &ProfileStore, home: Option<&Path>, source: RootSource) {
         Ok(None) => {}
         Err(_) => println!("journal: damaged"),
     }
+    // Issue #3750: each profile's sign-in end time, in UTC or `unknown`, as
+    // the cache holds it. Status starts nothing: `profile usage` and the
+    // rotator's cycles read the times.
+    let live_name = ledger.as_ref().and_then(|l| l.live.as_deref());
+    let claude = crate::commands::profile::sign_in_end::Claude::CacheOnly;
+    for line in super::sign_in_end::status_lines(&store, home, live_name, claude) {
+        println!("{line}");
+    }
     let hooks = hook_heal::status_line(&rs, now());
     println!("{hooks}\nlog: {}", rs.log.display());
 }

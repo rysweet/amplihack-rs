@@ -59,7 +59,8 @@ pub fn gated_target(d: &Decision) -> Option<&ProfileName> {
             | Reason::PlanRoom
             | Reason::FailedProbe
             | Reason::OverflowOut
-            | Reason::Projected => Some(to),
+            | Reason::Projected
+            | Reason::SignInEnd => Some(to),
             Reason::OverflowIn => None,
         },
         Decision::Stay | Decision::Alert => None,

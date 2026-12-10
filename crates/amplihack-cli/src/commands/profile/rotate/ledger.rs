@@ -147,6 +147,9 @@ pub struct RotateLedger {
     /// Issue #3706: a step's limit on one model, by login and model. Never a block.
     #[serde(default, skip_serializing_if = "model_limit::ModelLimits::is_empty")]
     pub model_limits: model_limit::ModelLimits,
+    /// Issue #3750: the sign-in end ALERTs written, by login.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sign_in_end_alerts: BTreeMap<String, super::sign_in_end::SignInEndAlert>,
 }
 
 impl Default for RotateLedger {
@@ -174,6 +177,7 @@ impl Default for RotateLedger {
             swapped_away: BTreeMap::new(),
             high_water: high_water::HighWater::default(),
             model_limits: model_limit::ModelLimits::default(),
+            sign_in_end_alerts: BTreeMap::new(),
         }
     }
 }
@@ -298,7 +302,8 @@ impl RotateState {
         if l.version != VERSION {
             return Err(refuse("unknown version"));
         }
-        if !valid_name(l.live.as_deref()) || !valid_name(l.previous.as_deref()) {
+        let names = super::sign_in_end::valid(&l.sign_in_end_alerts);
+        if !names || !valid_name(l.live.as_deref()) || !valid_name(l.previous.as_deref()) {
             return Err(refuse("invalid profile name"));
         }
         if l.account.as_deref().is_some_and(|a| !safe_account(a)) || !valid_alerts(&l) {

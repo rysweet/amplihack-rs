@@ -59,6 +59,7 @@ The exact flags, files, exit codes and log lines are in the
 - [Which root the rotator uses](#which-root-the-rotator-uses)
 - [Change the thresholds](#change-the-thresholds)
 - [When a swap happens](#when-a-swap-happens)
+- [Before a sign-in ends](#before-a-sign-in-ends)
 - [When live usage stops changing](#when-live-usage-stops-changing)
 - [When the live login cannot be measured](#when-the-live-login-cannot-be-measured)
 - [When probes fail](#when-probes-fail)
@@ -813,6 +814,8 @@ the exact rules.
 | `--upgrade-margin N` | `AMPLIHACK_ROTATE_UPGRADE_MARGIN` | `30` | Swap without reaching a threshold when a target has at least N more points of headroom. |
 | `--hold SECS` | `AMPLIHACK_ROTATE_HOLD` | `3600` | No upgrade swap, and no swap onto a login at or above `--session-at` while the live login has room, for this long after the last swap, a rotator swap or a `profile switch`. `0` turns the hold off. |
 | `--overflow-wait SECS` | `AMPLIHACK_ROTATE_OVERFLOW_WAIT` | `1800` | Use an [overflow profile](#use-usage-credits-when-every-plan-login-is-exhausted) only when the next plan reset is further away than this. |
+| `--sign-in-end-margin DURATION` | `AMPLIHACK_ROTATE_SIGN_IN_END_MARGIN` | `2h` | Leave a login out of the choice of target from this long before its sign-in ends, and move off the live login then. A whole number with `s`, `m`, `h` or `d`; a bare number is seconds. `0` turns it off. See [Before a sign-in ends](#before-a-sign-in-ends). |
+| `--sign-in-end-alert-days N` | `AMPLIHACK_ROTATE_SIGN_IN_END_ALERT_DAYS` | `3` | Write an ALERT when a login's sign-in end comes within N days. `0` turns this ALERT off. |
 | `--interval SECS` | `AMPLIHACK_ROTATE_INTERVAL` | `600` | Longest wait between cycles, for `start` and `watch` only. A limit record or a recorded reset runs a cycle sooner; see [Rotate wake](../reference/profile-command.md#rotate-wake). |
 
 A flag beats the variable, and the variable beats the default. For example, to
@@ -935,6 +938,43 @@ unchanged. A stale target becomes unknown without another usage read under
 the lock. See the
 [reading-time contract](../reference/profile-command.md#reading-time) and
 [locked revalidation contract](../reference/profile-command.md#rotate-revalidation).
+
+## Before a sign-in ends
+
+Each Claude sign-in ends at a fixed time, which renewing the login does not
+move. `claude auth status` reports it. `amplihack profile usage` and
+`amplihack profile rotate status` show each profile's end time in UTC, or
+`unknown` when it cannot be read:
+
+```
+sign-in ends:
+  login-a  2026-12-13T09:00:00Z
+  spare    unknown
+```
+
+The rotator reads the time by running `claude auth status` for each login
+it considers, at most once for each change of its login file, and keeps it.
+The two views show what it kept; they start no `claude`. See
+[Sign-in end time](../reference/profile-command.md#sign-in-end-time).
+
+The rotator acts on it:
+
+- From `--sign-in-end-margin` (2 hours) before a login's end, it is no
+  target. The log says `skip: <name> (sign-in ends within margin)`.
+- When the live login comes within that margin, a swap is due, with
+  `reason=sign-in-end`. With nowhere to go, the rotator stays.
+- When a login's end first comes within `--sign-in-end-alert-days` (3
+  days), the log gets one ALERT naming the profile and the time, and one
+  more when it comes within the margin.
+
+Sign in to that profile again to give it a new end time:
+
+```bash
+amplihack profile login <name>
+```
+
+An end time that cannot be read changes nothing. See
+[Rotate sign-in end](../reference/profile-command.md#rotate-sign-in-end).
 
 ## When live usage stops changing
 

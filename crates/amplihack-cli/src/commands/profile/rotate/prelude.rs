@@ -240,6 +240,11 @@ fn log_skips(ctx: &mut Ctx, out: &mut Sink, snap: &Snap) {
             .filter(|(_, s)| snap.sees_sessions || *s != Skip::SessionRunning)
         {
             out.emit(t, &format!("skip: {n} ({})", s.as_str()));
+            if *s == Skip::SignInEnd
+                && let Some(line) = super::sign_in_end::skip_line(n, snap)
+            {
+                out.emit(t, &line); // Issue #3750.
+            }
         }
         ctx.last_skips = Some(skips);
     }

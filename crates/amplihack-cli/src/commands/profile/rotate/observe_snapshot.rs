@@ -1,4 +1,5 @@
 //! Trusted snapshot acquisition, separated from measurement and decisions.
+use super::pin::PinState;
 use super::{Account, CandidateInput, Ctx, LiveId, LoginKind, Skip, Snap, identify, kind, pin};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{CREDS, State};
@@ -96,6 +97,20 @@ pub fn snapshot(ctx: &Ctx, state: &State) -> Result<Snap, ProfileError> {
         }
         readable
     });
+    // Issue #3750: the API key has no sign-in, and an excluded login is never read.
+    let live_read = live_name
+        .as_ref()
+        .filter(|_| !live_excluded && !home_no_oauth);
+    let others = candidates.iter().filter(|c| marked != Some(*c));
+    // A pinned rotator measures nothing, so it reads no end time either.
+    let pin = pin::read(&ctx.rs);
+    let sign_in_ends = if pin == PinState::None {
+        super::super::sign_in_end::read(ctx, live_read, others)
+    } else {
+        Default::default()
+    };
+    let (s, t) = (&ctx.settings, (ctx.now)());
+    super::super::sign_in_end::leave_out(s, &sign_in_ends, t, &mut candidates, &mut skips);
     candidate_refusals.retain(|(n, _)| !candidates.contains(n));
     Ok(Snap {
         account: trusted_live.as_ref().map(|a| a.key().to_string()),
@@ -112,12 +127,13 @@ pub fn snapshot(ctx: &Ctx, state: &State) -> Result<Snap, ProfileError> {
         unreadable,
         counted,
         overflow,
-        pin: pin::read(&ctx.rs),
+        pin,
         ignored,
         unmarked,
         detected_mark,
         home_no_oauth,
         live_excluded,
+        sign_in_ends,
     })
 }
 
