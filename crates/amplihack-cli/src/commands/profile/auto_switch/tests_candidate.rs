@@ -511,6 +511,7 @@ fn the_rerun_candidate_follows_the_overflow_rule() {
         exclude: Vec::new(),
         overflow: vec![OverflowEntry::new(n("cred"), 1)],
         kind: Default::default(),
+        exclude_file: None,
     };
     let mut readings = BTreeMap::new();
     readings.insert("work".to_string(), live(100.0, 4 * 3600));

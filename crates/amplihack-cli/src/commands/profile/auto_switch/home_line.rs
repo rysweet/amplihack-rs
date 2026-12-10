@@ -354,9 +354,10 @@ fn spare(
     live: Option<&str>,
     now: i64,
 ) -> Option<usize> {
+    // Issue #3695: with the shared exclude file's names, as the rotator.
     let cfg = match config::read(&state.root) {
-        config::FileState::Valid(c) => c,
-        config::FileState::Missing => config::Config::default(),
+        config::FileState::Valid(c) => config::with_shared(c, &state.root),
+        config::FileState::Missing => config::with_shared(config::Config::default(), &state.root),
         config::FileState::Corrupt => return None,
     };
     let ledger = state

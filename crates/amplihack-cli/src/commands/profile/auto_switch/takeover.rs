@@ -106,9 +106,10 @@ pub(super) fn could_take_over_at(
 ///
 /// [`OverflowPool::could_select`]: super::candidate::OverflowPool::could_select
 fn another_login(store: &ProfileStore, own: Option<&str>, home: Option<&Path>) -> Option<bool> {
+    // Issue #3695: with the shared exclude file's names, as the rotator.
     let cfg = match config::read(store.root()) {
-        FileState::Valid(c) => c,
-        FileState::Missing => Config::default(),
+        FileState::Valid(c) => config::with_shared(c, store.root()),
+        FileState::Missing => config::with_shared(Config::default(), store.root()),
         FileState::Corrupt => {
             tracing::debug!("auto-switch config is unreadable; no takeover check");
             return None;

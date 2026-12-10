@@ -42,6 +42,9 @@ const DAY: i64 = 86_400;
 /// After the walk ends early, and the second event in the walk's own order.
 #[path = "tests_issue_3728_walk_end.rs"]
 mod end;
+/// Issue #3695: the shared exclude file in the cycle and in the walk.
+#[path = "tests_issue_3695_cycle.rs"]
+mod shared_exclude;
 /// The logins the walk did not reach, a read declined under a saved retry
 /// deadline, the API key after credit logins, and what a walk may start.
 #[path = "tests_issue_3728_walk_unread.rs"]
@@ -314,7 +317,13 @@ fn private_run(f: &Fleet, body: impl FnOnce(i64)) {
         ("HOME", f.e.home.to_str().unwrap()),
         ("AMPLIHACK_CLAUDE_PROFILE_ROOT", f.e.root.to_str().unwrap()),
     ]);
-    for var in ["CLAUDE_CONFIG_DIR", "AMPLIHACK_HOME", "CODEX_HOME"] {
+    use crate::commands::profile::auto_switch::config::EXCLUDE_FILE_ENV;
+    for var in [
+        "CLAUDE_CONFIG_DIR",
+        "AMPLIHACK_HOME",
+        "CODEX_HOME",
+        EXCLUDE_FILE_ENV,
+    ] {
         g.clear(var);
     }
     for var in ENV_CREDENTIAL_VARS {

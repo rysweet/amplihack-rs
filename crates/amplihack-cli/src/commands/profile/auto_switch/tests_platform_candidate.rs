@@ -309,6 +309,7 @@ fn inputs(
         exclude: Vec::new(),
         overflow,
         kind: Default::default(),
+        exclude_file: None,
     };
     super::overflow_inputs::OverflowInputs::load_with_gate(
         root,

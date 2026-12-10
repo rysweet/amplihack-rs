@@ -136,6 +136,7 @@ fn pick_from(
             vec![]
         },
         kind: Default::default(),
+        exclude_file: None,
     };
     let mut ledger = Ledger::default();
     if hosted {

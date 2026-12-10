@@ -324,7 +324,26 @@ fn table(rows: &[Row]) -> String {
 
 /// Read-only: takes no lock, runs no recovery and writes nothing, so looking
 /// at the state cannot change it. What recovery would do is shown as notes.
-fn status(store: &ProfileStore) -> Result<String> {
+/// Issue #3695: the shared exclude file is read once for all of it.
+pub(in crate::commands::profile) fn status(store: &ProfileStore) -> Result<String> {
+    config::one_shared_read(|| status_once(store))
+}
+
+/// Issue #3695: the `shared exclude file:` line, when a shared exclude file
+/// is named and `.auto-switch` can be read: its names, which the `exclude:`
+/// line includes and `auto-switch exclude` never changes, or that it is
+/// unreadable and the local list alone applies.
+pub(in crate::commands::profile) fn shared_line(shared: &config::SharedExclude) -> Option<String> {
+    match shared {
+        config::SharedExclude::Unset => None,
+        config::SharedExclude::Read(names) => Some(format!("shared exclude file: {}", list(names))),
+        config::SharedExclude::Unreadable => {
+            Some("shared exclude file: unreadable; only the local list applies".into())
+        }
+    }
+}
+
+fn status_once(store: &ProfileStore) -> Result<String> {
     let root = store.root();
     let eff = config::effective(root);
     let mut out = String::new();
@@ -351,6 +370,10 @@ fn status(store: &ProfileStore) -> Result<String> {
     }
     writeln!(out, "threshold: {}%", eff.config.threshold)?;
     writeln!(out, "exclude: {}", list(&eff.config.exclude))?;
+    let shared = config::shared_for(&config::read_exclude(root), root);
+    if let Some(line) = shared_line(&shared) {
+        writeln!(out, "{line}")?;
+    }
     let names = profile_names(store)?;
     let Ok(state) = State::new(root) else {
         writeln!(out, "profiles: none")?;

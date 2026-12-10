@@ -7,10 +7,7 @@ use super::alert::{
 };
 use super::capacity::{self, Room};
 use super::decide::{Decision, target_msg};
-use super::dry_run::dry_run;
 use super::fresh::{self, Reread};
-use super::held::held_cycle;
-use super::identify::LiveId;
 use super::identify::excluded_offline::{exclude_paused, unproven_live};
 use super::ledger::RotateLedger;
 use super::log::{cycle_shown, msg, shown, shown_of};
@@ -25,9 +22,10 @@ pub use super::prelude::prototype_guard;
 use super::prelude::{Prelude, locked_prelude};
 use super::revalidate::{self, Verdict};
 use super::swap::{self, Source};
+use super::{dry_run::dry_run, held::held_cycle, identify::LiveId};
 use super::{history, spend_blocks::window_reset::lift_locked};
 use crate::commands::profile::ProfileError;
-use crate::commands::profile::auto_switch::kit::now;
+use crate::commands::profile::auto_switch::{config::hold_shared_reads, kit::now};
 use crate::commands::profile::shared_dirs;
 use std::time::Duration;
 
@@ -68,6 +66,7 @@ pub(super) fn save(
 }
 
 pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> {
+    let _shared = hold_shared_reads(); // #3695: one read of the shared exclude file per cycle
     // Issue #1962: set for each run, so a real cycle never inherits it.
     (ctx.read_only, ctx.watch) = (mode == Mode::DryRun, mode == Mode::Watch);
     if mode == Mode::DryRun {

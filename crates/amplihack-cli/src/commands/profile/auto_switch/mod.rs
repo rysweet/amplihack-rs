@@ -18,7 +18,7 @@ pub(super) mod capacity;
 #[cfg(unix)]
 mod capacity_line;
 #[cfg(unix)]
-mod cli;
+pub(super) mod cli;
 #[cfg(unix)]
 pub(super) mod config;
 #[cfg(unix)]
@@ -85,6 +85,8 @@ mod tests_own_login;
 mod tests_platform_candidate;
 #[cfg(all(test, unix))]
 mod tests_record;
+#[cfg(all(test, unix))]
+mod tests_shared_exclude;
 #[cfg(all(test, unix))]
 mod tests_takeover;
 #[cfg(all(test, unix))]

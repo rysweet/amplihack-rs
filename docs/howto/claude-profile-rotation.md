@@ -1370,6 +1370,41 @@ A profile marked as overflow is taken over only by the rules in
 [Use usage credits when every plan login is exhausted](#use-usage-credits-when-every-plan-login-is-exhausted),
 never as an ordinary target.
 
+### Exclude the logins named in a shared file
+
+When several hosts share logins, the list of logins this host must leave
+alone can live in a file kept outside amplihack, one profile name per line.
+amplihack reads the file; keeping it up to date on each host is up to you.
+
+Name the file in `<root>/.auto-switch` with an `exclude_file=` line, added by
+hand after the other keys, or with `AMPLIHACK_CLAUDE_EXCLUDE_FILE`, which
+wins when it is set and not empty. A relative path is taken from the profile
+root. A rotator that is already running keeps the variable it was started
+with, so `profile usage` run from a shell with another value can apply a
+different list. The `exclude_file=` line is read afresh at each cycle by
+every command, so prefer it when a watch rotator runs.
+
+```bash
+printf 'shared\nreview-2\n' > ~/.amplihack/claude-profiles/shared-exclude
+chmod 600 ~/.amplihack/claude-profiles/shared-exclude
+echo 'exclude_file=shared-exclude' >> ~/.amplihack/claude-profiles/.auto-switch
+```
+
+From the next cycle, the rotator, `profile usage` and `profile verify` treat
+every name in the file as if it were in the `exclude` list: it is never
+probed, read or chosen. Blank lines and lines that start with `#` are
+ignored. Every other line must be one profile name; a line such as
+`review,shared` or `shared  # retired` makes the whole file unreadable.
+
+The file must be a regular file of yours that group and others cannot
+write. When it is missing, unsafe or has an invalid line, the local `exclude` list still
+applies, rotation goes on, and the rotate log and the stderr of
+`profile usage` say so with `shared exclude file unreadable or unsafe`.
+Older `amplihack` binaries count a settings file with `exclude_file=` as
+damaged and exclude every profile, so upgrade every binary that uses the
+root first, or use the variable. The full rules are in
+[Shared exclude file](../reference/profile-command.md#shared-exclude-file).
+
 ## Read the log
 
 The cycle's `w=` figure is the same weekly maximum used for the decision.

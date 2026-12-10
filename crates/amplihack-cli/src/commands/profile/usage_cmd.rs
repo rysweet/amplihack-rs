@@ -600,18 +600,29 @@ pub(super) const EXCLUDE_UNREADABLE: &str = "warning: auto-switch config unreada
 pub(super) const EXCLUDE_UNTRUSTED: &str = "warning: auto-switch config invalid; \
      exclude list applied, other settings ignored";
 
-/// Issue #2218: the auto-switch `exclude` list under `root`, or `None` when
-/// the file exists but cannot be read or parsed. `warn` gets
-/// [`EXCLUDE_UNREADABLE`] or [`EXCLUDE_UNTRUSTED`] at most once.
+/// Issue #3695: the warning printed when the shared exclude file named by
+/// `AMPLIHACK_CLAUDE_EXCLUDE_FILE` or `exclude_file=` cannot be read or is
+/// unsafe: the local `exclude` list alone applies.
+pub(super) const SHARED_EXCLUDE_UNREADABLE: &str = "warning: shared exclude file unreadable or \
+     unsafe; only the auto-switch exclude list applied";
+
+/// Issue #2218: the profiles to exclude under `root`, or `None` when
+/// `.auto-switch` exists but cannot be read or parsed. Issue #3695: with the
+/// names in the shared exclude file. `warn` gets [`EXCLUDE_UNREADABLE`] or
+/// [`EXCLUDE_UNTRUSTED`] at most once, and [`SHARED_EXCLUDE_UNREADABLE`]
+/// when the shared file is named but unreadable.
 #[cfg(unix)]
 pub(super) fn read_exclude(
     root: &std::path::Path,
-    warn: impl FnOnce(&str),
+    mut warn: impl FnMut(&str),
 ) -> Option<Vec<ProfileName>> {
-    use super::auto_switch::config::{ExcludeFile, read_exclude};
-    match warned(read_exclude(root), warn) {
-        ExcludeFile::Read { names, .. } => Some(names),
+    use super::auto_switch::config::{ExcludeFile, excluded_with, read_exclude, shared_for};
+    let file = warned(read_exclude(root), &mut warn);
+    let shared = shared_warned(shared_for(&file, root), &mut warn);
+    match file {
         ExcludeFile::Unreadable => None,
+        // A readable `.auto-switch` never needs the store listed.
+        read => excluded_with(read, shared, root).ok(),
     }
 }
 
@@ -619,7 +630,7 @@ pub(super) fn read_exclude(
 #[cfg(unix)]
 fn warned(
     file: super::auto_switch::config::ExcludeFile,
-    warn: impl FnOnce(&str),
+    warn: &mut impl FnMut(&str),
 ) -> super::auto_switch::config::ExcludeFile {
     use super::auto_switch::config::ExcludeFile;
     match &file {
@@ -630,28 +641,45 @@ fn warned(
     file
 }
 
+/// Passes `shared` through after giving `warn` [`SHARED_EXCLUDE_UNREADABLE`]
+/// when it is unreadable.
+#[cfg(unix)]
+fn shared_warned(
+    shared: super::auto_switch::config::SharedExclude,
+    warn: &mut impl FnMut(&str),
+) -> super::auto_switch::config::SharedExclude {
+    if shared == super::auto_switch::config::SharedExclude::Unreadable {
+        warn(SHARED_EXCLUDE_UNREADABLE);
+    }
+    shared
+}
+
 /// Issue #2218: the profiles to treat as excluded under `root`, read once
 /// per command or rotate cycle: the `exclude` list, or every profile in
 /// the store when the file cannot be read (fails closed: a refresh of an
 /// excluded login signs out the other hosts that share it). The rule is
 /// `config::excluded_from`, the body of `config::excluded_profiles`, which
-/// `config::effective` follows too; this only adds the warning. A store
-/// that cannot be listed is an error, never an empty list.
+/// `config::effective` follows too; this only adds the warnings. A store
+/// that cannot be listed is an error, never an empty list. Issue #3695: the
+/// names in the shared exclude file are added through the same reader, and
+/// an unreadable shared file leaves the local list in force.
 #[cfg(unix)]
 pub(super) fn exclude_list(
     root: &std::path::Path,
-    warn: impl FnOnce(&str),
+    mut warn: impl FnMut(&str),
 ) -> Result<Vec<ProfileName>, ProfileError> {
-    use super::auto_switch::config::{excluded_from, read_exclude};
-    // One read: warn about it, then apply the shared rule to it.
-    excluded_from(warned(read_exclude(root), warn), root)
+    use super::auto_switch::config::{excluded_with, read_exclude, shared_for};
+    // One read of each file: warn about it, then apply the shared rule to it.
+    let file = warned(read_exclude(root), &mut warn);
+    let shared = shared_warned(shared_for(&file, root), &mut warn);
+    excluded_with(file, shared, root)
 }
 
 /// Auto-switch has no config on this platform, so nothing is excluded.
 #[cfg(not(unix))]
 pub(super) fn exclude_list(
     _: &std::path::Path,
-    _: impl FnOnce(&str),
+    _: impl FnMut(&str),
 ) -> Result<Vec<ProfileName>, ProfileError> {
     Ok(Vec::new())
 }

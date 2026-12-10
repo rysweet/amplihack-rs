@@ -196,6 +196,7 @@ impl Fx {
             exclude: Vec::new(),
             overflow: vec![OverflowEntry::new(n(KEY), 1)],
             kind: BTreeMap::new(),
+            exclude_file: None,
         };
         let at = now();
         let gate = (Some(GATE), GateSource::Environment);
@@ -279,6 +280,7 @@ fn the_record_does_not_depend_on_the_capacity_state() {
         exclude: Vec::new(),
         overflow: vec![OverflowEntry::new(n(KEY), 1)],
         kind: BTreeMap::new(),
+        exclude_file: None,
     };
     // The home directory, so the live `{}` login in `~/.claude` makes
     // `api-key` an API-key profile, as it does on the host.

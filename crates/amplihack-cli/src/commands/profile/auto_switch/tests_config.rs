@@ -21,6 +21,7 @@ fn cfg(enabled: bool, threshold: u8, exclude: &[&str]) -> Config {
         exclude: names(exclude),
         overflow: Vec::new(),
         kind: Default::default(),
+        exclude_file: None,
     }
 }
 
@@ -733,7 +734,8 @@ fn default_on_invalid_update_keeps_the_exclude_list_of_an_invalid_private_file()
         config::read_exclude(root),
         config::ExcludeFile::Read {
             names: names(&["work", "spare"]),
-            trusted: false
+            trusted: false,
+            exclude_file: None,
         }
     );
     let c = config::update(root, ReadMode::DefaultOnInvalid, |c| {
