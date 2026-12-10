@@ -8,16 +8,15 @@
 //! Contract:
 //! - `switch_live(&ProfileStore, home: &Path, &ProfileName) ->
 //!   Result<Result<Switched, AfterSwapFailure>, ProfileError>`.
-//!   `Switched::{Moved { from, to }, AlreadyLive(ProfileName),
-//!   DefaultOnly { reason, held }}`.
+//!   `Switched::{Moved { from, to }, AlreadyLive(ProfileName)}`.
 //!   `AfterSwapFailure { what: &'static str, .. }` with `what` one of
 //!   `"rotation hold"`, `"default pointer"` or `"rotate ledger"`: the swap
-//!   ran, a later write failed. A refusal before the lock is held and
-//!   recovery has settled (lock busy, inconsistent recovery) is
-//!   `Err(ProfileError::RotateRefused(_))` and writes nothing
-//!   (`assert_refused_untouched`). A refusal after that, about the live login
-//!   or the target, is `DefaultOnly`: `.default` names the target and nothing
-//!   else changes — no pin, no ledger ALERT, no swap (`assert_refused`).
+//!   ran, a later write failed. Every refusal is
+//!   `Err(ProfileError::RotateRefused(_))` and writes nothing: no
+//!   `.default`, no pin, no ledger ALERT, no swap (issue #3732).
+//!   `assert_refused_untouched` covers a refusal before the lock is held or
+//!   while recovery is inconsistent, on a store with no default or pin;
+//!   `assert_refused` covers the rest, keeping any default and pin as found.
 //! - `release(&ProfileStore) -> Result<Released, ProfileError>`: removes the
 //!   pin and the default pointer together under the rotate lock;
 //!   `Released { pin, default }` says which were there.
@@ -102,50 +101,40 @@ pub(super) fn switch(e: &Env, name: &str) -> Result<Switched, ProfileError> {
     }
 }
 
-/// Every file but `.default`, which a default-only refusal writes.
-fn snap_but_default(e: &Env) -> Vec<(String, FileState)> {
-    snap(e)
-        .into_iter()
-        .filter(|(l, _)| l != ".default")
-        .collect()
-}
-
-/// The live login cannot be moved for a reason containing `want`: `name` is
-/// still made the default for new launches (issue #1691, "keeps the
-/// `.default` pointer behaviour"), and nothing else changes. Returns the
-/// profile an earlier switch still holds rotation on.
+/// The live login cannot be moved for a reason containing `want`: the
+/// switch is an error and nothing changes, `.default` included (issue
+/// #3732). Returns the profile an earlier switch still holds rotation on.
 #[track_caller]
 pub(super) fn assert_refused(e: &Env, name: &str, want: &str) -> Option<ProfileName> {
-    let before = snap_but_default(e);
+    let before = snap(e);
     let pin_before = pin::read(&e.rs);
-    let held = match switch_live_faked(e, &n(name)) {
-        Ok(Ok(Switched::DefaultOnly { reason, held })) => {
+    let default_before = pointer::read(&e.root).unwrap();
+    match switch_live_faked(e, &n(name)) {
+        Err(ProfileError::RotateRefused(reason)) => {
             assert!(reason.contains(want), "refusal {reason:?} lacks {want:?}");
             assert!(
                 !reason.starts_with("ALERT: "),
                 "the ALERT prefix is stripped: {reason}"
             );
-            held
         }
         Ok(Ok(s)) => panic!("expected a refusal containing {want:?}, got {s:?}"),
         Ok(Err(f)) => panic!("expected a refusal, got a partial failure: {}", f.what),
-        Err(other) => panic!("expected a default-only refusal ({want:?}), got {other:?}"),
-    };
-    assert_eq!(
-        snap_but_default(e),
-        before,
-        "a refused switch changed something other than .default"
-    );
+        Err(other) => panic!("expected RotateRefused({want:?}), got {other:?}"),
+    }
+    assert_eq!(snap(e), before, "a refused switch changed something");
     assert_eq!(
         pointer::read(&e.root).unwrap(),
-        Some(n(name)),
-        "a refused live move still sets the default for new launches"
+        default_before,
+        "a refused switch leaves the default for new launches as it was"
     );
     assert_eq!(pin::read(&e.rs), pin_before, "a refusal writes no pin");
     if let Some(l) = e.rs.load_ledger().unwrap() {
         assert_eq!(l.alert, None, "a refusal writes no ledger ALERT");
     }
-    held
+    match pin::read(&e.rs) {
+        PinState::Pinned(p) | PinState::Missing(p) => Some(p),
+        PinState::None | PinState::Unreadable => None,
+    }
 }
 
 /// Refused before the lock is held or while recovery is inconsistent:
@@ -345,7 +334,7 @@ fn the_no_stored_login_reason_is_documented() {
     assert_eq!(DOCUMENTED.len(), 13);
     let e = env();
     fs::remove_file(e.slot("spare")).unwrap();
-    let Ok(Ok(Switched::DefaultOnly { reason: m, .. })) = switch_live_faked(&e, &n("spare")) else {
+    let Err(ProfileError::RotateRefused(m)) = switch_live_faked(&e, &n("spare")) else {
         panic!("refused");
     };
     assert!(
@@ -460,16 +449,14 @@ fn a_refusal_from_the_swap_is_passed_through_unchanged() {
     .unwrap_err()
     .to_string();
     let via_switch = match switch_live_faked(&e, &n("spare")) {
-        Ok(Ok(Switched::DefaultOnly { reason, .. })) => {
-            ProfileError::RotateRefused(reason).to_string()
-        }
-        Err(err) => panic!("expected a default-only refusal, got {err:?}"),
+        Err(err @ ProfileError::RotateRefused(_)) => err.to_string(),
+        Err(err) => panic!("expected a refusal, got {err:?}"),
         Ok(other) => panic!("expected a refusal, got {:?}", other.is_ok()),
     };
     assert_eq!(via_switch, direct);
     assert_eq!(ino_at(&e.slot("work")), Some(s));
     assert_eq!(pin::read(&e.rs), PinState::None);
-    assert_eq!(pointer::read(&e.root).unwrap(), Some(n("spare")));
+    assert_eq!(pointer::read(&e.root).unwrap(), None);
 }
 
 // --- AC7: an interrupted swap is recovered first ----------------------------

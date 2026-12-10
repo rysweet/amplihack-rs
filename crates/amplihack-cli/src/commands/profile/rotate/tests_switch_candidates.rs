@@ -27,6 +27,7 @@ use super::switch::not_a_candidate;
 use super::switch::{Switched, switch_in};
 use super::tests_swap::{CREDS, Env, env, ino_at, n, private};
 use super::tests_switch::assert_refused;
+use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{FakeExchange, Liveness};
 use crate::commands::profile::pointer;
 use crate::test_support::proc::FAKE_PID_BASE;
@@ -147,8 +148,8 @@ fn a_profile_hosting_another_login_is_refused() {
     // back to `other`, so the refusal is spare's missing login instead of
     // `session running`.
     end_session(&e, pid);
-    match super::tests_switch::switch(&e, "spare").unwrap() {
-        Switched::DefaultOnly { reason, .. } => {
+    match super::tests_switch::switch(&e, "spare") {
+        Err(ProfileError::RotateRefused(reason)) => {
             assert!(reason.contains("has no stored login"), "{reason}");
         }
         other => panic!("expected the no-stored-login refusal, got {other:?}"),
@@ -335,40 +336,39 @@ fn a_profile_with_no_recorded_skip_is_a_candidate() {
     assert_eq!(not_a_candidate(&e.store, &s, &n("spare")), None);
 }
 
-// --- the default for new launches survives a refused live move ---------------
+// --- a refused live move changes nothing, the default included (#3732) -------
 
 /// The whole switch with `/proc` unscannable: `Liveness::Unsupported`, what
 /// `scan_system` returns on macOS and every other non-Linux system.
-fn switch_without_liveness(e: &Env, name: &str) -> Switched {
+fn switch_without_liveness(e: &Env, name: &str) -> Result<Switched, ProfileError> {
     let s = settings::resolve(&TuneFlags::default(), None, &|_| None).unwrap();
     let mut ctx = Ctx::new(e.store.clone(), e.home.clone(), s);
     ctx.scan = |_| Liveness::Unsupported;
     ctx.exchange = FakeExchange::working();
     match switch_in(ctx, &n(name)) {
-        Ok(Ok(s)) => s,
+        Ok(Ok(s)) => Ok(s),
         Ok(Err(f)) => panic!("unexpected partial failure: {}", f.what),
-        Err(err) => panic!("expected a default-only refusal, got {err:?}"),
+        Err(err) => Err(err),
     }
 }
 
 #[test]
-fn without_liveness_the_live_login_stays_and_the_default_is_still_set() {
+fn without_liveness_the_live_login_stays_and_the_default_is_not_set() {
     // macOS: every profile counts as having a running session, so no live
-    // login can be moved; `profile switch spare` must still make spare the
-    // default for new launches, as it did before #1691, and hold nothing.
+    // login can be moved; `profile switch spare` is refused and changes
+    // nothing, the default for new launches included (issue #3732).
     let e = env();
     let live = ino_at(&e.live());
     match switch_without_liveness(&e, "spare") {
-        Switched::DefaultOnly { reason, held } => {
+        Err(ProfileError::RotateRefused(reason)) => {
             assert!(
                 reason.contains("running sessions cannot be seen here"),
                 "{reason}"
             );
-            assert_eq!(held, None);
         }
-        other => panic!("expected DefaultOnly, got {other:?}"),
+        other => panic!("expected a refusal, got {other:?}"),
     }
-    assert_eq!(pointer::read(&e.root).unwrap(), Some(n("spare")));
+    assert_eq!(pointer::read(&e.root).unwrap(), None, "no default is set");
     assert_eq!(pin::read(&e.rs), PinState::None, "nothing is held");
     assert_eq!(ino_at(&e.live()), live, "the live login stays");
     assert!(!e.rs.journal.exists(), "no swap was started");
@@ -386,7 +386,7 @@ fn without_liveness_the_already_live_profile_is_still_switched_to() {
     pin::clear(&e.rs).unwrap();
     pointer::clear(&e.root).unwrap();
     assert_eq!(
-        switch_without_liveness(&e, live.as_str()),
+        switch_without_liveness(&e, live.as_str()).unwrap(),
         Switched::AlreadyLive(live.clone())
     );
     assert_eq!(pointer::read(&e.root).unwrap(), Some(live.clone()));
@@ -397,8 +397,7 @@ fn without_liveness_the_already_live_profile_is_still_switched_to() {
 #[test]
 fn a_refused_switch_keeps_an_earlier_hold_and_says_so() {
     // work is live and held by an earlier switch; spare is open in a session.
-    // The default moves to spare, the hold stays on work, and the result
-    // names work so the command can print it.
+    // The refusal leaves the hold and the default on work (issue #3732).
     let e = env();
     assert_eq!(
         super::tests_switch::switch(&e, "work").unwrap(),
@@ -408,7 +407,7 @@ fn a_refused_switch_keeps_an_earlier_hold_and_says_so() {
     let held = assert_refused(&e, "spare", "(session running)");
     assert_eq!(held, Some(n("work")));
     assert_eq!(pin::read(&e.rs), PinState::Pinned(n("work")));
-    assert_eq!(pointer::read(&e.root).unwrap(), Some(n("spare")));
+    assert_eq!(pointer::read(&e.root).unwrap(), Some(n("work")));
     // Negative check: with the session gone, spare is switched to.
     end_session(&e, pid);
     assert!(

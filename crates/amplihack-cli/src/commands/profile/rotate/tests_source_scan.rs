@@ -267,6 +267,13 @@ fn switch_writes_the_pin_and_pointer_before_dropping_the_lock() {
     assert_before(&text, "pin::write", "pointer::write", "switch.rs");
     assert_before(&text, "pointer::write", "drop(lock)", "switch.rs");
     assert_before(&text, "drop(lock)", "ensure_for", "switch.rs");
+    // Issue #3732: the default is written in one place only, on the success
+    // path after the pin, so no refusal can write it.
+    assert_eq!(
+        text.matches("pointer::write").count(),
+        1,
+        "switch.rs writes .default only after a successful switch"
+    );
 }
 
 #[test]
@@ -375,7 +382,7 @@ fn a_held_cycle_records_no_measurement() {
 #[test]
 fn the_hold_warning_follows_the_success_lines_only() {
     // D4: warn after the switch is known to have succeeded, never on the
-    // after-swap failure path or the default-only refusal.
+    // after-swap failure path or a refusal.
     let held = body_of(&source("mod.rs"), "print_held");
     assert_before(&held, "Rotation held on", "warn_switch_hold", "print_held");
     assert_eq!(held.matches("warn_switch_hold").count(), 1);
@@ -389,7 +396,15 @@ fn the_hold_warning_follows_the_success_lines_only() {
         2,
         "the moved and already-live paths"
     );
-    assert_before(&facade, "DefaultOnly", "print_held", "rotate::switch_live");
+    // Issue #3732: a refusal is a plain error, so there is no third result
+    // that prints the default lines.
+    assert!(!facade.contains("DefaultOnly"), "no default-only result");
+    assert_before(
+        &facade,
+        "Switched::Moved",
+        "print_held",
+        "rotate::switch_live",
+    );
     assert_before(&facade, "print_held", "Err(f)", "rotate::switch_live");
 }
 

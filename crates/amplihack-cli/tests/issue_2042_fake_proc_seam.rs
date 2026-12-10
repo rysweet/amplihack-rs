@@ -170,6 +170,7 @@ fn auto_switch_status_reports_a_tree_without_self_environ() {
 fn a_fake_session_keeps_its_login_from_moving() {
     let f = Fixture::new();
     f.ok(&["profile", "switch", "work"]);
+    let default_before = fs::read(f.root.join(".default")).unwrap();
     let fake = FakeProc::new();
     session(&fake, &f, "spare", 'S');
     let out = run_on(&f, fake.path(), &["profile", "switch", "spare"]);
@@ -179,8 +180,10 @@ fn a_fake_session_keeps_its_login_from_moving() {
         "{}",
         report(&out)
     );
-    assert!(
-        text(&out.stdout).contains("Live login not moved"),
+    // Issue #3732: the refusal leaves the default as the earlier switch set it.
+    assert_eq!(
+        fs::read(f.root.join(".default")).unwrap(),
+        default_before,
         "{}",
         report(&out)
     );

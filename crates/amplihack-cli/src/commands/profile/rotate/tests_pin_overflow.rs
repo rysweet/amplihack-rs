@@ -286,21 +286,24 @@ fn a_pinned_credit_login_is_not_probed_for_its_spend_and_not_blocked() {
     assert_eq!(pin::read(&e.rs), PinState::Pinned(n("spare")));
 
     // Blocked by a step's spend-limit answer, a second switch to it is
-    // refused and changes nothing beyond `.default`.
+    // refused and changes nothing (issue #3732).
     let mut l = e.rs.load_ledger().unwrap().unwrap();
     l.overflow_blocked
         .insert("spare".into(), OverflowBlock::spend_limit(now() - 60));
     e.rs.save_ledger(&l).unwrap();
-    match switch_live(&e.store, &e.home, &n("spare"))
-        .unwrap()
-        .unwrap()
-    {
-        Switched::DefaultOnly { reason, held } => {
+    let default_before = fs::read(e.root.join(".default")).ok();
+    match switch_live(&e.store, &e.home, &n("spare")) {
+        Err(ProfileError::RotateRefused(reason)) => {
             assert!(reason.contains("blocked for its spend limit"), "{reason}");
-            assert_eq!(held, Some(n("spare")));
         }
         other => panic!("expected a refusal, got {other:?}"),
     }
+    assert_eq!(
+        pin::read(&e.rs),
+        PinState::Pinned(n("spare")),
+        "the hold stays"
+    );
+    assert_eq!(fs::read(e.root.join(".default")).ok(), default_before);
 }
 
 #[test]
@@ -313,11 +316,8 @@ fn switch_refuses_an_overflow_profile_with_an_active_spend_block() {
     e.rs.save_ledger(&l).unwrap();
     let before = ino_at(&e.live());
 
-    match switch_live(&e.store, &e.home, &n("spare"))
-        .unwrap()
-        .unwrap()
-    {
-        Switched::DefaultOnly { reason, held } => {
+    match switch_live(&e.store, &e.home, &n("spare")) {
+        Err(ProfileError::RotateRefused(reason)) => {
             assert!(
                 reason.starts_with("overflow profile spare is blocked for its spend limit until "),
                 "{reason}"
@@ -326,11 +326,11 @@ fn switch_refuses_an_overflow_profile_with_an_active_spend_block() {
                 reason.contains("amplihack profile overflow clear spare"),
                 "{reason}"
             );
-            assert_eq!(held, None);
         }
         other => panic!("expected a refusal, got {other:?}"),
     }
     assert_eq!(pin::read(&e.rs), PinState::None, "no pin written");
+    assert!(!e.root.join(".default").exists(), "no default written");
     assert_eq!(ino_at(&e.live()), before, "no login moved");
     let ledger = json(&e.rs.ledger);
     assert!(ledger["last_cycle"].is_null(), "no switch record: {ledger}");
