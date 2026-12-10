@@ -369,3 +369,17 @@ pub fn counted_full<'a>(names: impl IntoIterator<Item = &'a ProfileName>) -> Str
     }
     format!("; counted full from a stored reading: {}", names.join(", "))
 }
+
+/// Issue #3736: the end of an ALERT line naming the plan logins the
+/// plan-room guard held back: at or above `--session-at` with more session
+/// use than the live login, which can still run. Empty when there are none.
+pub fn session_line_held(names: &[ProfileName]) -> String {
+    if names.is_empty() {
+        return String::new();
+    }
+    let names: Vec<&str> = names.iter().map(ProfileName::as_str).collect();
+    format!(
+        "; held back by --session-at (more session use than the live login): {}",
+        names.join(", ")
+    )
+}

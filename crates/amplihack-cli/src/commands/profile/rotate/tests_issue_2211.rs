@@ -487,6 +487,7 @@ fn verdict(decision: Decision) -> Verdict {
         model_way: None,
         live_spent: false,
         move_due: false,
+        session_line: Vec::new(),
     }
 }
 

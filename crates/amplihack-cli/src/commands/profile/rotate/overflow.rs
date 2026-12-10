@@ -137,11 +137,11 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
             c
         })
         .collect();
-    // Issue #3736: the plan-room guard (`near::guard`).
+    // Issue #3736: the plan-room guard (`near::guard`), and what it held back.
     let not_run = live_over || i.live_name.is_some_and(|n| active(i.blocks, n, i.now));
-    let guarded = near::guard(s, i.live, not_run, &plan);
-    let mut targets = guarded.clone();
+    let (mut targets, mut session_line) = near::guard(s, i.live, not_run, &plan);
     targets.retain(|c| allowed(&c.name));
+    session_line.retain(|n| allowed(n));
     let room = near::room(s, &targets); // Issue #3538: below `--session-at`.
     // Issue #3627: a spend-limit reading counts only on the API-key profile.
     // On a credit login it is not a limit: only a declined call is.
@@ -246,6 +246,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         model_way: None,
         live_spent,
         move_due,
+        session_line: session_line.clone(),
     };
     // Read passed resets before an alert or fallback, even without usable
     // credit. Only a fresh reading establishes whether capacity has returned.
@@ -295,11 +296,11 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
             return verdict(d, None, None);
         }
         // Per-token profiles only when no plan login, live included, is room
-        // (`overflow_near`); otherwise `d` stands. The API key also needs
-        // every one measured and none eligible at or above `--session-at`.
+        // (`overflow_near`); else `d` stands. The API key also needs every one
+        // measured and none eligible at or above `--session-at` (`plan`, #3736).
         let name = i.live_name.cloned();
         let name = name.unwrap_or_else(|| ProfileName::parse("live").expect("a valid name"));
-        let rooms = near::rooms(s, &Measured::new(name, &live), &guarded);
+        let rooms = near::rooms(s, &Measured::new(name, &live), &plan);
         if rooms.below_at {
             return verdict(d, None, None);
         }

@@ -35,6 +35,9 @@ pub(super) struct Scenario {
     pub(super) tags: Vec<(Option<Tag>, bool, bool)>,
     /// Why each decision made no move (`Seen::why`).
     pub(super) whys: Vec<Option<NoMove>>,
+    /// The plan logins each decision held back by the session line
+    /// (`Seen::session_line`).
+    pub(super) session_lines: Vec<Vec<ProfileName>>,
 }
 
 thread_local! {
@@ -55,6 +58,8 @@ fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
             measured.seen.move_due,
         ));
         s.borrow_mut().whys.push(measured.seen.why.clone());
+        let held = measured.seen.session_line.clone();
+        s.borrow_mut().session_lines.push(held);
     });
     Ok(measured)
 }

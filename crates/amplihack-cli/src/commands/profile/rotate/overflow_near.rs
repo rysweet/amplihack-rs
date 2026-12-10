@@ -217,18 +217,23 @@ fn run_line(live: &Probed, blocked: bool) -> Option<f64> {
 }
 
 /// Issue #3736: the plan candidates `plan` without those [`past_live`] for
-/// the live login `live` (`blocked` when it is a credit login or blocked).
+/// the live login `live` (`blocked` when it is a credit login or blocked),
+/// and the names of the eligible ones ([`fits`]) it left out, for the
+/// no-move line. Only the targets are guarded: a login left out still
+/// counts in [`rooms`], so it holds the API-key tier as any eligible login
+/// at the line does.
 pub(super) fn guard(
     s: &Settings,
     live: &Probed,
     blocked: bool,
     plan: &[Measured],
-) -> Vec<Measured> {
+) -> (Vec<Measured>, Vec<ProfileName>) {
     let line = run_line(live, blocked);
-    plan.iter()
-        .filter(|c| !past_live(s, line, c))
-        .cloned()
-        .collect()
+    let (held, kept): (Vec<&Measured>, Vec<&Measured>) =
+        plan.iter().partition(|c| past_live(s, line, c));
+    let names = held.into_iter().filter(|c| fits(s, c));
+    let names = names.map(|c| c.name.clone()).collect();
+    (kept.into_iter().cloned().collect(), names)
 }
 
 /// Issue #3736: whether the plan target `c` is at or above `--session-at`

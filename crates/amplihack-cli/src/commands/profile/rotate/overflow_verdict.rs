@@ -117,4 +117,8 @@ pub struct Verdict {
     /// projected to reach `--session-at` (`credit::trigger`): a move is due,
     /// to a credit login below the line only. It can still run.
     pub move_due: bool,
+    /// Issue #3736: the plan logins the plan-room guard left out of the
+    /// targets (`overflow_near::guard`): at or above `--session-at` with
+    /// more session use than a live plan login that can still run.
+    pub session_line: Vec<ProfileName>,
 }

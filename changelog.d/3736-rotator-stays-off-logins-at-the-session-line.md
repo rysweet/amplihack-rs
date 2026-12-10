@@ -12,3 +12,6 @@
 - A plan-room move no longer goes to a login at or above `--session-at`
   with more session use than the live plan login, while the live login can
   still run. Before, a login at 98% session moved to one at 99%.
+  The `ALERT no-capacity` line names each login left out this way, and
+  such a login still holds the API key, so the live login is not moved
+  onto the API key in its place.

@@ -132,46 +132,96 @@ fn the_issues_two_cycles_both_stay_on_the_credit_login() {
     });
 }
 
+/// The plan logins the last decision held back by the session line.
+fn last_session_line() -> Vec<ProfileName> {
+    SCENARIO.with(|s| s.borrow().session_lines.last().cloned().unwrap_or_default())
+}
+
+/// Makes `who` an API-key profile (a `{}` login file and no
+/// `oauthAccount`) and marks it, so it is the `PLATFORM_TIER` tier.
+fn mark_api_key(f: &Fleet, who: &str) {
+    use super::super::tests_swap::private;
+    let dir = f.e.root.join(who);
+    private(&dir.join(".claude.json"), r#"{"numStartups":3}"#);
+    private(&dir.join(".credentials.json"), "{}");
+    f.mark_overflow(who);
+}
+
+/// The issue's second move: the host moves from the full `work` onto
+/// `plan-a`, and one minute later `plan-a` reads 98% session and 93% week
+/// with a per-model week spent, `credit-1` has a spent model week, and
+/// `plan-b` reads 99/74. `extra` is added to the second cycle's readings.
+/// The second cycle's outcome.
+fn plan_room_cycles(
+    f: &Fleet,
+    ctx: &mut Ctx,
+    start: i64,
+    extra: &[(&'static str, Probed)],
+) -> CycleOutcome {
+    f.mark_overflow("credit-1");
+    let spent_model = |t: i64| reading(t, 0.0, 50.0, &[(100.0, t + 600)]);
+    // `work` is full; `plan-a` has room, so the move takes it.
+    let table = [
+        ("plan-a", reading(start, 50.0, 50.0, &[])),
+        ("plan-b", reading(start, 99.0, 74.0, &[])),
+        ("credit-1", spent_model(start)),
+    ];
+    let confirmation = Some(reading(start, 50.0, 50.0, &[]));
+    SCENARIO.with(|s| s.borrow_mut().confirmation = confirmation);
+    let live = reading(start, 100.0, 40.0, &[]);
+    assert_eq!(cycle(ctx, start, live, &table), CycleOutcome::Swapped);
+    assert!(f.live_is("plan-a"));
+    assert_eq!(swaps(), vec![Reason::Threshold]);
+    let t = start + 60;
+    let mut table = vec![
+        ("work", reading(t, 100.0, 40.0, &[])),
+        ("plan-b", reading(t, 99.0, 74.0, &[])),
+        ("credit-1", spent_model(t)),
+    ];
+    table.extend(extra.iter().cloned());
+    let confirmation = Some(reading(t, 99.0, 74.0, &[]));
+    SCENARIO.with(|s| s.borrow_mut().confirmation = confirmation);
+    let live = reading(t, 98.0, 93.0, &[(100.0, t + 600)]);
+    cycle(ctx, t, live, &table)
+}
+
 /// (b) The issue's second move: a live plan login at 98% session with a
 /// per-model week spent, no usable credit login, and `plan-b` at 99%. No
 /// plan-room move takes `plan-b`, which has less session room than the
-/// live login, and the cycle alerts with its no-move reason. Before the
-/// fix it moved `plan-room` to `plan-b`.
+/// live login, and the cycle alerts with its no-move reason, which names
+/// `plan-b` as held back by the session line (`Seen::session_line`).
+/// Before the fix it moved `plan-room` to `plan-b`.
 #[test]
 fn a_plan_room_move_never_takes_a_login_with_less_session_room_at_the_line() {
     exercise(&["credit-1", "plan-a", "plan-b"], |f, ctx, start| {
-        f.mark_overflow("credit-1");
-        let spent_model = |t: i64| reading(t, 0.0, 50.0, &[(100.0, t + 600)]);
-        // `work` is full; `plan-a` has room, so the move takes it.
-        let table = [
-            ("plan-a", reading(start, 50.0, 50.0, &[])),
-            ("plan-b", reading(start, 99.0, 74.0, &[])),
-            ("credit-1", spent_model(start)),
-        ];
-        let confirmation = Some(reading(start, 50.0, 50.0, &[]));
-        SCENARIO.with(|s| s.borrow_mut().confirmation = confirmation);
-        let live = reading(start, 100.0, 40.0, &[]);
-        assert_eq!(cycle(ctx, start, live, &table), CycleOutcome::Swapped);
-        assert!(f.live_is("plan-a"));
-        assert_eq!(swaps(), vec![Reason::Threshold]);
-        // One minute later `plan-a` reads 98/93 with a spent model week.
-        let t = start + 60;
-        let table = [
-            ("work", reading(t, 100.0, 40.0, &[])),
-            ("plan-b", reading(t, 99.0, 74.0, &[])),
-            ("credit-1", spent_model(t)),
-        ];
-        let confirmation = Some(reading(t, 99.0, 74.0, &[]));
-        SCENARIO.with(|s| s.borrow_mut().confirmation = confirmation);
-        let live = reading(t, 98.0, 93.0, &[(100.0, t + 600)]);
         // No other login has room: the cycle alerts with its no-move reason.
-        assert_eq!(cycle(ctx, t, live, &table), CycleOutcome::Alerted);
+        assert_eq!(plan_room_cycles(f, ctx, start, &[]), CycleOutcome::Alerted);
         let (decision, why) = last_no_move();
         assert_eq!(decision, Decision::Alert);
         assert!(matches!(why, Some(NoMove::LessRoom { .. })), "{why:?}");
+        assert_eq!(last_session_line(), vec![name("plan-b")]);
         assert!(f.live_is("plan-a"));
         assert_eq!(swaps(), vec![Reason::Threshold]);
     });
+}
+
+/// (b) With an API key configured and the overflow-wait gate off, the
+/// guarded `plan-b` still holds the API key (#1804, #3538): the live
+/// `plan-a`, which can still run, is not moved `overflow-in` onto it.
+#[test]
+fn a_plan_login_the_session_line_holds_back_still_holds_the_api_key() {
+    exercise(
+        &["credit-1", "plan-a", "plan-b", "api-key"],
+        |f, ctx, start| {
+            mark_api_key(f, "api-key");
+            let key = [("api-key", Probed::platform())];
+            assert_eq!(plan_room_cycles(f, ctx, start, &key), CycleOutcome::Alerted);
+            assert_eq!(last_no_move().0, Decision::Alert);
+            assert_eq!(last_session_line(), vec![name("plan-b")]);
+            assert!(f.live_is("plan-a"));
+            assert_eq!(swaps(), vec![Reason::Threshold]);
+        },
+    );
 }
 
 /// (c) A live credit login whose session rises towards `--session-at` is
@@ -295,4 +345,16 @@ fn the_api_key_comes_after_every_credit_login_off_a_live_credit_login() {
     assert_eq!((d, tag), (to_credit, Some(Tag::In)));
     let (d, tag) = on_credit_rule(&live, None);
     assert_eq!((d, tag), (Decision::Stay, Some(Tag::On)));
+}
+
+/// (b) The ALERT line's suffix names the logins the session line held back,
+/// and is empty when there are none.
+#[test]
+fn the_session_line_suffix_names_the_logins_held_back() {
+    use super::super::log::msg::session_line_held;
+    assert_eq!(session_line_held(&[]), "");
+    assert_eq!(
+        session_line_held(&[name("plan-b")]),
+        "; held back by --session-at (more session use than the live login): plan-b"
+    );
 }

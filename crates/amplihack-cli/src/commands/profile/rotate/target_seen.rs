@@ -235,6 +235,9 @@ pub struct Seen {
     /// Issue #3736: the live credit login is at a threshold or projected to
     /// reach `--session-at` (`overflow::Verdict::move_due`); it can still run.
     pub move_due: bool,
+    /// Issue #3736: the plan logins held back by the session line
+    /// (`overflow::Verdict::session_line`), which the ALERT line names.
+    pub session_line: Vec<ProfileName>,
 }
 
 impl Seen {

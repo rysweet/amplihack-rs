@@ -8716,7 +8716,12 @@ A live login can still run when its probe read it, it has no active
 recorded block, and its session and all-models week are below 100%; a
 per-model week at 100% does not stop it. With no other target, the cycle
 ends as it would with no target: `ALERT no-capacity`, a stay, or a move
-onto a credit login.
+onto a credit login. The ALERT line then ends with
+`; held back by --session-at (more session use than the live login): <names>`,
+naming each eligible login left out this way. A login left out is still a
+plan login with room for the overflow rule, so it holds the API key as any
+eligible login at or above `--session-at` does: the live login is not moved
+onto the API key while one remains.
 
 The ranking is the one in [Rotate target choice](#rotate-target-choice): model
 room (no per-model week at or above `--week-at` first), then tier (session
