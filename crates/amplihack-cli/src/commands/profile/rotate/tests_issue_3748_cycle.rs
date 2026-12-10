@@ -13,7 +13,7 @@
 use crate::commands::profile::rotate::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use crate::commands::profile::rotate::log::{RotateLog, Sink, msg};
 use crate::commands::profile::rotate::login_files::{
-    LoginFile, LoginFiles, changed_outside, check,
+    LoginFile, LoginFiles, MAX_LOGIN_FILES, changed_outside, check,
 };
 use crate::commands::profile::rotate::observe::{Measurement, Snap, decide_measured};
 use crate::commands::profile::rotate::tests::tests_fixture_identity;
@@ -471,4 +471,31 @@ fn the_error_value_keeps_printable_ascii_and_at_most_64_characters() {
     let both =
         json!({"error": "invalid_grant", "error_description": "SECRET", "access_token": "SECRET"});
     assert_eq!(kept(&both.to_string()).as_deref(), Some("invalid_grant"));
+}
+
+#[test]
+fn profiles_past_the_record_cap_give_one_line_per_cycle_with_their_count() {
+    let (e, mut ctx) = setup(200, Value::Null);
+    // `work` and `spare` plus these make two more than the record holds.
+    for i in 0..MAX_LOGIN_FILES {
+        let name = format!("extra{i:02}");
+        e.store.add(&n(&name)).unwrap();
+        login(&e.root.join(&name).join(CREDS));
+    }
+    for _ in 0..2 {
+        ctx.identity_budget.reset();
+        run_cycle(&mut ctx, Mode::Watch).unwrap();
+    }
+    let lines: Vec<_> = log_of(&e)
+        .lines()
+        .filter(|l| l.contains("skip: login file record: "))
+        .map(str::to_string)
+        .collect();
+    assert_eq!(lines.len(), 2, "one line per cycle: {lines:#?}");
+    assert!(
+        lines.iter().all(|l| l.contains(": 2 profiles left out;")),
+        "{lines:#?}"
+    );
+    let record = e.rs.load_ledger().unwrap().unwrap().login_files;
+    assert_eq!(record.len(), MAX_LOGIN_FILES);
 }
