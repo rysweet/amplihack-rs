@@ -242,8 +242,11 @@ fn a_refresh_the_server_refuses_needs_sign_in_with_one_alert_per_cycle() {
         Some(400),
         "the alert gives the answer"
     );
+    assert_eq!(posts().len(), 2, "one refresh in the cycle");
+    // Each cycle tries the rejected login once more, and only once.
     run_cycle(&mut ctx, Mode::Watch).unwrap();
     assert_eq!(alerts_for(&e, "spare"), 2, "one alert in each cycle");
+    assert_eq!(posts().len(), 3, "one refresh in each cycle");
     assert_no_token_text(&e);
 }
 
@@ -266,8 +269,8 @@ fn an_expired_login_with_no_refresh_token_needs_sign_in_and_sends_nothing() {
 
 #[test]
 fn a_login_past_its_time_limit_needs_sign_in_with_one_alert() {
-    // The token server answers a refresh for a login past its time limit
-    // with 401 and `invalid_grant`.
+    // A token server may answer the refresh of a login past its time limit
+    // with 401 as well as with 400; either is a rejection.
     let (e, mut ctx) = setup(401, true);
     run_cycle(&mut ctx, Mode::Watch).unwrap();
     assert_eq!(posts().len(), 1, "one refresh in the cycle");

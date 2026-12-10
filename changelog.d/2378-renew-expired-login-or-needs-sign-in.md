@@ -8,9 +8,9 @@
   within the same identity budget, and the identity is then read once. A
   refresh that succeeds is not charged to the identity budget, and one that
   fails is charged at most one identity read's time limit, so a slow or
-  failing token server cannot leave the unexpired logins unread. A
-  later snapshot in the same cycle sends no second refresh. A `--dry-run`
-  cycle refreshes nothing, and a local-only login is not refreshed.
+  failing token server cannot leave the unexpired logins unread. A later
+  snapshot in the same cycle sends no second refresh. A `--dry-run` cycle
+  refreshes nothing, and a local-only login is not refreshed.
 - A login whose refresh the token server rejects, which includes a login
   past its time limit, a login with an expired access token and no refresh
   token, and a login with no access token are skipped as `needs sign-in`.
@@ -22,8 +22,9 @@
   record shows, in UTC, or `none recorded`. A refresh the server rejected
   now reads `refresh rejected (http 400)` or `refresh rejected (http 401)`,
   here and in `profile usage`, in place of `refresh rejected`. No token and
-  nothing of the server's answer but its status is printed. A login with no access token keeps its single alert when the
-  token goes missing.
+  nothing of the server's answer but its status is printed. A login with
+  no access token keeps its single alert when the token goes missing. A
+  login the server rejected is tried once in each cycle.
 - A refresh of an expired access token with no refresh token on file ends
   as `no refresh token`, and no request is sent. Every expiry check
   compares epoch milliseconds, which are UTC, on both sides

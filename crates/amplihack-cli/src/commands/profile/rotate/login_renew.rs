@@ -18,7 +18,8 @@ impl Reader<'_> {
     /// and then read once. A refresh that fails ends the read with its
     /// reason, with no identity request. A folder already tried this cycle is
     /// not refreshed again: a failure gives the same reason, and a success
-    /// only the read.
+    /// only the read. [`Budget::reset`] clears the record at each cycle start,
+    /// so a login the server rejected is tried once in every cycle.
     pub fn oauth_renewed(
         &self,
         dir: &Path,
