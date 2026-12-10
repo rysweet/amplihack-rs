@@ -36,6 +36,9 @@ use super::ledger::{RotateLedger, RotateState};
 ///   on the weeks it reads, as before.
 /// - `sign_in_end_alerts` (issue #3750), read only by this binary's cycle.
 ///   Without it, this binary writes each sign-in end ALERT once more.
+/// - `login_files` (issue #3748), read only by this binary's cycle. Without
+///   it no login-changed ALERT is written, which loses an alert and moves
+///   nothing.
 ///
 /// `overflow_blocked` is kept (issue #3105, which reverses the trade-off
 /// #2890 accepted). A block a failed agent step records for a plan login
@@ -68,6 +71,7 @@ pub fn for_older_readers(l: &RotateLedger, older: bool) -> RotateLedger {
         out.high_water = Default::default();
         out.model_limits = Default::default(); // Issue #3706.
         out.sign_in_end_alerts.clear(); // Issue #3750.
+        out.login_files.clear(); // Issue #3748.
         out.advisory_alert = None;
         // Issue #2218: only this binary's local proof of an excluded live
         // login reads it.

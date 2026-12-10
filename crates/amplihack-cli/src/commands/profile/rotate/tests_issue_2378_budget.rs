@@ -21,19 +21,19 @@ fn budget_now() -> Instant {
 /// A refresh that runs to its full limit (`LIVE_REFRESH_TIMEOUT`, 10 s)
 /// on the budget's clock and then fails as a request whose answer never
 /// came does: `refresh not saved`. Nothing is sent.
-fn hung_refresh(root: &Path, dir: &Path) -> Result<bool, &'static str> {
+fn hung_refresh(root: &Path, dir: &Path) -> Result<bool, usage_direct::Refused> {
     let _ = root;
     POSTS.with(|p| {
         p.borrow_mut()
             .push((dir.to_path_buf(), dir.join(".oauth_refresh.lock").exists()))
     });
     PASSED.with(|p| p.set(p.get() + Duration::from_secs(10)));
-    Err(reason::REFRESH_NOT_SAVED)
+    Err(reason::REFRESH_NOT_SAVED.into())
 }
 
 /// The real refresh against the stand-in server, after 10 s on the
 /// budget's clock: a slow token server that does renew the login.
-fn slow_refresh(root: &Path, dir: &Path) -> Result<bool, &'static str> {
+fn slow_refresh(root: &Path, dir: &Path) -> Result<bool, usage_direct::Refused> {
     PASSED.with(|p| p.set(p.get() + Duration::from_secs(10)));
     stand_in_refresh(root, dir)
 }

@@ -526,7 +526,7 @@ These seams take a clock:
 |------|--------------|-----------|
 | `amplihack_utils::secure_files` lock wait | `lock_exclusive_timeout(file, timeout)` calls the `_with` form with `&SystemClock` | `lock_exclusive_timeout_with(file, timeout, &clock)` |
 | `amplihack_hooks::limit_resume::guard::FsGuard` | `FsGuard::new(root)` uses `LOCK_TIMEOUT` (5 s) and `SystemClock`; `with_lock_timeout(root, t)` uses `SystemClock` | `FsGuard::with_clock(root, timeout, Arc::new(clock))` |
-| `amplihack-cli` `profile::usage_direct` read and refresh | `read(ep, req)` and `refresh_expired(ep, req)` pass `Ctx::system()`: `SystemClock` and the process-wide refresh counter | `read_with(ep, req, &ctx)` and `refresh_expired_with(ep, req, &ctx)`, where `ctx` is `Ctx::new(&clock, &counter, HANG_GUARD)` |
+| `amplihack-cli` `profile::usage_direct` read and refresh | `read(ep, req)` and the rotator's `refresh_expired_noted(ep, req, &Ctx::system())` use `SystemClock` and the process-wide refresh counter | `read_with(ep, req, &ctx)` and `refresh_expired_noted(ep, req, &ctx)`, where `ctx` is `Ctx::new(&clock, &counter, HANG_GUARD)` |
 | `amplihack-cli` `profile::usage_direct` stop path | `wait_for_refreshes(limit)` calls `wait_for_refreshes_on(&REFRESHING, limit, &SystemClock)` | `wait_for_refreshes_on(&counter, limit, &clock)` |
 
 On non-unix targets `lock_exclusive_timeout` and its `_with` form return
