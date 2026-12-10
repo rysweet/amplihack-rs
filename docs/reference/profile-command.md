@@ -1499,7 +1499,10 @@ every plan login left, each once, then chooses by the
 (issue #1906). With 40 logins, a due swap reads the live login and the 39
 others once each: 40 reads, where the cycle read as few as 4 when it
 stopped at the first candidate with room. A login whose kept reading shows
-it spent until a stated reset is still not read. Credit logins keep their
+it spent until a stated reset is still not read. A no-room stay is a due swap
+with no target found, so each cycle of the stay reads the plan logins
+again, 40 reads a cycle with 40 logins, until a target has room or the
+live login's figures no longer need a swap. Credit logins keep their
 order and rules. A
 stay that needs no target, a stay on a credit login below its thresholds
 included, ends the reads, and so does a move to a plan login or onto a

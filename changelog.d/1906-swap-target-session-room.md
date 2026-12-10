@@ -16,5 +16,6 @@
   chooses, and chooses by the ranking. Before, it took the first confirmed
   login in its read order, even one nearly spent, and left the others
   unread. A new `wake: swap due` line says how many plan logins it read and
-  why the target won.
+  why the target won. Each cycle of a stay with no target room counts as
+  a due swap and reads every plan login again.
 - The credit-login and plan-room rules are unchanged.
