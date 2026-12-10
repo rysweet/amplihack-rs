@@ -160,6 +160,9 @@ jobs:
       - name: Branch-protection guard — strict-mode script logic (issue #1095)
         shell: bash
         run: bash tests/issue_1095_branch_protection_guard_test.sh
+      - name: pr-guide skill — structure and no outside diagram renderer (issue #3743)
+        shell: bash
+        run: bash amplifier-bundle/skills/pr-guide/tests/test_skill_structure.sh
       - name: Migrate skill — ~/.simard not bundled by default (issue #1166)
         shell: bash
         run: bash tests/issue_1166_migrate_simard_not_bundled.sh

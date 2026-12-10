@@ -377,22 +377,25 @@ render mermaid natively in PR descriptions/comments, convert each diagram to an
 | Step | What |
 | --- | --- |
 | 1 | Take the mermaid source for the diagram. |
-| 2a (preferred) | Render locally with the mermaid CLI: `mmdc -i <diagram>.mmd -o <diagram>.svg` (or `.png`), write to the temp dir (`0600`), publish via the PR attachments API (same flow as screenshots, §11), and rewrite to the attachment URL. `amplihack install` provisions `mmdc` (npm `@mermaid-js/mermaid-cli`) on a **best-effort** basis, so it is often already on `PATH`; if absent, install it with `npm install -g @mermaid-js/mermaid-cli` or fall through to 2b. |
-| 2b (last resort) | Use the hosted renderer: URL-safe-base64-encode the mermaid source and embed `![diagram](https://mermaid.ink/img/<base64-encoded-diagram>)`. |
+| 2a (preferred) | Render locally with the mermaid CLI: `mmdc -i <diagram>.mmd -o <diagram>.svg` (or `.png`), write to the temp dir (`0600`), publish via the PR attachments API (same flow as screenshots, §11), and rewrite to the attachment URL. `amplihack install` provisions `mmdc` (npm `@mermaid-js/mermaid-cli`) on a **best-effort** basis, so it is often already on `PATH`. If `mmdc` is not on `PATH`, use the keep-as-source rule below. |
 | 3 | Replace the ` ```mermaid ` fence with `![<caption>](<url>)` **in the ADO output only**. GitHub keeps native ` ```mermaid ` fences and needs no conversion. |
+
+**Keep-as-source rule (no native rendering, no local `mmdc`).** When the ADO
+target does not render mermaid natively and `mmdc` is not on `PATH`, keep each
+diagram as its ` ```mermaid ` fenced source block. Leave a diagram out only when
+it is decorative. State this once per output, not once per diagram, with the
+reason: the target does not render mermaid natively and no local `mmdc` exists.
+No diagram text is sent to any outside site, and the skill does not install
+tools.
 
 **Provisioning note:** `amplihack install` attempts a best-effort
 `npm install -g @mermaid-js/mermaid-cli` so the preferred local `mmdc` path
 (2a) is available without a manual step. The attempt is optional and never
-blocks install — when npm is unavailable, the install fails, or
-`AMPLIHACK_SKIP_MMDC` is set, `mmdc` is simply absent and this skill falls back
-to `mermaid.ink` (2b). See
+blocks install. When npm is unavailable, the install fails, or
+`AMPLIHACK_SKIP_MMDC` is set, `mmdc` is absent. On an ADO target without
+native rendering, the diagram then stays as fenced source under the
+keep-as-source rule above. See
 [Best-Effort Mermaid CLI Provisioning](../../../docs/features/mermaid-cli-best-effort-install.md).
-
-**Privacy / security note:** `mermaid.ink` sends the diagram source to a
-**third-party** service. For internal or sensitive repositories prefer native
-ADO rendering or local `mmdc`, and reserve `mermaid.ink` for public diagrams.
-Always URL-encode the base64 payload and treat the resulting URL as inert data.
 
 ---
 
@@ -608,9 +611,9 @@ separate comment to link to.
 - **Screenshot scope.** Only the app under test; never navigate to
   PR-content-derived URLs.
 - **Path encoding** for deep links only; never use PR paths as local FS targets.
-- **Third-party rendering.** `mermaid.ink` (the ADO image fallback) sends
-  diagram source to an external service — prefer local `mmdc` for internal or
-  sensitive repos; URL-encode the base64 payload.
+- **Diagram source stays local.** Diagram source never leaves the machine.
+  Render with local `mmdc` or keep the fenced source; never send diagram text
+  to a hosted renderer.
 - **Numeric ID validation.** Comment/thread IDs used in back-links must match
   `^[0-9]+$` before URL/markdown interpolation.
 - **Publishing writes** to the PR description/comment only — never a git commit.

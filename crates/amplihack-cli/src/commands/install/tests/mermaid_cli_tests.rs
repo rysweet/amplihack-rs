@@ -8,8 +8,8 @@
 //! The mermaid CLI (`@mermaid-js/mermaid-cli`, binary `mmdc`) lets the
 //! `pr-guide` skill render mermaid diagrams to images locally for Azure
 //! DevOps (where mermaid does not render in PR descriptions/comments),
-//! avoiding the third-party `mermaid.ink` service. It pulls in puppeteer +
-//! a headless Chromium download (hundreds of MB) and requires Node/npm, so
+//! Without `mmdc`, pr-guide keeps such diagrams as fenced source and sends
+//! no diagram text to any outside site. `mmdc` pulls in puppeteer + a headless Chromium download (hundreds of MB) and requires Node/npm, so
 //! it is an *optional / best-effort* component.
 //!
 //! Per the install-completeness invariant in
@@ -59,7 +59,7 @@
 //! answers, so a slow start cannot change its result either.
 
 use super::super::InstallMode;
-use super::super::mermaid_cli::{Outcome, ensure_mermaid_cli_for, ensure_mermaid_cli_with};
+use super::super::mermaid_cli::{Outcome, ensure_mermaid_cli_for, ensure_mermaid_cli_with, notice};
 use crate::commands::profile::ROOT_ENV;
 use std::cell::Cell;
 use std::fs;
@@ -495,5 +495,43 @@ fn an_implicit_restage_starts_no_probe_and_no_npm_install() {
             4,
             "the explicit flow starts all four children"
         );
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Without mmdc, install continues and its notice points to no outside site
+// ---------------------------------------------------------------------------
+
+/// Asserts the printed line for `outcome` names no URL.
+fn assert_notice_has_no_url(outcome: Outcome) {
+    let line = notice(outcome).expect("an explicit install prints a line for this outcome");
+    assert!(
+        !line.contains("http") && !line.contains("://"),
+        "the mermaid CLI notice must name no outside site, got: {line}"
+    );
+}
+
+#[test]
+fn without_mmdc_or_npm_install_continues_and_the_notice_has_no_url() {
+    with_mermaid_env(|bin_dir, home| {
+        // Empty bin dir: no mmdc and no npm.
+        let outcome = ensure_mermaid_cli_with(&hermetic(bin_dir, home), NO_PROBE_LIMIT)
+            .expect("a missing mmdc must not stop the install");
+        assert!(
+            matches!(outcome, Outcome::SkippedNoNpm | Outcome::Failed),
+            "no mmdc and no npm must skip or fail softly, got {outcome:?}"
+        );
+        assert_notice_has_no_url(outcome);
+    });
+}
+
+#[test]
+fn a_failed_mmdc_install_gives_a_notice_with_no_url() {
+    with_mermaid_env(|bin_dir, home| {
+        stub_npm_present_install_fails(bin_dir);
+        let outcome = ensure_mermaid_cli_with(&hermetic(bin_dir, home), NO_PROBE_LIMIT)
+            .expect("a failed mmdc install must not stop the install");
+        assert_eq!(outcome, Outcome::Failed);
+        assert_notice_has_no_url(outcome);
     });
 }

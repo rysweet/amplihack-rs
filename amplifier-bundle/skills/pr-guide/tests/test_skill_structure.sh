@@ -633,8 +633,9 @@ fi
 
 # ─── Test 17: Mermaid on Azure DevOps (R3) ──────────────────────────────────
 # ADO does not natively render mermaid in PR descriptions/comments. Document the
-# image fallback (mmdc CLI or mermaid.ink) and the embed-as-image instruction,
-# with a third-party privacy note. Lives in reference.md.
+# image fallback (local mmdc CLI), the embed-as-image instruction, and the
+# keep-as-source rule when mmdc is absent. No outside renderer is named.
+# Lives in reference.md.
 
 echo ""
 echo "Test 17: Mermaid on Azure DevOps (image fallback)"
@@ -667,13 +668,6 @@ else
   fail "must document the mmdc (mermaid CLI) fallback to SVG/PNG"
 fi
 
-# Fallback option b: mermaid.ink hosted renderer with base64 payload.
-if grep_both "mermaid.ink" && grep_both "base64"; then
-  pass "documents the mermaid.ink/<base64-encoded-diagram> fallback"
-else
-  fail "must document the mermaid.ink/img/<base64-encoded-diagram> fallback"
-fi
-
 # Embed as an image (![ ... ]) instead of a ```mermaid fence on ADO.
 if grep_both_f "![" && (grep_both "instead of" || grep_both "rewrite") && grep_both "fence"; then
   pass "embeds an image instead of a mermaid fence on ADO"
@@ -681,11 +675,22 @@ else
   fail "must embed an image (![](url)) instead of a mermaid fence on ADO"
 fi
 
-# Third-party privacy note for mermaid.ink.
-if grep_both "third-party" && (grep_both "privacy" || grep_both "sensitive" || grep_both "internal"); then
-  pass "warns mermaid.ink sends diagrams to a third party (privacy note)"
+# No outside renderer: diagram source is never sent to a hosted service.
+if grep_both "mermaid\.ink|kroki|mermaid\.live|plantuml"; then
+  fail "must not name an outside diagram renderer (see the pattern above)"
 else
-  fail "must include a privacy note that mermaid.ink is a third-party service"
+  pass "names no outside renderer for diagram source"
+fi
+
+# Keep-as-source fallback: with no local mmdc, the diagram stays as its
+# fenced source. Checked per paragraph so the two facts appear together.
+if awk -v RS= '{ p = tolower($0) }
+  p ~ /mmdc/ && p ~ /(not on `path`|absent|no local)/ &&
+  p ~ /keep/ && p ~ /(fence|source)/ { found = 1 }
+  END { exit !found }' "${BOTH_FILES[@]}"; then
+  pass "documents keeping the mermaid fence as source when mmdc is absent"
+else
+  fail "must document keeping the mermaid fence as source when mmdc is absent"
 fi
 
 # GitHub keeps native mermaid fences (no conversion there).
