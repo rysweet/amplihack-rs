@@ -1,0 +1,43 @@
+name: issue-3748-signin-loss-record
+description: >
+  A rotate cycle whose stored login refresh is rejected by the token server
+  with 400 and a JSON answer writes one needs-sign-in alert for the profile.
+  The alert gives the answer's `error` value, the HTTP status and the UTC
+  time of the rejection. Tokens, `error_description` and every other field
+  of the answer stay out of the log and the ledger, and the kept value is at
+  most 64 printable characters.
+
+  A login file that loses its OAuth tokens between two cycles, with no swap
+  or refresh by amplihack, gives one ALERT with the profile, the file's
+  change time in UTC and its size before and after. Later cycles stay
+  silent. A swap between cycles, the cycle's own refresh and a first cycle
+  with no record give no ALERT.
+
+  The in-crate cases run the real rotate cycle against an in-process fake
+  token server, a virtual clock and a temporary profile root and HOME under
+  the process TMPDIR. No socket, timer or real login file is used.
+  AMPLIHACK_HOME and CODEX_HOME are unset.
+version: "1.0"
+environment:
+  requires: []
+agents:
+  - name: cli-agent
+    type: cli
+    config: {}
+metadata:
+  tags: [cli, qa-team, profile-rotate, sign-in, regression]
+  priority: high
+  issues: ["3748"]
+steps:
+  - name: run-refused-refresh-and-login-change-cases
+    agent: cli-agent
+    action: execute
+    params:
+      command: >-
+        env -u AMPLIHACK_HOME -u CODEX_HOME
+        cargo test --locked -p amplihack-cli --lib tests_issue_3748_cycle
+  - name: all-cases-pass
+    agent: cli-agent
+    action: validate_exit_code
+    params:
+      expected: 0
