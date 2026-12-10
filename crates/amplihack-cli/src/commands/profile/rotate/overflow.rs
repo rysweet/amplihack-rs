@@ -67,7 +67,7 @@
 //!   `Failed` is also dropped, after this function, by
 //!   `damp::keep_for_home_key`. A normal live reading follows every rule.
 
-use super::decide::{Decision, Measured, Reading, Reason, decide, target};
+use super::decide::{Decision, Measured, Reading, Reason, decide, session_room, target};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::{OverflowEntry, PLATFORM_TIER};
 
@@ -272,7 +272,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
     let swap = |to: ProfileName, reason| Decision::Swap { to, reason };
 
     if !live_over {
-        let d = decide(s, &live.reading, &targets, i.swapped_at, i.now);
+        let d = session_room::decide(s, &live, not_run, &targets, i.swapped_at, i.now);
         // Everything below replaces only the ALERT off a live login at a
         // threshold, or a move onto a login at or above `--session-at`
         // (#3538), and never for a live login whose state is unknown.

@@ -20,6 +20,11 @@
 //!   room now takes any eligible login; one with room needs a login with
 //!   `max(--margin, 1)` more room now; below both thresholds the upgrade
 //!   rule applies.
+//! - Session room (issue #1906, `overflow::session_room`): while the live
+//!   login can still run, a threshold or projected swap takes only a plan
+//!   login whose session is below `--session-at` and at or below
+//!   `--session-at` minus `--margin`; with none, the cycle stays
+//!   ([`NoMove::NoSessionRoom`]).
 //! - Ranked ([`order`]): room in every per-model week first (issue #3689),
 //!   then session below `--session-at`, then the larger room now, then the
 //!   lower week, then the name in byte order.
@@ -306,6 +311,12 @@ pub enum NoMove {
     /// Every qualifying login was rejected at confirmation, at least one of
     /// them because its reading was unknown or superseded (D10).
     Unconfirmed,
+    /// Issue #1906: a swap was due off a live login that can still run, and
+    /// every login with the room a move needs was held back for its session:
+    /// none is below `--session-at` by `--margin`. `next_reset` is the
+    /// earliest session reset after the cycle's clock across the live login
+    /// and the plan logins, `None` when none is known.
+    NoSessionRoom { next_reset: Option<i64> },
 }
 
 impl NoMove {

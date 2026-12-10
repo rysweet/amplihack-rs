@@ -240,6 +240,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
         seen: saw,
         ..
     } = m;
+    ctx.note_why(saw.why.as_ref()); // Issue #1906: for behaviour tests only.
     let (accepted, spent) = (&saw.extra.accepted, &saw.extra.spent); // Issues #3568, #3717.
     let probes = probed.as_ref();
     let (mut l, lifted) = lift_locked(ctx, &mut out, &first, probes, accepted, measured_at, t)?;

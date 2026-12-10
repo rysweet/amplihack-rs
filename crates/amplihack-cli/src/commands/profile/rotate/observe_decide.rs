@@ -11,7 +11,7 @@ use super::super::damp::hold_end::{self, Facts};
 use super::super::damp::{damp, high_use, is_failed_probe_swap, keep_for_home_key, next_failed};
 use super::super::decide::target::{self, LiveRoom, NoMove};
 use super::super::decide::target_seen::{self, Extra, reading_used, stored_full};
-use super::super::decide::{Decision, Measured, Probed, Reading, Reason, needs_swap};
+use super::super::decide::{Decision, Measured, Probed, Reading, Reason, needs_swap, session_room};
 use super::super::key_check;
 use super::super::log::msg;
 use super::super::overflow::{OverflowInput, Tag};
@@ -362,10 +362,9 @@ pub(in crate::commands::profile::rotate) fn decide_with(
             _ => live_reading,
         };
         let mut why = target::no_move(s, &why_live, &movable, swapped_at, t);
-        // S1: only a login in another organisation could take the session,
-        // and a live login with room never crosses. A stay, not the
-        // no-target line: nothing the rotator may move to has the room, and
-        // the note says that rather than giving it a figure.
+        // S1: only a login in another organisation could take the session, and a live login with
+        // room never crosses. A stay, not the no-target line: nothing the rotator may move to has
+        // the room, and the note says that rather than giving it a figure.
         if let (NoMove::NoTarget, LiveRoom::Room(r)) = (&why, room)
             && seen.logins.values().any(|st| st.fit.is_ok())
         {
@@ -375,7 +374,8 @@ pub(in crate::commands::profile::rotate) fn decide_with(
                 needs: target::relief_floor(room, s.margin),
             };
         }
-        seen.why = Some(why);
+        let live = (&why_live, &decided, on_overflow || live_blocked); // Issue #1906.
+        seen.why = Some(session_room::stay(s, live, &movable, t, why));
     }
     let others = probes.iter().map(|(n, p)| (n.clone(), p.reading)).collect();
     // `probed` is always `Some` here: `Room::of` treats `None` (test stubs
