@@ -105,6 +105,55 @@ pub fn walked(read: usize, of: usize, carried: usize, unread: usize, why: Unread
     )
 }
 
+/// Issue #1906: why a due swap's walk chose its target, or chose none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Won {
+    /// No plan login read or kept had the room the swap needs.
+    NoRoom,
+    /// The target was the only plan login with that room.
+    Only,
+    /// The target ranked ahead of the next one by room in every model week.
+    ModelRoom,
+    /// By a session below `--session-at`.
+    SessionBelow,
+    /// By more room now.
+    Room,
+    /// By the lower week, at equal room.
+    Week,
+    /// By name order, at equal room and week.
+    Name,
+    /// A rule other than the room ranking chose the target: a reset that
+    /// has passed, plan room, or the overflow rules.
+    Other,
+}
+
+impl Won {
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::NoRoom => "no plan login has the session room a swap needs",
+            Self::Only => "the target is the only plan login with room",
+            Self::ModelRoom => "the target ranks first by room in every model week",
+            Self::SessionBelow => "the target ranks first by a session below --session-at",
+            Self::Room => "the target ranks first by the most room",
+            Self::Week => "the target ranks first by the lower week at equal room",
+            Self::Name => "the target ranks first by name at equal room and week",
+            Self::Other => "the target was chosen by a rule other than the room ranking",
+        }
+    }
+}
+
+/// Issue #1906: a watch cycle with a swap due read `read` of the `of` plan
+/// logins before it chose, `with_room` of them had the room the swap needs,
+/// and `won` says why the target won. Only counts and fixed words:
+/// `wake: swap due, read <read> of <of> plan logins, <with_room> with room;
+/// <why>`.
+pub fn due(read: usize, of: usize, with_room: usize, won: Won) -> String {
+    format!(
+        "wake: swap due, read {read} of {of} plan logins, {with_room} with room; {}",
+        won.words()
+    )
+}
+
 /// The watch was lost or its queue overflowed, and a new one replaced it.
 pub const WAKE_REARMED: &str = "wake: watch rebuilt";
 

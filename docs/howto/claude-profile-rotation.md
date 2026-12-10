@@ -869,7 +869,11 @@ On each cycle the rotator compares the live account with the targets:
    swaps only to a target with at least `--margin` more room than the live
    login has (and at least 1 more). In `watch`, a session projection that
    reaches the threshold next cycle also triggers this decision now, with
-   `reason=projected`. A live account that could not be measured counts as
+   `reason=projected`. For either reason the target must also have session
+   room: its session below `--session-at` by at least `--margin` and, when
+   the live session is at or past the line, below the live login's. With
+   none, the rotator stays and writes one `stay:` line with the next session
+   reset. In `watch`, such a swap reads every plan login before it chooses. A live account that could not be measured counts as
    room 0, but is swapped only as described in
    [When the live login cannot be measured](#when-the-live-login-cannot-be-measured).
 3. **No target.** If no login has room, it writes one `ALERT` line and leaves

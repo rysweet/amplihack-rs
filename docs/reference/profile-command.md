@@ -1490,7 +1490,17 @@ credit login is confirmed when its read in the cycle shows it takes the work
 below `--session-at` ([overflow](#rotate-overflow)).
 
 The cycle decides at a confirmed candidate, after the last plan login it
-reads and before the first credit login, and when no candidate is left. A
+reads and before the first credit login, and when no candidate is left.
+Once a decision shows the swap due (a `threshold` or `projected` move, a
+standing block on the live login, or live figures that need a swap with no
+target found), the cycle no longer stops at a confirmed candidate: it reads
+every plan login left, each once, then chooses by the
+[ranking](#rotate-target-choice) among those with the room the swap needs
+(issue #1906). With 40 logins, a due swap reads the live login and the 39
+others once each: 40 reads, where the cycle read as few as 4 when it
+stopped at the first candidate with room. A login whose kept reading shows
+it spent until a stated reset is still not read. Credit logins keep their
+order and rules. A
 stay that needs no target, a stay on a credit login below its thresholds
 included, ends the reads, and so does a move to a plan login or onto a
 credit login read in the cycle. A decision that is an ALERT, a move onto a
@@ -7046,9 +7056,11 @@ One rule chooses the target of every usage swap: `threshold`, `projected`,
 `upgrade`, `plan-room`, `failed-probe` and `overflow-out`. The one-shot
 `rotate`, `rotate watch` and `--dry-run` all go through it, so on the same
 readings a dry run reports the swap a real cycle makes. A `watch` cycle
-reads the candidates one at a time and stops at the first with room (see
-[Rotate wake](#rotate-wake)), so for logins the rotator has not yet read it
-can take a target that a dry run, which reads every login, ranks below
+reads the candidates one at a time (see [Rotate wake](#rotate-wake)). When
+a swap is due it reads every plan login before it chooses, so it takes the
+target a dry run would. When no swap is due it can stop at the first
+candidate with room, and for logins the rotator has not yet read it can
+then take a target that a dry run, which reads every login, ranks below
 another. An `overflow-in` move is chosen
 by [tier](#overflow-tiers) and the session line
 ([Overflow decision](#overflow-decision)), and is outside it. The rule
@@ -7105,6 +7117,43 @@ Eligible logins qualify against the live login's room, `R`, as follows:
 So a login with room is moved off for another only when the other has
 clearly more to use now, and a login with no room is always moved off for
 any login that has some.
+
+##### Session room
+
+A `threshold` or `projected` swap off a live plan login that can still run
+takes only a plan login with session room (issue #1906). The live login can
+still run when its probe read it, it is not an overflow profile, it has no
+active recorded block, and its session and all-models week are below 100%.
+A plan login has session room when all of these hold:
+
+1. its session is below `--session-at`;
+2. its session is at or below `--session-at` minus `--margin`;
+3. when the figures the swap was decided on are at or past `--session-at`,
+   its session is below the live login's, whatever its week.
+
+With `--session-at 95 --margin 3`, a target qualifies at 92% or lower. A
+live login at 93% never moves to a login at 95%, and a login at 97% never
+moves back to one at 94%. A swap due on the week alone is not held to the
+third part, because it gains week room. The rule applies after the
+qualifying test above, so the room a relief needs, the ranking and the
+[hold](#rotate-hold) are unchanged. It does not apply to an upgrade, a
+`failed-probe` move, a move off a live login that cannot run, or the
+overflow moves. A plan login it holds back still counts as plan room, so the
+credit logins and the API key are held exactly as before.
+
+When the rule leaves no target, the rotator stays on the live login and
+writes one line for the stay:
+
+```
+stay: no target has session room below --session-at <N>% by --margin <M>, next session reset <time>
+```
+
+`<time>` is the earliest session reset after the cycle's clock across the
+live login and the plan logins, in UTC to the minute, or the line ends
+`next session reset unknown`. The line goes through the
+ALERT de-duplication of [Rotate log](#rotate-log) under the key kind
+`no-capacity/session-room`, so later cycles of the same stay do not repeat
+it, and a swap or a change of key writes it afresh.
 
 ##### Ranking
 
@@ -7566,7 +7615,8 @@ With nothing to count, `<counts>` is `none`. The line holds no profile
 names, and its ALERT key is `no-capacity` for the first wording and
 `no-capacity/known` for the second, so a change of wording writes a new
 line and a change in the counts does not. The stay notes use the keys
-`no-capacity/stay`, `no-capacity/held` and `no-capacity/unconfirmed`.
+`no-capacity/stay`, `no-capacity/held`, `no-capacity/unconfirmed` and
+`no-capacity/session-room`.
 `--dry-run` prints the line as `would alert: ...` without the `ALERT: `
 prefix.
 
@@ -12065,6 +12115,7 @@ run and prints their `reread:` lines; see
 | `wake: ledger changed` / `wake: reset due` / `wake: interval` | `watch` only: why the wait after the last cycle ended, written before the next cycle; see [Rotate wake](#rotate-wake). `wake: interval` is written only when the previous wake had another reason. |
 | `wake: read <r> of <t> logins, the others from their last reading` | `watch` only: a cycle read `<r>` of the `<t>` logins it decides on and took the others' figures from their last reading, after a limit event or a reset, or for a login whose week is spent until a stated reset; written after the `cycle` line. See [Rotate wake](#rotate-wake). |
 | `wake: read <r> of <t> logins, <c> from their last reading, <u> not read <why>` | `watch` only: the cycle read the live login and the candidates in order, took `<c>` candidates' figures from their last reading and left `<u>` out of the decision. `<why>` says why it read no further: `after a confirmed candidate`, `as the decision needed no credit login`, `after a read answered HTTP 429`, `after the cycle's deadline passed` or `after a stop request`; the last three are written even when `<u>` is `0`. Written after the `cycle` line. See [Rotate wake](#rotate-wake). |
+| `wake: swap due, read <r> of <p> plan logins, <k> with room; <why>` | `watch` only: a cycle whose swap was due read `<r>` of its `<p>` plan logins before it chose, and `<k>` of them had the room the swap needs. `<why>` says why the target won: it is the only plan login with room, or it ranks first by room in every model week, by a session below `--session-at`, by the most room, by the lower week at equal room, or by name at equal room and week; or no plan login has the session room a swap needs; or a rule other than the room ranking chose it. See [Rotate wake](#rotate-wake). |
 | `wake: watch rebuilt` / `wake: unavailable (<cause>), using --interval` / `wake: lost (<cause>), using --interval` | `watch` only: the ledger watch was lost and rebuilt, could not be made, or stopped working. `<cause>` is fixed text; see [Rotate wake](#rotate-wake). Each is written at most once per process, and none ends the rotator. |
 | `stop: signal received; cycle abandoned` | `watch` stopped during measurement or before the swap; nothing was moved. |
 | `idle: auto-switch is off` | `watch` with auto-switch turned off; written once per change. |
@@ -12086,13 +12137,13 @@ run and prints their `reread:` lines; see
 Identity refusals write an ALERT on every affected rotation cycle;
 manual switches report the refusal on every attempt. Other ALERTs are
 written only when their key (`no-capacity`, `no-capacity/known`,
-`no-capacity/stay`, `no-capacity/held`, `no-capacity/unconfirmed`, `no-login`,
-`hand-change`, `home-unreadable`, `ambiguous`, `inconsistent`, `auto-switch` or `refused <reason>`
+`no-capacity/stay`, `no-capacity/held`, `no-capacity/unconfirmed`,
+`no-capacity/session-room`, `no-login`, `hand-change`, `home-unreadable`, `ambiguous`, `inconsistent`, `auto-switch` or `refused <reason>`
 for a swap refused under [Swap](#rotate-swap), plus the live
 profile) differs from the key
 stored in the ledger. A key is `<kind>:<live profile or ->`, so
 `no-capacity/known:work` is the key of an `ALERT: no capacity known` line
-written while `work` is live; the five `no-capacity` keys differ so that a
+written while `work` is live; the six `no-capacity` keys differ so that a
 change in what is wrong writes a new line, and none holds a count or a
 percentage. The key is cleared when a cycle stays without alerting
 or a swap succeeds, so the same ALERT can be written again later. The

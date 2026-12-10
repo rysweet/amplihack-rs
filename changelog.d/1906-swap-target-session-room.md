@@ -1,0 +1,19 @@
+### The rotator no longer swaps between two nearly spent logins
+
+#### Fixed
+
+- A `threshold` or `projected` swap off a live plan login that can still
+  run now takes only a plan login whose session is below `--session-at` by
+  at least `--margin`. When the live session is at or past the line, the
+  target's session must also be below the live login's, whatever its week.
+  Before, release 1.2.338 moved from a login at 91% to one at 93%, and 50
+  seconds later back to the first at 94%
+  ([#1906](https://github.com/rysweet/amplihack-rs/issues/1906)).
+- When no login has that room, the rotator stays on the live login and
+  writes one `stay:` line per stay with the next session reset it knows.
+- When a swap is due, a `watch` cycle reads every plan login once before it
+  chooses, and chooses by the ranking. Before, it took the first confirmed
+  login in its read order, even one nearly spent, and left the others
+  unread. A new `wake: swap due` line says how many plan logins it read and
+  why the target won.
+- The credit-login and plan-room rules are unchanged.

@@ -1,0 +1,68 @@
+//! Issue #1906, the maintainer's addition: when a swap is due, a watch
+//! cycle reads every plan login before it chooses, and chooses by the one
+//! ranking among those with session room. Before, it took the first
+//! confirmed candidate in name order, which could be nearly spent, while
+//! logins with room were never read.
+//!
+//! The tests run the real watch cycle through the harness of
+//! `tests_issue_3728_walk.rs` (the parent module), with the flags of the
+//! issue's comment: `--session-at 95 --week-at 98 --margin 3`. They assert on
+//! the outcome, which login is live, read counts and the number of `wake:`
+//! lines for a due swap. None compares a sentence.
+
+use super::*;
+use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::reporter_deployed;
+
+/// The `wake:` lines a due swap's walk wrote.
+fn due_lines(f: &Fleet) -> usize {
+    lines_with(&f.log(), "wake: swap due").len()
+}
+
+/// `aspen`, first in name order, reads 91%: below `--session-at`, so the
+/// walk confirms it, and within the margin, so it has session room. `birch`
+/// reads 10%. The live login is at 97%, so the swap is due. The walk reads
+/// `birch` and `spare` too, each once, and the ranking takes `birch`, which
+/// has the most room.
+#[test]
+fn a_due_swap_takes_a_later_login_with_more_room_over_the_first_confirmed() {
+    let f = fleet(&["aspen", "birch"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        c.settings = reporter_deployed();
+        set("work", rd(t, 97.0, 20.0));
+        set("aspen", rd(t, 91.0, 30.0));
+        set("birch", rd(t, 10.0, 30.0));
+        set("spare", rd(t, 50.0, 30.0));
+        let outcome = cycle(&mut c, t, Mode::Watch);
+        assert_eq!(outcome, CycleOutcome::Swapped, "{}", f.log());
+        assert!(f.live_is("birch"), "{}", f.log());
+        assert_eq!(swaps(), vec![Reason::Threshold]);
+        let each = (reads("aspen"), reads("birch"), reads("spare"));
+        assert_eq!(each, (1, 1, 1), "each plan login read once");
+        assert_eq!(reads("work"), 1);
+        assert_eq!(due_lines(&f), 1, "{}", f.log());
+    });
+}
+
+/// Every plan login is confirmed below `--session-at` but none is within
+/// the margin, so none has session room. The walk reads each once, makes no
+/// swap and writes the due swap's line once.
+#[test]
+fn a_due_swap_with_no_login_with_session_room_reads_each_once_and_stays() {
+    let f = fleet(&["aspen", "birch"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        c.settings = reporter_deployed();
+        set("work", rd(t, 97.0, 20.0));
+        set("aspen", rd(t, 93.0, 30.0));
+        set("birch", rd(t, 94.0, 30.0));
+        set("spare", rd(t, 93.5, 30.0));
+        let outcome = cycle(&mut c, t, Mode::Watch);
+        assert_ne!(outcome, CycleOutcome::Swapped, "{}", f.log());
+        assert!(f.live_is("work"));
+        assert!(swaps().is_empty());
+        let each = (reads("aspen"), reads("birch"), reads("spare"));
+        assert_eq!(each, (1, 1, 1), "each plan login read once");
+        assert_eq!(due_lines(&f), 1, "{}", f.log());
+    });
+}
