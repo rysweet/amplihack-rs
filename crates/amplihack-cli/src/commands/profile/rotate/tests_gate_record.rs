@@ -294,6 +294,7 @@ fn auto_switch_pick(f: &Fake, spare_pct: f64, resets_in: i64) -> Option<String> 
         exclude: Vec::new(),
         overflow: vec![OverflowEntry::new(n("cred"), 1)],
         kind: Default::default(),
+        exclude_file: None,
     };
     let inputs = OverflowInputs::load_with_gate(&f.root, &cfg, f.gate(&[]), NOW);
     let profiles = vec![n("work"), n("spare"), n("cred")];

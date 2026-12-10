@@ -279,11 +279,13 @@ pub(in crate::commands::profile::rotate) fn is_excluded(
 /// Issue #2218: the `ALERT:` text that pauses a rotate cycle, and a dry
 /// run's `would alert:`, when `.auto-switch` exists but cannot be read or
 /// parsed, or is not a private file of yours: every profile counts as excluded, so there is nothing to
-/// measure or rotate to. `warn` gets the reader's warning. `None` when the
-/// list can be read.
+/// measure or rotate to. `warn` gets the reader's warnings, including the
+/// one for a shared exclude file that cannot be read (issue #3695), which
+/// leaves the local list in force and never pauses. `None` when the list
+/// can be read.
 pub(in crate::commands::profile::rotate) fn exclude_paused(
     store: &ProfileStore,
-    warn: impl FnOnce(&str),
+    warn: impl FnMut(&str),
 ) -> Option<&'static str> {
     read_exclude(store.root(), warn)
         .is_none()

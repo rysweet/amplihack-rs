@@ -396,6 +396,7 @@ mod overflow_precheck {
             exclude: Vec::new(),
             overflow: vec![OverflowEntry::new(n("cred"), 1)],
             kind: Default::default(),
+            exclude_file: None,
         }
     }
 

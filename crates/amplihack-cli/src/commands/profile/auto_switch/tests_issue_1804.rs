@@ -113,6 +113,7 @@ fn cfg(overflow: &[&str]) -> Config {
             .map(|p| OverflowEntry::new(n(p), 1))
             .collect(),
         kind: Default::default(),
+        exclude_file: None,
     }
 }
 

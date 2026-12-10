@@ -52,6 +52,7 @@ fn cfg(threshold: u8, exclude: &[&str]) -> Config {
         exclude: names(exclude),
         overflow: Vec::new(),
         kind: Default::default(),
+        exclude_file: None,
     }
 }
 

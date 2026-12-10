@@ -43,6 +43,9 @@ pub struct Config {
     pub overflow: Vec<OverflowEntry>,
     /// Kind overrides (issue #1700), the `kind=` line.
     pub kind: BTreeMap<ProfileName, Kind>,
+    /// Issue #3695: the `exclude_file=` line, the optional shared exclude
+    /// file as written. [`shared_exclude`] resolves and reads it.
+    pub exclude_file: Option<String>,
 }
 
 impl Config {
@@ -68,6 +71,7 @@ impl Default for Config {
             exclude: Vec::new(),
             overflow: Vec::new(),
             kind: BTreeMap::new(),
+            exclude_file: None,
         }
     }
 }
@@ -154,12 +158,14 @@ impl Config {
             exclude,
             overflow,
             kind,
+            exclude_file: t.exclude_file,
         })
     }
 }
 
-/// The file's text. `overflow=` and then `kind=` come last, each only when
-/// it is not empty, so a file without them is unchanged by these keys. An
+/// The file's text. `overflow=`, `kind=` and then `exclude_file=` come
+/// last, each only when it is set, so a file without them is unchanged by
+/// these keys. An
 /// overflow entry in the default tier is written as its bare name; a kind
 /// is written as `platform` or `subscription`.
 pub fn render(c: &Config) -> String {
@@ -192,6 +198,9 @@ pub fn render(c: &Config) -> String {
             .collect();
         out.push_str(&format!("kind={}\n", entries.join(",")));
     }
+    if let Some(path) = &c.exclude_file {
+        out.push_str(&format!("exclude_file={path}\n"));
+    }
     out
 }
 
@@ -218,6 +227,9 @@ pub fn effective_from(env: EnvToggle, file: &FileState) -> Effective {
 /// rotator, `profile usage` and `profile verify` apply, so no reader of the
 /// exclude list fails open. When even that cannot be worked out, `on` is
 /// false: nothing may be swapped in if nothing is known to be excluded.
+///
+/// Issue #3695: for a valid file `config.exclude` also holds the names in
+/// the shared exclude file ([`with_shared`]), as [`excluded_from`] does.
 pub fn effective(root: &Path) -> Effective {
     let env = env_toggle(std::env::var_os(TOGGLE_ENV).as_deref());
     if env == EnvToggle::Invalid {
@@ -228,13 +240,23 @@ pub fn effective(root: &Path) -> Effective {
     }
     let file = read(root);
     let mut eff = effective_from(env, &file);
-    if file == FileState::Corrupt {
-        match excluded_profiles(root) {
+    match file {
+        FileState::Corrupt => match excluded_profiles(root) {
             Ok(names) => eff.config.exclude = names,
             Err(_) => eff.on = false,
-        }
+        },
+        FileState::Valid(_) | FileState::Missing => eff.config = with_shared(eff.config, root),
     }
     eff
+}
+
+/// Issue #3695: `c` with the shared exclude file's names added to its
+/// `exclude` list, for a reader that decides on settings it read with
+/// [`read`]. Never written back: [`update`] starts from [`read`].
+pub fn with_shared(mut c: Config, root: &Path) -> Config {
+    let shared = shared_exclude(root, c.exclude_file.as_deref(), &env_lookup);
+    c.exclude = union(std::mem::take(&mut c.exclude), shared);
+    c
 }
 
 /// The file as it is. One not owned by the current user, or writable by
@@ -257,6 +279,9 @@ pub enum ExcludeFile {
     Read {
         names: Vec<ProfileName>,
         trusted: bool,
+        /// Issue #3695: the file's `exclude_file=` setting, applied by
+        /// [`excluded_from`] and never by this list.
+        exclude_file: Option<String>,
     },
     /// The file exists but cannot be trusted for its list: it cannot be
     /// read, does not parse, or is owned by another user or writable by
@@ -282,6 +307,7 @@ pub fn read_exclude(root: &Path) -> ExcludeFile {
             return ExcludeFile::Read {
                 names: Vec::new(),
                 trusted: true,
+                exclude_file: None,
             };
         }
         Ok(Some(found)) => found,
@@ -301,8 +327,13 @@ pub fn read_exclude(root: &Path) -> ExcludeFile {
     else {
         return ExcludeFile::Unreadable;
     };
+    let exclude_file = toggle.exclude_file.clone();
     let trusted = Config::from_toggle(toggle).is_ok();
-    ExcludeFile::Read { names, trusted }
+    ExcludeFile::Read {
+        names,
+        trusted,
+        exclude_file,
+    }
 }
 
 /// Issue #2218: the one rule for which profiles are excluded, followed by
@@ -317,12 +348,228 @@ pub fn excluded_profiles(root: &Path) -> Result<Vec<ProfileName>, ProfileError> 
 
 /// [`excluded_profiles`] for a file already read with [`read_exclude`], so
 /// a caller that warns about the file applies this same rule to the same
-/// read instead of repeating it.
+/// read instead of repeating it. Issue #3695: the local list together with
+/// the names in the shared exclude file; when that file is unreadable, the
+/// local list alone.
 pub fn excluded_from(file: ExcludeFile, root: &Path) -> Result<Vec<ProfileName>, ProfileError> {
+    let shared = shared_for(&file, root);
+    excluded_with(file, shared, root)
+}
+
+/// [`excluded_from`] with the shared file already read by [`shared_for`],
+/// so a caller that reports an unreadable shared file applies the rule to
+/// the same read.
+pub fn excluded_with(
+    file: ExcludeFile,
+    shared: SharedExclude,
+    root: &Path,
+) -> Result<Vec<ProfileName>, ProfileError> {
     match file {
-        ExcludeFile::Read { names, .. } => Ok(names),
+        ExcludeFile::Read { names, .. } => Ok(union(names, shared)),
         ExcludeFile::Unreadable => every_profile(root),
     }
+}
+
+/// Issue #3695: the variable that names the shared exclude file. A value
+/// that is not empty wins over the `exclude_file=` setting.
+pub const EXCLUDE_FILE_ENV: &str = "AMPLIHACK_CLAUDE_EXCLUDE_FILE";
+
+/// The largest shared exclude file read; a larger one is unreadable.
+pub const MAX_SHARED_EXCLUDE_BYTES: u64 = 64 * 1024;
+
+/// The shared exclude file as [`shared_exclude`] finds it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SharedExclude {
+    /// Neither the variable nor the setting names a file.
+    Unset,
+    /// The valid profile names in the file.
+    Read(Vec<ProfileName>),
+    /// The named file is missing, too large, not UTF-8, cannot be read, is
+    /// not a regular file of yours, or group or others can write it. The
+    /// local list alone then applies, never an empty or a wider one.
+    Unreadable,
+}
+
+/// This process's environment, for [`shared_exclude`].
+pub fn env_lookup(key: &str) -> Option<std::ffi::OsString> {
+    std::env::var_os(key)
+}
+
+/// The shared exclude file for a `.auto-switch` read with [`read_exclude`]:
+/// [`SharedExclude::Unset`] when that file is unreadable, since every
+/// profile is excluded then and the shared file is not consulted.
+pub fn shared_for(file: &ExcludeFile, root: &Path) -> SharedExclude {
+    match file {
+        ExcludeFile::Read { exclude_file, .. } => {
+            shared_exclude(root, exclude_file.as_deref(), &env_lookup)
+        }
+        ExcludeFile::Unreadable => SharedExclude::Unset,
+    }
+}
+
+/// Issue #3695: the path of the shared exclude file: the variable's value
+/// when it is set and not empty, else `setting`. A relative path is taken
+/// from `root`. `None` when neither names one.
+pub fn shared_exclude_path(
+    root: &Path,
+    setting: Option<&str>,
+    env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+) -> Option<std::path::PathBuf> {
+    let raw = match env(EXCLUDE_FILE_ENV).filter(|v| !v.is_empty()) {
+        Some(v) => std::path::PathBuf::from(v),
+        None => std::path::PathBuf::from(setting.filter(|s| !s.is_empty())?),
+    };
+    Some(if raw.is_absolute() {
+        raw
+    } else {
+        root.join(raw)
+    })
+}
+
+/// Issue #3695: the one reader of the shared exclude file, used by every
+/// reader of the exclude list through [`excluded_from`] and [`effective`].
+/// Inside [`one_shared_read`] the file is read once and that read is
+/// returned to every later caller on the same thread.
+pub fn shared_exclude(
+    root: &Path,
+    setting: Option<&str>,
+    env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+) -> SharedExclude {
+    match shared_exclude_path(root, setting, env) {
+        None => SharedExclude::Unset,
+        Some(path) => held_or_read(path),
+    }
+}
+
+thread_local! {
+    /// The reads held by [`one_shared_read`] on this thread, by path, or
+    /// `None` outside it.
+    static HELD: std::cell::RefCell<Option<Vec<(std::path::PathBuf, SharedExclude)>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Issue #3695: runs `f` with each shared exclude file read at most once.
+/// The file is written by a tool outside amplihack, without amplihack's
+/// lock, so two reads in one rotate cycle could differ: the second could
+/// find it unreadable after the first was logged as read, or find a
+/// shorter list. Within `f`, every reader of the exclude list on this
+/// thread gets the first read, so the steps of one cycle (or one `status`)
+/// decide on the same list and the one warning the cycle logs is true for
+/// all of them. A call nested in another keeps the outer reads. The next
+/// call reads the file afresh.
+pub fn one_shared_read<R>(f: impl FnOnce() -> R) -> R {
+    let _held = hold_shared_reads();
+    f()
+}
+
+/// Issue #3695: the guard form of [`one_shared_read`], taken at the top of
+/// each rotate cycle: until the guard is dropped, every reader on this
+/// thread gets the first read of each shared exclude file.
+#[must_use = "reads are held only until the guard is dropped"]
+pub fn hold_shared_reads() -> HeldSharedReads {
+    HELD.with(|h| {
+        let mut h = h.borrow_mut();
+        let outer = h.is_none();
+        if outer {
+            *h = Some(Vec::new());
+        }
+        HeldSharedReads(outer)
+    })
+}
+
+/// Returned by [`hold_shared_reads`]. Only the outermost guard releases the
+/// held reads when it is dropped.
+pub struct HeldSharedReads(bool);
+
+impl Drop for HeldSharedReads {
+    fn drop(&mut self) {
+        if self.0 {
+            HELD.with(|h| *h.borrow_mut() = None);
+        }
+    }
+}
+
+/// The read of `path` held by [`one_shared_read`], else a fresh read, which
+/// is held when inside it.
+fn held_or_read(path: std::path::PathBuf) -> SharedExclude {
+    let held = HELD.with(|h| {
+        let h = h.borrow();
+        let found = h.as_ref()?.iter().find(|(p, _)| *p == path);
+        found.map(|(_, s)| s.clone())
+    });
+    if let Some(s) = held {
+        return s;
+    }
+    let read = read_shared(&path).map_or(SharedExclude::Unreadable, SharedExclude::Read);
+    HELD.with(|h| {
+        if let Some(v) = h.borrow_mut().as_mut() {
+            v.push((path, read.clone()));
+        }
+    });
+    read
+}
+
+/// The names in the file at `path`, or `None` when it is unreadable. A
+/// symlink is followed and its target checked; opening never blocks on a
+/// FIFO.
+#[cfg(unix)]
+fn read_shared(path: &Path) -> Option<Vec<ProfileName>> {
+    use amplihack_utils::secure_files::{owned_by_euid, read_bounded, writable_by_others};
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(path)
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || !owned_by_euid(&meta) || writable_by_others(&meta) {
+        return None;
+    }
+    let raw = read_bounded(file, MAX_SHARED_EXCLUDE_BYTES).ok()?;
+    if raw.len() as u64 > MAX_SHARED_EXCLUDE_BYTES {
+        return None;
+    }
+    parse_shared(&raw)
+}
+
+/// Auto-switch has no config off Unix, so there is no shared file either.
+#[cfg(not(unix))]
+fn read_shared(_: &Path) -> Option<Vec<ProfileName>> {
+    Some(Vec::new())
+}
+
+/// The names in a shared exclude file: one per line, surrounding
+/// whitespace trimmed; blank lines and lines starting with `#` are skipped.
+/// `None` when it is not UTF-8 or any other line is not a valid profile
+/// name, as one invalid name makes the settings file's `exclude` list
+/// unreadable: a line such as `alice,bob` or `alice # retired` was meant to
+/// exclude someone, so it is never silently dropped. The caller then applies
+/// the local list alone and warns.
+pub fn parse_shared(raw: &[u8]) -> Option<Vec<ProfileName>> {
+    let text = std::str::from_utf8(raw).ok()?;
+    let mut out: Vec<ProfileName> = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let name = ProfileName::parse(line).ok()?;
+        if !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    Some(out)
+}
+
+/// `local` followed by the shared names it lacks.
+fn union(mut local: Vec<ProfileName>, shared: SharedExclude) -> Vec<ProfileName> {
+    if let SharedExclude::Read(names) = shared {
+        for n in names {
+            if !local.contains(&n) {
+                local.push(n);
+            }
+        }
+    }
+    local
 }
 
 /// Every profile in the store under `root`, or the listing error.
@@ -429,16 +676,23 @@ pub fn update_within(
 /// Issue #2218: what `on` and `off` start from over a corrupt or unsafe
 /// file: the defaults, but with the `exclude` list kept when it is a
 /// private file of yours that still parses, so recovering the file does not
-/// drop its exclusions. A file that does not parse, or that others could
-/// have edited, has no list to keep; `auto-switch on` and `off` refuse it
-/// unless `--exclude` names the list ([`exclude_recoverable`]).
+/// drop its exclusions. Issue #3695: the `exclude_file` setting is kept
+/// with it, so the shared file's names stay excluded after the rewrite. A
+/// file that does not parse, or that others could have edited, has no list
+/// to keep; `auto-switch on` and `off` refuse it unless `--exclude` names
+/// the list ([`exclude_recoverable`]).
 fn recovered(root: &Path) -> Config {
-    let exclude = match read_exclude(root) {
-        ExcludeFile::Read { names, .. } => names,
-        ExcludeFile::Unreadable => Vec::new(),
+    let (exclude, exclude_file) = match read_exclude(root) {
+        ExcludeFile::Read {
+            names,
+            exclude_file,
+            ..
+        } => (names, exclude_file),
+        ExcludeFile::Unreadable => (Vec::new(), None),
     };
     Config {
         exclude,
+        exclude_file,
         ..Config::default()
     }
 }
