@@ -322,10 +322,11 @@ pub enum NoMove {
 impl NoMove {
     /// The note after a rejection at confirmation left a stay (D10): no
     /// candidate was confirmed, unless a login that qualifies on a known
-    /// reading is held, which says why the cycle did not move and when it may.
+    /// reading is held, or held back for its session (issue #1906), which
+    /// says why the cycle did not move and when it may.
     pub fn after_rejection(prior: Option<NoMove>) -> NoMove {
         match prior {
-            Some(held @ NoMove::Held { .. }) => held,
+            Some(why @ (NoMove::Held { .. } | NoMove::NoSessionRoom { .. })) => why,
             _ => NoMove::Unconfirmed,
         }
     }

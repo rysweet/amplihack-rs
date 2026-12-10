@@ -331,6 +331,9 @@ fn the_first_cycle_after_a_restart_moves_to_a_login_with_room_and_wakes_the_wait
 /// At 95/98 login-ar's session is below `--session-at`, so the cycle records
 /// room and every wait wakes. At 85/90 it is not (88% against 85%), so the
 /// cycle records no room and the waits stay held: flag 8 of the PR, #3067.
+/// Issue #1906 changed the 85/90 expectation: the live login can still run,
+/// so the rotator no longer moves onto login-ar past `--session-at`; it
+/// stays, and the waits stay held.
 #[test]
 fn a_restart_past_session_at_moves_and_wakes_the_waits_only_onto_a_login_below_it() {
     for (label, s) in BOTH {
@@ -346,14 +349,15 @@ fn a_restart_past_session_at_moves_and_wakes_the_waits_only_onto_a_login_below_i
 
         let out = run(&f, s(), rd(96.0, 40.0, None), &nov22_table(), STILL_RUNNING);
         let log = f.log();
-        assert_eq!(out, CycleOutcome::Swapped, "{label}: {log}");
-        assert!(f.live_is("login-ar"), "{label}: {log}");
         let v = wait_view(&f.e);
         if label == "95/98" {
+            assert_eq!(out, CycleOutcome::Swapped, "{label}: {log}");
+            assert!(f.live_is("login-ar"), "{label}: {log}");
             assert_eq!(v.live_room, Some(true), "{v:?}");
             assert_waits_wake(label, &v, hits);
         } else {
-            assert_eq!(v.live_room, Some(false), "{v:?}");
+            assert_eq!(out, CycleOutcome::Stayed, "{label}: {log}");
+            assert!(f.live_is("work"), "{label}: {log}");
             assert_waits_held(label, &v, hits);
         }
     }

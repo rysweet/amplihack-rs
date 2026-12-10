@@ -680,8 +680,10 @@ fn one_unknown_plan_probe_among_exhausted_ones_blocks_overflow() {
 
 /// Issue #2910 changed this test's expectation and kept it (ruling D1,
 /// reversing #2857 behind the margin): spare (86/10, room 14) has --margin
-/// more room than work (95/40, room 5), so `decide`'s swap onto it stands,
-/// and with `extra` unknown nothing is spent either.
+/// more room than work (95/40, room 5). Issue #1906 changed it again: spare
+/// is past `--session-at` (85), and work can still run, so there is no swap.
+/// With `extra` unknown, and spare still counted as plan room, nothing is
+/// spent either.
 #[test]
 fn an_unknown_plan_probe_keeps_a_threshold_swap_off_overflow() {
     let v = Case::new("work", measured(95.0, 40.0, FAR, FAR))
@@ -690,7 +692,7 @@ fn an_unknown_plan_probe_keeps_a_threshold_swap_off_overflow() {
         .cand("cred", exhausted(None, None))
         .overflow(&["cred"])
         .run();
-    assert_eq!(v.decision, swap("spare", Reason::Threshold), "{v:?}");
+    assert_eq!(v.decision, Decision::Alert, "{v:?}");
     assert_eq!(
         v.tag, None,
         "no overflow while a plan login is unknown or has room"

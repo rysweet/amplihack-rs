@@ -176,8 +176,10 @@ fn ac9_the_stay_note_is_written_once_per_key() {
 }
 
 /// One cycle after the swap: the live login is login-al (90/95, room 5). login-ar
-/// has room 12 and is past `--session-at`, so inside `--hold` the rotator stays
-/// and says why; once the hold has run out it moves.
+/// has room 12 and is past `--session-at` (88% against 85%). Issue #1906
+/// changed these tests' expectations: the live login can still run, so the
+/// rotator never moves to login-ar, inside `--hold` or after it, and stays
+/// with the session-room note instead of the hold note.
 fn after_the_swap_table() -> Vec<(&'static str, Probed)> {
     nov22_table()
         .into_iter()
@@ -193,7 +195,7 @@ fn after_the_swap_fleet() -> Fleet {
 }
 
 #[test]
-fn ac9_after_the_swap_the_hold_keeps_the_rotator_on_login_al() {
+fn ac9_after_the_swap_the_rotator_stays_on_login_al() {
     let f = after_the_swap_fleet();
     f.set_swapped_at(clock() - 600);
     let out = run(
@@ -207,18 +209,19 @@ fn ac9_after_the_swap_the_hold_keeps_the_rotator_on_login_al() {
     assert_eq!(out, CycleOutcome::Stayed, "{log}");
     assert!(f.live_is("work"), "{log}");
     assert!(
-        log.contains(
-            "stay: held after last swap (600s of 3600s): login-ar is at s=88%, at or above --session-at"
-        ),
+        log.contains("stay: no target has session room below --session-at 85%"),
         "{log}"
     );
     assert_no_stale_alert(&log);
     let l = f.e.rs.load_ledger().unwrap().unwrap();
-    assert_eq!(l.advisory_alert.as_deref(), Some("no-capacity/held:work"));
+    assert_eq!(
+        l.advisory_alert.as_deref(),
+        Some("no-capacity/session-room:work")
+    );
 }
 
 #[test]
-fn ac9_once_the_hold_has_run_out_the_rotator_moves_on() {
+fn ac9_once_the_hold_has_run_out_the_rotator_still_stays() {
     let f = after_the_swap_fleet();
     f.set_swapped_at(clock() - 7200);
     let out = run(
@@ -229,9 +232,9 @@ fn ac9_once_the_hold_has_run_out_the_rotator_moves_on() {
         STILL_RUNNING,
     );
     let log = f.log();
-    assert_eq!(out, CycleOutcome::Swapped, "{log}");
-    assert!(f.live_is("login-ar"), "{log}");
-    assert!(log.contains("reason=plan-room"), "{log}");
+    assert_eq!(out, CycleOutcome::Stayed, "{log}");
+    assert!(f.live_is("work"), "{log}");
+    assert!(!log.contains("reason=plan-room"), "{log}");
 }
 
 #[test]
@@ -246,8 +249,8 @@ fn ac9_a_ledger_with_no_swap_time_holds_nothing() {
         &after_the_swap_table(),
         STILL_RUNNING,
     );
-    assert_eq!(out, CycleOutcome::Swapped, "{}", f.log());
-    assert!(f.live_is("login-ar"));
+    assert_eq!(out, CycleOutcome::Stayed, "{}", f.log());
+    assert!(f.live_is("work"));
 }
 
 #[test]
@@ -265,7 +268,7 @@ fn ac9_hold_zero_turns_the_hold_off() {
         &after_the_swap_table(),
         STILL_RUNNING,
     );
-    assert_eq!(out, CycleOutcome::Swapped, "{}", f.log());
+    assert_eq!(out, CycleOutcome::Stayed, "{}", f.log());
 }
 
 // --- S1: no crossing while the live login has room (D10) ------------------------------------

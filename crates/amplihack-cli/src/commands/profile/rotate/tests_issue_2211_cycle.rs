@@ -24,6 +24,7 @@
 
 use super::super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use super::super::decide::Probed;
+use super::super::decide::target::NoMove;
 use super::super::fresh::live::{Basis, FROZEN_CYCLES};
 use super::super::fresh_msg;
 use super::super::tests_issue_1870::{exh, rd};
@@ -861,6 +862,12 @@ lane!(lsf);
 /// That the rotator makes no plan-room swap onto a login at `--session-at` is
 /// pinned by `choose_treats_a_login_exactly_at_session_at_as_at_its_threshold`
 /// (`tests_issue_1804.rs`), the one test of that property, not by this one.
+///
+/// Issue #1906 changed this test's expectation: `spare` at 68% is not below
+/// `--session-at` by `--margin` 5, so the projected swap the 95% makes due
+/// finds no target and the cycle stays. The reason it records, no session
+/// room, is the one a decision on 95% gives: decided on 70% `spare` would not
+/// qualify at all.
 #[test]
 fn e2b_a_stale_reading_after_95_percent_is_decided_on_95_not_the_threshold() {
     let e = env();
@@ -897,13 +904,19 @@ fn e2b_a_stale_reading_after_95_percent_is_decided_on_95_not_the_threshold() {
     let cycle2 = &log[cycle1..];
     assert_eq!(lsf::live_calls(), 1, "{log}");
     // Issue #3489: the live read failed and the held 95% is evidence of high
-    // use, so the login is not kept.
-    assert_eq!(got, CycleOutcome::Swapped, "{log}");
+    // use, so the login is not kept on its own figure: the cycle decides on 95%.
     assert!(
         !cycle2.contains(&fresh_msg::kept_live(&ProfileName::parse("work").unwrap())),
         "{log}"
     );
-    assert_eq!(swaps(cycle2), 1, "{log}");
+    // Issue #1906: no target has session room, so the cycle stays.
+    assert_eq!(got, CycleOutcome::Stayed, "{log}");
+    assert_eq!(swaps(cycle2), 0, "{log}");
+    assert!(
+        matches!(c.whys.last(), Some(Some(NoMove::NoSessionRoom { .. }))),
+        "{:?}",
+        c.whys
+    );
     assert!(!cycle2.contains("ALERT: no profile has capacity"), "{log}");
     let (stale, failed) = (log.find(STALE), log.find(FAILED));
     assert!(
@@ -1733,14 +1746,15 @@ fn o1_a_projected_swap_takes_the_same_organisation_login_over_more_headroom() {
 lane!(lo5);
 
 /// Issue #2910 (D3): the hold on a move off a login that still has room onto
-/// one at or above `--session-at` does not apply to a projected swap, which
-/// relieves a login about to run out. `work` at 63% is projected to 76%,
-/// which leaves it 24 points; `spare` (org A) at 70/10 has 30, the margin
-/// more, and is at `--session-at` (70). The rotator swapped a minute ago, and
-/// the projected swap is made all the same.
+/// one at or above `--session-at` does not apply to a projected swap. `work`
+/// at 63% is projected to 76%, which leaves it 24 points; `spare` (org A) at
+/// 70/10 has 30, the margin more, and is at `--session-at` (70). Issue #1906
+/// changed this test's expectation: a projected swap never takes a login at
+/// or above `--session-at`, so the cycle stays, with the session-room note
+/// rather than the hold note.
 #[cfg(target_os = "linux")]
 #[test]
-fn o5_a_projected_swap_onto_a_login_past_session_at_is_not_held() {
+fn o5_a_projected_swap_onto_a_login_past_session_at_is_not_taken() {
     in_two_orgs(|e| {
         let wanted = stored(e, "spare");
         seed(&lo5::CLOCK);
@@ -1763,11 +1777,15 @@ fn o5_a_projected_swap_onto_a_login_past_session_at_is_not_held() {
         let got = step(&mut c, &lo5::CLOCK);
         let log = log_of(e);
         assert_eq!(basis(&c), Some(Basis::Projected), "{log}");
-        assert_eq!(got, CycleOutcome::Swapped, "{log}");
-        assert_eq!(ino_at(&e.live()), wanted, "spare's login is live: {log}");
-        assert!(log.contains(" swap work->spare "), "{log}");
-        assert!(log.contains("reason=projected"), "{log}");
+        assert_eq!(got, CycleOutcome::Stayed, "{log}");
+        assert_ne!(ino_at(&e.live()), wanted, "work stays live: {log}");
+        assert!(!log.contains(" swap work->spare "), "{log}");
         assert!(!log.contains("held after last swap"), "{log}");
+        assert!(
+            matches!(c.whys.last(), Some(Some(NoMove::NoSessionRoom { .. }))),
+            "{:?}",
+            c.whys
+        );
     });
 }
 

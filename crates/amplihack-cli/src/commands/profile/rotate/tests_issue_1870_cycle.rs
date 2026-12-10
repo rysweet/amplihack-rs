@@ -340,9 +340,11 @@ fn reread_e(
 fn measure_e(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     let at = now();
     // Issue #2910 (D15): `work` is past --week-at with room 3; spare's stale
-    // reading (86/40, room 14) qualifies and is past --session-at, so the
-    // move is labelled plan-room (on 2 Nov the stale reading was 11/93).
-    let probes = probes_for(snap, &[("spare", rd(86.0, 40.0, Some(at - 90)))]);
+    // reading (11/92, room 8) qualifies and is past --week-at, so the move is
+    // labelled plan-room (on 2 Nov the stale reading was 11/93). Issue #1906
+    // changed the fixture from 86/40: a login past --session-at is no longer
+    // a target while the live login can still run.
+    let probes = probes_for(snap, &[("spare", rd(11.0, 92.0, Some(at - 90)))]);
     let m = decide_measured(ctx, snap, rd(90.0, 97.0, None), probes, at)?;
     assert_eq!(
         m.decision,
@@ -365,7 +367,7 @@ fn e_a_plan_room_target_is_read_again_before_the_move() {
     assert_eq!(ino_at(&e.live()), Some(e.l));
     assert_eq!(calls(&CALLS_E), ["spare"]);
     assert!(
-        log.contains("reread: spare reading stale s=86% w=40%; fresh s=43% w=100%"),
+        log.contains("reread: spare reading stale s=11% w=92%; fresh s=43% w=100%"),
         "{log}"
     );
     assert!(!log.contains("reason=plan-room"), "{log}");
