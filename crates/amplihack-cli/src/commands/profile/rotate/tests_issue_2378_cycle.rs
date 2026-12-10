@@ -3,7 +3,7 @@
 //! before its identity is read; one that cannot be renewed is skipped as
 //! `needs sign-in`, alerted once per cycle and counted apart from unknown.
 //!
-//! The refresh is the real `usage_direct::refresh_expired_with`, answered by
+//! The refresh is the real `usage_direct::refresh_expired_noted`, answered by
 //! a stand-in token server (`FakeHttp::scripted`) on a stand-in clock. The
 //! identity read is the fixture reader. Profiles are invented, every login
 //! lives in a temporary profile root and nothing reaches a real endpoint.

@@ -798,7 +798,7 @@ pub(super) struct Request<'a> {
 /// What a read takes from its surroundings (issue #2019): the clock its
 /// deadline is measured on and the count of refreshes holding a lock.
 /// [`read`] and the rotator use [`Ctx::system`]; tests pass their own
-/// clock and counter to [`read_with`] and [`refresh_expired_with`]. Real
+/// clock and counter to [`read_with`] and [`refresh_expired_noted`]. Real
 /// socket timeouts stay real in production. Tests can supply an independent
 /// transport guard or an in-process transport so virtual budgets never become
 /// short real socket deadlines.
@@ -1268,16 +1268,6 @@ pub(super) fn account_with(
     let raw = body(resp)?;
     let value: Value = serde_json::from_slice(&raw).map_err(|_| reason::UNPARSEABLE)?;
     Account::from_profile(&value).ok_or(reason::UNPARSEABLE)
-}
-
-/// [`refresh_expired_noted`] with the refusal reduced to its reason.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(super) fn refresh_expired_with(
-    ep: &Endpoints,
-    req: &Request<'_>,
-    ctx: &Ctx<'_>,
-) -> Result<bool, &'static str> {
-    refresh_expired_noted(ep, req, ctx).map_err(|refused| refused.why)
 }
 
 /// Issue #1753 (R1): refreshes the login in `req.creds_dir` once, under
