@@ -488,12 +488,10 @@ fn stand_in_login(path: &std::path::Path) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
 }
 
-#[test]
-fn a_return_whose_owner_login_is_not_parked_removes_the_empty_parked_folder() {
-    // Issue #3741: `dir-a` hosts `lender-b`'s login while `dir-a`'s own login
-    // is live elsewhere, so nothing is parked in `parked/dir-a`.
-    let r = root();
-    let s = &r.state;
+/// `dir-a` hosts `lender-b`'s login while `dir-a`'s own login is live
+/// elsewhere, so no login is parked in `parked/dir-a` (issue #3741). Returns
+/// the lent login's path, its inode and the lender's folder.
+fn lent_while_owner_login_is_elsewhere(s: &State) -> (std::path::PathBuf, u64, std::path::PathBuf) {
     let lent = s.live_creds("dir-a");
     stand_in_login(&lent);
     let ino = fs::metadata(&lent).unwrap().ino();
@@ -515,6 +513,14 @@ fn a_return_whose_owner_login_is_not_parked_removes_the_empty_parked_folder() {
         },
     );
     s.save_ledger(&ledger).unwrap();
+    (lent, ino, lender)
+}
+
+#[test]
+fn a_return_whose_owner_login_is_not_parked_removes_the_empty_parked_folder() {
+    let r = root();
+    let s = &r.state;
+    let (lent, ino, lender) = lent_while_owner_login_is_elsewhere(s);
 
     recover_seeing(&FakeSessions::running(&[]), s).unwrap();
 
@@ -529,6 +535,32 @@ fn a_return_whose_owner_login_is_not_parked_removes_the_empty_parked_folder() {
     let home = lender.join(CREDS);
     assert_eq!(
         fs::metadata(&home).unwrap().ino(),
+        ino,
+        "the lent login is home"
+    );
+    assert!(!lent.exists());
+}
+
+#[test]
+fn a_return_whose_parked_folder_cannot_be_removed_still_succeeds() {
+    // A stray file that is not a login keeps `parked/dir-a` from being
+    // removed. The return goes ahead and the folder is left in place.
+    let r = root();
+    let s = &r.state;
+    let (lent, ino, lender) = lent_while_owner_login_is_elsewhere(s);
+    let stray = s.parked_dir("dir-a").join("stray");
+    fs::write(&stray, b"").unwrap();
+
+    recover_seeing(&FakeSessions::running(&[]), s).unwrap();
+
+    assert!(stray.exists(), "the folder that cannot be removed stays");
+    assert!(!s.parked_login("dir-a"), "no login is parked");
+    assert!(
+        s.load_ledger().unwrap().hosts.is_empty(),
+        "dir-a hosts nothing"
+    );
+    assert_eq!(
+        fs::metadata(lender.join(CREDS)).unwrap().ino(),
         ino,
         "the lent login is home"
     );
