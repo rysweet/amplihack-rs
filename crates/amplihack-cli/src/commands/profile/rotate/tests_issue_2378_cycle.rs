@@ -58,7 +58,7 @@ fn now() -> i64 {
 
 /// The rotator's refresh, with the stand-in server and clock in place of
 /// the environment's endpoints and the system clock.
-fn stand_in_refresh(root: &Path, dir: &Path) -> Result<bool, &'static str> {
+fn stand_in_refresh(root: &Path, dir: &Path) -> Result<bool, usage_direct::Refused> {
     let status = ANSWER.with(Cell::get);
     let lock = dir.join(".oauth_refresh.lock");
     let held = Arc::new(Mutex::new(Vec::new()));
@@ -92,7 +92,7 @@ fn stand_in_refresh(root: &Path, dir: &Path) -> Result<bool, &'static str> {
     let counter = AtomicUsize::new(0);
     let ctx =
         usage_direct::Ctx::new(&*clock, &counter, Duration::from_secs(120)).with_transport(&fake);
-    let result = usage_direct::refresh_expired_with(&ep, &req, &ctx);
+    let result = usage_direct::refresh_expired_noted(&ep, &req, &ctx);
     assert_eq!(
         counter.load(Ordering::SeqCst),
         0,

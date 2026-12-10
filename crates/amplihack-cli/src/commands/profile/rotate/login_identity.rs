@@ -158,8 +158,14 @@ pub struct Budget {
     home: RefCell<Option<PathBuf>>,
     /// Issue #2378: each folder this cycle tried to renew, with the reason
     /// the renewal failed (`None` when it did not), so a second snapshot of
-    /// the same cycle sends no second refresh.
-    renewed: RefCell<Vec<(PathBuf, Option<&'static str>)>>,
+    /// the same cycle sends no second refresh. Issue #3748: with the token
+    /// server's refusal, for the folder's needs-sign-in alert.
+    renewed: RefCell<
+        Vec<(
+            PathBuf,
+            Option<crate::commands::profile::usage_direct::Refused>,
+        )>,
+    >,
 }
 impl Budget {
     /// Start a new identity-work budget, with no local-only folder.

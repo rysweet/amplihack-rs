@@ -97,6 +97,11 @@ pub fn locked_prelude(
     let Some(lock) = state.try_lock(LOCK_WAIT)? else {
         return Ok((out, Prelude::LockBusy));
     };
+    // Issue #3748: before any recovery, refresh or move of this cycle, so
+    // only a change made outside amplihack can meet it.
+    if hand_change {
+        super::login_files::check(ctx, &mut out);
+    }
     if let Err(e) = recover_auto_switch(&state) {
         if !matches!(e, ProfileError::AutoSwitchInvariant(_)) {
             return Err(e);
@@ -141,6 +146,7 @@ pub fn locked_prelude(
         && !ctx.home_local_only()
         && handfix::step(ctx, &state, &mut out, now())? == handfix::Step::Guided
     {
+        super::login_files::settle(ctx);
         return Ok((out, Prelude::Guided));
     }
     let first = snapshot(ctx, &state)?;
@@ -155,10 +161,16 @@ pub fn locked_prelude(
     }
     // Issue #1962: a rotate cycle only; `profile switch` never seeds.
     // Issue #2218: no record is seeded for an excluded login.
-    if hand_change
-        && !ctx.home_local_only()
-        && let Some(line) = seed::in_cycle(ctx, &state, &first, &mut out)
-    {
+    let seeded = if hand_change && !ctx.home_local_only() {
+        seed::in_cycle(ctx, &state, &first, &mut out)
+    } else {
+        None
+    };
+    // Issue #3748: this cycle's own writes are the next cycle's start.
+    if hand_change {
+        super::login_files::settle(ctx);
+    }
+    if let Some(line) = seeded {
         let live = live_name(&first.live).cloned();
         let kind = seed::SAME_ACCOUNT;
         return Ok((out, Prelude::LiveUnusable { kind, live, line }));
@@ -194,23 +206,30 @@ const LIVE_READABLE: &str = "readable";
 /// The alert for a candidate whose identity read failed for `cause`. Issue
 /// #2378: a login only a fresh sign-in can renew gets its own alert, giving
 /// the check that failed, its reason and the `expiresAt` its own record
-/// shows, in UTC. Nothing from a token or a server answer is in it.
+/// shows, in UTC. Issue #3748: when this cycle's renewal of the folder was
+/// refused, the answer's `error` value (when one was kept) and the UTC time
+/// of the refusal come before the expiry. No token and nothing else of the
+/// server's answer is in it.
 fn refusal_alert(ctx: &Ctx, name: &ProfileName, cause: &str) -> String {
     use crate::commands::profile::usage_direct::{self, reason};
     if !reason::needs_sign_in(cause) {
         return format!("ALERT: trusted login identity unavailable for profile {name}: {cause}");
     }
-    let expiry = ctx
-        .store
-        .verify_profile_dir(name)
-        .ok()
+    let dir = ctx.store.verify_profile_dir(name).ok();
+    let refused = dir
+        .as_deref()
+        .and_then(|d| ctx.identity_budget.renewal_rejection(d));
+    let refused = live_refresh::rejection_parts(refused.as_ref());
+    let expiry = dir
         .and_then(|dir| usage_direct::recorded_expiry(&dir))
         .and_then(chrono::DateTime::from_timestamp_millis)
         .map_or_else(
             || "none recorded".to_string(),
             |at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         );
-    format!("ALERT: profile {name} needs sign-in: identity read: {cause}; expiresAt {expiry}")
+    format!(
+        "ALERT: profile {name} needs sign-in: identity read: {cause}{refused}; expiresAt {expiry}"
+    )
 }
 
 /// Logs the skipped profiles and the ignored prototype ledger when they
