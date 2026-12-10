@@ -132,11 +132,12 @@ pub(super) fn probes_for(snap: &Snap, table: &[(&str, Probed)]) -> Vec<(ProfileN
         .collect()
 }
 
-/// Parks `name` by hand, as auto-switch does part-way through a move.
+/// Parks `name` by hand, as auto-switch does part-way through a move: a
+/// stand-in login file in `parked/<name>/`.
 pub(super) fn park(root: &Path, name: &str) {
-    let dir = root.join(".auto-switch.d").join("parked");
+    let dir = root.join(".auto-switch.d").join("parked").join(name);
     fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join(name), b"").unwrap();
+    fs::write(dir.join(".credentials.json"), b"{}").unwrap();
 }
 
 pub(super) fn log_of(e: &Env) -> String {

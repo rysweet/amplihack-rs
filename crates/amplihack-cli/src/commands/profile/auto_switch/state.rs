@@ -128,6 +128,13 @@ pub struct ProbeFailedFile {
     pub accounts: BTreeMap<String, i64>,
 }
 
+/// True when a login is parked for profile `name`: the file
+/// `<root>/.auto-switch.d/parked/<name>/.credentials.json` exists. An empty
+/// `parked/<name>` folder does not count (issue #3741). Only metadata is read.
+pub fn parked_login(root: &Path, name: &str) -> bool {
+    fsx::exists(&root.join(DIR).join("parked").join(name).join(CREDS))
+}
+
 /// Paths under one profile root. `root` is canonical.
 #[derive(Debug, Clone)]
 pub struct State {
@@ -164,6 +171,11 @@ impl State {
 
     pub fn parked_dir(&self, name: &str) -> PathBuf {
         self.dir.join("parked").join(name)
+    }
+
+    /// [`parked_login`] for this root.
+    pub fn parked_login(&self, name: &str) -> bool {
+        parked_login(&self.root, name)
     }
 
     /// The home slot of account `name` given the ledger: its own directory,

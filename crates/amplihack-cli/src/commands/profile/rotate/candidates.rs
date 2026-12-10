@@ -4,7 +4,9 @@
 //! [`Account::of_dir`], so no file is looked inside here.
 
 use crate::commands::profile::ProfileError;
-use crate::commands::profile::auto_switch::kit::{CREDS, Ledger, Liveness, exists, movable_login};
+use crate::commands::profile::auto_switch::kit::{
+    CREDS, Ledger, Liveness, movable_login, parked_login,
+};
 use crate::commands::profile::kind::{self, Resolved};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::store::ProfileStore;
@@ -96,7 +98,6 @@ pub fn candidates(
     input: &CandidateInput<'_>,
 ) -> Result<Candidates, ProfileError> {
     let (mut ok, mut skips) = (Vec::new(), Vec::new());
-    let parked = store.root().join(".auto-switch.d").join("parked");
     let names = store.list()?;
     // Past `NoLogin` the login file is there: the home login plays no part.
     let kinds = kind::Ctx::load(store, None);
@@ -125,7 +126,7 @@ pub fn candidates(
             Some(Skip::Leased)
         } else if input.auto_switch.hosts.contains_key(n) {
             Some(Skip::Hosting)
-        } else if exists(&parked.join(n)) {
+        } else if parked_login(store.root(), n) {
             Some(Skip::Parked)
         } else {
             None

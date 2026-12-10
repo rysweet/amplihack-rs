@@ -367,8 +367,7 @@ fn return_dir(
     dir: &str,
     host: &HostEntry,
 ) -> Result<(), ProfileError> {
-    let parked = state.parked_dir(dir).join(CREDS);
-    if !fsx::exists(&parked) {
+    if !state.parked_login(dir) {
         // The owner's login is live in another directory; it goes home from
         // there. Only the borrowed login moves now.
         let live = state.live_creds(dir);
@@ -380,6 +379,7 @@ fn return_dir(
         }
         ledger.hosts.remove(dir);
         state.save_ledger(ledger)?;
+        remove_parked_dir(state, dir);
         patch_oauth_account(state, dir, dir);
         return Ok(());
     }
@@ -397,8 +397,24 @@ fn return_dir(
         refresh_lock_ino: None,
     };
     transfer(state, ledger, j)?;
-    let _ = fs::remove_dir(state.parked_dir(dir));
+    remove_parked_dir(state, dir);
     Ok(())
+}
+
+/// Removes the folder `parked/<dir>` once no login is parked in it, so an
+/// empty folder stays behind on neither return path (issue #3741). A folder
+/// that is already gone is fine; any other failure is written once as a
+/// warning and the return still succeeds.
+fn remove_parked_dir(state: &State, dir: &str) {
+    let folder = state.parked_dir(dir);
+    match fs::remove_dir(&folder) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => eprintln!(
+            "warning: auto-switch could not remove {}: {e}",
+            state.rel(&folder)
+        ),
+    }
 }
 
 fn cleanup_rerun(state: &State) {
@@ -789,7 +805,7 @@ pub fn check_lease(
             });
         }
     }
-    if action == Action::Remove && fsx::exists(&state.parked_dir(n).join(CREDS)) {
+    if action == Action::Remove && state.parked_login(n) {
         return Err(invariant(format!("profile {n:?} has a parked login")));
     }
     Ok(())

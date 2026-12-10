@@ -21,7 +21,7 @@ pub use super::mv::{
 };
 pub use super::state::{
     CLAUDE_JSON, CREDS, DIR as STATE_DIR, HOME_USAGE, Ledger, Lock, MAX_CLAUDE_JSON, State, USAGE,
-    parse_position,
+    parked_login, parse_position,
 };
 pub use super::swap::{account, guard_held, read_claude_json, recover as recover_auto_switch};
 #[cfg(test)]
