@@ -347,14 +347,12 @@ fn the_api_key_comes_after_every_credit_login_off_a_live_credit_login() {
     assert_eq!((d, tag), (Decision::Stay, Some(Tag::On)));
 }
 
-/// (b) The ALERT line's suffix names the logins the session line held back,
-/// and is empty when there are none.
+/// (b) The ALERT line gains a suffix only when the session line held a login
+/// back. The issue asks for no wording tests, so only presence is checked;
+/// which logins were held back is pinned through `Seen::session_line`.
 #[test]
-fn the_session_line_suffix_names_the_logins_held_back() {
+fn the_session_line_suffix_appears_only_when_a_login_is_held_back() {
     use super::super::log::msg::session_line_held;
-    assert_eq!(session_line_held(&[]), "");
-    assert_eq!(
-        session_line_held(&[name("plan-b")]),
-        "; held back by --session-at (more session use than the live login): plan-b"
-    );
+    assert!(session_line_held(&[]).is_empty());
+    assert!(!session_line_held(&[name("plan-b")]).is_empty());
 }
