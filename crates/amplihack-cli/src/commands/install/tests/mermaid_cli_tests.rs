@@ -7,9 +7,10 @@
 //!
 //! The mermaid CLI (`@mermaid-js/mermaid-cli`, binary `mmdc`) lets the
 //! `pr-guide` skill render mermaid diagrams to images locally for Azure
-//! DevOps (where mermaid does not render in PR descriptions/comments),
-//! avoiding the third-party `mermaid.ink` service. It pulls in puppeteer +
-//! a headless Chromium download (hundreds of MB) and requires Node/npm, so
+//! DevOps (where mermaid does not render in PR descriptions/comments).
+//! Without `mmdc`, pr-guide keeps such diagrams as fenced source and sends
+//! no diagram text to any outside site. `mmdc` pulls in puppeteer + a
+//! headless Chromium download (hundreds of MB) and requires Node/npm, so
 //! it is an *optional / best-effort* component.
 //!
 //! Per the install-completeness invariant in
@@ -59,7 +60,7 @@
 //! answers, so a slow start cannot change its result either.
 
 use super::super::InstallMode;
-use super::super::mermaid_cli::{Outcome, ensure_mermaid_cli_for, ensure_mermaid_cli_with};
+use super::super::mermaid_cli::{Outcome, ensure_mermaid_cli_for, ensure_mermaid_cli_with, notice};
 use crate::commands::profile::ROOT_ENV;
 use std::cell::Cell;
 use std::fs;
@@ -495,5 +496,92 @@ fn an_implicit_restage_starts_no_probe_and_no_npm_install() {
             4,
             "the explicit flow starts all four children"
         );
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Without mmdc, install continues and no notice names an outside site
+// ---------------------------------------------------------------------------
+
+/// Hosted diagram renderers that must never appear in an install notice (#3743).
+const OUTSIDE_RENDERERS: &[&str] = &["mermaid.ink", "kroki", "mermaid.live", "plantuml"];
+
+/// True when `line` points at an outside site: a URL scheme or the name of a
+/// hosted diagram renderer. Host names are checked case-insensitively.
+fn names_outside_site(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    lower.contains("http")
+        || lower.contains("://")
+        || OUTSIDE_RENDERERS.iter().any(|host| lower.contains(host))
+}
+
+/// Asserts the printed line for `outcome` names no outside site.
+fn assert_notice_names_no_outside_site(outcome: Outcome) {
+    let line = notice(outcome).expect("an explicit install prints a line for this outcome");
+    assert!(
+        !names_outside_site(line),
+        "the mermaid CLI notice must name no outside site, got: {line}"
+    );
+}
+
+/// The check must catch the strings this fix removed. These are the
+/// pre-#3743 notices verbatim (`git show 39b96096:` mermaid_cli.rs
+/// `FALLBACK_NOTICE` and the `SkippedNoNpm` arm of install/mod.rs). Neither
+/// has a URL scheme, so a scheme-only check would have passed them.
+#[test]
+fn the_outside_site_check_rejects_the_pre_fix_notices() {
+    let pre_fix = [
+        "  ⚠️  mermaid CLI not installed; pr-guide will fall back to mermaid.ink for Azure DevOps diagrams",
+        "(pr-guide will fall back to mermaid.ink)",
+    ];
+    for line in pre_fix {
+        assert!(
+            names_outside_site(line),
+            "the check must flag the pre-fix notice: {line}"
+        );
+    }
+}
+
+#[test]
+fn no_printed_notice_names_an_outside_site() {
+    let all = [
+        Outcome::AlreadyPresent,
+        Outcome::Installed,
+        Outcome::SkippedByEnv,
+        Outcome::SkippedNoNpm,
+        Outcome::SkippedImplicitRestage,
+        Outcome::Failed,
+    ];
+    for outcome in all {
+        if let Some(line) = notice(outcome) {
+            assert!(
+                !names_outside_site(line),
+                "notice for {outcome:?} must name no outside site, got: {line}"
+            );
+        }
+    }
+}
+
+#[test]
+fn without_mmdc_or_npm_install_continues_and_the_notice_names_no_outside_site() {
+    with_mermaid_env(|bin_dir, home| {
+        // Empty hermetic bin dir: no mmdc and no npm, so npm detection must
+        // report SkippedNoNpm. Failed here would mean the npm probe broke and
+        // the code fell through to an install attempt.
+        let outcome = ensure_mermaid_cli_with(&hermetic(bin_dir, home), NO_PROBE_LIMIT)
+            .expect("a missing mmdc must not stop the install");
+        assert_eq!(outcome, Outcome::SkippedNoNpm);
+        assert_notice_names_no_outside_site(outcome);
+    });
+}
+
+#[test]
+fn a_failed_mmdc_install_gives_a_notice_naming_no_outside_site() {
+    with_mermaid_env(|bin_dir, home| {
+        stub_npm_present_install_fails(bin_dir);
+        let outcome = ensure_mermaid_cli_with(&hermetic(bin_dir, home), NO_PROBE_LIMIT)
+            .expect("a failed mmdc install must not stop the install");
+        assert_eq!(outcome, Outcome::Failed);
+        assert_notice_names_no_outside_site(outcome);
     });
 }

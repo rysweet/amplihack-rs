@@ -7,8 +7,9 @@
 on a **best-effort** basis. When `mmdc` is available, the
 [`pr-guide`](../../amplifier-bundle/skills/pr-guide/reference.md) skill renders
 mermaid diagrams to images **locally** for Azure DevOps pull requests — where
-mermaid historically does not render inside PR descriptions/comments — instead
-of sending diagram source to the third-party `mermaid.ink` service.
+the target does not render mermaid natively. Without `mmdc`, the skill keeps
+each such diagram as a ` ```mermaid ` source block and says so once in its
+output. Diagram source is never sent to an outside site.
 
 This component is **optional**. A failed or skipped `mmdc` install never fails
 or blocks `amplihack install`. It emits a warning and continues, in keeping
@@ -20,21 +21,21 @@ staged. `mmdc` is not required.
 
 The `pr-guide` skill converts mermaid diagrams to images for Azure DevOps
 tenants that do not yet render ` ```mermaid ` fences natively in PR descriptions
-and comments. It has two rendering paths (see
+and comments. It has one rendering path and one fallback (see
 [pr-guide §9, "Mermaid on Azure DevOps"](../../amplifier-bundle/skills/pr-guide/reference.md)):
 
-| Path | Renderer | Privacy |
+| Path | What happens | Privacy |
 |------|----------|---------|
-| **Preferred** | Local `mmdc -i diagram.mmd -o diagram.svg`, published via the PR attachments API | Diagram source never leaves the machine |
-| **Fallback** | Hosted `https://mermaid.ink/img/<base64>` | Diagram source is sent to a third-party service |
+| Preferred | Local `mmdc -i diagram.mmd -o diagram.svg`, published via the PR attachments API | Diagram source never leaves the machine |
+| No `mmdc` | The diagram stays as a ` ```mermaid ` source block, or is left out when decorative, and the output states the reason once | Diagram source never leaves the machine |
 
-Provisioning `mmdc` at install time means the preferred, privacy-preserving
-local path is available without a separate manual step. Because `mmdc` pulls in
-puppeteer and a headless Chromium download (hundreds of MB) and requires
-Node.js/npm — which may be absent or restricted in CI, containers, or hardened
-servers — the install is deliberately best-effort: it attempts the install when
-it cheaply can, and otherwise steps aside quietly so the `pr-guide` skill falls
-back to `mermaid.ink`.
+Provisioning `mmdc` at install time means the preferred local image path is
+available without a separate manual step. Because `mmdc` pulls in puppeteer
+and a headless Chromium download (hundreds of MB) and requires Node.js/npm,
+which may be absent or restricted in CI, containers, or hardened servers, the
+install is deliberately best-effort. It attempts the install when it cheaply
+can, and otherwise steps aside quietly. Without `mmdc`, the `pr-guide` skill
+keeps diagrams as source on Azure DevOps targets that do not render them.
 
 ## Behavior
 
@@ -74,8 +75,9 @@ Two commands provision it:
   not given. Its post-update step runs the new binary as
   `amplihack install --force-refresh`, which is the same explicit install.
 
-Without either, the `pr-guide` skill falls back to `mermaid.ink` until `mmdc`
-is provisioned.
+Without either, the `pr-guide` skill keeps diagrams as source on Azure DevOps
+targets that do not render them, until `mmdc` is provisioned. No diagram text
+is sent anywhere.
 
 ### Outcomes
 
@@ -86,10 +88,10 @@ The step resolves to exactly one outcome. Each outcome except
 |---------|-----------|---------|--------|
 | `SkippedByEnv` | `AMPLIHACK_SKIP_MMDC` is set to any non-empty value | `  ℹ AMPLIHACK_SKIP_MMDC set; skipping mermaid CLI install` | stdout |
 | `AlreadyPresent` | `mmdc --version` already succeeds on `PATH` | `  ✓ mermaid CLI (mmdc) already installed; skipping` | stdout |
-| `SkippedNoNpm` | `npm --version` fails (npm not on `PATH`) | `  ℹ npm not available; skipping mermaid CLI install (pr-guide will fall back to mermaid.ink)` | stdout |
+| `SkippedNoNpm` | `npm --version` fails (npm not on `PATH`) | `  ℹ npm not available; skipping mermaid CLI install (pr-guide will keep Azure DevOps diagrams as mermaid source where they do not render natively)` | stdout |
 | `SkippedImplicitRestage` | A re-stage that startup self-heal or the launch bootstrap starts | No line | `tracing::debug!` only |
 | `Installed` | `npm install -g …` succeeded and the re-probe found `mmdc` | `Installing mermaid CLI for local diagram rendering...` then a success line | stdout |
-| `Failed` | install command failed, **or** succeeded but `mmdc` is still not discoverable on `PATH` | `mermaid CLI not installed; pr-guide will fall back to mermaid.ink for Azure DevOps diagrams` | stderr (`⚠️`) + `tracing::warn!` |
+| `Failed` | install command failed, **or** succeeded but `mmdc` is still not discoverable on `PATH` | `  ⚠️  mermaid CLI not installed; pr-guide will keep Azure DevOps diagrams as mermaid source where they do not render natively` | stderr (`⚠️`) + `tracing::warn!` |
 
 In **every** case the step returns `Ok(())`. Install continues to its normal
 completion banner regardless of the outcome.
@@ -131,8 +133,8 @@ informational line. Use it for:
 - **Offline or air-gapped installs** that must not reach npm or download
   Chromium.
 - **Minimal containers/CI** where the hundreds-of-MB puppeteer/Chromium
-  download is undesirable and the `pr-guide` `mermaid.ink` fallback (or native
-  ADO rendering) is acceptable.
+  download is undesirable. Diagrams stay as source on Azure DevOps targets
+  that do not render mermaid natively.
 - **Deterministic test harnesses** that manage tool availability explicitly.
 
 ```sh
@@ -167,11 +169,13 @@ $ amplihack install
 ✅ Amplihack installation completed successfully!
 ...
   ✅ Copilot home staged (~/.copilot/)
-  ℹ npm not available; skipping mermaid CLI install (pr-guide will fall back to mermaid.ink)
+  ℹ npm not available; skipping mermaid CLI install (pr-guide will keep Azure DevOps diagrams as mermaid source where they do not render natively)
 ```
 
-Install still succeeds. The `pr-guide` skill will use the `mermaid.ink`
-fallback (or native ADO rendering) for Azure DevOps diagrams.
+Install still succeeds. On Azure DevOps targets that render mermaid natively,
+the `pr-guide` skill keeps the native fence. On other Azure DevOps targets, it
+keeps each diagram as source and states the reason once. No diagram text is
+sent anywhere.
 
 ### Re-running install when mmdc is already present
 
@@ -193,7 +197,7 @@ $ amplihack install
 ...
   ✅ Copilot home staged (~/.copilot/)
 Installing mermaid CLI for local diagram rendering...
-  ⚠️  mermaid CLI not installed; pr-guide will fall back to mermaid.ink for Azure DevOps diagrams
+  ⚠️  mermaid CLI not installed; pr-guide will keep Azure DevOps diagrams as mermaid source where they do not render natively
 ```
 
 The warning is advisory. Exit status is **success** — the optional component
@@ -304,6 +308,9 @@ only because they set and clear `AMPLIHACK_SKIP_MMDC`. They cover:
   hook applied to all four children.
 - The function **never returns `Err`**: failure does not propagate as an
   install error.
+- With no `mmdc` and no `npm`, and with an `npm` stub whose install fails,
+  install continues and the printed line, from `notice(outcome)`, contains no
+  URL.
 
 The tests in `mermaid_cli.rs` check that a hanging `mmdc` makes the probe
 return `false` well within 30 s, and that the probe's child gets the test's
@@ -314,7 +321,7 @@ installs from the npm registry or contacts the network. See
 
 ## See Also
 
-- [pr-guide skill — Mermaid on Azure DevOps](../../amplifier-bundle/skills/pr-guide/reference.md) — how `mmdc` and `mermaid.ink` are used at PR-creation time
+- [pr-guide skill — Mermaid on Azure DevOps](../../amplifier-bundle/skills/pr-guide/reference.md) — how `mmdc` is used at PR-creation time, and the keep-as-source rule when it is absent
 - [amplihack install / uninstall — Command Reference](../reference/install-command.md) — full install phase list and environment variables
 - [Install Completeness Verification](../reference/install-completeness.md) — required vs. optional component contract
 - [Environment Variables — Reference](../reference/environment-variables.md#amplihack_skip_mmdc) — `AMPLIHACK_SKIP_MMDC`

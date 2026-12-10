@@ -194,7 +194,7 @@ When npm is unavailable the mermaid step skips with an informational line
 instead, and install still succeeds:
 
 ```
-  ℹ npm not available; skipping mermaid CLI install (pr-guide will fall back to mermaid.ink)
+  ℹ npm not available; skipping mermaid CLI install (pr-guide will keep Azure DevOps diagrams as mermaid source where they do not render natively)
 ```
 
 If `~/.local/bin` is not first on `PATH`, install updates the managed profile

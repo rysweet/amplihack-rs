@@ -1325,40 +1325,34 @@ fn local_install_scoped(
     }
 
     // Best-effort: provision the mermaid CLI (mmdc) so the pr-guide skill can
-    // render diagrams locally for Azure DevOps instead of relying on the
-    // third-party mermaid.ink service. mmdc is OPTIONAL (it pulls in puppeteer
-    // + a headless Chromium download and needs Node/npm), so per the
-    // install-completeness invariant a failure here must warn-and-continue and
-    // never abort the install. Intentionally AFTER the version stamp + manifest
-    // so this optional step can never leave required state unwritten.
+    // render diagrams locally for Azure DevOps. Without it, pr-guide keeps
+    // diagrams as source there and sends no diagram text anywhere. mmdc is
+    // OPTIONAL (it pulls in puppeteer + a headless Chromium download and
+    // needs Node/npm), so per the install-completeness invariant a failure
+    // here must warn-and-continue and never abort the install. Intentionally
+    // AFTER the version stamp + manifest so this optional step can never
+    // leave required state unwritten.
     // Issue #3637: an implicit re-stage skips it without a line.
     if mode == InstallMode::Explicit {
         println!("Installing mermaid CLI for local diagram rendering...");
     }
+    // Each line comes from mermaid_cli::notice, which the tests check.
     match mermaid_cli::ensure_mermaid_cli(mode) {
         Ok(mermaid_cli::Outcome::SkippedImplicitRestage) => {
             tracing::debug!(
                 "implicit re-stage: mermaid CLI provisioning left to amplihack install"
             );
         }
-        Ok(mermaid_cli::Outcome::AlreadyPresent) => {
-            println!("  ✓ mermaid CLI (mmdc) already installed; skipping");
-        }
-        Ok(mermaid_cli::Outcome::Installed) => {
-            println!("  ✅ mermaid CLI (mmdc) installed for local diagram rendering");
-        }
-        Ok(mermaid_cli::Outcome::SkippedByEnv) => {
-            println!("  ℹ AMPLIHACK_SKIP_MMDC set; skipping mermaid CLI install");
-        }
-        Ok(mermaid_cli::Outcome::SkippedNoNpm) => {
-            println!(
-                "  ℹ npm not available; skipping mermaid CLI install \
-                 (pr-guide will fall back to mermaid.ink)"
-            );
-        }
-        Ok(mermaid_cli::Outcome::Failed) => {
+        Ok(outcome @ mermaid_cli::Outcome::Failed) => {
             tracing::warn!("best-effort mermaid CLI install did not complete");
-            eprintln!("{}", mermaid_cli::FALLBACK_NOTICE);
+            if let Some(line) = mermaid_cli::notice(outcome) {
+                eprintln!("{line}");
+            }
+        }
+        Ok(outcome) => {
+            if let Some(line) = mermaid_cli::notice(outcome) {
+                println!("{line}");
+            }
         }
         Err(err) => {
             // ensure_mermaid_cli is contractually always-Ok; this arm exists

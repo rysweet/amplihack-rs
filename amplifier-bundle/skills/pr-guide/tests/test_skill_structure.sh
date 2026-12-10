@@ -633,8 +633,8 @@ fi
 
 # ─── Test 17: Mermaid on Azure DevOps (R3) ──────────────────────────────────
 # ADO does not natively render mermaid in PR descriptions/comments. Document the
-# image fallback (mmdc CLI or mermaid.ink) and the embed-as-image instruction,
-# with a third-party privacy note. Lives in reference.md.
+# image fallback (local mmdc CLI) and the embed-as-image instruction.
+# Lives in reference.md.
 
 echo ""
 echo "Test 17: Mermaid on Azure DevOps (image fallback)"
@@ -667,25 +667,11 @@ else
   fail "must document the mmdc (mermaid CLI) fallback to SVG/PNG"
 fi
 
-# Fallback option b: mermaid.ink hosted renderer with base64 payload.
-if grep_both "mermaid.ink" && grep_both "base64"; then
-  pass "documents the mermaid.ink/<base64-encoded-diagram> fallback"
-else
-  fail "must document the mermaid.ink/img/<base64-encoded-diagram> fallback"
-fi
-
 # Embed as an image (![ ... ]) instead of a ```mermaid fence on ADO.
 if grep_both_f "![" && (grep_both "instead of" || grep_both "rewrite") && grep_both "fence"; then
   pass "embeds an image instead of a mermaid fence on ADO"
 else
   fail "must embed an image (![](url)) instead of a mermaid fence on ADO"
-fi
-
-# Third-party privacy note for mermaid.ink.
-if grep_both "third-party" && (grep_both "privacy" || grep_both "sensitive" || grep_both "internal"); then
-  pass "warns mermaid.ink sends diagrams to a third party (privacy note)"
-else
-  fail "must include a privacy note that mermaid.ink is a third-party service"
 fi
 
 # GitHub keeps native mermaid fences (no conversion there).

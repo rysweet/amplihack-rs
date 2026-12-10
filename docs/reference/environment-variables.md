@@ -1869,9 +1869,9 @@ normally — this step is optional and never gates a successful install.
 
 - **Offline / air-gapped installs** that must not reach npm or download the
   puppeteer/Chromium payload (hundreds of MB).
-- **Minimal containers or CI** where local mermaid rendering is unnecessary and
-  the `pr-guide` `mermaid.ink` fallback (or native Azure DevOps rendering) is
-  acceptable.
+- **Minimal containers or CI** where local mermaid rendering is unnecessary. On
+  Azure DevOps targets that do not render mermaid natively, `pr-guide` keeps
+  diagrams as source.
 - **Deterministic test harnesses** that manage tool availability explicitly.
 
 ```sh

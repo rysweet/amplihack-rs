@@ -1,10 +1,10 @@
 //! Best-effort install of the mermaid CLI (`mmdc`, npm package
 //! `@mermaid-js/mermaid-cli`) during `amplihack install` (issue #828).
 //!
-//! The `pr-guide` skill renders mermaid diagrams to images locally for Azure
-//! DevOps (where mermaid does not render in PR descriptions/comments),
-//! preferring a local `mmdc` over the third-party `mermaid.ink` service for
-//! privacy. `mmdc` pulls in puppeteer + a headless Chromium download
+//! The `pr-guide` skill renders mermaid diagrams to images locally with `mmdc`
+//! for Azure DevOps targets that do not render mermaid natively. Without
+//! `mmdc`, such diagrams stay as fenced source, and no diagram text is sent
+//! to any outside site. `mmdc` pulls in puppeteer + a headless Chromium download
 //! (hundreds of MB) and requires Node/npm, which may be absent or restricted
 //! in many environments.
 //!
@@ -41,8 +41,25 @@ const NPM_INSTALL_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// User-facing line shown when mmdc could not be provisioned. Shared by the
 /// `Failed` and the defense-in-depth `Err(_)` arms in `mod.rs` so the message
-/// stays in one place.
-pub(super) const FALLBACK_NOTICE: &str = "  ⚠️  mermaid CLI not installed; pr-guide will fall back to mermaid.ink for Azure DevOps diagrams";
+/// stays in one place. It names no outside site: without `mmdc`, pr-guide
+/// keeps diagrams as source on Azure DevOps targets that do not render them.
+pub(super) const FALLBACK_NOTICE: &str = "  ⚠️  mermaid CLI not installed; pr-guide will keep Azure DevOps diagrams as mermaid source where they do not render natively";
+
+/// User-facing line shown when npm is absent, so mmdc is not installed.
+pub(super) const NO_NPM_NOTICE: &str = "  ℹ npm not available; skipping mermaid CLI install (pr-guide will keep Azure DevOps diagrams as mermaid source where they do not render natively)";
+
+/// The status line `amplihack install` prints for `outcome`. `None` for an
+/// implicit re-stage, which prints nothing.
+pub(super) fn notice(outcome: Outcome) -> Option<&'static str> {
+    match outcome {
+        Outcome::AlreadyPresent => Some("  ✓ mermaid CLI (mmdc) already installed; skipping"),
+        Outcome::Installed => Some("  ✅ mermaid CLI (mmdc) installed for local diagram rendering"),
+        Outcome::SkippedByEnv => Some("  ℹ AMPLIHACK_SKIP_MMDC set; skipping mermaid CLI install"),
+        Outcome::SkippedNoNpm => Some(NO_NPM_NOTICE),
+        Outcome::SkippedImplicitRestage => None,
+        Outcome::Failed => Some(FALLBACK_NOTICE),
+    }
+}
 
 /// What [`ensure_mermaid_cli`] did. Lets the caller pretty-print a one-line
 /// user-facing status banner.
