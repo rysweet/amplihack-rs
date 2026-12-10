@@ -6,9 +6,14 @@
   profile's Claude sign-in end time in UTC, or `unknown` when it cannot be
   read. `--json` gives it as `sign_in_ends`. The rotator reads the time from
   `claude auth status`, at most once for each change of the profile's login
-  file, and keeps it in `.auto-switch.d/rotate/sign-in-end.json`; the two
-  views read that file and start no `claude`. The stored
-  login has no field for it.
+  file, and keeps it in `.auto-switch.d/rotate/sign-in-end.json`. The two
+  views read that file and start no `claude`, so a time the rotator has not
+  read since the login file last changed shows `unknown`. The stored login
+  has no field for it.
+- `amplihack profile usage --sign-in-ends` runs `claude auth status` for
+  each login the cache holds no answer for, as many at once as the probes,
+  and keeps the result for both views: the way to read the times on a host
+  with no rotator running.
 - `amplihack profile rotate --sign-in-end-margin DURATION` (default `2h`,
   `0` off): a login within the margin of its end is no target, and a live
   login within it makes a swap due with `reason=sign-in-end`.

@@ -9,8 +9,10 @@
 //! sandbox and the probe timeout, and without the credential variables.
 //! Only `loginExpiresAt` is read from its output.
 //!
-//! The rotator's cycles run it; `profile usage` and `profile rotate status`
-//! read only the cache ([`Claude::CacheOnly`]) and start no `claude`.
+//! The rotator's cycles run it, and so does `profile usage --sign-in-ends`
+//! for a login the cache has no answer for. Without that flag `profile
+//! usage`, and `profile rotate status` always, read only the cache
+//! ([`Claude::CacheOnly`]) and start no `claude`.
 //!
 //! The result is kept in `<root>/.auto-switch.d/rotate/sign-in-end.json`
 //! against a marker of the login file (path, device, inode, size and
@@ -62,8 +64,8 @@ pub(crate) enum Place {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Claude {
     /// None: only the cache is read, so `claude` never starts (`profile
-    /// usage`, `profile rotate status`, a dry run, and unit tests that set
-    /// no stand-in).
+    /// usage` without `--sign-in-ends`, `profile rotate status`, a dry run,
+    /// and unit tests that set no stand-in).
     CacheOnly,
     /// The host's `claude`, as `profile login` finds it.
     Host,
@@ -182,7 +184,7 @@ impl<'a> Reader<'a> {
     /// there is no login file (nothing runs then) or, in
     /// [`Claude::CacheOnly`], when nothing matches; `None` when `claude`
     /// must run.
-    fn cached(&self, name: &ProfileName, place: Place) -> Option<Option<i64>> {
+    pub(crate) fn cached(&self, name: &ProfileName, place: Place) -> Option<Option<i64>> {
         let Some(marker) = Marker::of(&login_file(self.store, self.home, name, place)) else {
             return Some(None);
         };
@@ -194,8 +196,8 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Keeps a result `claude` gave, to be saved.
-    fn keep(&mut self, name: &ProfileName, marker: Option<Marker>, end: Option<i64>) {
+    /// Keeps a result [`read_one`] took, to be saved.
+    pub(crate) fn keep(&mut self, name: &ProfileName, marker: Option<Marker>, end: Option<i64>) {
         if let Some(marker) = marker {
             self.changed
                 .insert(name.as_str().to_string(), Entry { marker, end });
@@ -253,6 +255,19 @@ impl<'a> Reader<'a> {
             let _ = write_private_atomic(dir, CACHE_FILE, &bytes);
         }
     }
+}
+
+/// One read of `name`'s end time by `claude`, with the marker taken before
+/// it: what [`Reader::keep`] keeps. Nothing runs without a login file, or in
+/// [`Claude::CacheOnly`].
+pub(crate) fn read_one(
+    claude: &Claude,
+    store: &ProfileStore,
+    home: &Path,
+    name: &ProfileName,
+    place: Place,
+) -> (Option<Marker>, Option<i64>) {
+    read_with(claude, store, home, name, place, timeout())
 }
 
 fn read_with(

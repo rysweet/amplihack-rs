@@ -358,4 +358,14 @@ fn a_full_alert_record_passes_over_a_new_login_and_the_ledger_still_loads() {
         before,
         "nothing unrecorded"
     );
+    let note = format!(
+        "sign-in end: {} records held; no ALERT for spare",
+        super::ledger::MAX_BLOCKS
+    );
+    let log = log_of(&e);
+    assert_eq!(
+        log.lines().filter(|l| l.contains(&note)).count(),
+        1,
+        "the login passed over is named once: {log}"
+    );
 }

@@ -265,8 +265,9 @@ fn usage_rows(f: &Fixture, s: &StandIn) -> Vec<super::usage_cmd::Row> {
     cycle.end(&n("gamma"), Place::Live);
     cycle.save();
     let runs = s.count("alpha") + s.count("beta") + s.count("live");
-    // `profile usage` reads only what was kept and starts no `claude`.
-    read_sign_in_ends(&f.store, Some(&f.home), &mut rows);
+    // `profile usage` without `--sign-in-ends` reads only what was kept
+    // and starts no `claude`.
+    read_sign_in_ends(&f.store, Some(&f.home), &mut rows, 4, &Claude::CacheOnly);
     let after = s.count("alpha") + s.count("beta") + s.count("live");
     assert_eq!(after, runs, "profile usage starts no claude");
     rows
@@ -329,4 +330,65 @@ fn no_token_reaches_the_output_or_the_cache() {
         .permissions()
         .mode();
     assert_eq!(mode & 0o077, 0, "the cache is private");
+}
+
+/// The fixture's rows for `profile usage`: `alpha` and `beta` parked,
+/// `gamma` live in `~/.claude`.
+fn plain_rows() -> Vec<super::usage_cmd::Row> {
+    let ok = || UsageReport::empty(UsageState::Ok);
+    let mut gamma = row("gamma", ok());
+    gamma.live_in = true;
+    vec![row("alpha", ok()), row("beta", ok()), gamma]
+}
+
+#[test]
+fn profile_usage_without_the_flag_shows_unknown_for_a_login_no_cycle_read() {
+    let (f, s) = (fixture(), StandIn::new());
+    s.answer("alpha", END);
+    s.answer("live", END);
+    let mut rows = plain_rows();
+    read_sign_in_ends(&f.store, Some(&f.home), &mut rows, 4, &Claude::CacheOnly);
+    assert!(rows.iter().all(|r| r.sign_in_ends.is_none()));
+    assert_eq!(s.count("alpha") + s.count("beta") + s.count("live"), 0);
+    assert!(!cache_path(f.store.root()).exists(), "nothing is written");
+}
+
+#[test]
+fn profile_usage_with_the_flag_reads_each_miss_once_and_keeps_it() {
+    let (f, s) = (fixture(), StandIn::new());
+    s.answer("alpha", END);
+    s.fail("beta");
+    s.answer("live", "2026-12-11T18:30:00Z");
+    let mut rows = plain_rows();
+    read_sign_in_ends(&f.store, Some(&f.home), &mut rows, 2, &s.claude());
+    let ends: Vec<Option<i64>> = rows.iter().map(|r| r.sign_in_ends).collect();
+    assert_eq!(
+        ends,
+        [Some(epoch(END)), None, Some(epoch("2026-12-11T18:30:00Z"))]
+    );
+    assert_eq!(
+        (s.count("alpha"), s.count("beta"), s.count("live")),
+        (1, 1, 1)
+    );
+    assert_eq!(s.count("gamma"), 0, "the live row is read in ~/.claude");
+    // A second run, and the views that read only the cache, find it kept.
+    let mut again = plain_rows();
+    read_sign_in_ends(&f.store, Some(&f.home), &mut again, 2, &s.claude());
+    assert_eq!(
+        (s.count("alpha"), s.count("beta"), s.count("live")),
+        (1, 1, 1)
+    );
+    let mut cached = plain_rows();
+    read_sign_in_ends(&f.store, Some(&f.home), &mut cached, 2, &Claude::CacheOnly);
+    let kept: Vec<Option<i64>> = cached.iter().map(|r| r.sign_in_ends).collect();
+    assert_eq!(kept, ends);
+    // A token refresh rewrites the live login file: the flag reads it again.
+    private(
+        &f.home.join(".claude/.credentials.json"),
+        &format!("{} ", login_body()),
+    );
+    let mut refreshed = plain_rows();
+    read_sign_in_ends(&f.store, Some(&f.home), &mut refreshed, 2, &s.claude());
+    assert_eq!(s.count("live"), 2);
+    assert_eq!(refreshed[2].sign_in_ends, ends[2]);
 }

@@ -217,7 +217,8 @@ pub(super) fn valid(records: &BTreeMap<String, SignInEndAlert>) -> bool {
 /// which the cycle saves under its lock. Records of profiles no longer in
 /// the store are dropped. A record for another end time is replaced, since
 /// that is another sign-in. These ALERTs end nothing: the cycle goes on.
-/// No more than [`MAX_BLOCKS`] records are kept.
+/// No more than [`MAX_BLOCKS`] records are kept: a login passed over for
+/// that reason is named in one log line for the cycle.
 pub(super) fn alerts(
     ctx: &Ctx,
     out: &mut Sink,
@@ -230,6 +231,7 @@ pub(super) fn alerts(
         l.sign_in_end_alerts
             .retain(|k, _| names.iter().any(|n| n == k));
     }
+    let mut passed_over: Vec<&str> = Vec::new();
     for (name, &end) in &snap.sign_in_ends {
         let fresh = SignInEndAlert {
             end,
@@ -241,6 +243,7 @@ pub(super) fn alerts(
         // more. An ALERT that cannot be recorded would be written again at
         // each cycle, so a login with no record is passed over when it is full.
         if old.is_none() && l.sign_in_end_alerts.len() >= MAX_BLOCKS {
+            passed_over.push(name);
             continue;
         }
         let mut a = old.filter(|a| a.end == end).unwrap_or(fresh);
@@ -265,6 +268,15 @@ pub(super) fn alerts(
         } else {
             l.sign_in_end_alerts.remove(name);
         }
+    }
+    if !passed_over.is_empty() {
+        out.emit(
+            t,
+            &format!(
+                "sign-in end: {MAX_BLOCKS} records held; no ALERT for {}",
+                passed_over.join(", ")
+            ),
+        );
     }
     Ok(())
 }

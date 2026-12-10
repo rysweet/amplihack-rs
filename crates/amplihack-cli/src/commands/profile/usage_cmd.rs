@@ -348,6 +348,9 @@ pub(super) struct UsageOpts {
     pub(super) usable_session_pct: Option<u8>,
     /// Issue #1856: run a spend probe for each credits-on direct row.
     pub(super) spend: bool,
+    /// Issue #3750: run `claude auth status` for each login whose sign-in
+    /// end time the cache has no answer for.
+    pub(super) sign_in_ends: bool,
 }
 
 pub(super) fn run(store: &ProfileStore, names: &[String], opts: UsageOpts) -> Result<()> {
@@ -358,6 +361,7 @@ pub(super) fn run(store: &ProfileStore, names: &[String], opts: UsageOpts) -> Re
         timeout_secs: timeout_flag,
         usable_session_pct,
         spend,
+        sign_in_ends,
     } = opts;
     let json = matches!(output, Output::Json | Output::SummaryJson);
     super::reject_docker_env()?;
@@ -495,11 +499,22 @@ pub(super) fn run(store: &ProfileStore, names: &[String], opts: UsageOpts) -> Re
     let live_mark = live_name.as_ref().or(excluded_live.as_ref());
     let mut rows = build_rows(&marks, &profiles, probes, live_mark);
     rows.extend(keys.rows(&marks, &keyed));
-    // Issue #3750: the sign-in end times the rotator's cycles keep. `profile
-    // usage` starts no `claude` for them: a login file changes at each token
-    // refresh, and the read would start one for each profile after it.
+    // Issue #3750: the sign-in end times the cache holds. Without
+    // `--sign-in-ends` no `claude` starts for them, so a run with every row
+    // passive or direct still starts none: a login file changes at each
+    // token refresh, and a read on every miss would start one for each
+    // profile after it. With the flag, each miss is read, at most
+    // `claude_bound` at once, as the spend probes are bounded.
     #[cfg(unix)]
-    read_sign_in_ends(store, home.as_deref(), &mut rows);
+    let claude = if sign_in_ends {
+        super::sign_in_end::Claude::Host
+    } else {
+        super::sign_in_end::Claude::CacheOnly
+    };
+    #[cfg(unix)]
+    read_sign_in_ends(store, home.as_deref(), &mut rows, claude_bound, &claude);
+    #[cfg(not(unix))]
+    let _ = sign_in_ends;
     order(&mut rows, at);
     // Issue #1797: the capacity summary, from these rows only; no probe.
     // `--raw` is diagnostic output and gets neither summary nor history.
@@ -1275,32 +1290,63 @@ pub(super) fn sign_in_end_block(rows: &[Row]) -> String {
     out
 }
 
-/// Issue #3750: each profile row's sign-in end time, as the rotator's
-/// cycles keep it. Only the cache is read, so no `claude` starts. An
-/// excluded, API-key or not-signed-in row is never read. The live row is
-/// read for the login in `~/.claude`.
+/// Issue #3750: each profile row's sign-in end time, read through the
+/// cache. With [`Claude::CacheOnly`](super::sign_in_end::Claude::CacheOnly)
+/// no `claude` starts and a miss is `unknown`; otherwise each miss runs
+/// `claude auth status`, at most `parallel` at once. An excluded, API-key or
+/// not-signed-in row is never read. The live row is read in `~/.claude`.
 #[cfg(unix)]
-pub(super) fn read_sign_in_ends(store: &ProfileStore, home: Option<&Path>, rows: &mut [Row]) {
-    use super::sign_in_end::{Claude, Place, Reader, timeout};
+pub(super) fn read_sign_in_ends(
+    store: &ProfileStore,
+    home: Option<&Path>,
+    rows: &mut [Row],
+    parallel: usize,
+    claude: &super::sign_in_end::Claude,
+) {
+    use super::sign_in_end::{Place, Reader, read_one, timeout};
     let Some(home) = home else {
         return;
     };
-    let mut reader = Reader::new(store, home, Claude::CacheOnly, timeout());
-    for r in rows.iter_mut() {
-        let read = !r.api_key
-            && !r.is_excluded()
-            // A login that is not signed in has no sign-in to end.
-            && !matches!(r.error, Some(ErrorReason::NotSignedIn(_)));
-        let Some(name) = ProfileName::parse(&r.profile).ok().filter(|_| read) else {
-            continue;
-        };
-        let place = if r.live_in {
-            Place::Live
-        } else {
-            Place::Parked
-        };
-        r.sign_in_ends = reader.end(&name, place);
+    let wanted: Vec<(usize, ProfileName, Place)> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| !r.api_key && !r.is_excluded())
+        // A login that is not signed in has no sign-in to end.
+        .filter(|(_, r)| !matches!(r.error, Some(ErrorReason::NotSignedIn(_))))
+        .filter_map(|(i, r)| {
+            let place = if r.live_in {
+                Place::Live
+            } else {
+                Place::Parked
+            };
+            ProfileName::parse(&r.profile).ok().map(|n| (i, n, place))
+        })
+        .collect();
+    let reader = Mutex::new(Reader::new(store, home, claude.clone(), timeout()));
+    // Cache hits are answered at once; each miss runs `claude` in a worker.
+    let ends = pooled(wanted.len(), parallel, |k| {
+        let (_, name, place) = &wanted[k];
+        let cached = reader
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .cached(name, *place);
+        match cached {
+            Some(end) => end,
+            None => {
+                let (marker, end) = read_one(claude, store, home, name, *place);
+                let mut r = reader.lock().unwrap_or_else(PoisonError::into_inner);
+                r.keep(name, marker, end);
+                end
+            }
+        }
+    });
+    for ((i, _, _), end) in wanted.iter().zip(ends) {
+        rows[*i].sign_in_ends = end;
     }
+    reader
+        .into_inner()
+        .unwrap_or_else(PoisonError::into_inner)
+        .save();
 }
 
 /// The one place the swap message is built; the name is sanitized like
