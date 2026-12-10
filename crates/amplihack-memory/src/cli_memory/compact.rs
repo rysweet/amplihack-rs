@@ -16,7 +16,9 @@
 use super::backend::graph_db::{
     GraphDbConnection, GraphDbDatabase, GraphDbSystemConfig, resolve_memory_graph_db_path,
 };
-use super::store_status::{SIDECAR_SUFFIXES, count_graph, existing_sidecars, path_with_suffix};
+use super::store_status::{
+    SIDECAR_SUFFIXES, count_graph, existing_sidecars, path_with_suffix, resolve_store_link,
+};
 use anyhow::{Context, Result, bail};
 use std::fs::{self, OpenOptions};
 use std::io;
@@ -73,14 +75,60 @@ impl CompactReport {
 /// On any failure before step 6 the temporary files are removed, the store
 /// keeps its records and an error is returned. The backup is never removed.
 pub fn compact_graph_store(store: &Path, backup: &Path) -> Result<CompactReport> {
-    compact_graph_store_with(store, backup, &mut || Ok(()))
+    compact_graph_store_with(store, None, backup, &mut || Ok(()))
+}
+
+/// [`compact_graph_store`] for a store reached through the symbolic link
+/// `link`, where `store` is the file the link resolves to.
+///
+/// The engine names its sidecar files after the path a session opened, so a
+/// session that opened the store through the link keeps its write-ahead log
+/// beside the link, not beside `store`. Compacting `store` would not fold
+/// that log in, and the next session through the link would replay it
+/// against the rebuilt file. The run therefore stops, naming each file and
+/// its size, if a sidecar beside the link holds bytes: before the store is
+/// opened, and again once the run holds the store's lock.
+pub fn compact_graph_store_through_link(
+    link: &Path,
+    store: &Path,
+    backup: &Path,
+) -> Result<CompactReport> {
+    compact_graph_store_with(store, Some(link), backup, &mut || Ok(()))
+}
+
+/// Stop if a sidecar file beside the link `link` holds bytes.
+fn refuse_sidecars_beside_link(link: &Path) -> Result<()> {
+    let held = existing_sidecars(link)?
+        .into_iter()
+        .filter(|(_, bytes)| *bytes > 0)
+        .map(|(name, bytes)| format!("{name} holds {bytes} bytes"))
+        .collect::<Vec<_>>();
+    if !held.is_empty() {
+        let dir = link
+            .parent()
+            .map(|dir| dir.display().to_string())
+            .unwrap_or_default();
+        bail!(
+            "in {dir}, beside the link {}: {}. A session last used the store through the link and \
+             left these files there, where compacting the file the link points to would not \
+             fold them in. Open and close a session through the link so it folds them into the \
+             store, then run again. Removing them instead discards the writes they hold. The \
+             store is not compacted",
+            link.display(),
+            held.join(", ")
+        );
+    }
+    Ok(())
 }
 
 /// [`compact_graph_store`], calling `while_locked` after the import and
 /// before step 5, while the run holds the store's lock. An error from it
 /// fails the run as a failure of step 4 does. Tests try a write there.
+/// `link`, when given, is the symbolic link the store was reached through;
+/// see [`compact_graph_store_through_link`].
 pub(crate) fn compact_graph_store_with(
     store: &Path,
+    link: Option<&Path>,
     backup: &Path,
     while_locked: &mut dyn FnMut() -> Result<()>,
 ) -> Result<CompactReport> {
@@ -102,6 +150,12 @@ pub(crate) fn compact_graph_store_with(
         );
     }
 
+    // Checked before the store is opened: the step-1 checkpoint opens
+    // `store`, which replays only the log beside `store`.
+    if let Some(link) = link {
+        refuse_sidecars_beside_link(link)?;
+    }
+
     let export_dir = path_with_suffix(store, "compact-export");
     let fresh = path_with_suffix(store, "compact-new");
     let mut temporaries = vec![export_dir.clone(), fresh.clone()];
@@ -119,7 +173,7 @@ pub(crate) fn compact_graph_store_with(
         }
     }
 
-    let result = compact_steps(store, backup, &export_dir, &fresh, while_locked);
+    let result = compact_steps(store, link, backup, &export_dir, &fresh, while_locked);
     if result.is_err() {
         for path in &temporaries {
             remove_path(path);
@@ -130,6 +184,7 @@ pub(crate) fn compact_graph_store_with(
 
 fn compact_steps(
     store: &Path,
+    link: Option<&Path>,
     backup: &Path,
     export_dir: &Path,
     fresh: &Path,
@@ -161,6 +216,12 @@ fn compact_steps(
                 "{name} still holds {bytes} bytes after a checkpoint; the store is not compacted"
             );
         }
+    }
+    // A session through the link may have stopped uncleanly since the
+    // check before step 1. The lock follows the file, not the path, so no
+    // session writes beside the link from here on.
+    if let Some(link) = link {
+        refuse_sidecars_beside_link(link)?;
     }
     let before = FileState::read(store)?;
     // The backup and the fresh file get the store's permissions.
@@ -395,14 +456,22 @@ pub fn default_backup_path(store: &Path, now: chrono::DateTime<chrono::Utc>) -> 
 
 /// `amplihack memory compact`.
 pub fn run_compact() -> Result<()> {
-    let store = resolve_memory_graph_db_path()?;
-    if fs::symlink_metadata(&store).is_err() {
-        println!("path: {}", store.display());
+    let path = resolve_memory_graph_db_path()?;
+    // A store reached through a symbolic link is compacted where the link
+    // points: the backup and the temporary files go beside the target, and
+    // the link is left as it is. Sessions open the store through the link,
+    // so its sidecar files sit beside the link, and those are checked too.
+    let Some(store) = resolve_store_link(&path)? else {
+        println!("path: {}", path.display());
         println!("store: absent");
         return Ok(());
-    }
+    };
     let backup = default_backup_path(&store, chrono::Utc::now());
-    let report = compact_graph_store(&store, &backup)?;
+    let report = if store == path {
+        compact_graph_store(&store, &backup)?
+    } else {
+        compact_graph_store_through_link(&path, &store, &backup)?
+    };
     for line in report.lines() {
         println!("{line}");
     }

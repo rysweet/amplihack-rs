@@ -147,14 +147,16 @@ amplihack memory status
 
 It prints one `name: value` line per item:
 
-| Line              | Value                                                                                     |
-| ----------------- | ----------------------------------------------------------------------------------------- |
-| `path`            | The store's path                                                                          |
-| `main file bytes` | The size of the main file                                                                 |
-| `<file> bytes`    | The size of each sidecar file that exists: `.wal`, `.wal.checkpoint`, `.shadow` or `.tmp` |
-| `total bytes`     | The main file and the sidecar files together                                              |
-| `records`         | The nodes in all node tables                                                              |
-| `relationships`   | The relationships in all relationship tables                                              |
+| Line                | Value                                                                                     |
+| ------------------- | ----------------------------------------------------------------------------------------- |
+| `path`              | The store's path                                                                          |
+| `main file bytes`   | The size of the main file                                                                 |
+| `<file> bytes`      | The size of each sidecar file that exists: `.wal`, `.wal.checkpoint`, `.shadow` or `.tmp` |
+| `link`              | The symbolic link the store path is, when it is one                                       |
+| `link <file> bytes` | The size of each sidecar file beside the link that exists                                 |
+| `total bytes`       | The main file and the sidecar files, beside it and beside the link, together              |
+| `records`           | The nodes in all node tables                                                              |
+| `relationships`     | The relationships in all relationship tables                                              |
 
 When no store exists at the path, it prints `store: absent`, creates no file
 or folder and exits 0. It opens an existing store read-only and writes
@@ -163,6 +165,17 @@ the store neither stops the command nor is stopped by it. If a session writes
 to the store while the command reads it, the command may print an error and
 exit non-zero, or print counts from part-way through that write. Run it
 again once the session has stopped.
+
+When the store path is a symbolic link to a regular file, the command reads
+that file and prints its path, not the link's. A broken link, or a link to
+anything other than a regular file, stops the command with an error that
+names the path. Nothing is changed.
+
+The engine names sidecar files after the path a session opened, which may be
+the link. A session that opens the store through the link keeps its
+write-ahead log beside the link, not beside the file it points to. The
+command then also prints a `link` line and a `link <file> bytes` line for
+each sidecar file beside the link, and counts them in `total bytes`.
 
 ```text
 path: /home/user/.amplihack/memory_graph.db
@@ -217,6 +230,22 @@ On a failure before step 6, it removes the export and the fresh file, leaves
 the store with its records and exits non-zero. It never removes the backup;
 remove it once the compacted store works. A file left by a stopped run, such
 as `memory_graph.db.compact-new`, stops the next run until it is removed.
+
+When the store path is a symbolic link to a regular file, the command
+compacts that file and prints its path. The backup, the export, the fresh
+file and the rename all go beside the file the link points to, and the link
+is left as it is. A broken link, or a link to anything other than a regular
+file, stops the command with an error that names the path. Nothing is
+changed.
+
+A session that opens the store through the link keeps its sidecar files
+beside the link, because the engine names them after the path a session
+opened. Compacting the file the link points to would not fold those files
+in. If a sidecar file beside the link holds bytes, the command stops before
+it opens the store, and again in step 2, naming each file and its size.
+Open and close a session through the link so it folds the log into the
+store, then run the command again. Removing the files instead discards the
+writes they hold that are not yet in the store.
 
 Compaction keeps every record. A store with little space to give back can
 come out a few kilobytes larger. It prints one `name: value` line per item:
