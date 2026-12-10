@@ -7,9 +7,10 @@
 //!
 //! The mermaid CLI (`@mermaid-js/mermaid-cli`, binary `mmdc`) lets the
 //! `pr-guide` skill render mermaid diagrams to images locally for Azure
-//! DevOps (where mermaid does not render in PR descriptions/comments),
+//! DevOps (where mermaid does not render in PR descriptions/comments).
 //! Without `mmdc`, pr-guide keeps such diagrams as fenced source and sends
-//! no diagram text to any outside site. `mmdc` pulls in puppeteer + a headless Chromium download (hundreds of MB) and requires Node/npm, so
+//! no diagram text to any outside site. `mmdc` pulls in puppeteer + a
+//! headless Chromium download (hundreds of MB) and requires Node/npm, so
 //! it is an *optional / best-effort* component.
 //!
 //! Per the install-completeness invariant in
