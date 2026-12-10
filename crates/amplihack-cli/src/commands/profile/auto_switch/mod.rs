@@ -22,6 +22,8 @@ pub(super) mod cli;
 #[cfg(unix)]
 pub(super) mod config;
 #[cfg(unix)]
+mod exclude;
+#[cfg(unix)]
 pub(super) mod fsx;
 #[cfg(unix)]
 mod home_line;
@@ -63,6 +65,8 @@ mod tests_capacity_line;
 mod tests_config;
 #[cfg(test)]
 mod tests_contract;
+#[cfg(all(test, unix))]
+mod tests_exclude;
 #[cfg(all(test, unix))]
 mod tests_exhausted_reset;
 #[cfg(all(test, unix))]

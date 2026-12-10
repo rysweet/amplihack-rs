@@ -139,7 +139,9 @@ amplihack profile rotate start --session-at 75 --interval 300
 ```
 
 To change settings of a running rotator, run `stop` then `start` again. To
-keep a profile out of rotation: `amplihack profile auto-switch exclude <name>`.
+keep a profile out of rotation: `amplihack profile auto-switch exclude --add <name>`.
+A bare `amplihack profile auto-switch exclude` only prints the list;
+`--remove <name>` takes one name out and `--clear` empties it.
 
 ## API-key profiles
 
@@ -408,8 +410,8 @@ What to tell the user:
 | `API key profile <name> failed its login check (<reason>); not moving onto it` | No key is where plain `claude` will read it after the move. Report it to the user. On a host that bills only plan logins, unmark the profile with `amplihack profile overflow remove <name>`. Otherwise the user can put the key in `primaryApiKey` (`~/.claude.json`) or `env.ANTHROPIC_API_KEY` or `apiKeyHelper` (`~/.claude/settings.json`), but it then applies to plan logins too; never ask for the key value itself. |
 | `more than one API-key profile could be live in ~/.claude; no swap` | `~/.claude` holds a login without OAuth and the ledger does not say which API-key profile it belongs to. They all share one key, so the user needs only one: suggest `amplihack profile remove <extra> --yes` for the others, after asking. |
 
-To stop using it: `amplihack profile auto-switch exclude <names, including
-the API-key profile>`; to stop billing at once, disable the key in the
+To stop using it: `amplihack profile auto-switch exclude --add <the
+API-key profile>`; to stop billing at once, disable the key in the
 Claude Console. Full guide: "Use an API key as the last resort" in
 `docs/howto/claude-profile-rotation.md`.
 

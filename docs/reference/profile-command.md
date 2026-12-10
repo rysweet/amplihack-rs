@@ -38,7 +38,7 @@ amplihack profile auto-switch on [--threshold <1-100>] [--exclude <name,...>]
 amplihack profile auto-switch off [--exclude <name,...>]
 amplihack profile auto-switch status
 amplihack profile auto-switch threshold <1-100>
-amplihack profile auto-switch exclude [<name>...]
+amplihack profile auto-switch exclude [<name>... | --clear | --add <name,...> | --remove <name,...>]
 amplihack profile auto-switch install
 amplihack profile auto-switch repair
 amplihack profile overflow add|remove|clear <name>
@@ -5043,7 +5043,7 @@ so a login moved while the switch was on stays protected after `off`.
 | `auto-switch off [--exclude a,b]` | Writes `enabled=off`. The threshold and exclusions are kept; `--exclude` replaces the exclusions, and is needed only when `.auto-switch` does not parse or others can write it ([Unreadable exclude list](#unreadable-exclude-list)). Logins in running sessions are not moved; they return when each session ends. Like `auto-switch on`, appends a [`change:` line](#rotate-change-log) to the rotate log when `enabled` changes. |
 | `auto-switch status` | **Read-only.** Takes no lock, runs no recovery and changes nothing on disk. Prints the effective setting and where it comes from (`env`, `file`, `default` or `corrupt`), the threshold, the exclusions, whether in-session swaps are available, one row per profile (latest readings and their age, whether its last probe failed, where its login is, wrapper state), the hosted directories, an invariant line, and then any [notes](#status-notes). Prints profile names, percentages and times only. |
 | `auto-switch threshold N` | Sets the threshold, `1` to `100`. Keeps `enabled` and `exclude`. |
-| `auto-switch exclude [names…]` | Replaces the exclusion list. With no names, clears it. Each name must pass the [name rules](#name-rules); it does not have to exist (`status` lists names that do not). Keeps `enabled`, `threshold` and `overflow`. |
+| `auto-switch exclude [names…]` | With no arguments, prints the local exclusion list (`auto-switch exclusions: <names>` or `none`) and, when a [shared exclude file](#shared-exclude-file) is named, a `shared exclude file:` line. It takes no lock and changes nothing. It exits non-zero when `<root>/.auto-switch` is unreadable or unsafe, since every profile then counts as excluded. `--clear` empties the list. `--add <name,...>` appends each name not yet in it, in the order given. `--remove <name,...>` drops exactly those names and keeps every other entry, including names of profiles that do not exist; a name not in the list prints a `note:` and is not an error. Names given without a flag replace the whole list. `--add` and `--remove` take comma-separated names and can be repeated. Only one form is allowed per call; combining them is a usage error (exit 2). Names that are all empty, such as `exclude ""`, are refused: use `--clear`. Each name must pass the [name rules](#name-rules) before anything is written; it does not have to exist (`status` lists names that do not). A change prints `before: <names>`, `after: <names>`, then `changed: <root>/.auto-switch`, or `unchanged: <root>/.auto-switch` when the list is the same and nothing is written, then `shared exclude file: <names> (not changed)` when a shared file is named. Keeps `enabled`, `threshold`, `overflow`, `kind` and `exclude_file`. The shared exclude file is never written. |
 | `auto-switch install` | Adds the [status-line wrapper](#status-line-wrapper) to every profile that does not have it. Leaves a stale wrapper alone and reports it. Prints the root it acts on. |
 | `auto-switch repair` | If `<root>/.auto-switch.d/` exists, takes the global lock and runs [recovery](#session-end-and-recovery). Then does everything `install` does, and also rewrites stale wrappers (old or moved binary path, wrapped twice, edited by hand) to the canonical one. Prints the install lines, then one `recovery:` line per thing recovery did, or `recovery: nothing to do`. This is the only command whose purpose is recovery. |
 
@@ -11604,7 +11604,7 @@ if a later step refuses. When no recovery ran, a refusal changes nothing.
    | `directory refused` | `its directory is a symlink, not owned by you, or open to group or other users` |
    | `no login`, file missing | The whole message is ``profile <name> has no stored login; run `amplihack profile login <name>` first``. |
    | `no login`, file present | `a login file is not a private regular file with one link` |
-   | `excluded` | ``it is in the auto-switch exclude list; set the list without it with `amplihack profile auto-switch exclude` first`` |
+   | `excluded` | ``it is in the auto-switch exclude list; remove it with `amplihack profile auto-switch exclude --remove <name>`, or from the shared exclude file when it is listed there, first`` |
    | `session running` | `a running process has CLAUDE_CONFIG_DIR set to it; end that session first` |
    | `session running`, `/proc` cannot be scanned | `running sessions cannot be seen here, so its login may be in use`. Every profile but the live one is refused, as every profile is skipped by the rotator. This is every system but Linux, macOS included: there `switch` to any profile but the live one is refused and changes nothing, the default included. |
    | `leased` | `auto-switch has lent its login to another profile's session` |
@@ -14919,9 +14919,9 @@ are two ways to hold a step on it:
 - turn auto-switch off (`amplihack profile auto-switch off`), which removes
   the `login capacity` exit along with the auto-switch reruns; or
 - put the other profiles in the auto-switch `exclude` list
-  (`amplihack profile auto-switch exclude <name>…`, which replaces the list,
-  so name every profile to exclude in one call), which keeps them from being
-  chosen while leaving auto-switch on for the rest.
+  (`amplihack profile auto-switch exclude --add <name>,…`, which keeps the
+  names already in it), which keeps them from being chosen while leaving
+  auto-switch on for the rest.
 
 An explicit `$CLAUDE_CONFIG_DIR`, with no inherited profile, is never moved
 by this check at all: such a step is the login the user chose.

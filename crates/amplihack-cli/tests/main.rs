@@ -432,6 +432,8 @@ mod issue_3301_model_weeks;
 mod issue_3391_recipe_profile;
 #[path = "issue_3564_minor_issues_followups.rs"]
 mod issue_3564_minor_issues_followups;
+#[path = "issue_3696_exclude.rs"]
+mod issue_3696_exclude;
 #[path = "issue_3700_release_changelog.rs"]
 mod issue_3700_release_changelog;
 #[path = "issue_3700_release_check_staged.rs"]

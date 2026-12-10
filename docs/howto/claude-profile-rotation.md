@@ -339,7 +339,7 @@ then refuses. Without a pending recovery, a refusal changes nothing.
 | ``profile spare has no stored login; run `amplihack profile login spare` first`` | The profile has no `.credentials.json` of its own. Log it in, then switch. Not checked when `spare` is already live. |
 | `profile spare is not a rotate candidate (session running): ...` | A running session uses `spare` (`CLAUDE_CONFIG_DIR` set to its directory). Moving its login would log that session out. End it, then switch. The default for new launches stays as it was. A process the rotator cannot read blocks only a profile its arguments name or that holds Claude Code's `sessions/<pid>.json` for it, and only when it is a Claude or amplihack executable; the rotate log names it with an `unreadable process` line. One tied to no profile (`profile cannot be told`) blocks none, so the login it uses is not protected; see [Leases](../reference/profile-command.md#leases). If the message says running sessions cannot be seen, `/proc` cannot be scanned here (every system but Linux, including macOS), so no login can be moved; the rotator cannot swap there either. `switch` there refuses every profile but the live one, changes nothing and exits 1. |
 | `profile spare is not a rotate candidate (leased): ...`, `(hosting)`, `(parked)` | Auto-switch has lent `spare`'s login to another session, or `spare`'s directory holds another account's login. Wait for that session to end; auto-switch then returns the logins. |
-| `profile spare is not a rotate candidate (excluded): ...` | `spare` is in the auto-switch exclude list, which keeps it out of rotation; a switch is a rotation done by hand. Set the list without it with `amplihack profile auto-switch exclude`, then switch. |
+| `profile spare is not a rotate candidate (excluded): ...` | `spare` is in the auto-switch exclude list, which keeps it out of rotation; a switch is a rotation done by hand. Remove it with `amplihack profile auto-switch exclude --remove spare`, then switch. If `spare` is listed in the shared exclude file, remove it there instead; this command never changes that file. |
 | `profile spare is not a rotate candidate (no account): ...` | The login has no usable trusted account evidence. Resolve the identity-read failure; editing `oauthAccount` cannot authorize the switch. |
 | `profile spare is not a rotate candidate (needs sign-in): ...` | `spare`'s login cannot be renewed: the token server rejected its refresh, or its access token expired and it has no refresh token, or it has no access token. Log it in again with `amplihack profile login spare`. The rotator does not count it as unknown, and it does not hold a move onto overflow. |
 | `profile spare is not a rotate candidate (directory refused): ...` | The `spare` directory is a symlink, not yours, or open to group or other users. Run `chmod 700` on it, or recreate it if it is not yours. While it is refused, the rotator does not move onto overflow profiles; see [When a plan login cannot be measured](#when-a-plan-login-cannot-be-measured). |
@@ -1345,7 +1345,7 @@ A profile is skipped as a target when:
 - it has no `.credentials.json` of its own that can be moved (a regular file
   owned by you with one link);
 - it is in the auto-switch exclusion list
-  (`amplihack profile auto-switch exclude <name>`);
+  (`amplihack profile auto-switch exclude --add <name>`);
 - a Claude session is running with that profile's directory as its
   `CLAUDE_CONFIG_DIR`, because moving its login would break that session;
 - auto-switch has its login on loan to, or parked away from, another
@@ -1354,7 +1354,7 @@ A profile is skipped as a target when:
 To keep a profile out of rotation for good, exclude it:
 
 ```bash
-amplihack profile auto-switch exclude review
+amplihack profile auto-switch exclude --add review
 ```
 
 A profile marked as overflow is taken over only by the rules in
@@ -2423,7 +2423,7 @@ amplihack profile switch --none
 
 An excluded profile is never used, even when it is marked as overflow.
 `add` warns when the profile is in the exclude list; remove it from the list
-with `amplihack profile auto-switch exclude <the other names>`.
+with `amplihack profile auto-switch exclude --remove <name>`.
 
 ### Choose how long to wait for a reset
 

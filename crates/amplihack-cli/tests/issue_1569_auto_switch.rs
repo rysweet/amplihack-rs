@@ -654,8 +654,13 @@ fn threshold_and_exclude_rewrite_only_their_key_and_are_byte_stable() {
         first,
         "rewrites must be byte-stable"
     );
-    // No names clears the list.
+    // `--clear` clears the list (issue #3696: a bare call only lists it).
     f.ok(&["profile", "auto-switch", "exclude"]);
+    assert_eq!(
+        text(&fs::read(&file).unwrap()),
+        "enabled=on\nthreshold=75\nexclude=Y,Z\n"
+    );
+    f.ok(&["profile", "auto-switch", "exclude", "--clear"]);
     assert_eq!(
         fs::read_to_string(&file).unwrap(),
         "enabled=on\nthreshold=75\nexclude=\n"
