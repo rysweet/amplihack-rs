@@ -217,6 +217,7 @@ pub(super) fn valid(records: &BTreeMap<String, SignInEndAlert>) -> bool {
 /// which the cycle saves under its lock. Records of profiles no longer in
 /// the store are dropped. A record for another end time is replaced, since
 /// that is another sign-in. These ALERTs end nothing: the cycle goes on.
+/// No more than [`MAX_BLOCKS`] records are kept.
 pub(super) fn alerts(
     ctx: &Ctx,
     out: &mut Sink,
@@ -236,6 +237,12 @@ pub(super) fn alerts(
             margin: false,
         };
         let old = l.sign_in_end_alerts.get(name).copied();
+        // A ledger holds at most MAX_BLOCKS records and refuses to load with
+        // more. An ALERT that cannot be recorded would be written again at
+        // each cycle, so a login with no record is passed over when it is full.
+        if old.is_none() && l.sign_in_end_alerts.len() >= MAX_BLOCKS {
+            continue;
+        }
         let mut a = old.filter(|a| a.end == end).unwrap_or(fresh);
         let when = utc(Some(end));
         if !a.days && within_days(s, end, t) {

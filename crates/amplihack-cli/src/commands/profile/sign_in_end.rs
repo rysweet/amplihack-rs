@@ -182,7 +182,7 @@ impl<'a> Reader<'a> {
     /// there is no login file (nothing runs then) or, in
     /// [`Claude::CacheOnly`], when nothing matches; `None` when `claude`
     /// must run.
-    pub(crate) fn cached(&self, name: &ProfileName, place: Place) -> Option<Option<i64>> {
+    fn cached(&self, name: &ProfileName, place: Place) -> Option<Option<i64>> {
         let Some(marker) = Marker::of(&login_file(self.store, self.home, name, place)) else {
             return Some(None);
         };
@@ -194,8 +194,8 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Keeps a result [`read_one`] took, to be saved.
-    pub(crate) fn keep(&mut self, name: &ProfileName, marker: Option<Marker>, end: Option<i64>) {
+    /// Keeps a result `claude` gave, to be saved.
+    fn keep(&mut self, name: &ProfileName, marker: Option<Marker>, end: Option<i64>) {
         if let Some(marker) = marker {
             self.changed
                 .insert(name.as_str().to_string(), Entry { marker, end });
@@ -253,18 +253,6 @@ impl<'a> Reader<'a> {
             let _ = write_private_atomic(dir, CACHE_FILE, &bytes);
         }
     }
-}
-
-/// One read of `name`'s end time by `claude`, with the marker taken before
-/// it: what [`Reader::keep`] keeps. Nothing runs without a login file.
-pub(crate) fn read_one(
-    claude: &Claude,
-    store: &ProfileStore,
-    home: &Path,
-    name: &ProfileName,
-    place: Place,
-) -> (Option<Marker>, Option<i64>) {
-    read_with(claude, store, home, name, place, timeout())
 }
 
 fn read_with(

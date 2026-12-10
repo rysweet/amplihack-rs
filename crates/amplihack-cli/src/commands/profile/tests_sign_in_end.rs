@@ -257,7 +257,18 @@ fn usage_rows(f: &Fixture, s: &StandIn) -> Vec<super::usage_cmd::Row> {
     let mut key = row("key", ok());
     key.api_key = true;
     let mut rows = vec![row("alpha", ok()), row("beta", ok()), gamma, delta, key];
-    read_sign_in_ends(&f.store, Some(&f.home), &mut rows, 4, &s.claude());
+    // A rotator cycle reads the end times with `claude` and keeps them.
+    let mut cycle = Reader::new(&f.store, &f.home, s.claude(), timeout());
+    for (name, place) in [("alpha", Place::Parked), ("beta", Place::Parked)] {
+        cycle.end(&n(name), place);
+    }
+    cycle.end(&n("gamma"), Place::Live);
+    cycle.save();
+    let runs = s.count("alpha") + s.count("beta") + s.count("live");
+    // `profile usage` reads only what was kept and starts no `claude`.
+    read_sign_in_ends(&f.store, Some(&f.home), &mut rows);
+    let after = s.count("alpha") + s.count("beta") + s.count("live");
+    assert_eq!(after, runs, "profile usage starts no claude");
     rows
 }
 

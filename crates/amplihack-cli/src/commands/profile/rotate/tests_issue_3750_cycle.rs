@@ -226,7 +226,11 @@ fn rotate_status_shows_each_end_time_and_no_token_is_kept() {
     let end = at(2 * DAY);
     s.answer("spare", &end);
     cycle(&mut ctx);
-    let lines = super::sign_in_end::status_lines(&e.store, Some(&e.home), Some("work"), s.claude());
+    // `profile rotate status` reads only what the cycle kept.
+    let status = || {
+        super::sign_in_end::status_lines(&e.store, Some(&e.home), Some("work"), Claude::CacheOnly)
+    };
+    let lines = status();
     assert_eq!(
         lines,
         [
@@ -235,10 +239,14 @@ fn rotate_status_shows_each_end_time_and_no_token_is_kept() {
         ]
     );
     assert_eq!(s.count("spare"), 1, "status read the cache");
-    s.fail("spare");
+    // A changed login file is unknown to status until a cycle reads it.
     login(&e.slot("spare"));
-    let lines = super::sign_in_end::status_lines(&e.store, Some(&e.home), Some("work"), s.claude());
+    let lines = status();
     assert_eq!(lines[0], "sign-in ends: spare unknown");
+    assert_eq!(s.count("spare"), 1, "status starts no claude");
+    s.fail("spare");
+    cycle(&mut ctx);
+    assert_eq!(status()[0], "sign-in ends: spare unknown");
     let ledger = std::fs::read_to_string(&e.rs.ledger).unwrap();
     let cache = std::fs::read_to_string(cache_path(&e.root)).unwrap();
     for text in [log_of(&e), ledger, cache, lines.join("\n")] {
@@ -319,5 +327,35 @@ fn an_invalid_value_fails_naming_its_flag_or_variable() {
     assert!(
         err.contains("AMPLIHACK_ROTATE_SIGN_IN_END_ALERT_DAYS"),
         "{err}"
+    );
+}
+
+#[test]
+fn a_full_alert_record_passes_over_a_new_login_and_the_ledger_still_loads() {
+    let (e, s, mut ctx) = setup();
+    s.answer("spare", &at(2 * DAY));
+    cycle(&mut ctx);
+    let mut l = e.rs.load_ledger().unwrap().unwrap();
+    l.sign_in_end_alerts.clear();
+    let rec = super::sign_in_end::SignInEndAlert {
+        end: now() + DAY,
+        days: true,
+        margin: false,
+    };
+    for i in 0..super::ledger::MAX_BLOCKS {
+        let name = format!("p{i:03}");
+        std::fs::create_dir(e.root.join(&name)).unwrap();
+        l.sign_in_end_alerts.insert(name, rec);
+    }
+    e.rs.save_ledger(&l).unwrap();
+    let before = sign_in_alerts(&e, "spare").len();
+    cycle(&mut ctx);
+    let l = e.rs.load_ledger().unwrap().unwrap();
+    assert_eq!(l.sign_in_end_alerts.len(), super::ledger::MAX_BLOCKS);
+    assert!(!l.sign_in_end_alerts.contains_key("spare"));
+    assert_eq!(
+        sign_in_alerts(&e, "spare").len(),
+        before,
+        "nothing unrecorded"
     );
 }
