@@ -60,6 +60,10 @@ pub struct Ctx {
     /// Usage reads carried across watch cycles.
     pub(in crate::commands::profile::rotate) in_flight:
         Option<std::sync::Mutex<super::super::measure::Reads>>,
+    /// Issue #2378: the one refresh of an expired login before its identity
+    /// is read (`live_refresh::refresh_direct`); tests set a stand-in.
+    pub(in crate::commands::profile::rotate) refresh:
+        super::super::prelude::live_refresh::RefreshFn,
     /// Bounded login identity reader, injected by tests.
     pub(in crate::commands::profile::rotate) identity: ReadFn,
     pub(in crate::commands::profile::rotate) identity_budget: super::super::login_identity::Budget,
@@ -132,6 +136,7 @@ impl Ctx {
             key_check: key_check::reachable,
             home_key: None,
             in_flight: None,
+            refresh: super::super::prelude::live_refresh::DEFAULT_REFRESH,
             identity: DEFAULT_READ,
             identity_budget: super::super::login_identity::Budget::new(),
             token_reports: super::super::token_reports::Reports::default(),

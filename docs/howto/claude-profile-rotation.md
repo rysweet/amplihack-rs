@@ -351,6 +351,7 @@ then refuses. Without a pending recovery, a refusal changes nothing but
 | `profile spare is not a rotate candidate (leased): ...`, `(hosting)`, `(parked)` | Auto-switch has lent `spare`'s login to another session, or `spare`'s directory holds another account's login. Wait for that session to end; auto-switch then returns the logins. |
 | `profile spare is not a rotate candidate (excluded): ...` | `spare` is in the auto-switch exclude list, which keeps it out of rotation; a switch is a rotation done by hand. Set the list without it with `amplihack profile auto-switch exclude`, then switch. |
 | `profile spare is not a rotate candidate (no account): ...` | The login has no usable trusted account evidence. Resolve the identity-read failure; editing `oauthAccount` cannot authorize the switch. |
+| `profile spare is not a rotate candidate (needs sign-in): ...` | `spare`'s login cannot be renewed: the token server rejected its refresh, or its access token expired and it has no refresh token, or it has no access token. Log it in again with `amplihack profile login spare`. The rotator does not count it as unknown, and it does not hold a move onto overflow. |
 | `profile spare is not a rotate candidate (directory refused): ...` | The `spare` directory is a symlink, not yours, or open to group or other users. Run `chmod 700` on it, or recreate it if it is not yours. While it is refused, the rotator does not move onto overflow profiles; see [When a plan login cannot be measured](#when-a-plan-login-cannot-be-measured). |
 | `profile spare is not a rotate candidate (no login): ...` | `spare`'s `.credentials.json` is a symlink, not yours, readable by others or hard-linked. See [Swap refused](#swap-refused). |
 | Any reason in the [Swap refused](#swap-refused) table | As described there. |
@@ -2216,7 +2217,8 @@ Both end with the counts of what it found:
 
 The counts appear in this order, and a count of zero is left out: unknown
 (with the cause, one entry per cause), not read (a login the cycle skipped before
-probing it, with the reason of its `skip:` line), failed, blocked until the earliest
+probing it, with the reason of its `skip:` line), needs sign-in (a login that
+cannot be renewed; see [Logins that need sign-in](#logins-that-need-sign-in)), failed, blocked until the earliest
 reset, exhausted and above the week ceiling. When there is nothing to count, it reads
 `candidates: none`. The line never names a login.
 
@@ -2506,6 +2508,32 @@ Linux no credentials file) is not in this group. Its login is known to be
 absent, so it shows as `<name>:failed` but does not hold the move onto
 credits; see
 [Logins with no token](../reference/profile-command.md#logins-with-no-token).
+
+#### Logins that need sign-in
+
+Before it reads a stored login's identity, a cycle checks the login's
+`expiresAt` against the current UTC time, both in epoch milliseconds. When
+the access token is at or past its expiry, the cycle refreshes it once, in
+the same way as a usage read: under the login's `.oauth_refresh.lock` and
+within the cycle's identity budget. It then reads the identity once. A
+`--dry-run` cycle refreshes nothing.
+
+A login that cannot be renewed is skipped as `needs sign-in`. That is a
+login whose refresh the token server rejects (this includes a login past its
+time limit), one with an expired access token and no refresh token, or one
+with no access token. The cycle writes one alert for it, which names the
+check that failed and the `expiresAt` its record shows:
+
+```
+2026-12-10T08:00:05Z ALERT: profile personal needs sign-in: identity read: refresh rejected; expiresAt 2026-12-10T07:12:40Z
+2026-12-10T08:00:05Z skip: personal (needs sign-in)
+```
+
+The alert shows no token. A login with no access token keeps the single
+alert it gets when its token goes missing. A login that needs sign-in is
+counted as `needs sign-in` on the no-capacity line, not as unknown, and it
+does not hold the move onto credits. Log it in again with
+`amplihack profile login <name>`.
 
 A plan profile whose directory fails the ownership and mode check (it is a
 symlink, is not yours, or is open to group or other users) is skipped

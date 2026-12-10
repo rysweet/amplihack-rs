@@ -105,6 +105,8 @@ fn counts(seen: &Seen) -> (String, bool) {
     // `skip:` line gives. Any of these makes the stronger wording untrue.
     let mut not_read: BTreeMap<&'static str, usize> = BTreeMap::new();
     let (mut failed, mut blocked, mut exhausted, mut above, mut not_tried) = (0, 0, 0, 0, 0);
+    // Issue #2378: logins only a fresh sign-in can renew, apart from unknown.
+    let mut sign_in = 0;
     let mut earliest: Option<i64> = None;
     let mut other = 0;
     for (name, st) in &seen.logins {
@@ -123,6 +125,7 @@ fn counts(seen: &Seen) -> (String, bool) {
                 *unknown.entry(ProbeLabel::IdentityUnavailable).or_insert(0) += 1;
             }
             (Basis::NotRead(reason), _) => *not_read.entry(reason).or_insert(0) += 1,
+            (Basis::NeedsSignIn, _) => sign_in += 1,
             (Basis::Failed, _) | (_, Err(Unfit::NoReading)) => failed += 1,
             (_, Err(Unfit::Full | Unfit::SpendLimit | Unfit::Blocked { .. })) => exhausted += 1,
             (_, Err(Unfit::AboveCeiling)) => above += 1,
@@ -141,6 +144,7 @@ fn counts(seen: &Seen) -> (String, bool) {
             parts.push(format!("{n} {text}"));
         }
     };
+    push(sign_in, "needs sign-in".to_string());
     push(failed, "failed".to_string());
     let when = earliest.map_or_else(|| NO_TIME.to_string(), utc_minute);
     push(blocked, format!("blocked until {when}"));
@@ -296,7 +300,7 @@ pub fn annotate(seen: &Seen, name: &ProfileName, shown: &mut Shown) {
         Basis::Unknown(label) => shown.label = Some(label.as_str()),
         // A login the cycle did not read is not on the `cycle` line at all:
         // its `skip:` line says why, and the no-target counts carry it.
-        Basis::Failed | Basis::NotRead(_) | Basis::IdentityUnavailable => {}
+        Basis::Failed | Basis::NotRead(_) | Basis::IdentityUnavailable | Basis::NeedsSignIn => {}
         Basis::Probe => {
             if let Some((until, kind)) = st.block {
                 shown.note = Some(format!("blocked until {} ({kind})", utc_minute(until)));

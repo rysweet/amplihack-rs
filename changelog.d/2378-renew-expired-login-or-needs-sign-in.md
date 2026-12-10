@@ -1,0 +1,25 @@
+### Renew an expired login before its identity read, and report a login that cannot be renewed as needing sign-in
+
+#### Fixed
+
+- In a rotate cycle, a stored login whose access token is at or past its
+  `expiresAt` is refreshed once before its identity is read. The refresh is
+  the one the usage read uses, under the login's `.oauth_refresh.lock` and
+  within the same identity budget, and the identity is then read once. A
+  later snapshot in the same cycle sends no second refresh. A `--dry-run`
+  cycle refreshes nothing, and a local-only login is not refreshed.
+- A login whose refresh the token server rejects, which includes a login
+  past its time limit, a login with an expired access token and no refresh
+  token, and a login with no access token are skipped as `needs sign-in`.
+  They are not counted as unknown and do not hold a move onto overflow. The
+  candidates part of the no-target and no-capacity lines gives their number
+  as `N needs sign-in`, apart from the unknown, failed and not read counts.
+- Each such login gets one alert per cycle, which gives the profile, the
+  check that failed with its reason and the `expiresAt` the login's own
+  record shows, in UTC, or `none recorded`. No token and no server answer
+  is printed. A login with no access token keeps its single alert when the
+  token goes missing.
+- A refresh of an expired access token with no refresh token on file ends
+  as `no refresh token`, and no request is sent. Every expiry check
+  compares epoch milliseconds, which are UTC, on both sides
+  ([#2378](https://github.com/rysweet/amplihack-rs/issues/2378)).

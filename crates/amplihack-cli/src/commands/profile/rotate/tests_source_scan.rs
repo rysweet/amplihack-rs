@@ -585,7 +585,9 @@ fn identity_reads_ask_the_profile_endpoint_and_never_refresh() {
     }
     let direct =
         fs::read_to_string(rotate_dir().parent().unwrap().join("usage_direct.rs")).unwrap();
-    let account = body_of(&direct, "account");
+    // Issue #2378: `account` sends its one GET through `account_with`.
+    assert!(body_of(&direct, "account").contains("account_with("));
+    let account = body_of(&direct, "account_with");
     assert!(
         account.contains("profile_url()"),
         "account reads /api/oauth/profile"
@@ -677,6 +679,10 @@ fn live_refresh_only_refreshes_an_expired_login() {
     let wrapper = body_of(&direct, "refresh_expired");
     assert!(wrapper.contains("refresh_expired_with("));
     let body = body_of(&direct, "refresh_expired_with");
-    assert!(body.contains("at <= req.now_ms"), "only an expired token");
+    assert!(
+        body.contains("expired_at(creds.expires_at_ms, req.now_ms)"),
+        "only an expired token"
+    );
+    assert!(body_of(&direct, "expired_at").contains("at <= now_ms"));
     assert!(!body.contains("get_usage") && !body.contains("profile_url"));
 }

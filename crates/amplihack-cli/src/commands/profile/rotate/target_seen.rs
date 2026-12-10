@@ -175,6 +175,9 @@ pub enum Basis {
     /// a host, or a parked login. Its room is not known, so the cycle cannot
     /// say that no login has room.
     NotRead(&'static str),
+    /// Issue #2378: the login cannot be renewed and needs a fresh sign-in
+    /// (`Skip::NeedsSignIn`). Its room is not counted as unknown.
+    NeedsSignIn,
 }
 
 /// One plan login's standing in the cycle.
@@ -356,6 +359,14 @@ pub fn build(
         };
         logins.entry(name).or_insert(Standing {
             basis,
+            fit: Err(Unfit::NoReading),
+            block: None,
+        });
+    }
+    // Issue #2378: plan logins that need a fresh sign-in, counted apart.
+    for name in snap.needs_sign_in_plan() {
+        logins.entry(name).or_insert(Standing {
+            basis: Basis::NeedsSignIn,
             fit: Err(Unfit::NoReading),
             block: None,
         });
