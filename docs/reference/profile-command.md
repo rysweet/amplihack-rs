@@ -7057,8 +7057,10 @@ One rule chooses the target of every usage swap: `threshold`, `projected`,
 `rotate`, `rotate watch` and `--dry-run` all go through it, so on the same
 readings a dry run reports the swap a real cycle makes. A `watch` cycle
 reads the candidates one at a time (see [Rotate wake](#rotate-wake)). When
-a swap is due it reads every plan login before it chooses, so it takes the
-target a dry run would. When no swap is due it can stop at the first
+a swap is due it reads every plan login left before it chooses, so on a
+full read it takes the target a dry run would. It still stops early after
+HTTP 429, at the cycle's deadline or on a stop request, and it does not read
+a login whose kept reading shows it spent until a stated reset. When no swap is due it can stop at the first
 candidate with room, and for logins the rotator has not yet read it can
 then take a target that a dry run, which reads every login, ranks below
 another. An `overflow-in` move is chosen
