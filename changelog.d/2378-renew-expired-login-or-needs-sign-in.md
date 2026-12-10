@@ -9,8 +9,11 @@
   refresh that succeeds is not charged to the identity budget, and one that
   fails is charged at most one identity read's time limit, so a slow or
   failing token server cannot leave the unexpired logins unread. A later
-  snapshot in the same cycle sends no second refresh. A `--dry-run` cycle
-  refreshes nothing, and a local-only login is not refreshed.
+  snapshot in the same cycle sends no second refresh. `profile switch`
+  takes the same locked prelude, so it renews an expired candidate login
+  the same way, and alerts on one that needs sign-in, before it decides
+  whether to move. A `--dry-run` cycle refreshes nothing, and a local-only
+  login is not refreshed.
 - A login whose refresh the token server rejects, which includes a login
   past its time limit, a login with an expired access token and no refresh
   token, and a login with no access token are skipped as `needs sign-in`.

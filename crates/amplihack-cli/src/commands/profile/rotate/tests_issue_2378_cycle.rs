@@ -15,6 +15,7 @@ use crate::commands::profile::rotate::decide::target_seen::{Basis, Extra, build}
 use crate::commands::profile::rotate::identify::{Account, Skip};
 use crate::commands::profile::rotate::measure::ProbeLabel;
 use crate::commands::profile::rotate::observe::{Measurement, Snap, decide_measured, snapshot};
+use crate::commands::profile::rotate::switch::{Switched, switch_in};
 use crate::commands::profile::rotate::tests::tests_fixture_identity;
 use crate::commands::profile::rotate::tests_issue_1870::rd;
 use crate::commands::profile::rotate::tests_revalidate_cause::{ctx_with, log_of, probes_for};
@@ -342,6 +343,43 @@ fn the_summary_counts_needs_sign_in_apart_from_unknown() {
     assert!(t.not_read.is_empty());
     assert!(!snap.unmeasured_plan().contains(&n("spare")));
     assert!(snap.unmeasured_plan().contains(&n("odd")));
+}
+
+/// `profile switch` takes the same locked prelude as a rotate cycle, with a
+/// context that is not read-only, so an expired candidate login is renewed
+/// there too: once, under its lock, before its identity is read.
+#[test]
+fn a_manual_switch_renews_an_expired_candidate_login_the_same_way() {
+    let (e, ctx) = setup(200, true);
+    let dir = e.root.join("spare");
+    let _ = switch_in(ctx, &n("spare"));
+    assert_eq!(
+        posts(),
+        [(dir.clone(), true)],
+        "one refresh, under the lock"
+    );
+    assert!(
+        reads_of(&dir) >= 1,
+        "the identity is read after the refresh"
+    );
+    assert!(!dir.join(".oauth_refresh.lock").exists());
+}
+
+/// A switch whose candidate's refresh the server rejects sends that one
+/// refresh, alerts on the login and does not move onto it.
+#[test]
+fn a_manual_switch_onto_a_login_that_needs_sign_in_does_not_move() {
+    let (e, ctx) = setup(400, true);
+    let before = std::fs::read(e.slot("spare")).unwrap();
+    let result = switch_in(ctx, &n("spare"));
+    assert!(
+        !matches!(result, Ok(Ok(Switched::Moved { .. }))),
+        "{result:?}"
+    );
+    assert_eq!(posts().len(), 1, "one refresh in the switch");
+    assert_eq!(reads_of(&e.root.join("spare")), 0);
+    assert_eq!(std::fs::read(e.slot("spare")).unwrap(), before);
+    assert_no_token_text(&e);
 }
 
 #[path = "tests_issue_2378_budget.rs"]

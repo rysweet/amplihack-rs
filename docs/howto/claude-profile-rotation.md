@@ -2598,6 +2598,12 @@ failed. It is left off the `cycle` line, as other skipped logins are, and it
 does not hold the move onto credits. Log it in again with
 `amplihack profile login <name>`.
 
+`amplihack profile switch` reads its candidates through the same locked
+prelude as a rotate cycle, so a manual switch renews an expired candidate
+login in the same way, once and under its lock, and alerts on one that
+needs sign-in. A switch onto a login whose renewal succeeds proceeds with
+the renewed login; a switch onto one that needs sign-in does not move.
+
 ### Rank overflow profiles
 
 Each overflow mark has a tier from 1 to 9 (default 1). Lower tiers are tried
