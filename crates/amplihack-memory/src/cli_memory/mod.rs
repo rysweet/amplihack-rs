@@ -35,7 +35,9 @@ pub use code_graph::{
     default_code_graph_db_path_for_project, import_scip_file,
     resolve_code_graph_db_path_for_project, run_index_code, summarize_code_graph,
 };
-pub use compact::{CompactReport, compact_graph_store, run_compact};
+pub use compact::{
+    CompactReport, compact_graph_store, compact_graph_store_through_link, run_compact,
+};
 pub use indexing_job::{
     background_index_job_active, background_index_job_path, record_background_index_pid,
 };

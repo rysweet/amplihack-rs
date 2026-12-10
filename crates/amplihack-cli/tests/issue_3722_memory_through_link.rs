@@ -2,7 +2,10 @@
 //! on a store reached through a symbolic link. The link is resolved once; the
 //! backup and the temporary files go beside the file it points to, and the
 //! link is left as it is. A broken link, or a link to a folder, is refused and
-//! nothing changes. Each test runs the binary with `HOME` in its own temporary
+//! nothing changes. The engine names its sidecar files after the path a
+//! session opened, so a session through the link keeps its write-ahead log
+//! beside the link: status counts it, and compact refuses while it holds
+//! bytes. Each test runs the binary with `HOME` in its own temporary
 //! folder and asserts numbers, paths and file-system state, not wording.
 #![cfg(unix)]
 
@@ -211,4 +214,72 @@ fn a_link_to_a_folder_is_refused_and_nothing_changes() {
     let link = link_store(home.path(), &folder);
 
     assert_refused_without_change(home.path(), elsewhere.path(), &link);
+}
+
+/// A write-ahead log beside the link, as a session that opened the store
+/// through the link and stopped uncleanly leaves it.
+#[test]
+fn a_log_beside_the_link_is_counted_by_status_and_stops_compact() {
+    let home = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let target = elsewhere.path().join("memory_graph.db");
+    seed_store(&target);
+    let link = link_store(home.path(), &target);
+    let log = home.path().join(".amplihack").join("memory_graph.db.wal");
+    let log_bytes = 4096_u64;
+    fs::write(&log, vec![7_u8; log_bytes as usize]).unwrap();
+    let main_bytes = fs::metadata(&target).unwrap().len();
+
+    let status = memory(home.path(), "status");
+    let stdout = String::from_utf8_lossy(&status.stdout).into_owned();
+    let line = |name: &str| {
+        stdout
+            .lines()
+            .find_map(|line| line.strip_prefix(name))
+            .unwrap_or_else(|| panic!("no `{name}` line in {stdout}"))
+            .to_string()
+    };
+    assert_eq!(PathBuf::from(line("link: ")), link);
+    assert_eq!(
+        line("link memory_graph.db.wal bytes: ")
+            .parse::<u64>()
+            .unwrap(),
+        log_bytes
+    );
+    let total: u64 = line("total bytes: ").parse().unwrap();
+    assert!(total >= main_bytes + log_bytes, "{stdout}");
+
+    let before = snapshot(home.path(), elsewhere.path());
+    let output = run(home.path(), "compact");
+    assert!(
+        !output.status.success(),
+        "memory compact succeeded: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("memory_graph.db.wal"), "{stderr}");
+    assert!(stderr.contains(&log_bytes.to_string()), "{stderr}");
+    assert!(stderr.contains(&link.display().to_string()), "{stderr}");
+    assert_eq!(snapshot(home.path(), elsewhere.path()), before);
+    assert_eq!(fs::read(&log).unwrap(), vec![7_u8; log_bytes as usize]);
+}
+
+/// An empty log beside the link holds no writes, so compact runs.
+#[test]
+fn an_empty_log_beside_the_link_does_not_stop_compact() {
+    let home = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let target = elsewhere.path().join("memory_graph.db");
+    seed_store(&target);
+    link_store(home.path(), &target);
+    let log = home.path().join(".amplihack").join("memory_graph.db.wal");
+    fs::write(&log, b"").unwrap();
+
+    let compacted = memory(home.path(), "compact");
+    assert!(
+        numbers(&compacted).contains(&SEEDED_RECORDS),
+        "{:?}",
+        numbers(&compacted)
+    );
+    assert_eq!(fs::metadata(&log).unwrap().len(), 0);
 }

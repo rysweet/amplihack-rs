@@ -220,7 +220,7 @@ fn a_session_cannot_open_the_store_for_writing_while_compaction_holds_it() -> Re
     let backup = dir.path().join("memory_graph.db.backup-test");
     let mut outcomes = Vec::new();
 
-    let report = compact_graph_store_with(&store, &backup, &mut || {
+    let report = compact_graph_store_with(&store, None, &backup, &mut || {
         let state = stat(&store)?;
         outcomes.push(write_from_another_process(&store, scratch.path())?);
         assert_eq!(stat(&store)?, state, "the store changed under the lock");
