@@ -243,8 +243,9 @@ beside the link, because the engine names them after the path a session
 opened. Compacting the file the link points to would not fold those files
 in. If a sidecar file beside the link holds bytes, the command stops before
 it opens the store, and again in step 2, naming each file and its size.
-Open and close a session so it folds the log into the store, or remove the
-files, and run the command again.
+Open and close a session through the link so it folds the log into the
+store, then run the command again. Removing the files instead discards the
+writes they hold that are not yet in the store.
 
 Compaction keeps every record. A store with little space to give back can
 come out a few kilobytes larger. It prints one `name: value` line per item:

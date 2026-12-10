@@ -112,7 +112,8 @@ fn refuse_sidecars_beside_link(link: &Path) -> Result<()> {
             "in {dir}, beside the link {}: {}. A session last used the store through the link and \
              left these files there, where compacting the file the link points to would not \
              fold them in. Open and close a session through the link so it folds them into the \
-             store, or remove them, then run again; the store is not compacted",
+             store, then run again. Removing them instead discards the writes they hold. The \
+             store is not compacted",
             link.display(),
             held.join(", ")
         );
