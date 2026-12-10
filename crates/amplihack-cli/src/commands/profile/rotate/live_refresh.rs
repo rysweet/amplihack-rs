@@ -15,14 +15,16 @@ use super::super::log::{Sink, msg};
 use crate::commands::profile::auto_switch::kit::{CREDS, now};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_cmd::PROBE_CANCEL;
-use crate::commands::profile::usage_direct::{self, Endpoints};
+use crate::commands::profile::usage_direct::{self, Endpoints, Refused, Rejection};
 use std::path::Path;
 use std::time::Duration;
 
 /// Refreshes the login in a directory once when its token has expired;
 /// `Ok(true)` when the file now holds a fresh token. Arguments: the profile
-/// root, whose swap journals forbid a refresh, and the directory.
-pub type RefreshFn = fn(&Path, &Path) -> Result<bool, &'static str>;
+/// root, whose swap journals forbid a refresh, and the directory. A failure
+/// gives its reason and, when the token server rejected the grant, the
+/// refusal (issue #3748).
+pub type RefreshFn = fn(&Path, &Path) -> Result<bool, Refused>;
 
 /// Each refresh of an expired live login ends within this time.
 pub const LIVE_REFRESH_TIMEOUT: Duration = Duration::from_secs(10);
@@ -34,11 +36,11 @@ pub(in crate::commands::profile::rotate) const DEFAULT_REFRESH: RefreshFn = refr
 #[cfg(test)]
 pub(in crate::commands::profile::rotate) const DEFAULT_REFRESH: RefreshFn = |_, _| Ok(false);
 
-/// `usage_direct::refresh_expired` against the endpoints the environment
+/// `usage_direct::refresh_expired_noted` against the endpoints the environment
 /// sets, with the direct read's refusals: a pending swap journal under
 /// `root`, a directory others can write, or a cancelled probe.
 #[cfg_attr(test, allow(dead_code))]
-pub fn refresh_direct(root: &Path, creds_dir: &Path) -> Result<bool, &'static str> {
+pub fn refresh_direct(root: &Path, creds_dir: &Path) -> Result<bool, Refused> {
     let (ep, _warnings) = Endpoints::from_env();
     let state = root.join(".auto-switch.d");
     let journals = [
@@ -53,7 +55,7 @@ pub fn refresh_direct(root: &Path, creds_dir: &Path) -> Result<bool, &'static st
         timeout: LIVE_REFRESH_TIMEOUT,
         now_ms: chrono::Utc::now().timestamp_millis(),
     };
-    usage_direct::refresh_expired(&ep, &req)
+    usage_direct::refresh_expired_noted(&ep, &req, &usage_direct::Ctx::system())
 }
 
 /// Refreshes the OAuth login in `~/.claude` once when its token has
@@ -87,8 +89,45 @@ pub fn refresh_expired_live(ctx: &Ctx, out: &mut Sink) {
     match (ctx.refresh)(ctx.store.root(), &dir) {
         Ok(false) => {}
         Ok(true) => out.emit(now(), msg::LIVE_REFRESHED),
-        Err(why) => out.emit(now(), &format!("{} ({why})", msg::LIVE_REFRESH_FAILED)),
+        Err(Refused { why, rejection }) => {
+            let profile = live_profile(ctx).map_or_else(String::new, |n| format!("; profile {n}"));
+            let parts = rejection_parts(rejection.as_ref());
+            out.emit(
+                now(),
+                &format!("{} ({why}){profile}{parts}", msg::LIVE_REFRESH_FAILED),
+            );
+        }
     }
+}
+
+/// Issue #3748: the parts a refused refresh adds to its line: `; error
+/// VALUE` when the answer gave a usable `error` value, and `; refused at`
+/// the UTC time the answer was seen. Empty when the server refused nothing.
+pub(in crate::commands::profile::rotate) fn rejection_parts(
+    rejection: Option<&Rejection>,
+) -> String {
+    let Some(r) = rejection else {
+        return String::new();
+    };
+    let error = r
+        .error
+        .as_deref()
+        .map_or_else(String::new, |e| format!("; error {e}"));
+    let at = chrono::DateTime::from_timestamp_millis(r.at_ms).map_or_else(String::new, |at| {
+        format!(
+            "; refused at {}",
+            at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+        )
+    });
+    format!("{error}{at}")
+}
+
+/// Issue #3748: the profile the rotate ledger records as live, whose login
+/// is the one in `~/.claude`; `None` when the ledger names none or cannot be
+/// read. Only a valid profile name is given.
+fn live_profile(ctx: &Ctx) -> Option<ProfileName> {
+    let ledger = ctx.rs.load_ledger().ok()??;
+    ProfileName::parse(ledger.live.as_deref()?).ok()
 }
 
 /// The excluded profile whose login is in `~/.claude`, by any rule of the

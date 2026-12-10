@@ -10866,7 +10866,56 @@ A token that has not expired is left alone, and nothing is logged for it;
 Claude refreshes it. The log says
 `refresh: expired login in ~/.claude refreshed; identity read again`, or
 `refresh: expired login in ~/.claude not refreshed (<reason>)` with one of the
-direct read's reasons.
+direct read's reasons. When the rotate ledger names the live profile, the
+line gives `; profile <name>` after the reason, so a refused refresh of the
+login in use names its profile; the identity alert that follows,
+`ALERT: trusted login identity unavailable: <cause>`, does not. When the
+token server rejected the refresh, the line also gives `; error <value>` with
+the answer's `error` value, when one is kept, and `; refused at <time>` in
+UTC, the time the answer was seen on the refresh's own clock, as the
+[needs-sign-in alert](#rotate-log) does:
+
+```
+2026-12-10T08:00:05Z refresh: expired login in ~/.claude not refreshed (refresh rejected (http 400)); profile work; error invalid_grant; refused at 2026-12-10T08:00:04Z
+```
+
+#### A login changed outside amplihack
+
+Each rotate cycle records, for every stored profile, whether its login file
+holds an OAuth login with an access token, the file's size and its
+modification time, and whether the file is in the profile's folder or in
+`~/.claude` for the live profile. The record is kept in the rotate ledger as
+`login_files`. Excluded and local-only profiles are recorded too, because
+only metadata and the presence of keys are read. A missing or unreadable
+login file is not recorded.
+
+At the start of the next cycle, under the lock and before anything is
+refreshed or moved, the cycle reads the files again. A file that held an
+OAuth login and now holds none gives one ALERT when it is in the same place,
+the ledger's `swapped_at` is unchanged and no swap journal is present. When
+a swap moved the files, nothing is written and the record is taken again.
+The record is taken again after the cycle's own refresh, recovery and seed,
+so a file amplihack wrote is never read as a change from outside. The first
+cycle with no record writes nothing, and a login stays silent until it holds
+OAuth tokens again and then loses them. The ALERT does not change the
+cycle's outcome. When the record cannot be saved, the cycle writes
+`skip: login file record not saved; a login-changed ALERT may repeat
+(<error>)`: the next cycle compares against the older record, so the same
+ALERT can be written again until a save succeeds.
+
+The record holds at most 64 profiles. With more stored profiles, each cycle
+writes `skip: login file record: <n> profiles left out; it holds at most 64,
+and a login of theirs that changes gives no ALERT`. A stored entry the cycle
+cannot use, such as one with a field of the wrong type or a name that is not
+a valid profile name, is dropped when the ledger loads and the rest of the
+ledger is used. The next cycle writes one line,
+`skip: login file record: dropped <n> entries it cannot use (<names>); the
+rest of the rotate ledger is kept`, and saves the ledger without them. A name
+that is not a valid profile name is counted in `<names>` and not shown.
+
+```
+2026-12-10T08:10:00Z ALERT: profile personal login changed outside amplihack: the OAuth login was replaced by one without OAuth tokens; changed 2026-12-10T08:04:17Z; size 471 -> 2 bytes; the login needs a new sign-in (amplihack profile login personal)
+```
 
 The refresh is not identity evidence. The cycle reads the identity of the
 refreshed credential afresh, and only that reading can let a login move. A
@@ -11154,6 +11203,12 @@ by the same [identity reading](#credential-identity) recovery uses: one
 [#1886](https://github.com/rysweet/amplihack-rs/issues/1886), to be run
 once after the fix to find and undo profile names crossed by the
 3 November misfires, and can be run at any time.
+
+Account comparison cannot tell shared grants apart. Two sign-ins of one
+account on two hosts show the same account, whether or not they share one
+refresh grant, so `verify` reports `ok` for both. The `error` value recorded
+in the [needs-sign-in alert](#rotate-log), such as `invalid_grant`, is the
+sign of a retired refresh token.
 
 It prints one line for `~/.claude`, then one for each profile in name
 order:
@@ -11814,7 +11869,7 @@ fails to parse is left unchanged and reported as `RotateInconsistent`.
 
 | Path | Contents |
 |------|----------|
-| `ledger.json` | `live`, `account`, `since` (epoch seconds when `live` last changed), `swapped_at`, `previous`, `alert` (the de-duplication key, `<kind>:<live profile or ->`, of a hard ALERT), `advisory_alert` (the same key for an [advisory ALERT](#rotate-advisory-alert); never set together with `alert`), `last_cycle` (`at`, when the cycle was recorded; `measured_at`, when the usage it relied on was read, which for `stayed` is when the live reading was taken (see [Stays and capacity](#rotate-stays-and-capacity)) and for every other rotate outcome is when the cycle started measuring, absent for a cycle that measured nothing; `outcome`; for an [overflow](#rotate-overflow) cycle, `overflow`; and, for a cycle that measured the login live afterwards, `live_room`, see [Plan room in the ledger](#plan-room-in-the-ledger)), and `overflow_blocked` (the [blocks](#overflow-spend-limit-block), kept in the older-rotator form as well, see below; each with a `reason` that is a block kind such as `spend_limit`, `session_limit` or `week_limit`; any kind of 1 to 32 characters from `a-z`, `0-9` and `_` loads). `account` is the validated incoming account key after a swap. It is display only for recovery: no recovery decision treats that key alone as identity proof, and a hand-change recovery records its independently verified account. Optionally `hand_suspect`, an open [hand-change suspicion](#two-readings): `profile` (a valid profile name) and `first_seen` (epoch seconds, greater than 0). It holds no account data, is omitted when there is none, and a ledger without it loads as before; one that breaks these rules is `RotateInconsistent`. Optionally `guidance`, the current [hand-change](#rotate-hand-change-recovery) note, or ALERT and `fix` lines (at most 16, each at most 1024 bytes, with no control or bidirectional-override characters), and `lost_login`, the profiles that lost their login to a manual `/login` (at most 64 distinct valid names). Both are omitted when empty, and a ledger that breaks these limits is `RotateInconsistent`. Optionally the legacy `home_unreadable_since` timestamp; retained for format compatibility, never as ownership evidence (see [Stuck `~/.claude.json`](#stuck-claudejson)). Optionally `swapped_away`, the logins the rotator left while they were full, each mapped to the epoch seconds of that swap; see [Swap-back damping](#swap-back-damping). Optionally `model_limits`, the steps' [records of a limit on one model](#a-limit-on-one-model), by login and then model noun, each with `at`, `until` and optionally `stated`; at most 64 in all, omitted when empty, and an entry that breaks these rules is dropped when the ledger loads, never refusing it. Optionally `live_login_at`, the epoch seconds at which the last swap put the live login in `~/.claude`, read by `lstat` right after its exchange (a swap that recovery finished records none); only [local proof of an excluded live login](#local-proof-of-an-excluded-live-login) reads it, and a ledger without it falls back to `swapped_at` there. While a rotator from an older amplihack binary runs, `measured_at`, `live_room`, `overflow`, `guidance`, `lost_login`, `home_unreadable_since`, `hand_suspect`, `swapped_away`, `live_login_at`, `advisory_alert` and `model_limits` are left out so that rotator can read the file. `overflow_blocked` is not left out (#3105, which reverses the #2890 trade-off): a block the step records for a plan login cannot be derived again, and losing it let the rotator swap to a login that was spend-blocked. The cost falls on older rotators only, and only while a block is held (an empty map is not written): one built before #1659 refuses the ledger, one built from #1695 to before #2890 refuses any kind other than a spend limit, and both refuse loudly until restarted. One built between #1659 and #1695 ignores the field and drops it when it saves. A ledger whose `alert` or `advisory_alert` is not a valid key, or that sets both, is `RotateInconsistent`. The `no-capacity/known`, `no-capacity/stay`, `no-capacity/held` and `no-capacity/unconfirmed` keys are valid keys, none longer than 89 printable bytes. The ledger has no field for last good readings, rejections or the confirmation state: they are worked out again each cycle and never stored. |
+| `ledger.json` | `live`, `account`, `since` (epoch seconds when `live` last changed), `swapped_at`, `previous`, `alert` (the de-duplication key, `<kind>:<live profile or ->`, of a hard ALERT), `advisory_alert` (the same key for an [advisory ALERT](#rotate-advisory-alert); never set together with `alert`), `last_cycle` (`at`, when the cycle was recorded; `measured_at`, when the usage it relied on was read, which for `stayed` is when the live reading was taken (see [Stays and capacity](#rotate-stays-and-capacity)) and for every other rotate outcome is when the cycle started measuring, absent for a cycle that measured nothing; `outcome`; for an [overflow](#rotate-overflow) cycle, `overflow`; and, for a cycle that measured the login live afterwards, `live_room`, see [Plan room in the ledger](#plan-room-in-the-ledger)), and `overflow_blocked` (the [blocks](#overflow-spend-limit-block), kept in the older-rotator form as well, see below; each with a `reason` that is a block kind such as `spend_limit`, `session_limit` or `week_limit`; any kind of 1 to 32 characters from `a-z`, `0-9` and `_` loads). `account` is the validated incoming account key after a swap. It is display only for recovery: no recovery decision treats that key alone as identity proof, and a hand-change recovery records its independently verified account. Optionally `hand_suspect`, an open [hand-change suspicion](#two-readings): `profile` (a valid profile name) and `first_seen` (epoch seconds, greater than 0). It holds no account data, is omitted when there is none, and a ledger without it loads as before; one that breaks these rules is `RotateInconsistent`. Optionally `guidance`, the current [hand-change](#rotate-hand-change-recovery) note, or ALERT and `fix` lines (at most 16, each at most 1024 bytes, with no control or bidirectional-override characters), and `lost_login`, the profiles that lost their login to a manual `/login` (at most 64 distinct valid names). Both are omitted when empty, and a ledger that breaks these limits is `RotateInconsistent`. Optionally the legacy `home_unreadable_since` timestamp; retained for format compatibility, never as ownership evidence (see [Stuck `~/.claude.json`](#stuck-claudejson)). Optionally `swapped_away`, the logins the rotator left while they were full, each mapped to the epoch seconds of that swap; see [Swap-back damping](#swap-back-damping). Optionally `model_limits`, the steps' [records of a limit on one model](#a-limit-on-one-model), by login and then model noun, each with `at`, `until` and optionally `stated`; at most 64 in all, omitted when empty, and an entry that breaks these rules is dropped when the ledger loads, never refusing it. Optionally `login_files`, each stored profile's login file as the last cycle found it, by profile name: `oauth` (it held an OAuth login with an access token), `size` (bytes), `mtime` (epoch seconds), `live` (it was `~/.claude/.credentials.json`) and `swapped_at` (the ledger's `swapped_at` at the time); at most 64 valid profile names, omitted when empty, and an entry that breaks these rules is dropped when the ledger loads, never refusing it. See [A login changed outside amplihack](#a-login-changed-outside-amplihack). Optionally `live_login_at`, the epoch seconds at which the last swap put the live login in `~/.claude`, read by `lstat` right after its exchange (a swap that recovery finished records none); only [local proof of an excluded live login](#local-proof-of-an-excluded-live-login) reads it, and a ledger without it falls back to `swapped_at` there. While a rotator from an older amplihack binary runs, `measured_at`, `live_room`, `overflow`, `guidance`, `lost_login`, `home_unreadable_since`, `hand_suspect`, `swapped_away`, `live_login_at`, `advisory_alert`, `model_limits` and `login_files` are left out so that rotator can read the file. `overflow_blocked` is not left out (#3105, which reverses the #2890 trade-off): a block the step records for a plan login cannot be derived again, and losing it let the rotator swap to a login that was spend-blocked. The cost falls on older rotators only, and only while a block is held (an empty map is not written): one built before #1659 refuses the ledger, one built from #1695 to before #2890 refuses any kind other than a spend limit, and both refuse loudly until restarted. One built between #1659 and #1695 ignores the field and drops it when it saves. A ledger whose `alert` or `advisory_alert` is not a valid key, or that sets both, is `RotateInconsistent`. The `no-capacity/known`, `no-capacity/stay`, `no-capacity/held` and `no-capacity/unconfirmed` keys are valid keys, none longer than 89 printable bytes. The ledger has no field for last good readings, rejections or the confirmation state: they are worked out again each cycle and never stored. |
 | `journal.json` | The swap in progress: `from`, `to`, `adopt`, `phase` (`checking`, `j0`, `s1`, `s2`, `s3`, `s4` or `inconsistent`), `home`, `live_ino`, `target_ino`, `home_lock_ino` and `to_lock_ino` (each present once that refresh lock is taken), `started_at`, `pid`, and optional `identity` containing sanitized full incoming/outgoing accounts authorized before exchange. |
 | `rotate.pid` | The background process's pid, as ASCII decimal. |
 | `rotator.json` | Written by `rotate watch` when it starts: `version`, `pid`, `amplihack` (the version it runs, for diagnosis) and `capabilities`, which lists `switch_hold`. `profile switch` reads it to decide the [warning about an older rotator](#warning-about-an-older-rotator): only a record that names the running pid and lists `switch_hold` keeps it quiet. Unknown fields are ignored. If it cannot be written, the log says `skip: rotator record not written, profile switch will warn (<error>)` and the rotator runs on. |
@@ -12043,6 +12098,8 @@ run and prints their `reread:` lines; see
 | `ALERT: more than one profile matches the account in ~/.claude; no swap` | Trusted ownership evidence cannot select a unique login-less profile. |
 | `ALERT: trusted login identity unavailable: <cause>` | The live login has no usable identity reading, and the [cause](#identity-read-causes) says why. Nothing moves. |
 | `ALERT: trusted login identity unavailable for profile <name>: <cause>` | A candidate is skipped as `no account`, for that [cause](#identity-read-causes). Written on every cycle it applies to. |
+| `ALERT: profile <name> needs sign-in: identity read: <cause>[; error <value>][; refused at <time>]; expiresAt <time or none recorded>` | A candidate is skipped as `needs sign-in`: the token server rejected its refresh (`<cause>` is `refresh rejected (http 400)` or `refresh rejected (http 401)`), or it has an expired access token and no refresh token, or no access token. When this cycle's refresh was rejected, `error` gives the `error` value of the server's JSON answer and `refused at` the UTC time the answer came. Only that value is kept: a JSON string, reduced to printable ASCII other than `"` and `\`, trimmed and cut to 64 characters, and left out when nothing remains. No token, no other field and no other part of the answer is shown. An `error` of `invalid_grant` is the sign of a retired refresh token. Written once in each cycle it applies to. |
+| `ALERT: profile <name> login changed outside amplihack: the OAuth login was replaced by one without OAuth tokens; changed <time>; size <before> -> <after> bytes; the login needs a new sign-in (amplihack profile login <name>)` | Between two cycles the profile's login file, in its folder or in `~/.claude` for the live profile, went from an OAuth login with an access token to one without OAuth tokens, while no swap ran and no swap journal was present. `changed` is the file's modification time in UTC, and the sizes are those of the file at the last cycle and now. Written once for each such change, at the start of the cycle that finds it. See [A login changed outside amplihack](#a-login-changed-outside-amplihack). |
 | `ALERT: rotate ledger unreadable[ (<field>)]; live identity: <readable\|cause>; nothing moved, no record written` | Written on every cycle it applies to. See [Unreadable-ledger stop](#unreadable-ledger-stop). |
 | `ALERT: cannot tell profiles <L>, <M> apart: both claim the account in ~/.claude; no record written, nothing moved` | Written on every cycle it applies to. See [Seeding a record](#seeding-a-record). |
 | `seeded: recorded account for live profile <L>` | A cycle [seeded](#seeding-a-record) the live profile's record. |
@@ -12053,6 +12110,9 @@ run and prints their `reread:` lines; see
 | `ALERT: rotate recovery is inconsistent: <reason>; no swap until it is resolved` | See [Rotate recovery](#rotate-recovery). |
 | `ALERT: auto-switch recovery is inconsistent; no swap` | Auto-switch state needs `auto-switch repair`. |
 | `recovery: rolled back an interrupted swap <from>-><to>` / `recovery: finished an interrupted swap <from>-><to>` | Recovery acted. |
+| `skip: login file record not saved; a login-changed ALERT may repeat (<error>)` | The cycle could not save the [login file record](#a-login-changed-outside-amplihack). Until a save succeeds, a `login changed outside amplihack` ALERT already written can be written again on each cycle. |
+| `skip: login file record: <n> profiles left out; it holds at most 64, and a login of theirs that changes gives no ALERT` | More profiles are stored than the [login file record](#a-login-changed-outside-amplihack) holds. Written once per cycle. |
+| `skip: login file record: dropped <n> entries it cannot use (<names>); the rest of the rotate ledger is kept` | The stored [login file record](#a-login-changed-outside-amplihack) had entries the cycle cannot use. They were dropped when the ledger loaded and the ledger is saved without them. |
 | `skip: state lock busy` / `skip: <name> (<reason>)` / `skip: cannot see running sessions; no candidates` | The cycle or a candidate was skipped. |
 | `skip: <name> (session running) by process <pid> (<exe>)` | The readable process that makes `<name>` live: the one with the lowest pid when several do. Written when a profile is first skipped this way and again when another process holds it (issue #3495). |
 | `unreadable process <pid> (<exe>) "<command>": <verdict>` | A process of yours whose environment the liveness scan could not read, and what it counted for: `counted as a session on <a>, <b>`, `not counted (not a Claude executable)` or `not counted (profile cannot be told)`. Written once per process; see [Unreadable process lines](#unreadable-process-lines). |
