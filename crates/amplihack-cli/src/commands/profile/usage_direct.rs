@@ -3,7 +3,7 @@
 //! `.oauth_refresh.lock`. Beside it, the server identity read (issue #1886,
 //! [`account`]): one `GET /api/oauth/profile` with the same token handling
 //! and no refresh of its own; the rotator renews an expired login first
-//! through [`refresh_expired`] (issue #2378).
+//! through [`refresh_expired_noted`] (issue #2378).
 //!
 //! The token is held in memory only, in [`Token`], which has no `Display`
 //! and a redacting `Debug`. It is sent only in the `Authorization` header
@@ -797,7 +797,7 @@ pub(super) struct Request<'a> {
 
 /// What a read takes from its surroundings (issue #2019): the clock its
 /// deadline is measured on and the count of refreshes holding a lock.
-/// [`read`] and [`refresh_expired`] use [`Ctx::system`]; tests pass their own
+/// [`read`] and the rotator use [`Ctx::system`]; tests pass their own
 /// clock and counter to [`read_with`] and [`refresh_expired_with`]. Real
 /// socket timeouts stay real in production. Tests can supply an independent
 /// transport guard or an in-process transport so virtual budgets never become
@@ -1220,7 +1220,7 @@ fn require_refresh_token(creds: &Creds, now_ms: i64) -> Result<(), &'static str>
 /// never leaves this function; only the account it names does.
 ///
 /// Issue #2378: a caller that may write the login renews an expired token
-/// first, through [`refresh_expired`], and then reads once more.
+/// first, through [`refresh_expired_noted`], and then reads once more.
 pub(super) fn account(
     ep: &Endpoints,
     creds_dir: &Path,
@@ -1270,23 +1270,7 @@ pub(super) fn account_with(
     Account::from_profile(&value).ok_or(reason::UNPARSEABLE)
 }
 
-/// Issue #1753 (R1): refreshes the login in `req.creds_dir` once, under
-/// Claude's `.oauth_refresh.lock`, only when its token is at or past its
-/// `expiresAt`. `Ok(false)`: the token has not expired and nothing was sent
-/// or written. `Ok(true)`: the file now holds a fresh token, written by this
-/// call or by Claude meanwhile. Every refusal of [`read`]'s refresh applies:
-/// a pending swap journal, a directory others can write, or less than the
-/// refresh budget left. No usage or identity request is made here; the
-/// caller reads the refreshed login's identity afresh. Issue #3748: the
-/// rotator calls [`refresh_expired_noted`], which keeps the server's refusal;
-/// this wrapper and [`refresh_expired_with`] keep the reason alone.
-#[allow(dead_code)]
-pub(super) fn refresh_expired(ep: &Endpoints, req: &Request<'_>) -> Result<bool, &'static str> {
-    refresh_expired_with(ep, req, &Ctx::system())
-}
-
-/// [`refresh_expired`] with the deadline measured on `ctx.clock` and the
-/// refresh counted in `ctx.refreshing`.
+/// [`refresh_expired_noted`] with the refusal reduced to its reason.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn refresh_expired_with(
     ep: &Endpoints,
@@ -1296,9 +1280,18 @@ pub(super) fn refresh_expired_with(
     refresh_expired_noted(ep, req, ctx).map_err(|refused| refused.why)
 }
 
-/// Issue #3748: [`refresh_expired_with`], with the token server's refusal
-/// kept beside the reason. A refresh the server rejects with 400 or 401
-/// gives a [`Rejection`]; every other failure gives none.
+/// Issue #1753 (R1): refreshes the login in `req.creds_dir` once, under
+/// Claude's `.oauth_refresh.lock`, only when its token is at or past its
+/// `expiresAt`, with the deadline measured on `ctx.clock` and the refresh
+/// counted in `ctx.refreshing`. `Ok(false)`: the token has not expired and
+/// nothing was sent or written. `Ok(true)`: the file now holds a fresh
+/// token, written by this call or by Claude meanwhile. Every refusal of
+/// [`read`]'s refresh applies: a pending swap journal, a directory others
+/// can write, or less than the refresh budget left. No usage or identity
+/// request is made here; the caller reads the refreshed login's identity
+/// afresh. Issue #3748: the token server's refusal is kept beside the
+/// reason. A refresh the server rejects with 400 or 401 gives a
+/// [`Rejection`]; every other failure gives none.
 pub(super) fn refresh_expired_noted(
     ep: &Endpoints,
     req: &Request<'_>,

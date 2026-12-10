@@ -36,7 +36,7 @@ pub(in crate::commands::profile::rotate) const DEFAULT_REFRESH: RefreshFn = refr
 #[cfg(test)]
 pub(in crate::commands::profile::rotate) const DEFAULT_REFRESH: RefreshFn = |_, _| Ok(false);
 
-/// `usage_direct::refresh_expired` against the endpoints the environment
+/// `usage_direct::refresh_expired_noted` against the endpoints the environment
 /// sets, with the direct read's refusals: a pending swap journal under
 /// `root`, a directory others can write, or a cancelled probe.
 #[cfg_attr(test, allow(dead_code))]

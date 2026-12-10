@@ -149,8 +149,13 @@ pub struct RotateLedger {
     pub model_limits: model_limit::ModelLimits,
     /// Issue #3748: each stored profile's login file as the last cycle found
     /// it, so the next cycle can tell a login that lost its OAuth tokens
-    /// outside amplihack. Metadata and key presence only.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    /// outside amplihack. Metadata and key presence only. Entries it cannot
+    /// use are dropped on load, never refusing the ledger.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "super::login_files::lenient"
+    )]
     pub login_files: super::login_files::LoginFiles,
 }
 
@@ -217,7 +222,7 @@ fn inconsistent(msg: impl Into<String>) -> ProfileError {
 /// Issue #1947: the reasons [`RotateState::load_ledger`] gives for a ledger
 /// it parsed but whose fields it refuses. Each names a field in fixed text,
 /// never a stored value, so the unreadable-ledger stop and `status` show it.
-const FIELD_REFUSALS: [&str; 8] = [
+const FIELD_REFUSALS: [&str; 7] = [
     "unknown version",
     "invalid profile name",
     "invalid account or alert",
@@ -225,7 +230,6 @@ const FIELD_REFUSALS: [&str; 8] = [
     "invalid no_room",
     "invalid hand-change field",
     "invalid login_identity",
-    "invalid login_files",
 ];
 
 /// The load error for a refused field; `reason` is one of [`FIELD_REFUSALS`].
@@ -325,9 +329,6 @@ impl RotateState {
         }
         if l.login_identity.as_ref().is_some_and(|i| !i.valid()) {
             return Err(refuse("invalid login_identity"));
-        }
-        if !super::login_files::valid(&l.login_files) {
-            return Err(refuse("invalid login_files"));
         }
         high_water::on_load(&mut l, now());
         Ok(Some(l))

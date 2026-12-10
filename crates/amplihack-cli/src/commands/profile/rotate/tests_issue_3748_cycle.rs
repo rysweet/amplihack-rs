@@ -10,7 +10,7 @@
 //! login lives in a temporary profile root and a private HOME under the
 //! process TMPDIR, and nothing reaches a real endpoint.
 
-use crate::commands::profile::rotate::cycle::{Ctx, Mode, run_cycle};
+use crate::commands::profile::rotate::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use crate::commands::profile::rotate::log::{RotateLog, Sink, msg};
 use crate::commands::profile::rotate::login_files::{
     LoginFile, LoginFiles, changed_outside, check,
@@ -338,6 +338,63 @@ fn the_cycles_own_refresh_gives_no_alert() {
     assert!(saved["claudeAiOauth"]["expiresAt"].as_i64().unwrap() > now() * 1000);
     let record = e.rs.load_ledger().unwrap().unwrap().login_files;
     assert!(record["spare"].oauth);
+}
+
+/// `work`, the live login, is spent and `spare` has room, so the cycle swaps.
+fn measure_spent(
+    ctx: &Ctx,
+    snap: &Snap,
+) -> Result<Measurement, crate::commands::profile::ProfileError> {
+    let probes = probes_for(snap, &[("spare", rd(10.0, 10.0, None))]);
+    decide_measured(ctx, snap, rd(95.0, 35.0, None), probes, (ctx.now)())
+}
+
+fn dropped_lines(e: &Env) -> usize {
+    log_of(e)
+        .lines()
+        .filter(|l| l.contains("skip: login file record: dropped "))
+        .count()
+}
+
+#[test]
+fn a_damaged_login_files_entry_still_lets_the_cycle_choose_and_swap() {
+    let (e, mut ctx) = setup(200, Value::Null);
+    ctx.measure = Some(measure_spent);
+    let mut doc = json(&e.rs.ledger);
+    let good = json!({"oauth": true, "size": 300, "mtime": CHANGED_AT, "live": true});
+    doc["login_files"] = json!({
+        "work": good,
+        "spare": {"oauth": "yes", "size": -1},
+        "../escape": good,
+    });
+    private(&e.rs.ledger, &doc.to_string());
+    let loaded = e.rs.load_ledger().unwrap().unwrap();
+    assert_eq!(loaded.login_files.keys().collect::<Vec<_>>(), ["work"]);
+
+    assert_eq!(
+        run_cycle(&mut ctx, Mode::Watch).unwrap(),
+        CycleOutcome::Swapped
+    );
+    let ledger = e.rs.load_ledger().unwrap().unwrap();
+    assert_eq!(ledger.live.as_deref(), Some("spare"), "{}", log_of(&e));
+    assert_eq!(dropped_lines(&e), 1, "{}", log_of(&e));
+    let line = log_of(&e)
+        .lines()
+        .find(|l| l.contains("skip: login file record: dropped "))
+        .map(str::to_string)
+        .unwrap();
+    assert!(line.contains("dropped 2 "), "{line}");
+    assert!(
+        !line.contains("escape"),
+        "an invalid name is not shown: {line}"
+    );
+    // The damaged entries are gone from the file, so the line is not repeated.
+    let stored = json(&e.rs.ledger)["login_files"].clone();
+    assert!(stored.get("../escape").is_none(), "{stored}");
+    assert!(stored["spare"]["oauth"].is_boolean(), "{stored}");
+    let mut out = Sink::new(RotateLog::open(&e.rs.log, &e.rs.log1).ok(), false, false);
+    check(&ctx, &mut out);
+    assert_eq!(dropped_lines(&e), 1, "{}", log_of(&e));
 }
 
 #[test]

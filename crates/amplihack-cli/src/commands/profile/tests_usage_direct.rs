@@ -48,7 +48,7 @@
 //!   `refresh_expired_with(&Endpoints, &Request, &Ctx)` take the clock the
 //!   read's deadline is measured on and the refresh counter, through
 //!   `Ctx::new(&dyn Clock, &AtomicUsize, HANG_GUARD)`.
-//!   `read` and `refresh_expired` are
+//!   `read` and the rotator's `refresh_expired_noted` call are
 //!   the same with `Ctx::system()`: `SystemClock` and the process-wide
 //!   counter `refreshes_in_progress` reads. `get_step(timeout)` is the `GET`
 //!   agent's connect and read step, `MAX_STEP.min(timeout - 1 s)

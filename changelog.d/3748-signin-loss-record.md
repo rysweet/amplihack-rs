@@ -24,6 +24,10 @@
   amplihack wrote never gives the ALERT, and the first cycle with no record
   writes none. A record that cannot be saved is logged as
   `skip: login file record not saved; a login-changed ALERT may repeat`.
+  The record holds at most 64 profiles, and a cycle with more writes one
+  line with the number left out. A damaged entry in the record is dropped
+  when the ledger loads, with one log line, and never makes the rotate
+  ledger unreadable.
 - The `profile verify` reference and the rotation how-to say that account
   comparison cannot tell shared grants apart, and that an `invalid_grant`
   value in the alert is the sign of a retired refresh token

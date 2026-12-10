@@ -20,7 +20,8 @@ use super::log::Sink;
 use crate::commands::profile::auto_switch::kit::{CREDS, now};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_direct::{self, reason};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -48,9 +49,62 @@ pub struct LoginFile {
 /// The record, by profile name.
 pub type LoginFiles = BTreeMap<String, LoginFile>;
 
-/// A loaded record must name valid profiles, at most [`MAX_LOGIN_FILES`].
-pub fn valid(files: &LoginFiles) -> bool {
-    files.len() <= MAX_LOGIN_FILES && files.keys().all(|n| ProfileName::parse(n).is_ok())
+/// The entries of a stored record a cycle keeps, and the names of those it
+/// drops: an entry whose name is not a valid profile name, whose fields do
+/// not parse, or that comes after the first [`MAX_LOGIN_FILES`].
+fn sort(stored: Map<String, Value>) -> (LoginFiles, Vec<String>) {
+    let mut kept = LoginFiles::new();
+    let mut dropped = Vec::new();
+    for (name, entry) in stored {
+        let usable = ProfileName::parse(&name).is_ok() && kept.len() < MAX_LOGIN_FILES;
+        match serde_json::from_value::<LoginFile>(entry)
+            .ok()
+            .filter(|_| usable)
+        {
+            Some(file) => {
+                kept.insert(name, file);
+            }
+            None => dropped.push(name),
+        }
+    }
+    (kept, dropped)
+}
+
+/// Loads the record, dropping the entries it cannot use, as `model_limits`
+/// does: the record is alert-only, so a damaged entry never makes the rotate
+/// ledger unreadable. [`check`] logs what was dropped.
+pub fn lenient<'de, D: Deserializer<'de>>(d: D) -> Result<LoginFiles, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::Object(stored) => sort(stored).0,
+        _ => LoginFiles::new(),
+    })
+}
+
+/// The line for a stored record with entries [`lenient`] dropped, read from
+/// the ledger file itself; `None` when none were. A name that is not a valid
+/// profile name is counted, never shown.
+fn dropped_line(ctx: &Ctx) -> Option<String> {
+    let raw = ctx.rs.read(&ctx.rs.ledger, "rotate ledger").ok()??;
+    let doc: Value = serde_json::from_slice(&raw).ok()?;
+    let dropped = match doc.get("login_files")? {
+        Value::Object(stored) => sort(stored.clone()).1,
+        _ => vec![String::new()],
+    };
+    if dropped.is_empty() {
+        return None;
+    }
+    let (shown, hidden): (Vec<&String>, Vec<&String>) =
+        dropped.iter().partition(|n| ProfileName::parse(n).is_ok());
+    let mut list: Vec<String> = shown.into_iter().cloned().collect();
+    if !hidden.is_empty() {
+        list.push(format!("{} without a valid profile name", hidden.len()));
+    }
+    Some(format!(
+        "skip: login file record: dropped {} entries it cannot use ({}); the rest of the \
+         rotate ledger is kept",
+        dropped.len(),
+        list.join(", ")
+    ))
 }
 
 /// The login file in `dir`, or `None` when it is missing, unreadable, not a
@@ -80,14 +134,15 @@ fn read_one(dir: &Path, live: bool, swapped_at: Option<i64>) -> Option<LoginFile
     })
 }
 
-/// Every stored profile's login file in its current place. Excluded and
+/// Every stored profile's login file in its current place, at most
+/// [`MAX_LOGIN_FILES`], and how many more were left out. Excluded and
 /// local-only profiles are read too: only metadata and key presence are.
-fn read_all(ctx: &Ctx, ledger: &RotateLedger) -> LoginFiles {
+fn read_all(ctx: &Ctx, ledger: &RotateLedger) -> (LoginFiles, usize) {
     let Ok(names) = ctx.store.list() else {
-        return LoginFiles::new();
+        return (LoginFiles::new(), 0);
     };
     let home = ctx.home.join(".claude");
-    names
+    let files: Vec<_> = names
         .into_iter()
         .filter_map(|name| {
             let live = ledger.live.as_deref() == Some(name.as_str());
@@ -98,8 +153,9 @@ fn read_all(ctx: &Ctx, ledger: &RotateLedger) -> LoginFiles {
             };
             read_one(&dir, live, ledger.swapped_at).map(|file| (name, file))
         })
-        .take(MAX_LOGIN_FILES)
-        .collect()
+        .collect();
+    let left_out = files.len().saturating_sub(MAX_LOGIN_FILES);
+    (files.into_iter().take(MAX_LOGIN_FILES).collect(), left_out)
 }
 
 /// Whether a swap journal, the rotator's or auto-switch's, is present.
@@ -145,22 +201,40 @@ pub fn changed_alert(name: &str, previous: &LoginFile, current: &LoginFile) -> S
 /// At the start of a rotate cycle, under the lock and before anything is
 /// refreshed, recovered or moved: one ALERT for each login changed outside
 /// amplihack since the last record, then the record is brought up to date.
-/// An unreadable or missing ledger checks and records nothing.
+/// An unreadable or missing ledger checks and records nothing. Entries the
+/// stored record dropped on load, and profiles past [`MAX_LOGIN_FILES`], are
+/// each logged in one line.
 pub fn check(ctx: &Ctx, out: &mut Sink) {
     let Ok(Some(mut ledger)) = ctx.rs.load_ledger() else {
         return;
     };
+    let dropped = dropped_line(ctx);
+    if let Some(line) = &dropped {
+        out.emit(now(), line);
+    }
     let journal = journal_present(ctx);
-    let current = read_all(ctx, &ledger);
+    let (current, left_out) = read_all(ctx, &ledger);
+    if left_out > 0 {
+        out.emit(now(), &left_out_line(left_out));
+    }
     for (name, previous, now_file) in
         changed_outside(&ledger.login_files, &current, ledger.swapped_at, journal)
     {
         out.emit(now(), &changed_alert(name, previous, now_file));
     }
     // A swap under way is finished by recovery; `settle` records after it.
+    // A dropped entry is saved away now, so its line is not written again.
     if !journal {
-        record(ctx, &mut ledger, current, out);
+        record(ctx, &mut ledger, current, dropped.is_some(), out);
     }
+}
+
+/// The line for a cycle with more stored profiles than the record holds.
+fn left_out_line(left_out: usize) -> String {
+    format!(
+        "skip: login file record: {left_out} profiles left out; it holds at most \
+         {MAX_LOGIN_FILES}, and a login of theirs that changes gives no ALERT"
+    )
 }
 
 /// After the cycle's own refresh, recovery, hand-change step and seed: the
@@ -173,8 +247,8 @@ pub fn settle(ctx: &Ctx, out: &mut Sink) {
     if journal_present(ctx) {
         return;
     }
-    let current = read_all(ctx, &ledger);
-    record(ctx, &mut ledger, current, out);
+    let (current, _) = read_all(ctx, &ledger);
+    record(ctx, &mut ledger, current, false, out);
 }
 
 /// The line written when the record could not be saved: the next cycle
@@ -184,10 +258,17 @@ pub fn not_saved(e: &impl std::fmt::Display) -> String {
     format!("skip: login file record not saved; a login-changed ALERT may repeat ({e})")
 }
 
-/// Saves `current` as the record when it differs from the ledger's. A save
+/// Saves `current` as the record when it differs from the ledger's, or
+/// always with `rewrite`, which clears dropped entries from the file. A save
 /// that fails is logged with [`not_saved`].
-fn record(ctx: &Ctx, ledger: &mut RotateLedger, current: LoginFiles, out: &mut Sink) {
-    if ledger.login_files == current {
+fn record(
+    ctx: &Ctx,
+    ledger: &mut RotateLedger,
+    current: LoginFiles,
+    rewrite: bool,
+    out: &mut Sink,
+) {
+    if !rewrite && ledger.login_files == current {
         return;
     }
     ledger.login_files = current;
