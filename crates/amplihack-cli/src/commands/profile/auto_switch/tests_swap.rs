@@ -2,9 +2,12 @@
 //! file modes (issue #1569). Unit tests on a temporary profile root.
 
 use super::super::fsx;
-use super::super::liveness::Liveness;
-use super::super::state::{Journal, Op, PHASE_INCONSISTENT, State};
-use super::{MoveError, cleanup_rerun, fail, recover, rerun_owner, same_version, swap_allowed};
+use super::super::liveness::{FakeSessions, Liveness};
+use super::super::state::{CREDS, HostEntry, Journal, Ledger, Op, PHASE_INCONSISTENT, State};
+use super::{
+    MoveError, cleanup_rerun, fail, recover, recover_seeing, rerun_owner, same_version,
+    swap_allowed,
+};
 use crate::commands::profile::name::ProfileName;
 use std::collections::BTreeSet;
 use std::fs;
@@ -474,4 +477,92 @@ mod overflow_precheck {
             NOW
         ));
     }
+}
+
+/// A private login file at `path`, in a private directory.
+fn stand_in_login(path: &std::path::Path) {
+    let dir = path.parent().unwrap();
+    fs::create_dir_all(dir).unwrap();
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(path, b"{}").unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+/// `dir-a` hosts `lender-b`'s login while `dir-a`'s own login is live
+/// elsewhere, so no login is parked in `parked/dir-a` (issue #3741). Returns
+/// the lent login's path, its inode and the lender's folder.
+fn lent_while_owner_login_is_elsewhere(s: &State) -> (std::path::PathBuf, u64, std::path::PathBuf) {
+    let lent = s.live_creds("dir-a");
+    stand_in_login(&lent);
+    let ino = fs::metadata(&lent).unwrap().ino();
+    let lender = s.profile_dir("lender-b");
+    fs::create_dir_all(&lender).unwrap();
+    fs::set_permissions(&lender, fs::Permissions::from_mode(0o700)).unwrap();
+    s.ensure_sub(&s.dir.join("parked")).unwrap();
+    s.ensure_sub(&s.parked_dir("dir-a")).unwrap();
+    let mut ledger = Ledger {
+        version: 1,
+        ..Ledger::default()
+    };
+    ledger.hosts.insert(
+        "dir-a".into(),
+        HostEntry {
+            live: "lender-b".into(),
+            swapped_at: 1,
+            pre_swap_fingerprint: None,
+        },
+    );
+    s.save_ledger(&ledger).unwrap();
+    (lent, ino, lender)
+}
+
+#[test]
+fn a_return_whose_owner_login_is_not_parked_removes_the_empty_parked_folder() {
+    let r = root();
+    let s = &r.state;
+    let (lent, ino, lender) = lent_while_owner_login_is_elsewhere(s);
+
+    recover_seeing(&FakeSessions::running(&[]), s).unwrap();
+
+    assert!(
+        !s.parked_dir("dir-a").exists(),
+        "the empty folder is removed"
+    );
+    assert!(
+        s.load_ledger().unwrap().hosts.is_empty(),
+        "dir-a hosts nothing"
+    );
+    let home = lender.join(CREDS);
+    assert_eq!(
+        fs::metadata(&home).unwrap().ino(),
+        ino,
+        "the lent login is home"
+    );
+    assert!(!lent.exists());
+}
+
+#[test]
+fn a_return_whose_parked_folder_cannot_be_removed_still_succeeds() {
+    // A stray file that is not a login keeps `parked/dir-a` from being
+    // removed. The return goes ahead and the folder is left in place.
+    let r = root();
+    let s = &r.state;
+    let (lent, ino, lender) = lent_while_owner_login_is_elsewhere(s);
+    let stray = s.parked_dir("dir-a").join("stray");
+    fs::write(&stray, b"").unwrap();
+
+    recover_seeing(&FakeSessions::running(&[]), s).unwrap();
+
+    assert!(stray.exists(), "the folder that cannot be removed stays");
+    assert!(!s.parked_login("dir-a"), "no login is parked");
+    assert!(
+        s.load_ledger().unwrap().hosts.is_empty(),
+        "dir-a hosts nothing"
+    );
+    assert_eq!(
+        fs::metadata(lender.join(CREDS)).unwrap().ino(),
+        ino,
+        "the lent login is home"
+    );
+    assert!(!lent.exists());
 }

@@ -5,7 +5,7 @@ use super::config::{self, ReadMode};
 use super::fsx;
 use super::liveness::{self, Liveness};
 use super::own_login::{OwnLogin, OwnLogins};
-use super::state::{CREDS, Ledger, PHASE_INCONSISTENT, State};
+use super::state::{Ledger, PHASE_INCONSISTENT, State};
 use super::statusline;
 use super::swap;
 use super::usage::{Reading, Window};
@@ -582,13 +582,13 @@ fn invariant_problem(state: &State, ledger: &Ledger, names: &[ProfileName]) -> O
                 h.live
             ));
         }
-        if !fsx::exists(&state.parked_dir(dir).join(CREDS)) && ledger.leased_to(dir).is_none() {
+        if !state.parked_login(dir) && ledger.leased_to(dir).is_none() {
             return Some(format!("{dir}'s own login is not parked"));
         }
     }
     for n in names {
         let n = n.as_str();
-        if !ledger.hosts.contains_key(n) && fsx::exists(&state.parked_dir(n).join(CREDS)) {
+        if !ledger.hosts.contains_key(n) && state.parked_login(n) {
             return Some(format!("{n} has a parked login but hosts nothing"));
         }
     }

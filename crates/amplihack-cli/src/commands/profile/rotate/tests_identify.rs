@@ -505,8 +505,11 @@ fn every_documented_exclusion_applies() {
         e.root().join("f-linked/.credentials.json"),
     )
     .unwrap();
-    let parked = e.root().join(".auto-switch.d/parked/e-park");
-    fs::create_dir_all(&parked).unwrap();
+    private(
+        &e.root()
+            .join(".auto-switch.d/parked/e-park/.credentials.json"),
+        "{}",
+    );
 
     let mut input = e.input(None);
     input.exclude = vec![n("a-excl")];
@@ -529,6 +532,16 @@ fn every_documented_exclusion_applies() {
     ] {
         assert_eq!(skipped(&skips, name), Some(why), "{name}");
     }
+}
+
+#[test]
+fn an_empty_parked_folder_does_not_skip_the_profile() {
+    // Issue #3741: only a login in `parked/<name>/` parks the profile.
+    let e = env();
+    fs::create_dir_all(e.root().join(".auto-switch.d/parked/spare")).unwrap();
+    let (c, skips) = candidates(&e.store, &e.input(None)).unwrap();
+    assert_eq!(c, vec![n("extra"), n("spare")]);
+    assert_eq!(skipped(&skips, "spare"), None);
 }
 
 #[test]

@@ -175,15 +175,33 @@ fn an_excluded_profile_is_refused() {
 #[test]
 fn a_parked_profile_is_refused() {
     let e = env();
-    let parked = e.root.join(".auto-switch.d/parked/spare");
-    fs::create_dir_all(&parked).unwrap();
+    let parked = e.root.join(".auto-switch.d/parked/spare").join(CREDS);
+    private(&parked, "{}");
     assert_refused(
         &e,
         "spare",
         "profile spare is not a rotate candidate (parked): \
          auto-switch has parked its own login",
     );
-    assert!(parked.is_dir(), "the park marker is untouched");
+    assert!(parked.is_file(), "the parked login is untouched");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_empty_parked_folder_does_not_stop_a_switch() {
+    // Issue #3741: a folder `parked/<name>` with no login in it parks nothing.
+    let e = env();
+    let parked = e.root.join(".auto-switch.d/parked/spare");
+    fs::create_dir_all(&parked).unwrap();
+    assert_eq!(
+        super::tests_switch::switch(&e, "spare").unwrap(),
+        Switched::Moved {
+            from: n("work"),
+            to: n("spare")
+        }
+    );
+    assert_eq!(ino_at(&e.live()), Some(e.t), "spare's login is live");
+    assert_eq!(ino_at(&e.slot("work")), Some(e.l), "work's login went home");
 }
 
 #[test]

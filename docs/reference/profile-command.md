@@ -5981,7 +5981,10 @@ as long as `<root>/.auto-switch.d/` exists:
    the borrowed login goes back to its home slot, the owner's parked login
    goes back into its directory, the owner's `oauthAccount` is restored, and
    the ledger entry is removed. If the borrowed login is missing (for example
-   after `/logout`), the owner's login is still returned.
+   after `/logout`), the owner's login is still returned. Recovery then
+   removes the empty folder `<root>/.auto-switch.d/parked/<dir>`, whether or
+   not a parked login came back from it. If the folder cannot be removed,
+   one warning line goes to standard error and the return still succeeds.
 
 A damaged, unknown-version or unknown-field `ledger.json` or `journal.json`
 is never overwritten. Launches and logins for the profiles involved fail
@@ -10505,7 +10508,7 @@ set of skipped profiles changes, and by the one-shot command on every run.
 | `session running` | A running Claude or amplihack executable has `CLAUDE_CONFIG_DIR=<root>/<name>`, or a process with that setting is named by the profile's `sessions/<pid>.json` (the same `/proc` scan auto-switch uses), or an unreadable Claude or amplihack executable names the profile in its arguments (see [Leases](#leases)). Two kinds of process are not sessions and never make a profile `session running`: a child that `amplihack` starts for a usage probe, a control request or an accepted-call check, which has `AMPLIHACK_PROFILE_PROBE_CHILD=1` in its environment; and an `amplihack profile usage`, `statusline`, `list` or `show` command, whether or not its environment can be read. A launcher, an unfamiliar command or other non-interactive work with that setting still makes the profile `session running`. One unreadable process never skips the other profiles. Only if the process table cannot be used at all is every profile skipped, and `skip: cannot see running sessions; no candidates` is logged once: there is no `/proc` (every system but Linux), `/proc/self/environ` or the `/proc` listing cannot be read, or the profile root cannot be resolved. |
 | `leased` | Its login is on loan to another profile's session in the auto-switch ledger. |
 | `hosting` | Its directory hosts another account's login in the auto-switch ledger. |
-| `parked` | `<root>/.auto-switch.d/parked/<name>` exists. |
+| `parked` | `<root>/.auto-switch.d/parked/<name>/.credentials.json` exists: auto-switch has parked the profile's own login. An empty `parked/<name>` folder does not count. |
 | `no account` | Its login has no usable trusted account evidence for the required ownership check. Session display data cannot supply it. The cycle also writes `ALERT: trusted login identity unavailable for profile <name>: <cause>`, with the [cause](#identity-read-causes). The login is not a target this cycle and is counted as `unknown (identity unavailable)` in the [no-target line](#rotate-no-target). |
 
 ### Rotate swap
