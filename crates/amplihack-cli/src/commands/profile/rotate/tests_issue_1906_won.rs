@@ -9,8 +9,8 @@
 use super::{ahead, won};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::decide::target::{order, ranked};
-use crate::commands::profile::rotate::decide::{Measured, Probed, Reading, Win, Windows};
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::reporter_deployed;
+use crate::commands::profile::rotate::decide::{Measured, Probed, Reading, Win, Windows};
 use crate::commands::profile::rotate::log::wake_msg::Won;
 use crate::commands::profile::usage_parse::UsageWindow;
 use std::cmp::Ordering;
@@ -22,7 +22,12 @@ fn n(s: &str) -> ProfileName {
 /// A login read at `session` and `week`, with a model week at `model` when
 /// it is given.
 fn login(name: &str, session: f64, week: f64, model: Option<f64>) -> Measured {
-    let win = |used: f64| Some(Win { used, resets_at: None });
+    let win = |used: f64| {
+        Some(Win {
+            used,
+            resets_at: None,
+        })
+    };
     let week_models = model
         .map(|used| UsageWindow {
             observed_at: None,

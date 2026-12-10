@@ -66,3 +66,79 @@ fn a_due_swap_with_no_login_with_session_room_reads_each_once_and_stays() {
         assert_eq!(due_lines(&f), 1, "{}", f.log());
     });
 }
+
+/// The reads each plan login has had, in name order.
+fn plan_reads() -> (usize, usize, usize) {
+    (reads("aspen"), reads("birch"), reads("spare"))
+}
+
+/// The second cycle of a stay with no session room does not read again a
+/// plan login whose kept reading, in the session window still open, shows
+/// it without room: its session can only have risen. The first in the
+/// walk's order is read with the live login, as on every cycle; the other
+/// two are not read. Once the session windows reset, each is read again.
+#[test]
+fn a_no_room_stay_does_not_reread_logins_its_kept_readings_show_without_room() {
+    let f = fleet(&["aspen", "birch"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        c.settings = reporter_deployed();
+        let table = |t| {
+            set("work", rd(t, 97.0, 20.0));
+            set("aspen", rd(t, 93.0, 30.0));
+            set("birch", rd(t, 94.0, 30.0));
+            set("spare", rd(t, 93.5, 30.0));
+        };
+        table(t);
+        assert_ne!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Swapped);
+        assert_eq!(plan_reads(), (1, 1, 1), "{}", f.log());
+
+        let before = total_reads();
+        assert_ne!(cycle(&mut c, t + 30, Mode::Watch), CycleOutcome::Swapped);
+        assert!(f.live_is("work"));
+        assert!(swaps().is_empty());
+        assert_eq!(reads("work"), 2, "the live login is read each cycle");
+        let second = total_reads() - before;
+        assert_eq!(
+            second,
+            2,
+            "the live login and the first in order: {}",
+            f.log()
+        );
+        let log = f.log();
+        assert!(log.contains("2 kept without session room"), "{log}");
+
+        // Past the session resets the kept readings no longer stand.
+        let later = t + 3601;
+        table(later);
+        let before = plan_reads();
+        assert_ne!(cycle(&mut c, later, Mode::Watch), CycleOutcome::Swapped);
+        let after = plan_reads();
+        let each = (after.0 - before.0, after.1 - before.1, after.2 - before.2);
+        assert_eq!(each, (1, 1, 1), "each plan login read once: {}", f.log());
+    });
+}
+
+/// A kept reading at or above the live login's session in the open window
+/// is not read again, but one below it is: the live login's session rose
+/// from 60% to 97%, so `birch`, kept at 70%, may now have room, and the
+/// cycle reads it and moves to it.
+#[test]
+fn a_kept_reading_below_the_risen_live_session_is_read_again() {
+    let f = fleet(&["aspen", "birch"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        c.settings = reporter_deployed();
+        keep(&mut c, "birch", rd(t, 70.0, 30.0), t);
+        keep(&mut c, "spare", rd(t, 93.5, 30.0), t);
+        set("work", rd(t, 97.0, 20.0));
+        set("aspen", rd(t, 93.0, 30.0));
+        set("birch", rd(t, 70.0, 30.0));
+        set("spare", rd(t, 93.5, 30.0));
+        let outcome = cycle(&mut c, t + 30, Mode::Watch);
+        assert_eq!(outcome, CycleOutcome::Swapped, "{}", f.log());
+        assert!(f.live_is("birch"), "{}", f.log());
+        assert_eq!(reads("spare"), 0, "kept at 93.5%, no room: {}", f.log());
+        assert!(reads("birch") >= 1, "{}", f.log());
+    });
+}

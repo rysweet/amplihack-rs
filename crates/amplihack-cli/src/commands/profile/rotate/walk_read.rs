@@ -39,6 +39,9 @@
 //! candidate in the order below, even one nearly spent, while logins with
 //! room were never read.
 //!
+//! It does not read again a plan login whose kept reading already shows no
+//! session room a read could change (`walk_due::kept_no_room`).
+//!
 //! A decision that turns on the credit logins also reads on while one is
 //! left unread ([`waits_for_credit`]). The API key is never read: its
 //! reading is the synthetic one (`Probed::platform`), which no read in the
@@ -183,6 +186,8 @@ pub(super) fn measure(
     // plan login left before it decides again.
     let plan: Vec<ProfileName> = due::plan(first.iter().chain(&queue), is_credit);
     let mut due = false;
+    // The guard's bound on the last due decision; logins left unread by it.
+    let (mut bound, mut kept_no_room) = (None, 0);
     loop {
         let end = end(ctx, refused, deadline);
         let ended = end.is_some() || queue.is_empty();
@@ -205,6 +210,7 @@ pub(super) fn measure(
             let mut m = decide::on(ctx, snap, c, g, stored, Some(&walked))?;
             let credit_left = queue.iter().any(is_credit);
             due |= due::is_due(ctx, &m);
+            bound = due.then(|| due::bound(ctx, snap, &m)).flatten();
             let read_on = due && end.is_none() && !plan_done(&queue);
             let step = if read_on || credit_left && waits_for_credit(snap, &m, confirmed) {
                 Settle::ReadOn
@@ -214,7 +220,7 @@ pub(super) fn measure(
             // The gate sees the answer of a call made after this decision.
             m.seen.extra.tested.extend(walked.tested.clone());
             let finish = |mut m| {
-                due::finish(ctx, snap, &mut m, (due, &plan, &got));
+                due::finish(ctx, snap, &mut m, (due, &plan, &got, kept_no_room));
                 Ok(m)
             };
             match step {
@@ -227,14 +233,16 @@ pub(super) fn measure(
         let Some(next) = queue.pop_front() else {
             continue;
         };
-        let (_, _, g, l) = read(
-            ctx,
-            snap,
-            Live::Done,
-            (std::slice::from_ref(&next), &[]),
-            at,
-            start,
-        );
+        let belongs = |p: &Probed| models_belong(ctx, snap, &next, p);
+        let b = bound.filter(|_| !is_credit(&next));
+        if let Some(p) = b.and_then(|b| due::kept_no_room(ctx, &next, at, b, belongs)) {
+            (confirmed, decide_now) = (false, plan_done(&queue));
+            carried.push((next, p));
+            kept_no_room += 1;
+            continue;
+        }
+        let one: (&[ProfileName], &[ProfileName]) = (std::slice::from_ref(&next), &[]);
+        let (_, _, g, l) = read(ctx, snap, Live::Done, one, at, start);
         refused |= l.iter().any(|(_, l)| refusal(*l));
         got.extend(g);
         labels.extend(l);

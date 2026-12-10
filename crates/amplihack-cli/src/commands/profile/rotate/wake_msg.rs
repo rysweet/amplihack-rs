@@ -142,14 +142,33 @@ impl Won {
     }
 }
 
+/// Issue #1906: the counts of a due swap's walk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DueCounts {
+    /// The plan logins read in the cycle.
+    pub read: usize,
+    /// The plan logins the cycle could decide on.
+    pub of: usize,
+    /// The plan logins not read because the reading the watch kept shows
+    /// no session room a read could change.
+    pub kept: usize,
+    /// The plan logins with the room the swap needs.
+    pub with_room: usize,
+}
+
 /// Issue #1906: a watch cycle with a swap due read `read` of the `of` plan
-/// logins before it chose, `with_room` of them had the room the swap needs,
-/// and `won` says why the target won. Only counts and fixed words:
-/// `wake: swap due, read <read> of <of> plan logins, <with_room> with room;
-/// <why>`.
-pub fn due(read: usize, of: usize, with_room: usize, won: Won) -> String {
+/// logins before it chose, left `kept` unread on a kept reading with no
+/// session room, `with_room` of them had the room the swap needs, and `won`
+/// says why the target won. Only counts and fixed words: `wake: swap due,
+/// read <read> of <of> plan logins, <kept> kept without session room,
+/// <with_room> with room; <why>`.
+pub fn due(c: DueCounts, won: Won) -> String {
     format!(
-        "wake: swap due, read {read} of {of} plan logins, {with_room} with room; {}",
+        "wake: swap due, read {} of {} plan logins, {} kept without session room, {} with room; {}",
+        c.read,
+        c.of,
+        c.kept,
+        c.with_room,
         won.words()
     )
 }

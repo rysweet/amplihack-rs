@@ -16,6 +16,20 @@
 //! (`target::relief_floor`) and, while the live login can still run, the
 //! session room of `session_room::has_room`. The line reads the cycle's
 //! probes only; no clock and no I/O.
+//!
+//! A due swap does not read a plan login again when the reading the watch
+//! kept of it already shows that it has no session room ([`kept_no_room`]).
+//! A session figure only rises until its window resets, and the bound it is
+//! held to, the live login's session, is read in the cycle. So a kept
+//! reading taken in the session window that is still open, whose session
+//! is at or above that bound or above `--session-at` minus `--margin`, shows
+//! no room that a read now could change. Without this, each cycle of a stay
+//! with no session room (`target::NoMove::NoSessionRoom`) read every plan
+//! login again for as long as the stay lasted: 40 reads a cycle with 40
+//! logins. Such a login is read again once its session resets, once the
+//! live login's session rises past its kept figure, or when the watch kept
+//! no reading of it that can stand. The line counts these logins apart from
+//! those read.
 
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::cycle::Ctx;
@@ -26,6 +40,49 @@ use crate::commands::profile::rotate::fresh::{self, read_at};
 use crate::commands::profile::rotate::log::wake_msg::{self, Won};
 use crate::commands::profile::rotate::observe::{Measurement, Snap};
 use crate::commands::profile::rotate::settings::Settings;
+
+/// The session bound of the guard on the due decision `m`: the live
+/// login's measured session when the guard applies
+/// (`session_room::live_session`), else `None`.
+pub(super) fn bound(ctx: &Ctx, snap: &Snap, m: &Measurement) -> Option<f64> {
+    let (live, _) = m.probed.as_ref()?;
+    let live = Probed {
+        reading: m.live,
+        ..live.clone()
+    };
+    session_room::live_session(&ctx.settings, &live, not_run(snap, m))
+}
+
+/// Whether the live login of `m` is a credit login or has a standing
+/// block: the guard does not apply to a move off it.
+fn not_run(snap: &Snap, m: &Measurement) -> bool {
+    let live = snap.measured_live();
+    let credit_live = snap
+        .decision_overflow()
+        .iter()
+        .any(|e| Some(&e.name) == live);
+    credit_live || m.seen.live_blocked.is_some()
+}
+
+/// The reading the watch kept of the plan login `name`, at `at`, when it
+/// shows no session room against `bound` that a read now could change
+/// (module documentation): a measured reading whose session window is
+/// still open (`Stored::usable` holds a window to its stated reset) and
+/// that fails `session_room::has_room`. `None` when it must be read.
+pub(super) fn kept_no_room(
+    ctx: &Ctx,
+    name: &ProfileName,
+    at: i64,
+    bound: f64,
+    belongs: impl Fn(&Probed) -> bool,
+) -> Option<Probed> {
+    let p = ctx.stored.usable(name, at, i64::MAX)?;
+    let open = p.windows.session.is_some_and(|w| w.resets_at.is_some());
+    let measured = matches!(p.reading, Reading::Measured { .. });
+    let m = Measured::new(name.clone(), &p);
+    (open && measured && belongs(&p) && !session_room::has_room(&ctx.settings, bound, &m))
+        .then_some(p)
+}
 
 /// The plan logins among `names`, in order.
 pub(super) fn plan<'a>(
@@ -43,12 +100,14 @@ pub(super) fn is_due(ctx: &Ctx, m: &Measurement) -> bool {
 }
 
 /// Adds the due swap's line to the decision `m` when `due`; `plan` is the
-/// plan logins the walk could read and `got` the reads it made.
+/// plan logins the walk could read, `got` the reads it made and `kept` the
+/// number it did not read because a kept reading showed no room
+/// ([`kept_no_room`]).
 pub(super) fn finish(
     ctx: &Ctx,
     snap: &Snap,
     m: &mut Measurement,
-    (due, plan, got): (bool, &[ProfileName], &[(ProfileName, Probed)]),
+    (due, plan, got, kept): (bool, &[ProfileName], &[(ProfileName, Probed)], usize),
 ) {
     if !due {
         return;
@@ -56,25 +115,21 @@ pub(super) fn finish(
     let at = m.measured_at;
     let read_in = |n: &ProfileName| got.iter().any(|(g, p)| g == n && read_at(p, at).is_some());
     let read = plan.iter().filter(|n| read_in(n)).count();
-    let live = snap.measured_live();
-    let credit_live = snap
-        .decision_overflow()
-        .iter()
-        .any(|e| Some(&e.name) == live);
-    let not_run = credit_live || m.seen.live_blocked.is_some();
-    let line = line(&ctx.settings, m, plan, read, not_run);
+    let not_run = not_run(snap, m);
+    let line = line(&ctx.settings, m, plan, (read, kept), not_run);
     m.fresh_lines.extend(line);
 }
 
 /// The line for the decision `m` of a cycle whose swap was due, with `plan`
-/// the plan logins it could decide on and `read` the number it read in the
-/// cycle; `not_run` is a live credit login or a standing block on the live
+/// the plan logins it could decide on, `read` the number it read in the
+/// cycle and `kept` the number left unread on a kept reading with no room;
+/// `not_run` is a live credit login or a standing block on the live
 /// login. `None` when the decision kept no probes (a test stub).
 fn line(
     s: &Settings,
     m: &Measurement,
     plan: &[ProfileName],
-    read: usize,
+    (read, kept_no_room): (usize, usize),
     not_run: bool,
 ) -> Option<String> {
     let (live, probes) = m.probed.as_ref()?;
@@ -95,7 +150,13 @@ fn line(
         Decision::Swap { to, .. } => won(s, &kept, &ranked, to),
         Decision::Stay | Decision::Alert => Won::NoRoom,
     };
-    Some(wake_msg::due(read, plan.len(), ranked.len(), won))
+    let counts = wake_msg::DueCounts {
+        read,
+        of: plan.len(),
+        kept: kept_no_room,
+        with_room: ranked.len(),
+    };
+    Some(wake_msg::due(counts, won))
 }
 
 /// Why `to` won among the `ranked` logins of `kept`: [`Won::Other`] when it

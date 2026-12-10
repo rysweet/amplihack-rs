@@ -1499,11 +1499,20 @@ every plan login left, each once, then chooses by the
 (issue #1906). With 40 logins, a due swap reads the live login and the 39
 others once each: 40 reads, where the cycle read as few as 4 when it
 stopped at the first candidate with room. A login whose kept reading shows
-it spent until a stated reset is still not read. A no-room stay is a due swap
-with no target found, so each cycle of the stay reads the plan logins
-again, 40 reads a cycle with 40 logins, until a target has room or the
-live login's figures no longer need a swap. Credit logins keep their
-order and rules. A
+it spent until a stated reset is still not read. Nor is a plan login whose
+kept reading, taken in its session window that is still open, already
+shows it without the session room the swap needs: at or above the live
+login's session, or above `--session-at` minus `--margin`. A session figure
+only rises until its window resets, so a read now could not give it room.
+A no-room stay is a due swap with no target found; its first cycle reads
+the plan logins. Each later cycle of the stay reads the live login and the
+candidates up to its first decision, as any cycle does (the first in the
+read order, and more while those read are not confirmed), and after that
+only the plan logins that may have gained room since: one whose session
+has reset, one the live login's rising session has passed, or one with no
+kept reading that can stand. With 40 logins whose kept readings show no
+room and a first login below `--session-at`, a later cycle of the stay
+makes 2 reads, not 40. Credit logins keep their order and rules. A
 stay that needs no target, a stay on a credit login below its thresholds
 included, ends the reads, and so does a move to a plan login or onto a
 credit login read in the cycle. A decision that is an ALERT, a move onto a
@@ -6665,6 +6674,19 @@ checked against each other. With the defaults a login at 91% of its week is
 past `--week-at`, so the rotator leaves it, and is still a valid target,
 because it is not above 95%. `start` passes the resolved value on to the
 background process like every other setting. Auto-switch does not read it.
+
+`--week-at` makes a swap due, but under the
+[session room](#session-room) rule (issue #1906) the swap goes only to a
+plan login whose session is below the live login's. A live plan login whose
+session is low therefore moves on its week only to a login whose session is
+lower still, such as one just past its session reset. With none, the
+rotator stays on it as its week rises, and it leaves only when its session
+reaches `--session-at` (a `threshold` swap with room for any login below
+that session), or when its week reaches 100% and the overflow rules move
+it. Running sessions can meet the weekly limit before that move. This
+follows the rule as the maintainer wrote it on 10 December ("whatever its
+week figure"); whether a week-only swap should be exempt has been put to
+the maintainer on #1906 and is not yet decided.
 
 ### Rotate cycle
 
@@ -12123,7 +12145,7 @@ run and prints their `reread:` lines; see
 | `wake: ledger changed` / `wake: reset due` / `wake: interval` | `watch` only: why the wait after the last cycle ended, written before the next cycle; see [Rotate wake](#rotate-wake). `wake: interval` is written only when the previous wake had another reason. |
 | `wake: read <r> of <t> logins, the others from their last reading` | `watch` only: a cycle read `<r>` of the `<t>` logins it decides on and took the others' figures from their last reading, after a limit event or a reset, or for a login whose week is spent until a stated reset; written after the `cycle` line. See [Rotate wake](#rotate-wake). |
 | `wake: read <r> of <t> logins, <c> from their last reading, <u> not read <why>` | `watch` only: the cycle read the live login and the candidates in order, took `<c>` candidates' figures from their last reading and left `<u>` out of the decision. `<why>` says why it read no further: `after a confirmed candidate`, `as the decision needed no credit login`, `after a read answered HTTP 429`, `after the cycle's deadline passed` or `after a stop request`; the last three are written even when `<u>` is `0`. Written after the `cycle` line. See [Rotate wake](#rotate-wake). |
-| `wake: swap due, read <r> of <p> plan logins, <k> with room; <why>` | `watch` only: a cycle whose swap was due read `<r>` of its `<p>` plan logins before it chose, and `<k>` of them had the room the swap needs. `<why>` says why the target won: it is the only plan login with room, or it ranks first by room in every model week, by a session below `--session-at`, by the most room, by the lower week at equal room, or by name at equal room and week; or no plan login has the session room a swap needs; or a rule other than the room ranking chose it. See [Rotate wake](#rotate-wake). |
+| `wake: swap due, read <r> of <p> plan logins, <n> kept without session room, <k> with room; <why>` | `watch` only: a cycle whose swap was due read `<r>` of its `<p>` plan logins before it chose, left `<n>` unread because the reading the watch kept of each, in its open session window, shows no session room a read could change, and `<k>` of them had the room the swap needs. `<why>` says why the target won: it is the only plan login with room, or it ranks first by room in every model week, by a session below `--session-at`, by the most room, by the lower week at equal room, or by name at equal room and week; or no plan login has the session room a swap needs; or a rule other than the room ranking chose it. See [Rotate wake](#rotate-wake). |
 | `wake: watch rebuilt` / `wake: unavailable (<cause>), using --interval` / `wake: lost (<cause>), using --interval` | `watch` only: the ledger watch was lost and rebuilt, could not be made, or stopped working. `<cause>` is fixed text; see [Rotate wake](#rotate-wake). Each is written at most once per process, and none ends the rotator. |
 | `stop: signal received; cycle abandoned` | `watch` stopped during measurement or before the swap; nothing was moved. |
 | `idle: auto-switch is off` | `watch` with auto-switch turned off; written once per change. |
