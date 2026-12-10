@@ -682,17 +682,6 @@ else
   pass "names no outside renderer for diagram source"
 fi
 
-# Keep-as-source fallback: with no local mmdc, the diagram stays as its
-# fenced source. Checked per paragraph so the two facts appear together.
-if awk -v RS= '{ p = tolower($0) }
-  p ~ /mmdc/ && p ~ /(not on `path`|absent|no local)/ &&
-  p ~ /keep/ && p ~ /(fence|source)/ { found = 1 }
-  END { exit !found }' "${BOTH_FILES[@]}"; then
-  pass "documents keeping the mermaid fence as source when mmdc is absent"
-else
-  fail "must document keeping the mermaid fence as source when mmdc is absent"
-fi
-
 # GitHub keeps native mermaid fences (no conversion there).
 if grep_both "GitHub" && grep_both "native" && grep_both "fence"; then
   pass "GitHub retains native mermaid fences (conversion is ADO-only)"

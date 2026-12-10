@@ -357,7 +357,7 @@ Use the `mermaid-diagram-generator` skill's conventions for syntax. Prefer
 `flowchart` for architecture/flow and `sequenceDiagram` for request/response
 interactions.
 
-### Mermaid on Azure DevOps (native rendering with image fallback)
+### Mermaid on Azure DevOps (native rendering; else local image or fenced source)
 
 Azure DevOps historically did **not** render mermaid in PR descriptions or PR
 comments — only in markdown file previews, the PR file-diff view, and Wiki pages
@@ -371,8 +371,10 @@ GitHub, no conversion. Verify against the organization / current release notes,
 since the rollout may not have reached every tenant.
 
 **Fallback (older / not-yet-enabled tenants).** If the organization does not yet
-render mermaid natively in PR descriptions/comments, convert each diagram to an
-**image** and embed it instead of a fenced code block:
+render mermaid natively in PR descriptions/comments, check for `mmdc` on `PATH`
+first. If `mmdc` is on `PATH`, render each diagram to an **image** and embed it
+instead of a fenced code block, using the steps below. If `mmdc` is not on
+`PATH`, do not make an image: apply the keep-as-source rule below the table.
 
 | Step | What |
 | --- | --- |

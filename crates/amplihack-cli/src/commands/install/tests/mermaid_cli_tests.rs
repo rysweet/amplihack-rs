@@ -499,39 +499,89 @@ fn an_implicit_restage_starts_no_probe_and_no_npm_install() {
 }
 
 // ---------------------------------------------------------------------------
-// Without mmdc, install continues and its notice points to no outside site
+// Without mmdc, install continues and no notice names an outside site
 // ---------------------------------------------------------------------------
 
-/// Asserts the printed line for `outcome` names no URL.
-fn assert_notice_has_no_url(outcome: Outcome) {
+/// Hosted diagram renderers that must never appear in an install notice.
+/// The same list is banned in the pr-guide docs by the CI step for #3743.
+const OUTSIDE_RENDERERS: &[&str] = &["mermaid.ink", "kroki", "mermaid.live", "plantuml"];
+
+/// True when `line` points at an outside site: a URL scheme or the name of a
+/// hosted diagram renderer. Host names are checked case-insensitively.
+fn names_outside_site(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    lower.contains("http")
+        || lower.contains("://")
+        || OUTSIDE_RENDERERS.iter().any(|host| lower.contains(host))
+}
+
+/// Asserts the printed line for `outcome` names no outside site.
+fn assert_notice_names_no_outside_site(outcome: Outcome) {
     let line = notice(outcome).expect("an explicit install prints a line for this outcome");
     assert!(
-        !line.contains("http") && !line.contains("://"),
+        !names_outside_site(line),
         "the mermaid CLI notice must name no outside site, got: {line}"
     );
 }
 
+/// The check must catch the strings this fix removed. These are the
+/// pre-#3743 notices verbatim (`git show 39b96096:` mermaid_cli.rs
+/// `FALLBACK_NOTICE` and the `SkippedNoNpm` arm of install/mod.rs). Neither
+/// has a URL scheme, so a scheme-only check would have passed them.
 #[test]
-fn without_mmdc_or_npm_install_continues_and_the_notice_has_no_url() {
+fn the_outside_site_check_rejects_the_pre_fix_notices() {
+    let pre_fix = [
+        "  ⚠️  mermaid CLI not installed; pr-guide will fall back to mermaid.ink for Azure DevOps diagrams",
+        "(pr-guide will fall back to mermaid.ink)",
+    ];
+    for line in pre_fix {
+        assert!(
+            names_outside_site(line),
+            "the check must flag the pre-fix notice: {line}"
+        );
+    }
+}
+
+#[test]
+fn no_printed_notice_names_an_outside_site() {
+    let all = [
+        Outcome::AlreadyPresent,
+        Outcome::Installed,
+        Outcome::SkippedByEnv,
+        Outcome::SkippedNoNpm,
+        Outcome::SkippedImplicitRestage,
+        Outcome::Failed,
+    ];
+    for outcome in all {
+        if let Some(line) = notice(outcome) {
+            assert!(
+                !names_outside_site(line),
+                "notice for {outcome:?} must name no outside site, got: {line}"
+            );
+        }
+    }
+}
+
+#[test]
+fn without_mmdc_or_npm_install_continues_and_the_notice_names_no_outside_site() {
     with_mermaid_env(|bin_dir, home| {
-        // Empty bin dir: no mmdc and no npm.
+        // Empty hermetic bin dir: no mmdc and no npm, so npm detection must
+        // report SkippedNoNpm. Failed here would mean the npm probe broke and
+        // the code fell through to an install attempt.
         let outcome = ensure_mermaid_cli_with(&hermetic(bin_dir, home), NO_PROBE_LIMIT)
             .expect("a missing mmdc must not stop the install");
-        assert!(
-            matches!(outcome, Outcome::SkippedNoNpm | Outcome::Failed),
-            "no mmdc and no npm must skip or fail softly, got {outcome:?}"
-        );
-        assert_notice_has_no_url(outcome);
+        assert_eq!(outcome, Outcome::SkippedNoNpm);
+        assert_notice_names_no_outside_site(outcome);
     });
 }
 
 #[test]
-fn a_failed_mmdc_install_gives_a_notice_with_no_url() {
+fn a_failed_mmdc_install_gives_a_notice_naming_no_outside_site() {
     with_mermaid_env(|bin_dir, home| {
         stub_npm_present_install_fails(bin_dir);
         let outcome = ensure_mermaid_cli_with(&hermetic(bin_dir, home), NO_PROBE_LIMIT)
             .expect("a failed mmdc install must not stop the install");
         assert_eq!(outcome, Outcome::Failed);
-        assert_notice_has_no_url(outcome);
+        assert_notice_names_no_outside_site(outcome);
     });
 }
