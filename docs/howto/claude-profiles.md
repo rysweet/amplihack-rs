@@ -435,8 +435,8 @@ login of its own. A refused switch (on macOS, or when `work` is open in a
 session of its own) changes nothing: the default, the hold and the live
 login stay as they were, and it exits 1 with the reason. `.default` is
 written only after a successful switch. On Windows, where no login can be
-moved, `switch` makes `work` the default, prints
-`Live login not moved; rotation not held.` and exits 1. See
+moved, `switch` is refused with `RotateUnsupported`, sets no default and
+exits 1. See
 [Switch to a login by hand](claude-profile-rotation.md#switch-to-a-login-by-hand)
 for the details and the refusals.
 

@@ -3910,9 +3910,12 @@ full rule is in
   `status` reports `unverifiable`. On Windows every `rotate` command is
   refused. On hosts without `/proc`, `profile switch <name>` to any profile
   but the live one is refused, changes nothing, the default included, and
-  exits 1. On Windows it still makes `<name>` the default for new launches,
-  prints `Live login not moved; rotation not held.`, holds nothing and
-  exits 1.
+  exits 1. On Windows every `profile switch <name>` is refused the same way:
+  it changes nothing, the default included, and exits 1.
+  These hosts have no command that sets the default to a profile that is
+  not live. Before #3732 a refused `switch` set the default as a side
+  effect; that side effect is gone on purpose, because a command that
+  reports failure must not change state.
 - **Token refresh race.** A `claude` process that refreshes its token during
   the two renames of a swap can write the old account's token into
   `~/.claude`. The rotator swaps only after taking Claude's refresh lock in

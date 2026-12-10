@@ -343,11 +343,10 @@ pub(in crate::commands::profile) fn switch_live(
     }
     #[cfg(not(unix))]
     {
-        // No live login can be moved here, but the default for new launches
-        // is still set, as `switch` always did.
-        crate::commands::profile::pointer::write(store.root(), name)?;
-        println!("Default for new launches: {name}");
-        println!("Live login not moved; rotation not held.");
+        // No live login can be moved here, so the switch is refused, and a
+        // refused switch writes nothing: not `.default`, not a pin (issue
+        // #3732). A non-zero exit never comes with a changed default.
+        let _ = (store, name);
         Err(super::ProfileError::RotateUnsupported.into())
     }
 }

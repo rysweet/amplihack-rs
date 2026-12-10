@@ -409,6 +409,24 @@ fn the_hold_warning_follows_the_success_lines_only() {
 }
 
 #[test]
+fn off_unix_switch_is_refused_and_writes_nothing() {
+    // Issue #3732: off Unix no login can move, so `switch` is refused with
+    // `RotateUnsupported` and changes nothing. The branch must not write the
+    // default pointer, and it prints no success line before failing.
+    let facade = body_of(&source("mod.rs"), "switch_live");
+    let (_, off_unix) = facade
+        .split_once("#[cfg(not(unix))]")
+        .expect("switch_live has an off-Unix branch");
+    assert!(off_unix.contains("RotateUnsupported"), "{off_unix}");
+    for banned in ["pointer::write", "pin::write", "println!"] {
+        assert!(
+            !off_unix.contains(banned),
+            "the off-Unix refusal must not run {banned}: {off_unix}"
+        );
+    }
+}
+
+#[test]
 fn the_hold_warning_takes_proc_as_a_seam() {
     // D4 and #3677: tests pass a fake `/proc`; only the thin wrapper names
     // the real one. The decision comes from the rotator's own record, never

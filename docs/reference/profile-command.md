@@ -11557,12 +11557,10 @@ if a later step refuses. When no recovery ran, a refusal changes nothing.
 
 1. Check the name with the [name rules](#name-rules) and find the profile.
    An unknown profile is refused here, before any lock is taken.
-2. On a platform without Unix file semantics, write `<root>/.default`,
-   print `Default for new launches: <name>` and
-   `Live login not moved; rotation not held.`, and fail with
+2. On a platform without Unix file semantics, refuse with
    `RotateUnsupported`. There is no live login to move and no rotation
-   there, so this is the only way `switch` sets the default on such a
-   platform.
+   there, so the switch cannot succeed; like every other refusal it writes
+   nothing, `.default` included.
 3. Run the [prototype check](#rotate-prototype-coexistence) and check that
    the profile root is private.
 4. Take `<root>/.auto-switch.d/lock`, waiting up to 2 seconds. A busy lock is
@@ -11667,7 +11665,7 @@ When `<name>` is already the live login, the first line is
 | Swapped, pin and pointer written | The three lines above | 0 |
 | Already live, pin and pointer written | The three lines, first line `<name> is already the live login; nothing moved.` | 0 |
 | Refused at steps 3-8 (lock busy, prototype, private root, inconsistent recovery, platform block, live login, spend block, candidate check, swap) | `error: ...` and `hint: ...`; no pin, pointer, ledger record, ALERT or swap written (any step-5 recovery stays done) | 1 |
-| Step 2, off Unix | `Default for new launches: <name>` and `Live login not moved; rotation not held.`, then the `RotateUnsupported` error; `.default` written | 1 |
+| Step 2, off Unix | `error: profile rotate is not available on this platform` (`RotateUnsupported`) and `hint: rotate needs Linux or another Unix`; nothing written, `.default` included | 1 |
 | The swap ran, then writing the pin, the pointer or the ledger failed | ``error: the live login moved to <name>, but writing the <rotation hold\|default pointer\|rotate ledger> failed: <error>; run `amplihack profile switch <name>` again`` | 1 |
 | A name and `--none` together, or neither | clap usage error | 2 |
 
