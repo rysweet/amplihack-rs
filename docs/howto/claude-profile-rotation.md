@@ -2589,9 +2589,10 @@ time limit, or a request it found malformed; a `401` is the server not
 accepting the client. A server may also answer a login past its time limit
 with `401`; either answer means the login needs sign-in. The renewal is
 tried once in each cycle, so a login the server rejected gets one refresh
-request and one alert in each `watch` cycle until it is logged in again. The alert shows no token and no part of the server's
-answer but its status. A login with no access token keeps the single
-alert it gets when its token goes missing. A login that needs sign-in is
+request and one alert in each `watch` cycle until it is logged in again.
+The alert shows no token and no part of the server's answer but its
+status. A login with no access token keeps the single alert it gets when
+its token goes missing. A login that needs sign-in is
 counted as `needs sign-in` on the no-capacity line, not as unknown or
 failed. It is left off the `cycle` line, as other skipped logins are, and it
 does not hold the move onto credits. Log it in again with

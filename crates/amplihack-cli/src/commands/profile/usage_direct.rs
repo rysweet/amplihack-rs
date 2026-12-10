@@ -144,7 +144,8 @@ pub(super) mod reason {
         REFRESH_REJECTED = RefreshRejected: "refresh rejected (http 400)";
         /// Issue #2378: as [`REFRESH_REJECTED`], for a `401`, the status RFC
         /// 6749 section 5.2 gives a client the server did not authenticate
-        /// (`invalid_client`). Use [`refresh_rejected`] to test for either.
+        /// (`invalid_client`). A server may also give it for a refresh token
+        /// past its time limit. Use [`refresh_rejected`] to test for either.
         REFRESH_UNAUTHORIZED = RefreshUnauthorized: "refresh rejected (http 401)";
         REFRESH_NOT_SAVED = RefreshNotSaved: "refresh not saved";
         /// Issue #2271: the token is at or past its `expiresAt` and the login
