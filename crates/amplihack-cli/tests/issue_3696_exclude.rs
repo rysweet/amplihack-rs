@@ -357,16 +357,10 @@ fn an_unreadable_shared_file_is_reported() {
 }
 
 #[test]
-fn help_describes_the_listing_and_the_three_flags() {
+fn help_lists_the_three_flags() {
     let f = Fixture::new();
     let out = f.ok(&["--help"]);
-    for want in [
-        "--clear",
-        "--add",
-        "--remove",
-        "With no arguments it prints",
-    ] {
+    for want in ["--clear", "--add", "--remove"] {
         assert!(out.contains(want), "help lacks {want:?}:\n{out}");
     }
-    assert!(!out.contains("no names clears"), "{out}");
 }

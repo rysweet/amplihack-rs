@@ -238,7 +238,8 @@ pub(super) fn not_a_candidate(
         }
         Skip::Excluded => format!(
             "it is in the auto-switch exclude list; remove it with \
-             `amplihack profile auto-switch exclude --remove {name}` first"
+             `amplihack profile auto-switch exclude --remove {name}`, or from \
+             the shared exclude file when it is listed there, first"
         ),
         Skip::Leased => "auto-switch has lent its login to another profile's session".to_string(),
         Skip::Hosting => "its directory holds another account's login for auto-switch".to_string(),

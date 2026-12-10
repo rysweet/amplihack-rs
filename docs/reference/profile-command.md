@@ -11604,7 +11604,7 @@ if a later step refuses. When no recovery ran, a refusal changes nothing.
    | `directory refused` | `its directory is a symlink, not owned by you, or open to group or other users` |
    | `no login`, file missing | The whole message is ``profile <name> has no stored login; run `amplihack profile login <name>` first``. |
    | `no login`, file present | `a login file is not a private regular file with one link` |
-   | `excluded` | ``it is in the auto-switch exclude list; remove it with `amplihack profile auto-switch exclude --remove <name>` first`` |
+   | `excluded` | ``it is in the auto-switch exclude list; remove it with `amplihack profile auto-switch exclude --remove <name>`, or from the shared exclude file when it is listed there, first`` |
    | `session running` | `a running process has CLAUDE_CONFIG_DIR set to it; end that session first` |
    | `session running`, `/proc` cannot be scanned | `running sessions cannot be seen here, so its login may be in use`. Every profile but the live one is refused, as every profile is skipped by the rotator. This is every system but Linux, macOS included: there `switch` to any profile but the live one is refused and changes nothing, the default included. |
    | `leased` | `auto-switch has lent its login to another profile's session` |
