@@ -1057,8 +1057,10 @@ fn reasons_are_the_documented_texts() {
     assert_eq!(reason::REFRESH_BUSY, "refresh busy");
     assert_eq!(reason::REFRESH_REFUSED, "refresh refused");
     assert_eq!(reason::REFRESH_FAILED, "refresh failed");
-    // Issue #3645: the token server rejected the grant (`400` or `401`).
-    assert_eq!(reason::REFRESH_REJECTED, "refresh rejected");
+    // Issue #3645: the token server rejected the grant (`400` or `401`);
+    // issue #2378: the text gives which.
+    assert_eq!(reason::REFRESH_REJECTED, "refresh rejected (http 400)");
+    assert_eq!(reason::REFRESH_UNAUTHORIZED, "refresh rejected (http 401)");
     assert_eq!(reason::REFRESH_NOT_SAVED, "refresh not saved");
     // Issue #2271: its own reason, so `usage_source` can tell a login with
     // nothing to refresh with from a refresh the server turned away.
@@ -1941,8 +1943,9 @@ fn a_bad_expires_in_is_refresh_not_saved_and_the_file_is_untouched() {
 }
 
 /// A 3xx or 4xx status the server turned the refresh away with leaves the
-/// old refresh token in force: `refresh rejected` for a `400` or `401` (a
-/// rejected grant, issue #3645), `refresh failed` for the others.
+/// old refresh token in force: `refresh rejected (http 400)` or `refresh
+/// rejected (http 401)` (a rejected grant, issue #3645), `refresh failed`
+/// for the others.
 #[test]
 fn a_failed_refresh_request_leaves_the_file_and_releases_the_lock() {
     for (reply, why) in [
@@ -1950,7 +1953,7 @@ fn a_failed_refresh_request_leaves_the_file_and_releases_the_lock() {
             Reply::json(400, &json!({"error": "invalid_grant"})),
             reason::REFRESH_REJECTED,
         ),
-        (Reply::json(401, &json!({})), reason::REFRESH_REJECTED),
+        (Reply::json(401, &json!({})), reason::REFRESH_UNAUTHORIZED),
         (Reply::json(429, &json!({})), reason::REFRESH_FAILED),
         (
             Reply::raw(302, "").header("Location", "/elsewhere"),
@@ -1994,9 +1997,8 @@ fn refresh_status_splits_turned_away_from_maybe_handled_by_class() {
     for code in [300, 302, 399, 403, 404, 429, 499] {
         assert_eq!(refresh_status(code), reason::REFRESH_FAILED, "{code}");
     }
-    for code in [400, 401] {
-        assert_eq!(refresh_status(code), reason::REFRESH_REJECTED, "{code}");
-    }
+    assert_eq!(refresh_status(400), reason::REFRESH_REJECTED);
+    assert_eq!(refresh_status(401), reason::REFRESH_UNAUTHORIZED);
     for code in [100, 201, 204, 299, 500, 502, 504, 520, 524, 599, 600] {
         assert_eq!(refresh_status(code), reason::REFRESH_NOT_SAVED, "{code}");
     }

@@ -82,7 +82,17 @@ pub fn snapshot(ctx: &Ctx, state: &State) -> Result<Snap, ProfileError> {
                 .iter()
                 .any(|(c, a)| c == n && a.is_some());
         if !readable {
-            skips.push((n.clone(), Skip::NoAccount));
+            // Issue #2378: a login only a fresh sign-in can renew is not an
+            // unknown reading.
+            let cannot_renew = candidate_refusals.iter().any(|(c, why)| {
+                c == n && crate::commands::profile::usage_direct::reason::needs_sign_in(why)
+            });
+            let skip = if cannot_renew {
+                Skip::NeedsSignIn
+            } else {
+                Skip::NoAccount
+            };
+            skips.push((n.clone(), skip));
         }
         readable
     });

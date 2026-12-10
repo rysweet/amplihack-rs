@@ -27,6 +27,10 @@ pub enum Skip {
     Hosting,
     Parked,
     NoAccount,
+    /// Issue #2378: the login cannot be renewed: the token server rejected
+    /// its refresh, or it holds no refresh token for an expired access
+    /// token, or no access token. Only a fresh sign-in helps.
+    NeedsSignIn,
     /// A subscription profile whose login file has no OAuth login or is
     /// unreadable: moved into `~/.claude` it would bill the API key.
     NotOAuth,
@@ -44,6 +48,7 @@ impl Skip {
             Self::Hosting => "hosting",
             Self::Parked => "parked",
             Self::NoAccount => "no account",
+            Self::NeedsSignIn => "needs sign-in",
             Self::NotOAuth => "not oauth",
         }
     }

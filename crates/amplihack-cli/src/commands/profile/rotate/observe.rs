@@ -29,7 +29,8 @@ pub struct Snap {
     pub identity_refusal: Option<String>,
     /// Why `trusted_live` is empty: one of "Identity read causes".
     pub identity_cause: Option<&'static str>,
-    /// Why each candidate skipped as `no account` had no trusted reading.
+    /// Why each candidate skipped as `no account` or `needs sign-in` had no
+    /// trusted reading.
     pub candidate_refusals: Vec<(ProfileName, &'static str)>,
     pub candidates: Vec<ProfileName>,
     pub skips: Vec<(ProfileName, Skip)>,
@@ -130,6 +131,24 @@ impl Snap {
                         | Skip::NoAccount
                 )
             })
+            .map(|(n, _)| n)
+            .filter(|n| {
+                !self.overflow.iter().any(|e| &e.name == *n)
+                    && !self.unmarked.contains(n)
+                    && !self.ignored.contains(n)
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Issue #2378: plan profiles skipped as `needs sign-in`. Unlike
+    /// [`Self::unmeasured_plan`] they are not unknown capacity and hold no
+    /// move onto overflow: as with a login that is not signed in (#2271),
+    /// they need a person, not another reading.
+    pub fn needs_sign_in_plan(&self) -> Vec<ProfileName> {
+        self.skips
+            .iter()
+            .filter(|(_, s)| *s == Skip::NeedsSignIn)
             .map(|(n, _)| n)
             .filter(|n| {
                 !self.overflow.iter().any(|e| &e.name == *n)

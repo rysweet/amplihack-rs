@@ -269,6 +269,7 @@ fn reference_lists_every_direct_failure_reason() {
         reason::REFRESH_REFUSED,
         reason::REFRESH_FAILED,
         reason::REFRESH_REJECTED,
+        reason::REFRESH_UNAUTHORIZED,
         reason::REFRESH_NOT_SAVED,
         reason::NO_REFRESH_TOKEN,
         reason::UNREADABLE_CREDS,

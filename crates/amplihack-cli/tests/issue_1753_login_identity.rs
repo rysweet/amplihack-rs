@@ -622,24 +622,26 @@ pub(super) fn direct_cycle(f: &Fixture, ep: &Endpoint) -> std::process::Output {
     out
 }
 
+/// Issue #2378: the expired candidate is renewed once before its identity is
+/// read, so the identity that permits the move is read from the renewed
+/// login in the same cycle. The expired login itself is never moved.
 #[test]
 fn review_expired_candidate_is_refreshed_then_fresh_identity_permits_rotation() {
     let (f, ep) = expired_candidate();
+    let expired = ino(&f.slot("extra")).unwrap();
     ep.refresh_allowed.store(true, Ordering::Relaxed);
-    let _first = direct_cycle(&f, &ep);
+    let out = direct_cycle(&f, &ep);
+    assert!(out.status.success(), "{}", text(&out.stderr));
     assert!(
         ep.refreshes.load(Ordering::Relaxed) > 0,
         "identity prefilter must not suppress existing usage refresh"
     );
-    assert_eq!(
-        ino(&f.home_login()),
-        Some(f.live_ino),
-        "unbound pre-refresh measurement cannot authorize movement"
+    let moved = ino(&f.home_login()).unwrap();
+    assert_ne!(moved, f.live_ino, "the renewed candidate is live");
+    assert_ne!(
+        moved, expired,
+        "the login as it was before the refresh cannot authorize movement"
     );
-    let refreshed = ino(&f.slot("extra")).unwrap();
-    let out = direct_cycle(&f, &ep);
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(ino(&f.home_login()), Some(refreshed));
     assert_eq!(ino(&f.slot("work")), Some(f.live_ino));
     assert_eq!(ino(&f.slot("extra")), None);
     assert_eq!(f.ledger().unwrap()["account"], "uuid-extra");

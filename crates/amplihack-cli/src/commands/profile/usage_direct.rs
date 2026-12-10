@@ -2,7 +2,8 @@
 //! login's own OAuth token, refreshing the token at most once under Claude's
 //! `.oauth_refresh.lock`. Beside it, the server identity read (issue #1886,
 //! [`account`]): one `GET /api/oauth/profile` with the same token handling
-//! and no refresh.
+//! and no refresh of its own; the rotator renews an expired login first
+//! through [`refresh_expired`] (issue #2378).
 //!
 //! The token is held in memory only, in [`Token`], which has no `Display`
 //! and a redacting `Debug`. It is sent only in the `Authorization` header
@@ -133,12 +134,19 @@ pub(super) mod reason {
         REFRESH_REFUSED = RefreshRefused: "refresh refused";
         REFRESH_FAILED = RefreshFailed: "refresh failed";
         /// Issue #3645: the token server answered the refresh request with
-        /// `400` or `401`, the statuses RFC 6749 section 5.2 gives a
-        /// rejected grant or client (`invalid_grant`, `invalid_client`). As
-        /// with `refresh failed`, the old refresh token is still on file;
-        /// unlike it, this is the server's verdict on the login and not a
-        /// rate limit, a redirect or a request that never arrived.
-        REFRESH_REJECTED = RefreshRejected: "refresh rejected";
+        /// `400`, the status RFC 6749 section 5.2 gives a rejected grant
+        /// (`invalid_grant`, which includes a refresh token past its time
+        /// limit) or a malformed request. As with `refresh failed`, the old
+        /// refresh token is still on file; unlike it, this is the server's
+        /// verdict on the login and not a rate limit, a redirect or a
+        /// request that never arrived. Issue #2378: the status is in the
+        /// text, so the `needs sign-in` alert gives the refresh answer.
+        REFRESH_REJECTED = RefreshRejected: "refresh rejected (http 400)";
+        /// Issue #2378: as [`REFRESH_REJECTED`], for a `401`, the status RFC
+        /// 6749 section 5.2 gives a client the server did not authenticate
+        /// (`invalid_client`). A server may also give it for a refresh token
+        /// past its time limit. Use [`refresh_rejected`] to test for either.
+        REFRESH_UNAUTHORIZED = RefreshUnauthorized: "refresh rejected (http 401)";
         REFRESH_NOT_SAVED = RefreshNotSaved: "refresh not saved";
         /// Issue #2271: the token is at or past its `expiresAt` and the login
         /// holds no usable refresh token, so nothing can renew it. [`read`]
@@ -161,6 +169,31 @@ pub(super) mod reason {
         HTTP_4XX = Http4xx: "http 4xx";
         HTTP_5XX = Http5xx: "http 5xx";
     }
+
+    /// Issue #2378: whether a read that ended with `why` leaves a login only
+    /// a fresh sign-in can renew: the token server rejected its refresh
+    /// (`refresh rejected (http 400)`, which includes a login past its time
+    /// limit, or `refresh rejected (http 401)`), it
+    /// holds no refresh token for an expired access token (`no refresh
+    /// token`), or it holds no access token (`no oauth token`). Every other
+    /// reason says nothing final about the login.
+    pub fn needs_sign_in(why: &str) -> bool {
+        refresh_rejected(why) || matches!(why, NO_REFRESH_TOKEN | NO_TOKEN)
+    }
+
+    /// Issue #3645: whether `why` is the token server rejecting a refresh,
+    /// with `400` ([`REFRESH_REJECTED`]) or `401` ([`REFRESH_UNAUTHORIZED`]).
+    pub fn refresh_rejected(why: &str) -> bool {
+        matches!(why, REFRESH_REJECTED | REFRESH_UNAUTHORIZED)
+    }
+}
+
+/// Issue #2378: whether a token whose record gives `expires_at_ms` is at or
+/// past its expiry at `now_ms`. Both are epoch milliseconds, which are UTC
+/// by definition; no local time enters the comparison. A record with no
+/// `expiresAt` never counts as expired.
+pub(super) fn expired_at(expires_at_ms: Option<i64>, now_ms: i64) -> bool {
+    expires_at_ms.is_some_and(|at| at <= now_ms)
 }
 
 /// Refreshes holding a lock right now, in this process.
@@ -589,12 +622,15 @@ pub(super) fn post_failure(e: &ureq::Error) -> &'static str {
 /// The reason for a refresh answer with a status other than 200. A 3xx (a
 /// redirect, not followed) or 4xx is the request turned away: the old
 /// refresh token is still in force. Of those, `400` and `401` are the
-/// server rejecting the grant (`refresh rejected`, RFC 6749 section 5.2);
+/// server rejecting the grant (RFC 6749 section 5.2): `refresh rejected
+/// (http 400)` and `refresh rejected (http 401)`, kept apart so the status
+/// reaches the `needs sign-in` alert (issue #2378);
 /// the rest, a `429` among them, are `refresh failed`. A 5xx, another 2xx,
 /// or any other code may follow a request the server acted on.
 pub(super) fn refresh_status(code: u16) -> &'static str {
     match code {
-        400 | 401 => reason::REFRESH_REJECTED,
+        400 => reason::REFRESH_REJECTED,
+        401 => reason::REFRESH_UNAUTHORIZED,
         300..=499 => reason::REFRESH_FAILED,
         _ => reason::REFRESH_NOT_SAVED,
     }
@@ -1061,14 +1097,12 @@ pub(super) fn read_on(
         usage(&fresh, fresh_held.as_ref())
     };
     let margin_ms = REFRESH_MARGIN_SECS * 1000;
-    let due = creds
-        .expires_at_ms
-        .is_some_and(|at| at <= req.now_ms.saturating_add(margin_ms));
+    let due = expired_at(creds.expires_at_ms, req.now_ms.saturating_add(margin_ms));
     if due {
         if req.allow_refresh {
             return refresh_and_read(held);
         }
-        if creds.expires_at_ms.is_some_and(|at| at <= req.now_ms) {
+        if expired_at(creds.expires_at_ms, req.now_ms) {
             return Err(reason::EXPIRED.into());
         }
     }
@@ -1085,7 +1119,7 @@ fn require_refresh_token(creds: &Creds, now_ms: i64) -> Result<(), &'static str>
     // never counts as expired here.
     // Only an absent refresh token is a verdict; one that is there but
     // rejected is `unreadable credentials` and falls back to `claude`.
-    if creds.refresh.is_none() && creds.expires_at_ms.is_some_and(|at| at <= now_ms) {
+    if creds.refresh.is_none() && expired_at(creds.expires_at_ms, now_ms) {
         return Err(if creds.refresh_rejected {
             reason::UNREADABLE_CREDS
         } else {
@@ -1100,32 +1134,47 @@ fn require_refresh_token(creds: &Creds, now_ms: i64) -> Result<(), &'static str>
 /// `timeout`. Never refreshes and so never writes the login: a token at or
 /// past its expiry is `token expired` and nothing is sent. The answer's body
 /// never leaves this function; only the account it names does.
+///
+/// Issue #2378: a caller that may write the login renews an expired token
+/// first, through [`refresh_expired`], and then reads once more.
 pub(super) fn account(
     ep: &Endpoints,
     creds_dir: &Path,
     timeout: Duration,
     now_ms: i64,
 ) -> Result<Account, &'static str> {
-    let deadline = Deadline::after(timeout, &SystemClock);
+    account_with(ep, creds_dir, timeout, now_ms, &Ctx::system())
+}
+
+/// [`account`] with its deadline measured on `ctx.clock` and its one `GET`
+/// sent through `ctx`, so a test can answer it with a stand-in server.
+pub(super) fn account_with(
+    ep: &Endpoints,
+    creds_dir: &Path,
+    timeout: Duration,
+    now_ms: i64,
+    ctx: &Ctx<'_>,
+) -> Result<Account, &'static str> {
+    let deadline = ctx.deadline(timeout);
     if !ep.usable() {
         return Err(reason::TRANSPORT);
     }
     let creds = load(creds_dir)?;
-    if creds.expires_at_ms.is_some_and(|at| at <= now_ms) {
+    if expired_at(creds.expires_at_ms, now_ms) {
         return Err(reason::EXPIRED);
     }
     let agent = agent(ep, timeout, deadline);
     let url = ep.profile_url();
     let req = agent
         .get(&url)
-        .timeout(deadline.left()?)
+        .timeout(deadline.transport_timeout()?)
         .set("Authorization", &creds.access.header())
         .set("anthropic-beta", BETA)
         .set("Accept", "application/json");
     if !parsed_agrees(&req, &url) {
         return Err(reason::TRANSPORT);
     }
-    let resp = match req.call() {
+    let resp = match ctx.send(req, None) {
         Ok(resp) => resp,
         Err(e) => return Err(map_err(&e)),
     };
@@ -1160,7 +1209,7 @@ pub(super) fn refresh_expired_with(
     let creds = load(req.creds_dir)?;
     // Expiry first: a token that has not expired needs no endpoint, so
     // unusable endpoints must not be reported as a failed refresh.
-    if !creds.expires_at_ms.is_some_and(|at| at <= req.now_ms) {
+    if !expired_at(creds.expires_at_ms, req.now_ms) {
         return Ok(false);
     }
     if !ep.usable() {
@@ -1172,10 +1221,17 @@ pub(super) fn refresh_expired_with(
     refresh(ep, req, ctx, &creds.access, deadline).map(|_| true)
 }
 
+/// Issue #2378: the `expiresAt` (epoch milliseconds) the login in
+/// `creds_dir` records, for an alert to show; `None` when the file cannot be
+/// read or holds none. Nothing else of the file leaves this function.
+pub(super) fn recorded_expiry(creds_dir: &Path) -> Option<i64> {
+    load(creds_dir).ok()?.expires_at_ms
+}
+
 /// Issue #1962: whether the token in `creds_dir` is at or past its expiry, so a
 /// `--dry-run` can say that a real cycle would refresh it. Sends nothing.
 pub(super) fn expired(creds_dir: &Path, now_ms: i64) -> bool {
-    load(creds_dir).is_ok_and(|c| c.expires_at_ms.is_some_and(|at| at <= now_ms))
+    load(creds_dir).is_ok_and(|c| expired_at(c.expires_at_ms, now_ms))
 }
 
 /// The connect and read step of the `GET` agent for a read of `timeout`:
@@ -1437,8 +1493,16 @@ fn refresh(
     if !current.access.same(used) {
         return Ok(current);
     }
+    // Issue #2378: an absent refresh token for an access token that has
+    // expired is a verdict on the login. One that is there but rejected, or
+    // absent while the access token is still valid, says nothing final.
     let Some(old_refresh) = current.refresh.as_ref() else {
-        return Err(reason::REFRESH_FAILED);
+        let expired = expired_at(current.expires_at_ms, req.now_ms);
+        return Err(if expired && !current.refresh_rejected {
+            reason::NO_REFRESH_TOKEN
+        } else {
+            reason::REFRESH_FAILED
+        });
     };
     // SR-10: a refresh can retire the old refresh token, so it is sent only
     // when the result can be saved.

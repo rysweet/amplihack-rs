@@ -292,6 +292,14 @@ pub(super) fn not_a_candidate(
                 || "its trusted login identity is unavailable".to_string(),
                 |(_, cause)| format!("its trusted login identity is unavailable: {cause}"),
             ),
+        Skip::NeedsSignIn => snap
+            .candidate_refusals
+            .iter()
+            .find(|(n, _)| n == name)
+            .map_or_else(
+                || "its login cannot be renewed; sign in to it again".to_string(),
+                |(_, cause)| format!("its login cannot be renewed ({cause}); sign in to it again"),
+            ),
     };
     Some(format!(
         "profile {name} is not a rotate candidate ({why}): {detail}"

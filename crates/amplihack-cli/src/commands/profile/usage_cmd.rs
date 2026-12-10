@@ -2898,9 +2898,11 @@ fn recorded_report(
 
 /// Issue #3645: the probe failed on authentication. It found no login it
 /// can use (`not_logged_in`, from the direct read or from `claude`), or the
-/// token server rejected the login's refresh grant (`refresh rejected`, a
-/// `400` or `401`) and no fallback read the login. The recorder keeps such
-/// a login out of auto-switch until a later probe reads it.
+/// token server rejected the login's refresh grant (`refresh rejected (http
+/// 400)` or `refresh rejected (http 401)`, matched by
+/// `usage_direct::reason::refresh_rejected`) and no fallback read the
+/// login. The recorder keeps such a login out of auto-switch until a later
+/// probe reads it.
 ///
 /// Nothing else counts: not `refresh failed` (a `429`, a redirect, or a
 /// request that never reached the server, such as a failed DNS lookup or
@@ -2916,7 +2918,7 @@ pub(super) fn auth_failed(
     #[cfg(unix)]
     let rejected = error.is_some()
         && report.state != UsageState::Timeout
-        && direct_failure == Some(super::usage_direct::reason::REFRESH_REJECTED);
+        && direct_failure.is_some_and(super::usage_direct::reason::refresh_rejected);
     #[cfg(not(unix))]
     let rejected = {
         let _ = (error, direct_failure);
