@@ -1735,9 +1735,11 @@ rotator puts them back at the end of its next cycle, and sessions started with
    This re-check comes on a swap event, after the prompt event, and is
    stricter: a prompt counts unless the proved pane shows a stop line or
    the spend-limit menu's `What do you want to do?`. The stop lines are
-   `send a prompt to continue` and Claude Code's spend-limit line (`You have
-   hit your individual spend limit`, or the org's monthly spend limit),
-   which it shows above an empty prompt and waits at (issue #3784). Each
+   `send a prompt to continue`, Claude Code's spend-limit line (`You have
+   hit your individual spend limit`, or the org's monthly spend limit) and
+   its per-model stop lines (`You've hit your Opus limit`, `Sonnet limit`
+   or `Fable limit`), which it shows above an empty prompt and waits at
+   (issue #3784). Each
    holds only with no conversation turn below it. The spend-limit line
    counts only as its whole sentence, so a reply that mentions a spend
    limit is a turn, not a stop line. Bare usage-limit text does not hold
@@ -2031,7 +2033,8 @@ tail ~/.claude-profiles/.auto-switch.d/resume/resume.log
 it with `amplihack profile rotate start`. `no-capacity-timeout` means no
 swap to a login with room came within 7 days. `moved-on` means you sent a
 prompt in that session during the wait, and the pane no longer showed
-a stop line (`send a prompt to continue` or the spend-limit line); its `detail` names which check decided it
+a stop line (`send a prompt to continue`, the spend-limit line or a
+per-model stop line such as `You've hit your Opus limit`); its `detail` names which check decided it
 (`limit-screen-gone`, `stop-line-absent`, `screen-unreadable`,
 `no-tmux-pane`, or a pane refusal reason). `watch-lost` means the hook could
 not watch for swaps; the `detail` field names the reason. `pane-unverified`
