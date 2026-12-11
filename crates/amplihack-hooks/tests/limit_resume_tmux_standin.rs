@@ -216,6 +216,35 @@ const EXIT_PHRASE_IN_CONVERSATION: &str = "\
 ● The keys must never choose Exit Claude Code, nor Exit and stop tasks.
 ";
 
+/// The limit message drawn as an assistant reply, with the reply bullet,
+/// and only the input box below it (the review of PR #3772). Claude Code
+/// writes the limit text as an assistant message, so this is the ordinary
+/// screen of a session the rotator swaps.
+const LIMIT_LINE_AS_REPLY: &str = "\
+> fix the failing test
+
+● You've hit your 5-hour limit · resets 3pm
+
+───────────────────────────────────────
+> Try \"fix lint errors\"
+───────────────────────────────────────
+";
+
+/// The limit message and the automatic-continue stop line both drawn as
+/// assistant replies (the review of PR #3772), with only the input box
+/// below them.
+const STOP_LINE_AS_REPLY: &str = "\
+> continue
+
+● You've hit your 5-hour limit · resets 3pm
+
+● Automatic continue stopped · your login changed or ended · send a prompt to continue
+
+───────────────────────────────────────
+> Try \"fix lint errors\"
+───────────────────────────────────────
+";
+
 /// The stop line alone, with no `usage limit` in view (#3771).
 const STOPPED_LINE_ONLY: &str = "\
 send a prompt to continue
@@ -305,6 +334,12 @@ enum Scenario {
     /// The review of PR #3772: a person's turn whose output names the
     /// account-change menu's options in a sentence.
     ExitPhraseInConversation,
+    /// The review of PR #3772: room and its own pane, and the limit message
+    /// is drawn as a reply bullet with nothing but the input box below it.
+    LimitLineAsReply,
+    /// The review of PR #3772: as `AutoContinueStopped`, with the limit
+    /// message and the stop line drawn as reply bullets.
+    StopLineAsReply,
 }
 
 impl Scenario {
@@ -334,6 +369,8 @@ impl Scenario {
             Self::MarkerBeforeSwapAtMenu => "marker-before-swap-at-menu",
             Self::StopLineAboveATurn => "stop-line-above-a-turn",
             Self::ExitPhraseInConversation => "exit-phrase-in-conversation",
+            Self::LimitLineAsReply => "limit-line-as-reply",
+            Self::StopLineAsReply => "stop-line-as-reply",
         }
     }
 
@@ -364,6 +401,8 @@ impl Scenario {
             (Self::AccountChangeMenu, _) => Some(ACCOUNT_CHANGE_MENU),
             (Self::StopLineAboveATurn, _) => Some(STOP_LINE_ABOVE_A_TURN),
             (Self::ExitPhraseInConversation, _) => Some(EXIT_PHRASE_IN_CONVERSATION),
+            (Self::LimitLineAsReply, _) => Some(LIMIT_LINE_AS_REPLY),
+            (Self::StopLineAsReply, _) => Some(STOP_LINE_AS_REPLY),
             (Self::BlankScreen, _) => None,
             _ => Some(MENU_SCREEN),
         }
@@ -448,6 +487,8 @@ impl Scenario {
             Self::ExitPhraseInConversation => {
                 "the_menu_phrases_in_conversation_text_do_not_hold_the_wait"
             }
+            Self::LimitLineAsReply => "a_limit_line_drawn_as_a_reply_bullet_gets_the_four_keys",
+            Self::StopLineAsReply => "a_stop_line_drawn_as_a_reply_bullet_is_resumed_at_the_swap",
         }
     }
 
@@ -502,6 +543,7 @@ impl Scenario {
                 | Self::MarkerBeforeSwapAtMenu
                 | Self::StopLineAboveATurn
                 | Self::ExitPhraseInConversation
+                | Self::StopLineAsReply
         )
     }
 
@@ -1766,4 +1808,46 @@ fn the_menu_phrases_in_conversation_text_do_not_hold_the_wait() {
         r.log
     );
     assert_nothing_recorded(&ran);
+}
+
+// ── The review of PR #3772: the limit line drawn as a reply bullet ─────────
+
+/// Claude Code writes the limit message as an assistant message, so it can
+/// be drawn with the reply bullet. That line is the limit, not a turn after
+/// it: the screen check holds it and the swap's resume sends the four keys.
+#[test]
+fn a_limit_line_drawn_as_a_reply_bullet_gets_the_four_keys() {
+    let Some(ran) = run(Scenario::LimitLineAsReply) else {
+        return;
+    };
+    let r = ran.only();
+    assert_eq!(r.record, proved_and_typed(PANE));
+    assert_resumed_with_keys(r, PANE);
+    assert!(
+        !r.log.iter().any(|l| l.contains("turn-in-view")),
+        "{:?}",
+        r.log
+    );
+    assert_eq!((ran.events, ran.session_lines), (1, 1), "{}", ran.log);
+}
+
+/// A prompt marker while the stop line, drawn as a reply bullet, is the
+/// last thing above the input box: both checks read it as the stop line,
+/// the wait goes on, and the swap's resume sends the four keys.
+#[test]
+fn a_stop_line_drawn_as_a_reply_bullet_is_resumed_at_the_swap() {
+    let Some(ran) = run(Scenario::StopLineAsReply) else {
+        return;
+    };
+    let r = ran.only();
+    let mut want = vec![display(PANE), capture(PANE), display(PANE), capture(PANE)];
+    want.extend(proved_and_typed(PANE));
+    assert_eq!(r.record, want);
+    assert_resumed_with_keys(r, PANE);
+    assert!(
+        !r.log.iter().any(|l| l.contains("outcome=moved-on")),
+        "{:?}",
+        r.log
+    );
+    assert_eq!((ran.events, ran.session_lines), (1, 1), "{}", ran.log);
 }

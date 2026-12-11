@@ -652,3 +652,81 @@ fn the_account_change_phrases_in_a_sentence_are_not_the_menu() {
         );
     }
 }
+
+// ── The review of PR #3772: the limit line drawn as a reply bullet ─────────
+
+/// Claude Code writes the limit message as an assistant message, so it can
+/// be drawn with the reply bullet. A reply line that carries a limit phrase
+/// is the limit, not a turn after it, and holds the pane.
+#[test]
+fn a_limit_line_drawn_as_a_reply_bullet_holds_the_pane() {
+    let input_box =
+        "\n\u{2500}\u{2500}\u{2500}\n> Try \"fix lint errors\"\n\u{2500}\u{2500}\u{2500}\n";
+    for bullet in ["\u{25cf}", "\u{23fa}"] {
+        let limit = format!(
+            "> fix the failing test\n\n{bullet} You've hit your 5-hour limit \u{b7} resets 3pm\n{input_box}"
+        );
+        assert_eq!(recognise(limit.as_bytes()), ScreenCheck::Held, "{limit}");
+        assert_eq!(
+            prompt_screen(limit.as_bytes()),
+            PromptScreen::Limit,
+            "{limit}"
+        );
+
+        let stopped = format!(
+            "> continue\n{bullet} You've hit your 5-hour limit\n{bullet} Automatic continue stopped \u{b7} send a prompt to continue\n{input_box}"
+        );
+        assert_eq!(
+            recognise(stopped.as_bytes()),
+            ScreenCheck::Held,
+            "{stopped}"
+        );
+        assert_eq!(
+            prompt_screen(stopped.as_bytes()),
+            PromptScreen::Stopped,
+            "{stopped}"
+        );
+    }
+}
+
+/// A bulleted limit line still gives way to a person's turn below it, and
+/// a reply line without a limit phrase is still a turn.
+#[test]
+fn a_bulleted_limit_line_above_a_person_turn_does_not_hold_the_pane() {
+    for screen in [
+        "\u{25cf} You've hit your 5-hour limit\n> continue\n",
+        "\u{25cf} send a prompt to continue\n\u{25cf} Reading the build log\n",
+    ] {
+        assert_eq!(
+            recognise(screen.as_bytes()),
+            ScreenCheck::Unrecognised(SCREEN_TURN),
+            "{screen}"
+        );
+        assert_eq!(
+            prompt_screen(screen.as_bytes()),
+            PromptScreen::Limit,
+            "{screen}"
+        );
+    }
+}
+
+/// An account-change menu cursor drawn without an option number is the
+/// menu, not a person's turn, so the log names the menu.
+#[test]
+fn an_unnumbered_account_change_cursor_is_the_menu() {
+    for screen in [
+        "Usage limit reached\n\u{276f} Exit Claude Code\n",
+        "> continue\n> Exit and stop tasks?\n",
+    ] {
+        assert_eq!(
+            recognise(screen.as_bytes()),
+            ScreenCheck::Unrecognised(SCREEN_EXIT_MENU),
+            "{screen}"
+        );
+        assert_eq!(
+            prompt_screen(screen.as_bytes()),
+            PromptScreen::ExitMenu,
+            "{screen}"
+        );
+    }
+}

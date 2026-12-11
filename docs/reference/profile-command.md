@@ -14103,9 +14103,14 @@ conversation turn.
 The phrases are matched line by line, and a phrase holds the pane only when
 no conversation turn comes after it on screen. A turn line is a submitted
 prompt (a line starting `>` or `❯` with text after it), a reply line
-(starting `●` or `⏺`) or a running turn (`esc to interrupt`). A numbered
-menu option under a cursor (`> 1. …`), the input line under a rule and a
-boxed input line (`│ > …`) are not turns. Claude Code's automatic continue
+(starting `●` or `⏺`) or a running turn (`esc to interrupt`). A reply
+line that itself holds one of the phrases is not a turn: Claude Code writes
+the limit message as an assistant message, so `● You've hit your 5-hour
+limit · resets 3pm` is the limit, and it holds the pane as the same text
+without a bullet does. A numbered menu option under a cursor (`> 1. …`), a
+line of the account-change menu under a cursor with or without a number
+(`❯ Exit Claude Code`), the input line under a rule and a boxed input line
+(`│ > …`) are not turns. Claude Code's automatic continue
 draws its own `> continue` before the stop line, so the stop line below it
 holds. When a person sends a prompt to a pane at the stop line, nothing
 shows whether Claude Code clears that line, so a stop line still in view

@@ -815,18 +815,31 @@ fn is_rule(trimmed: &str) -> bool {
 /// a submitted prompt (`> continue`), a line of the reply (`●` or `⏺`) or
 /// the line of a turn still running (`esc to interrupt`).
 ///
+/// A reply line that carries one of [`SCREEN_MARKERS`] is not a turn. Claude
+/// Code writes the limit message as an assistant message, so it can be
+/// drawn with the reply bullet (`● You've hit your 5-hour limit · resets
+/// 3pm`). That line is the limit, not a turn after it, and it must hold the
+/// pane like the same text drawn without a bullet (review of PR #3772).
+///
 /// A `>` line is not a turn when it is a numbered menu option (the menu
-/// cursor) or the input line under a rule, which can hold a draft or a
-/// placeholder. A line inside a boxed input (`│ > …`) never starts with
-/// `>`, so it is not a turn either.
+/// cursor), an option or title of the account-change menu with or without
+/// a number ([`is_exit_menu_line`]), or the input line under a rule, which
+/// can hold a draft or a placeholder. A line inside a boxed input (`│ > …`)
+/// never starts with `>`, so it is not a turn either.
 fn is_turn_line(line: &str, after_rule: bool) -> bool {
     let t = line.trim();
-    if t.starts_with(['●', '⏺']) || t.contains("esc to interrupt") {
+    if t.contains("esc to interrupt") {
         return true;
+    }
+    if t.starts_with(['●', '⏺']) {
+        return !SCREEN_MARKERS.iter().any(|m| t.contains(m));
     }
     let Some(rest) = t.strip_prefix(['>', '❯']) else {
         return false;
     };
+    if is_exit_menu_line(t) {
+        return false;
+    }
     let rest = rest.trim();
     let option = rest.starts_with(|c: char| c.is_ascii_digit())
         && rest
