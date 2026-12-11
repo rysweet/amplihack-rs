@@ -474,12 +474,14 @@ fn a_failed_cycle_writes_no_record() {
 }
 
 #[test]
-fn a_manual_switch_writes_no_record() {
-    // D2: a person chose the login; the switch carries no fresh reading.
+fn a_manual_switch_that_moves_a_login_writes_a_record() {
+    // #3771: waiting sessions watch only the swap record, so a hand switch
+    // that moves a login writes one. Its judgement is covered in
+    // tests_issue_3771_switch.rs.
     let e = env();
     switch(&e, "spare").expect("the switch succeeds");
     assert_eq!(ino_at(&e.live()), Some(e.t), "spare's login is live");
-    assert!(!swap_file(&e.rs).exists());
+    assert!(swap_file(&e.rs).exists());
 }
 
 #[test]

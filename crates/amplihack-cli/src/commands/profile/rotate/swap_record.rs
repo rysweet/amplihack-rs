@@ -1,8 +1,9 @@
 //! The swap record (issue #2085): `<rotate dir>/swap.json`, written once per
 //! rotator swap so the limit-resume hook can resume sessions stopped by a
 //! usage limit. The schema and the hook's reader are in
-//! `amplihack_utils::rotator_status::swap_record`. Only a cycle's swap
-//! writes one: a `profile switch` and an auto-switch swap never do (D1, D2).
+//! `amplihack_utils::rotator_status::swap_record`. A cycle's swap writes
+//! one, and so does a `profile switch` that moved a login (issue #3771,
+//! [`after_switch`]). An auto-switch swap never does (D2).
 //!
 //! Issue #3484: a swap onto a marked overflow profile is always recorded
 //! once the ledger shows it live, with `overflow` saying its tier and
@@ -15,9 +16,11 @@
 
 use super::decide::target::standing_block;
 use super::decide::{Reading, Windows};
+use super::ledger::high_water;
 use super::ledger::model_limit::no_room_models;
 use super::ledger::{RotateLedger, RotateState};
 use super::log::Sink;
+use super::plan_room::no_room;
 use super::platform_block;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
@@ -233,6 +236,76 @@ pub(super) fn after_swap(
             now(),
             &format!("{NOT_WRITTEN}: {to} has no finite measured reading"),
         ),
+        Err(e) => out.emit(now(), &format!("{NOT_WRITTEN}: {e}")),
+    }
+}
+
+/// The figures written for a hand switch onto `to` at `t` (issue #3771).
+/// The switch reads no usage, so they come from the ledger's own evidence:
+/// 100 on both windows while the ledger's no-room record names `to`, and
+/// otherwise each window's open high-water peak for `to`, or 0 when the
+/// ledger holds none. The person chose the login, so a login the ledger
+/// knows nothing against counts as having room, as the switch's ledger
+/// record already says (`switch::record_switch`).
+fn switch_figures(l: &RotateLedger, to: &ProfileName, t: i64) -> (u8, u8) {
+    if no_room::holding(l.no_room.as_ref(), t)
+        .iter()
+        .any(|n| n == to.as_str())
+    {
+        return (100, 100);
+    }
+    let peaks = l.high_water.applicable(to.as_str(), None, None, t);
+    let figure = |p: Option<high_water::Peak>| {
+        p.map(|p| p.used)
+            .filter(|u| u.is_finite())
+            .map_or(0, percent)
+    };
+    (figure(peaks.session), figure(peaks.week))
+}
+
+/// Issue #3771: after a `profile switch` moved the login from `from` to
+/// `to` at `t`, under the rotate lock, writes the swap record the
+/// limit-resume hook waits on, so a session stopped on a limit before the
+/// switch resumes as it would after a rotator swap. Before this a switch
+/// wrote only the ledger's last cycle, which no waiting hook watches, and
+/// those waits logged nothing until a person typed.
+///
+/// The figures are [`switch_figures`]. `tier` is `to`'s tier when it is a
+/// marked overflow profile, recorded with whether a spend block stands on
+/// it. `no_room_models` is the ledger's standing model records for `to`.
+/// No organisation outcome is written: a hand switch has no organisation
+/// rule. Any reason it is not written is one log line, and the switch
+/// stands.
+pub(super) fn after_switch(
+    rs: &RotateState,
+    out: &mut Sink,
+    from: &ProfileName,
+    to: &ProfileName,
+    t: i64,
+    tier: Option<u8>,
+    week_at: u8,
+) {
+    let l = match rs.load_ledger() {
+        Ok(l) => l.unwrap_or_default(),
+        Err(e) => {
+            out.emit(now(), &format!("{NOT_WRITTEN}: ledger: {e}"));
+            return;
+        }
+    };
+    let (session, week) = switch_figures(&l, to, t);
+    let overflow = tier.map(|tier| OverflowTarget {
+        tier,
+        spend_block: spend_blocked(&l, to, tier, t),
+    });
+    let reading = Reading::Measured {
+        session: f64::from(session),
+        week: f64::from(week),
+    };
+    let no_room = no_room_models(&l, to, None, week_at, t);
+    match record_with_affinity(
+        rs, out, from, to, &reading, t, t, None, None, false, overflow, no_room,
+    ) {
+        Ok(_) => {}
         Err(e) => out.emit(now(), &format!("{NOT_WRITTEN}: {e}")),
     }
 }
