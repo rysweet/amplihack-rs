@@ -336,7 +336,7 @@ fn a_spent_login_counts_in_n_with_no_room_and_gives_back_its_week_at_until() {
     let s = compute(&Inputs {
         current: &current,
         weights: &weights,
-        threshold: 95,
+        line: 95.into(),
         history: &[],
         now: T,
     });

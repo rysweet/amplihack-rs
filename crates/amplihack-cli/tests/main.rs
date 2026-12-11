@@ -771,3 +771,8 @@ mod issue_3722_memory_through_link;
 // swap onto a full login starts that login's own wait.
 #[path = "issue_3754_swap_ends_wait.rs"]
 mod issue_3754_swap_ends_wait;
+
+// Issue #3757: a full login's wait that reaches the deadline it kept from
+// the wait it replaced ends `inherited deadline`, not `reset reached`.
+#[path = "issue_3757_inherited_deadline.rs"]
+mod issue_3757_inherited_deadline;

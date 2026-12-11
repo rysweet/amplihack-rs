@@ -2406,7 +2406,7 @@ mod summary_1797 {
         Some(capacity_summary::compute(&capacity_summary::Inputs {
             current: &current,
             weights,
-            threshold,
+            line: threshold.into(),
             history,
             now,
         }))

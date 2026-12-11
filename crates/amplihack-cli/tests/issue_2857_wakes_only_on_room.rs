@@ -26,7 +26,9 @@
 //! earns no retry, and a wait for the login now live starts at once, with
 //! the old wait's deadline. Its end is what these tests pin as before: no
 //! retry until the deadline or a record of room, so a full login still never
-//! triggers a retry.
+//! triggers a retry. Issue #3757: as that deadline is the replaced wait's,
+//! and nothing recorded a block on the login now live, the wait ends
+//! `inherited deadline` there rather than `reset reached`.
 //!
 //! Each "does not wake" test carries a positive control on an identical
 //! fixture whose only difference is `live_room: true`, so a test cannot pass
@@ -210,7 +212,7 @@ fn a_swap_onto_a_full_login_while_the_attempt_fails_does_not_skip_the_wait() {
             RESET_START,
             "end reason=login full",
             FULL_START,
-            "end reason=reset reached",
+            "end reason=inherited deadline",
             "resume attempt=2"
         ],
         "the swap put the step on a login at its limit: it waits for its reset: {}",
@@ -230,7 +232,11 @@ fn a_swap_with_no_live_room_recorded_does_not_skip_the_wait_either() {
         .env("LEDGER_ON_CALL", on_call(1, "Y", "swapped", "none"));
     let out = f.run(&mut c);
     assert!(out.status.success(), "{}", describe(&out));
-    assert_ends(&out, &f, ["end reason=reset reached", "resume attempt=2"]);
+    assert_ends(
+        &out,
+        &f,
+        ["end reason=inherited deadline", "resume attempt=2"],
+    );
 }
 
 /// The positive control for the two cases above: the same swap onto a login
@@ -285,7 +291,11 @@ fn a_manual_switch_that_recorded_no_room_while_the_attempt_fails_does_not_skip_t
         .env("LEDGER_ON_CALL", on_call(1, "Y", "switched", "false"));
     let out = f.run(&mut c);
     assert!(out.status.success(), "{}", describe(&out));
-    assert_ends(&out, &f, ["end reason=reset reached", "resume attempt=2"]);
+    assert_ends(
+        &out,
+        &f,
+        ["end reason=inherited deadline", "resume attempt=2"],
+    );
 }
 
 /// A record that is not a capacity cycle moves no step, whatever the ledger
@@ -304,7 +314,11 @@ fn a_rotator_that_stops_while_the_attempt_fails_does_not_skip_the_wait() {
             .env("LEDGER_ON_CALL", on_call(1, "Y", outcome, "none"));
         let out = f.run(&mut c);
         assert!(out.status.success(), "{outcome}: {}", describe(&out));
-        assert_ends(&out, &f, ["end reason=reset reached", "resume attempt=2"]);
+        assert_ends(
+            &out,
+            &f,
+            ["end reason=inherited deadline", "resume attempt=2"],
+        );
     }
 }
 
@@ -455,7 +469,11 @@ fn a_swap_onto_a_full_login_during_the_wait_does_not_end_it() {
     });
     let out = run_in_stages(&f, &mut c, vec![swap]);
     assert!(out.status.success(), "{}", describe(&out));
-    assert_ends(&out, &f, ["end reason=reset reached", "resume attempt=2"]);
+    assert_ends(
+        &out,
+        &f,
+        ["end reason=inherited deadline", "resume attempt=2"],
+    );
     let ev = events(&out);
     assert!(
         !ev.iter()
@@ -509,7 +527,11 @@ fn stopping_the_rotator_does_not_end_a_wait() {
         });
         let out = run_in_stages(&f, &mut c, vec![stop]);
         assert!(out.status.success(), "{what}: {}", describe(&out));
-        assert_ends(&out, &f, ["end reason=reset reached", "resume attempt=2"]);
+        assert_ends(
+            &out,
+            &f,
+            ["end reason=inherited deadline", "resume attempt=2"],
+        );
         let ev = events(&out);
         assert!(
             !ev.iter()
@@ -537,7 +559,7 @@ fn a_login_change_alone_ends_the_wait_only_when_the_new_login_has_room() {
         let want = if wakes {
             ["end reason=login changed", "resume attempt=2"]
         } else {
-            ["end reason=reset reached", "resume attempt=2"]
+            ["end reason=inherited deadline", "resume attempt=2"]
         };
         assert_ends(&out, &f, want);
     }
@@ -581,7 +603,11 @@ fn a_manual_switch_that_recorded_no_room_does_not_end_a_wait() {
         });
         let out = run_in_stages(&f, &mut c, vec![switch]);
         assert!(out.status.success(), "fresh={fresh}: {}", describe(&out));
-        assert_ends(&out, &f, ["end reason=reset reached", "resume attempt=2"]);
+        assert_ends(
+            &out,
+            &f,
+            ["end reason=inherited deadline", "resume attempt=2"],
+        );
         let ev = events(&out);
         assert!(
             !ev.iter()
