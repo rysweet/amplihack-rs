@@ -183,7 +183,7 @@ fn a_host_with_no_rotate_ledger_gets_nothing_created() {
     let at = now();
     note_model_limit(&rs.root, &n("plan"), at, Some(at + DAY), FABLE);
     note_unattributed_model(&rs.root, &n("plan"), at, FABLE);
-    note_model_no_login(&rs.root, at, FABLE);
+    note_model_no_login(FABLE);
     assert!(!rs.dir.exists(), "a step never creates the rotator's state");
 }
 
@@ -193,8 +193,9 @@ fn a_model_limit_on_a_login_that_cannot_be_told_gives_one_line_and_no_record() {
     let at = now();
     note_unattributed_model(&r.rs.root, &n("began"), at, FABLE);
     assert_eq!(r.log_lines(), 1);
-    note_model_no_login(&r.rs.root, at, FABLE);
-    assert_eq!(r.log_lines(), 2);
+    // Issue #3763: with no login at all, the line is on stderr only.
+    note_model_no_login(FABLE);
+    assert_eq!(r.log_lines(), 1);
     let log = fs::read_to_string(&r.rs.log).unwrap();
     assert!(log.lines().all(|l| l.contains(FABLE.noun())), "{log}");
     assert!(r.ledger().model_limits.is_empty());
