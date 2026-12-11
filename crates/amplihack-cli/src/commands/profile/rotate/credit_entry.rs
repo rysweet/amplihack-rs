@@ -32,6 +32,11 @@
 //! the profile directory was refused, the run could not start or be read,
 //! or it reached the deadline, keeps the login out like a declined call,
 //! and its line names that cause rather than the login (`CallFault`).
+//!
+//! Issue #3782: no call is started once a stop is requested, and the answer
+//! to a call the stop cut short, `Cancelled` or any other, is dropped: no
+//! line, no block and no new decision. The decision is returned as it
+//! stands, and the stop check that follows in `run_cycle` ends the cycle.
 
 use super::super::cycle::Ctx;
 use super::super::decide::Decision;
@@ -72,7 +77,13 @@ pub(in crate::commands::profile::rotate) fn check(
         return Ok(m);
     };
     while let Some(to) = unchecked(snap, &m).cloned() {
+        if ctx.stopping() {
+            break;
+        }
         let answer = call(ctx, &to, false, timeout_quiet());
+        if ctx.stopping() {
+            break;
+        }
         let t = (ctx.now)();
         if answer == CallAnswer::Accepted {
             m.seen.extra.accepted.insert(to, t);

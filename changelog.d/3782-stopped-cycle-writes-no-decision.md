@@ -12,4 +12,9 @@
   calls. A tool reading the log took those lines as true and moved a host
   off a plan login with room
   ([#3782](https://github.com/rysweet/amplihack-rs/issues/3782)).
+- A stop that arrives after measurement is handled the same way. A stop
+  during the live login's re-read ends the cycle before its cycle line. A
+  stop during the call on a credit login the cycle would move to no longer
+  writes `overflow: credit login ... not entered this cycle; ... the call
+  was cancelled`, and no further credit login is called.
 - A cycle that runs to its end writes the same lines as before.

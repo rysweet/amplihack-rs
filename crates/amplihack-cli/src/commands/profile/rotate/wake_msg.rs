@@ -61,13 +61,18 @@ pub fn wake_failed(e: &std::io::Error) -> String {
 /// figure:
 /// `wake: read <read> of <of> logins, the others from their last reading`.
 pub fn stored(read: usize, of: usize) -> String {
-    format!("wake: read {read} of {of} logins, the others from their last reading")
+    format!("{READ}{read} of {of} logins, the others from their last reading")
 }
+
+/// Issue #3782: how every `wake: read ...` line ([`stored`], [`walked`])
+/// begins. Both build their line from it and [`is_read`] matches on it, so
+/// a change of wording cannot leave a stopped cycle without its read line.
+const READ: &str = "wake: read ";
 
 /// Issue #3782: whether `line` is a cycle's `wake: read ...` line ([`stored`]
 /// or [`walked`]), the one line a cycle cut by a stop request still writes.
 pub fn is_read(line: &str) -> bool {
-    line.starts_with("wake: read ")
+    line.starts_with(READ)
 }
 
 /// Issue #3728: why a watch cycle's walk of the candidates read no further
@@ -105,7 +110,7 @@ impl Unread {
 /// Only counts and fixed words, never a name or a figure.
 pub fn walked(read: usize, of: usize, carried: usize, unread: usize, why: Unread) -> String {
     format!(
-        "wake: read {read} of {of} logins, {carried} from their last reading, \
+        "{READ}{read} of {of} logins, {carried} from their last reading, \
          {unread} not read {}",
         why.words()
     )

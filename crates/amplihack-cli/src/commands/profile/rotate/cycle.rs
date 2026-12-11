@@ -156,10 +156,10 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
     }
     // Issues #2211, #1870: before `failed_live` moves on, so it is counted once.
     let m = fresh::live::step(ctx, &first, m)?;
-    // Issue #2889: after the live step, so the line reports the live figures
-    // the cycle decided on, and before the target gate, so the candidate
-    // figures stay as measured. The `fresh_lines` of both steps are emitted
-    // below, so the stale-reading and re-read lines still follow this one.
+    if ctx.stopping() {
+        return Ok(outcome::stopped(&mut out, &m)); // #3782: a stop in the live re-read
+    }
+    // Issue #2889: live figures as decided, candidates' as measured; the re-read lines follow.
     // Issue #3702: computed once; the swap line takes its live part from here.
     let (live_shown, others_shown) = cycle_shown(ctx, &first, &m, (ctx.now)());
     let (name, platform) = (live_name(&first.live), first.shown_platform());
@@ -177,7 +177,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
         ctx.identity_budget.waive();
     }
     if ctx.stopping() {
-        return Ok(outcome::stopped(&mut out, &m));
+        return Ok(outcome::stopped(&mut out, &m)); // #3782: a stop in the gate or a call
     }
     m.fresh_lines.iter().for_each(|line| out.emit(now(), line));
     ctx.probe_whys.emit_new(&mut out, now(), (&first, &m)); // Issue #3778: re-reads.
