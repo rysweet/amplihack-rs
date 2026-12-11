@@ -309,7 +309,17 @@ fn read_with(
         cmd.env_remove(var);
     }
     let out = super::usage_cmd::run_for_output(cmd, home, timeout);
-    (Some(marker), out.as_deref().and_then(parse_end))
+    let end = out.as_deref().and_then(parse_end);
+    // The cause only, never the output: it is kept as unknown until the
+    // login file changes, and this line shows why.
+    if end.is_none() {
+        let cause = match out {
+            None => "claude auth status failed or timed out",
+            Some(_) => "claude auth status gave no loginExpiresAt",
+        };
+        eprintln!("sign-in end time of profile {name} unknown: {cause}");
+    }
+    (Some(marker), end)
 }
 
 /// `<root>/.auto-switch.d/rotate/sign-in-end.json`.

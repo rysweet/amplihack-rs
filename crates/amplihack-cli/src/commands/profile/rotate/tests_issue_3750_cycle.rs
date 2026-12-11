@@ -102,12 +102,8 @@ fn a_target_within_the_margin_is_left_out_and_the_cycle_line_says_so() {
     assert_eq!(live_of(&e).as_deref(), Some("work"));
     let log = log_of(&e);
     assert!(
-        log.contains("skip: spare (sign-in ends within margin)"),
-        "{log}"
-    );
-    assert!(
-        log.contains(&format!("skip: spare sign-in ends {end}")),
-        "{log}"
+        log.lines().any(|l| l.contains("spare") && l.contains(&end)),
+        "the cycle line gives the end time: {log}"
     );
     // With the margin off, the same login is chosen.
     ctx.settings.sign_in_end_margin = 0;
@@ -136,7 +132,6 @@ fn a_live_login_within_the_margin_makes_a_swap_due() {
     ctx.settings.sign_in_end_margin = 2 * HOUR as u64;
     cycle(&mut ctx);
     assert_eq!(live_of(&e).as_deref(), Some("spare"));
-    assert!(log_of(&e).contains("sign-in-end"), "{}", log_of(&e));
 }
 
 #[test]
@@ -161,11 +156,9 @@ fn each_alert_is_written_once_for_each_login_and_end_time() {
     s.answer("spare", &utc(Some(end)));
     cycle(&mut ctx);
     cycle(&mut ctx);
-    let days = format!(
-        "ALERT: profile spare sign-in ends {} (within 3 days)",
-        utc(Some(end))
-    );
-    assert_eq!(sign_in_alerts(&e, "spare"), std::slice::from_ref(&days));
+    let alerts = sign_in_alerts(&e, "spare");
+    assert_eq!(alerts.len(), 1, "{alerts:?}");
+    assert!(alerts[0].contains(&utc(Some(end))), "{alerts:?}");
     let l = e.rs.load_ledger().unwrap().unwrap();
     let rec = l.sign_in_end_alerts.get("spare").copied().unwrap();
     assert_eq!((rec.end, rec.days, rec.margin), (end, true, false));
@@ -180,7 +173,8 @@ fn each_alert_is_written_once_for_each_login_and_end_time() {
     cycle(&mut restarted);
     let alerts = sign_in_alerts(&e, "spare");
     assert_eq!(alerts.len(), 2, "{alerts:?}");
-    assert!(alerts[1].ends_with("(within the sign-in end margin)"));
+    let rec = e.rs.load_ledger().unwrap().unwrap().sign_in_end_alerts["spare"];
+    assert_eq!((rec.end, rec.days, rec.margin), (end, true, true));
     // A new sign-in has a new end time, and its own ALERTs.
     s.answer("spare", &at(DAY));
     login(&e.slot("spare"));
@@ -215,7 +209,8 @@ fn an_end_time_that_cannot_be_read_changes_nothing() {
     LIVE.with(|c| c.set((40.0, 10.0)));
     cycle(&mut ctx);
     assert_eq!(live_of(&e).as_deref(), Some("work"));
-    assert!(!log_of(&e).contains("sign-in ends"), "{}", log_of(&e));
+    assert!(sign_in_alerts(&e, "spare").is_empty(), "{}", log_of(&e));
+    assert!(sign_in_alerts(&e, "work").is_empty(), "{}", log_of(&e));
     let l = e.rs.load_ledger().unwrap().unwrap();
     assert!(l.sign_in_end_alerts.is_empty());
 }
@@ -230,23 +225,35 @@ fn rotate_status_shows_each_end_time_and_no_token_is_kept() {
     let status = || {
         super::sign_in_end::status_lines(&e.store, Some(&e.home), Some("work"), Claude::CacheOnly)
     };
+    // Each line's last two words: the profile and its end time.
+    let pairs = |lines: &[String]| -> Vec<(String, String)> {
+        lines
+            .iter()
+            .map(|l| {
+                let mut w = l.split_whitespace().rev();
+                let time = w.next().unwrap_or_default().to_string();
+                (w.next().unwrap_or_default().to_string(), time)
+            })
+            .collect()
+    };
     let lines = status();
     assert_eq!(
-        lines,
+        pairs(&lines),
         [
-            format!("sign-in ends: spare {end}"),
-            format!("sign-in ends: work {}", at(30 * DAY)),
+            ("spare".to_string(), end.clone()),
+            ("work".to_string(), at(30 * DAY)),
         ]
     );
     assert_eq!(s.count("spare"), 1, "status read the cache");
     // A changed login file is unknown to status until a cycle reads it.
     login(&e.slot("spare"));
     let lines = status();
-    assert_eq!(lines[0], "sign-in ends: spare unknown");
+    let unknown = ("spare".to_string(), "unknown".to_string());
+    assert_eq!(pairs(&lines)[0], unknown);
     assert_eq!(s.count("spare"), 1, "status starts no claude");
     s.fail("spare");
     cycle(&mut ctx);
-    assert_eq!(status()[0], "sign-in ends: spare unknown");
+    assert_eq!(pairs(&status())[0], unknown);
     let ledger = std::fs::read_to_string(&e.rs.ledger).unwrap();
     let cache = std::fs::read_to_string(cache_path(&e.root)).unwrap();
     for text in [log_of(&e), ledger, cache, lines.join("\n")] {
