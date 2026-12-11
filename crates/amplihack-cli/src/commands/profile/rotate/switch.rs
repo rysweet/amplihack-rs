@@ -13,8 +13,9 @@
 //! never looks for `claude` and never starts the rotator; see "Rotate
 //! switch" in docs/reference/profile-command.md.
 
+use super::TuneFlags;
 use super::alert::clear_alert;
-use super::cycle::{Ctx, prototype_guard};
+use super::cycle::Ctx;
 use super::identify::{LiveId, Skip};
 use super::ledger::{LastCycle, RotateState, SWITCHED, active_blocks};
 use super::log::msg;
@@ -25,15 +26,18 @@ use super::prelude::{Prelude, locked_prelude};
 use super::settings;
 use super::swap::{self, LOGIN_NOT_MOVABLE, NO_STORED_LOGIN_HINT, Source};
 use super::switch_credit::{auto_switch_held, credit_session};
-use super::{Released, TuneFlags};
 use crate::commands::profile::ProfileError;
-use crate::commands::profile::auto_switch::kit::{CREDS, State, exists, now};
+use crate::commands::profile::auto_switch::kit::{CREDS, exists, now};
 use crate::commands::profile::kind::{self, Kind};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::pointer;
 use crate::commands::profile::shared_dirs;
 use crate::commands::profile::store::ProfileStore;
 use std::path::Path;
+
+#[path = "switch_release.rs"]
+mod switch_release;
+pub use switch_release::release;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Switched {
@@ -375,26 +379,4 @@ fn record_switch(rs: &RotateState) -> Result<(), ProfileError> {
     });
     l.switch_reread = Some(t); // Issue #3774.
     rs.save_ledger(&l)
-}
-
-/// `profile switch --none`: under the rotate lock that `switch_live` holds
-/// while it writes the pin and the default pointer, checks for and removes
-/// both, so a concurrent switch either finishes first (and is undone) or
-/// starts after (and stands), and neither is left behind. Issue #3691: a
-/// busy lock is waited for with no timer, never refused. An error before the pin is removed leaves both files and the
-/// ledger and says the hold is still in place; an error removing `.default`
-/// after the pin is gone says so. Either way the command exits non-zero.
-pub fn release(store: &ProfileStore) -> Result<Released, ProfileError> {
-    let rs = RotateState::new(store.root());
-    let held = |e: ProfileError| ProfileError::RotateReleaseFailed(e.to_string());
-    prototype_guard(store.root()).map_err(held)?;
-    let state = State::new(store.root()).map_err(held)?;
-    let _lock = state.lock().map_err(held)?;
-    // The pin first: when it cannot be removed, `.default` stays too.
-    let pin = pin::clear(&rs).map_err(held)?;
-    let default = pointer::exists(store.root());
-    let cleared = pointer::clear(store.root());
-    rs.note_switch_reread(now()); // #3774: advisory, so never a bar to release.
-    cleared.map_err(|e| ProfileError::RotateReleasePartial(e.to_string()))?;
-    Ok(Released { pin, default })
 }
