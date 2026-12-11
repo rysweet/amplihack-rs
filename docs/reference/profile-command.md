@@ -12899,8 +12899,8 @@ name as the running `amplihack`.
 |-------------------------|-------------------|
 | Between cycles | Exits at once. |
 | During measurement | Stops its probes as it does at the probe deadline (`SIGKILL` to each probe's process group), writes its `wake: read` line and then `stop: signal received; cycle abandoned`, and exits. It writes no cycle line and no decision line (no `wake: swap due`, `stay:`, swap, ALERT or `overflow: block ... not lifted` line). Nothing is swapped and no block is written. |
-| After measurement, before step 6 takes the lock | Writes the same lines and exits without taking the lock. A stop during the live login's re-read ends the cycle before its cycle line. A stop during a credit login's entry call ends the cycle before any `overflow: credit login ... not entered` line: the cancelled call writes none, and no further call is started. |
-| While it holds the lock (revalidation and swap) | Finishes the swap, writes the log lines, releases the lock, then exits. |
+| After measurement, before the cycle writes its decision lines | Writes the same lines and exits without taking the lock. A stop during the live login's re-read ends the cycle before its cycle line. A stop during a credit login's entry call ends the cycle before any `overflow: credit login ... not entered` line: the cancelled call writes none, and no further call is started. |
+| After the cycle has begun writing its decision lines, or while it holds the lock (revalidation and swap) | Finishes the cycle, including any swap, writes the log lines, releases the lock, then exits. |
 
 The swap holds no probe and waits on nothing but local file operations, so
 `stop`'s 10-second wait covers it. A `stop` that times out therefore means
