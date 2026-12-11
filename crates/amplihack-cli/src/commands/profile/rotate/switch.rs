@@ -5,8 +5,11 @@
 //! records the switch as the ledger's last cycle, so the limit-resume hook
 //! wakes sessions stopped before it. A refused switch is an error and
 //! changes nothing: not the default, not the pin, not the ledger and not
-//! the live login (issue #3732). `release` removes the pin and the
-//! default together, under the same lock, for `profile switch --none`. Prints nothing,
+//! the live login (issue #3732). A credit login with a running session
+//! (issue #3769) moves nothing and writes no pin: only `.default` and the
+//! switch record, so launches through the pointer use its folder directly.
+//! `release` removes the pin and the default together, under the same lock,
+//! for `profile switch --none`. Prints nothing,
 //! never looks for `claude` and never starts the rotator; see "Rotate
 //! switch" in docs/reference/profile-command.md.
 
@@ -26,6 +29,7 @@ use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{CREDS, State, exists, now};
 use crate::commands::profile::kind::{self, Kind};
 use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::overflow::PLATFORM_TIER;
 use crate::commands::profile::pointer;
 use crate::commands::profile::shared_dirs;
 use crate::commands::profile::store::ProfileStore;
@@ -33,8 +37,14 @@ use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Switched {
-    Moved { from: ProfileName, to: ProfileName },
+    Moved {
+        from: ProfileName,
+        to: ProfileName,
+    },
     AlreadyLive(ProfileName),
+    /// Issue #3769: a credit login with a running session. Nothing moved and
+    /// no pin was written; only the default pointer and the switch record.
+    PointedOnly(ProfileName),
 }
 
 /// The login moved, but a write after the swap failed; `what` names it.
@@ -137,6 +147,12 @@ pub(super) fn switch_in(
             out.emit(now(), &msg::switched_already_live(name));
             Switched::AlreadyLive(name.clone())
         }
+        Some(_) if credit_session(&first, name) => {
+            // Issue #3769: moving this login would log its session out, but
+            // launches through the pointer use its folder directly.
+            out.emit(now(), &msg::switched_pointer_only(name));
+            Switched::PointedOnly(name.clone())
+        }
         Some(source) => {
             if let Some(reason) = not_a_candidate(store, &first, name) {
                 return Err(ProfileError::RotateRefused(reason));
@@ -179,7 +195,9 @@ pub(super) fn switch_in(
             Err(err)
         }
     };
-    if let Err(err) = pin::write(&ctx.rs, name) {
+    // Issue #3769: a pointer-only switch sets no pin and keeps any pin.
+    let pinned = !matches!(switched, Switched::PointedOnly(_));
+    if pinned && let Err(err) = pin::write(&ctx.rs, name) {
         return after("rotation hold", err);
     }
     if let Err(err) = pointer::write(store.root(), name) {
@@ -273,6 +291,20 @@ pub(super) fn not_a_candidate(
     Some(format!(
         "profile {name} is not a rotate candidate ({why}): {detail}"
     ))
+}
+
+/// Issue #3769: `name` is a credit login (marked `overflow=`, not at the
+/// API-key tier) that the locked snapshot skips for a running session. When
+/// `/proc` cannot be scanned every profile counts as having one; the
+/// pointer-only switch moves and pins nothing, so that is safe.
+fn credit_session(snap: &Snap, name: &ProfileName) -> bool {
+    snap.overflow
+        .iter()
+        .any(|e| &e.name == name && e.tier != PLATFORM_TIER)
+        && snap
+            .skips
+            .iter()
+            .any(|(n, s)| n == name && *s == Skip::SessionRunning)
 }
 
 /// Why `name` may not be pinned for its spend, if it may not: it is an

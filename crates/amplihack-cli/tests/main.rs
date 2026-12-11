@@ -774,3 +774,8 @@ mod issue_3754_swap_ends_wait;
 // the wait it replaced ends `inherited deadline`, not `reset reached`.
 #[path = "issue_3757_inherited_deadline.rs"]
 mod issue_3757_inherited_deadline;
+
+// Issue #3769: a credit login with a running session gets the default
+// pointer from `profile switch`, and no login moves.
+#[path = "issue_3769_credit_switch.rs"]
+mod issue_3769_credit_switch;
