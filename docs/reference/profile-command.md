@@ -8873,7 +8873,10 @@ The rule decides on the substituted figure over every candidate it may
 take without a confirmed crossing, under the same plan-room rules as any
 move onto a plan login: the target needs `--margin` more headroom than the
 substituted figure leaves the live login, and with `--session-at 95
---margin 3` a plan login at 93% or more is never taken. The target is
+--margin 3` a plan login at 93% or more is never taken. So a login below
+the line is chosen over one at or above it whenever one is known, and a
+credit login at or above the line is taken only when no login below it has
+room, with the ending that says so (issue #3728). The target is
 confirmed by a fresh reading as for any due swap, and the swap line shows
 the live login as unknown with its last reading and that reading's age.
 The [failed-probe rules](#rotate-failed-live-probes) count a failed probe

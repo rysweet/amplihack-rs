@@ -77,6 +77,8 @@ mod tests_issue_3568_cycle;
 mod tests_issue_3627_cycle;
 #[path = "tests_issue_3702_cycle.rs"]
 mod tests_issue_3702_cycle;
+#[path = "tests_issue_3702_target.rs"]
+mod tests_issue_3702_target;
 #[path = "tests_issue_3702_wake.rs"]
 #[cfg(target_os = "linux")]
 mod tests_issue_3702_wake;
