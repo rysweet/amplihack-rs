@@ -430,6 +430,10 @@ pub(crate) struct Waiter {
     /// offered with `model_wait` and taken with it. The wait then also reads
     /// the login's record for the model ([`model_record`]).
     model_login: Option<ProfileName>,
+    /// Issue #3768: whether the step's write left that login's record for
+    /// the model standing, offered and taken with `model_login`. The wait
+    /// takes it as its first reading of the record ([`ModelRecord::new`]).
+    model_written: bool,
     /// Issue #3663: [`Waiter::ledger_root`], resolved on first use and kept
     /// for the rest of the step, so every read and write of one step uses
     /// one ledger even if a rotator starts or stops while it runs.
@@ -465,6 +469,7 @@ impl Waiter {
             credit_block: None,
             model_wait: None,
             model_login: None,
+            model_written: false,
             ledger_root: std::cell::OnceCell::new(),
         }
     }
@@ -501,14 +506,18 @@ impl Waiter {
     /// Offers the wait about to be planned the model the limit named, when
     /// it named one (issue #3768). The next call to [`Waiter::after_limit`]
     /// takes the offer whatever it does. `credit_login` is the credit login
-    /// the attempt started on, when it started on one.
+    /// the attempt started on, when it started on one. `written` is true
+    /// when the step's write left that login's record for the model standing
+    /// (`rotate::step_block::note_credit_model_limit`).
     pub(crate) fn offer_model_wait(
         &mut self,
         model: Option<LimitModel>,
         credit_login: Option<ProfileName>,
+        written: bool,
     ) {
         self.model_wait = model;
         self.model_login = credit_login;
+        self.model_written = written;
     }
 
     /// A digest of the login fingerprint now (issue #1621): what a later
@@ -814,6 +823,7 @@ impl Waiter {
         let credit_login = self.credit_block.take();
         let model_wait = self.model_wait.take();
         let model_login = self.model_login.take();
+        let model_written = std::mem::take(&mut self.model_written);
         let Some(settings) = self.settings else {
             return AfterLimit::Finish(None);
         };
@@ -876,7 +886,7 @@ impl Waiter {
         let model_record = model_wait
             .zip(model_login)
             .zip(self.ledger_root())
-            .map(|((model, login), root)| ModelRecord::new(root, login, model));
+            .map(|((model, login), root)| ModelRecord::new(root, login, model, model_written));
         // Issue #1621: a capacity wait the supervisor can replace with a run
         // on another harness is not started. A login that has already
         // changed to one with room is the early exit below, as without

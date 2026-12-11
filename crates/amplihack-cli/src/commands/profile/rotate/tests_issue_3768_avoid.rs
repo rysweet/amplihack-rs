@@ -29,7 +29,7 @@ use super::tests_issue_3504_cycle::{TIER1, live_login, probed, tier1_live};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
-use crate::commands::profile::usage_cmd::{CallAnswer, ENV_CREDENTIAL_VARS};
+use crate::commands::profile::usage_cmd::{CallAnswer, CallFault, ENV_CREDENTIAL_VARS};
 use crate::commands::recipe::run::limit_patterns::LimitKind;
 use crate::test_support::{EnvGuard, env_lock};
 use amplihack_utils::limit_model::LimitModel;
@@ -46,6 +46,20 @@ fn stub(_: &Ctx, who: &ProfileName, _: bool, _: Duration) -> CallAnswer {
         return CallAnswer::Declined;
     }
     CHECKED.lock().unwrap().push(who.clone());
+    CallAnswer::Accepted
+}
+
+/// As [`stub`], with tier 3 answering `MORE_ANSWER`, and every call kept.
+static MORE_ANSWER: Mutex<CallAnswer> = Mutex::new(CallAnswer::Declined);
+
+fn stub_more(_: &Ctx, who: &ProfileName, _: bool, _: Duration) -> CallAnswer {
+    if who.as_str() == TIER1 {
+        return CallAnswer::Declined;
+    }
+    CHECKED.lock().unwrap().push(who.clone());
+    if who.as_str() == MORE {
+        return *MORE_ANSWER.lock().unwrap();
+    }
     CallAnswer::Accepted
 }
 
@@ -212,4 +226,34 @@ fn a_marker_whose_process_has_ended_is_not_counted_and_is_removed() {
     assert_eq!(moved_to(&f, &mut c), Some(CREDITS));
     assert!(!stale.exists());
     assert!(!unreadable.exists());
+}
+
+/// Tier 2 holds a Fable record a step waits on, so the move goes to tier 3
+/// first; tier 3's entry call answers `answer`. Tier 2 is then the only
+/// usable credit login left, so the cycle moves onto it after its own call.
+fn record_holder_taken_once_the_other_is_not_entered(answer: CallAnswer) {
+    let (f, mut c) = start();
+    let _env = private_env(&f, &c);
+    *MORE_ANSWER.lock().unwrap() = answer;
+    c.call_check = Some(stub_more);
+    fable_record(&f, CREDITS);
+    let _waiting = model_wait::hold(&f.rs, LimitModel::Fable).expect("marker written");
+    assert_eq!(moved_to(&f, &mut c), Some(CREDITS), "{answer:?}");
+    assert_eq!(
+        checked(),
+        vec![n(MORE), n(CREDITS)],
+        "tier 3 is called first, then the record holder gets its own call"
+    );
+}
+
+#[test]
+fn a_declined_alternative_leaves_the_record_holder_eligible() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    record_holder_taken_once_the_other_is_not_entered(CallAnswer::Declined);
+}
+
+#[test]
+fn an_unanswered_alternative_leaves_the_record_holder_eligible() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    record_holder_taken_once_the_other_is_not_entered(CallAnswer::Unanswered(CallFault::Deadline));
 }

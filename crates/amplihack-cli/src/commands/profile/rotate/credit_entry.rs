@@ -32,6 +32,11 @@
 //! the profile directory was refused, the run could not start or be read,
 //! or it reached the deadline, keeps the login out like a declined call,
 //! and its line names that cause rather than the login (`CallFault`).
+//!
+//! Each decision after a call not accepted starts without
+//! `Extra::model_avoided` and goes through `model_avoid::check` again, so a
+//! login passed over for a model record (issue #3768) becomes the target
+//! once no other usable credit login is left.
 
 use super::super::cycle::Ctx;
 use super::super::decide::Decision;
@@ -81,9 +86,15 @@ pub(in crate::commands::profile::rotate) fn check(
         };
         let mut extra = m.seen.extra.clone();
         extra.declined.insert(to);
+        // Issue #3768: a login passed over for its model record is passed
+        // over only while another usable credit login has none. The decline
+        // may have removed the last such login, so the set is dropped and
+        // `model_avoid::check` decides it again with the declines counted.
+        extra.model_avoided.clear();
         let lines = std::mem::take(&mut m.fresh_lines);
         let again = decide_with(ctx, snap, probe, probes, m.measured_at, &extra)?;
-        m = fresh::gate(ctx, snap, again, Reread::Allowed)?;
+        let again = fresh::gate(ctx, snap, again, Reread::Allowed)?;
+        m = super::model_avoid::check(ctx, snap, again)?;
         m.fresh_lines.splice(0..0, lines);
     }
     Ok(m)

@@ -10,9 +10,13 @@
 //! - The wait ends `record ended` when a reading shows the record no longer
 //!   standing, after an earlier reading showed it standing
 //!   ([`ModelRecord::ended`]). The rotator ends it when a call naming the
-//!   model is accepted, and drops it at its `until`. The first standing
-//!   reading is the baseline, so a wait that never read the record standing
-//!   does not end here.
+//!   model is accepted, and drops it at its `until`. The step's own write
+//!   is the first reading: when `note_credit_model_limit` left the record
+//!   standing in the ledger, the wait starts as having seen it, so a record
+//!   the rotator ends before the wait first reads the ledger still ends the
+//!   wait. Otherwise (the record was handed on to the rotator, or not
+//!   written) the first standing reading is the baseline, and a wait that
+//!   never reads the record standing does not end here.
 //! - For a `$HOME/.claude` step, a change of the live login, and room the
 //!   rotator records, end the wait only when the login now live is not the
 //!   recorded login and holds no standing record for the model
@@ -54,14 +58,16 @@ pub(crate) struct ModelRecord {
 }
 
 impl ModelRecord {
-    /// The record for `login` and `model` in the rotate ledger under `root`,
-    /// not yet read.
-    pub(crate) fn new(root: PathBuf, login: ProfileName, model: LimitModel) -> Self {
+    /// The record for `login` and `model` in the rotate ledger under `root`.
+    /// `written` is true when the step's own write left the record standing
+    /// (`note_credit_model_limit`), which counts as a reading that showed it
+    /// standing.
+    pub(crate) fn new(root: PathBuf, login: ProfileName, model: LimitModel, written: bool) -> Self {
         Self {
             root,
             login,
             model,
-            seen: false,
+            seen: written,
         }
     }
 

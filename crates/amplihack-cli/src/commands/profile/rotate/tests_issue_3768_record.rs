@@ -55,7 +55,10 @@ fn n(s: &str) -> ProfileName {
 fn a_credit_login_record_ends_at_the_stated_reset_and_writes_no_block() {
     let r = root();
     let at = now();
-    note_credit_model_limit(&r.rs.root, &n("credit"), at, Some(at + 20 * DAY), FABLE);
+    assert!(
+        note_credit_model_limit(&r.rs.root, &n("credit"), at, Some(at + 20 * DAY), FABLE),
+        "the write reports the record standing, the wait's first reading"
+    );
     let rec = r.record("credit").expect("recorded");
     assert_eq!(
         (rec.until, rec.stated, rec.credit),
@@ -84,7 +87,13 @@ fn a_credit_login_record_with_no_stated_reset_lasts_seven_days() {
 fn a_credit_login_reset_past_the_block_span_is_not_recorded() {
     let r = root();
     let at = now();
-    note_credit_model_limit(&r.rs.root, &n("credit"), at, Some(at + 90 * DAY), FABLE);
+    assert!(!note_credit_model_limit(
+        &r.rs.root,
+        &n("credit"),
+        at,
+        Some(at + 90 * DAY),
+        FABLE
+    ));
     assert_eq!(r.record("credit"), None);
 }
 
@@ -93,12 +102,15 @@ fn a_standing_record_is_kept_and_not_extended() {
     let r = root();
     let at = now();
     note_credit_model_limit(&r.rs.root, &n("credit"), at, Some(at + 3 * DAY), FABLE);
-    note_credit_model_limit(
-        &r.rs.root,
-        &n("credit"),
-        at + 60,
-        Some(at + 30 * DAY),
-        FABLE,
+    assert!(
+        note_credit_model_limit(
+            &r.rs.root,
+            &n("credit"),
+            at + 60,
+            Some(at + 30 * DAY),
+            FABLE,
+        ),
+        "a kept record that stands is reported standing"
     );
     assert_eq!(r.record("credit").unwrap().until, at + 3 * DAY);
 }
@@ -112,7 +124,10 @@ fn a_busy_rotator_is_handed_the_credit_record_with_its_flag() {
         .try_lock(Duration::from_secs(1))
         .unwrap()
         .expect("the test takes the lock first");
-    note_credit_model_limit(&r.rs.root, &n("credit"), at, Some(at + 20 * DAY), FABLE);
+    assert!(
+        !note_credit_model_limit(&r.rs.root, &n("credit"), at, Some(at + 20 * DAY), FABLE),
+        "a handed-on record is not in the ledger yet, so it is no reading"
+    );
     assert_eq!(handoff::pending(&r.rs).len(), 1);
     drop(held);
     let mut out = Sink::new(None, false, true);

@@ -53,14 +53,21 @@ pub fn note_model_limit(
 /// a credit login. The record is marked `credit` and ends at the reset the
 /// message stated, within the span the loader accepts for a block, or seven
 /// days after `at` when it stated none.
+///
+/// True when the call left a standing record for `login` and `model` in the
+/// ledger: this call wrote it, or one already stood. The step's wait takes
+/// that as its first reading of the record (`limit_wait::model_record`), so
+/// a record the rotator ends before the wait first reads the ledger still
+/// ends the wait. False when nothing was written, or the record was handed
+/// on to the rotator, which writes it under its lock later.
 pub fn note_credit_model_limit(
     root: &Path,
     login: &ProfileName,
     at: i64,
     until: Option<i64>,
     model: LimitModel,
-) {
-    note(root, login, at, until, model, true);
+) -> bool {
+    note(root, login, at, until, model, true)
 }
 
 fn note(
@@ -70,30 +77,38 @@ fn note(
     until: Option<i64>,
     model: LimitModel,
     credit: bool,
-) {
+) -> bool {
     let rs = RotateState::new(root);
     // A host with no rotator: nothing reads a record and nothing is created.
     if !exists(&rs.ledger) {
-        return eprintln!("{}", msg::step_model_limit_no_ledger(login, model));
+        eprintln!("{}", msg::step_model_limit_no_ledger(login, model));
+        return false;
     }
     let rec = match end(at, until, credit) {
         Ok(rec) => rec,
         Err(why) => {
             let line = msg::step_model_limit_not_recorded(login, model, why);
-            return report(&rs, at, &line);
+            report(&rs, at, &line);
+            return false;
         }
     };
     match store(&rs, login, model, rec) {
-        Ok(true) => report(&rs, at, &msg::step_model_limit(login, model, rec.until)),
-        // A record already standing for the login and model is kept as it
-        // is, so a run of steps on that model writes one line, not one each.
-        Ok(false) => {}
+        Ok(Stored::Written) => {
+            report(&rs, at, &msg::step_model_limit(login, model, rec.until));
+            true
+        }
+        // A record already held for the login and model is kept as it is,
+        // so a run of steps on that model writes one line, not one each.
+        Ok(Stored::Kept { stands }) => stands,
+        Ok(Stored::NoLedger) => false,
         Err(BUSY) if handoff::hand_on_model(&rs, login, model, rec) => {
             eprintln!("{}", msg::step_model_limit_handed_on(login, model));
+            false
         }
         Err(why) => {
             let line = msg::step_model_limit_not_recorded(login, model, why);
             report(&rs, at, &line);
+            false
         }
     }
 }
@@ -132,15 +147,25 @@ pub(super) fn end(at: i64, until: Option<i64>, credit: bool) -> Result<ModelLimi
     }
 }
 
-/// The lock, the load, the insert rules and the save. `Ok(true)` stored the
-/// record, `Ok(false)` found one standing or no ledger, `Err(why)` is one of
+/// What [`store`] found under the lock.
+enum Stored {
+    /// The record was inserted and the ledger saved.
+    Written,
+    /// A record was already held for the login and model and was kept;
+    /// `stands` says whether it stood at the new record's `at`.
+    Kept { stands: bool },
+    /// The ledger was gone by the time the lock was held.
+    NoLedger,
+}
+
+/// The lock, the load, the insert rules and the save. `Err(why)` is one of
 /// the fixed reasons. The lock is released before this returns.
 fn store(
     rs: &RotateState,
     login: &ProfileName,
     model: LimitModel,
     rec: ModelLimit,
-) -> Result<bool, &'static str> {
+) -> Result<Stored, &'static str> {
     let state = State::new(&rs.root).map_err(|e| {
         eprintln!("amplihack: could not open the rotate state: {e}");
         NOT_WRITTEN
@@ -155,20 +180,24 @@ fn store(
     };
     let mut l = match rs.load_ledger() {
         Ok(Some(l)) => l,
-        Ok(None) => return Ok(false),
+        Ok(None) => return Ok(Stored::NoLedger),
         Err(e) => {
             eprintln!("amplihack: could not read the rotate ledger: {e}");
             return Err(UNREADABLE);
         }
     };
     if !model_limit::insert(&mut l, login, model, rec, rec.at)? {
-        return Ok(false);
+        let stands = l
+            .model_limits
+            .get(login.as_str(), model)
+            .is_some_and(|r| r.stands(model, rec.at, &[]));
+        return Ok(Stored::Kept { stands });
     }
     rs.save_ledger(&l).map_err(|e| {
         eprintln!("amplihack: could not write the rotate ledger: {e}");
         NOT_WRITTEN
     })?;
-    Ok(true)
+    Ok(Stored::Written)
 }
 
 /// A line on stderr, and in the rotate log when the rotator's ledger exists

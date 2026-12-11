@@ -69,7 +69,7 @@ fn rotator_running(root: &Path) -> std::fs::File {
 #[test]
 fn a_ledger_naming_the_recorded_login_holds_the_change_only_while_a_rotator_runs() {
     let (_tmp, root) = root_with_live("X");
-    let rec = ModelRecord::new(root.clone(), n("X"), LimitModel::Fable);
+    let rec = ModelRecord::new(root.clone(), n("X"), LimitModel::Fable, false);
     assert!(
         !rec.holds_change(),
         "no rotator: `live` may be stale, so the wait keeps its old gate"
@@ -87,7 +87,7 @@ fn a_ledger_naming_the_recorded_login_holds_the_change_only_while_a_rotator_runs
 #[test]
 fn a_ledger_naming_a_free_login_never_holds_the_change() {
     let (_tmp, root) = root_with_live("Y");
-    let rec = ModelRecord::new(root.clone(), n("X"), LimitModel::Fable);
+    let rec = ModelRecord::new(root.clone(), n("X"), LimitModel::Fable, false);
     assert!(!rec.holds_change(), "no rotator");
     let held = rotator_running(&root);
     assert!(!rec.holds_change(), "Y holds no record for Fable");
@@ -98,9 +98,49 @@ fn a_ledger_naming_a_free_login_never_holds_the_change() {
 fn an_unreadable_ledger_holds_the_change_only_while_a_rotator_runs() {
     let (_tmp, root) = root_with_live("X");
     std::fs::write(RotateState::new(&root).ledger, "not json").unwrap();
-    let rec = ModelRecord::new(root.clone(), n("X"), LimitModel::Fable);
+    let rec = ModelRecord::new(root.clone(), n("X"), LimitModel::Fable, false);
     assert!(!rec.holds_change(), "no rotator");
     let held = rotator_running(&root);
     assert!(rec.holds_change(), "a running rotator, and no reading");
     drop(held);
+}
+
+/// Removes the record for Fable on `X` from the ledger under `root`, as the
+/// rotator does when a call naming the model is accepted.
+fn end_record(root: &Path) {
+    let rs = RotateState::new(root);
+    let mut l = rs.load_ledger().unwrap().unwrap();
+    l.model_limits.remove("X", LimitModel::Fable);
+    rs.save_ledger(&l).unwrap();
+}
+
+#[test]
+fn a_record_ended_before_the_first_reading_ends_a_wait_whose_write_left_it_standing() {
+    let (_tmp, root) = root_with_live("Y");
+    end_record(&root);
+    let mut rec = ModelRecord::new(root.clone(), n("X"), LimitModel::Fable, true);
+    assert!(
+        rec.ended(),
+        "the step's write is the first reading, so an end before the wait reads still counts"
+    );
+}
+
+#[test]
+fn a_wait_with_no_write_of_its_own_needs_a_standing_reading_first() {
+    let (_tmp, root) = root_with_live("Y");
+    end_record(&root);
+    let mut rec = ModelRecord::new(root.clone(), n("X"), LimitModel::Fable, false);
+    assert!(
+        !rec.ended(),
+        "a handed-on or unwritten record never read standing"
+    );
+}
+
+#[test]
+fn a_record_still_standing_does_not_end_the_wait() {
+    let (_tmp, root) = root_with_live("Y");
+    let mut rec = ModelRecord::new(root.clone(), n("X"), LimitModel::Fable, true);
+    assert!(!rec.ended());
+    end_record(&root);
+    assert!(rec.ended());
 }
