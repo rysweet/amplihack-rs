@@ -194,6 +194,7 @@ A variable with a config key keeps working and outranks the config files. See
 | `AMPLIHACK_RESULT_V1` | internal |  | Not an env var: result line prefix in the LiteLLM preflight. |
 | `AMPLIHACK_ROOT` | internal |  | Legacy root printed by `uvx-help`. |
 | `AMPLIHACK_ROTATE` | internal |  | Not an env var: the prefix the profile rotator strips from its probe child's environment. |
+| `AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES` | user preference |  | `1` lets the profile rotator add its own moves between plan logins to Claude Code's `approvedAccountMoves` in `~/.claude.json`; unset or any other value, the default, writes nothing. Read by the rotator at each swap, so it must be set where the rotator starts. That the pairs take effect has not been shown; see [Account moves held for Claude Code](profile-command.md#account-moves-held-for-claude-code). |
 | `AMPLIHACK_ROTATE_AUTOSTART` | user preference |  | `0`/`off` stops launches from starting the profile rotator and `1`/`on` lets them, overriding the saved autostart setting; see [Rotate autostart](profile-command.md#rotate-autostart). The test helper `isolated(..)` sets it to `0`. |
 | `AMPLIHACK_ROTATE_HOLD` | user preference |  | Default for `amplihack profile rotate --hold`. |
 | `AMPLIHACK_ROTATE_INTERVAL` | user preference |  | Default for `amplihack profile rotate --interval`. |

@@ -784,7 +784,7 @@ pub const EXIT_MENU_MARKERS: [&str; 2] = ["exit claude code", "exit and stop tas
 /// surrounding whitespace and box sides, a leading cursor (`>` or `❯`), an
 /// option number (`1.` or `1)`) and closing `?`, `.` or `:`. What is left is
 /// compared whole against [`EXIT_MENU_MARKERS`].
-fn menu_line_text(line: &str) -> &str {
+pub(crate) fn menu_line_text(line: &str) -> &str {
     let box_side = |c: char| c.is_whitespace() || matches!(c, '│' | '┃' | '|');
     let t = line.trim_matches(box_side);
     let t = t.strip_prefix(['>', '❯']).unwrap_or(t).trim_start();
@@ -870,19 +870,27 @@ struct Shown {
     limit_text: bool,
 }
 
-fn shown(text: &str) -> Shown {
-    let lines: Vec<&str> = text.lines().collect();
-    let mut last_turn = None;
+/// The index of the last conversation turn line ([`is_turn_line`]) among
+/// lowercased `lines`, leaving out any line `not_turn` accepts. The one
+/// rule [`shown`] and the move path (#3777) use for "below any turn".
+pub(crate) fn last_turn(lines: &[&str], not_turn: &dyn Fn(&str) -> bool) -> Option<usize> {
+    let mut last = None;
     let mut after_rule = false;
     for (i, line) in lines.iter().enumerate() {
-        if is_turn_line(line, after_rule) {
-            last_turn = Some(i);
+        if !not_turn(line) && is_turn_line(line, after_rule) {
+            last = Some(i);
         }
         let t = line.trim();
         if !t.is_empty() {
             after_rule = is_rule(t);
         }
     }
+    last
+}
+
+fn shown(text: &str) -> Shown {
+    let lines: Vec<&str> = text.lines().collect();
+    let last_turn = last_turn(&lines, &|_| false);
     let below_turn = |i: usize| last_turn.is_none_or(|t| i > t);
     let last = |pred: &dyn Fn(&str) -> bool| lines.iter().rposition(|l| pred(l));
     let any_marker = |l: &str| SCREEN_MARKERS.iter().any(|m| l.contains(m));
@@ -1048,5 +1056,14 @@ pub fn prompt_screen_of(pane: &Pane) -> PromptScreen {
     match capture_once(pane) {
         Some(out) => prompt_screen(&out),
         None => PromptScreen::Unreadable,
+    }
+}
+
+/// [`super::move_screen::classify`] for what `pane` shows after a login
+/// move (issue #3777): one capture, by the same rule as [`screen_of`].
+pub fn move_screen_of(pane: &Pane) -> super::move_screen::MoveScreen {
+    match capture_once(pane) {
+        Some(out) => super::move_screen::classify(&out),
+        None => super::move_screen::MoveScreen::Unrecognised(SCREEN_UNREADABLE),
     }
 }

@@ -163,9 +163,10 @@ fn an_xpia_wrapper_is_extra() {
 
 #[test]
 fn a_stale_stop_failure_without_limit_resume_is_extra() {
+    // Issue #3777: the `Stop` `move-resume` entry goes with it.
     let s = clean(true);
     let d = hook_block::drift(&s, &target(false));
-    assert_eq!(names(&d.extra), vec!["StopFailure"]);
+    assert_eq!(names(&d.extra), vec!["Stop", "StopFailure"]);
     assert!(d.missing.is_empty() && d.differing.is_empty());
 }
 

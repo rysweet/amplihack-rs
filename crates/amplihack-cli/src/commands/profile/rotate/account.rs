@@ -192,6 +192,11 @@ impl Account {
         self.uuid.as_deref().or(self.email.as_deref()).unwrap_or("")
     }
 
+    /// The account uuid, when the login names one.
+    pub fn uuid(&self) -> Option<&str> {
+        self.uuid.as_deref()
+    }
+
     /// The organization uuid, when the login names one.
     pub fn org(&self) -> Option<&str> {
         self.org.as_deref()
