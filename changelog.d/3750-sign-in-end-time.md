@@ -16,7 +16,9 @@
   with no rotator running.
 - `amplihack profile rotate --sign-in-end-margin DURATION` (default `2h`,
   `0` off): a login within the margin of its end is no target, and a live
-  login within it makes a swap due with `reason=sign-in-end`.
+  login within it makes a swap due with `reason=sign-in-end`, to any
+  eligible login with room, even one with less room than the live login,
+  and whatever the hold.
 - `amplihack profile rotate --sign-in-end-alert-days N` (default `3`): one
   ALERT for each login and end time when the end comes within N days, and
   one more when it comes within the margin. The ledger records each. This

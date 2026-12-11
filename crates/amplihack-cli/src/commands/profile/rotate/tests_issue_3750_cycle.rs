@@ -29,16 +29,19 @@ thread_local! {
     static NOW: Cell<i64> = const { Cell::new(0) };
     /// The live login's session and week use, as the stand-in probe reads.
     static LIVE: Cell<(f64, f64)> = const { Cell::new((10.0, 10.0)) };
+    /// `spare`'s session and week use, as the stand-in probe reads.
+    static SPARE: Cell<(f64, f64)> = const { Cell::new((10.0, 10.0)) };
 }
 
 fn now() -> i64 {
     NOW.with(Cell::get)
 }
 
-/// `spare` always reads 10% of both windows.
+/// `spare` reads `SPARE`, 10% of both windows unless a test sets it.
 fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     let (session, week) = LIVE.with(Cell::get);
-    let probes = probes_for(snap, &[("spare", rd(10.0, 10.0, None))]);
+    let (spare_session, spare_week) = SPARE.with(Cell::get);
+    let probes = probes_for(snap, &[("spare", rd(spare_session, spare_week, None))]);
     decide_measured(ctx, snap, rd(session, week, None), probes, (ctx.now)())
 }
 
@@ -63,6 +66,7 @@ fn ctx_for(e: &Env, claude: Claude) -> Ctx {
 fn setup() -> (Env, StandIn, Ctx) {
     NOW.with(|c| c.set(chrono::Utc::now().timestamp()));
     LIVE.with(|c| c.set((10.0, 10.0)));
+    SPARE.with(|c| c.set((10.0, 10.0)));
     let (e, s) = (env(), StandIn::new());
     s.answer("live", &at(30 * DAY));
     let ctx = ctx_for(&e, s.claude());
@@ -133,6 +137,54 @@ fn a_live_login_within_the_margin_makes_a_swap_due() {
     ctx.settings.sign_in_end_margin = 0;
     assert_eq!(measure(&ctx, &snap).unwrap().decision, Decision::Stay);
     ctx.settings.sign_in_end_margin = 2 * HOUR as u64;
+    cycle(&mut ctx);
+    assert_eq!(live_of(&e).as_deref(), Some("spare"));
+}
+
+#[test]
+fn a_live_login_within_the_margin_moves_to_a_target_with_less_room() {
+    let (e, s, mut ctx) = setup();
+    s.answer("live", &at(HOUR));
+    s.answer("spare", &at(20 * DAY));
+    // The live login has 60 room and `spare` 50: the room the live login
+    // has ends with its sign-in, so any target with room will do.
+    LIVE.with(|c| c.set((40.0, 10.0)));
+    SPARE.with(|c| c.set((50.0, 10.0)));
+    let snap = snap_of(&e, &ctx);
+    let due = Decision::Swap {
+        to: n("spare"),
+        reason: Reason::SignInEnd,
+    };
+    assert_eq!(measure(&ctx, &snap).unwrap().decision, due);
+    // Outside the margin the same readings move nothing.
+    ctx.settings.sign_in_end_margin = 0;
+    assert_eq!(measure(&ctx, &snap).unwrap().decision, Decision::Stay);
+    ctx.settings.sign_in_end_margin = 2 * HOUR as u64;
+    cycle(&mut ctx);
+    assert_eq!(live_of(&e).as_deref(), Some("spare"));
+}
+
+#[test]
+fn a_recent_swap_does_not_hold_a_live_login_within_the_margin() {
+    let (e, s, mut ctx) = setup();
+    s.answer("live", &at(HOUR));
+    s.answer("spare", &at(20 * DAY));
+    // `spare` is past --session-at and the last swap was a minute ago: a
+    // threshold move there would wait for the hold, which outlasts the
+    // sign-in. Here the move is made.
+    ctx.settings.hold = 4 * HOUR as u64;
+    let past = f64::from(ctx.settings.session_at) + 1.0;
+    assert!(past < 100.0, "the fixture needs room on `spare`");
+    SPARE.with(|c| c.set((past, 10.0)));
+    let mut l = e.rs.load_ledger().unwrap().unwrap();
+    l.swapped_at = Some(now() - 60);
+    e.rs.save_ledger(&l).unwrap();
+    let snap = snap_of(&e, &ctx);
+    let due = Decision::Swap {
+        to: n("spare"),
+        reason: Reason::SignInEnd,
+    };
+    assert_eq!(measure(&ctx, &snap).unwrap().decision, due);
     cycle(&mut ctx);
     assert_eq!(live_of(&e).as_deref(), Some("spare"));
 }

@@ -155,9 +155,15 @@ pub(super) fn skip_line(name: &ProfileName, snap: &Snap) -> Option<String> {
 }
 
 /// A stay of a live plan login whose end time is within the margin becomes
-/// a swap to the top of the threshold ranking, at the relief floor for the
-/// live login's room, unless the hold stops it as it stops a threshold
-/// swap. Never across organisations. Any other verdict is returned as is.
+/// a swap to the top of the threshold ranking. Never across organisations.
+/// Any other verdict is returned as is.
+///
+/// The floor is that for a live login with no room ([`LiveRoom::NoRoom`]):
+/// any eligible login with room qualifies, even one with less room than the
+/// live login, since the live login's room ends with its sign-in. The hold
+/// does not apply: it stops a move back and forth, and a login within the
+/// margin is no target, so the rotator cannot move straight back to it; a
+/// hold longer than the margin would otherwise keep the login past its end.
 pub(super) fn live_due(
     snap: &Snap,
     i: &OverflowInput<'_>,
@@ -185,17 +191,11 @@ pub(super) fn live_due(
         .filter(|(c, _)| Affinity::between(source, snap.org_of(&c.name)) != Affinity::Crossing)
         .map(|(c, _)| c.clone())
         .collect();
-    let room = target::live_room(&i.live.reading, false);
-    let ranked = target::ranked(s, &plan, target::relief_floor(room, s.margin));
+    let floor = target::relief_floor(LiveRoom::NoRoom, s.margin);
+    let ranked = target::ranked(s, &plan, floor);
     let Some((to, _)) = ranked.first() else {
         return v;
     };
-    if matches!(room, LiveRoom::Room(_))
-        && target::past_session_at(s, &plan, to)
-        && target::held_move(s.hold, i.swapped_at, i.now)
-    {
-        return v;
-    }
     v.decision = Decision::Swap {
         to: (*to).clone(),
         reason: Reason::SignInEnd,
