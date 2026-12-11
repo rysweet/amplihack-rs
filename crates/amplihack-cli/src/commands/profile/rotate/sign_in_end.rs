@@ -28,7 +28,7 @@
 
 use super::cycle::Ctx;
 use super::decide::target::{self, LiveRoom};
-use super::decide::{Decision, Measured, Reason};
+use super::decide::{Decision, Measured, Reason, session_room};
 use super::identify::Skip;
 use super::ledger::{MAX_BLOCKS, RotateLedger};
 use super::log::Sink;
@@ -232,12 +232,17 @@ pub(super) fn leave_out(
 /// a swap to the top of the threshold ranking. Never across organisations.
 /// Any other verdict is returned as is.
 ///
-/// The floor is that for a live login with no room ([`LiveRoom::NoRoom`]):
-/// any eligible login with room qualifies, even one with less room than the
-/// live login, since the live login's room ends with its sign-in. The hold
-/// does not apply: it stops a move back and forth, and a login within the
-/// margin is no target, so the rotator cannot move straight back to it; a
-/// hold longer than the margin would otherwise keep the login past its end.
+/// The targets are the eligible plan logins with session room under rule 1
+/// of [`session_room`] ([`session_room::with_room`]): a session below
+/// `--session-at` and at or below `--session-at` minus `--margin`. Rule 2
+/// does not apply, since the live login's session does not make this swap
+/// due. Among those, the floor is that for a live login with no room
+/// ([`LiveRoom::NoRoom`]): a target may have less room than the live login,
+/// since the live login's room ends with its sign-in. With no such target
+/// the verdict stays, and the margin ALERT reports the login. The hold does
+/// not apply: it stops a move back and forth, and a login within the margin
+/// is no target, so the rotator cannot move straight back to it; a hold
+/// longer than the margin would otherwise keep the login past its end.
 pub(super) fn live_due(
     snap: &Snap,
     i: &OverflowInput<'_>,
@@ -265,6 +270,7 @@ pub(super) fn live_due(
         .filter(|(c, _)| Affinity::between(source, snap.org_of(&c.name)) != Affinity::Crossing)
         .map(|(c, _)| c.clone())
         .collect();
+    let plan = session_room::with_room(s, &plan);
     let floor = target::relief_floor(LiveRoom::NoRoom, s.margin);
     let ranked = target::ranked(s, &plan, floor);
     let Some((to, _)) = ranked.first() else {

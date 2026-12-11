@@ -5,11 +5,11 @@
 //!
 //! Rule 1, absolute room. Every move onto a plan login, whatever its reason
 //! (`threshold`, `projected`, `plan-room`, `upgrade`, `failed-probe` off a
-//! live plan or credit login, the model-week way of #3689, and
-//! `overflow-out`), takes a target only when
-//! its session is below `--session-at` and at or below `--session-at` minus
-//! `--margin` ([`has_room`]). With `--session-at 95 --margin 3` a target at
-//! exactly 92% is taken and one at 93% or more is never taken. A failed live
+//! live plan or credit login, the model-week way of #3689, `sign-in-end` of
+//! #3750, and `overflow-out`), takes a target only when its session is
+//! below `--session-at` and at or below `--session-at` minus `--margin`
+//! ([`has_room`]). With `--session-at 95 --margin 3` a target at exactly
+//! 92% is taken and one at 93% or more is never taken. A failed live
 //! probe says nothing of the live login's session, and nothing in favour of a
 //! target at 98% either, so it is held to this rule too; `damp` then applies
 //! as before.
@@ -129,7 +129,9 @@ pub(in crate::commands::profile::rotate) fn targets(
 /// Rule 1 alone: the plan targets with session room whatever the live
 /// login, for the overflow rules' own ways onto a plan login
 /// (`overflow-out`, and the ways off the API key or a credit login that
-/// cannot spend of #3538 and #3568). With `--session-at 95 --margin 3` a
+/// cannot spend of #3538 and #3568), and for the `sign-in-end` swap of
+/// #3750 (`sign_in_end::live_due`), which the live login's session does not
+/// make due. With `--session-at 95 --margin 3` a
 /// login at 93% or 94% is not a way off overflow, nor one at 98% the way off
 /// a blocked credit login.
 pub(in crate::commands::profile::rotate) fn with_room(

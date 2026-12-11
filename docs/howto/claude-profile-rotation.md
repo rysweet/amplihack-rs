@@ -994,7 +994,8 @@ The rotator acts on it:
 - From `--sign-in-end-margin` (2 hours) before a login's end, it is no
   target. The log contains `skip: <name> (sign-in ends within margin)`.
 - When the live login comes within that margin, a swap is due, with
-  `reason=sign-in-end`. With nowhere to go, the rotator stays.
+  `reason=sign-in-end`, to a login whose session is at or below
+  `--session-at` minus `--margin`. With nowhere to go, the rotator stays.
 - When a login's end first comes within `--sign-in-end-alert-days` (3
   days), the log gets one ALERT naming the profile and the time, and one
   more when it comes within the margin. This applies to a login in use by

@@ -173,21 +173,33 @@ fn a_live_login_within_the_margin_moves_to_a_target_with_less_room() {
     assert_eq!(live_of(&e).as_deref(), Some("spare"));
 }
 
-#[test]
-fn a_recent_swap_does_not_hold_a_live_login_within_the_margin() {
+/// The fixture with `live` within the margin, `spare` at the session use
+/// `spare_session` gives for the settings, a hold of four hours and the last
+/// swap a minute ago.
+fn held(spare_session: fn(&Settings) -> f64) -> (Env, StandIn, Ctx) {
     let (e, s, mut ctx) = setup();
     s.answer("live", &at(HOUR));
     s.answer("spare", &at(20 * DAY));
-    // `spare` is past --session-at and the last swap was a minute ago: a
-    // threshold move there would wait for the hold, which outlasts the
-    // sign-in. Here the move is made.
     ctx.settings.hold = 4 * HOUR as u64;
-    let past = f64::from(ctx.settings.session_at) + 1.0;
-    assert!(past < 100.0, "the fixture needs room on `spare`");
-    SPARE.with(|c| c.set((past, 10.0)));
+    let session = spare_session(&ctx.settings);
+    SPARE.with(|c| c.set((session, 10.0)));
     let mut l = e.rs.load_ledger().unwrap().unwrap();
     l.swapped_at = Some(now() - 60);
     e.rs.save_ledger(&l).unwrap();
+    (e, s, ctx)
+}
+
+/// `--session-at` minus `--margin`, the most session a target may have.
+fn room_line(s: &Settings) -> f64 {
+    f64::from(s.session_at.saturating_sub(s.margin))
+}
+
+#[test]
+fn a_recent_swap_does_not_hold_a_live_login_within_the_margin() {
+    // `spare` is exactly at --session-at minus --margin, so it has session
+    // room (rule 1 of #1906), and the last swap was a minute ago. The hold
+    // outlasts the sign-in, so it does not apply: the move is made.
+    let (e, _s, mut ctx) = held(room_line);
     let snap = snap_of(&e, &ctx);
     let due = Decision::Swap {
         to: n("spare"),
@@ -196,6 +208,30 @@ fn a_recent_swap_does_not_hold_a_live_login_within_the_margin() {
     assert_eq!(measure(&ctx, &snap).unwrap().decision, due);
     cycle(&mut ctx);
     assert_eq!(live_of(&e).as_deref(), Some("spare"));
+}
+
+#[test]
+fn a_live_login_within_the_margin_moves_only_to_a_target_with_session_room() {
+    // `spare` is above --session-at minus --margin and below --session-at:
+    // rule 1 of #1906 holds it back from every move onto a plan login, this
+    // one included, so the rotator stays and the margin ALERT reports it.
+    let (e, _s, mut ctx) = held(|s| room_line(s) + 1.0);
+    let over = room_line(&ctx.settings) + 1.0;
+    assert!(
+        over < f64::from(ctx.settings.session_at),
+        "between the lines"
+    );
+    let snap = snap_of(&e, &ctx);
+    assert_eq!(measure(&ctx, &snap).unwrap().decision, Decision::Stay);
+    cycle(&mut ctx);
+    assert_eq!(live_of(&e).as_deref(), Some("work"));
+    let l = e.rs.load_ledger().unwrap().unwrap();
+    assert_eq!(l.alert, None, "no capacity ALERT: no hook is blocked");
+    assert!(!sign_in_alerts(&e, "work").is_empty(), "the margin ALERT");
+    // Past --session-at it is no target either.
+    SPARE.with(|c| c.set((f64::from(ctx.settings.session_at) + 1.0, 10.0)));
+    let snap = snap_of(&e, &ctx);
+    assert_eq!(measure(&ctx, &snap).unwrap().decision, Decision::Stay);
 }
 
 #[test]

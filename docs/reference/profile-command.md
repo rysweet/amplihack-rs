@@ -7187,7 +7187,7 @@ the [no-target line](#rotate-no-target) is written only when none does.
 | Has no room now: a window at 100%, a spend limit, or an active recorded block | Swap to the first-ranked eligible candidate, `reason=threshold` or `plan-room`. No margin on room applies, but off a live plan login a candidate needs [session room](#session-room): its session below `--session-at` by `--margin` (issue #1906). The rotator cannot swap straight back, because a login with no room is never a candidate. No eligible candidate: ALERT `no-capacity`, see [Rotate no target](#rotate-no-target). |
 | Probe failed | The failed-probe rule below: the live login counts as room `0` and a candidate qualifies when its room is at least `--margin`, and off a live plan login it needs [session room](#session-room) too: its session at or below `--session-at` minus `--margin` (issue #1906). The swap is subject to [failed-probe damping](#rotate-failed-live-probes). |
 | Has room, and `session_used >= session-at` or `week_used >= week-at` on a measured reading | Swap to the first-ranked qualifying candidate: one whose room is at least `max(--margin, 1)` more than the live login's. `reason=threshold` when the target is below both thresholds, otherwise `plan-room`. Eligible candidates but none qualifies, or the only qualifying ones are [held](#rotate-hold) or not [confirmed](#rotate-confirmation): stay, with a [stay note](#rotate-no-target). No eligible candidate: ALERT `no-capacity`. |
-| No threshold reached on the live reading, but the live plan login's [sign-in end](#rotate-sign-in-end) is within `--sign-in-end-margin` | The threshold ranking at the no-room floor (any eligible login with room), in the live login's organisation, with no hold. Swap, `reason=sign-in-end`. No qualifying candidate: stay, with no no-capacity ALERT. |
+| No threshold reached on the live reading, but the live plan login's [sign-in end](#rotate-sign-in-end) is within `--sign-in-end-margin` | The threshold ranking at the no-room floor, in the live login's organisation, with no hold, among eligible logins with [session room](#session-room) under rule 1 (a session at or below `--session-at` minus `--margin`). Swap, `reason=sign-in-end`. No qualifying candidate: stay, with no no-capacity ALERT. |
 | No threshold reached on the live reading, but its [projected session use](#rotate-live-reading-freshness) one interval ahead is at or above `session-at` | The same qualifying rule, with the live login's room taken on the projected figures and the target never in another organisation. Swap, `reason=projected`. No qualifying candidate: stay with a stay note, or the ALERT when no candidate is eligible. |
 | No threshold reached, `now - swapped_at >= hold` (or no earlier swap), and the best candidate's room is more than the live login's and at least `upgrade-margin` more | Swap to it, `reason=upgrade`. Never in another organisation. |
 | Otherwise | Stay. |
@@ -7287,11 +7287,11 @@ Two rules hold the plan target of a move onto a plan login (issue #1906,
 the maintainer's ruling of 11 December).
 
 **Rule 1, absolute room.** Every move onto a plan login, for any reason
-(`threshold`, `projected`, `plan-room`, `failed-probe`, `upgrade`, the
+(`threshold`, `projected`, `plan-room`, `failed-probe`, `upgrade`,
+[`sign-in-end`](#rotate-sign-in-end), the
 [model-week move](#overflow-decision) and `overflow-out`), takes a target
-only when its
-session is below `--session-at` and at or below `--session-at` minus
-`--margin`. With `--session-at 95 --margin 3`, a target qualifies at 92% or
+only when its session is below `--session-at` and at or below
+`--session-at` minus `--margin`. With `--session-at 95 --margin 3`, a target qualifies at 92% or
 lower; one at 93% or more is never taken. A live plan login at 100% of its
 session never moves to a login at 98% or 99%. A failed live probe says
 nothing about the live login, and nothing in favour of a target at 98%
@@ -7505,16 +7505,19 @@ refused with the same reason.
 
 A live plan login within the margin makes a swap due, with
 `reason=sign-in-end`, even below both thresholds. The target is the best
-login the threshold rule ranks, in the live login's organisation, at the
-relief floor for a live login with no room: any eligible login with room
-qualifies, even one with less room than the live login, since that room
-ends with the sign-in. The [hold](#rotate-hold) does not apply: a login
-within the margin is no target, so the rotator cannot move straight back to
-it, and a hold longer than the margin would keep the login past its end.
-With no such login the rotator stays. It writes
-no no-capacity ALERT for that: the margin ALERT below reports the
-condition, and a no-capacity ALERT would stop the limit-resume hook while
-other logins have room.
+login the threshold rule ranks, in the live login's organisation, among the
+eligible logins with [session room](#session-room) under rule 1: a session
+below `--session-at` and at or below `--session-at` minus `--margin`. With
+`--session-at 95 --margin 3`, a login at 92% qualifies and one at 93% or
+more does not. Rule 2 does not apply, since the live login's session does
+not make this swap due. The ranking uses the relief floor for a live login
+with no room, so a target may have less room than the live login, since
+that room ends with the sign-in. The [hold](#rotate-hold) does not apply: a
+login within the margin is no target, so the rotator cannot move straight
+back to it, and a hold longer than the margin would keep the login past its
+end. With no such login the rotator stays. It writes no no-capacity ALERT
+for that: the margin ALERT below reports the condition, and a no-capacity
+ALERT would stop the limit-resume hook while other logins have room.
 
 The cycle writes at most two ALERTs for each login and end time, under its
 lock, and records each in the ledger's `sign_in_end_alerts`:
