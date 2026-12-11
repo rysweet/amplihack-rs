@@ -21,8 +21,9 @@ pub(in crate::commands::profile::rotate) mod credit_why;
 
 /// The reading for `p`. A failed or timed-out probe counts as "swap needed",
 /// so its cause goes to stderr (the daemon's `rotate.err`); the text is fixed
-/// and never Claude's output. Both read `Failed`: never a target and never
-/// exhausted, and probed again next cycle. Both are also unknown, which
+/// and never Claude's output. Both read `Failed`: never a plan or API-key
+/// target and never exhausted, and probed again next cycle. A credit login
+/// that reads `Failed` stays a target, and its entry call decides (#3778). Both are also unknown, which
 /// holds a move onto overflow. A profile with no login (issue #2271) is not:
 /// see [`reading_to`]. A profile directory refused just before the
 /// spawn is no exception (issue #1698): that login may have capacity. From
@@ -85,8 +86,10 @@ impl NoDeadline {
 /// [`reading`] with its warnings written to `err`; a failed write panics, as
 /// `eprintln!` does. A profile with no login (`NotSignedIn`, issue #2271)
 /// reads what the old `claude` fallback read, a known `not_logged_in`:
-/// `Failed`, so it is never chosen, but not unknown, so it does not hold the
-/// move onto overflow. It writes no warning.
+/// `Failed`, so no plan login or API key is chosen on it, but not unknown, so
+/// it does not hold the move onto overflow. A credit login that reads
+/// `Failed` stays an overflow target, and its entry call decides (#3778). It
+/// writes no warning.
 pub(super) fn reading_to(who: &str, p: &Probe, err: &mut dyn Write) -> Probed {
     const ERR: &str = "failed printing to stderr";
     // SR-10: logged whether or not the row fell back to `claude`.
