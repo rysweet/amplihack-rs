@@ -56,8 +56,9 @@ fn overflow_figures(reading: &Reading) -> (u8, u8) {
 /// Whether a spend block stands on the marked overflow profile `to`, at
 /// `tier`, at `now`: its own block in `overflow_blocked`, or the API-key
 /// block for the API-key profile. These are the decision's own tests of a
-/// standing block.
-fn spend_blocked(l: &RotateLedger, to: &ProfileName, tier: u8, now: i64) -> bool {
+/// standing block. A cycle that leaves such a profile live records its room
+/// with this same test (issue #3754).
+pub(super) fn spend_blocked(l: &RotateLedger, to: &ProfileName, tier: u8, now: i64) -> bool {
     standing_block(&l.overflow_blocked, to, now).is_some()
         || (tier == PLATFORM_TIER && platform_block::active(l, now).is_some())
 }

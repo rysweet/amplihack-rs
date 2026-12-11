@@ -329,7 +329,7 @@ done
 finish "$A_PID"
 A_RC="$FINISH_RC"
 A_CALLS="$(cat "$RECORDS/count.0" 2>/dev/null || echo 0)"
-A_STARTS="$(count_in 'amplihack.recipe.usage_limit_wait start reason=usage_limit .* until=none bound=none$' "$WORK/a.err")"
+A_STARTS="$(count_in 'amplihack.recipe.usage_limit_wait start reason=usage_limit .* until=none bound=none limit=[a-z]* ends_on=[a-z_]*$' "$WORK/a.err")"
 A_REENTERED="$(count_in 'amplihack.recipe.usage_limit_wait reentered met=usage_limit$' "$WORK/a.err")"
 A_REFUSED="$(count_in 'already_waited' "$WORK/a.err")"
 # Issue #2911: the operator-visible line a wait with no reset to end on

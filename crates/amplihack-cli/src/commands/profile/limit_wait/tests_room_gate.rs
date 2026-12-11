@@ -459,6 +459,7 @@ fn capacity() -> WaitFor {
         harness: Harness::Claude,
         reset: None,
         why: Waiting::NoReset,
+        limit: None,
     }
 }
 
@@ -712,6 +713,7 @@ fn a_reset_wait_runs_to_its_reset() {
         let wait = WaitFor::Reset {
             harness: Harness::Claude,
             reset,
+            limit: None,
         };
         let got = after(&mut w, wait, 1, &|_, _| false);
         assert!(matches!(got, AfterLimit::Retry));
@@ -801,6 +803,7 @@ fn reset_in(w: &Waiter, ahead: i64) -> WaitFor {
     WaitFor::Reset {
         harness: Harness::Claude,
         reset: w.now() + ahead,
+        limit: None,
     }
 }
 

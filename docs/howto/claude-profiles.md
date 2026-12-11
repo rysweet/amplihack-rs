@@ -2230,11 +2230,11 @@ Three things follow, and all of them apply only to a step that runs on
   rotator's ledger says the new login has room, it writes `start` and
   `end reason=login changed` together, then `resume`, and runs the step again
   at once on the account now live. Nothing sleeps. If the new login has no
-  room, the step waits as it otherwise would; see
+  room, the step does not run again: it waits for that login instead; see
   [A swap onto a full login](#a-swap-onto-a-full-login).
 
   ```
-  amplihack.recipe.usage_limit_wait start reason=usage_limit harness=claude reset=2026-11-16 13:00:00 +00:00 until=2026-11-16 13:02:00 +00:00 bound=reset+margin
+  amplihack.recipe.usage_limit_wait start reason=usage_limit harness=claude reset=2026-11-16 13:00:00 +00:00 until=2026-11-16 13:02:00 +00:00 bound=reset+margin limit=session ends_on=reset_or_room
   amplihack.recipe.usage_limit_wait end reason=login changed
   amplihack.recipe.usage_limit_wait resume attempt=2
   ```
@@ -2243,7 +2243,19 @@ Three things follow, and all of them apply only to a step that runs on
   keyed to the account name the rotator records, which names the login in the
   log. A step has no count of waits and no mark per login, so a rotator that
   swaps back to an account the step has already waited on starts a wait like
-  any other.
+  any other. Since issue #3754 this holds during a wait too: a swap onto a
+  login the rotator records with no room ends the wait for the old login
+  with `end reason=login full`, and a wait for the new login starts at once.
+
+- **A move onto an overflow login is a move onto a login with room**, unless
+  a spend block stands on it. A credit-backed overflow login in use often
+  reads 100% of its plan week, so the rotator records its room from the
+  spend block and not from those figures (issue #3754). Such a move ends a
+  waiting step's wait, and the step runs again on the overflow login.
+
+- **Every wait says what it waits for.** The `start` line ends with
+  `limit=` (`session`, `weekly`, `spend`, `credits` or `unknown`) and
+  `ends_on=` (`reset_or_room`, `room` or `login_change`).
 
 - **A wait with no stated reset has no deadline.** A wait for a stated reset,
   near or days away, ends at the reset. A wait whose limit stated no usable
@@ -2286,11 +2298,29 @@ rotator's `--session-at` and its week below 100%. The rotator records that in
 its ledger when it records the cycle, and the wait reads the one answer, so
 there is no threshold to set on the step.
 
-On a host where every login is nearly spent, this is what keeps a step asleep.
-A swap onto a login at 98% of its session does not end a wait, and neither
-does stopping the rotator with `amplihack profile rotate stop`, which
-records no cycle. A wait ends when the reset arrives, or when a cycle that has
-capacity records that the login in `~/.claude` has room.
+On a host where every login is nearly spent, this is what keeps a step from
+running again onto a full login. Stopping the rotator with
+`amplihack profile rotate stop`, which records no cycle, does not end a wait.
+A swap onto a login at 98% of its session does not run the step again either,
+but it is not ignored (issue #3754). The wait for the old login ends with
+`end reason=login full`, which earns no retry, and a wait for the login now
+live starts at once. In the run's recipe log it names that login in
+`account=`, and the limit the rotator's swap record read on it in `limit=`:
+`weekly` when its week was at 100%, `spend` for an overflow login under a
+spend block, `session` otherwise, and `unknown` with no swap record:
+
+```
+amplihack.recipe.usage_limit_wait start reason=usage_limit account=work reset=2026-11-16 13:00:00 +00:00 until=2026-11-16 13:02:00 +00:00 bound=reset+margin limit=session ends_on=reset_or_room
+amplihack.recipe.usage_limit_wait end reason=login full
+amplihack.recipe.usage_limit_wait start reason=usage_limit account=research reset=2026-11-16 13:00:00 +00:00 until=2026-11-16 13:02:00 +00:00 bound=reset+margin limit=session ends_on=reset_or_room
+amplihack.recipe.usage_limit_wait end reason=rotator capacity
+```
+
+The new wait keeps the old wait's deadline, or ends at the reset the rotate
+ledger records for the new login if that is sooner. It ends when the reset
+arrives, when a cycle that has capacity records that the login in
+`~/.claude` has room, or when the rotator moves in a login with room. A swap
+onto another full login repeats this. Only then does the step run again.
 
 Switching the login by hand still wakes a waiting step. `amplihack profile
 switch` records the outcome `switched` with no `live_room`, which counts as
@@ -2316,12 +2346,12 @@ standard error reads, leaving out the sentence written after each
 
 ```
 amplihack.recipe.usage_limit_wait waiting_for_capacity reason=no_reset harness=claude until=none
-amplihack.recipe.usage_limit_wait start reason=usage_limit wait=capacity harness=claude reset=none until=none bound=none
+amplihack.recipe.usage_limit_wait start reason=usage_limit wait=capacity harness=claude reset=none until=none bound=none limit=session ends_on=room
 amplihack.recipe.usage_limit_wait end reason=rotator capacity
 amplihack.recipe.usage_limit_wait resume attempt=2
 amplihack.recipe.usage_limit_wait reentered met=rate_limit
 amplihack.recipe.usage_limit_wait waiting_for_capacity reason=no_reset harness=claude until=none
-amplihack.recipe.usage_limit_wait start reason=usage_limit wait=capacity harness=claude reset=none until=none bound=none
+amplihack.recipe.usage_limit_wait start reason=usage_limit wait=capacity harness=claude reset=none until=none bound=none limit=unknown ends_on=room
 ```
 
 Neither wait has a deadline, because neither limit stated a reset.
@@ -2391,7 +2421,7 @@ waiting for capacity. A wait whose limit stated no usable reset reads
 ```
 amplihack.recipe.usage_limit_wait waiting_for_capacity reason=no_reset harness=claude until=none
 amplihack: nothing records when this limit lifts, so this step waits with no deadline until a login has room or the login changes. `amplihack profile switch` ends such a wait for a step on ~/.claude; a stop signal ends the step. See docs/reference/usage-limit-waits.md
-amplihack.recipe.usage_limit_wait start reason=usage_limit wait=capacity harness=claude reset=none until=none bound=none
+amplihack.recipe.usage_limit_wait start reason=usage_limit wait=capacity harness=claude reset=none until=none bound=none limit=session ends_on=room
 amplihack.recipe.usage_limit_wait progress remaining=none
 ```
 
@@ -2519,7 +2549,7 @@ Each line goes to the step's standard error and starts with
 `amplihack.recipe.usage_limit_wait`:
 
 ```
-amplihack.recipe.usage_limit_wait start reason=usage_limit harness=claude reset=2026-10-18 08:30:00 -07:00 until=2026-10-18 08:32:00 -07:00 bound=reset+margin
+amplihack.recipe.usage_limit_wait start reason=usage_limit harness=claude reset=2026-10-18 08:30:00 -07:00 until=2026-10-18 08:32:00 -07:00 bound=reset+margin limit=session ends_on=reset_or_room
 amplihack.recipe.usage_limit_wait progress remaining=3540s
 amplihack.recipe.usage_limit_wait end reason=rotator capacity
 amplihack.recipe.usage_limit_wait resume attempt=2
@@ -2532,7 +2562,7 @@ carries no `wait=capacity`, because the wait was timed by the reset, so
 line after the resume names the profile the retry runs under:
 
 ```
-amplihack.recipe.usage_limit_wait start reason=usage_limit harness=claude reset=2026-10-18 08:30:00 -07:00 until=2026-10-18 08:32:00 -07:00 bound=reset+margin
+amplihack.recipe.usage_limit_wait start reason=usage_limit harness=claude reset=2026-10-18 08:30:00 -07:00 until=2026-10-18 08:32:00 -07:00 bound=reset+margin limit=session ends_on=reset_or_room
 amplihack.recipe.usage_limit_wait progress remaining=3540s
 amplihack.recipe.usage_limit_wait end reason=login capacity
 amplihack.recipe.usage_limit_wait resume attempt=2
@@ -2573,7 +2603,7 @@ minutes; a message with no readable reset reads
 `reset=none until=none bound=none`:
 
 ```
-amplihack.recipe.usage_limit_wait start reason=usage_limit wait=capacity harness=claude reset=2026-11-05 00:00:00 -07:00 until=2026-11-05 00:02:00 -07:00 bound=reset+margin
+amplihack.recipe.usage_limit_wait start reason=usage_limit wait=capacity harness=claude reset=2026-11-05 00:00:00 -07:00 until=2026-11-05 00:02:00 -07:00 bound=reset+margin limit=weekly ends_on=reset_or_room
 amplihack.recipe.usage_limit_wait end reason=rotator capacity
 amplihack.recipe.usage_limit_wait resume attempt=2
 ```
@@ -2583,7 +2613,7 @@ A wait for the `~/.claude` login to change has `wait=login_change`, and
 that starts one:
 
 ```
-amplihack.recipe.usage_limit_wait start reason=spend_limit wait=login_change harness=claude reset=none until=none bound=none
+amplihack.recipe.usage_limit_wait start reason=spend_limit wait=login_change harness=claude reset=none until=none bound=none limit=spend ends_on=login_change
 amplihack.recipe.usage_limit_wait progress remaining=none
 amplihack.recipe.usage_limit_wait end reason=login changed
 amplihack.recipe.usage_limit_wait resume attempt=2
@@ -2599,7 +2629,7 @@ A run started with `amplihack recipe run --detach` writes its own log, and
 each wait adds two lines to it:
 
 ```
-amplihack.recipe.usage_limit_wait start reason=usage_limit account=work reset=2026-11-16 13:00:00 +00:00 until=2026-11-16 13:02:00 +00:00 bound=reset+margin
+amplihack.recipe.usage_limit_wait start reason=usage_limit account=work reset=2026-11-16 13:00:00 +00:00 until=2026-11-16 13:02:00 +00:00 bound=reset+margin limit=session ends_on=reset_or_room
 amplihack.recipe.usage_limit_wait end reason=login changed
 ```
 
@@ -2633,7 +2663,7 @@ A login-change wait names itself on the same line, as it does on standard
 error, and carries the same `reason=spend_limit`:
 
 ```
-amplihack.recipe.usage_limit_wait start reason=spend_limit wait=login_change account=research reset=none until=none bound=none
+amplihack.recipe.usage_limit_wait start reason=spend_limit wait=login_change account=research reset=none until=none bound=none limit=spend ends_on=login_change
 amplihack.recipe.usage_limit_wait end reason=login changed
 ```
 

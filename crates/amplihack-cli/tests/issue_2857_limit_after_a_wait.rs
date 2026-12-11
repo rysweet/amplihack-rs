@@ -293,7 +293,7 @@ fn a_usage_limit_message_on_the_retry_is_planned_as_the_first_wait_was() {
     assert_eq!(
         ev[5],
         "start reason=usage_limit harness=claude reset=2026-10-18 09:00:00 -07:00 \
-         until=2026-10-18 09:02:00 -07:00 bound=reset+margin",
+         until=2026-10-18 09:02:00 -07:00 bound=reset+margin limit=session ends_on=reset_or_room",
         "{ev:?}"
     );
     assert_eq!(ev[6], "end reason=reset reached", "{ev:?}");
@@ -336,14 +336,20 @@ const SEVEN_FIFTY_FIVE: &str =
 /// The reset wait of call 2, and the reset every later `start` line prints.
 const NINE_AM_RESET_WAIT: &str = "start reason=usage_limit harness=claude \
                                   reset=2026-10-18 09:00:00 -07:00 \
-                                  until=2026-10-18 09:02:00 -07:00 bound=reset+margin";
+                                  until=2026-10-18 09:02:00 -07:00 bound=reset+margin limit=session ends_on=reset_or_room";
 
 /// The second `reentered` line and the line after it: a capacity wait that
 /// carries the passed reset, with `until` and `bound` as given.
 fn passed_reset_capacity_start(until: &str, bound: &str) -> String {
+    let ends_on = if until == "none" {
+        "room"
+    } else {
+        "reset_or_room"
+    };
     format!(
         "start reason=usage_limit wait=capacity harness=claude \
-         reset=2026-10-18 09:00:00 -07:00 until={until} bound={bound}"
+         reset=2026-10-18 09:00:00 -07:00 until={until} bound={bound} limit=session \
+         ends_on={ends_on}"
     )
 }
 
@@ -454,13 +460,13 @@ fn a_reset_that_has_already_passed_with_no_login_to_take_over_still_waits_and_th
         ev,
         [
             "start reason=usage_limit harness=claude reset=2026-10-18 08:30:00 -07:00 \
-             until=2026-10-18 08:32:00 -07:00 bound=reset+margin",
+             until=2026-10-18 08:32:00 -07:00 bound=reset+margin limit=session ends_on=reset_or_room",
             "end reason=reset reached",
             "resume attempt=2",
             REENTERED_USAGE,
             waiting.as_str(),
             "start reason=usage_limit wait=capacity harness=claude \
-             reset=2026-10-18 08:30:00 -07:00 until=none bound=none",
+             reset=2026-10-18 08:30:00 -07:00 until=none bound=none limit=session ends_on=room",
             "end reason=login changed",
             "resume attempt=3",
         ],
@@ -507,13 +513,13 @@ fn an_organisation_spend_limit_that_states_a_passed_session_reset_waits_for_capa
         ev,
         [
             "start reason=usage_limit harness=claude reset=2026-10-18 08:30:00 -07:00 \
-             until=2026-10-18 08:32:00 -07:00 bound=reset+margin",
+             until=2026-10-18 08:32:00 -07:00 bound=reset+margin limit=spend ends_on=reset_or_room",
             "end reason=reset reached",
             "resume attempt=2",
             REENTERED_USAGE,
             waiting.as_str(),
             "start reason=usage_limit wait=capacity harness=claude \
-             reset=2026-10-18 08:30:00 -07:00 until=none bound=none",
+             reset=2026-10-18 08:30:00 -07:00 until=none bound=none limit=spend ends_on=room",
             "end reason=login changed",
             "resume attempt=3",
         ],
@@ -570,7 +576,7 @@ fn a_retry_on_a_login_the_step_has_never_waited_on_still_waits_for_a_passed_rese
     assert_eq!(
         ev[5],
         "start reason=usage_limit wait=capacity harness=claude \
-         reset=2026-10-18 07:55:00 -07:00 until=none bound=none",
+         reset=2026-10-18 07:55:00 -07:00 until=none bound=none limit=session ends_on=room",
         "a capacity wait for an event, not a reset wait ending at once: {ev:?}"
     );
     assert_eq!(ev[6], "end reason=rotator capacity", "{ev:?}");
@@ -625,7 +631,7 @@ fn a_chain_of_limits_is_paced_by_each_wait_and_nothing_counts_them() {
         [
             waiting_for("passed_reset", "none"),
             "start reason=usage_limit wait=capacity harness=claude \
-             reset=2026-10-18 07:55:00 -07:00 until=none bound=none"
+             reset=2026-10-18 07:55:00 -07:00 until=none bound=none limit=session ends_on=room"
                 .to_string(),
             "end reason=login changed".to_string(),
             "resume attempt=2".to_string(),
@@ -689,7 +695,7 @@ fn issue_3037_a_step_timeout_does_not_end_a_wait_for_a_passed_reset() {
         waiting_for("passed_reset", "none"),
         "the step timeout gives the wait no deadline: {ev:?}"
     );
-    assert!(ev[10].ends_with(" until=none bound=none"), "{ev:?}");
+    assert!(ev[10].contains(" until=none bound=none "), "{ev:?}");
     assert_eq!(ev[11], "end reason=rotator capacity", "{ev:?}");
     assert!(ev.iter().any(|e| e == "resume attempt=4"), "{ev:?}");
     assert_eq!(count(&ev, "failed "), 0, "nothing ended the step: {ev:?}");
@@ -746,13 +752,13 @@ fn a_usage_limit_after_a_wait_waits_again_and_never_refuses() {
         [
             "waiting_for_capacity reason=no_reset harness=claude until=none",
             "start reason=usage_limit wait=capacity harness=claude reset=none until=none \
-             bound=none",
+             bound=none limit=session ends_on=room",
             "end reason=login changed",
             "resume attempt=2",
             REENTERED_USAGE,
             "waiting_for_capacity reason=no_reset harness=claude until=none",
             "start reason=usage_limit wait=capacity harness=claude reset=none until=none \
-             bound=none",
+             bound=none limit=session ends_on=room",
             "end reason=login changed",
             "resume attempt=3",
         ],
