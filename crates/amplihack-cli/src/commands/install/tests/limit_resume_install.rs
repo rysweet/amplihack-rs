@@ -57,11 +57,13 @@ fn stop_failure_spec_runs_limit_resume_on_rate_limit_with_async_rewake() {
 }
 
 #[test]
-fn only_the_stop_failure_spec_has_async_rewake() {
+fn only_the_resume_specs_have_async_rewake() {
+    // Issue #3777: `move-resume` on `Stop` runs in the background beside
+    // `limit-resume` on `StopFailure`.
     for spec in AMPLIHACK_HOOK_SPECS.iter() {
         assert_eq!(
             spec.async_rewake,
-            spec.event == "StopFailure",
+            matches!(subcmd(spec), "limit-resume" | "move-resume"),
             "{} {}",
             spec.event,
             subcmd(spec)
@@ -105,10 +107,7 @@ fn stop_failure_wrapper_json() {
 fn every_other_wrapper_is_byte_identical_to_before() {
     let temp = tempfile::tempdir().unwrap();
     let bin = create_exe_stub(temp.path(), "amplihack-hooks");
-    for spec in AMPLIHACK_HOOK_SPECS
-        .iter()
-        .filter(|s| s.event != "StopFailure")
-    {
+    for spec in AMPLIHACK_HOOK_SPECS.iter().filter(|s| !s.async_rewake) {
         let built = hooks::build_hook_wrapper(spec, &bin);
         let want = legacy_wrapper(spec, &bin);
         assert_eq!(
@@ -322,11 +321,36 @@ fn plugin_manifest_registers_the_same_stop_failure_entry() {
     assert_eq!(h["asyncRewake"], json!(true));
 }
 
+/// Issue #3777: the plugin registers `move-resume` on `Stop` as the
+/// install does, after the `stop` hook.
+#[test]
+fn plugin_manifest_registers_the_move_resume_entry() {
+    let manifest: Value = serde_json::from_str(PLUGIN_HOOKS).unwrap();
+    let wrappers = manifest["hooks"]["Stop"].as_array().unwrap();
+    assert_eq!(wrappers.len(), 1);
+    let hooks = wrappers[0]["hooks"].as_array().unwrap();
+    assert_eq!(hooks.len(), 2);
+    assert!(!hooks[0].to_string().contains("asyncRewake"));
+    assert_eq!(
+        hooks[1],
+        json!({
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/claude-plugin/bin/amplihack-hook\" move-resume",
+            "timeout": LIMIT_RESUME_TIMEOUT_SECS,
+            "asyncRewake": true
+        })
+    );
+}
+
 #[test]
 fn plugin_manifest_has_async_rewake_nowhere_else() {
     let manifest: Value = serde_json::from_str(PLUGIN_HOOKS).unwrap();
     for (event, wrappers) in manifest["hooks"].as_object().unwrap() {
         if event == "StopFailure" {
+            continue;
+        }
+        if event == "Stop" {
+            // Only `move-resume`, checked above (#3777).
             continue;
         }
         assert!(
@@ -394,7 +418,11 @@ fn a_1660_entry_is_extra_drift_only_for_an_old_claude() {
         hook_block::drift(&settings, &old).extra,
         vec!["StopFailure".to_string()]
     );
-    assert!(hook_block::drift(&settings, &full_target(&bin)).is_clean());
+    // Issue #3777: for a current claude the #1660 file lacks only the
+    // `Stop` `move-resume` entry this build adds.
+    let current = hook_block::drift(&settings, &full_target(&bin));
+    assert_eq!(current.missing, vec!["Stop".to_string()]);
+    assert!(current.extra.is_empty() && current.differing.is_empty());
 }
 
 /// The repair the bootstrap runs on a flagged file removes the entry.
@@ -431,8 +459,11 @@ fn the_implicit_restage_reports_a_1660_entry_for_an_old_claude() {
     assert!(notice.contains("amplihack install"), "{notice}");
     assert!(notice.contains("ignores the whole file"), "{notice}");
 
-    // A current claude keeps the entry, so there is nothing to report.
-    assert_eq!(implicit_notice(&path, None), "");
+    // A current claude keeps the entry; it is told only of the `Stop`
+    // `move-resume` entry this build adds (issue #3777).
+    let current = implicit_notice(&path, None);
+    assert!(current.contains("Stop (move-resume)"), "{current}");
+    assert!(!current.contains("StopFailure"), "{current}");
 }
 
 /// An old `claude` with no `StopFailure` entry: nothing to report.

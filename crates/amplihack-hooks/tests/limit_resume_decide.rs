@@ -131,6 +131,23 @@ impl GuardStore for MemGuard {
         Ok(())
     }
 
+    /// The limit path never defers a move (issue #3777).
+    fn defer_move(&mut self, _: &str, _: i64) -> io::Result<()> {
+        panic!("the limit path never defers a login move")
+    }
+
+    fn take_deferred_move(&mut self, _: &str) -> io::Result<Option<i64>> {
+        panic!("the limit path never takes a deferred login move")
+    }
+
+    fn claim_waiter(&mut self, _: &str, _: [i64; 2]) -> io::Result<()> {
+        panic!("the limit path never names a move-resume waiter")
+    }
+
+    fn waiter(&mut self, _: &str) -> io::Result<Option<[i64; 2]>> {
+        panic!("the limit path never reads a move-resume waiter")
+    }
+
     fn prompted_at(&mut self, session: &str) -> io::Result<Option<i64>> {
         if self.fail_prompted {
             return Err(io::Error::other("injected"));
@@ -507,6 +524,7 @@ fn record_at(seq: u64, after: i64, session: u8, week: u8) -> SwapRecord {
         },
         overflow: None,
         no_room_models: Vec::new(),
+        rotator_plan_move: false,
     }
 }
 

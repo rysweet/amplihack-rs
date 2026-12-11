@@ -59,8 +59,11 @@
 
 pub mod decide;
 pub mod guard;
+mod inotify_room;
 pub mod keys;
 pub mod log;
+pub mod move_resume;
+pub mod move_screen;
 
 use amplihack_types::HookInput;
 use amplihack_utils::file_event::{PROMPT_MASK, SWAP_MASK, Waiter, Watch, Woke};
@@ -264,6 +267,9 @@ pub enum Event {
     Swap,
     /// A prompt marker was written: check whether the user moved on.
     Prompted,
+    /// A waiter marker was written (only after [`Deps::arm_move`]): check
+    /// whether a newer move-resume hook took over the session.
+    Superseded,
     /// The Claude Code session exited.
     SessionGone,
     /// A watch is gone, or the wait failed.
@@ -298,6 +304,21 @@ pub trait Deps {
     /// Sets up the watches on the swap record, the prompt markers and the
     /// session's process. An error means nothing can be waited on.
     fn arm(&mut self) -> io::Result<()>;
+    /// As [`Deps::arm`], and also watches the waiter markers, so a
+    /// move-resume hook learns that a newer one took over its session
+    /// ([`Event::Superseded`]). The default arms only [`Deps::arm`]'s
+    /// watches.
+    fn arm_move(&mut self) -> io::Result<()> {
+        self.arm()
+    }
+    /// Issue #3777: the inotify instances this user may still open,
+    /// `fs.inotify.max_user_instances` less those open now, or `None` when
+    /// either cannot be read. A `move-resume` hook reads it once, before it
+    /// arms. The default, for stand-ins whose arming opens nothing, reports
+    /// no limit.
+    fn inotify_free(&mut self) -> Option<u64> {
+        Some(u64::MAX)
+    }
     /// Blocks until an event or `deadline` (epoch seconds). Before a
     /// successful [`Deps::arm`] it returns [`Event::WatchLost`].
     fn wait_event(&mut self, deadline: i64) -> Event;
@@ -326,6 +347,12 @@ pub trait Deps {
     /// that terminal's foreground process group. Checked without blocking,
     /// before each key (S4).
     fn session_alive_now(&mut self, holder: u32) -> bool;
+    /// What the proved `pane` shows after a login move (issue #3777): one
+    /// capture, matched and dropped. The default reads nothing and so sends
+    /// no keys.
+    fn move_screen(&mut self, _pane: &Pane) -> move_screen::MoveScreen {
+        move_screen::MoveScreen::Unrecognised(keys::SCREEN_UNREADABLE)
+    }
 }
 
 /// Why [`send_resume`] stopped.
@@ -788,6 +815,8 @@ fn run_with_affinity<D: Deps + ?Sized>(
                 Ok(Some(why)) => return note(deps, now, Outcome::MovedOn, moved(why)),
                 Err(_) => return finish(deps, now, Outcome::GuardFailed),
             },
+            // Only `arm_move` watches the waiter markers.
+            Event::Superseded => {}
             Event::SessionGone => return finish(deps, now, Outcome::SessionGone),
             Event::WatchLost => return finish(deps, now, Outcome::WatchLost),
             Event::Deadline => return finish(deps, now, Outcome::NoCapacityTimeout),
@@ -994,6 +1023,12 @@ fn prompted_dir(root: &Path) -> PathBuf {
     root.join(".auto-switch.d").join("resume").join("prompted")
 }
 
+/// The move-resume waiter markers' directory,
+/// `<root>/.auto-switch.d/resume/waiting` (issue #3777).
+fn waiting_dir(root: &Path) -> PathBuf {
+    root.join(".auto-switch.d").join("resume").join("waiting")
+}
+
 impl SystemDeps {
     /// Leaves the fixed-name `log-write-failed` marker for a line that was
     /// not written; [`log::mark_failure`] writes only into a private resume
@@ -1008,6 +1043,50 @@ impl SystemDeps {
             log::mark_failure(&self.guard.resume_dir(), now, outcome, reason);
         }
         written
+    }
+
+    /// Sets up the waiter on the swap record, the prompt markers and, for
+    /// `waiting` (the move-resume hook's waiter markers), a third watch,
+    /// whose events are [`Event::Superseded`].
+    fn arm_with(&mut self, waiting: Option<PathBuf>) -> io::Result<()> {
+        let rotate = rotate_dir(&self.root);
+        let prompted = prompted_dir(&self.root);
+        check_watch_dir(&rotate)?;
+        check_watch_dir(&prompted)?;
+        if let Some(dir) = &waiting {
+            check_watch_dir(dir)?;
+        }
+        // S5: init adopts orphans, so a parent of 1 is no session.
+        if self.parent == 1 {
+            return Err(io::Error::other("the session has already exited"));
+        }
+        let mut watches = vec![
+            Watch {
+                dir: rotate,
+                name: Some(SWAP_FILE),
+                mask: SWAP_MASK,
+            },
+            Watch {
+                dir: prompted,
+                name: None,
+                mask: PROMPT_MASK,
+            },
+        ];
+        if let Some(dir) = waiting {
+            watches.push(Watch {
+                dir,
+                name: None,
+                mask: PROMPT_MASK,
+            });
+        }
+        let waiter = Waiter::new(&watches, self.parent)?;
+        // S5: the pidfd names the session only while it is still the
+        // parent; checked after it is open, so a reused pid cannot pass.
+        if std::os::unix::process::parent_id() != self.parent {
+            return Err(io::Error::other("the session has already exited"));
+        }
+        self.waiter = Some(waiter);
+        Ok(())
     }
 }
 
@@ -1070,34 +1149,16 @@ impl Deps for SystemDeps {
     }
 
     fn arm(&mut self) -> io::Result<()> {
-        let rotate = rotate_dir(&self.root);
-        let prompted = prompted_dir(&self.root);
-        check_watch_dir(&rotate)?;
-        check_watch_dir(&prompted)?;
-        // S5: init adopts orphans, so a parent of 1 is no session.
-        if self.parent == 1 {
-            return Err(io::Error::other("the session has already exited"));
-        }
-        let watches = [
-            Watch {
-                dir: rotate,
-                name: Some(SWAP_FILE),
-                mask: SWAP_MASK,
-            },
-            Watch {
-                dir: prompted,
-                name: None,
-                mask: PROMPT_MASK,
-            },
-        ];
-        let waiter = Waiter::new(&watches, self.parent)?;
-        // S5: the pidfd names the session only while it is still the
-        // parent; checked after it is open, so a reused pid cannot pass.
-        if std::os::unix::process::parent_id() != self.parent {
-            return Err(io::Error::other("the session has already exited"));
-        }
-        self.waiter = Some(waiter);
-        Ok(())
+        self.arm_with(None)
+    }
+
+    fn arm_move(&mut self) -> io::Result<()> {
+        let waiting = waiting_dir(&self.root);
+        self.arm_with(Some(waiting))
+    }
+
+    fn inotify_free(&mut self) -> Option<u64> {
+        inotify_room::free_instances()
     }
 
     fn wait_event(&mut self, deadline: i64) -> Event {
@@ -1115,6 +1176,8 @@ impl Deps for SystemDeps {
         };
         match waiter.wait(until) {
             Ok(Woke::File(1)) => Event::Prompted,
+            // Watch 2 exists only after `arm_move`.
+            Ok(Woke::File(2)) => Event::Superseded,
             // An overflow may have dropped a write of the record.
             Ok(Woke::File(_) | Woke::Overflow) => Event::Swap,
             Ok(Woke::ProcessGone) => Event::SessionGone,
@@ -1122,7 +1185,6 @@ impl Deps for SystemDeps {
             Ok(Woke::Lost(_)) | Err(_) => Event::WatchLost,
         }
     }
-
     fn read_swap(&mut self, now: i64) -> Option<SwapRecord> {
         swap_record::read_swap(&self.root, now)
     }
@@ -1141,6 +1203,10 @@ impl Deps for SystemDeps {
 
     fn prompt_screen(&mut self, pane: &Pane) -> PromptScreen {
         keys::prompt_screen_of(pane)
+    }
+
+    fn move_screen(&mut self, pane: &Pane) -> move_screen::MoveScreen {
+        keys::move_screen_of(pane)
     }
 
     fn send_keys(&mut self, pane: &Pane, key: Key) -> io::Result<()> {
@@ -1187,22 +1253,40 @@ fn epoch_now() -> i64 {
 /// stderr, the only record such a call can leave (issue #3172). Panics are
 /// silenced and become exit 0.
 pub fn run(stdin: impl Read) -> i32 {
+    match system_deps("limit-resume") {
+        Some(mut deps) => run_with_io(stdin, &mut std::io::stderr().lock(), &mut deps),
+        None => 0,
+    }
+}
+
+/// The `move-resume` subcommand (issue #3777), a `Stop` hook: see
+/// [`move_resume`]. Always exits 0.
+pub fn run_move(stdin: impl Read) -> i32 {
+    match system_deps("move-resume") {
+        Some(mut deps) => move_resume::run_with_io(stdin, &mut std::io::stderr().lock(), &mut deps),
+        None => 0,
+    }
+}
+
+/// The real environment, or `None` with one fixed stderr line when the
+/// profile root cannot be resolved safely (issue #3172). Panics are
+/// silenced.
+fn system_deps(name: &str) -> Option<SystemDeps> {
     std::panic::set_hook(Box::new(|_| {}));
     let Ok(Some(root)) = catch_unwind(rotator_status::resolve_root) else {
         let _ = writeln!(
             std::io::stderr().lock(),
-            "amplihack limit-resume: the profile root could not be resolved \
+            "amplihack {name}: the profile root could not be resolved \
              (reason=no_profile_root); no resume.log line was written"
         );
-        return 0;
+        return None;
     };
     let var = |k: &str| std::env::var(k).ok();
-    let mut deps = SystemDeps {
+    Some(SystemDeps {
         guard: FsGuard::new(&root),
         root,
         parent: std::os::unix::process::parent_id(),
         pane: Pane::parse(var("TMUX").as_deref(), var("TMUX_PANE").as_deref()),
         waiter: None,
-    };
-    run_with_io(stdin, &mut std::io::stderr().lock(), &mut deps)
+    })
 }

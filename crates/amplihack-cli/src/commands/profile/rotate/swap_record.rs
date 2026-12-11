@@ -96,6 +96,7 @@ pub(super) fn record_swap(
         false,
         None,
         Vec::new(),
+        false,
     )
 }
 
@@ -117,6 +118,7 @@ fn record_with_affinity(
     explicit: bool,
     overflow: Option<OverflowTarget>,
     no_room_models: Vec<String>,
+    rotator_plan_move: bool,
 ) -> Result<bool, ProfileError> {
     let (session, week) = match (overflow, *reading) {
         (Some(_), r) => overflow_figures(&r),
@@ -157,6 +159,7 @@ fn record_with_affinity(
         },
         overflow,
         no_room_models,
+        rotator_plan_move,
     };
     let bytes = serde_json::to_vec(&record)
         .map_err(|e| ProfileError::Io(std::io::Error::other(e.to_string())))?;
@@ -177,6 +180,10 @@ fn record_with_affinity(
 /// Issue #3706: `models` is `to`'s probe windows from the cycle, if it was
 /// read, and `--week-at`; with the ledger's records they give the models
 /// `to` has no room for (`model_limit::no_room_models`).
+///
+/// Issue #3777: `plan_move` is whether both logins are plan logins
+/// (`account_moves::plan_move`), written as `rotator_plan_move`. Only this
+/// writer, the rotator's own cycle, ever writes it `true`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn after_swap(
     rs: &RotateState,
@@ -189,6 +196,7 @@ pub(super) fn after_swap(
     organisations: (Option<&str>, Option<&str>),
     tier: Option<u8>,
     models: (Option<&Windows>, u8),
+    plan_move: bool,
 ) {
     let ledger = match rs.load_ledger() {
         Ok(l) => l.filter(|l| l.live.as_deref() == Some(to.as_str())),
@@ -230,6 +238,7 @@ pub(super) fn after_swap(
         true,
         overflow,
         no_room,
+        plan_move && overflow.is_none(),
     ) {
         Ok(true) => {}
         Ok(false) => out.emit(
@@ -303,7 +312,7 @@ pub(super) fn after_switch(
     };
     let no_room = no_room_models(&l, to, None, week_at, t);
     match record_with_affinity(
-        rs, out, from, to, &reading, t, t, None, None, false, overflow, no_room,
+        rs, out, from, to, &reading, t, t, None, None, false, overflow, no_room, false,
     ) {
         Ok(_) => {}
         Err(e) => out.emit(now(), &format!("{NOT_WRITTEN}: {e}")),

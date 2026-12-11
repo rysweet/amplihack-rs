@@ -12435,7 +12435,7 @@ fails to parse is left unchanged and reported as `RotateInconsistent`.
 | `rotate.log.1` | The previous log, after rotation. |
 | `rotate.err` | The background process's own stdout and stderr, and one line from each launch that [started](#rotate-autostart) a rotator or failed to. Not rotated. |
 | `autostart` | The [autostart](#rotate-autostart) setting: `on` or `off` and a newline. Missing means on. |
-| `swap.json` | The [swap record](#swap-record): `seq`, `live_login`, `from_login`, `swapped_at`, `reading` (`session`, `week`, `measured_at`), for a marked overflow profile, `overflow` (`tier`, `spend_block`), and, when the new login has no room for a model, `no_room_models`. Written atomically, mode `0600`, under the rotate lock, only after a successful swap in a rotate cycle or a `profile switch` that moved a login. Read by the [limit-resume hook](#rotate-session-resume). Not part of the ledger; deleting it is safe, and the next swap writes `seq` 1. |
+| `swap.json` | The [swap record](#swap-record): `seq`, `live_login`, `from_login`, `swapped_at`, `reading` (`session`, `week`, `measured_at`), for a marked overflow profile, `overflow` (`tier`, `spend_block`), when the new login has no room for a model, `no_room_models`, and, when the rotator's own cycle moved between two plan logins, `rotator_plan_move` (`true`; left out otherwise, and read by the [login-move resume](#login-move-resume) hook). Written atomically, mode `0600`, under the rotate lock, only after a successful swap in a rotate cycle or a `profile switch` that moved a login. Read by the [limit-resume hook](#rotate-session-resume). Not part of the ledger; deleting it is safe, and the next swap writes `seq` 1. |
 | `pin` | The [rotation pin](#rotate-pin): one profile name and a newline. Written by `profile switch <name>`, removed by `profile switch --none`. Not part of the ledger. |
 | `sessions-archive.last` | When the [daily session archive](#rotate-daily-session-archive) last started: epoch seconds and a newline. Written atomically before each run; removed when a run stops early after archiving something, so the next pass carries on. |
 | `owner` | The [owner marker](#rotate-owner): `unit=`, `pid=` and `since=` lines. Written by a supervised `rotate watch`, removed only by `rotate owner clear`. Not part of the ledger. |
@@ -14048,6 +14048,260 @@ missing, when `live_login` or `from_login` fails the
 [name rules](#name-rules), or when `swapped_at` or `reading.measured_at` is
 0 or less or more than 300 seconds in the future.
 
+#### Account moves held for Claude Code
+
+Claude Code ties each session to the account that started it. After a
+login move, a session asks once whether it may go on as the account now
+signed in, with the options `Continue, and don't ask again` and `Exit
+Claude Code`. Until someone answers, it says that the session belongs to
+another account and that nothing was sent. Claude Code keeps the answer
+`Continue, and don't ask again` in `approvedAccountMoves` in
+`~/.claude.json`, one key for each pair of logins:
+`login:<account uuid>:<organization uuid>>login:<account uuid>:<organization uuid>`,
+with the value `true` (issue #3777).
+
+This write is off by default. It runs only when
+`AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES` is `1` in the rotator's
+environment; unset, empty or any other value, the rotator adds nothing to
+`approvedAccountMoves` and logs no approval line. The rotator reads the
+variable at each swap and inherits it from the shell that starts it, so it
+has to be set there (for `rotate start`, or for the launch that autostarts
+the rotator). It is off by default because the three things it rests on
+are unproven: the key format is inferred from the binary's strings, no run
+has shown that a session reads the pair, and a pair once written is never
+removed (below).
+
+With the variable set, the rotator holds that answer for its own moves
+between plan logins. When a cycle's swap writes the incoming
+`oauthAccount` to `~/.claude.json`, the same write adds the pair from the
+outgoing login to the incoming one. For
+each pair already approved that ends at the outgoing login and starts at a
+plan login (a profile with an expected record that is not marked for
+overflow, ignored or an unmarked API-key profile), it also adds the pair
+from that start to the incoming login, so a session the rotator has moved
+more than once is covered as well. A pair that starts anywhere else, such
+as an overflow login a person approved by hand in Claude Code, is kept but
+never carried on. Nothing is typed into any pane.
+
+Each swap that adds a pair writes one line to the rotate log, naming the
+two profiles and the number of pairs written, for example
+`wrote Claude Code's account-move approval: first -> work (1 new pair(s) in approvedAccountMoves; not re-read)`.
+No account or organization id is logged. The line records the write and
+nothing after it. Claude Code rewrites `~/.claude.json` itself, and a
+running session that saves the copy it loaded at start can drop the pair,
+as it can drop the `oauthAccount` the same write puts there. The rotator
+does not read the file again: a read straight after its own write would
+show only that write, not what a session saves later.
+
+What this has not shown: that a running session reads
+`approvedAccountMoves` again before it checks its owner, rather than using
+the configuration it loaded at start, and that a held pair stops the
+`nothing was sent` refusal as well as the menu. The key format is the one
+Claude Code writes when a person answers the menu; that it is the format
+the check reads has been seen in the binary's strings, not in a run. A
+session the held pair does not reach is answered in its pane by the
+[login-move resume](#login-move-resume) hook.
+
+Nothing is written for:
+
+- any move, when `AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES` is not `1`;
+- a `profile switch` or any other hand move;
+- a move onto or off a login marked for overflow, including the API-key
+  profile, or off a live API key;
+- a login without both an account uuid and an organization uuid, or with
+  `:` or `>` in either;
+- a recovery of an interrupted swap.
+
+Existing pairs, including ones a person approved in Claude Code, are kept
+as they are, and a pair set to `false` is not carried on. A value of
+`approvedAccountMoves` that is not an object is left alone and nothing is
+added.
+
+Pairs are never removed. Every pair the rotator adds runs from one plan
+login to another, so with `N` distinct plan logins the rotator adds at most
+`N × (N − 1)` keys in all; after that, swaps add nothing. Pairs naming a
+login that has since been removed stay as well. They are not pruned,
+because a pair the rotator wrote cannot be told apart from the same pair a
+person approved in Claude Code.
+
+Whether the held pairs take effect has not been shown. The owner asked for
+a run showing a session going on after a move with no menu and no
+`nothing was sent`. That needs real logins moved for an experiment, which
+the owner declined, so no such run exists. Until one does, the
+[login-move resume](#login-move-resume) hook is the route that acts on a
+stalled session, within the limits stated there.
+
+#### Login-move resume
+
+`amplihack-hooks move-resume` is a Claude Code `Stop` hook, registered with
+`asyncRewake` and the limit-resume hook's timeout wherever that hook is
+registered (issue #3777). It goes on with a session that a rotator move
+stopped. It never exits `2`, never writes the rotate ledger, the swap
+record or any limit, no-room or model record, and logs to the same
+`resume.log` as the limit-resume hook, without the `error` value.
+
+What has not been observed: which hook event, if any, Claude Code raises
+for a turn it refuses with `nothing was sent`, and which option the
+account-change menu selects when it appears. No run has reached the
+refusal. The hook is registered on `Stop` on the assumption that the
+refused turn ends like any other; if it does not, only a hook already
+waiting from the turn before can see the move.
+
+A move qualifies only when all of these hold, read together:
+
+- the swap record names a move to another login (`from_login` is not
+  `live_login`);
+- the record carries `rotator_plan_move`, which only the rotator's own
+  cycle writes, and only for a move between plan logins: a `profile
+  switch`, a move onto or off an overflow login and a move involving an
+  API-key login leave it out, so none of them qualifies;
+- the record has no overflow, and the ledger still shows the record's
+  `live_login` live, not on an overflow profile and not as an API-key
+  login.
+
+  The ledger's last cycle is not asked whether it was a `swapped` cycle.
+  The rotator rewrites the last cycle every interval (600 seconds by
+  default), and a quiet cycle after the move records `stayed`, so a
+  move answered by a deferred or long turn would otherwise stop
+  qualifying. Which login is live is the only thing read from the
+  ledger;
+- the move was made at or after the session's last prompt (or, without a
+  prompt marker, after the hook started), or at or after a move an earlier
+  hook deferred for the session; after the session's last resume; and not
+  in the future.
+
+The hook checks auto-switch, the payload's session id and
+`stop_hook_active`, and that a rotator runs. It takes any move deferred for
+the session, arms the same watches as the limit-resume hook and reads the
+record once. A qualifying record is acted on at once; otherwise the hook
+waits for the next record, a prompt in the session (`moved-on`), a newer
+`move-resume` hook for the same session (`moved-on` with `superseded`),
+the session's exit or 7 days (`no-capacity-timeout`). On a qualifying move it
+re-checks auto-switch and the event marker, proves its pane by the
+[resume keys](#resume-keys) check, and takes one capture. Each screen is
+matched by its own text, lowercased; nothing from it is logged.
+
+| Screen | Recognised by | What the hook does |
+|---|---|---|
+| Refusal | The line `This session belongs to another account, so nothing was sent.` with no conversation turn below it | Sends the resume keys |
+| Account-change menu | Option lines starting `Continue, and don't ask again` and `Exit Claude Code`; the selected option is the one menu line with the cursor (`>` or `❯`) | Sends Enter only when `Continue, and don't ask again` is selected; otherwise no keys (`selection-unproven`) |
+| Confirm screen | The text `From then on, this conversation's loops and scheduled tasks can run` | No keys (`confirm-unproven`) |
+| None of these, readable | | No keys; the move is deferred (`not-resumed`, `move-deferred`) |
+| Unreadable | | No keys (`screen-unreadable`) |
+
+The hook takes at most one step per move and then ends. It does not wait
+for the screen that follows its keys, because no event between steps has
+been shown: that answering the menu raises `UserPromptSubmit` is not
+known, and a timer, retry or poll is not used.
+
+The other event considered, a tmux hook on activity in the session's pane,
+was tried with stand-in output in a private tmux server
+(`scripts/probe-tmux-activity-hook.sh`, tmux 3.7b) and does not give one
+event per screen. tmux has no activity hook for a single pane:
+`alert-activity` is raised for a window with `monitor-activity` on, and
+not again for a window already flagged until a client selects it. Four
+bursts of output, one second apart, in each of two windows gave these
+runs of the hook:
+
+| Session | `activity-action` | Current window | Other window |
+|---|---|---|---|
+| Detached | `other` (default) | 0 | 1 |
+| Detached | `any` | 1 | 1 |
+| Attached | `other` (default) | 0 | 0 |
+| Attached | `any` | 4 | 0 |
+
+Only a window a client is showing, with `activity-action any` (a session
+option that also changes what tmux shows the person), gets an event per
+screen. A session in a detached tmux session, as amplihack's own runs
+are, would get at most one event after the resume keys: enough to mark
+the menu, never the confirm screen after it, and with no way to tell
+which screen raised it. The steps after the first are therefore not
+taken, as the owner's ruling provides when they cannot be made
+event-driven. So:
+
+- after the resume keys are sent to the refusal, the account-change menu
+  that the resumed turn brings up waits for a person, unless Claude Code
+  honours the pair held in `approvedAccountMoves` and shows no menu, which
+  has not been shown. The keys end in Enter, which is what lets the session
+  go on and the menu appear; no `Stop` or swap event follows them while
+  the menu is open, so no hook captures it. On the refusal path the hook
+  therefore removes only the first wait, at `nothing was sent`. The menu
+  branch below runs only when a hook's one capture finds a menu already
+  on screen;
+- after the menu is answered, its confirm screen waits for a person;
+- a menu whose cursor is on `Continue this session as …` or any option
+  other than `Continue, and don't ask again` waits for a person. The hook
+  sends no arrow or number keys, because a moved cursor would have to be
+  proved by a second capture before Enter. If Claude Code selects another
+  option by default, every such menu ends as `selection-unproven`.
+
+Enter is never sent while `Exit Claude Code` or any other option is
+selected. The move is claimed under the resume lock with its own event key,
+in a domain apart from the limit events', before the keys; keys that fail
+release the claim. Every key is preceded by the same alive and foreground
+check as the limit-resume hook.
+
+A move made while the session is idle is seen by the hook waiting from the
+turn before, whose capture shows the idle prompt. That hook sends nothing,
+records the move under `resume/deferred/` for the session, and logs
+`not-resumed` with `move-deferred`. The next prompt is the first one the
+move can refuse; the hook that starts when that turn ends takes the record,
+so the move counts as inside its turn and a refusal on screen is answered.
+This holds however many rotator cycles have run since the move, because
+the swap record, not the last cycle, says the rotator made it. When the
+hook that takes the record finds on its first read that the move no
+longer qualifies (another login is live, or a newer swap record replaced
+it), it logs `not-resumed` with `deferral-dropped` and then waits as for
+any turn, so a deferral never ends without a line.
+A move is deferred once: when the hook that took it finds none of the
+move screens either, it logs `screen-unrecognised` with `screen-unknown`
+and the move is not offered again. An untaken record is pruned with the
+prompt markers.
+
+At most one hook per session waits. Before it arms its watches, each hook
+writes its process id and start time to `resume/waiting/` under the
+session's hash, replacing the name of any earlier hook, and it also watches
+that directory. A waiting hook that sees the name replaced ends as
+`moved-on` with `superseded`; one replaced between its own write and its
+watch finds this in the one read it makes after arming. This bounds the
+waiters for turns that start without a typed prompt, such as a turn woken
+by the limit-resume hook's exit `2`, which write no prompt marker. With no
+prompt between them, the newer hook judges moves from the same time as the
+older one, so a move the older would have answered is not lost. A name is
+pruned with the prompt markers.
+
+Its log lines use the outcomes of the limit-resume hook. `resumed-keys`
+carries the `detail` `menu-answered` for the menu and none for the
+refusal; it is the hook's last line. `screen-unrecognised` exits `0` here
+and carries one of `selection-unproven`, `confirm-unproven`,
+`screen-unknown` or `screen-unreadable`.
+
+Cost: every session in which auto-switch is on keeps one waiting hook
+process, with its watches and pidfd, from the end of each turn until the
+next prompt, the end of the next turn (when a newer hook supersedes it),
+its exit or 7 days. Each rotator swap wakes all of them to
+read the swap record, and a swap that qualifies costs each a pane check and
+one capture. Before this hook, a waiting process existed only after a
+`StopFailure` with `rate_limit`.
+
+Each waiting hook holds one inotify instance, and the kernel limits
+instances per user (`fs.inotify.max_user_instances`, 128 on many
+distributions); when they run out, other programs of the same user fail
+with `EMFILE`. So, before it claims the session or arms, a hook counts the
+instances free: the limit less every `anon_inode:inotify` descriptor open
+in a process of the same user under `/proc`. One instance shared by
+several descriptors is counted for each, so the count errs high. The hook
+arms only while more than 32 are free. Otherwise it sets up no watch,
+leaves any older waiter for the session in place, and logs `watch-lost`
+with `inotify-reserve`, or with `inotify-unknown` when the limit or the
+descriptors cannot be read. The waiting hooks of all sessions on the host
+together therefore stop short of the last 32 instances, and a
+`watch-lost` line with `inotify-reserve` in `resume.log` shows that the
+host came near its limit. The count is taken once per hook, so hooks that
+start at the same moment can each see the same room; the reserve is the
+margin for that. A session whose hook did not arm is not resumed after a
+move in that turn.
+
 #### Event wait
 
 The hook waits in one blocking `poll(2)` call, with nothing read on an
@@ -14057,6 +14311,7 @@ interval. It watches:
 |--------|-----------------|---------------|
 | inotify on `<root>/.auto-switch.d/rotate/` | `swap.json` closed after writing or renamed into place | A swap record may have changed; read and judge it. |
 | inotify on `<root>/.auto-switch.d/resume/prompted/` | any file renamed into place | A prompt may have been sent; check this session's marker. |
+| inotify on `<root>/.auto-switch.d/resume/waiting/` (`move-resume` only) | any file renamed into place | A newer `move-resume` hook may have started; check this session's waiter name. |
 | a pidfd on the hook's parent process, the process the hook command runs through | the process exits | The session is normally gone: `session-gone`. The process is not Claude Code itself, so an exit of the session is otherwise noticed at the maximum wait. |
 | the `poll` timeout | the time left until 7 days after the hook's start | `no-capacity-timeout`. The timeout never resumes a session. |
 

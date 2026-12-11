@@ -34,10 +34,13 @@
 //!  "no_room_models":["Fable"]}
 //! ```
 //!
+//! Issue #3777 adds `"rotator_plan_move":true` when the rotator's own
+//! cycle made the move between two plan logins.
+//!
 //! Unknown fields are ignored, but every field above must be present and
-//! well typed. `overflow` and `no_room_models` may be left out; when
-//! `overflow` is there, both of its fields must be. Nothing here creates,
-//! changes or locks a file.
+//! well typed. `overflow`, `no_room_models` and `rotator_plan_move` may be
+//! left out; when `overflow` is there, both of its fields must be. Nothing
+//! here creates, changes or locks a file.
 
 use super::ledger::MAX_SKEW_SECS;
 use super::valid_live_name;
@@ -108,6 +111,19 @@ pub struct SwapRecord {
     /// its figures alone, as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub no_room_models: Vec<String>,
+    /// Issue #3777: the rotator's own cycle made this move, and both logins
+    /// are plan logins (neither an API-key login nor marked for overflow).
+    /// Left out, and read as `false`, for a `profile switch`, an overflow
+    /// or API-key move and a record from an older rotator. The
+    /// `move-resume` hook decides on this field, which stays with the move
+    /// however many cycles the rotator records after it, and not on the
+    /// ledger's last cycle, which the next quiet cycle overwrites.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub rotator_plan_move: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 impl SwapRecord {
