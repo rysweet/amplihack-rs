@@ -137,6 +137,8 @@ mod swap_record;
 #[cfg(unix)]
 mod switch;
 #[cfg(unix)]
+mod switch_credit;
+#[cfg(unix)]
 mod token_reports;
 #[cfg(all(test, unix))]
 pub(super) use swap::DOCUMENTED as DOCUMENTED_REFUSALS;
@@ -310,10 +312,8 @@ pub fn run(store: &ProfileStore, source: RootSource, args: RotateArgs) -> anyhow
     }
 }
 
-/// `profile switch NAME` swaps the login, pins rotation and makes NAME the
-/// default for new launches. A refused switch changes nothing and exits 1
-/// with the reason (issue #3732). A failed write after the swap is an error,
-/// not a refusal.
+/// `profile switch NAME`: swap, pin and default, or only the default for a credit login
+/// with a session (#3769). A refusal changes nothing (#3732); a later write failing errs.
 pub(in crate::commands::profile) fn switch_live(
     store: &ProfileStore,
     name: &ProfileName,
@@ -336,6 +336,10 @@ pub(in crate::commands::profile) fn switch_live(
                 note();
                 Ok(())
             }
+            Ok(switch::Switched::PointedOnly(n)) => {
+                switch_credit::print_pointed(store, &n);
+                Ok(())
+            }
             Ok(switch::Switched::AlreadyLive(n)) => {
                 println!("{n} is already the live login; nothing moved.");
                 print_held(store, name);
@@ -353,9 +357,7 @@ pub(in crate::commands::profile) fn switch_live(
     }
     #[cfg(not(unix))]
     {
-        // No live login can be moved here, so the switch is refused, and a
-        // refused switch writes nothing: not `.default`, not a pin (issue
-        // #3732). A non-zero exit never comes with a changed default.
+        // Nothing can move here: refused, and nothing is written (#3732).
         let _ = (store, name);
         Err(super::ProfileError::RotateUnsupported.into())
     }
@@ -378,8 +380,7 @@ pub struct Released {
     pub default: bool,
 }
 
-/// `profile switch --none`: remove the pin and default under the rotate lock.
-/// Off Unix, remove only the default pointer because there is no rotator.
+/// `profile switch --none`: pin and default under the rotate lock; off Unix, only the default.
 pub(in crate::commands::profile) fn release(
     store: &ProfileStore,
 ) -> Result<Released, super::ProfileError> {

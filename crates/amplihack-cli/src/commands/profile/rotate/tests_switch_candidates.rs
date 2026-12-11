@@ -378,6 +378,83 @@ fn without_liveness_the_live_login_stays_and_the_default_is_not_set() {
 }
 
 #[test]
+fn without_liveness_a_credit_login_gets_only_the_pointer() {
+    // Issue #3769 on macOS: a credit login counts as having a running
+    // session, so the switch takes the pointer-only path. Nothing moves and
+    // no pin is set, exactly as for a seen session; the default is written.
+    let e = env();
+    private(
+        &e.root.join(".auto-switch"),
+        "enabled=off\nthreshold=95\noverflow=spare\n",
+    );
+    let live = ino_at(&e.live());
+    assert_eq!(
+        switch_without_liveness(&e, "spare").unwrap(),
+        Switched::PointedOnly(n("spare"))
+    );
+    assert_eq!(pointer::read(&e.root).unwrap(), Some(n("spare")));
+    assert_eq!(pin::read(&e.rs), PinState::None, "nothing is held");
+    assert_eq!(ino_at(&e.live()), live, "the live login stays");
+    assert!(!e.rs.journal.exists(), "no swap was started");
+}
+
+/// Issue #3769: `spare` is a credit login with a running session, so the
+/// snapshot records it only as `session running`.
+#[cfg(target_os = "linux")]
+fn credit_spare_in_session(e: &Env) -> u32 {
+    private(
+        &e.root.join(".auto-switch"),
+        "enabled=off\nthreshold=95\noverflow=spare\n",
+    );
+    session_in(e, 2, "spare")
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_leased_credit_login_with_a_session_is_refused() {
+    // Issue #3769: the pointer-only switch lifts only the session refusal.
+    // spare's account is live in `host`, whose session keeps the lease.
+    let e = env();
+    e.store.add(&n("host")).unwrap();
+    session_in(&e, 1, "host");
+    hosts(&e, &[("host", "spare")]);
+    credit_spare_in_session(&e);
+    let before = ledger_bytes(&e);
+    assert_refused(
+        &e,
+        "spare",
+        "profile spare is not a rotate candidate (leased): \
+         auto-switch has lent its login to another profile's session",
+    );
+    assert_eq!(ledger_bytes(&e), before, "the lease is untouched");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_hosting_credit_login_with_a_session_is_refused() {
+    // Issue #3769: spare's folder holds another account's login for its
+    // running session, so the pointer would launch that account.
+    let e = env();
+    e.store.add(&n("other")).unwrap();
+    hosts(&e, &[("spare", "other")]);
+    let pid = credit_spare_in_session(&e);
+    assert_refused(
+        &e,
+        "spare",
+        "profile spare is not a rotate candidate (hosting): \
+         its directory holds another account's login for auto-switch",
+    );
+    // Negative check: the hold is what refuses. Without the lease the same
+    // credit login with a session gets the pointer.
+    fs::remove_file(e.root.join(".auto-switch.d/ledger.json")).unwrap();
+    assert_eq!(
+        super::tests_switch::switch(&e, "spare").unwrap(),
+        Switched::PointedOnly(n("spare"))
+    );
+    end_session(&e, pid);
+}
+
+#[test]
 fn without_liveness_the_already_live_profile_is_still_switched_to() {
     // The live profile needs no move, so `/proc` does not matter: pin,
     // default and ledger record are written as on Linux.
