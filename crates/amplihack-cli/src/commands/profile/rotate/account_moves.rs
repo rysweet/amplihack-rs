@@ -7,7 +7,12 @@
 //! signed in, with the value `true`.
 //!
 //! The owner gave standing approval for that answer on moves between plan
-//! logins. So the rotator's own swap between plan logins writes the pair in
+//! logins. The write is off unless [`OPT_IN_VAR`] is `1` in the rotator's
+//! environment ([`opted_in`]): the key format is inferred from strings in
+//! the Claude Code binary, no run has shown that a session reads the pair,
+//! and a pair once written is never removed (below), so nothing is added to
+//! a file the user owns until the user asks for it. With the variable set,
+//! the rotator's own swap between plan logins writes the pair in
 //! the same write that puts the incoming `oauthAccount` in place
 //! (`swap_finish::finish`), and the rotate log records one line for it.
 //! Nothing is typed into any pane. Whether a running session reads the
@@ -38,6 +43,16 @@ use crate::commands::profile::store::ProfileStore;
 
 /// The key in `~/.claude.json` where Claude Code keeps the choice.
 pub const APPROVED_MOVES: &str = "approvedAccountMoves";
+
+/// The variable that turns the write on. Only the value `1` turns it on;
+/// unset, empty or any other value leaves `~/.claude.json` without a pair.
+pub const OPT_IN_VAR: &str = "AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES";
+
+/// Whether [`OPT_IN_VAR`] is `1` in this process's environment. Read at
+/// each swap, so a rotator started without it writes nothing.
+pub fn opted_in() -> bool {
+    std::env::var_os(OPT_IN_VAR).is_some_and(|v| v == "1")
+}
 
 /// The choice to hold for one rotator move: the outgoing account and the
 /// plan logins whose earlier approved pairs may be carried on.

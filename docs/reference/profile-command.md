@@ -14016,9 +14016,21 @@ another account and that nothing was sent. Claude Code keeps the answer
 `login:<account uuid>:<organization uuid>>login:<account uuid>:<organization uuid>`,
 with the value `true` (issue #3777).
 
-The rotator holds that answer for its own moves between plan logins. When
-a cycle's swap writes the incoming `oauthAccount` to `~/.claude.json`, the
-same write adds the pair from the outgoing login to the incoming one. For
+This write is off by default. It runs only when
+`AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES` is `1` in the rotator's
+environment; unset, empty or any other value, the rotator adds nothing to
+`approvedAccountMoves` and logs no approval line. The rotator reads the
+variable at each swap and inherits it from the shell that starts it, so it
+has to be set there (for `rotate start`, or for the launch that autostarts
+the rotator). It is off by default because the three things it rests on
+are unproven: the key format is inferred from the binary's strings, no run
+has shown that a session reads the pair, and a pair once written is never
+removed (below).
+
+With the variable set, the rotator holds that answer for its own moves
+between plan logins. When a cycle's swap writes the incoming
+`oauthAccount` to `~/.claude.json`, the same write adds the pair from the
+outgoing login to the incoming one. For
 each pair already approved that ends at the outgoing login and starts at a
 plan login (a profile with an expected record that is not marked for
 overflow, ignored or an unmarked API-key profile), it also adds the pair
@@ -14048,6 +14060,7 @@ session the held pair does not reach is answered in its pane by the
 
 Nothing is written for:
 
+- any move, when `AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES` is not `1`;
 - a `profile switch` or any other hand move;
 - a move onto or off a login marked for overflow, including the API-key
   profile, or off a live API key;
@@ -14211,6 +14224,24 @@ its exit or 7 days. Each rotator swap wakes all of them to
 read the swap record, and a swap that qualifies costs each a pane check and
 one capture. Before this hook, a waiting process existed only after a
 `StopFailure` with `rate_limit`.
+
+Each waiting hook holds one inotify instance, and the kernel limits
+instances per user (`fs.inotify.max_user_instances`, 128 on many
+distributions); when they run out, other programs of the same user fail
+with `EMFILE`. So, before it claims the session or arms, a hook counts the
+instances free: the limit less every `anon_inode:inotify` descriptor open
+in a process of the same user under `/proc`. One instance shared by
+several descriptors is counted for each, so the count errs high. The hook
+arms only while more than 32 are free. Otherwise it sets up no watch,
+leaves any older waiter for the session in place, and logs `watch-lost`
+with `inotify-reserve`, or with `inotify-unknown` when the limit or the
+descriptors cannot be read. The waiting hooks of all sessions on the host
+together therefore stop short of the last 32 instances, and a
+`watch-lost` line with `inotify-reserve` in `resume.log` shows that the
+host came near its limit. The count is taken once per hook, so hooks that
+start at the same moment can each see the same room; the reserve is the
+margin for that. A session whose hook did not arm is not resumed after a
+move in that turn.
 
 #### Event wait
 

@@ -15,6 +15,8 @@
 //! - the path writes no limit accounting and never exits 2.
 //! - two `Stop`s with no prompt between them: the newer hook supersedes the
 //!   older, so one hook per session waits.
+//! - too few free inotify instances for the user, or none counted: the hook
+//!   does not arm, leaves an older waiter in place and logs why.
 
 use amplihack_hooks::limit_resume::decide::{event_key, move_event_key, session_key};
 use amplihack_hooks::limit_resume::guard::{CommitError, GuardStore, Resumes};
@@ -23,7 +25,8 @@ use amplihack_hooks::limit_resume::keys::{
 };
 use amplihack_hooks::limit_resume::log::{LogEntry, LogWriteFailure};
 use amplihack_hooks::limit_resume::move_resume::{
-    MENU_ANSWERED, MOVE_DEFERRED, SUPERSEDED, qualifies, run_with_io,
+    INOTIFY_LOW, INOTIFY_RESERVE, INOTIFY_UNKNOWN, MENU_ANSWERED, MOVE_DEFERRED, SUPERSEDED,
+    qualifies, run_with_io,
 };
 use amplihack_hooks::limit_resume::move_screen::{
     CONFIRM_UNPROVEN, MoveScreen, SELECTION_UNPROVEN, classify,
@@ -176,6 +179,10 @@ struct Fake {
     second_stop: Option<Vec<(Outcome, Option<String>)>>,
     /// When set, a newer hook claims the session as this one arms.
     rival_at_arm: bool,
+    /// What `inotify_free` reports.
+    inotify_free: Option<u64>,
+    /// Whether the hook armed its watches.
+    armed: bool,
 }
 
 impl Fake {
@@ -200,6 +207,8 @@ impl Fake {
             captures: 0,
             second_stop: None,
             rival_at_arm: false,
+            inotify_free: Some(128),
+            armed: false,
         }
     }
     fn screens(mut self, s: &[&str]) -> Self {
@@ -239,11 +248,15 @@ impl Deps for Fake {
         false
     }
     fn arm(&mut self) -> io::Result<()> {
+        self.armed = true;
         if self.rival_at_arm {
             let session = session_key(SESSION_ID);
             self.guard.waiters.insert(session, [1, self.now + 1]);
         }
         Ok(())
+    }
+    fn inotify_free(&mut self) -> Option<u64> {
+        self.inotify_free
     }
     fn wait_event(&mut self, _: i64) -> Event {
         self.now += 60;
@@ -751,4 +764,54 @@ fn a_hook_already_replaced_before_it_waits_ends_at_once() {
         d.lines,
         vec![(Outcome::MovedOn, Some(SUPERSEDED.to_string()))]
     );
+}
+
+// ── Inotify room across the host ────────────────────────────────────────────
+
+#[test]
+fn a_hook_with_no_more_than_the_reserve_free_does_not_arm() {
+    let session = session_key(SESSION_ID);
+    for free in [0, INOTIFY_RESERVE] {
+        let mut d = Fake::new(Some(moved(4, 120))).screens(&[NOTHING_SENT]);
+        d.inotify_free = Some(free);
+        // An older hook is waiting for the session.
+        d.guard.waiters.insert(session.clone(), [1, START - 600]);
+        let (code, err) = run(&mut d);
+        assert_eq!((code, err.as_str()), (0, ""));
+        assert!(!d.armed, "{free} free: no watch is set up");
+        assert!(d.keys.is_empty());
+        assert_eq!(d.captures, 0);
+        assert_eq!(
+            d.lines,
+            vec![(Outcome::WatchLost, Some(INOTIFY_LOW.to_string()))]
+        );
+        assert_eq!(
+            d.guard.waiters.get(&session),
+            Some(&[1, START - 600]),
+            "the older waiter is left in place"
+        );
+    }
+}
+
+#[test]
+fn a_hook_that_cannot_count_free_instances_does_not_arm() {
+    let mut d = Fake::new(Some(moved(4, 120))).screens(&[NOTHING_SENT]);
+    d.inotify_free = None;
+    run(&mut d);
+    assert!(!d.armed);
+    assert!(d.keys.is_empty());
+    assert_eq!(
+        d.lines,
+        vec![(Outcome::WatchLost, Some(INOTIFY_UNKNOWN.to_string()))]
+    );
+}
+
+#[test]
+fn a_hook_with_more_than_the_reserve_free_arms_and_answers() {
+    let mut d = Fake::new(Some(moved(4, 120))).screens(&[NOTHING_SENT]);
+    d.inotify_free = Some(INOTIFY_RESERVE + 1);
+    run(&mut d);
+    assert!(d.armed);
+    assert_eq!(d.keys, RESUME_KEYS.to_vec());
+    assert_eq!(d.outcomes(), vec![Outcome::ResumedKeys]);
 }

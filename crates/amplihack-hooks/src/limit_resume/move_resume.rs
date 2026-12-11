@@ -25,7 +25,13 @@
 //! in [`Deps::wait_event`], for the next record, a prompt in the session
 //! (it moved on), a newer move-resume hook for the session (`moved-on`
 //! with [`SUPERSEDED`]), the session's exit or `MAX_WAIT`. It never
-//! sleeps, retries or polls. Before arming it names itself the session's
+//! sleeps, retries or polls. It does not arm while no more than
+//! [`INOTIFY_RESERVE`] inotify instances are free for the user
+//! ([`Deps::inotify_free`]), or while they cannot be counted, and logs
+//! `watch-lost` with [`INOTIFY_LOW`] or [`INOTIFY_UNKNOWN`]: every waiting
+//! hook holds one instance, and the kernel's limit is per user, so this
+//! bounds the waiters of every session on the host together. Before
+//! arming it names itself the session's
 //! waiter ([`claim_waiter`](super::guard::GuardStore::claim_waiter)), so
 //! at most one hook per session waits, whether or not a typed prompt
 //! started the turn.
@@ -92,6 +98,22 @@ pub const MOVE_DEFERRED: &str = "move-deferred";
 /// `detail` of `moved-on` for a waiting hook that a newer move-resume hook
 /// for the same session replaced: at most one hook per session waits.
 pub const SUPERSEDED: &str = "superseded";
+/// `detail` of `watch-lost` for a hook that did not arm because no more
+/// than [`INOTIFY_RESERVE`] inotify instances were free for this user.
+pub const INOTIFY_LOW: &str = "inotify-reserve";
+/// `detail` of `watch-lost` for a hook that did not arm because the free
+/// inotify instances could not be counted.
+pub const INOTIFY_UNKNOWN: &str = "inotify-unknown";
+
+/// The inotify instances left for other programs of the same user. A
+/// `move-resume` hook arms only while more than this many are free
+/// ([`Deps::inotify_free`]), so the waiting hooks of every session on the
+/// host together never take the last ones, and other programs do not fail
+/// with `EMFILE` because of them. With the common limit of 128, at most 96
+/// instances are in use when a hook arms. The count is read once per hook,
+/// so hooks that start at the same moment can each see the same room; the
+/// reserve is the margin for that.
+pub const INOTIFY_RESERVE: u64 = 32;
 
 /// Whether `r`, with the ledger's last cycle `cycle` read at the same
 /// moment, is the rotator's own move between plan logins inside this
@@ -240,6 +262,26 @@ pub fn run_with<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogF
     // reads the new name on its next wake and ends. With no prompt between
     // them both hooks have the same `since`, so the newer sees every move
     // the older would have, and a move the older deferred is taken above.
+    // Across the host: every waiting hook holds an inotify instance, and
+    // the kernel's limit on them is per user. Checked before the claim, so
+    // a hook that does not arm leaves an older waiter for the session in
+    // place.
+    let room = match deps.inotify_free() {
+        Some(free) if free > INOTIFY_RESERVE => None,
+        Some(_) => Some(INOTIFY_LOW),
+        None => Some(INOTIFY_UNKNOWN),
+    };
+    if let Some(detail) = room {
+        return line(
+            deps,
+            start,
+            Outcome::WatchLost,
+            None,
+            None,
+            None,
+            Some(detail),
+        );
+    }
     let me = [i64::from(std::process::id()), start];
     if deps.guard().claim_waiter(&session, me).is_err() {
         return end(deps, start, Outcome::GuardFailed);

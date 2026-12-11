@@ -286,9 +286,11 @@ pub(super) fn swap_with(
     super::swap_authorize::check_record(store, to, incoming.account())
         .map_err(|_| ProfileError::RotateInconsistent(UNAVAILABLE.into()))?;
     // Issue #3777: only the rotator's own move between plan logins holds
-    // Claude Code's "don't ask again".
+    // Claude Code's "don't ask again", and only when the user opted in.
     let plan = match (mover, basis) {
-        (Mover::Rotator { .. }, Some(s)) if !platform && !platform_out => {
+        (Mover::Rotator { .. }, Some(s))
+            if !platform && !platform_out && account_moves::opted_in() =>
+        {
             account_moves::plan_starts(store, s, &from, to)
         }
         _ => None,

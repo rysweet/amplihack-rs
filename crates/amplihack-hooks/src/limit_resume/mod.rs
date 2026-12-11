@@ -59,6 +59,7 @@
 
 pub mod decide;
 pub mod guard;
+mod inotify_room;
 pub mod keys;
 pub mod log;
 pub mod move_resume;
@@ -306,6 +307,14 @@ pub trait Deps {
     /// watches.
     fn arm_move(&mut self) -> io::Result<()> {
         self.arm()
+    }
+    /// Issue #3777: the inotify instances this user may still open,
+    /// `fs.inotify.max_user_instances` less those open now, or `None` when
+    /// either cannot be read. A `move-resume` hook reads it once, before it
+    /// arms. The default, for stand-ins whose arming opens nothing, reports
+    /// no limit.
+    fn inotify_free(&mut self) -> Option<u64> {
+        Some(u64::MAX)
     }
     /// Blocks until an event or `deadline` (epoch seconds). Before a
     /// successful [`Deps::arm`] it returns [`Event::WatchLost`].
@@ -1141,6 +1150,10 @@ impl Deps for SystemDeps {
     fn arm_move(&mut self) -> io::Result<()> {
         let waiting = waiting_dir(&self.root);
         self.arm_with(Some(waiting))
+    }
+
+    fn inotify_free(&mut self) -> Option<u64> {
+        inotify_room::free_instances()
     }
 
     fn wait_event(&mut self, deadline: i64) -> Event {

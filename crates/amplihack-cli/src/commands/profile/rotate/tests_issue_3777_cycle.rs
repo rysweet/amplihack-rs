@@ -1,7 +1,9 @@
-//! Issue #3777: a rotator move between plan logins holds Claude Code's
-//! "don't ask again" choice for that move in `~/.claude.json`, so a session
-//! goes on after the move with no account-change menu. A hand switch and a
-//! move onto an overflow login write no such choice.
+//! Issue #3777: with `AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES=1`, a rotator
+//! move between plan logins writes Claude Code's "don't ask again" choice
+//! for that move in `~/.claude.json`. Whether a session then goes on with no
+//! account-change menu has not been shown. Without the variable nothing is
+//! written. A hand switch and a move onto an overflow login write no such
+//! choice.
 //!
 //! The real `run_cycle` runs on the #1804 fixture: a private HOME and
 //! profile root under the test's temporary folder. `first` is a third plan
@@ -14,7 +16,7 @@ use super::super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use super::super::decide::{Decision, Probed, Reading};
 use super::super::observe::{Measurement, Snap, decide_measured};
 use super::super::swap::{Source, swap};
-use super::super::swap_finish::account_moves::APPROVED_MOVES;
+use super::super::swap_finish::account_moves::{APPROVED_MOVES, OPT_IN_VAR};
 use super::super::tests_issue_1804_cycle::{CREDITS, CREDS, Fx, WORK, fx_credits, n};
 use super::super::tests_swap::{login, private};
 use super::tests_issue_3504_cycle::{live_login, probed, swapped_earlier};
@@ -51,11 +53,20 @@ fn reread(_: &Ctx, who: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel
     (p.expect("a target the decision read"), None)
 }
 
+/// The fixture's private environment, with the approval write turned on.
 fn private_env(f: &Fx, c: &Ctx) -> EnvGuard {
+    let mut g = private_env_without_opt_in(f, c);
+    g.assign(OPT_IN_VAR, "1");
+    g
+}
+
+/// As [`private_env`], with [`OPT_IN_VAR`] unset: the default.
+fn private_env_without_opt_in(f: &Fx, c: &Ctx) -> EnvGuard {
     let mut g = EnvGuard::set([
         ("HOME", c.home.to_str().unwrap()),
         ("AMPLIHACK_CLAUDE_PROFILE_ROOT", f.root.to_str().unwrap()),
     ]);
+    g.clear(OPT_IN_VAR);
     for var in ["AMPLIHACK_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR"] {
         g.clear(var);
     }
@@ -160,6 +171,23 @@ fn a_hand_switch_holds_no_choice_and_a_rotator_move_between_plan_logins_does() {
     assert_eq!(got, CycleOutcome::Swapped);
     assert_eq!(f.home_login(), target, "{CREDITS} is live");
     assert_eq!(approved(&c), vec![key(FIRST, CREDITS)]);
+}
+
+#[test]
+fn without_the_opt_in_a_rotator_move_between_plan_logins_writes_and_logs_nothing() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = fleet("api-key");
+    let _env = private_env_without_opt_in(&f, &c);
+    let target = live_login(&f, CREDITS);
+    let others = vec![(n(WORK), full()), (n(CREDITS), at(10.0, 10.0))];
+    assert_eq!(cycle(&f, &mut c, full(), others), CycleOutcome::Swapped);
+    assert_eq!(f.home_login(), target, "the swap itself goes on");
+    assert_eq!(approved(&c), Vec::<String>::new());
+    assert!(
+        !rotate_log(&f).contains("approvedAccountMoves"),
+        "{}",
+        rotate_log(&f)
+    );
 }
 
 #[test]

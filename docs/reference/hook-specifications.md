@@ -1346,8 +1346,10 @@ the window a client is showing (see
 [Login-move resume](profile-command.md#login-move-resume)). The account-change menu that the resume keys bring up, the
 confirm screen after the menu, and a menu whose cursor is on another option
 all wait for a person. On the refusal path the hook removes only the first
-wait, at `nothing was sent`, unless Claude Code honours the held
+wait, at `nothing was sent`, unless Claude Code honours an
 `approvedAccountMoves` pair and shows no menu, which has not been shown.
+The rotator writes such pairs only when
+`AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES` is `1`.
 
 Cost: because it is registered on `Stop`, every Claude Code session in
 which auto-switch is on keeps one waiting `amplihack-hooks` process, with
@@ -1362,12 +1364,19 @@ a pane check and one `tmux capture-pane`. Nothing runs on a timer.
 
 Each waiting process opens its own inotify instance, which counts against
 `fs.inotify.max_user_instances` for the user (128 by default on many
-distributions). On a host with many sessions under one user, once that
-limit is reached the hook's wait ends as `watch-lost`, and other inotify
-users under the same uid, such as editors, file watchers and the
-`limit-resume` hook, fail with `EMFILE` (`Too many open files`). Raise the
-limit, for example `sysctl fs.inotify.max_user_instances=8192`, on such
-hosts.
+distributions). When that limit is used up, other inotify users under the
+same uid, such as editors, file watchers and the `limit-resume` hook, fail
+with `EMFILE` (`Too many open files`). So the hook does not arm unless more
+than 32 instances are free: before it claims the session it counts the
+`anon_inode:inotify` descriptors open in the user's processes under
+`/proc` and subtracts them from the limit. Below that it sets up no watch,
+leaves any older waiter for the session in place, and logs `watch-lost`
+with `inotify-reserve` (or `inotify-unknown` when the count cannot be
+taken). The waiting hooks of all sessions on the host together therefore
+stop short of the last 32 instances, and `inotify-reserve` lines in
+`resume.log` show a host near its limit. A session whose hook did not arm
+is not resumed after a move in that turn; raise the limit, for example
+`sysctl fs.inotify.max_user_instances=8192`, on hosts with many sessions.
 
 ## Capacity notice in hooks
 
