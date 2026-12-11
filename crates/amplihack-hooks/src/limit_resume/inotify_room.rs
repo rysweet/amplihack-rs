@@ -71,7 +71,9 @@ fn open_instances(proc: &Path) -> Option<u64> {
 mod tests {
     use super::*;
 
-    /// One more instance open in this process is one fewer free.
+    /// One more instance open in this process is one fewer free. Linux
+    /// only: inotify and `/proc` exist nowhere else.
+    #[cfg(target_os = "linux")]
     #[test]
     fn an_open_instance_is_counted() {
         let Some(before) = open_instances(Path::new("/proc")) else {
