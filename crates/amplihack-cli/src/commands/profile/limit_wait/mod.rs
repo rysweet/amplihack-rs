@@ -104,6 +104,8 @@ mod tests_fingerprint_ledgers;
 #[cfg(test)]
 mod tests_full_login;
 #[cfg(test)]
+mod tests_inherited_deadline;
+#[cfg(test)]
 mod tests_log;
 #[cfg(test)]
 mod tests_log_recipe;
@@ -692,7 +694,10 @@ impl Waiter {
     /// [`Waiter::offer_earliest_reset`] gave it: `end reason=reset reached`
     /// with `bound=earliest_reset+margin` (issue #2967). The retry then runs
     /// on the login whose block ended there. Cleared as each wait is
-    /// planned, so it only ever describes the wait that just ran.
+    /// planned, so it only ever describes the wait that just ran. A full
+    /// login's wait that keeps that deadline is not marked inherited
+    /// (`plan::after_full_login`, issue #3757), so it too ends
+    /// `reset reached` there.
     pub(crate) fn reached_earliest_reset(&self) -> bool {
         self.reached_earliest_reset
     }
@@ -992,7 +997,8 @@ impl Waiter {
                 room_was_seen,
             });
             // Issue #2967: the other login's block ended, so the retry runs
-            // on it.
+            // on it. A full login's wait that kept this deadline ends
+            // `reset reached` too (issue #3757).
             self.reached_earliest_reset =
                 end == End::ResetReached && p.bound == Bound::EarliestReset;
             emit(&Event::End(end), account.as_deref());
@@ -1004,6 +1010,7 @@ impl Waiter {
                 // #2911). `LoginFull` always names its login and is handled
                 // above; it is listed here only so the match stays whole.
                 End::ResetReached
+                | End::InheritedDeadline
                 | End::LoginChanged
                 | End::RotatorCapacity
                 | End::OtherCapacity
@@ -1017,8 +1024,9 @@ impl Waiter {
                         attempt: n.saturating_add(1),
                     });
                     // Issue #2857: each of these ends but a credit login's
-                    // block that ended at its own end claimed the retry would
-                    // work, so a limit on it contradicts that claim.
+                    // block that ended at its own end and a deadline kept
+                    // from a replaced wait (issue #3757) claimed the retry
+                    // would work, so a limit on it contradicts that claim.
                     self.said_try_now = end.said_try_now();
                     AfterLimit::Retry
                 }

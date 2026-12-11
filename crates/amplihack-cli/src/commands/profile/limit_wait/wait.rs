@@ -172,9 +172,20 @@ pub(crate) enum BlockEnd {
 /// a deadline, and reaching it is that reset passing (`reset reached`); a
 /// wait whose limit stated no usable reset has none, so no end here means
 /// that time ran out.
+///
+/// Issue #3757: a wait for a full login that kept the deadline of the wait
+/// it replaced ends there `inherited deadline`, not `reset reached`: that
+/// deadline is the replaced login's, and nothing recorded room on the login
+/// now live. A kept `bound=earliest_reset+margin` deadline is another
+/// login's recorded block end and still ends `reset reached`
+/// (`plan::after_full_login`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum End {
     ResetReached,
+    /// Issue #3757: the deadline this wait kept from the wait it replaced
+    /// when the login swapped to a full one ([`Plan::is_inherited`]). It
+    /// earns one retry but claims nothing about the login now live.
+    InheritedDeadline,
     LoginChanged,
     RotatorCapacity,
     /// A reading showed that another stored login has capacity.
@@ -198,6 +209,7 @@ impl End {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             End::ResetReached => "reset reached",
+            End::InheritedDeadline => "inherited deadline",
             End::LoginChanged => "login changed",
             End::RotatorCapacity => "rotator capacity",
             End::OtherCapacity => "login capacity",
@@ -217,7 +229,10 @@ impl End {
     /// now*. A credit login's block that ended at its own end claims
     /// nothing: no call on the login was accepted while it stood. The
     /// session's end and a stop signal claim nothing, and run no retry, and
-    /// nor does a change to a full login (issue #3754).
+    /// nor does a change to a full login (issue #3754). A deadline kept from
+    /// a replaced wait claims nothing either (issue #3757): it was the
+    /// replaced login's deadline, and nothing recorded room on the login now
+    /// live.
     pub(crate) fn said_try_now(self) -> bool {
         matches!(
             self,
@@ -235,6 +250,10 @@ impl End {
 /// end of the step's session or a stop signal. A plan
 /// with no `until` ends only on one of the others. Writes only `progress`
 /// lines; `start`, `end` and `resume` are the caller's.
+///
+/// At the deadline it ends `inherited deadline` when the plan kept that
+/// deadline from a replaced wait (issue #3757), and `reset reached`
+/// otherwise.
 ///
 /// On a capacity wait the reset is the failed login's own, so reaching it
 /// means that login has recovered and the step is retried.
@@ -255,7 +274,11 @@ pub(crate) fn wait<D: WaitDeps>(plan: &Plan, deps: &mut D) -> End {
         }
         let now = deps.now();
         if plan.until.is_some_and(|until| now >= until) {
-            return End::ResetReached;
+            return if plan.is_inherited() {
+                End::InheritedDeadline
+            } else {
+                End::ResetReached
+            };
         }
         if read && let Some(end) = read_files(plan, start, &mut base, deps) {
             return end;
