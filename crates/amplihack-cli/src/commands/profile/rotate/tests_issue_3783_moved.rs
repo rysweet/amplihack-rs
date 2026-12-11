@@ -18,9 +18,12 @@
 //! tests assert on the blocks, the answer and the number of rotate-log
 //! lines; none checks wording.
 
+use super::super::ledger::{RotateLedger, RotateState};
 use super::super::step_block::{note_unattributed, note_window_block};
 use super::super::tests_issue_1804_cycle::{CREDITS, Fx, n};
 use super::tests_issue_3504_cycle::{TIER1, listed, tier1_live};
+use super::tests_issue_3755_block::{host as split_host, step};
+use crate::commands::agent::procfs::override_proc_root;
 use crate::commands::profile::attempt::{Limited, Output};
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::limit_wait::Waiter;
@@ -219,6 +222,37 @@ fn a_live_login_that_cannot_be_read_at_the_limit_blocks_no_login() {
     assert!(refused.is_err(), "the login cannot be told");
     let lines = f.logged().len();
     book(&f.root, &refused, &lim);
+    assert_eq!(f.logged().len(), lines + 1, "one unattributed line");
+    assert_eq!(listed(&f, TIER1), None, "tier 1 is not blocked");
+    assert_eq!(listed(&f, CREDITS), None);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_swap_under_the_running_rotators_root_blocks_no_login_on_a_split_root() {
+    // The #3755 split: the step's store root is not the running rotator's
+    // root, and the start login is read under the rotator's root. The move
+    // check must read there too. The step's own root records tier 1 as live
+    // and has no swap record, so a check read under it would see no move.
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, c, s) = split_host();
+    let _env = private_env(&c.home, &f.root);
+    let _proc = override_proc_root(&s.proc);
+    let rs = RotateState::new(&s.step_root);
+    rs.ensure().unwrap();
+    rs.save_ledger(&RotateLedger {
+        live: Some(TIER1.into()),
+        ..RotateLedger::default()
+    })
+    .unwrap();
+    let w = step(&s.step_root, &c.home);
+    assert_eq!(w.ledger_root().as_deref(), Some(f.root.as_path()));
+    write_record(&f.root, TIER1, CREDITS, now());
+    let lim = weekly_limit();
+    let refused = w.refused_profile(None);
+    assert_eq!(refused, Some(Err(n(TIER1))), "the move is seen");
+    let lines = f.logged().len();
+    book(&f.root, &refused.unwrap(), &lim);
     assert_eq!(f.logged().len(), lines + 1, "one unattributed line");
     assert_eq!(listed(&f, TIER1), None, "tier 1 is not blocked");
     assert_eq!(listed(&f, CREDITS), None);
