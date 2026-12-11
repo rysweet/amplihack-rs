@@ -320,6 +320,7 @@ pub fn swap_line(
     let mut line = msg::swap(from, to, live, &swap_target(seen, to, target), reason);
     line.push_str(&credit);
     line.push_str(&msg::model_way(seen.model_way.as_ref(), to));
+    line.push_str(&msg::serve_way(seen.serve_way.as_ref(), to)); // #3758.
     if let Some(evidence) = &seen.failed_probe_use {
         line.push_str(&format!("; {evidence}"));
     }

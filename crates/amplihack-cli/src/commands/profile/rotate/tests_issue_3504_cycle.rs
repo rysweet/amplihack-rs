@@ -206,22 +206,22 @@ fn a_credit_login_with_a_full_session_window_is_not_blocked_and_moves_to_tier_2(
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_blocked_credit_login_with_no_other_tier_and_every_plan_login_full_alerts() {
+fn a_blocked_credit_login_with_no_other_tier_moves_to_the_plan_login_that_regains_first() {
     // Only tier 1 is marked: `team-credits` is a plan login, out of room,
-    // and the API key is not marked. Issue #3568 moved the blocked credit
-    // login to the plan login that regains capacity first. Issue #1906,
-    // rule 1 (the maintainer's ruling of 11 December 01:37Z): every move onto
-    // a plan login needs session room, and both plan logins are at 100% of
-    // their session, so the cycle raises the ALERT and makes no move. Once a
-    // plan login's session resets, `overflow-out` takes it.
+    // and the API key is not marked. Issue #3568: with no eligible plan
+    // login, the blocked credit login is left for the plan login that
+    // regains capacity first; both reset together, so the first one, `work`.
+    // Issue #1906, rule 1, made this an ALERT; issue #3758 changed the
+    // expectation back and kept the fixture, since tier 1 declines every call.
     let (f, mut c) = tier1_live(&format!("{TIER1}:1"));
     seed_step_block(&f, TIER1);
-    let tier1 = f.home_login();
+    let work = live_login(&f, WORK);
+    // The freshness gate reads the target again, and finds it as measured.
     c.reread = Some(|_, _, _| (plan_out(), None));
     swapped_earlier(&f);
     let (got, log) = run(&f, &mut c, tier1_full_alone);
-    assert_eq!(got, CycleOutcome::Alerted, "{log:?}");
-    assert_eq!(f.home_login(), tier1, "tier 1 stays live: {log:?}");
+    assert_eq!(got, CycleOutcome::Swapped, "{log:?}");
+    assert_eq!(f.home_login(), work, "the plan login is live: {log:?}");
     assert!(listed(&f, TIER1).is_some(), "tier 1 is listed as blocked");
 }
 

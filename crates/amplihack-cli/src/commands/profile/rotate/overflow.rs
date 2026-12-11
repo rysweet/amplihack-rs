@@ -24,8 +24,8 @@
 //! - The overflow profile chosen is the first usable one by tier, then by
 //!   file order within a tier.
 //! - Off overflow as soon as a plan login is room, the first of the one
-//!   ranking, ignoring `--hold` (P2); #1906: only onto a plan login with
-//!   session room (`session_room::with_room`), whatever the way off.
+//!   ranking, ignoring `--hold` (P2); #1906: onto a plan login with session
+//!   room (`session_room::with_room`), except off a login that cannot serve.
 //! - Issue #3728: credit targets, and a live credit login each cycle, are
 //!   judged by the plan logins' lines; see [`credit`].
 //! - A `profile switch` pin (`rotate::pin`, #1691) wins over every rule here:
@@ -41,8 +41,8 @@
 //! - Issue #1700: the API-key profile is the entry at [`PLATFORM_TIER`],
 //!   after every credit tier, and the API-key block covers it. Off the API
 //!   key, every cycle and ignoring the hold: a plan login that is room, else a
-//!   usable credit profile, else any eligible plan login (#3538); blocked with
-//!   none, an ALERT that stays (no swap, no loop).
+//!   usable credit profile, else a plan login (#3538, #3758: `serve_way`);
+//!   blocked with none, an ALERT that stays (no swap, no loop).
 //! - Issue #1804: the API-key entry exists only when `overflow=` marks it,
 //!   and every per-token profile waits for plan logins. Off a plan login
 //!   the order is `decide`, then the marked per-token profiles by tier, then
@@ -85,7 +85,7 @@ use blocked_room::{active, no_room, unblocked};
 #[cfg(test)]
 pub use capacity::regains;
 pub use capacity::{earliest_plan_reset, gate};
-pub use verdict::{Hold, OverflowInput, Tag, Verdict};
+pub use verdict::{Fallback, Hold, OverflowInput, ServeWay, Tag, Unserving, Verdict};
 
 #[cfg(test)]
 pub fn decide_overflow(i: &OverflowInput<'_>) -> Verdict {
@@ -246,6 +246,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         live_spent,
         move_due,
         session_line: session_line.clone(),
+        serve_way: None,
     };
     // Read passed resets before an alert or fallback, even without usable
     // credit. Only a fresh reading establishes whether capacity has returned.
@@ -346,39 +347,38 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         let to = (*to).clone();
         return verdict(swap(to, Reason::OverflowOut), Some(Tag::Out), None);
     }
-    // Past here no plan login is room, so every branch below has only the
-    // per-token profiles, a stay or the ALERT; or, off the API key or a
-    // profile that cannot spend, a plan login with session room (`last`).
+    // Past here no plan login is room. #3758: off a login that cannot serve,
+    // `near::serve_way`; its tier hold (`held`) reads all `targets`, so a plan
+    // login below 100% beats a credit login at `--session-at` (3758 (g), (h)).
     let out = |o| verdict(o, Some(Tag::Out), None);
     let near_out = near::last_way_off(s, &ways);
     let last = |d| near_out.clone().map_or(d, out);
+    let held = near::last_way_off(s, &targets).is_some(); // `near_out` implies it.
+    let serve = |live| near::serve_way(s, (&ways, &targets), live);
+    let off = |(d, way)| out(d).serving(way);
     let earliest = earliest_plan_reset(s, plan.iter().map(|c| (&c.reading, &c.windows)), i.now);
     if live_platform {
-        // On the API key: credits cost less, so a usable credit profile is a
-        // way off, at once, and else `last`. Blocked, with nowhere to go, an
-        // ALERT that stays: no swap is attempted.
-        if let Some(to) = next_by_line(true, near_out.is_some()) {
+        // On the API key: a cheaper credit login, else `last`; blocked, `serve_way`, else ALERT.
+        if let Some(to) = next_by_line(true, (platform_blocked && held) || near_out.is_some()) {
             return verdict(swap(to, Reason::OverflowOut), Some(Tag::Out), None);
         }
         if platform_blocked {
-            return reread(last(verdict(Decision::Alert, Some(Tag::On), None)));
+            let alert = || verdict(Decision::Alert, Some(Tag::On), None);
+            return reread(serve(Unserving::KeyBlocked).map_or_else(alert, off));
         }
         return reread(last(verdict(Decision::Stay, Some(Tag::On), earliest)));
     }
     if i.live_name.is_some_and(blocked) {
         // The live overflow cannot spend and no plan login is room: the next
-        // tier if the wait holds, else `last`, else (#3568) the first to regain.
+        // tier if the wait holds, else `serve_way` (#3568, #3758).
         if gate.far(earliest, i.now)
-            && let Some(to) = next_paid(near_out.is_some())
+            && let Some(to) = next_paid(held)
         {
-            return reread(verdict(
-                swap(to, Reason::OverflowIn),
-                Some(Tag::In),
-                earliest,
-            ));
+            let v = verdict(swap(to, Reason::OverflowIn), Some(Tag::In), earliest);
+            return reread(v);
         }
-        let off = near::way_off_blocked(s, &ways);
-        return reread(off.map_or_else(|| no_move(Decision::Alert, earliest), out));
+        let way = serve(Unserving::CreditCannotSpend);
+        return reread(way.map_or_else(|| no_move(Decision::Alert, earliest), off));
     }
     // A failed live probe: the failed-probe rules, `damp`, #1906 rule 1.
     if i.live.reading == Reading::Failed
