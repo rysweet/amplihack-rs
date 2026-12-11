@@ -8,6 +8,7 @@ use super::super::identify::Skip;
 use super::super::key_check::{self, KeyCheckFn};
 use super::super::ledger::RotateState;
 use super::super::log::Sink;
+use super::super::measure::probe_reading::credit_why::ProbeWhys;
 use super::super::observe::Snap;
 use super::super::revalidate;
 use super::super::settings::Settings;
@@ -100,6 +101,9 @@ pub struct Ctx {
     pub(in crate::commands::profile::rotate) live_series: live::Series,
     /// Issue #2211: this cycle's projected or substituted live figures.
     pub(in crate::commands::profile::rotate) live_outlook: Option<live::Outlook>,
+    /// Issue #3774: the ledger's `switch_reread` marker this cycle's live
+    /// step read the live login again for; the cycle's record clears it.
+    pub(in crate::commands::profile::rotate) switch_read: Option<i64>,
     /// Issue #2909: the next cycle follows a limit record or a recorded
     /// reset, so it reads the live login and takes the other logins' figures
     /// from `stored` where it can (`event_read`). Only the watch loop sets it.
@@ -120,6 +124,9 @@ pub struct Ctx {
     /// cache by default, the host's with [`Ctx::with_rereads`].
     pub(in crate::commands::profile::rotate) sign_in_claude:
         crate::commands::profile::sign_in_end::Claude,
+    /// Issue #3778: why each login's last probe failed, noted by the reads
+    /// and written to the rotate log for a credit login.
+    pub(in crate::commands::profile::rotate) probe_whys: ProbeWhys,
 }
 
 impl Ctx {
@@ -172,12 +179,14 @@ impl Ctx {
             counted_notes: Vec::new(),
             live_series: live::Series::default(),
             live_outlook: None,
+            switch_read: None,
             event: false,
             watch: false,
             stored: super::event_read::Stored::default(),
             now: crate::commands::profile::auto_switch::kit::now,
             call_check: None,
             sign_in_claude: crate::commands::profile::sign_in_end::Claude::CacheOnly,
+            probe_whys: ProbeWhys::default(),
         }
     }
 

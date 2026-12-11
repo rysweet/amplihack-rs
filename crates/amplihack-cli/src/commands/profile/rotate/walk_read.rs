@@ -104,10 +104,9 @@
 //! of D10 (`fresh::gate`, `NoMove::after_rejection`) does not apply: it
 //! turns an ALERT into a stay only when the gate rejected a chosen target
 //! on an unknown reading, and here no target was chosen. The cycle line
-//! names each such login with its label. A credit login left so is not a
-//! target, as a credit login whose read failed is not (#1700), and as one
-//! still being read at the deadline was not before the walk: an early end
-//! can reach the API key with it unread, which a settled walk cannot. When
+//! names each such login with its label. Issue #3778: a credit login left
+//! so stays a target, as a credit login whose read failed does, and the
+//! entry call decides, before the API key is tried. When
 //! the walk ended because the decision was settled (a confirmed candidate,
 //! or a decision that needed no credit login) such a candidate is left out
 //! of the decision, which did not need it. Either way the `wake:` line

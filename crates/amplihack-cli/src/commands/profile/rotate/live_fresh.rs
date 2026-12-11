@@ -75,6 +75,14 @@
 //! none, or when that decision is a stay, the login is kept for the cycle
 //! (`fresh_msg::kept_live`) and the next cycle reads again.
 //!
+//! Issue #3774: the live login is also read again, whatever the reading's
+//! age, when a window at its threshold has a reset that has passed, when a
+//! window at 100% states no reset, or on the first cycle after `profile
+//! switch` or `profile switch --none` (`forced::why`). This covers a full
+//! (`Exhausted`) reading too, which the tests above never reach. After a
+//! failed read the figures of a passed window are no evidence
+//! (`failed_reread::after`).
+//!
 //! The live re-read runs after the measurement and is dated then, but it
 //! never makes the cycle's own target readings stale: the target gate caps
 //! the live reading time at the measurement's start (`fresh::settle`).
@@ -89,7 +97,7 @@
 //! See "Rotate live reading freshness" in docs/reference/profile-command.md.
 
 use super::super::cycle::Ctx;
-use super::super::decide::{Decision, Probed, Reading};
+use super::super::decide::{Probed, Reading};
 use super::super::fresh_msg;
 use super::super::measure;
 use super::super::observe::{Measurement, Snap, decide_with};
@@ -101,6 +109,7 @@ use crate::commands::profile::name::ProfileName;
 mod series;
 pub use series::{Held, Point, Series, Window, week_resets, window};
 use series::{session_resets, stale_at};
+use stored::held_live;
 // Used inside the series and the step; the tests check them on their own.
 #[cfg(test)]
 pub use series::{MAX_POINTS, SAME_WINDOW_SECS, SESSION_WINDOW_SECS, contradicts};
@@ -111,6 +120,8 @@ pub const FROZEN_CYCLES: u32 = 2;
 
 #[path = "live_failed_reread.rs"]
 mod failed_reread;
+#[path = "live_forced.rs"]
+mod forced;
 #[path = "live_outlook.rs"]
 mod outlook;
 #[path = "live_stored.rs"]
@@ -130,7 +141,7 @@ pub(in crate::commands::profile::rotate) fn step(
     snap: &Snap,
     mut m: Measurement,
 ) -> Result<Measurement, ProfileError> {
-    ctx.live_outlook = None;
+    (ctx.live_outlook, ctx.switch_read) = (None, None);
     // Issue #2218: an excluded live login is never read again, whatever its
     // probe reads (`Snap::measured_live`, the `config::excluded_from` rule
     // the snapshot applied). This does not rely on `Probed::excluded()`
@@ -149,6 +160,7 @@ pub(in crate::commands::profile::rotate) fn step(
     let interval = i64::try_from(ctx.settings.interval).unwrap_or(i64::MAX);
     let mut live = probe.clone();
     let mut still_stale = false;
+    let forced = forced::why(ctx, &probe, t)?; // Issue #3774.
     if let Reading::Measured { session, week } = probe.reading {
         let aggregate = probe.windows.week.map_or(week, |w| w.used);
         let unchanged = ctx
@@ -174,7 +186,7 @@ pub(in crate::commands::profile::rotate) fn step(
                 .live_series
                 .last_for(&name)
                 .is_some_and(|last| series::contradicts(&last, session, session_resets(&probe)));
-        if frozen || old || behind || regressed || contradicted {
+        if frozen || old || behind || regressed || contradicted || forced.is_some() {
             match reread_live(ctx, &name, t, interval, &mut m) {
                 Reread::Fresh(p) => {
                     let figures = match p.reading {
@@ -192,30 +204,28 @@ pub(in crate::commands::profile::rotate) fn step(
                 // keeps the cycle's decision. Issue #3489: otherwise high-use
                 // evidence decides as at the threshold. Else the login stays
                 // live this cycle and the next cycle reads again.
+                // Issue #3774: a passed reset's figures are no evidence.
                 Reread::Failed => {
                     ctx.live_series.after_reread((session, week), None);
-                    if probe.windows.model_week_reached(ctx.settings.week_at)
-                        || failed_reread::live_block_counted(ctx, snap, &name, t, &m)?
-                    {
-                        return Ok(m);
-                    }
-                    let stale = (session, week);
-                    if let Some(again) =
-                        failed_reread::on_evidence(ctx, snap, &name, t, stale, &mut m)?
-                    {
-                        return Ok(again);
-                    }
-                    m.fresh_lines.push(fresh_msg::kept_live(&name));
-                    m.decision = Decision::Stay;
-                    m.note = None;
-                    return Ok(m);
+                    let stale = Some((session, week));
+                    return failed_reread::after(ctx, snap, &name, t, stale, forced, m);
                 }
                 // No read could be made (no hook, or `rotate stop`).
                 Reread::Skipped => {
                     ctx.live_series.after_reread((session, week), None);
+                    forced::not_read(ctx);
                     still_stale = true;
                 }
             }
+        }
+    } else if forced.is_some() {
+        // Issue #3774: a full (`Exhausted`) reading, read again only for a
+        // reason `forced::why` gives; a failed read keeps it unless its
+        // reset has passed.
+        match reread_live(ctx, &name, t, interval, &mut m) {
+            Reread::Fresh(p) => live = p,
+            Reread::Failed => return failed_reread::after(ctx, snap, &name, t, None, forced, m),
+            Reread::Skipped => forced::not_read(ctx),
         }
     }
     // Issue #2889: nothing could be read from the usage source this cycle,
@@ -310,34 +320,6 @@ pub(in crate::commands::profile::rotate) fn step(
     );
     again.fresh_lines = std::mem::take(&mut m.fresh_lines);
     Ok(again)
-}
-
-/// Issue #2889: the cached probe `cached` with the held reading `h` in place
-/// of its figures. The source, the login and the window shapes are the
-/// cached probe's. Use the held session and aggregate figures, their resets
-/// and the held reading's time, so history records its real age.
-/// Clear `carried` so `fresh::read_at` can use that time.
-///
-/// A window the cached probe did not read is not invented: a login with no
-/// session window keeps none, so no session limit is claimed for it.
-fn held_live(cached: &Probed, h: &Held) -> Probed {
-    let mut p = cached.clone();
-    let aggregate = Reading::Measured {
-        session: h.session,
-        week: h.week,
-    };
-    if let Some(w) = p.windows.session.as_mut() {
-        w.used = h.session;
-        w.resets_at = h.resets;
-    }
-    if let Some(w) = p.windows.week.as_mut() {
-        w.used = h.week;
-        w.resets_at = h.week_resets;
-    }
-    p.reading = p.with_model_weeks(aggregate);
-    p.observed_at = Some(h.at);
-    p.carried = false;
-    p
 }
 
 /// The outcome of [`reread_live`].

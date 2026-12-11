@@ -32,12 +32,12 @@
 //!   the cycle stops on it before measuring, so none runs (`tests_pin_overflow`).
 //! - A spend-limit reading on the API-key profile blocks it, once per block.
 //!   Issue #3627: a credit login's reading never blocks it and never leaves
-//!   it out. A full session or week window is not a limit on a credit login,
-//!   whose extra usage pays past the plan windows, and the probe's spend
-//!   state is a phrase match over the usage page, which does not show a
-//!   member's individual spend limit. A credit login is blocked only by a
-//!   declined call (`step_block`, `credit_entry`), and a later accepted call
-//!   ends the block (`call_check`).
+//!   it out, and #3778: nor does a failed probe. A full session or week window
+//!   is not a limit on a credit login, whose extra usage pays past the plan
+//!   windows, and the probe's spend state is a phrase match over the usage
+//!   page, which does not show a member's spend limit. A credit login is
+//!   blocked only by a declined call (`step_block`, `credit_entry`), and a
+//!   later accepted call ends the block (`call_check`).
 //! - Issue #1700: the API-key profile is the entry at [`PLATFORM_TIER`],
 //!   after every credit tier, and the API-key block covers it. Off the API
 //!   key, every cycle and ignoring the hold: a plan login that is room, else a
@@ -84,7 +84,7 @@ mod verdict;
 use blocked_room::{active, no_room, unblocked};
 #[cfg(test)]
 pub use capacity::regains;
-pub use capacity::{earliest_plan_reset, gate};
+pub use capacity::{earliest_plan_reset, gate, reset_passed};
 pub use verdict::{Fallback, Hold, OverflowInput, ServeWay, Tag, Unserving, Verdict};
 
 #[cfg(test)]
@@ -172,11 +172,11 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
             || (platform_blocked && Some(n) == platform)
     };
     // The first overflow profile by tier, then given order, that may be
-    // moved to: a candidate, not live, not blocked, its probe did not fail.
-    // Issue #3627: a spend-limit phrase on a credit login is not a limit on
-    // it; the entry call decides. `credit_only` leaves the API-key profile
-    // out. Issue #3728: only a credit login that `credit::takes` the work,
-    // and with `below` only one whose session is below `--session-at`.
+    // moved to: a candidate, not live, not blocked. Issues #3627 and #3778:
+    // no reading of a credit login, a failed probe included, leaves it out;
+    // the entry call decides. Only the API key's failed probe does. `credit_only`
+    // leaves the API key out. Issue #3728: only a credit login that `credit::takes`
+    // the work, and with `below` only one whose session is below `--session-at`.
     let next_where = |credit_only: bool, below: bool| {
         order
             .iter()
@@ -186,8 +186,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
             .filter(|o| allowed(o))
             .find_map(|o| {
                 i.candidates.iter().find(|c| {
-                    let read =
-                        c.reading != Reading::Failed || (c.spend_limit && Some(o) != platform);
+                    let read = c.reading != Reading::Failed || Some(o) != platform;
                     let room = credit::takes(s, c) && (!below || credit::below(s, c));
                     &c.name == o && read && !spent(o, c.spend_limit) && room
                 })

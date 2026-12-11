@@ -523,6 +523,7 @@ fn an_unknown_target_is_not_swapped_to_even_if_selection_proposes_it_again() {
     // A decision rule that, unlike decide, picks a failed target.
     let got = fresh::settle(
         &c,
+        &s,
         m,
         Reread::Allowed,
         Duration::from_secs(120),
@@ -588,6 +589,7 @@ fn a_full_target_is_read_once_and_an_alternative_waits_for_confirmation() {
     let budget = Duration::from_millis(300);
     let got = fresh::settle_timed(
         &c,
+        &s,
         m,
         Reread::Allowed,
         budget,
@@ -640,6 +642,7 @@ fn a_spent_time_limit_makes_the_target_unknown_with_no_read() {
     .unwrap();
     let got = fresh::settle(
         &c,
+        &s,
         m,
         Reread::Allowed,
         Duration::ZERO,
@@ -691,6 +694,7 @@ fn a_rejected_target_is_not_chosen_again_on_its_stale_reading() {
     m.seen.extra.labels.insert(n("spare"), ProbeLabel::Http429);
     let got = fresh::settle(
         &c,
+        &s,
         m,
         Reread::Never,
         Duration::from_secs(120),
@@ -743,6 +747,7 @@ fn an_earlier_unconfirmed_target_without_known_model_weeks_is_not_taken_again() 
     );
     let got = fresh::settle(
         &c,
+        &s,
         m,
         Reread::Never,
         Duration::from_secs(120),

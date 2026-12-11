@@ -255,6 +255,7 @@ fn an_alert_from_the_live_outlook_rereads_a_passed_reset_first() {
         assert_eq!(m.decision, Decision::Alert);
         let m = fresh::settle_timed(
             &ctx,
+            &snap,
             m,
             Reread::Allowed,
             Duration::from_secs(120),
