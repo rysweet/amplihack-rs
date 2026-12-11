@@ -1116,8 +1116,9 @@ a rotator is running, the hook waits up to 7 days for the rotator to write a
 `<root>/.auto-switch.d/rotate/swap.json`, that differs from the one present
 at the stop, was swapped after the stop, and shows the new
 login below 100% on both windows, or, for a marked overflow profile, with no
-spend block on it. Only a swap writes that file; a stay, an
-ALERT and `profile switch` do not. It does not wait at all when no rotator is
+spend block on it. Only a swap writes that file: a rotator swap, or a
+`profile switch` that moved a login (issue #3771). A stay and an ALERT do
+not. It does not wait at all when no rotator is
 running.
 
 **When the session stopped.** The hook reads the stop time from the
@@ -1235,8 +1236,10 @@ the resume, and a wake records nothing:
   value, never a pane id or socket path), `pane-unverified` when a pane was
   named or found but not proved to be this session's own terminal, and
   `screen-unrecognised` when the pane was proved
-  but its screen matched no phrase (`detail=screen-unknown`) or could not
-  be read (`detail=screen-unreadable`). `screen-unrecognised` writes one
+  but its screen matched no phrase (`detail=screen-unknown`), showed the
+  account-change menu (`detail=account-change-menu`, #3771), held its
+  phrases only above a conversation turn (`detail=turn-in-view`, #3771) or
+  could not be read (`detail=screen-unreadable`). `screen-unrecognised` writes one
   further fixed line before the continue message, so the refusal reaches
   the model and not only the log. Otherwise the three differ only in the log
   line. None is recorded, so the event stays armed and the next room event
@@ -1255,7 +1258,7 @@ the terminal of this hook's own Claude Code; `#{pane_tty}` reports the
 pane's terminal device, not its text, so the screen is read separately. That
 reading is a substring match over the visible screen, not a parser: a screen
 that merely mentions a usage limit matches, and a future wording of the menu
-that uses none of the six phrases does not. The situation narrows the keys
+that uses none of the seven phrases does not. The situation narrows the keys
 further: they are sent only after Claude Code ran this hook on a
 `rate_limit` stop, only after the rotator recorded a swap onto a login with
 room, and only once per limit event. A session

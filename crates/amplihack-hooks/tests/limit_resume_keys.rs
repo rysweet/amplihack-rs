@@ -30,9 +30,13 @@
 //! No test talks to a tmux server.
 
 use amplihack_hooks::limit_resume::keys::{
-    Key, Pane, ProcStat, RESUME_KEYS, SCREEN_MARKERS, SCREEN_UNKNOWN, SCREEN_UNREADABLE,
-    ScreenCheck, UNRECOGNISED_REASONS, argv, capture_argv, foreground_now, list_panes_argv,
-    pane_on_tty, pane_tty_argv, parse_stat, recognise, same_tty, send_with,
+    EXIT_MENU_MARKERS, Key, Pane, ProcStat, RESUME_KEYS, SCREEN_EXIT_MENU, SCREEN_MARKERS,
+    SCREEN_TURN, SCREEN_UNKNOWN, SCREEN_UNREADABLE, ScreenCheck, UNRECOGNISED_REASONS, argv,
+    capture_argv, foreground_now, list_panes_argv, pane_on_tty, pane_tty_argv, parse_stat,
+    recognise, same_tty, send_with,
+};
+use amplihack_hooks::limit_resume::keys::{
+    MENU_MARKER, PromptScreen, STOPPED_MARKER, prompt_screen,
 };
 use std::ffi::OsStr;
 use std::path::Path;
@@ -336,7 +340,15 @@ fn every_refusal_reason_is_a_fixed_word_from_the_closed_set() {
             "{reason} must be a fixed word"
         );
     }
-    assert_eq!(UNRECOGNISED_REASONS, [SCREEN_UNREADABLE, SCREEN_UNKNOWN]);
+    assert_eq!(
+        UNRECOGNISED_REASONS,
+        [
+            SCREEN_UNREADABLE,
+            SCREEN_UNKNOWN,
+            SCREEN_EXIT_MENU,
+            SCREEN_TURN
+        ]
+    );
     // Every marker is lowercase, because `recognise` lowercases the capture
     // before it matches; an uppercase marker could never match.
     for m in SCREEN_MARKERS {
@@ -464,4 +476,257 @@ fn a_holder_terminal_that_is_not_a_terminal_never_matches() {
 #[test]
 fn a_tty_with_a_parent_dir_component_never_matches() {
     assert!(found("%7 /dev/../etc/x\n", "/dev/../etc/x").is_none());
+}
+
+// ── #3771: the automatic-continue stop line ─────────────────────────────────
+
+#[test]
+fn the_stop_line_alone_is_a_screen_the_keys_answer() {
+    assert_eq!(recognise(b"send a prompt to continue"), ScreenCheck::Held);
+    assert!(SCREEN_MARKERS.contains(&STOPPED_MARKER));
+}
+
+#[test]
+fn prompt_screen_finds_the_stop_line_in_any_case() {
+    assert_eq!(
+        prompt_screen(
+            b"Automatic continue stopped \xc2\xb7 your login changed or ended \xc2\xb7 Send A Prompt To Continue\n"
+        ),
+        PromptScreen::Stopped
+    );
+    assert_eq!(
+        prompt_screen(b"Usage limit reached\nSEND A PROMPT TO CONTINUE"),
+        PromptScreen::Stopped,
+        "the stop line wins over the limit text above it"
+    );
+}
+
+#[test]
+fn prompt_screen_tells_a_limit_screen_without_the_stop_line() {
+    assert_eq!(
+        prompt_screen(b"Usage limit reached \xc2\xb7 Continuing automatically at 1:50am\n"),
+        PromptScreen::Limit
+    );
+}
+
+#[test]
+fn prompt_screen_tells_the_spend_limit_menu() {
+    // The menu Claude Code holds a session on is not bare limit text: a
+    // person's turn replaces it, so the re-check keeps the wait on it.
+    assert_eq!(
+        prompt_screen(b"What do you want to do?\n"),
+        PromptScreen::Menu
+    );
+    assert_eq!(
+        prompt_screen(
+            b"Claude usage limit reached - resets at 3:00pm\n\nWhat do you want to do?\n\n  1. Buy more usage\n"
+        ),
+        PromptScreen::Menu,
+        "the menu wins over the limit text above it"
+    );
+    assert_eq!(
+        prompt_screen(b"What do you want to do?\nsend a prompt to continue\n"),
+        PromptScreen::Stopped,
+        "the stop line wins over the menu"
+    );
+    assert!(SCREEN_MARKERS.contains(&MENU_MARKER));
+}
+
+#[test]
+fn prompt_screen_tells_other_and_unreadable_screens() {
+    assert_eq!(prompt_screen(b""), PromptScreen::Unreadable);
+    assert_eq!(prompt_screen(b"  \n\t\n"), PromptScreen::Unreadable);
+    assert_eq!(
+        prompt_screen(b"user@host:~$ git status\n"),
+        PromptScreen::Other
+    );
+}
+
+#[test]
+fn prompt_screen_ignores_text_past_the_capture_cap() {
+    let mut capture = vec![b'x'; 64 * 1024];
+    capture.extend_from_slice(b"send a prompt to continue");
+    assert_eq!(prompt_screen(&capture), PromptScreen::Other);
+}
+
+// ── #3771: the account-change menu ──────────────────────────────────────────
+
+#[test]
+fn the_account_change_menu_is_refused_even_under_limit_text() {
+    for screen in [
+        &b"Your login changed.\n> 1. Exit Claude Code\n"[..],
+        b"Usage limit reached\nWhat do you want to do?\n> 1. EXIT CLAUDE CODE\n",
+        b"Exit and stop tasks?\nsend a prompt to continue\n",
+    ] {
+        assert_eq!(
+            recognise(screen),
+            ScreenCheck::Unrecognised(SCREEN_EXIT_MENU),
+            "{}",
+            String::from_utf8_lossy(screen)
+        );
+    }
+    for m in EXIT_MENU_MARKERS {
+        assert_eq!(m, m.to_ascii_lowercase(), "{m} must be lowercase");
+    }
+}
+
+#[test]
+fn prompt_screen_tells_the_account_change_menu() {
+    assert_eq!(
+        prompt_screen(b"Usage limit reached\n> 1. Exit Claude Code\n"),
+        PromptScreen::ExitMenu
+    );
+    assert_eq!(
+        prompt_screen(b"send a prompt to continue\nExit and stop tasks\n"),
+        PromptScreen::ExitMenu,
+        "the menu wins over the stop line"
+    );
+}
+
+// ── The review of PR #3772: markers above a conversation turn ──────────────
+
+/// A person sent `continue` to a pane at the stop line and the line stayed
+/// in view above their turn. It no longer holds the pane: the screen reads
+/// as limit text, and the keys refuse it.
+#[test]
+fn a_stop_line_above_a_person_turn_does_not_hold_the_pane() {
+    for screen in [
+        &b"Usage limit reached\nAutomatic continue stopped \xc2\xb7 send a prompt to continue\n\n> continue\n\n\xe2\x97\x8f Reading the build log\n"[..],
+        b"send a prompt to continue\n> continue\n",
+        b"send a prompt to continue\n\xe2\x9c\xbb Working\xe2\x80\xa6 (esc to interrupt)\n",
+        b"send a prompt to continue\n\xe2\x8f\xba Reading the build log\n",
+        b"What do you want to do?\n  1. Wait\n> continue\n",
+    ] {
+        let text = String::from_utf8_lossy(screen);
+        assert_eq!(prompt_screen(screen), PromptScreen::Limit, "{text}");
+        assert_eq!(
+            recognise(screen),
+            ScreenCheck::Unrecognised(SCREEN_TURN),
+            "{text}"
+        );
+    }
+}
+
+/// The automatic continue draws its own `> continue` before it stops, so
+/// a stop line below that turn still holds. An input line under a rule, a
+/// boxed input line and a menu cursor are not turns.
+#[test]
+fn a_stop_line_below_a_turn_or_above_the_input_line_still_holds() {
+    for screen in [
+        &b"Usage limit reached\n> continue\nAutomatic continue stopped \xc2\xb7 send a prompt to continue\n"[..],
+        b"send a prompt to continue\n\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\n> Try \"fix lint errors\"\n\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\n",
+        b"send a prompt to continue\n\xe2\x95\xad\xe2\x94\x80\xe2\x95\xae\n\xe2\x94\x82 > draft \xe2\x94\x82\n",
+    ] {
+        let text = String::from_utf8_lossy(screen);
+        assert_eq!(prompt_screen(screen), PromptScreen::Stopped, "{text}");
+        assert_eq!(recognise(screen), ScreenCheck::Held, "{text}");
+    }
+    assert_eq!(
+        prompt_screen(b"What do you want to do?\n\xe2\x9d\xaf 1. Wait for the limit to reset\n"),
+        PromptScreen::Menu
+    );
+}
+
+/// The account-change menu's phrases count only as lines of their own.
+/// Conversation text naming them in a sentence is not the menu.
+#[test]
+fn the_account_change_phrases_in_a_sentence_are_not_the_menu() {
+    let prose =
+        b"\xe2\x97\x8f The keys must never choose Exit Claude Code, nor exit and stop tasks.\n";
+    assert_eq!(prompt_screen(prose), PromptScreen::Other);
+    assert_eq!(recognise(prose), ScreenCheck::Unrecognised(SCREEN_UNKNOWN));
+    let mut held = prose.to_vec();
+    held.extend_from_slice(b"send a prompt to continue\n");
+    assert_eq!(prompt_screen(&held), PromptScreen::Stopped);
+    assert_eq!(recognise(&held), ScreenCheck::Held);
+    for option in [
+        &b"\xe2\x9d\xaf 1. Exit Claude Code\n"[..],
+        b"  2) Exit and stop tasks\n",
+        b"\xe2\x94\x82 Exit and stop tasks? \xe2\x94\x82\n",
+    ] {
+        assert_eq!(
+            recognise(option),
+            ScreenCheck::Unrecognised(SCREEN_EXIT_MENU),
+            "{}",
+            String::from_utf8_lossy(option)
+        );
+    }
+}
+
+// ── The review of PR #3772: the limit line drawn as a reply bullet ─────────
+
+/// Claude Code writes the limit message as an assistant message, so it can
+/// be drawn with the reply bullet. A reply line that carries a limit phrase
+/// is the limit, not a turn after it, and holds the pane.
+#[test]
+fn a_limit_line_drawn_as_a_reply_bullet_holds_the_pane() {
+    let input_box =
+        "\n\u{2500}\u{2500}\u{2500}\n> Try \"fix lint errors\"\n\u{2500}\u{2500}\u{2500}\n";
+    for bullet in ["\u{25cf}", "\u{23fa}"] {
+        let limit = format!(
+            "> fix the failing test\n\n{bullet} You've hit your 5-hour limit \u{b7} resets 3pm\n{input_box}"
+        );
+        assert_eq!(recognise(limit.as_bytes()), ScreenCheck::Held, "{limit}");
+        assert_eq!(
+            prompt_screen(limit.as_bytes()),
+            PromptScreen::Limit,
+            "{limit}"
+        );
+
+        let stopped = format!(
+            "> continue\n{bullet} You've hit your 5-hour limit\n{bullet} Automatic continue stopped \u{b7} send a prompt to continue\n{input_box}"
+        );
+        assert_eq!(
+            recognise(stopped.as_bytes()),
+            ScreenCheck::Held,
+            "{stopped}"
+        );
+        assert_eq!(
+            prompt_screen(stopped.as_bytes()),
+            PromptScreen::Stopped,
+            "{stopped}"
+        );
+    }
+}
+
+/// A bulleted limit line still gives way to a person's turn below it, and
+/// a reply line without a limit phrase is still a turn.
+#[test]
+fn a_bulleted_limit_line_above_a_person_turn_does_not_hold_the_pane() {
+    for screen in [
+        "\u{25cf} You've hit your 5-hour limit\n> continue\n",
+        "\u{25cf} send a prompt to continue\n\u{25cf} Reading the build log\n",
+    ] {
+        assert_eq!(
+            recognise(screen.as_bytes()),
+            ScreenCheck::Unrecognised(SCREEN_TURN),
+            "{screen}"
+        );
+        assert_eq!(
+            prompt_screen(screen.as_bytes()),
+            PromptScreen::Limit,
+            "{screen}"
+        );
+    }
+}
+
+/// An account-change menu cursor drawn without an option number is the
+/// menu, not a person's turn, so the log names the menu.
+#[test]
+fn an_unnumbered_account_change_cursor_is_the_menu() {
+    for screen in [
+        "Usage limit reached\n\u{276f} Exit Claude Code\n",
+        "> continue\n> Exit and stop tasks?\n",
+    ] {
+        assert_eq!(
+            recognise(screen.as_bytes()),
+            ScreenCheck::Unrecognised(SCREEN_EXIT_MENU),
+            "{screen}"
+        );
+        assert_eq!(
+            prompt_screen(screen.as_bytes()),
+            PromptScreen::ExitMenu,
+            "{screen}"
+        );
+    }
 }

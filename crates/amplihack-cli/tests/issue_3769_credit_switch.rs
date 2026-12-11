@@ -87,6 +87,10 @@ fn a_credit_login_with_a_session_gets_the_pointer_and_nothing_moves() {
     assert_eq!(default_of(&f).as_deref(), Some("spare\n"));
     assert!(!pin(&f).exists(), "no rotation pin");
     assert_eq!(f.logins(), before, "no login moved");
+    assert!(
+        !f.rotate_dir().join("swap.json").exists(),
+        "a pointer-only switch writes no swap record"
+    );
     let ledger = f.ledger().expect("the switch record");
     assert_eq!(ledger["last_cycle"]["outcome"], "switched");
     assert_log_clean(&f);
@@ -123,6 +127,10 @@ fn a_credit_login_with_no_session_still_moves_and_pins() {
     assert_eq!(ino(&f.home_login()), Some(f.spare_ino), "spare is live");
     assert_eq!(fs::read_to_string(pin(&f)).unwrap(), "spare\n");
     assert_eq!(default_of(&f).as_deref(), Some("spare\n"));
+    assert!(
+        f.rotate_dir().join("swap.json").exists(),
+        "a switch that moves a login writes the swap record"
+    );
 }
 
 #[test]
