@@ -7733,7 +7733,11 @@ does not start another candidate's probe.
 | Selection proposes another target after the confirmation | Stay unless the blocked-login recovery rule permits accepting the alternative on its recent reading. |
 
 A swap taken on a target's reading without a fresh read writes its
-[swap record](#swap-record) from the reading the decision used. The capacity
+[swap record](#swap-record) from the target reading its swap line shows: the
+last good reading with its age, or the figures read earlier with how old they
+are (issue #3702). A swap line that shows finite figures is therefore never
+followed by `swap record not written`. A line that shows the target unknown
+writes no record. The capacity
 file, the no-room marks and the live room still record the target as unread,
 so a waiting step is not woken onto it until a cycle reads it with room.
 
