@@ -131,6 +131,7 @@ pub use model::{note_model_limit, note_model_no_login, note_unattributed_model};
 /// Issue #3537: credit logins, on which a step writes no block.
 #[path = "step_credit.rs"]
 pub(super) mod credit;
+pub use credit::note_window_block;
 
 /// Issue #3537: the blocks the auto-switch readers act on.
 #[path = "step_room.rs"]

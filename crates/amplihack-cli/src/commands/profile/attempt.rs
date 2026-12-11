@@ -366,6 +366,10 @@ pub(crate) struct Limited {
     /// `rotate::step_block::note_limit_block`. `None` only when the output
     /// carried no limit message at all.
     pub(crate) block: Option<(LimitKind, Option<i64>)>,
+    /// Issue #3702: the usage window whose reset a spend-limit message
+    /// states ([`limit_patterns::spend_window`]). A plan login's block then
+    /// names that window; a credit login's stays a spend limit.
+    pub(crate) window: Option<LimitKind>,
     /// Issue #3537: the one model whose limit the message states, such as the
     /// Fable limit. Such a limit writes no block on the login.
     pub(crate) model: Option<LimitModel>,
@@ -454,6 +458,7 @@ impl Output {
             wait: plan::wait_for_message(message, now),
             credit_wait: plan::credit_login_wait(message, model, now),
             block: message.map(|m| (m.kind, m.reset)),
+            window: limit_patterns::spend_window(err, out),
             model,
         })
     }

@@ -413,6 +413,39 @@ pub(crate) fn limit_model(stderr: &[u8], stdout: &[u8]) -> Option<LimitModel> {
         .flatten()
 }
 
+/// Issue #3702: the usage window whose reset a spend-limit message states,
+/// or `None`. Claude Code's spend message on a plan login ends with "your
+/// session limit resets ..." or "your weekly limit resets ...": the plan's
+/// own window is full and no spend is left to continue past it. The kind
+/// stays [`LimitKind::Spend`], which a credit login needs (issue #3627);
+/// `rotate::step_block` uses this to name the window for a plan login. The
+/// same line [`limit_message`] reads is read, and the window must be named
+/// before the reset anchor.
+pub(crate) fn spend_window(stderr: &[u8], stdout: &[u8]) -> Option<LimitKind> {
+    let err = String::from_utf8_lossy(stderr);
+    let out = String::from_utf8_lossy(stdout);
+    let (p, line) = Harness::ALL.iter().find_map(|&h| {
+        let p = h.patterns();
+        positioned(&err, &out, |l| shaped(p, l)).map(|line| (p, line))
+    })?;
+    let lower = line.to_ascii_lowercase();
+    if whole_line_kind(p, line).is_some() || LimitKind::of(line) != LimitKind::Spend {
+        return None;
+    }
+    let reset_at = lower.find(p.anchor?)?;
+    let named = |w: &str| lower[..reset_at].rfind(w);
+    let session = ["session limit", "5-hour limit"]
+        .iter()
+        .filter_map(|w| named(w))
+        .max();
+    match (session, named(WEEKLY_LIMIT)) {
+        (Some(s), Some(w)) if w > s => Some(LimitKind::Weekly),
+        (Some(_), _) => Some(LimitKind::Session),
+        (None, Some(_)) => Some(LimitKind::Weekly),
+        (None, None) => None,
+    }
+}
+
 /// The one line an attempt's output may be judged by: the last stderr line
 /// that `is_it` accepts, else the last non-empty line of the stdout tail when
 /// that line is accepted. Lines are trimmed first.

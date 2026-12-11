@@ -77,6 +77,9 @@ mod tests_issue_3568_cycle;
 mod tests_issue_3627_cycle;
 #[path = "tests_issue_3702_cycle.rs"]
 mod tests_issue_3702_cycle;
+#[path = "tests_issue_3702_wake.rs"]
+#[cfg(target_os = "linux")]
+mod tests_issue_3702_wake;
 #[path = "tests_ledger.rs"]
 mod tests_ledger;
 #[path = "tests_live_readers.rs"]

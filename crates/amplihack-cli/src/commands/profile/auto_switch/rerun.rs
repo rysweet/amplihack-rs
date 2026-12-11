@@ -914,7 +914,9 @@ fn attempts(
                     (Some(Ok(login)), Some(model)) => {
                         sb::note_model_limit(root, login, at, until, model);
                     }
-                    (Some(Ok(login)), None) => sb::note_limit_block(root, login, at, until, kind),
+                    (Some(Ok(login)), None) => {
+                        sb::note_window_block(root, login, at, until, kind, lim.window);
+                    }
                     (Some(Err(began)), Some(model)) => {
                         sb::note_unattributed_model(root, began, at, model);
                     }

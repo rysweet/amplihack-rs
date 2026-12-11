@@ -9997,6 +9997,15 @@ rotator makes while the attempt runs does not change the login the block is
 written for. When the step read no live login, or a name that the profile
 rules reject, the login cannot be told, and no block is written.
 
+Issue #3702: on a plan login, a spend-limit message that states the session
+or weekly window's reset means that window is full and no spend is left to
+go past it. The record's `kind` and the ALERT then name that window
+(`session_limit` or `week_limit`), so the example above writes `"kind":
+"week_limit"` on a plan login, and the block ends once a later reading shows
+the window reset. The `reason` stays `spend_limit`. A spend-limit message
+that states no window's reset, and any spend-limit message on a credit
+login, keeps the kind `spend_limit`.
+
 This is the record described above, so nothing else reads or expires it
 differently. The record is made once per message, before the wait is planned.
 
