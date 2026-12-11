@@ -203,15 +203,39 @@ fn claude_runs_once_for_each_change_of_the_login_file() {
 }
 
 #[test]
-fn a_failed_run_or_bad_output_is_unknown_and_is_not_retried_until_the_file_changes() {
+fn an_answer_with_no_end_time_is_kept_as_unknown_until_the_file_changes() {
     let (f, s) = (fixture(), StandIn::new());
-    s.fail("alpha");
     s.raw("beta", "not json");
     for _ in 0..2 {
-        assert_eq!(end_of(&f, &s, "alpha", Place::Parked), None);
         assert_eq!(end_of(&f, &s, "beta", Place::Parked), None);
     }
-    assert_eq!((s.count("alpha"), s.count("beta")), (1, 1), "no retry");
+    assert_eq!(s.count("beta"), 1, "claude answered: kept, no second run");
+    let cache = fs::read_to_string(cache_path(f.store.root())).unwrap();
+    assert!(
+        cache.contains("\"beta\""),
+        "the unknown answer is kept: {cache}"
+    );
+}
+
+#[test]
+fn a_failed_run_is_not_kept_and_is_read_again_by_the_next_reader() {
+    let (f, s) = (fixture(), StandIn::new());
+    s.answer("alpha", END);
+    s.fail("alpha");
+    assert_eq!(end_of(&f, &s, "alpha", Place::Parked), None);
+    assert_eq!(end_of(&f, &s, "alpha", Place::Parked), None);
+    assert_eq!(s.count("alpha"), 2, "each later reader runs it once more");
+    let cache = fs::read_to_string(cache_path(f.store.root())).unwrap_or_default();
+    assert!(
+        !cache.contains("\"alpha\""),
+        "a failure is not kept: {cache}"
+    );
+    // The parked login's file has not changed; the next reader still reads
+    // the end time once claude answers, and keeps it.
+    fs::remove_file(s.dir.join("exit.alpha")).unwrap();
+    assert_eq!(end_of(&f, &s, "alpha", Place::Parked), Some(epoch(END)));
+    assert_eq!(end_of(&f, &s, "alpha", Place::Parked), Some(epoch(END)));
+    assert_eq!(s.count("alpha"), 3, "the answer is kept once read");
 }
 
 #[test]
@@ -371,12 +395,14 @@ fn profile_usage_with_the_flag_reads_each_miss_once_and_keeps_it() {
         (1, 1, 1)
     );
     assert_eq!(s.count("gamma"), 0, "the live row is read in ~/.claude");
-    // A second run, and the views that read only the cache, find it kept.
+    // A second run, and the views that read only the cache, find each
+    // answer kept. The failed run was not kept, so the flag runs it again.
     let mut again = plain_rows();
     read_sign_in_ends(&f.store, Some(&f.home), &mut again, 2, &s.claude());
     assert_eq!(
         (s.count("alpha"), s.count("beta"), s.count("live")),
-        (1, 1, 1)
+        (1, 2, 1),
+        "only the failed run is tried again"
     );
     let mut cached = plain_rows();
     read_sign_in_ends(&f.store, Some(&f.home), &mut cached, 2, &Claude::CacheOnly);

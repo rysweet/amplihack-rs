@@ -3009,14 +3009,20 @@ measures.
 
 The result is kept in `<root>/.auto-switch.d/rotate/sign-in-end.json`,
 against the login file's path, device, inode, size and modification time.
-`claude` runs again for a login only when that file changes. An `unknown`
-result is kept as well, so a failure is not tried again until the file
-changes. A run that fails or gives no `loginExpiresAt`, a `claude` that
+`claude` runs again for a login only when that file changes. An answer
+with no `loginExpiresAt`, or output that is not JSON, is kept as `unknown`
+until the file changes. A run that gave no answer is not kept: a timeout, a
+non-zero exit, a `claude` that cannot be found and a command that cannot be
+built are each tried again on the next cycle, and by the next
+`profile usage --sign-in-ends`. A parked login's file does not change while
+it is parked, so a kept failure would leave its end time unknown, and the
+margin unapplied, until it is next moved live or signed in again. A failure
+therefore costs at most one run for each cycle. A run that fails or gives no `loginExpiresAt`, a `claude` that
 cannot be found, and a command that cannot be built each print one line on
 stderr with the profile and the cause, and never the output:
 `sign-in end time of profile <name> unknown: <cause>`. A login with no
 login file is `unknown`, and nothing runs for it.
-There is no timer, poll or retry. The file is private and written
+There is no timer or poll, and no retry within a cycle. The file is private and written
 atomically; it contains times and file metadata, never a token. A damaged file
 is read as empty, which costs one more run for each login.
 

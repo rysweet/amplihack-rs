@@ -17,9 +17,15 @@
 //! The result is kept in `<root>/.auto-switch.d/rotate/sign-in-end.json`
 //! against a marker of the login file (path, device, inode, size and
 //! modification time), so `claude` runs at most once for each change of
-//! that file. A result that could not be read is kept as well, so a failure
-//! is not tried again until the file changes. There is no timer and no
-//! retry. The file contains times and file metadata only, never a token.
+//! that file. An answer with no `loginExpiresAt` is kept as unknown, since
+//! `claude` gave it. A run that gave no answer (a timeout, a failed exit, a
+//! `claude` that could not be found or a command that could not be built)
+//! is not kept, so the next cycle, or the next `profile usage
+//! --sign-in-ends`, runs it once more: a parked login's file does not
+//! change, and keeping the failure would leave its end time unknown until it
+//! is next moved live or signed in again. There is no timer; a failure costs
+//! at most one run for each cycle. The file contains times and file
+//! metadata only, never a token.
 
 use super::name::ProfileName;
 use super::run;
@@ -328,23 +334,27 @@ fn read_with(
         Place::Parked => run::build_profile_command(&binary, store, name, &args),
         Place::Live => run::build_default_dir_command(&binary, store, name, &args),
     };
+    // Not kept: no answer came, so the next cycle builds it again.
     let Ok(mut cmd) = cmd else {
         unknown(name, "the claude auth status command could not be built");
-        return (Some(marker), None);
+        return (None, None);
     };
     for var in super::usage_cmd::ENV_CREDENTIAL_VARS {
         cmd.env_remove(var);
     }
-    let out = super::usage_cmd::run_for_output(cmd, home, timeout);
-    let end = out.as_deref().and_then(parse_end);
-    // The cause only, never the output: it is kept as unknown until the
-    // login file changes, and this line shows why.
+    // The cause only, never the output.
+    let Some(out) = super::usage_cmd::run_for_output(cmd, home, timeout) else {
+        // Not kept: a timeout or a failed exit gave no answer, and a parked
+        // login's file does not change, so keeping it would leave the end
+        // time unknown until the login is moved live or signed in again.
+        // The next cycle runs it once more.
+        unknown(name, "claude auth status failed or timed out");
+        return (None, None);
+    };
+    let end = parse_end(&out);
+    // Kept as unknown until the login file changes: `claude` answered.
     if end.is_none() {
-        let cause = match out {
-            None => "claude auth status failed or timed out",
-            Some(_) => "claude auth status gave no loginExpiresAt",
-        };
-        unknown(name, cause);
+        unknown(name, "claude auth status gave no loginExpiresAt");
     }
     (Some(marker), end)
 }

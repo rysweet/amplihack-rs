@@ -1267,7 +1267,11 @@ fn sign_in_end_text(end: Option<i64>) -> String {
     #[cfg(unix)]
     return super::sign_in_end::utc(end);
     #[cfg(not(unix))]
-    return end.map_or_else(|| "unknown".to_string(), |_| "unknown".to_string());
+    {
+        // No end time is read off Unix, so every row is unknown.
+        let _ = end;
+        return "unknown".to_string();
+    }
 }
 
 /// Issue #3750: the `sign-in ends:` section after the rows of the text
