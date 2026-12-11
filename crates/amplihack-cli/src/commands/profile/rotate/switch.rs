@@ -6,14 +6,17 @@
 //! writes the swap record (issue #3771), so the limit-resume hook wakes
 //! sessions stopped before it. A refused switch is an error and
 //! changes nothing: not the default, not the pin, not the ledger and not
-//! the live login (issue #3732). `release` removes the pin and the
-//! default together, under the same lock, for `profile switch --none`. Prints nothing,
+//! the live login (issue #3732). A credit login with a running session
+//! (issue #3769) moves nothing and writes no pin: only `.default` and the
+//! switch record, so launches through the pointer use its folder directly.
+//! `release` removes the pin and the default together, under the same lock,
+//! for `profile switch --none`. Prints nothing,
 //! never looks for `claude` and never starts the rotator; see "Rotate
 //! switch" in docs/reference/profile-command.md.
 
 use super::alert::clear_alert;
 use super::cycle::{Ctx, prototype_guard};
-use super::identify::{LiveId, Skip};
+use super::identify::LiveId;
 use super::ledger::{LastCycle, RotateState, SWITCHED, active_blocks};
 use super::log::msg;
 use super::observe::{Snap, live_alert_for};
@@ -21,11 +24,12 @@ use super::pin;
 use super::platform_block;
 use super::prelude::{Prelude, locked_prelude};
 use super::settings;
-use super::swap::{self, LOGIN_NOT_MOVABLE, NO_STORED_LOGIN_HINT, Source};
+use super::swap::{self, Source};
 use super::swap_record;
+use super::switch_credit::{auto_switch_held, credit_session};
 use super::{Released, TuneFlags};
 use crate::commands::profile::ProfileError;
-use crate::commands::profile::auto_switch::kit::{CREDS, State, exists, now};
+use crate::commands::profile::auto_switch::kit::{State, now};
 use crate::commands::profile::kind::{self, Kind};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::pointer;
@@ -33,10 +37,20 @@ use crate::commands::profile::shared_dirs;
 use crate::commands::profile::store::ProfileStore;
 use std::path::Path;
 
+#[path = "switch_refusal.rs"]
+mod refusal;
+pub(super) use refusal::{not_a_candidate, skip_refusal};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Switched {
-    Moved { from: ProfileName, to: ProfileName },
+    Moved {
+        from: ProfileName,
+        to: ProfileName,
+    },
     AlreadyLive(ProfileName),
+    /// Issue #3769: a credit login with a running session. Nothing moved and
+    /// no pin was written; only the default pointer and the switch record.
+    PointedOnly(ProfileName),
 }
 
 /// The login moved, but a write after the swap failed; `what` names it.
@@ -139,6 +153,18 @@ pub(super) fn switch_in(
             out.emit(now(), &msg::switched_already_live(name));
             Switched::AlreadyLive(name.clone())
         }
+        Some(_) if credit_session(&first, name) => {
+            // Issue #3769: moving this login would log its session out, but
+            // launches through the pointer use its folder directly. Only
+            // the running-session refusal is lifted: the snapshot records
+            // one skip per profile, session first, so auto-switch's hold on
+            // this login is asked for here and still refuses.
+            if let Some(reason) = auto_switch_held(store, &first, name)? {
+                return Err(ProfileError::RotateRefused(reason));
+            }
+            out.emit(now(), &msg::switched_pointer_only(name));
+            Switched::PointedOnly(name.clone())
+        }
         Some(source) => {
             if let Some(reason) = not_a_candidate(store, &first, name) {
                 return Err(ProfileError::RotateRefused(reason));
@@ -181,7 +207,10 @@ pub(super) fn switch_in(
             Err(err)
         }
     };
-    if let Err(err) = pin::write(&ctx.rs, name) {
+    // Issue #3769: a pointer-only switch sets no pin. An earlier pin stays,
+    // and `switch_live` prints it, so the hold is never kept silently.
+    let pinned = !matches!(switched, Switched::PointedOnly(_));
+    if pinned && let Err(err) = pin::write(&ctx.rs, name) {
         return after("rotation hold", err);
     }
     if let Err(err) = pointer::write(store.root(), name) {
@@ -217,83 +246,6 @@ pub(super) fn switch_in(
         shared_dirs::ensure_for(store, from);
     }
     Ok(Ok(switched))
-}
-
-/// Why the rotator would not swap to `name`, if it would not: the reason
-/// `identify::candidates` recorded for it in the prelude's snapshot, taken
-/// under the lock just before the swap. "Whatever the rotator refuses, the
-/// switch refuses as well" (issue #1691): every skip reason refuses, the
-/// `excluded` and `parked` ones included, so a switch never moves a login
-/// that a running session, an auto-switch lease or a hosted login depends
-/// on. When `/proc` cannot be scanned every profile counts as having a
-/// running session, as it does for the rotator. The swap repeats the file
-/// checks behind `no login` and `no account`.
-pub(super) fn not_a_candidate(
-    store: &ProfileStore,
-    snap: &Snap,
-    name: &ProfileName,
-) -> Option<String> {
-    let skip = snap
-        .skips
-        .iter()
-        .find_map(|(n, s)| (n == name).then_some(*s))?;
-    let why = skip.as_str();
-    let detail = match skip {
-        // Checked by the caller; a live target moves nothing.
-        Skip::Live => return None,
-        Skip::Refused => "its directory is a symlink, not owned by you, \
-                          or open to group or other users"
-            .to_string(),
-        Skip::NoLogin if !exists(&store.root().join(name.as_str()).join(CREDS)) => {
-            return Some(format!(
-                "profile {name} {NO_STORED_LOGIN_HINT} {name}` first"
-            ));
-        }
-        Skip::NoLogin => LOGIN_NOT_MOVABLE.to_string(),
-        Skip::NotOAuth => "its login file holds no subscription login".to_string(),
-        Skip::SessionRunning if !snap.sees_sessions => {
-            "running sessions cannot be seen here, so its login may be in use".to_string()
-        }
-        Skip::SessionRunning => {
-            "a running process has CLAUDE_CONFIG_DIR set to it; end that session first".to_string()
-        }
-        Skip::Excluded => format!(
-            "it is in the auto-switch exclude list; remove it with \
-             `amplihack profile auto-switch exclude --remove {name}`, or from \
-             the shared exclude file when it is listed there, first"
-        ),
-        Skip::Leased => "auto-switch has lent its login to another profile's session".to_string(),
-        Skip::Hosting => "its directory holds another account's login for auto-switch".to_string(),
-        Skip::Parked => "auto-switch has parked its own login".to_string(),
-        Skip::NoAccount => snap
-            .candidate_refusals
-            .iter()
-            .find(|(n, _)| n == name)
-            .map_or_else(
-                || "its trusted login identity is unavailable".to_string(),
-                |(_, cause)| format!("its trusted login identity is unavailable: {cause}"),
-            ),
-        Skip::SignInEnd => snap.sign_in_ends.get(name.as_str()).map_or_else(
-            || "its sign-in ends within --sign-in-end-margin".to_string(),
-            |e| {
-                format!(
-                    "its sign-in ends at {}, within --sign-in-end-margin; sign in to it again",
-                    crate::commands::profile::sign_in_end::utc(Some(*e))
-                )
-            },
-        ),
-        Skip::NeedsSignIn => snap
-            .candidate_refusals
-            .iter()
-            .find(|(n, _)| n == name)
-            .map_or_else(
-                || "its login cannot be renewed; sign in to it again".to_string(),
-                |(_, cause)| format!("its login cannot be renewed ({cause}); sign in to it again"),
-            ),
-    };
-    Some(format!(
-        "profile {name} is not a rotate candidate ({why}): {detail}"
-    ))
 }
 
 /// Why `name` may not be pinned for its spend, if it may not: it is an
