@@ -940,6 +940,7 @@ fn write_swap(root: &Path, seq: u64, at: i64, mode: u32) {
         },
         overflow: None,
         no_room_models: Vec::new(),
+        rotator_plan_move: false,
     };
     write_private_atomic(
         &dir,

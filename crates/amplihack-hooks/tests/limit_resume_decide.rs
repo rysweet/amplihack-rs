@@ -524,6 +524,7 @@ fn record_at(seq: u64, after: i64, session: u8, week: u8) -> SwapRecord {
         },
         overflow: None,
         no_room_models: Vec::new(),
+        rotator_plan_move: false,
     }
 }
 

@@ -12397,7 +12397,7 @@ fails to parse is left unchanged and reported as `RotateInconsistent`.
 | `rotate.log.1` | The previous log, after rotation. |
 | `rotate.err` | The background process's own stdout and stderr, and one line from each launch that [started](#rotate-autostart) a rotator or failed to. Not rotated. |
 | `autostart` | The [autostart](#rotate-autostart) setting: `on` or `off` and a newline. Missing means on. |
-| `swap.json` | The [swap record](#swap-record): `seq`, `live_login`, `from_login`, `swapped_at`, `reading` (`session`, `week`, `measured_at`), for a marked overflow profile, `overflow` (`tier`, `spend_block`), and, when the new login has no room for a model, `no_room_models`. Written atomically, mode `0600`, under the rotate lock, only after a successful swap in a rotate cycle or a `profile switch` that moved a login. Read by the [limit-resume hook](#rotate-session-resume). Not part of the ledger; deleting it is safe, and the next swap writes `seq` 1. |
+| `swap.json` | The [swap record](#swap-record): `seq`, `live_login`, `from_login`, `swapped_at`, `reading` (`session`, `week`, `measured_at`), for a marked overflow profile, `overflow` (`tier`, `spend_block`), when the new login has no room for a model, `no_room_models`, and, when the rotator's own cycle moved between two plan logins, `rotator_plan_move` (`true`; left out otherwise, and read by the [login-move resume](#login-move-resume) hook). Written atomically, mode `0600`, under the rotate lock, only after a successful swap in a rotate cycle or a `profile switch` that moved a login. Read by the [limit-resume hook](#rotate-session-resume). Not part of the ledger; deleting it is safe, and the next swap writes `seq` 1. |
 | `pin` | The [rotation pin](#rotate-pin): one profile name and a newline. Written by `profile switch <name>`, removed by `profile switch --none`. Not part of the ledger. |
 | `sessions-archive.last` | When the [daily session archive](#rotate-daily-session-archive) last started: epoch seconds and a newline. Written atomically before each run; removed when a run stops early after archiving something, so the next pass carries on. |
 | `owner` | The [owner marker](#rotate-owner): `unit=`, `pid=` and `since=` lines. Written by a supervised `rotate watch`, removed only by `rotate owner clear`. Not part of the ledger. |
@@ -14107,11 +14107,20 @@ A move qualifies only when all of these hold, read together:
 
 - the swap record names a move to another login (`from_login` is not
   `live_login`);
-- the ledger's last cycle is a rotator `swapped` cycle that left the
-  record's `live_login` live, so a `profile switch` (`switched`) never
-  qualifies;
-- neither the record nor the cycle has overflow, and the live login is not
-  an API-key profile;
+- the record carries `rotator_plan_move`, which only the rotator's own
+  cycle writes, and only for a move between plan logins: a `profile
+  switch`, a move onto or off an overflow login and a move involving an
+  API-key login leave it out, so none of them qualifies;
+- the record has no overflow, and the ledger still shows the record's
+  `live_login` live, not on an overflow profile and not as an API-key
+  login.
+
+  The ledger's last cycle is not asked whether it was a `swapped` cycle.
+  The rotator rewrites the last cycle every interval (600 seconds by
+  default), and a quiet cycle after the move records `stayed`, so a
+  move answered by a deferred or long turn would otherwise stop
+  qualifying. Which login is live is the only thing read from the
+  ledger;
 - the move was made at or after the session's last prompt (or, without a
   prompt marker, after the hook started), or at or after a move an earlier
   hook deferred for the session; after the session's last resume; and not
@@ -14194,6 +14203,12 @@ records the move under `resume/deferred/` for the session, and logs
 `not-resumed` with `move-deferred`. The next prompt is the first one the
 move can refuse; the hook that starts when that turn ends takes the record,
 so the move counts as inside its turn and a refusal on screen is answered.
+This holds however many rotator cycles have run since the move, because
+the swap record, not the last cycle, says the rotator made it. When the
+hook that takes the record finds on its first read that the move no
+longer qualifies (another login is live, or a newer swap record replaced
+it), it logs `not-resumed` with `deferral-dropped` and then waits as for
+any turn, so a deferral never ends without a line.
 A move is deferred once: when the hook that took it finds none of the
 move screens either, it logs `screen-unrecognised` with `screen-unknown`
 and the move is not offered again. An untaken record is pruned with the

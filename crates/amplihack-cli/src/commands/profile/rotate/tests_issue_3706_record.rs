@@ -483,6 +483,7 @@ fn the_swap_record_lists_only_the_models_the_new_login_has_no_room_for() {
         (None, None),
         None,
         models,
+        false,
     );
     let raw = fs::read(r.rs.dir.join(SWAP_FILE)).unwrap();
     assert!(raw.len() < 4096);

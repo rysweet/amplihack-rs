@@ -85,12 +85,10 @@ pub fn plan_starts(
     from: &ProfileName,
     to: &ProfileName,
 ) -> Option<Vec<String>> {
-    let marked = |n: &ProfileName| {
-        s.overflow.iter().any(|e| &e.name == n) || s.ignored.contains(n) || s.unmarked.contains(n)
-    };
-    if s.platform_live() || marked(from) || marked(to) {
+    if !plan_move(s, from, to) {
         return None;
     }
+    let marked = |n: &ProfileName| marked(s, n);
     let state = State::new(store.root()).ok();
     let names = store.list().unwrap_or_default();
     let keys = names
@@ -101,6 +99,20 @@ pub fn plan_starts(
         .filter_map(|r| half(&r.account, r.org.as_deref()?))
         .collect();
     Some(keys)
+}
+
+/// Whether `n` is marked for overflow, ignored or an unmarked API-key
+/// profile in `s`: not a plan login.
+fn marked(s: &Snap, n: &ProfileName) -> bool {
+    s.overflow.iter().any(|e| &e.name == n) || s.ignored.contains(n) || s.unmarked.contains(n)
+}
+
+/// Whether a move from `from` to `to`, seen in `s`, runs between plan
+/// logins: the live login is not an API key and neither side is marked.
+/// The one test for [`plan_starts`] and for the swap record's
+/// `rotator_plan_move`, which the `move-resume` hook reads.
+pub fn plan_move(s: &Snap, from: &ProfileName, to: &ProfileName) -> bool {
+    !s.platform_live() && !marked(s, from) && !marked(s, to)
 }
 
 /// Adds to `v` (a parsed `.claude.json`) the approval for a move from

@@ -42,7 +42,11 @@
   refusal path the hook removes only the first wait, at `nothing was
   sent`, unless Claude Code honours the held pair and shows no menu, which
   has not been shown. A move made while the session is idle is deferred to
-  the hook of the next turn.
+  the hook of the next turn. The hook knows a rotator move between plan
+  logins from the swap record's `rotator_plan_move`, which the rotator's
+  cycle writes with the move, so later quiet cycles do not hide it; a
+  deferral that no longer qualifies (another login is live) is logged as
+  `not-resumed` with `deferral-dropped`.
 - Not observed: that Claude Code raises `Stop` for a turn it refuses with
   `nothing was sent`, and which menu option it selects by default.
 - Cost: every session with auto-switch on now keeps one waiting hook

@@ -14,7 +14,10 @@
 //! The hook acts only on the rotator's own move between plan logins
 //! ([`qualifies`]), never on a hand `profile switch`, an overflow or
 //! API-key move, or a move from before the session's last prompt that no
-//! earlier hook saw.
+//! earlier hook saw. Who made the move, and between which logins, is read
+//! from the swap record's `rotator_plan_move`, which the rotator writes
+//! with the move, so a move stays qualified while later quiet cycles
+//! overwrite the ledger's last cycle.
 //!
 //! Order: auto-switch on, a `Stop` payload with a usable session id, no
 //! `stop_hook_active`, a rotator that runs. It takes any move an earlier
@@ -60,7 +63,12 @@
 //! logged `not-resumed` with [`MOVE_DEFERRED`]. The session's next hook, which starts when the turn
 //! after that prompt ends, takes the deferral and counts the move as inside
 //! its turn, so a move made while the session was idle is answered when
-//! the next prompt is refused. A move is deferred once: when the hook that
+//! the next prompt is refused, however many rotator cycles have run since:
+//! the record, not the ledger's last cycle, says the rotator made the move.
+//! A hook that takes a deferral and finds on its first read that the move
+//! no longer qualifies (its login is no longer live, or a newer record
+//! replaced it) logs `not-resumed` with [`DEFERRAL_DROPPED`] and waits as
+//! for any turn. A move is deferred once: when the hook that
 //! took it also finds none of the move screens, it logs
 //! `screen-unrecognised` with `screen-unknown` and the move is not offered
 //! again. Any other screen gets no keys and `screen-unrecognised` with a
@@ -86,15 +94,16 @@ use std::cell::Cell;
 use std::io::{Read, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-/// The ledger outcome of a rotator cycle's swap. A hand `profile switch`
-/// records `switched`, which never qualifies.
-const ROTATOR_SWAP: &str = "swapped";
-
 /// `detail` for keys sent to the account-change menu.
 pub const MENU_ANSWERED: &str = "menu-answered";
 /// `detail` of `not-resumed` for a qualifying move whose capture showed none
 /// of the move screens: the move is deferred to the session's next hook.
 pub const MOVE_DEFERRED: &str = "move-deferred";
+/// `detail` of `not-resumed` for a hook that took a deferred move and
+/// found, on its first read, no record that still qualifies: the login the
+/// move made live is no longer live, or the record was replaced. The hook
+/// then waits as for any turn; this line is what says the deferral ended.
+pub const DEFERRAL_DROPPED: &str = "deferral-dropped";
 /// `detail` of `moved-on` for a waiting hook that a newer move-resume hook
 /// for the same session replaced: at most one hook per session waits.
 pub const SUPERSEDED: &str = "superseded";
@@ -117,10 +126,20 @@ pub const INOTIFY_RESERVE: u64 = 32;
 
 /// Whether `r`, with the ledger's last cycle `cycle` read at the same
 /// moment, is the rotator's own move between plan logins inside this
-/// session's turn: a real move, a `swapped` cycle that left `r`'s login
-/// live, no overflow and no API-key login on either side, made at or after
-/// `since` (the session's last prompt, the hook's start, or a deferred
-/// move's time), after the session's last resume, and not in the future.
+/// session's turn: a real move the rotator's cycle recorded as between
+/// plan logins (`rotator_plan_move`, never written by a hand
+/// `profile switch` or for an overflow or API-key login on either side),
+/// whose login the ledger still shows live, not on overflow and not as an
+/// API-key login, made
+/// at or after `since` (the session's last prompt, the hook's start, or a
+/// deferred move's time), after the session's last resume, and not in the
+/// future.
+///
+/// The record decides who moved and between which logins, not the last
+/// cycle's outcome: the rotator rewrites the last cycle every interval, so
+/// a quiet cycle after the move (`stayed`) would otherwise hide a move
+/// that a deferred or long turn has yet to answer. The cycle is read only
+/// for which login is live now, which a quiet cycle leaves as it was.
 pub fn qualifies(
     r: &SwapRecord,
     cycle: Option<&CycleStatus>,
@@ -131,11 +150,11 @@ pub fn qualifies(
     let Some(c) = cycle else {
         return false;
     };
-    r.from_login != r.live_login
-        && c.outcome.as_deref() == Some(ROTATOR_SWAP)
-        && c.live.as_deref() == Some(r.live_login.as_str())
+    r.rotator_plan_move
+        && r.from_login != r.live_login
         && r.overflow.is_none()
-        && c.overflow.is_none()
+        && c.live.as_deref() == Some(r.live_login.as_str())
+        && !c.on_overflow()
         && !c.platform_live
         && r.swapped_at >= since
         && last_resume.is_none_or(|t| r.swapped_at > t)
@@ -333,6 +352,8 @@ pub fn run_with<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogF
 
     // Read once after arming, so a move written before the watch is seen.
     let mut woke = Event::Swap;
+    // A deferral taken above is answered on that first read or not at all.
+    let mut pending_deferral = deferred.is_some();
     let (now, rec) = loop {
         let now = deps.now();
         match woke {
@@ -342,6 +363,17 @@ pub fn run_with<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogF
                     if qualifies(&r, cycle.as_ref(), since, last_resume, now) {
                         break (now, r);
                     }
+                }
+                if std::mem::take(&mut pending_deferral) {
+                    line(
+                        deps,
+                        now,
+                        Outcome::NotResumed,
+                        None,
+                        None,
+                        None,
+                        Some(DEFERRAL_DROPPED),
+                    );
                 }
             }
             Event::Prompted => match deps.guard().prompted_at(&session) {

@@ -11,7 +11,10 @@
 //! - an unproven screen: zero keys and `screen-unrecognised` with a detail.
 //! - `nothing was sent` with a qualifying move: `resumed-keys` once.
 //! - a move made while the session was idle: deferred, then answered by the
-//!   next hook when that turn was refused.
+//!   next hook when that turn was refused, after the rotator has recorded
+//!   a later quiet cycle; a deferral that no longer qualifies is logged.
+//! - a refused turn that ends after later quiet cycles: still answered, as
+//!   the swap record, not the last cycle, says the rotator made the move.
 //! - the path writes no limit accounting and never exits 2.
 //! - two `Stop`s with no prompt between them: the newer hook supersedes the
 //!   older, so one hook per session waits.
@@ -25,8 +28,8 @@ use amplihack_hooks::limit_resume::keys::{
 };
 use amplihack_hooks::limit_resume::log::{LogEntry, LogWriteFailure};
 use amplihack_hooks::limit_resume::move_resume::{
-    INOTIFY_LOW, INOTIFY_RESERVE, INOTIFY_UNKNOWN, MENU_ANSWERED, MOVE_DEFERRED, SUPERSEDED,
-    qualifies, run_with_io,
+    DEFERRAL_DROPPED, INOTIFY_LOW, INOTIFY_RESERVE, INOTIFY_UNKNOWN, MENU_ANSWERED, MOVE_DEFERRED,
+    SUPERSEDED, qualifies, run_with_io,
 };
 use amplihack_hooks::limit_resume::move_screen::{
     CONFIRM_UNPROVEN, MoveScreen, SELECTION_UNPROVEN, classify,
@@ -193,7 +196,10 @@ impl Fake {
                 prompted: Some(START - 300),
                 ..MemGuard::default()
             },
-            cycle: Some(cycle("swapped", "work")),
+            // A quiet cycle after the move: the rotator rewrites the last
+            // cycle every interval, so by the time a hook reads it the
+            // cycle that made the move is usually gone.
+            cycle: Some(cycle("stayed", "work")),
             swap: record,
             swaps: VecDeque::new(),
             events: VecDeque::new(),
@@ -321,7 +327,8 @@ fn cycle(outcome: &str, live: &str) -> CycleStatus {
     }
 }
 
-/// A rotator move from `spare` to `work`, made `ago` seconds before START.
+/// A rotator move from `spare` to `work`, between plan logins, made `ago`
+/// seconds before START.
 fn moved(seq: u64, ago: i64) -> SwapRecord {
     SwapRecord {
         from_org: None,
@@ -338,6 +345,7 @@ fn moved(seq: u64, ago: i64) -> SwapRecord {
         },
         overflow: None,
         no_room_models: Vec::new(),
+        rotator_plan_move: true,
     }
 }
 
@@ -464,8 +472,20 @@ fn the_confirm_screen_gets_no_keys() {
 #[test]
 fn a_hand_switch_or_an_overflow_move_gets_no_keys() {
     let menu = menu(1);
-    let mut switched = Fake::new(Some(moved(4, 120))).screens(&[&menu]);
+    // A `profile switch` writes a record without `rotator_plan_move`, and
+    // so does a rotator move from an overflow or API-key login.
+    let mut switched = Fake::new(Some(SwapRecord {
+        rotator_plan_move: false,
+        ..moved(4, 120)
+    }))
+    .screens(&[&menu]);
     switched.cycle = Some(cycle("switched", "work"));
+    let mut off_overflow = Fake::new(Some(SwapRecord {
+        rotator_plan_move: false,
+        ..moved(4, 120)
+    }))
+    .screens(&[&menu]);
+    off_overflow.cycle.as_mut().unwrap().overflow = Some("out".into());
     let mut overflow_record = Fake::new(Some(SwapRecord {
         overflow: Some(OverflowTarget {
             tier: 1,
@@ -474,12 +494,14 @@ fn a_hand_switch_or_an_overflow_move_gets_no_keys() {
         ..moved(4, 120)
     }))
     .screens(&[&menu]);
+    // The ledger now shows the record's login on overflow.
     let mut overflow_cycle = Fake::new(Some(moved(4, 120))).screens(&[&menu]);
-    overflow_cycle.cycle.as_mut().unwrap().overflow = Some("in".into());
+    overflow_cycle.cycle.as_mut().unwrap().overflow = Some("on".into());
     let mut platform = Fake::new(Some(moved(4, 120))).screens(&[&menu]);
     platform.cycle.as_mut().unwrap().platform_live = true;
     for d in [
         &mut switched,
+        &mut off_overflow,
         &mut overflow_record,
         &mut overflow_cycle,
         &mut platform,
@@ -492,6 +514,20 @@ fn a_hand_switch_or_an_overflow_move_gets_no_keys() {
             "the pane is not read for a move that does not qualify"
         );
         assert_eq!(d.outcomes(), vec![Outcome::NoCapacityTimeout]);
+    }
+}
+
+/// The refused turn ends after the rotator has recorded later, quiet
+/// cycles: the move is still the rotator's, so it is answered.
+#[test]
+fn a_move_is_answered_after_later_quiet_cycles() {
+    for later in ["stayed", "stayed-unread", "held", "alerted"] {
+        let mut d = Fake::new(Some(moved(4, 1300))).screens(&[NOTHING_SENT]);
+        d.guard.prompted = Some(START - 1400);
+        d.cycle = Some(cycle(later, "work"));
+        run(&mut d);
+        assert_eq!(d.keys, RESUME_KEYS.to_vec(), "after a {later} cycle");
+        assert_eq!(d.outcomes(), vec![Outcome::ResumedKeys]);
     }
 }
 
@@ -556,6 +592,7 @@ fn a_screen_with_no_move_screen_gets_zero_keys_and_defers_the_move() {
 #[test]
 fn a_move_made_while_idle_is_answered_after_the_next_prompt() {
     let mut idle = Fake::new(None).screens(&[IDLE]).events(&[Event::Swap]);
+    idle.cycle = Some(cycle("swapped", "work"));
     idle.swaps.push_back(SwapRecord {
         swapped_at: START + 30,
         ..moved(5, 0)
@@ -568,10 +605,13 @@ fn a_move_made_while_idle_is_answered_after_the_next_prompt() {
     );
     let record = idle.swap.clone();
 
-    // The next prompt at START + 600 is refused and its turn ends.
+    // The next prompt at START + 600 is refused and its turn ends at
+    // START + 700, past the rotator's 600-second interval: the ledger's last
+    // cycle is now a quiet one (`Fake::new` reads `stayed`).
     let next = |guard: MemGuard| {
         let mut d = Fake::new(record.clone()).screens(&[NOTHING_SENT]);
         d.now = START + 700;
+        assert_eq!(d.cycle.as_ref().unwrap().outcome.as_deref(), Some("stayed"));
         d.guard = MemGuard {
             prompted: Some(START + 600),
             ..guard
@@ -607,6 +647,34 @@ fn a_deferred_move_is_not_deferred_again() {
         )]
     );
     assert_eq!(d.guard.deferred, None);
+}
+
+/// A deferral taken by a hook whose first read finds the move no longer
+/// qualifies (another login is live now) is not dropped without a word: one
+/// `not-resumed` line says so, and the hook then waits as for any turn.
+#[test]
+fn a_deferral_that_no_longer_qualifies_is_logged_as_dropped() {
+    let mut d = Fake::new(Some(moved(4, 900))).screens(&[NOTHING_SENT]);
+    d.guard.deferred = Some(START - 900);
+    d.cycle = Some(cycle("stayed", "spare"));
+    let (code, err) = run(&mut d);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert!(d.keys.is_empty());
+    assert_eq!(d.captures, 0);
+    assert_eq!(
+        d.lines,
+        vec![
+            (Outcome::NotResumed, Some(DEFERRAL_DROPPED.to_string())),
+            (Outcome::NoCapacityTimeout, None),
+        ]
+    );
+    assert_eq!(d.guard.deferred, None);
+
+    // With no deferral the same wait writes only its own end.
+    let mut plain = Fake::new(Some(moved(4, 900))).screens(&[NOTHING_SENT]);
+    plain.cycle = Some(cycle("stayed", "spare"));
+    run(&mut plain);
+    assert_eq!(plain.outcomes(), vec![Outcome::NoCapacityTimeout]);
 }
 
 #[test]
@@ -681,18 +749,35 @@ fn a_failed_first_key_releases_the_claim() {
 }
 
 #[test]
-fn qualifies_needs_a_rotator_swap_onto_the_record_login() {
+fn qualifies_needs_a_rotator_plan_move_onto_the_live_login() {
     let r = moved(4, 120);
-    let c = cycle("swapped", "work");
+    let c = cycle("stayed", "work");
     assert!(qualifies(&r, Some(&c), START - 300, None, START));
+    for later in ["swapped", "stayed-unread", "held", "alerted"] {
+        assert!(
+            qualifies(&r, Some(&cycle(later, "work")), START - 300, None, START),
+            "the last cycle's outcome ({later}) does not decide"
+        );
+    }
     assert!(!qualifies(&r, None, START - 300, None, START));
-    assert!(!qualifies(
-        &r,
-        Some(&cycle("swapped", "spare")),
-        START - 300,
-        None,
-        START
-    ));
+    assert!(
+        !qualifies(
+            &r,
+            Some(&cycle("stayed", "spare")),
+            START - 300,
+            None,
+            START
+        ),
+        "the record's login is no longer live"
+    );
+    let hand = SwapRecord {
+        rotator_plan_move: false,
+        ..r.clone()
+    };
+    assert!(
+        !qualifies(&hand, Some(&c), START - 300, None, START),
+        "a hand switch, or a move off an overflow or API-key login"
+    );
     assert!(
         !qualifies(&r, Some(&c), START - 60, None, START),
         "before the turn"

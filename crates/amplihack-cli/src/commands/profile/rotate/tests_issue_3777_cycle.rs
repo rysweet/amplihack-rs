@@ -171,6 +171,10 @@ fn a_hand_switch_holds_no_choice_and_a_rotator_move_between_plan_logins_does() {
     assert_eq!(got, CycleOutcome::Swapped);
     assert_eq!(f.home_login(), target, "{CREDITS} is live");
     assert_eq!(approved(&c), vec![key(FIRST, CREDITS)]);
+    assert!(
+        swap_record(&f).rotator_plan_move,
+        "the record says the rotator moved between plan logins"
+    );
 }
 
 #[test]
@@ -183,6 +187,10 @@ fn without_the_opt_in_a_rotator_move_between_plan_logins_writes_and_logs_nothing
     assert_eq!(cycle(&f, &mut c, full(), others), CycleOutcome::Swapped);
     assert_eq!(f.home_login(), target, "the swap itself goes on");
     assert_eq!(approved(&c), Vec::<String>::new());
+    assert!(
+        swap_record(&f).rotator_plan_move,
+        "the record does not depend on the opt-in"
+    );
     assert!(
         !rotate_log(&f).contains("approvedAccountMoves"),
         "{}",
@@ -205,6 +213,16 @@ fn a_rotator_move_onto_an_overflow_login_holds_no_choice() {
         "the overflow login {CREDITS} is live"
     );
     assert_eq!(approved(&c), Vec::<String>::new());
+    assert!(
+        !swap_record(&f).rotator_plan_move,
+        "a move onto an overflow login is not a plan move"
+    );
+}
+
+/// The swap record the cycle wrote, for the `move-resume` hook.
+fn swap_record(f: &Fx) -> amplihack_utils::rotator_status::swap_record::SwapRecord {
+    let raw = std::fs::read(f.rs.dir.join("swap.json")).expect("the cycle wrote a swap record");
+    serde_json::from_slice(&raw).unwrap()
 }
 
 /// The rotate log of the fixture, as one string.

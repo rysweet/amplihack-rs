@@ -37,6 +37,7 @@ fn earlier_swap(e: &Env, t: i64) -> SwapRecord {
         },
         overflow: None,
         no_room_models: Vec::new(),
+        rotator_plan_move: false,
     };
     e.rs.write("swap.json", &serde_json::to_vec(&r).unwrap())
         .unwrap();
@@ -92,6 +93,10 @@ fn a_hand_switch_onto_a_login_with_room_resumes_a_session_stopped_before_it() {
         "a login the ledger knows nothing against has room"
     );
     assert_eq!(r.affinity, None, "a hand switch has no organisation rule");
+    assert!(
+        !r.rotator_plan_move,
+        "the move-resume hook never acts on a hand switch"
+    );
     assert_eq!(judge(&e, &before, 90), Judgement::Resume);
 }
 

@@ -149,6 +149,8 @@ pub(super) fn record(
             (d.first.source_org(), d.first.org_of(to)),
             tier.map(|e| e.tier),
             (target.map(|(_, p)| &p.windows), ctx.settings.week_at),
+            // Issue #3777: the move-resume hook acts only on this.
+            super::super::swap::account_moves::plan_move(d.first, from, to),
         );
     }
     Ok(())
