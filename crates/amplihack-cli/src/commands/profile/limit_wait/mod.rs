@@ -537,7 +537,15 @@ impl Waiter {
             .map(|p| p.to_string())
             // A live login whose name the profile rules refuse still marks
             // a `$HOME/.claude` step, as it did before #2967.
-            .or_else(|| self.attempt_login.as_ref().map(|(_, n)| n.clone()));
+            .or_else(|| self.start_key().map(|(_, n)| n.clone()));
+    }
+
+    /// Issue #3755: the login key the attempt started on, as the block is
+    /// keyed: the one read under [`Waiter::ledger_root`] when there was one,
+    /// else the one read under the store root. The wait's mark, its
+    /// `account=` lines and the block all name this one login.
+    fn start_key(&self) -> Option<&(Source, String)> {
+        self.block_login.as_ref().or(self.attempt_login.as_ref())
     }
 
     /// The profile root whose rotate ledger this step's login is recorded
@@ -582,8 +590,9 @@ impl Waiter {
     /// Which login the attempt now running ran under (issue #2890), as a
     /// profile name: `profile` when the supervisor launched it under one,
     /// else the inherited profile this step's watch names, else the login
-    /// key read before the attempt started ([`Waiter::note_attempt_login`]),
-    /// which for a `$HOME/.claude` step is the rotator's live profile.
+    /// key read before the attempt started ([`Waiter::note_attempt_login`],
+    /// under the ledger root first: [`Waiter::start_key`]), which for a
+    /// `$HOME/.claude` step is the rotator's live profile.
     ///
     /// Every name goes through [`ProfileName::parse`], so a value from a
     /// file can never become a path segment; `None` when none parses, and
@@ -595,8 +604,7 @@ impl Waiter {
         if let Some(p) = self.watch.inherited_profile() {
             return Some(p);
         }
-        self.attempt_login
-            .as_ref()
+        self.start_key()
             .and_then(|(_, name)| ProfileName::parse(name).ok())
     }
 
@@ -617,7 +625,7 @@ impl Waiter {
         profile: Option<&ProfileName>,
     ) -> Option<Result<ProfileName, ProfileName>> {
         // Issue #3755: the key read under the ledger root, when there was one.
-        let key = self.block_login.as_ref().or(self.attempt_login.as_ref());
+        let key = self.start_key();
         let began = self
             .attempt_profile(profile)
             .or_else(|| key.and_then(|(_, n)| ProfileName::parse(n).ok()))?;
@@ -662,7 +670,7 @@ impl Waiter {
     /// The name [`Waiter::note_attempt_login`] resolved (issue #2967), so a
     /// profile step and a `$HOME/.claude` step are both marked with their
     /// own login.
-    fn mark(&self) -> Option<String> {
+    pub(crate) fn mark(&self) -> Option<String> {
         self.attempt_name.clone()
     }
 

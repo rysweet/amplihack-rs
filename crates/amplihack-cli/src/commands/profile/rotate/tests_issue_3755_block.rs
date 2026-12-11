@@ -238,6 +238,8 @@ fn a_stale_record_under_the_steps_own_root_does_not_take_the_block() {
     })
     .unwrap();
     let w = step(&s.step_root, &c.home);
+    // The wait's mark and its `account=` lines name the blocked login too.
+    assert_eq!(w.mark().as_deref(), Some(TIER1), "the wait names tier 1");
     spend_limit(&w, now() + 3 * DAY);
     assert!(listed(&f, TIER1).is_some(), "tier 1 is blocked");
     assert_eq!(listed(&f, WORK), None, "the stale login is not blocked");
