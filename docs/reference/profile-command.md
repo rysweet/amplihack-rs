@@ -15000,6 +15000,7 @@ probe or an agent; nothing is read on an interval. See
 | `login capacity` | reset, capacity | the step runs under an inherited profile with auto-switch on, and a [reading](#readings) taken after the wait began shows that another stored profile has capacity (see [Capacity for a profile step](#capacity-for-a-profile-step)) | yes, under that profile |
 | `block lifted` | login-change, for a spend limit met on a credit login by a `$HOME/.claude` step or a step under an inherited credit profile | the block that limit wrote on the credit login, read standing during the wait, ended before its own `until`: the rotator lifted it after a call on the login was accepted, or a person ran `amplihack profile overflow clear` (see [Login-change wait](#login-change-wait)) | yes, on the login now live, or under the inherited profile |
 | `login full` | reset, capacity, on a `$HOME/.claude` step with a rotate ledger | the login changed to another login the readable rotate ledger records with no room (issue #3754); see [Waking only on room](#waking-only-on-room) | no; a wait for that login starts at once |
+| `inherited deadline` | reset, capacity, on a `$HOME/.claude` step, for the wait that follows `login full` | that wait reached the deadline it kept from the wait it replaced, and nothing recorded room on the login now live (issue #3757); see [Waking only on room](#waking-only-on-room) | yes, once; this is not a signal to try again, so a limit on that retry is not logged `reentered` |
 | `block ended` | login-change, as for `block lifted` | the block read standing during the wait reached its own `until` with no call on the login accepted, read at the rotator's next write to the ledger; the rotator makes no more calls for a block that has ended, so the wait does not outlive it | yes, on the login now live, or under the inherited profile |
 
 `max reached` and `capacity expired` are no longer written. They were the
@@ -15117,7 +15118,11 @@ login under a spend block, `weekly` at 100% of the week, else `session`, and
 `unknown` with no record of that login), and keeps the replaced wait's
 deadline, or the reset the ledger records for a block on that login when that
 is sooner. It ends on the exits above, measured from when the step met its
-limit. The same holds for a login that changed before the wait: the first
+limit. At a deadline from the reset the ledger records for a block on that
+login it ends `end reason=reset reached`; at the deadline it kept from the
+replaced wait it ends `end reason=inherited deadline` (issue #3757), which
+earns one retry but is not a signal to try again, so a limit on that retry is
+not logged `reentered`. The same holds for a login that changed before the wait: the first
 wait's `start` and `end reason=login full` are written together, then the new
 wait's `start`.
 
@@ -15697,7 +15702,7 @@ too. No other event reaches that sink.
 | `start` (login-change wait) | `reason=spend_limit wait=login_change harness=claude reset=none until=none bound=none limit=spend ends_on=login_change` |
 | `reentered` | `met=usage_limit\|rate_limit`; once per [re-entry](#a-limit-after-a-wait), before that wait's `start`. `met=usage_limit` is also written for a [passed reset](#a-reset-that-has-already-passed), whose `start` is a capacity wait |
 | `progress` | `remaining=<secs>s`, or `remaining=none` for a wait with no deadline, every 60 s |
-| `end` | `reason=<end reason>` from the table above, or `reason=login full` (issue #3754): the `~/.claude` login changed to a login the rotator records with no room, which earns no retry; a `start` for that login follows at once |
+| `end` | `reason=<end reason>` from the table above, or `reason=login full` (issue #3754): the `~/.claude` login changed to a login the rotator records with no room, which earns no retry; a `start` for that login follows at once, or `reason=inherited deadline` (issue #3757): the wait that followed `login full` reached the deadline it kept from the wait it replaced, which earns one retry that is not logged `reentered` |
 | `resume` | `attempt=<n>`, counting every attempt in the step |
 | `skipped` | `reason=disabled\|not_supervised\|no_limit_message`; `reason=ci` is no longer written, because `CI` does not turn the wait off (issue #2911) |
 | `failed` | `reason=prompt_cut_short`; the step's piped prompt could not be read to its end, so the step fails whether or not it met a limit (see [usage-limit waits](./usage-limit-waits.md#a-prompt-that-could-not-be-read-to-its-end)). Replaces `skipped reason=piped_prompt` |
