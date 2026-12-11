@@ -114,8 +114,8 @@ const NO_PANE: &str = "no-tmux-pane";
 pub const LIMIT_SCREEN_GONE: &str = "limit-screen-gone";
 
 /// The `detail` logged with `moved-on` at the re-check before a resume when
-/// the proved pane was read and does not show [`keys::STOPPED_MARKER`]
-/// (#3771).
+/// the proved pane was read and shows neither [`keys::STOPPED_MARKER`] nor
+/// [`keys::MENU_MARKER`] (#3771).
 pub const STOP_LINE_ABSENT: &str = "stop-line-absent";
 
 /// Every `detail` a `moved-on` line can carry (#3771): the two screen
@@ -699,8 +699,13 @@ fn run_with_affinity<D: Deps + ?Sized>(
     // so the read at the prompt event must not need the stop line: a proved
     // pane still at any limit screen keeps the wait (`at_resume` false). The
     // re-check before a resume (`at_resume` true) comes on a later swap
-    // event and keeps going only while the stop line itself shows, because
-    // the usage-limit text can stay in view above a turn a person started.
+    // event and keeps going while the stop line or the spend-limit menu
+    // shows. Nothing orders the swap after the stop line either: a hand
+    // `profile switch` writes its record just after the credentials move,
+    // so the swap can arrive while the pane still shows only the menu. A
+    // person's turn replaces the menu, so the menu is no move-on. Bare
+    // usage-limit text is, at the re-check, because it can stay in view
+    // above a turn a person started.
     // Each check reads the screen once. `Some(detail)` is a move-on and
     // names which branch decided it (`MOVED_ON_REASONS`).
     let moved_on = |deps: &mut D, at_resume: bool| -> io::Result<Option<&'static str>> {
@@ -720,9 +725,8 @@ fn run_with_affinity<D: Deps + ?Sized>(
             // The account-change menu (#3771) is no move-on either: the
             // session waits there, and the screen check before the keys
             // refuses it, so nothing is typed into it.
-            (PromptScreen::Stopped | PromptScreen::ExitMenu, _) | (PromptScreen::Limit, false) => {
-                None
-            }
+            (PromptScreen::Stopped | PromptScreen::Menu | PromptScreen::ExitMenu, _)
+            | (PromptScreen::Limit, false) => None,
             (PromptScreen::Unreadable, _) => Some(keys::SCREEN_UNREADABLE),
             (PromptScreen::Other, false) => Some(LIMIT_SCREEN_GONE),
             (PromptScreen::Limit | PromptScreen::Other, true) => Some(STOP_LINE_ABSENT),

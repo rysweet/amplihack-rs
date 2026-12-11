@@ -744,7 +744,7 @@ const MAX_CAPTURE_BYTES: usize = 64 * 1024;
 /// a run's *output* reported a limit; this one asks whether a *terminal* is
 /// showing a prompt that Escape and a typed `continue` are the answer to.
 pub const SCREEN_MARKERS: [&str; 7] = [
-    "what do you want to do?",
+    MENU_MARKER,
     "usage limit",
     "continuing automatically",
     "session limit",
@@ -752,6 +752,11 @@ pub const SCREEN_MARKERS: [&str; 7] = [
     "weekly limit",
     STOPPED_MARKER,
 ];
+
+/// The question Claude Code's spend-limit menu asks (#2695). A pane that
+/// shows it is still held at the menu: a person's turn replaces the menu,
+/// though it can leave `usage limit` text in view above it (#3771).
+pub const MENU_MARKER: &str = "what do you want to do?";
 
 /// The phrase Claude Code shows when its automatic continue has stopped and
 /// the session waits for a prompt (#3771): `Automatic continue stopped ·
@@ -826,8 +831,14 @@ pub enum PromptScreen {
     /// The screen holds [`STOPPED_MARKER`]: an automatic continue stopped
     /// after a login change and the session waits for a prompt.
     Stopped,
-    /// The screen holds another of [`SCREEN_MARKERS`], but not the stop
-    /// line: the session is still at a usage-limit screen.
+    /// The screen holds [`MENU_MARKER`] but not the stop line: the session
+    /// is still held on the spend-limit menu. Claude Code's automatic
+    /// continue can write its prompt marker before it draws the stop line,
+    /// so the menu alone is no move-on at either check (#3771).
+    Menu,
+    /// The screen holds another of [`SCREEN_MARKERS`], but neither the stop
+    /// line nor the menu: usage-limit text is in view, which can stay above
+    /// a turn a person started.
     Limit,
     /// The screen holds one of [`EXIT_MENU_MARKERS`]: the session is held
     /// on the account-change menu and has not moved on.
@@ -852,6 +863,8 @@ pub fn prompt_screen(capture: &[u8]) -> PromptScreen {
         PromptScreen::ExitMenu
     } else if text.contains(STOPPED_MARKER) {
         PromptScreen::Stopped
+    } else if text.contains(MENU_MARKER) {
+        PromptScreen::Menu
     } else if SCREEN_MARKERS.iter().any(|m| text.contains(m)) {
         PromptScreen::Limit
     } else {

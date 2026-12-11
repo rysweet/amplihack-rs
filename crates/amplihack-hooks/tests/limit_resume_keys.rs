@@ -35,7 +35,9 @@ use amplihack_hooks::limit_resume::keys::{
     foreground_now, list_panes_argv, pane_on_tty, pane_tty_argv, parse_stat, recognise, same_tty,
     send_with,
 };
-use amplihack_hooks::limit_resume::keys::{PromptScreen, STOPPED_MARKER, prompt_screen};
+use amplihack_hooks::limit_resume::keys::{
+    MENU_MARKER, PromptScreen, STOPPED_MARKER, prompt_screen,
+};
 use std::ffi::OsStr;
 use std::path::Path;
 
@@ -500,10 +502,29 @@ fn prompt_screen_tells_a_limit_screen_without_the_stop_line() {
         prompt_screen(b"Usage limit reached \xc2\xb7 Continuing automatically at 1:50am\n"),
         PromptScreen::Limit
     );
+}
+
+#[test]
+fn prompt_screen_tells_the_spend_limit_menu() {
+    // The menu Claude Code holds a session on is not bare limit text: a
+    // person's turn replaces it, so the re-check keeps the wait on it.
     assert_eq!(
         prompt_screen(b"What do you want to do?\n"),
-        PromptScreen::Limit
+        PromptScreen::Menu
     );
+    assert_eq!(
+        prompt_screen(
+            b"Claude usage limit reached - resets at 3:00pm\n\nWhat do you want to do?\n\n  1. Buy more usage\n"
+        ),
+        PromptScreen::Menu,
+        "the menu wins over the limit text above it"
+    );
+    assert_eq!(
+        prompt_screen(b"What do you want to do?\nsend a prompt to continue\n"),
+        PromptScreen::Stopped,
+        "the stop line wins over the menu"
+    );
+    assert!(SCREEN_MARKERS.contains(&MENU_MARKER));
 }
 
 #[test]

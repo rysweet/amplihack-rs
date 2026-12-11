@@ -1988,6 +1988,35 @@ fn a_prompt_read_before_the_stop_line_is_drawn_keeps_waiting() {
 }
 
 #[test]
+fn a_marker_before_the_swap_with_the_pane_still_at_the_menu_resumes() {
+    // The review of PR #3772: the credentials move, the automatic continue
+    // writes its marker, and the swap record lands before the stop line is
+    // drawn. At both checks the pane still shows only the spend-limit menu,
+    // so the wait is not ended and the keys answer the menu.
+    let mut d = Fake::with_pane()
+        .then(Act::Prompt("s"))
+        .then(Act::Swap(fresh(1)));
+    d.prompt_screens = vec![PromptScreen::Menu];
+    let out = run_with(&limit_input("s", "hit your limit"), &mut d);
+    assert_eq!(out, Outcome::ResumedKeys);
+    assert_eq!(d.keys, RESUME_KEYS);
+    assert_eq!(d.prompt_calls, 2, "one read at each check");
+    assert!(!d.outcomes().contains(&Outcome::MovedOn));
+}
+
+#[test]
+fn a_marker_just_before_the_swap_with_the_pane_at_the_menu_resumes() {
+    // The same ordering when the marker and the swap are seen together: the
+    // re-check alone reads the menu and keeps going.
+    let mut d = Fake::with_pane().then(Act::PromptThenSwap(fresh(1)));
+    d.prompt_screens = vec![PromptScreen::Menu];
+    let out = run_with(&limit_input("s", "hit your limit"), &mut d);
+    assert_eq!(out, Outcome::ResumedKeys);
+    assert_eq!(d.keys, RESUME_KEYS);
+    assert_eq!(d.prompt_calls, 1);
+}
+
+#[test]
 fn a_prompt_with_the_limit_screen_gone_is_moved_on() {
     let mut d = Fake::with_pane()
         .then(Act::Prompt("s"))

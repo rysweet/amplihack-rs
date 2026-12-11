@@ -1734,13 +1734,14 @@ rotator puts them back at the end of its next cycle, and sessions started with
    (otherwise `disabled`) and that you have not sent a prompt (`moved-on`).
    This re-check comes on a swap event, after the prompt event, and is
    stricter: a prompt counts unless the proved pane shows `send a prompt to
-   continue` itself, because the usage-limit text can stay in view above a
-   turn you started. It reads the screen once, and a prompt that counts is
-   logged as `moved-on` with `detail=stop-line-absent` (or the refusal
-   reason, as above). The fix assumes the stop line is on screen by the
-   time a swap event follows the automatic continue; a swap written in the
-   same moment as the login change that stopped it can still be read
-   before the line is drawn, and then logs `detail=stop-line-absent`.
+   continue` or the spend-limit menu's `What do you want to do?`. Bare
+   usage-limit text does not hold the wait here, because it can stay in view
+   above a turn you started, but your turn replaces the menu. The menu
+   matters when the automatic continue's marker lands before the swap
+   record and the stop line is not yet drawn, which a `profile switch` can
+   cause, since it writes its record just after the credentials move. It
+   reads the screen once, and a prompt that counts is logged as `moved-on`
+   with `detail=stop-line-absent` (or the refusal reason, as above).
    Then it proves the pane, once. It walks up its own ancestry to the nearest
    process whose standard input is a terminal, the holder, which can be
    Claude Code or a launcher around it. The pane's `#{pane_tty}`, as tmux

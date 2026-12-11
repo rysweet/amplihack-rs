@@ -272,6 +272,10 @@ enum Scenario {
     /// #3771: a prompt marker is written during the wait while the pane
     /// shows the account-change menu, then a swap with room.
     AccountChangeMenu,
+    /// The review of PR #3772: the automatic continue's marker lands before
+    /// the swap record, and the pane still shows only the spend-limit menu
+    /// at the prompt event and at the swap.
+    MarkerBeforeSwapAtMenu,
 }
 
 impl Scenario {
@@ -298,6 +302,7 @@ impl Scenario {
             Self::StopLineDrawnLate => "stop-line-drawn-late",
             Self::PersonPromptedAtLimit => "person-prompted-at-limit",
             Self::AccountChangeMenu => "account-change-menu",
+            Self::MarkerBeforeSwapAtMenu => "marker-before-swap-at-menu",
         }
     }
 
@@ -401,6 +406,9 @@ impl Scenario {
                 "a_person_prompt_under_limit_text_is_moved_on_at_the_re_check"
             }
             Self::AccountChangeMenu => "the_account_change_menu_keeps_the_wait_and_gets_no_keys",
+            Self::MarkerBeforeSwapAtMenu => {
+                "a_marker_before_the_swap_with_the_pane_at_the_menu_is_resumed"
+            }
         }
     }
 
@@ -452,6 +460,7 @@ impl Scenario {
                 | Self::StopLineDrawnLate
                 | Self::PersonPromptedAtLimit
                 | Self::AccountChangeMenu
+                | Self::MarkerBeforeSwapAtMenu
         )
     }
 
@@ -1634,4 +1643,31 @@ fn the_account_change_menu_keeps_the_wait_and_gets_no_keys() {
         );
     }
     assert_nothing_recorded(&ran);
+}
+
+/// The ordering the second review of PR #3772 raised: the automatic
+/// continue writes its marker before the swap record, and the stop line is
+/// not drawn by the swap. The pane shows only the spend-limit menu at the
+/// prompt event and at the re-check, so neither ends the wait, and the keys
+/// answer the menu.
+#[test]
+fn a_marker_before_the_swap_with_the_pane_at_the_menu_is_resumed() {
+    let Some(ran) = run(Scenario::MarkerBeforeSwapAtMenu) else {
+        return;
+    };
+    let r = ran.only();
+    let mut want = vec![display(PANE), capture(PANE), display(PANE), capture(PANE)];
+    want.extend(proved_and_typed(PANE));
+    assert_eq!(
+        r.record, want,
+        "one proof and one read at the prompt event and at the re-check, then \
+         the proof, the screen and the four keys"
+    );
+    assert_resumed_with_keys(r, PANE);
+    assert!(
+        !r.log.iter().any(|l| l.contains("outcome=moved-on")),
+        "{:?}",
+        r.log
+    );
+    assert_eq!((ran.events, ran.session_lines), (1, 1), "{}", ran.log);
 }
