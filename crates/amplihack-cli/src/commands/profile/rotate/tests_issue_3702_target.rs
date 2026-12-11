@@ -34,11 +34,12 @@ use std::time::Duration;
 
 const INTERVAL: i64 = 30;
 
+/// The live reading, the stored logins' readings, and whether the live
+/// probe answers 429.
+type Scene = (Probed, Vec<(&'static str, Probed)>, bool);
+
 thread_local! {
-    /// The live reading, the stored logins' readings, and whether the live
-    /// probe answers 429.
-    static SCENE: RefCell<Option<(Probed, Vec<(&'static str, Probed)>, bool)>> =
-        RefCell::default();
+    static SCENE: RefCell<Option<Scene>> = RefCell::default();
 }
 
 fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
