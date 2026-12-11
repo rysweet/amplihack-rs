@@ -19,6 +19,7 @@
 //! sentence.
 
 use super::*;
+use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::reporter_deployed;
 use crate::commands::profile::rotate::identify::Skip;
 
 /// `who` answers every read as the reader does under the login's own saved
@@ -86,16 +87,23 @@ fn the_api_key_waits_for_the_credit_logins_the_walk_has_not_read() {
 
 /// The first cycle of the two tests below: the live plan login's week is
 /// at 96%, `spare` has its week spent and the credit login `damson` answers
-/// HTTP 429, so the cycle moves onto the API key after reading `damson`,
-/// and the watch keeps no reading of `damson`.
+/// HTTP 429. Issue #3778: an unread credit login stays a target, so its
+/// entry call is declined here, and the cycle moves onto the API key after
+/// reading `damson`. The watch keeps no reading of `damson`, and later
+/// calls on it are accepted.
 fn onto_the_key(f: &Fleet, c: &mut Ctx, t0: i64) {
     api_key(f, c);
     f.mark_overflow("damson");
     set("work", rd(t0, 50.0, 96.0));
     set("spare", rd(t0, 50.0, 100.0));
     refuse("damson");
+    ACCEPT.with(|a| *a.borrow_mut() = false);
     assert_eq!(cycle(c, t0, Mode::Watch), CycleOutcome::Swapped);
-    assert_eq!(key_moves(), 1, "{}", f.log());
+    ACCEPT.with(|a| *a.borrow_mut() = true);
+    // `spare` is spent, so a swap that leaves `work` and `damson` is onto
+    // the API key.
+    assert!(!f.live_is("work") && !f.live_is("damson"), "{}", f.log());
+    assert_eq!(calls(), ["damson"], "its entry call was made and declined");
     assert_eq!(reads("damson"), 1, "read before the move onto the key");
 }
 
@@ -232,4 +240,42 @@ fn a_test_call_is_given_only_the_time_left_before_the_deadline() {
         c.stop = Some(Arc::new(AtomicBool::new(true)));
         assert_eq!(time(&c, soon), None, "a stop was requested");
     });
+}
+
+/// Issue #3778, second case: a swap is due and no plan login has room. The
+/// live `work` is at 96% of its session, `spare`'s kept reading shows its
+/// week spent, so the walk does not read it again, and the usage history
+/// shows `aspen`'s week spent. The walk's first candidate read, of `aspen`,
+/// answers HTTP 429, so the walk reads no credit login. The credit login
+/// `damson` is left unread: with no kept reading, or with its last reading
+/// standing in, which the gate's own read cannot replace. It stays a target
+/// and its accepted entry call decides, so the cycle moves onto it.
+#[test]
+fn an_unread_credit_login_after_a_refused_plan_read_is_entered_on_its_call() {
+    for kept in [false, true] {
+        let f = fleet(&["aspen", "damson"], &[]);
+        private_run(&f, |t| {
+            let mut c = watch(&f);
+            c.settings = reporter_deployed();
+            f.mark_overflow("damson");
+            set("work", rd(t, 96.0, 20.0));
+            keep(&mut c, "spare", rd(t - 60, 50.0, 100.0), t - 60);
+            set("spare", rd(t, 50.0, 100.0));
+            refuse("aspen");
+            f.history("aspen", 240, 50, 100);
+            refuse("damson");
+            if kept {
+                keep(&mut c, "damson", rd(t - 120, 20.0, 30.0), t - 120);
+            }
+            let outcome = cycle(&mut c, t, Mode::Watch);
+            let log = f.log();
+            assert_eq!(outcome, CycleOutcome::Swapped, "kept={kept}: {log}");
+            assert!(f.live_is("damson"), "kept={kept}: {log}");
+            assert_eq!(swaps(), [Reason::OverflowIn], "kept={kept}");
+            assert_eq!(calls(), ["damson"], "kept={kept}: one entry call");
+            assert_eq!((reads("aspen"), reads("spare")), (1, 0), "kept={kept}");
+            let wake = lines_with(&log, "wake: read");
+            assert!(wake.iter().any(|l| l.contains("HTTP 429")), "{log}");
+        });
+    }
 }

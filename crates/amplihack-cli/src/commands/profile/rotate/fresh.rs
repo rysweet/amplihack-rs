@@ -41,6 +41,7 @@ pub(in crate::commands::profile) mod live;
 pub(super) mod post;
 #[path = "fresh_time.rs"]
 mod time;
+pub(super) use credit::{gated, logins as credit_logins};
 pub(super) use reread::due;
 pub use time::{gated_target, live_time, read_at, stale};
 #[path = "fresh_reread.rs"]
@@ -99,6 +100,7 @@ pub fn gate(
     let decision = m.decision.clone();
     let mut m = settle(
         ctx,
+        snap,
         m,
         mode,
         measure::timeout_quiet(),
@@ -116,15 +118,19 @@ type Probes = Vec<(ProfileName, Probed)>;
 /// can check the cap and the time limit.
 pub(super) fn settle(
     ctx: &Ctx,
+    snap: &Snap,
     m: Measurement,
     mode: Reread,
     budget: Duration,
     decide: impl FnMut(Probed, Probes, &Extra, i64) -> Result<Measurement, ProfileError>,
 ) -> Result<Measurement, ProfileError> {
     let started = Instant::now();
-    settle_timed(ctx, m, mode, budget, || started.elapsed(), decide)
+    settle_timed(ctx, snap, m, mode, budget, || started.elapsed(), decide)
 }
 
+/// Issue #3778: a credit login of `snap` whose probe failed is never
+/// confirmed here ([`gated`]); its entry call decides.
+///
 /// [`settle`] with the time spent so far passed in as `spent`, which
 /// `settle` answers from the clock (issue #3008). The time limit is a rule
 /// about that figure alone: each read gets `budget` less what is spent, and
@@ -132,6 +138,7 @@ pub(super) fn settle(
 /// read advances, so it states the rule exactly and waits for nothing.
 pub(super) fn settle_timed(
     ctx: &Ctx,
+    snap: &Snap,
     mut m: Measurement,
     mode: Reread,
     budget: Duration,
@@ -140,7 +147,8 @@ pub(super) fn settle_timed(
 ) -> Result<Measurement, ProfileError> {
     m = reread::passed(ctx, m, mode, budget, &mut spent, &mut decide)?; // Issue #3558.
     m = credit::read(ctx, m, mode, budget, &mut spent, &mut decide)?; // Issue #3728.
-    if gated_target(&m.decision).is_none() {
+    let credit = credit::logins(snap);
+    if gated(&m, &credit).is_none() {
         return Ok(m);
     }
     // A stub that built the measurement by hand kept no probes, so there is
@@ -165,7 +173,7 @@ pub(super) fn settle_timed(
     let (mut attempts, mut rejected_unknown, mut unconfirmed) = (0, false, None);
     let max_handled = 2 * probes.len();
     let mut handled = 0;
-    while let Some(to) = gated_target(&m.decision).cloned() {
+    while let Some(to) = gated(&m, &credit).cloned() {
         let Some(i) = probes.iter().position(|(n, _)| n == &to) else {
             break;
         };

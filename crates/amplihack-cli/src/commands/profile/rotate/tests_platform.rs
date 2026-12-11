@@ -286,7 +286,7 @@ fn a_usable_credit_profile_comes_before_the_api_key() {
 }
 
 #[test]
-fn the_api_key_follows_a_blocked_or_failed_credit_profile() {
+fn the_api_key_follows_a_blocked_credit_profile_and_not_a_failed_one() {
     let mut blocked = Case::new("work", exhausted(FAR))
         .cand("spare", exhausted(FAR))
         .cand("credits", measured(100.0, 100.0, FAR))
@@ -294,12 +294,14 @@ fn the_api_key_follows_a_blocked_or_failed_credit_profile() {
     blocked.blocks.insert("credits".into(), spend_block());
     assert_eq!(blocked.run().decision, swap("console", Reason::OverflowIn));
 
+    // Issue #3778: a failed probe on a credit profile never leaves it out;
+    // the entry call decides, so it comes before the key.
     let failed_credit = Case::new("work", exhausted(FAR))
         .cand("spare", exhausted(FAR))
         .cand("credits", failed())
         .key()
         .run();
-    assert_eq!(failed_credit.decision, swap("console", Reason::OverflowIn));
+    assert_eq!(failed_credit.decision, swap("credits", Reason::OverflowIn));
 
     // Issue #3627: a spend reading on a credit profile is not a limit on it;
     // the entry call decides, so the credit profile comes before the key.
@@ -414,7 +416,8 @@ fn a_usable_credit_profile_that_is_live_stays_and_never_moves_to_the_api_key() {
 
 /// Every combination: the API key is chosen only when every plan login is
 /// measured and none has room, no credit profile can be used, the key is not
-/// blocked and the gate allows overflow. A failed plan probe is unknown.
+/// blocked and the gate allows overflow. A failed plan probe is unknown; a
+/// failed credit probe leaves the credit profile a target (#3778).
 #[test]
 fn the_api_key_is_chosen_only_as_the_last_resort() {
     let plans = [
@@ -443,7 +446,9 @@ fn the_api_key_is_chosen_only_as_the_last_resort() {
                 let v = c.run();
                 let to_key =
                     matches!(&v.decision, Decision::Swap { to, .. } if to == &n("console"));
-                let want = *pn == "exhausted" && credit != "usable" && !key_blocked;
+                // Issue #3778: a failed credit probe is a credit target.
+                let credit_target = credit == "usable" || credit == "failed";
+                let want = *pn == "exhausted" && !credit_target && !key_blocked;
                 assert_eq!(
                     to_key, want,
                     "plan {pn}, credit {credit}, blocked {key_blocked}: {v:?}"
@@ -505,7 +510,7 @@ fn off_the_api_key_to_credits_when_no_plan_login_has_capacity() {
 }
 
 #[test]
-fn a_blocked_or_failed_credit_profile_is_not_a_way_off_the_api_key() {
+fn a_blocked_credit_profile_is_not_a_way_off_the_api_key_and_a_failed_one_is() {
     let mut c = Case::on_key()
         .cand("work", exhausted(FAR))
         .cand("spare", exhausted(FAR))
@@ -513,11 +518,14 @@ fn a_blocked_or_failed_credit_profile_is_not_a_way_off_the_api_key() {
     c.blocks.insert("credits".into(), spend_block());
     assert_eq!(c.run().decision, Decision::Stay);
 
+    // Issue #3778: a failed credit probe leaves it a way off; the entry call
+    // decides. The decision only: `tests_issue_3778_cycle` runs the cycle,
+    // freshness gate and entry call included, from the API key.
     let v = Case::on_key()
         .cand("work", exhausted(FAR))
         .cand("credits", failed())
         .run();
-    assert_eq!(v.decision, Decision::Stay);
+    assert_eq!(v.decision, swap("credits", Reason::OverflowOut));
 }
 
 #[test]

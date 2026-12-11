@@ -197,6 +197,7 @@ fn gate(f: &Fleet, age: i64) -> Measurement {
     let m = decide_with(&ctx, &snap, rd(94.0, 75.0, None), probes, at, &extra).unwrap();
     fresh::settle_timed(
         &ctx,
+        &snap,
         m,
         Reread::Allowed,
         Duration::from_secs(60),

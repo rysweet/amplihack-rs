@@ -545,6 +545,7 @@ fn settled(mode: Reread, budget: Duration, fresh: &[(&str, Probed)]) -> Measurem
     assert_eq!(m.seen.passed, vec![name("p6")], "the decision lists p6");
     fresh::settle_timed(
         &ctx,
+        &snap,
         m,
         mode,
         budget,
