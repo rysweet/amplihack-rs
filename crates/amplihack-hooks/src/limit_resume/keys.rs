@@ -736,21 +736,31 @@ const MAX_CAPTURE_BYTES: usize = 64 * 1024;
 /// in #2085; the three window names are what Claude Code prints when a
 /// usage limit stops a turn. [`STOPPED_MARKER`] is the line a session is
 /// left on when its automatic continue stops after a login change (#3771),
-/// and it can show without `usage limit` in view.
+/// and it can show without `usage limit` in view. [`SPEND_LIMIT_MARKER`] is
+/// in Claude Code's spend-limit stop lines, which can show above an empty
+/// prompt with no menu and no other marker (#3784). The three per-model
+/// phrases are the stop lines for one model's own limit ("You've hit your
+/// Opus limit · resets 5pm"). Only the stopping form matches: the notice
+/// that Claude Code has moved to another model ("Opus limit reached · now
+/// using Sonnet") holds no turn and has no marker.
 ///
 /// `amplihack-cli`'s `limit_patterns.rs` holds the recipe runner's own
 /// limit vocabulary. It is not shared here: this crate does not depend on
 /// the CLI, and the two answer different questions. That list asks whether
 /// a run's *output* reported a limit; this one asks whether a *terminal* is
 /// showing a prompt that Escape and a typed `continue` are the answer to.
-pub const SCREEN_MARKERS: [&str; 7] = [
+pub const SCREEN_MARKERS: [&str; 11] = [
     MENU_MARKER,
     "usage limit",
     "continuing automatically",
     "session limit",
     "5-hour limit",
     "weekly limit",
+    "hit your opus limit",
+    "hit your sonnet limit",
+    "hit your fable limit",
     STOPPED_MARKER,
+    SPEND_LIMIT_MARKER,
 ];
 
 /// The question Claude Code's spend-limit menu asks (#2695). A pane that
@@ -766,6 +776,20 @@ pub const MENU_MARKER: &str = "what do you want to do?";
 /// clears the line when a person sends a prompt, so a turn below it ends
 /// its hold ([`shown`]).
 pub const STOPPED_MARKER: &str = "send a prompt to continue";
+
+/// The phrase in Claude Code's spend-limit stop lines (#3784): `You have hit
+/// your individual spend limit`, `You've hit your individual spend limit ·
+/// …` and `You've hit your org's monthly spend limit · …`. Claude Code
+/// shows it above an empty prompt and waits there for a prompt, so it is a
+/// stop line like [`STOPPED_MARKER`]: with no conversation turn after it,
+/// the session has not moved on.
+pub const SPEND_LIMIT_MARKER: &str = "spend limit";
+
+/// The lines a session is left waiting at for a prompt: the automatic
+/// continue's stop line (#3771) and the spend-limit line (#3784). Either
+/// one, with no conversation turn after it, makes the screen
+/// [`PromptScreen::Stopped`].
+const STOP_LINE_MARKERS: [&str; 2] = [STOPPED_MARKER, SPEND_LIMIT_MARKER];
 
 /// The phrases of Claude Code's account-change menu (#3771). After a login
 /// change some panes show a menu whose first option is `Exit Claude Code`,
@@ -860,7 +884,7 @@ fn is_turn_line(line: &str, after_rule: bool) -> bool {
 struct Shown {
     /// An account-change menu line with no turn after it.
     exit_menu: bool,
-    /// [`STOPPED_MARKER`] with no turn after it.
+    /// Any of [`STOP_LINE_MARKERS`] with no turn after it.
     stopped: bool,
     /// [`MENU_MARKER`] with no turn after it.
     menu: bool,
@@ -886,9 +910,10 @@ fn shown(text: &str) -> Shown {
     let below_turn = |i: usize| last_turn.is_none_or(|t| i > t);
     let last = |pred: &dyn Fn(&str) -> bool| lines.iter().rposition(|l| pred(l));
     let any_marker = |l: &str| SCREEN_MARKERS.iter().any(|m| l.contains(m));
+    let stop_line = |l: &str| STOP_LINE_MARKERS.iter().any(|m| l.contains(m));
     Shown {
         exit_menu: last(&is_exit_menu_line).is_some_and(below_turn),
-        stopped: last(&|l: &str| l.contains(STOPPED_MARKER)).is_some_and(below_turn),
+        stopped: last(&stop_line).is_some_and(below_turn),
         menu: last(&|l: &str| l.contains(MENU_MARKER)).is_some_and(below_turn),
         held: last(&any_marker).is_some_and(below_turn),
         limit_text: lines.iter().any(|l| any_marker(l)),
@@ -965,9 +990,10 @@ pub fn recognise(capture: &[u8]) -> ScreenCheck {
 /// hook keeps no screen text, only this verdict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromptScreen {
-    /// The screen holds [`STOPPED_MARKER`] with no conversation turn after
-    /// it: an automatic continue stopped after a login change and the
-    /// session waits for a prompt.
+    /// The screen holds a stop line, [`STOPPED_MARKER`] or
+    /// [`SPEND_LIMIT_MARKER`], with no conversation turn after it: an
+    /// automatic continue stopped after a login change, or a call stopped at
+    /// a spend limit (#3784), and the session waits for a prompt.
     Stopped,
     /// The screen holds [`MENU_MARKER`] but not the stop line: the session
     /// is still held on the spend-limit menu. Claude Code's automatic

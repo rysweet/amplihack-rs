@@ -114,9 +114,9 @@ const NO_PANE: &str = "no-tmux-pane";
 pub const LIMIT_SCREEN_GONE: &str = "limit-screen-gone";
 
 /// The `detail` logged with `moved-on` at the re-check before a resume when
-/// the proved pane was read and shows neither [`keys::STOPPED_MARKER`] nor
-/// [`keys::MENU_MARKER`] below the last conversation turn on screen
-/// (#3771). A stop line still in view above a person's turn is not the
+/// the proved pane was read and shows no stop line ([`keys::STOPPED_MARKER`]
+/// or [`keys::SPEND_LIMIT_MARKER`], #3784) and no [`keys::MENU_MARKER`]
+/// below the last conversation turn on screen (#3771). A stop line still in view above a person's turn is not the
 /// line holding the pane, so it ends the wait with this detail too.
 pub const STOP_LINE_ABSENT: &str = "stop-line-absent";
 
@@ -693,7 +693,9 @@ fn run_with_affinity<D: Deps + ?Sized>(
     // The `UserPromptSubmit` hook writes the marker for every prompt, and
     // its payload does not say whether a person or Claude Code's own
     // automatic continue sent it (#3771). An automatic continue that a
-    // login change stops leaves the pane at `send a prompt to continue`.
+    // login change stops leaves the pane at `send a prompt to continue`,
+    // and a call stopped at a spend limit leaves it at the spend-limit line
+    // above an empty prompt (#3784). Both are stop lines.
     //
     // The marker is written when the prompt is submitted, before Claude
     // Code acts on it, and the file watch wakes this hook within

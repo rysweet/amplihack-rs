@@ -439,9 +439,10 @@ the holder is in that terminal's foreground. A pane named by `$TMUX_PANE`
 that fails the proof is refused and never
 replaced by the lookup. The hook then reads that pane once, with `tmux
 capture-pane -p`, and types nothing unless the visible screen holds one of
-seven fixed phrases: `what do you want to do?`, `usage limit`, `continuing
-automatically`, `session limit`, `5-hour limit`, `weekly limit` or `send a
-prompt to continue`. Only
+eleven fixed phrases: `what do you want to do?`, `usage limit`, `continuing
+automatically`, `session limit`, `5-hour limit`, `weekly limit`, `hit your
+opus limit`, `hit your sonnet limit`, `hit your fable limit`, `send a
+prompt to continue` or `spend limit`. Only
 then does it send Esc, Ctrl+U, `continue` and Enter as four separate `tmux
 send-keys` runs. Esc is the key that dismisses the usage-limit menu and the
 timed wait. If the swap carries an organisation-affinity warning, the hook
@@ -532,7 +533,7 @@ tail ~/.claude-profiles/.auto-switch.d/resume/resume.log
 | `no-capacity-timeout` | No swap to a login with room within 7 days. |
 | `rotator-down` | The rotator was not running (or its ledger was unreadable) when the limit hit; start it. |
 | `session-gone` | The session exited while the hook waited; nothing was done. |
-| `moved-on` | The user sent a prompt in that session during the wait (for example `continue`), so the hook did not wake it. Claude Code's own automatic continue writes the same marker, so at the prompt event a prompt does not count while the proved pane shows any usage-limit phrase, and at the re-check before a resume it does not count while the pane shows the spend-limit menu (`What do you want to do?`) or `send a prompt to continue`, the line left when the automatic continue stops after a login change (#3771). `detail` names which check decided it: `limit-screen-gone`, `stop-line-absent`, `screen-unreadable`, `no-tmux-pane` or a pane refusal reason. |
+| `moved-on` | The user sent a prompt in that session during the wait (for example `continue`), so the hook did not wake it. Claude Code's own automatic continue writes the same marker, so at the prompt event a prompt does not count while the proved pane shows any usage-limit phrase, and at the re-check before a resume it does not count while the pane shows the spend-limit menu (`What do you want to do?`) or a stop line with no turn after it: `send a prompt to continue`, the line left when the automatic continue stops after a login change (#3771), or Claude Code's spend-limit line (`You have hit your individual spend limit`, #3784). `detail` names which check decided it: `limit-screen-gone`, `stop-line-absent`, `screen-unreadable`, `no-tmux-pane` or a pane refusal reason. |
 | `disabled` | Auto-switch was off. Written at the start of the call only when `resume/` already exists; otherwise a silent exit `0` with no line and no stderr. |
 | `not-limit` | The stop was not a usage limit: `error=` is a known non-limit value, or the input was not a `StopFailure`. Nothing to do unless `error=` names a value that is a usage limit. |
 | `bad-session-id` | `session_id` was missing, oversized or invalid (`session=-`). |

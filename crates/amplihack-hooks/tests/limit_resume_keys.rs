@@ -36,8 +36,9 @@ use amplihack_hooks::limit_resume::keys::{
     recognise, same_tty, send_with,
 };
 use amplihack_hooks::limit_resume::keys::{
-    MENU_MARKER, PromptScreen, STOPPED_MARKER, prompt_screen,
+    MENU_MARKER, PromptScreen, SPEND_LIMIT_MARKER, STOPPED_MARKER, prompt_screen,
 };
+use amplihack_utils::limit_model::LimitModel;
 use std::ffi::OsStr;
 use std::path::Path;
 
@@ -726,6 +727,96 @@ fn an_unnumbered_account_change_cursor_is_the_menu() {
         assert_eq!(
             prompt_screen(screen.as_bytes()),
             PromptScreen::ExitMenu,
+            "{screen}"
+        );
+    }
+}
+
+// ── #3784: the spend-limit line and the per-model stop lines ────────────────
+
+#[test]
+fn the_spend_limit_line_is_a_stop_line() {
+    assert!(SCREEN_MARKERS.contains(&SPEND_LIMIT_MARKER));
+    for line in [
+        "You have hit your individual spend limit",
+        "You've hit your individual spend limit \u{b7} resets Dec 12, 5pm (UTC)",
+        "You've hit your org's monthly spend limit \u{b7} 5 of 5 used",
+        "YOU HAVE HIT YOUR INDIVIDUAL SPEND LIMIT",
+    ] {
+        let screen = format!("{line}\n\n> \n");
+        assert_eq!(recognise(screen.as_bytes()), ScreenCheck::Held, "{line}");
+        assert_eq!(
+            prompt_screen(screen.as_bytes()),
+            PromptScreen::Stopped,
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn the_spend_limit_line_below_the_automatic_continue_reads_stopped() {
+    let screen = "> continue\n\nYou have hit your individual spend limit\n\n\
+                  \u{2500}\u{2500}\u{2500}\n>\n\u{2500}\u{2500}\u{2500}\n";
+    assert_eq!(prompt_screen(screen.as_bytes()), PromptScreen::Stopped);
+    assert_eq!(recognise(screen.as_bytes()), ScreenCheck::Held);
+}
+
+#[test]
+fn the_spend_limit_line_drawn_as_a_reply_bullet_reads_stopped() {
+    let screen = "> continue\n\n\u{25cf} You've hit your individual spend limit\n";
+    assert_eq!(prompt_screen(screen.as_bytes()), PromptScreen::Stopped);
+    assert_eq!(recognise(screen.as_bytes()), ScreenCheck::Held);
+}
+
+#[test]
+fn the_spend_limit_line_above_a_turn_is_limit_text_only() {
+    let screen = "You have hit your individual spend limit\n\n> continue\n\n\
+                  \u{25cf} Reading the build log\n";
+    assert_eq!(prompt_screen(screen.as_bytes()), PromptScreen::Limit);
+    assert_eq!(
+        recognise(screen.as_bytes()),
+        ScreenCheck::Unrecognised(SCREEN_TURN)
+    );
+}
+
+#[test]
+fn the_account_change_menu_wins_over_the_spend_limit_line() {
+    let screen = "You have hit your individual spend limit\nYour login changed.\n\n\
+                  > 1. Exit Claude Code\n";
+    assert_eq!(prompt_screen(screen.as_bytes()), PromptScreen::ExitMenu);
+    assert_eq!(
+        recognise(screen.as_bytes()),
+        ScreenCheck::Unrecognised(SCREEN_EXIT_MENU)
+    );
+}
+
+#[test]
+fn each_model_stop_line_is_limit_text_the_keys_answer() {
+    for m in LimitModel::ALL {
+        let screen = format!(
+            "You've hit your {} limit \u{b7} resets 5pm (UTC)\n",
+            m.noun()
+        );
+        assert_eq!(recognise(screen.as_bytes()), ScreenCheck::Held, "{screen}");
+        assert_eq!(
+            prompt_screen(screen.as_bytes()),
+            PromptScreen::Limit,
+            "{screen}"
+        );
+    }
+}
+
+#[test]
+fn a_model_switch_notice_is_not_a_stop_line() {
+    for m in LimitModel::ALL {
+        let screen = format!(
+            "{} limit reached \u{b7} now using another model\n",
+            m.noun()
+        );
+        assert_ne!(recognise(screen.as_bytes()), ScreenCheck::Held, "{screen}");
+        assert_eq!(
+            prompt_screen(screen.as_bytes()),
+            PromptScreen::Other,
             "{screen}"
         );
     }
