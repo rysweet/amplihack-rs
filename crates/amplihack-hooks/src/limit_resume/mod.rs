@@ -115,8 +115,9 @@ pub const LIMIT_SCREEN_GONE: &str = "limit-screen-gone";
 
 /// The `detail` logged with `moved-on` at the re-check before a resume when
 /// the proved pane was read and shows no stop line
-/// ([`keys::STOPPED_MARKER`] or the spend-limit line,
-/// [`keys::is_spend_limit_line`], #3784) and no [`keys::MENU_MARKER`]
+/// ([`keys::STOPPED_MARKER`], the spend-limit line,
+/// [`keys::is_spend_limit_line`], #3784, or a per-model stop line,
+/// [`keys::is_model_limit_line`]) and no [`keys::MENU_MARKER`]
 /// below the last conversation turn on screen (#3771). A stop line still in
 /// view above a person's turn is not the line holding the pane, so it ends
 /// the wait with this detail too.

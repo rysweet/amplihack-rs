@@ -36,8 +36,8 @@ use amplihack_hooks::limit_resume::keys::{
     recognise, same_tty, send_with,
 };
 use amplihack_hooks::limit_resume::keys::{
-    MENU_MARKER, PromptScreen, SPEND_LIMIT_MARKER, SPEND_LIMIT_OPENINGS, STOPPED_MARKER,
-    is_spend_limit_line, prompt_screen,
+    MENU_MARKER, MODEL_LIMIT_SENTENCES, PromptScreen, SPEND_LIMIT_MARKER, SPEND_LIMIT_OPENINGS,
+    STOPPED_MARKER, is_model_limit_line, is_spend_limit_line, prompt_screen,
 };
 use amplihack_utils::limit_model::LimitModel;
 use std::ffi::OsStr;
@@ -876,16 +876,16 @@ fn the_account_change_menu_wins_over_the_spend_limit_line() {
 }
 
 #[test]
-fn each_model_stop_line_is_limit_text_the_keys_answer() {
+fn each_model_stop_line_is_a_stop_line_the_keys_answer() {
     for m in LimitModel::ALL {
         let screen = format!(
-            "You've hit your {} limit \u{b7} resets 5pm (UTC)\n",
+            "> continue\n\nYou've hit your {} limit \u{b7} resets 5pm (UTC)\n\n> \n",
             m.noun()
         );
         assert_eq!(recognise(screen.as_bytes()), ScreenCheck::Held, "{screen}");
         assert_eq!(
             prompt_screen(screen.as_bytes()),
-            PromptScreen::Limit,
+            PromptScreen::Stopped,
             "{screen}"
         );
     }
@@ -905,4 +905,45 @@ fn a_model_switch_notice_is_not_a_stop_line() {
             "{screen}"
         );
     }
+}
+
+// Review of PR #3785: the per-model stop lines are matched as a whole
+// sentence, like the spend-limit line, so a reply that mentions a model's
+// limit is still a turn.
+
+#[test]
+fn the_model_limit_sentence_is_matched_whole() {
+    for s in MODEL_LIMIT_SENTENCES {
+        assert_eq!(*s, s.to_lowercase(), "{s} must be lowercase");
+    }
+    for line in [
+        "you've hit your opus limit \u{b7} resets 5pm (utc)",
+        "you have hit your sonnet limit",
+        "\u{25cf} you\u{2019}ve hit your fable limit \u{b7} resets dec 12, 5pm",
+        "\u{2502} you've hit your opus limit. \u{2502}",
+    ] {
+        assert!(is_model_limit_line(line), "{line}");
+    }
+    for line in [
+        "\u{25cf} i think you've hit your opus limit",
+        "\u{25cf} added a hit your opus limit marker",
+        "you've hit your opus limit marker bug again",
+        "opus limit reached \u{b7} now using sonnet",
+        "> why did i hit your opus limit",
+    ] {
+        assert!(!is_model_limit_line(line), "{line}");
+    }
+}
+
+#[test]
+fn a_reply_that_mentions_a_model_limit_after_a_person_turn_is_a_turn() {
+    let screen = "You've hit your Opus limit \u{b7} resets 5pm\n\n\
+                  > why did the opus limit stop me\n\n\
+                  \u{25cf} Claude Code said you hit your Opus limit before the swap\n\n\
+                  \u{2500}\u{2500}\u{2500}\n>\n\u{2500}\u{2500}\u{2500}\n";
+    assert_eq!(prompt_screen(screen.as_bytes()), PromptScreen::Limit);
+    assert_eq!(
+        recognise(screen.as_bytes()),
+        ScreenCheck::Unrecognised(SCREEN_TURN)
+    );
 }

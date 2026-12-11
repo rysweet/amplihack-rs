@@ -1864,19 +1864,15 @@ what is on it. Before it types anything, the hook reads the pane once with
 `tmux capture-pane -p`. Only the visible screen is read, never the
 scrollback.
 
-It types the keys when that screen holds any of ten fixed phrases,
+It types the keys when that screen holds any of seven fixed phrases,
 matched without regard to case: `what do you want to do?`, `usage limit`,
 `continuing automatically`, `session limit`, `5-hour limit`, `weekly
-limit`, `hit your opus limit`, `hit your sonnet limit`, `hit your fable
 limit` or `send a prompt to continue`, or Claude Code's spend-limit line
-(#3784). The first two are the
+(#3784) or one of its per-model stop lines. The first two are the
 screens the sessions in #2695 and #2085 were held on; the next four are the
-window names Claude Code prints when a usage limit stops a turn; the three
-model phrases are the stop lines for one model's own limit (`You've hit
-your Opus limit · resets 5pm`), and the notice that Claude Code moved to
-another model (`Opus limit reached · now using Sonnet`) does not match
-them. `send a prompt to continue` is the line a session is left on when its
-automatic continue stops after a login change (#3771).
+window names Claude Code prints when a usage limit stops a turn. `send a
+prompt to continue` is the line a session is left on when its automatic
+continue stops after a login change (#3771).
 
 The spend-limit line is matched as a whole sentence, not as the words
 `spend limit`, which are common in conversation. With box sides,
@@ -1886,6 +1882,14 @@ to the first `·`, `. ` or `! `, must end with `spend limit`: `You have hit your
 individual spend limit` or `You've hit your org's monthly spend limit ·
 …`. A reply such as `● Added a spend limit marker` is not that line, so it
 is an ordinary turn.
+
+The per-model stop lines are matched the same way: the first sentence
+after the opening must be exactly `opus limit`, `sonnet limit` or `fable
+limit` (`You've hit your Opus limit · resets 5pm`). The notice that Claude
+Code moved to another model (`Opus limit reached · now using Sonnet`) does
+not match. Like `send a prompt to continue`, the spend-limit line and the
+per-model lines are stop lines: with no turn below them, the re-check at
+the swap keeps the wait and the keys are sent.
 
 For anything else the hook types nothing and takes the exit `2` wake with
 outcome `screen-unrecognised`: `detail=screen-unknown` when the screen was

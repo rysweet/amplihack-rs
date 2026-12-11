@@ -11,8 +11,7 @@
 - The line is matched as a whole sentence, not as the words `spend limit`,
   so a reply that mentions a spend limit stays an ordinary conversation
   turn and never gets the resume keys.
-
-#### Added
-
-- The per-model stop lines (`You've hit your Opus limit · resets 5pm`, and
-  the same for Sonnet and Fable) are limit text the resume keys answer.
+- Claude Code's per-model stop lines (`You've hit your Opus limit · resets
+  5pm`, and the same for Sonnet and Fable) are stop lines too, matched as a
+  whole sentence. A session left at one after an automatic continue is
+  resumed at the swap, and a reply that mentions an Opus limit stays a turn.

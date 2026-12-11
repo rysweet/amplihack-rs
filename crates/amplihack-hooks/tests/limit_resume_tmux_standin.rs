@@ -294,6 +294,18 @@ const SPEND_LIMIT_AS_REPLY: &str = "\
 ───────────────────────────────────────
 ";
 
+/// The automatic continue.s `> continue` above a per-model stop line (review
+/// of PR #3785).
+const MODEL_LIMIT_AFTER_CONTINUE: &str = "\
+> continue
+
+You've hit your Opus limit · resets 5pm (UTC)
+
+───────────────────────────────────────
+>
+───────────────────────────────────────
+";
+
 /// A person's turn under the spend-limit line, which stays in view (#3784).
 const SPEND_LIMIT_ABOVE_A_TURN: &str = "\
 You have hit your individual spend limit · resets Dec 12, 5pm (UTC)
@@ -416,6 +428,9 @@ enum Scenario {
     /// #3784: as `SpendLimitAfterContinue`, with the spend-limit line drawn
     /// as a reply bullet.
     SpendLimitAsReply,
+    /// Review of PR #3785: as `SpendLimitAfterContinue`, with a per-model
+    /// stop line in place of the spend-limit line.
+    ModelLimitAfterContinue,
     /// #3784: a person sends `continue` to a pane at the spend-limit line,
     /// which stays in view above their running turn.
     SpendLimitAboveATurn,
@@ -462,6 +477,7 @@ impl Scenario {
             Self::SpendLimitOnly => "spend-limit-only",
             Self::SpendLimitAfterContinue => "spend-limit-after-continue",
             Self::SpendLimitAsReply => "spend-limit-as-reply",
+            Self::ModelLimitAfterContinue => "model-limit-after-continue",
             Self::SpendLimitAboveATurn => "spend-limit-above-a-turn",
             Self::SpendLimitReplyAfterATurn => "spend-limit-reply-after-a-turn",
             Self::SpendLimitWithAccountMenu => "spend-limit-with-account-menu",
@@ -501,6 +517,7 @@ impl Scenario {
             (Self::SpendLimitOnly | Self::SpendLimitUnprovenPane, _) => Some(SPEND_LIMIT_SCREEN),
             (Self::SpendLimitAfterContinue, _) => Some(SPEND_LIMIT_AFTER_CONTINUE),
             (Self::SpendLimitAsReply, _) => Some(SPEND_LIMIT_AS_REPLY),
+            (Self::ModelLimitAfterContinue, _) => Some(MODEL_LIMIT_AFTER_CONTINUE),
             (Self::SpendLimitAboveATurn, _) => Some(SPEND_LIMIT_ABOVE_A_TURN),
             (Self::SpendLimitReplyAfterATurn, _) => Some(SPEND_LIMIT_REPLY_AFTER_A_TURN),
             (Self::SpendLimitWithAccountMenu, _) => Some(SPEND_LIMIT_WITH_ACCOUNT_MENU),
@@ -594,6 +611,9 @@ impl Scenario {
             Self::SpendLimitAfterContinue => {
                 "a_prompt_marker_above_the_spend_limit_line_is_resumed_at_the_swap"
             }
+            Self::ModelLimitAfterContinue => {
+                "a_prompt_marker_above_a_model_limit_line_is_resumed_at_the_swap"
+            }
             Self::SpendLimitAsReply => {
                 "a_spend_limit_line_drawn_as_a_reply_bullet_is_resumed_at_the_swap"
             }
@@ -669,6 +689,7 @@ impl Scenario {
                 | Self::StopLineAsReply
                 | Self::SpendLimitAfterContinue
                 | Self::SpendLimitAsReply
+                | Self::ModelLimitAfterContinue
                 | Self::SpendLimitAboveATurn
                 | Self::SpendLimitReplyAfterATurn
                 | Self::SpendLimitWithAccountMenu
@@ -2140,4 +2161,26 @@ fn a_spend_limit_screen_on_an_unproven_pane_only_lists_panes_and_types_nothing()
     };
     assert_not_resumed_without_a_pane(ran.only());
     assert_nothing_recorded(&ran);
+}
+
+/// Review of PR #3785: a per-model stop line is a stop line like the
+/// spend-limit line. With `> continue` above it and a prompt marker in the
+/// wait, the swap's re-check does not end the wait as `moved-on` with
+/// `stop-line-absent`, and the keys answer the screen.
+#[test]
+fn a_prompt_marker_above_a_model_limit_line_is_resumed_at_the_swap() {
+    let Some(ran) = run(Scenario::ModelLimitAfterContinue) else {
+        return;
+    };
+    let r = ran.only();
+    let mut want = vec![display(PANE), capture(PANE), display(PANE), capture(PANE)];
+    want.extend(proved_and_typed(PANE));
+    assert_eq!(r.record, want);
+    assert_resumed_with_keys(r, PANE);
+    assert!(
+        !r.log.iter().any(|l| l.contains("outcome=moved-on")),
+        "{:?}",
+        r.log
+    );
+    assert_eq!((ran.events, ran.session_lines), (1, 1), "{}", ran.log);
 }
