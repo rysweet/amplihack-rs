@@ -954,16 +954,20 @@ sign-in ends:
 
 The rotator reads the time by running `claude auth status` for each stored
 login that is not excluded, at most once for each change of its login file,
-and keeps it. The two views show the kept times; they start no `claude`, so with no rotator
-running, and for the live login after each token refresh, a time shows
-`unknown`. To read the times now:
+and keeps it. A read that fails is kept as `unknown` with its cause, which
+the two views show as `unknown (<cause>)`, for example `unknown (claude auth
+status timed out)`; no cycle reads it again. The two views show the kept
+times; they start no `claude`, so with no rotator running, and for the live
+login after each token refresh, a time shows `unknown`. To read the times
+now, or to retry a failed read:
 
 ```bash
 amplihack profile usage --sign-in-ends
 ```
 
 It runs `claude auth status` only for a login whose file changed since it
-was last read, and keeps the result for both views. See
+was last read, or whose last read gave no end time, and keeps the result
+for both views. See
 [Sign-in end time](../reference/profile-command.md#sign-in-end-time).
 
 The rotator acts on it:

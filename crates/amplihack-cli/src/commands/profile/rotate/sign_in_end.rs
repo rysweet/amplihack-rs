@@ -29,7 +29,9 @@ use super::settings::{Settings, shown};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::probe_limits;
-use crate::commands::profile::sign_in_end::{Claude, Place, Reader, read_all, timeout, utc};
+use crate::commands::profile::sign_in_end::{
+    Claude, Place, Reader, SignInEnd, read_all, timeout, utc,
+};
 use amplihack_utils::organisation_affinity::Affinity;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -108,8 +110,11 @@ fn claude(ctx: &Ctx) -> Claude {
 
 /// The known end times of the live login (when given) and of `others`, by
 /// profile name. Unknown ones are left out. Logins with no cache entry for
-/// their login file are read in parallel, as `profile usage` reads them, within the
-/// probe parallelism bound (`AMPLIHACK_PROBE_PARALLEL`).
+/// their login file are read in parallel, as `profile usage` reads them,
+/// within the probe parallelism bound (`AMPLIHACK_PROFILE_USAGE_PARALLEL`). A
+/// login already read, including one whose read failed, adds no wait: a
+/// failure is kept with its cause and not run again until its login file
+/// changes or a person runs `profile usage --sign-in-ends`.
 pub(super) fn read<'a>(
     ctx: &Ctx,
     live: Option<&ProfileName>,
@@ -121,11 +126,18 @@ pub(super) fn read<'a>(
         .chain(others.into_iter().map(|n| (n.clone(), Place::Parked)))
         .collect();
     let (parallel, _) = probe_limits::parallel_from_host(logins.len());
-    let ends = read_all(&ctx.store, &ctx.home, &claude(ctx), &logins, parallel);
+    let ends = read_all(
+        &ctx.store,
+        &ctx.home,
+        &claude(ctx),
+        &logins,
+        parallel,
+        false,
+    );
     logins
         .into_iter()
         .zip(ends)
-        .filter_map(|((n, _), end)| Some((n.to_string(), end?)))
+        .filter_map(|((n, _), e)| Some((n.to_string(), e.end?)))
         .collect()
 }
 
@@ -289,7 +301,9 @@ pub(super) fn alerts(
 
 /// The `sign-in ends:` lines of `profile rotate status`, one for each
 /// profile in the store: the live one (the ledger's) read in `~/.claude`.
-/// A profile in the auto-switch `exclude` list is never read: `unknown`.
+/// A time that could not be read shows `unknown (<cause>)` with the kept
+/// cause. A profile in the auto-switch `exclude` list is never read:
+/// `unknown`.
 pub(super) fn status_lines(
     store: &crate::commands::profile::store::ProfileStore,
     home: Option<&std::path::Path>,
@@ -313,8 +327,12 @@ pub(super) fn status_lines(
                 Place::Parked
             };
             let read = excluded.as_ref().is_ok_and(|x| !x.contains(&n));
-            let end = if read { r.end(&n, place) } else { None };
-            format!("sign-in ends: {n} {}", utc(end))
+            let end = if read {
+                r.end(&n, place)
+            } else {
+                SignInEnd::default()
+            };
+            format!("sign-in ends: {n} {}", end.text())
         })
         .collect();
     r.save();

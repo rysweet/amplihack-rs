@@ -3,7 +3,9 @@
 //! profile root. Nothing here reads a real login, profile root or tool.
 
 use super::name::ProfileName;
-use super::sign_in_end::{Claude, Place, Reader, cache_path, parse_end, timeout, utc};
+use super::sign_in_end::{
+    Cause, Claude, Place, Reader, SignInEnd, cache_path, parse_end, read_all, timeout, utc,
+};
 use super::store::ProfileStore;
 use super::tests_usage_cmd::row;
 use super::usage_cmd::{ErrorReason, read_sign_in_ends, render_json, sign_in_end_block};
@@ -136,7 +138,7 @@ fn end_of(f: &Fixture, s: &StandIn, name: &str, place: Place) -> Option<i64> {
     let mut r = Reader::new(&f.store, &f.home, s.claude(), timeout());
     let end = r.end(&n(name), place);
     r.save();
-    end
+    end.end
 }
 
 fn epoch(t: &str) -> i64 {
@@ -209,7 +211,7 @@ fn an_answer_with_no_end_time_is_kept_as_unknown_until_the_file_changes() {
     for _ in 0..2 {
         assert_eq!(end_of(&f, &s, "beta", Place::Parked), None);
     }
-    assert_eq!(s.count("beta"), 1, "claude answered: kept, no second run");
+    assert_eq!(s.count("beta"), 1, "kept with its cause, no second run");
     let cache = fs::read_to_string(cache_path(f.store.root())).unwrap();
     assert!(
         cache.contains("\"beta\""),
@@ -218,24 +220,35 @@ fn an_answer_with_no_end_time_is_kept_as_unknown_until_the_file_changes() {
 }
 
 #[test]
-fn a_failed_run_is_not_kept_and_is_read_again_by_the_next_reader() {
+fn a_failing_claude_runs_once_for_each_change_of_the_login_file() {
     let (f, s) = (fixture(), StandIn::new());
     s.answer("alpha", END);
     s.fail("alpha");
-    assert_eq!(end_of(&f, &s, "alpha", Place::Parked), None);
-    assert_eq!(end_of(&f, &s, "alpha", Place::Parked), None);
-    assert_eq!(s.count("alpha"), 2, "each later reader runs it once more");
-    let cache = fs::read_to_string(cache_path(f.store.root())).unwrap_or_default();
-    assert!(
-        !cache.contains("\"alpha\""),
-        "a failure is not kept: {cache}"
-    );
-    // The parked login's file has not changed; the next reader still reads
-    // the end time once claude answers, and keeps it.
+    let logins = [(n("alpha"), Place::Parked)];
+    // Each call is one cycle's read.
+    let cycle = || read_all(&f.store, &f.home, &s.claude(), &logins, 2, false)[0];
+    let failed = SignInEnd {
+        end: None,
+        cause: Some(Cause::Exited),
+    };
+    for _ in 0..3 {
+        assert_eq!(cycle(), failed);
+    }
+    assert_eq!(s.count("alpha"), 1, "a kept failure is not run again");
+    let cache = fs::read_to_string(cache_path(f.store.root())).unwrap();
+    assert!(cache.contains("\"exited\""), "the cause is kept: {cache}");
+    // The cache-only views show the cause and start nothing.
+    let mut view = Reader::new(&f.store, &f.home, Claude::CacheOnly, timeout());
+    let shown = view.end(&n("alpha"), Place::Parked);
+    assert_eq!(shown, failed);
+    assert_eq!(shown.text(), "unknown (claude auth status exited non-zero)");
+    // A changed login file is read once more, and claude now answers.
     fs::remove_file(s.dir.join("exit.alpha")).unwrap();
-    assert_eq!(end_of(&f, &s, "alpha", Place::Parked), Some(epoch(END)));
-    assert_eq!(end_of(&f, &s, "alpha", Place::Parked), Some(epoch(END)));
-    assert_eq!(s.count("alpha"), 3, "the answer is kept once read");
+    let file = f.store.root().join("alpha/.credentials.json");
+    private(&file, &format!("{} ", login_body()));
+    assert_eq!(cycle().end, Some(epoch(END)));
+    assert_eq!(cycle().end, Some(epoch(END)));
+    assert_eq!(s.count("alpha"), 2, "once for the changed file");
 }
 
 #[test]
@@ -252,7 +265,7 @@ fn the_cache_only_reader_never_starts_claude() {
     let (f, s) = (fixture(), StandIn::new());
     s.answer("alpha", END);
     let mut r = Reader::new(&f.store, &f.home, Claude::CacheOnly, timeout());
-    assert_eq!(r.end(&n("alpha"), Place::Parked), None);
+    assert_eq!(r.end(&n("alpha"), Place::Parked), SignInEnd::default());
     assert_eq!(s.count("alpha"), 0);
 }
 
@@ -329,7 +342,22 @@ fn profile_usage_shows_each_end_time_in_utc_or_unknown() {
         .map(|l| l.split_whitespace().collect())
         .collect();
     assert!(lines.contains(&vec!["alpha", END]), "{text}");
-    assert!(lines.contains(&vec!["beta", "unknown"]), "{text}");
+    assert!(
+        text.lines().any(|l| l.trim_start().starts_with("beta")
+            && l.trim_end()
+                .ends_with("unknown (claude auth status exited non-zero)")),
+        "the cause shows beside unknown: {text}"
+    );
+    let beta = &json.as_array().unwrap()[1];
+    assert_eq!(
+        beta["sign_in_end_cause"],
+        "claude auth status exited non-zero"
+    );
+    assert!(
+        json.as_array().unwrap()[0]
+            .get("sign_in_end_cause")
+            .is_none()
+    );
     assert!(
         lines.contains(&vec!["gamma", "2026-12-11T18:30:00Z"]),
         "{text}"
@@ -396,7 +424,8 @@ fn profile_usage_with_the_flag_reads_each_miss_once_and_keeps_it() {
     );
     assert_eq!(s.count("gamma"), 0, "the live row is read in ~/.claude");
     // A second run, and the views that read only the cache, find each
-    // answer kept. The failed run was not kept, so the flag runs it again.
+    // answer kept. The flag reads a kept failure once more: the retry a
+    // person asks for, which no cycle makes.
     let mut again = plain_rows();
     read_sign_in_ends(&f.store, Some(&f.home), &mut again, 2, &s.claude());
     assert_eq!(

@@ -114,7 +114,7 @@ read.
 | `--utc` | Show reset times in the bar view in UTC, as `MM-DD HH:MMZ`, instead of local time. See [Reset times](#reset-times). Conflicts with `--json`, `--summary-json` and `--table`. |
 | `--usable-session-pct <n>` | Session percentage below which a login counts as usable now in the summary, `1` to `100`; default `95`. Overrides `AMPLIHACK_PROFILE_USAGE_USABLE_SESSION_PCT`. A value out of range is a usage error (exit status 2). See [Usable now](#usable-now). |
 | `--spend` | Also run one `/usage` probe for each row whose account has [usage credits on](#usage-credits-on), to fill its [spend status](#spend-status): the `spend:` mark in the bar view, the `SPEND` cell with `--table`. Without it no `claude` is started for those rows and their spend is `not_probed`. See [Spend probe](#spend-probe). |
-| `--sign-in-ends` | Also run `claude auth status` for each login with no [sign-in end time](#sign-in-end-time) in the cache for its login file as it is now, at most as many at once as the probes, to fill its `sign_in_ends`. Without it no `claude` is started for the time, and a login the rotator has not read since its login file last changed shows `unknown`. Works under every probe method. |
+| `--sign-in-ends` | Also run `claude auth status` for each login with no [sign-in end time](#sign-in-end-time) in the cache for its login file as it is now, and once more for each login whose kept read failed, at most as many at once as the probes, to fill its `sign_in_ends`. It is the only retry of a failed read. Without it no `claude` is started for the time, and a login the rotator has not read since its login file last changed shows `unknown`. Works under every probe method. |
 | `--raw` | Also print what `claude` wrote to stdout and stderr, for each profile, from the [attempt](#probe-method) that gave the row. Without it, that output is dropped once parsed. Rows read without `claude` print a fixed line instead. Also prints the `note:` lines for rows that fell back or whose account has [usage credits on](#usage-credits-on). It can include account details; see [Raw output](#raw-output). With `--raw` there is no summary and nothing is added to the [usage history](#usage-history). |
 | `<name>...` | Probe only these profiles, in the [usual order](#ordering). |
 
@@ -3000,36 +3000,55 @@ JSON, a missing `claude` or a refused profile folder gives `unknown`. A
 pinned rotator reads it as well, since an end time is no measure of usage. A
 dry run starts no `claude` for it.
 
-The logins with no answer in the cache are read in parallel, at most as many
-at once as the probes (the [probe parallelism](#probe-method),
-`AMPLIHACK_PROBE_PARALLEL`). Each read takes at most the probe timeout, so
-the first cycle after the rotator starts, or after many login files change,
-can take about one probe timeout for each such group of logins before it
-measures.
-
 The result is kept in `<root>/.auto-switch.d/rotate/sign-in-end.json`,
 against the login file's path, device, inode, size and modification time.
-`claude` runs again for a login only when that file changes. An answer
-with no `loginExpiresAt`, or output that is not JSON, is kept as `unknown`
-until the file changes. A run that gave no answer is not kept: a timeout, a
-non-zero exit, a `claude` that cannot be found and a command that cannot be
-built are each tried again on the next cycle, and by the next
-`profile usage --sign-in-ends`. A parked login's file does not change while
-it is parked, so a kept failure would leave its end time unknown, and the
-margin unapplied, until it is next moved live or signed in again. A failure
-therefore costs at most one run for each cycle. A run that fails or gives no `loginExpiresAt`, a `claude` that
-cannot be found, and a command that cannot be built each print one line on
-stderr with the profile and the cause, and never the output:
-`sign-in end time of profile <name> unknown: <cause>`. A login with no
-login file is `unknown`, and nothing runs for it.
-There is no timer or poll, and no retry within a cycle. The file is private and written
-atomically; it contains times and file metadata, never a token. A damaged file
-is read as empty, which costs one more run for each login.
+A cycle runs `claude` for a login at most once for each change of that
+file. A run that gives no end time is kept as `unknown` with its cause, and
+no cycle runs it again. The causes are:
+
+| Cause | Meaning |
+|---|---|
+| `claude not found` | No `claude` was found. |
+| `command not built` | The command could not be built (a refused profile folder). |
+| `claude auth status did not run` | It could not be started or read. |
+| `claude auth status exited non-zero` | It exited with a status other than 0. |
+| `claude auth status timed out` | It ran past the probe timeout. |
+| `no loginExpiresAt in the output` | Its output was not JSON with a `loginExpiresAt` time. |
+
+Each cause is logged once for each login and change of its login file, when
+the run gives it, as one stderr line with the profile and the cause and
+never the output: `sign-in end time of profile <name> unknown: <cause>`.
+`profile rotate status` and `profile usage` show it beside `unknown`, as
+`unknown (<cause>)`. A login with no login file is `unknown`, with no
+cause, and nothing runs for it.
+
+There is no timer, poll or retry. A failed read is read again only when its
+login file changes, or when a person runs `amplihack profile usage
+--sign-in-ends`, which reads once more each login whose kept result has no
+end time. That is the way to retry a parked login, whose file does not
+change while it is parked.
+
+A cycle adds no wait for a login already read, whether its read gave a time
+or failed. The cost falls on the first read after a change: one run of
+`claude auth status` for each login whose file has no cache entry as it is
+now, at most as many at once as the probes (the
+[probe parallelism](#probe-method), `AMPLIHACK_PROFILE_USAGE_PARALLEL`),
+each within the probe timeout (120 s by default,
+`AMPLIHACK_PROFILE_USAGE_TIMEOUT_SECS`). For N such logins and a
+parallelism of P, that cycle waits at most ceil(N / P) probe timeouts
+before it measures: with 48 logins, a parallelism of 8 and the default
+timeout, at most 6 × 120 s = 12 minutes, on the first cycle after the
+rotator starts. A later cycle reads only the logins whose files changed
+since, which is usually the live login after a token refresh.
+
+The file is private and written atomically; it contains times, causes and
+file metadata, never a token. A damaged file is read as empty, which costs
+one more run for each login.
 
 `profile usage --sign-in-ends` reads the time in the same way for each
-login with no cache entry for its login file as it is now, at most as many at once as the probes
-(the [probe parallelism](#probe-method)), and keeps what it reads in the
-same cache.
+login with no cache entry for its login file as it is now, and for each
+login whose kept result has no end time, at most as many at once as the
+probes, and keeps what it reads in the same cache.
 
 `profile usage` without `--sign-in-ends`, and `profile rotate status`, start
 no `claude` for the time. A login file changes at each token refresh, so
@@ -3042,7 +3061,7 @@ the login file as it is now, and `unknown` when there is none. A time is
 - a login whose file changed since the rotator or `profile usage
   --sign-in-ends` last read it, including the live login after each token
   refresh, and every login on a host where neither has run;
-- a login whose read failed (see above);
+- a login whose read failed, shown as `unknown (<cause>)` (see above);
 - a login that is not signed in, an excluded profile and an API-key
   profile, which are never read.
 
@@ -3127,6 +3146,7 @@ Each row has these keys:
 | `default` | bool | Whether this is the default profile. |
 | `leased_to` | string or `null` | The directory this profile's login is lent to. |
 | `sign_in_ends` | string | The login's [sign-in end time](#sign-in-end-time) in UTC, as `2026-12-13T09:00:00Z`, or `"unknown"` when there is no cache entry for the login file as it is now and `--sign-in-ends` was not given, or the read failed. Always present. `"unknown"` for an excluded, API-key or not-signed-in row. |
+| `sign_in_end_cause` | string | Present only when `sign_in_ends` is `"unknown"` because a read of the [sign-in end time](#sign-in-end-time) failed: the kept cause, such as `"claude auth status timed out"`. Absent otherwise. |
 | `live_in` | string or `null` | `"~/.claude"` when this profile's login is [live in `~/.claude`](#logins-in-claude) and its numbers were read from there; otherwise `null`. The key is always present, and at most one row has a non-null value. The value is always the literal `~/.claude`, never the expanded home path. |
 | `overflow` | bool | Whether the profile is marked as [credit-backed overflow](#rotate-overflow). Always present. |
 | `overflow_blocked_until` | integer or `null` | Unix epoch seconds until which this profile is [blocked](#overflow-spend-limit-block) after a spend limit, whether by the rotator for an overflow profile or by a [step](#a-spend-limit-blocks-the-login-the-step-ran-under) for any login; `null` when it has no active block. Always present. |
@@ -6709,7 +6729,8 @@ while limits arrive as events, and a later change may remove it. A cycle can
 also run past the interval while it reads
 [sign-in end times](#sign-in-end-time) missing from the cache: those reads
 run in parallel within the probe parallelism, each within the probe
-timeout.
+timeout. A login already read, including one whose read failed, adds no
+wait.
 
 A flag beats its variable, and the variable beats the default. An empty
 variable counts as unset. Values are unsigned decimal integers: a sign,
@@ -12502,7 +12523,8 @@ the process is not responding, not that a cycle was slow.
 
 `status` takes no lock and changes no rotation state. It prints `key: value`
 lines. Before the `hooks repaired:` line it prints one
-`sign-in ends: <name> <UTC time or unknown>` line for each profile, from the cache
+`sign-in ends: <name> <UTC time, unknown or unknown (<cause>)>` line for
+each profile, from the cache
 [Sign-in end time](#sign-in-end-time) describes. Status starts no `claude`
 for it, so a time shows `unknown` until a rotator cycle or `profile usage
 --sign-in-ends` has read the login file as it is now. The login the ledger names as live is matched against

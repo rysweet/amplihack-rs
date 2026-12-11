@@ -66,6 +66,7 @@ pub(super) fn row(name: &str, rep: UsageReport) -> Row {
         extra_shape: None,
         model_login: None,
         sign_in_ends: None,
+        sign_in_end_cause: None,
     }
 }
 

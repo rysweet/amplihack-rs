@@ -577,7 +577,7 @@ pub enum ProfileCommands {
         /// Also run one /usage probe per usage-credits-on account to fill SPEND (starts claude)
         #[arg(long)]
         spend: bool,
-        /// Also run `claude auth status` for each login whose sign-in end time the cache has not read since its login file changed (starts claude)
+        /// Also run `claude auth status` for each login whose sign-in end time the cache has not read since its login file changed, or whose last read failed (starts claude)
         #[arg(long)]
         sign_in_ends: bool,
         /// Seconds each probe may run (default 120, max 600; or AMPLIHACK_PROFILE_USAGE_TIMEOUT_SECS)

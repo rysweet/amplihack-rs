@@ -281,6 +281,9 @@ pub(super) struct Row {
     /// Issue #3750: the login's sign-in end time, epoch seconds; `None`
     /// when it could not be read.
     pub(super) sign_in_ends: Option<i64>,
+    /// Issue #3750: why `sign_in_ends` is `None`, when a run said: the
+    /// cause kept in the cache, shown beside `unknown`.
+    pub(super) sign_in_end_cause: Option<&'static str>,
 }
 
 impl Row {
@@ -1157,6 +1160,7 @@ impl ApiKeys {
                     extra_shape: None,
                     model_login: None,
                     sign_in_ends: None,
+                    sign_in_end_cause: None,
                 }
             })
             .collect()
@@ -1208,6 +1212,7 @@ fn build_rows(
                 extra_shape: p.extra_shape,
                 model_login: p.model_login,
                 sign_in_ends: None,
+                sign_in_end_cause: None,
             }
         })
         .collect()
@@ -1261,8 +1266,8 @@ fn print_output(
     }
 }
 
-/// Issue #3750: a row's sign-in end time as every view shows it: UTC, or
-/// `unknown`.
+/// Issue #3750: a row's sign-in end time as the JSON gives it: UTC, or
+/// `unknown`. The cause is a field of its own there.
 fn sign_in_end_text(end: Option<i64>) -> String {
     #[cfg(unix)]
     return super::sign_in_end::utc(end);
@@ -1270,6 +1275,18 @@ fn sign_in_end_text(end: Option<i64>) -> String {
     {
         // No end time is read off Unix, so every row is unknown.
         let _ = end;
+        return "unknown".to_string();
+    }
+}
+
+/// Issue #3750: a row's sign-in end time as the text views show it: UTC,
+/// `unknown`, or `unknown (<cause>)`.
+fn sign_in_end_line(r: &Row) -> String {
+    #[cfg(unix)]
+    return super::sign_in_end::shown(r.sign_in_ends, r.sign_in_end_cause);
+    #[cfg(not(unix))]
+    {
+        let _ = r;
         return "unknown".to_string();
     }
 }
@@ -1288,7 +1305,7 @@ pub(super) fn sign_in_end_block(rows: &[Row]) -> String {
     let mut out = String::from("\nsign-in ends:\n");
     for r in named {
         let name = sanitize_display(&r.profile, false);
-        let when = sign_in_end_text(r.sign_in_ends);
+        let when = sign_in_end_line(r);
         out.push_str(&format!("  {name:<width$}  {when}\n"));
     }
     out
@@ -1328,9 +1345,14 @@ pub(super) fn read_sign_in_ends(
         .collect();
     let logins: Vec<(ProfileName, Place)> =
         wanted.iter().map(|(_, n, p)| (n.clone(), *p)).collect();
-    let ends = read_all(store, home, claude, &logins, parallel);
-    for ((i, _, _), end) in wanted.iter().zip(ends) {
-        rows[*i].sign_in_ends = end;
+    // With `--sign-in-ends` a person asks for the times now, so a login
+    // whose kept result has no end time is read once more; this is the
+    // only retry of a failed read.
+    let again = *claude != super::sign_in_end::Claude::CacheOnly;
+    let ends = read_all(store, home, claude, &logins, parallel, again);
+    for ((i, _, _), e) in wanted.iter().zip(ends) {
+        rows[*i].sign_in_ends = e.end;
+        rows[*i].sign_in_end_cause = e.cause.map(super::sign_in_end::Cause::text);
     }
 }
 
@@ -2195,18 +2217,35 @@ pub(super) fn call_accepted(
     accepted(&attempt(cmd, None, Instant::now() + timeout), now_secs())
 }
 
+/// Issue #3750: why [`run_for_stdout`] gave no stdout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RunFault {
+    /// It ran past the deadline.
+    TimedOut,
+    /// It exited with a status other than 0.
+    Exited,
+    /// It could not be started, read or waited for, or was cancelled.
+    NotRun,
+}
+
 /// Issue #3750: one run of `cmd` under the probe sandbox, its own process
 /// group and the probe deadline, as every probe runs. Its stdout only when
-/// it exited with status 0 before `timeout`; `None` otherwise.
-pub(super) fn run_for_output(cmd: Command, home: &Path, timeout: Duration) -> Option<String> {
+/// it exited with status 0 before `timeout`; otherwise why not.
+pub(super) fn run_for_stdout(
+    cmd: Command,
+    home: &Path,
+    timeout: Duration,
+) -> Result<String, RunFault> {
     let (cmd, fallback) = probe_sandbox::wrap(cmd, probe_sandbox::detected(), home);
     if let Some(f) = fallback {
         probe_sandbox::NOTICE.note(f);
     }
     let a = attempt(cmd, None, Instant::now() + timeout);
     match (a.ended, a.output) {
-        (Ended::Exited, Some(o)) if a.success => Some(o.stdout),
-        _ => None,
+        (Ended::Exited, Some(o)) if a.success => Ok(o.stdout),
+        (Ended::Exited, Some(_)) => Err(RunFault::Exited),
+        (Ended::Deadline, _) => Err(RunFault::TimedOut),
+        _ => Err(RunFault::NotRun),
     }
 }
 
@@ -2768,6 +2807,9 @@ struct JsonRow<'a> {
     kind: &'static str,
     /// Issue #3750: the sign-in end time in UTC, or `unknown`.
     sign_in_ends: String,
+    /// Issue #3750: why `sign_in_ends` is `unknown`, when a read said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sign_in_end_cause: Option<&'static str>,
     api_key_blocked: Option<ApiKeyBlock<'a>>,
     state: &'static str,
     source: Option<&'static str>,
@@ -2859,6 +2901,7 @@ fn json_rows(rows: &[Row]) -> Vec<JsonRow<'_>> {
             overflow_blocked_until: r.overflow_blocked_until,
             kind: if r.api_key { "api-key" } else { "subscription" },
             sign_in_ends: sign_in_end_text(r.sign_in_ends),
+            sign_in_end_cause: r.sign_in_end_cause,
             api_key_blocked: r
                 .api_key_blocked
                 .as_ref()

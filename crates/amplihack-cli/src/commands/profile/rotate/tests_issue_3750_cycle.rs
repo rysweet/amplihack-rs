@@ -320,6 +320,28 @@ fn an_end_time_that_cannot_be_read_changes_nothing() {
     assert!(sign_in_alerts(&e, "work").is_empty(), "{}", log_of(&e));
     let l = e.rs.load_ledger().unwrap().unwrap();
     assert!(l.sign_in_end_alerts.is_empty());
+    // A failing `claude` runs once for each change of the login file, not
+    // once for each cycle: the failure is kept with its cause.
+    cycle(&mut ctx);
+    cycle(&mut ctx);
+    assert_eq!((s.count("live"), s.count("spare")), (1, 1), "no retry");
+    // `profile rotate status` shows the kept cause beside `unknown`.
+    let status =
+        super::sign_in_end::status_lines(&e.store, Some(&e.home), Some("work"), Claude::CacheOnly);
+    for (who, cause) in [
+        ("work", "claude auth status exited non-zero"),
+        ("spare", "no loginExpiresAt in the output"),
+    ] {
+        let line = format!("sign-in ends: {who} unknown ({cause})");
+        assert!(status.contains(&line), "{line}: {status:?}");
+    }
+    // A changed login file is read once more.
+    let file = e.root.join("spare/.credentials.json");
+    let body = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, format!("{body} ")).unwrap();
+    cycle(&mut ctx);
+    cycle(&mut ctx);
+    assert_eq!(s.count("spare"), 2, "once for the changed file");
 }
 
 #[test]
@@ -360,7 +382,8 @@ fn rotate_status_shows_each_end_time_and_no_token_is_kept() {
     assert_eq!(s.count("spare"), 1, "status starts no claude");
     s.fail("spare");
     cycle(&mut ctx);
-    assert_eq!(pairs(&status())[0], unknown);
+    let failed = "sign-in ends: spare unknown (claude auth status exited non-zero)";
+    assert_eq!(status()[0], failed, "the kept cause shows beside unknown");
     let ledger = std::fs::read_to_string(&e.rs.ledger).unwrap();
     let cache = std::fs::read_to_string(cache_path(&e.root)).unwrap();
     for text in [log_of(&e), ledger, cache, lines.join("\n")] {

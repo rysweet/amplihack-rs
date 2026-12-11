@@ -9,31 +9,31 @@
 //! sandbox and the probe timeout, and without the credential variables.
 //! Only `loginExpiresAt` is read from its output.
 //!
-//! The rotator's cycles run it, and so does `profile usage --sign-in-ends`
-//! for a login with no cache entry for its login file. Without that flag `profile
-//! usage`, and `profile rotate status` always, read only the cache
-//! ([`Claude::CacheOnly`]) and start no `claude`.
+//! The rotator's cycles run it, and so does `profile usage --sign-in-ends`.
+//! Without that flag `profile usage`, and `profile rotate status` always,
+//! read only the cache ([`Claude::CacheOnly`]) and start no `claude`.
 //!
 //! The result is kept in `<root>/.auto-switch.d/rotate/sign-in-end.json`
 //! against a marker of the login file (path, device, inode, size and
-//! modification time), so `claude` runs at most once for each change of
-//! that file. An answer with no `loginExpiresAt` is kept as unknown, since
-//! `claude` gave it. A run that gave no answer (a timeout, a failed exit, a
-//! `claude` that could not be found or a command that could not be built)
-//! is not kept, so the next cycle, or the next `profile usage
-//! --sign-in-ends`, runs it once more: a parked login's file does not
-//! change, and keeping the failure would leave its end time unknown until it
-//! is next moved live or signed in again. There is no timer; a failure costs
-//! at most one run for each cycle. The file contains times and file
-//! metadata only, never a token.
+//! modification time), so a cycle runs `claude` at most once for each
+//! change of that file. A run that gave no end time is kept as unknown
+//! with its [`Cause`], which is logged once, when the run gives it, and
+//! shown beside `unknown`; no cycle runs it again. There is no timer, poll
+//! or retry. A person retries with `profile usage --sign-in-ends`
+//! ([`read_all`] with `again`), which runs `claude` once more for each
+//! login whose kept result has no end time; a changed login file is read
+//! again as well. The file contains times, causes and file metadata only,
+//! never a token.
+
+mod run;
 
 use super::name::ProfileName;
-use super::run;
 use super::store::ProfileStore;
-use crate::binary_finder::BinaryInfo;
 use amplihack_utils::secure_files::{
     ensure_private_dir, euid, read_bounded_nofollow, writable_by_others, write_private_atomic,
 };
+pub(crate) use run::Cause;
+use run::{Read, read_with};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt;
@@ -110,6 +110,9 @@ struct Entry {
     marker: Marker,
     /// Epoch seconds; `None` when it could not be read.
     end: Option<i64>,
+    /// Why `end` is `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cause: Option<Cause>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -117,6 +120,24 @@ struct CacheFile {
     version: u32,
     #[serde(default)]
     entries: BTreeMap<String, Entry>,
+}
+
+/// A login's sign-in end time as read: the time, or why there is none.
+/// Both `None` when nothing was read (no login file, or no cache entry for
+/// it in [`Claude::CacheOnly`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct SignInEnd {
+    /// Epoch seconds.
+    pub(crate) end: Option<i64>,
+    /// Why `end` is `None`, when a run said.
+    pub(crate) cause: Option<Cause>,
+}
+
+impl SignInEnd {
+    /// `2026-12-13T09:00:00Z`, `unknown`, or `unknown (<cause>)`.
+    pub(crate) fn text(&self) -> String {
+        shown(self.end, self.cause.map(Cause::text))
+    }
 }
 
 /// `loginExpiresAt` from `claude auth status` output: an RFC 3339 time, or
@@ -146,6 +167,15 @@ pub(crate) fn utc(end: Option<i64>) -> String {
         )
 }
 
+/// `2026-12-13T09:00:00Z`, `unknown`, or `unknown (<cause>)` when the
+/// time is unknown for a known cause.
+pub(crate) fn shown(end: Option<i64>, cause: Option<&str>) -> String {
+    match (end, cause) {
+        (None, Some(c)) => format!("{UNKNOWN} ({c})"),
+        _ => utc(end),
+    }
+}
+
 /// The login file `claude auth status` would read for `name` at `place`.
 pub(crate) fn login_file(
     store: &ProfileStore,
@@ -166,6 +196,8 @@ pub(crate) struct Reader<'a> {
     home: &'a Path,
     claude: Claude,
     timeout: Duration,
+    /// Runs `claude` again for a kept result with no end time.
+    again: bool,
     entries: BTreeMap<String, Entry>,
     changed: BTreeMap<String, Entry>,
 }
@@ -182,44 +214,55 @@ impl<'a> Reader<'a> {
             home,
             claude,
             timeout,
+            again: false,
             entries: load(&cache_path(store.root())),
             changed: BTreeMap::new(),
         }
     }
 
-    /// The cached answer for `name`'s login at `place`: `Some(None)` when
+    /// The cached result for `name`'s login at `place`: nothing read when
     /// there is no login file (nothing runs then) or, in
     /// [`Claude::CacheOnly`], when nothing matches; `None` when `claude`
-    /// must run.
-    fn cached(&self, name: &ProfileName, place: Place) -> Option<Option<i64>> {
+    /// must run: no entry for the file as it is now, or, with `again`, an
+    /// entry with no end time.
+    fn cached(&self, name: &ProfileName, place: Place) -> Option<SignInEnd> {
         let Some(marker) = Marker::of(&login_file(self.store, self.home, name, place)) else {
-            return Some(None);
+            return Some(SignInEnd::default());
         };
         let key = name.as_str();
+        let runs = self.claude != Claude::CacheOnly;
         match self.changed.get(key).or_else(|| self.entries.get(key)) {
-            Some(e) if e.marker == marker => Some(e.end),
-            _ if self.claude == Claude::CacheOnly => Some(None),
+            Some(e) if e.marker == marker && !(self.again && runs && e.end.is_none()) => {
+                Some(SignInEnd {
+                    end: e.end,
+                    cause: e.cause,
+                })
+            }
+            _ if !runs => Some(SignInEnd::default()),
             _ => None,
         }
     }
 
-    /// Keeps a result `claude` gave, to be saved.
-    fn keep(&mut self, name: &ProfileName, marker: Option<Marker>, end: Option<i64>) {
-        if let Some(marker) = marker {
-            self.changed
-                .insert(name.as_str().to_string(), Entry { marker, end });
+    /// Keeps a run's result, with its cause when it gave no end time.
+    fn keep(&mut self, name: &ProfileName, read: &Read) {
+        if let Some(marker) = read.marker.clone() {
+            let entry = Entry {
+                marker,
+                end: read.end,
+                cause: read.cause,
+            };
+            self.changed.insert(name.as_str().to_string(), entry);
         }
     }
 
-    /// The end time of `name`'s login at `place`. `None` when there is no
-    /// login file, when the cached result for this file is unknown, or when
-    /// `claude` gives none. Runs `claude` only when the file's marker is not
-    /// the cached one, and never in [`Claude::CacheOnly`].
-    pub(crate) fn end(&mut self, name: &ProfileName, place: Place) -> Option<i64> {
-        if let Some(end) = self.cached(name, place) {
-            return end;
+    /// The end time of `name`'s login at `place`, or why there is none.
+    /// Runs `claude` only when the file's marker is not the cached one, and
+    /// never in [`Claude::CacheOnly`].
+    pub(crate) fn end(&mut self, name: &ProfileName, place: Place) -> SignInEnd {
+        if let Some(known) = self.cached(name, place) {
+            return known;
         }
-        let (marker, end) = read_with(
+        let read = read_with(
             &self.claude,
             self.store,
             self.home,
@@ -227,8 +270,8 @@ impl<'a> Reader<'a> {
             place,
             self.timeout,
         );
-        self.keep(name, marker, end);
-        end
+        self.keep(name, &read);
+        read.known()
     }
 
     /// Writes the results this reader took, over the newest cache, keeping
@@ -265,104 +308,44 @@ impl<'a> Reader<'a> {
 }
 
 /// The end time of each login in `logins`, in order, through the cache,
-/// which is saved once at the end. A cache entry is used at once; for each
-/// login with no cache entry for its login file, `claude` runs in a worker, at most
-/// `parallel` at once, so a cycle or `profile usage` waits about one probe
-/// timeout for each `parallel` such logins, not one for each login.
+/// which is saved once at the end. A cached result is used at once, and a
+/// kept failure is not run again unless `again` is set (`profile usage
+/// --sign-in-ends`), when each login whose kept result has no end time is
+/// run once more. For each login with no cache entry for its login file as
+/// it is now, `claude` runs in a worker, at most `parallel` at once, so a
+/// call waits about one probe timeout for each `parallel` such logins, not
+/// one for each login, and nothing for a login already read.
 pub(crate) fn read_all(
     store: &ProfileStore,
     home: &Path,
     claude: &Claude,
     logins: &[(ProfileName, Place)],
     parallel: usize,
-) -> Vec<Option<i64>> {
+    again: bool,
+) -> Vec<SignInEnd> {
     let wait = timeout();
-    let reader = Mutex::new(Reader::new(store, home, claude.clone(), wait));
+    let mut reader = Reader::new(store, home, claude.clone(), wait);
+    reader.again = again;
+    let reader = Mutex::new(reader);
     let ends = super::usage_cmd::pooled(logins.len(), parallel, |k| {
         let (name, place) = &logins[k];
         let cached = reader
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .cached(name, *place);
-        if let Some(end) = cached {
-            return end;
+        if let Some(known) = cached {
+            return known;
         }
-        let (marker, end) = read_with(claude, store, home, name, *place, wait);
+        let read = read_with(claude, store, home, name, *place, wait);
         let mut r = reader.lock().unwrap_or_else(PoisonError::into_inner);
-        r.keep(name, marker, end);
-        end
+        r.keep(name, &read);
+        read.known()
     });
     reader
         .into_inner()
         .unwrap_or_else(PoisonError::into_inner)
         .save();
     ends
-}
-
-fn read_with(
-    claude: &Claude,
-    store: &ProfileStore,
-    home: &Path,
-    name: &ProfileName,
-    place: Place,
-    timeout: Duration,
-) -> (Option<Marker>, Option<i64>) {
-    // The file may change while `claude` runs; the result is kept against
-    // the marker taken before, so a change runs it again.
-    let Some(marker) = Marker::of(&login_file(store, home, name, place)) else {
-        return (None, None);
-    };
-    let binary = match claude {
-        Claude::CacheOnly => return (None, None),
-        Claude::Host => match run::resolve_claude_binary() {
-            Ok(b) => b.path,
-            // Not kept: a `claude` installed later is used at once.
-            Err(_) => {
-                unknown(name, "claude could not be found");
-                return (None, None);
-            }
-        },
-        Claude::At(p) => p.clone(),
-    };
-    let binary = BinaryInfo {
-        name: "claude".into(),
-        path: binary,
-        version: None,
-    };
-    let args = ARGS.map(String::from);
-    let cmd = match place {
-        Place::Parked => run::build_profile_command(&binary, store, name, &args),
-        Place::Live => run::build_default_dir_command(&binary, store, name, &args),
-    };
-    // Not kept: no answer came, so the next cycle builds it again.
-    let Ok(mut cmd) = cmd else {
-        unknown(name, "the claude auth status command could not be built");
-        return (None, None);
-    };
-    for var in super::usage_cmd::ENV_CREDENTIAL_VARS {
-        cmd.env_remove(var);
-    }
-    // The cause only, never the output.
-    let Some(out) = super::usage_cmd::run_for_output(cmd, home, timeout) else {
-        // Not kept: a timeout or a failed exit gave no answer, and a parked
-        // login's file does not change, so keeping it would leave the end
-        // time unknown until the login is moved live or signed in again.
-        // The next cycle runs it once more.
-        unknown(name, "claude auth status failed or timed out");
-        return (None, None);
-    };
-    let end = parse_end(&out);
-    // Kept as unknown until the login file changes: `claude` answered.
-    if end.is_none() {
-        unknown(name, "claude auth status gave no loginExpiresAt");
-    }
-    (Some(marker), end)
-}
-
-/// The stderr line that gives why `name`'s end time is unknown: the cause
-/// only, never any output of `claude`.
-fn unknown(name: &ProfileName, cause: &str) {
-    eprintln!("sign-in end time of profile {name} unknown: {cause}");
 }
 
 /// `<root>/.auto-switch.d/rotate/sign-in-end.json`.
