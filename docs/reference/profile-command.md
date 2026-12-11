@@ -8581,6 +8581,40 @@ moves off that login as described under
 [capacity file](#capacity-file) or the [usage history](#usage-history), and
 it holds no lock.
 
+##### Live reading read again before it is judged
+
+Some live readings are read again in the cycle whatever their age, before
+the decision is settled. This applies to a full reading (the session or the
+all-models week at 100%) as well as to one below it, and to a reading
+whichever writer cached it: the status line, `profile usage`, a `switch` or
+the rotator. Issue #3774:
+
+- A window at its threshold has a stated reset at or before the cycle's
+  time. This is the rule the cycle applies to a plan login whose stored
+  reset has passed (issue #3558). The reading was taken in a window that
+  has since ended, so it says nothing about the login's room now. A window
+  below its threshold does not trigger it.
+- The session or the all-models week is at 100% and that window states no
+  reset, so nothing says when the login has room again.
+- `profile switch` or `profile switch --none` ran since a cycle last read
+  the live login. Both set the ledger's `switch_reread` field. The record
+  of the first measuring cycle that reads the live login again clears it,
+  whether the read succeeded or failed. A held cycle, and a cycle in which
+  no read can be made (`rotate stop`, or a context with no re-read), keep
+  it. This is an event: there is no timer.
+
+The read is the one live re-read of the cycle described under
+[Stale live reading](#stale-live-reading), made at most once per cycle with
+no retry. A fresh reading with room leads to no swap; one that still shows
+the login full keeps the swap. The rotator's own stored direct reading is
+not used in place of the read when its reset has passed, or when it was
+taken at or before the switch. A failed read follows the rules for a
+[failed live re-read](#stale-live-reading), with two differences. When the
+reset has passed, the figures of the ended window are not high-use
+evidence: a recorded block still keeps the decision, and otherwise the
+login is kept for the cycle. A full reading read again for another reason
+keeps the decision made on its figures, as before.
+
 ##### Live reading series
 
 `rotate watch` keeps, in memory, a short series of the live login's
@@ -12125,7 +12159,10 @@ if a later step refuses. When no recovery ran, a refusal changes nothing.
    [usage-limit wait](#usage-limit-wait) rerun steps that stopped on a
    usage limit before the switch; see
    [Sessions stopped by a limit](#sessions-stopped-by-a-limit). No
-   [swap record](#swap-record) is written.
+   [swap record](#swap-record) is written. The ledger's `switch_reread`
+   is set to the current time, so the first measuring cycle after the
+   switch reads the live login again (see
+   [Live reading read again before it is judged](#live-reading-read-again-before-it-is-judged)).
 10. Release the lock, then check the
     [shared session links](#shared-session-directories) of `<name>` and of
     the profile swapped out. Problems there are warnings on stderr only.
@@ -12275,7 +12312,11 @@ fixed `pin unreadable` text.
 
 `switch --none` takes the state lock, even when
 there is no pin, and waits for it with a blocking wait and no time limit
-while the rotator holds it (issue #3691). Under the lock it checks for and removes the pin and then
+while the rotator holds it (issue #3691). Under the lock it first sets the
+ledger's `switch_reread` to the current time, creating the ledger when there
+is none, so the first measuring cycle after it reads the live login again
+(see [Live reading read again before it is judged](#live-reading-read-again-before-it-is-judged)).
+It then checks for and removes the pin and then
 `.default`. A `switch` writes both under the same lock, so the two commands
 cannot interleave: whichever takes the lock second wins, and the pin and
 `.default` never name different profiles. It checks the path with
@@ -12283,7 +12324,8 @@ cannot interleave: whichever takes the lock second wins, and the pin and
 symlink's target is left alone), an empty directory is removed, and anything
 else is refused with
 `pin path <path> is not a file; remove it by hand`. When the pin cannot be
-removed, or the lock cannot be taken because of an error,
+removed, the ledger cannot be read or written, or the lock cannot be taken
+because of an error,
 `switch --none` fails with `RotateReleaseFailed`, changes neither file, says
 `the rotation hold is still in place`, and exits 1. When the pin is removed
 and `.default` then cannot be, it fails with `RotateReleasePartial`, which
@@ -12309,7 +12351,7 @@ fails to parse is left unchanged and reported as `RotateInconsistent`.
 
 | Path | Contents |
 |------|----------|
-| `ledger.json` | `live`, `account`, `since` (epoch seconds when `live` last changed), `swapped_at`, `previous`, `alert` (the de-duplication key, `<kind>:<live profile or ->`, of a hard ALERT), `advisory_alert` (the same key for an [advisory ALERT](#rotate-advisory-alert); never set together with `alert`), `last_cycle` (`at`, when the cycle was recorded; `measured_at`, when the usage it relied on was read, which for `stayed` is when the live reading was taken (see [Stays and capacity](#rotate-stays-and-capacity)) and for every other rotate outcome is when the cycle started measuring, absent for a cycle that measured nothing; `outcome`; for an [overflow](#rotate-overflow) cycle, `overflow`; and, for a cycle that measured the login live afterwards, `live_room`, see [Plan room in the ledger](#plan-room-in-the-ledger)), and `overflow_blocked` (the [blocks](#overflow-spend-limit-block), kept in the older-rotator form as well, see below; each with a `reason` that is a block kind such as `spend_limit`, `session_limit` or `week_limit`; any kind of 1 to 32 characters from `a-z`, `0-9` and `_` loads). `account` is the validated incoming account key after a swap. It is display only for recovery: no recovery decision treats that key alone as identity proof, and a hand-change recovery records its independently verified account. Optionally `hand_suspect`, an open [hand-change suspicion](#two-readings): `profile` (a valid profile name) and `first_seen` (epoch seconds, greater than 0). It holds no account data, is omitted when there is none, and a ledger without it loads as before; one that breaks these rules is `RotateInconsistent`. Optionally `guidance`, the current [hand-change](#rotate-hand-change-recovery) note, or ALERT and `fix` lines (at most 16, each at most 1024 bytes, with no control or bidirectional-override characters), and `lost_login`, the profiles that lost their login to a manual `/login` (at most 64 distinct valid names). Both are omitted when empty, and a ledger that breaks these limits is `RotateInconsistent`. Optionally the legacy `home_unreadable_since` timestamp; retained for format compatibility, never as ownership evidence (see [Stuck `~/.claude.json`](#stuck-claudejson)). Optionally `swapped_away`, the logins the rotator left while they were full, each mapped to the epoch seconds of that swap; see [Swap-back damping](#swap-back-damping). Optionally `model_limits`, the steps' [records of a limit on one model](#a-limit-on-one-model), by login and then model noun, each with `at`, `until` and optionally `stated`; at most 64 in all, omitted when empty, and an entry that breaks these rules is dropped when the ledger loads, never refusing it. Optionally `login_files`, each stored profile's login file as the last cycle found it, by profile name: `oauth` (it held an OAuth login with an access token), `size` (bytes), `mtime` (epoch seconds), `live` (it was `~/.claude/.credentials.json`) and `swapped_at` (the ledger's `swapped_at` at the time); at most 64 valid profile names, omitted when empty, and an entry that breaks these rules is dropped when the ledger loads, never refusing it. See [A login changed outside amplihack](#a-login-changed-outside-amplihack). Optionally `sign_in_end_alerts`, the [sign-in end ALERTs](#rotate-sign-in-end) written, by profile name, each with `end` (the end time they were written for, epoch seconds), `days` and `margin`; at most 256, omitted when empty, and an entry that breaks these rules is dropped when the ledger loads, and the rest of the ledger still loads. Optionally `live_login_at`, the epoch seconds at which the last swap put the live login in `~/.claude`, read by `lstat` right after its exchange (a swap that recovery finished records none); only [local proof of an excluded live login](#local-proof-of-an-excluded-live-login) reads it, and a ledger without it falls back to `swapped_at` there. While a rotator from an older amplihack binary runs, `measured_at`, `live_room`, `overflow`, `guidance`, `lost_login`, `home_unreadable_since`, `hand_suspect`, `swapped_away`, `live_login_at`, `advisory_alert`, `model_limits`, `login_files` and `sign_in_end_alerts` are left out so that rotator can read the file. `overflow_blocked` is not left out (#3105, which reverses the #2890 trade-off): a block the step records for a plan login cannot be derived again, and losing it let the rotator swap to a login that was spend-blocked. The cost falls on older rotators only, and only while a block is held (an empty map is not written): one built before #1659 refuses the ledger, one built from #1695 to before #2890 refuses any kind other than a spend limit, and both refuse loudly until restarted. One built between #1659 and #1695 ignores the field and drops it when it saves. A ledger whose `alert` or `advisory_alert` is not a valid key, or that sets both, is `RotateInconsistent`. The `no-capacity/known`, `no-capacity/stay`, `no-capacity/held` and `no-capacity/unconfirmed` keys are valid keys, none longer than 89 printable bytes. The ledger has no field for last good readings, rejections or the confirmation state: they are worked out again each cycle and never stored. |
+| `ledger.json` | `live`, `account`, `since` (epoch seconds when `live` last changed), `swapped_at`, `previous`, `alert` (the de-duplication key, `<kind>:<live profile or ->`, of a hard ALERT), `advisory_alert` (the same key for an [advisory ALERT](#rotate-advisory-alert); never set together with `alert`), `last_cycle` (`at`, when the cycle was recorded; `measured_at`, when the usage it relied on was read, which for `stayed` is when the live reading was taken (see [Stays and capacity](#rotate-stays-and-capacity)) and for every other rotate outcome is when the cycle started measuring, absent for a cycle that measured nothing; `outcome`; for an [overflow](#rotate-overflow) cycle, `overflow`; and, for a cycle that measured the login live afterwards, `live_room`, see [Plan room in the ledger](#plan-room-in-the-ledger)), and `overflow_blocked` (the [blocks](#overflow-spend-limit-block), kept in the older-rotator form as well, see below; each with a `reason` that is a block kind such as `spend_limit`, `session_limit` or `week_limit`; any kind of 1 to 32 characters from `a-z`, `0-9` and `_` loads). `account` is the validated incoming account key after a swap. It is display only for recovery: no recovery decision treats that key alone as identity proof, and a hand-change recovery records its independently verified account. Optionally `hand_suspect`, an open [hand-change suspicion](#two-readings): `profile` (a valid profile name) and `first_seen` (epoch seconds, greater than 0). It holds no account data, is omitted when there is none, and a ledger without it loads as before; one that breaks these rules is `RotateInconsistent`. Optionally `guidance`, the current [hand-change](#rotate-hand-change-recovery) note, or ALERT and `fix` lines (at most 16, each at most 1024 bytes, with no control or bidirectional-override characters), and `lost_login`, the profiles that lost their login to a manual `/login` (at most 64 distinct valid names). Both are omitted when empty, and a ledger that breaks these limits is `RotateInconsistent`. Optionally the legacy `home_unreadable_since` timestamp; retained for format compatibility, never as ownership evidence (see [Stuck `~/.claude.json`](#stuck-claudejson)). Optionally `swapped_away`, the logins the rotator left while they were full, each mapped to the epoch seconds of that swap; see [Swap-back damping](#swap-back-damping). Optionally `model_limits`, the steps' [records of a limit on one model](#a-limit-on-one-model), by login and then model noun, each with `at`, `until` and optionally `stated`; at most 64 in all, omitted when empty, and an entry that breaks these rules is dropped when the ledger loads, never refusing it. Optionally `login_files`, each stored profile's login file as the last cycle found it, by profile name: `oauth` (it held an OAuth login with an access token), `size` (bytes), `mtime` (epoch seconds), `live` (it was `~/.claude/.credentials.json`) and `swapped_at` (the ledger's `swapped_at` at the time); at most 64 valid profile names, omitted when empty, and an entry that breaks these rules is dropped when the ledger loads, never refusing it. See [A login changed outside amplihack](#a-login-changed-outside-amplihack). Optionally `sign_in_end_alerts`, the [sign-in end ALERTs](#rotate-sign-in-end) written, by profile name, each with `end` (the end time they were written for, epoch seconds), `days` and `margin`; at most 256, omitted when empty, and an entry that breaks these rules is dropped when the ledger loads, and the rest of the ledger still loads. Optionally `switch_reread`, the epoch seconds of the last `profile switch` or `profile switch --none`, kept until a measuring cycle reads the live login again; see [Live reading read again before it is judged](#live-reading-read-again-before-it-is-judged). Optionally `live_login_at`, the epoch seconds at which the last swap put the live login in `~/.claude`, read by `lstat` right after its exchange (a swap that recovery finished records none); only [local proof of an excluded live login](#local-proof-of-an-excluded-live-login) reads it, and a ledger without it falls back to `swapped_at` there. While a rotator from an older amplihack binary runs, `measured_at`, `live_room`, `overflow`, `guidance`, `lost_login`, `home_unreadable_since`, `hand_suspect`, `swapped_away`, `live_login_at`, `advisory_alert`, `model_limits`, `login_files`, `sign_in_end_alerts` and `switch_reread` are left out so that rotator can read the file. `overflow_blocked` is not left out (#3105, which reverses the #2890 trade-off): a block the step records for a plan login cannot be derived again, and losing it let the rotator swap to a login that was spend-blocked. The cost falls on older rotators only, and only while a block is held (an empty map is not written): one built before #1659 refuses the ledger, one built from #1695 to before #2890 refuses any kind other than a spend limit, and both refuse loudly until restarted. One built between #1659 and #1695 ignores the field and drops it when it saves. A ledger whose `alert` or `advisory_alert` is not a valid key, or that sets both, is `RotateInconsistent`. The `no-capacity/known`, `no-capacity/stay`, `no-capacity/held` and `no-capacity/unconfirmed` keys are valid keys, none longer than 89 printable bytes. The ledger has no field for last good readings, rejections or the confirmation state: they are worked out again each cycle and never stored. |
 | `sign-in-end.json` | The [sign-in end time](#sign-in-end-time) of each profile's login, against a marker of its login file. A cache: the rotator's cycles and `profile usage --sign-in-ends` write it, `profile usage` without that flag and `status` only read it, and a damaged file is read as empty. |
 | `journal.json` | The swap in progress: `from`, `to`, `adopt`, `phase` (`checking`, `j0`, `s1`, `s2`, `s3`, `s4` or `inconsistent`), `home`, `live_ino`, `target_ino`, `home_lock_ino` and `to_lock_ino` (each present once that refresh lock is taken), `started_at`, `pid`, and optional `identity` containing sanitized full incoming/outgoing accounts authorized before exchange. |
 | `rotate.pid` | The background process's pid, as ASCII decimal. |

@@ -337,6 +337,7 @@ fn record_switch(rs: &RotateState) -> Result<(), ProfileError> {
         overflow: None,
         live_room: None,
     });
+    l.switch_reread = Some(t); // Issue #3774.
     rs.save_ledger(&l)
 }
 
@@ -354,6 +355,11 @@ pub fn release(store: &ProfileStore) -> Result<Released, ProfileError> {
     prototype_guard(store.root()).map_err(held)?;
     let state = State::new(store.root()).map_err(held)?;
     let _lock = state.lock().map_err(held)?;
+    // Issue #3774: the next cycle reads the live login again. Written
+    // before the pin is removed, so a failed write leaves both files.
+    let mut l = rs.load_ledger().map_err(held)?.unwrap_or_default();
+    l.switch_reread = Some(now());
+    rs.save_ledger(&l).map_err(held)?;
     // The pin first: when it cannot be removed, `.default` stays too.
     let pin = pin::clear(&rs).map_err(held)?;
     let default = pointer::exists(store.root());
