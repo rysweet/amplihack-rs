@@ -691,10 +691,12 @@ impl Waiter {
     }
 
     /// Whether the wait that last ran ended at the instant
-    /// [`Waiter::offer_earliest_reset`] gave it: `end reason=reset reached`
-    /// with `bound=earliest_reset+margin` (issue #2967). The retry then runs
-    /// on the login whose block ended there. Cleared as each wait is
-    /// planned, so it only ever describes the wait that just ran.
+    /// [`Waiter::offer_earliest_reset`] gave it: `end reason=reset reached`,
+    /// or `end reason=inherited deadline` when a full login kept that
+    /// deadline (issue #3757), with `bound=earliest_reset+margin`
+    /// (issue #2967). The retry then runs on the login whose block ended
+    /// there. Cleared as each wait is planned, so it only ever describes
+    /// the wait that just ran.
     pub(crate) fn reached_earliest_reset(&self) -> bool {
         self.reached_earliest_reset
     }
