@@ -834,6 +834,7 @@ mod note_live_account {
             candidate_accounts: Vec::new(),
             live_excluded: false,
             sign_in_ends: Default::default(),
+            sign_in_logins: Default::default(),
         }
     }
 

@@ -1,5 +1,5 @@
-//! One rotate cycle: prototype check, lock and recover, identify, measure
-//! (unlocked), decide, revalidate under the lock and swap, record. See
+//! One rotate cycle: prototype check, lock and recover, identify, read end
+//! times and measure (unlocked), decide, revalidate, swap and record. See
 //! "Rotate cycle" in docs/reference/profile-command.md.
 
 use super::alert::{
@@ -140,7 +140,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
         held_cycle(ctx, &mut out, lock, &state, &first)?;
         return Ok(CycleOutcome::Held);
     }
-    drop(lock);
+    super::prelude::unlock_and_read_sign_in_ends(ctx, &mut out, &mut first, lock); // #3750
     // Issue #2218: an unreadable exclude list pauses rotation.
     if let Some(alert) = exclude_paused(&ctx.store, |w| out.emit(now(), w)) {
         out.emit(now(), &format!("ALERT: {alert}"));

@@ -29,5 +29,14 @@
   one more when it comes within the margin. The ledger records each. This
   covers every stored login that is not excluded, including one in use by a
   session, leased or parked, and every login while the rotator is pinned.
+- No `claude` runs for the time while the rotate state lock is held: the
+  cycle reads the cache under the lock and runs `claude auth status` once
+  it has released it, before it measures. A login already read adds no
+  wait. The first read after a change runs as many at once as the probes
+  (2 to 4 by default, `AMPLIHACK_PROFILE_USAGE_PARALLEL`), each within the
+  probe timeout (120 s): 48 logins with no cached time delay that cycle by
+  up to 24 to 48 minutes. The cache survives a restart.
+- A `sign_in_end_alerts` ledger entry the rotator cannot use is dropped and
+  logged once, never refusing the ledger.
 - An end time that cannot be read changes no choice and writes no ALERT
   ([#3750](https://github.com/rysweet/amplihack-rs/issues/3750)).

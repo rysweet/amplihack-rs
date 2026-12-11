@@ -73,8 +73,12 @@ fn setup() -> (Env, StandIn, Ctx) {
     (e, s, ctx)
 }
 
+/// A snapshot as a cycle has it once it measures: taken from the cache
+/// (under the lock in a cycle), then read with the lock released.
 fn snap_of(e: &Env, ctx: &Ctx) -> Snap {
-    snapshot(ctx, &State::new(&e.root).unwrap()).unwrap()
+    let mut snap = snapshot(ctx, &State::new(&e.root).unwrap()).unwrap();
+    super::sign_in_end::read_unlocked(ctx, &mut snap);
+    snap
 }
 
 fn cycle(ctx: &mut Ctx) {
@@ -342,6 +346,71 @@ fn an_end_time_that_cannot_be_read_changes_nothing() {
     cycle(&mut ctx);
     cycle(&mut ctx);
     assert_eq!(s.count("spare"), 2, "once for the changed file");
+}
+
+#[test]
+fn no_claude_runs_while_the_rotate_lock_is_held() {
+    let (e, s, mut ctx) = setup();
+    if std::process::Command::new("flock")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("skipped: no flock(1) on this host to try the lock from the stand-in");
+        return;
+    }
+    s.answer("spare", &at(2 * DAY));
+    let state = State::new(&e.root).unwrap();
+    s.check_lock(&state.dir.join("lock"));
+    // A snapshot runs under the lock, so it reads the cache only.
+    let snap = snapshot(&ctx, &state).unwrap();
+    assert!(snap.sign_in_ends.is_empty(), "nothing cached yet");
+    assert_eq!((s.count("live"), s.count("spare")), (0, 0));
+    // A cycle reads each login once, with the lock free for another taker.
+    cycle(&mut ctx);
+    for who in ["live", "spare"] {
+        assert_eq!(s.lock_seen(who), ["free"], "{who}: {}", log_of(&e));
+    }
+    // The cycle used what it read: the ALERT for `spare` is written.
+    assert_eq!(sign_in_alerts(&e, "spare").len(), 1, "{}", log_of(&e));
+    // And the snapshots step 6 takes read it from the cache.
+    let snap = snapshot(&ctx, &state).unwrap();
+    assert_eq!(snap.sign_in_ends.get("spare"), Some(&(now() + 2 * DAY)));
+    // A held cycle reads with the lock released as well.
+    let file = e.root.join("spare/.credentials.json");
+    let body = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, format!("{body} ")).unwrap();
+    pin::write(&e.rs, &n("work")).unwrap();
+    cycle(&mut ctx);
+    assert_eq!(s.lock_seen("spare"), ["free", "free"], "{}", log_of(&e));
+}
+
+#[test]
+fn a_bad_alert_record_is_dropped_and_logged_and_the_rotator_runs_on() {
+    let (e, s, mut ctx) = setup();
+    s.answer("spare", &at(2 * DAY));
+    cycle(&mut ctx);
+    let mut doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&e.rs.ledger).unwrap()).unwrap();
+    let alerts = doc["sign_in_end_alerts"].as_object_mut().unwrap();
+    assert!(alerts.contains_key("spare"));
+    alerts.insert("../bad".into(), alerts["spare"].clone());
+    alerts.insert("odd".into(), serde_json::json!("not a record"));
+    std::fs::write(&e.rs.ledger, serde_json::to_vec(&doc).unwrap()).unwrap();
+    let l = e.rs.load_ledger().unwrap().unwrap();
+    let names: Vec<&String> = l.sign_in_end_alerts.keys().collect();
+    assert_eq!(names, ["spare"], "the good record is kept");
+    let before = sign_in_alerts(&e, "spare").len();
+    cycle(&mut ctx);
+    cycle(&mut ctx);
+    assert_eq!(sign_in_alerts(&e, "spare").len(), before, "no ALERT again");
+    let log = log_of(&e);
+    let line = "skip: sign-in end ALERT record: dropped 2 entries it cannot use (odd, 1 without \
+                a valid profile name); the rest of the rotate ledger is kept";
+    assert_eq!(log.lines().filter(|l| l.contains(line)).count(), 1, "{log}");
+    assert!(!log.contains("../bad"), "an invalid name is not shown");
+    let raw = std::fs::read_to_string(&e.rs.ledger).unwrap();
+    assert!(!raw.contains("../bad") && !raw.contains("not a record"));
 }
 
 #[test]

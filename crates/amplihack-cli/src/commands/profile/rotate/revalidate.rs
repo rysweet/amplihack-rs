@@ -171,6 +171,8 @@ pub fn changed(first: &Snap, fresh: &Snap, decision: &Decision, journal: bool) -
         // Issue #3750: read again by each snapshot; a target within the
         // margin is left out of `candidates`, which `still_eligible` checks.
         sign_in_ends: _,
+        // The logins those are read for; follows from the fields above.
+        sign_in_logins: _,
         // Read from config; not compared (#2218 decision 11).
         live_excluded: _,
     } = first;

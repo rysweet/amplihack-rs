@@ -147,8 +147,13 @@ pub struct RotateLedger {
     /// Issue #3706: a step's limit on one model, by login and model. Never a block.
     #[serde(default, skip_serializing_if = "model_limit::ModelLimits::is_empty")]
     pub model_limits: model_limit::ModelLimits,
-    /// Issue #3750: the sign-in end ALERTs written, by login.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    /// Issue #3750: the sign-in end ALERTs written, by login. Entries it
+    /// cannot use are dropped on load, never refusing the ledger.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "super::sign_in_end_record::lenient"
+    )]
     pub sign_in_end_alerts: BTreeMap<String, super::sign_in_end::SignInEndAlert>,
     /// Issue #3748: each stored profile's login file as the last cycle found
     /// it, so the next cycle can tell a login that lost its OAuth tokens
@@ -313,8 +318,7 @@ impl RotateState {
         if l.version != VERSION {
             return Err(refuse("unknown version"));
         }
-        let names = super::sign_in_end::valid(&l.sign_in_end_alerts);
-        if !names || !valid_name(l.live.as_deref()) || !valid_name(l.previous.as_deref()) {
+        if !valid_name(l.live.as_deref()) || !valid_name(l.previous.as_deref()) {
             return Err(refuse("invalid profile name"));
         }
         if l.account.as_deref().is_some_and(|a| !safe_account(a)) || !valid_alerts(&l) {

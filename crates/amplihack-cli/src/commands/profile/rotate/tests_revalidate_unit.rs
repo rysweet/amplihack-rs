@@ -55,6 +55,7 @@ fn base() -> Snap {
             .collect(),
         live_excluded: false,
         sign_in_ends: Default::default(),
+        sign_in_logins: Default::default(),
     }
 }
 

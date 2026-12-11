@@ -16,6 +16,15 @@
 //!
 //! An end time that cannot be read changes no choice, makes no swap due,
 //! writes no ALERT and leaves no ledger entry.
+//!
+//! No `claude` runs while the rotate state lock is held. Each snapshot
+//! reads the end times from the cache only ([`cached`]); the cycle starts
+//! `claude auth status` for logins with no cache entry once it has dropped
+//! the lock after step 3, before it measures ([`read_unlocked`]), so step
+//! 6, which reads the cache again, sees the same times. A held cycle writes
+//! its ALERTs under the lock from the cache, then reads with the lock
+//! released ([`read_for_next`]), so a login read for the first time while
+//! pinned gets its ALERT from the next held cycle.
 
 use super::cycle::Ctx;
 use super::decide::target::{self, LiveRoom};
@@ -26,6 +35,7 @@ use super::log::Sink;
 use super::observe::Snap;
 use super::overflow::{OverflowInput, Verdict};
 use super::settings::{Settings, shown};
+pub(super) use super::sign_in_end_record::SignInEndAlert;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::probe_limits;
@@ -33,7 +43,6 @@ use crate::commands::profile::sign_in_end::{
     Claude, Place, Reader, SignInEnd, read_all, timeout, utc,
 };
 use amplihack_utils::organisation_affinity::Affinity;
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 
@@ -108,37 +117,77 @@ fn claude(ctx: &Ctx) -> Claude {
     }
 }
 
-/// The known end times of the live login (when given) and of `others`, by
-/// profile name. Unknown ones are left out. Logins with no cache entry for
-/// their login file are read in parallel, as `profile usage` reads them,
-/// within the probe parallelism bound (`AMPLIHACK_PROFILE_USAGE_PARALLEL`). A
-/// login already read, including one whose read failed, adds no wait: a
-/// failure is kept with its cause and not run again until its login file
-/// changes or a person runs `profile usage --sign-in-ends`.
-pub(super) fn read<'a>(
-    ctx: &Ctx,
+/// The logins a snapshot reads the end time of: the live login (when
+/// given), then `others`.
+pub(super) fn logins<'a>(
     live: Option<&ProfileName>,
     others: impl IntoIterator<Item = &'a ProfileName>,
-) -> BTreeMap<String, i64> {
-    let logins: Vec<(ProfileName, Place)> = live
-        .map(|n| (n.clone(), Place::Live))
+) -> Vec<(ProfileName, Place)> {
+    live.map(|n| (n.clone(), Place::Live))
         .into_iter()
         .chain(others.into_iter().map(|n| (n.clone(), Place::Parked)))
-        .collect();
+        .collect()
+}
+
+/// The known end times of `logins`, by profile name, from the cache only:
+/// no `claude` starts. Unknown ones are left out. [`snapshot`] reads this
+/// way, since it runs with the rotate state lock held (step 3, the held
+/// cycle and step 6), and no `claude` runs under that lock.
+///
+/// [`snapshot`]: super::observe::snapshot
+pub(super) fn cached(ctx: &Ctx, logins: &[(ProfileName, Place)]) -> BTreeMap<String, i64> {
+    known(ctx, logins, &Claude::CacheOnly)
+}
+
+fn known(ctx: &Ctx, logins: &[(ProfileName, Place)], claude: &Claude) -> BTreeMap<String, i64> {
     let (parallel, _) = probe_limits::parallel_from_host(logins.len());
-    let ends = read_all(
-        &ctx.store,
-        &ctx.home,
-        &claude(ctx),
-        &logins,
-        parallel,
-        false,
-    );
+    let ends = read_all(&ctx.store, &ctx.home, claude, logins, parallel, false);
     logins
-        .into_iter()
+        .iter()
         .zip(ends)
         .filter_map(|((n, _), e)| Some((n.to_string(), e.end?)))
         .collect()
+}
+
+/// Reads the end times of the logins `snap` names, with the rotate state
+/// lock released: a cycle calls it after step 3 drops the lock and before
+/// it measures, and a held cycle after it drops the lock. Logins with no
+/// cache entry for their login file are read in parallel, as `profile
+/// usage` reads them, within the probe parallelism bound
+/// (`AMPLIHACK_PROFILE_USAGE_PARALLEL`). A login already read, including
+/// one whose read failed, adds no wait: a failure is kept with its cause
+/// and not run again until its login file changes or a person runs
+/// `profile usage --sign-in-ends`. The results replace `snap`'s end times,
+/// and a candidate now within the margin is left out; the names so left
+/// out are returned. A dry run starts no `claude` and changes nothing.
+pub(super) fn read_unlocked(ctx: &Ctx, snap: &mut Snap) -> Vec<ProfileName> {
+    let claude = claude(ctx);
+    if claude == Claude::CacheOnly {
+        return Vec::new();
+    }
+    snap.sign_in_ends = known(ctx, &snap.sign_in_logins, &claude);
+    let before = snap.skips.len();
+    leave_out(
+        &ctx.settings,
+        &snap.sign_in_ends,
+        (ctx.now)(),
+        &mut snap.candidates,
+        &mut snap.skips,
+    );
+    snap.skips[before..]
+        .iter()
+        .map(|(n, _)| n.clone())
+        .collect()
+}
+
+/// Reads the end times of the logins `snap` names, with the rotate state
+/// lock released, for the next cycle: a held cycle writes its ALERTs under
+/// the lock from the cache, then calls this once it has dropped the lock.
+pub(super) fn read_for_next(ctx: &Ctx, snap: &Snap) {
+    let claude = claude(ctx);
+    if claude != Claude::CacheOnly {
+        known(ctx, &snap.sign_in_logins, &claude);
+    }
 }
 
 /// Moves each candidate whose end time is within the margin to `skips`.
@@ -213,22 +262,6 @@ pub(super) fn live_due(
         reason: Reason::SignInEnd,
     };
     v
-}
-
-/// What the ledger records of the ALERTs written for one login's end time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SignInEndAlert {
-    /// The end time the ALERTs were written for, epoch seconds.
-    pub end: i64,
-    /// The ALERT for the alert days was written.
-    pub days: bool,
-    /// The ALERT for the margin was written.
-    pub margin: bool,
-}
-
-/// The ledger's records: safe profile names, at most [`MAX_BLOCKS`].
-pub(super) fn valid(records: &BTreeMap<String, SignInEndAlert>) -> bool {
-    records.len() <= MAX_BLOCKS && records.keys().all(|k| ProfileName::parse(k).is_ok())
 }
 
 /// Writes each ALERT due for the end times in `snap` and records it in `l`,

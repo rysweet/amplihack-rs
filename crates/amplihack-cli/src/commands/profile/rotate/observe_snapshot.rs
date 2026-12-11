@@ -121,7 +121,11 @@ pub fn snapshot(ctx: &Ctx, state: &State) -> Result<Snap, ProfileError> {
         .as_ref()
         .filter(|_| !live_excluded && !home_no_oauth);
     stored.sort();
-    let sign_in_ends = super::super::sign_in_end::read(ctx, live_read, &stored);
+    // No `claude` runs here: this runs with the rotate state lock held, so
+    // only the cache is read. The cycle reads the rest once it has dropped
+    // the lock (`sign_in_end::read_unlocked`).
+    let sign_in_logins = super::super::sign_in_end::logins(live_read, &stored);
+    let sign_in_ends = super::super::sign_in_end::cached(ctx, &sign_in_logins);
     let pin = pin::read(&ctx.rs);
     let (s, t) = (&ctx.settings, (ctx.now)());
     super::super::sign_in_end::leave_out(s, &sign_in_ends, t, &mut candidates, &mut skips);
@@ -148,6 +152,7 @@ pub fn snapshot(ctx: &Ctx, state: &State) -> Result<Snap, ProfileError> {
         home_no_oauth,
         live_excluded,
         sign_in_ends,
+        sign_in_logins,
     })
 }
 

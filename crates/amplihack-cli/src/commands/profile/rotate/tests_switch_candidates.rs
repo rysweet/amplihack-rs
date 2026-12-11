@@ -257,6 +257,7 @@ fn snap_with(skip: Skip, sees_sessions: bool) -> Snap {
         candidate_accounts: Vec::new(),
         live_excluded: false,
         sign_in_ends: Default::default(),
+        sign_in_logins: Default::default(),
     }
 }
 

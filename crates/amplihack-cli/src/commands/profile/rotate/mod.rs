@@ -113,6 +113,8 @@ mod settings;
 #[cfg(unix)]
 mod sign_in_end;
 #[cfg(unix)]
+mod sign_in_end_record;
+#[cfg(unix)]
 mod spend_blocks;
 #[cfg(unix)]
 pub(super) mod step_block;

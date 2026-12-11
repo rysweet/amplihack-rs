@@ -22,7 +22,12 @@ pub(crate) const END: &str = "2026-12-13T09:00:00Z";
 /// A shell stand-in for `claude` in its own temporary folder. For each
 /// login it counts its runs and records its arguments, by the folder name
 /// in `CLAUDE_CONFIG_DIR`, or `live` when that is unset. It prints
-/// `answer.<who>`, or exits with the status in `exit.<who>`.
+/// `answer.<who>`, or exits with the status in `exit.<who>`. With
+/// [`StandIn::check_lock`], each run records whether another process could
+/// take that lock file while it ran, waiting up to 5 seconds: a child
+/// another test thread forked may hold a copy of the descriptor until it
+/// starts its program, while a caller that holds the lock across the run
+/// waits for this run, so it is still `held` after the 5 seconds.
 pub(crate) struct StandIn {
     _tmp: tempfile::TempDir,
     dir: PathBuf,
@@ -43,6 +48,9 @@ if [ -n "$CLAUDE_CONFIG_DIR" ]; then p=$(basename "$CLAUDE_CONFIG_DIR"); else p=
 printf '%s\n' "$*" >> "$D/args.$p"
 n=$(cat "$D/count.$p" 2>/dev/null || echo 0)
 echo $((n + 1)) > "$D/count.$p"
+if [ -f "$D/lock" ]; then
+  if flock -w 5 -x "$(cat "$D/lock")" true; then echo free >> "$D/lock.$p"; else echo held >> "$D/lock.$p"; fi
+fi
 [ -f "$D/exit.$p" ] && exit "$(cat "$D/exit.$p")"
 [ -f "$D/answer.$p" ] && cat "$D/answer.$p"
 exit 0
@@ -77,6 +85,20 @@ exit 0
 
     pub(crate) fn fail(&self, who: &str) {
         fs::write(self.dir.join(format!("exit.{who}")), "3").unwrap();
+    }
+
+    /// Each run tries `flock -w 5` on `lock` and records `free` or `held`.
+    pub(crate) fn check_lock(&self, lock: &Path) {
+        fs::write(self.dir.join("lock"), lock.to_string_lossy().as_bytes()).unwrap();
+    }
+
+    /// What each run of `who` found the lock file to be: `free` or `held`.
+    pub(crate) fn lock_seen(&self, who: &str) -> Vec<String> {
+        fs::read_to_string(self.dir.join(format!("lock.{who}")))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
     }
 
     pub(crate) fn count(&self, who: &str) -> usize {

@@ -967,7 +967,16 @@ amplihack profile usage --sign-in-ends
 
 It runs `claude auth status` only for a login whose file changed since it
 was last read, or whose last read gave no end time, and keeps the result
-for both views. See
+for both views.
+
+The rotator runs `claude auth status` with its state lock released, so the
+reads hold up no other command. A login already read adds no wait. The
+first read after a change runs as many at once as the probes, each within
+the probe timeout (120 s): with the default parallelism of 2 to 4, 48
+logins with no cached time can delay that cycle by up to 24 to 48 minutes.
+The cache survives a restart, so this happens on a new host or after many
+login files change, not at every start. Set
+`AMPLIHACK_PROFILE_USAGE_PARALLEL` to read more at once. See
 [Sign-in end time](../reference/profile-command.md#sign-in-end-time).
 
 The rotator acts on it:
