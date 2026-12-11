@@ -795,8 +795,9 @@ runner sees the failure:
    without one a wait with no deadline lasts until a person switches the
    login (`amplihack profile switch`) or stops the run.
 3. A reset or capacity wait ends on `rotator capacity`, `login changed`,
-   `login capacity` or `reset reached`, and step-02 runs once more with the
-   same prompt. On `rotator capacity`, `login changed` and `reset reached`
+   `login capacity`, `reset reached` or `inherited deadline`, and step-02
+   runs once more with the same prompt. On `rotator capacity`,
+   `login changed`, `reset reached` and `inherited deadline`
    that is whichever login is now live; on `login capacity` the step runs
    under the stored profile that showed room, which is never made live in
    `~/.claude`. A login-change wait ends on `login changed`, because no
