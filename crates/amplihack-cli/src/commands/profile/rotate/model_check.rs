@@ -13,6 +13,11 @@
 //! other answer leaves it standing. An accepted call that names no model
 //! (`call_check`, `credit_entry`) never ends a record. No call is made by a
 //! read-only cycle or without a check installed (`Ctx::model_check`).
+//!
+//! The model is named as `claude --model` takes it, the noun in lower case
+//! (`fable`, `opus`, `sonnet`). `tests_issue_3768_claude.rs` runs [`check`]
+//! through `run_cycle` against a stand-in `claude` on `PATH` that accepts
+//! only `--model fable`.
 
 use super::super::cycle::Ctx;
 use super::super::ledger::RotateLedger;

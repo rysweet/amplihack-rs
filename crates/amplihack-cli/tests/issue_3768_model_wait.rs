@@ -8,7 +8,8 @@
 //! and #3627 tests. The test stands in for the rotator by rewriting the
 //! ledger during the wait. The clock is real and the reset two hours ahead,
 //! so only the ledger writes can end the wait; the shared ceiling bounds a
-//! wait they do not end.
+//! wait they do not end. The last test runs with no rotator, where the
+//! ledger's `live` is not kept current and the record holds nothing back.
 
 #![cfg(unix)]
 
@@ -99,6 +100,16 @@ fn credit_step(f: &Fixture, message: &str) -> Command {
     c
 }
 
+/// [`credit_step`] on a host whose rotator is rotating logins: it holds the
+/// rotator's lock and auto-switch is on, so the ledger's `live` follows
+/// `$HOME/.claude`.
+fn rotated_step(f: &Fixture, message: &str) -> (fs::File, Command) {
+    let rotator = rotator_running(f);
+    let mut c = credit_step(f, message);
+    c.env("AMPLIHACK_CLAUDE_AUTO_SWITCH", "1");
+    (rotator, c)
+}
+
 /// During the wait, the rotator swaps to Z, which holds a Fable record, with
 /// room recorded. After a second the step has made no new call. Then it
 /// swaps to Y, which holds none.
@@ -122,8 +133,7 @@ fn last_two(ev: &[String]) -> &[String] {
 #[test]
 fn a_swap_to_a_login_with_a_fable_record_holds_the_wait_and_one_without_ends_it() {
     let f = with_profiles();
-    let _rotator = rotator_running(&f);
-    let mut c = credit_step(&f, &fable_in_two_hours());
+    let (_rotator, mut c) = rotated_step(&f, &fable_in_two_hours());
     let out = swap_to_z_then_y(&f, &mut c);
     assert!(out.status.success(), "{}", describe(&out));
     assert_eq!(f.count("0"), 2, "the limit on X, then one retry");
@@ -140,8 +150,7 @@ fn a_swap_to_a_login_with_a_fable_record_holds_the_wait_and_one_without_ends_it(
 #[test]
 fn the_wait_ends_when_the_record_on_x_ends() {
     let f = with_profiles();
-    let _rotator = rotator_running(&f);
-    let mut c = credit_step(&f, &fable_in_two_hours());
+    let (_rotator, mut c) = rotated_step(&f, &fable_in_two_hours());
     let profiles = f.profiles.clone();
     let out = run_during_wait(&f, &mut c, move || {
         assert_x_has_a_credit_fable_record(&profiles);
@@ -165,8 +174,7 @@ fn the_wait_ends_when_the_record_on_x_ends() {
 #[test]
 fn a_limit_naming_no_model_still_ends_on_any_swap() {
     let f = with_profiles();
-    let _rotator = rotator_running(&f);
-    let mut c = credit_step(&f, SPEND_TEXT);
+    let (_rotator, mut c) = rotated_step(&f, SPEND_TEXT);
     let profiles = f.profiles.clone();
     let out = run_during_wait(&f, &mut c, move || {
         rotator_writes(&profiles, "Z", false, |l| fable_record_on(l, "Z"));
@@ -177,6 +185,28 @@ fn a_limit_naming_no_model_still_ends_on_any_swap() {
     assert_eq!(
         last_two(&ev),
         ["end reason=login changed", "resume attempt=2"],
+        "{ev:?}"
+    );
+}
+
+/// With no rotator running, the ledger's `live` is not kept current, so the
+/// record holds nothing back: room recorded with Z live, though Z holds a
+/// Fable record, ends the wait as it did before #3768.
+#[test]
+fn with_no_rotator_running_the_record_holds_no_change_back() {
+    let f = with_profiles();
+    let mut c = credit_step(&f, &fable_in_two_hours());
+    let profiles = f.profiles.clone();
+    let out = run_during_wait(&f, &mut c, move || {
+        assert_x_has_a_credit_fable_record(&profiles);
+        rotator_writes(&profiles, "Z", true, |l| fable_record_on(l, "Z"));
+    });
+    assert!(out.status.success(), "{}", describe(&out));
+    assert_eq!(f.count("0"), 2, "the limit on X, then the retry");
+    let ev = events(&out);
+    assert_eq!(
+        last_two(&ev),
+        ["end reason=rotator capacity", "resume attempt=2"],
         "{ev:?}"
     );
 }

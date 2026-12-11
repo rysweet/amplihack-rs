@@ -56,7 +56,7 @@ fn model_calls() -> Vec<(ProfileName, LimitModel)> {
 
 /// Both logins with room: the cycle stays on tier 1. The decision gets the
 /// cycle's calls as `event_decide` passes them.
-fn both_room(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+pub(super) fn both_room(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     let room = || {
         let reading = Reading::Measured {
             session: 20.0,
@@ -80,7 +80,7 @@ fn both_room(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     decide_with(ctx, snap, live, others, now(), &extra)
 }
 
-fn private_env(f: &Fx, c: &Ctx) -> EnvGuard {
+pub(super) fn private_env(f: &Fx, c: &Ctx) -> EnvGuard {
     let mut g = EnvGuard::set([
         ("HOME", c.home.to_str().unwrap()),
         ("AMPLIHACK_CLAUDE_PROFILE_ROOT", f.root.to_str().unwrap()),
@@ -104,7 +104,7 @@ fn start(accepts: Option<LimitModel>) -> (Fx, Ctx) {
 
 /// Writes a record for `who` and `model`, met ten minutes ago and ending in
 /// twenty days, as a step on that login left it.
-fn record(f: &Fx, who: &str, model: LimitModel, credit: bool) {
+pub(super) fn record(f: &Fx, who: &str, model: LimitModel, credit: bool) {
     let mut l = f.rs.load_ledger().unwrap().unwrap_or_default();
     let t = now() - 600;
     let until = if credit { t + 20 * DAY } else { t + 5 * DAY };
@@ -118,14 +118,14 @@ fn record(f: &Fx, who: &str, model: LimitModel, credit: bool) {
     f.rs.save_ledger(&l).unwrap();
 }
 
-fn stands(f: &Fx, who: &str, model: LimitModel) -> bool {
+pub(super) fn stands(f: &Fx, who: &str, model: LimitModel) -> bool {
     let l = f.rs.load_ledger().unwrap().unwrap();
     l.model_limits
         .get(who, model)
         .is_some_and(|r| now() < r.until)
 }
 
-fn cycle(c: &mut Ctx) -> CycleOutcome {
+pub(super) fn cycle(c: &mut Ctx) -> CycleOutcome {
     c.measure = Some(both_room);
     run_cycle(c, Mode::Watch).unwrap()
 }

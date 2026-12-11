@@ -1229,13 +1229,16 @@ fn change_may_end_held(plan: &plan::Plan, watch: &Watch, record: Option<&ModelRe
 }
 
 /// Issue #3768: whether a `$HOME/.claude` step's wait for a one-model limit
-/// met on a credit login is held by its `record`: the ledger's live login is
-/// the recorded one, holds a standing record for the model, or cannot be
-/// read. Such a wait then ends on neither a login change nor the rotator's
-/// room, since a swap records both and the room is not room for the model.
-/// False for every other step and wait.
+/// met on a credit login is held by its `record`: a rotator is rotating
+/// logins for the root, and the ledger's live login is the recorded one,
+/// holds a standing record for the model, or cannot be read
+/// ([`ModelRecord::holds_change`]). Such a wait then ends on neither a login
+/// change nor the rotator's room, since a swap records both and the room is
+/// not room for the model. False for every other step and wait, and while no
+/// rotator rotates logins, when the ledger's `live` need not follow
+/// `$HOME/.claude`.
 fn record_holds(watch: &Watch, record: Option<&ModelRecord>) -> bool {
-    watch.is_home() && record.is_some_and(|r| !r.live_is_free())
+    watch.is_home() && record.is_some_and(ModelRecord::holds_change)
 }
 
 /// Whether the login changed between `was`, read before the attempt, and

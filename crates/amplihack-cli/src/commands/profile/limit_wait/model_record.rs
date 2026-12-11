@@ -20,6 +20,13 @@
 //!   login holding the record is not room for the model. A change to such a
 //!   login is held back, and the wait keeps its baseline. The room gate
 //!   every change passes still applies.
+//! - That hold applies only while a rotator is rotating logins for the root
+//!   ([`ModelRecord::holds_change`], `rotate::daemon::rotating`). The
+//!   ledger's `live` is written by the rotator alone (a swap, or a hand
+//!   change it records), so with no rotator running, or one auto-switch
+//!   leaves idle, it can name a login `$HOME/.claude` no longer holds. A
+//!   wait on such a host keeps the gate it had before #3768: a login change
+//!   ends it when the room gate lets it, whatever records the ledger holds.
 //!
 //! A step under an inherited profile gets only the first end: the rotator
 //! swaps no folder but `$HOME/.claude`. Nothing here sets a timer or polls.
@@ -28,6 +35,7 @@
 
 use crate::commands::profile::fsx;
 use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::rotate::daemon::rotating;
 use crate::commands::profile::rotate::ledger::{RotateLedger, RotateState};
 use crate::commands::recipe::run::limit_patterns::LimitModel;
 use amplihack_utils::rotator_status::swap_record::rotate_dir;
@@ -85,11 +93,20 @@ impl ModelRecord {
         self.seen
     }
 
+    /// Whether the record holds back a change of the live login and the
+    /// room the rotator records: a rotator is rotating logins for the root,
+    /// so the ledger's `live` follows `$HOME/.claude`, and that live login is
+    /// not free ([`Self::live_is_free`]). With no rotator rotating, false:
+    /// the wait keeps the gate it had before #3768.
+    pub(crate) fn holds_change(&self) -> bool {
+        rotating(&self.root) && !self.live_is_free()
+    }
+
     /// Whether a change of the live login may end the wait, as far as the
     /// record goes: the ledger names a live login that is not the recorded
     /// one and holds no standing record for the model. A ledger that cannot
     /// be read, or names no live login, holds the change back.
-    pub(crate) fn live_is_free(&self) -> bool {
+    pub(super) fn live_is_free(&self) -> bool {
         self.load()
             .is_some_and(|l| live_is_free(&l, &self.login, self.model, fsx::now()))
     }
@@ -115,3 +132,7 @@ fn stands(l: &RotateLedger, login: &str, model: LimitModel, now: i64) -> bool {
         .get(login, model)
         .is_some_and(|r| r.stands(model, now, &[]))
 }
+
+#[cfg(test)]
+#[path = "tests_model_record.rs"]
+mod tests_model_record;
