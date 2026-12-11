@@ -591,6 +591,9 @@ fn attempts(
     // Issue #3768: the model the limit behind `inherited_wait` named, set
     // and cleared with it and offered to the wait.
     let mut model_wait = None;
+    // Issue #3768: the credit login that limit's attempt started on, when
+    // the limit named a model; set and cleared with `inherited_wait`.
+    let mut model_login: Option<ProfileName> = None;
     // Set when the step was moved off the inherited profile only for being
     // over the auto-switch threshold (no window at 100%). That profile still
     // has capacity, so when the candidate is limited the step goes back to
@@ -848,6 +851,7 @@ fn attempts(
             inherited_wait = Some(planned);
             credit_block = None;
             model_wait = None;
+            model_login = None;
         }
         // Issue #2857: a usage limit decides the wait, as it always has. The
         // 429 arm above ran only when there is no limit message at all, so a
@@ -968,6 +972,14 @@ fn attempts(
                 // login's limit, and an attempt whose login cannot be told,
                 // keep the plan-login wait too.
                 credit_block = None;
+                model_login = match (ledger_root.as_deref(), &refused, lim.model) {
+                    (Some(root), Some(Ok(login)), Some(_))
+                        if rotate::step_block::started_on_credit_login(root, login) =>
+                    {
+                        Some(login.clone())
+                    }
+                    _ => None,
+                };
                 let mut wait = lim.wait;
                 if let Some(credit_wait) = lim.credit_wait
                     && let (Some(root), Some(Ok(login))) = (ledger_root.as_deref(), &refused)
@@ -1097,7 +1109,7 @@ fn attempts(
             waiter.offer_earliest_reset(block.as_ref().map(|(_, at)| *at));
             waiter.offer_overflow(target.is_some());
             waiter.offer_credit_block(credit_block.clone());
-            waiter.offer_model_wait(model_wait);
+            waiter.offer_model_wait(model_wait, model_login.clone());
             // Issue #2816: the retry the wait earns is announced only once
             // its prompt is known not to be cut short. `replay` is asked at
             // that moment and not before, so a source that failed during the

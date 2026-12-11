@@ -86,6 +86,7 @@ pub(crate) mod fingerprint;
 mod full_login;
 mod ledger;
 mod marks;
+mod model_record;
 pub(crate) mod plan;
 mod recipe_log;
 pub(crate) mod scratch;
@@ -158,6 +159,7 @@ pub(crate) use events::Met;
 use events::{Event, Shape, Skip, log, recipe_line};
 use fingerprint::{Fingerprint, Source, Watch};
 use marks::Marks;
+use model_record::ModelRecord;
 use plan::{Bound, NoWait, PlanKind, WaitFor, plan, plan_capacity, plan_login_change};
 pub(crate) use recipe_log::{
     RECIPE_LOG_ENV, RECIPE_LOG_RELAY_ENV, append_checked as append_recipe_log,
@@ -216,6 +218,9 @@ struct RealDeps<'a> {
     /// is for, on `$HOME/.claude` or under an inherited credit profile;
     /// `None` for every other wait.
     credit_block: Option<CreditBlock>,
+    /// Issue #3768: the record of a one-model limit on the credit login a
+    /// step's attempt started on; `None` for every other wait.
+    model_record: Option<ModelRecord>,
     /// Issue #3754: the full login [`WaitDeps::login_full`] last found the
     /// login changed to, for the wait `after_limit` starts for it.
     full: Option<String>,
@@ -266,7 +271,10 @@ impl WaitDeps for RealDeps<'_> {
     }
 
     fn rotator_capacity(&mut self, start: i64) -> bool {
+        // Issue #3768: room the rotator records for a login holding the
+        // record, or for the recorded login itself, is not room for the model.
         self.watch.rotator_capacity(start.min(self.since))
+            && !record_holds(self.watch, self.model_record.as_ref())
     }
 
     fn other_capacity(&mut self, start: i64) -> bool {
@@ -274,7 +282,7 @@ impl WaitDeps for RealDeps<'_> {
     }
 
     fn change_may_end(&mut self) -> bool {
-        change_may_end(self.plan, self.watch)
+        change_may_end_held(self.plan, self.watch, self.model_record.as_ref())
     }
 
     fn login_full(&mut self) -> bool {
@@ -284,6 +292,10 @@ impl WaitDeps for RealDeps<'_> {
 
     fn block_ended(&mut self) -> Option<BlockEnd> {
         self.credit_block.as_mut().and_then(CreditBlock::ended)
+    }
+
+    fn record_ended(&mut self) -> bool {
+        self.model_record.as_mut().is_some_and(ModelRecord::ended)
     }
 
     fn log(&mut self, line: &str) {
@@ -414,6 +426,10 @@ pub(crate) struct Waiter {
     /// and taken by it; while that wait runs, the step holds a marker the
     /// rotator reads (`rotate::step_block::hold_model_wait`).
     model_wait: Option<LimitModel>,
+    /// Issue #3768: the credit login the attempt behind that wait started on,
+    /// offered with `model_wait` and taken with it. The wait then also reads
+    /// the login's record for the model ([`model_record`]).
+    model_login: Option<ProfileName>,
     /// Issue #3663: [`Waiter::ledger_root`], resolved on first use and kept
     /// for the rest of the step, so every read and write of one step uses
     /// one ledger even if a rotator starts or stops while it runs.
@@ -448,6 +464,7 @@ impl Waiter {
             overflow: None,
             credit_block: None,
             model_wait: None,
+            model_login: None,
             ledger_root: std::cell::OnceCell::new(),
         }
     }
@@ -483,9 +500,15 @@ impl Waiter {
 
     /// Offers the wait about to be planned the model the limit named, when
     /// it named one (issue #3768). The next call to [`Waiter::after_limit`]
-    /// takes the offer whatever it does.
-    pub(crate) fn offer_model_wait(&mut self, model: Option<LimitModel>) {
+    /// takes the offer whatever it does. `credit_login` is the credit login
+    /// the attempt started on, when it started on one.
+    pub(crate) fn offer_model_wait(
+        &mut self,
+        model: Option<LimitModel>,
+        credit_login: Option<ProfileName>,
+    ) {
         self.model_wait = model;
+        self.model_login = credit_login;
     }
 
     /// A digest of the login fingerprint now (issue #1621): what a later
@@ -790,6 +813,7 @@ impl Waiter {
         // Issue #3627: taken on every call too.
         let credit_login = self.credit_block.take();
         let model_wait = self.model_wait.take();
+        let model_login = self.model_login.take();
         let Some(settings) = self.settings else {
             return AfterLimit::Finish(None);
         };
@@ -847,6 +871,12 @@ impl Waiter {
         // moves the deadline earlier when it is sooner; the kind of wait,
         // and so what may end it, is unchanged.
         let p = plan::earliest(p, other_reset, now);
+        // Issue #3768: a one-model limit met on a credit login is also read
+        // from that login's record, for the whole wait.
+        let model_record = model_wait
+            .zip(model_login)
+            .zip(self.ledger_root())
+            .map(|((model, login), root)| ModelRecord::new(root, login, model));
         // Issue #1621: a capacity wait the supervisor can replace with a run
         // on another harness is not started. A login that has already
         // changed to one with room is the early exit below, as without
@@ -854,7 +884,7 @@ impl Waiter {
         if overflow_offered
             && let Some(why) = waiting.waiting_for_capacity()
             && !(changed(&self.attempt_login, self.watch.login())
-                && change_may_end(&p, &self.watch))
+                && change_may_end_held(&p, &self.watch, model_record.as_ref()))
         {
             if let Some(finish) = self.prompt_for_the_retry(replay, p.reset) {
                 return finish;
@@ -935,7 +965,10 @@ impl Waiter {
                 .filter(|_| p.is_login_change())
                 .zip(self.ledger_root())
                 .map(|(login, root)| CreditBlock::new(root, login));
-            let also = credit_block.as_ref().map(CreditBlock::ledger_file);
+            let also = credit_block
+                .as_ref()
+                .map(CreditBlock::ledger_file)
+                .or_else(|| model_record.as_ref().map(ModelRecord::ledger_file));
             let (end, full) = {
                 // The watches are made before the login is read below, so a
                 // change that lands after that reading wakes the wait.
@@ -952,7 +985,7 @@ impl Waiter {
                 // the retry straight at it; the same room gate the wait's own
                 // exits use holds it back.
                 if changed(&self.attempt_login, self.watch.login())
-                    && change_may_end(&p, &self.watch)
+                    && change_may_end_held(&p, &self.watch, model_record.as_ref())
                 {
                     emit(&Event::End(End::LoginChanged), account.as_deref());
                     if let Some(finish) = self.prompt_for_the_retry(replay, p.reset) {
@@ -991,6 +1024,7 @@ impl Waiter {
                         attempt_login: &self.attempt_login,
                         plan: &p,
                         credit_block,
+                        model_record: model_record.clone(),
                         full: None,
                         since: now,
                     };
@@ -1039,6 +1073,7 @@ impl Waiter {
                 | End::OtherCapacity
                 | End::BlockLifted
                 | End::BlockEnded
+                | End::RecordEnded
                 | End::LoginFull => {
                     if let Some(finish) = self.prompt_for_the_retry(replay, p.reset) {
                         return finish;
@@ -1185,6 +1220,22 @@ fn change_may_end(plan: &plan::Plan, watch: &Watch) -> bool {
         Ledger::Unreadable => false,
         Ledger::Read(c) => c.has_capacity() && c.says_room(),
     }
+}
+
+/// [`change_may_end`], and for a wait with a one-model `record` (issue #3768)
+/// also not held by it ([`record_holds`]).
+fn change_may_end_held(plan: &plan::Plan, watch: &Watch, record: Option<&ModelRecord>) -> bool {
+    !record_holds(watch, record) && change_may_end(plan, watch)
+}
+
+/// Issue #3768: whether a `$HOME/.claude` step's wait for a one-model limit
+/// met on a credit login is held by its `record`: the ledger's live login is
+/// the recorded one, holds a standing record for the model, or cannot be
+/// read. Such a wait then ends on neither a login change nor the rotator's
+/// room, since a swap records both and the room is not room for the model.
+/// False for every other step and wait.
+fn record_holds(watch: &Watch, record: Option<&ModelRecord>) -> bool {
+    watch.is_home() && record.is_some_and(|r| !r.live_is_free())
 }
 
 /// Whether the login changed between `was`, read before the attempt, and
