@@ -23,7 +23,7 @@ fn codex_out_of_credits_waits_as_a_usage_limit_and_continues() {
         [
             "waiting_for_capacity reason=credits harness=codex until=none",
             "start reason=usage_limit wait=capacity harness=codex reset=none until=none \
-             bound=none",
+             bound=none limit=credits ends_on=room",
             "end reason=login changed",
             "resume attempt=2",
         ],

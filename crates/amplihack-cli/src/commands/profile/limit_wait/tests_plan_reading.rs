@@ -16,6 +16,7 @@ fn reset(at: i64) -> WaitFor {
     WaitFor::Reset {
         harness: Harness::Claude,
         reset: at,
+        limit: None,
     }
 }
 
@@ -24,6 +25,7 @@ fn capacity(at: i64, why: Waiting) -> WaitFor {
         harness: Harness::Claude,
         reset: Some(at),
         why,
+        limit: None,
     }
 }
 

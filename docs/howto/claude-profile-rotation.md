@@ -2310,8 +2310,9 @@ ends its wait when the rotator puts a login in `~/.claude` that has room, not
 when it merely changes the login. Each cycle records one extra field in
 `ledger.json`, `last_cycle.live_room`, which is `true` when the login now live
 has a reading from that cycle with session use below `--session-at` and week
-use below 100%. The test is the same for a plan login, a credit profile and the
-API-key profile:
+use below 100%. A marked overflow login the cycle moved onto or stayed on (a
+credit profile or the API-key profile) is the exception (issue #3754): its
+`live_room` is `true` unless a spend block stands on it, whatever its figures:
 
 ```bash
 grep -o '"live_room": *[a-z]*' ~/.claude-profiles/.auto-switch.d/rotate/ledger.json
@@ -2335,8 +2336,10 @@ Four things to know:
   nothing, it was a `profile switch`, or the rotator is from before the field.
   `false` means the login now live has too little session left, is at 100% on
   its week, or has no usable reading. A move onto credits or the API key
-  records `true` when that login's reading passes the same test, so a waiting
-  step still wakes then.
+  records `true` unless a spend block stands on that login, so a waiting step
+  wakes then. A move onto a login recorded `false` ends the step's wait with
+  `end reason=login full` and starts a wait for that login, which names it in
+  the recipe log's `account=`.
 - **A `profile switch` still wakes a waiting step.** It records the outcome
   `switched` and no `live_room`, which counts as room unless the record states
   `false`. Switching the login by hand is still the way to unstick a step.

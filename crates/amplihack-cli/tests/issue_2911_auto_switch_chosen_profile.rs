@@ -154,7 +154,7 @@ fn a_spend_cap_on_an_auto_switch_chosen_profile_waits_for_its_stated_reset_and_c
         events(&out),
         vec![
             "start reason=usage_limit harness=claude reset=2026-10-18 18:30:00 -07:00 \
-             until=2026-10-18 18:32:00 -07:00 bound=reset+margin",
+             until=2026-10-18 18:32:00 -07:00 bound=reset+margin limit=spend ends_on=reset_or_room",
             "end reason=reset reached",
             "resume attempt=3",
         ],
@@ -188,7 +188,7 @@ fn the_same_step_waits_when_the_inherited_profile_is_exhausted() {
     let ev = events(&out);
     assert!(
         ev[0].starts_with("start reason=usage_limit harness=claude reset=2026-10-18 1")
-            && ev[0].ends_with(" bound=reset+margin"),
+            && ev[0].contains(" bound=reset+margin "),
         "a reset wait, timed by the exhausted inherited window: {ev:?}"
     );
     assert_eq!(ev[1], "end reason=reset reached", "{ev:?}");

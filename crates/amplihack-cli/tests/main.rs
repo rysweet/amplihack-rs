@@ -764,3 +764,8 @@ mod issue_3694_memory_status;
 // Issue #3722: memory status and memory compact through a symbolic link.
 #[path = "issue_3722_memory_through_link.rs"]
 mod issue_3722_memory_through_link;
+
+// Issue #3754: a swap of the shared login ends a step's limit wait, and a
+// swap onto a full login starts that login's own wait.
+#[path = "issue_3754_swap_ends_wait.rs"]
+mod issue_3754_swap_ends_wait;

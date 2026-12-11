@@ -28,7 +28,7 @@ use super::scratch::Replay;
 use super::tests_fingerprint::{Env, env};
 use super::tests_room_gate::{guarded, readings_written, signals, waiter};
 use super::{AfterLimit, Resumed, Waiter};
-use crate::commands::recipe::run::limit_patterns::{self, Harness};
+use crate::commands::recipe::run::limit_patterns::{self, Harness, LimitKind};
 use std::cell::Cell;
 
 const SESSION: &str = "You've hit your session limit · resets 1pm (America/Los_Angeles)";
@@ -38,6 +38,7 @@ fn capacity_for(reset: Option<i64>, why: Waiting) -> WaitFor {
         harness: Harness::Claude,
         reset,
         why,
+        limit: Some(LimitKind::Session),
     }
 }
 
@@ -92,6 +93,7 @@ fn the_boundary_is_the_clock_itself() {
         WaitFor::Reset {
             harness: Harness::Claude,
             reset: LA_1300,
+            limit: Some(LimitKind::Session),
         }
     );
 }
@@ -193,6 +195,7 @@ fn a_reset_still_ahead_is_an_ordinary_reset_wait() {
         let wait = WaitFor::Reset {
             harness: Harness::Claude,
             reset: w.now() + 1800,
+            limit: Some(LimitKind::Session),
         };
         let got = after_a_signal(&mut w, wait, &|_, _| {
             probed.set(probed.get() + 1);

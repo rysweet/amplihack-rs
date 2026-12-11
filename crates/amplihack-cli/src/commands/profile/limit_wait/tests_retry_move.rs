@@ -119,6 +119,7 @@ fn capacity() -> WaitFor {
         harness: Harness::Claude,
         reset: None,
         why: super::plan::Waiting::NoReset,
+        limit: None,
     }
 }
 
@@ -134,6 +135,7 @@ fn capacity_to_reset(w: &Waiter) -> WaitFor {
         harness: Harness::Claude,
         reset: Some(w.now() + HOUR),
         why: super::plan::Waiting::ResetTooFar,
+        limit: None,
     }
 }
 
@@ -142,6 +144,7 @@ fn reset_wait(w: &Waiter) -> WaitFor {
     WaitFor::Reset {
         harness: Harness::Claude,
         reset: w.now() + HOUR,
+        limit: None,
     }
 }
 

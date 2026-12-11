@@ -34,7 +34,7 @@ fn ac4_a_wait_with_no_reset_has_no_deadline_whatever_the_old_variable_says() {
             vec![
                 "waiting_for_capacity reason=no_reset harness=claude until=none",
                 "start reason=usage_limit wait=capacity harness=claude reset=none until=none \
-                 bound=none",
+                 bound=none limit=session ends_on=room",
                 "end reason=login changed",
                 "resume attempt=2",
             ],
@@ -57,7 +57,7 @@ fn the_old_variable_does_not_shorten_a_reset_wait() {
         events(&out),
         vec![
             "start reason=usage_limit harness=claude reset=2026-10-18 08:30:00 -07:00 \
-             until=2026-10-18 08:32:00 -07:00 bound=reset+margin",
+             until=2026-10-18 08:32:00 -07:00 bound=reset+margin limit=session ends_on=reset_or_room",
             "end reason=reset reached",
             "resume attempt=2",
         ]
@@ -82,7 +82,7 @@ fn issue_3037_a_step_timeout_does_not_end_the_wait_or_stop_the_retry() {
     assert_eq!(f.count("0"), 2, "the step retried after its wait");
     let ev = events(&out);
     assert!(
-        ev[0].ends_with("until=2026-10-18 08:32:00 -07:00 bound=reset+margin"),
+        ev[0].contains("until=2026-10-18 08:32:00 -07:00 bound=reset+margin "),
         "the deadline is the reset's, not the step timeout's: {ev:?}"
     );
     assert!(
@@ -105,7 +105,7 @@ fn a_zero_step_timeout_does_not_bound_the_wait() {
     let out = f.run(&mut c);
     assert!(out.status.success(), "{}", describe(&out));
     assert!(
-        events(&out)[0].ends_with("bound=reset+margin"),
+        events(&out)[0].contains("bound=reset+margin "),
         "{:?}",
         events(&out)
     );
