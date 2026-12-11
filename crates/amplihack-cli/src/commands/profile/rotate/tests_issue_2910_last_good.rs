@@ -227,12 +227,16 @@ fn an_unusable_newest_point_hides_an_older_usable_one() {
 }
 
 #[test]
-fn a_point_with_no_session_figure_is_unusable_unless_the_login_has_no_session_limit() {
+fn a_point_with_no_session_figure_reads_as_session_zero_while_its_week_has_room() {
+    // Issue #3755: a week below 100% with no session window is room.
     let e = env();
     state_dir(&e);
     put(&e, NOW - 600, "unread", point(None, 40, Some(NOW + 86_400)));
     let got = read(&e, &["unread"], NOW);
-    assert!(got.is_empty(), "the session was simply not read: {got:?}");
+    assert_eq!(got[&n("unread")].reading, measured(0.0, 40.0));
+    // A full week with no session window and no flag is still unusable.
+    put(&e, NOW - 300, "full", point(None, 100, Some(NOW + 86_400)));
+    assert!(read(&e, &["full"], NOW).is_empty());
 }
 
 // --- L5, L6 -----------------------------------------------------------------------------------------

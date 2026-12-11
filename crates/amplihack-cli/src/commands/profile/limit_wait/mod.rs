@@ -345,6 +345,11 @@ pub(crate) struct Waiter {
     /// limit is compared with this one only when both came from the same
     /// file (`changed`).
     attempt_login: Option<(Source, String)>,
+    /// Issue #3755: the same key read before the attempt started, under
+    /// [`Waiter::ledger_root`], the root this step writes its limit block
+    /// to. `None` when that is the store root, or when it has no readable
+    /// record; [`Waiter::refused_profile`] then uses `attempt_login`.
+    block_login: Option<(Source, String)>,
     /// The name of the login the attempt now running was launched on (issue
     /// #2967): the profile the supervisor launched it under, else the
     /// inherited profile, else the rotator's live login for a
@@ -419,6 +424,7 @@ impl Waiter {
             settings,
             marks: Marks::new(),
             attempt_login: None,
+            block_login: None,
             attempt_name: None,
             clock: Clock::new(),
             watch,
@@ -511,8 +517,21 @@ impl Waiter {
     /// profile is marked with that profile and its wait says `account=<name>`.
     /// Before #2967 only a `$HOME/.claude` step had a name: every profile
     /// step shared the one unnamed mark and logged `account=unknown`.
+    ///
+    /// Issue #3755: a `$HOME/.claude` step also reads the key under
+    /// [`Waiter::ledger_root`] when that is not its store root, so a limit
+    /// is blocked on the login the running rotator recorded as live, in the
+    /// ledger the block is written to. It is read here, before the launch,
+    /// so a swap made while the attempt runs does not change it.
     pub(crate) fn note_attempt_login(&mut self, profile: Option<&ProfileName>) {
         self.attempt_login = self.watch.login();
+        self.block_login = None;
+        if self.watch.is_home()
+            && let Some(root) = self.ledger_root()
+            && self.store_root() != Some(root.as_path())
+        {
+            self.block_login = fingerprint::login_under(&root);
+        }
         self.attempt_name = self
             .attempt_profile(profile)
             .map(|p| p.to_string())
@@ -597,11 +616,15 @@ impl Waiter {
         &self,
         profile: Option<&ProfileName>,
     ) -> Option<Result<ProfileName, ProfileName>> {
-        let began = self.attempt_profile(profile)?;
+        // Issue #3755: the key read under the ledger root, when there was one.
+        let key = self.block_login.as_ref().or(self.attempt_login.as_ref());
+        let began = self
+            .attempt_profile(profile)
+            .or_else(|| key.and_then(|(_, n)| ProfileName::parse(n).ok()))?;
         if profile.is_some() || self.watch.inherited_profile().is_some() {
             return Some(Ok(began));
         }
-        let login = rotate::step_block::refused_login(self.attempt_login.as_ref());
+        let login = rotate::step_block::refused_login(key);
         Some(login.map_err(|_| began))
     }
 

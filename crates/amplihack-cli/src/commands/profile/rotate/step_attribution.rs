@@ -72,13 +72,13 @@ pub fn writes_block(
 /// [`refused_login`] could not tell which login it was met on. `began` is
 /// the login the attempt was launched on, named only so the line says which
 /// step it was. Nothing is written. As [`note_limit_block`], a host with no
-/// rotate ledger says nothing.
+/// rotate ledger writes no rotate log; issue #3755: its stderr says so.
 pub fn note_unattributed(root: &Path, began: &ProfileName, at: i64, kind: LimitKind) {
     let rs = RotateState::new(root);
-    if !exists(&rs.ledger) {
-        return;
-    }
     let line = msg::step_limit_block_not_written(began, kind, LIVE_UNKNOWN);
+    if !exists(&rs.ledger) {
+        return super::no_login::stderr_line(&line);
+    }
     report(&rs, at, &line);
 }
 

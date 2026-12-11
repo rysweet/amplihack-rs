@@ -403,13 +403,15 @@ fn from_rows_a_login_with_no_session_limit_is_usable_now() {
 }
 
 #[test]
-fn from_rows_a_session_not_read_is_not_usable_now() {
+fn from_rows_a_week_below_100_with_no_session_window_is_usable_now() {
     // `session_limit` stays `true`: the parser saw no evidence either way.
+    // Issue #3755: a week below 100% with no session window is room, as a
+    // direct probe reads it (session 0%).
     let rows = vec![row("blank", report(UsageState::Ok, None, Some(40.0)))];
     let s = from_rows(T, T, &rows, None).unwrap();
     let pt = &s.points["blank"];
     assert_eq!((pt.s, pt.no_session_limit), (None, false));
-    assert!(!super::capacity_summary::usable_now(pt, 95));
+    assert!(super::capacity_summary::usable_now(pt, 95));
 }
 
 #[test]
