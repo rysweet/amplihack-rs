@@ -34,11 +34,13 @@ use amplihack_hooks::limit_resume::decide::{
 };
 use amplihack_hooks::limit_resume::guard::{CommitError, GuardStore, Resumes};
 use amplihack_hooks::limit_resume::keys::{
-    Key, Pane, PaneCheck, RESUME_KEYS, ScreenCheck, UNRECOGNISED_REASONS,
+    Key, Pane, PaneCheck, PromptScreen, RESUME_KEYS, SCREEN_UNREADABLE, ScreenCheck,
+    UNRECOGNISED_REASONS,
 };
 use amplihack_hooks::limit_resume::log::{LogEntry, LogWriteFailure};
 use amplihack_hooks::limit_resume::{
-    Deps, Event, Outcome, RESUME_MSG, UNRECOGNISED_MSG, run_with, run_with_io, send_resume,
+    Deps, Event, LIMIT_SCREEN_GONE, MOVED_ON_REASONS, Outcome, RESUME_MSG, STOP_LINE_ABSENT,
+    UNRECOGNISED_MSG, run_with, run_with_io, send_resume,
 };
 use amplihack_types::HookInput;
 use amplihack_utils::rotator_status::swap_record::{SwapReading, SwapRecord};
@@ -235,10 +237,10 @@ struct Fake {
     /// describe is the usage-limit menu unless a test says otherwise.
     screen: ScreenCheck,
     screen_calls: u32,
-    /// Whether a proved pane still shows `send a prompt to continue` when a
-    /// prompt marker is read (#3771).
-    stopped: bool,
-    stopped_calls: u32,
+    /// What a proved pane shows each time a prompt marker is weighed, in
+    /// order; the last answer repeats (#3771).
+    prompt_screens: Vec<PromptScreen>,
+    prompt_calls: u32,
     /// Keys sent successfully, in order.
     keys: Vec<Key>,
     key_attempts: usize,
@@ -278,8 +280,8 @@ impl Fake {
             pane_override: None,
             screen: ScreenCheck::Held,
             screen_calls: 0,
-            stopped: false,
-            stopped_calls: 0,
+            prompt_screens: vec![PromptScreen::Other],
+            prompt_calls: 0,
             keys: Vec::new(),
             key_attempts: 0,
             fail_key: None,
@@ -440,9 +442,10 @@ impl Deps for Fake {
         self.screen_calls += 1;
         self.screen.clone()
     }
-    fn still_stopped(&mut self, _pane: &Pane) -> bool {
-        self.stopped_calls += 1;
-        self.stopped
+    fn prompt_screen(&mut self, _pane: &Pane) -> PromptScreen {
+        let i = (self.prompt_calls as usize).min(self.prompt_screens.len() - 1);
+        self.prompt_calls += 1;
+        self.prompt_screens[i]
     }
     fn pane_check(&mut self) -> PaneCheck {
         self.pane_calls += 1;
@@ -1950,44 +1953,118 @@ fn a_prompt_while_waiting_is_moved_on() {
 }
 
 // #3771: Claude Code's own automatic continue writes a prompt marker too.
-// A proved pane still at `send a prompt to continue` has not moved on.
+// At the prompt event a proved pane still at any limit screen keeps the
+// wait, because the stop line may not be drawn yet when the marker wakes
+// the hook. The re-check before a resume keeps going only on the stop line.
 
 #[test]
 fn a_prompt_with_the_pane_still_at_the_stop_line_keeps_waiting() {
     let mut d = Fake::with_pane()
         .then(Act::Prompt("s"))
         .then(Act::Swap(fresh(1)));
-    d.stopped = true;
+    d.prompt_screens = vec![PromptScreen::Stopped];
     let out = run_with(&limit_input("s", "hit your limit"), &mut d);
     assert_eq!(out, Outcome::ResumedKeys);
     assert_eq!(d.keys, RESUME_KEYS);
     assert_eq!(d.waits.len(), 2, "the prompt event does not end the wait");
     assert_eq!(
-        d.stopped_calls, 2,
+        d.prompt_calls, 2,
         "read once at the prompt event and once at the swap's re-check"
     );
 }
 
 #[test]
-fn a_prompt_with_the_stop_line_gone_is_moved_on() {
+fn a_prompt_read_before_the_stop_line_is_drawn_keeps_waiting() {
+    // The marker wakes the hook while the pane still shows only the usage
+    // limit; the stop line is drawn after, and is on screen by the swap.
+    let mut d = Fake::with_pane()
+        .then(Act::Prompt("s"))
+        .then(Act::Swap(fresh(1)));
+    d.prompt_screens = vec![PromptScreen::Limit, PromptScreen::Stopped];
+    let out = run_with(&limit_input("s", "hit your limit"), &mut d);
+    assert_eq!(out, Outcome::ResumedKeys);
+    assert_eq!(d.keys, RESUME_KEYS);
+    assert_eq!(d.prompt_calls, 2);
+}
+
+#[test]
+fn a_prompt_with_the_limit_screen_gone_is_moved_on() {
     let mut d = Fake::with_pane()
         .then(Act::Prompt("s"))
         .then(Act::Swap(fresh(1)));
     let out = run_with(&limit_input("s", "hit your limit"), &mut d);
     assert_eq!(out, Outcome::MovedOn);
-    assert_eq!(d.stopped_calls, 1, "one screen read, no poll");
+    assert_eq!(d.prompt_calls, 1, "one screen read, no poll");
+    assert_eq!(d.waits.len(), 1, "ends on the prompt event");
+    assert_eq!(d.last_log().detail.as_deref(), Some(LIMIT_SCREEN_GONE));
+    assert_no_resume(&d);
+}
+
+#[test]
+fn a_limit_screen_without_the_stop_line_at_the_re_check_is_moved_on() {
+    // A person typed at the usage-limit screen: its text was still in view
+    // at the prompt event, but by the swap the stop line is not there.
+    let mut d = Fake::with_pane()
+        .then(Act::Prompt("s"))
+        .then(Act::Swap(fresh(1)));
+    d.prompt_screens = vec![PromptScreen::Limit];
+    let out = run_with(&limit_input("s", "hit your limit"), &mut d);
+    assert_eq!(out, Outcome::MovedOn);
+    assert_eq!(d.prompt_calls, 2);
+    let e = d.last_log();
+    assert_eq!(e.detail.as_deref(), Some(STOP_LINE_ABSENT));
+    assert_eq!(e.swap_seq, Some(1), "the re-check names the swap");
+    assert_no_resume(&d);
+}
+
+#[test]
+fn an_unreadable_screen_at_a_prompt_is_moved_on_and_says_so() {
+    let mut d = Fake::with_pane()
+        .then(Act::Prompt("s"))
+        .then(Act::Swap(fresh(1)));
+    d.prompt_screens = vec![PromptScreen::Unreadable];
+    let out = run_with(&limit_input("s", "hit your limit"), &mut d);
+    assert_eq!(out, Outcome::MovedOn);
+    assert_eq!(d.last_log().detail.as_deref(), Some(SCREEN_UNREADABLE));
     assert_no_resume(&d);
 }
 
 #[test]
 fn a_prompt_with_an_unproven_pane_is_moved_on_without_a_screen_read() {
     let mut d = Fake::new().then(Act::Prompt("s")).then(Act::Swap(fresh(1)));
-    d.stopped = true;
+    d.prompt_screens = vec![PromptScreen::Stopped];
     d.pane_override = Some(PaneCheck::Unverified("tty-mismatch"));
     let out = run_with(&limit_input("s", "hit your limit"), &mut d);
     assert_eq!(out, Outcome::MovedOn);
-    assert_eq!(d.stopped_calls, 0, "an unproven pane is never read");
+    assert_eq!(d.prompt_calls, 0, "an unproven pane is never read");
+    assert_eq!(
+        d.last_log().detail.as_deref(),
+        Some("tty-mismatch"),
+        "the refusal reason is kept"
+    );
     assert_no_resume(&d);
+}
+
+#[test]
+fn a_prompt_with_no_pane_is_moved_on_and_says_so() {
+    let mut d = Fake::new().then(Act::Prompt("s")).then(Act::Swap(fresh(1)));
+    d.pane_override = Some(PaneCheck::None);
+    let out = run_with(&limit_input("s", "hit your limit"), &mut d);
+    assert_eq!(out, Outcome::MovedOn);
+    assert_eq!(d.last_log().detail.as_deref(), Some("no-tmux-pane"));
+}
+
+#[test]
+fn every_moved_on_detail_is_a_fixed_word() {
+    assert_eq!(
+        MOVED_ON_REASONS,
+        [
+            LIMIT_SCREEN_GONE,
+            STOP_LINE_ABSENT,
+            SCREEN_UNREADABLE,
+            "no-tmux-pane"
+        ]
+    );
 }
 
 #[test]
@@ -1996,16 +2073,16 @@ fn no_new_prompt_reads_no_pane_at_the_re_check() {
     let out = run_with(&limit_input("s", "hit your limit"), &mut d);
     assert_eq!(out, Outcome::ResumedKeys);
     assert_eq!(d.pane_calls, 1, "only the delivery proves the pane");
-    assert_eq!(d.stopped_calls, 0);
+    assert_eq!(d.prompt_calls, 0);
 }
 
 #[test]
 fn a_prompt_just_before_the_swap_with_the_stop_line_resumes() {
     let mut d = Fake::with_pane().then(Act::PromptThenSwap(fresh(1)));
-    d.stopped = true;
+    d.prompt_screens = vec![PromptScreen::Stopped];
     let out = run_with(&limit_input("s", "hit your limit"), &mut d);
     assert_eq!(out, Outcome::ResumedKeys);
-    assert_eq!(d.stopped_calls, 1);
+    assert_eq!(d.prompt_calls, 1);
 }
 
 #[test]

@@ -34,7 +34,7 @@ use amplihack_hooks::limit_resume::keys::{
     ScreenCheck, UNRECOGNISED_REASONS, argv, capture_argv, foreground_now, list_panes_argv,
     pane_on_tty, pane_tty_argv, parse_stat, recognise, same_tty, send_with,
 };
-use amplihack_hooks::limit_resume::keys::{STOPPED_MARKER, shows_stopped};
+use amplihack_hooks::limit_resume::keys::{PromptScreen, STOPPED_MARKER, prompt_screen};
 use std::ffi::OsStr;
 use std::path::Path;
 
@@ -476,27 +476,45 @@ fn the_stop_line_alone_is_a_screen_the_keys_answer() {
 }
 
 #[test]
-fn shows_stopped_matches_the_stop_line_in_any_case() {
-    assert!(shows_stopped(
-        b"Automatic continue stopped \xc2\xb7 your login changed or ended \xc2\xb7 Send A Prompt To Continue\n"
-    ));
-    assert!(shows_stopped(b"SEND A PROMPT TO CONTINUE"));
+fn prompt_screen_finds_the_stop_line_in_any_case() {
+    assert_eq!(
+        prompt_screen(
+            b"Automatic continue stopped \xc2\xb7 your login changed or ended \xc2\xb7 Send A Prompt To Continue\n"
+        ),
+        PromptScreen::Stopped
+    );
+    assert_eq!(
+        prompt_screen(b"Usage limit reached\nSEND A PROMPT TO CONTINUE"),
+        PromptScreen::Stopped,
+        "the stop line wins over the limit text above it"
+    );
 }
 
 #[test]
-fn shows_stopped_is_false_for_blank_or_other_screens() {
-    assert!(!shows_stopped(b""));
-    assert!(!shows_stopped(b"  \n\t\n"));
-    assert!(!shows_stopped(b"user@host:~$ git status\n"));
-    assert!(!shows_stopped(
-        b"Usage limit reached \xc2\xb7 Continuing automatically at 1:50am\n"
-    ));
-    assert!(!shows_stopped(b"What do you want to do?\n"));
+fn prompt_screen_tells_a_limit_screen_without_the_stop_line() {
+    assert_eq!(
+        prompt_screen(b"Usage limit reached \xc2\xb7 Continuing automatically at 1:50am\n"),
+        PromptScreen::Limit
+    );
+    assert_eq!(
+        prompt_screen(b"What do you want to do?\n"),
+        PromptScreen::Limit
+    );
 }
 
 #[test]
-fn shows_stopped_ignores_text_past_the_capture_cap() {
+fn prompt_screen_tells_other_and_unreadable_screens() {
+    assert_eq!(prompt_screen(b""), PromptScreen::Unreadable);
+    assert_eq!(prompt_screen(b"  \n\t\n"), PromptScreen::Unreadable);
+    assert_eq!(
+        prompt_screen(b"user@host:~$ git status\n"),
+        PromptScreen::Other
+    );
+}
+
+#[test]
+fn prompt_screen_ignores_text_past_the_capture_cap() {
     let mut capture = vec![b'x'; 64 * 1024];
     capture.extend_from_slice(b"send a prompt to continue");
-    assert!(!shows_stopped(&capture));
+    assert_eq!(prompt_screen(&capture), PromptScreen::Other);
 }

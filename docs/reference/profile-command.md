@@ -13626,8 +13626,8 @@ The checks run in this order. The first one that fails decides the outcome.
 | 5 | The session's record of earlier resumes is read, and its count is kept for the log. No count refuses a resume. A record that cannot be parsed is treated as no earlier resumes, and one `session-record-reset` line is logged. | Exit `0`, outcome `guard-failed` if `resume/` or one of its subdirectories is unsafe. |
 | 6 | The rotator is running: `<root>/.auto-switch.d/rotate/rotate.pid` names a running `amplihack profile rotate watch` process of yours (checked in `/proc`; skipped where there is none), and the ledger, if present, can be read by the trust rules in [Rotator capacity rule](#rotator-capacity-rule). | Exit `0` without waiting, outcome `rotator-down`. |
 | 7 | `resume/` and `resume/prompted/` exist or can be created safely, so a prompt during the wait can be recorded; prompt markers older than 7 days and 1 hour are removed. | Exit `0`, outcome `guard-failed`. |
-| 8 | The hook keeps the swap record it noted in step 3 (or that there was none), sets up the [event wait](#event-wait), and reads the swap record once. Then it waits for a record that passes [Capacity for a resume](#capacity-for-a-resume), for at most 7 days from its start. A record that fails is logged (`swap-stale` or `swap-no-room`) and the wait goes on. | Exit `0`, outcome `watch-lost` if the wait cannot be set up or a watch is lost; `moved-on` if you sent a prompt in that session and its proved pane no longer shows `send a prompt to continue` (#3771); `session-gone` if the session exited; `no-capacity-timeout` at the 7-day deadline; `guard-failed` if a prompt marker cannot be read safely. |
-| 9 | Auto-switch is still on, no prompt was sent in the session since the hook started, and the hook has a pane (the named pane, or the single pane on the session's terminal, see [Resume keys](#resume-keys)) that [passes its check](#resume-keys) and is [showing a screen the keys answer](#resume-screen); otherwise the wake is used instead, with outcome `not-resumed`, `pane-unverified` or `screen-unrecognised`, and the hook reads the event marker and the session's last resume once more, without the lock and writing nothing (`duplicate` if either applies; `guard-failed` is logged and the wake still given if the read fails). On the keys path, under the resume lock, steps 4 and 5 still pass, the session has no resume after this hook's start, the event marker is created and the session record is updated and synced to disk. | Exit `0`, outcome `disabled` if auto-switch was turned off; `moved-on` if a prompt was sent; `duplicate` if another hook resumed this event or this session first; `guard-failed` if the lock is not taken within 5 seconds or any write fails. |
+| 8 | The hook keeps the swap record it noted in step 3 (or that there was none), sets up the [event wait](#event-wait), and reads the swap record once. Then it waits for a record that passes [Capacity for a resume](#capacity-for-a-resume), for at most 7 days from its start. A record that fails is logged (`swap-stale` or `swap-no-room`) and the wait goes on. | Exit `0`, outcome `watch-lost` if the wait cannot be set up or a watch is lost; `moved-on` if you sent a prompt in that session and its proved pane, read once, shows none of the [resume screen](#resume-screen) phrases (`detail=limit-screen-gone`; a limit screen keeps the wait, because the marker can wake the hook before Claude Code draws `send a prompt to continue`, #3771), or the pane cannot be proved or read (`detail` is the refusal reason, `no-tmux-pane` or `screen-unreadable`); `session-gone` if the session exited; `no-capacity-timeout` at the 7-day deadline; `guard-failed` if a prompt marker cannot be read safely. |
+| 9 | Auto-switch is still on, no prompt was sent in the session since the hook started, and the hook has a pane (the named pane, or the single pane on the session's terminal, see [Resume keys](#resume-keys)) that [passes its check](#resume-keys) and is [showing a screen the keys answer](#resume-screen); otherwise the wake is used instead, with outcome `not-resumed`, `pane-unverified` or `screen-unrecognised`, and the hook reads the event marker and the session's last resume once more, without the lock and writing nothing (`duplicate` if either applies; `guard-failed` is logged and the wake still given if the read fails). On the keys path, under the resume lock, steps 4 and 5 still pass, the session has no resume after this hook's start, the event marker is created and the session record is updated and synced to disk. | Exit `0`, outcome `disabled` if auto-switch was turned off; `moved-on` if a prompt was sent and the proved pane, read once, does not show `send a prompt to continue` (`detail=stop-line-absent`), or the pane cannot be proved or read (`detail` as in step 8); `duplicate` if another hook resumed this event or this session first; `guard-failed` if the lock is not taken within 5 seconds or any write fails. |
 | 10 | With a pane: send the [resume keys](#resume-keys). | Exit `0`, outcome `resume-keys-failed`, with the number of keys sent. The hook releases the marker and its session time under the lock, so the event stays armed, and does not exit `2`. If the release fails, `guard-failed` is logged first and the event stays used. |
 | 11 | No further check | Exit `0`, outcome `resumed-keys`, when keys were sent; exit `2` with the resume message when there was no keys path: outcome `not-resumed` with `detail=no-tmux-pane` for no pane named or found, `pane-unverified` for a pane that was not proved to be this session's terminal, `screen-unrecognised` for a proved pane that was not showing a screen the keys answer. |
 
@@ -13667,9 +13667,36 @@ exits `0` with outcome `moved-on` when the time is after its own start. A
 marker for another session wakes the hook, which reads its own marker and
 goes back to waiting. The hook's own exit `2` wake is not a prompt, so the
 woken turn does not count. The `continue` the [resume keys](#resume-keys)
-type is a prompt: it ends any other hook waiting for the same session as
-`moved-on`. Background task reports and local commands such as `/usage` are
+type is a prompt: any other hook waiting for the same session ends as
+`moved-on` once its pane has left the limit screen, or as `duplicate` at its
+next swap. Background task reports and local commands such as `/usage` are
 not prompts, so they never end the wait.
+
+A marker does not say who sent the prompt: Claude Code's own automatic
+continue writes one too, and when a login change stops that continue the
+pane is left at `Automatic continue stopped · your login changed or ended ·
+send a prompt to continue`
+([#3771](https://github.com/rysweet/amplihack-rs/issues/3771)). So a newer
+marker is weighed against the screen. The hook proves the pane and reads it
+once with `capture-pane -p` at each check, with no retry or poll:
+
+- At the prompt event, a proved pane showing any [resume
+  screen](#resume-screen) phrase keeps the wait. The marker is written when
+  the prompt is submitted, before Claude Code acts on it, and the hook wakes
+  within milliseconds, so the stop line may not be drawn yet; the usage-limit
+  text is already on screen. A pane showing none of the phrases ends the wait
+  with `detail=limit-screen-gone`.
+- At the re-check in step 9, which comes on a later swap event, only
+  `send a prompt to continue` keeps the wait, since usage-limit text can stay
+  in view above a turn a person started. Otherwise `detail=stop-line-absent`.
+- A pane that cannot be proved or read counts as moved on, with the refusal
+  reason, `no-tmux-pane` or `screen-unreadable` as the `detail`.
+
+The step-9 rule assumes the stop line is drawn by the time a swap event
+follows the automatic continue. A swap record written in the same moment as
+the login change that stopped the continue can be read before the line is
+drawn; that case logs `moved-on` with `detail=stop-line-absent`, and the
+session must be continued by hand.
 
 The prompt hook writes the marker only when the profile root resolves and
 `resume/` already exists as a private directory. A waiting hook creates
@@ -14315,7 +14342,7 @@ outcome or the exit code, and it is never silent:
 | `swap-no-room` | — | A new swap record shows the new login at 100% on a window, or, for a session stopped by one model's limit, lists that model in `no_room_models`. The hook keeps waiting. Never the final outcome. |
 | `watch-lost` | `0` | The [event wait](#event-wait) could not be set up, or a watch was lost. Never resumes. |
 | `no-capacity-timeout` | `0` | No swap record with room within 7 days. |
-| `moved-on` | `0` | You sent a prompt in that session during the wait, so the hook did not resume it. |
+| `moved-on` | `0` | You sent a prompt in that session during the wait, so the hook did not resume it. `detail` names the check that decided it: `limit-screen-gone` at the prompt event, `stop-line-absent` at the re-check before a resume, `screen-unreadable`, `no-tmux-pane`, or a pane refusal reason. A prompt marker written by Claude Code's own automatic continue does not end the wait while the pane shows a limit screen (#3771); see step 8 of [Resume decision](#resume-decision). |
 | `disabled` | `0` | Auto-switch was off, at the start of the call or when a swap record would have resumed the session. At the start, the line is written only if a private `resume/` folder already exists; otherwise nothing is created and the call is recorded by one stderr line with reason `dir_missing`; no failure marker is written. |
 | `not-limit` | `0` | The stop was not a usage limit: its `error` is a known non-limit value (see [Limit detection](#limit-detection)), or the input was not a `StopFailure`. `error=` shows which value. `session=` is the session prefix when the id is valid, else `-`; `event=` is `-`. |
 | `bad-session-id` | `0` | `session_id` was missing, over 256 bytes or invalid. The line has `session=-`. |

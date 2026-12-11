@@ -808,17 +808,39 @@ pub fn recognise(capture: &[u8]) -> ScreenCheck {
     }
 }
 
-/// Whether text tmux printed shows [`STOPPED_MARKER`], under the same
-/// rule as [`recognise`]: bytes past [`MAX_CAPTURE_BYTES`] are ignored, case
-/// is folded, and whitespace alone is false. Nothing read is returned.
-pub fn shows_stopped(capture: &[u8]) -> bool {
+/// What a proved pane shows when a prompt marker is weighed (#3771). The
+/// hook keeps no screen text, only this verdict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptScreen {
+    /// The screen holds [`STOPPED_MARKER`]: an automatic continue stopped
+    /// after a login change and the session waits for a prompt.
+    Stopped,
+    /// The screen holds another of [`SCREEN_MARKERS`], but not the stop
+    /// line: the session is still at a usage-limit screen.
+    Limit,
+    /// The screen was read and holds none of [`SCREEN_MARKERS`].
+    Other,
+    /// tmux could not be asked what the pane shows, or it printed nothing.
+    Unreadable,
+}
+
+/// The verdict on text tmux printed, under the same rule as [`recognise`]:
+/// bytes past [`MAX_CAPTURE_BYTES`] are ignored, case is folded, and
+/// whitespace alone is [`PromptScreen::Unreadable`]. Nothing read is
+/// returned.
+pub fn prompt_screen(capture: &[u8]) -> PromptScreen {
     let head = &capture[..capture.len().min(MAX_CAPTURE_BYTES)];
     if head.iter().all(u8::is_ascii_whitespace) {
-        return false;
+        return PromptScreen::Unreadable;
     }
-    String::from_utf8_lossy(head)
-        .to_ascii_lowercase()
-        .contains(STOPPED_MARKER)
+    let text = String::from_utf8_lossy(head).to_ascii_lowercase();
+    if text.contains(STOPPED_MARKER) {
+        PromptScreen::Stopped
+    } else if SCREEN_MARKERS.iter().any(|m| text.contains(m)) {
+        PromptScreen::Limit
+    } else {
+        PromptScreen::Other
+    }
 }
 
 /// What the tmux server `$TMUX` names prints for `capture-pane -p` on
@@ -851,9 +873,12 @@ pub fn screen_of(pane: &Pane) -> ScreenCheck {
     }
 }
 
-/// [`shows_stopped`] for what `pane` shows now, read once (#3771). A pane
-/// that cannot be read gives `false`, so an unreadable screen never keeps a
-/// wait going that a prompt ended.
-pub fn stopped_screen_of(pane: &Pane) -> bool {
-    capture_once(pane).is_some_and(|out| shows_stopped(&out))
+/// [`prompt_screen`] for what `pane` shows now, read once (#3771): one
+/// `capture-pane -p`, with no retry, delay or poll. A pane that cannot be
+/// read is [`PromptScreen::Unreadable`].
+pub fn prompt_screen_of(pane: &Pane) -> PromptScreen {
+    match capture_once(pane) {
+        Some(out) => prompt_screen(&out),
+        None => PromptScreen::Unreadable,
+    }
 }

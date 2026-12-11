@@ -37,8 +37,8 @@
 
 use amplihack_hooks::limit_resume::guard::{FsGuard, GuardStore};
 use amplihack_hooks::limit_resume::keys::{
-    Key, MAX_ANCESTRY, Pane, PaneCheck, ProcEntry, ProcView, RESUME_KEYS, ScreenCheck,
-    UNVERIFIED_REASONS, check_pane_with, find_pane_with, parse_stat, tty_ancestor,
+    Key, MAX_ANCESTRY, Pane, PaneCheck, ProcEntry, ProcView, PromptScreen, RESUME_KEYS,
+    ScreenCheck, UNVERIFIED_REASONS, check_pane_with, find_pane_with, parse_stat, tty_ancestor,
 };
 use amplihack_hooks::limit_resume::log::{LogEntry, LogWriteFailure, append, format_line};
 use amplihack_hooks::limit_resume::{Deps, Event, Outcome, RESUME_MSG, run_with, run_with_io};
@@ -484,8 +484,8 @@ impl Deps for PaneDeps {
     }
     /// No scenario here prompts during the wait, so a stop screen is never
     /// asked about.
-    fn still_stopped(&mut self, _pane: &Pane) -> bool {
-        false
+    fn prompt_screen(&mut self, _pane: &Pane) -> PromptScreen {
+        PromptScreen::Other
     }
     fn send_keys(&mut self, _pane: &Pane, key: Key) -> io::Result<()> {
         self.sent.push(key);

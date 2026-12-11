@@ -1711,21 +1711,33 @@ rotator puts them back at the end of its next cycle, and sessions started with
      or `swap-no-room` and keeps waiting.
    - **You send a prompt in that session**, for example `continue`. The hook
      ends as `moved-on`. Background task reports and `/usage` are not
-     prompts and do not wake it. A prompt does not count as moving on while
-     the session's proved pane still shows `send a prompt to continue`:
-     Claude Code's own automatic continue writes the same prompt marker, and
-     when a login change stops it the pane is left at that line (issue
-     #3771). The hook proves the pane and reads the screen once when it
-     reads the marker, and keeps waiting if the line is there. A pane it
-     cannot prove or read counts as moved on.
+     prompts and do not wake it. Claude Code's own automatic continue
+     writes the same prompt marker, and when a login change stops it the
+     pane is left at `send a prompt to continue` (issue #3771). The marker
+     is written when the prompt is submitted, and the hook wakes within
+     milliseconds, which can be before Claude Code draws that line. So the
+     hook proves the pane, reads the screen once, and keeps waiting while
+     the screen shows the stop line or any other usage-limit phrase from
+     [the list below](#what-it-looks-for-on-the-screen); otherwise it ends as
+     `moved-on` with `detail=limit-screen-gone`. A pane it cannot prove or
+     read counts as moved on, with the refusal reason, `no-tmux-pane` or
+     `screen-unreadable` as the `detail`.
    - **The session exits.** The hook ends as `session-gone`.
    - **The watched directory goes away**, for example `rotate/` is deleted.
      The hook ends as `watch-lost` and never resumes.
    - **7 days pass**, the longest any usage limit lasts. The hook ends as
      `no-capacity-timeout` and the session stays stopped.
 6. Before it resumes, the hook checks again that auto-switch is on
-   (otherwise `disabled`) and that you have not sent a prompt (`moved-on`),
-   by the same rule as above.
+   (otherwise `disabled`) and that you have not sent a prompt (`moved-on`).
+   This re-check comes on a swap event, after the prompt event, and is
+   stricter: a prompt counts unless the proved pane shows `send a prompt to
+   continue` itself, because the usage-limit text can stay in view above a
+   turn you started. It reads the screen once, and a prompt that counts is
+   logged as `moved-on` with `detail=stop-line-absent` (or the refusal
+   reason, as above). The fix assumes the stop line is on screen by the
+   time a swap event follows the automatic continue; a swap written in the
+   same moment as the login change that stopped it can still be read
+   before the line is drawn, and then logs `detail=stop-line-absent`.
    Then it proves the pane, once. It walks up its own ancestry to the nearest
    process whose standard input is a terminal, the holder, which can be
    Claude Code or a launcher around it. The pane's `#{pane_tty}`, as tmux
@@ -1981,7 +1993,9 @@ tail ~/.claude-profiles/.auto-switch.d/resume/resume.log
 it with `amplihack profile rotate start`. `no-capacity-timeout` means no
 swap to a login with room came within 7 days. `moved-on` means you sent a
 prompt in that session during the wait, and the pane no longer showed
-`send a prompt to continue`. `watch-lost` means the hook could
+`send a prompt to continue`; its `detail` names which check decided it
+(`limit-screen-gone`, `stop-line-absent`, `screen-unreadable`,
+`no-tmux-pane`, or a pane refusal reason). `watch-lost` means the hook could
 not watch for swaps; the `detail` field names the reason. `pane-unverified`
 means the hook typed nothing; see
 [Verify a wake](#verify-a-wake). `pane` is a hash of the pane id, not the

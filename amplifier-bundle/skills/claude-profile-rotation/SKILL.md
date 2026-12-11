@@ -530,7 +530,7 @@ tail ~/.claude-profiles/.auto-switch.d/resume/resume.log
 | `no-capacity-timeout` | No swap to a login with room within 7 days. |
 | `rotator-down` | The rotator was not running (or its ledger was unreadable) when the limit hit; start it. |
 | `session-gone` | The session exited while the hook waited; nothing was done. |
-| `moved-on` | The user sent a prompt in that session during the wait (for example `continue`), so the hook did not wake it. A prompt does not count while the session's pane still shows `send a prompt to continue`, the line Claude Code leaves when its own automatic continue stops after a login change (#3771). |
+| `moved-on` | The user sent a prompt in that session during the wait (for example `continue`), so the hook did not wake it. Claude Code's own automatic continue writes the same marker, so at the prompt event a prompt does not count while the proved pane shows any usage-limit phrase, and at the re-check before a resume it does not count while the pane shows `send a prompt to continue`, the line left when the automatic continue stops after a login change (#3771). `detail` names which check decided it: `limit-screen-gone`, `stop-line-absent`, `screen-unreadable`, `no-tmux-pane` or a pane refusal reason. |
 | `disabled` | Auto-switch was off. Written at the start of the call only when `resume/` already exists; otherwise a silent exit `0` with no line and no stderr. |
 | `not-limit` | The stop was not a usage limit: `error=` is a known non-limit value, or the input was not a `StopFailure`. Nothing to do unless `error=` names a value that is a usage limit. |
 | `bad-session-id` | `session_id` was missing, oversized or invalid (`session=-`). |

@@ -72,7 +72,7 @@ use amplihack_utils::rotator_status::{self, CycleStatus, MAX_WAIT};
 use amplihack_utils::secure_files::{euid, read_bounded};
 use decide::{Facts, Gate, event_key, gate, is_limit, session_id_ok, session_key};
 use guard::{CommitError, FsGuard, GuardStore};
-use keys::{Key, Pane, PaneCheck, RESUME_KEYS, ScreenCheck};
+use keys::{Key, Pane, PaneCheck, PromptScreen, RESUME_KEYS, ScreenCheck};
 use log::{LogEntry, LogWriteFailure, reduce_error};
 use std::cell::Cell;
 use std::io::{self, Read, Write};
@@ -107,6 +107,27 @@ const SESSION_GONE: &str = "session-gone";
 /// [`keys::UNVERIFIED_REASONS`] but distinct from them: no environment
 /// value, pane id, tty or `/proc` text is ever logged.
 const NO_PANE: &str = "no-tmux-pane";
+
+/// The `detail` logged with `moved-on` at a prompt event when the proved
+/// pane was read and shows none of [`keys::SCREEN_MARKERS`]: the session has
+/// left the limit screen (#3771).
+pub const LIMIT_SCREEN_GONE: &str = "limit-screen-gone";
+
+/// The `detail` logged with `moved-on` at the re-check before a resume when
+/// the proved pane was read and does not show [`keys::STOPPED_MARKER`]
+/// (#3771).
+pub const STOP_LINE_ABSENT: &str = "stop-line-absent";
+
+/// Every `detail` a `moved-on` line can carry (#3771): the two screen
+/// verdicts above, [`keys::SCREEN_UNREADABLE`], `no-tmux-pane` for no pane
+/// to read, and any of [`keys::UNVERIFIED_REASONS`] for a pane that was not
+/// proved. Fixed words, so no screen or environment text is logged.
+pub const MOVED_ON_REASONS: [&str; 4] = [
+    LIMIT_SCREEN_GONE,
+    STOP_LINE_ABSENT,
+    keys::SCREEN_UNREADABLE,
+    NO_PANE,
+];
 
 /// How one invocation ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -289,10 +310,10 @@ pub trait Deps {
     /// answer. Read once, after the pane is proved and before anything is
     /// typed; no screen text is returned.
     fn screen_check(&mut self, pane: &Pane) -> ScreenCheck;
-    /// Whether the proved `pane` still shows [`keys::STOPPED_MARKER`], read
-    /// once. `false` when it cannot be read; no screen text is returned
-    /// (#3771).
-    fn still_stopped(&mut self, pane: &Pane) -> bool;
+    /// What the proved `pane` shows when a prompt marker is weighed: the
+    /// stop line, another limit screen, something else, or nothing readable.
+    /// Read once; no screen text is returned (#3771).
+    fn prompt_screen(&mut self, pane: &Pane) -> PromptScreen;
     /// Sends one key to `pane`; an error when it was not delivered.
     fn send_keys(&mut self, pane: &Pane, key: Key) -> io::Result<()>;
     /// Whether the session still runs and `holder`, the process the pane
@@ -670,22 +691,41 @@ fn run_with_affinity<D: Deps + ?Sized>(
     // The `UserPromptSubmit` hook writes the marker for every prompt, and
     // its payload does not say whether a person or Claude Code's own
     // automatic continue sent it (#3771). An automatic continue that a
-    // login change stops leaves the pane at `send a prompt to continue`,
-    // so a proved pane still at that line has not moved on. The screen is
-    // read once, here, when the marker is read; an unproven or unreadable
-    // pane counts as moved on, as before.
-    let moved_on = |deps: &mut D| -> io::Result<bool> {
+    // login change stops leaves the pane at `send a prompt to continue`.
+    //
+    // The marker is written when the prompt is submitted, before Claude
+    // Code acts on it, and the file watch wakes this hook within
+    // milliseconds. Nothing orders that wake after the stop line is drawn,
+    // so the read at the prompt event must not need the stop line: a proved
+    // pane still at any limit screen keeps the wait (`at_resume` false). The
+    // re-check before a resume (`at_resume` true) comes on a later swap
+    // event and keeps going only while the stop line itself shows, because
+    // the usage-limit text can stay in view above a turn a person started.
+    // Each check reads the screen once. `Some(detail)` is a move-on and
+    // names which branch decided it (`MOVED_ON_REASONS`).
+    let moved_on = |deps: &mut D, at_resume: bool| -> io::Result<Option<&'static str>> {
         let prompted = deps
             .guard()
             .prompted_at(&session)
             .map(|t| t.is_some_and(|t| t > start))?;
         if !prompted {
-            return Ok(false);
+            return Ok(None);
         }
-        Ok(match deps.pane_check() {
-            PaneCheck::Ready { pane, .. } => !deps.still_stopped(&pane),
-            _ => true,
+        let pane = match deps.pane_check() {
+            PaneCheck::Ready { pane, .. } => pane,
+            PaneCheck::None => return Ok(Some(NO_PANE)),
+            PaneCheck::Unverified(reason) => return Ok(Some(reason)),
+        };
+        Ok(match (deps.prompt_screen(&pane), at_resume) {
+            (PromptScreen::Stopped, _) | (PromptScreen::Limit, false) => None,
+            (PromptScreen::Unreadable, _) => Some(keys::SCREEN_UNREADABLE),
+            (PromptScreen::Other, false) => Some(LIMIT_SCREEN_GONE),
+            (PromptScreen::Limit | PromptScreen::Other, true) => Some(STOP_LINE_ABSENT),
         })
+    };
+    let moved = |detail: &str| Note {
+        detail: Some(detail.to_string()),
+        ..Note::default()
     };
 
     if let Err(e) = deps.arm() {
@@ -723,9 +763,9 @@ fn run_with_affinity<D: Deps + ?Sized>(
                     }
                 }
             }
-            Event::Prompted => match moved_on(deps) {
-                Ok(false) => {}
-                Ok(true) => return finish(deps, now, Outcome::MovedOn),
+            Event::Prompted => match moved_on(deps, false) {
+                Ok(None) => {}
+                Ok(Some(why)) => return note(deps, now, Outcome::MovedOn, moved(why)),
                 Err(_) => return finish(deps, now, Outcome::GuardFailed),
             },
             Event::SessionGone => return finish(deps, now, Outcome::SessionGone),
@@ -738,9 +778,15 @@ fn run_with_affinity<D: Deps + ?Sized>(
     if !deps.auto_switch_on() {
         return note(deps, now, Outcome::Disabled, swap(&record));
     }
-    match moved_on(deps) {
-        Ok(false) => {}
-        Ok(true) => return note(deps, now, Outcome::MovedOn, swap(&record)),
+    match moved_on(deps, true) {
+        Ok(None) => {}
+        Ok(Some(why)) => {
+            let n = Note {
+                detail: Some(why.to_string()),
+                ..swap(&record)
+            };
+            return note(deps, now, Outcome::MovedOn, n);
+        }
         Err(_) => return note(deps, now, Outcome::GuardFailed, swap(&record)),
     }
     // D7: the path is chosen first, so a session never gets both keys and
@@ -1073,8 +1119,8 @@ impl Deps for SystemDeps {
         keys::screen_of(pane)
     }
 
-    fn still_stopped(&mut self, pane: &Pane) -> bool {
-        keys::stopped_screen_of(pane)
+    fn prompt_screen(&mut self, pane: &Pane) -> PromptScreen {
+        keys::prompt_screen_of(pane)
     }
 
     fn send_keys(&mut self, pane: &Pane, key: Key) -> io::Result<()> {

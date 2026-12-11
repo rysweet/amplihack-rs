@@ -63,6 +63,19 @@
 //! `judge_at`, the guard is the real `FsGuard`, and the tmux runs go through
 //! `keys.rs`.
 //!
+//! Why these scenarios call `run_with_io` rather than the
+//! `amplihack-hooks limit-resume` binary. Issue #3771 asked for behaviour
+//! tests through the command; they run the hook's entry point instead, with
+//! the payload on stdin and the exit code and stderr it returns. The binary
+//! proves the pane from the real `/proc` ancestry of its own process: it
+//! needs a holder whose standard input is the pane's terminal and which is
+//! that terminal's foreground group. A process `cargo test` starts has no
+//! such terminal, so through the binary every scenario would end at the
+//! pane proof (`pane-unverified`) and never reach the screen reads #3771
+//! changed. The tree is the one injected part; the swap record, guard,
+//! prompt marker (`record_prompt_at`), screen reads and keys are the
+//! production code, and tmux is reached by `PATH` as the binary reaches it.
+//!
 //! No test here talks to a tmux server, opens a real home or profile root,
 //! sleeps, retries or polls. A child is run to completion with `output()`,
 //! so no process is left to stop.
@@ -71,7 +84,7 @@
 
 use amplihack_hooks::limit_resume::guard::{FsGuard, GuardStore};
 use amplihack_hooks::limit_resume::keys::{
-    self, Key, Pane, PaneCheck, ProcEntry, ProcView, ScreenCheck,
+    self, Key, Pane, PaneCheck, ProcEntry, ProcView, PromptScreen, ScreenCheck,
 };
 use amplihack_hooks::limit_resume::log::{LogEntry, LogWriteFailure, append, format_line};
 use amplihack_hooks::limit_resume::{
@@ -173,6 +186,14 @@ Automatic continue stopped · your login changed or ended · send a prompt to co
 
 ";
 
+/// A person's turn under usage-limit text that is still in view (#3771):
+/// the text matches a limit marker, the stop line is not there.
+const LIMIT_TEXT_ABOVE_A_TURN: &str = "\
+Usage limit reached · limit resets 3:00pm
+> continue
+● Reading the build log
+";
+
 /// The stop line alone, with no `usage limit` in view (#3771).
 const STOPPED_LINE_ONLY: &str = "\
 send a prompt to continue
@@ -230,6 +251,14 @@ enum Scenario {
     PersonPrompted,
     /// #3771: room, and the pane shows `send a prompt to continue` alone.
     StoppedLineOnly,
+    /// #3771: the automatic continue's marker wakes the hook while the pane
+    /// still shows only the usage limit; the stop line is drawn after, and
+    /// is on screen by the swap.
+    StopLineDrawnLate,
+    /// #3771: a person typed at the usage-limit screen. Its text is still
+    /// in view at the prompt event and by the swap, but the stop line never
+    /// shows.
+    PersonPromptedAtLimit,
 }
 
 impl Scenario {
@@ -253,6 +282,8 @@ impl Scenario {
             Self::AutoContinueStopped => "auto-continue-stopped",
             Self::PersonPrompted => "person-prompted",
             Self::StoppedLineOnly => "stopped-line-only",
+            Self::StopLineDrawnLate => "stop-line-drawn-late",
+            Self::PersonPromptedAtLimit => "person-prompted-at-limit",
         }
     }
 
@@ -274,6 +305,7 @@ impl Scenario {
                 | Self::HostTimedWaitHolderStopped,
                 _,
             ) => Some(TIMED_WAIT_SCREEN),
+            (Self::StopLineDrawnLate | Self::PersonPromptedAtLimit, _) => Some(TIMED_WAIT_SCREEN),
             (Self::UnknownScreen | Self::PersonPrompted, _) | (Self::UnrecognisedThenMenu, 1) => {
                 Some(OTHER_SCREEN)
             }
@@ -348,6 +380,10 @@ impl Scenario {
             }
             Self::PersonPrompted => "a_prompt_marker_with_the_pane_moved_on_is_moved_on",
             Self::StoppedLineOnly => "a_pane_showing_only_the_stop_line_gets_the_four_keys",
+            Self::StopLineDrawnLate => "a_stop_line_drawn_after_the_marker_is_resumed_at_the_swap",
+            Self::PersonPromptedAtLimit => {
+                "a_person_prompt_under_limit_text_is_moved_on_at_the_re_check"
+            }
         }
     }
 
@@ -392,7 +428,24 @@ impl Scenario {
     /// Whether a prompt marker is written, one second into the wait, before
     /// the swap (#3771).
     fn prompts_first(self) -> bool {
-        matches!(self, Self::AutoContinueStopped | Self::PersonPrompted)
+        matches!(
+            self,
+            Self::AutoContinueStopped
+                | Self::PersonPrompted
+                | Self::StopLineDrawnLate
+                | Self::PersonPromptedAtLimit
+        )
+    }
+
+    /// What the pane shows from the swap on, when it changed after the
+    /// prompt event (#3771). The child writes it, as Claude Code would draw
+    /// it, between the two events.
+    fn screen_at_swap(self) -> Option<&'static str> {
+        match self {
+            Self::StopLineDrawnLate => Some(STOPPED_SCREEN),
+            Self::PersonPromptedAtLimit => Some(LIMIT_TEXT_ABOVE_A_TURN),
+            _ => None,
+        }
     }
 }
 
@@ -760,6 +813,8 @@ struct StandInDeps {
     armed: bool,
     /// The scenario's prompt marker has been written.
     prompted: bool,
+    /// The sandbox, so a scenario can change what the pane shows.
+    root: PathBuf,
     swapped: bool,
     /// The tree the hook is judged against, owned so a scenario can change it.
     tree: Tree,
@@ -820,6 +875,9 @@ impl Deps for StandInDeps {
             return Event::Deadline;
         }
         self.swapped = true;
+        if let Some(text) = self.scenario.screen_at_swap() {
+            fs::write(self.root.join("screen"), text).unwrap();
+        }
         self.clock = self.start + SWAP_AFTER;
         write_swap(&self.profile, self.seq, self.clock, self.session_percent);
         Event::Swap
@@ -841,10 +899,10 @@ impl Deps for StandInDeps {
     fn screen_check(&mut self, pane: &Pane) -> ScreenCheck {
         keys::screen_of(pane)
     }
-    /// The production stop-screen check: one `capture-pane -p` against the
-    /// stand-in (#3771).
-    fn still_stopped(&mut self, pane: &Pane) -> bool {
-        keys::stopped_screen_of(pane)
+    /// The production prompt-screen check: one `capture-pane -p` against
+    /// the stand-in (#3771).
+    fn prompt_screen(&mut self, pane: &Pane) -> PromptScreen {
+        keys::prompt_screen_of(pane)
     }
     fn send_keys(&mut self, pane: &Pane, key: Key) -> io::Result<()> {
         self.attempts += 1;
@@ -942,6 +1000,7 @@ fn child(scenario: Scenario) {
         env_pane: Pane::parse(var("TMUX").as_deref(), var("TMUX_PANE").as_deref()),
         armed: false,
         prompted: false,
+        root: root.clone(),
         swapped: false,
         tree: scenario.tree(),
         scenario,
@@ -1455,7 +1514,8 @@ fn a_prompt_marker_with_the_pane_moved_on_is_moved_on() {
     assert_eq!(r.attempts, 0);
     assert_eq!(r.exit, 0);
     assert_eq!(r.stderr, debug_str(""));
-    r.line("moved-on");
+    let line = r.line("moved-on");
+    assert!(line.contains("detail=limit-screen-gone"), "{line}");
     assert!(
         !r.log.iter().any(|l| l.contains("outcome=resumed-keys")),
         "{:?}",
@@ -1474,4 +1534,48 @@ fn a_pane_showing_only_the_stop_line_gets_the_four_keys() {
     assert_eq!(r.record, proved_and_typed(PANE));
     assert_resumed_with_keys(r, PANE);
     assert_eq!((ran.events, ran.session_lines), (1, 1), "{}", ran.log);
+}
+
+/// The ordering the review of PR #3772 raised: the marker wakes the hook
+/// before the failed automatic continue draws the stop line. The prompt
+/// event reads the usage-limit screen and keeps the wait; by the swap the
+/// stop line is drawn, the re-check reads it, and the keys answer it.
+#[test]
+fn a_stop_line_drawn_after_the_marker_is_resumed_at_the_swap() {
+    let Some(ran) = run(Scenario::StopLineDrawnLate) else {
+        return;
+    };
+    let r = ran.only();
+    let mut want = vec![display(PANE), capture(PANE), display(PANE), capture(PANE)];
+    want.extend(proved_and_typed(PANE));
+    assert_eq!(r.record, want);
+    assert_resumed_with_keys(r, PANE);
+    assert!(
+        !r.log.iter().any(|l| l.contains("outcome=moved-on")),
+        "{:?}",
+        r.log
+    );
+    assert_eq!((ran.events, ran.session_lines), (1, 1), "{}", ran.log);
+}
+
+/// A person's prompt under usage-limit text that stays in view: the prompt
+/// event keeps the wait, and the re-check at the swap, finding no stop
+/// line, ends it as `moved-on` with `detail=stop-line-absent`. Nothing is
+/// typed or recorded.
+#[test]
+fn a_person_prompt_under_limit_text_is_moved_on_at_the_re_check() {
+    let Some(ran) = run(Scenario::PersonPromptedAtLimit) else {
+        return;
+    };
+    let r = ran.only();
+    assert_eq!(
+        r.record,
+        [display(PANE), capture(PANE), display(PANE), capture(PANE)],
+        "one proof and one read at each check, and no key"
+    );
+    assert_eq!(r.attempts, 0);
+    assert_eq!(r.exit, 0);
+    let line = r.line("moved-on");
+    assert!(line.contains("detail=stop-line-absent"), "{line}");
+    assert_nothing_recorded(&ran);
 }
