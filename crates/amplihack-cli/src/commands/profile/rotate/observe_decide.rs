@@ -248,11 +248,10 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     } else {
         next_failed(ctx.failed_live, &probe.reading)
     };
-    // Issue #2820: the failed-probe rules read the live reading the
-    // decision used. A blocked live login's is no room (E11), which is
-    // evidence, so a failed live probe neither damps the move off it nor
-    // keeps it for the home key; `next_failed` above still counts the raw
-    // probe.
+    // Issue #2820: the failed-probe rules read the live reading the decision
+    // used. A blocked live login's is no room (E11), which is evidence, so a
+    // failed live probe neither damps the move off it nor keeps it for the
+    // home key; `next_failed` above still counts the raw probe.
     let (decision, note, evidence) = damp(
         verdict.decision,
         &live_reading,
@@ -340,6 +339,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     (seen.passed, seen.session_line) = (verdict.passed, verdict.session_line); // #3558, #3736.
     (seen.live_spent, seen.move_due) = (verdict.live_spent, verdict.move_due);
     (seen.credit_available, seen.model_way) = (verdict.credit_available, verdict.model_way.clone());
+    seen.serve_way = verdict.serve_way.clone(); // #3758.
     if decision == Decision::Alert {
         // Why no move: on the logins the rotator may move to (plan logins it
         // may reach by organisation, a blocked one with no room), and on the

@@ -1182,20 +1182,22 @@ fn a_spend_limit_on_the_live_overflow_falls_back_to_the_best_plan_login() {
     assert_eq!(v.tag, Some(Tag::Out));
 }
 
-/// Issue #1906, rule 1 (the maintainer's ruling of 11 December 01:37Z):
-/// every move onto a plan login, the way off a credit login that cannot
-/// spend included, needs session room. Issue #3538 took a plan login at or
-/// above `--session-at` here; with the plan logins at 95% and 99% the
-/// cycle now raises the ALERT and stays.
+/// Issue #3538 took a plan login at or above `--session-at` here. Issue
+/// #1906, rule 1, held this way to session room, so the cycle raised the
+/// ALERT. Issue #3758 changed this expectation back and kept the fixture: a
+/// credit login that cannot spend declines every call, so with no plan
+/// login with session room the best one below 100% of both windows, `spare`
+/// at 95%, is the way off.
 #[test]
-fn a_spend_limit_on_the_live_overflow_never_falls_back_to_a_full_plan_login() {
+fn a_spend_limit_on_the_live_overflow_falls_back_to_a_plan_login_without_session_room() {
     let v = Case::new("cred", spend_limited())
         .cand("spare", measured(95.0, 50.0, None, None))
         .cand("extra", measured(99.0, 50.0, None, None))
         .overflow(&["cred"])
         .spent("cred")
         .run();
-    assert_eq!(v.decision, Decision::Alert);
+    assert_eq!(v.decision, swap("spare", Reason::OverflowOut), "{v:?}");
+    assert_eq!(v.tag, Some(Tag::Out));
 }
 
 #[test]

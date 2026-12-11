@@ -16,9 +16,9 @@
 use super::super::damp::high_use::Evidence;
 use super::super::damp::hold_end::HoldEnd;
 use super::super::identify::Skip;
-use super::super::ledger::OverflowBlock;
 use super::super::measure::ProbeLabel;
 use super::super::observe::Snap;
+use super::super::{ledger::OverflowBlock, overflow::ServeWay};
 use super::last_good::{LastGood, last_good};
 use super::target::{Block, NoMove, Unfit, fit_blocked, standing_block};
 use super::target_confirm::Unconfirmed;
@@ -208,13 +208,11 @@ pub struct Seen {
     pub may_cross: bool,
     /// Why an ALERT decision did not move.
     pub why: Option<NoMove>,
-    /// Issue #2820: the swap target accepted without a fresh reading, with
-    /// why.
+    /// Issue #2820: the swap target accepted without a fresh reading, and why.
     pub unconfirmed: Option<(ProfileName, Unconfirmed)>,
-    /// Issue #2820: the live plan login's standing recorded block (its own,
-    /// or the API key's), set by the caller. Only then may a target be
-    /// accepted without a fresh reading; the swap line of such a move says
-    /// which block and until when.
+    /// Issue #2820: the live plan login's standing recorded block (its own, or
+    /// the API key's), set by the caller. Only then may a target be accepted
+    /// unread; the swap line of such a move says which block and until when.
     pub live_blocked: Option<Block>,
     /// Candidates left untried at the re-read limit.
     pub not_tried: BTreeSet<ProfileName>,
@@ -226,10 +224,12 @@ pub struct Seen {
     /// reset-wait or unknown-plan rules. Used by the fallback diagnostic.
     pub credit_available: bool,
     /// Issue #3689: the plan login the overflow rule took ahead of overflow
-    /// with its spent model (`overflow::Verdict::model_way`). The confirming
-    /// reread does not reject it for that model week, and its swap line
-    /// names the model.
+    /// with its spent model (`overflow::Verdict::model_way`); the confirming
+    /// reread does not reject it for that week. Its swap line names the model.
     pub model_way: Option<(ProfileName, String)>,
+    /// Issue #3758: why a move off a login that cannot serve took a plan login
+    /// without session room (`overflow::Verdict::serve_way`), for its swap line.
+    pub serve_way: Option<ServeWay>,
     /// `--target-week-max`, for the lines.
     pub week_max: u8,
     /// Issue #3728: the live login is a blocked credit login
