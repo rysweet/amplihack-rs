@@ -359,7 +359,7 @@ fn a_recorded_rotator_of_another_build_gets_no_warning() {
     let e = env();
     let (_bins, old, _new) = binaries();
     let proc_root = fake_rotator(&e, &old);
-    self_record::write(&e.rs, PID).unwrap();
+    self_record::write(&e.rs, PID, 5).unwrap();
     assert_eq!(hold_note_for(&e.rs, proc_root.path()), None);
 }
 
@@ -377,7 +377,7 @@ fn a_record_for_another_pid_gets_the_warning() {
     let e = env();
     let (_bins, old, _new) = binaries();
     let proc_root = fake_rotator(&e, &old);
-    self_record::write(&e.rs, PID + 1).unwrap();
+    self_record::write(&e.rs, PID + 1, 5).unwrap();
     assert_eq!(hold_note_for(&e.rs, proc_root.path()), warning());
 }
 
@@ -402,7 +402,7 @@ fn an_unparsable_or_shared_record_gets_the_warning() {
         warning(),
         "unparsable"
     );
-    self_record::write(&e.rs, PID).unwrap();
+    self_record::write(&e.rs, PID, 5).unwrap();
     fs::set_permissions(record_path(&e), fs::Permissions::from_mode(0o666)).unwrap();
     assert_eq!(
         hold_note_for(&e.rs, proc_root.path()),
@@ -427,11 +427,11 @@ fn no_running_rotator_gets_no_warning() {
 #[test]
 fn the_record_round_trips_privately_and_names_the_capability() {
     let e = env();
-    self_record::write(&e.rs, PID).unwrap();
+    self_record::write(&e.rs, PID, 5).unwrap();
     let mode = fs::metadata(record_path(&e)).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
     let r = self_record::load(&e.rs).unwrap().expect("written");
-    assert_eq!(r, self_record::SelfRecord::new(PID));
+    assert_eq!(r, self_record::SelfRecord::new(PID, 5));
     assert_eq!(r.pid, PID);
     assert_eq!(r.amplihack, crate::VERSION);
     assert!(r.capabilities.iter().any(|c| c == SWITCH_HOLD));

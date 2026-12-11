@@ -8,6 +8,10 @@
 //! - It does not hold the move onto a credit tier, and a live plan login at
 //!   or above the threshold does not either. It still holds the API-key
 //!   tier, as any plan login with room does (issue #1804).
+//! - Issue #3765: nor does a plan login below `--session-at` but above
+//!   `--session-at` minus `--margin`. It has no session room a swap target
+//!   needs (`session_room::has_session_room`), so no swap could take it
+//!   ([`plan_room`]). It too holds only the API-key tier.
 //! - Off a plan login, a move `decide` makes onto such a login gives way to
 //!   the move onto a credit tier whenever that move can be made this cycle
 //!   (no unknown plan login, no declined directory, the `--overflow-wait`
@@ -57,19 +61,20 @@ use crate::commands::profile::name::ProfileName;
 /// rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Rooms {
-    /// One is eligible (`target::fit`) and below `--session-at`
-    /// (`target::room_below_at`): it holds every per-token tier.
+    /// A plan login with session room ([`plan_room`]), or the live login
+    /// eligible (`target::fit`) and below `--session-at`
+    /// ([`below_thresholds`]): it holds every per-token tier. Issue #3765: a
+    /// plan login short of the margin is not room, so it holds nothing but
+    /// the API-key tier.
     pub below_at: bool,
-    /// One is eligible and at or above `--session-at`: it holds the API-key
-    /// tier only.
+    /// None is room, and one is eligible: it holds the API-key tier only.
     pub near: bool,
 }
 
 /// [`Rooms`] for the live login `live` and the plan candidates `plan`.
 pub(super) fn rooms(s: &Settings, live: &Measured, plan: &[Measured]) -> Rooms {
-    let all = || std::iter::once(live).chain(plan);
-    let below_at = all().any(|c| below_thresholds(s, c));
-    let eligible = all().any(|c| fits(s, c));
+    let below_at = below_thresholds(s, live) || plan.iter().any(|c| plan_room(s, c));
+    let eligible = std::iter::once(live).chain(plan).any(|c| fits(s, c));
     Rooms {
         below_at,
         near: eligible && !below_at,
@@ -80,23 +85,39 @@ pub(super) fn fits(s: &Settings, c: &Measured) -> bool {
     !c.windows.model_week_reached(s.week_at) && target::fit(c, s.target_week_max).is_ok()
 }
 
+/// Whether the live login `c` is eligible and below `--session-at`, with no
+/// per-model week at or above `--week-at`: the test that keeps a live plan
+/// login off overflow ([`rooms`]). A plan target needs more: [`plan_room`],
+/// which `capacity::passed` also uses for the stale readings of #3558.
 pub(super) fn below_thresholds(s: &Settings, c: &Measured) -> bool {
     !c.windows.model_week_reached(s.week_at) && target::room_below_at(c, s)
 }
 
-/// The plan targets that are a way off overflow: those [`below_thresholds`].
+/// Issue #3765: whether the plan login `c` is room for the overflow rule: a
+/// usable target now, eligible ([`fits`]) and with the session room a swap
+/// target needs (`session_room::has_session_room`: rule 1 of #1906, with no
+/// live bound). It is the one test the overflow gate ([`rooms`], [`room`],
+/// `capacity::holders`) and the target choice share, so a login that holds
+/// the move onto overflow is one the decision can take.
+pub(in crate::commands::profile::rotate) fn plan_room(s: &Settings, c: &Measured) -> bool {
+    fits(s, c) && session_room::has_session_room(s, c)
+}
+
+/// The plan targets that are a way off overflow: those [`plan_room`].
 /// Issue #3689: a target whose every spent model week is a named model
 /// (`Windows::ignored_model`) is judged on its [`aggregate`] reading,
-/// eligible and below `--session-at`, the test the live login meets when it
-/// stays off overflow ([`model_only`]). The per-model weeks stay on its
+/// eligible and with session room ([`plan_room`] without the per-model
+/// weeks). The per-model weeks stay on its
 /// windows, so the one ranking still puts a login with model room first.
 pub(super) fn room(s: &Settings, targets: &[Measured]) -> Vec<Measured> {
     let named = s.overflow_ignores_model_week;
     targets
         .iter()
         .filter_map(|c| match c.windows.ignored_model(s.week_at, named) {
-            Some(_) => Some(aggregate(c)).filter(|a| target::room_below_at(a, s)),
-            None => below_thresholds(s, c).then(|| c.clone()),
+            Some(_) => Some(aggregate(c)).filter(|a| {
+                target::fit(a, s.target_week_max).is_ok() && session_room::has_session_room(s, a)
+            }),
+            None => plan_room(s, c).then(|| c.clone()),
         })
         .collect()
 }

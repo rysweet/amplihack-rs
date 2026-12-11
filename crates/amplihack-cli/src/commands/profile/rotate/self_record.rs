@@ -1,13 +1,16 @@
 //! What the running rotator records about itself (issue #3677).
 //!
 //! `rotate watch` writes `<root>/.auto-switch.d/rotate/rotator.json` when it
-//! starts: its pid, the amplihack version it runs and the capabilities it
-//! has. `profile switch NAME` reads it to decide whether the running rotator
-//! honours the switch hold, so the warning no longer depends on which binary
-//! path the rotator runs from.
+//! starts: its pid, the amplihack version it runs, the capabilities it has
+//! and its `--margin` (issue #3765). `profile switch NAME` reads it to
+//! decide whether the running rotator honours the switch hold, so the
+//! warning no longer depends on which binary path the rotator runs from.
 //!
 //! The record has no `deny_unknown_fields`: a later release can add fields
 //! or capabilities without this release reading the record as damaged.
+//! Issue #3765 relies on this: the margin is kept here, not in the gate
+//! record (`gate_record`), which refuses unknown fields, so an older
+//! auto-switch on the same host still reads the gate and keeps overflow.
 //! A rotator from a release that writes no record, or a record for another
 //! pid, counts as not honouring the hold, so the warning stays.
 
@@ -28,22 +31,30 @@ pub struct SelfRecord {
     /// The amplihack version the rotator runs, for diagnosis only.
     pub amplihack: String,
     pub capabilities: Vec<String>,
+    /// Issue #3765: the rotator's `--margin`, so `rotate status` counts a
+    /// login as usable by the session room a swap target needs. A record
+    /// from an older rotator has none; `rotate status` then takes
+    /// `AMPLIHACK_ROTATE_MARGIN` or its default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub margin: Option<u8>,
 }
 
 impl SelfRecord {
-    pub fn new(pid: u32) -> Self {
+    pub fn new(pid: u32, margin: u8) -> Self {
         Self {
             version: VERSION,
             pid,
             amplihack: crate::VERSION.to_string(),
             capabilities: vec![SWITCH_HOLD.to_string()],
+            margin: Some(margin),
         }
     }
 }
 
-/// Writes the record for the rotator `pid`, which is this process.
-pub fn write(rs: &RotateState, pid: u32) -> Result<(), ProfileError> {
-    let bytes = serde_json::to_vec_pretty(&SelfRecord::new(pid))
+/// Writes the record for the rotator `pid`, which is this process, running
+/// with `--margin margin`.
+pub fn write(rs: &RotateState, pid: u32, margin: u8) -> Result<(), ProfileError> {
+    let bytes = serde_json::to_vec_pretty(&SelfRecord::new(pid, margin))
         .map_err(|e| ProfileError::RotateInconsistent(e.to_string()))?;
     rs.write(FILE, &bytes)
 }
