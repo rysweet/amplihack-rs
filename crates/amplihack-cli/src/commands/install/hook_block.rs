@@ -121,14 +121,21 @@ impl Drift {
     }
 }
 
-/// The amplihack hook specs: the whole table, less `StopFailure` without
-/// `limit_resume` (#1659).
+/// The amplihack hook specs: the whole table, less the resume hooks
+/// (`StopFailure` and, since #3777, the `Stop` `move-resume` entry; both
+/// `asyncRewake`) without `limit_resume` (#1659).
 pub(super) fn specs(limit_resume: bool) -> Vec<HookSpec> {
     AMPLIHACK_HOOK_SPECS
         .iter()
-        .filter(|spec| limit_resume || spec.event != LIMIT_RESUME_EVENT)
+        .filter(|spec| limit_resume || !is_resume_spec(spec))
         .cloned()
         .collect()
+}
+
+/// Whether `spec` is one of the resume hooks registered only with
+/// `limit_resume`: the `StopFailure` event, or any `asyncRewake` entry.
+pub(super) fn is_resume_spec(spec: &HookSpec) -> bool {
+    spec.event == LIMIT_RESUME_EVENT || spec.async_rewake
 }
 
 /// The `hooks` object for `t`: one wrapper per spec, in spec order.

@@ -53,7 +53,9 @@ fn a_selected_custom_name_has_clean_drift_and_an_unchanged_second_merge() {
             let once = settings.clone();
             assert_eq!(hook_block::merge(&mut settings, &t), Merge::Unchanged);
             assert_eq!(settings, once);
-            assert_eq!(settings["hooks"]["Stop"][1], foreign);
+            // `stop`, then `move-resume` with `limit_resume` (#3777).
+            let ours = if limit_resume { 2 } else { 1 };
+            assert_eq!(settings["hooks"]["Stop"][ours], foreign);
 
             // A custom target's obsolete registration is still ours to remove.
             let obsolete = HookTarget::new(selected.clone(), !limit_resume).unwrap();

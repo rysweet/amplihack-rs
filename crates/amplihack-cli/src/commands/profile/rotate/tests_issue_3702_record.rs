@@ -75,6 +75,7 @@ fn record(to: &ProfileName, used: &[(ProfileName, Reading)]) -> Option<SwapRecor
         (None, None),
         None,
         (None, 90),
+        false,
     );
     let raw = fs::read(rs.dir.join(SWAP_FILE)).ok()?;
     Some(serde_json::from_slice(&raw).unwrap())
