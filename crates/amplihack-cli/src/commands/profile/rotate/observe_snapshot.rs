@@ -1,5 +1,4 @@
 //! Trusted snapshot acquisition, separated from measurement and decisions.
-use super::pin::PinState;
 use super::{Account, CandidateInput, Ctx, LiveId, LoginKind, Skip, Snap, identify, kind, pin};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{CREDS, State};
@@ -52,12 +51,30 @@ pub fn snapshot(ctx: &Ctx, state: &State) -> Result<Snap, ProfileError> {
         auto_switch: state.load_ledger()?,
     };
     let (mut candidates, mut skips) = identify::candidates(&ctx.store, &input)?;
+    // Issue #3750: every stored OAuth login that is not excluded has its end
+    // time read, a target or not, so a login a session runs on, or one that
+    // is leased, hosting or parked, still gets its ALERTs. The skips before
+    // these four are the live login, an excluded or refused profile, and one
+    // with no OAuth login.
+    let mut stored: Vec<ProfileName> = candidates.clone();
+    stored.extend(
+        skips
+            .iter()
+            .filter(|(_, why)| {
+                matches!(
+                    why,
+                    Skip::SessionRunning | Skip::Leased | Skip::Hosting | Skip::Parked
+                )
+            })
+            .map(|(n, _)| n.clone()),
+    );
     // Only the marked API-key profile the tier uses is ever a target: the
     // others share its credential, and an unmarked one has no consent to
     // per-token billing (issue #1804). None of them is probed or treated as
     // a plan login, so a synthetic 0/0 never counts as plan room.
     let kinds = kind::Ctx::load(&ctx.store, Some(&ctx.home));
     let platforms = kinds.platform_profiles(&ctx.store);
+    stored.retain(|n| !platforms.contains(n)); // the API key has no sign-in
     let marked = overflow
         .iter()
         .find(|e| e.tier == PLATFORM_TIER)
@@ -97,18 +114,15 @@ pub fn snapshot(ctx: &Ctx, state: &State) -> Result<Snap, ProfileError> {
         }
         readable
     });
-    // Issue #3750: the API key has no sign-in, and an excluded login is never read.
+    // Issue #3750: the API key has no sign-in, and an excluded login is never
+    // read. A pinned rotator measures no usage; the end time is no usage, so
+    // it is read while pinned as well, and the held cycle writes its ALERTs.
     let live_read = live_name
         .as_ref()
         .filter(|_| !live_excluded && !home_no_oauth);
-    let others = candidates.iter().filter(|c| marked != Some(*c));
-    // A pinned rotator measures nothing, so it reads no end time either.
+    stored.sort();
+    let sign_in_ends = super::super::sign_in_end::read(ctx, live_read, &stored);
     let pin = pin::read(&ctx.rs);
-    let sign_in_ends = if pin == PinState::None {
-        super::super::sign_in_end::read(ctx, live_read, others)
-    } else {
-        Default::default()
-    };
     let (s, t) = (&ctx.settings, (ctx.now)());
     super::super::sign_in_end::leave_out(s, &sign_in_ends, t, &mut candidates, &mut skips);
     candidate_refusals.retain(|(n, _)| !candidates.contains(n));

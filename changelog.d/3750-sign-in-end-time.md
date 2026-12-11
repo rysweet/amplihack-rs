@@ -11,7 +11,7 @@
   read since the login file last changed shows `unknown`. The stored login
   has no field for it.
 - `amplihack profile usage --sign-in-ends` runs `claude auth status` for
-  each login the cache holds no answer for, as many at once as the probes,
+  each login with no cache entry for its login file, as many at once as the probes,
   and keeps the result for both views: the way to read the times on a host
   with no rotator running.
 - `amplihack profile rotate --sign-in-end-margin DURATION` (default `2h`,
@@ -19,6 +19,8 @@
   login within it makes a swap due with `reason=sign-in-end`.
 - `amplihack profile rotate --sign-in-end-alert-days N` (default `3`): one
   ALERT for each login and end time when the end comes within N days, and
-  one more when it comes within the margin. The ledger records each.
+  one more when it comes within the margin. The ledger records each. This
+  covers every stored login that is not excluded, including one in use by a
+  session, leased or parked, and every login while the rotator is pinned.
 - An end time that cannot be read changes no choice and writes no ALERT
   ([#3750](https://github.com/rysweet/amplihack-rs/issues/3750)).

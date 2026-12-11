@@ -8,7 +8,11 @@
 //!   take; with none, the rotator stays.
 //! - One ALERT is written for each login and end time when the end time
 //!   first comes within `--sign-in-end-alert-days`, and one more when it
-//!   first comes within the margin. The ledger records each.
+//!   first comes within the margin. The ledger records each. This covers
+//!   every stored OAuth login that is not excluded: a login that is no
+//!   target (a session runs on it, it is leased, hosting or parked) is read
+//!   as well, and so is every login while the rotator is pinned, since a
+//!   read of the end time measures no usage.
 //!
 //! An end time that cannot be read changes no choice, makes no swap due,
 //! writes no ALERT and leaves no ledger entry.
@@ -24,7 +28,8 @@ use super::overflow::{OverflowInput, Verdict};
 use super::settings::{Settings, shown};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
-use crate::commands::profile::sign_in_end::{Claude, Place, Reader, timeout, utc};
+use crate::commands::profile::probe_limits;
+use crate::commands::profile::sign_in_end::{Claude, Place, Reader, read_all, timeout, utc};
 use amplihack_utils::organisation_affinity::Affinity;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -101,26 +106,27 @@ fn claude(ctx: &Ctx) -> Claude {
     }
 }
 
-/// The known end times of the live login (when given) and of `candidates`,
-/// by profile name. Unknown ones are left out.
+/// The known end times of the live login (when given) and of `others`, by
+/// profile name. Unknown ones are left out. Logins with no cache entry for
+/// their login file are read in parallel, as `profile usage` reads them, within the
+/// probe parallelism bound (`AMPLIHACK_PROBE_PARALLEL`).
 pub(super) fn read<'a>(
     ctx: &Ctx,
     live: Option<&ProfileName>,
-    candidates: impl IntoIterator<Item = &'a ProfileName>,
+    others: impl IntoIterator<Item = &'a ProfileName>,
 ) -> BTreeMap<String, i64> {
-    let mut r = Reader::new(&ctx.store, &ctx.home, claude(ctx), timeout());
-    let logins = live
-        .map(|n| (n, Place::Live))
+    let logins: Vec<(ProfileName, Place)> = live
+        .map(|n| (n.clone(), Place::Live))
         .into_iter()
-        .chain(candidates.into_iter().map(|n| (n, Place::Parked)));
-    let mut ends = BTreeMap::new();
-    for (n, place) in logins {
-        if let Some(end) = r.end(n, place) {
-            ends.insert(n.to_string(), end);
-        }
-    }
-    r.save();
-    ends
+        .chain(others.into_iter().map(|n| (n.clone(), Place::Parked)))
+        .collect();
+    let (parallel, _) = probe_limits::parallel_from_host(logins.len());
+    let ends = read_all(&ctx.store, &ctx.home, &claude(ctx), &logins, parallel);
+    logins
+        .into_iter()
+        .zip(ends)
+        .filter_map(|((n, _), end)| Some((n.to_string(), end?)))
+        .collect()
 }
 
 /// Moves each candidate whose end time is within the margin to `skips`.
@@ -239,9 +245,9 @@ pub(super) fn alerts(
             margin: false,
         };
         let old = l.sign_in_end_alerts.get(name).copied();
-        // A ledger holds at most MAX_BLOCKS records and refuses to load with
-        // more. An ALERT that cannot be recorded would be written again at
-        // each cycle, so a login with no record is passed over when it is full.
+        // A ledger with more than MAX_BLOCKS records does not load. An ALERT
+        // that cannot be recorded would be written again at each cycle, so a
+        // login with no record is passed over when there are MAX_BLOCKS.
         if old.is_none() && l.sign_in_end_alerts.len() >= MAX_BLOCKS {
             passed_over.push(name);
             continue;

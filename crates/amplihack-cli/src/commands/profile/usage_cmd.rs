@@ -349,7 +349,7 @@ pub(super) struct UsageOpts {
     /// Issue #1856: run a spend probe for each credits-on direct row.
     pub(super) spend: bool,
     /// Issue #3750: run `claude auth status` for each login whose sign-in
-    /// end time the cache has no answer for.
+    /// end time has no cache entry for its login file.
     pub(super) sign_in_ends: bool,
 }
 
@@ -499,7 +499,7 @@ pub(super) fn run(store: &ProfileStore, names: &[String], opts: UsageOpts) -> Re
     let live_mark = live_name.as_ref().or(excluded_live.as_ref());
     let mut rows = build_rows(&marks, &profiles, probes, live_mark);
     rows.extend(keys.rows(&marks, &keyed));
-    // Issue #3750: the sign-in end times the cache holds. Without
+    // Issue #3750: the sign-in end times in the cache. Without
     // `--sign-in-ends` no `claude` starts for them, so a run with every row
     // passive or direct still starts none: a login file changes at each
     // token refresh, and a read on every miss would start one for each
@@ -1303,7 +1303,7 @@ pub(super) fn read_sign_in_ends(
     parallel: usize,
     claude: &super::sign_in_end::Claude,
 ) {
-    use super::sign_in_end::{Place, Reader, read_one, timeout};
+    use super::sign_in_end::{Place, read_all};
     let Some(home) = home else {
         return;
     };
@@ -1322,31 +1322,12 @@ pub(super) fn read_sign_in_ends(
             ProfileName::parse(&r.profile).ok().map(|n| (i, n, place))
         })
         .collect();
-    let reader = Mutex::new(Reader::new(store, home, claude.clone(), timeout()));
-    // Cache hits are answered at once; each miss runs `claude` in a worker.
-    let ends = pooled(wanted.len(), parallel, |k| {
-        let (_, name, place) = &wanted[k];
-        let cached = reader
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .cached(name, *place);
-        match cached {
-            Some(end) => end,
-            None => {
-                let (marker, end) = read_one(claude, store, home, name, *place);
-                let mut r = reader.lock().unwrap_or_else(PoisonError::into_inner);
-                r.keep(name, marker, end);
-                end
-            }
-        }
-    });
+    let logins: Vec<(ProfileName, Place)> =
+        wanted.iter().map(|(_, n, p)| (n.clone(), *p)).collect();
+    let ends = read_all(store, home, claude, &logins, parallel);
     for ((i, _, _), end) in wanted.iter().zip(ends) {
         rows[*i].sign_in_ends = end;
     }
-    reader
-        .into_inner()
-        .unwrap_or_else(PoisonError::into_inner)
-        .save();
 }
 
 /// The one place the swap message is built; the name is sanitized like

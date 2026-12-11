@@ -10,7 +10,7 @@
 //! Only `loginExpiresAt` is read from its output.
 //!
 //! The rotator's cycles run it, and so does `profile usage --sign-in-ends`
-//! for a login the cache has no answer for. Without that flag `profile
+//! for a login with no cache entry for its login file. Without that flag `profile
 //! usage`, and `profile rotate status` always, read only the cache
 //! ([`Claude::CacheOnly`]) and start no `claude`.
 //!
@@ -19,7 +19,7 @@
 //! modification time), so `claude` runs at most once for each change of
 //! that file. A result that could not be read is kept as well, so a failure
 //! is not tried again until the file changes. There is no timer and no
-//! retry. The file holds times and file metadata only, never a token.
+//! retry. The file contains times and file metadata only, never a token.
 
 use super::name::ProfileName;
 use super::run;
@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 /// The cache file's name in the rotate state folder.
@@ -184,7 +185,7 @@ impl<'a> Reader<'a> {
     /// there is no login file (nothing runs then) or, in
     /// [`Claude::CacheOnly`], when nothing matches; `None` when `claude`
     /// must run.
-    pub(crate) fn cached(&self, name: &ProfileName, place: Place) -> Option<Option<i64>> {
+    fn cached(&self, name: &ProfileName, place: Place) -> Option<Option<i64>> {
         let Some(marker) = Marker::of(&login_file(self.store, self.home, name, place)) else {
             return Some(None);
         };
@@ -196,8 +197,8 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Keeps a result [`read_one`] took, to be saved.
-    pub(crate) fn keep(&mut self, name: &ProfileName, marker: Option<Marker>, end: Option<i64>) {
+    /// Keeps a result `claude` gave, to be saved.
+    fn keep(&mut self, name: &ProfileName, marker: Option<Marker>, end: Option<i64>) {
         if let Some(marker) = marker {
             self.changed
                 .insert(name.as_str().to_string(), Entry { marker, end });
@@ -257,17 +258,39 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// One read of `name`'s end time by `claude`, with the marker taken before
-/// it: what [`Reader::keep`] keeps. Nothing runs without a login file, or in
-/// [`Claude::CacheOnly`].
-pub(crate) fn read_one(
-    claude: &Claude,
+/// The end time of each login in `logins`, in order, through the cache,
+/// which is saved once at the end. A cache entry is used at once; for each
+/// login with no cache entry for its login file, `claude` runs in a worker, at most
+/// `parallel` at once, so a cycle or `profile usage` waits about one probe
+/// timeout for each `parallel` such logins, not one for each login.
+pub(crate) fn read_all(
     store: &ProfileStore,
     home: &Path,
-    name: &ProfileName,
-    place: Place,
-) -> (Option<Marker>, Option<i64>) {
-    read_with(claude, store, home, name, place, timeout())
+    claude: &Claude,
+    logins: &[(ProfileName, Place)],
+    parallel: usize,
+) -> Vec<Option<i64>> {
+    let wait = timeout();
+    let reader = Mutex::new(Reader::new(store, home, claude.clone(), wait));
+    let ends = super::usage_cmd::pooled(logins.len(), parallel, |k| {
+        let (name, place) = &logins[k];
+        let cached = reader
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .cached(name, *place);
+        if let Some(end) = cached {
+            return end;
+        }
+        let (marker, end) = read_with(claude, store, home, name, *place, wait);
+        let mut r = reader.lock().unwrap_or_else(PoisonError::into_inner);
+        r.keep(name, marker, end);
+        end
+    });
+    reader
+        .into_inner()
+        .unwrap_or_else(PoisonError::into_inner)
+        .save();
+    ends
 }
 
 fn read_with(
@@ -288,7 +311,10 @@ fn read_with(
         Claude::Host => match run::resolve_claude_binary() {
             Ok(b) => b.path,
             // Not kept: a `claude` installed later is used at once.
-            Err(_) => return (None, None),
+            Err(_) => {
+                unknown(name, "claude could not be found");
+                return (None, None);
+            }
         },
         Claude::At(p) => p.clone(),
     };
@@ -303,6 +329,7 @@ fn read_with(
         Place::Live => run::build_default_dir_command(&binary, store, name, &args),
     };
     let Ok(mut cmd) = cmd else {
+        unknown(name, "the claude auth status command could not be built");
         return (Some(marker), None);
     };
     for var in super::usage_cmd::ENV_CREDENTIAL_VARS {
@@ -317,9 +344,15 @@ fn read_with(
             None => "claude auth status failed or timed out",
             Some(_) => "claude auth status gave no loginExpiresAt",
         };
-        eprintln!("sign-in end time of profile {name} unknown: {cause}");
+        unknown(name, cause);
     }
     (Some(marker), end)
+}
+
+/// The stderr line that gives why `name`'s end time is unknown: the cause
+/// only, never any output of `claude`.
+fn unknown(name: &ProfileName, cause: &str) {
+    eprintln!("sign-in end time of profile {name} unknown: {cause}");
 }
 
 /// `<root>/.auto-switch.d/rotate/sign-in-end.json`.

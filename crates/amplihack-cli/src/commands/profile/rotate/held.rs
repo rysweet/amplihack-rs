@@ -46,6 +46,8 @@ pub(super) fn held_cycle(
     let mut l = ctx.rs.load_ledger()?.unwrap_or_default();
     note_live(&mut l, first, t);
     clear_alert(&mut l);
+    // Issue #3750: an end time is no usage, so a pin does not stop its ALERTs.
+    super::sign_in_end::alerts(ctx, out, &mut l, first)?;
     let watch = pinned_overflow_unblocked(first, &l, t);
     if l.last_cycle.as_ref().is_some_and(|c| c.outcome == SWITCHED) {
         // The switch's record stands for the whole hold: it is what lets

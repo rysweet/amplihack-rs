@@ -952,9 +952,9 @@ sign-in ends:
   spare    unknown
 ```
 
-The rotator reads the time by running `claude auth status` for each login
-it considers, at most once for each change of its login file, and keeps it.
-The two views show what it kept; they start no `claude`, so with no rotator
+The rotator reads the time by running `claude auth status` for each stored
+login that is not excluded, at most once for each change of its login file,
+and keeps it. The two views show the kept times; they start no `claude`, so with no rotator
 running, and for the live login after each token refresh, a time shows
 `unknown`. To read the times now:
 
@@ -969,12 +969,13 @@ was last read, and keeps the result for both views. See
 The rotator acts on it:
 
 - From `--sign-in-end-margin` (2 hours) before a login's end, it is no
-  target. The log says `skip: <name> (sign-in ends within margin)`.
+  target. The log contains `skip: <name> (sign-in ends within margin)`.
 - When the live login comes within that margin, a swap is due, with
   `reason=sign-in-end`. With nowhere to go, the rotator stays.
 - When a login's end first comes within `--sign-in-end-alert-days` (3
   days), the log gets one ALERT naming the profile and the time, and one
-  more when it comes within the margin.
+  more when it comes within the margin. This applies to a login in use by
+  a session, leased or parked, and while the rotator is pinned.
 
 Sign in to that profile again to give it a new end time:
 

@@ -114,7 +114,7 @@ read.
 | `--utc` | Show reset times in the bar view in UTC, as `MM-DD HH:MMZ`, instead of local time. See [Reset times](#reset-times). Conflicts with `--json`, `--summary-json` and `--table`. |
 | `--usable-session-pct <n>` | Session percentage below which a login counts as usable now in the summary, `1` to `100`; default `95`. Overrides `AMPLIHACK_PROFILE_USAGE_USABLE_SESSION_PCT`. A value out of range is a usage error (exit status 2). See [Usable now](#usable-now). |
 | `--spend` | Also run one `/usage` probe for each row whose account has [usage credits on](#usage-credits-on), to fill its [spend status](#spend-status): the `spend:` mark in the bar view, the `SPEND` cell with `--table`. Without it no `claude` is started for those rows and their spend is `not_probed`. See [Spend probe](#spend-probe). |
-| `--sign-in-ends` | Also run `claude auth status` for each login whose [sign-in end time](#sign-in-end-time) the cache holds no answer for, at most as many at once as the probes, to fill its `sign_in_ends`. Without it no `claude` is started for the time, and a login the rotator has not read since its login file last changed shows `unknown`. Works under every probe method. |
+| `--sign-in-ends` | Also run `claude auth status` for each login with no [sign-in end time](#sign-in-end-time) in the cache for its login file as it is now, at most as many at once as the probes, to fill its `sign_in_ends`. Without it no `claude` is started for the time, and a login the rotator has not read since its login file last changed shows `unknown`. Works under every probe method. |
 | `--raw` | Also print what `claude` wrote to stdout and stderr, for each profile, from the [attempt](#probe-method) that gave the row. Without it, that output is dropped once parsed. Rows read without `claude` print a fixed line instead. Also prints the `note:` lines for rows that fell back or whose account has [usage credits on](#usage-credits-on). It can include account details; see [Raw output](#raw-output). With `--raw` there is no summary and nothing is added to the [usage history](#usage-history). |
 | `<name>...` | Probe only these profiles, in the [usual order](#ordering). |
 
@@ -2984,8 +2984,9 @@ move. `claude auth status` reports it as `loginExpiresAt`. The stored login
 `expiresAt` is the access token's expiry, which each refresh moves, and it
 is not used.
 
-Each rotate cycle reads the time of the live login and of each candidate
-by running `claude auth status`, with no other argument:
+Each rotate cycle reads the time of the live login and of every other
+stored OAuth login that is not excluded, whether or not it is a target, by
+running `claude auth status`, with no other argument:
 
 - for a parked login, with `CLAUDE_CONFIG_DIR` set to the profile's folder;
 - for the login live in `~/.claude`, with `CLAUDE_CONFIG_DIR` removed.
@@ -2996,22 +2997,31 @@ and without `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or
 RFC 3339 time, or an integer epoch (seconds below 10^11, milliseconds
 otherwise). A missing field, a non-zero exit, a timeout, output that is not
 JSON, a missing `claude` or a refused profile folder gives `unknown`. A
-pinned rotator and a dry run start no `claude` for it.
+pinned rotator reads it as well, since an end time is no measure of usage. A
+dry run starts no `claude` for it.
+
+The logins with no answer in the cache are read in parallel, at most as many
+at once as the probes (the [probe parallelism](#probe-method),
+`AMPLIHACK_PROBE_PARALLEL`). Each read takes at most the probe timeout, so
+the first cycle after the rotator starts, or after many login files change,
+can take about one probe timeout for each such group of logins before it
+measures.
 
 The result is kept in `<root>/.auto-switch.d/rotate/sign-in-end.json`,
 against the login file's path, device, inode, size and modification time.
 `claude` runs again for a login only when that file changes. An `unknown`
 result is kept as well, so a failure is not tried again until the file
-changes. A run that fails, or that gives no `loginExpiresAt`, prints one
-line on stderr with the profile and the cause, and never the output:
+changes. A run that fails or gives no `loginExpiresAt`, a `claude` that
+cannot be found, and a command that cannot be built each print one line on
+stderr with the profile and the cause, and never the output:
 `sign-in end time of profile <name> unknown: <cause>`. A login with no
 login file is `unknown`, and nothing runs for it.
 There is no timer, poll or retry. The file is private and written
-atomically; it holds times and file metadata, never a token. A damaged file
+atomically; it contains times and file metadata, never a token. A damaged file
 is read as empty, which costs one more run for each login.
 
 `profile usage --sign-in-ends` reads the time in the same way for each
-login the cache holds no answer for, at most as many at once as the probes
+login with no cache entry for its login file as it is now, at most as many at once as the probes
 (the [probe parallelism](#probe-method)), and keeps what it reads in the
 same cache.
 
@@ -3019,8 +3029,8 @@ same cache.
 no `claude` for the time. A login file changes at each token refresh, so
 reading on every miss would start one `claude` for each profile after the
 refresh, and the default `profile usage` run otherwise starts no `claude`
-when every row is passive or direct. These views show what the cache holds
-for the login file as it is now, and `unknown` otherwise. A time is
+when every row is passive or direct. These views show the cache entry for
+the login file as it is now, and `unknown` when there is none. A time is
 `unknown` for:
 
 - a login whose file changed since the rotator or `profile usage
@@ -3033,7 +3043,7 @@ for the login file as it is now, and `unknown` otherwise. A time is
 Run `amplihack profile usage --sign-in-ends` to fill the cache when no
 rotator is running.
 The bar view and `--table` print the times after the rows, always in UTC,
-whatever `--utc` says:
+whatever `--utc` is set to:
 
 ```
 sign-in ends:
@@ -3110,7 +3120,7 @@ Each row has these keys:
 | `account` | string or `null` | The account whose login is live in the profile's directory: the profile's own name unless it [hosts](#leases) another account. The numbers belong to this account. `null` only for an [excluded](#excluded-profiles) row. |
 | `default` | bool | Whether this is the default profile. |
 | `leased_to` | string or `null` | The directory this profile's login is lent to. |
-| `sign_in_ends` | string | The login's [sign-in end time](#sign-in-end-time) in UTC, as `2026-12-13T09:00:00Z`, or `"unknown"` when the cache has none for the login file as it is now and `--sign-in-ends` was not given, or the read failed. Always present. `"unknown"` for an excluded, API-key or not-signed-in row. |
+| `sign_in_ends` | string | The login's [sign-in end time](#sign-in-end-time) in UTC, as `2026-12-13T09:00:00Z`, or `"unknown"` when there is no cache entry for the login file as it is now and `--sign-in-ends` was not given, or the read failed. Always present. `"unknown"` for an excluded, API-key or not-signed-in row. |
 | `live_in` | string or `null` | `"~/.claude"` when this profile's login is [live in `~/.claude`](#logins-in-claude) and its numbers were read from there; otherwise `null`. The key is always present, and at most one row has a non-null value. The value is always the literal `~/.claude`, never the expanded home path. |
 | `overflow` | bool | Whether the profile is marked as [credit-backed overflow](#rotate-overflow). Always present. |
 | `overflow_blocked_until` | integer or `null` | Unix epoch seconds until which this profile is [blocked](#overflow-spend-limit-block) after a spend limit, whether by the rotator for an overflow profile or by a [step](#a-spend-limit-blocks-the-login-the-step-ran-under) for any login; `null` when it has no active block. Always present. |
@@ -6689,7 +6699,11 @@ lines on failure. Output holds profile names, times and fixed text only.
 `--interval` is the longest the rotator waits between cycles. A
 [limit event or a recorded reset](#rotate-wake) ends the wait sooner; with
 neither, a cycle still runs once per interval. It stays as that outer bound
-while limits arrive as events, and a later change may remove it.
+while limits arrive as events, and a later change may remove it. A cycle can
+also run past the interval while it reads
+[sign-in end times](#sign-in-end-time) missing from the cache: those reads
+run in parallel within the probe parallelism, each within the probe
+timeout.
 
 A flag beats its variable, and the variable beats the default. An empty
 variable counts as unset. Values are unsigned decimal integers: a sign,
@@ -7298,7 +7312,12 @@ in another organisation has room` in place of the figure.
 #### Rotate sign-in end
 
 Each cycle reads the [sign-in end time](#sign-in-end-time) of the live
-login and of every candidate. With `left` the time from now to the end:
+login and of every other stored OAuth login that is not excluded, including
+one that is no target because a session runs on it or it is leased, hosting
+or parked, and including every login while the rotator is
+[pinned](#rotate-pin). Only a candidate can be left out, and only the live
+login can make a swap due; every login read can get the ALERTs. With `left`
+the time from now to the end:
 
 - A login is within the margin when `--sign-in-end-margin` is above 0 and
   `left` is at most the margin.
@@ -7342,10 +7361,11 @@ The first is written when the end time first comes within the alert days,
 the second when it first comes within the margin. A time first seen within
 the margin gets both. A restarted rotator reads the record and writes
 neither again. A new sign-in has a new end time, and its own two ALERTs.
-These ALERTs set no `alert` key, block no hook and end no cycle.
+These ALERTs set no `alert` key, block no hook and end no cycle. A held
+cycle writes them as a measuring one does.
 
-The ledger holds at most 256 of these records and refuses to load with
-more. Once it holds 256, a login with no record gets no ALERT, since one
+A ledger with more than 256 of these records does not load. Once there
+are 256, a login with no record gets no ALERT, since one
 that cannot be recorded would be written again at each cycle. Each cycle
 that passes a login over for this reason writes one line naming it:
 

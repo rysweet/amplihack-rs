@@ -7,16 +7,19 @@ use super::cycle::{Ctx, Mode, run_cycle};
 use super::decide::{Decision, Reason};
 use super::identify::Skip;
 use super::observe::{Measurement, Snap, decide_measured, snapshot};
+use super::pin::{self, PinState};
 use super::settings::{self, Settings};
 use super::tests::tests_fixture_identity;
 use super::tests_issue_1870::rd;
 use super::tests_revalidate_cause::{ctx_with, log_of, probes_for};
 use super::tests_swap::{Env, env, login, n};
 use crate::commands::profile::ProfileError;
+use crate::commands::profile::auto_switch::kit::Liveness;
 use crate::commands::profile::auto_switch::kit::State;
 use crate::commands::profile::sign_in_end::{Claude, cache_path, utc};
 use crate::commands::profile::tests_sign_in_end::{SENTINEL, StandIn};
 use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 
 const HOUR: i64 = 3600;
@@ -184,6 +187,58 @@ fn each_alert_is_written_once_for_each_login_and_end_time() {
     let l = e.rs.load_ledger().unwrap().unwrap();
     assert_eq!(l.sign_in_end_alerts["spare"].end, now() + DAY);
     assert_eq!(s.count("spare"), 2, "one run for each login file");
+}
+
+/// A session runs on `spare`, so it is no target.
+fn spare_in_use(_: &std::path::Path) -> Liveness {
+    Liveness::Known(BTreeSet::from(["spare".to_string()]))
+}
+
+#[test]
+fn a_login_that_is_no_target_still_gets_its_alerts() {
+    let (e, s, mut ctx) = setup();
+    ctx.scan = spare_in_use;
+    let end = now() + 2 * DAY;
+    s.answer("spare", &utc(Some(end)));
+    let snap = snap_of(&e, &ctx);
+    assert!(snap.skips.contains(&(n("spare"), Skip::SessionRunning)));
+    assert_eq!(snap.sign_in_ends.get("spare"), Some(&end));
+    cycle(&mut ctx);
+    cycle(&mut ctx);
+    assert_eq!(sign_in_alerts(&e, "spare").len(), 1, "{}", log_of(&e));
+    let rec = e.rs.load_ledger().unwrap().unwrap().sign_in_end_alerts["spare"];
+    assert_eq!((rec.end, rec.days, rec.margin), (end, true, false));
+    // Within the margin it is still no target, and is not left out as one.
+    NOW.with(|c| c.set(end - HOUR));
+    let snap = snap_of(&e, &ctx);
+    assert!(!snap.skips.contains(&(n("spare"), Skip::SignInEnd)));
+    cycle(&mut ctx);
+    assert_eq!(sign_in_alerts(&e, "spare").len(), 2, "{}", log_of(&e));
+    let status =
+        super::sign_in_end::status_lines(&e.store, Some(&e.home), Some("work"), Claude::CacheOnly);
+    assert!(
+        status
+            .iter()
+            .any(|l| l.contains("spare") && l.contains(&utc(Some(end)))),
+        "{status:?}"
+    );
+}
+
+#[test]
+fn a_pinned_rotator_still_writes_the_alerts() {
+    let (e, s, mut ctx) = setup();
+    s.answer("live", &at(2 * DAY));
+    s.answer("spare", &at(HOUR));
+    pin::write(&e.rs, &n("work")).unwrap();
+    assert_eq!(pin::read(&e.rs), PinState::Pinned(n("work")));
+    cycle(&mut ctx);
+    cycle(&mut ctx);
+    assert_eq!(live_of(&e).as_deref(), Some("work"), "a pin moves nothing");
+    assert_eq!(sign_in_alerts(&e, "work").len(), 1, "{}", log_of(&e));
+    assert_eq!(sign_in_alerts(&e, "spare").len(), 2, "{}", log_of(&e));
+    let l = e.rs.load_ledger().unwrap().unwrap();
+    assert!(l.sign_in_end_alerts["work"].days);
+    assert!(l.sign_in_end_alerts["spare"].margin);
 }
 
 #[test]
