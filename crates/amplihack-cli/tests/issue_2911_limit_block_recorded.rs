@@ -100,7 +100,9 @@ fn the_record_has_only_the_fields_every_reader_knows() {
     keys.sort();
     assert_eq!(keys, ["at", "kind", "reason", "until"]);
     assert_eq!(b["reason"], "spend_limit");
-    assert_eq!(b["kind"], "spend_limit");
+    // Issue #3702: on a plan login, a spend message that states the weekly
+    // reset is recorded as the weekly limit.
+    assert_eq!(b["kind"], "week_limit");
 }
 
 #[test]
