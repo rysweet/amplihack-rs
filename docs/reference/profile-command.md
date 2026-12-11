@@ -10166,7 +10166,9 @@ rotator is not running is ignored.
 | The stated reset has already passed | Writes nothing and prints `ALERT: login <name> <kind> not blocked (stated reset already passed)`. |
 | The stated reset is more than 62 days away | Writes nothing and prints `ALERT: login <name> <kind> not blocked (stated reset out of range)`. |
 | The rotator holds the ledger lock for more than 10 seconds | Hands the block to the rotator: writes it, already checked and held to its kind's window, as one file in `.auto-switch.d/rotate/handoff/`, prints one line on stderr and nothing in the rotate log. The rotator applies it under the lock at its next cycle, or at once when it is waiting, by the rules in this table, and logs `ALERT: login <name> hit its <kind>; blocked until <time> (handed on by a step)` once. A hand-off that cannot be written is reported as below with the reason `rotator busy`. |
-| For a step on `~/.claude`, the login live when its attempt started is not known | Writes nothing and prints `ALERT: login <name> <kind> not blocked (live login unknown)`, where `<name>` is the login the attempt was launched on. |
+| For a step on `~/.claude`, the login live when its attempt started is not known | Writes nothing and prints `ALERT: login <name> <kind> not blocked (live login unknown)` on stderr and in the rotate log, where `<name>` is the login the attempt was launched on. The row below applies instead when no login can be named. |
+| For a step on `~/.claude`, no login can be named: no record of the live login was read, or the step writes to the running rotator's root, which is not its own, and that root held no readable record of the login live when the attempt started | Writes nothing and prints `amplihack: <kind> not blocked on any login (live login unknown)` on stderr only, so a run of failing steps does not fill the rotate log. In the second case the login recorded under the step's own root is not used, because it may be stale, and a spend block on it would last until the spend reset. |
+| The step's output was read as a usage limit, but its kind could not be read | Writes nothing and prints `amplihack: usage limit not blocked on any login (limit kind not read)` on stderr only. This applies with or without a rotate ledger. |
 | The ledger cannot be read or written, or it already holds 256 blocks, or a hand-off cannot be written | Writes nothing and prints `ALERT: login <name> <kind> not blocked (<reason>)`, where `<reason>` is `rotator busy`, `ledger unreadable`, `ledger not written` or `too many blocks`. The login is then not recorded, so the wake condition of the wait is unchanged. |
 | There is no rotate ledger | Writes nothing, and does not create one. Prints `amplihack: login <name> <kind> not blocked (no rotate ledger)` on stderr only. |
 | The step has no profile root, as for a `$CLAUDE_CONFIG_DIR` step | Writes nothing and prints `amplihack: <kind> not blocked on any login (no profile root)` on stderr only. A limit on one model prints `amplihack: <model> limit not recorded on any login (no profile root)` instead. |
@@ -10377,13 +10379,16 @@ Every path that records nothing gives one line naming the model:
 | The ledger cannot be read or written, a hand-off cannot be written, or the ledger already holds 64 records | `note: login <name> <model> limit not recorded (<reason>)`, where `<reason>` is `ledger unreadable`, `ledger not written`, `rotator busy` or `too many model limits`. |
 | The rotator holds the lock and the record was handed on | `amplihack: login <name> <model> limit handed to the rotator (rotator busy)` on stderr only. The rotator logs `note: login <name> hit its <model> limit; no room for <model> until <time> (handed on by a step)` when it applies it. |
 | For a step on `~/.claude`, the login live when its attempt started is not known | `note: login <name> <model> limit not recorded (live login unknown)`, where `<name>` is the login the attempt was launched on. |
-| No login can be named at all | `note: <model> limit recorded on no login (login unknown)`. |
+| No login can be named at all, including a step on `~/.claude` that writes to the running rotator's root, which is not its own, when that root held no readable record of the login live when the attempt started | `note: <model> limit recorded on no login (login unknown)` on stderr only. |
 | There is no rotate ledger | `amplihack: login <name> <model> limit not recorded (no rotate ledger)` on stderr only. Nothing is created. |
 | The step has no profile root | `amplihack: <model> limit not recorded on any login (no profile root)` on stderr only. |
 
-A line that goes to the rotate log is also printed on the step's stderr,
-and goes to stderr only when there is no rotate ledger. No line carries text
-from the limit message.
+A line is printed on the step's stderr and written to the rotate log,
+except where the table says stderr only: a record handed on, no login named,
+no rotate ledger and no profile root. A line that names a login goes to
+stderr only when there is no rotate ledger. A line that names no login never
+reaches the rotate log, so a run of failing steps does not fill it. No line
+carries text from the limit message.
 
 A rotator from an older amplihack binary ignores `model_limits` and drops
 it when it saves the ledger. While one runs, the field is left out of the
@@ -12636,7 +12641,6 @@ run and prints their `reread:` lines; see
 | `probe: credit login <name> failed: <reason>` | The usage probe of a marked credit login read nothing, for the reason given: the reason its `warning: rotate: probe of <name> failed` or `timed out` line on stderr gives ([Exhausted figures](#exhausted-figures)). Written when the login first reads failed and when the reason changes; a reading that succeeds ends the run. The login stays an overflow target, and its [entry call](#entering-a-credit-login) decides (issue #3778). |
 | `note: login <name> hit its <model> limit; no room for <model> until <time> (not blocked)` | A step met a limit on one model (`Fable`, `Opus` or `Sonnet`) and [recorded it](#a-limit-on-one-model): the login has no room for that model until `<time>`, and no block is written. Also printed on the step's stderr. With `(handed on by a step)` in place of `(not blocked)`, the rotator applied a record a step handed on. |
 | `note: login <name> <model> limit not recorded (<reason>)` | A step met a limit on one model and recorded nothing, for one of the reasons in [A limit on one model](#a-limit-on-one-model). Also printed on the step's stderr. |
-| `note: <model> limit recorded on no login (login unknown)` | A step met a limit on one model and no login could be named. Also printed on the step's stderr. |
 | `unrecord: <model> limit on <name> ended; a later reading shows its <model> week` | A step's record of a limit on one model that stated no reset ended, because a reading of `<name>` taken after it shows a week for that model. Written once, by the cycle that removes the record. |
 | `ALERT: live profile <name> is excluded; no eligible candidate` | ALERT `excluded-live`: the live profile is in the auto-switch `exclude` list and no move off it is possible. The login stays in `~/.claude`, unprobed and unrefreshed. Written once per key. See [Rotate excluded live profile](#rotate-excluded-live-profile). |
 | `note: live profile <name> is excluded; moving off it` | Written before the `swap` line of a move off an excluded live profile. |

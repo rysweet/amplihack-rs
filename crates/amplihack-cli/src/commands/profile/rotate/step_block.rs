@@ -51,7 +51,12 @@
 //! This is data the rotator reads, not a gate. [`note_limit_block`] returns
 //! `()` so that no caller can branch on the outcome: whatever happens here,
 //! the step goes on to plan its wait exactly as it would have. Every failure
-//! is reported, on stderr and in the rotate log, and nothing is stored.
+//! is reported and nothing is stored. Most failures give one line on stderr
+//! and in the rotate log. Some give a line on stderr only: no ledger under
+//! the root (step 0), a ledger gone before the load (step 4), a block that
+//! already stands (step 5), and, issue #3763, a limit with no login to name
+//! or no kind to read (`step_no_login.rs`), and a limit on one model with no
+//! login to name (`step_model.rs`).
 //!
 //! The order is fixed, and each step exists for a reason:
 //!
@@ -130,11 +135,17 @@ pub use model::no_store_model_line;
 pub use model::{note_model_limit, note_model_no_login, note_unattributed_model};
 
 /// Issue #3755: the lines for a limit that stores no block and has no other.
+/// Issue #3763: on stderr only.
 #[path = "step_no_login.rs"]
 mod no_login;
 #[cfg(test)]
 pub(super) use no_login::SAID;
+#[cfg(test)]
+#[path = "step_test_hook.rs"]
+mod test_hook;
 pub use no_login::{note_no_kind, note_no_login};
+#[cfg(test)]
+pub(super) use test_hook::BEFORE_STORE;
 
 /// Issue #3537: credit logins, on which a step writes no block.
 #[path = "step_credit.rs"]
@@ -169,8 +180,9 @@ const NOT_LIVE: &str = "credit login not live";
 /// stated none. Both are checked here before anything is written.
 ///
 /// Never ends, delays or refuses the run, and never panics: every outcome
-/// but a stored block is a line on stderr and in the rotate log. The return
-/// type is what enforces that; there is nothing for a caller to branch on.
+/// but a stored block is a line on stderr, and in the rotate log unless the
+/// module docs name it as stderr only. The return type is what enforces
+/// that; there is nothing for a caller to branch on.
 pub fn note_limit_block(
     root: &Path,
     login: &ProfileName,
@@ -204,6 +216,8 @@ pub fn note_limit_block(
             return report(&rs, at, &line);
         }
     };
+    #[cfg(test)]
+    test_hook::before_store(&rs);
     match store(&rs, login, at, until, kind, credit) {
         Ok(Some(until)) => report(&rs, at, &msg::alert_step_limit_block(login, kind, until)),
         Ok(None) => {

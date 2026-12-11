@@ -162,8 +162,10 @@ pub fn note_unattributed_model(root: &Path, began: &ProfileName, at: i64, model:
 }
 
 /// A limit on `model` with no login to name at all. Nothing is recorded.
-pub fn note_model_no_login(root: &Path, at: i64, model: LimitModel) {
-    said(root, at, &msg::model_limit_no_login(model));
+/// Issue #3763: on the step's stderr only, as `note_no_login`: the line
+/// names no login, and a run of failing steps must not fill the rotate log.
+pub fn note_model_no_login(model: LimitModel) {
+    super::no_login::stderr_line(&msg::model_limit_no_login(model));
 }
 
 /// On the step's own stderr only, a limit on `model` with no profile root to
