@@ -734,31 +734,188 @@ const MAX_CAPTURE_BYTES: usize = 64 * 1024;
 /// menu the three standing sessions in #2695 were held on; `usage limit`
 /// and `continuing automatically` are the line five sessions were held on
 /// in #2085; the three window names are what Claude Code prints when a
-/// usage limit stops a turn.
+/// usage limit stops a turn. [`STOPPED_MARKER`] is the line a session is
+/// left on when its automatic continue stops after a login change (#3771),
+/// and it can show without `usage limit` in view.
 ///
 /// `amplihack-cli`'s `limit_patterns.rs` holds the recipe runner's own
 /// limit vocabulary. It is not shared here: this crate does not depend on
 /// the CLI, and the two answer different questions. That list asks whether
 /// a run's *output* reported a limit; this one asks whether a *terminal* is
 /// showing a prompt that Escape and a typed `continue` are the answer to.
-pub const SCREEN_MARKERS: [&str; 6] = [
-    "what do you want to do?",
+pub const SCREEN_MARKERS: [&str; 7] = [
+    MENU_MARKER,
     "usage limit",
     "continuing automatically",
     "session limit",
     "5-hour limit",
     "weekly limit",
+    STOPPED_MARKER,
 ];
+
+/// The question Claude Code's spend-limit menu asks (#2695). A pane that
+/// shows it is still held at the menu, unless a conversation turn follows
+/// it on screen (#3771).
+pub const MENU_MARKER: &str = "what do you want to do?";
+
+/// The phrase Claude Code shows when its automatic continue has stopped and
+/// the session waits for a prompt (#3771): `Automatic continue stopped ·
+/// your login changed or ended · send a prompt to continue`. While a pane
+/// shows it with no conversation turn after it, the session has not moved
+/// on, whatever wrote a prompt marker. Nothing shows whether Claude Code
+/// clears the line when a person sends a prompt, so a turn below it ends
+/// its hold ([`shown`]).
+pub const STOPPED_MARKER: &str = "send a prompt to continue";
+
+/// The phrases of Claude Code's account-change menu (#3771). After a login
+/// change some panes show a menu whose first option is `Exit Claude Code`,
+/// and Enter there opens `Exit and stop tasks`. Escape, `continue` and Enter
+/// must never answer it, so a screen showing it gets no keys, whatever else
+/// it shows.
+///
+/// A phrase counts only as a line of its own: an option line such as
+/// `> 1. Exit Claude Code` or a title such as `Exit and stop tasks?`, after
+/// [`menu_line_text`] strips the cursor, the option number and closing
+/// punctuation. The same words inside a sentence of conversation output do
+/// not make the screen that menu.
+pub const EXIT_MENU_MARKERS: [&str; 2] = ["exit claude code", "exit and stop tasks"];
+
+/// The text of a lowercased screen line with the menu dressing taken off:
+/// surrounding whitespace and box sides, a leading cursor (`>` or `❯`), an
+/// option number (`1.` or `1)`) and closing `?`, `.` or `:`. What is left is
+/// compared whole against [`EXIT_MENU_MARKERS`].
+fn menu_line_text(line: &str) -> &str {
+    let box_side = |c: char| c.is_whitespace() || matches!(c, '│' | '┃' | '|');
+    let t = line.trim_matches(box_side);
+    let t = t.strip_prefix(['>', '❯']).unwrap_or(t).trim_start();
+    let digits = t.len() - t.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let t = match t[digits..].strip_prefix(['.', ')']) {
+        Some(rest) if digits > 0 => rest.trim_start(),
+        _ => t,
+    };
+    t.trim_end_matches(['?', '.', ':']).trim_end()
+}
+
+/// Whether a lowercased screen line is an option or title of the
+/// account-change menu.
+fn is_exit_menu_line(line: &str) -> bool {
+    EXIT_MENU_MARKERS.contains(&menu_line_text(line))
+}
+
+/// Whether a trimmed line is a horizontal rule, such as the one Claude Code
+/// draws above its input line.
+fn is_rule(trimmed: &str) -> bool {
+    !trimmed.is_empty()
+        && trimmed
+            .chars()
+            .all(|c| ('\u{2500}'..='\u{257f}').contains(&c) || c == '-')
+}
+
+/// Whether a lowercased screen line is part of a conversation turn (#3771):
+/// a submitted prompt (`> continue`), a line of the reply (`●` or `⏺`) or
+/// the line of a turn still running (`esc to interrupt`).
+///
+/// A reply line that carries one of [`SCREEN_MARKERS`] is not a turn. Claude
+/// Code writes the limit message as an assistant message, so it can be
+/// drawn with the reply bullet (`● You've hit your 5-hour limit · resets
+/// 3pm`). That line is the limit, not a turn after it, and it must hold the
+/// pane like the same text drawn without a bullet (review of PR #3772).
+///
+/// A `>` line is not a turn when it is a numbered menu option (the menu
+/// cursor), an option or title of the account-change menu with or without
+/// a number ([`is_exit_menu_line`]), or the input line under a rule, which
+/// can hold a draft or a placeholder. A line inside a boxed input (`│ > …`)
+/// never starts with `>`, so it is not a turn either.
+fn is_turn_line(line: &str, after_rule: bool) -> bool {
+    let t = line.trim();
+    if t.contains("esc to interrupt") {
+        return true;
+    }
+    if t.starts_with(['●', '⏺']) {
+        return !SCREEN_MARKERS.iter().any(|m| t.contains(m));
+    }
+    let Some(rest) = t.strip_prefix(['>', '❯']) else {
+        return false;
+    };
+    if is_exit_menu_line(t) {
+        return false;
+    }
+    let rest = rest.trim();
+    let option = rest.starts_with(|c: char| c.is_ascii_digit())
+        && rest
+            .trim_start_matches(|c: char| c.is_ascii_digit())
+            .starts_with(['.', ')']);
+    !rest.is_empty() && !option && !after_rule
+}
+
+/// What a lowercased capture shows, line by line (#3771).
+///
+/// A marker holds the pane only when no conversation turn
+/// ([`is_turn_line`]) comes after it on screen. Claude Code's automatic
+/// continue draws its own `> continue` before the stop line, so a stop
+/// line below that turn holds. A person's turn comes after whatever was on
+/// screen when they sent it, so any marker still in view above it,
+/// `send a prompt to continue` included, no longer holds: the session is in
+/// that person's turn, and Escape would interrupt it.
+struct Shown {
+    /// An account-change menu line with no turn after it.
+    exit_menu: bool,
+    /// [`STOPPED_MARKER`] with no turn after it.
+    stopped: bool,
+    /// [`MENU_MARKER`] with no turn after it.
+    menu: bool,
+    /// Any of [`SCREEN_MARKERS`] with no turn after it.
+    held: bool,
+    /// Any of [`SCREEN_MARKERS`] anywhere on screen.
+    limit_text: bool,
+}
+
+fn shown(text: &str) -> Shown {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut last_turn = None;
+    let mut after_rule = false;
+    for (i, line) in lines.iter().enumerate() {
+        if is_turn_line(line, after_rule) {
+            last_turn = Some(i);
+        }
+        let t = line.trim();
+        if !t.is_empty() {
+            after_rule = is_rule(t);
+        }
+    }
+    let below_turn = |i: usize| last_turn.is_none_or(|t| i > t);
+    let last = |pred: &dyn Fn(&str) -> bool| lines.iter().rposition(|l| pred(l));
+    let any_marker = |l: &str| SCREEN_MARKERS.iter().any(|m| l.contains(m));
+    Shown {
+        exit_menu: last(&is_exit_menu_line).is_some_and(below_turn),
+        stopped: last(&|l: &str| l.contains(STOPPED_MARKER)).is_some_and(below_turn),
+        menu: last(&|l: &str| l.contains(MENU_MARKER)).is_some_and(below_turn),
+        held: last(&any_marker).is_some_and(below_turn),
+        limit_text: lines.iter().any(|l| any_marker(l)),
+    }
+}
 
 /// tmux could not be asked what the pane shows, or it printed nothing.
 pub const SCREEN_UNREADABLE: &str = "screen-unreadable";
 /// The pane was read and shows none of [`SCREEN_MARKERS`].
 pub const SCREEN_UNKNOWN: &str = "screen-unknown";
+/// The pane was read and shows the account-change menu,
+/// [`EXIT_MENU_MARKERS`] (#3771).
+pub const SCREEN_EXIT_MENU: &str = "account-change-menu";
+/// The pane was read and its limit phrases are all above a conversation
+/// turn (#3771): a person has taken the session on, and Escape would
+/// interrupt their turn.
+pub const SCREEN_TURN: &str = "turn-in-view";
 
 /// Every reason a screen can be refused. The log's `detail` for
 /// `screen-unrecognised` is always one of these, so no captured text can
 /// reach the file.
-pub const UNRECOGNISED_REASONS: [&str; 2] = [SCREEN_UNREADABLE, SCREEN_UNKNOWN];
+pub const UNRECOGNISED_REASONS: [&str; 4] = [
+    SCREEN_UNREADABLE,
+    SCREEN_UNKNOWN,
+    SCREEN_EXIT_MENU,
+    SCREEN_TURN,
+];
 
 /// The verdict on what the proved pane is showing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -782,8 +939,8 @@ pub fn capture_argv(pane: &Pane) -> Vec<String> {
     ]
 }
 
-/// The verdict on text tmux printed: the whole rule, and the only place a
-/// marker is matched. Bytes past [`MAX_CAPTURE_BYTES`] are ignored, and
+/// The verdict on text tmux printed: the whole rule, with [`shown`] the
+/// only place a marker is matched. Bytes past [`MAX_CAPTURE_BYTES`] are ignored, and
 /// nothing read here is returned, so no screen text can reach a log or a
 /// message.
 pub fn recognise(capture: &[u8]) -> ScreenCheck {
@@ -792,11 +949,83 @@ pub fn recognise(capture: &[u8]) -> ScreenCheck {
         return ScreenCheck::Unrecognised(SCREEN_UNREADABLE);
     }
     let text = String::from_utf8_lossy(head).to_ascii_lowercase();
-    if SCREEN_MARKERS.iter().any(|m| text.contains(m)) {
+    let shown = shown(&text);
+    if shown.exit_menu {
+        ScreenCheck::Unrecognised(SCREEN_EXIT_MENU)
+    } else if shown.held {
         ScreenCheck::Held
+    } else if shown.limit_text {
+        ScreenCheck::Unrecognised(SCREEN_TURN)
     } else {
         ScreenCheck::Unrecognised(SCREEN_UNKNOWN)
     }
+}
+
+/// What a proved pane shows when a prompt marker is weighed (#3771). The
+/// hook keeps no screen text, only this verdict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptScreen {
+    /// The screen holds [`STOPPED_MARKER`] with no conversation turn after
+    /// it: an automatic continue stopped after a login change and the
+    /// session waits for a prompt.
+    Stopped,
+    /// The screen holds [`MENU_MARKER`] but not the stop line: the session
+    /// is still held on the spend-limit menu. Claude Code's automatic
+    /// continue can write its prompt marker before it draws the stop line,
+    /// so the menu alone is no move-on at either check (#3771).
+    Menu,
+    /// The screen holds another of [`SCREEN_MARKERS`], but neither the stop
+    /// line nor the menu, or holds them only above a conversation turn:
+    /// limit text is in view, which can stay above a turn a person started.
+    Limit,
+    /// The screen shows the account-change menu ([`EXIT_MENU_MARKERS`]) with
+    /// no turn after it: the session is held there and has not moved on.
+    ExitMenu,
+    /// The screen was read and holds none of [`SCREEN_MARKERS`].
+    Other,
+    /// tmux could not be asked what the pane shows, or it printed nothing.
+    Unreadable,
+}
+
+/// The verdict on text tmux printed, under the same rule as [`recognise`]:
+/// bytes past [`MAX_CAPTURE_BYTES`] are ignored, case is folded, and
+/// whitespace alone is [`PromptScreen::Unreadable`]. Nothing read is
+/// returned.
+pub fn prompt_screen(capture: &[u8]) -> PromptScreen {
+    let head = &capture[..capture.len().min(MAX_CAPTURE_BYTES)];
+    if head.iter().all(u8::is_ascii_whitespace) {
+        return PromptScreen::Unreadable;
+    }
+    let text = String::from_utf8_lossy(head).to_ascii_lowercase();
+    let shown = shown(&text);
+    if shown.exit_menu {
+        PromptScreen::ExitMenu
+    } else if shown.stopped {
+        PromptScreen::Stopped
+    } else if shown.menu {
+        PromptScreen::Menu
+    } else if shown.limit_text {
+        PromptScreen::Limit
+    } else {
+        PromptScreen::Other
+    }
+}
+
+/// What the tmux server `$TMUX` names prints for `capture-pane -p` on
+/// `pane`, or `None` when the id fails the `valid_pane_id` rule, the run
+/// cannot start or it exits non-zero. The one place the screen is read:
+/// once per call, with no retry, delay or poll.
+fn capture_once(pane: &Pane) -> Option<Vec<u8>> {
+    if !valid_pane_id(pane.id()) {
+        return None;
+    }
+    let out = Command::new("tmux")
+        .args(capture_argv(pane))
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    out.status.success().then_some(out.stdout)
 }
 
 /// [`recognise`] for what the tmux server `$TMUX` names shows in `pane`.
@@ -806,19 +1035,18 @@ pub fn recognise(capture: &[u8]) -> ScreenCheck {
 /// exits non-zero or prints nothing leaves the screen unrecognised, which
 /// sends no keys. The capture runs once: no retry, delay or poll.
 pub fn screen_of(pane: &Pane) -> ScreenCheck {
-    if !valid_pane_id(pane.id()) {
-        return ScreenCheck::Unrecognised(SCREEN_UNREADABLE);
+    match capture_once(pane) {
+        Some(out) => recognise(&out),
+        None => ScreenCheck::Unrecognised(SCREEN_UNREADABLE),
     }
-    let Ok(out) = Command::new("tmux")
-        .args(capture_argv(pane))
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-    else {
-        return ScreenCheck::Unrecognised(SCREEN_UNREADABLE);
-    };
-    if !out.status.success() {
-        return ScreenCheck::Unrecognised(SCREEN_UNREADABLE);
+}
+
+/// [`prompt_screen`] for what `pane` shows now, read once (#3771): one
+/// `capture-pane -p`, with no retry, delay or poll. A pane that cannot be
+/// read is [`PromptScreen::Unreadable`].
+pub fn prompt_screen_of(pane: &Pane) -> PromptScreen {
+    match capture_once(pane) {
+        Some(out) => prompt_screen(&out),
+        None => PromptScreen::Unreadable,
     }
-    recognise(&out.stdout)
 }
