@@ -45,7 +45,9 @@ pub struct GateRecord {
     /// login as usable by the session room a swap target needs. A record
     /// from an older rotator has none. An older reader refuses a record
     /// that has it (`deny_unknown_fields`), and its auto-switch then has no
-    /// gate and spends nothing until that rotator is restarted.
+    /// gate and spends nothing. Restarting the rotator does not clear this,
+    /// since a new rotator writes the field again; the reader must run a
+    /// binary that knows it.
     #[serde(default)]
     pub margin: Option<u8>,
 }
