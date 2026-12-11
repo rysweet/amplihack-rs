@@ -30,8 +30,9 @@ pub(super) fn before_store(rs: &super::super::ledger::RotateState) {
     }
 }
 
-/// No login could be read for the attempt, under the ledger's root or the
-/// step's own.
+/// No login could be told for the attempt. Issue #3763: where the ledger's
+/// root differs from the step's own, only the ledger's root is read, because
+/// the record under the step's own root may name a stale login.
 pub const NO_LOGIN: &str = "live login unknown";
 /// The output was a usage limit, but its kind could not be read.
 pub const NO_KIND: &str = "limit kind not read";

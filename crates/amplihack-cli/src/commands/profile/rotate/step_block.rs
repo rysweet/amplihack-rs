@@ -51,9 +51,11 @@
 //! This is data the rotator reads, not a gate. [`note_limit_block`] returns
 //! `()` so that no caller can branch on the outcome: whatever happens here,
 //! the step goes on to plan its wait exactly as it would have. Every failure
-//! is reported, on stderr and in the rotate log, and nothing is stored.
-//! Issue #3763: a limit with no login to name or no kind to read is the
-//! exception; its line goes to stderr only (`step_no_login.rs`).
+//! is reported and nothing is stored. Most failures give one line on stderr
+//! and in the rotate log. Some give a line on stderr only: no ledger under
+//! the root (step 0), a ledger gone before the load (step 4), a block that
+//! already stands (step 5), and, issue #3763, a limit with no login to name
+//! or no kind to read (`step_no_login.rs`).
 //!
 //! The order is fixed, and each step exists for a reason:
 //!
@@ -172,8 +174,9 @@ const NOT_LIVE: &str = "credit login not live";
 /// stated none. Both are checked here before anything is written.
 ///
 /// Never ends, delays or refuses the run, and never panics: every outcome
-/// but a stored block is a line on stderr and in the rotate log. The return
-/// type is what enforces that; there is nothing for a caller to branch on.
+/// but a stored block is a line on stderr, and in the rotate log unless the
+/// module docs name it as stderr only. The return type is what enforces
+/// that; there is nothing for a caller to branch on.
 pub fn note_limit_block(
     root: &Path,
     login: &ProfileName,
