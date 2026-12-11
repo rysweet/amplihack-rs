@@ -16,9 +16,11 @@
 //!
 //! Settings are `--session-at 95 --margin 3`. Each test asserts the outcome,
 //! the decision's target and the live login. Each move also asserts the
-//! swap line the cycle wrote to the fixture's rotate log: its reason suffix
-//! (`msg::serve_way`) names the live login's state and the fallback taken,
-//! and is absent when the target had session room. The blocked API key
+//! recorded reason, `Seen::serve_way` (the live login's state and the
+//! fallback taken, or `None` when the target had session room or is a
+//! credit login), and that the one swap line the cycle wrote to the
+//! fixture's rotate log carries the suffix `msg::serve_way` gives for that
+//! reason. No test pins the wording of a message (#3758, item 5). The blocked API key
 //! passes over a credit login at or above `--session-at` while a plan login
 //! below 100% of both windows is eligible, and takes it when none is.
 
@@ -54,6 +56,8 @@ static LIVE: Mutex<Option<Probed>> = Mutex::new(None);
 static OTHERS: Mutex<Vec<(ProfileName, Probed)>> = Mutex::new(Vec::new());
 /// The decision of the last cycle.
 static DECIDED: Mutex<Option<Decision>> = Mutex::new(None);
+/// The reason the last cycle recorded for a move without session room.
+static WAY: Mutex<Option<ServeWay>> = Mutex::new(None);
 
 /// A plan login with `session` percent used and the week at 10%.
 fn plan(session: f64) -> Probed {
@@ -88,6 +92,7 @@ fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     let others = OTHERS.lock().unwrap().clone();
     let m = decide_measured(ctx, snap, live, others, now())?;
     *DECIDED.lock().unwrap() = Some(m.decision.clone());
+    *WAY.lock().unwrap() = m.seen.serve_way.clone();
     Ok(m)
 }
 
@@ -154,6 +159,7 @@ fn plans(plans: [Probed; 3]) -> Vec<(ProfileName, Probed)> {
 /// One watch cycle with `live` and `others` as the readings.
 fn cycle(f: &Fx, c: &mut Ctx, live: Probed, others: Vec<(ProfileName, Probed)>) -> CycleOutcome {
     *DECIDED.lock().unwrap() = None;
+    *WAY.lock().unwrap() = None;
     *LIVE.lock().unwrap() = Some(live);
     *OTHERS.lock().unwrap() = others;
     swapped_earlier(f);
@@ -190,12 +196,10 @@ fn swap_lines(f: &Fx) -> Vec<String> {
     lines.map(String::from).collect()
 }
 
-/// The reason suffix of a swap line off a login that cannot serve.
-const NO_ROOM: &str = "; taken without session room by the margin: ";
-const CREDIT: &str = "the live credit login cannot spend";
-const KEY_BLOCKED: &str = "the live API key is blocked";
-const BELOW_FULL: &str = "the best plan login below 100% of both windows";
-const REGAINS: &str = "no plan login is below 100%, so the one that regains first";
+/// The reason the last cycle recorded for a move without session room.
+fn way() -> Option<ServeWay> {
+    WAY.lock().unwrap().clone()
+}
 
 /// The one swap line of the cycle, onto `to`.
 fn the_swap_line(f: &Fx, to: &str) -> String {
@@ -206,11 +210,27 @@ fn the_swap_line(f: &Fx, to: &str) -> String {
     line
 }
 
-/// The swap line onto `to` ends with the suffix for `live` and `fallback`.
-fn assert_reason(f: &Fx, to: &str, live: &str, fallback: &str) {
+/// The move onto `to` recorded `live` and `fallback` as its reason, and the
+/// swap line carries the suffix that reason gives. The suffix is taken from
+/// `msg::serve_way`, not written out here, so rewording it breaks no test.
+fn assert_reason(f: &Fx, to: &str, live: Unserving, fallback: Fallback) {
+    let want = ServeWay {
+        to: n(to),
+        live,
+        fallback,
+    };
+    assert_eq!(way(), Some(want.clone()), "the recorded reason");
     let line = the_swap_line(f, to);
-    let suffix = format!("{NO_ROOM}{live}; {fallback}");
-    assert!(line.contains(&suffix), "{suffix:?} in {line}");
+    let suffix = msg::serve_way(Some(&want), &n(to));
+    assert!(!suffix.is_empty(), "a suffix for the recorded target");
+    assert!(line.contains(&suffix), "the reason's suffix in {line}");
+}
+
+/// The move onto `to` took a target with session room, or a credit login:
+/// no reason is recorded, and the cycle wrote one swap line onto `to`.
+fn assert_no_reason(f: &Fx, to: &str) {
+    assert_eq!(way(), None, "no reason recorded");
+    the_swap_line(f, to);
 }
 
 /// A blocked credit login moves to the plan login the readings give,
@@ -233,18 +253,19 @@ fn blocked_credit_moves(readings: [Probed; 3], to: &str) -> Fx {
 #[test]
 fn a_blocked_credit_login_moves_to_the_lowest_plan_login_without_session_room() {
     let f = blocked_credit_moves([plan(97.0), plan(96.0), plan(98.0)], CREDITS);
-    assert_reason(&f, CREDITS, CREDIT, BELOW_FULL);
+    assert_reason(
+        &f,
+        CREDITS,
+        Unserving::CreditCannotSpend,
+        Fallback::BelowFull,
+    );
 }
 
 /// (b) The same with one plan login at 90%: the move is to that one.
 #[test]
 fn a_blocked_credit_login_moves_to_a_plan_login_at_90_percent() {
     let f = blocked_credit_moves([plan(97.0), plan(96.0), plan(90.0)], SPARE);
-    let line = the_swap_line(&f, SPARE);
-    assert!(
-        !line.contains(NO_ROOM),
-        "a target with session room: {line}"
-    );
+    assert_no_reason(&f, SPARE);
 }
 
 /// (e) Every plan login at 100% of its session, with different resets: the
@@ -257,7 +278,12 @@ fn a_blocked_credit_login_with_every_plan_login_full_moves_to_the_earliest_reset
         plan_full_for(RESET_IN / 4),
     ];
     let f = blocked_credit_moves(readings, SPARE);
-    assert_reason(&f, SPARE, CREDIT, REGAINS);
+    assert_reason(
+        &f,
+        SPARE,
+        Unserving::CreditCannotSpend,
+        Fallback::RegainsFirst,
+    );
 }
 
 /// (c) A working credit login, with no block, keeps the session-room rule:
@@ -311,7 +337,7 @@ fn a_blocked_api_key_moves_to_the_lowest_plan_login_without_session_room() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let readings = [plan(96.0), plan(97.0), plan_full_for(RESET_IN)];
     let f = key_moves(true, credit_in_use(), readings, WORK);
-    assert_reason(&f, WORK, KEY_BLOCKED, BELOW_FULL);
+    assert_reason(&f, WORK, Unserving::KeyBlocked, Fallback::BelowFull);
 }
 
 /// (f) The blocked API key, every plan login at 100% of its session and no
@@ -325,7 +351,7 @@ fn a_blocked_api_key_with_every_plan_login_full_moves_to_the_earliest_reset() {
         plan_full_for(RESET_IN),
     ];
     let f = key_moves(true, credit_in_use(), readings, CREDITS);
-    assert_reason(&f, CREDITS, KEY_BLOCKED, REGAINS);
+    assert_reason(&f, CREDITS, Unserving::KeyBlocked, Fallback::RegainsFirst);
 }
 
 /// A usable credit login whose session is at 96%, at or above `--session-at`.
@@ -347,7 +373,7 @@ fn a_blocked_api_key_passes_over_a_credit_login_at_the_line_for_a_plan_login() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let readings = [plan(96.0), plan(97.0), plan_full_for(RESET_IN)];
     let f = key_moves(false, credit_at_line(), readings, WORK);
-    assert_reason(&f, WORK, KEY_BLOCKED, BELOW_FULL);
+    assert_reason(&f, WORK, Unserving::KeyBlocked, Fallback::BelowFull);
 }
 
 /// (h) The same credit login with every plan login at 100%: the credit
@@ -361,29 +387,32 @@ fn a_blocked_api_key_takes_a_credit_login_at_the_line_when_every_plan_login_is_f
         plan_full_for(RESET_IN),
     ];
     let f = key_moves(false, credit_at_line(), readings, TIER1);
-    let line = the_swap_line(&f, TIER1);
-    assert!(!line.contains(NO_ROOM), "a credit target: {line}");
+    assert_no_reason(&f, TIER1);
 }
 
-/// `msg::serve_way` gives the suffix only for the target it was recorded
-/// for. When the freshness gate's re-read moves the swap to another login,
-/// that login was not chosen by the fallback, so its line has no suffix.
+/// `msg::serve_way` gives a suffix only for the target it was recorded for.
+/// When the freshness gate's re-read moves the swap to another login, that
+/// login was not chosen by the fallback, so its line has no suffix. The
+/// suffix differs with the live login's state and with the fallback; its
+/// wording is not pinned.
 #[test]
 fn the_serve_way_suffix_names_only_the_recorded_target() {
-    let way = ServeWay {
+    let way = |live, fallback| ServeWay {
         to: n(WORK),
-        live: Unserving::KeyBlocked,
-        fallback: Fallback::RegainsFirst,
+        live,
+        fallback,
     };
-    let want = format!("{NO_ROOM}{KEY_BLOCKED}; {REGAINS}");
-    assert_eq!(msg::serve_way(Some(&way), &n(WORK)), want);
-    assert_eq!(msg::serve_way(Some(&way), &n(SPARE)), "");
+    let key_regains = way(Unserving::KeyBlocked, Fallback::RegainsFirst);
+    let suffix = |w: &ServeWay| msg::serve_way(Some(w), &n(WORK));
+    assert!(!suffix(&key_regains).is_empty(), "the recorded target");
+    assert_eq!(msg::serve_way(Some(&key_regains), &n(SPARE)), "");
     assert_eq!(msg::serve_way(None, &n(WORK)), "");
-    let way = ServeWay {
-        to: n(SPARE),
-        live: Unserving::CreditCannotSpend,
-        fallback: Fallback::BelowFull,
-    };
-    let want = format!("{NO_ROOM}{CREDIT}; {BELOW_FULL}");
-    assert_eq!(msg::serve_way(Some(&way), &n(SPARE)), want);
+    let credit_regains = way(Unserving::CreditCannotSpend, Fallback::RegainsFirst);
+    let key_below = way(Unserving::KeyBlocked, Fallback::BelowFull);
+    assert_ne!(
+        suffix(&key_regains),
+        suffix(&credit_regains),
+        "the live state"
+    );
+    assert_ne!(suffix(&key_regains), suffix(&key_below), "the fallback");
 }
