@@ -8,6 +8,7 @@ use super::super::identify::Skip;
 use super::super::key_check::{self, KeyCheckFn};
 use super::super::ledger::RotateState;
 use super::super::log::Sink;
+use super::super::measure::probe_reading::credit_why::ProbeWhys;
 use super::super::observe::Snap;
 use super::super::revalidate;
 use super::super::settings::Settings;
@@ -127,6 +128,9 @@ pub struct Ctx {
     /// cache by default, the host's with [`Ctx::with_rereads`].
     pub(in crate::commands::profile::rotate) sign_in_claude:
         crate::commands::profile::sign_in_end::Claude,
+    /// Issue #3778: why each login's last probe failed, noted by the reads
+    /// and written to the rotate log for a credit login.
+    pub(in crate::commands::profile::rotate) probe_whys: ProbeWhys,
 }
 
 impl Ctx {
@@ -187,6 +191,7 @@ impl Ctx {
             call_check: None,
             model_check: None,
             sign_in_claude: crate::commands::profile::sign_in_end::Claude::CacheOnly,
+            probe_whys: ProbeWhys::default(),
         }
     }
 
