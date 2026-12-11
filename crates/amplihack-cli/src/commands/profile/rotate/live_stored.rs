@@ -11,10 +11,11 @@
 //! makes a request or writes.
 
 use super::super::super::cycle::Ctx;
-use super::super::super::decide::Probed;
+use super::super::super::decide::last_good::last_good;
+use super::super::super::decide::{Probed, Reading};
 use super::super::super::observe::Measurement;
 use super::read_at;
-use super::series::stale_at;
+use super::series::{Point, stale_at};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_passive;
 
@@ -45,4 +46,47 @@ pub(super) fn newer_direct(
     p.carried = false;
     p.observed_at = Some(at);
     Some(p)
+}
+
+/// Issue #3702: the live login `name`'s last known session point and week
+/// figure from the usage history, while the session window it was read in
+/// can still be open at `t` ([`Point::open_at`]).
+///
+/// The series ([`super::Series`]) lives in memory and starts empty, so a
+/// rotator restarted while its live login refuses reads (a saved 429 retry
+/// deadline survives the restart, issue #3728) would otherwise have no last
+/// known point: the swap-due rule could not apply and the cycle line would
+/// lose the reading. The usage history is written every cycle and survives
+/// the restart, so its newest point for the login stands in. It is dated by
+/// its own observation time when it has one, never later than the batch
+/// time, so it is never taken as newer than it is. The history keeps no
+/// session reset time, so the point carries none and the five-hour bound
+/// alone closes its window. A point whose week has reset, or a newest entry
+/// that is unusable, is not offered (`last_good`, L3, L4).
+///
+/// Only while the series holds nothing for `name`, neither a point nor an
+/// accepted reading. Once it does, it knows more than the history: a point
+/// whose known reset has passed is no floor, and the history, which keeps
+/// no reset time, must not bring it back. One read of the history; nothing
+/// is written.
+pub(in crate::commands::profile::rotate) fn restored(
+    ctx: &Ctx,
+    name: &ProfileName,
+    t: i64,
+) -> Option<(Point, f64)> {
+    let series = &ctx.live_series;
+    if series.last_for(name).is_some() || series.accepted(name).is_some() {
+        return None;
+    }
+    let lg = last_good(ctx.store.root(), std::slice::from_ref(name), t).remove(name)?;
+    let Reading::Measured { session, week } = lg.reading else {
+        return None;
+    };
+    let at = lg.observed_at.map_or(lg.at, |o| o.min(lg.at));
+    let point = Point {
+        at,
+        session,
+        resets: None,
+    };
+    (at <= t && point.open_at(t) && week.is_finite()).then_some((point, week))
 }

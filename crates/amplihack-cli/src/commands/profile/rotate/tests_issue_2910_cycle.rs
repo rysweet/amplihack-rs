@@ -700,6 +700,7 @@ fn cycle_displays_dated_history_through_each_logins_age_limit() {
     use crate::commands::profile::auto_switch::kit::State;
     use crate::commands::profile::rotate::decide::last_good::LAST_GOOD_MAX_AGE_SECS;
     use crate::commands::profile::rotate::fresh::MAX_READING_AGE_SECS;
+    use crate::commands::profile::rotate::fresh::live::SESSION_WINDOW_SECS;
     use crate::commands::profile::rotate::{log, observe};
 
     let f = fleet(&["example"], &[]);
@@ -740,10 +741,15 @@ fn cycle_displays_dated_history_through_each_logins_age_limit() {
     )
     .unwrap();
 
+    // Issue #3702: with nothing held in memory (a restarted rotator), the
+    // live login's history reading shows while its session window can be
+    // open (`live::restored`), past `MAX_READING_AGE_SECS` and up to five
+    // hours; a candidate's shows up to `LAST_GOOD_MAX_AGE_SECS`.
     for (age, live_visible, candidate_visible) in [
         (MAX_READING_AGE_SECS, true, true),
-        (MAX_READING_AGE_SECS + 1, false, true),
-        (1800, false, true),
+        (MAX_READING_AGE_SECS + 1, true, true),
+        (1800, true, true),
+        (SESSION_WINDOW_SECS - 1, true, true),
         (LAST_GOOD_MAX_AGE_SECS, false, true),
         (LAST_GOOD_MAX_AGE_SECS + 1, false, false),
     ] {

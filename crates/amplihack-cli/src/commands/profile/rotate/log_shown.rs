@@ -176,6 +176,18 @@ pub(in crate::commands::profile::rotate) fn cycle_shown(
                 })
         });
         let stored = live_name(&snap.live).and_then(&mut cached_figures);
+        // Issue #3702: after a restart nothing is held in memory, so the
+        // live login's newest usage-history point shows while its session
+        // window can be open, as the decision takes it (`live::restored`).
+        let restored = live_name(&snap.live)
+            .and_then(|name| super::super::fresh::live::restored(ctx, name, now))
+            .map(|(point, week)| {
+                let figures = Shown::from_reading(Reading::Measured {
+                    session: point.session,
+                    week,
+                });
+                (point.at, figures)
+            });
         let cached = m
             .probed
             .as_ref()
@@ -185,8 +197,10 @@ pub(in crate::commands::profile::rotate) fn cycle_shown(
         // Issue #3702: the reading the live step accepted shows, with its
         // age, until a newer one replaces it or its window has closed
         // (`Series::held`), however long the live login stays unreadable.
+        // A restarted rotator shows the restored point under the same bound.
         let previous = (stored.into_iter().chain(cached).filter(recent))
             .chain(held)
+            .chain(restored)
             .max_by_key(|(at, _)| *at);
         annotate_failure(&mut live, label.as_str(), previous, now, i64::MAX);
     }

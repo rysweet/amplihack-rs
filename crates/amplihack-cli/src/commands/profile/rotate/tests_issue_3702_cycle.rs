@@ -338,3 +338,93 @@ fn the_live_re_read_still_reads_when_the_stored_reading_is_not_direct() {
     assert_ne!(got, CycleOutcome::Swapped, "{log}");
     assert_eq!(ino_at(&e.live()), Some(e.l), "work stays live: {log}");
 }
+
+lane!(restart);
+
+fn restart_measure(c: &Ctx, s: &Snap) -> Result<Measurement, ProfileError> {
+    with_429(restart::measure(c, s))
+}
+
+/// A rotator restarted while its live login answers 429. The first rotator
+/// read 94%, and the usage history kept that reading. The restarted one
+/// starts with an empty series, half an hour later (well past the 300 s a
+/// stored figure shows for), and its first live read answers 429. The
+/// history's point stands in as the last known point, so the swap is due at
+/// once and goes to `spare` after the target gate reads it again.
+#[test]
+fn after_a_restart_the_stored_reading_makes_the_swap_due() {
+    let e = env();
+    take_key_from_home(&e);
+    restart::CLOCK.store(now(), Ordering::SeqCst);
+    *restart::OTHERS.lock().unwrap() = spare_at(70.0);
+    let mut before = ctx(&e, restart::clock, restart_measure, restart::confirm);
+    let first = step(
+        &mut before,
+        &restart::CLOCK,
+        &restart::LIVE,
+        Live::Direct(94.0, 51.0),
+    );
+    assert_eq!(first, CycleOutcome::Stayed, "{}", log_of(&e));
+    drop(before);
+    restart::CLOCK.fetch_add(1800, Ordering::SeqCst);
+    let mut c = ctx(&e, restart::clock, restart_measure, restart::confirm);
+    let work = name("work");
+    let t = restart::clock();
+    assert!(c.live_series.last_known(&work, t).is_none());
+    assert!(c.live_series.held(&work, t).is_none());
+    restart::TARGET_CALLS.lock().unwrap().clear();
+    let got = step(&mut c, &restart::CLOCK, &restart::LIVE, Live::Failed);
+    let log = log_of(&e);
+    assert_eq!(got, CycleOutcome::Swapped, "{log}");
+    assert_eq!(ino_at(&e.live()), Some(e.t), "spare is live: {log}");
+    let confirmed = restart::TARGET_CALLS.lock().unwrap().clone();
+    assert!(confirmed.iter().any(|n| n == "spare"), "{confirmed:?}");
+}
+
+/// After a restart nothing is held in memory. The live login's last reading
+/// in the usage history, 94% read half an hour ago, shows on the cycle line
+/// with its age while its session window can be open, and not after.
+#[test]
+fn after_a_restart_the_live_logins_stored_reading_shows_with_its_age() {
+    let f = fleet(&["example"], &[]);
+    let fresh = clock();
+    let age = 1800;
+    f.history("work", age, 94, 51);
+    let ctx = super::super::tests_revalidate_cause::ctx_with(
+        &f.e,
+        super::super::decide::target_seen::tests_issue_2910_fixture::stub,
+    );
+    let state = State::new(ctx.store.root()).unwrap();
+    let snap = observe::snapshot(&ctx, &state).unwrap();
+    let work = name("work");
+    assert!(ctx.live_series.held(&work, fresh).is_none());
+    let other = name("example");
+    let mut extra = Extra::for_cycle(
+        ctx.store.root(),
+        vec![(other.clone(), ProbeLabel::Http429)],
+        Vec::new(),
+        &[],
+        snap.measured_live(),
+        fresh,
+    );
+    extra.live_label = Some(ProbeLabel::Http429);
+    let m = observe::decide_with(
+        &ctx,
+        &snap,
+        unread(),
+        vec![(other, unread())],
+        fresh,
+        &extra,
+    )
+    .unwrap();
+    let (live, _) = super::super::log::cycle_shown(&ctx, &snap, &m, fresh);
+    assert_eq!(live.label, Some(ProbeLabel::Http429.as_str()));
+    assert_eq!(live.cached, Some(age as u64));
+    assert_eq!(live.session, Some(94.0));
+    assert_eq!(live.week, Some(51.0));
+    let closed = fresh - age + super::super::fresh::live::SESSION_WINDOW_SECS;
+    let (live, _) = super::super::log::cycle_shown(&ctx, &snap, &m, closed);
+    assert_eq!(live.label, Some(ProbeLabel::Http429.as_str()));
+    assert_eq!(live.cached, None, "the window has closed");
+    assert_eq!(live.session, None);
+}

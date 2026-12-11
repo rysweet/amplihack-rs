@@ -33,7 +33,8 @@
 //!   target that beats the substituted figure is taken without damping,
 //!   and otherwise the failed-probe rules apply (`outlook::on_failed`).
 //!   The last known point counts only while its session window can still
-//!   be open ([`Series::last_known`]).
+//!   be open ([`Series::last_known`]); after a restart, from the usage
+//!   history under the same bound (`stored::restored`).
 //!
 //! Issue #2889: a cycle decides on the freshest reading it holds for the
 //! live login, ranked by how the reading was obtained and not by the
@@ -115,6 +116,7 @@ mod outlook;
 #[path = "live_stored.rs"]
 mod stored;
 pub use outlook::{Basis, Outlook, near, projected, with_outlook};
+pub(in crate::commands::profile::rotate) use stored::restored;
 // Used inside `with_outlook`; the tests check it on its own.
 #[cfg(test)]
 pub use outlook::map_reason;
@@ -271,23 +273,21 @@ pub(in crate::commands::profile::rotate) fn step(
                 .map(|p| (p, week, Basis::Projected))
         }
         Reading::Exhausted { .. } => None,
-        // A failed probe, or a reading still stale after the step: never
-        // decided on less than the last known session use while its window
-        // can still be open. For a failed probe the outlook makes a swap due
-        // now when a target beats it (`outlook::on_failed`, issue #3702).
+        // A failed or still-stale reading: never decided on less than the
+        // last known session use while its window can be open; after a
+        // restart, the history's (`stored::restored`, issue #3702).
         other => {
             let stale = match other {
                 Reading::Measured { session, .. } => session,
                 _ => at,
             };
-            // Issue #2889: with a substitution the week is the held
-            // reading's own, not the last measured one.
+            // Issue #2889: a substitution takes the held reading's week.
             let week = held.map_or_else(|| ctx.live_series.week(), |h| Some(h.week));
             let rate = ctx.live_series.rate(span);
-            ctx.live_series
-                .last_known(&name, t)
-                .filter(|last| near(last.session, rate, s))
+            let last = (ctx.live_series.last_known(&name, t))
                 .zip(week.filter(|w| w.is_finite()))
+                .or_else(|| stored::restored(ctx, &name, t));
+            last.filter(|(last, _)| near(last.session, rate, s))
                 .map(|(last, w)| (at.max(last.session).max(stale), w, Basis::Substituted))
         }
     };

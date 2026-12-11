@@ -158,6 +158,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
     // before the target gate, so the candidate figures on it stay as
     // measured. The `fresh_lines` of both steps are emitted below, so the
     // stale-reading and re-read lines still follow this one.
+    // Issue #3702: computed once; the swap line takes its live part from here.
     let (live_shown, others_shown) = cycle_shown(ctx, &first, &m, (ctx.now)());
     let (name, platform) = (live_name(&first.live), first.shown_platform());
     out.emit(
@@ -222,7 +223,6 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
         }
     };
     let (_, others_shown) = shown(&m, first.live_excluded, (ctx.now)());
-    let (live_shown, _) = cycle_shown(ctx, &first, &m, (ctx.now)()); // #3702: unknown, last, age.
     let unread = overflow_record::unmeasured(&first, &m.seen, &m.unknown_plan); // Issue #3728.
     let Measurement {
         live,
