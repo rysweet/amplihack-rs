@@ -1863,7 +1863,10 @@ change (#3771).
 For anything else the hook types nothing and takes the exit `2` wake with
 outcome `screen-unrecognised`: `detail=screen-unknown` when the screen was
 read and matched none of the phrases, `detail=screen-unreadable` when
-`tmux` printed nothing or could not be run. The wake message names the
+`tmux` printed nothing or could not be run, and
+`detail=account-change-menu` when the screen shows Claude Code's
+account-change menu (`Exit Claude Code` or `Exit and stop tasks`), whose
+first option Enter would choose (#3771). The wake message names the
 refusal. This is what keeps the keys off a permission prompt, a billing
 prompt or a shell that has taken the pane's place, where Ctrl+U would clear
 a draft and Enter would answer a question nobody asked.

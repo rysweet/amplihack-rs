@@ -717,7 +717,12 @@ fn run_with_affinity<D: Deps + ?Sized>(
             PaneCheck::Unverified(reason) => return Ok(Some(reason)),
         };
         Ok(match (deps.prompt_screen(&pane), at_resume) {
-            (PromptScreen::Stopped, _) | (PromptScreen::Limit, false) => None,
+            // The account-change menu (#3771) is no move-on either: the
+            // session waits there, and the screen check before the keys
+            // refuses it, so nothing is typed into it.
+            (PromptScreen::Stopped | PromptScreen::ExitMenu, _) | (PromptScreen::Limit, false) => {
+                None
+            }
             (PromptScreen::Unreadable, _) => Some(keys::SCREEN_UNREADABLE),
             (PromptScreen::Other, false) => Some(LIMIT_SCREEN_GONE),
             (PromptScreen::Limit | PromptScreen::Other, true) => Some(STOP_LINE_ABSENT),

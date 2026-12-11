@@ -471,7 +471,8 @@ tmux, or its terminal matches no single pane), `pane-unverified` (a pane
 was named or found but not proved to be the session's terminal; `detail=`
 names the check)
 or `screen-unrecognised` (the pane is the terminal, but its screen matched
-no phrase, `detail=screen-unknown`, or could not be read,
+no phrase, `detail=screen-unknown`, showed the account-change menu,
+`detail=account-change-menu`, or could not be read,
 `detail=screen-unreadable`). The wake cleared the menu in a Claude Code
 2.1.307 check, but standing sessions have stayed on the usage-limit menu
 after a wake and a swap, so these three outcomes can leave a session

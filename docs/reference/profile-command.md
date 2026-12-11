@@ -14067,6 +14067,7 @@ exit `2`, with a `detail` from this closed list:
 | `detail` | Cause |
 |----------|-------|
 | `screen-unknown` | The screen was read and holds none of the phrases. |
+| `account-change-menu` | The screen holds `Exit Claude Code` or `Exit and stop tasks`, from Claude Code's account-change menu after a login change ([#3771](https://github.com/rysweet/amplihack-rs/issues/3771)). Enter there would choose to exit, so no key is sent, whatever else the screen shows. |
 | `screen-unreadable` | `tmux` could not be run, exited non-zero, or printed nothing but whitespace. |
 
 Nothing read from the pane is kept, returned or logged: the capture is
@@ -14311,7 +14312,7 @@ after `cycle` appear only when they apply:
 | `keys_sent` | How many of the four keys were sent (0–4). |
 | `resumes` | How many key resumes the session's record already held in the last 24 hours when the record was read, in step 5. It does not count the resume this line is about, so the first resume of a session logs `resumes=0`. A record that could not be parsed reads as `0`. Evidence for an operator; nothing branches on it. |
 | `error` | Always last, on every line. The payload's `error` value reduced to lowercase ASCII, with every character outside `a-z` and `_` written as `_`, at most 32 characters. An absent or non-string value gives `error=`. The value always matches `^[a-z_]*$`; `error_details` and message text are never read into the line. |
-| `detail` | Why there was no keys path, or why a watch or key failed: `session-gone` (the session exited, or was suspended while keys were sent), or the name of the I/O error kind, such as `NotFound` or `PermissionDenied`. For `not-resumed`, the one fixed word `no-tmux-pane` (no pane was named or found). For `pane-unverified`, one of `bad-pane-id`, `no-tty-ancestor`, `walk-limit`, `unreadable-proc`, `tty-mismatch` or `not-foreground`. For `screen-unrecognised`, `screen-unreadable` or `screen-unknown`. The value is always one of these fixed words, never text taken from the pane, `tmux`, `/proc` or the environment. |
+| `detail` | Why there was no keys path, or why a watch or key failed: `session-gone` (the session exited, or was suspended while keys were sent), or the name of the I/O error kind, such as `NotFound` or `PermissionDenied`. For `not-resumed`, the one fixed word `no-tmux-pane` (no pane was named or found). For `pane-unverified`, one of `bad-pane-id`, `no-tty-ancestor`, `walk-limit`, `unreadable-proc`, `tty-mismatch` or `not-foreground`. For `screen-unrecognised`, `screen-unreadable`, `screen-unknown` or `account-change-menu`. The value is always one of these fixed words, never text taken from the pane, `tmux`, `/proc` or the environment. |
 
 Every field holds only `A-Z`, `a-z`, `0-9`, `.`, `_`, `:` and `-`; any other
 character is written as `-`. The log never holds message text, error text,

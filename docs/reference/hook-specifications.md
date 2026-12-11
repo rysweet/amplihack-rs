@@ -1235,7 +1235,8 @@ the resume, and a wake records nothing:
   value, never a pane id or socket path), `pane-unverified` when a pane was
   named or found but not proved to be this session's own terminal, and
   `screen-unrecognised` when the pane was proved
-  but its screen matched no phrase (`detail=screen-unknown`) or could not
+  but its screen matched no phrase (`detail=screen-unknown`), showed the
+  account-change menu (`detail=account-change-menu`, #3771) or could not
   be read (`detail=screen-unreadable`). `screen-unrecognised` writes one
   further fixed line before the continue message, so the refusal reaches
   the model and not only the log. Otherwise the three differ only in the log

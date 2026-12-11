@@ -759,15 +759,24 @@ pub const SCREEN_MARKERS: [&str; 7] = [
 /// shows it, the session has not moved on, whatever wrote a prompt marker.
 pub const STOPPED_MARKER: &str = "send a prompt to continue";
 
+/// The phrases of Claude Code's account-change menu, matched as lowercase
+/// substrings (#3771). After a login change some panes show a menu whose
+/// first option is `Exit Claude Code`, and Enter there opens `Exit and stop
+/// tasks`. Escape, `continue` and Enter must never answer it, so a screen
+/// holding either phrase gets no keys, whatever else it shows.
+pub const EXIT_MENU_MARKERS: [&str; 2] = ["exit claude code", "exit and stop tasks"];
+
 /// tmux could not be asked what the pane shows, or it printed nothing.
 pub const SCREEN_UNREADABLE: &str = "screen-unreadable";
 /// The pane was read and shows none of [`SCREEN_MARKERS`].
 pub const SCREEN_UNKNOWN: &str = "screen-unknown";
+/// The pane was read and shows one of [`EXIT_MENU_MARKERS`] (#3771).
+pub const SCREEN_EXIT_MENU: &str = "account-change-menu";
 
 /// Every reason a screen can be refused. The log's `detail` for
 /// `screen-unrecognised` is always one of these, so no captured text can
 /// reach the file.
-pub const UNRECOGNISED_REASONS: [&str; 2] = [SCREEN_UNREADABLE, SCREEN_UNKNOWN];
+pub const UNRECOGNISED_REASONS: [&str; 3] = [SCREEN_UNREADABLE, SCREEN_UNKNOWN, SCREEN_EXIT_MENU];
 
 /// The verdict on what the proved pane is showing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -801,7 +810,9 @@ pub fn recognise(capture: &[u8]) -> ScreenCheck {
         return ScreenCheck::Unrecognised(SCREEN_UNREADABLE);
     }
     let text = String::from_utf8_lossy(head).to_ascii_lowercase();
-    if SCREEN_MARKERS.iter().any(|m| text.contains(m)) {
+    if EXIT_MENU_MARKERS.iter().any(|m| text.contains(m)) {
+        ScreenCheck::Unrecognised(SCREEN_EXIT_MENU)
+    } else if SCREEN_MARKERS.iter().any(|m| text.contains(m)) {
         ScreenCheck::Held
     } else {
         ScreenCheck::Unrecognised(SCREEN_UNKNOWN)
@@ -818,6 +829,9 @@ pub enum PromptScreen {
     /// The screen holds another of [`SCREEN_MARKERS`], but not the stop
     /// line: the session is still at a usage-limit screen.
     Limit,
+    /// The screen holds one of [`EXIT_MENU_MARKERS`]: the session is held
+    /// on the account-change menu and has not moved on.
+    ExitMenu,
     /// The screen was read and holds none of [`SCREEN_MARKERS`].
     Other,
     /// tmux could not be asked what the pane shows, or it printed nothing.
@@ -834,7 +848,9 @@ pub fn prompt_screen(capture: &[u8]) -> PromptScreen {
         return PromptScreen::Unreadable;
     }
     let text = String::from_utf8_lossy(head).to_ascii_lowercase();
-    if text.contains(STOPPED_MARKER) {
+    if EXIT_MENU_MARKERS.iter().any(|m| text.contains(m)) {
+        PromptScreen::ExitMenu
+    } else if text.contains(STOPPED_MARKER) {
         PromptScreen::Stopped
     } else if SCREEN_MARKERS.iter().any(|m| text.contains(m)) {
         PromptScreen::Limit

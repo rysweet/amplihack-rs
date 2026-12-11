@@ -12,6 +12,10 @@
   before the stop line is drawn. The re-check before a resume keeps going
   only while `send a prompt to continue` itself shows.
 - `send a prompt to continue` is a screen the resume keys answer.
+- The resume keys are never sent to Claude Code's account-change menu,
+  whose first option is `Exit Claude Code`. The screen check refuses it
+  with `screen-unrecognised` and `detail=account-change-menu`, and a prompt
+  marker does not end the wait while that menu shows.
 
 #### Changed
 

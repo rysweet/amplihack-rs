@@ -199,6 +199,16 @@ const STOPPED_LINE_ONLY: &str = "\
 send a prompt to continue
 ";
 
+/// Claude Code's account-change menu after a login change (#3771), with
+/// the usage-limit text still above it. Enter on its first option opens
+/// `Exit and stop tasks`, so the keys must never answer it.
+const ACCOUNT_CHANGE_MENU: &str = "\
+Usage limit reached · limit resets 3:00pm
+Your login changed.
+
+> 1. Exit Claude Code
+";
+
 /// Scenarios take turns: a stand-in is written, made executable and run by
 /// a child within one scenario, and no other scenario of this binary may
 /// fork while it is open for writing (`ETXTBSY`).
@@ -259,6 +269,9 @@ enum Scenario {
     /// in view at the prompt event and by the swap, but the stop line never
     /// shows.
     PersonPromptedAtLimit,
+    /// #3771: a prompt marker is written during the wait while the pane
+    /// shows the account-change menu, then a swap with room.
+    AccountChangeMenu,
 }
 
 impl Scenario {
@@ -284,6 +297,7 @@ impl Scenario {
             Self::StoppedLineOnly => "stopped-line-only",
             Self::StopLineDrawnLate => "stop-line-drawn-late",
             Self::PersonPromptedAtLimit => "person-prompted-at-limit",
+            Self::AccountChangeMenu => "account-change-menu",
         }
     }
 
@@ -311,6 +325,7 @@ impl Scenario {
             }
             (Self::AutoContinueStopped, _) => Some(STOPPED_SCREEN),
             (Self::StoppedLineOnly, _) => Some(STOPPED_LINE_ONLY),
+            (Self::AccountChangeMenu, _) => Some(ACCOUNT_CHANGE_MENU),
             (Self::BlankScreen, _) => None,
             _ => Some(MENU_SCREEN),
         }
@@ -337,6 +352,7 @@ impl Scenario {
     fn screen_detail(self) -> &'static str {
         match self {
             Self::BlankScreen => "screen-unreadable",
+            Self::AccountChangeMenu => "account-change-menu",
             _ => "screen-unknown",
         }
     }
@@ -384,6 +400,7 @@ impl Scenario {
             Self::PersonPromptedAtLimit => {
                 "a_person_prompt_under_limit_text_is_moved_on_at_the_re_check"
             }
+            Self::AccountChangeMenu => "the_account_change_menu_keeps_the_wait_and_gets_no_keys",
         }
     }
 
@@ -434,6 +451,7 @@ impl Scenario {
                 | Self::PersonPrompted
                 | Self::StopLineDrawnLate
                 | Self::PersonPromptedAtLimit
+                | Self::AccountChangeMenu
         )
     }
 
@@ -1577,5 +1595,43 @@ fn a_person_prompt_under_limit_text_is_moved_on_at_the_re_check() {
     assert_eq!(r.exit, 0);
     let line = r.line("moved-on");
     assert!(line.contains("detail=stop-line-absent"), "{line}");
+    assert_nothing_recorded(&ran);
+}
+
+/// The account-change menu a login change can leave (#3771). The marker
+/// written at the change does not end the wait while the menu shows; at the
+/// swap the screen check refuses the menu, so no key is typed and the log
+/// names it with `detail=account-change-menu`.
+#[test]
+fn the_account_change_menu_keeps_the_wait_and_gets_no_keys() {
+    let Some(ran) = run(Scenario::AccountChangeMenu) else {
+        return;
+    };
+    let r = ran.only();
+    assert_eq!(
+        r.record,
+        [
+            display(PANE),
+            capture(PANE),
+            display(PANE),
+            capture(PANE),
+            display(PANE),
+            capture(PANE)
+        ],
+        "one proof and one read at the prompt event, at the re-check and at \
+         the screen check, and no key"
+    );
+    assert!(
+        !r.log.iter().any(|l| l.contains("outcome=moved-on")),
+        "{:?}",
+        r.log
+    );
+    assert_reads_then_types_nothing(r, PANE, Scenario::AccountChangeMenu.screen_detail());
+    for l in &r.log {
+        assert!(
+            !l.contains("Exit Claude Code"),
+            "no screen text is logged: {l}"
+        );
+    }
     assert_nothing_recorded(&ran);
 }
