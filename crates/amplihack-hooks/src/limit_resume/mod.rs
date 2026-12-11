@@ -115,7 +115,9 @@ pub const LIMIT_SCREEN_GONE: &str = "limit-screen-gone";
 
 /// The `detail` logged with `moved-on` at the re-check before a resume when
 /// the proved pane was read and shows neither [`keys::STOPPED_MARKER`] nor
-/// [`keys::MENU_MARKER`] (#3771).
+/// [`keys::MENU_MARKER`] below the last conversation turn on screen
+/// (#3771). A stop line still in view above a person's turn is not the
+/// line holding the pane, so it ends the wait with this detail too.
 pub const STOP_LINE_ABSENT: &str = "stop-line-absent";
 
 /// Every `detail` a `moved-on` line can carry (#3771): the two screen
@@ -702,10 +704,14 @@ fn run_with_affinity<D: Deps + ?Sized>(
     // event and keeps going while the stop line or the spend-limit menu
     // shows. Nothing orders the swap after the stop line either: a hand
     // `profile switch` writes its record just after the credentials move,
-    // so the swap can arrive while the pane still shows only the menu. A
-    // person's turn replaces the menu, so the menu is no move-on. Bare
-    // usage-limit text is, at the re-check, because it can stay in view
-    // above a turn a person started.
+    // so the swap can arrive while the pane still shows only the menu. Bare
+    // usage-limit text is a move-on at the re-check, because it can stay in
+    // view above a turn a person started. Nothing shows that Claude Code
+    // clears the stop line or the menu when a person sends a prompt, so
+    // each holds only with no conversation turn below it on screen
+    // (`keys::prompt_screen`): a stop line above `> continue` and a running
+    // turn reads as limit text, and the re-check ends the wait rather than
+    // send Escape into that turn.
     // Each check reads the screen once. `Some(detail)` is a move-on and
     // names which branch decided it (`MOVED_ON_REASONS`).
     let moved_on = |deps: &mut D, at_resume: bool| -> io::Result<Option<&'static str>> {

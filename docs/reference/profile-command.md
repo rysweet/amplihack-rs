@@ -13700,9 +13700,11 @@ once with `capture-pane -p` at each check, with no retry or poll:
   with `detail=limit-screen-gone`.
 - At the re-check in step 9, which comes on a later swap event, only
   `send a prompt to continue` or the spend-limit menu's `What do you want to
-  do?` keeps the wait. Bare usage-limit text does not, since it can stay in
-  view above a turn a person started; a person's turn replaces the menu.
-  Otherwise `detail=stop-line-absent`.
+  do?` keeps the wait, and only with no conversation turn below it on
+  screen. Bare usage-limit text does not, since it can stay in view above a
+  turn a person started, and neither does a stop line or menu above a turn
+  (see [Resume screen](#resume-screen)). Otherwise
+  `detail=stop-line-absent`.
 - A pane that cannot be proved or read counts as moved on, with the refusal
   reason, `no-tmux-pane` or `screen-unreadable` as the `detail`.
 
@@ -14073,7 +14075,19 @@ the next four are the window names Claude Code prints when a usage limit
 stops a turn; the last is the line a session is left on when its automatic
 continue stops after a login change
 ([#3771](https://github.com/rysweet/amplihack-rs/issues/3771)). A screen
-holding any of them gets the keys.
+holding any of them gets the keys, unless every one of them is above a
+conversation turn.
+
+The phrases are matched line by line, and a phrase holds the pane only when
+no conversation turn comes after it on screen. A turn line is a submitted
+prompt (a line starting `>` or `❯` with text after it), a reply line
+(starting `●` or `⏺`) or a running turn (`esc to interrupt`). A numbered
+menu option under a cursor (`> 1. …`), the input line under a rule and a
+boxed input line (`│ > …`) are not turns. Claude Code's automatic continue
+draws its own `> continue` before the stop line, so the stop line below it
+holds. When a person sends a prompt to a pane at the stop line, nothing
+shows whether Claude Code clears that line, so a stop line still in view
+above their turn does not hold, and Escape is never sent into that turn.
 
 Anything else gets no keys at all. The outcome is `screen-unrecognised`,
 exit `2`, with a `detail` from this closed list:
@@ -14081,7 +14095,8 @@ exit `2`, with a `detail` from this closed list:
 | `detail` | Cause |
 |----------|-------|
 | `screen-unknown` | The screen was read and holds none of the phrases. |
-| `account-change-menu` | The screen holds `Exit Claude Code` or `Exit and stop tasks`, from Claude Code's account-change menu after a login change ([#3771](https://github.com/rysweet/amplihack-rs/issues/3771)). Enter there would choose to exit, so no key is sent, whatever else the screen shows. |
+| `account-change-menu` | A line of the screen is `Exit Claude Code` or `Exit and stop tasks` on its own, as an option (`> 1. Exit Claude Code`) or a title (`Exit and stop tasks?`), from Claude Code's account-change menu after a login change ([#3771](https://github.com/rysweet/amplihack-rs/issues/3771)), with no conversation turn after it. Enter there would choose to exit, so no key is sent, whatever else the screen shows. The same words inside a sentence do not count. |
+| `turn-in-view` | The screen holds the phrases only above a conversation turn: a person has taken the session on, and Escape would interrupt their turn. |
 | `screen-unreadable` | `tmux` could not be run, exited non-zero, or printed nothing but whitespace. |
 
 Nothing read from the pane is kept, returned or logged: the capture is
@@ -14326,7 +14341,7 @@ after `cycle` appear only when they apply:
 | `keys_sent` | How many of the four keys were sent (0–4). |
 | `resumes` | How many key resumes the session's record already held in the last 24 hours when the record was read, in step 5. It does not count the resume this line is about, so the first resume of a session logs `resumes=0`. A record that could not be parsed reads as `0`. Evidence for an operator; nothing branches on it. |
 | `error` | Always last, on every line. The payload's `error` value reduced to lowercase ASCII, with every character outside `a-z` and `_` written as `_`, at most 32 characters. An absent or non-string value gives `error=`. The value always matches `^[a-z_]*$`; `error_details` and message text are never read into the line. |
-| `detail` | Why there was no keys path, or why a watch or key failed: `session-gone` (the session exited, or was suspended while keys were sent), or the name of the I/O error kind, such as `NotFound` or `PermissionDenied`. For `not-resumed`, the one fixed word `no-tmux-pane` (no pane was named or found). For `pane-unverified`, one of `bad-pane-id`, `no-tty-ancestor`, `walk-limit`, `unreadable-proc`, `tty-mismatch` or `not-foreground`. For `screen-unrecognised`, `screen-unreadable`, `screen-unknown` or `account-change-menu`. The value is always one of these fixed words, never text taken from the pane, `tmux`, `/proc` or the environment. |
+| `detail` | Why there was no keys path, or why a watch or key failed: `session-gone` (the session exited, or was suspended while keys were sent), or the name of the I/O error kind, such as `NotFound` or `PermissionDenied`. For `not-resumed`, the one fixed word `no-tmux-pane` (no pane was named or found). For `pane-unverified`, one of `bad-pane-id`, `no-tty-ancestor`, `walk-limit`, `unreadable-proc`, `tty-mismatch` or `not-foreground`. For `screen-unrecognised`, `screen-unreadable`, `screen-unknown`, `account-change-menu` or `turn-in-view`. The value is always one of these fixed words, never text taken from the pane, `tmux`, `/proc` or the environment. |
 
 Every field holds only `A-Z`, `a-z`, `0-9`, `.`, `_`, `:` and `-`; any other
 character is written as `-`. The log never holds message text, error text,

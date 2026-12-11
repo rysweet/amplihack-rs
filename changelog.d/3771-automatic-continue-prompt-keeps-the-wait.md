@@ -17,7 +17,15 @@
 - The resume keys are never sent to Claude Code's account-change menu,
   whose first option is `Exit Claude Code`. The screen check refuses it
   with `screen-unrecognised` and `detail=account-change-menu`, and a prompt
-  marker does not end the wait while that menu shows.
+  marker does not end the wait while that menu shows. The menu is found
+  from a line that is `Exit Claude Code` or `Exit and stop tasks` on its
+  own, so the words inside conversation output do not count.
+- The stop line, the spend-limit menu and the account-change menu hold a
+  pane only when no conversation turn (`> prompt`, a `●` reply line or
+  `esc to interrupt`) follows them on screen. A stop line left in view above
+  a person's turn no longer keeps the wait, and the screen check refuses
+  such a screen with `detail=turn-in-view`, so Escape is never sent into a
+  running turn.
 
 #### Changed
 

@@ -194,6 +194,28 @@ Usage limit reached · limit resets 3:00pm
 ● Reading the build log
 ";
 
+/// A person's turn under the stop line, which is still in view (the review
+/// of PR #3772): they sent `continue` to a pane showing the stop line and
+/// the turn is running. Escape would interrupt it.
+const STOP_LINE_ABOVE_A_TURN: &str = "\
+Usage limit reached · limit resets 3:00pm
+Automatic continue stopped · your login changed or ended · send a prompt to continue
+
+> continue
+
+● Reading the build log
+✻ Working… (esc to interrupt)
+";
+
+/// Conversation output that names the account-change menu's options in a
+/// sentence, under a person's turn (the review of PR #3772). It is not that
+/// menu, and no limit phrase is in view.
+const EXIT_PHRASE_IN_CONVERSATION: &str = "\
+> continue
+
+● The keys must never choose Exit Claude Code, nor Exit and stop tasks.
+";
+
 /// The stop line alone, with no `usage limit` in view (#3771).
 const STOPPED_LINE_ONLY: &str = "\
 send a prompt to continue
@@ -276,6 +298,13 @@ enum Scenario {
     /// the swap record, and the pane still shows only the spend-limit menu
     /// at the prompt event and at the swap.
     MarkerBeforeSwapAtMenu,
+    /// The review of PR #3772: a person sends `continue` to a pane at the
+    /// stop line, which stays in view above their running turn at the
+    /// prompt event and at the swap.
+    StopLineAboveATurn,
+    /// The review of PR #3772: a person's turn whose output names the
+    /// account-change menu's options in a sentence.
+    ExitPhraseInConversation,
 }
 
 impl Scenario {
@@ -303,6 +332,8 @@ impl Scenario {
             Self::PersonPromptedAtLimit => "person-prompted-at-limit",
             Self::AccountChangeMenu => "account-change-menu",
             Self::MarkerBeforeSwapAtMenu => "marker-before-swap-at-menu",
+            Self::StopLineAboveATurn => "stop-line-above-a-turn",
+            Self::ExitPhraseInConversation => "exit-phrase-in-conversation",
         }
     }
 
@@ -331,6 +362,8 @@ impl Scenario {
             (Self::AutoContinueStopped, _) => Some(STOPPED_SCREEN),
             (Self::StoppedLineOnly, _) => Some(STOPPED_LINE_ONLY),
             (Self::AccountChangeMenu, _) => Some(ACCOUNT_CHANGE_MENU),
+            (Self::StopLineAboveATurn, _) => Some(STOP_LINE_ABOVE_A_TURN),
+            (Self::ExitPhraseInConversation, _) => Some(EXIT_PHRASE_IN_CONVERSATION),
             (Self::BlankScreen, _) => None,
             _ => Some(MENU_SCREEN),
         }
@@ -409,6 +442,12 @@ impl Scenario {
             Self::MarkerBeforeSwapAtMenu => {
                 "a_marker_before_the_swap_with_the_pane_at_the_menu_is_resumed"
             }
+            Self::StopLineAboveATurn => {
+                "a_person_turn_under_the_stop_line_gets_no_keys_and_is_moved_on"
+            }
+            Self::ExitPhraseInConversation => {
+                "the_menu_phrases_in_conversation_text_do_not_hold_the_wait"
+            }
         }
     }
 
@@ -461,6 +500,8 @@ impl Scenario {
                 | Self::PersonPromptedAtLimit
                 | Self::AccountChangeMenu
                 | Self::MarkerBeforeSwapAtMenu
+                | Self::StopLineAboveATurn
+                | Self::ExitPhraseInConversation
         )
     }
 
@@ -1670,4 +1711,59 @@ fn a_marker_before_the_swap_with_the_pane_at_the_menu_is_resumed() {
         r.log
     );
     assert_eq!((ran.events, ran.session_lines), (1, 1), "{}", ran.log);
+}
+
+/// The review of PR #3772: a person sends `continue` to a pane at the stop
+/// line, and the line stays in view above their running turn. The stop line
+/// holds only with no turn below it, so the prompt event reads limit text
+/// and keeps the wait (as it does before an automatic continue's stop line
+/// is drawn), and the re-check at the swap ends it as `moved-on`. No key is
+/// typed into the running turn.
+#[test]
+fn a_person_turn_under_the_stop_line_gets_no_keys_and_is_moved_on() {
+    let Some(ran) = run(Scenario::StopLineAboveATurn) else {
+        return;
+    };
+    let r = ran.only();
+    assert_eq!(
+        r.record,
+        [display(PANE), capture(PANE), display(PANE), capture(PANE)],
+        "one proof and one read at each check, and no key"
+    );
+    assert_eq!(r.attempts, 0);
+    assert_eq!(r.exit, 0);
+    let line = r.line("moved-on");
+    assert!(line.contains("detail=stop-line-absent"), "{line}");
+    assert!(
+        !r.log.iter().any(|l| l.contains("outcome=resumed-keys")),
+        "{:?}",
+        r.log
+    );
+    assert_nothing_recorded(&ran);
+}
+
+/// The review of PR #3772: conversation output that names `Exit Claude
+/// Code` in a sentence is not the account-change menu. A person's prompt
+/// there ends the wait at the prompt event, with no
+/// `detail=account-change-menu` logged and no key typed.
+#[test]
+fn the_menu_phrases_in_conversation_text_do_not_hold_the_wait() {
+    let Some(ran) = run(Scenario::ExitPhraseInConversation) else {
+        return;
+    };
+    let r = ran.only();
+    assert_eq!(
+        r.record,
+        [display(PANE), capture(PANE)],
+        "one proof and one screen read, and no key"
+    );
+    assert_eq!(r.attempts, 0);
+    let line = r.line("moved-on");
+    assert!(line.contains("detail=limit-screen-gone"), "{line}");
+    assert!(
+        !r.log.iter().any(|l| l.contains("account-change-menu")),
+        "{:?}",
+        r.log
+    );
+    assert_nothing_recorded(&ran);
 }

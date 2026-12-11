@@ -472,7 +472,8 @@ was named or found but not proved to be the session's terminal; `detail=`
 names the check)
 or `screen-unrecognised` (the pane is the terminal, but its screen matched
 no phrase, `detail=screen-unknown`, showed the account-change menu,
-`detail=account-change-menu`, or could not be read,
+`detail=account-change-menu`, held its phrases only above a conversation
+turn, `detail=turn-in-view`, or could not be read,
 `detail=screen-unreadable`). The wake cleared the menu in a Claude Code
 2.1.307 check, but standing sessions have stayed on the usage-limit menu
 after a wake and a swap, so these three outcomes can leave a session

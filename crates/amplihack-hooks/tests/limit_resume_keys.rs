@@ -31,9 +31,9 @@
 
 use amplihack_hooks::limit_resume::keys::{
     EXIT_MENU_MARKERS, Key, Pane, ProcStat, RESUME_KEYS, SCREEN_EXIT_MENU, SCREEN_MARKERS,
-    SCREEN_UNKNOWN, SCREEN_UNREADABLE, ScreenCheck, UNRECOGNISED_REASONS, argv, capture_argv,
-    foreground_now, list_panes_argv, pane_on_tty, pane_tty_argv, parse_stat, recognise, same_tty,
-    send_with,
+    SCREEN_TURN, SCREEN_UNKNOWN, SCREEN_UNREADABLE, ScreenCheck, UNRECOGNISED_REASONS, argv,
+    capture_argv, foreground_now, list_panes_argv, pane_on_tty, pane_tty_argv, parse_stat,
+    recognise, same_tty, send_with,
 };
 use amplihack_hooks::limit_resume::keys::{
     MENU_MARKER, PromptScreen, STOPPED_MARKER, prompt_screen,
@@ -342,7 +342,12 @@ fn every_refusal_reason_is_a_fixed_word_from_the_closed_set() {
     }
     assert_eq!(
         UNRECOGNISED_REASONS,
-        [SCREEN_UNREADABLE, SCREEN_UNKNOWN, SCREEN_EXIT_MENU]
+        [
+            SCREEN_UNREADABLE,
+            SCREEN_UNKNOWN,
+            SCREEN_EXIT_MENU,
+            SCREEN_TURN
+        ]
     );
     // Every marker is lowercase, because `recognise` lowercases the capture
     // before it matches; an uppercase marker could never match.
@@ -576,4 +581,74 @@ fn prompt_screen_tells_the_account_change_menu() {
         PromptScreen::ExitMenu,
         "the menu wins over the stop line"
     );
+}
+
+// ── The review of PR #3772: markers above a conversation turn ──────────────
+
+/// A person sent `continue` to a pane at the stop line and the line stayed
+/// in view above their turn. It no longer holds the pane: the screen reads
+/// as limit text, and the keys refuse it.
+#[test]
+fn a_stop_line_above_a_person_turn_does_not_hold_the_pane() {
+    for screen in [
+        &b"Usage limit reached\nAutomatic continue stopped \xc2\xb7 send a prompt to continue\n\n> continue\n\n\xe2\x97\x8f Reading the build log\n"[..],
+        b"send a prompt to continue\n> continue\n",
+        b"send a prompt to continue\n\xe2\x9c\xbb Working\xe2\x80\xa6 (esc to interrupt)\n",
+        b"send a prompt to continue\n\xe2\x8f\xba Reading the build log\n",
+        b"What do you want to do?\n  1. Wait\n> continue\n",
+    ] {
+        let text = String::from_utf8_lossy(screen);
+        assert_eq!(prompt_screen(screen), PromptScreen::Limit, "{text}");
+        assert_eq!(
+            recognise(screen),
+            ScreenCheck::Unrecognised(SCREEN_TURN),
+            "{text}"
+        );
+    }
+}
+
+/// The automatic continue draws its own `> continue` before it stops, so
+/// a stop line below that turn still holds. An input line under a rule, a
+/// boxed input line and a menu cursor are not turns.
+#[test]
+fn a_stop_line_below_a_turn_or_above_the_input_line_still_holds() {
+    for screen in [
+        &b"Usage limit reached\n> continue\nAutomatic continue stopped \xc2\xb7 send a prompt to continue\n"[..],
+        b"send a prompt to continue\n\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\n> Try \"fix lint errors\"\n\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\n",
+        b"send a prompt to continue\n\xe2\x95\xad\xe2\x94\x80\xe2\x95\xae\n\xe2\x94\x82 > draft \xe2\x94\x82\n",
+    ] {
+        let text = String::from_utf8_lossy(screen);
+        assert_eq!(prompt_screen(screen), PromptScreen::Stopped, "{text}");
+        assert_eq!(recognise(screen), ScreenCheck::Held, "{text}");
+    }
+    assert_eq!(
+        prompt_screen(b"What do you want to do?\n\xe2\x9d\xaf 1. Wait for the limit to reset\n"),
+        PromptScreen::Menu
+    );
+}
+
+/// The account-change menu's phrases count only as lines of their own.
+/// Conversation text naming them in a sentence is not the menu.
+#[test]
+fn the_account_change_phrases_in_a_sentence_are_not_the_menu() {
+    let prose =
+        b"\xe2\x97\x8f The keys must never choose Exit Claude Code, nor exit and stop tasks.\n";
+    assert_eq!(prompt_screen(prose), PromptScreen::Other);
+    assert_eq!(recognise(prose), ScreenCheck::Unrecognised(SCREEN_UNKNOWN));
+    let mut held = prose.to_vec();
+    held.extend_from_slice(b"send a prompt to continue\n");
+    assert_eq!(prompt_screen(&held), PromptScreen::Stopped);
+    assert_eq!(recognise(&held), ScreenCheck::Held);
+    for option in [
+        &b"\xe2\x9d\xaf 1. Exit Claude Code\n"[..],
+        b"  2) Exit and stop tasks\n",
+        b"\xe2\x94\x82 Exit and stop tasks? \xe2\x94\x82\n",
+    ] {
+        assert_eq!(
+            recognise(option),
+            ScreenCheck::Unrecognised(SCREEN_EXIT_MENU),
+            "{}",
+            String::from_utf8_lossy(option)
+        );
+    }
 }

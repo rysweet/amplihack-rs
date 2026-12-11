@@ -1870,8 +1870,12 @@ outcome `screen-unrecognised`: `detail=screen-unknown` when the screen was
 read and matched none of the phrases, `detail=screen-unreadable` when
 `tmux` printed nothing or could not be run, and
 `detail=account-change-menu` when the screen shows Claude Code's
-account-change menu (`Exit Claude Code` or `Exit and stop tasks`), whose
-first option Enter would choose (#3771). The wake message names the
+account-change menu (a line that is `Exit Claude Code` or `Exit and stop
+tasks` on its own), whose first option Enter would choose (#3771), and
+`detail=turn-in-view` when the phrases are all above a conversation turn
+(a submitted `> prompt`, a `●` reply line or `esc to interrupt`), so a
+person has taken the session on. A stop line still in view above a
+person's turn does not hold the pane, so Escape never interrupts it. The wake message names the
 refusal. This is what keeps the keys off a permission prompt, a billing
 prompt or a shell that has taken the pane's place, where Ctrl+U would clear
 a draft and Enter would answer a question nobody asked.
