@@ -6,9 +6,9 @@
 
 use super::Met;
 use super::events::{Event, Shape, Skip, line};
-use super::plan::{Bound, NoWait, Waiting};
+use super::plan::{Bound, EndsOn, NoWait, Waiting};
 use super::wait::End;
-use crate::commands::recipe::run::limit_patterns::{self, Harness};
+use crate::commands::recipe::run::limit_patterns::{self, Harness, LimitKind};
 
 /// 2026-10-18 08:00:00 -07:00.
 const T0: i64 = 1_792_335_600;
@@ -23,6 +23,8 @@ fn start(reset: i64, until: i64, bound: Bound) -> Event {
         until: Some(until),
         bound,
         shape: Shape::Reset,
+        limit: Some(LimitKind::Session),
+        ends_on: EndsOn::ResetOrRoom,
     }
 }
 
@@ -33,6 +35,12 @@ fn capacity_start(reset: Option<i64>, until: Option<i64>, bound: Bound) -> Event
         until,
         bound,
         shape: Shape::Capacity,
+        limit: None,
+        ends_on: if until.is_some() {
+            EndsOn::ResetOrRoom
+        } else {
+            EndsOn::Room
+        },
     }
 }
 
@@ -44,7 +52,7 @@ fn start_line_matches_the_documented_example() {
             &LA
         ),
         "amplihack.recipe.usage_limit_wait start reason=usage_limit harness=claude \
-         reset=2026-10-18 08:30:00 -07:00 until=2026-10-18 08:32:00 -07:00 bound=reset+margin"
+         reset=2026-10-18 08:30:00 -07:00 until=2026-10-18 08:32:00 -07:00 bound=reset+margin limit=session ends_on=reset_or_room"
     );
 }
 
@@ -55,7 +63,7 @@ fn times_use_the_zone_offset_with_a_colon() {
         &chrono_tz::Asia::Kolkata,
     );
     assert!(
-        l.ends_with("until=2026-10-18 20:30:00 +05:30 bound=reset+margin"),
+        l.ends_with("until=2026-10-18 20:30:00 +05:30 bound=reset+margin limit=session ends_on=reset_or_room"),
         "{l}"
     );
 }
@@ -149,7 +157,7 @@ fn a_capacity_start_line_names_the_wait_after_the_reason() {
             &LA
         ),
         "amplihack.recipe.usage_limit_wait start reason=usage_limit wait=capacity harness=claude \
-         reset=2026-10-19 08:00:00 -07:00 until=2026-10-19 08:02:00 -07:00 bound=reset+margin"
+         reset=2026-10-19 08:00:00 -07:00 until=2026-10-19 08:02:00 -07:00 bound=reset+margin limit=unknown ends_on=reset_or_room"
     );
 }
 
@@ -161,7 +169,7 @@ fn a_capacity_start_line_with_no_reset_has_no_deadline() {
     assert_eq!(
         line(&capacity_start(None, None, Bound::Unbounded), &LA),
         "amplihack.recipe.usage_limit_wait start reason=usage_limit wait=capacity harness=claude \
-         reset=none until=none bound=none"
+         reset=none until=none bound=none limit=unknown ends_on=room"
     );
 }
 
@@ -267,7 +275,7 @@ fn issue_2857_a_capacity_start_line_for_a_long_past_reset_is_well_formed() {
             line(&capacity_start(Some(reset), None, Bound::Unbounded), &LA),
             format!(
                 "amplihack.recipe.usage_limit_wait start reason=usage_limit wait=capacity \
-                 harness=claude reset={shown} until=none bound=none"
+                 harness=claude reset={shown} until=none bound=none limit=unknown ends_on=room"
             ),
             "reset {reset}"
         );
@@ -303,6 +311,7 @@ fn issue_3037_no_end_of_a_wait_closes_the_step_as_failed() {
             | End::OtherCapacity
             | End::BlockLifted
             | End::BlockEnded
+            | End::LoginFull
             | End::SessionEnded
             | End::Signal(_) => e,
         }
@@ -314,6 +323,7 @@ fn issue_3037_no_end_of_a_wait_closes_the_step_as_failed() {
         End::OtherCapacity,
         End::BlockLifted,
         End::BlockEnded,
+        End::LoginFull,
         End::SessionEnded,
         End::Signal(libc::SIGTERM),
     ] {

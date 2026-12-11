@@ -1175,7 +1175,7 @@ mod tests {
         fs::write(&path, "").unwrap();
         let wait_line = "amplihack.recipe.usage_limit_wait start reason=spend_limit \
                          wait=login_change account=work reset=none \
-                         until=none bound=none";
+                         until=none bound=none limit=spend ends_on=login_change";
         let appender = path.clone();
         let line = wait_line.to_string();
         let mut reader = Chunks::new([

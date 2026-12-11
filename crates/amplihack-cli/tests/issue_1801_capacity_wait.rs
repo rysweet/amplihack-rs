@@ -376,7 +376,7 @@ fn ac1_a_home_step_waits_on_a_weekly_limit_and_the_rotator_ends_the_wait() {
         ev[1].starts_with("start reason=usage_limit wait=capacity harness=claude reset=2"),
         "{ev:?}"
     );
-    assert!(ev[1].ends_with(" bound=reset+margin"), "{ev:?}");
+    assert!(ev[1].contains(" bound=reset+margin "), "{ev:?}");
     // The rotator's one write stamps `measured_at` and moves the live login.
     // The wait compares `measured_at` with its own start in whole seconds, so
     // whichever of the two signals it reads first ends the wait. Either shows
@@ -412,7 +412,7 @@ fn ac1_no_readable_reset_also_waits_and_says_none() {
     assert_eq!(
         ev[1],
         "start reason=usage_limit wait=capacity harness=claude reset=none until=none \
-         bound=none",
+         bound=none limit=session ends_on=room",
         "{}",
         describe(&out)
     );
@@ -531,7 +531,7 @@ fn issue_2694_a_reset_wait_under_a_profile_ends_on_another_logins_capacity() {
         !ev[0].contains(" wait=capacity"),
         "a reset wait, not a capacity wait: {ev:?}"
     );
-    assert!(ev[0].ends_with(" bound=reset+margin"), "{ev:?}");
+    assert!(ev[0].contains(" bound=reset+margin "), "{ev:?}");
     assert_eq!(ev[1..], ["end reason=login capacity", "resume attempt=3"]);
     assert!(
         text(&out.stderr).contains(
@@ -590,7 +590,7 @@ fn issue_2694_a_capacity_wait_that_reaches_its_reset_says_nothing_about_no_room(
         "a reset past the five-hour ceiling is a capacity wait: {ev:?}"
     );
     assert!(
-        ev[1].ends_with(" bound=reset+margin"),
+        ev[1].contains(" bound=reset+margin "),
         "a reset inside the six-hour maximum bounds the wait: {ev:?}"
     );
     assert_eq!(ev[2..], ["end reason=reset reached", "resume attempt=3"]);
@@ -614,7 +614,7 @@ fn a_near_reset_stays_a_reset_wait_with_a_second_login() {
         events(&out),
         vec![
             "start reason=usage_limit harness=claude reset=2026-10-18 08:30:00 -07:00 \
-             until=2026-10-18 08:32:00 -07:00 bound=reset+margin",
+             until=2026-10-18 08:32:00 -07:00 bound=reset+margin limit=session ends_on=reset_or_room",
             "end reason=reset reached",
             "resume attempt=2",
         ]
@@ -641,7 +641,7 @@ fn a_capacity_wait_with_no_reset_retries_on_an_event_instead_of_ending_the_step(
     assert_eq!(f.count("0"), 2, "S24: one wait, one retry, no probe call");
     let ev = events(&out);
     assert_waits_for_capacity(&ev, 0, "no_reset");
-    assert!(ev[1].ends_with(" until=none bound=none"), "{ev:?}");
+    assert!(ev[1].contains(" until=none bound=none "), "{ev:?}");
     assert_eq!(ev[2..], ["end reason=login changed", "resume attempt=2"]);
     assert_eq!(
         wait_lines(&out).last().map(String::as_str),
@@ -671,7 +671,7 @@ fn a_config_file_that_still_sets_the_removed_length_changes_nothing() {
         ev[1].starts_with("start reason=usage_limit wait=capacity "),
         "{ev:?}"
     );
-    assert!(ev[1].ends_with(" until=none bound=none"), "{ev:?}");
+    assert!(ev[1].contains(" until=none bound=none "), "{ev:?}");
     assert_eq!(ev[2..], ["end reason=login changed", "resume attempt=2"]);
     assert!(
         text(&out.stderr).contains(NO_RESET_TEXT),
@@ -698,7 +698,7 @@ fn a_weekly_limit_is_waited_for_to_its_reset() {
             ),
             format!(
                 "start reason=usage_limit wait=capacity harness=claude reset={WEEKLY_HELD} \
-                 until={WEEKLY_UNTIL} bound=reset+margin"
+                 until={WEEKLY_UNTIL} bound=reset+margin limit=weekly ends_on=reset_or_room"
             ),
             "end reason=reset reached".to_string(),
             "resume attempt=2".to_string(),
@@ -805,7 +805,7 @@ fn ac15_a_retry_on_the_same_login_after_a_wake_waits_again() {
     let s = starts(&ev);
     assert_eq!(s.len(), 2, "{ev:?}");
     for l in &s {
-        assert!(l.ends_with(" until=none bound=none"), "{ev:?}");
+        assert!(l.contains(" until=none bound=none "), "{ev:?}");
     }
     assert_eq!(
         ev.iter().filter(|l| l.starts_with("reentered ")).count(),
@@ -990,7 +990,7 @@ fn ac3_a_spend_limit_with_no_reset_waits_for_a_login_change_not_capacity() {
         [
             "waiting_for_capacity reason=spend_limit harness=claude until=none",
             "start reason=spend_limit wait=login_change harness=claude reset=none \
-             until=none bound=none",
+             until=none bound=none limit=spend ends_on=login_change",
             "end reason=login changed",
             "resume attempt=2",
         ],
@@ -1142,7 +1142,7 @@ fn assert_slept_to_its_reset(f: &Fixture, out: &Output) {
         events(out),
         vec![
             "start reason=usage_limit harness=claude reset=2026-10-18 08:30:00 -07:00 \
-             until=2026-10-18 08:32:00 -07:00 bound=reset+margin",
+             until=2026-10-18 08:32:00 -07:00 bound=reset+margin limit=session ends_on=reset_or_room",
             "end reason=reset reached",
             "resume attempt=2",
         ],

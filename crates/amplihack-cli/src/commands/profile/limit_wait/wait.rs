@@ -41,6 +41,12 @@
 //! makes no more calls for it. That is checked last, so a login that changed
 //! in the same write ends the wait `login changed`.
 //!
+//! Issue #3754: a change the room gate holds back because the rotator
+//! records the login now live with no room ends the wait `login full`
+//! ([`WaitDeps::login_full`]), after every check that could end it with a
+//! retry and after one more read of the rotator's capacity. It earns no
+//! retry; the caller starts that login's own wait (`full_login`).
+//!
 //! # The login fingerprint
 //!
 //! The baseline is the fingerprint read when the wait starts. A change is a
@@ -124,6 +130,19 @@ pub(crate) trait WaitDeps {
     /// would fail open, which is the one direction this must not fail in,
     /// so such an implementor does not compile.
     fn change_may_end(&mut self) -> bool;
+    /// Issue #3754: whether a login change that [`WaitDeps::change_may_end`]
+    /// held back is a change to another login the rotator records with no
+    /// room. Asked only after that answer was no.
+    ///
+    /// True only when the rotate ledger can be read, names a login other
+    /// than the one this wait is for, and records no room for it. A ledger
+    /// that cannot be read, a change of fingerprint with the same login
+    /// live, and every step that is not on `$HOME/.claude` answer false, so
+    /// the wait goes on as before. The wait then ends `login full` and the
+    /// caller starts that login's own wait.
+    ///
+    /// No default body, for the reason `change_may_end` has none.
+    fn login_full(&mut self) -> bool;
     /// Issue #3627: how the block on the credit login this step's
     /// spend-limit wait is for, read standing during the wait, has since
     /// stopped standing, if it has: lifted before its own end, after a call
@@ -167,6 +186,10 @@ pub(crate) enum End {
     /// accepted, so the rotator makes no more calls for it, and the wait
     /// does not outlive it.
     BlockEnded,
+    /// Issue #3754: the login in `$HOME/.claude` changed to another login
+    /// the rotator records with no room. It earns no retry: the caller ends
+    /// this wait and starts one for that login.
+    LoginFull,
     SessionEnded,
     Signal(i32),
 }
@@ -180,6 +203,7 @@ impl End {
             End::OtherCapacity => "login capacity",
             End::BlockLifted => "block lifted",
             End::BlockEnded => "block ended",
+            End::LoginFull => "login full",
             End::SessionEnded => "session ended",
             End::Signal(_) => "signal",
         }
@@ -192,7 +216,8 @@ impl End {
     /// another login's room and an accepted call on the login each say *try
     /// now*. A credit login's block that ended at its own end claims
     /// nothing: no call on the login was accepted while it stood. The
-    /// session's end and a stop signal claim nothing, and run no retry.
+    /// session's end and a stop signal claim nothing, and run no retry, and
+    /// nor does a change to a full login (issue #3754).
     pub(crate) fn said_try_now(self) -> bool {
         matches!(
             self,
@@ -267,12 +292,22 @@ fn read_files<D: WaitDeps>(
     // it moved to can be used. The baseline is kept when the room gate says
     // no, so the change still ends the wait at the first wake where the
     // login now live has room.
+    //
+    // Issue #3754: a change held back because the rotator records the new
+    // login with no room ends this wait `login full`, after every check
+    // that could end it with a retry, and the caller starts that login's
+    // own wait. A change held back for any other reason, an unreadable
+    // ledger above all, keeps the baseline as before.
+    let mut full = false;
     if let Some(probe) = deps.fingerprint() {
         match base {
             None => *base = Some(probe),
             Some(b) => {
-                if probe != *b && deps.change_may_end() {
-                    return Some(login_change_end(capacity, start, deps));
+                if probe != *b {
+                    if deps.change_may_end() {
+                        return Some(login_change_end(capacity, start, deps));
+                    }
+                    full = deps.login_full();
                 }
             }
         }
@@ -283,8 +318,14 @@ fn read_files<D: WaitDeps>(
     // The named login key last, so it changes no wait's reported reason,
     // and gated on room as the fingerprint is (issue #2857). The key is read
     // first, so a wait that sees no change asks nothing about room.
-    if deps.login_changed() && deps.change_may_end() {
-        return Some(login_change_end(capacity, start, deps));
+    if deps.login_changed() {
+        if deps.change_may_end() {
+            return Some(login_change_end(capacity, start, deps));
+        }
+        full = full || deps.login_full();
+    }
+    if full {
+        return Some(full_end(capacity, start, deps));
     }
     // Issue #3627: last, so a change of login names the end. Only a credit
     // login's spend-limit wait reads it; every other wait answers `None`.
@@ -310,5 +351,18 @@ fn login_change_end<D: WaitDeps>(capacity: bool, start: i64, deps: &mut D) -> En
         End::RotatorCapacity
     } else {
         End::LoginChanged
+    }
+}
+
+/// The end of a pass that saw the login change to a login the rotator
+/// records with no room (issue #3754). The rotator's capacity is read once
+/// more first, for the reason [`login_change_end`] reads it (issue #3124):
+/// room recorded since the pass began ends the wait `rotator capacity`, with
+/// a retry, as it would have without the change.
+fn full_end<D: WaitDeps>(capacity: bool, start: i64, deps: &mut D) -> End {
+    if capacity && deps.rotator_capacity(start) {
+        End::RotatorCapacity
+    } else {
+        End::LoginFull
     }
 }

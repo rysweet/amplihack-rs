@@ -830,7 +830,7 @@ step timeout does not cut a wait (issue #3037). See
 A detached run's recipe log carries two lines for each wait step-02 makes:
 
 ```
-amplihack.recipe.usage_limit_wait start reason=usage_limit account=work reset=2026-11-16 13:00:00 +00:00 until=2026-11-16 13:02:00 +00:00 bound=reset+margin
+amplihack.recipe.usage_limit_wait start reason=usage_limit account=work reset=2026-11-16 13:00:00 +00:00 until=2026-11-16 13:02:00 +00:00 bound=reset+margin limit=session ends_on=reset_or_room
 amplihack.recipe.usage_limit_wait end reason=login changed
 ```
 
@@ -841,7 +841,7 @@ step's own stderr uses, so a capacity or login-change wait carries its
 spend limit starts, reads `reason=spend_limit`:
 
 ```
-amplihack.recipe.usage_limit_wait start reason=spend_limit wait=login_change account=work reset=none until=none bound=none
+amplihack.recipe.usage_limit_wait start reason=spend_limit wait=login_change account=work reset=none until=none bound=none limit=spend ends_on=login_change
 amplihack.recipe.usage_limit_wait end reason=login changed
 ```
 

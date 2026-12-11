@@ -106,7 +106,7 @@ fn a_limit_on_the_retry_under_the_inherited_profile_still_gets_the_wait() {
         run_from_y(2, Y_NOON, X_0830),
         vec![
             "start reason=usage_limit harness=claude reset=2026-10-18 08:30:00 -07:00 \
-             until=2026-10-18 08:32:00 -07:00 bound=reset+margin"
+             until=2026-10-18 08:32:00 -07:00 bound=reset+margin limit=session ends_on=reset_or_room"
                 .to_string(),
             "end reason=reset reached".to_string(),
             "resume attempt=3".to_string(),

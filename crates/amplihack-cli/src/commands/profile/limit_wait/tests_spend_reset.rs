@@ -60,6 +60,7 @@ fn issue_2911_a_far_spend_reset_waits_for_capacity_with_nothing_asked_first() {
             harness: Harness::Claude,
             reset: m.reset,
             why: Waiting::ResetTooFar,
+            limit: Some(LimitKind::Spend),
         }
     );
 }
@@ -73,6 +74,7 @@ fn a_spend_limit_stating_a_near_reset_waits_that_window_out() {
         WaitFor::Reset {
             harness: Harness::Claude,
             reset,
+            limit: Some(LimitKind::Spend),
         },
         "the session window is what stops work first"
     );
@@ -92,6 +94,7 @@ fn issue_2911_a_spend_reset_already_behind_the_clock_waits_for_capacity() {
             harness: Harness::Claude,
             reset: m.reset,
             why: Waiting::PassedReset,
+            limit: Some(LimitKind::Spend),
         }
     );
 }
@@ -133,6 +136,7 @@ fn issue_2911_an_individual_spend_cap_states_its_five_hour_reset() {
         WaitFor::Reset {
             harness: Harness::Claude,
             reset,
+            limit: Some(LimitKind::Spend),
         },
         "a reset the step can sleep to is slept to, spend limit or not"
     );
@@ -149,6 +153,7 @@ fn issue_2911_an_individual_spend_cap_with_a_far_reset_waits_for_capacity() {
             harness: Harness::Claude,
             reset: m.reset,
             why: Waiting::ResetTooFar,
+            limit: Some(LimitKind::Spend),
         }
     );
 }
@@ -226,6 +231,7 @@ fn issue_3627_a_credit_logins_spend_limit_that_writes_no_block_takes_the_plan_lo
             harness: Harness::Claude,
             reset: fable.reset,
             why: Waiting::ResetTooFar,
+            limit: Some(LimitKind::Spend),
         },
         "a capacity wait that ends at the Fable reset, or on room"
     );
@@ -243,6 +249,7 @@ fn issue_3627_a_credit_logins_spend_limit_that_writes_no_block_takes_the_plan_lo
             harness: Harness::Claude,
             reset: passed.reset,
             why: Waiting::PassedReset,
+            limit: Some(LimitKind::Spend),
         },
         "a capacity wait that a reading of room ends"
     );
@@ -260,6 +267,7 @@ fn issue_3627_a_credit_logins_spend_limit_that_writes_no_block_takes_the_plan_lo
             harness: Harness::Claude,
             reset: Some(NOW + MAX_BLOCK_SECS),
             why: Waiting::ResetTooFar,
+            limit: Some(LimitKind::Spend),
         },
         "a capacity wait held to the 62-day span, that room also ends"
     );

@@ -67,7 +67,7 @@ fn capacity_wait(attempt: u32) -> Vec<String> {
         format!("waiting_for_capacity reason=reset_too_far harness=claude until={STATED_UNTIL}"),
         format!(
             "start reason=usage_limit wait=capacity harness=claude reset={STATED_RESET} \
-             until={STATED_UNTIL} bound=reset+margin"
+             until={STATED_UNTIL} bound=reset+margin limit=spend ends_on=reset_or_room"
         ),
         "end reason=reset reached".to_string(),
         format!("resume attempt={attempt}"),
@@ -191,7 +191,7 @@ fn a_spend_limit_with_no_reset_waits_for_the_login_to_change() {
         [
             "waiting_for_capacity reason=spend_limit harness=claude until=none",
             "start reason=spend_limit wait=login_change harness=claude reset=none until=none \
-             bound=none",
+             bound=none limit=spend ends_on=login_change",
             "end reason=login changed",
             "resume attempt=2",
         ],

@@ -21,6 +21,13 @@
 //! - the login having already changed while the attempt was failing, which
 //!   retries at once without sleeping at all.
 //!
+//! Issue #3754: a wait the gate holds back on a swap onto a full login no
+//! longer waits on silently for the old login. It ends `login full`, which
+//! earns no retry, and a wait for the login now live starts at once, with
+//! the old wait's deadline. Its end is what these tests pin as before: no
+//! retry until the deadline or a record of room, so a full login still never
+//! triggers a retry.
+//!
 //! Each "does not wake" test carries a positive control on an identical
 //! fixture whose only difference is `live_room: true`, so a test cannot pass
 //! because the rotator was never read. A login-change wait (the organisation
@@ -62,11 +69,19 @@ use std::sync::mpsc::{RecvTimeoutError, channel};
 /// The reset wait the stock `LIMIT_TEXT` asks for, on the virtual clock.
 const RESET_START: &str = "start reason=usage_limit harness=claude \
                            reset=2026-10-18 08:30:00 -07:00 \
-                           until=2026-10-18 08:32:00 -07:00 bound=reset+margin";
+                           until=2026-10-18 08:32:00 -07:00 bound=reset+margin \
+                           limit=session ends_on=reset_or_room";
+/// Issue #3754: the wait for the full login a swap moved in. It keeps the
+/// replaced wait's deadline, as these fixtures record no reset for that
+/// login, and its limit is unknown, as they write no swap record.
+const FULL_START: &str = "start reason=usage_limit harness=claude \
+                          reset=2026-10-18 08:30:00 -07:00 \
+                          until=2026-10-18 08:32:00 -07:00 bound=reset+margin \
+                          limit=unknown ends_on=reset_or_room";
 /// A login-change wait has no deadline (issue #2911): it ends when the
 /// login changes.
 const SPEND_START: &str = "start reason=spend_limit wait=login_change harness=claude reset=none \
-                           until=none bound=none";
+                           until=none bound=none limit=spend ends_on=login_change";
 /// A login-change wait has no reset to end on, so since issue #2911 it says
 /// so on a `waiting_for_capacity` line immediately before its `start`. Its
 /// reason is `spend_limit`, the limit that is the only thing to start one.
@@ -187,9 +202,17 @@ fn a_swap_onto_a_full_login_while_the_attempt_fails_does_not_skip_the_wait() {
         .env("LEDGER_ON_CALL", on_call(1, "Y", "swapped", "false"));
     let out = f.run(&mut c);
     assert!(out.status.success(), "{}", describe(&out));
+    // Issue #3754: the wait for X ends `login full`, with no retry, and the
+    // wait for Y starts at once; it runs to the deadline it inherits.
     assert_eq!(
         events(&out),
-        [RESET_START, "end reason=reset reached", "resume attempt=2"],
+        [
+            RESET_START,
+            "end reason=login full",
+            FULL_START,
+            "end reason=reset reached",
+            "resume attempt=2"
+        ],
         "the swap put the step on a login at its limit: it waits for its reset: {}",
         describe(&out)
     );

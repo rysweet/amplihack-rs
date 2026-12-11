@@ -66,7 +66,7 @@ fn a_chain_of_limits_with_no_reset_each_waits_for_an_event() {
     let starts: Vec<&String> = ev.iter().filter(|l| l.starts_with("start ")).collect();
     assert_eq!(starts.len(), 3, "{ev:?}");
     for l in &starts {
-        assert!(l.ends_with(" until=none bound=none"), "{l}");
+        assert!(l.contains(" until=none bound=none "), "{l}");
     }
     assert_eq!(
         ev.iter()
@@ -125,7 +125,7 @@ fn the_old_length_variable_is_not_read_and_a_wait_with_no_reset_has_no_deadline(
         [
             "waiting_for_capacity reason=no_reset harness=claude until=none",
             "start reason=usage_limit wait=capacity harness=claude reset=none until=none \
-             bound=none",
+             bound=none limit=session ends_on=room",
             "end reason=login changed",
             "resume attempt=2",
         ]
@@ -153,7 +153,7 @@ fn a_reset_wait_runs_the_step_again_only_at_its_reset() {
         events(&out),
         [
             "start reason=usage_limit harness=claude reset=2026-10-18 08:30:00 -07:00 \
-             until=2026-10-18 08:32:00 -07:00 bound=reset+margin",
+             until=2026-10-18 08:32:00 -07:00 bound=reset+margin limit=session ends_on=reset_or_room",
             "end reason=reset reached",
             "resume attempt=2",
         ],
@@ -210,7 +210,7 @@ fn a_wait_with_no_reset_runs_the_step_again_only_on_an_event() {
         [
             "waiting_for_capacity reason=no_reset harness=claude until=none",
             "start reason=usage_limit wait=capacity harness=claude reset=none until=none \
-             bound=none",
+             bound=none limit=session ends_on=room",
             "end reason=login changed",
             "resume attempt=2",
         ],

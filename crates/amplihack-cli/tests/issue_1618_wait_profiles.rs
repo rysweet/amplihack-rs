@@ -113,7 +113,7 @@ fn a2_with_auto_switch_off_the_step_waits_and_retries_under_its_own_profile() {
         events(&out),
         vec![
             "start reason=usage_limit harness=claude reset=2026-10-18 08:30:00 -07:00 \
-             until=2026-10-18 08:32:00 -07:00 bound=reset+margin",
+             until=2026-10-18 08:32:00 -07:00 bound=reset+margin limit=session ends_on=reset_or_room",
             "end reason=reset reached",
             "resume attempt=2",
         ]
@@ -161,7 +161,7 @@ fn waited_for(reset: &str, until: &str) -> Vec<String> {
     vec![
         format!(
             "start reason=usage_limit harness=claude reset=2026-10-18 {reset} -07:00 \
-             until=2026-10-18 {until} -07:00 bound=reset+margin"
+             until=2026-10-18 {until} -07:00 bound=reset+margin limit=session ends_on=reset_or_room"
         ),
         "end reason=reset reached".to_string(),
         "resume attempt=3".to_string(),

@@ -801,7 +801,7 @@ ends, so a waiting step is visible to anyone reading the run's log instead of
 looking hung behind the runner's heartbeat:
 
 ```
-amplihack.recipe.usage_limit_wait start reason=usage_limit account=work reset=2026-11-16 13:00:00 +00:00 until=2026-11-16 13:02:00 +00:00 bound=reset+margin
+amplihack.recipe.usage_limit_wait start reason=usage_limit account=work reset=2026-11-16 13:00:00 +00:00 until=2026-11-16 13:02:00 +00:00 bound=reset+margin limit=session ends_on=reset_or_room
 amplihack.recipe.usage_limit_wait end reason=login changed
 ```
 

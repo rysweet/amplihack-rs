@@ -71,13 +71,13 @@ const TOGGLE_ENV: &str = "AMPLIHACK_CLAUDE_AUTO_SWITCH";
 /// The reset wait `LIMIT_TEXT` asks for, on the fixture's virtual clock.
 const RESET_START: &str = "start reason=usage_limit harness=claude \
                            reset=2026-10-18 08:30:00 -07:00 \
-                           until=2026-10-18 08:32:00 -07:00 bound=reset+margin";
+                           until=2026-10-18 08:32:00 -07:00 bound=reset+margin limit=session ends_on=reset_or_room";
 /// The two lines a spend limit with no reset writes: the
 /// `waiting_for_capacity` line #2911 added and the `start` line after it.
 /// The wait has no deadline, so both say `until=none`.
 const SPEND_WAITING: &str = "waiting_for_capacity reason=spend_limit harness=claude until=none";
 const SPEND_START: &str = "start reason=spend_limit wait=login_change harness=claude \
-                           reset=none until=none bound=none";
+                           reset=none until=none bound=none limit=spend ends_on=login_change";
 
 /// The stub `claude` these tests use. It is the #1618 stub with one addition:
 /// `SWAP_ON_CALL`, a space-separated list of `<call>:<login>`, runs the
@@ -772,7 +772,7 @@ fn a_spend_limit_with_a_weekly_reset_is_a_capacity_wait_not_a_login_change_wait(
     );
     assert!(
         ev[1].starts_with("start reason=usage_limit wait=capacity harness=claude reset=2")
-            && ev[1].ends_with(" bound=reset+margin"),
+            && ev[1].contains(" bound=reset+margin "),
         "{ev:?}: {}",
         describe(&out)
     );
@@ -888,7 +888,7 @@ fn the_second_wait_runs_to_its_reset() {
     let ev = events(&out);
     assert_eq!(ev.len(), 6, "{ev:?}");
     assert!(
-        ev[3].ends_with("until=2026-10-18 08:32:00 -07:00 bound=reset+margin"),
+        ev[3].contains("until=2026-10-18 08:32:00 -07:00 bound=reset+margin "),
         "{ev:?}"
     );
     assert_eq!(ev[4..], ["end reason=reset reached", "resume attempt=3"]);
@@ -911,10 +911,10 @@ fn ac5_the_recipe_log_carries_one_start_and_one_end_line_for_each_wait() {
         log_lines(&log),
         [
             "start reason=usage_limit account=X reset=2026-10-18 08:30:00 -07:00 \
-             until=2026-10-18 08:32:00 -07:00 bound=reset+margin",
+             until=2026-10-18 08:32:00 -07:00 bound=reset+margin limit=session ends_on=reset_or_room",
             "end reason=login changed",
             "start reason=usage_limit account=Y reset=2026-10-18 08:30:00 -07:00 \
-             until=2026-10-18 08:32:00 -07:00 bound=reset+margin",
+             until=2026-10-18 08:32:00 -07:00 bound=reset+margin limit=session ends_on=reset_or_room",
             "end reason=reset reached",
         ],
         "one pair per wait, naming the login each wait was for"
@@ -997,7 +997,7 @@ fn a_login_change_wait_names_its_kind_and_its_account_in_the_log() {
         [
             "waiting_for_capacity reason=spend_limit account=X until=none",
             "start reason=spend_limit wait=login_change account=X reset=none until=none \
-             bound=none",
+             bound=none limit=spend ends_on=login_change",
             "end reason=login changed",
         ],
         "both opening lines name the limit and the login"
@@ -1165,7 +1165,7 @@ fn ac7_an_explicit_config_dir_step_is_unaffected_by_a_home_login_change() {
     );
     assert!(
         ev[5].starts_with("start reason=usage_limit wait=capacity ")
-            && ev[5].ends_with(" until=none bound=none"),
+            && ev[5].contains(" until=none bound=none "),
         "{ev:?}"
     );
     assert_eq!(
@@ -1215,7 +1215,7 @@ fn ac7_an_inherited_profile_step_is_unaffected_by_a_home_login_change() {
     );
     assert!(
         ev[5].starts_with("start reason=usage_limit wait=capacity ")
-            && ev[5].ends_with(" until=none bound=none"),
+            && ev[5].contains(" until=none bound=none "),
         "{ev:?}"
     );
     assert_eq!(

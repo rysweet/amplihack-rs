@@ -106,7 +106,7 @@ fn the_removed_config_length_does_not_bound_the_wait() {
     let out = f.run_with_a_login_change_per_open_wait(&mut c);
     assert_waited(&f, &out);
     assert!(
-        events(&out)[1].ends_with(" until=none bound=none"),
+        events(&out)[1].contains(" until=none bound=none "),
         "{:?}",
         events(&out)
     );
@@ -121,7 +121,7 @@ fn the_removed_config_length_does_not_bound_a_reset_wait() {
     let out = f.run(&mut f.step());
     assert_waited(&f, &out);
     assert!(
-        events(&out)[0].ends_with("until=2026-10-18 08:32:00 -07:00 bound=reset+margin"),
+        events(&out)[0].contains("until=2026-10-18 08:32:00 -07:00 bound=reset+margin "),
         "{:?}",
         events(&out)
     );
@@ -166,7 +166,7 @@ fn an_invalid_variable_warns_and_the_layers_below_decide() {
         "a value is quoted: {stderr}"
     );
     assert!(
-        events(&out)[1].ends_with(" until=none bound=none"),
+        events(&out)[1].contains(" until=none bound=none "),
         "{:?}",
         events(&out)
     );
