@@ -101,9 +101,20 @@ fn the_new_wait_ends_at_the_earlier_of_its_logins_reset_and_the_old_deadline() {
     assert_eq!(earlier.reset, Some(T0 + 600));
     assert_eq!(earlier.bound, Bound::ResetMargin);
     assert_eq!(earlier.kind, old.kind);
-    assert_eq!(after_full_login(old, Some(T0 + 7200), T0), old, "later");
-    assert_eq!(after_full_login(old, None, T0), old, "none recorded");
-    assert_eq!(after_full_login(old, Some(T0 - 1), T0), old, "passed");
+    // Issue #3757: each of these keeps the old deadline, and is marked so.
+    for (login_reset, case) in [
+        (Some(T0 + 7200), "later"),
+        (None, "none recorded"),
+        (Some(T0 - 1), "passed"),
+    ] {
+        let kept = after_full_login(old, login_reset, T0);
+        assert_eq!(
+            (kept.until, kept.bound, kept.kind, kept.reset),
+            (old.until, old.bound, old.kind, old.reset),
+            "{case}"
+        );
+        assert!(kept.is_inherited(), "{case}");
+    }
     let open = plan_capacity(T0, None);
     let timed = after_full_login(open, Some(T0 + 600), T0);
     assert_eq!(

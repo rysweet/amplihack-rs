@@ -484,6 +484,12 @@ pub(crate) struct Plan {
     /// it. It is not a [`PlanKind`], because the kind says what the deadline
     /// means and this plan's deadline means what [`PlanKind::Reset`]'s does.
     login_change: bool,
+    /// Issue #3757: this wait kept its deadline from the wait it replaced
+    /// when the login swapped to a full one ([`after_full_login`]). Reaching
+    /// that deadline says nothing about the login now live, so the wait then
+    /// ends `inherited deadline` rather than `reset reached`. Set by
+    /// [`after_full_login`] alone, which is why it is private.
+    inherited: bool,
 }
 
 impl Plan {
@@ -491,6 +497,12 @@ impl Plan {
     /// for nothing else (issue #2731). The reader of the private field.
     pub(crate) fn is_login_change(&self) -> bool {
         self.login_change
+    }
+
+    /// Whether this wait's deadline was kept from the wait it replaced
+    /// (issue #3757). The reader of the private field.
+    pub(crate) fn is_inherited(&self) -> bool {
+        self.inherited
     }
 
     /// Whether a capacity reading may end this wait.
@@ -532,6 +544,7 @@ impl Plan {
             kind,
             reset,
             login_change: false,
+            inherited: false,
         }
     }
 }
@@ -558,6 +571,7 @@ pub(crate) fn plan(now: i64, reset: i64) -> Plan {
         kind: PlanKind::Reset,
         reset: Some(reset),
         login_change: false,
+        inherited: false,
     }
 }
 
@@ -583,6 +597,7 @@ pub(crate) fn plan_capacity(now: i64, reset: Option<i64>) -> Plan {
         kind: PlanKind::Capacity,
         reset,
         login_change: false,
+        inherited: false,
     }
 }
 
@@ -603,6 +618,7 @@ pub(crate) fn plan_login_change() -> Plan {
         kind: PlanKind::Reset,
         reset: None,
         login_change: true,
+        inherited: false,
     }
 }
 
@@ -663,6 +679,12 @@ pub(crate) fn earliest(p: Plan, other: Option<i64>, now: i64) -> Plan {
 /// reset when it times the wait, and otherwise `replaced`'s. A login-change
 /// wait is never replaced this way (its room gate is open), and is returned
 /// as it was.
+///
+/// Issue #3757: a plan that keeps `replaced`'s deadline is marked
+/// [`Plan::is_inherited`], and a plan built from a marked one stays marked.
+/// Its end at that deadline is then `inherited deadline`, because nothing
+/// recorded room on the login now live. A deadline from that login's own
+/// recorded reset is not marked, and nor is a plan with no deadline.
 pub(crate) fn after_full_login(replaced: Plan, login_reset: Option<i64>, now: i64) -> Plan {
     if replaced.is_login_change() {
         return replaced;
@@ -673,8 +695,12 @@ pub(crate) fn after_full_login(replaced: Plan, login_reset: Option<i64>, now: i6
             until: Some(r.saturating_add(MARGIN)),
             bound: Bound::ResetMargin,
             reset: Some(r),
+            inherited: false,
             ..replaced
         },
-        _ => replaced,
+        _ => Plan {
+            inherited: replaced.inherited || replaced.until.is_some(),
+            ..replaced
+        },
     }
 }

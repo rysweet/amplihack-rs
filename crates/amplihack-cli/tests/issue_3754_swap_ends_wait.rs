@@ -47,7 +47,7 @@ const WEEKLY_NO_RESET: &str = "You've hit your weekly limit · resets Oct 8 (Ame
 /// The marked overflow login the stand-in rotator moves in.
 const CREDITS: &str = "credits";
 
-type Stage = Box<dyn FnOnce() + Send>;
+pub(crate) type Stage = Box<dyn FnOnce() + Send>;
 
 // --- the stand-in rotator -----------------------------------------------------
 
@@ -57,7 +57,7 @@ fn rotate_dir(profiles: &Path) -> PathBuf {
 
 /// Writes `name` in the rotate directory privately, by one rename from the
 /// fixture's root, which the wait does not watch.
-fn replace(profiles: &Path, name: &str, body: &str) {
+pub(crate) fn replace(profiles: &Path, name: &str, body: &str) {
     let dir = rotate_dir(profiles);
     for d in [profiles.join(".auto-switch.d"), dir.clone()] {
         fs::create_dir_all(&d).unwrap();
@@ -74,7 +74,13 @@ fn replace(profiles: &Path, name: &str, body: &str) {
 /// One cycle's record: `live` live after an `outcome` cycle stamped now,
 /// with the overflow tag `overflow` (`in`, `on` or none) and `room` as its
 /// `live_room`.
-fn cycle(profiles: &Path, live: &str, outcome: &str, overflow: Option<&str>, room: bool) {
+pub(crate) fn cycle(
+    profiles: &Path,
+    live: &str,
+    outcome: &str,
+    overflow: Option<&str>,
+    room: bool,
+) {
     let at = real_now();
     let tag = overflow.map_or(String::new(), |t| format!(r#","overflow":"{t}""#));
     replace(
@@ -88,7 +94,13 @@ fn cycle(profiles: &Path, live: &str, outcome: &str, overflow: Option<&str>, roo
 
 /// The swap record of a swap from X to `live`, with its reading and, for a
 /// marked overflow login, whether a spend block stood on it.
-fn swap_record(profiles: &Path, live: &str, session: u8, week: u8, spend_block: Option<bool>) {
+pub(crate) fn swap_record(
+    profiles: &Path,
+    live: &str,
+    session: u8,
+    week: u8,
+    spend_block: Option<bool>,
+) {
     let at = real_now();
     let overflow = spend_block.map_or(String::new(), |b| {
         format!(r#","overflow":{{"tier":2,"spend_block":{b}}}"#)
@@ -105,7 +117,7 @@ fn swap_record(profiles: &Path, live: &str, session: u8, week: u8, spend_block: 
 /// A swap the rotator recorded: the swap record first, then the ledger that
 /// makes `live` live, so the ledger's rename is the change the wait sees.
 #[allow(clippy::too_many_arguments)]
-fn swap(
+pub(crate) fn swap(
     profiles: &Path,
     live: &str,
     outcome: &str,
@@ -122,7 +134,7 @@ fn swap(
 
 /// A step on `$HOME/.claude` with X live, limited once with `message`, on
 /// the real clock sped up, writing its wait lines to a recipe log.
-fn home_step(f: &Fixture, message: &str) -> (Command, PathBuf) {
+pub(crate) fn home_step(f: &Fixture, message: &str) -> (Command, PathBuf) {
     fs::create_dir_all(f.home.join(".claude")).unwrap();
     x_is_live(f);
     let log = f.root.join("recipe-logs").join("run.log");
@@ -139,7 +151,7 @@ fn home_step(f: &Fixture, message: &str) -> (Command, PathBuf) {
 
 /// A session limit whose reset is 15 minutes away on the real clock: about
 /// nine seconds of real time at this scale if nothing ends the wait first.
-fn session_message() -> String {
+pub(crate) fn session_message() -> String {
     format!("Claude AI usage limit reached|{}", real_now() + 900)
 }
 
@@ -193,13 +205,13 @@ fn run_in_stages(f: &Fixture, c: &mut Command, stages: Vec<Stage>) -> Output {
 /// One wait line: its event token and its `key=value` fields. A value runs
 /// to the next ` key=`, so a time or an end reason with spaces is one value.
 #[derive(Debug)]
-struct Line {
-    event: String,
+pub(crate) struct Line {
+    pub(crate) event: String,
     fields: BTreeMap<String, String>,
 }
 
 impl Line {
-    fn get(&self, key: &str) -> &str {
+    pub(crate) fn get(&self, key: &str) -> &str {
         self.fields.get(key).map_or("", String::as_str)
     }
 }
@@ -238,20 +250,20 @@ fn wait_lines(text: &str) -> Vec<Line> {
 }
 
 /// The recipe log's wait lines: each wait's `start` and `end`.
-fn recipe_lines(log: &Path) -> Vec<Line> {
+pub(crate) fn recipe_lines(log: &Path) -> Vec<Line> {
     wait_lines(&fs::read_to_string(log).unwrap_or_default())
 }
 
 /// The step's stderr wait lines, without `progress`.
-fn stderr_lines(out: &Output) -> Vec<Line> {
+pub(crate) fn stderr_lines(out: &Output) -> Vec<Line> {
     wait_lines(&String::from_utf8_lossy(&out.stderr))
 }
 
-fn starts(lines: &[Line]) -> Vec<&Line> {
+pub(crate) fn starts(lines: &[Line]) -> Vec<&Line> {
     lines.iter().filter(|l| l.event == "start").collect()
 }
 
-fn ends(lines: &[Line]) -> Vec<&str> {
+pub(crate) fn ends(lines: &[Line]) -> Vec<&str> {
     lines
         .iter()
         .filter(|l| l.event == "end")
@@ -483,7 +495,11 @@ fn a_full_logins_wait_with_no_room_runs_to_its_deadline() {
     assert!(out.status.success(), "{}", describe(&out));
     assert_eq!(f.count("0"), 2, "{}", describe(&out));
     let recipe = recipe_lines(&log);
-    assert_eq!(ends(&recipe), ["login full", "reset reached"], "{recipe:?}");
+    assert_eq!(
+        ends(&recipe),
+        ["login full", "inherited deadline"],
+        "{recipe:?}"
+    );
     let s = starts(&recipe);
     assert_eq!(
         (s.len(), s[1].get("account"), s[1].get("limit")),

@@ -104,6 +104,8 @@ mod tests_fingerprint_ledgers;
 #[cfg(test)]
 mod tests_full_login;
 #[cfg(test)]
+mod tests_inherited_deadline;
+#[cfg(test)]
 mod tests_log;
 #[cfg(test)]
 mod tests_log_recipe;
@@ -992,9 +994,10 @@ impl Waiter {
                 room_was_seen,
             });
             // Issue #2967: the other login's block ended, so the retry runs
-            // on it.
-            self.reached_earliest_reset =
-                end == End::ResetReached && p.bound == Bound::EarliestReset;
+            // on it. A deadline kept from the wait a full login replaced is
+            // the same deadline (issue #3757).
+            self.reached_earliest_reset = matches!(end, End::ResetReached | End::InheritedDeadline)
+                && p.bound == Bound::EarliestReset;
             emit(&Event::End(end), account.as_deref());
             return match end {
                 End::Signal(sig) => AfterLimit::Finish(Some(128 + sig)),
@@ -1004,6 +1007,7 @@ impl Waiter {
                 // #2911). `LoginFull` always names its login and is handled
                 // above; it is listed here only so the match stays whole.
                 End::ResetReached
+                | End::InheritedDeadline
                 | End::LoginChanged
                 | End::RotatorCapacity
                 | End::OtherCapacity
@@ -1017,8 +1021,9 @@ impl Waiter {
                         attempt: n.saturating_add(1),
                     });
                     // Issue #2857: each of these ends but a credit login's
-                    // block that ended at its own end claimed the retry would
-                    // work, so a limit on it contradicts that claim.
+                    // block that ended at its own end and a deadline kept
+                    // from a replaced wait (issue #3757) claimed the retry
+                    // would work, so a limit on it contradicts that claim.
                     self.said_try_now = end.said_try_now();
                     AfterLimit::Retry
                 }

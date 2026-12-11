@@ -306,6 +306,7 @@ fn issue_3037_no_end_of_a_wait_closes_the_step_as_failed() {
     fn every(e: End) -> End {
         match e {
             End::ResetReached
+            | End::InheritedDeadline
             | End::LoginChanged
             | End::RotatorCapacity
             | End::OtherCapacity
@@ -318,6 +319,7 @@ fn issue_3037_no_end_of_a_wait_closes_the_step_as_failed() {
     }
     for end in [
         End::ResetReached,
+        End::InheritedDeadline,
         End::LoginChanged,
         End::RotatorCapacity,
         End::OtherCapacity,

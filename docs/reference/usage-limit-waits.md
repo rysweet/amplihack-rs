@@ -480,6 +480,7 @@ amplihack: nothing records when this limit lifts, so this step waits with no dea
 
 | Event | `end reason=` | Then |
 |-------|---------------|------|
+| The wait for a full login reaches the deadline it kept from the wait it replaced ([A swap onto a full login](#a-swap-onto-a-full-login)) | `inherited deadline` | the step runs again once; a limit on that retry is not a re-entry, so no `reentered` line is written |
 | The rotator records a cycle with room after the wait began (a step on `$HOME/.claude`) | `rotator capacity` | the step runs again on the live login |
 | A reading shows another stored login with room (a step under an inherited profile with auto-switch on) | `login capacity` | the step runs again under that profile |
 | The login in the step's directory changes | `login changed` | the step runs again on the login now live |
@@ -642,9 +643,14 @@ login change to a login the rotate ledger records with no room (its
    none when neither exists. No timer is added.
 4. It ends when the rotator records room for the login now live
    (`rotator capacity`), when the login changes again to one with room
-   (`login changed`), at its deadline (`reset reached`), on a stop signal or
-   at the end of the session. A further change to another full login repeats
-   these steps.
+   (`login changed`), at its deadline, on a stop signal or at the end of the
+   session. At a deadline from the reset the rotate ledger records for a
+   block on the new login it ends `reset reached`. At the deadline it kept
+   from the replaced wait it ends `inherited deadline`
+   ([#3757](https://github.com/rysweet/amplihack-rs/issues/3757)): nothing
+   recorded room on the new login, so the step runs again once, and a limit
+   on that retry is not logged `reentered`. A further change to another full
+   login repeats these steps.
 
 A capacity reading counts for the new wait if it was taken after the step met
 its limit, as it would have for the wait it replaced.
