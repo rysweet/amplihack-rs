@@ -829,7 +829,7 @@ fn capacity_of(
     capacity_summary::compute(&capacity_summary::Inputs {
         current,
         weights: &weights,
-        threshold,
+        line: threshold.into(),
         history: &history,
         now,
     })

@@ -52,9 +52,12 @@
 //!   (`overflow_near::serve_way`). The swap line names the live login's
 //!   state and the fallback taken.
 //!
-//! The guard leaves the overflow tiers alone (#3731, #3737): a plan login it
-//! holds back still counts as plan room (`overflow_near::rooms`), so the
-//! credit and API-key tiers are held exactly as before. When it leaves no
+//! Issue #3765: the overflow tiers count a plan login as room by rule 1
+//! alone ([`has_session_room`], through `overflow_near::plan_room`), so a
+//! login short of `--session-at` minus `--margin` holds no credit tier: no
+//! swap could take it. A login rule 2 alone holds back still counts as plan
+//! room (`overflow_near::rooms`, #3731, #3737). An eligible login without
+//! session room still holds the API-key tier. When it leaves no
 //! target for a swap that was due, the cycle stays ([`stay`]) and writes the
 //! stay line once per stay, or the overflow rules move it.
 //!
@@ -141,6 +144,16 @@ pub(in crate::commands::profile::rotate) fn targets(
         .collect()
 }
 
+/// Rule 1 alone, with no live bound: whether the plan login `c` has the
+/// session room a swap target needs ([`has_room`] with no rule 2 bound).
+/// Issue #3765: the overflow rules count a plan login as a usable target,
+/// and so as a reason to stay off overflow, by this rule and no other
+/// (`overflow_near::plan_room`). With `--session-at 95 --margin 3` a login at
+/// 92% has room and one at 93% or 94% has none.
+pub(in crate::commands::profile::rotate) fn has_session_room(s: &Settings, c: &Measured) -> bool {
+    has_room(s, f64::INFINITY, c)
+}
+
 /// Rule 1 alone: the plan targets with session room whatever the live
 /// login, for the overflow rules' own ways onto a plan login (`overflow-out`,
 /// and the first way off the API key or a credit login that cannot spend),
@@ -156,7 +169,7 @@ pub(in crate::commands::profile::rotate) fn with_room(
 ) -> Vec<Measured> {
     targets
         .iter()
-        .filter(|c| has_room(s, f64::INFINITY, c))
+        .filter(|c| has_session_room(s, c))
         .cloned()
         .collect()
 }

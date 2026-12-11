@@ -95,11 +95,12 @@ pub fn gate(s: &Settings) -> Gate {
 }
 
 /// The plan logins that keep a usable marked overflow profile unused: a
-/// usable target now below `--session-at` (`target::room_below_at`, issue
-/// #3538), one that regains capacity within `--overflow-wait`, or one whose
+/// usable target now (`near::plan_room`: eligible, with the session room a
+/// swap target needs; issues #3538 and #3765), one that regains capacity within `--overflow-wait`, or one whose
 /// state is unknown. A login above the week ceiling or with a recorded block
-/// is not room and holds nothing by itself. One at or above `--session-at`
-/// holds only the API key: it is a usable target when `key_only`, the API key
+/// is not room and holds nothing by itself. Issue #3765: nor is one short of
+/// `--session-at` minus `--margin`, which no swap can take. An eligible login
+/// without session room holds only the API key: it is a usable target when `key_only`, the API key
 /// being the one usable overflow profile. Issue #3558: a reset at or before
 /// `now` is never within the wait; a login with one is in `unknown`.
 pub fn holders(
@@ -119,7 +120,7 @@ pub fn holders(
         .filter(|c| !unknown.contains(&c.name))
         .filter_map(|c| {
             let near_target = key_only && near::fits(s, c);
-            if near_target || near::below_thresholds(s, c) {
+            if near_target || near::plan_room(s, c) {
                 Some((c.name.clone(), Hold::Target))
             } else {
                 soon(c).then(|| (c.name.clone(), Hold::ResetsInWait))
@@ -136,3 +137,6 @@ mod tests_issue_3558;
 #[cfg(test)]
 #[path = "tests_issue_3558_cycle.rs"]
 mod tests_issue_3558_cycle;
+#[cfg(test)]
+#[path = "tests_issue_3765.rs"]
+mod tests_issue_3765;

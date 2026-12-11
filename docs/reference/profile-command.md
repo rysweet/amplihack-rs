@@ -3477,9 +3477,21 @@ warning: ignored AMPLIHACK_PROFILE_USAGE_USABLE_SESSION_PCT "most" (use 1 to 100
 With the default, a session at 94% is usable and one at 95% is not. The
 line prints the threshold in force, for example
 `2 of 4 logins (session < 80% and weekly < 100%)` with `--usable-session-pct 80`.
-The threshold affects only this line, the `usable_now` key and the usable
-count on the `rotate status` [capacity line](#capacity-line). It does not change
-the rotator's or auto-switch's thresholds.
+The threshold affects only this line and the `usable_now` key. It does not
+change the rotator's or auto-switch's thresholds.
+
+The usable count on the `rotate status` [capacity line](#capacity-line) does
+not use this threshold. It counts a login as usable now by the rule the
+rotator uses for a swap target: its week below 100%, and its session below
+`--session-at` and at or below `--session-at` minus `--margin`, or no session
+limit. With `--session-at 95 --margin 3`, a login at 92% is usable there and
+one at 93% or 94% is not, though `profile usage` with its default counts 94%
+as usable. The line takes `--session-at` and `--margin` from the running
+rotator's record. A rotator that recorded no margin, from an older amplihack,
+gives its `--session-at` and the margin from `AMPLIHACK_ROTATE_MARGIN`. With
+no running rotator, both come from `AMPLIHACK_ROTATE_SESSION_AT` and
+`AMPLIHACK_ROTATE_MARGIN`, or their defaults, `85` and `5`. An invalid
+variable prints a warning and its default is used.
 
 ##### Next session reset
 
@@ -12981,8 +12993,9 @@ if a rotator entry, left no login unknown. A login unknown in a `profile
 usage` entry was tried and could not be read; that entry gives its own
 runway, as above.
 
-The usable threshold comes from
-`AMPLIHACK_PROFILE_USAGE_USABLE_SESSION_PCT`, or `95`. `<age>` after the
+A login counts as usable by the rotator's session line, `--session-at` and
+`--margin`, as described under [Usable now](#usable-now);
+`AMPLIHACK_PROFILE_USAGE_USABLE_SESSION_PCT` plays no part here. `<age>` after the
 entry's time is how long before the clock now that entry was written, in
 the largest whole unit: `45s`, `3m`, `2h` or `1d`, and the age in the
 older-readings clause uses the same units. An old entry is shown as it is,
