@@ -9,7 +9,10 @@
 //! reading the rotate log can see it, each read of the cycle notes its
 //! outcome here ([`ProbeWhys::note`]), and after the cycle line the cycle
 //! writes one line for each credit login whose reading failed
-//! ([`ProbeWhys::emit`]):
+//! ([`ProbeWhys::emit`]). The freshness gate's re-reads, and its read of a
+//! credit login before a move onto it, note their outcome too, and the
+//! lines for what they found follow the gate's own lines
+//! ([`ProbeWhys::emit_new`]):
 //!
 //! `probe: credit login <name> failed: <reason>`
 //!
@@ -92,11 +95,17 @@ impl ProbeWhys {
         out
     }
 
-    /// Emits the cycle line `cycle` at `at`, then [`Self::lines`].
-    pub fn emit(&self, out: &mut Sink, at: i64, (snap, m): (&Snap, &Measurement), cycle: &str) {
-        out.emit(at, cycle);
+    /// Emits [`Self::lines`] at `at`: after the freshness gate, the reasons
+    /// its re-reads found that are not yet written.
+    pub fn emit_new(&self, out: &mut Sink, at: i64, (snap, m): (&Snap, &Measurement)) {
         for l in self.lines(snap, m) {
             out.emit(at, &l);
         }
+    }
+
+    /// Emits the cycle line `cycle` at `at`, then [`Self::lines`].
+    pub fn emit(&self, out: &mut Sink, at: i64, (snap, m): (&Snap, &Measurement), cycle: &str) {
+        out.emit(at, cycle);
+        self.emit_new(out, at, (snap, m));
     }
 }

@@ -15,6 +15,10 @@
 //! under the fixture root. No login is read, no `claude` starts and no
 //! request is made.
 //!
+//! One test starts on the API key: a first cycle with every credit call
+//! declined moves onto it, and the next cycle leaves it for a credit login
+//! whose probe failed, through the freshness gate and the entry call.
+//!
 //! The tests assert on the outcome, the live login, the swap record, the
 //! stub's calls, the blocks `profile overflow list` reads, and the unknown
 //! plan logins the decision names. None checks the wording of a line. The
@@ -25,13 +29,14 @@
 use super::super::cycle::{Ctx, CycleOutcome, MeasureFn, Mode, run_cycle};
 use super::super::decide::target_seen::Extra;
 use super::super::decide::{Probed, Reading};
+use super::super::measure::ProbeLabel;
 use super::super::measure::probe_reading::credit_why;
 use super::super::observe::{Measurement, Snap, decide_with, live_name};
 use super::super::spend_blocks::call_check;
 use super::super::step_block::note_limit_block;
 use super::super::tests_issue_1804_cycle::{CREDITS, CREDS, Fx, WORK, fx_credits, n};
 use super::super::tests_swap::{login, private};
-use super::tests_issue_3504_cycle::{TIER1, listed, live_login, probed};
+use super::tests_issue_3504_cycle::{TIER1, listed, live_login, probed, swapped_earlier};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
@@ -41,6 +46,7 @@ use crate::commands::recipe::run::limit_patterns::LimitKind;
 use crate::test_support::{EnvGuard, env_lock};
 use amplihack_utils::rotator_status::swap_record::read_swap;
 use std::sync::Mutex;
+use std::time::Duration;
 
 /// The marked API-key profile of the #1804 fixture.
 const KEY: &str = "api-key";
@@ -105,9 +111,15 @@ fn reading_of(who: &ProfileName) -> Probed {
 }
 
 /// The stand-in usage source: the test's readings, decided on by the real
-/// decision with the accepted calls the cycle's check gathers.
+/// decision with the accepted calls the cycle's check gathers. The live
+/// login is `work`, spent, or the API key with its synthetic reading.
 fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
-    assert_eq!(live_name(&snap.live), Some(&n(WORK)), "work is live");
+    let live = if snap.platform_live() {
+        Probed::platform()
+    } else {
+        assert_eq!(live_name(&snap.live), Some(&n(WORK)), "work is live");
+        spent()
+    };
     let others = snap
         .candidates
         .iter()
@@ -117,7 +129,7 @@ fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
         accepted: call_check::for_cycle(ctx, snap).accepted,
         ..Extra::default()
     };
-    let m = decide_with(ctx, snap, spent(), others, now(), &extra)?;
+    let m = decide_with(ctx, snap, live, others, now(), &extra)?;
     *NAMED.lock().unwrap() = (m.unknown_plan.clone(), m.key_held.clone());
     Ok(m)
 }
@@ -228,6 +240,51 @@ fn with_every_credit_call_declined_no_credit_login_is_entered() {
     }
 }
 
+/// Off the API key (`overflow-out`), a credit login whose probe failed is
+/// not rejected by the freshness gate for having no reading: the entry call
+/// decides, as it does for a move onto credits from a plan login.
+#[test]
+fn off_the_api_key_a_failed_credit_probe_with_an_accepted_call_is_entered() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = start(true);
+    let _env = private_env(&f, &c);
+    // Cycle 1: every credit call declined, so the cycle moves onto the key.
+    let got = run_cycle(&mut c, Mode::Watch).unwrap();
+    assert_eq!(got, CycleOutcome::Swapped, "{:?}", f.logged());
+    assert_eq!(called(), vec![TIER1.to_string(), CREDITS.to_string()]);
+    assert_eq!(swapped_to(&f).as_deref(), Some(KEY), "the API key is live");
+    // Cycle 2, on the key, every credit probe still failed: tier 1 accepts.
+    swapped_earlier(&f);
+    answers(&[(TIER1, CallAnswer::Accepted)]);
+    let tier1 = live_login(&f, TIER1);
+    let got = run_cycle(&mut c, Mode::Watch).unwrap();
+    let log = f.logged();
+    assert_eq!(got, CycleOutcome::Swapped, "{log:?}");
+    assert_eq!(called(), vec![TIER1.to_string()], "one call, on tier 1");
+    assert_eq!(f.home_login(), tier1, "tier 1 is live: {log:?}");
+    assert_eq!(swapped_to(&f).as_deref(), Some(TIER1));
+}
+
+/// Off the API key, a failed credit login whose call is declined is not
+/// entered, and with every credit call declined the key stays live.
+#[test]
+fn off_the_api_key_failed_credit_logins_with_declined_calls_keep_the_key() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = start(true);
+    let _env = private_env(&f, &c);
+    run_cycle(&mut c, Mode::Watch).unwrap();
+    assert_eq!(swapped_to(&f).as_deref(), Some(KEY), "the API key is live");
+    let key_login = f.home_login();
+    called();
+    swapped_earlier(&f);
+    let got = run_cycle(&mut c, Mode::Watch).unwrap();
+    let log = f.logged();
+    assert_ne!(got, CycleOutcome::Swapped, "{log:?}");
+    assert_eq!(called(), vec![TIER1.to_string(), CREDITS.to_string()]);
+    assert_eq!(f.home_login(), key_login, "the key stays live: {log:?}");
+    assert_eq!(swapped_to(&f).as_deref(), Some(KEY));
+}
+
 #[test]
 fn an_api_key_whose_probe_failed_is_not_moved_onto() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
@@ -307,4 +364,41 @@ fn a_failed_credit_probe_writes_its_reason_to_the_log_once() {
     run_cycle(&mut c, Mode::Watch).unwrap();
     assert_eq!(lines(TIER1), 2, "{:?}", f.logged());
     assert_eq!(lines(CREDITS), 1, "{:?}", f.logged());
+}
+
+/// The production re-read notes its outcome, as this stand-in does: a
+/// failed read of a credit login, for the reason the usage endpoint gives.
+fn reread_fails(ctx: &Ctx, who: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel>) {
+    ctx.probe_whys
+        .note(who, &Probe::direct_error(reason::CREDITS_ON));
+    (Probed::failed(), None)
+}
+
+/// Issue #3778: the reason a re-read of a credit login failed reaches the
+/// rotate log after the gate's lines, though the cycle line saw a reading.
+#[test]
+fn a_failed_reread_of_a_credit_login_writes_its_reason_to_the_log() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = start(false);
+    let _env = private_env(&f, &c);
+    answers(&[(TIER1, CallAnswer::Accepted)]);
+    // Tier 1 has a carried reading with room, so the gate reads it again.
+    let kept = Reading::Measured {
+        session: 10.0,
+        week: 10.0,
+    };
+    READINGS.lock().unwrap()[2].1 = Probed {
+        carried: true,
+        ..probed(kept, 10.0, 10.0)
+    };
+    c.reread = Some(reread_fails);
+    let got = run_cycle(&mut c, Mode::Watch).unwrap();
+    let log = f.logged();
+    assert_eq!(got, CycleOutcome::Swapped, "{log:?}");
+    let want = credit_why::line(&n(TIER1), &format!("direct read: {}", reason::CREDITS_ON));
+    let at = |p: &dyn Fn(&String) -> bool| log.iter().position(p);
+    let why = at(&|l| *l == want).unwrap_or_else(|| panic!("no reason line: {log:?}"));
+    let cycle = at(&|l| l.starts_with("cycle ")).expect("a cycle line");
+    assert!(cycle < why, "the reason follows the cycle line: {log:?}");
+    assert_eq!(log.iter().filter(|l| **l == want).count(), 1, "{log:?}");
 }

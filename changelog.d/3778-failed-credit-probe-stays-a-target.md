@@ -11,6 +11,9 @@
   for the next credit login. A spent host now moves onto credits instead of
   staying put
   ([#3778](https://github.com/rysweet/amplihack-rs/issues/3778)).
+- The same holds off the API key: the freshness gate no longer rejects a
+  credit login whose probe failed for having no reading, so the entry call
+  decides there too, instead of the cycle staying on the key.
 - The API key's failed probe still leaves it out, and plan logins are
   unchanged.
 
@@ -20,7 +23,8 @@
   failed, in one line after the cycle line:
   `probe: credit login <name> failed: <reason>`, for example
   `direct read: usage credits on`. The line is written when the login first
-  reads failed and again when the reason changes; a reading that succeeds
-  ends the run. Before, the reason went only to `rotate.err`, and the cycle
+  reads failed and again when the reason changes, including after a
+  failed re-read by the freshness gate; a reading that succeeds ends the
+  run. Before, the reason went only to `rotate.err`, and the cycle
   line showed `<name>:failed`
   ([#3778](https://github.com/rysweet/amplihack-rs/issues/3778)).

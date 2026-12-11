@@ -519,7 +519,8 @@ fn a_blocked_credit_profile_is_not_a_way_off_the_api_key_and_a_failed_one_is() {
     assert_eq!(c.run().decision, Decision::Stay);
 
     // Issue #3778: a failed credit probe leaves it a way off; the entry call
-    // decides.
+    // decides. The decision only: `tests_issue_3778_cycle` runs the cycle,
+    // freshness gate and entry call included, from the API key.
     let v = Case::on_key()
         .cand("work", exhausted(FAR))
         .cand("credits", failed())

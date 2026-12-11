@@ -175,6 +175,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
         ctx.identity_budget.waive();
     }
     m.fresh_lines.iter().for_each(|line| out.emit(now(), line));
+    ctx.probe_whys.emit_new(&mut out, now(), (&first, &m)); // Issue #3778: re-reads.
     let failed_before = std::mem::replace(&mut ctx.failed_live, m.failed);
     note_home_key(ctx, &mut out, &first);
     if ctx.stopping() {

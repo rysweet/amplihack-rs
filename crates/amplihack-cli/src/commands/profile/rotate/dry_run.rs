@@ -134,6 +134,7 @@ pub fn dry_run(ctx: &mut Ctx) -> Result<CycleOutcome, ProfileError> {
     for line in &m.fresh_lines {
         out.emit(0, line);
     }
+    ctx.probe_whys.emit_new(&mut out, 0, (&snap, &m)); // Issue #3778: re-reads.
     let (live_shown, others_shown) = super::log::shown(&m, snap.live_excluded, (ctx.now)());
     let Measurement {
         live,

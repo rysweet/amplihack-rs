@@ -1461,6 +1461,17 @@ either. It stays a target there too, and the
 whether it is entered. An accepted call says nothing about the login's
 session.
 
+An `overflow-out` move off the API key onto a credit login is chosen by
+reading, and the confirmation reads that login and decides again as it does
+for any target chosen by reading. A credit login whose probe failed in the
+cycle, the confirmation's own read included, is the exception (issue
+#3778): it has no reading to confirm or reject, so the confirmation leaves
+it to the [entry call](#entering-a-credit-login), as it leaves an
+`overflow-in` target, and writes no `reject:` line for it. The confirmation
+never leaves a credit login out: a credit login it rejects reads failed for
+the rest of the cycle, which leaves it a target, and its entry call decides.
+The check under the lock does not re-decide such a move either.
+
 The live login is read in every cycle. A cycle after an interval wake reads
 the live login, then the candidates one at a time, and decides as soon as it
 has what the decision needs. The candidate order follows the readings the
@@ -2097,7 +2108,9 @@ probe: credit login <name> failed: <reason>
 ```
 
 The line is written when the login first reads failed and again when the
-reason changes, not in every cycle. A reading of the login that succeeds
+reason changes, not in every cycle. A read the
+[confirmation](#rotate-confirmation) makes in the cycle counts too: when it
+fails, its reason follows the confirmation's `reread:` lines. A reading of the login that succeeds
 ends the run, and the next failure writes the line again. A rotator that
 restarts starts with no run open. The line changes no decision: the credit
 login stays a target and its [entry call](#entering-a-credit-login)
@@ -9490,7 +9503,8 @@ and passes the
 [freshness gate](#rotate-reading-freshness-and-swap-back-damping). When the
 gate reads it again, the whole order runs again from step 1 on the new
 figures. An `overflow-in` target is chosen by tier, not by a reading, and is
-not gated.
+not gated. Nor is an `overflow-out` move onto a credit login whose probe
+failed in the cycle; its entry call decides (issue #3778).
 
 ### Rotate overflow
 

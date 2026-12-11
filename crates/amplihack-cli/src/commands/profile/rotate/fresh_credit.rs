@@ -32,20 +32,66 @@
 //! and the cycle stays. Each read replaces a carried reading with one of the
 //! cycle, so the gate reads each credit login at most once. The API key is
 //! never read: its reading is the synthetic one, which is never carried.
+//!
+//! Issue #3778: a move onto a credit login chosen by reading (an
+//! `overflow-out` move off the API key) is confirmed by the gate like any
+//! other, except when that login's probe failed in the cycle ([`gated`]).
+//! Such a login has no reading for the gate to confirm or reject, and a
+//! rejection would leave it out by making it read failed, which no longer
+//! leaves a credit login out: the decision made again would choose it again
+//! and the cycle would stay. The gate leaves it, as it leaves an
+//! `overflow-in` target, to the entry call (`credit_entry`), which decides
+//! whether it is entered. For the same reason, the gate's rejection
+//! (`Extra::rejected`) never leaves a credit login out on its own: a credit
+//! login rejected after a read is then a failed credit target, and the entry
+//! call decides on it.
 
 use super::super::cycle::Ctx;
 use super::super::decide::target_seen::Extra;
-use super::super::decide::{Decision, Probed, Reason};
+use super::super::decide::{Decision, Probed, Reading, Reason};
 use super::super::fresh_msg;
-use super::super::observe::Measurement;
+use super::super::observe::{Measurement, Snap};
 use super::Reread;
 use super::reread::fresh_probe;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::overflow::PLATFORM_TIER;
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 /// The other logins' probes, by name.
 type Probes = Vec<(ProfileName, Probed)>;
+
+/// Issue #3778: the credit logins of `snap`'s decision order, by the test
+/// the decision and the entry call use: an entry whose tier is not the API
+/// key's.
+pub(in crate::commands::profile::rotate) fn logins(snap: &Snap) -> BTreeSet<ProfileName> {
+    let order = snap.decision_overflow().into_iter();
+    order
+        .filter(|e| e.tier != PLATFORM_TIER)
+        .map(|e| e.name)
+        .collect()
+}
+
+/// The target the gate confirms ([`super::gated_target`]), or `None` when
+/// it is a credit login (one of `credit`) whose probe failed in the cycle,
+/// rejected by the gate included (issue #3778). Such a login has no reading
+/// to confirm, and its entry call decides. A read still running and a
+/// carried reading are confirmed as before.
+pub(in crate::commands::profile::rotate) fn gated<'a>(
+    m: &'a Measurement,
+    credit: &BTreeSet<ProfileName>,
+) -> Option<&'a ProfileName> {
+    let to = super::gated_target(&m.decision)?;
+    let failed = m.probed.as_ref().is_some_and(|(_, probes)| {
+        probes
+            .iter()
+            .any(|(n, p)| n == to && p.reading == Reading::Failed && !p.carried && !p.still_running)
+    });
+    let rejected = m.seen.extra.rejected.contains(to);
+    let left = credit.contains(to) && (failed || rejected);
+    (!left).then_some(to)
+}
 
 /// The credit login that an `overflow-in` decision in `m` moves onto on a
 /// carried reading.
