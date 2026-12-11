@@ -425,6 +425,7 @@ fn record(from: &str, to: &str, at: i64) -> SwapRecord {
         },
         overflow: None,
         no_room_models: Vec::new(),
+        rotator_plan_move: false,
     }
 }
 

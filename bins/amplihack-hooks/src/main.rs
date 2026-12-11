@@ -12,6 +12,7 @@
 //! amplihack-hooks user-prompt     → UserPromptSubmitHook
 //! amplihack-hooks pre-compact     → PreCompactHook
 //! amplihack-hooks limit-resume    → limit_resume::run (StopFailure)
+//! amplihack-hooks move-resume     → limit_resume::run_move (Stop)
 //! ```
 
 use amplihack_hooks::{
@@ -28,6 +29,16 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("limit-resume") {
         #[cfg(unix)]
         std::process::exit(amplihack_hooks::limit_resume::run(std::io::stdin().lock()));
+        #[cfg(not(unix))]
+        std::process::exit(0);
+    }
+    // `move-resume` (issue #3777) owns its stderr the same way and always
+    // exits 0.
+    if std::env::args().nth(1).as_deref() == Some("move-resume") {
+        #[cfg(unix)]
+        std::process::exit(amplihack_hooks::limit_resume::run_move(
+            std::io::stdin().lock(),
+        ));
         #[cfg(not(unix))]
         std::process::exit(0);
     }

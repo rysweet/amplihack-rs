@@ -47,7 +47,7 @@ pub fn swap_by(
             budget: &budget,
         },
         None,
-        None,
+        crate::commands::profile::rotate::swap_authorize::Mover::Hand,
         exchange,
     )
 }

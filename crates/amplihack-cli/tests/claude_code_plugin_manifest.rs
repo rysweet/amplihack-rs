@@ -184,7 +184,7 @@ const EXPECTED_HOOKS: &[(&str, Option<&str>, &[&str])] = &[
     ),
     ("PreToolUse", Some("*"), &["pre-tool-use"]),
     ("PostToolUse", Some("*"), &["post-tool-use"]),
-    ("Stop", None, &["stop"]),
+    ("Stop", None, &["stop", "move-resume"]),
     ("PreCompact", None, &["pre-compact"]),
     ("SessionEnd", None, &["session-stop-event"]),
     ("StopFailure", Some("rate_limit"), &["limit-resume"]),

@@ -212,7 +212,7 @@ pub(super) fn recover_with(
     // would read that write as the install. Without the field the proof of
     // an excluded live login falls back to `swapped_at`, the swap's start,
     // which is earlier than any such write.
-    finish(rs, home, &j, &auth.incoming, None)?;
+    finish(rs, home, &j, &auth.incoming, None, None)?;
     drop_locks(store, rs, home, &mut j)?;
     rs.delete_journal()?;
     super::swap_expect::settle(store, &from, auth.pending);
