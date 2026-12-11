@@ -695,7 +695,8 @@ fn the_issue_1873_files_are_not_used_for_identity() {
 fn live_refresh_only_refreshes_an_expired_login() {
     let text = source("live_refresh.rs");
     let code = code_lines(&text).join("\n");
-    assert!(code.contains("usage_direct::refresh_expired("));
+    // Issue #3748: the sibling that keeps the server's refusal beside the reason.
+    assert!(code.contains("usage_direct::refresh_expired_noted("));
     for f in [
         "usage_direct::read",
         "usage_direct::account",
@@ -707,11 +708,8 @@ fn live_refresh_only_refreshes_an_expired_login() {
     }
     let direct =
         fs::read_to_string(rotate_dir().parent().unwrap().join("usage_direct.rs")).unwrap();
-    // Issue #2019: `refresh_expired` delegates to `refresh_expired_with`,
-    // which takes an injected clock; the expiry check lives there.
-    let wrapper = body_of(&direct, "refresh_expired");
-    assert!(wrapper.contains("refresh_expired_with("));
-    let body = body_of(&direct, "refresh_expired_with");
+    // Issue #3748: the expiry check lives in `refresh_expired_noted`.
+    let body = body_of(&direct, "refresh_expired_noted");
     assert!(
         body.contains("expired_at(creds.expires_at_ms, req.now_ms)"),
         "only an expired token"

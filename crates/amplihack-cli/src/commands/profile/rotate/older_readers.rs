@@ -34,6 +34,9 @@ use super::ledger::{RotateLedger, RotateState};
 /// - `model_limits` (issue #3706), read only by this binary's cycle and
 ///   limit-resume record. An older rotator then judges the login's models
 ///   on the weeks it reads, as before.
+/// - `login_files` (issue #3748), read only by this binary's cycle. Without
+///   it no login-changed ALERT is written, which loses an alert and moves
+///   nothing.
 ///
 /// `overflow_blocked` is kept (issue #3105, which reverses the trade-off
 /// #2890 accepted). A block a failed agent step records for a plan login
@@ -65,6 +68,7 @@ pub fn for_older_readers(l: &RotateLedger, older: bool) -> RotateLedger {
         // Issue #3181: only this binary reads the highest readings.
         out.high_water = Default::default();
         out.model_limits = Default::default(); // Issue #3706.
+        out.login_files.clear(); // Issue #3748.
         out.advisory_alert = None;
         // Issue #2218: only this binary's local proof of an excluded live
         // login reads it.

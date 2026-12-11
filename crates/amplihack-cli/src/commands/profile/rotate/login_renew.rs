@@ -6,6 +6,7 @@ use super::{Budget, Reader};
 use crate::commands::profile::auto_switch::kit::CREDS;
 use crate::commands::profile::rotate::identify::{Account, LoginKind, login_kind};
 use crate::commands::profile::rotate::prelude::live_refresh::RefreshFn;
+use crate::commands::profile::usage_direct::{Refused, Rejection};
 use std::path::{Path, PathBuf};
 
 impl Reader<'_> {
@@ -47,7 +48,7 @@ impl Reader<'_> {
             .borrow()
             .iter()
             .find(|(d, _)| d == dir)
-            .map(|(_, r)| *r);
+            .map(|(_, r)| r.as_ref().map(|refused| refused.why));
         if let Some(previous) = tried {
             return previous.map_or(Ok(()), Err);
         }
@@ -59,11 +60,12 @@ impl Reader<'_> {
             return Ok(());
         }
         let failed = self.budget.renewal(|| refresh(root, dir)).err();
+        let why = failed.as_ref().map(|refused| refused.why);
         self.budget
             .renewed
             .borrow_mut()
             .push((dir.to_path_buf(), failed));
-        failed.map_or(Ok(()), Err)
+        why.map_or(Ok(()), Err)
     }
 }
 
@@ -86,8 +88,8 @@ impl Budget {
     /// after them unread.
     pub(in crate::commands::profile::rotate) fn renewal(
         &self,
-        refresh: impl FnOnce() -> Result<bool, &'static str>,
-    ) -> Result<bool, &'static str> {
+        refresh: impl FnOnce() -> Result<bool, Refused>,
+    ) -> Result<bool, Refused> {
         let started = (self.now)();
         let result = refresh();
         let elapsed = (self.now)().saturating_duration_since(started);
@@ -98,6 +100,18 @@ impl Budget {
         };
         self.exclude(elapsed.saturating_sub(charged));
         result
+    }
+}
+
+impl Budget {
+    /// Issue #3748: the token server's refusal of this cycle's renewal of
+    /// `dir`, when the server rejected it. Cleared by [`Budget::reset`].
+    pub fn renewal_rejection(&self, dir: &Path) -> Option<Rejection> {
+        self.renewed
+            .borrow()
+            .iter()
+            .find(|(d, _)| d == dir)
+            .and_then(|(_, r)| r.as_ref()?.rejection.clone())
     }
 }
 

@@ -69,6 +69,8 @@ mod lifetime;
 #[cfg(unix)]
 mod log;
 #[cfg(unix)]
+mod login_files;
+#[cfg(unix)]
 mod login_identity;
 #[cfg(unix)]
 mod lost;

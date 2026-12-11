@@ -2572,11 +2572,12 @@ A login that cannot be renewed is skipped as `needs sign-in`. That is a
 login whose refresh the token server rejects (this includes a login past its
 time limit), one with an expired access token and no refresh token, or one
 with no access token. The cycle writes one alert for it, which names the
-check that failed, with the HTTP status of a rejected refresh, and the
-`expiresAt` its record shows:
+check that failed, with the HTTP status of a rejected refresh, the server's
+`error` value and the UTC time of the refusal, and the `expiresAt` its
+record shows:
 
 ```
-2026-12-10T08:00:05Z ALERT: profile personal needs sign-in: identity read: refresh rejected (http 400); expiresAt 2026-12-10T07:12:40Z
+2026-12-10T08:00:05Z ALERT: profile personal needs sign-in: identity read: refresh rejected (http 400); error invalid_grant; refused at 2026-12-10T08:00:04Z; expiresAt 2026-12-10T07:12:40Z
 2026-12-10T08:00:05Z skip: personal (needs sign-in)
 ```
 
@@ -2586,13 +2587,31 @@ accepting the client. A server may also answer a login past its time limit
 with `401`; either answer means the login needs sign-in. The renewal is
 tried once in each cycle, so a login the server rejected gets one refresh
 request and one alert in each `watch` cycle until it is logged in again.
-The alert shows no token and no part of the server's answer but its
-status. A login with no access token keeps the single alert it gets when
+The alert shows no token. Of the server's answer it shows only the status
+and the answer's `error` value, at most 64 printable characters; the value is
+left out when the answer gives none. An `error` of `invalid_grant` is the
+sign of a retired refresh token. A login with no access token keeps the single alert it gets when
 its token goes missing. A login that needs sign-in is
 counted as `needs sign-in` on the no-capacity line, not as unknown or
 failed. It is left off the `cycle` line, as other skipped logins are, and it
 does not hold the move onto credits. Log it in again with
 `amplihack profile login <name>`.
+
+A login can also stop being signed in outside amplihack: another tool or a
+sign-out can replace the login file with one that holds no OAuth tokens.
+Each cycle records whether every stored login file holds OAuth tokens, with
+its size and modification time. When a file that held them holds none at the
+next cycle, in the same place and with no swap since, the cycle writes one
+ALERT:
+
+```
+2026-12-10T08:10:00Z ALERT: profile personal login changed outside amplihack: the OAuth login was replaced by one without OAuth tokens; changed 2026-12-10T08:04:17Z; size 471 -> 2 bytes; the login needs a new sign-in (amplihack profile login personal)
+```
+
+The time is the file's modification time in UTC, and the sizes are those
+before and after the change. The ALERT is written once for each change. A
+file amplihack wrote, by a refresh, a seed or a swap, never gives it. Log
+the profile in again with `amplihack profile login <name>`.
 
 `amplihack profile switch` reads its candidates through the same locked
 prelude as a rotate cycle, so a manual switch renews an expired candidate
@@ -3420,6 +3439,12 @@ flag until [#1960](https://github.com/rysweet/amplihack-rs/issues/1960) is
 closed. Run `amplihack profile verify` again afterwards; it exits 0 once every
 folder holds its recorded account. The full rules are in
 [profile verify](../reference/profile-command.md#profile-verify).
+
+`verify` compares accounts, so it cannot tell shared grants apart: two
+sign-ins of one account on two hosts show the same account whether or not
+they share one refresh grant. The `error` value in a
+[needs-sign-in alert](#logins-that-need-sign-in), such as `invalid_grant`, is
+the sign of a retired refresh token.
 
 #### Record a profile that shows `no record`
 
