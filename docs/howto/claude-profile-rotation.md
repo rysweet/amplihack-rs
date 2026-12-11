@@ -244,11 +244,14 @@ It also does three more things:
 
   `amplihack profile rotate` prints the same line and exits 0, and
   `rotate status` shows `hold: spare`.
-- **Does not wake sessions stopped by a usage limit.** `switch` writes no
-  [swap record](#the-swap-record), so the
-  [limit-resume hook](#resume-sessions-stopped-by-a-usage-limit) keeps
-  waiting. Each session's owner can
-  [continue it in their own terminal](#continue-a-session-yourself).
+- **Wakes sessions stopped by a usage limit.** A `switch` that moves a
+  login writes a [swap record](#the-swap-record), as a rotator swap does,
+  so the [limit-resume hook](#resume-sessions-stopped-by-a-usage-limit)
+  resumes sessions that stopped before it (issue #3771). The switch reads
+  no usage, so the record shows the login full only when the ledger holds
+  it as full or its high-water peak is at 100%. A session it does not
+  resume can be
+  [continued in its own terminal](#continue-a-session-yourself).
   A waiting recipe step follows the
   [recipe-step switch rule](#steps-that-wait-on-a-usage-limit).
 
@@ -1798,9 +1801,10 @@ After each successful swap, and only then, the rotator writes
 
 `reading` is the new login's usage as the rotator measured it in that cycle,
 rounded up to whole percent. The file holds only login names, numbers, flags
-and times. A stay, an ALERT, a refused or failed swap, a
-[`profile switch`](#switch-to-a-login-by-hand) and an in-session auto-switch
-swap write nothing. For a plan login, a swap whose target reading was not a
+and times. A [`profile switch`](#switch-to-a-login-by-hand) that moves a
+login writes one too, with figures from the ledger (issue #3771). A stay, an
+ALERT, a refused or failed swap and an in-session auto-switch swap write
+nothing. For a plan login, a swap whose target reading was not a
 measured reading, or whose session or weekly figure is not a finite number,
 writes nothing either, so a missing figure is never recorded as 0%. The
 rotator logs `swap record not written: …` and the swap itself stands.

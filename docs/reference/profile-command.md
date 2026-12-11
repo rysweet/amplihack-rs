@@ -12103,8 +12103,18 @@ if a later step refuses. When no recovery ran, a refusal changes nothing.
    reads `switched` without it as room. This record is what lets the
    [usage-limit wait](#usage-limit-wait) rerun steps that stopped on a
    usage limit before the switch; see
-   [Sessions stopped by a limit](#sessions-stopped-by-a-limit). No
-   [swap record](#swap-record) is written.
+   [Sessions stopped by a limit](#sessions-stopped-by-a-limit). When a
+   login moved, the switch then writes a [swap record](#swap-record) from
+   `<from>` to `<name>`, so the
+   [limit-resume hook](#rotate-session-resume) resumes sessions stopped
+   before it (issue #3771). The switch reads no usage, so the record's
+   figures come from the ledger: 100 on both windows while the ledger's
+   `no_room` record names `<name>`, otherwise each window's open
+   high-water peak for `<name>`, or 0 when there is none. `measured_at` and
+   `swapped_at` are the time of the switch, and no organisation outcome is
+   written. A switch to the login already live writes none. A record that
+   cannot be written is one `swap record not written: …` line, and the
+   switch stands.
 10. Release the lock, then check the
     [shared session links](#shared-session-directories) of `<name>` and of
     the profile swapped out. Problems there are warnings on stderr only.
@@ -12176,13 +12186,15 @@ moment of the switch, and a recipe step waiting on a limit in `~/.claude`
 reruns. This holds for every held cycle that follows, because a
 held cycle keeps the `switched` record (see [Rotate pin](#rotate-pin)).
 
-A `switch` does not resume interactive sessions. It writes no
-[swap record](#swap-record), so the
-[limit-resume hook](#rotate-session-resume) keeps waiting, and the held
-cycles that follow swap nothing, so they write none either. Continue such a
-session yourself (Esc, Ctrl+U, `continue`, Enter), or run
-`switch --none` and let the rotator's next swap to a login with room resume
-it.
+A `switch` that moves a login also resumes interactive sessions stopped
+on a limit before it (issue #3771). It writes a
+[swap record](#swap-record), and the
+[limit-resume hook](#rotate-session-resume) judges it as it judges a
+rotator swap: a session stopped before the switch resumes when the record
+shows room. The held cycles that follow swap nothing, so they write no
+further record. A session the record does not resume, such as one on a
+login the ledger holds as full, can be continued by hand (Esc, Ctrl+U,
+`continue`, Enter).
 
 #### Warning about an older rotator
 
@@ -12298,7 +12310,7 @@ fails to parse is left unchanged and reported as `RotateInconsistent`.
 | `rotate.log.1` | The previous log, after rotation. |
 | `rotate.err` | The background process's own stdout and stderr, and one line from each launch that [started](#rotate-autostart) a rotator or failed to. Not rotated. |
 | `autostart` | The [autostart](#rotate-autostart) setting: `on` or `off` and a newline. Missing means on. |
-| `swap.json` | The [swap record](#swap-record): `seq`, `live_login`, `from_login`, `swapped_at`, `reading` (`session`, `week`, `measured_at`), for a marked overflow profile, `overflow` (`tier`, `spend_block`), and, when the new login has no room for a model, `no_room_models`. Written atomically, mode `0600`, under the rotate lock, only after a successful swap in a rotate cycle. Read by the [limit-resume hook](#rotate-session-resume). Not part of the ledger; deleting it is safe, and the next swap writes `seq` 1. |
+| `swap.json` | The [swap record](#swap-record): `seq`, `live_login`, `from_login`, `swapped_at`, `reading` (`session`, `week`, `measured_at`), for a marked overflow profile, `overflow` (`tier`, `spend_block`), and, when the new login has no room for a model, `no_room_models`. Written atomically, mode `0600`, under the rotate lock, only after a successful swap in a rotate cycle or a `profile switch` that moved a login. Read by the [limit-resume hook](#rotate-session-resume). Not part of the ledger; deleting it is safe, and the next swap writes `seq` 1. |
 | `pin` | The [rotation pin](#rotate-pin): one profile name and a newline. Written by `profile switch <name>`, removed by `profile switch --none`. Not part of the ledger. |
 | `sessions-archive.last` | When the [daily session archive](#rotate-daily-session-archive) last started: epoch seconds and a newline. Written atomically before each run; removed when a run stops early after archiving something, so the next pass carries on. |
 | `owner` | The [owner marker](#rotate-owner): `unit=`, `pid=` and `since=` lines. Written by a supervised `rotate watch`, removed only by `rotate owner clear`. Not part of the ledger. |

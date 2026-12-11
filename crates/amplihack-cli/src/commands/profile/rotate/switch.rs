@@ -2,8 +2,9 @@
 //! with the rotator's own prelude (lock, recovery, identify), candidate
 //! check and swap, then,
 //! still under the lock, pins rotation to NAME, makes it the default and
-//! records the switch as the ledger's last cycle, so the limit-resume hook
-//! wakes sessions stopped before it. A refused switch is an error and
+//! records the switch as the ledger's last cycle and, when a login moved,
+//! writes the swap record (issue #3771), so the limit-resume hook wakes
+//! sessions stopped before it. A refused switch is an error and
 //! changes nothing: not the default, not the pin, not the ledger and not
 //! the live login (issue #3732). `release` removes the pin and the
 //! default together, under the same lock, for `profile switch --none`. Prints nothing,
@@ -21,6 +22,7 @@ use super::platform_block;
 use super::prelude::{Prelude, locked_prelude};
 use super::settings;
 use super::swap::{self, LOGIN_NOT_MOVABLE, NO_STORED_LOGIN_HINT, Source};
+use super::swap_record;
 use super::{Released, TuneFlags};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{CREDS, State, exists, now};
@@ -187,6 +189,25 @@ pub(super) fn switch_in(
     }
     if let Err(err) = record_switch(&ctx.rs) {
         return after("rotate ledger", err);
+    }
+    // Issue #3771: the limit-resume hook wakes only on the swap record, so
+    // a moved login writes one, still under the lock. A failure is one log
+    // line; the switch stands.
+    if let Switched::Moved { from, to } = &switched {
+        let tier = first
+            .overflow
+            .iter()
+            .find(|e| &e.name == to)
+            .map(|e| e.tier);
+        swap_record::after_switch(
+            &ctx.rs,
+            &mut out,
+            from,
+            to,
+            now(),
+            tier,
+            ctx.settings.week_at,
+        );
     }
     drop(lock);
     // Issue #1634: link the session dirs of both profiles, as a rotate swap
@@ -360,3 +381,7 @@ pub fn release(store: &ProfileStore) -> Result<Released, ProfileError> {
     pointer::clear(store.root()).map_err(|e| ProfileError::RotateReleasePartial(e.to_string()))?;
     Ok(Released { pin, default })
 }
+
+#[cfg(all(test, unix))]
+#[path = "tests_issue_3771_switch.rs"]
+mod tests_issue_3771_switch;

@@ -1116,8 +1116,9 @@ a rotator is running, the hook waits up to 7 days for the rotator to write a
 `<root>/.auto-switch.d/rotate/swap.json`, that differs from the one present
 at the stop, was swapped after the stop, and shows the new
 login below 100% on both windows, or, for a marked overflow profile, with no
-spend block on it. Only a swap writes that file; a stay, an
-ALERT and `profile switch` do not. It does not wait at all when no rotator is
+spend block on it. Only a swap writes that file: a rotator swap, or a
+`profile switch` that moved a login (issue #3771). A stay and an ALERT do
+not. It does not wait at all when no rotator is
 running.
 
 **When the session stopped.** The hook reads the stop time from the
