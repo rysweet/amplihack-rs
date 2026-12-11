@@ -588,6 +588,9 @@ fn attempts(
     // cleared with `inherited_wait`, and offered to the wait, which also ends
     // when an accepted call lifts the block on this login.
     let mut credit_block: Option<ProfileName> = None;
+    // Issue #3768: the model the limit behind `inherited_wait` named, set
+    // and cleared with it and offered to the wait.
+    let mut model_wait = None;
     // Set when the step was moved off the inherited profile only for being
     // over the auto-switch threshold (no window at 100%). That profile still
     // has capacity, so when the candidate is limited the step goes back to
@@ -844,12 +847,14 @@ fn attempts(
             };
             inherited_wait = Some(planned);
             credit_block = None;
+            model_wait = None;
         }
         // Issue #2857: a usage limit decides the wait, as it always has. The
         // 429 arm above ran only when there is no limit message at all, so a
         // retry that printed both is planned by the message here and the 429
         // beside it adds nothing.
         if let Some(lim) = &limited {
+            model_wait = lim.model;
             // Issues #2890, #2911, #2909: every limit of every kind blocks
             // the login this attempt ran under, until the reset the message
             // stated, held to the kind's own window (five hours for a
@@ -1092,6 +1097,7 @@ fn attempts(
             waiter.offer_earliest_reset(block.as_ref().map(|(_, at)| *at));
             waiter.offer_overflow(target.is_some());
             waiter.offer_credit_block(credit_block.clone());
+            waiter.offer_model_wait(model_wait);
             // Issue #2816: the retry the wait earns is announced only once
             // its prompt is known not to be cut short. `replay` is asked at
             // that moment and not before, so a source that failed during the

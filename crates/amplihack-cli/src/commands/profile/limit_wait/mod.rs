@@ -148,7 +148,7 @@ use super::attempt::Signals;
 use super::name::ProfileName;
 use super::rotate;
 use super::store::ProfileStore;
-use crate::commands::recipe::run::limit_patterns::LimitKind;
+use crate::commands::recipe::run::limit_patterns::{LimitKind, LimitModel};
 use amplihack_utils::rotator_status::Ledger;
 use anyhow::Result;
 use clock::Clock;
@@ -409,6 +409,11 @@ pub(crate) struct Waiter {
     /// for one call of [`Waiter::after_limit`] and taken by it, as
     /// `earliest_reset`.
     credit_block: Option<ProfileName>,
+    /// Issue #3768: the model the limit the wait about to be planned is for
+    /// named, on any login. Offered for one call of [`Waiter::after_limit`]
+    /// and taken by it; while that wait runs, the step holds a marker the
+    /// rotator reads (`rotate::step_block::hold_model_wait`).
+    model_wait: Option<LimitModel>,
     /// Issue #3663: [`Waiter::ledger_root`], resolved on first use and kept
     /// for the rest of the step, so every read and write of one step uses
     /// one ledger even if a rotator starts or stops while it runs.
@@ -442,6 +447,7 @@ impl Waiter {
             overflow_offered: false,
             overflow: None,
             credit_block: None,
+            model_wait: None,
             ledger_root: std::cell::OnceCell::new(),
         }
     }
@@ -473,6 +479,13 @@ impl Waiter {
     /// takes the offer whatever it does.
     pub(crate) fn offer_credit_block(&mut self, login: Option<ProfileName>) {
         self.credit_block = login;
+    }
+
+    /// Offers the wait about to be planned the model the limit named, when
+    /// it named one (issue #3768). The next call to [`Waiter::after_limit`]
+    /// takes the offer whatever it does.
+    pub(crate) fn offer_model_wait(&mut self, model: Option<LimitModel>) {
+        self.model_wait = model;
     }
 
     /// A digest of the login fingerprint now (issue #1621): what a later
@@ -776,6 +789,7 @@ impl Waiter {
         let overflow_offered = std::mem::take(&mut self.overflow_offered);
         // Issue #3627: taken on every call too.
         let credit_login = self.credit_block.take();
+        let model_wait = self.model_wait.take();
         let Some(settings) = self.settings else {
             return AfterLimit::Finish(None);
         };
@@ -958,6 +972,15 @@ impl Waiter {
                 if let Some(login) = full_login::full_login(&p, &self.watch, &self.attempt_login) {
                     (End::LoginFull, Some(login))
                 } else {
+                    // Issue #3768: removed when the wait ends, as `_marker` drops.
+                    let _marker = model_wait
+                        .zip(self.ledger_root())
+                        .and_then(|(model, root)| {
+                            rotate::step_block::hold_model_wait(
+                                &rotate::ledger::RotateState::new(&root),
+                                model,
+                            )
+                        });
                     let mut deps = RealDeps {
                         clock: &mut self.clock,
                         watch: &self.watch,

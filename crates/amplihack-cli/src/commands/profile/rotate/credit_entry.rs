@@ -42,21 +42,13 @@ use super::super::observe::{Measurement, Snap, decide_with};
 use super::super::step_block::handoff;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
-use crate::commands::profile::overflow::PLATFORM_TIER;
 use crate::commands::profile::usage_cmd::CallAnswer;
 
 /// The credit login `m` moves to, when it has no accepted call this cycle.
 /// A credit login is an entry of `snap`'s decision order whose tier is not
 /// the API key's, as `decide_with` counts it.
 fn unchecked<'a>(snap: &Snap, m: &'a Measurement) -> Option<&'a ProfileName> {
-    let Decision::Swap { to, .. } = &m.decision else {
-        return None;
-    };
-    let credit = snap
-        .decision_overflow()
-        .iter()
-        .any(|e| &e.name == to && e.tier != PLATFORM_TIER);
-    (credit && !m.seen.extra.accepted.contains_key(to)).then_some(to)
+    super::model_avoid::credit_move(snap, m).filter(|to| !m.seen.extra.accepted.contains_key(*to))
 }
 
 /// The decision `m`, after the accepted-call check on each credit login it
@@ -65,9 +57,10 @@ fn unchecked<'a>(snap: &Snap, m: &'a Measurement) -> Option<&'a ProfileName> {
 pub(in crate::commands::profile::rotate) fn check(
     ctx: &Ctx,
     snap: &Snap,
-    mut m: Measurement,
+    m: Measurement,
     out: &mut Sink,
 ) -> Result<Measurement, ProfileError> {
+    let mut m = super::model_avoid::check(ctx, snap, m)?; // Issue #3768.
     let Some(call) = ctx.call_check.filter(|_| !ctx.read_only) else {
         return Ok(m);
     };

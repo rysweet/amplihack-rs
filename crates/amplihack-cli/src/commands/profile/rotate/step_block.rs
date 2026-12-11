@@ -126,6 +126,8 @@ pub use attribution::{note_unattributed, refused_login, started_on_credit_login,
 /// recorded per login and model, and never dropped without a line.
 #[path = "step_model.rs"]
 mod model;
+/// Issue #3768: the marker a step holds while it waits on a limit naming a model.
+pub(in crate::commands::profile) use super::spend_blocks::model_wait::hold as hold_model_wait;
 pub use model::no_store_model_line;
 pub use model::{
     note_credit_model_limit, note_model_limit, note_model_no_login, note_unattributed_model,
