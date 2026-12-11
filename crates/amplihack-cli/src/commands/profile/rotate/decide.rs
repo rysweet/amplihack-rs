@@ -9,6 +9,8 @@ use crate::commands::profile::usage_parse::{UsageReport, UsageState, UsageWindow
 // Issue #2910: the one rule for choosing a swap target, and what it needs.
 #[path = "last_good.rs"]
 pub(super) mod last_good;
+#[path = "session_room.rs"]
+pub(super) mod session_room;
 #[path = "target.rs"]
 pub(super) mod target;
 #[path = "target_confirm.rs"]
@@ -389,3 +391,7 @@ pub(super) fn held(hold: u64, swapped_at: Option<i64>, now: i64) -> bool {
         && swapped_at
             .is_some_and(|t| now.saturating_sub(t) < i64::try_from(hold).unwrap_or(i64::MAX))
 }
+
+#[cfg(test)]
+#[path = "tests_issue_1906_cycle.rs"]
+mod tests_issue_1906_cycle;

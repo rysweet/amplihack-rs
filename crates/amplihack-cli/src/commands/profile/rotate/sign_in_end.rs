@@ -35,14 +35,13 @@ use super::log::Sink;
 use super::observe::Snap;
 use super::overflow::{OverflowInput, Verdict};
 use super::settings::{Settings, shown};
+pub(super) use super::sign_in_end_lines::{cycle_entries, skip_line, status_lines};
 pub(super) use super::sign_in_end_record::SignInEndAlert;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::probe_limits;
-use crate::commands::profile::sign_in_end::{
-    Claude, Place, Reader, SignInEnd, read_all, timeout, utc,
-};
+use crate::commands::profile::sign_in_end::{Claude, Place, read_all, utc};
 use amplihack_utils::organisation_affinity::Affinity;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -229,25 +228,6 @@ pub(super) fn leave_out(
     });
 }
 
-/// The `skip:` line that gives a left-out login's end time.
-pub(super) fn skip_line(name: &ProfileName, snap: &Snap) -> Option<String> {
-    let end = snap.sign_in_ends.get(name.as_str())?;
-    Some(format!("skip: {name} sign-in ends {}", utc(Some(*end))))
-}
-
-/// The cycle line's entries for the candidates left out within the margin,
-/// as ` <name>:sign-in ends <UTC>`, appended after the measured logins.
-pub(super) fn cycle_entries(snap: &Snap) -> String {
-    snap.skips
-        .iter()
-        .filter(|(_, s)| *s == Skip::SignInEnd)
-        .map(|(n, _)| {
-            let end = snap.sign_in_ends.get(n.as_str()).copied();
-            format!(" {n}:sign-in ends {}", utc(end))
-        })
-        .collect()
-}
-
 /// A stay of a live plan login whose end time is within the margin becomes
 /// a swap to the top of the threshold ranking. Never across organisations.
 /// Any other verdict is returned as is.
@@ -366,46 +346,4 @@ pub(super) fn alerts(
         );
     }
     Ok(())
-}
-
-/// The `sign-in ends:` lines of `profile rotate status`, one for each
-/// profile in the store: the live one (the ledger's) read in `~/.claude`.
-/// A time that could not be read shows `unknown (<cause>)` with the kept
-/// cause. A profile in the auto-switch `exclude` list is never read:
-/// `unknown`.
-pub(super) fn status_lines(
-    store: &crate::commands::profile::store::ProfileStore,
-    home: Option<&std::path::Path>,
-    live: Option<&str>,
-    claude: Claude,
-) -> Vec<String> {
-    let Some(home) = home else {
-        return Vec::new();
-    };
-    let mut r = Reader::new(store, home, claude, timeout());
-    let names = store.list().unwrap_or_default();
-    // An unreadable exclude list excludes every profile, as it does for a read.
-    let excluded = crate::commands::profile::usage_cmd::exclude_list(store.root(), |_| {});
-    let lines = names
-        .iter()
-        .filter_map(|n| ProfileName::parse(n).ok())
-        .map(|n| {
-            let place = if live == Some(n.as_str()) {
-                Place::Live
-            } else {
-                Place::Parked
-            };
-            let read = excluded.as_ref().is_ok_and(|x| !x.contains(&n));
-            let end = if read {
-                r.end(&n, place)
-            } else {
-                SignInEnd::default()
-            };
-            format!("sign-in ends: {n} {}", end.text())
-        })
-        .collect();
-    if let Err(line) = r.save() {
-        eprintln!("{line}");
-    }
-    lines
 }

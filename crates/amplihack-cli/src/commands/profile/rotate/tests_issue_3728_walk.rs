@@ -39,6 +39,9 @@ use std::time::{Duration, Instant};
 
 const DAY: i64 = 86_400;
 
+/// Issue #1906: a due swap reads every plan login before it chooses.
+#[path = "tests_issue_1906_walk.rs"]
+mod due_swap;
 /// After the walk ends early, and the second event in the walk's own order.
 #[path = "tests_issue_3728_walk_end.rs"]
 mod end;
@@ -422,14 +425,15 @@ fn forty_logins_read_the_live_login_and_the_candidates_up_to_the_first_with_room
 
 /// Scenario (g): one cycle that moves off a live login at its session
 /// threshold, with 40 logins. A one-shot cycle reads the live login and all
-/// 39 candidates, then the target again in the gate: 41 reads. A watch
-/// cycle reads the live login and the candidates up to the first with room,
-/// and the gate does not read that target again: 4 reads.
+/// 39 candidates, then the target again in the gate: 41 reads. Issue #1906
+/// changed the watch cycle: the swap is due, so it reads every plan login
+/// once before it chooses, and the gate does not read the target again: 40
+/// reads, where it read 4 when it stopped at the first candidate with room.
 #[test]
-fn a_watch_cycle_reads_four_logins_where_a_one_shot_cycle_reads_41() {
+fn a_due_swap_in_a_watch_cycle_reads_each_login_once_where_a_one_shot_cycle_reads_41() {
     let names = many();
     let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-    for (mode, expected) in [(Mode::OneShot, 41), (Mode::Watch, 4)] {
+    for (mode, expected) in [(Mode::OneShot, 41), (Mode::Watch, 40)] {
         let f = fleet(&refs, &[]);
         private_run(&f, |t| {
             let mut c = watch(&f);
@@ -440,7 +444,7 @@ fn a_watch_cycle_reads_four_logins_where_a_one_shot_cycle_reads_41() {
             assert_eq!(total_reads(), expected, "{mode:?}");
             if mode == Mode::Watch {
                 assert_eq!(reads("work"), 1);
-                assert!(names[..3].iter().all(|who| reads(who) == 1));
+                assert!(names.iter().all(|who| reads(who) == 1));
             }
         });
     }

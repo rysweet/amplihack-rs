@@ -80,15 +80,19 @@ fn a_failed_reread_with_occupied_credit_does_not_create_capacity() {
     assert_live_block(&f);
 }
 
+/// Issue #1906 changed this expectation (11 December 00:29Z case): the
+/// fallback onto p2, at 97% of its session, is no longer taken off the
+/// blocked live login, because p2 has no session room. After the re-read of
+/// p6 with the credit login occupied, the cycle stays with the ALERT.
 #[test]
-fn an_above_threshold_fallback_remains_available_after_rereading_with_occupied_credit() {
+fn no_above_threshold_fallback_is_taken_after_rereading_with_occupied_credit() {
     let f = issue_fleet(&[]);
     f.block("work", "spend_limit", clock() + DAY);
     let out = occupied_cycle(&f, &issue_table(), still_full());
     let log = f.log();
-    assert_eq!(out, CycleOutcome::Swapped, "{log}");
-    assert!(f.live_is("p2"), "{log}");
-    assert_eq!(reads(), vec!["p6".to_string(), "p2".to_string()], "{log}");
+    assert_eq!(out, CycleOutcome::Alerted, "{log}");
+    assert!(f.live_is("work"), "{log}");
+    assert_eq!(reads(), vec!["p6".to_string()], "{log}");
     assert_ne!(tag(&f).as_deref(), Some("in"), "{log}");
     assert_live_block(&f);
 }
@@ -169,8 +173,11 @@ fn recovering_a_passed_reset_does_not_bypass_failed_live_probe_damping() {
     assert!(f.live_is("work"), "{log}");
 }
 
+/// Issue #1906 changed this expectation: the near plan logins have no
+/// session room, so the decision is the ALERT, not the fallback onto p2. It
+/// still keeps the decision's credit availability.
 #[test]
-fn the_fallback_keeps_the_decisions_credit_availability_when_a_reset_defers_credit() {
+fn the_alert_keeps_the_decisions_credit_availability_when_a_reset_defers_credit() {
     for blocked in [false, true] {
         let f = issue_fleet(&[]);
         f.block("work", "spend_limit", clock() + DAY);
@@ -192,7 +199,8 @@ fn the_fallback_keeps_the_decisions_credit_availability_when_a_reset_defers_cred
         ));
         let probes = table.into_iter().map(|(n, p)| (name(n), p)).collect();
         let m = decide_with(&ctx, &snap, live(), probes, clock(), &Extra::default()).unwrap();
-        assert!(matches!(m.decision, Decision::Swap { to, .. } if to == name("p2")));
+        // Issue #1906: no fallback onto p2 at 97%, which has no session room.
+        assert_eq!(m.decision, Decision::Alert);
         assert_eq!(m.seen.credit_available, !blocked);
         assert!(m.seen.passed.is_empty());
     }

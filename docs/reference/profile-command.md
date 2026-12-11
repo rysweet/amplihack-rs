@@ -1491,7 +1491,30 @@ credit login is confirmed when its read in the cycle shows it takes the work
 below `--session-at` ([overflow](#rotate-overflow)).
 
 The cycle decides at a confirmed candidate, after the last plan login it
-reads and before the first credit login, and when no candidate is left. A
+reads and before the first credit login, and when no candidate is left.
+Once a decision shows the swap due (a `threshold` or `projected` move, a
+standing block on the live login, or live figures that need a swap with no
+target found), the cycle no longer stops at a confirmed candidate: it reads
+every plan login left, each once, then chooses by the
+[ranking](#rotate-target-choice) among those with the room the swap needs
+(issue #1906). With 40 logins, a due swap reads the live login and the 39
+others once each: 40 reads, where the cycle read as few as 4 when it
+stopped at the first candidate with room. A login whose kept reading shows
+it spent until a stated reset is still not read. Nor is a plan login whose
+kept reading, taken in its session window that is still open, already
+shows it without the session room the swap needs: above `--session-at`
+minus `--margin` for every due swap, whatever made it due, or, for a swap
+the live session makes due, at or above the live login's session. A session figure
+only rises until its window resets, so a read now could not give it room.
+A no-room stay is a due swap with no target found; its first cycle reads
+the plan logins. Each later cycle of the stay reads the live login and the
+candidates up to its first decision, as any cycle does (the first in the
+read order, and more while those read are not confirmed), and after that
+only the plan logins that may have gained room since: one whose session
+has reset, one the live login's rising session has passed, or one with no
+kept reading that can stand. With 40 logins whose kept readings show no
+room and a first login below `--session-at`, a later cycle of the stay
+makes 2 reads, not 40. Credit logins keep their order and rules. A
 stay that needs no target, a stay on a credit login below its thresholds
 included, ends the reads, and so does a move to a plan login or onto a
 credit login read in the cycle. A decision that is an ALERT, a move onto a
@@ -6787,6 +6810,15 @@ past `--week-at`, so the rotator leaves it, and is still a valid target,
 because it is not above 95%. `start` passes the resolved value on to the
 background process like every other setting. Auto-switch does not read it.
 
+`--week-at` makes a swap due. A swap the week alone makes due goes to any
+plan login with [session room](#session-room) under `--session-at` by
+`--margin` that meets the week rules (`--week-at`, `--target-week-max`),
+whatever its session compared with the live login's (issue #1906, the
+maintainer's ruling of 11 December). With `--session-at 95 --margin 3`, a
+live plan login at 2% of its session and 99% of its week moves to a login
+at 5% of its session and 10% of its week, and one at 40% and 99% moves to a
+login at 85% and 10%; neither moves to a login at 93% of its session.
+
 ### Rotate cycle
 
 Every non-dry-run cycle runs these steps in order:
@@ -7152,8 +7184,8 @@ the [no-target line](#rotate-no-target) is written only when none does.
 |----------------------------------------|---------|
 | In the `exclude` list, and a candidate is eligible | Swap to the first-ranked eligible candidate, `reason=threshold` or `plan-room`. The live login counts as having no room, so every eligible candidate qualifies, and no damping, hold or home-key stay applies. See [Rotate excluded live profile](#rotate-excluded-live-profile). |
 | In the `exclude` list, no candidate is eligible, and no [overflow](#overflow-decision) move is possible | ALERT `excluded-live`. No swap. |
-| Has no room now: a window at 100%, a spend limit, or an active recorded block | Swap to the first-ranked eligible candidate, `reason=threshold` or `plan-room`. No margin applies: every eligible candidate qualifies, so a login below 100% on both windows is always a target. The rotator cannot swap straight back, because a login with no room is never a candidate. No eligible candidate: ALERT `no-capacity`, see [Rotate no target](#rotate-no-target). |
-| Probe failed | The failed-probe rule below: the live login counts as room `0` and a candidate qualifies when its room is at least `--margin`. The swap is subject to [failed-probe damping](#rotate-failed-live-probes). |
+| Has no room now: a window at 100%, a spend limit, or an active recorded block | Swap to the first-ranked eligible candidate, `reason=threshold` or `plan-room`. No margin on room applies, but off a live plan login a candidate needs [session room](#session-room): its session below `--session-at` by `--margin` (issue #1906). The rotator cannot swap straight back, because a login with no room is never a candidate. No eligible candidate: ALERT `no-capacity`, see [Rotate no target](#rotate-no-target). |
+| Probe failed | The failed-probe rule below: the live login counts as room `0` and a candidate qualifies when its room is at least `--margin`, and off a live plan login it needs [session room](#session-room) too: its session at or below `--session-at` minus `--margin` (issue #1906). The swap is subject to [failed-probe damping](#rotate-failed-live-probes). |
 | Has room, and `session_used >= session-at` or `week_used >= week-at` on a measured reading | Swap to the first-ranked qualifying candidate: one whose room is at least `max(--margin, 1)` more than the live login's. `reason=threshold` when the target is below both thresholds, otherwise `plan-room`. Eligible candidates but none qualifies, or the only qualifying ones are [held](#rotate-hold) or not [confirmed](#rotate-confirmation): stay, with a [stay note](#rotate-no-target). No eligible candidate: ALERT `no-capacity`. |
 | No threshold reached on the live reading, but the live plan login's [sign-in end](#rotate-sign-in-end) is within `--sign-in-end-margin` | The threshold ranking at the no-room floor (any eligible login with room), in the live login's organisation, with no hold. Swap, `reason=sign-in-end`. No qualifying candidate: stay, with no no-capacity ALERT. |
 | No threshold reached on the live reading, but its [projected session use](#rotate-live-reading-freshness) one interval ahead is at or above `session-at` | The same qualifying rule, with the live login's room taken on the projected figures and the target never in another organisation. Swap, `reason=projected`. No qualifying candidate: stay with a stay note, or the ALERT when no candidate is eligible. |
@@ -7185,9 +7217,13 @@ One rule chooses the target of every usage swap: `threshold`, `projected`,
 `upgrade`, `plan-room`, `failed-probe` and `overflow-out`. The one-shot
 `rotate`, `rotate watch` and `--dry-run` all go through it, so on the same
 readings a dry run reports the swap a real cycle makes. A `watch` cycle
-reads the candidates one at a time and stops at the first with room (see
-[Rotate wake](#rotate-wake)), so for logins the rotator has not yet read it
-can take a target that a dry run, which reads every login, ranks below
+reads the candidates one at a time (see [Rotate wake](#rotate-wake)). When
+a swap is due it reads every plan login left before it chooses, so on a
+full read it takes the target a dry run would. It still stops early after
+HTTP 429, at the cycle's deadline or on a stop request, and it does not read
+a login whose kept reading shows it spent until a stated reset. When no swap is due it can stop at the first
+candidate with room, and for logins the rotator has not yet read it can
+then take a target that a dry run, which reads every login, ranks below
 another. An `overflow-in` move is chosen
 by [tier](#overflow-tiers) and the session line
 ([Overflow decision](#overflow-decision)), and is outside it. The rule
@@ -7244,6 +7280,77 @@ Eligible logins qualify against the live login's room, `R`, as follows:
 So a login with room is moved off for another only when the other has
 clearly more to use now, and a login with no room is always moved off for
 any login that has some.
+
+##### Session room
+
+Two rules hold the plan target of a move onto a plan login (issue #1906,
+the maintainer's ruling of 11 December).
+
+**Rule 1, absolute room.** Every move onto a plan login, for any reason
+(`threshold`, `projected`, `plan-room`, `failed-probe`, `upgrade`, the
+[model-week move](#overflow-decision) and `overflow-out`), takes a target
+only when its
+session is below `--session-at` and at or below `--session-at` minus
+`--margin`. With `--session-at 95 --margin 3`, a target qualifies at 92% or
+lower; one at 93% or more is never taken. A live plan login at 100% of its
+session never moves to a login at 98% or 99%. A failed live probe says
+nothing about the live login, and nothing in favour of a target at 98%
+either, so a `failed-probe` move is held to this rule as well, before its
+[damping](#rotate-failed-live-probes). That holds on a live credit login
+too: a failed probe there never moves to a plan login at 98%.
+
+**Rule 2, less session than the live login.** A `threshold` or `projected`
+swap that the live login's session makes due (its session, or a projection
+of it, at or above `--session-at`) also takes a target only when its
+session is below the live login's, whatever either login's week. It applies
+while the live login can still run: its probe read it, it is not an
+overflow profile, it has no active recorded block, and its session and
+all-models week are below 100%. A live login at 93% never moves to a login
+at 95%, and a login at 97% never moves back to one at 94%. A swap the week
+alone makes due is exempt, and moves to any target that meets rule 1 and
+the week rules (`--week-at`, `--target-week-max`).
+
+The rules apply after the qualifying test above, so the room a relief
+needs, the ranking and the [hold](#rotate-hold) are unchanged. With no
+target that meets them, the cycle stays on the live login, or the overflow
+rules move it to a credit login. A plan login they hold back still counts
+as plan room, so the credit logins and the API key are held exactly as
+before.
+
+Rule 1 also holds the overflow rules' own ways onto a plan login: the move
+off an overflow profile to the best plan login (`overflow-out`), and, off
+the API key or a credit login that cannot spend, the move to an eligible
+plan login or to the one that regains capacity first (issues #3538 and
+#3568). With `--session-at 95 --margin 3`, no move off a credit login or the
+API key takes a plan login at 93% or more; the credit logins, the API key, a
+stay or the ALERT apply instead, under the
+[overflow rules](#rotate-overflow).
+
+This scope has a cost. A credit login stays in use, and is billed, while
+plan logins sit at 93% or 94% of their session; before, `overflow-out` took
+such a login at once. A credit login that cannot spend, or the API key,
+with no other way out raises the ALERT and stays, where before it moved to
+a plan login at 90% to 100% of its session. The alternative is an account
+change for every running session onto a login that may decline its calls
+within a minute, as in the cases of 11 December at 00:29Z and 01:29Z.
+Holding these ways to rule 1 changed the expected results of existing tests
+for #1606 P2, #1804, #2136, #3538 and #3568. The scope follows the words of
+the maintainer's ruling on issue #1906: "every move onto a plan login, for
+any reason".
+
+When the rule leaves no target, the rotator stays on the live login and
+writes one line for the stay:
+
+```
+stay: no target has session room below --session-at <N>% by --margin <M>, next session reset <time>
+```
+
+`<time>` is the earliest session reset after the cycle's clock across the
+live login and the plan logins, in UTC to the minute, or the line ends
+`next session reset unknown`. The line goes through the
+ALERT de-duplication of [Rotate log](#rotate-log) under the key kind
+`no-capacity/session-room`, so later cycles of the same stay do not repeat
+it, and a swap or a change of key writes it afresh.
 
 ##### Ranking
 
@@ -7792,7 +7899,8 @@ With nothing to count, `<counts>` is `none`. The line holds no profile
 names, and its ALERT key is `no-capacity` for the first wording and
 `no-capacity/known` for the second, so a change of wording writes a new
 line and a change in the counts does not. The stay notes use the keys
-`no-capacity/stay`, `no-capacity/held` and `no-capacity/unconfirmed`.
+`no-capacity/stay`, `no-capacity/held`, `no-capacity/unconfirmed` and
+`no-capacity/session-room`.
 `--dry-run` prints the line as `would alert: ...` without the `ALERT: `
 prefix.
 
@@ -9019,20 +9127,20 @@ Three tests use that figure, and they are not the same:
 | Eligible target | The [target rule](#rotate-target-choice): a reading in use, both windows below 100%, week at or below `--target-week-max`, no recorded block, not failed | Every usage swap the rotator makes |
 
 A *plan-room target* is an eligible plan login that qualifies against the
-live login. A login at or above `--session-at` can be one: it ranks after
-every eligible login below `--session-at`, because tier is the first
-ranking key, and it needs more room than the live login by the
-[margin](#rotate-target-choice), and the [hold](#rotate-hold) applies when
-the live login still has room.
+live login. A login above `--session-at` minus `--margin` is never one
+([session room](#session-room), issue #1906), off a live plan login or an
+overflow profile, so `reason=plan-room` now marks a target whose week is
+past `--week-at`.
 
 The swap is considered in two cases:
 
 - the live login has no room now: a window at 100%, a spend limit or an
   active recorded block, or the live login is an
-  [overflow profile](#overflow-decision). Every eligible plan login
-  qualifies, so the rotator moves to the first in the ranking. No margin
-  applies, and no swap back is possible, because a login with no room is
-  never a candidate;
+  [overflow profile](#overflow-decision). Off a live plan login, every
+  eligible plan login with [session room](#session-room) qualifies, so the
+  rotator moves to the first in the ranking. No margin on room applies, and
+  no swap back is possible, because a login with no room is never a
+  candidate;
 - the live login has room, but has reached `--session-at` or `--week-at` on a
   measured reading (a failed live probe is left to the
   [failed-probe rules](#rotate-failed-live-probes), and a
@@ -9209,7 +9317,8 @@ it keeps nothing unused.
 While the live login is a per-token profile (credit or API key), the order
 is:
 
-1. a plan login below `--session-at` chosen by the
+1. a plan login with [session room](#session-room) (at or below
+   `--session-at` minus `--margin`) chosen by the
    [target rule](#rotate-target-choice), `reason=overflow-out`. The live login
    counts as having no room, so every such login qualifies, and the first in
    the ranking is taken: the most room, then the lowest week use, then the
@@ -9222,8 +9331,10 @@ is:
    - the live profile is blocked by a spend limit or an
      [API-key block](#api-key-block): the next usable one after it;
 3. off the API key, or off a blocked credit profile when no other credit
-   profile can be used, the first-ranked eligible plan login at or above
-   `--session-at`, `reason=overflow-out`: it costs nothing;
+   profile can be used, the first-ranked eligible plan login with
+   [session room](#session-room), `reason=overflow-out`: it costs nothing.
+   A plan login at or above `--session-at` minus `--margin` is never taken
+   (issue #1906);
 4. otherwise a stay, or the ALERTs described under
    [Overflow decision](#overflow-decision) and
    [Moving off the API key](#moving-off-the-api-key).
@@ -9394,11 +9505,10 @@ profile:
   profile can be reached, for example one in another organisation while the
   live login still has room, the swap onto the plan login stands.
 - On a credit profile, such a login is not a way back, so the rotator does
-  not leave credits for a login it would leave again a cycle later. It is the
-  way off a credit profile that cannot spend, when no other credit profile can
-  take the work.
-- It still keeps the API key unused, as any plan login with room does, and
-  it is a way off the API key when no credit profile is usable.
+  not leave credits for a login it would leave again a cycle later. Nor is it
+  the way off a credit profile that cannot spend, or off the API key: every
+  move onto a plan login needs [session room](#session-room) (issue #1906).
+- It still keeps the API key unused, as any plan login with room does.
 - A plan login whose probe failed is
   [counted full](#a-rejected-plan-login-counted-full) when its newest stored
   reading shows its session at or above `--session-at` with the stated reset
@@ -9627,8 +9737,8 @@ While the live login is an overflow profile, these rules apply in order:
 
 | Condition | Outcome |
 |-----------|---------|
-| A plan candidate is eligible under the [target rule](#rotate-target-choice) and its session is below `--session-at` | Swap to the plan login the [ranking](#rotate-target-choice) puts first, `reason=overflow-out`: the most room, then the lowest week use, then the name. The live login counts as having no room, so every such login qualifies. `--margin`, `--hold` and `--upgrade-margin` do not apply. A login above `--target-week-max`, with a recorded block, or at or above `--session-at` is not chosen here. |
-| The live profile has an active block, or the live API-key profile reads `spend_limit` | [Block](#overflow-spend-limit-block) the live API-key profile on that reading, then swap to the next eligible credit candidate if the wait rule above still applies, else to the first-ranked eligible plan login, which is at or above `--session-at`, else to the API key under the wait rule when no plan login is eligible, else to the plan login that regains capacity first (the earliest known reset of the window that keeps it full; a tie goes to the first candidate), else ALERT `no-capacity`. A plan login with no known reset, or with a recorded block, is not chosen by that last step. The API-key profile keeps its own rules. |
+| A plan candidate is eligible under the [target rule](#rotate-target-choice) and has [session room](#session-room): its session at or below `--session-at` minus `--margin` | Swap to the plan login the [ranking](#rotate-target-choice) puts first, `reason=overflow-out`: the most room, then the lowest week use, then the name. The live login counts as having no room, so every such login qualifies. `--hold` and `--upgrade-margin` do not apply, and `--margin` applies only through session room (issue #1906). A login above `--target-week-max`, with a recorded block, or above `--session-at` minus `--margin` is not chosen here. |
+| The live profile has an active block, or the live API-key profile reads `spend_limit` | [Block](#overflow-spend-limit-block) the live API-key profile on that reading, then swap to the next eligible credit candidate if the wait rule above still applies, else to the first-ranked eligible plan login with session room, else to the API key under the wait rule when no plan login is eligible, else to the plan login with session room that regains capacity first (the earliest known reset of the window that keeps it full; a tie goes to the first candidate), else ALERT `no-capacity`. A plan login with no known reset, with a recorded block, or at or above `--session-at` minus `--margin` (issue #1906) is not chosen by that last step. The API-key profile keeps its own rules. |
 | Live probe failed | [Failed-probe rules](#rotate-failed-live-probes), with plan candidates as the only targets; otherwise stay on credits. |
 | The live credit login's session is at or above `--session-at`, its all-models week at or above `--week-at`, a per-model week at or above `--week-at` for a model `--overflow-ignores-model-week` does not name, or its [projected session](#projected-swap) reaches `--session-at` | Swap to the next credit login by tier whose session is below `--session-at` and whose per-model weeks pass the rule above, `reason=overflow-in`. Failing that, stay on credits: a plan login at or above `--session-at` is never taken off a live credit login that can still run. A week at a threshold, all-models or per-model, never makes a credit login one that cannot run; only a declined call does, through the block row above. A plan login below `--session-at` is taken before either, by the first row. |
 | Otherwise | Stay on credits. |
@@ -9649,17 +9759,17 @@ another overflow profile after such a block, or when the live one is at a
 threshold and another is below `--session-at`, and never for a lower tier
 that becomes usable again.
 
-The rules do not flap. Off a credit profile that can spend, `overflow-out`
-moves only to a plan login below `--session-at`, and the rotator moves back
+The rules do not flap. Off a credit profile, `overflow-out` moves only to a
+plan login at or below `--session-at` minus `--margin`, and the rotator moves back
 onto credits only once no plan login, that one included, is room and every
 rule above holds again.
 
 If an overflow profile's login is live in `~/.claude` while an eligible plan
-profile below `--session-at` exists, for example
+profile with [session room](#session-room) exists, for example
 after you put it there by hand, the next cycle moves it out with
 `reason=overflow-out`. A plan login above `--target-week-max`, or with a
-recorded block, is not eligible, and one at or above `--session-at` is not a
-way off a credit profile that can spend, so the rotator leaves the overflow
+recorded block, is not eligible, and one above `--session-at` minus
+`--margin` is not a way off a credit profile, so the rotator leaves the overflow
 profile where it is. To keep running on it, remove the
 mark, stop the rotator, or put it there with `amplihack profile switch <name>`,
 which [pins](#pin-and-overflow) it.
@@ -12359,6 +12469,7 @@ run and prints their `reread:` lines; see
 | `wake: ledger changed` / `wake: reset due` / `wake: interval` | `watch` only: why the wait after the last cycle ended, written before the next cycle; see [Rotate wake](#rotate-wake). `wake: interval` is written only when the previous wake had another reason. |
 | `wake: read <r> of <t> logins, the others from their last reading` | `watch` only: a cycle read `<r>` of the `<t>` logins it decides on and took the others' figures from their last reading, after a limit event or a reset, or for a login whose week is spent until a stated reset; written after the `cycle` line. See [Rotate wake](#rotate-wake). |
 | `wake: read <r> of <t> logins, <c> from their last reading, <u> not read <why>` | `watch` only: the cycle read the live login and the candidates in order, took `<c>` candidates' figures from their last reading and left `<u>` out of the decision. `<why>` says why it read no further: `after a confirmed candidate`, `as the decision needed no credit login`, `after a read answered HTTP 429`, `after the cycle's deadline passed` or `after a stop request`; the last three are written even when `<u>` is `0`. Written after the `cycle` line. See [Rotate wake](#rotate-wake). |
+| `wake: swap due, read <r> of <p> plan logins, <n> kept without session room, <k> with room; <why>` | `watch` only: a cycle whose swap was due read `<r>` of its `<p>` plan logins before it chose, left `<n>` unread because the reading the watch kept of each, in its open session window, shows no session room a read could change, and `<k>` of them had the room the swap needs. `<why>` says why the target won: it is the only plan login with room, or it ranks first by room in every model week, by a session below `--session-at`, by the most room, by the lower week at equal room, or by name at equal room and week; or no plan login has the session room a swap needs; or a rule other than the room ranking chose it. See [Rotate wake](#rotate-wake). |
 | `wake: watch rebuilt` / `wake: unavailable (<cause>), using --interval` / `wake: lost (<cause>), using --interval` | `watch` only: the ledger watch was lost and rebuilt, could not be made, or stopped working. `<cause>` is fixed text; see [Rotate wake](#rotate-wake). Each is written at most once per process, and none ends the rotator. |
 | `stop: signal received; cycle abandoned` | `watch` stopped during measurement or before the swap; nothing was moved. |
 | `idle: auto-switch is off` | `watch` with auto-switch turned off; written once per change. |
@@ -12380,13 +12491,13 @@ run and prints their `reread:` lines; see
 Identity refusals write an ALERT on every affected rotation cycle;
 manual switches report the refusal on every attempt. Other ALERTs are
 written only when their key (`no-capacity`, `no-capacity/known`,
-`no-capacity/stay`, `no-capacity/held`, `no-capacity/unconfirmed`, `no-login`,
-`hand-change`, `home-unreadable`, `ambiguous`, `inconsistent`, `auto-switch` or `refused <reason>`
+`no-capacity/stay`, `no-capacity/held`, `no-capacity/unconfirmed`,
+`no-capacity/session-room`, `no-login`, `hand-change`, `home-unreadable`, `ambiguous`, `inconsistent`, `auto-switch` or `refused <reason>`
 for a swap refused under [Swap](#rotate-swap), plus the live
 profile) differs from the key
 stored in the ledger. A key is `<kind>:<live profile or ->`, so
 `no-capacity/known:work` is the key of an `ALERT: no capacity known` line
-written while `work` is live; the five `no-capacity` keys differ so that a
+written while `work` is live; the six `no-capacity` keys differ so that a
 change in what is wrong writes a new line, and none holds a count or a
 percentage. The key is cleared when a cycle stays without alerting
 or a swap succeeds, so the same ALERT can be written again later. The
@@ -17217,9 +17328,9 @@ cycle. `--hold`, `--margin` and `--upgrade-margin` do not apply to them:
 
 | Condition | Outcome |
 |-----------|---------|
-| A plan candidate is a [target](#rotate-target-choice) below `--session-at` | Swap to the plan login the [ranking](#rotate-target-choice) puts first, `reason=overflow-out`: the most room now, then the lower week, then the name. A plan login below 100% on both windows costs nothing, and one with its week above `--target-week-max` is never chosen. A failed plan probe is not a target. |
-| No plan candidate is a target below `--session-at`, and a credit overflow candidate can be used | Swap to the first by tier, `reason=overflow-out`. Credits cost less than the API key, and a move onto a login at or above `--session-at` would soon be followed by the move onto credits. |
-| No credit candidate can be used, and a plan candidate at or above `--session-at` is a target | Swap to the first-ranked one, `reason=overflow-out`. It costs nothing. |
+| A plan candidate is a [target](#rotate-target-choice) with [session room](#session-room), at or below `--session-at` minus `--margin` | Swap to the plan login the [ranking](#rotate-target-choice) puts first, `reason=overflow-out`: the most room now, then the lower week, then the name. A plan login below 100% on both windows costs nothing, and one with its week above `--target-week-max` is never chosen. A failed plan probe is not a target. |
+| No plan candidate is a target with session room, and a credit overflow candidate can be used | Swap to the first by tier, `reason=overflow-out`. Credits cost less than the API key, and a move onto a login at or above `--session-at` would soon be followed by the move onto credits. |
+| No credit candidate can be used | Stay on the API key, or the ALERT below. A plan login at or above `--session-at` minus `--margin` is never taken (issue #1906). |
 | The API key is blocked, and nothing can be used | One ALERT and stay. No swap is attempted. |
 | Otherwise | Stay on the API key. |
 

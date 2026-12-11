@@ -32,8 +32,9 @@ fn held(who: &str) {
 }
 
 /// The first login in candidate order is under its own saved retry
-/// deadline. The walk reads it, counts it unknown, reads the next candidate,
-/// finds room there and moves to it; `spare`, after it, is not read.
+/// deadline. The walk reads it, counts it unknown, and reads on. Issue
+/// #1906: the swap is due, so it reads `spare` too before it chooses, then
+/// moves to `birch`, first by name at equal room.
 #[test]
 fn a_read_declined_under_its_own_saved_retry_deadline_does_not_end_the_walk() {
     let f = fleet(&["aspen", "birch"], &[]);
@@ -46,16 +47,12 @@ fn a_read_declined_under_its_own_saved_retry_deadline_does_not_end_the_walk() {
         let outcome = cycle(&mut c, t, Mode::Watch);
         assert_eq!(outcome, CycleOutcome::Swapped, "{}", f.log());
         assert!(f.live_is("birch"));
-        assert_eq!((reads("aspen"), reads("birch"), reads("spare")), (1, 1, 0));
+        assert_eq!((reads("aspen"), reads("birch"), reads("spare")), (1, 1, 1));
         assert!(unknown().contains(&name("aspen")), "{:?}", unknown());
         let log = f.log();
         let wake = lines_with(&log, "wake: read");
         assert!(wake.iter().all(|l| !l.contains("HTTP 429")), "{log}");
-        assert!(
-            wake.iter()
-                .any(|l| l.contains("after a confirmed candidate")),
-            "{log}"
-        );
+        assert_eq!(lines_with(&log, "wake: swap due").len(), 1, "{log}");
     });
 }
 

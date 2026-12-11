@@ -1,0 +1,211 @@
+//! Issue #1906: a watch cycle whose swap is due reads every plan login it
+//! may read before it chooses (`walk_read.rs`). A swap is due when the
+//! decision moves the live login at its threshold or on its projected
+//! session, when the live login has a standing block (`fresh::due`), or
+//! when the live figures need a swap and the decision found no target. From
+//! the first such decision the walk no longer stops at a confirmed
+//! candidate: it reads the plan logins left, each once, and decides again
+//! when none is left, by the one ranking (`target::ranked`) among those with
+//! the room the swap needs. The credit logins keep their order and rules.
+//!
+//! The cycle then writes a `wake:` line that says how many plan logins it
+//! read, how many had the room the swap needs, and why the target won: the
+//! step of the ranking that put it ahead of the next login with room, that
+//! it was the only one, or that none had room. The room counted is the one
+//! the decision rule applies: the room now a relief needs
+//! (`target::relief_floor`) and, while the live login can still run, the
+//! session room of `session_room::has_room`. The line reads the cycle's
+//! probes only; no clock and no I/O.
+//!
+//! A due swap does not read a plan login again when the reading the watch
+//! kept of it already shows that it has no session room ([`kept_no_room`]).
+//! A session figure only rises until its window resets. Rule 1 of
+//! `session_room` (`--session-at` minus `--margin`) holds every due swap,
+//! and rule 2's bound, the live login's session, is read in the cycle; with
+//! no rule-2 bound (a swap the week alone makes due, a failed probe, a live
+//! login that cannot run) rule 1 alone applies ([`bound`]). So a kept
+//! reading taken in the session window that is still open, whose session
+//! is at or above the rule-2 bound or above `--session-at` minus
+//! `--margin`, shows no room that a read now could change. Without this, each cycle of a stay
+//! with no session room (`target::NoMove::NoSessionRoom`) read every plan
+//! login again for as long as the stay lasted: 40 reads a cycle with 40
+//! logins. Such a login is read again once its session resets, once the
+//! live login's session rises past its kept figure, or when the watch kept
+//! no reading of it that can stand. The line counts these logins apart from
+//! those read.
+
+use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::rotate::cycle::Ctx;
+use crate::commands::profile::rotate::decide::{
+    Decision, Measured, Probed, Reading, needs_swap, session_room, target,
+};
+use crate::commands::profile::rotate::fresh::{self, read_at};
+use crate::commands::profile::rotate::log::wake_msg::{self, Won};
+use crate::commands::profile::rotate::observe::{Measurement, Snap};
+use crate::commands::profile::rotate::settings::Settings;
+
+/// The session bound of the guard on the due decision `m`: the live
+/// login's measured session when rule 2 applies
+/// (`session_room::live_session`), else infinity, so rule 1 alone bounds a
+/// due swap the week alone makes due, a failed probe, or a move off a login
+/// that cannot run. `None` only when the decision kept no probes (a test
+/// stub).
+pub(super) fn bound(ctx: &Ctx, snap: &Snap, m: &Measurement) -> Option<f64> {
+    let (live, _) = m.probed.as_ref()?;
+    let live = Probed {
+        reading: m.live,
+        ..live.clone()
+    };
+    let rule_2 = session_room::live_session(&ctx.settings, &live, not_run(snap, m));
+    Some(rule_2.unwrap_or(f64::INFINITY))
+}
+
+/// Whether the live login of `m` is a credit login or has a standing
+/// block: the guard does not apply to a move off it.
+fn not_run(snap: &Snap, m: &Measurement) -> bool {
+    let live = snap.measured_live();
+    let credit_live = snap
+        .decision_overflow()
+        .iter()
+        .any(|e| Some(&e.name) == live);
+    credit_live || m.seen.live_blocked.is_some()
+}
+
+/// The reading the watch kept of the plan login `name`, at `at`, when it
+/// shows no session room against `bound` that a read now could change
+/// (module documentation): a measured reading whose session window is
+/// still open (`Stored::usable` holds a window to its stated reset) and
+/// that fails `session_room::has_room`. `None` when it must be read.
+pub(super) fn kept_no_room(
+    ctx: &Ctx,
+    name: &ProfileName,
+    at: i64,
+    bound: f64,
+    belongs: impl Fn(&Probed) -> bool,
+) -> Option<Probed> {
+    let p = ctx.stored.usable(name, at, i64::MAX)?;
+    let open = p.windows.session.is_some_and(|w| w.resets_at.is_some());
+    let measured = matches!(p.reading, Reading::Measured { .. });
+    let m = Measured::new(name.clone(), &p);
+    (open && measured && belongs(&p) && !session_room::has_room(&ctx.settings, bound, &m))
+        .then_some(p)
+}
+
+/// The plan logins among `names`, in order.
+pub(super) fn plan<'a>(
+    names: impl Iterator<Item = &'a ProfileName>,
+    is_credit: impl Fn(&ProfileName) -> bool,
+) -> Vec<ProfileName> {
+    names.filter(|n| !is_credit(n)).cloned().collect()
+}
+
+/// Whether the decision `m` shows the swap due: a due move (`fresh::due`),
+/// or no move on live figures that need a swap.
+pub(super) fn is_due(ctx: &Ctx, m: &Measurement) -> bool {
+    let no_move = matches!(m.decision, Decision::Alert | Decision::Stay);
+    fresh::due(m) || no_move && needs_swap(&ctx.settings, &m.live)
+}
+
+/// Adds the due swap's line to the decision `m` when `due`; `plan` is the
+/// plan logins the walk could read, `got` the reads it made and `kept` the
+/// number it did not read because a kept reading showed no room
+/// ([`kept_no_room`]).
+pub(super) fn finish(
+    ctx: &Ctx,
+    snap: &Snap,
+    m: &mut Measurement,
+    (due, plan, got, kept): (bool, &[ProfileName], &[(ProfileName, Probed)], usize),
+) {
+    if !due {
+        return;
+    }
+    let at = m.measured_at;
+    let read_in = |n: &ProfileName| got.iter().any(|(g, p)| g == n && read_at(p, at).is_some());
+    let read = plan.iter().filter(|n| read_in(n)).count();
+    let not_run = not_run(snap, m);
+    let line = line(&ctx.settings, m, plan, (read, kept), not_run);
+    m.fresh_lines.extend(line);
+}
+
+/// The line for the decision `m` of a cycle whose swap was due, with `plan`
+/// the plan logins it could decide on, `read` the number it read in the
+/// cycle and `kept` the number left unread on a kept reading with no room;
+/// `not_run` is a live credit login or a standing block on the live
+/// login. `None` when the decision kept no probes (a test stub).
+fn line(
+    s: &Settings,
+    m: &Measurement,
+    plan: &[ProfileName],
+    (read, kept_no_room): (usize, usize),
+    not_run: bool,
+) -> Option<String> {
+    let (live, probes) = m.probed.as_ref()?;
+    let live = Probed {
+        reading: m.live,
+        ..live.clone()
+    };
+    let bound = session_room::live_session(s, &live, not_run).unwrap_or(f64::INFINITY);
+    let kept: Vec<Measured> = probes
+        .iter()
+        .filter(|(n, _)| plan.contains(n))
+        .map(|(n, p)| Measured::new(n.clone(), p))
+        .filter(|c| session_room::has_room(s, bound, c))
+        .collect();
+    let floor = target::relief_floor(target::live_room(&m.live, not_run), s.margin);
+    let ranked = target::ranked(s, &kept, floor);
+    let won = match &m.decision {
+        Decision::Swap { to, .. } => won(s, &kept, &ranked, to),
+        Decision::Stay | Decision::Alert => Won::NoRoom,
+    };
+    let counts = wake_msg::DueCounts {
+        read,
+        of: plan.len(),
+        kept: kept_no_room,
+        with_room: ranked.len(),
+    };
+    Some(wake_msg::due(counts, won))
+}
+
+/// Why `to` won among the `ranked` logins of `kept`: [`Won::Other`] when it
+/// is not the first of them.
+fn won(s: &Settings, kept: &[Measured], ranked: &[(&ProfileName, u8)], to: &ProfileName) -> Won {
+    let Some((first, rest)) = ranked.split_first() else {
+        return Won::Other;
+    };
+    if first.0 != to {
+        return Won::Other;
+    }
+    let Some(next) = rest.first() else {
+        return Won::Only;
+    };
+    let find = |(n, r): (&ProfileName, u8)| kept.iter().find(|c| &c.name == n).map(|c| (c, r));
+    match (find(*first), find(*next)) {
+        (Some(a), Some(b)) => ahead(s, a, b),
+        _ => Won::Other,
+    }
+}
+
+/// The step of the ranking (`target::order`) that puts `a` ahead of `b`.
+fn ahead(s: &Settings, a: (&Measured, u8), b: (&Measured, u8)) -> Won {
+    let model_full = |m: &Measured| m.windows.model_week_reached(s.week_at);
+    let figures = |m: &Measured| match m.reading {
+        Reading::Measured { session, week } => (session >= f64::from(s.session_at), week),
+        Reading::Exhausted { .. } | Reading::Failed => (true, f64::INFINITY),
+    };
+    let ((past_a, week_a), (past_b, week_b)) = (figures(a.0), figures(b.0));
+    if model_full(a.0) != model_full(b.0) {
+        Won::ModelRoom
+    } else if past_a != past_b {
+        Won::SessionBelow
+    } else if a.1 != b.1 {
+        Won::Room
+    } else if week_a != week_b {
+        Won::Week
+    } else {
+        Won::Name
+    }
+}
+
+#[cfg(test)]
+#[path = "tests_issue_1906_won.rs"]
+mod tests_issue_1906_won;

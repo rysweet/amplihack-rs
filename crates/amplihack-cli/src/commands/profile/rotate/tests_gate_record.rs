@@ -591,7 +591,10 @@ fn auto_switch_returns(threshold: u8, g: Gate, session: f64, week: f64) -> bool 
 /// rotator's rule is the narrower one. The residual (auto-switch may move onto
 /// a login at 85-99% session) is the one named for `other_capacity`, not
 /// changed here. Issue #3538 narrowed the rotator's rule again: a login at or
-/// above `--session-at` is no way off a credit tier.
+/// above `--session-at` is no way off a credit tier. Issue #1906 (rule 1, the
+/// maintainer's ruling of 11 December 01:37Z) narrowed it once more: every
+/// move onto a plan login needs a session at or below `--session-at` minus
+/// `--margin`, so 84.9% is no longer a way back under `--session-at 85`.
 #[test]
 fn the_rotator_moves_back_only_where_auto_switch_does_for_any_auto_switch_threshold() {
     let s = settings(1800, false);
@@ -629,11 +632,14 @@ fn the_rotator_moves_back_only_where_auto_switch_does_for_any_auto_switch_thresh
                 session < 100.0 && week < 100.0,
                 "threshold {threshold}, plan {session}/{week}: auto-switch's rule is unchanged"
             );
+            let room = f64::from(s.session_at.saturating_sub(s.margin));
             assert_eq!(
                 r,
-                session < f64::from(s.session_at) && week <= f64::from(s.target_week_max),
+                session < f64::from(s.session_at)
+                    && session <= room
+                    && week <= f64::from(s.target_week_max),
                 "threshold {threshold}, plan {session}/{week}: the rotator needs the week \
-                 ceiling and a session below --session-at too"
+                 ceiling and session room (#1906) too"
             );
         }
     }

@@ -89,8 +89,14 @@ fn a_target_with_model_room_is_chosen_over_one_whose_stored_model_week_is_spent(
     }
 }
 
+/// Issue #1906 changed this expectation (11 December 00:29Z case): the target
+/// past the session threshold (`other`, 96%) has no session room, so a move
+/// off the full live login never takes it, though it would rank first. The
+/// model-spent target with session room (`spare`) is taken. The ranking of
+/// model room before the session tier is pinned by
+/// `the_ranking_puts_model_room_before_the_session_tier`.
 #[test]
-fn a_model_spent_target_ranks_behind_a_target_past_the_session_threshold() {
+fn a_target_past_the_session_threshold_is_held_back_before_a_model_spent_target() {
     exercise(&["other"], |f, ctx, start| {
         f.model_week_as("spare", SPENT, None);
         let aggregate = reading(start, 5.0, 60.0, &[]);
@@ -107,7 +113,7 @@ fn a_model_spent_target_ranks_behind_a_target_past_the_session_threshold() {
         SCENARIO.with(|s| {
             let scene = s.borrow();
             assert!(
-                matches!(&scene.decisions[0].1, Decision::Swap { to, .. } if to.as_str() == "other"),
+                matches!(&scene.decisions[0].1, Decision::Swap { to, .. } if to.as_str() == "spare"),
                 "{:?}",
                 scene.decisions[0].1
             );

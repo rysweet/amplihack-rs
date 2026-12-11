@@ -118,13 +118,10 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
             return Ok(CycleOutcome::Alerted);
         }
     };
-    // Issue #1691: a `profile switch` pin stops the cycle here, before
-    // `claude` is looked for, so no usage is measured while pinned (an end
-    // time, #3750, is no usage). The pin wins over every overflow rule
-    // (#1606): the overflow policy runs inside the measurement, so a held
-    // cycle neither moves off a pinned overflow profile nor moves a pinned
-    // plan login onto credits; `held_cycle` only checks a pinned overflow
-    // profile for the spend limit. See docs/reference/profile-command.md.
+    // Issue #1691: a pin stops the cycle before `claude` is looked for, so no
+    // usage is measured while pinned (an end time, #3750, is still read). The
+    // pin wins over every overflow rule (#1606); `held_cycle` only checks a
+    // pinned overflow profile for the spend limit. See profile-command.md.
     let (line, held) = match pin::gate(&first.pin) {
         PinGate::Open => (None, false),
         PinGate::Ignored(line) => (Some(line), false),
@@ -241,6 +238,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
         seen: saw,
         ..
     } = m;
+    ctx.note_why(saw.why.as_ref()); // Issue #1906: for behaviour tests only.
     let (accepted, spent) = (&saw.extra.accepted, &saw.extra.spent); // Issues #3568, #3717.
     let probes = probed.as_ref();
     let (mut l, lifted) = lift_locked(ctx, &mut out, &first, probes, accepted, measured_at, t)?;

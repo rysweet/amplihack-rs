@@ -14,16 +14,20 @@
 //!   gate far). A login at 100% is not moved onto one at 98% while a credit
 //!   login is usable.
 //! - On a credit tier, such a login is not a way off, so the rotator does not
-//!   leave credits for a login it would leave again a cycle later. It is the
-//!   way off a credit login that cannot spend (a spend block) when no other
-//!   credit login can take the work, and the way off the API key when no
-//!   credit login is usable: it still beats an ALERT, and it costs nothing.
+//!   leave credits for a login it would leave again a cycle later. Issue
+//!   #1906, rule 1: nor is it the way off a credit login that cannot spend
+//!   or off the API key. Every way off overflow onto a plan login
+//!   ([`last_way_off`], [`way_off_blocked`], and `overflow-out`) takes only
+//!   a login with session room (`session_room::with_room`): its session
+//!   below `--session-at` and at or below `--session-at` minus `--margin`.
+//!   With `--session-at 95 --margin 3` a login at 93% or 98% is never taken;
+//!   the per-token tiers, a stay or the ALERT apply instead.
 //!
-//! - Issue #3568: off a credit login that cannot spend, when no plan login is
-//!   eligible at all and no credit login can take the work, the move is to
-//!   the plan login that regains capacity first ([`first_to_regain`]). A
-//!   login that declines every call is no better than one that regains
-//!   capacity at a known time. With no known regain time, the ALERT stays.
+//! - Issue #3568: off a credit login that cannot spend, when no plan login
+//!   with session room is eligible and no credit login can take the work,
+//!   the move is to the plan login with session room that regains capacity
+//!   first ([`first_to_regain`]), such as one whose week is spent. With no
+//!   such login, or no known regain time, the ALERT stays.
 //!
 //! - Issue #3689: the models `--overflow-ignores-model-week` names. Unset,
 //!   overflow is entered and left as before, with every per-model week
@@ -41,7 +45,7 @@
 //! The rule reads the readings the decision already has and the settings;
 //! it reads no clock and does no I/O.
 
-use super::super::decide::{Decision, Measured, Probed, Reading, Reason, target};
+use super::super::decide::{Decision, Measured, Probed, Reading, Reason, session_room, target};
 use super::super::settings::Settings;
 use crate::commands::profile::name::ProfileName;
 
@@ -157,13 +161,19 @@ pub(super) fn model_only(
 /// [`aggregate`] reading passes [`plan_capacity`]. The one
 /// with the lowest all-models week wins, then the lower session, then the
 /// name. The swap keeps `d`'s reason, a threshold move when `d` is an
-/// ALERT. With it, the target and the label of its spent model, for the swap
-/// line. `None` when no target has session and all-models room.
+/// ALERT. Issue #1906: only a target with session room off the live login
+/// (`live`, and whether it cannot run) is taken
+/// ([`session_room::targets`]), so a login at or above `--session-at` minus
+/// `--margin` is never the way. With it, the target and the label of its
+/// spent model, for the swap line. `None` when no target has session and
+/// all-models room.
 pub(super) fn model_way(
     s: &Settings,
+    (live, not_run): (&Probed, bool),
     targets: &[Measured],
     d: &Decision,
 ) -> Option<(Decision, (ProfileName, String))> {
+    let targets = session_room::targets(s, live, not_run, targets);
     let reason = match d {
         Decision::Swap { reason, .. } => *reason,
         _ => Reason::Threshold,
@@ -258,8 +268,9 @@ pub(super) fn onto_near(s: &Settings, d: &Decision, targets: &[Measured]) -> boo
 
 /// The way off the API key, or off a credit login that cannot spend, when no
 /// plan login is room and no credit login can take the work: the best
-/// eligible plan login, which is then at or above `--session-at`. `None`
-/// when no plan login is eligible at all.
+/// eligible plan login of `targets`, which the caller has already held to
+/// session room (`session_room::with_room`, #1906 rule 1). `None` when none
+/// is eligible.
 pub(super) fn last_way_off(s: &Settings, targets: &[Measured]) -> Option<Decision> {
     target::ranked(s, targets, 0)
         .first()

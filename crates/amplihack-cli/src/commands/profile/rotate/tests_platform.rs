@@ -455,16 +455,21 @@ fn the_api_key_is_chosen_only_as_the_last_resort() {
 
 // --- Off the API key ------------------------------------------------------------------
 
+/// Issue #1906, rule 1: the plan login needs session room, at or below 85
+/// minus the margin 5. At 80% it is taken; at 84% it is not, and the
+/// credit login is the way off instead.
 #[test]
 fn off_the_api_key_to_a_plan_login_as_soon_as_it_has_capacity_ignoring_the_hold() {
-    let mut c = Case::on_key()
-        .cand("work", exhausted(FAR))
-        .cand("spare", measured(84.0, 10.0, FAR))
-        .cand("credits", measured(100.0, 100.0, FAR));
-    c.swapped_at = Some(NOW - 60);
-    let v = c.run();
-    assert_eq!(v.decision, swap("spare", Reason::OverflowOut));
-    assert_eq!(v.tag, Some(Tag::Out));
+    for (session, to) in [(80.0, "spare"), (84.0, "credits")] {
+        let mut c = Case::on_key()
+            .cand("work", exhausted(FAR))
+            .cand("spare", measured(session, 10.0, FAR))
+            .cand("credits", measured(100.0, 100.0, FAR));
+        c.swapped_at = Some(NOW - 60);
+        let v = c.run();
+        assert_eq!(v.decision, swap(to, Reason::OverflowOut), "{session}");
+        assert_eq!(v.tag, Some(Tag::Out));
+    }
 }
 
 #[test]

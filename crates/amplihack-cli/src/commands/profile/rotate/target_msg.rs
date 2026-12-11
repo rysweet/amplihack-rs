@@ -42,6 +42,8 @@ pub const KEY_KNOWN: &str = "no-capacity/known";
 pub const KEY_STAY: &str = "no-capacity/stay";
 pub const KEY_HELD: &str = "no-capacity/held";
 pub const KEY_UNCONFIRMED: &str = "no-capacity/unconfirmed";
+/// Issue #1906: the stay when no target has session room by the margin.
+pub const KEY_SESSION_ROOM: &str = "no-capacity/session-room";
 /// The key kind of the line for a marked overflow held by plan logins.
 pub const KEY_OVERFLOW_HELD: &str = "no-capacity/overflow-held";
 /// The key kind of the no-target line with a session on a credit login (#3601).
@@ -96,6 +98,16 @@ pub fn stay_note(m: &NoMove, s: &Settings) -> Option<String> {
             pct(*session)
         )),
         NoMove::Unconfirmed => Some("stay: no candidate confirmed by a fresh reading".to_string()),
+        NoMove::NoSessionRoom { next_reset } => {
+            let next = next_reset.map_or_else(
+                || "next session reset unknown".to_string(),
+                |t| format!("next session reset {}", utc_minute(t)),
+            );
+            Some(format!(
+                "stay: no target has session room below --session-at {}% by --margin {}, {next}",
+                s.session_at, s.margin
+            ))
+        }
     }
 }
 
@@ -229,6 +241,7 @@ fn alert_body(
         let key_kind = match why {
             NoMove::Held { .. } => KEY_HELD,
             NoMove::Unconfirmed => KEY_UNCONFIRMED,
+            NoMove::NoSessionRoom { .. } => KEY_SESSION_ROOM,
             NoMove::LessRoom { .. } | NoMove::NoTarget => KEY_STAY,
         };
         return Line {

@@ -207,15 +207,12 @@ fn a_weekly_notice_on_the_live_credit_login_blocks_it_and_the_cycle_leaves_it() 
     // Repeated notices leave the one block as it is.
     weekly_notice(&f, TIER1);
     assert_eq!(listed(&f, TIER1), Some(reset));
-    let work = live_login(&f, WORK);
-    let (got, decided) = cycle(&f, &mut c, plans_near);
-    assert_eq!(
-        decided,
-        swap_to(WORK),
-        "the best plan login at --session-at"
-    );
+    // Issue #1906, rule 1: the way off is a plan login with session room.
+    let other = live_login(&f, CREDITS);
+    let (got, decided) = cycle(&f, &mut c, one_plan_below);
+    assert_eq!(decided, swap_to(CREDITS), "the plan login with room");
     assert_eq!(got, CycleOutcome::Swapped);
-    assert_eq!(f.home_login(), work, "the plan login is live");
+    assert_eq!(f.home_login(), other, "the plan login is live");
     assert_eq!(
         listed(&f, TIER1),
         Some(reset),
@@ -237,18 +234,26 @@ fn with_a_plan_login_below_session_at_the_decision_is_that_plan_login() {
     assert_eq!(listed(&f, TIER1), Some(reset));
 }
 
+/// Issue #3568 moved a blocked credit login to the best plan login at or
+/// above `--session-at`, else to the one that regains first. Issue #1906,
+/// rule 1 (the maintainer's ruling of 11 December 01:37Z): every move onto
+/// a plan login needs session room, at or below 85 minus the margin here.
+/// With both plan logins at 90% and 92%, or both at 100%, the cycle raises
+/// the ALERT and stays; the block stands.
 #[test]
-fn with_every_plan_login_full_the_cycle_moves_to_the_one_that_regains_first() {
-    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
-    let (f, mut c) = tier1_live(&format!("{TIER1}:1"));
-    let _env = private_env(&f, &c);
-    let reset = weekly_notice(&f, TIER1);
-    let other = live_login(&f, CREDITS);
-    let (got, decided) = cycle(&f, &mut c, plans_full);
-    assert_eq!(decided, swap_to(CREDITS), "team-credits resets first");
-    assert_eq!(got, CycleOutcome::Swapped);
-    assert_eq!(f.home_login(), other);
-    assert_eq!(listed(&f, TIER1), Some(reset));
+fn with_no_plan_login_with_session_room_a_blocked_credit_login_alerts_and_stays() {
+    for measure in [plans_near as MeasureFn, plans_full] {
+        let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+        let (f, mut c) = tier1_live(&format!("{TIER1}:1"));
+        let _env = private_env(&f, &c);
+        let reset = weekly_notice(&f, TIER1);
+        let tier1 = f.home_login();
+        let (got, decided) = cycle(&f, &mut c, measure);
+        assert_eq!(decided, Some(Decision::Alert));
+        assert_eq!(got, CycleOutcome::Alerted);
+        assert_eq!(f.home_login(), tier1, "no move onto a full plan login");
+        assert_eq!(listed(&f, TIER1), Some(reset));
+    }
 }
 
 #[test]
@@ -277,7 +282,8 @@ fn a_blocked_credit_login_whose_call_is_declined_stays_blocked_and_is_left() {
     let reset = weekly_notice(&f, TIER1);
     CHECKED.lock().unwrap().clear();
     c.call_check = Some(declined);
-    let (got, decided) = cycle(&f, &mut c, plans_full);
+    // Issue #1906: `team-credits` at 10% has session room, so it is the way off.
+    let (got, decided) = cycle(&f, &mut c, one_plan_below);
     assert_eq!(listed(&f, TIER1), Some(reset), "the block stands");
     assert_eq!(decided, swap_to(CREDITS));
     assert_eq!(got, CycleOutcome::Swapped);
