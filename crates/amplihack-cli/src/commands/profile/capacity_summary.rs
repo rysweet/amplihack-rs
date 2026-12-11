@@ -9,6 +9,10 @@
 //!   `N`, every sum and the rate, and only listed as unknown.
 //! - Usable now: week below 100% and session below the threshold, or no
 //!   session limit at all (issue #1818). A session not read is not usable.
+//!   Issue #3765: `rotate status` reads the rotator's session line, so a
+//!   login counts only with the session room a swap target needs: below
+//!   `--session-at` and at or below `--session-at` minus `--margin`
+//!   ([`Line`]). `profile usage` keeps its own threshold, with no margin.
 //! - Next session reset: session-limited logins with weekly capacity and a
 //!   known reset, grouped within 60 s of the earliest.
 //! - Rate: from the oldest entry no more than 6 h old that covers every
@@ -54,11 +58,29 @@ const RESET_GROUP: i64 = 60;
 const RESETS_AHEAD: i64 = 86_400;
 const LABEL_WIDTH: usize = 21;
 
+/// The session line a login must be under to count as usable now: below
+/// `at` and at or below `at` minus `margin`. Issue #3765: `rotate status`
+/// gives the rotator's `--session-at` and `--margin`, the session room a
+/// swap target needs; `profile usage` gives its own threshold with margin 0
+/// ([`Line::from`]), which is below `at` alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Line {
+    pub(super) at: u8,
+    pub(super) margin: u8,
+}
+
+impl From<u8> for Line {
+    /// The `profile usage` threshold `at`, with no margin.
+    fn from(at: u8) -> Self {
+        Self { at, margin: 0 }
+    }
+}
+
 /// What the summary is worked out from.
 pub(super) struct Inputs<'a> {
     pub(super) current: &'a Snapshot,
     pub(super) weights: &'a Weights,
-    pub(super) threshold: u8,
+    pub(super) line: Line,
     /// Earlier entries, in any order; those outside the rate window are
     /// ignored.
     pub(super) history: &'a [Entry],
@@ -372,15 +394,16 @@ fn rate_of(i: &Inputs<'_>) -> Option<f64> {
     Some(total / 100.0 / (p.span as f64 / 3600.0))
 }
 
-/// Usable now: the week is below 100% and the session is below the
-/// threshold. A login with no session limit (issue #1818) has no session to
+/// Usable now: the week is below 100% and the session is under the
+/// [`Line`]: below its `at` and at or below `at` minus `margin`. A login with no session limit (issue #1818) has no session to
 /// be below it and is usable on its week alone. Issue #3755: so is a plan
 /// login whose reading has a week and no session window, flagged or not: a
 /// direct probe reads that session as 0% (`Reading::from_report`), and a
 /// stored reading whose session reset has passed loses the flag. A failed
 /// reading gives no point at all, so it never counts here.
-pub(super) fn usable_now(p: &Point, threshold: u8) -> bool {
-    p.w < 100 && p.s.is_none_or(|s| s < threshold)
+pub(super) fn usable_now(p: &Point, line: impl Into<Line>) -> bool {
+    let Line { at, margin } = line.into();
+    p.w < 100 && p.s.is_none_or(|s| s < at && s <= at.saturating_sub(margin))
 }
 
 /// Works out the summary.
@@ -403,7 +426,7 @@ pub(super) fn compute(i: &Inputs<'_>) -> Summary {
         headroom_points += u32::from(left);
         weighted_points += weight * f64::from(left);
         weight_total += weight;
-        if usable_now(p, i.threshold) {
+        if usable_now(p, i.line) {
             usable += 1;
         }
     }
@@ -463,7 +486,7 @@ pub(super) fn compute(i: &Inputs<'_>) -> Summary {
             .weights
             .any_differs_among(points.keys().chain(spent.keys()).map(String::as_str)),
         usable,
-        threshold: i.threshold,
+        threshold: i.line.at,
         unknown,
         next_session_reset,
         rate,
@@ -491,7 +514,7 @@ fn reads_every_login(e: &Entry) -> bool {
 /// The summary of entry `e`, with its spent marks, and with `history`
 /// (entries at or after `e.at` are ignored by the rate) as the earlier
 /// entries.
-fn summary_of(e: &Entry, history: &[Entry], weights: &Weights, threshold: u8) -> Summary {
+fn summary_of(e: &Entry, history: &[Entry], weights: &Weights, line: Line) -> Summary {
     let current = Snapshot {
         at: e.at,
         points: e.profiles.clone(),
@@ -501,7 +524,7 @@ fn summary_of(e: &Entry, history: &[Entry], weights: &Weights, threshold: u8) ->
     compute(&Inputs {
         current: &current,
         weights,
-        threshold,
+        line,
         history,
         now: e.at,
     })
@@ -661,13 +684,14 @@ pub(super) fn status(
     newest: &Entry,
     earlier: &[Entry],
     weights: &Weights,
-    threshold: u8,
+    line: impl Into<Line>,
 ) -> Status {
+    let line = line.into();
     let c = counted(newest, earlier);
     let summary = compute(&Inputs {
         current: &c.current,
         weights,
-        threshold,
+        line,
         history: earlier,
         now: newest.at,
     });
@@ -681,7 +705,7 @@ pub(super) fn status(
             .chain(window)
             .find(|e| reads_every_login(e))
             .map_or(Runway::Unknown, |e| {
-                let s = summary_of(e, earlier, weights, threshold);
+                let s = summary_of(e, earlier, weights, line);
                 Runway::Entry(e.at, Box::new(s))
             })
     } else {
@@ -702,10 +726,10 @@ pub(super) fn status_line(
     newest: &Entry,
     earlier: &[Entry],
     weights: &Weights,
-    threshold: u8,
+    line: impl Into<Line>,
     now: i64,
 ) -> String {
-    status(newest, earlier, weights, threshold).line(now)
+    status(newest, earlier, weights, line).line(now)
 }
 
 impl Status {

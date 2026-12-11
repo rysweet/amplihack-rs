@@ -3,13 +3,20 @@
 //! from that history. Neither runs a probe, starts a process or holds the
 //! rotate state lock.
 
+use super::daemon::{DaemonState, current_state};
+use super::gate_record;
+use super::ledger::RotateState;
 use super::log::Sink;
 use super::observe::{Probes, Snap};
+use super::self_record;
+use super::settings::session_line_from_env;
 use crate::commands::profile::auto_switch::kit::now;
+use crate::commands::profile::capacity_summary::Line;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_history::Spent;
 use crate::commands::profile::{capacity_summary, capacity_weight, usage_cmd, usage_history};
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::path::Path;
 
 #[cfg(test)]
@@ -18,6 +25,9 @@ mod tests;
 #[cfg(test)]
 #[path = "tests_issue_3717_status.rs"]
 mod tests_issue_3717;
+#[cfg(test)]
+#[path = "tests_issue_3765_status.rs"]
+mod tests_issue_3765_status;
 
 /// Appends the cycle's probes, measured at `at`, to the usage history. The
 /// live probe is recorded only under a profile whose login is identified as
@@ -56,15 +66,15 @@ pub fn record(
 /// The `capacity:` line and the threshold and weights warnings. The newest
 /// history entry is "now" for the figures and names the logins counted; the
 /// entries before it give the rate and the older readings of the logins it
-/// did not read (see [`capacity_summary::status`]). The threshold comes
-/// from the variable alone and the weights from the weights file. The ages
+/// did not read (see [`capacity_summary::status`]). The session line is the
+/// rotator's ([`session_line`]) and the weights come from the weights file. The ages
 /// are measured at `now`. With no readable entry the line is `capacity: no
 /// recorded cycle`, with the history's warning when it exists but was
 /// refused.
 pub fn capacity(root: &Path, now: i64) -> (String, Vec<String>) {
     match load(root, now) {
         Ok(h) => (
-            capacity_summary::status_line(&h.newest, &h.earlier, &h.weights, h.threshold, now),
+            capacity_summary::status_line(&h.newest, &h.earlier, &h.weights, h.line, now),
             h.warnings,
         ),
         Err(refused) => (
@@ -81,13 +91,13 @@ struct History {
     /// The entries before it, oldest first.
     earlier: Vec<usage_history::Entry>,
     weights: capacity_weight::Weights,
-    threshold: u8,
-    /// The threshold and weights warnings.
+    line: Line,
+    /// The session line and weights warnings.
     warnings: Vec<String>,
 }
 
-/// Reads the history, the exclude list, the weights file and the threshold
-/// variable once; `Err` with the history's warning, if any, when no entry
+/// Reads the history, the exclude list, the weights file and the session
+/// line ([`session_line`]) once; `Err` with the history's warning, if any, when no entry
 /// can be read.
 ///
 /// Issue #2218: profiles in the current exclude list are left out of the
@@ -95,6 +105,17 @@ struct History {
 /// them. The entries are read unchanged (D7); only the summary's copy leaves
 /// them out.
 fn load(root: &Path, now: i64) -> Result<History, Option<String>> {
+    let rs = RotateState::new(root);
+    load_with(root, now, current_state(&rs), &|k| std::env::var_os(k))
+}
+
+/// [`load`] with the rotator's state and the environment given.
+fn load_with(
+    root: &Path,
+    now: i64,
+    state: DaemonState,
+    env: &dyn Fn(&str) -> Option<OsString>,
+) -> Result<History, Option<String>> {
     // One read: the newest entry is "now", the rest are the history.
     let (mut entries, refused) = usage_history::read_all(root, now);
     // An unknown list (`Err`) leaves every profile out (issue #2218).
@@ -112,16 +133,72 @@ fn load(root: &Path, now: i64) -> Result<History, Option<String>> {
         }
     }
     let newest = entries.pop().ok_or(refused)?;
-    let env = std::env::var_os(capacity_weight::ENV);
-    let (threshold, warning) = capacity_weight::usable_threshold(None, env.as_deref());
+    let (line, warning) = session_line(root, state, env);
     let (weights, weight_warnings) = capacity_weight::load(root);
     Ok(History {
         newest,
         earlier: entries,
         weights,
-        threshold,
+        line,
         warnings: warning.into_iter().chain(weight_warnings).collect(),
     })
+}
+
+/// Issue #3765: the session line `rotate status` counts a login as usable
+/// under, the one the rotator's targets need (`session_room::has_room`, rule
+/// 1): below `--session-at` and at or below `--session-at` minus `--margin`.
+/// A running rotator (`state`) gives its own `--session-at` from its gate
+/// record (`gate.json`) and its `--margin` from its own record
+/// (`rotator.json`), each when the record names its pid. The margin is kept
+/// in `rotator.json`, which ignores unknown fields, so an older auto-switch
+/// still reads `gate.json`. Otherwise the `AMPLIHACK_ROTATE_SESSION_AT` and
+/// `AMPLIHACK_ROTATE_MARGIN` variables, or their defaults; an invalid one
+/// gives its default and a warning, as does a running rotator's record that
+/// is refused or holds a margin above 100. The `profile usage` variable plays
+/// no part here.
+fn session_line(
+    root: &Path,
+    state: DaemonState,
+    env: &dyn Fn(&str) -> Option<OsString>,
+) -> (Line, Vec<String>) {
+    let ((at, at_warning), (margin, margin_warning)) = session_line_from_env(env);
+    let DaemonState::Running(pid) = state else {
+        let warnings = at_warning.into_iter().chain(margin_warning).collect();
+        return (Line { at, margin }, warnings);
+    };
+    let rs = RotateState::new(root);
+    let mut warnings = Vec::new();
+    // A refused record leaves its value to the variable, so the count may
+    // differ from the running rotator's: say so.
+    let (at, at_warning) = match gate_record::load(&rs) {
+        Ok(Some(r)) if r.pid == pid => (r.session_at, None),
+        Ok(_) => (at, at_warning),
+        Err(e) => {
+            warnings.push(format!("{e}; counting under the rotator variables"));
+            (at, at_warning)
+        }
+    };
+    let (margin, margin_warning) = match self_record::load(&rs) {
+        Ok(Some(r)) if r.pid == pid => match r.margin {
+            Some(m) if m <= 100 => (m, None),
+            Some(_) => {
+                warnings.push(
+                    "rotator record: margin out of range; counting under the rotator variables"
+                        .to_string(),
+                );
+                (margin, margin_warning)
+            }
+            None => (margin, margin_warning),
+        },
+        Ok(_) => (margin, margin_warning),
+        Err(e) => {
+            warnings.push(format!("{e}; counting under the rotator variables"));
+            (margin, margin_warning)
+        }
+    };
+    warnings.extend(at_warning);
+    warnings.extend(margin_warning);
+    (Line { at, margin }, warnings)
 }
 
 /// The `capacity:` line of `rotate status` alone, without its warnings.
@@ -136,5 +213,19 @@ pub fn capacity_line(root: &Path, now: i64) -> String {
 #[cfg(test)]
 pub fn capacity_figures(root: &Path, now: i64) -> serde_json::Value {
     let h = load(root, now).expect("a recorded cycle");
-    capacity_summary::status(&h.newest, &h.earlier, &h.weights, h.threshold).figures()
+    capacity_summary::status(&h.newest, &h.earlier, &h.weights, h.line).figures()
+}
+
+/// Issue #3765: [`capacity_figures`] with the rotator's state and the
+/// environment given, so a test sets the session line without the process
+/// environment.
+#[cfg(test)]
+pub fn capacity_figures_with(
+    root: &Path,
+    now: i64,
+    state: DaemonState,
+    env: &dyn Fn(&str) -> Option<OsString>,
+) -> serde_json::Value {
+    let h = load_with(root, now, state, env).expect("a recorded cycle");
+    capacity_summary::status(&h.newest, &h.earlier, &h.weights, h.line).figures()
 }
