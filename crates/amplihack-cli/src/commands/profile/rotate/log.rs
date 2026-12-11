@@ -323,6 +323,35 @@ pub mod msg {
         format!("skip: {name} is already the live login; nothing moved")
     }
 
+    /// Issue #3769: `profile switch` onto a credit login with a running
+    /// session wrote only the default pointer.
+    pub fn switched_pointer_only(name: &ProfileName) -> String {
+        format!("skip: {name} has a running session; default pointer set, nothing moved")
+    }
+
+    /// Issue #3769: the one stdout line of that switch.
+    pub fn switch_pointer_only_note(name: &ProfileName) -> String {
+        format!(
+            "Launches that read the default pointer now use {name} directly; ~/.claude keeps its login."
+        )
+    }
+
+    /// Issue #3769: the second stdout line of that switch when an earlier
+    /// rotation pin is still in place, which it neither writes nor clears.
+    pub fn switch_pointer_only_held(pin: &super::super::pin::PinState) -> Option<String> {
+        use super::super::pin::PinState;
+        match pin {
+            PinState::None => None,
+            PinState::Pinned(p) | PinState::Missing(p) => Some(format!(
+                "Rotation is still held on {p} by an earlier switch; `amplihack profile switch --none` releases it."
+            )),
+            PinState::Unreadable => Some(
+                "A rotation hold file is in place but cannot be read; `amplihack profile switch --none` removes it."
+                    .to_string(),
+            ),
+        }
+    }
+
     /// After a swap off API-key profile `from` onto `to`.
     pub fn off_platform(from: &ProfileName, to: &ProfileName) -> String {
         format!("moved ~/.claude off API key profile {from} to {to}")
