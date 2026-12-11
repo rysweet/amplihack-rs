@@ -46,7 +46,7 @@ use std::path::{Path, PathBuf};
 
 /// Above the largest `pid_max` (2^22), so never this test's own process.
 const PID: u32 = 4_203_755;
-const DAY: i64 = 86_400;
+pub(super) const DAY: i64 = 86_400;
 
 fn private_dir(path: &Path) {
     fs::create_dir_all(path).unwrap();
@@ -54,13 +54,13 @@ fn private_dir(path: &Path) {
 }
 
 /// The step's own profile root and the stand-in `/proc`, beside the fixture.
-struct Side {
+pub(super) struct Side {
     _tmp: tempfile::TempDir,
-    step_root: PathBuf,
-    proc: PathBuf,
+    pub(super) step_root: PathBuf,
+    pub(super) proc: PathBuf,
 }
 
-fn side() -> Side {
+pub(super) fn side() -> Side {
     let tmp = tempfile::tempdir().unwrap();
     fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700)).unwrap();
     let step_root = tmp.path().join("step-root");
@@ -75,7 +75,7 @@ fn side() -> Side {
 }
 
 /// A rotator under `root` that the state check reads as running.
-fn running(root: &Path, proc: &Path) {
+pub(super) fn running(root: &Path, proc: &Path) {
     let rs = RotateState::new(root);
     rs.ensure().unwrap();
     fs::write(&rs.pid, format!("{PID}\n")).unwrap();
@@ -98,7 +98,7 @@ fn running(root: &Path, proc: &Path) {
 }
 
 /// `~/.amplihack/rotate-root` naming `root`.
-fn record(home: &Path, root: &Path) {
+pub(super) fn record(home: &Path, root: &Path) {
     let dir = config_dir(home);
     private_dir(&dir);
     save(&dir.join(ROTATE_ROOT_FILE), root).unwrap();
@@ -106,7 +106,7 @@ fn record(home: &Path, root: &Path) {
 
 /// `HOME` at the fixture's home, the profile root at the rotator's root,
 /// and nothing inherited that could point a read elsewhere.
-fn private_env(home: &Path, root: &Path) -> EnvGuard {
+pub(super) fn private_env(home: &Path, root: &Path) -> EnvGuard {
     let mut g = EnvGuard::set([
         ("HOME", home.to_str().unwrap()),
         ("AMPLIHACK_CLAUDE_PROFILE_ROOT", root.to_str().unwrap()),
@@ -122,7 +122,7 @@ fn private_env(home: &Path, root: &Path) -> EnvGuard {
 
 /// A `$HOME/.claude` step's Waiter under `step_root`, with the start login
 /// read as the supervisor reads it before launch.
-fn step(step_root: &Path, home: &Path) -> Waiter {
+pub(super) fn step(step_root: &Path, home: &Path) -> Waiter {
     let store = ProfileStore::new(step_root.to_path_buf());
     let watch = Watch::new(Some(&store), None, None, Some(home));
     let args = ClaudeArgs {
@@ -140,7 +140,7 @@ fn step(step_root: &Path, home: &Path) -> Waiter {
 }
 
 /// A harness's spend-limit message, as a declined step's stderr carries it.
-const SPEND_TEXT: &str = "You've hit your org's monthly spend limit \u{b7} run /usage-credits to raise it, or visit claude.ai/admin-settings/usage\n";
+pub(super) const SPEND_TEXT: &str = "You've hit your org's monthly spend limit \u{b7} run /usage-credits to raise it, or visit claude.ai/admin-settings/usage\n";
 
 /// What `auto_switch::rerun` does with a step declined by a spend limit: the
 /// limit is read from the harness's own text, as `attempts` reads it, and
@@ -182,7 +182,7 @@ fn tier1_below(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
 
 /// The fixture with tier 1 live and marked tier 1, `team-credits` tier 2,
 /// its rotator running under the fixture's root and recorded there.
-fn host() -> (Fx, Ctx, Side) {
+pub(super) fn host() -> (Fx, Ctx, Side) {
     let (f, c) = tier1_live(&format!("{TIER1}:1,{CREDITS}:2"));
     let s = side();
     running(&f.root, &s.proc);
@@ -272,7 +272,7 @@ fn a_step_on_a_single_root_still_blocks_its_start_login() {
 
 /// Runs `body` and returns the stderr lines the step writers wrote on this
 /// thread meanwhile.
-fn stderr_of(body: impl FnOnce()) -> Vec<String> {
+pub(super) fn stderr_of(body: impl FnOnce()) -> Vec<String> {
     SAID.with(|s| s.borrow_mut().clear());
     body();
     SAID.with(|s| s.borrow_mut().drain(..).collect())
@@ -280,16 +280,19 @@ fn stderr_of(body: impl FnOnce()) -> Vec<String> {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_step_with_no_login_to_name_says_so_in_the_rotate_log() {
+fn a_step_with_no_login_to_name_says_so_on_stderr_and_not_in_the_rotate_log() {
+    // Issue #3763: these lines stay off the rotate log.
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, c) = tier1_live(&format!("{TIER1}:1"));
     let _env = private_env(&c.home, &f.root);
     let before = f.logged().len();
-    note_no_login(&f.root, now(), LimitKind::Spend);
-    assert_eq!(f.logged().len(), before + 1, "{:?}", f.logged());
+    let lines = stderr_of(|| note_no_login(LimitKind::Spend));
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(f.logged().len(), before, "{:?}", f.logged());
     assert!(listed(&f, TIER1).is_none(), "nothing is blocked");
-    note_no_kind(Some(&f.root), now());
-    assert_eq!(f.logged().len(), before + 2, "{:?}", f.logged());
+    let lines = stderr_of(note_no_kind);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(f.logged().len(), before, "{:?}", f.logged());
 }
 
 #[cfg(target_os = "linux")]
@@ -300,8 +303,8 @@ fn a_step_that_cannot_write_the_ledger_says_so_on_stderr() {
     // No ledger anywhere: nothing is written and stderr says so, for each
     // path that stores no block.
     let lines = stderr_of(|| {
-        note_no_login(&s.step_root, now(), LimitKind::Spend);
-        note_no_kind(None, now());
+        note_no_login(LimitKind::Spend);
+        note_no_kind();
         note_unattributed(&s.step_root, &n(TIER1), now(), LimitKind::Spend);
         note_limit_block(
             &s.step_root,

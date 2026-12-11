@@ -52,6 +52,8 @@
 //! `()` so that no caller can branch on the outcome: whatever happens here,
 //! the step goes on to plan its wait exactly as it would have. Every failure
 //! is reported, on stderr and in the rotate log, and nothing is stored.
+//! Issue #3763: a limit with no login to name or no kind to read is the
+//! exception; its line goes to stderr only (`step_no_login.rs`).
 //!
 //! The order is fixed, and each step exists for a reason:
 //!
@@ -130,10 +132,11 @@ pub use model::no_store_model_line;
 pub use model::{note_model_limit, note_model_no_login, note_unattributed_model};
 
 /// Issue #3755: the lines for a limit that stores no block and has no other.
+/// Issue #3763: on stderr only.
 #[path = "step_no_login.rs"]
 mod no_login;
 #[cfg(test)]
-pub(super) use no_login::SAID;
+pub(super) use no_login::{BEFORE_STORE, SAID};
 pub use no_login::{note_no_kind, note_no_login};
 
 /// Issue #3537: credit logins, on which a step writes no block.
@@ -204,6 +207,8 @@ pub fn note_limit_block(
             return report(&rs, at, &line);
         }
     };
+    #[cfg(test)]
+    no_login::before_store(&rs);
     match store(&rs, login, at, until, kind, credit) {
         Ok(Some(until)) => report(&rs, at, &msg::alert_step_limit_block(login, kind, until)),
         Ok(None) => {
