@@ -57,9 +57,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 const ROTATOR_SWAP: &str = "swapped";
 
 /// `detail` for keys sent to the account-change menu.
-pub const MENU_ANSWERED: &str = "account-change-menu";
+pub const MENU_ANSWERED: &str = "menu-answered";
 /// `detail` for keys sent to the confirm screen after the menu.
-pub const CONFIRM_ANSWERED: &str = "account-change-confirm";
+pub const CONFIRM_ANSWERED: &str = "confirm-answered";
 
 /// Whether `r`, with the ledger's last cycle `cycle` read at the same
 /// moment, is the rotator's own move between plan logins inside this
