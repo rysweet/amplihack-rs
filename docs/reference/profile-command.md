@@ -13989,9 +13989,8 @@ the configuration it loaded at start, and that a held pair stops the
 `nothing was sent` refusal as well as the menu. The key format is the one
 Claude Code writes when a person answers the menu; that it is the format
 the check reads has been seen in the binary's strings, not in a run. A
-session that stops after a rotator move with `nothing was sent`, after a
-rotate log line for that move, points to Claude Code not reading the held
-pair, and issue #3777 stays open for that case.
+session the held pair does not reach is answered in its pane by the
+[login-move resume](#login-move-resume) hook.
 
 Nothing is written for:
 
@@ -14007,6 +14006,69 @@ as they are, and a pair set to `false` is not carried on. A value of
 `approvedAccountMoves` that is not an object is left alone and nothing is
 added.
 
+#### Login-move resume
+
+`amplihack-hooks move-resume` is a Claude Code `Stop` hook, registered with
+`asyncRewake` and the limit-resume hook's timeout wherever that hook is
+registered (issue #3777). It goes on with a session that a rotator move
+stopped. It never exits `2`, never writes the rotate ledger, the swap
+record or any limit, no-room or model record, and logs to the same
+`resume.log` as the limit-resume hook, without the `error` value.
+
+A move qualifies only when all of these hold, read together:
+
+- the swap record names a move to another login (`from_login` is not
+  `live_login`);
+- the ledger's last cycle is a rotator `swapped` cycle that left the
+  record's `live_login` live, so a `profile switch` (`switched`) never
+  qualifies;
+- neither the record nor the cycle has overflow, and the live login is not
+  an API-key profile;
+- the move was made at or after the session's last prompt (or, without a
+  prompt marker, after the hook started), after the session's last resume,
+  and not in the future.
+
+The hook checks auto-switch, the payload's session id and
+`stop_hook_active`, and that a rotator runs, then arms the same watches as
+the limit-resume hook and reads the record once. A qualifying record is
+acted on at once; otherwise the hook waits for the next record, a prompt in
+the session (`moved-on`), the session's exit or 7 days
+(`no-capacity-timeout`). On a qualifying move it re-checks auto-switch and
+the event marker, proves its pane by the [resume keys](#resume-keys) check,
+and takes one capture. Each screen is matched by its own text, lowercased;
+nothing from it is logged.
+
+| Screen | Recognised by | Keys |
+|---|---|---|
+| Refusal | The line `This session belongs to another account, so nothing was sent.` with no conversation turn below it | The resume keys, once |
+| Account-change menu | Option lines starting `Continue, and don't ask again` and `Exit Claude Code`; the selected option is the one menu line with the cursor (`>` or `❯`) | Enter, only when `Continue, and don't ask again` is selected |
+| Confirm screen | The text `From then on, this conversation's loops and scheduled tasks can run` and an option line `Continue` with the cursor | Enter, only directly after this hook answered the menu |
+| Anything else | | None |
+
+Enter is never sent while `Exit Claude Code` or any other option is
+selected, and the hook sends no arrow keys. The move is claimed under the
+resume lock with its own event key, in a domain apart from the limit
+events', before the first key; a first step whose keys fail releases the
+claim. Every key is preceded by the same alive and foreground check as the
+limit-resume hook.
+
+After keys, the next capture is taken only when the session's
+`UserPromptSubmit` hook records a prompt, which the typed `continue`
+raises. No timer, retry or poll is used. When the menu or its confirm
+screen appears without such a prompt event, the hook takes no further step
+and the screen waits for a person; a later move-resume hook that finds the
+menu already on screen with `Continue, and don't ask again` selected
+answers it.
+
+Its log lines use the outcomes of the limit-resume hook. `resumed-keys`
+carries the `detail` `menu-answered` or `confirm-answered` for those two
+screens. `screen-unrecognised` exits `0` here and carries one of
+`selection-unproven` (a menu with another option selected, or no single
+selected line), `confirm-unproven` (a confirm screen not directly after
+this hook's menu answer, or without `Continue` selected), `move-unproven`
+(a screen this hook's own keys already answered), `screen-unknown` or
+`screen-unreadable`. `moved-on` after keys means the next capture showed
+none of these screens.
 #### Event wait
 
 The hook waits in one blocking `poll(2)` call, with nothing read on an

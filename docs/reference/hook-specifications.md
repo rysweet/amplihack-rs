@@ -56,6 +56,7 @@ amplihack registers 8 hooks in `~/.claude/settings.json` when you run `amplihack
 | 6 | `UserPromptSubmit` | Binary subcommand | `amplihack-hooks user-prompt-submit` | 10 s |
 | 7 | `PreCompact` | Binary subcommand | `amplihack-hooks pre-compact` | 30 s |
 | 8 | `StopFailure` | Binary subcommand, matcher `rate_limit`, `asyncRewake` | `amplihack-hooks limit-resume` | 608400 s |
+| 9 | `Stop` | Binary subcommand, `asyncRewake` | `amplihack-hooks move-resume` | 608400 s |
 
 ## Hook Format in settings.json
 
@@ -1320,6 +1321,23 @@ that names `StopFailure`. An entry an earlier release wrote is also removed
 by the next launch when that `claude` is too old, and an automatic re-stage
 after an upgrade, which never edits `settings.json`, prints a warning naming
 `amplihack install`.
+
+### 9. Stop — `move-resume`
+
+Runs in the background at the end of every turn, beside `stop`, and never
+exits `2` (issue #3777). Claude Code raises `Stop`, not `StopFailure`, for
+a turn that a login move refused with `This session belongs to another
+account, so nothing was sent.` Registered only where `limit-resume` is, with
+the same timeout. Full rules:
+[Login-move resume](profile-command.md#login-move-resume).
+
+The hook acts only on the rotator's own move between plan logins made
+inside the session's turn. It proves its pane as `limit-resume` does,
+reads it once, and answers only a screen it recognises by its text: the
+`nothing was sent` line gets the resume keys, and the account-change menu
+gets Enter only while `Continue, and don't ask again` is the selected line.
+It waits on the same file and process events as `limit-resume`, and ends
+at the next prompt in the session, when the session exits, or after 7 days.
 
 ## Capacity notice in hooks
 

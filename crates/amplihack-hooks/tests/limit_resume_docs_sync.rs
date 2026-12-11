@@ -216,3 +216,18 @@ fn the_error_field_and_the_write_failure_marker_are_documented() {
         );
     }
 }
+
+/// Issue #3777: every `detail` word the move path logs is in the reference.
+#[test]
+fn every_detail_the_move_path_logs_is_documented() {
+    use amplihack_hooks::limit_resume::move_resume::{CONFIRM_ANSWERED, MENU_ANSWERED};
+    use amplihack_hooks::limit_resume::move_screen::MOVE_REASONS;
+    for word in MOVE_REASONS
+        .iter()
+        .chain([&MENU_ANSWERED, &CONFIRM_ANSWERED])
+    {
+        let name = format!("`{word}`");
+        assert!(REFERENCE.contains(&name), "profile-command.md lacks {name}");
+    }
+    assert!(HOOK_SPECS.contains("amplihack-hooks move-resume"));
+}

@@ -61,16 +61,22 @@ fn stripped_home() -> Value {
 fn specs_with_limit_resume_are_the_full_table() {
     let specs = hook_block::specs(true);
     assert_eq!(specs.len(), AMPLIHACK_HOOK_SPECS.len());
-    assert_eq!(specs.len(), 9, "nine amplihack hook entries");
+    assert_eq!(specs.len(), 10, "ten amplihack hook entries");
     let events: std::collections::BTreeSet<&str> = specs.iter().map(|s| s.event).collect();
     assert_eq!(events.len(), 8, "eight distinct events");
 }
 
 #[test]
-fn specs_without_limit_resume_leave_out_stop_failure_only() {
+fn specs_without_limit_resume_leave_out_the_resume_hooks_only() {
+    // `limit-resume` on `StopFailure` and, since #3777, `move-resume` on
+    // `Stop`.
     let specs = hook_block::specs(false);
-    assert_eq!(specs.len(), AMPLIHACK_HOOK_SPECS.len() - 1);
-    assert!(specs.iter().all(|s| s.event != LIMIT_RESUME_EVENT));
+    assert_eq!(specs.len(), AMPLIHACK_HOOK_SPECS.len() - 2);
+    assert!(
+        specs
+            .iter()
+            .all(|s| s.event != LIMIT_RESUME_EVENT && !s.async_rewake)
+    );
 }
 
 // ── block ─────────────────────────────────────────────────────────────────
@@ -265,7 +271,8 @@ fn merge_removes_amplihack_wrappers_left_empty() {
     let mut settings = json!({"hooks": {"Stop": [stale]}});
     hook_block::merge(&mut settings, &target(true));
     assert!(hook_block::drift(&settings, &target(true)).is_clean());
-    assert_eq!(settings["hooks"]["Stop"].as_array().unwrap().len(), 1);
+    // `stop` and, since #3777, `move-resume`.
+    assert_eq!(settings["hooks"]["Stop"].as_array().unwrap().len(), 2);
 }
 
 #[test]
