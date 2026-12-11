@@ -19,11 +19,14 @@
 //!
 //! A due swap does not read a plan login again when the reading the watch
 //! kept of it already shows that it has no session room ([`kept_no_room`]).
-//! A session figure only rises until its window resets, and the bound it is
-//! held to, the live login's session, is read in the cycle. So a kept
+//! A session figure only rises until its window resets. Rule 1 of
+//! `session_room` (`--session-at` minus `--margin`) holds every due swap,
+//! and rule 2's bound, the live login's session, is read in the cycle; with
+//! no rule-2 bound (a swap the week alone makes due, a failed probe, a live
+//! login that cannot run) rule 1 alone applies ([`bound`]). So a kept
 //! reading taken in the session window that is still open, whose session
-//! is at or above that bound or above `--session-at` minus `--margin`, shows
-//! no room that a read now could change. Without this, each cycle of a stay
+//! is at or above the rule-2 bound or above `--session-at` minus
+//! `--margin`, shows no room that a read now could change. Without this, each cycle of a stay
 //! with no session room (`target::NoMove::NoSessionRoom`) read every plan
 //! login again for as long as the stay lasted: 40 reads a cycle with 40
 //! logins. Such a login is read again once its session resets, once the
@@ -42,15 +45,19 @@ use crate::commands::profile::rotate::observe::{Measurement, Snap};
 use crate::commands::profile::rotate::settings::Settings;
 
 /// The session bound of the guard on the due decision `m`: the live
-/// login's measured session when the guard applies
-/// (`session_room::live_session`), else `None`.
+/// login's measured session when rule 2 applies
+/// (`session_room::live_session`), else infinity, so rule 1 alone bounds a
+/// due swap the week alone makes due, a failed probe, or a move off a login
+/// that cannot run. `None` only when the decision kept no probes (a test
+/// stub).
 pub(super) fn bound(ctx: &Ctx, snap: &Snap, m: &Measurement) -> Option<f64> {
     let (live, _) = m.probed.as_ref()?;
     let live = Probed {
         reading: m.live,
         ..live.clone()
     };
-    session_room::live_session(&ctx.settings, &live, not_run(snap, m))
+    let rule_2 = session_room::live_session(&ctx.settings, &live, not_run(snap, m));
+    Some(rule_2.unwrap_or(f64::INFINITY))
 }
 
 /// Whether the live login of `m` is a credit login or has a standing

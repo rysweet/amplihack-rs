@@ -75,6 +75,16 @@ fn plan_room(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     // week at `--week-at` lets the live login cross (issue #3368).
     decide_measured(ctx, snap, ok(90.0, 80.0), probes, at())
 }
+/// The plan-room cycle with the other logins at 80% of their session, not
+/// 84%: issue #1906, rule 1 holds the way off overflow too, so only a login
+/// at or below 85 minus the margin 5 is a way off.
+fn plan_room_off_overflow(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    let probes = probes_for(
+        snap,
+        &[("spare", ok(80.0, 89.0)), ("third", ok(80.0, 89.0))],
+    );
+    decide_measured(ctx, snap, ok(90.0, 80.0), probes, at())
+}
 /// Issue #2910: the plan-room cycle with the live login at 100% of its
 /// session, so it has no room and every eligible login qualifies (D2).
 /// Issue #1906: the others read 80% of their session, not 84%, so they have
@@ -327,7 +337,9 @@ fn overflow_exit_prefers_a_same_organisation_plan_login() {
 
 /// Crusty round 7 on #2295, minor: a blocked overflow login whose only way
 /// off is a cross-organisation plan login with room (no strict capacity)
-/// moves there; it does not alert and stay on the blocked login.
+/// moves there; it does not alert and stay on the blocked login. Issue
+/// #1906: the plan logins read 80%, which has session room; at 84% neither
+/// is a way off (`a_plan_login_without_session_room_is_no_way_off_overflow`).
 #[test]
 fn blocked_overflow_crosses_to_a_plan_login_with_room() {
     for blocked in [false, true] {
@@ -341,7 +353,7 @@ fn blocked_overflow_crosses_to_a_plan_login_with_room() {
             );
             e.rs.save_ledger(&ledger).unwrap();
         }
-        let live = live_after(&e, plan_room);
+        let live = live_after(&e, plan_room_off_overflow);
         let log = log_of(&e);
         assert!(
             live == "spare" || live == "third",

@@ -347,21 +347,15 @@ fn decide_on_unmarked(
     })
 }
 
-/// Issue #2910 changed this test's expectation and kept it (ruling D2,
-/// reversing #2857 for an overflow live login): 92/40 has room, so the
-/// rotator leaves the per-token key for it.
+/// Issue #2910 made 92/40 a way off the per-token key (ruling D2). Issue
+/// #1906 changed this test's expectation and kept the fixture (rule 1, the
+/// maintainer's ruling of 11 December 01:37Z): at 92% under `--session-at 85
+/// --margin 5` the plan login has no session room, so the key stays live.
 #[test]
-fn the_rotator_leaves_an_unmarked_live_api_key_for_a_plan_login_past_session_at() {
+fn the_rotator_keeps_an_unmarked_live_api_key_with_only_a_plan_login_past_session_at() {
     let v = decide_on_unmarked(&[("work", measured(92.0, 40.0)), ("spare", exhausted())]);
-    assert_eq!(
-        v.decision,
-        Decision::Swap {
-            to: n("work"),
-            reason: crate::commands::profile::rotate::decide::Reason::OverflowOut
-        },
-        "{v:?}"
-    );
-    assert_eq!(v.tag, Some(Tag::Out));
+    assert_eq!(v.decision, Decision::Stay, "{v:?}");
+    assert_eq!(v.tag, Some(Tag::On));
 }
 
 #[test]

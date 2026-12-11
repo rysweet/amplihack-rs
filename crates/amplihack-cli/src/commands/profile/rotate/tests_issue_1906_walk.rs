@@ -119,6 +119,41 @@ fn a_no_room_stay_does_not_reread_logins_its_kept_readings_show_without_room() {
     });
 }
 
+/// A stay with no session room on a swap the week alone makes due: the live
+/// login is at 40% of its session and 99% of its week, so rule 2 does not
+/// apply, and every plan login is at 93% or more, so rule 1 leaves none.
+/// The second cycle still reads no plan login whose kept reading shows it
+/// at 93% or more in the open session window: rule 1 alone bounds the walk.
+#[test]
+fn a_week_only_no_room_stay_does_not_reread_logins_kept_without_room() {
+    let f = fleet(&["aspen", "birch"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        c.settings = reporter_deployed();
+        set("work", rd(t, 40.0, 99.0));
+        set("aspen", rd(t, 93.0, 30.0));
+        set("birch", rd(t, 94.0, 30.0));
+        set("spare", rd(t, 93.5, 30.0));
+        assert_ne!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Swapped);
+        assert_eq!(plan_reads(), (1, 1, 1), "{}", f.log());
+        assert_eq!(due_lines(&f), 1, "{}", f.log());
+
+        let before = total_reads();
+        assert_ne!(cycle(&mut c, t + 30, Mode::Watch), CycleOutcome::Swapped);
+        assert!(f.live_is("work"));
+        assert!(swaps().is_empty());
+        let second = total_reads() - before;
+        assert_eq!(
+            second,
+            2,
+            "the live login and the first in order: {}",
+            f.log()
+        );
+        let log = f.log();
+        assert!(log.contains("2 kept without session room"), "{log}");
+    });
+}
+
 /// A kept reading at or above the live login's session in the open window
 /// is not read again, but one below it is: the live login's session rose
 /// from 60% to 97%, so `birch`, kept at 70%, may now have room, and the

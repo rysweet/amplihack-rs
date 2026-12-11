@@ -981,18 +981,20 @@ fn on_the_api_key_a_plan_login_with_room_is_a_way_off() {
     assert_eq!(v.tag, Some(Tag::Out));
 }
 
-/// Issue #2910 changed this expectation and kept the fixture (ruling D2,
-/// reversing #2857 for an overflow live login): every eligible plan login is
-/// a way off paid spend, a login at 95% session included.
+/// Issue #2910 made every eligible plan login a way off paid spend, a login
+/// at 95% session included (ruling D2). Issue #1906 changed this expectation
+/// and kept the fixture (rule 1, the maintainer's ruling of 11 December
+/// 01:37Z): every move onto a plan login needs a session at or below
+/// `--session-at` minus `--margin`, so the API key stays live.
 #[test]
-fn on_the_api_key_a_plan_login_past_session_at_is_a_way_off() {
+fn on_the_api_key_a_plan_login_past_session_at_is_no_way_off() {
     let mut c = Case::new("api-key", Probed::platform())
         .cand("work", measured(95.0, 40.0, FAR))
         .cand("spare", exhausted(FAR));
     c.overflow.push(OverflowEntry::platform(n("api-key")));
     let v = c.run();
-    assert_eq!(v.decision, swap("work", Reason::OverflowOut), "{v:?}");
-    assert_eq!(v.tag, Some(Tag::Out));
+    assert_eq!(v.decision, Decision::Stay, "{v:?}");
+    assert_eq!(v.tag, Some(Tag::On));
 }
 
 #[test]
@@ -1110,20 +1112,22 @@ fn blocked_credits_move_to_a_plan_login_with_room_not_to_the_api_key() {
     assert_eq!(got.decision, swap("work", Reason::OverflowOut), "{got:?}");
 }
 
-/// Issue #2910 changed this expectation and kept the fixture (ruling D2,
-/// reversing #2857's consequence here): the plan login at 95% session has
-/// room, so it is the way off the spend-blocked credit profile, before the
-/// marked API key.
+/// Issue #2910 made the plan login at 95% session the way off the
+/// spend-blocked credit profile, before the marked API key (ruling D2).
+/// Issue #1906 changed this expectation and kept the fixture (rule 1, the
+/// maintainer's ruling of 11 December 01:37Z): a plan login at or above
+/// `--session-at` minus `--margin` is never a way off, so the move is to the
+/// marked API key under the overflow rules.
 #[test]
-fn blocked_credits_with_the_only_plan_login_past_session_at_move_to_it() {
+fn blocked_credits_with_the_only_plan_login_past_session_at_move_to_the_api_key() {
     let mut c = Case::new("credits", measured(10.0, 10.0, FAR))
         .cand("work", measured(95.0, 40.0, FAR))
         .marked_key()
         .spend_blocked("credits");
     c.overflow.push(OverflowEntry::new(n("credits"), 1));
     let got = c.run();
-    assert_eq!(got.decision, swap("work", Reason::OverflowOut), "{got:?}");
-    assert_eq!(got.tag, Some(Tag::Out));
+    assert_eq!(got.decision, swap("api-key", Reason::OverflowIn), "{got:?}");
+    assert_eq!(got.tag, Some(Tag::In));
 }
 
 #[test]

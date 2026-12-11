@@ -1007,10 +1007,12 @@ fn moves_off_overflow_as_soon_as_a_plan_login_has_capacity() {
 
 #[test]
 fn moving_off_overflow_ignores_margin_and_upgrade_margin() {
-    // The overflow login reads only 5% used, so a plan login with 16 points
+    // The overflow login reads only 5% used, so a plan login with 20 points
     // of headroom is a loss by headroom; it still wins because it is free.
+    // Issue #1906, rule 1: `--margin` applies only through session room, so
+    // the plan login is at 80%, at or below 85 minus the margin 5.
     let v = Case::new("cred", measured(5.0, 5.0, None, None))
-        .cand("spare", measured(84.0, 0.0, None, None))
+        .cand("spare", measured(80.0, 0.0, None, None))
         .overflow(&["cred"])
         .run();
     assert_eq!(v.decision, swap("spare", Reason::OverflowOut));
@@ -1060,9 +1062,10 @@ fn stays_on_overflow_while_no_plan_login_has_capacity() {
 
 #[test]
 fn p2_no_flapping_after_moving_off_overflow() {
-    // Cycle 1: on credits, spare has capacity -> out.
+    // Cycle 1: on credits, spare has capacity -> out. Issue #1906: at 80%,
+    // spare has session room (85 minus the margin 5).
     let v = Case::new("cred", exhausted(None, None))
-        .cand("spare", measured(84.0, 0.0, None, None))
+        .cand("spare", measured(80.0, 0.0, None, None))
         .overflow(&["cred"])
         .run();
     assert_eq!(v.decision, swap("spare", Reason::OverflowOut));
@@ -1070,7 +1073,7 @@ fn p2_no_flapping_after_moving_off_overflow() {
     // thresholds nothing moves onto credits.
     let v = Case {
         swapped_at: Some(NOW),
-        ..Case::new("spare", measured(84.0, 0.0, None, None))
+        ..Case::new("spare", measured(80.0, 0.0, None, None))
             .cand("cred", measured(0.0, 0.0, None, None))
             .overflow(&["cred"])
     }
@@ -1159,11 +1162,13 @@ fn a_full_session_window_or_a_spend_reading_on_a_live_credit_login_blocks_nothin
     }
 }
 
+/// Issue #1906, rule 1: the fallback is the best plan login with session
+/// room (at or below 85 minus the margin 5). `extra` at 90% has none.
 #[test]
 fn a_spend_limit_on_the_live_overflow_falls_back_to_the_best_plan_login() {
     let v = Case::new("cred", spend_limited())
-        .cand("spare", measured(95.0, 50.0, None, None))
-        .cand("extra", measured(99.0, 50.0, None, None))
+        .cand("spare", measured(78.0, 50.0, None, None))
+        .cand("extra", measured(90.0, 10.0, None, None))
         .overflow(&["cred"])
         .spent("cred")
         .run();
@@ -1173,6 +1178,22 @@ fn a_spend_limit_on_the_live_overflow_falls_back_to_the_best_plan_login() {
         other => panic!("expected a swap to spare, got {other:?}"),
     }
     assert_eq!(v.tag, Some(Tag::Out));
+}
+
+/// Issue #1906, rule 1 (the maintainer's ruling of 11 December 01:37Z):
+/// every move onto a plan login, the way off a credit login that cannot
+/// spend included, needs session room. Issue #3538 took a plan login at or
+/// above `--session-at` here; with the plan logins at 95% and 99% the
+/// cycle now raises the ALERT and stays.
+#[test]
+fn a_spend_limit_on_the_live_overflow_never_falls_back_to_a_full_plan_login() {
+    let v = Case::new("cred", spend_limited())
+        .cand("spare", measured(95.0, 50.0, None, None))
+        .cand("extra", measured(99.0, 50.0, None, None))
+        .overflow(&["cred"])
+        .spent("cred")
+        .run();
+    assert_eq!(v.decision, Decision::Alert);
 }
 
 #[test]
@@ -1460,9 +1481,10 @@ fn every_overflow_profile_blocked_means_no_move_onto_overflow() {
 fn a_blocked_overflow_profile_is_never_reselected() {
     // `cred` is live and just hit its spend limit; `cred2` is blocked
     // already. The fallback is the best plan login, never either of them.
+    // Issue #1906: at 70%, spare has session room.
     let mut c = Case::new("cred", spend_limited())
         .cand("cred2", exhausted(None, None))
-        .cand("spare", measured(95.0, 50.0, None, None))
+        .cand("spare", measured(70.0, 50.0, None, None))
         .overflow(&["cred", "cred2"])
         .spent("cred");
     c.blocks
@@ -1530,7 +1552,8 @@ fn issue_2136_blocked_overflow_room_fallback_ranks_only_its_pool() {
     for same_org in [false, true] {
         let case = Case::new("credits", spend_limited())
             .overflow(&["credits"])
-            .cand("plan", measured(95.0, 95.0, FAR, FAR))
+            // Issue #1906: at 75% of its session, `plan` has session room.
+            .cand("plan", measured(75.0, 95.0, FAR, FAR))
             .spent("credits");
         let live = n("credits");
         let overflow = vec![OverflowEntry::new(live.clone(), 1)];

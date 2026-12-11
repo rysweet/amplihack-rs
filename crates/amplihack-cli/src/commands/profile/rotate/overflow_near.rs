@@ -14,16 +14,20 @@
 //!   gate far). A login at 100% is not moved onto one at 98% while a credit
 //!   login is usable.
 //! - On a credit tier, such a login is not a way off, so the rotator does not
-//!   leave credits for a login it would leave again a cycle later. It is the
-//!   way off a credit login that cannot spend (a spend block) when no other
-//!   credit login can take the work, and the way off the API key when no
-//!   credit login is usable: it still beats an ALERT, and it costs nothing.
+//!   leave credits for a login it would leave again a cycle later. Issue
+//!   #1906, rule 1: nor is it the way off a credit login that cannot spend
+//!   or off the API key. Every way off overflow onto a plan login
+//!   ([`last_way_off`], [`way_off_blocked`], and `overflow-out`) takes only
+//!   a login with session room (`session_room::with_room`): its session
+//!   below `--session-at` and at or below `--session-at` minus `--margin`.
+//!   With `--session-at 95 --margin 3` a login at 93% or 98% is never taken;
+//!   the per-token tiers, a stay or the ALERT apply instead.
 //!
-//! - Issue #3568: off a credit login that cannot spend, when no plan login is
-//!   eligible at all and no credit login can take the work, the move is to
-//!   the plan login that regains capacity first ([`first_to_regain`]). A
-//!   login that declines every call is no better than one that regains
-//!   capacity at a known time. With no known regain time, the ALERT stays.
+//! - Issue #3568: off a credit login that cannot spend, when no plan login
+//!   with session room is eligible and no credit login can take the work,
+//!   the move is to the plan login with session room that regains capacity
+//!   first ([`first_to_regain`]), such as one whose week is spent. With no
+//!   such login, or no known regain time, the ALERT stays.
 //!
 //! - Issue #3689: the models `--overflow-ignores-model-week` names. Unset,
 //!   overflow is entered and left as before, with every per-model week
@@ -264,8 +268,9 @@ pub(super) fn onto_near(s: &Settings, d: &Decision, targets: &[Measured]) -> boo
 
 /// The way off the API key, or off a credit login that cannot spend, when no
 /// plan login is room and no credit login can take the work: the best
-/// eligible plan login, which is then at or above `--session-at`. `None`
-/// when no plan login is eligible at all.
+/// eligible plan login of `targets`, which the caller has already held to
+/// session room (`session_room::with_room`, #1906 rule 1). `None` when none
+/// is eligible.
 pub(super) fn last_way_off(s: &Settings, targets: &[Measured]) -> Option<Decision> {
     target::ranked(s, targets, 0)
         .first()
