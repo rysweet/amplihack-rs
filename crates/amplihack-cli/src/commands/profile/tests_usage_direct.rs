@@ -45,10 +45,10 @@
 //!   `wait_for_refreshes(limit) -> bool` waits up to `limit` for it to
 //!   reach 0.
 //! - Issue #2019: `read_with(&Endpoints, &Request, &Ctx)` and
-//!   `refresh_expired_with(&Endpoints, &Request, &Ctx)` take the clock the
+//!   `refresh_expired_noted(&Endpoints, &Request, &Ctx)` take the clock the
 //!   read's deadline is measured on and the refresh counter, through
 //!   `Ctx::new(&dyn Clock, &AtomicUsize, HANG_GUARD)`.
-//!   `read` and `refresh_expired` are
+//!   `read` and the rotator's `refresh_expired_noted` call are
 //!   the same with `Ctx::system()`: `SystemClock` and the process-wide
 //!   counter `refreshes_in_progress` reads. `get_step(timeout)` is the `GET`
 //!   agent's connect and read step, `MAX_STEP.min(timeout - 1 s)
@@ -72,7 +72,7 @@ use super::usage_direct::{
     TOKEN_URL_ENV, Token, USAGE_PATH, USER_AGENT, base_ok, bounded_lookup, expires_in, map_err,
     post_failure, reason, refresh_counter, refresh_status, refreshes_in_progress,
 };
-use super::usage_direct::{Ctx, get_step, post_step, read_on, read_with, refresh_expired_with};
+use super::usage_direct::{Ctx, get_step, post_step, read_on, read_with, refresh_expired_noted};
 use super::usage_parse::UsageState;
 use super::usage_retry::{Held, Key, Location};
 use crate::test_support::virtual_clock::VirtualClock;
@@ -411,7 +411,10 @@ fn separate_processes_observe_the_same_retry_deadline_after_a_move_and_refresh()
                 allow_refresh: true,
                 ..req
             };
-            assert_eq!(refresh_expired_with(&ep, &refresh, &ctx), Ok(true));
+            assert_eq!(
+                refresh_expired_noted(&ep, &refresh, &ctx).map_err(|r| r.why),
+                Ok(true)
+            );
         }
         let logical = root.join(if step == 4 { "replacement" } else { "original" });
         let location = Location {
@@ -2239,10 +2242,10 @@ fn read_uses_the_process_wide_counter() {
     assert!(!l.lock().exists());
 }
 
-/// `refresh_expired_with` refreshes an expired login on the injected clock
+/// `refresh_expired_noted` refreshes an expired login on the injected clock
 /// and counter, and leaves the counter at zero.
 #[test]
-fn refresh_expired_with_uses_the_injected_counter() {
+fn refresh_expired_noted_uses_the_injected_counter() {
     let fake = refreshing(Reply::json(200, &token_answer()));
     let l = login_expiring_in(-1_000);
     let journals = l.journals();
@@ -2250,11 +2253,12 @@ fn refresh_expired_with_uses_the_injected_counter() {
     let clock = VirtualClock::shared();
     let counter = AtomicUsize::new(0);
     assert_eq!(
-        refresh_expired_with(
+        refresh_expired_noted(
             &endpoints(&fake),
             &req,
             &Ctx::new(&*clock, &counter, HANG_GUARD)
-        ),
+        )
+        .map_err(|r| r.why),
         Ok(true)
     );
     assert_eq!(counter.load(Ordering::SeqCst), 0);

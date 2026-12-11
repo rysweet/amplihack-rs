@@ -3,7 +3,7 @@
 //! `.oauth_refresh.lock`. Beside it, the server identity read (issue #1886,
 //! [`account`]): one `GET /api/oauth/profile` with the same token handling
 //! and no refresh of its own; the rotator renews an expired login first
-//! through [`refresh_expired`] (issue #2378).
+//! through [`refresh_expired_noted`] (issue #2378).
 //!
 //! The token is held in memory only, in [`Token`], which has no `Display`
 //! and a redacting `Debug`. It is sent only in the `Authorization` header
@@ -636,6 +636,81 @@ pub(super) fn refresh_status(code: u16) -> &'static str {
     }
 }
 
+/// The most characters of the token server's `error` value kept (#3748).
+pub const MAX_REFUSAL_ERROR: usize = 64;
+
+/// Issue #3748: the token server's refusal of a refresh, kept beside the
+/// unchanged reason: the HTTP status (400 or 401), the answer's `error`
+/// value when it is a usable string, and the UTC time the answer was seen,
+/// in epoch milliseconds. Nothing else of the answer is kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rejection {
+    pub status: u16,
+    pub error: Option<String>,
+    pub at_ms: i64,
+}
+
+/// A refresh that failed: its fixed reason, and the server's refusal when
+/// the server rejected the grant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused {
+    pub why: &'static str,
+    pub rejection: Option<Rejection>,
+}
+
+impl From<&'static str> for Refused {
+    fn from(why: &'static str) -> Self {
+        Self {
+            why,
+            rejection: None,
+        }
+    }
+}
+
+/// The [`Rejection`] for a refresh answered with `code`: `None` unless the
+/// status is a rejection of the grant (400 or 401). The body is read up to
+/// [`MAX_BODY`] and only its `error` value leaves this function. `at_ms` is
+/// the time the answer was seen, on the read's clock.
+fn rejection(code: u16, resp: ureq::Response, at_ms: i64) -> Option<Rejection> {
+    if !reason::refresh_rejected(refresh_status(code)) {
+        return None;
+    }
+    let error = body(resp).ok().and_then(|raw| refusal_error(&raw));
+    Some(Rejection {
+        status: code,
+        error,
+        at_ms,
+    })
+}
+
+/// Issue #3748: the top-level `error` value of a refusal answer, kept only
+/// when it is a JSON string. Only the characters RFC 6749 allows in `error`
+/// are kept (printable ASCII but `"` and `\`), spaces at both ends are
+/// trimmed and it is cut to [`MAX_REFUSAL_ERROR`]. An empty result, any other
+/// value, an absent field or an unparseable body gives `None`. Every other
+/// field is skipped by the parser and never stored.
+pub fn refusal_error(raw: &[u8]) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Answer {
+        error: Option<Value>,
+    }
+    // Only a JSON object: serde would also take an array by position.
+    if raw.trim_ascii_start().first() != Some(&b'{') {
+        return None;
+    }
+    let answer: Answer = serde_json::from_slice(raw).ok()?;
+    let Some(Value::String(text)) = answer.error else {
+        return None;
+    };
+    let allowed: String = text
+        .chars()
+        .filter(|c| matches!(c, ' '..='~') && !matches!(c, '"' | '\\'))
+        .collect();
+    let kept: String = allowed.trim().chars().take(MAX_REFUSAL_ERROR).collect();
+    let kept = kept.trim_end();
+    (!kept.is_empty()).then(|| kept.to_string())
+}
+
 /// A DNS resolver for `ureq` that gives up at `until`.
 ///
 /// `ureq` 2 puts no deadline on the lookup (`connect_host` in its
@@ -722,8 +797,8 @@ pub(super) struct Request<'a> {
 
 /// What a read takes from its surroundings (issue #2019): the clock its
 /// deadline is measured on and the count of refreshes holding a lock.
-/// [`read`] and [`refresh_expired`] use [`Ctx::system`]; tests pass their own
-/// clock and counter to [`read_with`] and [`refresh_expired_with`]. Real
+/// [`read`] and the rotator use [`Ctx::system`]; tests pass their own
+/// clock and counter to [`read_with`] and [`refresh_expired_noted`]. Real
 /// socket timeouts stay real in production. Tests can supply an independent
 /// transport guard or an in-process transport so virtual budgets never become
 /// short real socket deadlines.
@@ -823,6 +898,7 @@ impl<'a> Ctx<'a> {
 /// read's one deadline, not one deadline each.
 #[derive(Clone, Copy)]
 struct Deadline<'a> {
+    start: Instant,
     end: Instant,
     clock: &'a dyn Clock,
     #[cfg(test)]
@@ -834,11 +910,19 @@ impl<'a> Deadline<'a> {
     fn after(timeout: Duration, clock: &'a dyn Clock) -> Self {
         let now = clock.now();
         Self {
+            start: now,
             end: now.checked_add(timeout).unwrap_or(now),
             clock,
             #[cfg(test)]
             transport_guard: None,
         }
+    }
+
+    /// Issue #3748: the wall time now, in epoch milliseconds, measured on
+    /// the read's clock from `start_ms`, the wall time the read started at.
+    fn wall_ms(self, start_ms: i64) -> i64 {
+        let elapsed = self.clock.now().saturating_duration_since(self.start);
+        start_ms.saturating_add(i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
     }
 
     /// The time left, or `timeout` once none is: no request starts then.
@@ -1086,7 +1170,7 @@ pub(super) fn read_on(
         result
     };
     let refresh_and_read = |held: Option<usage_retry::Held>| {
-        let fresh = refresh(ep, req, ctx, &creds.access, deadline)?;
+        let fresh = refresh(ep, req, ctx, &creds.access, deadline, None)?;
         let fresh_key = fresh.retry_key(&ep.api);
         if fresh_key == key {
             return usage(&fresh, held.as_ref());
@@ -1136,7 +1220,7 @@ fn require_refresh_token(creds: &Creds, now_ms: i64) -> Result<(), &'static str>
 /// never leaves this function; only the account it names does.
 ///
 /// Issue #2378: a caller that may write the login renews an expired token
-/// first, through [`refresh_expired`], and then reads once more.
+/// first, through [`refresh_expired_noted`], and then reads once more.
 pub(super) fn account(
     ep: &Endpoints,
     creds_dir: &Path,
@@ -1188,23 +1272,21 @@ pub(super) fn account_with(
 
 /// Issue #1753 (R1): refreshes the login in `req.creds_dir` once, under
 /// Claude's `.oauth_refresh.lock`, only when its token is at or past its
-/// `expiresAt`. `Ok(false)`: the token has not expired and nothing was sent
-/// or written. `Ok(true)`: the file now holds a fresh token, written by this
-/// call or by Claude meanwhile. Every refusal of [`read`]'s refresh applies:
-/// a pending swap journal, a directory others can write, or less than the
-/// refresh budget left. No usage or identity request is made here; the
-/// caller reads the refreshed login's identity afresh.
-pub(super) fn refresh_expired(ep: &Endpoints, req: &Request<'_>) -> Result<bool, &'static str> {
-    refresh_expired_with(ep, req, &Ctx::system())
-}
-
-/// [`refresh_expired`] with the deadline measured on `ctx.clock` and the
-/// refresh counted in `ctx.refreshing`.
-pub(super) fn refresh_expired_with(
+/// `expiresAt`, with the deadline measured on `ctx.clock` and the refresh
+/// counted in `ctx.refreshing`. `Ok(false)`: the token has not expired and
+/// nothing was sent or written. `Ok(true)`: the file now holds a fresh
+/// token, written by this call or by Claude meanwhile. Every refusal of
+/// [`read`]'s refresh applies: a pending swap journal, a directory others
+/// can write, or less than the refresh budget left. No usage or identity
+/// request is made here; the caller reads the refreshed login's identity
+/// afresh. Issue #3748: the token server's refusal is kept beside the
+/// reason. A refresh the server rejects with 400 or 401 gives a
+/// [`Rejection`]; every other failure gives none.
+pub(super) fn refresh_expired_noted(
     ep: &Endpoints,
     req: &Request<'_>,
     ctx: &Ctx<'_>,
-) -> Result<bool, &'static str> {
+) -> Result<bool, Refused> {
     let deadline = ctx.deadline(req.timeout);
     let creds = load(req.creds_dir)?;
     // Expiry first: a token that has not expired needs no endpoint, so
@@ -1213,12 +1295,16 @@ pub(super) fn refresh_expired_with(
         return Ok(false);
     }
     if !ep.usable() {
-        return Err(reason::TRANSPORT);
+        return Err(reason::TRANSPORT.into());
     }
     if !req.allow_refresh {
-        return Err(reason::EXPIRED);
+        return Err(reason::EXPIRED.into());
     }
-    refresh(ep, req, ctx, &creds.access, deadline).map(|_| true)
+    let mut rejection = None;
+    match refresh(ep, req, ctx, &creds.access, deadline, Some(&mut rejection)) {
+        Ok(_) => Ok(true),
+        Err(why) => Err(Refused { why, rejection }),
+    }
 }
 
 /// Issue #2378: the `expiresAt` (epoch milliseconds) the login in
@@ -1473,6 +1559,7 @@ fn refresh(
     ctx: &Ctx<'_>,
     used: &Token,
     deadline: Deadline<'_>,
+    rejected: Option<&mut Option<Rejection>>,
 ) -> Result<Creds, &'static str> {
     if !dir_private(req.creds_dir) {
         return Err(reason::REFRESH_REFUSED);
@@ -1551,11 +1638,24 @@ fn refresh(
     // `refresh not saved`, which tells the user to log in again; only a
     // failure that provably came before the request was written, or a 3xx or
     // 4xx status the server turned it away with, is `refresh failed`.
-    let resp = ctx
-        .send(post, Some(&payload.to_string()))
-        .map_err(|e| post_failure(&e))?;
+    // Issue #3748: a 400 or 401 keeps the answer's `error` value, and only
+    // that, when the caller asks for it. ureq gives a 4xx as an error.
+    let resp = match ctx.send(post, Some(&payload.to_string())) {
+        Ok(resp) => resp,
+        Err(e) => {
+            let why = post_failure(&e);
+            if let (Some(slot), HttpError::Status(code, resp)) = (rejected, *e) {
+                *slot = rejection(code, resp, deadline.wall_ms(req.now_ms));
+            }
+            return Err(why);
+        }
+    };
     if resp.status() != 200 {
-        return Err(refresh_status(resp.status()));
+        let code = resp.status();
+        if let Some(slot) = rejected {
+            *slot = rejection(code, resp, deadline.wall_ms(req.now_ms));
+        }
+        return Err(refresh_status(code));
     }
     // A 200 means the server issued new tokens; an answer that cannot be
     // used leaves the login with a refresh token that may be retired.
