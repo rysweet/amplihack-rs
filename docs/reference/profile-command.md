@@ -14006,6 +14006,20 @@ as they are, and a pair set to `false` is not carried on. A value of
 `approvedAccountMoves` that is not an object is left alone and nothing is
 added.
 
+Pairs are never removed. Every pair the rotator adds runs from one plan
+login to another, so with `N` distinct plan logins the rotator adds at most
+`N × (N − 1)` keys in all; after that, swaps add nothing. Pairs naming a
+login that has since been removed stay as well. They are not pruned,
+because a pair the rotator wrote cannot be told apart from the same pair a
+person approved in Claude Code.
+
+Whether the held pairs take effect has not been shown. The owner asked for
+a run showing a session going on after a move with no menu and no
+`nothing was sent`. That needs real logins moved for an experiment, which
+the owner declined, so no such run exists. Until one does, the
+[login-move resume](#login-move-resume) hook is the route that acts on a
+stalled session, within the limits stated there.
+
 #### Login-move resume
 
 `amplihack-hooks move-resume` is a Claude Code `Stop` hook, registered with
@@ -14014,6 +14028,13 @@ registered (issue #3777). It goes on with a session that a rotator move
 stopped. It never exits `2`, never writes the rotate ledger, the swap
 record or any limit, no-room or model record, and logs to the same
 `resume.log` as the limit-resume hook, without the `error` value.
+
+What has not been observed: which hook event, if any, Claude Code raises
+for a turn it refuses with `nothing was sent`, and which option the
+account-change menu selects when it appears. No run has reached the
+refusal. The hook is registered on `Stop` on the assumption that the
+refused turn ends like any other; if it does not, only a hook already
+waiting from the turn before can see the move.
 
 A move qualifies only when all of these hold, read together:
 
@@ -14025,50 +14046,70 @@ A move qualifies only when all of these hold, read together:
 - neither the record nor the cycle has overflow, and the live login is not
   an API-key profile;
 - the move was made at or after the session's last prompt (or, without a
-  prompt marker, after the hook started), after the session's last resume,
-  and not in the future.
+  prompt marker, after the hook started), or at or after a move an earlier
+  hook deferred for the session; after the session's last resume; and not
+  in the future.
 
 The hook checks auto-switch, the payload's session id and
-`stop_hook_active`, and that a rotator runs, then arms the same watches as
-the limit-resume hook and reads the record once. A qualifying record is
-acted on at once; otherwise the hook waits for the next record, a prompt in
-the session (`moved-on`), the session's exit or 7 days
-(`no-capacity-timeout`). On a qualifying move it re-checks auto-switch and
-the event marker, proves its pane by the [resume keys](#resume-keys) check,
-and takes one capture. Each screen is matched by its own text, lowercased;
-nothing from it is logged.
+`stop_hook_active`, and that a rotator runs. It takes any move deferred for
+the session, arms the same watches as the limit-resume hook and reads the
+record once. A qualifying record is acted on at once; otherwise the hook
+waits for the next record, a prompt in the session (`moved-on`), the
+session's exit or 7 days (`no-capacity-timeout`). On a qualifying move it
+re-checks auto-switch and the event marker, proves its pane by the
+[resume keys](#resume-keys) check, and takes one capture. Each screen is
+matched by its own text, lowercased; nothing from it is logged.
 
-| Screen | Recognised by | Keys |
+| Screen | Recognised by | What the hook does |
 |---|---|---|
-| Refusal | The line `This session belongs to another account, so nothing was sent.` with no conversation turn below it | The resume keys, once |
-| Account-change menu | Option lines starting `Continue, and don't ask again` and `Exit Claude Code`; the selected option is the one menu line with the cursor (`>` or `❯`) | Enter, only when `Continue, and don't ask again` is selected |
-| Confirm screen | The text `From then on, this conversation's loops and scheduled tasks can run` and an option line `Continue` with the cursor | Enter, only directly after this hook answered the menu |
-| Anything else | | None |
+| Refusal | The line `This session belongs to another account, so nothing was sent.` with no conversation turn below it | Sends the resume keys |
+| Account-change menu | Option lines starting `Continue, and don't ask again` and `Exit Claude Code`; the selected option is the one menu line with the cursor (`>` or `❯`) | Sends Enter only when `Continue, and don't ask again` is selected; otherwise no keys (`selection-unproven`) |
+| Confirm screen | The text `From then on, this conversation's loops and scheduled tasks can run` | No keys (`confirm-unproven`) |
+| None of these, readable | | No keys; the move is deferred (`not-resumed`, `move-deferred`) |
+| Unreadable | | No keys (`screen-unreadable`) |
+
+The hook takes at most one step per move and then ends. It does not wait
+for the screen that follows its keys, because no event between steps has
+been shown: that answering the menu raises `UserPromptSubmit` is not
+known, and a timer, retry or poll is not used. So:
+
+- after the menu is answered, its confirm screen waits for a person;
+- a menu whose cursor is on `Continue this session as …` or any option
+  other than `Continue, and don't ask again` waits for a person. The hook
+  sends no arrow or number keys, because a moved cursor would have to be
+  proved by a second capture before Enter. If Claude Code selects another
+  option by default, every such menu ends as `selection-unproven`.
 
 Enter is never sent while `Exit Claude Code` or any other option is
-selected, and the hook sends no arrow keys. The move is claimed under the
-resume lock with its own event key, in a domain apart from the limit
-events', before the first key; a first step whose keys fail releases the
-claim. Every key is preceded by the same alive and foreground check as the
-limit-resume hook.
+selected. The move is claimed under the resume lock with its own event key,
+in a domain apart from the limit events', before the keys; keys that fail
+release the claim. Every key is preceded by the same alive and foreground
+check as the limit-resume hook.
 
-After keys, the next capture is taken only when the session's
-`UserPromptSubmit` hook records a prompt, which the typed `continue`
-raises. No timer, retry or poll is used. When the menu or its confirm
-screen appears without such a prompt event, the hook takes no further step
-and the screen waits for a person; a later move-resume hook that finds the
-menu already on screen with `Continue, and don't ask again` selected
-answers it.
+A move made while the session is idle is seen by the hook waiting from the
+turn before, whose capture shows the idle prompt. That hook sends nothing,
+records the move under `resume/deferred/` for the session, and logs
+`not-resumed` with `move-deferred`. The next prompt is the first one the
+move can refuse; the hook that starts when that turn ends takes the record,
+so the move counts as inside its turn and a refusal on screen is answered.
+A move is deferred once: when the hook that took it finds none of the
+move screens either, it logs `screen-unrecognised` with `screen-unknown`
+and the move is not offered again. An untaken record is pruned with the
+prompt markers.
 
 Its log lines use the outcomes of the limit-resume hook. `resumed-keys`
-carries the `detail` `menu-answered` or `confirm-answered` for those two
-screens. `screen-unrecognised` exits `0` here and carries one of
-`selection-unproven` (a menu with another option selected, or no single
-selected line), `confirm-unproven` (a confirm screen not directly after
-this hook's menu answer, or without `Continue` selected), `move-unproven`
-(a screen this hook's own keys already answered), `screen-unknown` or
-`screen-unreadable`. `moved-on` after keys means the next capture showed
-none of these screens.
+carries the `detail` `menu-answered` for the menu and none for the
+refusal; it is the hook's last line. `screen-unrecognised` exits `0` here
+and carries one of `selection-unproven`, `confirm-unproven`,
+`screen-unknown` or `screen-unreadable`.
+
+Cost: every session in which auto-switch is on keeps one waiting hook
+process, with its watches and pidfd, from the end of each turn until the
+next prompt, its exit or 7 days. Each rotator swap wakes all of them to
+read the swap record, and a swap that qualifies costs each a pane check and
+one capture. Before this hook, a waiting process existed only after a
+`StopFailure` with `rate_limit`.
+
 #### Event wait
 
 The hook waits in one blocking `poll(2)` call, with nothing read on an

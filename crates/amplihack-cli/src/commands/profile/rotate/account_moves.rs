@@ -23,6 +23,11 @@
 //! hand, is kept and never extended. A value that is not an object is never
 //! replaced. A hand switch, an overflow or API-key move and a recovery write
 //! nothing here.
+//!
+//! Nothing here removes a pair. Every pair added runs between two plan
+//! logins, so with `N` distinct plan logins at most `N × (N − 1)` keys are
+//! ever added. They are not pruned because a pair written here cannot be
+//! told apart from the same pair a person approved in Claude Code.
 
 use super::super::identify::Account;
 use super::super::identity_claims;

@@ -1325,19 +1325,30 @@ after an upgrade, which never edits `settings.json`, prints a warning naming
 ### 9. Stop — `move-resume`
 
 Runs in the background at the end of every turn, beside `stop`, and never
-exits `2` (issue #3777). Claude Code raises `Stop`, not `StopFailure`, for
-a turn that a login move refused with `This session belongs to another
-account, so nothing was sent.` Registered only where `limit-resume` is, with
-the same timeout. Full rules:
+exits `2` (issue #3777). It is registered on `Stop` on the assumption that
+a turn a login move refused with `This session belongs to another account,
+so nothing was sent.` ends like any other turn. That has not been
+observed: no run has reached the refusal, so which event Claude Code
+raises for it, if any, is not known. Registered only where `limit-resume`
+is, with the same timeout. Full rules:
 [Login-move resume](profile-command.md#login-move-resume).
 
 The hook acts only on the rotator's own move between plan logins made
-inside the session's turn. It proves its pane as `limit-resume` does,
-reads it once, and answers only a screen it recognises by its text: the
+inside the session's turn, or made while the session was idle and
+deferred by the hook of the turn before. It proves its pane as
+`limit-resume` does, reads it once, and takes at most one step: the
 `nothing was sent` line gets the resume keys, and the account-change menu
 gets Enter only while `Continue, and don't ask again` is the selected line.
-It waits on the same file and process events as `limit-resume`, and ends
-at the next prompt in the session, when the session exits, or after 7 days.
+It then ends. No later step is taken, because no event between steps has
+been shown: the confirm screen after the menu, and a menu whose cursor is
+on another option, wait for a person.
+
+Cost: because it is registered on `Stop`, every Claude Code session in
+which auto-switch is on keeps one waiting `amplihack-hooks` process, with
+its inotify watches and a pidfd, from the end of each turn until the next
+prompt, the session's exit or 7 days. Each rotator swap wakes every such
+process to read the swap record; a swap that qualifies also costs each one
+a pane check and one `tmux capture-pane`. Nothing runs on a timer.
 
 ## Capacity notice in hooks
 

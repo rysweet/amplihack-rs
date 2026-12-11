@@ -1662,3 +1662,28 @@ fn a_commit_for_the_same_event_succeeds_after_a_release() {
     g.commit(&ev(1), &sess(), NOW, NOW + 2).unwrap();
     assert!(g.seen(&ev(1)).unwrap());
 }
+
+/// Issue #3777: a move deferred for a session is a private marker that the
+/// session's next hook takes once, and a foreign-mode marker is refused.
+#[test]
+fn a_deferred_move_is_private_and_taken_once() {
+    let r = root();
+    let mut g = FsGuard::new(r.path());
+    assert_eq!(g.take_deferred_move(&sess()).unwrap(), None);
+    g.prepare(NOW).unwrap();
+    g.defer_move(&sess(), NOW - 30).unwrap();
+    let dir = resume_dir(r.path()).join("deferred");
+    assert_eq!(mode(&dir), 0o700);
+    assert_eq!(mode(&dir.join(sess())) & 0o077, 0);
+    assert_eq!(g.take_deferred_move(&sess()).unwrap(), Some(NOW - 30));
+    assert_eq!(g.take_deferred_move(&sess()).unwrap(), None);
+    assert!(!dir.join(sess()).exists());
+
+    g.defer_move(&sess(), NOW - 10).unwrap();
+    fs::set_permissions(dir.join(sess()), fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(g.take_deferred_move(&sess()).is_err());
+    assert!(
+        dir.join(sess()).exists(),
+        "a refused marker is left in place"
+    );
+}

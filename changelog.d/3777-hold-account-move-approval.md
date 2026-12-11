@@ -12,15 +12,27 @@
   rotate log, naming the two profiles.
 - Whether a running session reads the held pair before it refuses with
   `nothing was sent` has not been shown.
+- The pairs are never pruned: with `N` distinct plan logins the rotator adds at most
+  `N × (N − 1)` keys, and a pair it wrote cannot be told apart from one a
+  person approved.
 
 #### Added
 
 - `amplihack-hooks move-resume`, a background `Stop` hook registered beside
   `limit-resume`, goes on with a session a rotator move between plan logins
   stopped ([#3777](https://github.com/rysweet/amplihack-rs/issues/3777)). It
-  proves the session's pane, reads it once and answers only screens it
-  recognises by text: `nothing was sent` gets the resume keys, and the
-  account-change menu gets Enter only while `Continue, and don't ask again`
-  is the selected line. It never sends Enter while `Exit Claude Code` is
-  selected, sends no keys to any other screen, and never exits 2. A later
-  step is taken only on the session's next prompt event, never on a timer.
+  proves the session's pane, reads it once and takes at most one step on a
+  screen it recognises by text: `nothing was sent` gets the resume keys, and
+  the account-change menu gets Enter only while `Continue, and don't ask
+  again` is the selected line. It never sends Enter while `Exit Claude Code`
+  is selected, sends no keys to any other screen, moves no cursor and never
+  exits 2. No event between steps has been shown, so the confirm screen
+  after the menu, and a menu with another option selected, wait for a
+  person. A move made while the session is idle is deferred to the hook of
+  the next turn.
+- Not observed: that Claude Code raises `Stop` for a turn it refuses with
+  `nothing was sent`, and which menu option it selects by default.
+- Cost: every session with auto-switch on now keeps one waiting hook
+  process, with inotify watches and a pidfd, between turns, for up to 7
+  days. Each rotator swap wakes all of them to read the swap record, and a
+  qualifying swap costs each a pane check and one `tmux capture-pane`.

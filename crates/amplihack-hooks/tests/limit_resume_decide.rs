@@ -131,6 +131,15 @@ impl GuardStore for MemGuard {
         Ok(())
     }
 
+    /// The limit path never defers a move (issue #3777).
+    fn defer_move(&mut self, _: &str, _: i64) -> io::Result<()> {
+        panic!("the limit path never defers a login move")
+    }
+
+    fn take_deferred_move(&mut self, _: &str) -> io::Result<Option<i64>> {
+        panic!("the limit path never takes a deferred login move")
+    }
+
     fn prompted_at(&mut self, session: &str) -> io::Result<Option<i64>> {
         if self.fail_prompted {
             return Err(io::Error::other("injected"));

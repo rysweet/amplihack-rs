@@ -12,6 +12,13 @@
 //! lines, so Enter is never sent while `Exit Claude Code` is the selected
 //! line.
 //!
+//! No key moves the cursor. Which option Claude Code selects when it shows
+//! the menu has not been observed; a menu whose cursor is on any other line
+//! is [`MoveScreen::MenuSelectionUnproven`] and waits for a person. Moving
+//! the cursor would need a second capture to prove the new selection
+//! before Enter, and no event has been shown to mark when that capture may
+//! be taken (see `move_resume`).
+//!
 //! Nothing read here is returned or logged: the verdict is one of
 //! [`MoveScreen`]'s values, and each refusal carries a fixed word.
 
@@ -28,30 +35,23 @@ pub const EXIT_OPTION: &str = "exit claude code";
 /// The text that marks the confirm screen after the menu, lowercased.
 pub const CONFIRM_MARKER: &str =
     "from then on, this conversation's loops and scheduled tasks can run";
-/// The confirm screen's option that goes on, lowercased; the whole line.
-pub const CONFIRM_OPTION: &str = "continue";
 
 /// `detail` for a menu whose selected line is not [`DONT_ASK_AGAIN`], or
 /// whose selection could not be proved.
 pub const SELECTION_UNPROVEN: &str = "selection-unproven";
-/// `detail` for a confirm screen not directly after this hook's menu
-/// answer, or whose selected line is not [`CONFIRM_OPTION`].
+/// `detail` for the confirm screen that follows the menu. The hook takes
+/// one step per move and never answers it.
 pub const CONFIRM_UNPROVEN: &str = "confirm-unproven";
-/// `detail` for a screen that has not moved on after this hook's own keys
-/// answered it.
-pub const MOVE_UNPROVEN: &str = "move-unproven";
 
 /// Every `detail` word the move path adds to `screen-unrecognised`, beside
 /// [`keys::SCREEN_UNREADABLE`] and [`keys::SCREEN_UNKNOWN`].
-pub const MOVE_REASONS: [&str; 3] = [SELECTION_UNPROVEN, CONFIRM_UNPROVEN, MOVE_UNPROVEN];
+pub const MOVE_REASONS: [&str; 2] = [SELECTION_UNPROVEN, CONFIRM_UNPROVEN];
 
 /// Longest capture looked at, as for the limit path's screen check.
 const MAX_CAPTURE_BYTES: usize = 64 * 1024;
 /// Lines above the first matched menu option that may still hold the
 /// menu's own cursor (its other options can precede `don't ask again`).
 const MENU_LINES_ABOVE: usize = 4;
-/// Lines below the confirm text that may hold its options.
-const CONFIRM_LINES_BELOW: usize = 15;
 
 /// The verdict on what the proved pane shows after a move.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,10 +64,8 @@ pub enum MoveScreen {
     /// The account-change menu, with another line selected or no single
     /// selected line.
     MenuSelectionUnproven,
-    /// The confirm screen, with [`CONFIRM_OPTION`] the selected line.
-    ConfirmContinueSelected,
-    /// The confirm screen without a proved [`CONFIRM_OPTION`] selection.
-    ConfirmUnproven,
+    /// The confirm screen that follows the menu, whatever is selected.
+    Confirm,
     /// None of these, or an unreadable screen; the reason is a fixed word.
     Unrecognised(&'static str),
 }
@@ -92,9 +90,9 @@ fn selection(lines: &[&str], wanted: impl Fn(&str) -> bool) -> Option<bool> {
 
 /// The verdict on text tmux printed for a pane after a move: the one place
 /// these screens are matched. A selection is looked for only among the
-/// lines of the menu or confirm screen itself, so a `>` elsewhere, such as
-/// a submitted prompt, cannot prove one; two cursor lines there leave the
-/// selection unproven.
+/// lines of the menu itself, so a `>` elsewhere, such as a submitted
+/// prompt, cannot prove one; two cursor lines there leave the selection
+/// unproven.
 pub fn classify(capture: &[u8]) -> MoveScreen {
     let head = &capture[..capture.len().min(MAX_CAPTURE_BYTES)];
     if head.iter().all(u8::is_ascii_whitespace) {
@@ -112,12 +110,8 @@ pub fn classify(capture: &[u8]) -> MoveScreen {
             _ => MoveScreen::MenuSelectionUnproven,
         };
     }
-    if let Some(m) = lines.iter().position(|l| l.contains(CONFIRM_MARKER)) {
-        let hi = (m + CONFIRM_LINES_BELOW).min(lines.len() - 1);
-        return match selection(&lines[m..=hi], |t| t == CONFIRM_OPTION) {
-            Some(true) => MoveScreen::ConfirmContinueSelected,
-            _ => MoveScreen::ConfirmUnproven,
-        };
+    if lines.iter().any(|l| l.contains(CONFIRM_MARKER)) {
+        return MoveScreen::Confirm;
     }
     let refusal = |l: &str| l.contains(NOTHING_SENT);
     if let Some(i) = lines.iter().rposition(|l| refusal(l)) {

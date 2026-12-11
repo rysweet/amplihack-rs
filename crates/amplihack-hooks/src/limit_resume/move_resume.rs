@@ -5,44 +5,64 @@
 //! Claude Code refuses to send a turn for a session another account
 //! started. It prints `This session belongs to another account, so nothing
 //! was sent.` and, when the session goes on, shows the account-change
-//! menu. No `StopFailure` is raised for that turn; `Stop` is. The hook
-//! acts only on the rotator's own move between plan logins inside this
-//! session's turn ([`qualifies`]), never on a hand `profile switch`, an
-//! overflow or API-key move, or a move from before the turn.
+//! menu. Which hook event, if any, Claude Code raises for that refused turn
+//! has not been observed: the stand-in run never reached the refusal. This
+//! hook runs on `Stop` on the assumption that the refused turn ends like
+//! any other turn; if it raises neither `Stop` nor `StopFailure`, only a
+//! hook already waiting from the turn before sees the move.
+//!
+//! The hook acts only on the rotator's own move between plan logins
+//! ([`qualifies`]), never on a hand `profile switch`, an overflow or
+//! API-key move, or a move from before the session's last prompt that no
+//! earlier hook saw.
 //!
 //! Order: auto-switch on, a `Stop` payload with a usable session id, no
-//! `stop_hook_active`, a rotator that runs. Then it arms the same watches as
-//! `limit-resume` and reads the swap record once. A record that qualifies is
-//! acted on at once; otherwise the hook waits, in [`Deps::wait_event`],
-//! for the next record, a prompt in the session (it moved on), the
-//! session's exit or `MAX_WAIT`. It never sleeps, retries or polls.
+//! `stop_hook_active`, a rotator that runs. It takes any move an earlier
+//! hook deferred for the session
+//! ([`take_deferred_move`](super::guard::GuardStore::take_deferred_move)),
+//! arms the same watches as `limit-resume` and reads the swap record once.
+//! A record that qualifies is acted on at once; otherwise the hook waits,
+//! in [`Deps::wait_event`], for the next record, a prompt in the session
+//! (it moved on), the session's exit or `MAX_WAIT`. It never sleeps,
+//! retries or polls.
 //!
-//! On a qualifying move it proves its pane ([`Deps::pane_check`]) and takes
-//! one capture ([`Deps::move_screen`]). Each step answers one proved screen:
+//! On a qualifying move it proves its pane ([`Deps::pane_check`]), takes
+//! one capture ([`Deps::move_screen`]) and takes at most one step:
 //!
-//! * `nothing was sent`: the resume keys, once.
+//! * `nothing was sent`: the resume keys.
 //! * the account-change menu with `Continue, and don't ask again` the
 //!   selected line: Enter.
-//! * the confirm screen with `Continue` selected, directly after this
-//!   hook's menu answer: Enter.
 //!
-//! Any other screen gets no keys and `screen-unrecognised` with a fixed
-//! `detail`. Enter is never sent to a menu whose selected line is another
-//! option, `Exit Claude Code` included. After keys, the next capture is
-//! taken only when the session's `UserPromptSubmit` hook records a prompt,
-//! which the typed `continue` raises; with no such event the hook takes no
-//! further step.
+//! Then it ends. No event between steps has been shown (that answering the
+//! menu raises `UserPromptSubmit` is not known), so, as the owner's ruling
+//! requires, no later step is taken: the confirm screen that follows the
+//! menu, and a menu whose cursor is on another line, wait for a person.
+//! Enter is never sent to a menu whose selected line is another option,
+//! `Exit Claude Code` included, and no key moves the cursor.
 //!
-//! The path claims the move with [`GuardStore::commit`] under its own key
-//! ([`decide::move_event_key`]) before the first key and releases it when
-//! that first step's keys fail. It writes no limit, ledger, no-room or
-//! model record, and it always exits 0: it never wakes the session with
-//! exit 2. Nothing from the pane, the payload or a login file is logged.
+//! A qualifying move whose capture shows none of the move screens, which
+//! is what a session idle at its prompt shows, is deferred for the
+//! session ([`defer_move`](super::guard::GuardStore::defer_move)) and
+//! logged `not-resumed` with [`MOVE_DEFERRED`]. The session's next hook, which starts when the turn
+//! after that prompt ends, takes the deferral and counts the move as inside
+//! its turn, so a move made while the session was idle is answered when
+//! the next prompt is refused. A move is deferred once: when the hook that
+//! took it also finds none of the move screens, it logs
+//! `screen-unrecognised` with `screen-unknown` and the move is not offered
+//! again. Any other screen gets no keys and `screen-unrecognised` with a
+//! fixed `detail`.
+//!
+//! The path claims the move with
+//! [`commit`](super::guard::GuardStore::commit) under its own key
+//! ([`move_event_key`]) before the keys and releases it when they fail. It writes no limit, ledger, no-room or model record, and it
+//! always exits 0: it never wakes the session with exit 2. Nothing from the
+//! pane, the payload or a login file is logged.
 
 use super::decide::{move_event_key, session_id_ok, session_key};
+use super::keys::SCREEN_UNKNOWN;
 use super::keys::{Key, Pane, PaneCheck, RESUME_KEYS};
 use super::log::LogEntry;
-use super::move_screen::{CONFIRM_UNPROVEN, MOVE_UNPROVEN, MoveScreen, SELECTION_UNPROVEN};
+use super::move_screen::{CONFIRM_UNPROVEN, MoveScreen, SELECTION_UNPROVEN};
 use super::{Deps, Event, LOG_KEY_CHARS, LogFailed, NO_PANE, Outcome, gate_line, record};
 use amplihack_types::HookInput;
 use amplihack_utils::rotator_status::swap_record::SwapRecord;
@@ -58,15 +78,16 @@ const ROTATOR_SWAP: &str = "swapped";
 
 /// `detail` for keys sent to the account-change menu.
 pub const MENU_ANSWERED: &str = "menu-answered";
-/// `detail` for keys sent to the confirm screen after the menu.
-pub const CONFIRM_ANSWERED: &str = "confirm-answered";
+/// `detail` of `not-resumed` for a qualifying move whose capture showed none
+/// of the move screens: the move is deferred to the session's next hook.
+pub const MOVE_DEFERRED: &str = "move-deferred";
 
 /// Whether `r`, with the ledger's last cycle `cycle` read at the same
 /// moment, is the rotator's own move between plan logins inside this
 /// session's turn: a real move, a `swapped` cycle that left `r`'s login
 /// live, no overflow and no API-key login on either side, made at or after
-/// `since` (the session's last prompt, or the hook's start), after the
-/// session's last resume, and not in the future.
+/// `since` (the session's last prompt, the hook's start, or a deferred
+/// move's time), after the session's last resume, and not in the future.
 pub fn qualifies(
     r: &SwapRecord,
     cycle: Option<&CycleStatus>,
@@ -88,34 +109,26 @@ pub fn qualifies(
         && r.swapped_at <= now
 }
 
-/// What one step sends, and the `detail` its line carries.
+/// What the one step sends, and the `detail` its line carries.
 enum Step {
-    Keys(&'static [Key], Option<&'static str>, bool),
+    Keys(&'static [Key], Option<&'static str>),
     End(Outcome, Option<&'static str>),
+    /// None of the move screens: the session is not at a refusal now.
+    Defer,
 }
 
-/// The step for `screen`, given what this hook has already sent.
-fn step(screen: MoveScreen, sent: bool, menu_answered: bool) -> Step {
+/// The step for `screen`; `redeferred` is whether the move was already
+/// deferred to this hook, which then does not defer it again.
+fn step(screen: MoveScreen, redeferred: bool) -> Step {
     const ENTER: &[Key] = &[Key::Enter];
     match screen {
-        MoveScreen::NothingSent if !sent => Step::Keys(&RESUME_KEYS, None, false),
-        MoveScreen::MenuDontAskSelected if !menu_answered => {
-            Step::Keys(ENTER, Some(MENU_ANSWERED), true)
-        }
-        MoveScreen::ConfirmContinueSelected if menu_answered => {
-            Step::Keys(ENTER, Some(CONFIRM_ANSWERED), false)
-        }
+        MoveScreen::NothingSent => Step::Keys(&RESUME_KEYS, None),
+        MoveScreen::MenuDontAskSelected => Step::Keys(ENTER, Some(MENU_ANSWERED)),
         MoveScreen::MenuSelectionUnproven => {
             Step::End(Outcome::ScreenUnrecognised, Some(SELECTION_UNPROVEN))
         }
-        MoveScreen::ConfirmContinueSelected | MoveScreen::ConfirmUnproven => {
-            Step::End(Outcome::ScreenUnrecognised, Some(CONFIRM_UNPROVEN))
-        }
-        MoveScreen::NothingSent | MoveScreen::MenuDontAskSelected => {
-            Step::End(Outcome::ScreenUnrecognised, Some(MOVE_UNPROVEN))
-        }
-        // After keys, a screen none of these is the session going on.
-        MoveScreen::Unrecognised(_) if sent => Step::End(Outcome::MovedOn, None),
+        MoveScreen::Confirm => Step::End(Outcome::ScreenUnrecognised, Some(CONFIRM_UNPROVEN)),
+        MoveScreen::Unrecognised(SCREEN_UNKNOWN) if !redeferred => Step::Defer,
         MoveScreen::Unrecognised(reason) => Step::End(Outcome::ScreenUnrecognised, Some(reason)),
     }
 }
@@ -196,15 +209,19 @@ pub fn run_with<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogF
     if deps.guard().prepare(start).is_err() {
         return end(deps, start, Outcome::GuardFailed);
     }
-    let (Ok(last_resume), Ok(prompted)) = (
+    let (Ok(last_resume), Ok(prompted), Ok(deferred)) = (
         deps.guard().last_resume(&session),
         deps.guard().prompted_at(&session),
+        deps.guard().take_deferred_move(&session),
     ) else {
         return end(deps, start, Outcome::GuardFailed);
     };
     // The turn began at the session's last prompt; without a marker only a
-    // move made after this hook started is known to fall after it.
+    // move made after this hook started is known to fall after it. A move
+    // an earlier hook saw while the session was idle counts as inside this
+    // turn: the prompt that began it is the first the move could refuse.
     let since = prompted.filter(|&t| t <= start).unwrap_or(start);
+    let since = deferred.filter(|&d| d < since).unwrap_or(since);
     if let Err(e) = deps.arm() {
         let kind = format!("{:?}", e.kind());
         return line(
@@ -273,91 +290,78 @@ pub fn run_with<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogF
         }
     };
 
-    let mut committed_at: Option<i64> = None;
-    let mut sent = false;
-    let mut menu_answered = false;
-    loop {
-        let now = deps.now();
-        let screen = deps.move_screen(&pane);
-        let (keys, detail, is_menu) = match step(screen, sent, menu_answered) {
-            Step::Keys(k, d, m) => (k, d, m),
-            Step::End(outcome, detail) => {
-                return line(deps, now, outcome, r, Some(&pane), None, detail);
-            }
-        };
-        if committed_at.is_none() {
-            match deps.guard().commit(&key, &session, start, now) {
-                Ok(()) => committed_at = Some(now),
-                Err(super::guard::CommitError::Duplicate) => {
-                    return line(deps, now, Outcome::Duplicate, r, Some(&pane), None, None);
-                }
-                Err(super::guard::CommitError::Io) => {
-                    return line(deps, now, Outcome::GuardFailed, r, Some(&pane), None, None);
-                }
-            }
+    let now = deps.now();
+    let redeferred = deferred == Some(rec.swapped_at);
+    let (keys, detail) = match step(deps.move_screen(&pane), redeferred) {
+        Step::Keys(k, d) => (k, d),
+        Step::End(outcome, detail) => {
+            return line(deps, now, outcome, r, Some(&pane), None, detail);
         }
-        let mut delivered = 0u8;
-        let mut failure: Option<String> = None;
-        for &k in keys {
-            if !deps.session_alive_now(holder) {
-                failure = Some(super::SESSION_GONE.to_string());
-                break;
+        Step::Defer => {
+            if deps.guard().defer_move(&session, rec.swapped_at).is_err() {
+                return line(deps, now, Outcome::GuardFailed, r, Some(&pane), None, None);
             }
-            if let Err(e) = deps.send_keys(&pane, k) {
-                failure = Some(format!("{:?}", e.kind()));
-                break;
-            }
-            delivered += 1;
-        }
-        if let Some(why) = failure {
-            // Only a first step that did not arrive is no resume at all.
-            if !sent
-                && let Some(at) = committed_at
-                && deps.guard().release(&key, &session, at).is_err()
-            {
-                let now = deps.now();
-                line(deps, now, Outcome::GuardFailed, r, Some(&pane), None, None);
-            }
-            let now = deps.now();
             return line(
                 deps,
                 now,
-                Outcome::ResumeKeysFailed,
+                Outcome::NotResumed,
                 r,
                 Some(&pane),
-                Some(delivered),
-                Some(&why),
+                None,
+                Some(MOVE_DEFERRED),
             );
         }
-        sent = true;
-        menu_answered |= is_menu;
+    };
+    let committed_at = match deps.guard().commit(&key, &session, start, now) {
+        Ok(()) => now,
+        Err(super::guard::CommitError::Duplicate) => {
+            return line(deps, now, Outcome::Duplicate, r, Some(&pane), None, None);
+        }
+        Err(super::guard::CommitError::Io) => {
+            return line(deps, now, Outcome::GuardFailed, r, Some(&pane), None, None);
+        }
+    };
+    let mut delivered = 0u8;
+    let mut failure: Option<String> = None;
+    for &k in keys {
+        if !deps.session_alive_now(holder) {
+            failure = Some(super::SESSION_GONE.to_string());
+            break;
+        }
+        if let Err(e) = deps.send_keys(&pane, k) {
+            failure = Some(format!("{:?}", e.kind()));
+            break;
+        }
+        delivered += 1;
+    }
+    if let Some(why) = failure {
+        if deps.guard().release(&key, &session, committed_at).is_err() {
+            let now = deps.now();
+            line(deps, now, Outcome::GuardFailed, r, Some(&pane), None, None);
+        }
         let now = deps.now();
-        line(
+        return line(
             deps,
             now,
-            Outcome::ResumedKeys,
+            Outcome::ResumeKeysFailed,
             r,
             Some(&pane),
             Some(delivered),
-            detail,
+            Some(&why),
         );
-        if detail == Some(CONFIRM_ANSWERED) {
-            return Outcome::ResumedKeys;
-        }
-        // The next capture is taken only on a prompt event: the typed
-        // `continue` raises the session's `UserPromptSubmit` hook.
-        loop {
-            match deps.wait_event(deadline) {
-                Event::Prompted => break,
-                Event::Swap => {}
-                Event::SessionGone => {
-                    let now = deps.now();
-                    return end(deps, now, Outcome::SessionGone);
-                }
-                Event::WatchLost | Event::Deadline => return Outcome::ResumedKeys,
-            }
-        }
     }
+    // One step per move: no event has been shown to mark when a later
+    // capture may be taken, so the hook ends here.
+    let now = deps.now();
+    line(
+        deps,
+        now,
+        Outcome::ResumedKeys,
+        r,
+        Some(&pane),
+        Some(delivered),
+        detail,
+    )
 }
 
 /// Reads at most [`super::MAX_STDIN_BYTES`] of payload, decides, and

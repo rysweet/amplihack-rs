@@ -4,21 +4,24 @@
 //!
 //! Cases from the issue:
 //! - `Continue, and don't ask again` selected after a rotator move between
-//!   plan logins: Enter, then, on the prompt event, the confirm answer.
+//!   plan logins: Enter, and then nothing more. No event between steps has
+//!   been shown, so the hook takes one step per move.
 //! - `Exit Claude Code` selected: no Enter, as the recorded keys show.
 //! - a hand switch or an overflow move: no keys.
 //! - an unproven screen: zero keys and `screen-unrecognised` with a detail.
 //! - `nothing was sent` with a qualifying move: `resumed-keys` once.
+//! - a move made while the session was idle: deferred, then answered by the
+//!   next hook when that turn was refused.
 //! - the path writes no limit accounting and never exits 2.
 
 use amplihack_hooks::limit_resume::decide::{event_key, move_event_key, session_key};
 use amplihack_hooks::limit_resume::guard::{CommitError, GuardStore, Resumes};
 use amplihack_hooks::limit_resume::keys::{
-    Key, Pane, PaneCheck, PromptScreen, RESUME_KEYS, ScreenCheck,
+    Key, Pane, PaneCheck, PromptScreen, RESUME_KEYS, SCREEN_UNKNOWN, SCREEN_UNREADABLE, ScreenCheck,
 };
 use amplihack_hooks::limit_resume::log::{LogEntry, LogWriteFailure};
 use amplihack_hooks::limit_resume::move_resume::{
-    CONFIRM_ANSWERED, MENU_ANSWERED, qualifies, run_with_io,
+    MENU_ANSWERED, MOVE_DEFERRED, qualifies, run_with_io,
 };
 use amplihack_hooks::limit_resume::move_screen::{
     CONFIRM_UNPROVEN, MoveScreen, SELECTION_UNPROVEN, classify,
@@ -75,6 +78,14 @@ const RUNNING: &str = "\
 ● Working on the parser (esc to interrupt)
 ";
 
+/// A session idle at its prompt after a finished turn.
+const IDLE: &str = "\
+> refactor the parser
+● Done: the parser now reads nested lists.
+────────────────────────────────────────
+>
+";
+
 // ── Stand-ins ───────────────────────────────────────────────────────────────
 
 #[derive(Default)]
@@ -82,6 +93,7 @@ struct MemGuard {
     events: HashSet<String>,
     resumes: Vec<(String, i64)>,
     prompted: Option<i64>,
+    deferred: Option<i64>,
     released: u32,
 }
 
@@ -105,6 +117,13 @@ impl GuardStore for MemGuard {
     }
     fn prompted_at(&mut self, _: &str) -> io::Result<Option<i64>> {
         Ok(self.prompted)
+    }
+    fn defer_move(&mut self, _: &str, swapped_at: i64) -> io::Result<()> {
+        self.deferred = Some(swapped_at);
+        Ok(())
+    }
+    fn take_deferred_move(&mut self, _: &str) -> io::Result<Option<i64>> {
+        Ok(self.deferred.take())
     }
     fn commit(
         &mut self,
@@ -310,9 +329,10 @@ fn screens_are_matched_by_text() {
         classify(menu(2).as_bytes()),
         MoveScreen::MenuSelectionUnproven
     );
+    assert_eq!(classify(CONFIRM.as_bytes()), MoveScreen::Confirm);
     assert_eq!(
-        classify(CONFIRM.as_bytes()),
-        MoveScreen::ConfirmContinueSelected
+        classify(IDLE.as_bytes()),
+        MoveScreen::Unrecognised(SCREEN_UNKNOWN)
     );
     assert!(matches!(
         classify(RUNNING.as_bytes()),
@@ -341,21 +361,22 @@ fn a_refusal_above_a_later_turn_is_not_answered() {
 // ── The move path ───────────────────────────────────────────────────────────
 
 #[test]
-fn dont_ask_again_selected_gets_enter_then_the_confirm_answer() {
+fn dont_ask_again_selected_gets_enter_and_the_hook_ends() {
     let menu = menu(1);
     let mut d = Fake::new(Some(moved(4, 120)))
-        .screens(&[&menu, CONFIRM, RUNNING])
-        .events(&[Event::Prompted, Event::Prompted]);
+        .screens(&[&menu, CONFIRM])
+        .events(&[Event::Prompted]);
     let (code, err) = run(&mut d);
     assert_eq!((code, err.as_str()), (0, ""));
-    assert_eq!(d.keys, vec![Key::Enter, Key::Enter]);
+    assert_eq!(d.keys, vec![Key::Enter]);
     assert_eq!(
         d.lines,
-        vec![
-            (Outcome::ResumedKeys, Some(MENU_ANSWERED.to_string())),
-            (Outcome::ResumedKeys, Some(CONFIRM_ANSWERED.to_string())),
-        ]
+        vec![(Outcome::ResumedKeys, Some(MENU_ANSWERED.to_string()))]
     );
+    // One capture and no wait after the keys: the confirm screen is not
+    // read and no event is consumed.
+    assert_eq!(d.captures, 1);
+    assert_eq!(d.events.len(), 1);
 }
 
 #[test]
@@ -380,7 +401,7 @@ fn exit_claude_code_selected_never_gets_enter() {
 }
 
 #[test]
-fn a_confirm_screen_not_after_this_hooks_menu_answer_gets_no_keys() {
+fn the_confirm_screen_gets_no_keys() {
     let mut d = Fake::new(Some(moved(4, 120))).screens(&[CONFIRM]);
     run(&mut d);
     assert!(d.keys.is_empty());
@@ -451,16 +472,94 @@ fn a_move_written_while_the_hook_waits_is_acted_on() {
 }
 
 #[test]
-fn an_unproven_screen_gets_zero_keys_and_a_detail() {
-    for screen in ["", "$ ls\nREADME.md\n", RUNNING] {
+fn an_unreadable_screen_gets_zero_keys_and_a_detail() {
+    let mut d = Fake::new(Some(moved(4, 120))).screens(&[""]);
+    let (code, err) = run(&mut d);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert!(d.keys.is_empty());
+    assert_eq!(
+        d.lines,
+        vec![(
+            Outcome::ScreenUnrecognised,
+            Some(SCREEN_UNREADABLE.to_string())
+        )]
+    );
+    assert_eq!(d.guard.deferred, None);
+}
+
+#[test]
+fn a_screen_with_no_move_screen_gets_zero_keys_and_defers_the_move() {
+    for screen in ["$ ls\nREADME.md\n", RUNNING, IDLE] {
         let mut d = Fake::new(Some(moved(4, 120))).screens(&[screen]);
         let (code, err) = run(&mut d);
         assert_eq!((code, err.as_str()), (0, ""));
         assert!(d.keys.is_empty());
-        let (outcome, detail) = &d.lines[0];
-        assert_eq!(*outcome, Outcome::ScreenUnrecognised);
-        assert!(detail.as_deref().is_some_and(|s| !s.is_empty()));
+        assert_eq!(
+            d.lines,
+            vec![(Outcome::NotResumed, Some(MOVE_DEFERRED.to_string()))]
+        );
+        assert_eq!(d.guard.deferred, Some(START - 120));
+        assert!(d.guard.events.is_empty(), "a deferral claims nothing");
     }
+}
+
+/// The idle-then-refused path: a hook waiting after a finished turn sees
+/// the move while the session is idle, defers it, and the hook of the next
+/// turn, whose prompt came after the move, answers the refusal.
+#[test]
+fn a_move_made_while_idle_is_answered_after_the_next_prompt() {
+    let mut idle = Fake::new(None).screens(&[IDLE]).events(&[Event::Swap]);
+    idle.swaps.push_back(SwapRecord {
+        swapped_at: START + 30,
+        ..moved(5, 0)
+    });
+    run(&mut idle);
+    assert!(idle.keys.is_empty());
+    assert_eq!(
+        idle.lines,
+        vec![(Outcome::NotResumed, Some(MOVE_DEFERRED.to_string()))]
+    );
+    let record = idle.swap.clone();
+
+    // The next prompt at START + 600 is refused and its turn ends.
+    let next = |guard: MemGuard| {
+        let mut d = Fake::new(record.clone()).screens(&[NOTHING_SENT]);
+        d.now = START + 700;
+        d.guard = MemGuard {
+            prompted: Some(START + 600),
+            ..guard
+        };
+        d
+    };
+    let mut refused = next(std::mem::take(&mut idle.guard));
+    run(&mut refused);
+    assert_eq!(refused.keys, RESUME_KEYS.to_vec());
+    assert_eq!(refused.outcomes(), vec![Outcome::ResumedKeys]);
+    assert_eq!(refused.guard.deferred, None);
+
+    // Without the deferral the same turn's hook never sees the move.
+    let mut unaware = next(MemGuard::default());
+    run(&mut unaware);
+    assert!(unaware.keys.is_empty());
+    assert_eq!(unaware.captures, 0);
+}
+
+/// A deferred move is offered to one hook: when that turn shows none of the
+/// move screens either, it is logged once and not deferred again.
+#[test]
+fn a_deferred_move_is_not_deferred_again() {
+    let mut d = Fake::new(Some(moved(4, 900))).screens(&[IDLE]);
+    d.guard.deferred = Some(START - 900);
+    run(&mut d);
+    assert!(d.keys.is_empty());
+    assert_eq!(
+        d.lines,
+        vec![(
+            Outcome::ScreenUnrecognised,
+            Some(SCREEN_UNKNOWN.to_string())
+        )]
+    );
+    assert_eq!(d.guard.deferred, None);
 }
 
 #[test]

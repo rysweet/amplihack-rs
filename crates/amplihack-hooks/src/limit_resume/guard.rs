@@ -15,6 +15,10 @@
 //! sessions/<sha256 hex> one line per resume with keys: epoch seconds
 //! prompted/<sha256 hex> epoch seconds of the session's last user prompt,
 //!                       kept MAX_WAIT + 1 hour
+//! deferred/<sha256 hex> epoch seconds of a rotator move a waiting
+//!                       move-resume hook saw while the session was idle,
+//!                       taken by the session's next move-resume hook
+//!                       (issue #3777); kept as long as prompt markers
 //! resume.log            see log.rs
 //! ```
 //!
@@ -97,6 +101,13 @@ pub trait GuardStore {
     fn prepare(&mut self, now: i64) -> io::Result<()>;
     /// When the user last sent a prompt in `session`, if recorded.
     fn prompted_at(&mut self, session: &str) -> io::Result<Option<i64>>;
+    /// Remembers, for `session`'s next move-resume hook, a qualifying move
+    /// made at `swapped_at` that a hook saw while the session was idle
+    /// (issue #3777). Replaces any earlier one.
+    fn defer_move(&mut self, session: &str, swapped_at: i64) -> io::Result<()>;
+    /// Removes and returns the move [`GuardStore::defer_move`] remembered
+    /// for `session`, so it is offered to one hook only.
+    fn take_deferred_move(&mut self, session: &str) -> io::Result<Option<i64>>;
     /// Records a resume of `event` in `session` at `now`, for a hook that
     /// started at `start`. A session already resumed after `start` was
     /// woken by a newer or concurrent hook and is `Duplicate`.
@@ -340,6 +351,30 @@ fn check_key(s: &str) -> io::Result<()> {
     }
 }
 
+/// Reads a one-line epoch-seconds marker that must be this user's and not
+/// readable by group or others. `Ok(None)` when it is missing or empty: it
+/// is written without fsync, so a crash can leave it empty, which is a lost
+/// marker rather than a malformed one.
+fn read_time_marker(file: &Path, what: &str) -> io::Result<Option<i64>> {
+    let Some((raw, meta)) = read_bounded_nofollow(file, MAX_PROMPTED_BYTES)? else {
+        return Ok(None);
+    };
+    if !owned_by_euid(&meta) || meta.mode() & 0o077 != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{what} is not private"),
+        ));
+    }
+    match parse_session(&raw).as_deref() {
+        Some([t]) => Ok(Some(*t)),
+        Some([]) => Ok(None),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{what} is malformed"),
+        )),
+    }
+}
+
 impl GuardStore for FsGuard {
     fn seen(&mut self, event: &str) -> io::Result<bool> {
         check_key(event)?;
@@ -387,6 +422,10 @@ impl GuardStore for FsGuard {
         let prompted = self.ensure_resume_dir()?.join("prompted");
         ensure_private_dir(&prompted)?;
         self.prune(&prompted, now, PROMPTED_RETENTION_SECS);
+        // A deferred move no hook took is pruned like a prompt marker.
+        if let Some(deferred) = self.existing_subdir("deferred")? {
+            self.prune(&deferred, now, PROMPTED_RETENTION_SECS);
+        }
         Ok(())
     }
 
@@ -395,25 +434,30 @@ impl GuardStore for FsGuard {
         let Some(prompted) = self.existing_subdir("prompted")? else {
             return Ok(None);
         };
-        let Some((raw, meta)) = read_bounded_nofollow(&prompted.join(session), MAX_PROMPTED_BYTES)?
-        else {
+        read_time_marker(&prompted.join(session), "prompt marker")
+    }
+
+    fn defer_move(&mut self, session: &str, swapped_at: i64) -> io::Result<()> {
+        check_key(session)?;
+        let deferred = self.ensure_resume_dir()?.join("deferred");
+        ensure_private_dir(&deferred)?;
+        // Not synced: a marker lost in a crash costs one move the hook does
+        // not answer, which a person then answers.
+        write_private_atomic_nosync(&deferred, session, format!("{swapped_at}\n").as_bytes())
+    }
+
+    fn take_deferred_move(&mut self, session: &str) -> io::Result<Option<i64>> {
+        check_key(session)?;
+        let Some(deferred) = self.existing_subdir("deferred")? else {
             return Ok(None);
         };
-        if !owned_by_euid(&meta) || meta.mode() & 0o077 != 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "prompt marker is not private",
-            ));
-        }
-        // The marker is written without fsync, so a crash can leave it
-        // empty; that is a lost prompt, not a malformed one.
-        match parse_session(&raw).as_deref() {
-            Some([t]) => Ok(Some(*t)),
-            Some([]) => Ok(None),
-            _ => Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "prompt marker is malformed",
-            )),
+        let file = deferred.join(session);
+        let at = read_time_marker(&file, "deferred move")?;
+        // `remove_file` unlinks the name and never follows it; the marker
+        // was proved a private file of this user by the read.
+        match fs::remove_file(&file) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(at),
         }
     }
 
