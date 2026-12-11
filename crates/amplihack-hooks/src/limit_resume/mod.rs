@@ -289,6 +289,10 @@ pub trait Deps {
     /// answer. Read once, after the pane is proved and before anything is
     /// typed; no screen text is returned.
     fn screen_check(&mut self, pane: &Pane) -> ScreenCheck;
+    /// Whether the proved `pane` still shows [`keys::STOPPED_MARKER`], read
+    /// once. `false` when it cannot be read; no screen text is returned
+    /// (#3771).
+    fn still_stopped(&mut self, pane: &Pane) -> bool;
     /// Sends one key to `pane`; an error when it was not delivered.
     fn send_keys(&mut self, pane: &Pane, key: Key) -> io::Result<()>;
     /// Whether the session still runs and `holder`, the process the pane
@@ -662,10 +666,26 @@ fn run_with_affinity<D: Deps + ?Sized>(
     }
     // A prompt sent after the hook started means the session went on
     // without it. The hook's own wake is not a prompt, so it never counts.
-    let moved_on = |deps: &mut D| {
-        deps.guard()
+    //
+    // The `UserPromptSubmit` hook writes the marker for every prompt, and
+    // its payload does not say whether a person or Claude Code's own
+    // automatic continue sent it (#3771). An automatic continue that a
+    // login change stops leaves the pane at `send a prompt to continue`,
+    // so a proved pane still at that line has not moved on. The screen is
+    // read once, here, when the marker is read; an unproven or unreadable
+    // pane counts as moved on, as before.
+    let moved_on = |deps: &mut D| -> io::Result<bool> {
+        let prompted = deps
+            .guard()
             .prompted_at(&session)
-            .map(|t| t.is_some_and(|t| t > start))
+            .map(|t| t.is_some_and(|t| t > start))?;
+        if !prompted {
+            return Ok(false);
+        }
+        Ok(match deps.pane_check() {
+            PaneCheck::Ready { pane, .. } => !deps.still_stopped(&pane),
+            _ => true,
+        })
     };
 
     if let Err(e) = deps.arm() {
@@ -1051,6 +1071,10 @@ impl Deps for SystemDeps {
 
     fn screen_check(&mut self, pane: &Pane) -> ScreenCheck {
         keys::screen_of(pane)
+    }
+
+    fn still_stopped(&mut self, pane: &Pane) -> bool {
+        keys::stopped_screen_of(pane)
     }
 
     fn send_keys(&mut self, pane: &Pane, key: Key) -> io::Result<()> {

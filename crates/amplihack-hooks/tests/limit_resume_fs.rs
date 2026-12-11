@@ -1004,6 +1004,10 @@ impl Deps for DiskDeps {
         assert!(self.keys, "no pane, so no screen is read");
         ScreenCheck::Held
     }
+    fn still_stopped(&mut self, _pane: &Pane) -> bool {
+        assert!(self.keys, "no pane, so no screen is read");
+        false
+    }
     fn send_keys(&mut self, _pane: &Pane, key: Key) -> std::io::Result<()> {
         assert!(self.keys, "no pane, so no keys");
         self.sent.push(key);
@@ -1314,6 +1318,10 @@ impl Deps for SwapDeps {
     fn screen_check(&mut self, _pane: &Pane) -> ScreenCheck {
         assert!(self.keys, "no pane, so no screen is read");
         ScreenCheck::Held
+    }
+    fn still_stopped(&mut self, _pane: &Pane) -> bool {
+        assert!(self.keys, "no pane, so no screen is read");
+        false
     }
     fn send_keys(&mut self, _pane: &Pane, key: Key) -> std::io::Result<()> {
         assert!(self.keys, "no pane, so no keys");

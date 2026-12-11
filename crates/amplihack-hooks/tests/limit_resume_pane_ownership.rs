@@ -482,6 +482,11 @@ impl Deps for PaneDeps {
     fn screen_check(&mut self, _pane: &Pane) -> ScreenCheck {
         ScreenCheck::Held
     }
+    /// No scenario here prompts during the wait, so a stop screen is never
+    /// asked about.
+    fn still_stopped(&mut self, _pane: &Pane) -> bool {
+        false
+    }
     fn send_keys(&mut self, _pane: &Pane, key: Key) -> io::Result<()> {
         self.sent.push(key);
         if self.fail_on == Some(self.sent.len()) {

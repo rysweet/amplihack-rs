@@ -1711,14 +1711,21 @@ rotator puts them back at the end of its next cycle, and sessions started with
      or `swap-no-room` and keeps waiting.
    - **You send a prompt in that session**, for example `continue`. The hook
      ends as `moved-on`. Background task reports and `/usage` are not
-     prompts and do not wake it.
+     prompts and do not wake it. A prompt does not count as moving on while
+     the session's proved pane still shows `send a prompt to continue`:
+     Claude Code's own automatic continue writes the same prompt marker, and
+     when a login change stops it the pane is left at that line (issue
+     #3771). The hook proves the pane and reads the screen once when it
+     reads the marker, and keeps waiting if the line is there. A pane it
+     cannot prove or read counts as moved on.
    - **The session exits.** The hook ends as `session-gone`.
    - **The watched directory goes away**, for example `rotate/` is deleted.
      The hook ends as `watch-lost` and never resumes.
    - **7 days pass**, the longest any usage limit lasts. The hook ends as
      `no-capacity-timeout` and the session stays stopped.
 6. Before it resumes, the hook checks again that auto-switch is on
-   (otherwise `disabled`) and that you have not sent a prompt (`moved-on`).
+   (otherwise `disabled`) and that you have not sent a prompt (`moved-on`),
+   by the same rule as above.
    Then it proves the pane, once. It walks up its own ancestry to the nearest
    process whose standard input is a terminal, the holder, which can be
    Claude Code or a launcher around it. The pane's `#{pane_tty}`, as tmux
@@ -1832,12 +1839,14 @@ what is on it. Before it types anything, the hook reads the pane once with
 `tmux capture-pane -p`. Only the visible screen is read, never the
 scrollback.
 
-It types the keys when that screen holds any of six fixed phrases, matched
-without regard to case: `what do you want to do?`, `usage limit`,
-`continuing automatically`, `session limit`, `5-hour limit` or `weekly
-limit`. The first two are the screens the sessions in #2695 and #2085 were
-held on; the rest are the window names Claude Code prints when a usage
-limit stops a turn.
+It types the keys when that screen holds any of seven fixed phrases,
+matched without regard to case: `what do you want to do?`, `usage limit`,
+`continuing automatically`, `session limit`, `5-hour limit`, `weekly
+limit` or `send a prompt to continue`. The first two are the screens the
+sessions in #2695 and #2085 were held on; the next four are the window
+names Claude Code prints when a usage limit stops a turn; the last is the
+line a session is left on when its automatic continue stops after a login
+change (#3771).
 
 For anything else the hook types nothing and takes the exit `2` wake with
 outcome `screen-unrecognised`: `detail=screen-unknown` when the screen was
@@ -1971,7 +1980,8 @@ tail ~/.claude-profiles/.auto-switch.d/resume/resume.log
 `rotator-down` means the rotator was not running when the limit hit; start
 it with `amplihack profile rotate start`. `no-capacity-timeout` means no
 swap to a login with room came within 7 days. `moved-on` means you sent a
-prompt in that session during the wait. `watch-lost` means the hook could
+prompt in that session during the wait, and the pane no longer showed
+`send a prompt to continue`. `watch-lost` means the hook could
 not watch for swaps; the `detail` field names the reason. `pane-unverified`
 means the hook typed nothing; see
 [Verify a wake](#verify-a-wake). `pane` is a hash of the pane id, not the
@@ -2006,7 +2016,8 @@ id. The other outcomes are listed in the
   same session during the wait, the waiting hook logs `duplicate`. The hook
   reads the same two rules again before it wakes the session, and logs
   `duplicate` instead of waking when either applies. If it
-  sees a prompt was sent during the wait, it logs `moved-on`.
+  sees a prompt was sent during the wait, and the pane no longer shows
+  `send a prompt to continue`, it logs `moved-on`.
 - **No count of resumes.** A session is resumed every time a login with
   room follows a limit, however many limits it met that day (issue #2912).
   The two rules above are what prevent a second resume for one event. Each

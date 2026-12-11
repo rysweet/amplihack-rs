@@ -74,7 +74,9 @@ use amplihack_hooks::limit_resume::keys::{
     self, Key, Pane, PaneCheck, ProcEntry, ProcView, ScreenCheck,
 };
 use amplihack_hooks::limit_resume::log::{LogEntry, LogWriteFailure, append, format_line};
-use amplihack_hooks::limit_resume::{Deps, Event, RESUME_MSG, UNRECOGNISED_MSG, run_with_io};
+use amplihack_hooks::limit_resume::{
+    Deps, Event, RESUME_MSG, UNRECOGNISED_MSG, record_prompt_at, run_with_io,
+};
 use amplihack_utils::rotator_status::CycleStatus;
 use amplihack_utils::rotator_status::swap_record::{
     SwapReading, SwapRecord, read_swap, rotate_dir,
@@ -163,6 +165,19 @@ Usage limit reached · Continuing automatically at 1:50am
 
 ";
 
+/// The screen a session is left on when its automatic continue stops
+/// after a login change (#3771).
+const STOPPED_SCREEN: &str = "\
+Usage limit reached · limit resets 3:00pm
+Automatic continue stopped · your login changed or ended · send a prompt to continue
+
+";
+
+/// The stop line alone, with no `usage limit` in view (#3771).
+const STOPPED_LINE_ONLY: &str = "\
+send a prompt to continue
+";
+
 /// Scenarios take turns: a stand-in is written, made executable and run by
 /// a child within one scenario, and no other scenario of this binary may
 /// fork while it is open for writing (`ETXTBSY`).
@@ -207,6 +222,14 @@ enum Scenario {
     /// As `HostTimedWait`, but Claude Code leaves the foreground after the
     /// second key.
     HostTimedWaitHolderStopped,
+    /// #3771: a prompt marker is written during the wait while the pane
+    /// still shows the automatic-continue stop line, then a swap with room.
+    AutoContinueStopped,
+    /// #3771: a prompt marker is written during the wait and the pane is
+    /// at a shell prompt: a person moved on.
+    PersonPrompted,
+    /// #3771: room, and the pane shows `send a prompt to continue` alone.
+    StoppedLineOnly,
 }
 
 impl Scenario {
@@ -227,6 +250,9 @@ impl Scenario {
             Self::HostTimedWait => "host-timed-wait",
             Self::HostTimedWaitWithAgent => "host-timed-wait-with-agent",
             Self::HostTimedWaitHolderStopped => "host-timed-wait-holder-stopped",
+            Self::AutoContinueStopped => "auto-continue-stopped",
+            Self::PersonPrompted => "person-prompted",
+            Self::StoppedLineOnly => "stopped-line-only",
         }
     }
 
@@ -248,7 +274,11 @@ impl Scenario {
                 | Self::HostTimedWaitHolderStopped,
                 _,
             ) => Some(TIMED_WAIT_SCREEN),
-            (Self::UnknownScreen, _) | (Self::UnrecognisedThenMenu, 1) => Some(OTHER_SCREEN),
+            (Self::UnknownScreen | Self::PersonPrompted, _) | (Self::UnrecognisedThenMenu, 1) => {
+                Some(OTHER_SCREEN)
+            }
+            (Self::AutoContinueStopped, _) => Some(STOPPED_SCREEN),
+            (Self::StoppedLineOnly, _) => Some(STOPPED_LINE_ONLY),
             (Self::BlankScreen, _) => None,
             _ => Some(MENU_SCREEN),
         }
@@ -313,6 +343,11 @@ impl Scenario {
             Self::HostTimedWaitHolderStopped => {
                 "a_holder_leaving_the_foreground_mid_keys_stops_the_rest"
             }
+            Self::AutoContinueStopped => {
+                "a_prompt_marker_with_the_pane_still_stopped_is_resumed_at_the_swap"
+            }
+            Self::PersonPrompted => "a_prompt_marker_with_the_pane_moved_on_is_moved_on",
+            Self::StoppedLineOnly => "a_pane_showing_only_the_stop_line_gets_the_four_keys",
         }
     }
 
@@ -352,6 +387,12 @@ impl Scenario {
     /// The session window of the login the rotator swaps to.
     fn swap_session_percent(self) -> u8 {
         if self == Self::NoRoom { 100 } else { 12 }
+    }
+
+    /// Whether a prompt marker is written, one second into the wait, before
+    /// the swap (#3771).
+    fn prompts_first(self) -> bool {
+        matches!(self, Self::AutoContinueStopped | Self::PersonPrompted)
     }
 }
 
@@ -717,6 +758,8 @@ struct StandInDeps {
     /// The pane the child's environment names, parsed as the hook does.
     env_pane: Option<Pane>,
     armed: bool,
+    /// The scenario's prompt marker has been written.
+    prompted: bool,
     swapped: bool,
     /// The tree the hook is judged against, owned so a scenario can change it.
     tree: Tree,
@@ -761,9 +804,17 @@ impl Deps for StandInDeps {
         Ok(())
     }
     /// The first wake is the rotator's swap, 61 s into the wait; the second
-    /// is the hook's own deadline. Nothing sleeps: the clock is a number.
+    /// is the hook's own deadline. A scenario that prompts first is woken
+    /// one second into the wait by the marker the `UserPromptSubmit` hook
+    /// writes. Nothing sleeps: the clock is a number.
     fn wait_event(&mut self, deadline: i64) -> Event {
         assert!(self.armed, "wait before arm");
+        if self.scenario.prompts_first() && !self.prompted {
+            self.prompted = true;
+            self.clock = self.start + 1;
+            record_prompt_at(&self.profile, Some(SESSION), self.clock);
+            return Event::Prompted;
+        }
         if self.swapped {
             self.clock = deadline;
             return Event::Deadline;
@@ -789,6 +840,11 @@ impl Deps for StandInDeps {
     /// stand-in, then the hook's own rule on what it printed.
     fn screen_check(&mut self, pane: &Pane) -> ScreenCheck {
         keys::screen_of(pane)
+    }
+    /// The production stop-screen check: one `capture-pane -p` against the
+    /// stand-in (#3771).
+    fn still_stopped(&mut self, pane: &Pane) -> bool {
+        keys::stopped_screen_of(pane)
     }
     fn send_keys(&mut self, pane: &Pane, key: Key) -> io::Result<()> {
         self.attempts += 1;
@@ -885,6 +941,7 @@ fn child(scenario: Scenario) {
         session_percent: scenario.swap_session_percent(),
         env_pane: Pane::parse(var("TMUX").as_deref(), var("TMUX_PANE").as_deref()),
         armed: false,
+        prompted: false,
         swapped: false,
         tree: scenario.tree(),
         scenario,
@@ -1352,4 +1409,69 @@ fn a_holder_leaving_the_foreground_mid_keys_stops_the_rest() {
     let line = r.line("resume-keys-failed");
     assert!(line.contains("keys_sent=2"), "{line}");
     assert!(line.contains("detail=session-gone"), "{line}");
+}
+
+// ── #3771: a prompt marker the automatic continue wrote ─────────────────────
+
+/// The marker is written during the wait while the pane still shows the
+/// stop line. The prompt event proves the pane and reads it once, and the
+/// wait goes on; the swap's re-check does the same; then the keys answer
+/// the screen.
+#[test]
+fn a_prompt_marker_with_the_pane_still_stopped_is_resumed_at_the_swap() {
+    let Some(ran) = run(Scenario::AutoContinueStopped) else {
+        return;
+    };
+    let r = ran.only();
+    let mut want = vec![display(PANE), capture(PANE), display(PANE), capture(PANE)];
+    want.extend(proved_and_typed(PANE));
+    assert_eq!(
+        r.record, want,
+        "one proof and one screen read at the prompt event, the same at the \
+         swap's re-check, then the proof, the screen and the four keys"
+    );
+    assert_resumed_with_keys(r, PANE);
+    assert!(
+        !r.log.iter().any(|l| l.contains("outcome=moved-on")),
+        "{:?}",
+        r.log
+    );
+    assert_eq!((ran.events, ran.session_lines), (1, 1), "{}", ran.log);
+}
+
+/// A person's prompt leaves the pane off the stop line: the wait ends as
+/// `moved-on` at the prompt event, and nothing is typed or recorded.
+#[test]
+fn a_prompt_marker_with_the_pane_moved_on_is_moved_on() {
+    let Some(ran) = run(Scenario::PersonPrompted) else {
+        return;
+    };
+    let r = ran.only();
+    assert_eq!(
+        r.record,
+        [display(PANE), capture(PANE)],
+        "one proof and one screen read, and no key"
+    );
+    assert_eq!(r.attempts, 0);
+    assert_eq!(r.exit, 0);
+    assert_eq!(r.stderr, debug_str(""));
+    r.line("moved-on");
+    assert!(
+        !r.log.iter().any(|l| l.contains("outcome=resumed-keys")),
+        "{:?}",
+        r.log
+    );
+    assert_nothing_recorded(&ran);
+}
+
+/// `send a prompt to continue` alone is a screen the keys answer.
+#[test]
+fn a_pane_showing_only_the_stop_line_gets_the_four_keys() {
+    let Some(ran) = run(Scenario::StoppedLineOnly) else {
+        return;
+    };
+    let r = ran.only();
+    assert_eq!(r.record, proved_and_typed(PANE));
+    assert_resumed_with_keys(r, PANE);
+    assert_eq!((ran.events, ran.session_lines), (1, 1), "{}", ran.log);
 }

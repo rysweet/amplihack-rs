@@ -734,21 +734,30 @@ const MAX_CAPTURE_BYTES: usize = 64 * 1024;
 /// menu the three standing sessions in #2695 were held on; `usage limit`
 /// and `continuing automatically` are the line five sessions were held on
 /// in #2085; the three window names are what Claude Code prints when a
-/// usage limit stops a turn.
+/// usage limit stops a turn. [`STOPPED_MARKER`] is the line a session is
+/// left on when its automatic continue stops after a login change (#3771),
+/// and it can show without `usage limit` in view.
 ///
 /// `amplihack-cli`'s `limit_patterns.rs` holds the recipe runner's own
 /// limit vocabulary. It is not shared here: this crate does not depend on
 /// the CLI, and the two answer different questions. That list asks whether
 /// a run's *output* reported a limit; this one asks whether a *terminal* is
 /// showing a prompt that Escape and a typed `continue` are the answer to.
-pub const SCREEN_MARKERS: [&str; 6] = [
+pub const SCREEN_MARKERS: [&str; 7] = [
     "what do you want to do?",
     "usage limit",
     "continuing automatically",
     "session limit",
     "5-hour limit",
     "weekly limit",
+    STOPPED_MARKER,
 ];
+
+/// The phrase Claude Code shows when its automatic continue has stopped and
+/// the session waits for a prompt (#3771): `Automatic continue stopped ·
+/// your login changed or ended · send a prompt to continue`. While a pane
+/// shows it, the session has not moved on, whatever wrote a prompt marker.
+pub const STOPPED_MARKER: &str = "send a prompt to continue";
 
 /// tmux could not be asked what the pane shows, or it printed nothing.
 pub const SCREEN_UNREADABLE: &str = "screen-unreadable";
@@ -799,6 +808,36 @@ pub fn recognise(capture: &[u8]) -> ScreenCheck {
     }
 }
 
+/// Whether text tmux printed shows [`STOPPED_MARKER`], under the same
+/// rule as [`recognise`]: bytes past [`MAX_CAPTURE_BYTES`] are ignored, case
+/// is folded, and whitespace alone is false. Nothing read is returned.
+pub fn shows_stopped(capture: &[u8]) -> bool {
+    let head = &capture[..capture.len().min(MAX_CAPTURE_BYTES)];
+    if head.iter().all(u8::is_ascii_whitespace) {
+        return false;
+    }
+    String::from_utf8_lossy(head)
+        .to_ascii_lowercase()
+        .contains(STOPPED_MARKER)
+}
+
+/// What the tmux server `$TMUX` names prints for `capture-pane -p` on
+/// `pane`, or `None` when the id fails the `valid_pane_id` rule, the run
+/// cannot start or it exits non-zero. The one place the screen is read:
+/// once per call, with no retry, delay or poll.
+fn capture_once(pane: &Pane) -> Option<Vec<u8>> {
+    if !valid_pane_id(pane.id()) {
+        return None;
+    }
+    let out = Command::new("tmux")
+        .args(capture_argv(pane))
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    out.status.success().then_some(out.stdout)
+}
+
 /// [`recognise`] for what the tmux server `$TMUX` names shows in `pane`.
 ///
 /// The pane id is checked against the one `valid_pane_id` rule again before
@@ -806,19 +845,15 @@ pub fn recognise(capture: &[u8]) -> ScreenCheck {
 /// exits non-zero or prints nothing leaves the screen unrecognised, which
 /// sends no keys. The capture runs once: no retry, delay or poll.
 pub fn screen_of(pane: &Pane) -> ScreenCheck {
-    if !valid_pane_id(pane.id()) {
-        return ScreenCheck::Unrecognised(SCREEN_UNREADABLE);
+    match capture_once(pane) {
+        Some(out) => recognise(&out),
+        None => ScreenCheck::Unrecognised(SCREEN_UNREADABLE),
     }
-    let Ok(out) = Command::new("tmux")
-        .args(capture_argv(pane))
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-    else {
-        return ScreenCheck::Unrecognised(SCREEN_UNREADABLE);
-    };
-    if !out.status.success() {
-        return ScreenCheck::Unrecognised(SCREEN_UNREADABLE);
-    }
-    recognise(&out.stdout)
+}
+
+/// [`shows_stopped`] for what `pane` shows now, read once (#3771). A pane
+/// that cannot be read gives `false`, so an unreadable screen never keeps a
+/// wait going that a prompt ended.
+pub fn stopped_screen_of(pane: &Pane) -> bool {
+    capture_once(pane).is_some_and(|out| shows_stopped(&out))
 }

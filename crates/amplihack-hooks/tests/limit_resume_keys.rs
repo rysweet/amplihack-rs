@@ -34,6 +34,7 @@ use amplihack_hooks::limit_resume::keys::{
     ScreenCheck, UNRECOGNISED_REASONS, argv, capture_argv, foreground_now, list_panes_argv,
     pane_on_tty, pane_tty_argv, parse_stat, recognise, same_tty, send_with,
 };
+use amplihack_hooks::limit_resume::keys::{STOPPED_MARKER, shows_stopped};
 use std::ffi::OsStr;
 use std::path::Path;
 
@@ -464,4 +465,38 @@ fn a_holder_terminal_that_is_not_a_terminal_never_matches() {
 #[test]
 fn a_tty_with_a_parent_dir_component_never_matches() {
     assert!(found("%7 /dev/../etc/x\n", "/dev/../etc/x").is_none());
+}
+
+// ── #3771: the automatic-continue stop line ─────────────────────────────────
+
+#[test]
+fn the_stop_line_alone_is_a_screen_the_keys_answer() {
+    assert_eq!(recognise(b"send a prompt to continue"), ScreenCheck::Held);
+    assert!(SCREEN_MARKERS.contains(&STOPPED_MARKER));
+}
+
+#[test]
+fn shows_stopped_matches_the_stop_line_in_any_case() {
+    assert!(shows_stopped(
+        b"Automatic continue stopped \xc2\xb7 your login changed or ended \xc2\xb7 Send A Prompt To Continue\n"
+    ));
+    assert!(shows_stopped(b"SEND A PROMPT TO CONTINUE"));
+}
+
+#[test]
+fn shows_stopped_is_false_for_blank_or_other_screens() {
+    assert!(!shows_stopped(b""));
+    assert!(!shows_stopped(b"  \n\t\n"));
+    assert!(!shows_stopped(b"user@host:~$ git status\n"));
+    assert!(!shows_stopped(
+        b"Usage limit reached \xc2\xb7 Continuing automatically at 1:50am\n"
+    ));
+    assert!(!shows_stopped(b"What do you want to do?\n"));
+}
+
+#[test]
+fn shows_stopped_ignores_text_past_the_capture_cap() {
+    let mut capture = vec![b'x'; 64 * 1024];
+    capture.extend_from_slice(b"send a prompt to continue");
+    assert!(!shows_stopped(&capture));
 }
