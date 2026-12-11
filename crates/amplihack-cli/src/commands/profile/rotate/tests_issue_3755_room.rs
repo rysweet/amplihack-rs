@@ -1,7 +1,18 @@
 //! Issue #3755, change 2: a plan login whose reading has a week below 100%
-//! and no session window has room, for the target choice and for leaving
-//! overflow, whether or not the reading carries the "no session limit" flag.
-//! A login whose reading failed has no room. Wired from `last_good.rs`.
+//! and no session window has room, whether or not the reading carries the
+//! "no session limit" flag. The change is in two places: the capacity
+//! summary's `usable_now`, and the rotator's last good stand-in
+//! (`last_good.rs`, rules L4 and L6), which feeds the target choice off a
+//! login that cannot run. A login whose reading failed has no room.
+//!
+//! What change 2 does not alter: the decision to leave overflow. A direct
+//! or stored reading with a week and no session window was already read as
+//! a session of 0% before #3755 (`Reading::from_report`, and
+//! `usage_passive::fresh` through it), and `session_room::has_room` decides
+//! on that reading; a last good stand-in alone never leaves overflow. The
+//! two overflow tests below are therefore characterisations of behaviour
+//! that held before this change, kept so that it is not lost. They are
+//! named and described as such and would pass on the base.
 //!
 //! The cycle runs on the #2910 fixture (`tests_issue_2910_fixture::fleet`):
 //! the real swap, ledger and log under a private HOME and profile root, a
@@ -9,8 +20,8 @@
 //! as an overflow login; `spare` is the only plan login. The stand-in
 //! readings are a probe with no session window, and usage-history points
 //! with no session figure. No login is read, no `claude` starts and no
-//! request is made. The tests assert on the outcome, the live login and
-//! the counts; they pin no wording.
+//! request is made. The tests assert on the outcome, the live login, the
+//! readings and the counts; they pin no wording.
 
 use crate::commands::profile::capacity_summary::usable_now;
 use crate::commands::profile::rotate::cycle::CycleOutcome;
@@ -98,12 +109,23 @@ fn a_week_below_100_with_no_session_window_counts_in_usable_now() {
 }
 
 #[test]
-fn a_probe_with_a_week_and_no_session_window_is_chosen_to_leave_overflow() {
+fn characterisation_a_probe_with_a_week_and_no_session_window_already_leaves_overflow() {
+    // Behaviour that held before #3755, not a change it makes: a direct
+    // probe with a week and no session window is read as a session of 0%
+    // (`Reading::from_report`), and `has_room` takes that reading, so the
+    // cycle leaves overflow for it.
+    let probe = week_only(40.0);
+    assert_eq!(
+        probe.reading,
+        Reading::Measured {
+            session: 0.0,
+            week: 40.0
+        }
+    );
     let f = fleet(&[], &[]);
-    let out = leave_overflow(&f, week_only(40.0), &[]);
+    let out = leave_overflow(&f, probe, &[]);
     assert_eq!(out, CycleOutcome::Swapped, "{}", f.log());
     assert!(!f.live_is("work"), "{}", f.log());
-    assert!(f.log().contains("reason=overflow-out"), "{}", f.log());
 }
 
 #[test]
@@ -128,11 +150,12 @@ fn a_last_good_point_with_no_session_figure_is_chosen_off_a_full_plan_login() {
 }
 
 #[test]
-fn on_overflow_a_no_session_stand_in_is_judged_as_one_with_a_session_of_zero() {
-    // A stand-in alone does not leave overflow (the leave needs a measured
-    // plan login); a point with no session figure gets the same outcome as
-    // one with a session of 0%, and the cycle line shows it as 0%.
-    let outcome = |no_session: bool| {
+fn characterisation_a_stand_in_alone_never_leaves_overflow() {
+    // Behaviour that held before #3755 and still holds: the overflow leave
+    // needs a measured plan login, so a last good stand-in, with a session
+    // figure or without one, keeps the live overflow login. Change 2 alters
+    // the stand-in's reading (see the next test), not this outcome.
+    for no_session in [true, false] {
         let f = fleet(&[], &[]);
         if no_session {
             history_no_session(&f, "spare", 600, 40);
@@ -140,10 +163,9 @@ fn on_overflow_a_no_session_stand_in_is_judged_as_one_with_a_session_of_zero() {
             f.history("spare", 600, 0, 40);
         }
         let out = leave_overflow(&f, unread(), &[("spare", ProbeLabel::Http429)]);
-        assert!(f.log().contains("last s=0%,w=40%"), "{}", f.log());
-        out
-    };
-    assert_eq!(outcome(true), outcome(false));
+        assert_ne!(out, CycleOutcome::Swapped, "{no_session}: {}", f.log());
+        assert!(f.live_is("work"), "{no_session}: {}", f.log());
+    }
 }
 
 #[test]

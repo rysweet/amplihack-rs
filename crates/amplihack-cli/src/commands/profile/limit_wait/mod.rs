@@ -624,15 +624,13 @@ impl Waiter {
         &self,
         profile: Option<&ProfileName>,
     ) -> Option<Result<ProfileName, ProfileName>> {
-        // Issue #3755: the key read under the ledger root, when there was one.
-        let key = self.start_key();
-        let began = self
-            .attempt_profile(profile)
-            .or_else(|| key.and_then(|(_, n)| ProfileName::parse(n).ok()))?;
+        // `attempt_profile` already falls back to `start_key`, the key read
+        // under the ledger root when there was one (issue #3755).
+        let began = self.attempt_profile(profile)?;
         if profile.is_some() || self.watch.inherited_profile().is_some() {
             return Some(Ok(began));
         }
-        let login = rotate::step_block::refused_login(key);
+        let login = rotate::step_block::refused_login(self.start_key());
         Some(login.map_err(|_| began))
     }
 
