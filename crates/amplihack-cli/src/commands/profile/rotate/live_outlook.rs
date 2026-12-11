@@ -73,12 +73,12 @@ impl Outlook {
 /// `real` is the overflow-aware verdict on `real_reading`, as measured,
 /// restricted by organisation affinity (#2136). `on_outlook` is the
 /// decision on the outlook's figures, made with no confirmed crossing allowed
-/// (`may_cross` false; `observe::affinity::outlook`, or
-/// `outlook_failed` for a failed reading). So the outlook never makes a
-/// confirmed organisation crossing, nor makes one sooner.
+/// (`may_cross` false; `observe::affinity::outlook`). So the outlook never
+/// makes a confirmed organisation crossing, nor makes one sooner.
 ///
-/// - A failed reading: see [`on_failed`]. The failed-probe rules choose the
-///   target; the outlook can only remove their damping delay.
+/// - A failed reading: see [`on_failed`]. A target that beats the
+///   substituted figure is taken at once (issue #3702); otherwise the
+///   failed-probe rules and their damping apply.
 /// - A measured reading that is already at a threshold, or that gives a
 ///   swap on its own, decides by itself: `real` stands, as without the
 ///   outlook (its threshold, plan-room, overflow or upgrade swap, or its
@@ -123,30 +123,28 @@ pub fn with_outlook(
     }
 }
 
-/// The verdict on a failed live reading under a substitution. The outlook
-/// changes the timing only, never the choice of target.
+/// The verdict on a failed live reading under a substitution.
 ///
 /// For a failed live plan login, `real` is the decision rule on headroom 0,
 /// restricted by organisation affinity: a threshold swap to the permitted
 /// candidate with the most headroom, when it has `--margin` of headroom,
 /// which failed-probe damping delays for three failures, or the ALERT.
 ///
-/// `on_outlook` asks one thing of `real`'s own target: whether it has
-/// `--margin` more headroom than the substituted figure leaves the live
-/// login (`observe::affinity::outlook_failed`, which also refuses a target
-/// that is a confirmed organisation crossing). Only a threshold swap to
-/// that same target counts here; a swap the outlook names to any other
-/// login is ignored, since another login beating the substituted figure
-/// says nothing about `real`'s target.
+/// `on_outlook` is the decision on the substituted figures over every
+/// candidate the cycle may take without a confirmed crossing
+/// (`observe::affinity::outlook`), under the plan-room rules of #3752: a
+/// threshold swap to the login with the most headroom when it has
+/// `--margin` more than the substituted figure leaves the live login.
 ///
-/// - The outlook gives a threshold swap to `real`'s target: that target
-///   beats even the substituted figure, so `real`'s swap is made now,
-///   relabelled by [`map_reason`] so that damping does not delay it.
+/// - Issue #3702: the outlook gives a threshold swap, and `real` is a
+///   threshold swap or the ALERT. The live login's last known session is
+///   near `--session-at` and its reading is unknown, so a swap is due now:
+///   the outlook's swap is made, labelled by [`map_reason`] so that damping
+///   does not delay it. To `real`'s own target it keeps `real`'s verdict
+///   whole; to another login it is a plan move, as on a measured outlook.
 /// - Otherwise `real` stands, so damping and the `failed-probe` swap after
-///   three failures apply as without the outlook. An ALERT on the outlook
-///   never replaces that swap: a dead live login must still be left.
-///
-/// The result is either `real` or `real` made earlier.
+///   three failures apply as without the outlook. An ALERT or a stay on the
+///   outlook never replaces that swap: a dead live login must still be left.
 fn on_failed(
     real: Verdict,
     on_outlook: &Decision,
@@ -154,22 +152,32 @@ fn on_failed(
     s: &Settings,
     real_reading: &Reading,
 ) -> Verdict {
-    let sooner = match (&real.decision, on_outlook) {
-        (
-            Decision::Swap { to, .. },
-            Decision::Swap {
-                to: target,
-                reason: Reason::Threshold,
-            },
-        ) => to == target,
-        _ => false,
-    };
-    if !sooner {
+    let Decision::Swap {
+        to: target,
+        reason: Reason::Threshold,
+    } = on_outlook
+    else {
         return real;
-    }
-    Verdict {
-        decision: map_reason(real.decision.clone(), basis, s, real_reading),
-        ..real
+    };
+    let decision = map_reason(on_outlook.clone(), basis, s, real_reading);
+    match &real.decision {
+        Decision::Swap {
+            to,
+            reason: Reason::Threshold,
+        } if to == target => Verdict { decision, ..real },
+        Decision::Swap {
+            reason: Reason::Threshold,
+            ..
+        }
+        | Decision::Alert => Verdict {
+            decision,
+            tag: None,
+            next_plan_reset: None,
+            key_held: Vec::new(),
+            overflow_held: Vec::new(),
+            ..real
+        },
+        _ => real,
     }
 }
 

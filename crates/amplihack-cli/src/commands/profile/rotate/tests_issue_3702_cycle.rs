@@ -1,0 +1,251 @@
+//! Issue #3702: a live login whose usage reading answers HTTP 429 near the
+//! session line, in real cycles.
+//!
+//! The swap, journal, ledger and log are the real ones, under a temporary
+//! private HOME and profile root (`tests_swap::env()`: `work` live, `spare`
+//! stored), with the #2211 stand-in usage source (`lane!`). The live probe's
+//! failure carries the `HTTP 429` label, as the measurement gives it. The
+//! target's confirming read is the lane's own stand-in. The figures are
+//! synthetic and the logins invented. Settings are `--session-at 95
+//! --margin 3`, as on the host of 7 and 11 December.
+//!
+//! The tests check decisions, targets and fields, never wording, and use no
+//! timer, retry or poll: the clock is the lane's synthetic one.
+
+use super::super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
+use super::super::decide::Probed;
+use super::super::decide::target_seen::Extra;
+use super::super::decide::target_seen::tests_issue_2910_fixture::{clock, fleet, name, unread};
+use super::super::fresh::live::Held;
+use super::super::measure::ProbeLabel;
+use super::super::observe::{self, Measurement, Snap};
+use super::super::tests_issue_1870::rd;
+use super::super::tests_revalidate_cause::{ctx_with, log_of};
+use super::super::tests_swap::{Env, env, ino_at};
+use super::tests_issue_2211_cycle::Live;
+use crate::commands::profile::ProfileError;
+use crate::commands::profile::auto_switch::kit::State;
+use crate::commands::profile::auto_switch::kit::now;
+use std::sync::atomic::{AtomicI64, Ordering};
+
+const INTERVAL: i64 = 120;
+
+/// A reading as the stand-in lanes expect it; no reset time is supplied.
+fn in_window(p: Probed, _resets: i64) -> Probed {
+    p
+}
+
+/// The measurement a lane gives, with a failed live probe labelled
+/// `HTTP 429`, as the rotator's own measurement labels a 429.
+fn with_429(m: Result<Measurement, ProfileError>) -> Result<Measurement, ProfileError> {
+    let mut m = m?;
+    if m.probed
+        .as_ref()
+        .is_some_and(|(p, _)| p.reading == Probed::failed().reading)
+    {
+        m.seen.extra.live_label = Some(ProbeLabel::Http429);
+    }
+    Ok(m)
+}
+
+/// Removes the API key the test home holds. The key would fail the probe of
+/// every login once live, so the home-key rule turns a swap made only
+/// because the live probe failed into a stay (`damp::keep_for_home_key`).
+fn take_key_from_home(e: &Env) {
+    use super::super::tests_swap::{json, private};
+    let path = e.home.join(".claude.json");
+    let mut home = json(&path);
+    home.as_object_mut().unwrap().remove("primaryApiKey");
+    private(&path, &home.to_string());
+}
+
+fn ctx(
+    e: &Env,
+    clock: fn() -> i64,
+    measure: super::super::cycle::MeasureFn,
+    confirm: super::super::fresh::RereadFn,
+) -> Ctx {
+    let mut c = ctx_with(e, measure);
+    c.reread = Some(confirm);
+    c.reread_live = None;
+    c.now = clock;
+    c.settings.interval = INTERVAL as u64;
+    c.settings.session_at = 95;
+    c.settings.margin = 3;
+    c
+}
+
+/// Runs one watch cycle with the live login reading `live`, then moves the
+/// lane's clock on by one interval.
+fn step(
+    c: &mut Ctx,
+    clock: &AtomicI64,
+    script: &std::sync::Mutex<Vec<Live>>,
+    live: Live,
+) -> CycleOutcome {
+    *script.lock().unwrap() = vec![live];
+    let got = run_cycle(c, Mode::Watch).unwrap();
+    clock.fetch_add(INTERVAL, Ordering::SeqCst);
+    got
+}
+
+lane!(near);
+lane!(below);
+lane!(dec11);
+
+fn near_measure(c: &Ctx, s: &Snap) -> Result<Measurement, ProfileError> {
+    with_429(near::measure(c, s))
+}
+
+fn below_measure(c: &Ctx, s: &Snap) -> Result<Measurement, ProfileError> {
+    with_429(below::measure(c, s))
+}
+
+fn dec11_measure(c: &Ctx, s: &Snap) -> Result<Measurement, ProfileError> {
+    with_429(dec11::measure(c, s))
+}
+
+/// `spare` at 70% of its session: 25 points more headroom than `work` at
+/// 94%, below the default `--upgrade-margin` 30, so no upgrade moves a live
+/// login that reads; and 27 more than the substituted 95% leaves, above
+/// `--margin` 3.
+fn spare_at(session: f64) -> Vec<(&'static str, Probed)> {
+    vec![("spare", rd(session, 20.0, None))]
+}
+
+/// (a) The live login's last reading, 94%, is within `--margin` of
+/// `--session-at`, and its next reading answers 429. The swap is due at
+/// once, with no failed-probe damping, and goes to `spare` after the target
+/// gate reads it again.
+#[test]
+fn a_live_login_unknown_near_the_line_swaps_at_once_to_a_confirmed_target() {
+    let e = env();
+    take_key_from_home(&e);
+    near::CLOCK.store(now(), Ordering::SeqCst);
+    *near::OTHERS.lock().unwrap() = spare_at(70.0);
+    let mut c = ctx(&e, near::clock, near_measure, near::confirm);
+    let first = step(&mut c, &near::CLOCK, &near::LIVE, Live::Direct(94.0, 51.0));
+    assert_eq!(first, CycleOutcome::Stayed, "{}", log_of(&e));
+    near::TARGET_CALLS.lock().unwrap().clear();
+    // The first 429: failed-probe damping alone would wait for three.
+    let got = step(&mut c, &near::CLOCK, &near::LIVE, Live::Failed);
+    let log = log_of(&e);
+    assert_eq!(got, CycleOutcome::Swapped, "{log}");
+    assert_eq!(ino_at(&e.live()), Some(e.t), "spare is live: {log}");
+    let confirmed = near::TARGET_CALLS.lock().unwrap().clone();
+    assert!(confirmed.iter().any(|n| n == "spare"), "{confirmed:?}");
+}
+
+/// (b) The same, with a last reading well below the line: no swap is due
+/// on the unknown reading, so the first failure stays, as failed-probe
+/// damping has it.
+#[test]
+fn a_live_login_unknown_well_below_the_line_stays() {
+    let e = env();
+    take_key_from_home(&e);
+    below::CLOCK.store(now(), Ordering::SeqCst);
+    *below::OTHERS.lock().unwrap() = spare_at(70.0);
+    let mut c = ctx(&e, below::clock, below_measure, below::confirm);
+    let first = step(
+        &mut c,
+        &below::CLOCK,
+        &below::LIVE,
+        Live::Direct(50.0, 51.0),
+    );
+    assert_eq!(first, CycleOutcome::Stayed, "{}", log_of(&e));
+    let got = step(&mut c, &below::CLOCK, &below::LIVE, Live::Failed);
+    let log = log_of(&e);
+    assert_ne!(got, CycleOutcome::Swapped, "{log}");
+    assert_eq!(ino_at(&e.live()), Some(e.l), "work stays live: {log}");
+}
+
+/// The 11 December sequence. The live login read 94%, then answered 429
+/// three times. The one other plan login is at 94% of its session, which
+/// #3752's rule 1 never takes under `--session-at 95 --margin 3`, so no
+/// swap, failed-probe moves included. Later, that login cannot be read
+/// either (429): with no candidate known to have room, the cycles stay.
+#[test]
+fn the_11_december_sequence_never_lands_on_a_login_at_94_percent() {
+    let e = env();
+    take_key_from_home(&e);
+    dec11::CLOCK.store(now(), Ordering::SeqCst);
+    *dec11::OTHERS.lock().unwrap() = spare_at(94.0);
+    let mut c = ctx(&e, dec11::clock, dec11_measure, dec11::confirm);
+    let first = step(
+        &mut c,
+        &dec11::CLOCK,
+        &dec11::LIVE,
+        Live::Direct(94.0, 51.0),
+    );
+    assert_eq!(first, CycleOutcome::Stayed, "{}", log_of(&e));
+    for k in 1..=3 {
+        let got = step(&mut c, &dec11::CLOCK, &dec11::LIVE, Live::Failed);
+        let log = log_of(&e);
+        assert_ne!(got, CycleOutcome::Swapped, "429 number {k}: {log}");
+        assert_eq!(c.failed_live, k, "{log}");
+        assert_eq!(ino_at(&e.live()), Some(e.l), "work stays live: {log}");
+    }
+    *dec11::OTHERS.lock().unwrap() = vec![("spare", unread())];
+    for k in 4..=5 {
+        let got = step(&mut c, &dec11::CLOCK, &dec11::LIVE, Live::Failed);
+        let log = log_of(&e);
+        assert_ne!(got, CycleOutcome::Swapped, "429 number {k}: {log}");
+        assert_eq!(ino_at(&e.live()), Some(e.l), "work stays live: {log}");
+    }
+}
+
+/// The live login's last accepted reading stays on the cycle line, with
+/// its age, while its session window is open, however long ago it was read;
+/// once its window has closed it is no longer shown.
+#[test]
+fn the_live_logins_last_reading_shows_with_its_age_while_its_window_is_open() {
+    let f = fleet(&["example"], &[]);
+    let fresh = clock();
+    let mut ctx = super::super::tests_revalidate_cause::ctx_with(
+        &f.e,
+        super::super::decide::target_seen::tests_issue_2910_fixture::stub,
+    );
+    let state = State::new(ctx.store.root()).unwrap();
+    let snap = observe::snapshot(&ctx, &state).unwrap();
+    let work = name("work");
+    let age = 1800;
+    let resets = fresh + 600;
+    ctx.live_series.hold(
+        &work,
+        Held {
+            at: fresh - age,
+            session: 94.0,
+            week: 51.0,
+            resets: Some(resets),
+            week_resets: None,
+        },
+    );
+    let other = name("example");
+    let mut extra = Extra::for_cycle(
+        ctx.store.root(),
+        vec![(other.clone(), ProbeLabel::Http429)],
+        Vec::new(),
+        &[],
+        snap.measured_live(),
+        fresh,
+    );
+    extra.live_label = Some(ProbeLabel::Http429);
+    let m = observe::decide_with(
+        &ctx,
+        &snap,
+        unread(),
+        vec![(other, unread())],
+        fresh,
+        &extra,
+    )
+    .unwrap();
+    let (live, _) = super::super::log::cycle_shown(&ctx, &snap, &m, fresh);
+    assert_eq!(live.label, Some(ProbeLabel::Http429.as_str()));
+    assert_eq!(live.cached, Some(age as u64));
+    assert_eq!(live.session, Some(94.0));
+    assert_eq!(live.week, Some(51.0));
+    let (live, _) = super::super::log::cycle_shown(&ctx, &snap, &m, resets);
+    assert_eq!(live.label, Some(ProbeLabel::Http429.as_str()));
+    assert_eq!(live.cached, None, "the window has closed");
+    assert_eq!(live.session, None);
+}

@@ -31,9 +31,9 @@
 //!   the last known session use when the last known point was near the
 //!   threshold (R2b: within `--margin`, or reaching it one interval ahead at
 //!   the series rate; [`near`]), so the figure never falls. For a failed
-//!   probe the same substitution changes only the timing: the failed-probe
-//!   rules choose the target, and the substitution removes their damping
-//!   when that target beats the substituted figure (`outlook::on_failed`).
+//!   probe the same substitution makes a swap due at once (issue #3702): a
+//!   target that beats the substituted figure is taken without damping,
+//!   and otherwise the failed-probe rules apply (`outlook::on_failed`).
 //!   The last known point counts only while its session window can still
 //!   be open ([`Series::last_known`]).
 //!
@@ -273,8 +273,8 @@ pub(in crate::commands::profile::rotate) fn step(
         Reading::Exhausted { .. } => None,
         // A failed probe, or a reading still stale after the step: never
         // decided on less than the last known session use while its window
-        // can still be open. For a failed probe the outlook only times the
-        // failed-probe rules' own swap (`outlook::on_failed`).
+        // can still be open. For a failed probe the outlook makes a swap due
+        // now when a target beats it (`outlook::on_failed`, issue #3702).
         other => {
             let stale = match other {
                 Reading::Measured { session, .. } => session,

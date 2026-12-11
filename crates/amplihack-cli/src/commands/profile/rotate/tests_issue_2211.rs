@@ -38,21 +38,19 @@
 //!   no outlook, nothing is relabelled.
 //! - `with_outlook(real_verdict, on_outlook, Basis, &Settings, &real_reading)
 //!   -> Verdict`: for a failed reading, `real_verdict` (the failed-probe
-//!   rules' threshold swap, which damping delays, or their ALERT), with its
-//!   threshold swap relabelled by `map_reason` (so undamped) only when the
-//!   outlook gives a threshold swap to that same target; a swap the outlook
-//!   names to another login, and an ALERT on the outlook, never replace it
-//!   (crusty round 8: another login's headroom says nothing about `real`'s
-//!   target). The caller decides the outlook under organisation affinity
-//!   with the cycle's one need (`observe::affinity::outlook`,
-//!   `outlook_failed`); `tests_issue_2211_cycle` checks that in two
+//!   rules' threshold swap, which damping delays, or their ALERT), replaced
+//!   by the outlook's threshold swap, relabelled by `map_reason` (so
+//!   undamped), whatever its target (issue #3702); an ALERT or a stay on the
+//!   outlook never replaces it. The caller decides the outlook under
+//!   organisation affinity with no crossing (`observe::affinity::outlook`);
+//!   `tests_issue_2211_cycle` checks that in two
 //!   organisations. A measured reading at a threshold, or one that gives a
 //!   swap on its own, keeps `real_verdict`. Otherwise (below both
 //!   thresholds) a threshold swap on the outlook, labelled by `map_reason`,
 //!   or the ALERT; only a stay on the outlook, which organisation affinity
 //!   gives when just a confirmed crossing has capacity, keeps
 //!   `real_verdict`. It never returns a plan-room or overflow
-//!   swap that `real_verdict` did not already hold, and never retargets.
+//!   swap that `real_verdict` did not already hold.
 //! - `fresh::live_time(&live_probe, measured_at) -> Option<i64>`: the live
 //!   reading time the target gate compares with, `read_at` capped at
 //!   `measured_at`, so a live re-read made after the measurement never makes
@@ -606,7 +604,7 @@ fn an_alert_on_the_substitute_never_replaces_the_failed_probe_swap() {
     assert_eq!(got, real, "the failed-probe rules' own swap");
     // With no candidate even against headroom 0, their ALERT stands.
     let real = verdict(Decision::Alert);
-    for on_outlook in [Decision::Alert, threshold()] {
+    for on_outlook in [Decision::Alert, Decision::Stay] {
         let got = with_outlook(
             real.clone(),
             on_outlook.clone(),
@@ -619,7 +617,7 @@ fn an_alert_on_the_substitute_never_replaces_the_failed_probe_swap() {
 }
 
 #[test]
-fn a_substituted_failed_probe_never_retargets_the_failed_probe_swap() {
+fn a_substituted_failed_probe_keeps_the_failed_probe_target_when_the_outlook_names_it() {
     let s = s();
     let real = verdict(swap_for(Reason::Threshold));
     let got = with_outlook(
@@ -633,10 +631,11 @@ fn a_substituted_failed_probe_never_retargets_the_failed_probe_swap() {
 }
 
 #[test]
-fn a_swap_the_outlook_names_to_another_login_never_makes_the_failed_probe_swap_sooner() {
-    // Crusty round 8: the failed-probe rules chose `other` (in the live
-    // login's organisation, say); `spare` beats the substituted figure, but
-    // that says nothing of `other`. Damping must apply to `other`'s swap.
+fn a_swap_the_outlook_names_to_another_login_is_made_now_on_a_failed_probe() {
+    // Issue #3702: the live login's reading is unknown near the line, so a
+    // swap is due. The failed-probe rules chose `other` (in another
+    // organisation, say); `spare` beats the substituted figure, so the swap
+    // to `spare` is made now, undamped.
     let s = s();
     let real = verdict(swap_for(Reason::Threshold));
     let got = with_outlook(
@@ -646,9 +645,10 @@ fn a_swap_the_outlook_names_to_another_login_never_makes_the_failed_probe_swap_s
         &s,
         &Reading::Failed,
     );
-    assert_eq!(got, real, "damped as without the outlook");
-    // Nor does a stay on the outlook (`outlook_failed`'s answer when the
-    // target does not beat the substituted figure, or is a crossing).
+    assert_eq!(got.decision, projected_swap());
+    assert_eq!(got.unknown_plan, real.unknown_plan, "the measured state");
+    // A stay on the outlook (only a confirmed crossing, or no target that
+    // beats the substituted figure) leaves the failed-probe rules' swap.
     let got = with_outlook(
         real.clone(),
         Decision::Stay,

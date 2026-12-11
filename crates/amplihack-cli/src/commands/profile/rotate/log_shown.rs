@@ -161,9 +161,10 @@ pub(in crate::commands::profile::rotate) fn cycle_shown(
         (figures.reading != Reading::Failed).then_some((report.observed_at?, figures))
     };
     if let Some(label) = m.seen.extra.live_label {
-        let previous = live_name(&snap.live).and_then(|name| {
-            let held = ctx
-                .live_series
+        // A stored or cached figure shows for `MAX_READING_AGE_SECS`.
+        let recent = |(at, _): &(i64, Shown)| (0..=MAX_READING_AGE_SECS).contains(&(now - at));
+        let held = live_name(&snap.live).and_then(|name| {
+            ctx.live_series
                 .held(name, now)
                 .filter(|held| held.at <= now)
                 .map(|held| {
@@ -172,26 +173,22 @@ pub(in crate::commands::profile::rotate) fn cycle_shown(
                         week: held.week,
                     });
                     (held.at, figures)
-                });
-            cached_figures(name)
-                .into_iter()
-                .chain(held)
-                .max_by_key(|(at, _)| *at)
+                })
         });
+        let stored = live_name(&snap.live).and_then(&mut cached_figures);
         let cached = m
             .probed
             .as_ref()
             .and_then(|(probe, _)| probe.observed_at)
             .filter(|&at| live.cached.is_some() && at <= now)
             .map(|at| (at, live.clone()));
-        let previous = previous.into_iter().chain(cached).max_by_key(|(at, _)| *at);
-        annotate_failure(
-            &mut live,
-            label.as_str(),
-            previous,
-            now,
-            MAX_READING_AGE_SECS,
-        );
+        // Issue #3702: the reading the live step accepted shows, with its
+        // age, until a newer one replaces it or its window has closed
+        // (`Series::held`), however long the live login stays unreadable.
+        let previous = (stored.into_iter().chain(cached).filter(recent))
+            .chain(held)
+            .max_by_key(|(at, _)| *at);
+        annotate_failure(&mut live, label.as_str(), previous, now, i64::MAX);
     }
     for (name, shown) in &mut others {
         if shown.reading == Reading::Failed

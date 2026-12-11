@@ -12,16 +12,15 @@
 //! `affinity`; `limit-resume` reads that record and adds the warning to the
 //! resume it sends. The rotate log and `rotate status` report the same
 //! outcome. Nothing here can stop or undo a swap.
-use super::super::decide::{self as rule, Decision, Measured, Probed, Reading, Reason};
+use super::super::decide::{Decision, Measured, Probed, Reading, Reason};
 use super::super::fresh::live::{self, Outlook};
 use super::super::identify::Account;
 use super::super::overflow::{OverflowInput, Verdict, decide_restricted};
-use super::super::settings::Settings;
 use super::Snap;
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::PLATFORM_TIER;
-use amplihack_utils::organisation_affinity::{Affinity, Candidate, preference_permitted};
+use amplihack_utils::organisation_affinity::{Candidate, preference_permitted};
 use std::path::Path;
 
 // Issue #2910: the one organisation pool of the target rule.
@@ -136,9 +135,8 @@ pub(in super::super) fn decide(
 
 /// Issue #2211: `verdict`, the decision on the reading as measured in
 /// `input`, with the live login's outlook `o` applied (`live::with_outlook`).
-/// The outlook is decided by [`outlook`] for a measured reading, and by
-/// [`outlook_failed`] for a failed one; neither ever makes a confirmed
-/// crossing.
+/// The outlook is decided by [`outlook`] for a measured reading and, since
+/// issue #3702, for a failed one; it never makes a confirmed crossing.
 ///
 /// Issue #3601: when the outlook turns the measured verdict into the ALERT,
 /// the verdict lists the plan logins whose stored reset has passed
@@ -155,22 +153,26 @@ pub(in super::super) fn with_outlook(
 ) -> Verdict {
     let (s, real) = (input.settings, &input.live.reading);
     let alert_before = verdict.decision == Decision::Alert;
-    let (on_outlook, passed) = if *real == Reading::Failed {
-        let d = outlook_failed(snap, s, &verdict.decision, &o.reading(), measured);
-        (d, Vec::new())
+    let figures = Probed {
+        reading: o.reading(),
+        ..input.live.clone()
+    };
+    // Issue #2910: a projected move relieves a login about to run out,
+    // so the hold on moves past `--session-at` (D3) does not apply to it.
+    // Issue #3702: nor to a move off a live login whose reading is unknown
+    // near the line; its failures end the hold (#3728).
+    let figured = OverflowInput {
+        live: &figures,
+        swapped_at: None,
+        ..*input
+    };
+    let (on_outlook, passed) = outlook(snap, &figured, measured, eligible);
+    // A failed reading's ALERT is the failed-probe rules' own; the outlook
+    // lists no logins to read again for it.
+    let passed = if *real == Reading::Failed {
+        Vec::new()
     } else {
-        let figures = Probed {
-            reading: o.reading(),
-            ..input.live.clone()
-        };
-        // Issue #2910: a projected move relieves a login about to run out,
-        // so the hold on moves past `--session-at` (D3) does not apply to it.
-        let input = OverflowInput {
-            live: &figures,
-            swapped_at: None,
-            ..*input
-        };
-        outlook(snap, &input, measured, eligible)
+        passed
     };
     let v = live::with_outlook(verdict, on_outlook, o.basis, s, real);
     if v.decision == Decision::Alert && !alert_before {
@@ -179,8 +181,8 @@ pub(in super::super) fn with_outlook(
     v
 }
 
-/// Issue #2211: the decision on the outlook of a live plan login whose
-/// reading was measured, for `live::with_outlook`: a threshold swap, the
+/// Issue #2211: the decision on the outlook of a live plan login, for
+/// `live::with_outlook`: a threshold swap, the
 /// ALERT, or a stay. `input.live` holds the outlook's figures (a projected
 /// or substituted session use).
 ///
@@ -224,44 +226,6 @@ fn outlook(
         (Decision::Stay, Vec::new())
     } else {
         (Decision::Alert, v.passed)
-    }
-}
-
-/// Issue #2211: the decision on the outlook of a live plan login whose
-/// probe failed, for `live::with_outlook`. `real` is the cycle's verdict on
-/// the failed reading: the failed-probe rules chose its target, under the
-/// cycle's own pool, and
-/// the outlook can only make that swap sooner.
-///
-/// So the outlook is the decision rule on the substituted `figures` with
-/// `real`'s own target as the only candidate: a threshold swap to it when
-/// it has `--margin` more headroom than the substituted figure leaves the
-/// live login, and otherwise a stay. Another candidate's headroom never
-/// counts. A target in another organisation, a confirmed crossing, gets a
-/// stay: a substituted figure never makes a crossing sooner, so that swap
-/// waits for failed-probe damping, as without the outlook.
-fn outlook_failed(
-    snap: &Snap,
-    s: &Settings,
-    real: &Decision,
-    figures: &Reading,
-    measured: &[Measured],
-) -> Decision {
-    let Decision::Swap { to, .. } = real else {
-        return Decision::Stay;
-    };
-    if Affinity::between(snap.source_org(), snap.org_of(to)) == Affinity::Crossing {
-        return Decision::Stay;
-    }
-    let target: Vec<Measured> = measured.iter().filter(|c| &c.name == to).cloned().collect();
-    // The substituted figure is at `--session-at` or above, so the rule's
-    // threshold row decides: it reads neither the hold nor the clock.
-    match rule::decide(s, figures, &target, None, 0) {
-        d @ Decision::Swap {
-            reason: Reason::Threshold,
-            ..
-        } => d,
-        _ => Decision::Stay,
     }
 }
 

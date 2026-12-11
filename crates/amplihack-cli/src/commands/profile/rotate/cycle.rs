@@ -221,7 +221,8 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
             return Ok(CycleOutcome::Skipped);
         }
     };
-    let (live_shown, others_shown) = shown(&m, first.live_excluded, (ctx.now)());
+    let (_, others_shown) = shown(&m, first.live_excluded, (ctx.now)());
+    let (live_shown, _) = cycle_shown(ctx, &first, &m, (ctx.now)()); // #3702: unknown, last, age.
     let unread = overflow_record::unmeasured(&first, &m.seen, &m.unknown_plan); // Issue #3728.
     let Measurement {
         live,
