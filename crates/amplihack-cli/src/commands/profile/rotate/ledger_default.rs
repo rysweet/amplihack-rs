@@ -1,6 +1,7 @@
 //! The empty rotate ledger, split from `ledger.rs` for its line budget.
 
-use super::{RotateLedger, VERSION, high_water, model_limit};
+use super::{RotateLedger, RotateState, VERSION, high_water, model_limit};
+use crate::commands::profile::ProfileError;
 use std::collections::BTreeMap;
 
 impl Default for RotateLedger {
@@ -32,5 +33,15 @@ impl Default for RotateLedger {
             login_files: BTreeMap::new(),
             switch_reread: None,
         }
+    }
+}
+
+impl RotateState {
+    /// Issue #3774: sets the switch marker at `at`, so the next cycle reads
+    /// the live login again. Creates the default ledger when none exists.
+    pub fn mark_switch_reread(&self, at: i64) -> Result<(), ProfileError> {
+        let mut l = self.load_ledger()?.unwrap_or_default();
+        l.switch_reread = Some(at);
+        self.save_ledger(&l)
     }
 }
