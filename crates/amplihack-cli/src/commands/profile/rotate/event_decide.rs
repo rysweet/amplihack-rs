@@ -126,6 +126,7 @@ pub(super) fn on(
         c.at,
     );
     extra.accepted = c.calls.accepted.clone();
+    extra.model_accepted = c.calls.models.clone();
     extra.confirmed.extend(read_now);
     if let Some(w) = walked {
         extra.tested = w.tested.clone();

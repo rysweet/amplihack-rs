@@ -32,6 +32,10 @@ pub(super) mod call_check;
 #[path = "credit_entry.rs"]
 pub(super) mod credit_entry;
 
+/// Issue #3768: the model check on a credit login's record of a limit on one model.
+#[path = "model_check.rs"]
+pub(super) mod model_check;
+
 /// A login not used from `at` until `until`, or until `profile overflow
 /// clear`: an overflow profile that reported the organisation's spend limit
 /// (until the 1st of the next month, 00:00 UTC), an API-key block, or a

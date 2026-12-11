@@ -61,7 +61,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     extra: &Extra,
 ) -> Result<Measurement, ProfileError> {
     let s = &ctx.settings;
-    let mut ledger = ctx.rs.load_ledger()?;
+    let mut ledger = super::super::spend_blocks::model_check::load(ctx, &extra.model_accepted)?;
     let t = (ctx.now)();
     let live_name = snap.measured_live();
     let mut extra = extra.clone();

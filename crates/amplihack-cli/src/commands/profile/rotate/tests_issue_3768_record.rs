@@ -194,3 +194,33 @@ fn the_loader_takes_a_long_credit_record_and_drops_a_long_plan_one() {
     r.rs.save_ledger(&l).unwrap();
     assert!(r.record("credit").is_some_and(|r| r.credit));
 }
+
+#[test]
+fn status_lists_standing_records_and_leaves_out_ended_ones() {
+    use super::super::super::control::model_limit_lines;
+    let t = now();
+    let mut l = RotateLedger::default();
+    let rec = |at: i64, until: i64, credit: bool| ModelLimit {
+        at,
+        until,
+        stated: true,
+        credit,
+    };
+    let standing = [
+        ("credits", rec(t - 60, t + 20 * DAY, true)),
+        ("plan", rec(t - 60, t + DAY, false)),
+    ];
+    for (who, r) in standing {
+        let who = ProfileName::parse(who).unwrap();
+        assert!(super::insert(&mut l, &who, FABLE, r, r.at).unwrap());
+    }
+    let ended = rec(t - 2 * DAY, t - DAY, true);
+    let who = ProfileName::parse("ended").unwrap();
+    assert!(super::insert(&mut l, &who, FABLE, ended, ended.at).unwrap());
+    let lines = model_limit_lines(Some(&l), t);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines.iter().any(|s| s.contains("credits")));
+    assert!(lines.iter().any(|s| s.contains("plan")));
+    assert!(!lines.iter().any(|s| s.contains("ended")));
+    assert!(model_limit_lines(Some(&RotateLedger::default()), t).is_empty());
+}

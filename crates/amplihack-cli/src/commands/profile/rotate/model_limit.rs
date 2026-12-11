@@ -173,7 +173,7 @@ impl ModelLimits {
             .insert(model.noun().to_string(), rec);
     }
 
-    fn remove(&mut self, login: &str, model: LimitModel) {
+    pub(crate) fn remove(&mut self, login: &str, model: LimitModel) {
         if let Some(models) = self.0.get_mut(login) {
             models.remove(model.noun());
             if models.is_empty() {

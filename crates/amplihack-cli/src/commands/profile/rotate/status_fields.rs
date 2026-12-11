@@ -110,3 +110,23 @@ pub(crate) fn blocked_logins_line(
         .join(", ");
     if line.is_empty() { "-".into() } else { line }
 }
+
+/// Issue #3768: one `model limit:` line for each record of a limit on one
+/// model standing at `now` (`at <= now < until`), on plan and credit logins
+/// alike, with its login, model and end in UTC. Records that have ended
+/// are left out, and there are no lines when none stands.
+pub(crate) fn model_limit_lines(ledger: Option<&RotateLedger>, now: i64) -> Vec<String> {
+    let Some(l) = ledger else {
+        return Vec::new();
+    };
+    l.model_limits
+        .all()
+        .filter(|(_, _, rec)| rec.at <= now && now < rec.until)
+        .map(|(login, model, rec)| {
+            let login = sanitize_display(login, false);
+            let kind = if rec.credit { " (credit)" } else { "" };
+            let (m, until) = (model.noun(), timestamp(rec.until));
+            format!("model limit: {login}{kind} {m} until {until}")
+        })
+        .collect()
+}

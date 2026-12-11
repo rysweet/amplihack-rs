@@ -2172,9 +2172,10 @@ const CALL_CHECK_PROMPT: &str = "Reply with the single word ok.";
 /// Issue #3568: whether one short call under `name`'s login, against
 /// `~/.claude` when `live`, is accepted: `claude -p` with a fixed prompt,
 /// one turn, no tools and no session log, through the probe's own spawn
-/// ([`probe_sandbox::wrap`], [`attempt`]) and within `timeout`. No `--model`
-/// is passed, so the call uses the model the login's own settings select;
-/// a session started with another model can still be declined.
+/// ([`probe_sandbox::wrap`], [`attempt`]) and within `timeout`. With no
+/// `model`, no `--model` is passed, so the call uses the model the login's
+/// own settings select; a session started with another model can still be
+/// declined. Issue #3768: with `model`, `--model <model>` is passed.
 ///
 /// Accepted ([`accepted`]): a clean exit with status 0 and an answer that
 /// is not a limit message. Issue #3627: a spend-limit message in the output
@@ -2189,6 +2190,7 @@ pub(super) fn call_accepted(
     store: &ProfileStore,
     name: &ProfileName,
     live: bool,
+    model: Option<&str>,
     timeout: Duration,
 ) -> CallAnswer {
     let Ok(binary) = run::resolve_claude_binary() else {
@@ -2208,7 +2210,10 @@ pub(super) fn call_accepted(
         "",
         NO_PERSIST,
     ];
-    let args = args.map(String::from);
+    let mut args = args.map(String::from).to_vec();
+    if let Some(model) = model {
+        args.extend(["--model".to_string(), model.to_string()]);
+    }
     let Ok(cmd) = build(&binary, store, name, &args) else {
         return CallAnswer::Unanswered(CallFault::ProfileRefused);
     };

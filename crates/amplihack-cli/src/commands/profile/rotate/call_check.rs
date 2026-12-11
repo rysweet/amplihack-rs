@@ -61,7 +61,7 @@ pub(in crate::commands::profile::rotate) fn check(
     live: bool,
     timeout: Duration,
 ) -> CallAnswer {
-    usage_cmd::call_accepted(&ctx.store, name, live, timeout)
+    usage_cmd::call_accepted(&ctx.store, name, live, None, timeout)
 }
 
 /// What the cycle's calls on credit logins with a standing block showed:
@@ -71,6 +71,9 @@ pub(in crate::commands::profile::rotate) fn check(
 pub(in crate::commands::profile::rotate) struct Calls {
     pub accepted: BTreeMap<ProfileName, i64>,
     pub unanswered: Vec<(ProfileName, CallFault)>,
+    /// Issue #3768: the calls naming a model on a credit login with a
+    /// standing credit record that were accepted (`model_check::for_cycle`).
+    pub models: super::model_check::ModelCalls,
 }
 
 /// One call on each credit login of `snap` that has a standing block an
@@ -83,7 +86,10 @@ pub(in crate::commands::profile::rotate) struct Calls {
 /// every block standing is named in the rotate log. A declined call or a
 /// spend-limit answer leaves its block standing, as expected, with no line.
 pub(in crate::commands::profile::rotate) fn for_cycle(ctx: &Ctx, snap: &Snap) -> Calls {
-    let mut calls = Calls::default();
+    let mut calls = Calls {
+        models: super::model_check::for_cycle(ctx, snap),
+        ..Calls::default()
+    };
     let Some(call) = ctx.call_check.filter(|_| !ctx.read_only) else {
         return calls;
     };
