@@ -123,6 +123,11 @@ pub(super) fn record(
     l.high_water.prune(t);
     let at = capacity::recorded_at(d.outcome, d.probed, d.measured_at);
     let live_room = d.live_room(l, ctx.settings.session_at);
+    // Issue #3774: the switch this cycle read the live login again for is
+    // done with; a newer switch keeps its own marker.
+    if ctx.switch_read.is_some() && l.switch_reread == ctx.switch_read {
+        l.switch_reread = None;
+    }
     save(ctx, l, d.outcome, now(), Some(at), d.tag, live_room)?;
     // Issue #2085: the record the limit-resume hook waits for, under the lock.
     // Issue #3484: with the target's tier when the snapshot marks it for

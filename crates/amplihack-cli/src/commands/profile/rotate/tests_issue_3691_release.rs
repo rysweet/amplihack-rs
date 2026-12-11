@@ -105,3 +105,53 @@ fn a_release_that_removes_the_pin_but_not_the_default_says_so() {
     assert_eq!(pin::read(&e.rs), PinState::None, "the rotator is released");
     assert!(default.join("inside").exists());
 }
+
+/// Issue #3774: the switch marker is advisory. A ledger that fails
+/// validation (unknown version, invalid profile name, unparseable) does not
+/// stop `switch --none` removing the pin and `.default`, and is left as it was.
+#[test]
+fn a_release_removes_the_hold_when_the_ledger_fails_validation() {
+    for body in [
+        r#"{"version": 9999}"#.to_string(),
+        r#"{"version": 1, "live": "../escape"}"#.to_string(),
+        "{not json".to_string(),
+    ] {
+        let e = env();
+        pin::write(&e.rs, &n("spare")).unwrap();
+        pointer::write(&e.root, &n("spare")).unwrap();
+        e.rs.save_ledger(&Default::default()).unwrap();
+        std::fs::write(&e.rs.ledger, &body).unwrap();
+        assert!(e.rs.load_ledger().is_err(), "{body} passed validation");
+        let released = release(&e.store).expect("release removes the hold");
+        assert_eq!(
+            released,
+            Released {
+                pin: true,
+                default: true
+            },
+            "{body}"
+        );
+        assert_eq!(pin::read(&e.rs), PinState::None, "{body}");
+        assert_eq!(pointer::read(&e.root).unwrap(), None, "{body}");
+        let after = std::fs::read_to_string(&e.rs.ledger).unwrap();
+        assert_eq!(after, body, "the ledger was rewritten");
+    }
+}
+
+/// Issue #3774: a pin that cannot be removed leaves the pin, `.default` and
+/// the ledger as they were, so the switch marker is not set.
+#[test]
+fn a_release_that_cannot_remove_the_pin_leaves_the_ledger_alone() {
+    let e = env();
+    pointer::write(&e.root, &n("spare")).unwrap();
+    e.rs.save_ledger(&Default::default()).unwrap();
+    let before = std::fs::read(&e.rs.ledger).unwrap();
+    std::fs::create_dir_all(e.rs.pin.join("inside")).unwrap();
+    let err = release(&e.store).unwrap_err();
+    assert!(
+        matches!(err, ProfileError::RotateReleaseFailed(_)),
+        "{err:?}"
+    );
+    assert!(pointer::exists(&e.root));
+    assert_eq!(std::fs::read(&e.rs.ledger).unwrap(), before);
+}

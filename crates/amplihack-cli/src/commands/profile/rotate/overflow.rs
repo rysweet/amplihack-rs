@@ -84,7 +84,7 @@ mod verdict;
 use blocked_room::{active, no_room, unblocked};
 #[cfg(test)]
 pub use capacity::regains;
-pub use capacity::{earliest_plan_reset, gate};
+pub use capacity::{earliest_plan_reset, gate, reset_passed};
 pub use verdict::{Fallback, Hold, OverflowInput, ServeWay, Tag, Unserving, Verdict};
 
 #[cfg(test)]

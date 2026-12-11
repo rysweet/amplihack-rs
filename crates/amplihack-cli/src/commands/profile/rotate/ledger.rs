@@ -165,38 +165,14 @@ pub struct RotateLedger {
         deserialize_with = "super::login_files::lenient"
     )]
     pub login_files: super::login_files::LoginFiles,
+    /// Issue #3774: when `profile switch` or `profile switch --none` last
+    /// ran, until a cycle reads the live login again after it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch_reread: Option<i64>,
 }
 
-impl Default for RotateLedger {
-    fn default() -> Self {
-        Self {
-            version: VERSION,
-            live: None,
-            account: None,
-            login_identity: None,
-            since: None,
-            swapped_at: None,
-            live_login_at: None,
-            previous: None,
-            alert: None,
-            advisory_alert: None,
-            last_cycle: None,
-            overflow_blocked: BTreeMap::new(),
-            guidance: None,
-            hand_suspect: None,
-            home_unreadable_since: None,
-            lost_login: Vec::new(),
-            live_kind: None,
-            platform_block: None,
-            no_room: None,
-            swapped_away: BTreeMap::new(),
-            high_water: high_water::HighWater::default(),
-            model_limits: model_limit::ModelLimits::default(),
-            sign_in_end_alerts: BTreeMap::new(),
-            login_files: BTreeMap::new(),
-        }
-    }
-}
+#[path = "ledger_default.rs"]
+mod default_impl;
 
 #[path = "swap_journal.rs"]
 mod journal;

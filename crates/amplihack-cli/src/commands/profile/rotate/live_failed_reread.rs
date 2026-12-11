@@ -18,8 +18,10 @@ use super::super::super::cycle::Ctx;
 use super::super::super::damp::high_use::{Evidence, known_high_by};
 use super::super::super::decide::Decision;
 use super::super::super::decide::target::standing_block;
+use super::super::super::fresh_msg;
 use super::super::super::observe::{Measurement, Snap, decide_with};
 use super::super::super::spend_blocks::window_reset::{lift, readings};
+use super::forced::Why;
 use super::{Basis, Outlook};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
@@ -122,4 +124,56 @@ pub(super) fn on_evidence(
     }
     again.fresh_lines = std::mem::take(&mut m.fresh_lines);
     Ok(Some(again))
+}
+
+/// What a failed live re-read of `name` leaves to the cycle `m` at `t`.
+/// `stale` is the cached session and week figures when the reading was
+/// `Measured`, `None` when it was full (`Exhausted`). `why` is the issue
+/// #3774 reason the login was read again, if any.
+///
+/// - Issue #3774, a reset that has passed ([`Why::Passed`]): the stale
+///   figures come from a window that has ended, so they are no evidence.
+///   A recorded block keeps the decision (#3488); otherwise the login is
+///   kept for the cycle and the next cycle reads again.
+/// - A full reading read again for another reason: its figures stand as
+///   evidence, as before #3774, so the decision made on them stands.
+/// - Otherwise the rules of #3458, #3488 and #3489: a model week at
+///   `--week-at` or a recorded block keeps the decision, high-use evidence
+///   decides as at the threshold ([`on_evidence`]), else the login is kept.
+pub(super) fn after(
+    ctx: &mut Ctx,
+    snap: &Snap,
+    name: &ProfileName,
+    t: i64,
+    stale: Option<(f64, f64)>,
+    why: Option<Why>,
+    mut m: Measurement,
+) -> Result<Measurement, ProfileError> {
+    if why == Some(Why::Passed) {
+        if live_block_counted(ctx, snap, name, t, &m)? {
+            return Ok(m);
+        }
+        kept(name, &mut m);
+        return Ok(m);
+    }
+    let Some(stale) = stale else {
+        return Ok(m);
+    };
+    let model_week = (m.probed.as_ref())
+        .is_some_and(|(p, _)| p.windows.model_week_reached(ctx.settings.week_at));
+    if model_week || live_block_counted(ctx, snap, name, t, &m)? {
+        return Ok(m);
+    }
+    if let Some(again) = on_evidence(ctx, snap, name, t, stale, &mut m)? {
+        return Ok(again);
+    }
+    kept(name, &mut m);
+    Ok(m)
+}
+
+/// The live login `name` kept for the cycle `m`, with the keep-live line.
+fn kept(name: &ProfileName, m: &mut Measurement) {
+    m.fresh_lines.push(fresh_msg::kept_live(name));
+    m.decision = Decision::Stay;
+    m.note = None;
 }
