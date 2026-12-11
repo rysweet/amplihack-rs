@@ -41,8 +41,8 @@
 //! - Issue #1700: the API-key profile is the entry at [`PLATFORM_TIER`],
 //!   after every credit tier, and the API-key block covers it. Off the API
 //!   key, every cycle and ignoring the hold: a plan login that is room, else a
-//!   usable credit profile, else a plan login (#3538; blocked, #3758:
-//!   `overflow_near::serve_way`); blocked with none, an ALERT that stays (no swap, no loop).
+//!   usable credit profile, else a plan login (#3538, #3758: `serve_way`);
+//!   blocked with none, an ALERT that stays (no swap, no loop).
 //! - Issue #1804: the API-key entry exists only when `overflow=` marks it,
 //!   and every per-token profile waits for plan logins. Off a plan login
 //!   the order is `decide`, then the marked per-token profiles by tier, then
@@ -348,10 +348,8 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         return verdict(swap(to, Reason::OverflowOut), Some(Tag::Out), None);
     }
     // Past here no plan login is room. #3758: off a login that cannot serve,
-    // `near::serve_way`, whose tier hold (`held`) reads all `targets`: while
-    // a plan login below 100% of both windows is eligible, `next_by_line`
-    // passes over a credit login at or above `--session-at` and the plan
-    // login is taken instead (tests_issue_3758_cycle, (g) and (h)).
+    // `near::serve_way`; its tier hold (`held`) reads all `targets`, so a plan
+    // login below 100% beats a credit login at `--session-at` (3758 (g), (h)).
     let out = |o| verdict(o, Some(Tag::Out), None);
     let near_out = near::last_way_off(s, &ways);
     let last = |d| near_out.clone().map_or(d, out);
@@ -360,8 +358,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
     let off = |(d, way)| out(d).serving(way);
     let earliest = earliest_plan_reset(s, plan.iter().map(|c| (&c.reading, &c.windows)), i.now);
     if live_platform {
-        // On the API key: a usable credit profile, cheaper, at once, else `last`;
-        // blocked, `serve_way`, else an ALERT that stays: no swap is attempted.
+        // On the API key: a cheaper credit login, else `last`; blocked, `serve_way`, else ALERT.
         if let Some(to) = next_by_line(true, (platform_blocked && held) || near_out.is_some()) {
             return verdict(swap(to, Reason::OverflowOut), Some(Tag::Out), None);
         }
