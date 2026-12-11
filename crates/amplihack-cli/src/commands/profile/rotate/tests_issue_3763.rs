@@ -3,8 +3,9 @@
 //! 1. A `$HOME/.claude` step whose running rotator's root has no readable
 //!    record of the live login stores no block, and does not fall back to a
 //!    stale login recorded under its own root.
-//! 2. The lines a step writes when it has no login or no kind to block stay
-//!    off the rotate log, however many steps write them.
+//! 2. The lines a step writes when it has no login or no kind to block, or
+//!    a limit on one model with no login, stay off the rotate log, however
+//!    many steps write them.
 //! 3. A ledger removed between the step's existence check and its lock is
 //!    left alone, with one stderr line and nothing in the rotate log.
 //!
@@ -15,7 +16,8 @@
 
 use super::super::ledger::{RotateLedger, RotateState};
 use super::super::step_block::{
-    BEFORE_STORE, note_limit_block, note_no_kind, note_no_login, note_window_block,
+    BEFORE_STORE, note_limit_block, note_model_no_login, note_no_kind, note_no_login,
+    note_window_block,
 };
 use super::super::tests_issue_1804_cycle::{Fx, WORK, n};
 use super::tests_issue_3504_cycle::{TIER1, listed, tier1_live};
@@ -25,6 +27,7 @@ use crate::commands::profile::attempt::Output;
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::recipe::run::limit_patterns::LimitKind;
 use crate::test_support::env_lock;
+use amplihack_utils::limit_model::LimitModel;
 use amplihack_utils::rotator_status::swap_record::{SWAP_FILE, rotate_dir};
 use std::fs;
 use std::io::Write;
@@ -117,6 +120,29 @@ fn steps_with_no_login_or_no_kind_add_nothing_to_the_rotate_log() {
     assert_eq!(lines.len(), STEPS, "{lines:?}");
     let l = f.rs.load_ledger().unwrap().unwrap();
     assert!(l.overflow_blocked.is_empty(), "{:?}", l.overflow_blocked);
+}
+
+/// A split root with no live record routes a limit on one model to
+/// `note_model_no_login` (the `(None, Some(model))` arm), which must not fill
+/// the rotate log either.
+#[test]
+fn model_limits_with_no_login_add_nothing_to_the_rotate_log() {
+    const STEPS: usize = 4;
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, c) = tier1_live(&format!("{TIER1}:1"));
+    let _env = private_env(&c.home, &f.root);
+    seed_log(&f);
+    let before = log_size(&f);
+    let lines = stderr_of(|| {
+        for _ in 0..STEPS {
+            note_model_no_login(LimitModel::Fable);
+        }
+    });
+    assert_eq!(log_size(&f), before, "the rotate log is unchanged");
+    assert_eq!(lines.len(), STEPS, "{lines:?}");
+    let l = f.rs.load_ledger().unwrap().unwrap();
+    assert!(l.overflow_blocked.is_empty(), "{:?}", l.overflow_blocked);
+    assert!(l.model_limits.is_empty(), "{:?}", l.model_limits);
 }
 
 /// Clears [`BEFORE_STORE`] when dropped, so a failing test leaves no hook

@@ -921,7 +921,7 @@ fn attempts(
                         sb::note_unattributed_model(root, began, at, model);
                     }
                     (Some(Err(began)), None) => sb::note_unattributed(root, began, at, kind),
-                    (None, Some(model)) => sb::note_model_no_login(root, at, model),
+                    (None, Some(model)) => sb::note_model_no_login(model),
                     // Issue #3755: no login could be told; say so.
                     (None, None) => sb::note_no_login(kind),
                 }

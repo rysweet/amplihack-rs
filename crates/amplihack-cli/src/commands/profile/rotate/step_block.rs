@@ -55,7 +55,8 @@
 //! and in the rotate log. Some give a line on stderr only: no ledger under
 //! the root (step 0), a ledger gone before the load (step 4), a block that
 //! already stands (step 5), and, issue #3763, a limit with no login to name
-//! or no kind to read (`step_no_login.rs`).
+//! or no kind to read (`step_no_login.rs`), and a limit on one model with no
+//! login to name (`step_model.rs`).
 //!
 //! The order is fixed, and each step exists for a reason:
 //!
@@ -138,8 +139,13 @@ pub use model::{note_model_limit, note_model_no_login, note_unattributed_model};
 #[path = "step_no_login.rs"]
 mod no_login;
 #[cfg(test)]
-pub(super) use no_login::{BEFORE_STORE, SAID};
+pub(super) use no_login::SAID;
+#[cfg(test)]
+#[path = "step_test_hook.rs"]
+mod test_hook;
 pub use no_login::{note_no_kind, note_no_login};
+#[cfg(test)]
+pub(super) use test_hook::BEFORE_STORE;
 
 /// Issue #3537: credit logins, on which a step writes no block.
 #[path = "step_credit.rs"]
@@ -211,7 +217,7 @@ pub fn note_limit_block(
         }
     };
     #[cfg(test)]
-    no_login::before_store(&rs);
+    test_hook::before_store(&rs);
     match store(&rs, login, at, until, kind, credit) {
         Ok(Some(until)) => report(&rs, at, &msg::alert_step_limit_block(login, kind, until)),
         Ok(None) => {

@@ -12,24 +12,6 @@
 use crate::commands::profile::name::ProfileName;
 use crate::commands::recipe::run::limit_patterns::LimitKind;
 
-#[cfg(test)]
-thread_local! {
-    /// Issue #3763: run by `note_limit_block` after its step 0 and before
-    /// it takes the lock, so a test can change the rotate state in
-    /// between. Unset outside the test that sets it.
-    pub(in crate::commands::profile::rotate) static BEFORE_STORE:
-        std::cell::Cell<Option<fn(&super::super::ledger::RotateState)>> =
-        const { std::cell::Cell::new(None) };
-}
-
-/// Runs [`BEFORE_STORE`] when a test set it.
-#[cfg(test)]
-pub(super) fn before_store(rs: &super::super::ledger::RotateState) {
-    if let Some(f) = BEFORE_STORE.with(std::cell::Cell::get) {
-        f(rs);
-    }
-}
-
 /// No login could be told for the attempt. Issue #3763: where the ledger's
 /// root differs from the step's own, only the ledger's root is read, because
 /// the record under the step's own root may name a stale login.
