@@ -8,6 +8,7 @@ use super::gate_record;
 use super::ledger::RotateState;
 use super::log::Sink;
 use super::observe::{Probes, Snap};
+use super::self_record;
 use super::settings::session_line_from_env;
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::capacity_summary::Line;
@@ -146,51 +147,58 @@ fn load_with(
 /// Issue #3765: the session line `rotate status` counts a login as usable
 /// under, the one the rotator's targets need (`session_room::has_room`, rule
 /// 1): below `--session-at` and at or below `--session-at` minus `--margin`.
-/// A running rotator (`state`) whose gate record names its pid gives its own
-/// `--session-at`, and its `--margin` when the record has one. Otherwise the
-/// `AMPLIHACK_ROTATE_SESSION_AT` and `AMPLIHACK_ROTATE_MARGIN` variables, or
-/// their defaults; an invalid one gives its default and a warning, as does a
-/// running rotator's gate record that is refused. The
-/// `profile usage` variable plays no part here.
+/// A running rotator (`state`) gives its own `--session-at` from its gate
+/// record (`gate.json`) and its `--margin` from its own record
+/// (`rotator.json`), each when the record names its pid. The margin is kept
+/// in `rotator.json`, which ignores unknown fields, so an older auto-switch
+/// still reads `gate.json`. Otherwise the `AMPLIHACK_ROTATE_SESSION_AT` and
+/// `AMPLIHACK_ROTATE_MARGIN` variables, or their defaults; an invalid one
+/// gives its default and a warning, as does a running rotator's record that
+/// is refused or holds a margin above 100. The `profile usage` variable plays
+/// no part here.
 fn session_line(
     root: &Path,
     state: DaemonState,
     env: &dyn Fn(&str) -> Option<OsString>,
 ) -> (Line, Vec<String>) {
     let ((at, at_warning), (margin, margin_warning)) = session_line_from_env(env);
-    let mut warnings = Vec::new();
-    let recorded = match state {
-        DaemonState::Running(pid) => match gate_record::load(&RotateState::new(root)) {
-            Ok(r) => r.filter(|r| r.pid == pid),
-            // A refused record leaves the line to the variables, so the
-            // count may differ from the running rotator's: say so.
-            Err(e) => {
-                warnings.push(format!("{e}; counting under the rotator variables"));
-                None
-            }
-        },
-        _ => None,
+    let DaemonState::Running(pid) = state else {
+        let warnings = at_warning.into_iter().chain(margin_warning).collect();
+        return (Line { at, margin }, warnings);
     };
-    match recorded {
-        Some(r) => {
-            // Only the variable the record left to it can warn.
-            let margin_warning = if r.margin.is_some() {
-                None
-            } else {
-                margin_warning
-            };
-            let line = Line {
-                at: r.session_at,
-                margin: r.margin.unwrap_or(margin),
-            };
-            (line, margin_warning.into_iter().collect())
+    let rs = RotateState::new(root);
+    let mut warnings = Vec::new();
+    // A refused record leaves its value to the variable, so the count may
+    // differ from the running rotator's: say so.
+    let (at, at_warning) = match gate_record::load(&rs) {
+        Ok(Some(r)) if r.pid == pid => (r.session_at, None),
+        Ok(_) => (at, at_warning),
+        Err(e) => {
+            warnings.push(format!("{e}; counting under the rotator variables"));
+            (at, at_warning)
         }
-        None => {
-            warnings.extend(at_warning);
-            warnings.extend(margin_warning);
-            (Line { at, margin }, warnings)
+    };
+    let (margin, margin_warning) = match self_record::load(&rs) {
+        Ok(Some(r)) if r.pid == pid => match r.margin {
+            Some(m) if m <= 100 => (m, None),
+            Some(_) => {
+                warnings.push(
+                    "rotator record: margin out of range; counting under the rotator variables"
+                        .to_string(),
+                );
+                (margin, margin_warning)
+            }
+            None => (margin, margin_warning),
+        },
+        Ok(_) => (margin, margin_warning),
+        Err(e) => {
+            warnings.push(format!("{e}; counting under the rotator variables"));
+            (margin, margin_warning)
         }
-    }
+    };
+    warnings.extend(at_warning);
+    warnings.extend(margin_warning);
+    (Line { at, margin }, warnings)
 }
 
 /// The `capacity:` line of `rotate status` alone, without its warnings.

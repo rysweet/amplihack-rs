@@ -87,8 +87,8 @@ pub(super) fn fits(s: &Settings, c: &Measured) -> bool {
 
 /// Whether the live login `c` is eligible and below `--session-at`, with no
 /// per-model week at or above `--week-at`: the test that keeps a live plan
-/// login off overflow ([`rooms`]). Issue #3558 also uses it for the stale
-/// readings of `capacity::passed`. A plan target needs more: [`plan_room`].
+/// login off overflow ([`rooms`]). A plan target needs more: [`plan_room`],
+/// which `capacity::passed` also uses for the stale readings of #3558.
 pub(super) fn below_thresholds(s: &Settings, c: &Measured) -> bool {
     !c.windows.model_week_reached(s.week_at) && target::room_below_at(c, s)
 }

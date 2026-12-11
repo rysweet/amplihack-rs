@@ -117,9 +117,18 @@ pub(in crate::commands::profile::rotate) fn has_room(
     let Some(session) = session else {
         return true;
     };
+    session_fits(s, session) && session < live
+}
+
+/// Rule 1 on a session figure alone: whether a plan login using `session`%
+/// of its session has the room a swap target needs, below `--session-at`
+/// and at or below `--session-at` minus `--margin`. Issue #3765: the gate's
+/// time a login regains room (`capacity::regains`) is measured by the same
+/// rule, so a login in the margin band regains it at its session reset.
+pub(in crate::commands::profile::rotate) fn session_fits(s: &Settings, session: f64) -> bool {
     let at = f64::from(s.session_at);
     let bound = f64::from(s.session_at.saturating_sub(s.margin));
-    session < at && session <= bound && session < live
+    session < at && session <= bound
 }
 
 /// The plan targets a move off `live` may take: those that [`has_room`].

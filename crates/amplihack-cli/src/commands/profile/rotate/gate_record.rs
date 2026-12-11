@@ -41,15 +41,6 @@ pub struct GateRecord {
     pub overflow_unknown_reset: bool,
     pub session_at: u8,
     pub week_at: u8,
-    /// Issue #3765: the rotator's `--margin`, so `rotate status` counts a
-    /// login as usable by the session room a swap target needs. A record
-    /// from an older rotator has none. An older reader refuses a record
-    /// that has it (`deny_unknown_fields`), and its auto-switch then has no
-    /// gate and spends nothing. Restarting the rotator does not clear this,
-    /// since a new rotator writes the field again; the reader must run a
-    /// binary that knows it.
-    #[serde(default)]
-    pub margin: Option<u8>,
 }
 
 impl GateRecord {
@@ -62,7 +53,6 @@ impl GateRecord {
             overflow_unknown_reset: g.unknown_reset,
             session_at: g.session_at,
             week_at: g.week_at,
-            margin: Some(s.margin),
         }
     }
 
@@ -94,7 +84,7 @@ pub fn load(rs: &RotateState) -> Result<Option<GateRecord>, ProfileError> {
     if r.version != VERSION {
         return Err(bad("unknown version"));
     }
-    if !gate_in_range(&r.gate()) || r.margin.is_some_and(|m| m > 100) {
+    if !gate_in_range(&r.gate()) {
         return Err(bad("value out of range"));
     }
     Ok(Some(r))

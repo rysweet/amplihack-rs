@@ -8,6 +8,15 @@
 //! ([`passed`]) is unknown to the decision, and its reset is left out of the
 //! earliest plan reset. The cycle reads it again before it settles its
 //! decision (`fresh_reread::passed`). [`Gate::far`] itself is unchanged.
+//!
+//! Issue #3765: a plan login is room only with the session room a swap
+//! target needs (`session_room::session_fits`: below `--session-at` and at
+//! or below `--session-at` minus `--margin`). The time it regains room is
+//! measured by the same rule, so with `--session-at 95 --margin 3` a login
+//! at 94% regains room at its session reset, as one at 96% does: it holds
+//! overflow when that reset is within `--overflow-wait`, and a passed
+//! session reset makes it unknown and read again.
+use super::super::decide::session_room;
 use super::super::decide::{Measured, Reading, Windows};
 use super::super::settings::Settings;
 use super::{Hold, near};
@@ -17,6 +26,9 @@ use crate::commands::profile::overflow::Gate;
 /// When a plan login without capacity has it again: the reset of the window
 /// at its threshold, or the last reset when several windows are at their
 /// thresholds. A blocking window with no known reset leaves the time unknown.
+/// The session is at its threshold when it has no session room by rule 1 of
+/// #1906 ([`session_room::session_fits`]), so `--margin` counts here as it
+/// does for a target now (issue #3765); the weeks use `--week-at`.
 pub fn regains(s: &Settings, r: &Reading, w: &Windows) -> Option<i64> {
     let (session_used, mut week_used) = match r {
         Reading::Failed => return None,
@@ -29,7 +41,7 @@ pub fn regains(s: &Settings, r: &Reading, w: &Windows) -> Option<i64> {
         week_used = w.week.map(|all| all.used);
     }
     let g = gate(s);
-    let session_hit = session_used.is_some_and(|u| g.at_threshold(u, 0.0).0);
+    let session_hit = session_used.is_some_and(|u| !session_room::session_fits(s, u));
     let week_hit = week_used.is_some_and(|u| g.at_threshold(0.0, u).1);
     let session_reset = w.session.and_then(|x| x.resets_at);
     let week_reset = w.week.and_then(|x| x.resets_at);
@@ -54,13 +66,14 @@ pub fn reset_passed(s: &Settings, r: &Reading, w: &Windows, now: i64) -> bool {
     regains(s, r, w).is_some_and(|t| t <= now)
 }
 
-/// Issue #3558: the plan logins of `plan` with a reading, not a target below
-/// `--session-at` now, whose stored reset has passed ([`reset_passed`]), in
-/// the order given. The decision counts each as unknown.
+/// Issue #3558: the plan logins of `plan` with a reading, not room now
+/// (`near::plan_room`, which needs the session room of issue #3765), whose
+/// stored reset has passed ([`reset_passed`]), in the order given. The
+/// decision counts each as unknown.
 pub fn passed(s: &Settings, plan: &[Measured], now: i64) -> Vec<ProfileName> {
     plan.iter()
         .filter(|c| !c.unknown && c.reading != Reading::Failed)
-        .filter(|c| !near::below_thresholds(s, c))
+        .filter(|c| !near::plan_room(s, c))
         .filter(|c| reset_passed(s, &c.reading, &c.windows, now))
         .map(|c| c.name.clone())
         .collect()
@@ -96,8 +109,9 @@ pub fn gate(s: &Settings) -> Gate {
 
 /// The plan logins that keep a usable marked overflow profile unused: a
 /// usable target now (`near::plan_room`: eligible, with the session room a
-/// swap target needs; issues #3538 and #3765), one that regains capacity within `--overflow-wait`, or one whose
-/// state is unknown. A login above the week ceiling or with a recorded block
+/// swap target needs; issues #3538 and #3765), one that regains capacity
+/// within `--overflow-wait` ([`regains`], which counts the margin band as
+/// without room), or one whose state is unknown. A login above the week ceiling or with a recorded block
 /// is not room and holds nothing by itself. Issue #3765: nor is one short of
 /// `--session-at` minus `--margin`, which no swap can take. An eligible login
 /// without session room holds only the API key: it is a usable target when `key_only`, the API key

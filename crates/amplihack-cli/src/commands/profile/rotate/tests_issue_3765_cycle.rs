@@ -17,8 +17,9 @@
 //!
 //! Settings are `--session-at 95 --margin 3 --week-at 90
 //! --target-week-max 95 --overflow-wait 300`; every plan reset is four
-//! hours away. Each test asserts the decision, the outcome and the live
-//! login; none pins the wording of a message.
+//! hours away, except in (d) and (e), where `spare`'s session reset is
+//! inside the wait or has passed. Each test asserts the decision and the
+//! plan logins that held overflow; none pins the wording of a message.
 
 use super::super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use super::super::decide::{Decision, Probed, Reading, Reason};
@@ -54,6 +55,11 @@ type Decided = (Decision, Vec<(ProfileName, Hold)>);
 static DECIDED: Mutex<Option<Decided>> = Mutex::new(None);
 /// The logins the last cycle's snapshot skipped, and why.
 static SKIPS: Mutex<Vec<(ProfileName, Skip)>> = Mutex::new(Vec::new());
+/// The logins the last cycle read again, in order.
+static REREADS: Mutex<Vec<ProfileName>> = Mutex::new(Vec::new());
+/// A fresh reading the re-read returns for one login in place of its stored
+/// one.
+static FRESH: Mutex<Option<(ProfileName, Probed)>> = Mutex::new(None);
 
 /// A login with `session` percent used and the week at 10%.
 fn at(session: f64) -> Probed {
@@ -82,6 +88,12 @@ fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
 }
 
 fn reread(_: &Ctx, who: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel>) {
+    REREADS.lock().unwrap().push(who.clone());
+    if let Some((n, p)) = FRESH.lock().unwrap().clone()
+        && &n == who
+    {
+        return (p, None);
+    }
     let others = OTHERS.lock().unwrap();
     let p = others
         .iter()
@@ -145,6 +157,7 @@ fn others(spare: f64) -> Vec<(ProfileName, Probed)> {
 /// One watch cycle with `work` spent and `others` as the readings.
 fn cycle(c: &mut Ctx, others: Vec<(ProfileName, Probed)>) -> CycleOutcome {
     *DECIDED.lock().unwrap() = None;
+    REREADS.lock().unwrap().clear();
     *LIVE.lock().unwrap() = Some(at(100.0));
     *OTHERS.lock().unwrap() = others;
     c.measure = Some(measure);
@@ -155,6 +168,17 @@ fn cycle(c: &mut Ctx, others: Vec<(ProfileName, Probed)>) -> CycleOutcome {
     c.settings.target_week_max = 95;
     c.settings.overflow_wait = 300;
     run_cycle(c, Mode::Watch).unwrap()
+}
+
+/// [`others`] with `spare` at `session`% and its session resetting at
+/// `reset`.
+fn others_resetting(session: f64, reset: i64) -> Vec<(ProfileName, Probed)> {
+    let mut o = others(session);
+    let spare = &mut o[0].1;
+    if let Some(w) = spare.windows.session.as_mut() {
+        w.resets_at = Some(reset);
+    }
+    o
 }
 
 fn decided() -> Decided {
@@ -227,4 +251,56 @@ fn a_plan_login_with_session_room_is_taken_ahead_of_credits() {
     assert_ne!(reason, Reason::OverflowIn, "a plan move");
     assert_eq!(got, CycleOutcome::Swapped);
     assert_eq!(f.home_login(), spare, "spare is live");
+}
+
+/// (d) `spare` at 94%, in the margin band, with its session reset inside
+/// `--overflow-wait`: it regains session room at that reset, as a login at
+/// 96% would, so it holds overflow and the cycle does not move onto credits.
+#[test]
+fn a_margin_band_login_resetting_within_the_wait_holds_overflow() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = fleet();
+    let _env = private_env(&f, &c);
+    *FRESH.lock().unwrap() = None;
+    let work = f.home_login();
+    let got = cycle(&mut c, others_resetting(94.0, now() + 120));
+    let (d, held) = decided();
+    assert!(
+        held.contains(&(n(SPARE), Hold::ResetsInWait)),
+        "spare holds overflow until its reset: {held:?}"
+    );
+    assert_ne!(d, onto(TIER1, Reason::OverflowIn), "no move onto tier 1");
+    assert_ne!(d, onto(CREDITS, Reason::OverflowIn), "no move onto tier 2");
+    assert_ne!(got, CycleOutcome::Swapped, "the cycle stays");
+    assert_eq!(f.home_login(), work, "work is still live");
+}
+
+/// (e) `spare` at 94%, in the margin band, with a stored session reset that
+/// has passed: the reading is out of date (#3558), so the cycle reads
+/// `spare` again before it spends credits. The fresh reading shows a new
+/// session at 5%, and the cycle takes `spare`.
+#[test]
+fn a_margin_band_login_with_a_passed_reset_is_read_again() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = fleet();
+    let _env = private_env(&f, &c);
+    *FRESH.lock().unwrap() = Some((n(SPARE), at(5.0)));
+    let spare = live_login(&f, SPARE);
+    let got = cycle(&mut c, others_resetting(94.0, now() - 60));
+    *FRESH.lock().unwrap() = None;
+    assert!(
+        REREADS.lock().unwrap().contains(&n(SPARE)),
+        "spare is read again: {:?}",
+        REREADS.lock().unwrap()
+    );
+    // The stand-in usage source records the first decision only, which
+    // counts `spare` as unknown; the decision on the fresh reading is seen
+    // in the outcome and the live login.
+    let (_, held) = decided();
+    assert!(
+        held.contains(&(n(SPARE), Hold::NotMeasured)),
+        "spare is unknown until it is read: {held:?}"
+    );
+    assert_eq!(got, CycleOutcome::Swapped);
+    assert_eq!(f.home_login(), spare, "spare is live, not a credit login");
 }
