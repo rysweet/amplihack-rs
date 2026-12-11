@@ -1116,20 +1116,20 @@ fn blocked_credits_move_to_a_plan_login_with_room_not_to_the_api_key() {
 
 /// Issue #2910 made the plan login at 95% session the way off the
 /// spend-blocked credit profile, before the marked API key (ruling D2).
-/// Issue #1906 changed this expectation and kept the fixture (rule 1, the
-/// maintainer's ruling of 11 December 01:37Z): a plan login at or above
-/// `--session-at` minus `--margin` is never a way off, so the move is to the
-/// marked API key under the overflow rules.
+/// Issue #1906 moved it to the marked API key instead (rule 1). Issue #3758
+/// changed this expectation back and kept the fixture: the credit login
+/// cannot spend, so rule 1 is set aside off it. The plan login below 100% is
+/// the way off, and it holds the API key, as before #1906.
 #[test]
-fn blocked_credits_with_the_only_plan_login_past_session_at_move_to_the_api_key() {
+fn blocked_credits_with_the_only_plan_login_past_session_at_move_to_it() {
     let mut c = Case::new("credits", measured(10.0, 10.0, FAR))
         .cand("work", measured(95.0, 40.0, FAR))
         .marked_key()
         .spend_blocked("credits");
     c.overflow.push(OverflowEntry::new(n("credits"), 1));
     let got = c.run();
-    assert_eq!(got.decision, swap("api-key", Reason::OverflowIn), "{got:?}");
-    assert_eq!(got.tag, Some(Tag::In));
+    assert_eq!(got.decision, swap("work", Reason::OverflowOut), "{got:?}");
+    assert_eq!(got.tag, Some(Tag::Out));
 }
 
 #[test]

@@ -15,19 +15,22 @@
 //!   login is usable.
 //! - On a credit tier, such a login is not a way off, so the rotator does not
 //!   leave credits for a login it would leave again a cycle later. Issue
-//!   #1906, rule 1: nor is it the way off a credit login that cannot spend
-//!   or off the API key. Every way off overflow onto a plan login
-//!   ([`last_way_off`], [`way_off_blocked`], and `overflow-out`) takes only
-//!   a login with session room (`session_room::with_room`): its session
-//!   below `--session-at` and at or below `--session-at` minus `--margin`.
-//!   With `--session-at 95 --margin 3` a login at 93% or 98% is never taken;
-//!   the per-token tiers, a stay or the ALERT apply instead.
+//!   #1906, rule 1: every way off a working overflow login onto a plan
+//!   login (`overflow-out`, and `last` off the API key without a block)
+//!   takes only a login with session room (`session_room::with_room`): its
+//!   session below `--session-at` and at or below `--session-at` minus
+//!   `--margin`. With `--session-at 95 --margin 3` a login at 93% or 98% is
+//!   never taken; the per-token tiers, a stay or the ALERT apply instead.
 //!
-//! - Issue #3568: off a credit login that cannot spend, when no plan login
-//!   with session room is eligible and no credit login can take the work,
-//!   the move is to the plan login with session room that regains capacity
-//!   first ([`first_to_regain`]), such as one whose week is spent. With no
-//!   such login, or no known regain time, the ALERT stays.
+//! - Issues #3538, #3568 and #3758: off a live login that cannot serve (a
+//!   credit login that cannot spend, or the API key while blocked), when no
+//!   credit login or API key can take the work, the way off is
+//!   [`serve_way`]: a plan login with session room; else, rule 1 set aside,
+//!   the best eligible plan login below 100% of both windows
+//!   ([`last_way_off`]); else the plan login that regains capacity first
+//!   ([`first_to_regain`]), such as one whose session is full. With no known
+//!   regain time the ALERT stays. On these two ways a plan login rule 1
+//!   holds back still holds the API key, as before #1906.
 //!
 //! - Issue #3689: the models `--overflow-ignores-model-week` names. Unset,
 //!   overflow is entered and left as before, with every per-model week
@@ -47,6 +50,7 @@
 
 use super::super::decide::{Decision, Measured, Probed, Reading, Reason, session_room, target};
 use super::super::settings::Settings;
+use super::verdict::{Fallback, ServeWay, Unserving};
 use crate::commands::profile::name::ProfileName;
 
 /// Whether any plan login, the live one included, is room for the overflow
@@ -268,9 +272,8 @@ pub(super) fn onto_near(s: &Settings, d: &Decision, targets: &[Measured]) -> boo
 
 /// The way off the API key, or off a credit login that cannot spend, when no
 /// plan login is room and no credit login can take the work: the best
-/// eligible plan login of `targets`, which the caller has already held to
-/// session room (`session_room::with_room`, #1906 rule 1). `None` when none
-/// is eligible.
+/// eligible plan login of `targets` (`target::ranked`, below 100% of both
+/// windows, `--target-week-max`). `None` when none is eligible.
 pub(super) fn last_way_off(s: &Settings, targets: &[Measured]) -> Option<Decision> {
     target::ranked(s, targets, 0)
         .first()
@@ -280,13 +283,35 @@ pub(super) fn last_way_off(s: &Settings, targets: &[Measured]) -> Option<Decisio
         })
 }
 
-/// Issue #3568: the way off a credit login that cannot spend when no credit
-/// login can take the work: [`last_way_off`], else [`first_to_regain`].
-pub(super) fn way_off_blocked(s: &Settings, targets: &[Measured]) -> Option<Decision> {
-    last_way_off(s, targets).or_else(|| first_to_regain(s, targets))
+/// Issue #3758: the way off a live login that cannot serve (`live`: a
+/// credit login that cannot spend, or the blocked API key) when no plan
+/// login is room and no credit login or API key takes the work. First the
+/// best eligible login of `ways`, the plan logins with session room
+/// (`session_room::with_room`). Else rule 1 is set aside, since the live
+/// login already declines every call: the best eligible login of the
+/// unguarded `targets` ([`Fallback::BelowFull`]), else the one of them that
+/// regains first ([`first_to_regain`], [`Fallback::RegainsFirst`]). The
+/// [`ServeWay`] is set only for a fallback, for the swap line. `None` when
+/// no way is known, and the ALERT stays.
+pub(super) fn serve_way(
+    s: &Settings,
+    (ways, targets): (&[Measured], &[Measured]),
+    live: Unserving,
+) -> Option<(Decision, Option<ServeWay>)> {
+    if let Some(d) = last_way_off(s, ways) {
+        return Some((d, None));
+    }
+    let (d, fallback) = last_way_off(s, targets)
+        .map(|d| (d, Fallback::BelowFull))
+        .or_else(|| first_to_regain(s, targets).map(|d| (d, Fallback::RegainsFirst)))?;
+    let Decision::Swap { to, .. } = &d else {
+        return Some((d, None));
+    };
+    let to = to.clone();
+    Some((d, Some(ServeWay { to, live, fallback })))
 }
 
-/// Issue #3568: the way off a credit login that cannot spend when
+/// Issue #3568: the way off a login that cannot serve when
 /// [`last_way_off`] finds no eligible plan login: the plan login of `targets`
 /// that regains capacity first (`capacity::regains`). Logins with no known
 /// regain time, a blocked one included, are left out, and a tie goes to the

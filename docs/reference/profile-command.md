@@ -7317,26 +7317,34 @@ rules move it to a credit login. A plan login they hold back still counts
 as plan room, so the credit logins and the API key are held exactly as
 before.
 
-Rule 1 also holds the overflow rules' own ways onto a plan login: the move
-off an overflow profile to the best plan login (`overflow-out`), and, off
-the API key or a credit login that cannot spend, the move to an eligible
-plan login or to the one that regains capacity first (issues #3538 and
-#3568). With `--session-at 95 --margin 3`, no move off a credit login or the
-API key takes a plan login at 93% or more; the credit logins, the API key, a
-stay or the ALERT apply instead, under the
-[overflow rules](#rotate-overflow).
+Rule 1 also holds the overflow rules' own ways onto a plan login off a
+working login: the move off a credit login that can spend, or off the API
+key without a block, to the best plan login (`overflow-out`). With
+`--session-at 95 --margin 3`, no such move takes a plan login at 93% or
+more; the credit logins, the API key, a stay or the ALERT apply instead,
+under the [overflow rules](#rotate-overflow).
 
-This scope has a cost. A credit login stays in use, and is billed, while
-plan logins sit at 93% or 94% of their session; before, `overflow-out` took
-such a login at once. A credit login that cannot spend, or the API key,
-with no other way out raises the ALERT and stays, where before it moved to
-a plan login at 90% to 100% of its session. The alternative is an account
+Off a login that cannot serve, rule 1 is set aside (issue #3758). A credit
+login that cannot spend, or the API key while its
+[block](#api-key-block) stands, already declines every call, so staying
+serves nothing. After the credit logins and the API key, a plan login with
+session room is still taken first. With none, the rotator takes the best
+plan login below 100% of both windows, by the
+[target rule](#rotate-target-choice), and failing that the plan login that
+regains capacity first (issues #3538 and #3568). A plan login below 100% of
+its session serves until it fills, and the one that regains first serves
+soonest. The swap line names the live login's state and the way taken.
+With no such plan login, the ALERT stays.
+
+This scope has a cost. A working credit login stays in use, and is billed,
+while plan logins sit at 93% or 94% of their session; before #1906,
+`overflow-out` took such a login at once. The alternative is an account
 change for every running session onto a login that may decline its calls
-within a minute, as in the cases of 11 December at 00:29Z and 01:29Z.
-Holding these ways to rule 1 changed the expected results of existing tests
-for #1606 P2, #1804, #2136, #3538 and #3568. The scope follows the words of
-the maintainer's ruling on issue #1906: "every move onto a plan login, for
-any reason".
+within a minute, as in the cases of 11 December at 00:29Z and 01:29Z. Off a
+login that cannot serve that risk does not apply, because the live login
+already declines every call. The scope follows the maintainer's ruling on
+issue #1906 and, for the ways off a login that cannot serve, the ruling on
+issue #3758.
 
 When the rule leaves no target, the rotator stays on the live login and
 writes one line for the stay:
@@ -9333,11 +9341,21 @@ is:
      less than the API key;
    - the live profile is blocked by a spend limit or an
      [API-key block](#api-key-block): the next usable one after it;
-3. off the API key, or off a blocked credit profile when no other credit
-   profile can be used, the first-ranked eligible plan login with
-   [session room](#session-room), `reason=overflow-out`: it costs nothing.
-   A plan login at or above `--session-at` minus `--margin` is never taken
-   (issue #1906);
+3. off the API key without a block, the first-ranked eligible plan login
+   with [session room](#session-room), `reason=overflow-out`: it costs
+   nothing. A plan login at or above `--session-at` minus `--margin` is
+   never taken (issue #1906). Off a login that cannot serve (a blocked
+   credit profile when no other credit profile can be used, or the API key
+   while its [block](#api-key-block) stands), the order is, with
+   `reason=overflow-out` (issue #3758):
+   1. the first-ranked eligible plan login with session room;
+   2. else the first-ranked eligible plan login below 100% of both windows,
+      without session room;
+   3. else the plan login that regains capacity first.
+
+   The swap line then names the live login's state and the way taken. On
+   this way a plan login without session room still keeps the API key
+   unused, as before #1906;
 4. otherwise a stay, or the ALERTs described under
    [Overflow decision](#overflow-decision) and
    [Moving off the API key](#moving-off-the-api-key).
@@ -9389,8 +9407,9 @@ Credits cost money and plan capacity does not, so the rotator:
   rotator reads it again in the same cycle and decides on the fresh reading;
   see [A stored reset that has passed](#a-stored-reset-that-has-passed);
 - moves back to a plan profile in the first cycle in which a plan login is
-  room. A login at or above `--session-at` is a way back only off the API
-  key, or off a credit profile that cannot spend.
+  room. A login without [session room](#session-room) is a way back only off
+  a login that cannot serve: a credit profile that cannot spend, or the API
+  key while blocked (issue #3758).
 
 By default every per-model week counts: a login with a per-model week at or
 above `--week-at` is not room, so it neither keeps the host off overflow nor
@@ -9509,8 +9528,10 @@ profile:
   live login still has room, the swap onto the plan login stands.
 - On a credit profile, such a login is not a way back, so the rotator does
   not leave credits for a login it would leave again a cycle later. Nor is it
-  the way off a credit profile that cannot spend, or off the API key: every
-  move onto a plan login needs [session room](#session-room) (issue #1906).
+  the way off the API key without a block: that move needs
+  [session room](#session-room) (issue #1906). Off a credit profile that
+  cannot spend, or the API key while blocked, it is a way off when no plan
+  login has session room (issue #3758).
 - It still keeps the API key unused, as any plan login with room does.
 - A plan login whose probe failed is
   [counted full](#a-rejected-plan-login-counted-full) when its newest stored
@@ -9741,7 +9762,7 @@ While the live login is an overflow profile, these rules apply in order:
 | Condition | Outcome |
 |-----------|---------|
 | A plan candidate is eligible under the [target rule](#rotate-target-choice) and has [session room](#session-room): its session at or below `--session-at` minus `--margin` | Swap to the plan login the [ranking](#rotate-target-choice) puts first, `reason=overflow-out`: the most room, then the lowest week use, then the name. The live login counts as having no room, so every such login qualifies. `--hold` and `--upgrade-margin` do not apply, and `--margin` applies only through session room (issue #1906). A login above `--target-week-max`, with a recorded block, or above `--session-at` minus `--margin` is not chosen here. |
-| The live profile has an active block, or the live API-key profile reads `spend_limit` | [Block](#overflow-spend-limit-block) the live API-key profile on that reading, then swap to the next eligible credit candidate if the wait rule above still applies, else to the first-ranked eligible plan login with session room, else to the API key under the wait rule when no plan login is eligible, else to the plan login with session room that regains capacity first (the earliest known reset of the window that keeps it full; a tie goes to the first candidate), else ALERT `no-capacity`. A plan login with no known reset, with a recorded block, or at or above `--session-at` minus `--margin` (issue #1906) is not chosen by that last step. The API-key profile keeps its own rules. |
+| The live profile has an active block, or the live API-key profile reads `spend_limit` | [Block](#overflow-spend-limit-block) the live API-key profile on that reading, then swap to the next eligible credit candidate if the wait rule above still applies, else to the first-ranked eligible plan login with session room, else to the API key under the wait rule when no plan login is eligible, else (issue #3758) to the first-ranked eligible plan login below 100% of both windows without session room, else to the plan login that regains capacity first (the earliest known reset of the window that keeps it full; a tie goes to the first candidate), else ALERT `no-capacity`. A plan login with no known reset or with a recorded block is not chosen by that last step. The swap line names the fallback taken. The API-key profile keeps its own rules. |
 | Live probe failed | [Failed-probe rules](#rotate-failed-live-probes), with plan candidates as the only targets; otherwise stay on credits. |
 | The live credit login's session is at or above `--session-at`, its all-models week at or above `--week-at`, a per-model week at or above `--week-at` for a model `--overflow-ignores-model-week` does not name, or its [projected session](#projected-swap) reaches `--session-at` | Swap to the next credit login by tier whose session is below `--session-at` and whose per-model weeks pass the rule above, `reason=overflow-in`. Failing that, stay on credits: a plan login at or above `--session-at` is never taken off a live credit login that can still run. A week at a threshold, all-models or per-model, never makes a credit login one that cannot run; only a declined call does, through the block row above. A plan login below `--session-at` is taken before either, by the first row. |
 | Otherwise | Stay on credits. |

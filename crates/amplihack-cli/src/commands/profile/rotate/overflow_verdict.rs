@@ -121,4 +121,43 @@ pub struct Verdict {
     /// targets (`overflow_near::guard`): at or above `--session-at` with
     /// more session use than a live plan login that can still run.
     pub session_line: Vec<ProfileName>,
+    /// Issue #3758: set when the move off a live login that cannot serve
+    /// took a plan login without session room by the margin; `None`
+    /// otherwise, a move onto a login with session room included.
+    pub serve_way: Option<ServeWay>,
+}
+
+impl Verdict {
+    /// This verdict with [`Self::serve_way`] set to `way` (issue #3758).
+    pub(super) fn serving(self, serve_way: Option<ServeWay>) -> Self {
+        Self { serve_way, ..self }
+    }
+}
+
+/// Issue #3758: a live overflow login that cannot serve.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unserving {
+    /// A credit login that cannot spend: it has a block.
+    CreditCannotSpend,
+    /// The API key while its block stands.
+    KeyBlocked,
+}
+
+/// Issue #3758: which way a move off a login that cannot serve took when no
+/// plan login had session room by the margin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fallback {
+    /// The best eligible plan login, below 100% of both windows.
+    BelowFull,
+    /// No plan login was eligible: the one that regains capacity first.
+    RegainsFirst,
+}
+
+/// Issue #3758: why a move off a login that cannot serve took the plan
+/// login `to` without session room by the margin, for the swap line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServeWay {
+    pub to: ProfileName,
+    pub live: Unserving,
+    pub fallback: Fallback,
 }

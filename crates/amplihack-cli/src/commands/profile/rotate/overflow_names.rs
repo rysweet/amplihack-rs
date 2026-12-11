@@ -3,6 +3,7 @@
 //! entry a spent model week alone would have made. Split from
 //! `overflow_msg` for its line budget.
 
+use super::super::overflow::{Fallback, ServeWay, Unserving};
 use crate::commands::profile::name::ProfileName;
 use std::fmt;
 
@@ -95,4 +96,23 @@ pub fn stay_on_credit(
     let (plan, reset) = (super::no_plan_room(near), super::reset(at));
     let unread = unread_names(unknown);
     format!("overflow: staying on {live}; {why}; {plan}, next plan reset {reset}{unread}")
+}
+
+/// Issue #3758: the swap line's suffix when `way` names `to`, a plan login
+/// taken without session room by the margin off a live login that cannot
+/// serve; it names the live login's state and the fallback taken. Empty
+/// otherwise.
+pub fn serve_way(way: Option<&ServeWay>, to: &ProfileName) -> String {
+    let Some(way) = way.filter(|w| &w.to == to) else {
+        return String::new();
+    };
+    let live = match way.live {
+        Unserving::CreditCannotSpend => "the live credit login cannot spend",
+        Unserving::KeyBlocked => "the live API key is blocked",
+    };
+    let fallback = match way.fallback {
+        Fallback::BelowFull => "the best plan login below 100% of both windows",
+        Fallback::RegainsFirst => "no plan login is below 100%, so the one that regains first",
+    };
+    format!("; taken without session room by the margin: {live}; {fallback}")
 }

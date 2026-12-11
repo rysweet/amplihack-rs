@@ -6,13 +6,14 @@
 //! Rule 1, absolute room. Every move onto a plan login, whatever its reason
 //! (`threshold`, `projected`, `plan-room`, `upgrade`, `failed-probe` off a
 //! live plan or credit login, the model-week way of #3689, `sign-in-end` of
-//! #3750, and `overflow-out`), takes a target only when its session is
-//! below `--session-at` and at or below `--session-at` minus `--margin`
-//! ([`has_room`]). With `--session-at 95 --margin 3` a target at exactly
-//! 92% is taken and one at 93% or more is never taken. A failed live
+//! #3750, and `overflow-out` off a working login), takes a target only when
+//! its session is below `--session-at` and at or below `--session-at` minus
+//! `--margin` ([`has_room`]). With `--session-at 95 --margin 3` a target at
+//! exactly 92% is taken and one at 93% or more is never taken. A failed live
 //! probe says nothing of the live login's session, and nothing in favour of a
 //! target at 98% either, so it is held to this rule too; `damp` then applies
-//! as before.
+//! as before. Issue #3758 sets the rule aside off a login that cannot serve
+//! (below).
 //!
 //! Rule 2, less session than the live login. While the live plan login can
 //! still run, a `threshold` or `projected` swap that the live login's session
@@ -32,16 +33,30 @@
 //! `overflow::decide_restricted` gives the decision rule ([`decide`]) and
 //! the model-week way (`overflow_near::model_way`), after the plan-room
 //! guard of #3736, so every decision and re-decision of a cycle uses it, a
-//! failed probe on a live credit login included. Rule 1 alone
-//! ([`with_room`]) also holds the overflow rules' own ways onto a plan
-//! login: `overflow-out`, and the ways off the API key or a credit login
-//! that cannot spend of #3538 and #3568, so no move off overflow takes a
-//! plan login at 93% or more under `--session-at 95 --margin 3`. The guard
-//! leaves the overflow tiers alone (#3731, #3737): a plan login it holds
-//! back still counts as plan room (`overflow_near::rooms`), so the credit
-//! and API-key tiers are held exactly as before. When it leaves no target for a swap that was due, the cycle
-//! stays ([`stay`]) and writes the stay line once per stay, or the overflow
-//! rules move it.
+//! failed probe on a live credit login included.
+//!
+//! Rule 1 alone ([`with_room`]) also holds the overflow rules' own ways onto
+//! a plan login. The two cases differ.
+//!
+//! - Off a working login, the rule holds: `overflow-out` off a credit login
+//!   that can spend, or off the API key without a block, takes only a plan
+//!   login with session room. Under `--session-at 95 --margin 3` the rotator
+//!   stays on such a login until a plan login is at 92% or less. The cost is
+//!   a few points of session billed to credit.
+//! - Off a login that cannot serve (issue #3758), the rule is set aside: a
+//!   credit login that cannot spend, or the API key while its block stands,
+//!   already declines every call, so staying serves nothing. After the
+//!   credit and API-key tiers, the order is a plan login with session room;
+//!   else the best plan login below 100% of both windows, by the one
+//!   ranking; else the plan login that regains first; else the ALERT
+//!   (`overflow_near::serve_way`). The swap line names the live login's
+//!   state and the fallback taken.
+//!
+//! The guard leaves the overflow tiers alone (#3731, #3737): a plan login it
+//! holds back still counts as plan room (`overflow_near::rooms`), so the
+//! credit and API-key tiers are held exactly as before. When it leaves no
+//! target for a swap that was due, the cycle stays ([`stay`]) and writes the
+//! stay line once per stay, or the overflow rules move it.
 //!
 //! The rule reads the readings and the settings only; no clock and no I/O.
 
@@ -127,13 +142,14 @@ pub(in crate::commands::profile::rotate) fn targets(
 }
 
 /// Rule 1 alone: the plan targets with session room whatever the live
-/// login, for the overflow rules' own ways onto a plan login
-/// (`overflow-out`, and the ways off the API key or a credit login that
-/// cannot spend of #3538 and #3568), and for the `sign-in-end` swap of
-/// #3750 (`sign_in_end::live_due`), which the live login's session does not
-/// make due. With `--session-at 95 --margin 3` a
-/// login at 93% or 94% is not a way off overflow, nor one at 98% the way off
-/// a blocked credit login.
+/// login, for the overflow rules' own ways onto a plan login (`overflow-out`,
+/// and the first way off the API key or a credit login that cannot spend),
+/// and for the `sign-in-end` swap of #3750 (`sign_in_end::live_due`), which
+/// the live login's session does not make due. With `--session-at 95
+/// --margin 3` a login at 93% or 94% is not a way off a working overflow
+/// login. Issue #3758: off a login that cannot serve, a login without
+/// session room is the fallback when this list is empty
+/// (`overflow_near::serve_way`).
 pub(in crate::commands::profile::rotate) fn with_room(
     s: &Settings,
     targets: &[Measured],

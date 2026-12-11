@@ -75,6 +75,9 @@ mod tests_issue_3568_cycle;
 #[path = "tests_issue_3627_cycle.rs"]
 #[cfg(target_os = "linux")]
 mod tests_issue_3627_cycle;
+#[path = "tests_issue_3758_cycle.rs"]
+#[cfg(target_os = "linux")]
+mod tests_issue_3758_cycle;
 #[path = "tests_ledger.rs"]
 mod tests_ledger;
 #[path = "tests_live_readers.rs"]
