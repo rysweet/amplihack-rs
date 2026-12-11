@@ -13,10 +13,9 @@
 //! never looks for `claude` and never starts the rotator; see "Rotate
 //! switch" in docs/reference/profile-command.md.
 
-use super::alert::clear_alert;
 use super::cycle::{Ctx, prototype_guard};
 use super::identify::{LiveId, Skip};
-use super::ledger::{LastCycle, RotateState, SWITCHED, active_blocks};
+use super::ledger::{RotateState, active_blocks};
 use super::log::msg;
 use super::observe::{Snap, live_alert_for};
 use super::pin;
@@ -24,6 +23,7 @@ use super::platform_block;
 use super::prelude::{Prelude, locked_prelude};
 use super::settings;
 use super::swap::{self, LOGIN_NOT_MOVABLE, NO_STORED_LOGIN_HINT, Source};
+use super::switch_credit::record_switch;
 use super::switch_credit::{auto_switch_held, credit_session};
 use super::{Released, TuneFlags};
 use crate::commands::profile::ProfileError;
@@ -210,7 +210,7 @@ pub(super) fn switch_in(
     if let Err(err) = pointer::write(store.root(), name) {
         return after("default pointer", err);
     }
-    if let Err(err) = record_switch(&ctx.rs) {
+    if let Err(err) = record_switch(&ctx.rs, pinned) {
         return after("rotate ledger", err);
     }
     drop(lock);
@@ -355,25 +355,6 @@ fn platform_blocked(
         }),
         None => Ok(()),
     }
-}
-
-/// Records the switch as the ledger's last cycle: outcome
-/// [`SWITCHED`], measured now, and no alert. The person chose this login, so
-/// the limit-resume hook treats it as capacity measured at the switch: a
-/// session stopped on a limit before now is woken, one stopped later is not.
-/// Held cycles leave this record in place (`cycle.rs`).
-fn record_switch(rs: &RotateState) -> Result<(), ProfileError> {
-    let mut l = rs.load_ledger()?.unwrap_or_default();
-    let t = now();
-    clear_alert(&mut l);
-    l.last_cycle = Some(LastCycle {
-        at: t,
-        measured_at: Some(t),
-        outcome: SWITCHED.into(),
-        overflow: None,
-        live_room: None,
-    });
-    rs.save_ledger(&l)
 }
 
 /// `profile switch --none`: under the rotate lock that `switch_live` holds

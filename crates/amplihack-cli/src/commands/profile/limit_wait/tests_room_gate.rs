@@ -291,7 +291,7 @@ fn the_gate_answers_each_outcome_and_each_bit_as_says_room_does() {
     let e = env();
     let home = e.home_watch();
     let plan = plan_in(300, Bound::ResetMargin);
-    let rows: [(&str, Option<bool>, bool); 15] = [
+    let rows: [(&str, Option<bool>, bool); 17] = [
         ("swapped", None, false),
         ("swapped", Some(true), true),
         ("swapped", Some(false), false),
@@ -301,6 +301,9 @@ fn the_gate_answers_each_outcome_and_each_bit_as_says_room_does() {
         ("switched", None, true),
         ("switched", Some(true), true),
         ("switched", Some(false), false),
+        // Issue #3769: a pointer-only switch left `~/.claude` as it was.
+        ("pointed", Some(false), false),
+        ("pointed", None, false),
         ("stayed-unread", Some(true), false),
         ("alerted", Some(true), false),
         ("held", Some(true), false),

@@ -5,15 +5,16 @@
 //! lifted: auto-switch's hold on the login still refuses, and an earlier
 //! rotation pin, which this switch neither writes nor clears, is printed.
 
+use super::alert::clear_alert;
 use super::candidates::auto_switch_skip;
 use super::identify::Skip;
-use super::ledger::RotateState;
+use super::ledger::{LastCycle, RotateState, SWITCHED};
 use super::log::msg;
 use super::observe::Snap;
 use super::pin;
 use super::switch::skip_refusal;
 use crate::commands::profile::ProfileError;
-use crate::commands::profile::auto_switch::kit::State;
+use crate::commands::profile::auto_switch::kit::{State, now};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::PLATFORM_TIER;
 use crate::commands::profile::store::ProfileStore;
@@ -57,3 +58,47 @@ pub(super) fn print_pointed(store: &ProfileStore, name: &ProfileName) {
         println!("{line}");
     }
 }
+
+/// The `last_cycle.outcome` written by a pointer-only `profile switch`
+/// (issue #3769): only the default pointer changed, so `~/.claude` keeps the
+/// login it had, possibly the one that hit its limit. The record claims no
+/// capacity and no room: `rotator_status` reads an outcome it does not know
+/// as neither, so no usage-limit wait and no limit-resume hook wakes on it.
+pub const POINTED: &str = "pointed";
+
+/// Records the switch as the ledger's last cycle.
+///
+/// A switch that moved a login, or found it live already (`pinned`), records
+/// outcome [`SWITCHED`], measured now, and clears the alert. The person chose
+/// the login now in `~/.claude`, so the limit-resume hook treats it as
+/// capacity measured at the switch: a session stopped on a limit before now
+/// is woken, one stopped later is not. Held cycles leave this record in place
+/// (`cycle.rs`).
+///
+/// A pointer-only switch (issue #3769) records [`POINTED`] with no
+/// `measured_at` and leaves the alert. `~/.claude` keeps the login it had,
+/// which is usually the one that ran out, so nothing about it was chosen or
+/// measured, and a `switched` record would wake every run waiting on it into
+/// the same limit (#2857).
+pub(super) fn record_switch(rs: &RotateState, pinned: bool) -> Result<(), ProfileError> {
+    let mut l = rs.load_ledger()?.unwrap_or_default();
+    let t = now();
+    let (outcome, measured_at) = if pinned {
+        clear_alert(&mut l);
+        (SWITCHED, Some(t))
+    } else {
+        (POINTED, None)
+    };
+    l.last_cycle = Some(LastCycle {
+        at: t,
+        measured_at,
+        outcome: outcome.into(),
+        overflow: None,
+        live_room: if pinned { None } else { Some(false) },
+    });
+    rs.save_ledger(&l)
+}
+
+#[cfg(test)]
+#[path = "tests_switch_pointed.rs"]
+mod tests;

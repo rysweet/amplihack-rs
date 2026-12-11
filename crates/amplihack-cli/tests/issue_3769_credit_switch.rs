@@ -1,6 +1,6 @@
 //! Issue #3769: `amplihack profile switch NAME` for a credit login (marked
 //! `overflow=`) with a running session moves no login and sets no pin. It
-//! writes only the default pointer and the switch record, prints one line
+//! writes only the default pointer and a `pointed` switch record, prints one line
 //! and exits 0. A plan login with a running session is still refused, a
 //! credit login with no session still moves, and the rotator still does not
 //! move onto a credit login with a running session.
@@ -88,7 +88,12 @@ fn a_credit_login_with_a_session_gets_the_pointer_and_nothing_moves() {
     assert!(!pin(&f).exists(), "no rotation pin");
     assert_eq!(f.logins(), before, "no login moved");
     let ledger = f.ledger().expect("the switch record");
-    assert_eq!(ledger["last_cycle"]["outcome"], "switched");
+    // `~/.claude` kept its login, so the record claims neither capacity nor
+    // room on it: no `switched`, no `measured_at`, room read as false.
+    let last = &ledger["last_cycle"];
+    assert_eq!(last["outcome"], "pointed", "{ledger}");
+    assert!(last.get("measured_at").is_none(), "{ledger}");
+    assert_eq!(last["live_room"], false, "{ledger}");
     assert_log_clean(&f);
     assert_no_secrets(&out);
 
