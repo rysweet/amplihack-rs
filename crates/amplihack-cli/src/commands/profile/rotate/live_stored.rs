@@ -15,7 +15,7 @@ use super::super::super::decide::last_good::last_good;
 use super::super::super::decide::{Probed, Reading};
 use super::super::super::observe::Measurement;
 use super::read_at;
-use super::series::{Point, stale_at};
+use super::series::{Point, SESSION_WINDOW_SECS, stale_at};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_passive;
 
@@ -60,9 +60,12 @@ pub(super) fn newer_direct(
 /// the restart, so its newest point for the login stands in. It is dated by
 /// its own observation time when it has one, never later than the batch
 /// time, so it is never taken as newer than it is. The history keeps no
-/// session reset time, so the point carries none and the five-hour bound
-/// alone closes its window. A point whose week has reset, or a newest entry
-/// that is unusable, is not offered (`last_good`, L3, L4).
+/// session reset time, so the point takes one from the login's stored
+/// reading in `usage.json` when that shows it ([`known_reset`]); a point
+/// whose session has reset by `t` is then no floor. Without one, the
+/// five-hour bound alone closes its window. A point whose week has reset,
+/// or a newest entry that is unusable, is not offered (`last_good`, L3,
+/// L4).
 ///
 /// Only while the series holds nothing for `name`, neither a point nor an
 /// accepted reading. Once it does, it knows more than the history: a point
@@ -86,7 +89,30 @@ pub(in crate::commands::profile::rotate) fn restored(
     let point = Point {
         at,
         session,
-        resets: None,
+        resets: known_reset(ctx, name, at, t),
     };
     (at <= t && point.open_at(t) && week.is_finite()).then_some((point, week))
+}
+
+/// The latest time the session window that a reading taken at `at` was in
+/// can reset, from the stored reading of `name` in `usage.json`, observed
+/// by `t`: its session window resets at `r`, and was open from
+/// `r - SESSION_WINDOW_SECS`.
+///
+/// - `at` inside that window: the window resets at `r`.
+/// - `at` before it: the reading's window ended by the time the stored
+///   window opened, so at `r - SESSION_WINDOW_SECS` at the latest.
+/// - `at` at or after `r`: the stored reading is of an earlier window and
+///   says nothing of this one, so `None`.
+///
+/// A stored reading that can matter was observed in a window that resets
+/// after `at`, so less than two windows before `t` (`at` is at most one
+/// window before `t` for an open point); older ones are not read. `None`
+/// with no stored reading, no session window, or no reset time.
+fn known_reset(ctx: &Ctx, name: &ProfileName, at: i64, t: i64) -> Option<i64> {
+    let max_age = u64::try_from(2 * SESSION_WINDOW_SECS).ok()?;
+    let report = usage_passive::fresh(ctx.store.root(), name, max_age, t)?;
+    let r = report.session.as_ref()?.resets_at?;
+    let opened = r.saturating_sub(SESSION_WINDOW_SECS);
+    (at < r).then_some(if at >= opened { r } else { opened })
 }

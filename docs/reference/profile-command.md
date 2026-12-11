@@ -8884,11 +8884,17 @@ live login refuses reads (a saved `HTTP 429` retry deadline survives the
 restart) holds none, so it takes the live login's newest entry in the
 usage history instead, under the same bound: less than five hours old and
 in a week that has not reset. The history keeps no session reset time, so
-the five-hour bound alone closes that window. Once the rotator holds a
-reading of its own for the login, the history is not consulted.
+the entry takes one from the login's stored reading in `usage.json` when
+that reading shows the session window the entry was read in, or a later
+one: once that window has reset, the entry is no floor. Without such a
+reading, the five-hour bound alone closes the window. Once the rotator
+holds a reading of its own for the login, the history is not consulted.
 The [failed-probe rules](#rotate-failed-live-probes) count a failed probe
 as headroom `0`; their target and their damping apply only when the rule
-finds no target:
+finds no target, and their ALERT always stands. That ALERT means no
+candidate has `--margin` of room against headroom `0`. The rule could then
+offer only a login with less room than that, when the substituted figure
+is at 100%, and the failed-probe rules refuse such a login:
 
 | Candidates on the substituted figure | Outcome |
 |--------------------------------------|---------|

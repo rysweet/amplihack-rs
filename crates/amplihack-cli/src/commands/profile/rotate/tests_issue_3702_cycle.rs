@@ -271,12 +271,18 @@ fn statusline_429(c: &Ctx, who: &ProfileName, left: Duration) -> (Probed, Option
 /// Writes `work`'s stored reading, `session` percent, read `age` seconds
 /// before `t`, from `source` (`direct` or `statusline`).
 fn store_work(e: &Env, t: i64, session: f64, age: i64, source: &str) {
+    store_work_at(e, t - age, session, t + 3600, source);
+}
+
+/// Writes `work`'s stored reading, `session` percent, observed at
+/// `observed`, in a session window that resets at `resets`.
+fn store_work_at(e: &Env, observed: i64, session: f64, resets: i64, source: &str) {
     super::super::tests_swap::private(
         &e.root.join(".auto-switch.d/usage.json"),
         &serde_json::json!({"version":1,"accounts":{"work":{
-            "five_hour":{"used_percentage":session,"resets_at":t+3600},
-            "seven_day":{"used_percentage":51,"resets_at":t+86400},
-            "observed_at":t-age,"source":source
+            "five_hour":{"used_percentage":session,"resets_at":resets},
+            "seven_day":{"used_percentage":51,"resets_at":observed+86400},
+            "observed_at":observed,"source":source
         }}})
         .to_string(),
     );
@@ -379,6 +385,57 @@ fn after_a_restart_the_stored_reading_makes_the_swap_due() {
     assert_eq!(ino_at(&e.live()), Some(e.t), "spare is live: {log}");
     let confirmed = restart::TARGET_CALLS.lock().unwrap().clone();
     assert!(confirmed.iter().any(|n| n == "spare"), "{confirmed:?}");
+}
+
+lane!(reset);
+
+fn reset_measure(c: &Ctx, s: &Snap) -> Result<Measurement, ProfileError> {
+    with_429(reset::measure(c, s))
+}
+
+/// Crusty, PR #3761: the restart above, but `work`'s stored reading in
+/// `usage.json` shows the session window that 94% was read in, so the
+/// history's point carries that window's reset. Ten minutes after the
+/// reading, the session reset; half an hour after it, the restarted
+/// rotator's live read answers 429. The point is no floor once its session
+/// has reset, so no swap is due: the failed read is the failed-probe
+/// rules' alone, and damping keeps `work` live.
+#[test]
+fn after_a_restart_a_history_point_whose_session_has_reset_makes_no_swap_due() {
+    let e = env();
+    take_key_from_home(&e);
+    let t0 = now();
+    reset::CLOCK.store(t0, Ordering::SeqCst);
+    *reset::OTHERS.lock().unwrap() = spare_at(70.0);
+    let mut before = ctx(&e, reset::clock, reset_measure, reset::confirm);
+    let first = step(
+        &mut before,
+        &reset::CLOCK,
+        &reset::LIVE,
+        Live::Direct(94.0, 51.0),
+    );
+    assert_eq!(first, CycleOutcome::Stayed, "{}", log_of(&e));
+    drop(before);
+    reset::CLOCK.fetch_add(1800, Ordering::SeqCst);
+    let mut c = ctx(&e, reset::clock, reset_measure, reset::confirm);
+    let work = name("work");
+    let t = reset::clock();
+    let restored = |c: &Ctx| super::super::fresh::live::restored(c, &work, t);
+    // The window is still open: the point stands, with its known reset.
+    store_work_at(&e, t0, 94.0, t0 + 3600, "direct");
+    let (point, _) = restored(&c).expect("an open window is a floor");
+    assert_eq!(point.resets, Some(t0 + 3600));
+    // A later window opened after the point: the point's window had ended.
+    store_work_at(&e, t0 + 1700, 3.0, t0 + 1700 + 18_000, "statusline");
+    assert!(restored(&c).is_none(), "a later window opened at t0+1700");
+    // The point's own window reset ten minutes after it.
+    store_work_at(&e, t0, 94.0, t0 + 600, "direct");
+    assert!(restored(&c).is_none(), "its session reset at t0+600");
+    reset::TARGET_CALLS.lock().unwrap().clear();
+    let got = step(&mut c, &reset::CLOCK, &reset::LIVE, Live::Failed);
+    let log = log_of(&e);
+    assert_ne!(got, CycleOutcome::Swapped, "{log}");
+    assert_eq!(ino_at(&e.live()), Some(e.l), "work stays live: {log}");
 }
 
 /// After a restart nothing is held in memory. The live login's last reading

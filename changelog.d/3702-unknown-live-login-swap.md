@@ -13,7 +13,9 @@ Fixes [#3702](https://github.com/rysweet/amplihack-rs/issues/3702).
   300 seconds.
 - A rotator restarted while its live login refuses reads takes that
   login's newest usage-history entry, up to five hours old, as its last
-  known reading, so the swap rule and the cycle line still apply.
+  known reading, so the swap rule and the cycle line still apply. When the
+  login's stored reading shows that the entry's session window has reset,
+  the entry is not used.
 - The live re-read sends no request when the rotator's own stored direct
   reading is newer than the measurement.
 - On a plan login, a spend message that states a window's reset records
@@ -22,5 +24,5 @@ Fixes [#3702](https://github.com/rysweet/amplihack-rs/issues/3702).
 #### Changed
 
 - An outlook swap made because the live login is unknown near the line
-  now takes precedence over the failed-probe target and its damping, and
-  over a no-capacity ALERT.
+  now takes precedence over the failed-probe target and its damping. The
+  failed-probe rules' no-capacity ALERT still stands.

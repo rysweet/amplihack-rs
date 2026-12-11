@@ -40,8 +40,9 @@
 //!   -> Verdict`: for a failed reading, `real_verdict` (the failed-probe
 //!   rules' threshold swap, which damping delays, or their ALERT), replaced
 //!   by the outlook's threshold swap, relabelled by `map_reason` (so
-//!   undamped), whatever its target (issue #3702); an ALERT or a stay on the
-//!   outlook never replaces it. The caller decides the outlook under
+//!   undamped), whatever its target, when `real_verdict` is a threshold
+//!   swap (issue #3702); an ALERT or a stay on the outlook never replaces
+//!   it, and nothing on the outlook replaces their ALERT. The caller decides the outlook under
 //!   organisation affinity with no crossing (`observe::affinity::outlook`);
 //!   `tests_issue_2211_cycle` checks that in two
 //!   organisations. A measured reading at a threshold, or one that gives a
@@ -65,7 +66,7 @@ use super::super::fresh::live::{
     Basis, FROZEN_CYCLES, MAX_POINTS, Point, SAME_WINDOW_SECS, SESSION_WINDOW_SECS, Series, Window,
     contradicts, map_reason, near, projected, window, with_outlook,
 };
-use super::super::overflow::{Tag, Verdict};
+use super::super::overflow::{Hold, Tag, Verdict};
 use super::super::settings::{self, Settings};
 use crate::commands::profile::name::ProfileName;
 
@@ -602,9 +603,13 @@ fn an_alert_on_the_substitute_never_replaces_the_failed_probe_swap() {
         &Reading::Failed,
     );
     assert_eq!(got, real, "the failed-probe rules' own swap");
-    // With no candidate even against headroom 0, their ALERT stands.
+    // With no candidate even against headroom 0, their ALERT stands, even
+    // when the outlook gives a threshold swap (crusty, PR #3761): that can
+    // only be a login with less than --margin of room, offered because the
+    // substituted figure leaves the live login none, and the failed-probe
+    // rules refuse it (`live::on_failed`).
     let real = verdict(Decision::Alert);
-    for on_outlook in [Decision::Alert, Decision::Stay] {
+    for on_outlook in [Decision::Alert, Decision::Stay, threshold()] {
         let got = with_outlook(
             real.clone(),
             on_outlook.clone(),
@@ -647,6 +652,49 @@ fn a_swap_the_outlook_names_to_another_login_is_made_now_on_a_failed_probe() {
     );
     assert_eq!(got.decision, projected_swap());
     assert_eq!(got.unknown_plan, real.unknown_plan, "the measured state");
+    // What belonged to the failed-probe rules' own choice is cleared, and
+    // the measured state is kept, whatever `real` held.
+    let mut held = real.clone();
+    held.tag = Some(Tag::In);
+    held.next_plan_reset = Some(T0);
+    held.key_held = vec![n("busy")];
+    held.overflow_held = vec![(n("busy"), Hold::NotMeasured)];
+    held.passed = vec![n("busy")];
+    let got = with_outlook(
+        held.clone(),
+        threshold(),
+        Basis::Substituted,
+        &s,
+        &Reading::Failed,
+    );
+    let expected = Verdict {
+        decision: projected_swap(),
+        tag: None,
+        next_plan_reset: None,
+        key_held: Vec::new(),
+        overflow_held: Vec::new(),
+        ..held.clone()
+    };
+    assert_eq!(got, expected, "cleared: tag, reset, key and overflow notes");
+    assert_eq!(got.passed, [n("busy")], "the measured state");
+    // To the failed-probe rules' own target the whole verdict is kept.
+    let got = with_outlook(
+        Verdict {
+            decision: threshold(),
+            ..held.clone()
+        },
+        threshold(),
+        Basis::Substituted,
+        &s,
+        &Reading::Failed,
+    );
+    assert_eq!(
+        got,
+        Verdict {
+            decision: projected_swap(),
+            ..held
+        }
+    );
     // A stay on the outlook (only a confirmed crossing, or no target that
     // beats the substituted figure) leaves the failed-probe rules' swap.
     let got = with_outlook(
