@@ -35,7 +35,11 @@
   wait. The first read after a change runs as many at once as the probes
   (2 to 4 by default, `AMPLIHACK_PROFILE_USAGE_PARALLEL`), each within the
   probe timeout (120 s): 48 logins with no cached time delay that cycle by
-  up to 24 to 48 minutes. The cache survives a restart.
+  up to 24 to 48 minutes. The cache survives a restart. A cache that cannot
+  be written is logged once for each read as `sign-in end cache not
+  written: <path>: <error>`, since every later cycle then reads each login
+  again; a store that cannot be listed drops no cache entry. The ALERTs
+  come from the times read under the lock in step 6.
 - A `sign_in_end_alerts` ledger entry the rotator cannot use is dropped and
   logged once, never refusing the ledger.
 - An end time that cannot be read changes no choice and writes no ALERT

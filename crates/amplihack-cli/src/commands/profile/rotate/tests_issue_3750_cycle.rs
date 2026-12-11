@@ -6,6 +6,7 @@
 use super::cycle::{Ctx, Mode, run_cycle};
 use super::decide::{Decision, Reason};
 use super::identify::Skip;
+use super::log::Sink;
 use super::observe::{Measurement, Snap, decide_measured, snapshot};
 use super::pin::{self, PinState};
 use super::settings::{self, Settings};
@@ -21,6 +22,7 @@ use crate::commands::profile::tests_sign_in_end::{SENTINEL, StandIn};
 use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::ffi::OsString;
+use std::fs;
 
 const HOUR: i64 = 3600;
 const DAY: i64 = 86_400;
@@ -77,7 +79,8 @@ fn setup() -> (Env, StandIn, Ctx) {
 /// (under the lock in a cycle), then read with the lock released.
 fn snap_of(e: &Env, ctx: &Ctx) -> Snap {
     let mut snap = snapshot(ctx, &State::new(&e.root).unwrap()).unwrap();
-    super::sign_in_end::read_unlocked(ctx, &mut snap);
+    let mut out = Sink::new(None, false, false);
+    super::sign_in_end::read_unlocked(ctx, &mut out, &mut snap);
     snap
 }
 
@@ -574,4 +577,55 @@ fn a_full_alert_record_passes_over_a_new_login_and_the_ledger_still_loads() {
         1,
         "the login passed over is named once: {log}"
     );
+}
+
+#[test]
+fn a_cache_that_cannot_be_written_is_logged_by_the_cycle() {
+    let (e, s, mut ctx) = setup();
+    s.answer("spare", &at(20 * DAY));
+    // A folder where the cache file goes: every write of it fails.
+    let path = cache_path(&e.root);
+    fs::create_dir_all(&path).unwrap();
+    cycle(&mut ctx);
+    cycle(&mut ctx);
+    let line = format!("sign-in end cache not written: {}: ", path.display());
+    let log = log_of(&e);
+    assert_eq!(log.matches(&line).count(), 2, "once for each cycle: {log}");
+    // Nothing is kept, so each cycle reads again; the line says why.
+    assert_eq!(s.count("spare"), 2);
+}
+
+/// `measure`, after `spare` signs in again: its login file changes once
+/// the unlocked read has kept the end time of the sign-in it replaced.
+fn measure_after_spare_signs_in(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    login(&ctx.store.root().join("spare/.credentials.json"));
+    measure(ctx, snap)
+}
+
+#[test]
+fn the_alerts_come_from_the_end_times_read_under_the_lock() {
+    let (e, s, mut ctx) = setup();
+    let old = now() + 2 * DAY;
+    s.answer("spare", &utc(Some(old)));
+    ctx.measure = Some(measure_after_spare_signs_in);
+    cycle(&mut ctx);
+    // The time read with the lock released belongs to a login file that
+    // is gone by step 6, so no ALERT names it.
+    assert!(sign_in_alerts(&e, "spare").is_empty());
+    assert!(
+        !e.rs
+            .load_ledger()
+            .unwrap()
+            .unwrap()
+            .sign_in_end_alerts
+            .contains_key("spare")
+    );
+    // The next cycle reads the new file and writes its ALERT.
+    ctx.measure = Some(measure);
+    let new = now() + 3 * DAY;
+    s.answer("spare", &utc(Some(new)));
+    cycle(&mut ctx);
+    let alerts = sign_in_alerts(&e, "spare");
+    assert_eq!(alerts.len(), 1, "{alerts:?}");
+    assert!(alerts[0].contains(&utc(Some(new))), "{alerts:?}");
 }

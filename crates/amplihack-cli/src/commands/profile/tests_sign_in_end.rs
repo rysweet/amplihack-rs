@@ -159,7 +159,7 @@ fn n(s: &str) -> ProfileName {
 fn end_of(f: &Fixture, s: &StandIn, name: &str, place: Place) -> Option<i64> {
     let mut r = Reader::new(&f.store, &f.home, s.claude(), timeout());
     let end = r.end(&n(name), place);
-    r.save();
+    r.save().unwrap();
     end.end
 }
 
@@ -248,7 +248,7 @@ fn a_failing_claude_runs_once_for_each_change_of_the_login_file() {
     s.fail("alpha");
     let logins = [(n("alpha"), Place::Parked)];
     // Each call is one cycle's read.
-    let cycle = || read_all(&f.store, &f.home, &s.claude(), &logins, 2, false)[0];
+    let cycle = || read_all(&f.store, &f.home, &s.claude(), &logins, 2, false).0[0];
     let failed = SignInEnd {
         end: None,
         cause: Some(Cause::Exited),
@@ -322,7 +322,7 @@ fn usage_rows(f: &Fixture, s: &StandIn) -> Vec<super::usage_cmd::Row> {
         cycle.end(&n(name), place);
     }
     cycle.end(&n("gamma"), Place::Live);
-    cycle.save();
+    cycle.save().unwrap();
     let runs = s.count("alpha") + s.count("beta") + s.count("live");
     // `profile usage` without `--sign-in-ends` reads only what was kept
     // and starts no `claude`.
@@ -468,4 +468,50 @@ fn profile_usage_with_the_flag_reads_each_miss_once_and_keeps_it() {
     read_sign_in_ends(&f.store, Some(&f.home), &mut refreshed, 2, &s.claude());
     assert_eq!(s.count("live"), 2);
     assert_eq!(refreshed[2].sign_in_ends, ends[2]);
+}
+
+#[test]
+fn a_cache_that_cannot_be_written_is_reported_on_each_read() {
+    let (f, s) = (fixture(), StandIn::new());
+    s.answer("alpha", END);
+    // A folder where the cache file goes: every write of it fails.
+    let path = cache_path(f.store.root());
+    fs::create_dir_all(&path).unwrap();
+    let logins = [(n("alpha"), Place::Parked)];
+    let line = format!("sign-in end cache not written: {}: ", path.display());
+    for _ in 0..2 {
+        let (ends, unsaved) = read_all(&f.store, &f.home, &s.claude(), &logins, 2, false);
+        assert_eq!(ends[0].end, Some(epoch(END)));
+        let unsaved = unsaved.expect("the failed write is reported");
+        assert!(unsaved.starts_with(&line), "{unsaved}");
+    }
+    // Nothing was kept, so the second read ran claude again.
+    assert_eq!(s.count("alpha"), 2);
+}
+
+#[test]
+fn a_store_that_cannot_be_listed_keeps_every_cache_entry() {
+    let (f, s) = (fixture(), StandIn::new());
+    s.answer("alpha", END);
+    s.answer("beta", END);
+    let both = [(n("alpha"), Place::Parked), (n("beta"), Place::Parked)];
+    let (_, unsaved) = read_all(&f.store, &f.home, &s.claude(), &both, 2, false);
+    assert_eq!(unsaved, None);
+    // The root can be passed through but not listed; alpha signs in again.
+    let root = f.store.root().to_path_buf();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o300)).unwrap();
+    assert!(f.store.list().is_err(), "the store cannot be listed");
+    private(
+        &root.join("alpha/.credentials.json"),
+        &format!("{} ", login_body()),
+    );
+    let alpha = [(n("alpha"), Place::Parked)];
+    let (_, unsaved) = read_all(&f.store, &f.home, &s.claude(), &alpha, 2, false);
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(unsaved, None);
+    assert_eq!(s.count("alpha"), 2, "read again for the changed file");
+    // beta's kept result survives, and is not read again.
+    let (ends, _) = read_all(&f.store, &f.home, &s.claude(), &both, 2, false);
+    assert!(ends.iter().all(|e| e.end == Some(epoch(END))));
+    assert_eq!((s.count("alpha"), s.count("beta")), (2, 1));
 }

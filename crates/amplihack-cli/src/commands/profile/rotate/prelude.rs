@@ -297,7 +297,7 @@ pub(super) fn unlock_and_read_sign_in_ends(
     lock: Lock,
 ) {
     drop(lock);
-    let names = super::sign_in_end::read_unlocked(ctx, snap);
+    let names = super::sign_in_end::read_unlocked(ctx, out, snap);
     let t = now();
     for n in &names {
         let skip = (n.clone(), Skip::SignInEnd);

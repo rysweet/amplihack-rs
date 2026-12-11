@@ -275,17 +275,27 @@ impl<'a> Reader<'a> {
     }
 
     /// Writes the results this reader took, over the newest cache, keeping
-    /// only the entries of profiles in the store. Nothing is written when
-    /// nothing was taken. A failure is ignored: it costs one more run later.
-    pub(crate) fn save(self) {
+    /// only the entries of profiles in the store; a store that cannot be
+    /// listed drops no entry. Nothing is written when nothing was taken.
+    ///
+    /// A failure is returned as one line, `sign-in end cache not written:
+    /// <path>: <error>`, for the caller to log. It stops nothing, but while
+    /// the cache cannot be written each kept result lives only in this
+    /// reader, so every later cycle runs `claude` again for each login and
+    /// logs its failure again; the line says why.
+    pub(crate) fn save(self) -> Result<(), String> {
         if self.changed.is_empty() {
-            return;
+            return Ok(());
         }
         let path = cache_path(self.store.root());
+        let fail = |e: &dyn std::fmt::Display| {
+            format!("sign-in end cache not written: {}: {e}", path.display())
+        };
         let mut entries = load(&path);
         entries.extend(self.changed);
-        let names = self.store.list().unwrap_or_default();
-        entries.retain(|k, _| names.iter().any(|n| n == k));
+        if let Ok(names) = self.store.list() {
+            entries.retain(|k, _| names.iter().any(|n| n == k));
+        }
         while entries.len() > MAX_ENTRIES {
             entries.pop_last();
         }
@@ -293,17 +303,13 @@ impl<'a> Reader<'a> {
             version: VERSION,
             entries,
         };
-        let Ok(bytes) = serde_json::to_vec_pretty(&file) else {
-            return;
-        };
-        let Some(dir) = path.parent() else {
-            return;
-        };
-        if dir.parent().is_some_and(|p| ensure_private_dir(p).is_ok())
-            && ensure_private_dir(dir).is_ok()
-        {
-            let _ = write_private_atomic(dir, CACHE_FILE, &bytes);
+        let bytes = serde_json::to_vec_pretty(&file).map_err(|e| fail(&e))?;
+        let dir = path.parent().ok_or_else(|| fail(&"no parent folder"))?;
+        if let Some(parent) = dir.parent() {
+            ensure_private_dir(parent).map_err(|e| fail(&e))?;
         }
+        ensure_private_dir(dir).map_err(|e| fail(&e))?;
+        write_private_atomic(dir, CACHE_FILE, &bytes).map_err(|e| fail(&e))
     }
 }
 
@@ -314,7 +320,8 @@ impl<'a> Reader<'a> {
 /// run once more. For each login with no cache entry for its login file as
 /// it is now, `claude` runs in a worker, at most `parallel` at once, so a
 /// call waits about one probe timeout for each `parallel` such logins, not
-/// one for each login, and nothing for a login already read.
+/// one for each login, and nothing for a login already read. The second
+/// value is [`Reader::save`]'s failure line, for the caller to log.
 pub(crate) fn read_all(
     store: &ProfileStore,
     home: &Path,
@@ -322,7 +329,7 @@ pub(crate) fn read_all(
     logins: &[(ProfileName, Place)],
     parallel: usize,
     again: bool,
-) -> Vec<SignInEnd> {
+) -> (Vec<SignInEnd>, Option<String>) {
     let wait = timeout();
     let mut reader = Reader::new(store, home, claude.clone(), wait);
     reader.again = again;
@@ -341,11 +348,12 @@ pub(crate) fn read_all(
         r.keep(name, &read);
         read.known()
     });
-    reader
+    let unsaved = reader
         .into_inner()
         .unwrap_or_else(PoisonError::into_inner)
-        .save();
-    ends
+        .save()
+        .err();
+    (ends, unsaved)
 }
 
 /// `<root>/.auto-switch.d/rotate/sign-in-end.json`.

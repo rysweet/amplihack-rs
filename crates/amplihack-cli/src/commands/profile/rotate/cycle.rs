@@ -192,7 +192,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
     // The external rotator may have started while this one measured.
     prototype_guard(ctx.store.root())?;
     let t = now();
-    let checked = revalidate::check(ctx, &state, &first, &m, failed_before)?;
+    let checked = revalidate::check(ctx, &state, &mut first, &m, failed_before)?;
     if checked.reread {
         out.emit(t, revalidate::REREAD);
     }

@@ -1349,7 +1349,10 @@ pub(super) fn read_sign_in_ends(
     // whose kept result has no end time is read once more; this is the
     // only retry of a failed read.
     let again = *claude != super::sign_in_end::Claude::CacheOnly;
-    let ends = read_all(store, home, claude, &logins, parallel, again);
+    let (ends, unsaved) = read_all(store, home, claude, &logins, parallel, again);
+    if let Some(line) = unsaved {
+        eprintln!("{}", sanitize_display(&line, false));
+    }
     for ((i, _, _), e) in wanted.iter().zip(ends) {
         rows[*i].sign_in_ends = e.end;
         rows[*i].sign_in_end_cause = e.cause.map(super::sign_in_end::Cause::text);

@@ -64,7 +64,7 @@ pub(super) fn held_cycle(
     drop(lock);
     // Issue #3750: with the lock released, so the next held cycle has the
     // end times of logins this one found no cache entry for.
-    super::sign_in_end::read_for_next(ctx, first);
+    super::sign_in_end::read_for_next(ctx, out, first);
     match watch {
         Some(name) => watch_pinned_spend(ctx, out, state, first, &name),
         None => Ok(()),

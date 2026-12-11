@@ -37,6 +37,7 @@ use super::overflow::{OverflowInput, Verdict};
 use super::settings::{Settings, shown};
 pub(super) use super::sign_in_end_record::SignInEndAlert;
 use crate::commands::profile::ProfileError;
+use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::probe_limits;
 use crate::commands::profile::sign_in_end::{
@@ -136,17 +137,32 @@ pub(super) fn logins<'a>(
 ///
 /// [`snapshot`]: super::observe::snapshot
 pub(super) fn cached(ctx: &Ctx, logins: &[(ProfileName, Place)]) -> BTreeMap<String, i64> {
-    known(ctx, logins, &Claude::CacheOnly)
+    // A cache-only read takes nothing, so it writes nothing and cannot fail.
+    known(ctx, logins, &Claude::CacheOnly).0
 }
 
-fn known(ctx: &Ctx, logins: &[(ProfileName, Place)], claude: &Claude) -> BTreeMap<String, i64> {
+/// The known end times of `logins`, and [`Reader::save`]'s failure line.
+fn known(
+    ctx: &Ctx,
+    logins: &[(ProfileName, Place)],
+    claude: &Claude,
+) -> (BTreeMap<String, i64>, Option<String>) {
     let (parallel, _) = probe_limits::parallel_from_host(logins.len());
-    let ends = read_all(&ctx.store, &ctx.home, claude, logins, parallel, false);
-    logins
+    let (ends, unsaved) = read_all(&ctx.store, &ctx.home, claude, logins, parallel, false);
+    let ends = logins
         .iter()
         .zip(ends)
         .filter_map(|((n, _), e)| Some((n.to_string(), e.end?)))
-        .collect()
+        .collect();
+    (ends, unsaved)
+}
+
+/// Logs a failed write of the cache: while it cannot be written, each cycle
+/// runs `claude` again for every login, and this line says why.
+fn log_unsaved(out: &mut Sink, unsaved: Option<String>) {
+    if let Some(line) = unsaved {
+        out.emit(now(), &line);
+    }
 }
 
 /// Reads the end times of the logins `snap` names, with the rotate state
@@ -159,13 +175,16 @@ fn known(ctx: &Ctx, logins: &[(ProfileName, Place)], claude: &Claude) -> BTreeMa
 /// and not run again until its login file changes or a person runs
 /// `profile usage --sign-in-ends`. The results replace `snap`'s end times,
 /// and a candidate now within the margin is left out; the names so left
-/// out are returned. A dry run starts no `claude` and changes nothing.
-pub(super) fn read_unlocked(ctx: &Ctx, snap: &mut Snap) -> Vec<ProfileName> {
+/// out are returned. A dry run starts no `claude` and changes nothing. A
+/// cache that cannot be written is logged to `out`.
+pub(super) fn read_unlocked(ctx: &Ctx, out: &mut Sink, snap: &mut Snap) -> Vec<ProfileName> {
     let claude = claude(ctx);
     if claude == Claude::CacheOnly {
         return Vec::new();
     }
-    snap.sign_in_ends = known(ctx, &snap.sign_in_logins, &claude);
+    let (ends, unsaved) = known(ctx, &snap.sign_in_logins, &claude);
+    log_unsaved(out, unsaved);
+    snap.sign_in_ends = ends;
     let before = snap.skips.len();
     leave_out(
         &ctx.settings,
@@ -183,10 +202,11 @@ pub(super) fn read_unlocked(ctx: &Ctx, snap: &mut Snap) -> Vec<ProfileName> {
 /// Reads the end times of the logins `snap` names, with the rotate state
 /// lock released, for the next cycle: a held cycle writes its ALERTs under
 /// the lock from the cache, then calls this once it has dropped the lock.
-pub(super) fn read_for_next(ctx: &Ctx, snap: &Snap) {
+/// A cache that cannot be written is logged to `out`.
+pub(super) fn read_for_next(ctx: &Ctx, out: &mut Sink, snap: &Snap) {
     let claude = claude(ctx);
     if claude != Claude::CacheOnly {
-        known(ctx, &snap.sign_in_logins, &claude);
+        log_unsaved(out, known(ctx, &snap.sign_in_logins, &claude).1);
     }
 }
 
@@ -265,11 +285,14 @@ pub(super) fn live_due(
 }
 
 /// Writes each ALERT due for the end times in `snap` and records it in `l`,
-/// which the cycle saves under its lock. Records of profiles no longer in
-/// the store are dropped. A record for another end time is replaced, since
-/// that is another sign-in. These ALERTs end nothing: the cycle goes on.
-/// No more than [`MAX_BLOCKS`] records are kept: a login passed over for
-/// that reason is named in one log line for the cycle.
+/// which the cycle saves under its lock. `snap`'s end times must be read
+/// under that lock (a held cycle's, or a full cycle's after step 6): one
+/// read with it released may belong to a login file since replaced.
+/// Records of profiles no longer in the store are dropped. A record for
+/// another end time is replaced, since that is another sign-in. These
+/// ALERTs end nothing: the cycle goes on. No more than [`MAX_BLOCKS`]
+/// records are kept: a login passed over for that reason is named in one
+/// log line for the cycle.
 pub(super) fn alerts(
     ctx: &Ctx,
     out: &mut Sink,
@@ -368,6 +391,8 @@ pub(super) fn status_lines(
             format!("sign-in ends: {n} {}", end.text())
         })
         .collect();
-    r.save();
+    if let Err(line) = r.save() {
+        eprintln!("{line}");
+    }
     lines
 }

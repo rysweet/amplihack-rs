@@ -3028,6 +3028,14 @@ login file changes, or when a person runs `amplihack profile usage
 end time. That is the way to retry a parked login, whose file does not
 change while it is parked.
 
+A cache file that cannot be written stops nothing, but the results of that
+read are then kept nowhere, so the next cycle runs `claude` again for each
+login and logs each cause again. Each read whose write fails logs one line
+saying why, to the rotate log for a cycle and to stderr for `profile usage
+--sign-in-ends`: `sign-in end cache not written: <path>: <error>`. Entries
+of profiles no longer in the store are dropped when the file is written;
+when the store cannot be listed, none is dropped.
+
 A cycle adds no wait for a login already read, whether its read gave a time
 or failed. The cost falls on the first read after a change: one run of
 `claude auth status` for each login whose file has no cache entry as it is
@@ -7410,9 +7418,12 @@ The first is written when the end time first comes within the alert days,
 the second when it first comes within the margin. A time first seen within
 the margin gets both. A restarted rotator reads the record and writes
 neither again. A new sign-in has a new end time, and its own two ALERTs.
-These ALERTs set no `alert` key, block no hook and end no cycle. A held
-cycle writes them as a measuring one does, from the times already cached
-(see [Sign-in end time](#sign-in-end-time)).
+These ALERTs set no `alert` key, block no hook and end no cycle. A
+measuring cycle writes them from the times it reads from the cache in step
+6, under the lock, not from those it read with the lock released: a swap
+or a new sign-in in that window changes the login file, so the time read
+before it no longer matches and names no login. A held cycle writes them
+from the times already cached (see [Sign-in end time](#sign-in-end-time)).
 
 A record the ledger cannot use is dropped when it loads, never refusing
 the ledger: one whose name is not a valid profile name, one that is not a
