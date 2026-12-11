@@ -16,3 +16,12 @@
   under the running rotator's `--session-at` and `--margin`. The rotator
   records its margin in `rotator.json`; `gate.json` is unchanged, so an
   older auto-switch on the same host still reads it.
+
+#### Changed
+
+- `AMPLIHACK_PROFILE_USAGE_USABLE_SESSION_PCT` no longer changes the
+  `rotate status` usable count. It sets the threshold for `profile usage`
+  only, whose figures are unchanged. With no rotator running and neither
+  `AMPLIHACK_ROTATE_SESSION_AT` nor `AMPLIHACK_ROTATE_MARGIN` set,
+  `rotate status` counts a login as usable at or below 80% (the defaults of
+  85 and 5), where before it counted one below 95%.
