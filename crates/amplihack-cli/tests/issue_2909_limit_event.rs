@@ -135,10 +135,10 @@ fn a_limit_record_makes_the_rotator_swap_inside_its_interval() {
             .any(|l| l.contains(" swap ") && l.contains("work->"))
     });
     let log = f.log();
-    // Issue #3728: a watch cycle reads the candidates in name order and
-    // stops at the first with room, so extra (50/50) is read and is the
-    // target; spare, after it, is not read.
-    assert!(log.contains(" swap work->extra live "), "{log}");
+    // Issue #1906: when a swap is due, the cycle reads every eligible plan
+    // login before it chooses, so spare (10/20) is read and ranks first by
+    // the most room over extra (50/50).
+    assert!(log.contains(" swap work->spare live "), "{log}");
     // With `--interval 3600` the only way to a second cycle inside the
     // test's ceiling is a wake, and the wake the log names is the record.
     let woke = first(&log, "wake: ledger changed").expect("the record woke the rotator");

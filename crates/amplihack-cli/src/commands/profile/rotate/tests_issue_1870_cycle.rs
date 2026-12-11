@@ -91,10 +91,13 @@ fn measure_a(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
             ("spare2", running),
         ],
     );
-    // Issue #2910 (D1): `work` (0/97) has room 3, so a move needs 8 more;
+    // Issue #2910 (D1): `work` (20/97) has room 3, so a move needs 8 more;
     // the stale reading shows room 50, so the target qualifies and the gate
-    // reads it again (on 2 Nov the stale reading was 11/95).
-    decide_measured(ctx, snap, rd(0.0, 97.0, None), probes, at)
+    // reads it again (on 2 Nov the stale reading was 11/95). Issue #1906
+    // changed the live session from 0%: a threshold swap never takes a
+    // target with more session use than the live login, even when the week
+    // alone made it due, so at 0% spare's 11% would not be read at all.
+    decide_measured(ctx, snap, rd(20.0, 97.0, None), probes, at)
 }
 
 #[test]
@@ -104,7 +107,7 @@ fn a_regression_an_old_reading_is_read_again_and_the_full_login_is_not_chosen() 
     let mut c = ctx(&e, measure_a, Some(reread_a));
     let got = run_cycle(&mut c, Mode::Watch).unwrap();
     let log = log_of(&e);
-    // Issue #1907: `work` reads 0/97, below 100%, so the no-capacity ALERT
+    // Issue #1907: `work` reads 20/97, below 100%, so the no-capacity ALERT
     // is advisory and the cycle is a stay with capacity.
     assert_eq!(got, CycleOutcome::Stayed, "{log}");
     assert_eq!(ino_at(&e.live()), Some(e.l), "work's login stays live");
@@ -123,7 +126,7 @@ fn a_regression_an_old_reading_is_read_again_and_the_full_login_is_not_chosen() 
     // full and the wording is `no capacity known`.
     assert!(
         log.contains(
-            "ALERT: no capacity known live=work s=0% w=97% (candidates: 1 failed, 1 exhausted)"
+            "ALERT: no capacity known live=work s=20% w=97% (candidates: 1 failed, 1 exhausted)"
         ),
         "{log}"
     );
@@ -282,10 +285,13 @@ fn reread_d(
 fn measure_d(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     let at = now();
     let probes = probes_for(snap, &[("spare", rd(11.0, 50.0, Some(at - 60)))]);
-    // Issue #2910 (D1): `work` (0/97) has room 3, so a move needs 8 more;
+    // Issue #2910 (D1): `work` (20/97) has room 3, so a move needs 8 more;
     // the stale reading shows room 50, so the target qualifies and the gate
-    // reads it again (on 2 Nov the stale reading was 11/95).
-    decide_measured(ctx, snap, rd(0.0, 97.0, None), probes, at)
+    // reads it again (on 2 Nov the stale reading was 11/95). Issue #1906
+    // changed the live session from 0%: a threshold swap never takes a
+    // target with more session use than the live login, even when the week
+    // alone made it due, so at 0% spare's 11% would not be read at all.
+    decide_measured(ctx, snap, rd(20.0, 97.0, None), probes, at)
 }
 
 #[test]
@@ -294,7 +300,7 @@ fn d_a_failed_reread_is_unknown_and_never_recorded_as_without_room() {
     let mut c = ctx(&e, measure_d, Some(reread_d));
     let got = run_cycle(&mut c, Mode::Watch).unwrap();
     let log = log_of(&e);
-    // Issue #1907: `work` reads 0/97, below 100%, so the no-capacity ALERT
+    // Issue #1907: `work` reads 20/97, below 100%, so the no-capacity ALERT
     // is advisory and the cycle is a stay with capacity.
     assert_eq!(got, CycleOutcome::Stayed, "{log}");
     assert_eq!(ino_at(&e.live()), Some(e.l), "no swap");
@@ -340,9 +346,11 @@ fn reread_e(
 fn measure_e(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     let at = now();
     // Issue #2910 (D15): `work` is past --week-at with room 3; spare's stale
-    // reading (86/40, room 14) qualifies and is past --session-at, so the
-    // move is labelled plan-room (on 2 Nov the stale reading was 11/93).
-    let probes = probes_for(snap, &[("spare", rd(86.0, 40.0, Some(at - 90)))]);
+    // reading (11/92, room 8) qualifies and is past --week-at, so the move is
+    // labelled plan-room (on 2 Nov the stale reading was 11/93). Issue #1906
+    // changed the fixture from 86/40: a login past --session-at is no longer
+    // a target while the live login can still run.
+    let probes = probes_for(snap, &[("spare", rd(11.0, 92.0, Some(at - 90)))]);
     let m = decide_measured(ctx, snap, rd(90.0, 97.0, None), probes, at)?;
     assert_eq!(
         m.decision,
@@ -365,7 +373,7 @@ fn e_a_plan_room_target_is_read_again_before_the_move() {
     assert_eq!(ino_at(&e.live()), Some(e.l));
     assert_eq!(calls(&CALLS_E), ["spare"]);
     assert!(
-        log.contains("reread: spare reading stale s=86% w=40%; fresh s=43% w=100%"),
+        log.contains("reread: spare reading stale s=11% w=92%; fresh s=43% w=100%"),
         "{log}"
     );
     assert!(!log.contains("reason=plan-room"), "{log}");
@@ -769,10 +777,13 @@ fn reread_dry(
 fn measure_dry(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     let at = now();
     let probes = probes_for(snap, &[("spare", rd(11.0, 50.0, Some(at - 60)))]);
-    // Issue #2910 (D1): `work` (0/97) has room 3, so a move needs 8 more;
+    // Issue #2910 (D1): `work` (20/97) has room 3, so a move needs 8 more;
     // the stale reading shows room 50, so the target qualifies and the gate
-    // reads it again (on 2 Nov the stale reading was 11/95).
-    decide_measured(ctx, snap, rd(0.0, 97.0, None), probes, at)
+    // reads it again (on 2 Nov the stale reading was 11/95). Issue #1906
+    // changed the live session from 0%: a threshold swap never takes a
+    // target with more session use than the live login, even when the week
+    // alone made it due, so at 0% spare's 11% would not be read at all.
+    decide_measured(ctx, snap, rd(20.0, 97.0, None), probes, at)
 }
 
 #[test]

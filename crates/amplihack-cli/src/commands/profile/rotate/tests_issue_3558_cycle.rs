@@ -356,8 +356,10 @@ fn near_plan_logins_in_the_live_organisation_do_not_keep_a_reachable_credit_logi
 #[test]
 fn a_credit_login_the_live_login_may_not_cross_to_leaves_the_near_move_as_it_is() {
     // The live login still has room, so it may not cross organisations: the
-    // credit login in another organisation cannot take the work, and the
-    // move onto the near plan login in its own organisation stands.
+    // credit login in another organisation cannot take the work. Issue #1906
+    // changed this test's expectation: the near plan login is at
+    // `--session-at` (95%), so the live login, which can still run, no
+    // longer moves there either; it stays, and the credit login stays unused.
     let f = org_fleet(Some("org-b"));
     let mut table = vec![("p2", near(95.0, 11.0)), ("credit", credit())];
     table.push(("p3", near(99.0, 13.0)));
@@ -376,8 +378,8 @@ fn a_credit_login_the_live_login_may_not_cross_to_leaves_the_near_move_as_it_is(
         stub,
     );
     let log = f.log();
-    assert_eq!(out, CycleOutcome::Swapped, "{log}");
-    assert!(f.live_is("p2"), "{log}");
+    assert_eq!(out, CycleOutcome::Stayed, "{log}");
+    assert!(f.live_is("work"), "{log}");
     assert_ne!(tag(&f).as_deref(), Some("in"), "{log}");
 }
 

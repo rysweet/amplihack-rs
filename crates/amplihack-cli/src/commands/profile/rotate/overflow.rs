@@ -24,8 +24,8 @@
 //! - The overflow profile chosen is the first usable one by tier, then by
 //!   file order within a tier.
 //! - Off overflow as soon as a plan login is room, the first of the one
-//!   ranking, ignoring `--hold` and both margins (P2); onto a login at or
-//!   above `--session-at` only off the API key or a blocked credit login.
+//!   ranking, ignoring `--hold` (P2); #1906: only onto a plan login with
+//!   session room (`session_room::with_room`), whatever the way off.
 //! - Issue #3728: credit targets, and a live credit login each cycle, are
 //!   judged by the plan logins' lines; see [`credit`].
 //! - A `profile switch` pin (`rotate::pin`, #1691) wins over every rule here:
@@ -67,7 +67,7 @@
 //!   `Failed` is also dropped, after this function, by
 //!   `damp::keep_for_home_key`. A normal live reading follows every rule.
 
-use super::decide::{Decision, Measured, Reading, Reason, decide, target};
+use super::decide::{Decision, Measured, Reading, Reason, session_room, target};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::{OverflowEntry, PLATFORM_TIER};
 
@@ -142,7 +142,6 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
     let (mut targets, mut session_line) = near::guard(s, i.live, not_run, &plan);
     targets.retain(|c| allowed(&c.name));
     session_line.retain(|n| allowed(n));
-    let room = near::room(s, &targets); // Issue #3538: below `--session-at`.
     // Issue #3627: a spend-limit reading counts only on the API-key profile.
     // On a credit login it is not a limit: only a declined call is.
     let spent = |c: &ProfileName, spend_limit: bool| spend_limit && Some(c) == platform;
@@ -272,7 +271,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
     let swap = |to: ProfileName, reason| Decision::Swap { to, reason };
 
     if !live_over {
-        let d = decide(s, &live.reading, &targets, i.swapped_at, i.now);
+        let d = session_room::decide(s, &live, not_run, &targets, i.swapped_at, i.now);
         // Everything below replaces only the ALERT off a live login at a
         // threshold, or a move onto a login at or above `--session-at`
         // (#3538), and never for a live login whose state is unknown.
@@ -306,7 +305,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         }
         // Issue #3689: session and all-models room comes before overflow.
         let paid = order.iter().any(|o| Some(*o) != i.live_name && !blocked(o));
-        if let Some((d, way)) = near::model_way(s, &targets, &d).filter(|_| paid) {
+        if paid && let Some((d, way)) = near::model_way(s, (&live, not_run), &targets, &d) {
             let model_way = Some(way);
             return Verdict {
                 model_way,
@@ -339,16 +338,19 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
     }
 
     // On overflow: leave for the best plan login that is room (issue #2910:
-    // the one ranking; #3538: below `--session-at`). It costs nothing.
+    // the one ranking; #3538: below `--session-at`; #1906 rule 1, for every
+    // way off below: session room). It costs nothing.
+    let ways = session_room::with_room(s, &targets);
+    let room = near::room(s, &ways);
     if let Some((to, _)) = target::ranked(s, &room, 0).first() {
         let to = (*to).clone();
         return verdict(swap(to, Reason::OverflowOut), Some(Tag::Out), None);
     }
     // Past here no plan login is room, so every branch below has only the
     // per-token profiles, a stay or the ALERT; or, off the API key or a
-    // profile that cannot spend, a login at or above `--session-at` (`last`).
+    // profile that cannot spend, a plan login with session room (`last`).
     let out = |o| verdict(o, Some(Tag::Out), None);
-    let near_out = near::last_way_off(s, &targets);
+    let near_out = near::last_way_off(s, &ways);
     let last = |d| near_out.clone().map_or(d, out);
     let earliest = earliest_plan_reset(s, plan.iter().map(|c| (&c.reading, &c.windows)), i.now);
     if live_platform {
@@ -365,8 +367,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
     }
     if i.live_name.is_some_and(blocked) {
         // The live overflow cannot spend and no plan login is room: the next
-        // per-token tier if the wait holds, else `last`, else (#3568) the
-        // plan login that regains first.
+        // tier if the wait holds, else `last`, else (#3568) the first to regain.
         if gate.far(earliest, i.now)
             && let Some(to) = next_paid(near_out.is_some())
         {
@@ -376,13 +377,13 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
                 earliest,
             ));
         }
-        let off = near::way_off_blocked(s, &targets);
+        let off = near::way_off_blocked(s, &ways);
         return reread(off.map_or_else(|| no_move(Decision::Alert, earliest), out));
     }
-    // A failed live probe: the failed-probe rules with plan candidates as
-    // the only targets (`damp` then applies).
+    // A failed live probe: the failed-probe rules, `damp`, #1906 rule 1.
     if i.live.reading == Reading::Failed
-        && let d @ Decision::Swap { .. } = decide(s, &i.live.reading, &targets, i.swapped_at, i.now)
+        && let d @ Decision::Swap { .. } =
+            session_room::decide(s, i.live, true, &targets, i.swapped_at, i.now)
     {
         return verdict(d, Some(Tag::Out), None);
     }
@@ -394,7 +395,6 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         let v = verdict(swap(to, Reason::OverflowIn), Some(Tag::In), earliest);
         return reread(v);
     }
-    // Otherwise stay on overflow. Issue #3728: a stated plan reset that has
-    // passed is read again first, as before a fallback (#3558).
+    // Otherwise stay. #3728: a passed plan reset is read again first (#3558).
     reread(verdict(Decision::Stay, Some(Tag::On), earliest))
 }

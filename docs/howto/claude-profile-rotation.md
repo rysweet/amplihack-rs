@@ -860,18 +860,28 @@ The rotator moves `~/.claude` only to a login that has room now. A login is a
 On each cycle the rotator compares the live account with the targets:
 
 1. **The live login has no room.** A window is at 100%, or the login has a
-   recorded block. It swaps to the best target, whatever its room, and
-   `--margin` does not apply. A login below 100% on both windows is always
-   enough. The reason is `threshold`, or `plan-room` when the target is
-   itself at or above `--session-at` or `--week-at`.
+   recorded block. It swaps to the best target with session room: its
+   session below `--session-at` by at least `--margin`. It never moves to a
+   login at 99% of its session, for example. Beyond that, `--margin` does
+   not apply. The reason is `threshold`, or `plan-room` when the target's
+   week is at or above `--week-at`. With no such target, it stays, or the
+   overflow rules move it to a credit login.
 2. **The live login has room but has reached a threshold.** The session is at
    or above `--session-at`, or the weekly use is at or above `--week-at`. It
    swaps only to a target with at least `--margin` more room than the live
    login has (and at least 1 more). In `watch`, a session projection that
    reaches the threshold next cycle also triggers this decision now, with
-   `reason=projected`. A live account that could not be measured counts as
+   `reason=projected`. For either reason the target must also have session
+   room: its session below `--session-at` by at least `--margin`. When the
+   live login's session (or its projection) made the swap due, the target's
+   session must also be below the live login's, whatever either login's
+   week; a swap the week alone makes due is exempt from that part. With
+   none, the rotator stays and writes one `stay:` line with the next session
+   reset. In `watch`, such a swap reads every plan login before it chooses.
+   A live account that could not be measured counts as
    room 0, but is swapped only as described in
-   [When the live login cannot be measured](#when-the-live-login-cannot-be-measured).
+   [When the live login cannot be measured](#when-the-live-login-cannot-be-measured),
+   and only to a target with session room.
 3. **No target.** If no login has room, it writes one `ALERT` line and leaves
    `~/.claude` alone. If a login has room but none has enough more than the
    live login, it writes one `stay:` line instead, because the live login

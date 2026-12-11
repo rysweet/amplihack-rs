@@ -73,6 +73,11 @@ pub struct Ctx {
     #[cfg(test)]
     pub(in crate::commands::profile::rotate) budget_declines:
         Vec<super::super::alert::BudgetDecline>,
+    /// Issue #1906: each decided cycle's final no-move reason, for behaviour
+    /// tests.
+    #[cfg(test)]
+    pub(in crate::commands::profile::rotate) whys:
+        Vec<Option<super::super::decide::target::NoMove>>,
     /// Issue #3663: each swap's recorded hold end, for behaviour tests.
     #[cfg(test)]
     pub(in crate::commands::profile::rotate) hold_ends: Vec<super::super::damp::hold_end::HoldEnd>,
@@ -114,6 +119,16 @@ pub struct Ctx {
 }
 
 impl Ctx {
+    /// Issue #1906: keeps a decided cycle's final no-move reason for
+    /// behaviour tests; does nothing outside them.
+    pub(in crate::commands::profile::rotate) fn note_why(
+        &mut self,
+        _why: Option<&super::super::decide::target::NoMove>,
+    ) {
+        #[cfg(test)]
+        self.whys.push(_why.cloned());
+    }
+
     pub fn new(store: ProfileStore, home: PathBuf, settings: Settings) -> Self {
         let rs = RotateState::new(store.root());
         Self {
@@ -142,6 +157,8 @@ impl Ctx {
             token_reports: super::super::token_reports::Reports::default(),
             #[cfg(test)]
             budget_declines: Vec::new(),
+            #[cfg(test)]
+            whys: Vec::new(),
             #[cfg(test)]
             hold_ends: Vec::new(),
             read_only: false,

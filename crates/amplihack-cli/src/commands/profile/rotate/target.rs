@@ -20,6 +20,15 @@
 //!   room now takes any eligible login; one with room needs a login with
 //!   `max(--margin, 1)` more room now; below both thresholds the upgrade
 //!   rule applies.
+//! - Session room (issue #1906, `decide::session_room`). Rule 1: every move
+//!   onto a plan login, for any reason, overflow ways included, needs a
+//!   session below `--session-at` and at or below `--session-at` minus
+//!   `--margin`. Rule 2: a `threshold` or `projected` swap the live session
+//!   makes due (at or above `--session-at`, a projection included, while
+//!   the live login can run) also needs a session below the live login's,
+//!   whatever either week; one the week alone makes due is exempt. With no
+//!   target, the cycle stays ([`NoMove::NoSessionRoom`]) or overflow rules
+//!   apply.
 //! - Ranked ([`order`]): room in every per-model week first (issue #3689),
 //!   then session below `--session-at`, then the larger room now, then the
 //!   lower week, then the name in byte order.
@@ -306,15 +315,22 @@ pub enum NoMove {
     /// Every qualifying login was rejected at confirmation, at least one of
     /// them because its reading was unknown or superseded (D10).
     Unconfirmed,
+    /// Issue #1906: a swap was due off a live login that can still run, and
+    /// every login with the room a move needs was held back for its session:
+    /// none is below `--session-at` by `--margin`. `next_reset` is the
+    /// earliest session reset after the cycle's clock across the live login
+    /// and the plan logins, `None` when none is known.
+    NoSessionRoom { next_reset: Option<i64> },
 }
 
 impl NoMove {
     /// The note after a rejection at confirmation left a stay (D10): no
     /// candidate was confirmed, unless a login that qualifies on a known
-    /// reading is held, which says why the cycle did not move and when it may.
+    /// reading is held, or held back for its session (issue #1906), which
+    /// says why the cycle did not move and when it may.
     pub fn after_rejection(prior: Option<NoMove>) -> NoMove {
         match prior {
-            Some(held @ NoMove::Held { .. }) => held,
+            Some(why @ (NoMove::Held { .. } | NoMove::NoSessionRoom { .. })) => why,
             _ => NoMove::Unconfirmed,
         }
     }

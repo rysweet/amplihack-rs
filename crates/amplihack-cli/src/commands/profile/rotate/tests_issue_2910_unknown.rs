@@ -621,12 +621,15 @@ fn d7_when_every_rejection_was_unknown_and_the_live_login_has_room_it_is_a_stay_
     );
 }
 
-/// A login rejected as unknown does not hide the hold on the next one: `u`
-/// qualifies on a known reading (room 10 against the 7 a move needs from the
-/// live room 4) and is held for being at or above `--session-at`, so the note
-/// says that, with the time the hold has run, not that nothing was confirmed.
+/// A login rejected as unknown does not hide why the next one was not taken:
+/// `u` qualifies on a known reading (room 10 against the 7 a move needs from
+/// the live room 4) but is at or above `--session-at`. Issue #1906 changed
+/// this test's expectation: before it, `u` was held by the hold after the
+/// last swap; now a live login that can still run never moves to a login
+/// without session room, so the note gives that stay, not that nothing was
+/// confirmed.
 #[test]
-fn d7_a_rejection_as_unknown_does_not_replace_the_hold_note() {
+fn d7_a_rejection_as_unknown_does_not_replace_the_session_room_note() {
     let f = fleet(&["t", "u"], &[]);
     f.history("t", 1800, 0, 30);
     f.set_swapped_at(clock() - 60);
@@ -645,7 +648,7 @@ fn d7_a_rejection_as_unknown_does_not_replace_the_hold_note() {
         "{log}"
     );
     assert!(
-        log.contains("stay: held after last swap (60s of 3600s): u is at s=90%"),
+        log.contains("stay: no target has session room below --session-at 85%"),
         "{log}"
     );
     assert!(!log.contains("no candidate confirmed"), "{log}");

@@ -31,6 +31,17 @@
 //! still needs a target (an ALERT, a move onto a credit login not read in
 //! the cycle, or a stay on a credit login at a threshold) reads on.
 //!
+//! Issue #1906: once a decision shows the swap due (`walk_due.rs`), the
+//! walk no longer stops at a confirmed candidate. It reads every plan login
+//! left, each once, and decides when none is left, by the one ranking among
+//! those with the room the swap needs; its `wake:` line says how many it
+//! read and why the target won. Before, a due swap took the first confirmed
+//! candidate in the order below, even one nearly spent, while logins with
+//! room were never read.
+//!
+//! It does not read again a plan login whose kept reading already shows no
+//! session room a read could change (`walk_due::kept_no_room`).
+//!
 //! A decision that turns on the credit logins also reads on while one is
 //! left unread ([`waits_for_credit`]). The API key is never read: its
 //! reading is the synthetic one (`Probed::platform`), which no read in the
@@ -114,7 +125,7 @@
 use super::super::super::decide::{Decision, Measured, Probed, Reading, Reason};
 use super::super::super::fresh::{self, read_at};
 use super::super::super::log::wake_msg::Unread;
-use super::super::super::measure::{Gathered, Live, ProbeLabel, cycle_deadline};
+use super::super::super::measure::{Gathered, Live, cycle_deadline};
 use super::super::super::observe::{Measurement, Snap};
 use super::super::super::overflow::{Tag, credit};
 use super::super::Ctx;
@@ -171,6 +182,12 @@ pub(super) fn measure(
     let plan_done = |queue: &VecDeque<ProfileName>| queue.front().is_none_or(is_credit);
     let mut confirmed = first.iter().any(|n| confirms(ctx, snap, n, &got, at));
     let mut decide_now = confirmed || plan_done(&queue);
+    // Issue #1906: once a decision finds the swap due, the walk reads every
+    // plan login left before it decides again.
+    let plan: Vec<ProfileName> = due::plan(first.iter().chain(&queue), is_credit);
+    let mut due = false;
+    // The guard's bound on the last due decision; logins left unread by it.
+    let (mut bound, mut kept_no_room) = (None, 0);
     loop {
         let end = end(ctx, refused, deadline);
         let ended = end.is_some() || queue.is_empty();
@@ -192,68 +209,45 @@ pub(super) fn measure(
             let g = (probe.clone(), live_label, probes, said);
             let mut m = decide::on(ctx, snap, c, g, stored, Some(&walked))?;
             let credit_left = queue.iter().any(is_credit);
-            let step = if credit_left && waits_for_credit(snap, &m, confirmed) {
+            due |= due::is_due(ctx, &m);
+            bound = due.then(|| due::bound(ctx, snap, &m)).flatten();
+            let read_on = due && end.is_none() && !plan_done(&queue);
+            let step = if read_on || credit_left && waits_for_credit(snap, &m, confirmed) {
                 Settle::ReadOn
             } else {
                 settle(ctx, &m, &mut walked, deadline)
             };
             // The gate sees the answer of a call made after this decision.
             m.seen.extra.tested.extend(walked.tested.clone());
+            let finish = |mut m| {
+                due::finish(ctx, snap, &mut m, (due, &plan, &got, kept_no_room));
+                Ok(m)
+            };
             match step {
-                Settle::Done => return Ok(m),
+                Settle::Done => return finish(m),
                 Settle::Again => continue,
-                Settle::ReadOn if ended => return Ok(m),
+                Settle::ReadOn if ended => return finish(m),
                 Settle::ReadOn => {}
             }
         }
         let Some(next) = queue.pop_front() else {
             continue;
         };
-        let (_, _, g, l) = read(
-            ctx,
-            snap,
-            Live::Done,
-            (std::slice::from_ref(&next), &[]),
-            at,
-            start,
-        );
+        let belongs = |p: &Probed| models_belong(ctx, snap, &next, p);
+        let b = bound.filter(|_| !is_credit(&next));
+        if let Some(p) = b.and_then(|b| due::kept_no_room(ctx, &next, at, b, belongs)) {
+            (confirmed, decide_now) = (false, plan_done(&queue));
+            carried.push((next, p));
+            kept_no_room += 1;
+            continue;
+        }
+        let one: (&[ProfileName], &[ProfileName]) = (std::slice::from_ref(&next), &[]);
+        let (_, _, g, l) = read(ctx, snap, Live::Done, one, at, start);
         refused |= l.iter().any(|(_, l)| refusal(*l));
         got.extend(g);
         labels.extend(l);
         confirmed = confirms(ctx, snap, &next, &got, at);
-        decide_now = confirmed || (!is_credit(&next) && plan_done(&queue));
-    }
-}
-
-/// Why the walk can read no further candidate: a read the endpoint refused,
-/// the cycle's deadline, or a stop request, in that order.
-fn end(ctx: &Ctx, refused: bool, deadline: Instant) -> Option<Unread> {
-    if refused {
-        Some(Unread::Refused)
-    } else if Instant::now() >= deadline {
-        Some(Unread::Deadline)
-    } else {
-        ctx.stopping().then_some(Unread::Stop)
-    }
-}
-
-/// Whether a read's label says the usage endpoint refused it (HTTP 429).
-/// A read declined under the login's own saved retry deadline sent no
-/// request (`ProbeLabel::RetryHeld`): it says nothing new about the
-/// endpoint, so the login is unknown and the walk goes on.
-fn refusal(label: ProbeLabel) -> bool {
-    matches!(label, ProbeLabel::Http429 | ProbeLabel::RetryNotSaved)
-}
-
-/// The label of a candidate the walk did not reach and has no kept reading
-/// for, when the walk ended early for `why`; `None` when it ended because
-/// the decision was settled, which did not need the candidate.
-fn not_read(why: Unread) -> Option<ProbeLabel> {
-    match why {
-        Unread::Refused => Some(ProbeLabel::NotReadRefused),
-        Unread::Deadline => Some(ProbeLabel::NotReadDeadline),
-        Unread::Stop => Some(ProbeLabel::NotReadStop),
-        Unread::Confirmed | Unread::Settled => None,
+        decide_now = (confirmed && !due) || (!is_credit(&next) && plan_done(&queue));
     }
 }
 
@@ -388,6 +382,13 @@ fn call_time(ctx: &Ctx, deadline: Instant, now: Instant) -> Option<Duration> {
     let quiet = super::super::super::measure::timeout_quiet();
     (!ctx.stopping() && !left.is_zero()).then(|| left.min(quiet))
 }
+
+/// Issue #1906: a walk whose swap was due. Issue #3728: why a walk ends.
+#[path = "walk_due.rs"]
+mod due;
+#[path = "walk_end.rs"]
+mod walk_end;
+use walk_end::{end, not_read, refusal};
 
 /// The order the walk reads the candidates in.
 #[path = "walk_order.rs"]

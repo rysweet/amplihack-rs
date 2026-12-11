@@ -152,10 +152,10 @@ fn c_a_swap_onto_a_login_with_room_records_room_from_the_target_by_name() {
 /// `work` is exhausted and the only other login reads 98% session: it has room
 /// by the 100% rule and is past `--session-at`. Before #2857 the rotator swapped
 /// onto it (the plan-room pass 2), and the wait it woke ended in a 429. Issue
-/// #2910 changed this expectation (ruling D2): a live login with no room moves
-/// to any eligible login, so the swap is made again; the record of room on the
-/// new live login is still the strict one (`room_under`), so the swap does not
-/// read as fresh room for the usage-limit wait (E16, a filed follow-up).
+/// #2910 (ruling D2) made the swap again. Issue #1906 changed this
+/// expectation (11 December 00:29Z case): a move off a used-up login takes
+/// only a login below `--session-at` by `--margin`, so no swap is made, and
+/// nothing records fresh room for the usage-limit wait.
 fn measure_only_a_full_login_left(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     let at = now();
     let probes = probes_for(snap, &[("spare", rd(98.0, 50.0, None))]);
@@ -163,14 +163,14 @@ fn measure_only_a_full_login_left(ctx: &Ctx, snap: &Snap) -> Result<Measurement,
 }
 
 #[test]
-fn d_the_rotator_swaps_onto_a_login_at_98_percent_and_records_no_room() {
+fn d_the_rotator_never_swaps_onto_a_login_at_98_percent_and_records_no_room() {
     let e = env();
     let start = limit_hit();
     let got = run(&e, measure_only_a_full_login_left);
     let log = log_of(&e);
-    assert_eq!(got, CycleOutcome::Swapped, "{log}");
-    assert_eq!(ino_at(&e.live()), Some(e.t), "spare is live: {log}");
-    assert!(log.contains("reason=plan-room"), "{log}");
+    assert_ne!(got, CycleOutcome::Swapped, "{log}");
+    assert_ne!(ino_at(&e.live()), Some(e.t), "spare is not live: {log}");
+    assert!(!log.contains("reason=plan-room"), "{log}");
     let v = wait_view(&e);
     assert!(!v.fresh_room(start), "{v:?}");
     assert_ne!(v.live_room, Some(true), "{v:?}");

@@ -188,8 +188,9 @@ fn plan_room_cycles(
 /// (b) The issue's second move: a live plan login at 98% session with a
 /// per-model week spent, no usable credit login, and `plan-b` at 99%. No
 /// plan-room move takes `plan-b`, which has less session room than the
-/// live login, and the cycle alerts with its no-move reason, which names
-/// `plan-b` as held back by the session line (`Seen::session_line`).
+/// live login, and the cycle alerts with its no-move reason (since #1906,
+/// no session room), and names `plan-b` as held back by the session line
+/// (`Seen::session_line`).
 /// Before the fix it moved `plan-room` to `plan-b`.
 #[test]
 fn a_plan_room_move_never_takes_a_login_with_less_session_room_at_the_line() {
@@ -198,7 +199,9 @@ fn a_plan_room_move_never_takes_a_login_with_less_session_room_at_the_line() {
         assert_eq!(plan_room_cycles(f, ctx, start, &[]), CycleOutcome::Alerted);
         let (decision, why) = last_no_move();
         assert_eq!(decision, Decision::Alert);
-        assert!(matches!(why, Some(NoMove::LessRoom { .. })), "{why:?}");
+        // Issue #1906: `plan-b` at 99% has no session room under
+        // `--session-at` by `--margin`, so the stay is for session room.
+        assert!(matches!(why, Some(NoMove::NoSessionRoom { .. })), "{why:?}");
         assert_eq!(last_session_line(), vec![name("plan-b")]);
         assert!(f.live_is("plan-a"));
         assert_eq!(swaps(), vec![Reason::Threshold]);
