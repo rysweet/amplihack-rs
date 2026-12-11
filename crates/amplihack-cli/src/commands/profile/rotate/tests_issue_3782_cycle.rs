@@ -253,3 +253,43 @@ fn a_stop_during_the_live_reread_writes_no_cycle_line() {
         assert!(!f.e.rs.dir.join("swap.json").exists(), "no swap record");
     });
 }
+
+/// The stand-in re-read of the credit login as the gate confirms it: a
+/// stop requested while it ran. It raises the stop and answers a fresh
+/// reading.
+fn target_reread(ctx: &Ctx, _: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel>) {
+    if let Some(stop) = &ctx.stop {
+        stop.store(true, Ordering::Relaxed);
+    }
+    (rd((ctx.now)(), 20.0, 30.0), None)
+}
+
+/// (e) A stop requested during the gate's re-read of the credit login,
+/// whose reading was carried from an earlier cycle: no entry call is started, and
+/// the cycle ends stopped. This is the check before each entry call; with
+/// it gone, the call would be made.
+#[test]
+fn a_stop_during_the_gate_starts_no_entry_call() {
+    let names = many();
+    let refs: Vec<&str> = names.iter().map(String::as_str).chain([CREDIT]).collect();
+    let f = fleet(&refs, &[]);
+    private_run(&f, |t| {
+        let mut c = due_credit(&f, &names, t);
+        c.reread = Some(target_reread);
+        let carried = Probed {
+            carried: true,
+            ..rd(t, 20.0, 30.0)
+        };
+        set(CREDIT, carried);
+        c.stop = Some(Arc::new(AtomicBool::new(false)));
+        let held = blocks(&f);
+        assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Stopped);
+        let called = CALLED.with(|c| c.borrow().clone());
+        assert!(called.is_empty(), "no call after the stop: {called:?}");
+        let log = f.log();
+        assert!(lines_with(&log, "not entered").is_empty(), "{log}");
+        assert!(f.live_is("work"));
+        assert!(!f.e.rs.dir.join("swap.json").exists(), "no swap record");
+        assert_eq!(blocks(&f), held, "no block added or removed");
+    });
+}
