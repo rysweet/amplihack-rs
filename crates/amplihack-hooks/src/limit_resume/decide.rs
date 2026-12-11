@@ -96,6 +96,16 @@ pub fn event_key(
     )
 }
 
+/// Issue #3777: the key of one login move for one session, in its own
+/// domain, so a move-path marker never meets a limit event's.
+pub fn move_event_key(session_id: &str, seq: u64, live_login: &str, swapped_at: i64) -> String {
+    let (seq, at) = (seq.to_string(), swapped_at.to_string());
+    hex_digest(
+        "amplihack-limit-resume-move-v1",
+        &[Some(session_id), Some(&seq), Some(live_login), Some(&at)],
+    )
+}
+
 /// The session: SHA-256 (lowercase hex) of the session id, so the id itself
 /// never reaches the disk or a path.
 pub fn session_key(session_id: &str) -> String {

@@ -61,6 +61,8 @@ pub mod decide;
 pub mod guard;
 pub mod keys;
 pub mod log;
+pub mod move_resume;
+pub mod move_screen;
 
 use amplihack_types::HookInput;
 use amplihack_utils::file_event::{PROMPT_MASK, SWAP_MASK, Waiter, Watch, Woke};
@@ -296,6 +298,12 @@ pub trait Deps {
     /// that terminal's foreground process group. Checked without blocking,
     /// before each key (S4).
     fn session_alive_now(&mut self, holder: u32) -> bool;
+    /// What the proved `pane` shows after a login move (issue #3777): one
+    /// capture, matched and dropped. The default reads nothing and so sends
+    /// no keys.
+    fn move_screen(&mut self, _pane: &Pane) -> move_screen::MoveScreen {
+        move_screen::MoveScreen::Unrecognised(keys::SCREEN_UNREADABLE)
+    }
 }
 
 /// Why [`send_resume`] stopped.
@@ -1053,6 +1061,10 @@ impl Deps for SystemDeps {
         keys::screen_of(pane)
     }
 
+    fn move_screen(&mut self, pane: &Pane) -> move_screen::MoveScreen {
+        keys::move_screen_of(pane)
+    }
+
     fn send_keys(&mut self, pane: &Pane, key: Key) -> io::Result<()> {
         keys::tmux_send(pane, key)
     }
@@ -1097,22 +1109,40 @@ fn epoch_now() -> i64 {
 /// stderr, the only record such a call can leave (issue #3172). Panics are
 /// silenced and become exit 0.
 pub fn run(stdin: impl Read) -> i32 {
+    match system_deps("limit-resume") {
+        Some(mut deps) => run_with_io(stdin, &mut std::io::stderr().lock(), &mut deps),
+        None => 0,
+    }
+}
+
+/// The `move-resume` subcommand (issue #3777), a `Stop` hook: see
+/// [`move_resume`]. Always exits 0.
+pub fn run_move(stdin: impl Read) -> i32 {
+    match system_deps("move-resume") {
+        Some(mut deps) => move_resume::run_with_io(stdin, &mut std::io::stderr().lock(), &mut deps),
+        None => 0,
+    }
+}
+
+/// The real environment, or `None` with one fixed stderr line when the
+/// profile root cannot be resolved safely (issue #3172). Panics are
+/// silenced.
+fn system_deps(name: &str) -> Option<SystemDeps> {
     std::panic::set_hook(Box::new(|_| {}));
     let Ok(Some(root)) = catch_unwind(rotator_status::resolve_root) else {
         let _ = writeln!(
             std::io::stderr().lock(),
-            "amplihack limit-resume: the profile root could not be resolved \
+            "amplihack {name}: the profile root could not be resolved \
              (reason=no_profile_root); no resume.log line was written"
         );
-        return 0;
+        return None;
     };
     let var = |k: &str| std::env::var(k).ok();
-    let mut deps = SystemDeps {
+    Some(SystemDeps {
         guard: FsGuard::new(&root),
         root,
         parent: std::os::unix::process::parent_id(),
         pane: Pane::parse(var("TMUX").as_deref(), var("TMUX_PANE").as_deref()),
         waiter: None,
-    };
-    run_with_io(stdin, &mut std::io::stderr().lock(), &mut deps)
+    })
 }

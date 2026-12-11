@@ -799,26 +799,39 @@ pub fn recognise(capture: &[u8]) -> ScreenCheck {
     }
 }
 
-/// [`recognise`] for what the tmux server `$TMUX` names shows in `pane`.
+/// What the tmux server `$TMUX` names shows in `pane`, or `None` when it
+/// cannot be read.
 ///
 /// The pane id is checked against the one `valid_pane_id` rule again before
-/// the call, so it can never become an option. A run that cannot start,
-/// exits non-zero or prints nothing leaves the screen unrecognised, which
-/// sends no keys. The capture runs once: no retry, delay or poll.
-pub fn screen_of(pane: &Pane) -> ScreenCheck {
+/// the call, so it can never become an option. A run that cannot start or
+/// exits non-zero is `None`. The capture runs once: no retry, delay or poll.
+fn capture(pane: &Pane) -> Option<Vec<u8>> {
     if !valid_pane_id(pane.id()) {
-        return ScreenCheck::Unrecognised(SCREEN_UNREADABLE);
+        return None;
     }
-    let Ok(out) = Command::new("tmux")
+    let out = Command::new("tmux")
         .args(capture_argv(pane))
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
-    else {
-        return ScreenCheck::Unrecognised(SCREEN_UNREADABLE);
-    };
-    if !out.status.success() {
-        return ScreenCheck::Unrecognised(SCREEN_UNREADABLE);
+        .ok()?;
+    out.status.success().then_some(out.stdout)
+}
+
+/// [`recognise`] for what `pane` shows. A screen that cannot be read, or
+/// that prints nothing, is unrecognised, which sends no keys.
+pub fn screen_of(pane: &Pane) -> ScreenCheck {
+    match capture(pane) {
+        Some(out) => recognise(&out),
+        None => ScreenCheck::Unrecognised(SCREEN_UNREADABLE),
     }
-    recognise(&out.stdout)
+}
+
+/// [`super::move_screen::classify`] for what `pane` shows after a login
+/// move (issue #3777): one capture, by the same rule as [`screen_of`].
+pub fn move_screen_of(pane: &Pane) -> super::move_screen::MoveScreen {
+    match capture(pane) {
+        Some(out) => super::move_screen::classify(&out),
+        None => super::move_screen::MoveScreen::Unrecognised(SCREEN_UNREADABLE),
+    }
 }
