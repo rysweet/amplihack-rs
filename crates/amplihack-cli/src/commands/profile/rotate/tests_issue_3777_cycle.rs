@@ -178,3 +178,73 @@ fn a_rotator_move_onto_an_overflow_login_holds_no_choice() {
     );
     assert_eq!(approved(&c), Vec::<String>::new());
 }
+
+/// The rotate log of the fixture, as one string.
+fn rotate_log(f: &Fx) -> String {
+    std::fs::read_to_string(&f.rs.log).unwrap_or_default()
+}
+
+/// Records `name` as holding `u-<name>` in [`ORG`], as `profile login` does.
+fn recorded(f: &Fx, name: &str) {
+    use crate::commands::profile::auto_switch::kit::State;
+    use crate::commands::profile::rotate::identify::Account;
+    let block = serde_json::json!({"accountUuid": format!("u-{name}"),
+        "organizationUuid": ORG, "emailAddress": format!("{name}@example.com")});
+    let account = Account::from_block(&block).unwrap();
+    let state = State::new(&f.root).unwrap();
+    crate::commands::profile::expected::record(&state, &n(name), &account).unwrap();
+}
+
+#[test]
+fn a_held_move_is_logged_by_profile_name_and_a_hand_switch_logs_none() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = fleet("api-key");
+    let _env = private_env(&f, &c);
+    assert!(
+        !rotate_log(&f).contains("approvedAccountMoves"),
+        "the hand switch logs no approval"
+    );
+    let others = vec![(n(WORK), full()), (n(CREDITS), at(10.0, 10.0))];
+    assert_eq!(cycle(&f, &mut c, full(), others), CycleOutcome::Swapped);
+    let log = rotate_log(&f);
+    let line = format!("held Claude Code's account-move approval: {FIRST} -> {CREDITS}");
+    assert!(log.contains(&line), "{log}");
+    assert!(!log.contains("login:u-"), "no account id is logged: {log}");
+}
+
+#[test]
+fn only_pairs_from_recorded_plan_logins_are_carried_onto_the_incoming_login() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = fleet("api-key");
+    let _env = private_env(&f, &c);
+    recorded(&f, WORK);
+    recorded(&f, FIRST);
+    recorded(&f, CREDITS);
+    // A session started on `work` that a person moved to `first` by hand,
+    // and one started on a login that no profile records.
+    let stranger = format!("login:u-stranger:{ORG}>login:u-{FIRST}:{ORG}");
+    let path = c.home.join(".claude.json");
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    v[APPROVED_MOVES] = serde_json::json!({key(WORK, FIRST): true, stranger.clone(): true});
+    private(&path, &v.to_string());
+    let others = vec![(n(WORK), full()), (n(CREDITS), at(10.0, 10.0))];
+    assert_eq!(cycle(&f, &mut c, full(), others), CycleOutcome::Swapped);
+    let got = approved(&c);
+    assert!(got.contains(&key(FIRST, CREDITS)), "{got:?}");
+    assert!(
+        got.contains(&key(WORK, CREDITS)),
+        "a plan start is carried: {got:?}"
+    );
+    assert!(got.contains(&stranger), "an existing pair is kept: {got:?}");
+    assert!(
+        !got.iter().any(
+            |k| k.starts_with("login:u-stranger") && k.ends_with(&format!("u-{CREDITS}:{ORG}"))
+        ),
+        "a start that is not a recorded plan login is not carried: {got:?}"
+    );
+    assert!(
+        rotate_log(&f).contains("(2 pair(s) added"),
+        "{}",
+        rotate_log(&f)
+    );
+}

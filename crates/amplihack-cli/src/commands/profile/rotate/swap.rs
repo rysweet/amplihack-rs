@@ -7,6 +7,7 @@ use super::identify::{Account, LoginKind, login_kind};
 use super::ledger::{Phase, RotateJournal, RotateState};
 use super::login_identity::{Reader, UNAVAILABLE};
 pub use super::recover::{RecoverOutcome, recover};
+pub(super) use super::swap_authorize::Mover;
 use super::swap_authorize::{Proof, authorize};
 #[path = "swap_prepare.rs"]
 mod prepare;
@@ -16,7 +17,7 @@ pub(super) use super::swap_check::{ino_at, show};
 use super::swap_check::{may_go_live, no_oauth};
 pub use super::swap_expect::is_account_mismatch;
 use super::swap_expect::{relabel, settle};
-pub(super) use super::swap_finish::{finish, remove_unused_adoption};
+pub(super) use super::swap_finish::{account_moves, finish, remove_unused_adoption};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{
     CLAUDE_JSON, CREDS, LoginExchange, MoveError, REFRESH_LOCK, abort_point, check_root_private,
@@ -85,8 +86,8 @@ pub use for_tests::{swap, swap_by};
 
 /// Runs the swap through `exchange` after structural and trusted-identity
 /// authorization, checked against the accepted snapshot (None in legacy
-/// unit primitives) and, for a rotator swap, the decision's `may_cross`
-/// (S4). Returns the outgoing profile; refused authorization moves no
+/// unit primitives) and, for a rotator swap (`Mover::Rotator`), the
+/// decision's `may_cross` (S4). Returns the outgoing profile; refused authorization moves no
 /// login.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn swap_with(
@@ -98,7 +99,7 @@ pub(super) fn swap_with(
     now: i64,
     reader: Reader<'_>,
     basis: Option<&super::observe::Snap>,
-    may_cross: Option<bool>,
+    mover: Mover,
     exchange: &dyn LoginExchange,
 ) -> Result<ProfileName, ProfileError> {
     check_root_private(store.root()).map_err(|e| refused(format!("profile root {e}")))?;
@@ -160,7 +161,7 @@ pub(super) fn swap_with(
         Proof::Live,
     )?;
     super::swap_authorize::check_snapshot(&first, basis, to)?;
-    super::swap_authorize::check_org(&first, may_cross)?;
+    super::swap_authorize::check_org(&first, mover.may_cross())?;
     // Persist owned locks before final identity requests can block or terminate.
     let mut j = prepare::begin(store, rs, home, &from, to, now, &l, &t)?;
     let checked = authorize(
@@ -177,7 +178,7 @@ pub(super) fn swap_with(
     )
     // S4 again on the read the swap acts on: `same` compares an account with
     // no uuid by e-mail alone, so it would pass a change of organisation.
-    .and_then(|auth| super::swap_authorize::check_org(&auth, may_cross).map(|()| auth));
+    .and_then(|auth| super::swap_authorize::check_org(&auth, mover.may_cross()).map(|()| auth));
     let mut auth = match checked {
         Ok(auth) if first.same(&auth) && auth.current(store) => auth,
         other => {
@@ -284,25 +285,21 @@ pub(super) fn swap_with(
         .map_err(|_| ProfileError::RotateInconsistent(UNAVAILABLE.into()))?;
     super::swap_authorize::check_record(store, to, incoming.account())
         .map_err(|_| ProfileError::RotateInconsistent(UNAVAILABLE.into()))?;
-    // Issue #3777: only the rotator's own move (`may_cross` is set for it
-    // alone) between plan logins holds Claude Code's "don't ask again".
-    let plan_move = may_cross.is_some()
-        && !platform
-        && !platform_out
-        && basis.is_some_and(|s| plan_logins(s, &from, to));
-    let approve_from = auth.outgoing.account().filter(|_| plan_move);
-    finish(rs, home, &j, &incoming, live_login_at, approve_from)?;
+    // Issue #3777: only the rotator's own move between plan logins holds
+    // Claude Code's "don't ask again".
+    let plan = match (mover, basis) {
+        (Mover::Rotator { .. }, Some(s)) if !platform && !platform_out => {
+            account_moves::plan_starts(store, s, &from, to)
+        }
+        _ => None,
+    };
+    let hold = (plan.as_deref().zip(auth.outgoing.account()))
+        .map(|(plan_starts, from)| account_moves::Hold { from, plan_starts });
+    finish(rs, home, &j, &incoming, live_login_at, hold)?;
     drop_locks(store, rs, home, &mut j)?;
     rs.delete_journal()?;
     settle(store, &from, pending);
     Ok(from)
-}
-
-/// Issue #3777: whether a move from `from` to `to` is between plan logins
-/// in the snapshot the swap acts on: neither is marked for overflow (which
-/// includes the API-key profile) and the live login is not an API key.
-fn plan_logins(s: &super::observe::Snap, from: &ProfileName, to: &ProfileName) -> bool {
-    !s.platform_live() && !s.overflow.iter().any(|e| &e.name == from || &e.name == to)
 }
 
 /// Takes the refresh lock; an existing lock always refuses.

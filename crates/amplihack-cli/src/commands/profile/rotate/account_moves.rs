@@ -9,76 +9,127 @@
 //! The owner gave standing approval for that answer on moves between plan
 //! logins. So the rotator's own swap between plan logins writes the pair in
 //! the same write that puts the incoming `oauthAccount` in place
-//! (`swap_finish::finish`). Nothing is typed into any pane.
+//! (`swap_finish::finish`), and the rotate log records one line for it.
+//! Nothing is typed into any pane. Whether a running session reads the
+//! pair before it refuses to send has not been shown (see the reference's
+//! "Account moves held for Claude Code"); the log line is what ties a
+//! stalled session to a pair that was written.
 //!
 //! A session may have started on a login several moves ago. For each
-//! approved pair that ends at the outgoing login, the pair from the same
-//! start to the incoming login is approved too, so a session that the
-//! rotator has moved more than once goes on as well. Keys that are not
-//! well formed are left as they are and never extended. A value that is not
-//! an object is never replaced. A hand switch, an overflow or API-key move
-//! and a recovery write nothing here.
+//! approved pair that ends at the outgoing login and starts at a plan login
+//! (one with an expected record that is not marked for overflow), the pair
+//! from that start to the incoming login is approved too. A pair that
+//! starts anywhere else, such as an overflow login a person approved by
+//! hand, is kept and never extended. A value that is not an object is never
+//! replaced. A hand switch, an overflow or API-key move and a recovery write
+//! nothing here.
 
 use super::super::identify::Account;
+use super::super::identity_claims;
+use super::super::observe::Snap;
+use crate::commands::profile::auto_switch::kit::State;
+use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::store::ProfileStore;
 
 /// The key in `~/.claude.json` where Claude Code keeps the choice.
 pub const APPROVED_MOVES: &str = "approvedAccountMoves";
 
+/// The choice to hold for one rotator move: the outgoing account and the
+/// plan logins whose earlier approved pairs may be carried on.
+#[derive(Clone, Copy)]
+pub struct Hold<'a> {
+    pub from: &'a Account,
+    pub plan_starts: &'a [String],
+}
+
 /// The `login:<account>:<org>` half of a key, for an account that names one
 /// user in one organization with no `:` or `>` in either id.
 pub fn login_key(a: &Account) -> Option<String> {
-    let (uuid, org) = (a.uuid()?, a.org()?);
-    let plain = |s: &str| !s.contains([':', '>']);
-    (plain(uuid) && plain(org)).then(|| format!("login:{uuid}:{org}"))
+    half(a.uuid()?, a.org()?)
 }
 
-/// Adds to `v` (a parsed `.claude.json`) the approval for a move from `from`
-/// to `to`, and for every approved start that reached `from`. Returns
-/// whether `v` changed. A value of `v` or of the key that is not an object,
-/// an account without a usable key, or a move onto the same login changes
-/// nothing.
-pub fn approve(v: &mut serde_json::Value, from: &Account, to: &Account) -> bool {
-    let (Some(from), Some(to)) = (login_key(from), login_key(to)) else {
-        return false;
+fn half(account: &str, org: &str) -> Option<String> {
+    let plain = |s: &str| !s.is_empty() && !s.contains([':', '>']);
+    (plain(account) && plain(org)).then(|| format!("login:{account}:{org}"))
+}
+
+/// The keys of the plan logins in `s` for a move from `from` to `to`, or
+/// `None` when the move is not between plan logins: the live login is an
+/// API key, or either side is marked for overflow (which includes the
+/// API-key profile). A plan login is a profile of `store` that is not
+/// marked for overflow, ignored or an unmarked API-key profile, and whose
+/// expected record names an account and an organization.
+pub fn plan_starts(
+    store: &ProfileStore,
+    s: &Snap,
+    from: &ProfileName,
+    to: &ProfileName,
+) -> Option<Vec<String>> {
+    let marked = |n: &ProfileName| {
+        s.overflow.iter().any(|e| &e.name == n) || s.ignored.contains(n) || s.unmarked.contains(n)
+    };
+    if s.platform_live() || marked(from) || marked(to) {
+        return None;
+    }
+    let state = State::new(store.root()).ok();
+    let names = store.list().unwrap_or_default();
+    let keys = names
+        .iter()
+        .filter_map(|raw| ProfileName::parse(raw).ok())
+        .filter(|n| !marked(n))
+        .filter_map(|n| identity_claims::record(state.as_ref()?, &n).ok().flatten())
+        .filter_map(|r| half(&r.account, r.org.as_deref()?))
+        .collect();
+    Some(keys)
+}
+
+/// Adds to `v` (a parsed `.claude.json`) the approval for a move from
+/// `hold.from` to `to`, and for every approved start in `hold.plan_starts`
+/// that reached `hold.from`. Returns how many pairs were added. A value of
+/// `v` or of the key that is not an object, an account without a usable
+/// key, or a move onto the same login adds nothing.
+pub fn approve(v: &mut serde_json::Value, hold: Hold<'_>, to: &Account) -> usize {
+    let (Some(from), Some(to)) = (login_key(hold.from), login_key(to)) else {
+        return 0;
     };
     if from == to {
-        return false;
+        return 0;
     }
     let Some(root) = v.as_object_mut() else {
-        return false;
+        return 0;
     };
     let moves = root
         .entry(APPROVED_MOVES)
         .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
     let Some(moves) = moves.as_object_mut() else {
-        return false;
+        return 0;
     };
     let ends_at_from = format!(">{from}");
     let mut starts: Vec<String> = moves
         .iter()
         .filter(|(_, approved)| approved.as_bool() == Some(true))
         .filter_map(|(k, _)| k.strip_suffix(&ends_at_from))
-        .filter(|start| well_formed(start) && *start != to)
+        .filter(|start| *start != to && hold.plan_starts.iter().any(|p| p == start))
         .map(str::to_string)
         .collect();
     starts.push(from);
-    let mut changed = false;
+    let mut added = 0;
     for start in starts {
         let key = format!("{start}>{to}");
         if moves.get(&key).and_then(serde_json::Value::as_bool) != Some(true) {
             moves.insert(key, serde_json::Value::Bool(true));
-            changed = true;
+            added += 1;
         }
     }
-    changed
+    added
 }
 
-/// Whether `s` is one `login:<account>:<org>` half, as [`login_key`] makes.
-fn well_formed(s: &str) -> bool {
-    let mut parts = s.split(':');
-    matches!(
-        (parts.next(), parts.next(), parts.next(), parts.next()),
-        (Some("login"), Some(a), Some(o), None) if !a.is_empty() && !o.is_empty() && !a.contains('>') && !o.contains('>')
+/// The rotate log line for `added` pairs held on a move from profile `from`
+/// to profile `to`. It names only the profiles, as every log line does.
+pub fn held_line(from: &str, to: &str, added: usize) -> String {
+    format!(
+        "held Claude Code's account-move approval: {from} -> {to} \
+         ({added} pair(s) added to approvedAccountMoves)"
     )
 }
 

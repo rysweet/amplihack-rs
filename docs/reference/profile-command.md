@@ -13927,11 +13927,28 @@ with the value `true` (issue #3777).
 The rotator holds that answer for its own moves between plan logins. When
 a cycle's swap writes the incoming `oauthAccount` to `~/.claude.json`, the
 same write adds the pair from the outgoing login to the incoming one. For
-each pair already approved that ends at the outgoing login, it also adds
-the pair from that pair's start to the incoming login, so a session the
-rotator has moved more than once goes on as well. A session that the
-rotator moves therefore sends its next message on the new login with no
-menu. Nothing is typed into any pane.
+each pair already approved that ends at the outgoing login and starts at a
+plan login (a profile with an expected record that is not marked for
+overflow, ignored or an unmarked API-key profile), it also adds the pair
+from that start to the incoming login, so a session the rotator has moved
+more than once is covered as well. A pair that starts anywhere else, such
+as an overflow login a person approved by hand in Claude Code, is kept but
+never carried on. Nothing is typed into any pane.
+
+Each swap that adds a pair writes one line to the rotate log, naming the
+two profiles and the number of pairs added, for example
+`held Claude Code's account-move approval: first -> work (1 pair(s) added to approvedAccountMoves)`.
+No account or organization id is logged.
+
+What this has not shown: that a running session reads
+`approvedAccountMoves` again before it checks its owner, rather than using
+the configuration it loaded at start, and that a held pair stops the
+`nothing was sent` refusal as well as the menu. The key format is the one
+Claude Code writes when a person answers the menu; that it is the format
+the check reads has been seen in the binary's strings, not in a run. A
+session that stops after a rotator move with `nothing was sent`, after a
+rotate log line for that move, points to Claude Code not reading the held
+pair, and issue #3777 stays open for that case.
 
 Nothing is written for:
 

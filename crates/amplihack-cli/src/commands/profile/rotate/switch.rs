@@ -174,8 +174,9 @@ pub(super) fn switch_in(
                 now(),
                 ctx.identity_reader(),
                 Some(&first),
-                // A hand switch is the person's choice: no organisation rule.
-                None,
+                // A hand switch is the person's choice: no organisation rule,
+                // and no account-move choice held for Claude Code.
+                swap::Mover::Hand,
                 ctx.exchange.as_ref(),
             )?;
             out.emit(now(), &msg::switched(&from, name));
