@@ -7144,19 +7144,21 @@ any login that has some.
 
 ##### Session room
 
-Two rules hold the plan target of a move off a live plan login (issue
+Two rules hold the plan target of a move the decision rule makes (issue
 #1906, the maintainer's ruling of 11 December).
 
-**Rule 1, absolute room.** Every move onto a plan login, for any reason
-(`threshold`, `projected`, `plan-room`, `failed-probe`, `upgrade` and the
-[model-week move](#overflow-decision)), takes a target only when its
+**Rule 1, absolute room.** Every move onto a plan login that the decision
+rule or the [model-week move](#overflow-decision) makes, whatever its
+reason (`threshold`, `projected`, `plan-room`, `failed-probe` and
+`upgrade`), takes a target only when its
 session is below `--session-at` and at or below `--session-at` minus
 `--margin`. With `--session-at 95 --margin 3`, a target qualifies at 92% or
 lower; one at 93% or more is never taken. A live plan login at 100% of its
 session never moves to a login at 98% or 99%. A failed live probe says
 nothing about the live login, and nothing in favour of a target at 98%
 either, so a `failed-probe` move is held to this rule as well, before its
-[damping](#rotate-failed-live-probes).
+[damping](#rotate-failed-live-probes). That holds on a live credit login
+too: a failed probe there never moves to a plan login at 98%.
 
 **Rule 2, less session than the live login.** A `threshold` or `projected`
 swap that the live login's session makes due (its session, or a projection
@@ -7172,10 +7174,19 @@ the week rules (`--week-at`, `--target-week-max`).
 The rules apply after the qualifying test above, so the room a relief
 needs, the ranking and the [hold](#rotate-hold) are unchanged. With no
 target that meets them, the cycle stays on the live login, or the overflow
-rules move it to a credit login. The rules do not hold the overflow moves
-or a move off an overflow profile. A plan login they hold back still counts
+rules move it to a credit login. A plan login they hold back still counts
 as plan room, so the credit logins and the API key are held exactly as
 before.
+
+The overflow rules' own ways onto a plan login are not held by rule 1 in
+this change: the move off an overflow profile to the best plan login below
+`--session-at` (`overflow-out`, which ignores both margins), and, off the
+API key or a credit login that cannot spend, the move to an eligible plan
+login at or above `--session-at` or to the one that regains first (issues
+#3538 and #3568). Holding them would change those issues' behaviour, so
+whether rule 1 covers them is put to the maintainer on #1906. Until then,
+with `--session-at 95 --margin 3`, a credit login can still move to a plan
+login at 93% or 94%.
 
 When the rule leaves no target, the rotator stays on the live login and
 writes one line for the stay:

@@ -1401,6 +1401,30 @@ fn a_failed_probe_moves_only_to_a_target_with_session_room() {
     }
 }
 
+/// Issue #1906 (rule 1, "every move onto a plan login, for any reason"): a
+/// failed probe on a live credit login moves only to a plan login with
+/// session room. With `--session-at 95 --margin 3`, the only plan target at
+/// 98%, 96% or 95% of its session is never taken, and the cycle stays on
+/// the credit login. A target below `--session-at` is the overflow-out way,
+/// which comes first and is not this path.
+#[test]
+fn a_failed_probe_on_a_live_credit_login_never_moves_onto_a_full_plan_login() {
+    let far = Some(NOW + 5 * HOUR);
+    for session in [98.0, 96.0, 95.0] {
+        let mut case = Case::new("cred", failed())
+            .cand("spare", measured(session, 10.0, far, far))
+            .overflow(&["cred"]);
+        case.s.session_at = 95;
+        case.s.margin = 3;
+        let v = case.run();
+        assert!(
+            !matches!(&v.decision, Decision::Swap { to, .. } if to == &n("spare")),
+            "spare at {session}: {v:?}"
+        );
+        assert_eq!(v.decision, Decision::Stay, "spare at {session}: {v:?}");
+    }
+}
+
 /// Issue #1906: spare reads 80% of its session, not 84%, so it has session
 /// room (80 is at or below 85 minus the margin 5).
 #[test]

@@ -2,9 +2,9 @@
 
 #### Fixed
 
-- Every move off a live plan login onto a plan login, for any reason
-  (`threshold`, `projected`, `plan-room`, `failed-probe`, an upgrade or the
-  model-week move), now takes only a login whose session is below
+- Every move onto a plan login that the decision rule or the model-week
+  move makes (`threshold`, `projected`, `plan-room`, `failed-probe`, also
+  off a live credit login, or an upgrade) now takes only a login whose session is below
   `--session-at` and at or below `--session-at` minus `--margin`. Before,
   release 1.2.338 moved from a login at 91% to one at 93%, and 50 seconds
   later back to the first at 94%, and a login at 100% moved to one at 98%
@@ -25,5 +25,6 @@
   window that is still open, already shows no session room is not read
   again, so the later cycles of a stay with no target room read the live
   login and only the logins that may have gained room.
-- Moves off a credit or API-key login and the credit-login rules are
-  unchanged.
+- The overflow rules' own moves onto a plan login (`overflow-out`, and the
+  ways off the API key or a blocked credit login) and the credit-login rules
+  are unchanged.

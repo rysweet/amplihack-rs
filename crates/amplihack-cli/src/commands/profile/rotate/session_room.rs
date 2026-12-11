@@ -3,9 +3,10 @@
 //! session use than the live login. The two rules are the maintainer's
 //! ruling on #1906 of 11 December 01:37Z.
 //!
-//! Rule 1, absolute room. Every move off a live plan login onto a plan login,
-//! whatever its reason (`threshold`, `projected`, `plan-room`, `upgrade`,
-//! `failed-probe`, and the model-week way of #3689), takes a target only when
+//! Rule 1, absolute room. Every move onto a plan login that the decision rule
+//! or the model-week way of #3689 makes, whatever its reason (`threshold`,
+//! `projected`, `plan-room`, `upgrade`, and `failed-probe` off a live plan or
+//! credit login), takes a target only when
 //! its session is below `--session-at` and at or below `--session-at` minus
 //! `--margin` ([`has_room`]). With `--session-at 95 --margin 3` a target at
 //! exactly 92% is taken and one at 93% or more is never taken. A failed live
@@ -30,9 +31,12 @@
 //! The guard ([`targets`]) sits on the plan target list
 //! `overflow::decide_restricted` gives the decision rule ([`decide`]) and
 //! the model-week way (`overflow_near::model_way`), after the plan-room
-//! guard of #3736, so every decision and re-decision of a cycle uses it. The
-//! guard leaves alone moves off a credit or API-key login and the overflow
-//! rules (#3731, #3737): a plan login it holds back still counts as plan room
+//! guard of #3736, so every decision and re-decision of a cycle uses it, a
+//! failed probe on a live credit login included. The guard leaves alone the
+//! overflow rules' own ways onto a plan login (`overflow-out`, which ignores
+//! the margins, and the ways off the API key or a blocked credit login of
+//! #3538 and #3568), put to the maintainer on #1906, and the overflow tiers
+//! (#3731, #3737): a plan login it holds back still counts as plan room
 //! (`overflow_near::rooms`), so the credit and API-key tiers are held exactly
 //! as before. When it leaves no target for a swap that was due, the cycle
 //! stays ([`stay`]) and writes the stay line once per stay, or the overflow

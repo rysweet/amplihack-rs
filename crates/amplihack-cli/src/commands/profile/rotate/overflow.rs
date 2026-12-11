@@ -67,7 +67,7 @@
 //!   `Failed` is also dropped, after this function, by
 //!   `damp::keep_for_home_key`. A normal live reading follows every rule.
 
-use super::decide::{Decision, Measured, Reading, Reason, decide, session_room, target};
+use super::decide::{Decision, Measured, Reading, Reason, session_room, target};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::{OverflowEntry, PLATFORM_TIER};
 
@@ -379,10 +379,10 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         let off = near::way_off_blocked(s, &targets);
         return reread(off.map_or_else(|| no_move(Decision::Alert, earliest), out));
     }
-    // A failed live probe: the failed-probe rules with plan candidates as
-    // the only targets (`damp` then applies).
+    // A failed live probe: the failed-probe rules, `damp`, #1906 rule 1.
     if i.live.reading == Reading::Failed
-        && let d @ Decision::Swap { .. } = decide(s, &i.live.reading, &targets, i.swapped_at, i.now)
+        && let d @ Decision::Swap { .. } =
+            session_room::decide(s, i.live, true, &targets, i.swapped_at, i.now)
     {
         return verdict(d, Some(Tag::Out), None);
     }
