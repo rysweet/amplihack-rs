@@ -103,7 +103,8 @@ mod tests {
             ("sys", &["anon_inode:inotify"][..]),
         ] {
             let fd = proc.join(pid).join("fd");
-            fs::create_dir_all(&fd).unwrap();
+            fs::create_dir(proc.join(pid)).unwrap();
+            fs::create_dir(&fd).unwrap();
             for (i, target) in links.iter().enumerate() {
                 symlink(target, fd.join(i.to_string())).unwrap();
             }
