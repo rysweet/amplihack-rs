@@ -15,7 +15,8 @@
 //!   no retry (`end reason=login full`), and a wait for that login starts at
 //!   once, naming it in the recipe log's `account=` and the limit the swap
 //!   record read on it in `limit=`. A later record of room for that login
-//!   ends that wait, and the step retries;
+//!   ends that wait, and the step retries, as does a later swap to a
+//!   different login with room (the issue's own A → B → overflow sequence);
 //! - every `start` line names its limit and what may end it (`limit=`,
 //!   `ends_on=`).
 //!
@@ -412,6 +413,39 @@ fn a_full_logins_wait_names_a_weekly_limit_the_swap_record_read() {
     let room: Stage = Box::new(move || cycle(&p2, "Y", "stayed", None, true));
     let out = run_in_stages(&f, &mut c, vec![full, room]);
     assert_waited_on_the_full_login(&f, &out, &log, "Y", "weekly");
+}
+
+/// The issue's own sequence: X's wait, a swap onto the full Y, then a swap
+/// onto a different login, a credit-backed overflow login with room. The
+/// second swap is a change away from Y, the login the full-login wait is
+/// anchored on, so it ends Y's wait on room and the step retries once.
+#[test]
+fn a_full_logins_wait_ends_when_the_rotator_swaps_to_another_login_with_room() {
+    let f = with_profiles();
+    let (mut c, log) = home_step(&f, &session_message());
+    let (p1, p2) = (f.profiles.clone(), f.profiles.clone());
+    // B read 95%, above `--session-at`: no room.
+    let full: Stage = Box::new(move || swap(&p1, "Y", "swapped", None, false, (95, 40), None));
+    let room: Stage = Box::new(move || {
+        swap(
+            &p2,
+            CREDITS,
+            "swapped",
+            Some("in"),
+            true,
+            (0, 100),
+            Some(false),
+        );
+    });
+    let out = run_in_stages(&f, &mut c, vec![full, room]);
+    assert_waited_on_the_full_login(&f, &out, &log, "Y", "session");
+    let stderr = stderr_lines(&out);
+    assert_eq!(
+        ends(&stderr).iter().filter(|r| **r == "login full").count(),
+        1,
+        "the swap to a login with room is not a second full login: {}",
+        describe(&out)
+    );
 }
 
 /// An overflow login under a spend block is full; its wait is for spend.
