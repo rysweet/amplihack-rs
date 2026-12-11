@@ -9,20 +9,27 @@
 //! saved retry deadline and sends nothing (issue #3728), and the re-read
 //! reports that 429 as its label. Read-only: nothing here takes a lock,
 //! makes a request or writes.
+//!
+//! Issue #3774: a stored reading whose own reset has passed, or one taken
+//! no later than a `profile switch` the cycle reads the live login for, is
+//! not used in place of the read. [`held_live`] (issue #2889) is kept here
+//! too, for the line budget of `live_fresh.rs`.
 
 use super::super::super::cycle::Ctx;
 use super::super::super::decide::last_good::last_good;
 use super::super::super::decide::{Probed, Reading};
 use super::super::super::observe::Measurement;
 use super::read_at;
-use super::series::{Point, SESSION_WINDOW_SECS, stale_at};
+use super::series::{Held, Point, SESSION_WINDOW_SECS, stale_at};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_passive;
 
 /// The stored direct reading of the live login `name`, as a reading of this
 /// cycle, when it was taken after the live reading `m` measured, and is not
 /// stale at `t` by one `interval`. `None` otherwise, and the
-/// re-read then reads as before.
+/// re-read then reads as before. Issue #3774: also `None` when the stored
+/// reading's reset has passed by `t`, or it was taken at or before the
+/// switch the cycle reads again for (`Ctx::switch_read`).
 pub(super) fn newer_direct(
     ctx: &Ctx,
     name: &ProfileName,
@@ -37,10 +44,14 @@ pub(super) fn newer_direct(
         .probed
         .as_ref()
         .and_then(|(p, _)| read_at(p, m.measured_at));
-    if stale_at(at, t, interval) || measured.is_some_and(|m| at <= m) {
+    let before_switch = ctx.switch_read.is_some_and(|s| at <= s);
+    if stale_at(at, t, interval) || measured.is_some_and(|m| at <= m) || before_switch {
         return None;
     }
     let mut p = Probed::from_report(&report);
+    if super::forced::passed(ctx, &p, t) {
+        return None;
+    }
     // A direct read: never judged as a stale cached one (issue #1970).
     p.passive = false;
     p.carried = false;
@@ -115,4 +126,32 @@ fn known_reset(ctx: &Ctx, name: &ProfileName, at: i64, t: i64) -> Option<i64> {
     let r = report.session.as_ref()?.resets_at?;
     let opened = r.saturating_sub(SESSION_WINDOW_SECS);
     (at < r).then_some(if at >= opened { r } else { opened })
+}
+
+/// Issue #2889: the cached probe `cached` with the held reading `h` in place
+/// of its figures. The source, the login and the window shapes are the
+/// cached probe's. Use the held session and aggregate figures, their resets
+/// and the held reading's time, so history records its real age.
+/// Clear `carried` so `fresh::read_at` can use that time.
+///
+/// A window the cached probe did not read is not invented: a login with no
+/// session window keeps none, so no session limit is claimed for it.
+pub(super) fn held_live(cached: &Probed, h: &Held) -> Probed {
+    let mut p = cached.clone();
+    let aggregate = Reading::Measured {
+        session: h.session,
+        week: h.week,
+    };
+    if let Some(w) = p.windows.session.as_mut() {
+        w.used = h.session;
+        w.resets_at = h.resets;
+    }
+    if let Some(w) = p.windows.week.as_mut() {
+        w.used = h.week;
+        w.resets_at = h.week_resets;
+    }
+    p.reading = p.with_model_weeks(aggregate);
+    p.observed_at = Some(h.at);
+    p.carried = false;
+    p
 }

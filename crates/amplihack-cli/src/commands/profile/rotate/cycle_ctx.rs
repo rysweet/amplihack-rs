@@ -100,6 +100,9 @@ pub struct Ctx {
     pub(in crate::commands::profile::rotate) live_series: live::Series,
     /// Issue #2211: this cycle's projected or substituted live figures.
     pub(in crate::commands::profile::rotate) live_outlook: Option<live::Outlook>,
+    /// Issue #3774: the ledger's `switch_reread` marker this cycle's live
+    /// step read the live login again for; the cycle's record clears it.
+    pub(in crate::commands::profile::rotate) switch_read: Option<i64>,
     /// Issue #2909: the next cycle follows a limit record or a recorded
     /// reset, so it reads the live login and takes the other logins' figures
     /// from `stored` where it can (`event_read`). Only the watch loop sets it.
@@ -176,6 +179,7 @@ impl Ctx {
             counted_notes: Vec::new(),
             live_series: live::Series::default(),
             live_outlook: None,
+            switch_read: None,
             event: false,
             watch: false,
             stored: super::event_read::Stored::default(),
