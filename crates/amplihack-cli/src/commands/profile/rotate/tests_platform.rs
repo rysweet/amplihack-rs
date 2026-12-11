@@ -545,10 +545,28 @@ fn a_blocked_api_key_moves_to_a_credit_profile() {
     assert_eq!(v.tag, Some(Tag::Out));
 }
 
+/// Issue #3758 changed this expectation and kept the fixture: the blocked
+/// API key declines every call, so with no plan login below 100% and no
+/// credit login it moves to the plan login that regains first, `work`,
+/// whose reset is known.
+#[test]
+fn a_blocked_api_key_with_only_a_full_plan_login_moves_to_the_one_that_regains_first() {
+    let mut c = Case::on_key()
+        .cand("work", exhausted(FAR))
+        .cand("spare", failed())
+        .no_credits();
+    c.platform_block = Some(key_block("key_revoked", NOW + 62 * 86_400));
+    let v = c.run();
+    assert_eq!(v.decision, swap("work", Reason::OverflowOut), "{v:?}");
+    assert_eq!(v.tag, Some(Tag::Out));
+}
+
+/// Issue #3758: with no plan login below 100% and no known reset, the
+/// blocked API key has nowhere to go.
 #[test]
 fn a_blocked_api_key_with_nowhere_to_go_alerts_and_stays() {
     let mut c = Case::on_key()
-        .cand("work", exhausted(FAR))
+        .cand("work", exhausted(None))
         .cand("spare", failed())
         .no_credits();
     c.platform_block = Some(key_block("key_revoked", NOW + 62 * 86_400));
