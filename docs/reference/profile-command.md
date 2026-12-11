@@ -7327,8 +7327,11 @@ under the [overflow rules](#rotate-overflow).
 Off a login that cannot serve, rule 1 is set aside (issue #3758). A credit
 login that cannot spend, or the API key while its
 [block](#api-key-block) stands, already declines every call, so staying
-serves nothing. After the credit logins and the API key, a plan login with
-session room is still taken first. With none, the rotator takes the best
+serves nothing. After a credit login below `--session-at` and the API key,
+a plan login with session room is still taken first. A credit login at or
+above `--session-at` comes after the plan logins below 100% of both
+windows: it would meet its own session limit as soon as they do, and it
+costs money. With none, the rotator takes the best
 plan login below 100% of both windows, by the
 [target rule](#rotate-target-choice), and failing that the plan login that
 regains capacity first (issues #3538 and #3568). A plan login below 100% of
@@ -9340,7 +9343,16 @@ is:
      usable credit profile, `reason=overflow-out`, because credits cost
      less than the API key;
    - the live profile is blocked by a spend limit or an
-     [API-key block](#api-key-block): the next usable one after it;
+     [API-key block](#api-key-block): the next usable one after it.
+
+   A credit profile whose session is below `--session-at` is taken first.
+   One at or above `--session-at` is passed over while an eligible plan
+   login with session room exists, and, off a login that cannot serve (a
+   blocked credit profile, or the API key while its block stands), while
+   an eligible plan login below 100% of both windows exists (issue #3758):
+   that plan login is taken by step 3 instead. With every plan login full,
+   such a credit profile is taken ahead of the plan login that regains
+   capacity first;
 3. off the API key without a block, the first-ranked eligible plan login
    with [session room](#session-room), `reason=overflow-out`: it costs
    nothing. A plan login at or above `--session-at` minus `--margin` is

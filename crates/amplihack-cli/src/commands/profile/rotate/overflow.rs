@@ -348,7 +348,10 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         return verdict(swap(to, Reason::OverflowOut), Some(Tag::Out), None);
     }
     // Past here no plan login is room. #3758: off a login that cannot serve,
-    // `near::serve_way`, whose tier hold (`held`) reads all `targets`.
+    // `near::serve_way`, whose tier hold (`held`) reads all `targets`: while
+    // a plan login below 100% of both windows is eligible, `next_by_line`
+    // passes over a credit login at or above `--session-at` and the plan
+    // login is taken instead (tests_issue_3758_cycle, (g) and (h)).
     let out = |o| verdict(o, Some(Tag::Out), None);
     let near_out = near::last_way_off(s, &ways);
     let last = |d| near_out.clone().map_or(d, out);

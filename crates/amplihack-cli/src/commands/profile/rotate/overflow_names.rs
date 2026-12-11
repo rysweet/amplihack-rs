@@ -101,7 +101,9 @@ pub fn stay_on_credit(
 /// Issue #3758: the swap line's suffix when `way` names `to`, a plan login
 /// taken without session room by the margin off a live login that cannot
 /// serve; it names the live login's state and the fallback taken. Empty
-/// otherwise.
+/// otherwise: when the freshness gate's re-read moves the swap to another
+/// login, the fallback did not choose that login, so its line has no
+/// suffix.
 pub fn serve_way(way: Option<&ServeWay>, to: &ProfileName) -> String {
     let Some(way) = way.filter(|w| &w.to == to) else {
         return String::new();
