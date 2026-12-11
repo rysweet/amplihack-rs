@@ -126,6 +126,7 @@ fn write_record(root: &Path, from: &str, to: &str, at: i64) {
         },
         overflow: None,
         no_room_models: Vec::new(),
+        rotator_plan_move: false,
     };
     let dir = rotate_dir(root);
     fs::create_dir_all(&dir).unwrap();
