@@ -64,6 +64,12 @@ pub fn stored(read: usize, of: usize) -> String {
     format!("wake: read {read} of {of} logins, the others from their last reading")
 }
 
+/// Issue #3782: whether `line` is a cycle's `wake: read ...` line ([`stored`]
+/// or [`walked`]), the one line a cycle cut by a stop request still writes.
+pub fn is_read(line: &str) -> bool {
+    line.starts_with("wake: read ")
+}
+
 /// Issue #3728: why a watch cycle's walk of the candidates read no further
 /// while candidates were left. [`Unread::words`] ends the [`walked`] line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

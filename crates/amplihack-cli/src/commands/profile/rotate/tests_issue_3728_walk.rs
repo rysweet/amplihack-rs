@@ -48,6 +48,9 @@ mod end;
 /// Issue #3695: the shared exclude file in the cycle and in the walk.
 #[path = "tests_issue_3695_cycle.rs"]
 mod shared_exclude;
+/// Issue #3782: a cycle cut by a stop request writes no decision.
+#[path = "tests_issue_3782_cycle.rs"]
+mod stopped_cycle;
 /// The logins the walk did not reach, a read declined under a saved retry
 /// deadline, the API key after credit logins, and what a walk may start.
 #[path = "tests_issue_3728_walk_unread.rs"]

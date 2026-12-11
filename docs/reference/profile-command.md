@@ -1566,6 +1566,10 @@ never writes `no profile has capacity`: the
 counting such logins by their label, and the line that names the plan logins
 holding a marked overflow login back names each of them as `not measured`.
 That line is an ALERT, as it is for a read still running at the deadline.
+A cycle cut by a stop request decides nothing and writes neither line: the
+logins it did not reach are counted only on its `wake: read` line, as
+`not read after a stop request`, and no cycle line names them
+([#3782](https://github.com/rysweet/amplihack-rs/issues/3782)).
 Such a credit login stays a target, as a credit login whose read failed
 does, and the entry call decides before the API key is tried (issue #3778).
 The `no-capacity/unconfirmed` stay note is for a target the confirmation
@@ -7667,7 +7671,7 @@ rotator keeps that apart from a login that read as full.
 | `still running` | had not finished when the cycle stopped waiting |
 | `probe error` | ended another way: an HTTP 3xx or 5xx answer, an answer that could not be parsed, or `claude` that could not be started, written to, read or waited for |
 | `HTTP 429 (usage retry deadline not passed)` | was not sent, because the retry deadline the server set for the login's token in an earlier read has not passed; `profile usage` shows `HTTP 429` for it |
-| `not read after HTTP 429`, `not read by the cycle's deadline`, `not read after a stop request` | was not made: a `watch` cycle stopped reading candidates for that reason before it reached the login, and the rotator kept no reading of it that can stand ([Rotate wake](#rotate-wake)) |
+| `not read after HTTP 429`, `not read by the cycle's deadline`, `not read after a stop request` | was not made: a `watch` cycle stopped reading candidates for that reason before it reached the login, and the rotator kept no reading of it that can stand ([Rotate wake](#rotate-wake)). A cycle cut by a stop request writes no cycle line, so `not read after a stop request` reaches the log only as the count on its `wake: read` line |
 
 A login with a label is *unknown*. A probe that failed for a credential
 reason (an expired token, HTTP 401 or 403, a refused or failed refresh, an
@@ -12687,7 +12691,7 @@ run and prints their `reread:` lines; see
 | `wake: read <r> of <t> logins, <c> from their last reading, <u> not read <why>` | `watch` only: the cycle read the live login and the candidates in order, took `<c>` candidates' figures from their last reading and left `<u>` out of the decision. `<why>` says why it read no further: `after a confirmed candidate`, `as the decision needed no credit login`, `after a read answered HTTP 429`, `after the cycle's deadline passed` or `after a stop request`; the last three are written even when `<u>` is `0`. Written after the `cycle` line. See [Rotate wake](#rotate-wake). |
 | `wake: swap due, read <r> of <p> plan logins, <n> kept without session room, <k> with room; <why>` | `watch` only: a cycle whose swap was due read `<r>` of its `<p>` plan logins before it chose, left `<n>` unread because the reading the watch kept of each, in its open session window, shows no session room a read could change, and `<k>` of them had the room the swap needs. `<why>` says why the target won: it is the only plan login with room, or it ranks first by room in every model week, by a session below `--session-at`, by the most room, by the lower week at equal room, or by name at equal room and week; or no plan login has the session room a swap needs; or a rule other than the room ranking chose it. See [Rotate wake](#rotate-wake). |
 | `wake: watch rebuilt` / `wake: unavailable (<cause>), using --interval` / `wake: lost (<cause>), using --interval` | `watch` only: the ledger watch was lost and rebuilt, could not be made, or stopped working. `<cause>` is fixed text; see [Rotate wake](#rotate-wake). Each is written at most once per process, and none ends the rotator. |
-| `stop: signal received; cycle abandoned` | `watch` stopped during measurement or before the swap; nothing was moved. |
+| `stop: signal received; cycle abandoned` | `watch` stopped during measurement or before the swap; nothing was moved. Before it the cycle writes only its `wake: read` line, which counts the logins not read after the stop request, and no cycle line or decision line (#3782). |
 | `idle: auto-switch is off` | `watch` with auto-switch turned off; written once per change. |
 | `ALERT: auto-switch is off while the live login is exhausted (<profile>: <reason>)` | `watch` with auto-switch turned off, while the live login has no capacity left; see [Exhausted while off](#exhausted-while-off). Written on every cycle while the condition holds, and does not change what the cycle does. |
 | `skip: alert check failed: <error>` | `watch` with auto-switch turned off, when a ledger or `usage.json` cannot be read, so the [exhausted-while-off](#exhausted-while-off) check cannot run. Written on every paused cycle until the file loads again. |
@@ -12890,7 +12894,7 @@ name as the running `amplihack`.
 | When the signal arrives | What `watch` does |
 |-------------------------|-------------------|
 | Between cycles | Exits at once. |
-| During measurement | Stops its probes as it does at the probe deadline (`SIGKILL` to each probe's process group), writes `stop: signal received; cycle abandoned` and exits. Nothing is swapped. |
+| During measurement | Stops its probes as it does at the probe deadline (`SIGKILL` to each probe's process group), writes its `wake: read` line and then `stop: signal received; cycle abandoned`, and exits. It writes no cycle line and no decision line (no `wake: swap due`, `stay:`, swap, ALERT or `overflow: block ... not lifted` line). Nothing is swapped and no block is written. |
 | After measurement, before step 6 takes the lock | Writes the same line and exits without taking the lock. |
 | While it holds the lock (revalidation and swap) | Finishes the swap, writes the log lines, releases the lock, then exits. |
 

@@ -151,13 +151,15 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
         Some(stub) => stub(ctx, &first)?,
         None => measure_and_decide(ctx, &first)?,
     };
+    if ctx.stopping() {
+        return Ok(outcome::stopped(&mut out, &m)); // #3782: no cycle or decision line
+    }
     // Issues #2211, #1870: before `failed_live` moves on, so it is counted once.
     let m = fresh::live::step(ctx, &first, m)?;
     // Issue #2889: after the live step, so the line reports the live figures
-    // the cycle decided on and not the ones its probe happened to read, and
-    // before the target gate, so the candidate figures on it stay as
-    // measured. The `fresh_lines` of both steps are emitted below, so the
-    // stale-reading and re-read lines still follow this one.
+    // the cycle decided on, and before the target gate, so the candidate
+    // figures stay as measured. The `fresh_lines` of both steps are emitted
+    // below, so the stale-reading and re-read lines still follow this one.
     // Issue #3702: computed once; the swap line takes its live part from here.
     let (live_shown, others_shown) = cycle_shown(ctx, &first, &m, (ctx.now)());
     let (name, platform) = (live_name(&first.live), first.shown_platform());
@@ -174,14 +176,13 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
     if matches!(m.decision, Decision::Swap { reason, .. } if reason.live_needs_it()) {
         ctx.identity_budget.waive();
     }
+    if ctx.stopping() {
+        return Ok(outcome::stopped(&mut out, &m));
+    }
     m.fresh_lines.iter().for_each(|line| out.emit(now(), line));
     ctx.probe_whys.emit_new(&mut out, now(), (&first, &m)); // Issue #3778: re-reads.
     let failed_before = std::mem::replace(&mut ctx.failed_live, m.failed);
     note_home_key(ctx, &mut out, &first);
-    if ctx.stopping() {
-        out.emit(now(), msg::STOPPED);
-        return Ok(CycleOutcome::Stopped);
-    }
     // Step 6: revalidate and swap under the lock, held until the swap.
     let Some(lock) = state.try_lock(LOCK_WAIT)? else {
         out.emit(now(), msg::LOCK_BUSY);
