@@ -217,7 +217,9 @@ fn a_live_login_that_cannot_be_read_at_the_limit_blocks_no_login() {
     let lim = weekly_limit();
     let refused = w.refused_profile(None).expect("the start login is named");
     assert!(refused.is_err(), "the login cannot be told");
+    let lines = f.logged().len();
     book(&f.root, &refused, &lim);
+    assert_eq!(f.logged().len(), lines + 1, "one unattributed line");
     assert_eq!(listed(&f, TIER1), None, "tier 1 is not blocked");
     assert_eq!(listed(&f, CREDITS), None);
 }

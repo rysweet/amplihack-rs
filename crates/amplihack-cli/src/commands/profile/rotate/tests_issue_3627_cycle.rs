@@ -40,7 +40,7 @@ use super::super::decide::Reading;
 use super::super::decide::target_seen::Extra;
 use super::super::observe::{Measurement, Snap, decide_with, live_name};
 use super::super::spend_blocks::{call_check, credit_entry};
-use super::super::step_block::{handoff, note_limit_block};
+use super::super::step_block::{handoff, note_limit_block, note_unattributed};
 use super::super::tests_issue_1804_cycle::{CREDITS, CREDS, Fx, WORK, n};
 use super::super::tests_swap::{login, private};
 use super::tests_issue_3504_cycle::{TIER1, listed, live_login, probed, tier1_live};
@@ -474,6 +474,12 @@ fn an_attempt_that_ends_after_a_swap_blocks_no_login() {
     // cannot be booked to the starting login.
     let login = w.refused_profile(None);
     assert_eq!(login, Some(Err(n(TIER1))), "the login cannot be told");
+    // Book the answer as `auto_switch::rerun` does, so a regression to an
+    // `Ok` answer writes a block and fails the checks below.
+    match login.expect("the start login is named") {
+        Ok(login) => note_limit_block(&f.root, &login, t, Some(t + 3600), LimitKind::Session),
+        Err(began) => note_unattributed(&f.root, &began, t, LimitKind::Session),
+    }
     assert_eq!(listed(&f, TIER1), None, "the starting login is not blocked");
     assert_eq!(listed(&f, WORK), None, "nor is the login swapped in");
 }
