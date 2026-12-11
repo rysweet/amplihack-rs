@@ -14054,8 +14054,9 @@ The hook checks auto-switch, the payload's session id and
 `stop_hook_active`, and that a rotator runs. It takes any move deferred for
 the session, arms the same watches as the limit-resume hook and reads the
 record once. A qualifying record is acted on at once; otherwise the hook
-waits for the next record, a prompt in the session (`moved-on`), the
-session's exit or 7 days (`no-capacity-timeout`). On a qualifying move it
+waits for the next record, a prompt in the session (`moved-on`), a newer
+`move-resume` hook for the same session (`moved-on` with `superseded`),
+the session's exit or 7 days (`no-capacity-timeout`). On a qualifying move it
 re-checks auto-switch and the event marker, proves its pane by the
 [resume keys](#resume-keys) check, and takes one capture. Each screen is
 matched by its own text, lowercased; nothing from it is logged.
@@ -14106,6 +14107,18 @@ move screens either, it logs `screen-unrecognised` with `screen-unknown`
 and the move is not offered again. An untaken record is pruned with the
 prompt markers.
 
+At most one hook per session waits. Before it arms its watches, each hook
+writes its process id and start time to `resume/waiting/` under the
+session's hash, replacing the name of any earlier hook, and it also watches
+that directory. A waiting hook that sees the name replaced ends as
+`moved-on` with `superseded`; one replaced between its own write and its
+watch finds this in the one read it makes after arming. This bounds the
+waiters for turns that start without a typed prompt, such as a turn woken
+by the limit-resume hook's exit `2`, which write no prompt marker. With no
+prompt between them, the newer hook judges moves from the same time as the
+older one, so a move the older would have answered is not lost. A name is
+pruned with the prompt markers.
+
 Its log lines use the outcomes of the limit-resume hook. `resumed-keys`
 carries the `detail` `menu-answered` for the menu and none for the
 refusal; it is the hook's last line. `screen-unrecognised` exits `0` here
@@ -14114,7 +14127,8 @@ and carries one of `selection-unproven`, `confirm-unproven`,
 
 Cost: every session in which auto-switch is on keeps one waiting hook
 process, with its watches and pidfd, from the end of each turn until the
-next prompt, its exit or 7 days. Each rotator swap wakes all of them to
+next prompt, the end of the next turn (when a newer hook supersedes it),
+its exit or 7 days. Each rotator swap wakes all of them to
 read the swap record, and a swap that qualifies costs each a pane check and
 one capture. Before this hook, a waiting process existed only after a
 `StopFailure` with `rate_limit`.
@@ -14128,6 +14142,7 @@ interval. It watches:
 |--------|-----------------|---------------|
 | inotify on `<root>/.auto-switch.d/rotate/` | `swap.json` closed after writing or renamed into place | A swap record may have changed; read and judge it. |
 | inotify on `<root>/.auto-switch.d/resume/prompted/` | any file renamed into place | A prompt may have been sent; check this session's marker. |
+| inotify on `<root>/.auto-switch.d/resume/waiting/` (`move-resume` only) | any file renamed into place | A newer `move-resume` hook may have started; check this session's waiter name. |
 | a pidfd on the hook's parent process, the process the hook command runs through | the process exits | The session is normally gone: `session-gone`. The process is not Claude Code itself, so an exit of the session is otherwise noticed at the maximum wait. |
 | the `poll` timeout | the time left until 7 days after the hook's start | `no-capacity-timeout`. The timeout never resumes a session. |
 

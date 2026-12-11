@@ -357,8 +357,10 @@ pub(super) const AMPLIHACK_HOOK_SPECS: &[HookSpec] = &[
         matcher: Some("rate_limit"),
         async_rewake: true,
     },
-    // Login-move resume (issue #3777). Claude Code raises `Stop`, not
-    // `StopFailure`, for a turn a login move refused; the hook runs in the
+    // Login-move resume (issue #3777). Registered on `Stop` on the
+    // assumption, not observed, that a turn a login move refused ends like
+    // any other turn; no run has reached the refusal, so which event Claude
+    // Code raises for it, if any, is not known. The hook runs in the
     // background like `limit-resume` and never exits 2.
     HookSpec {
         event: "Stop",

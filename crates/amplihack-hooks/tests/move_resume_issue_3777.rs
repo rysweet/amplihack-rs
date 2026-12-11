@@ -13,6 +13,8 @@
 //! - a move made while the session was idle: deferred, then answered by the
 //!   next hook when that turn was refused.
 //! - the path writes no limit accounting and never exits 2.
+//! - two `Stop`s with no prompt between them: the newer hook supersedes the
+//!   older, so one hook per session waits.
 
 use amplihack_hooks::limit_resume::decide::{event_key, move_event_key, session_key};
 use amplihack_hooks::limit_resume::guard::{CommitError, GuardStore, Resumes};
@@ -21,7 +23,7 @@ use amplihack_hooks::limit_resume::keys::{
 };
 use amplihack_hooks::limit_resume::log::{LogEntry, LogWriteFailure};
 use amplihack_hooks::limit_resume::move_resume::{
-    MENU_ANSWERED, MOVE_DEFERRED, qualifies, run_with_io,
+    MENU_ANSWERED, MOVE_DEFERRED, SUPERSEDED, qualifies, run_with_io,
 };
 use amplihack_hooks::limit_resume::move_screen::{
     CONFIRM_UNPROVEN, MoveScreen, SELECTION_UNPROVEN, classify,
@@ -29,7 +31,7 @@ use amplihack_hooks::limit_resume::move_screen::{
 use amplihack_hooks::limit_resume::{Deps, Event, Outcome};
 use amplihack_utils::rotator_status::CycleStatus;
 use amplihack_utils::rotator_status::swap_record::{OverflowTarget, SwapReading, SwapRecord};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
 use std::path::Path;
 
@@ -95,6 +97,7 @@ struct MemGuard {
     prompted: Option<i64>,
     deferred: Option<i64>,
     released: u32,
+    waiters: HashMap<String, [i64; 2]>,
 }
 
 impl GuardStore for MemGuard {
@@ -124,6 +127,13 @@ impl GuardStore for MemGuard {
     }
     fn take_deferred_move(&mut self, _: &str) -> io::Result<Option<i64>> {
         Ok(self.deferred.take())
+    }
+    fn claim_waiter(&mut self, session: &str, waiter: [i64; 2]) -> io::Result<()> {
+        self.waiters.insert(session.to_string(), waiter);
+        Ok(())
+    }
+    fn waiter(&mut self, session: &str) -> io::Result<Option<[i64; 2]>> {
+        Ok(self.waiters.get(session).copied())
     }
     fn commit(
         &mut self,
@@ -160,6 +170,12 @@ struct Fake {
     keys: Vec<Key>,
     lines: Vec<(Outcome, Option<String>)>,
     captures: u32,
+    /// When set, the next `Superseded` event is raised by a second hook
+    /// run for the same session, started from a `Stop` with no prompt
+    /// before it, whose log lines are kept here.
+    second_stop: Option<Vec<(Outcome, Option<String>)>>,
+    /// When set, a newer hook claims the session as this one arms.
+    rival_at_arm: bool,
 }
 
 impl Fake {
@@ -182,6 +198,8 @@ impl Fake {
             keys: Vec::new(),
             lines: Vec::new(),
             captures: 0,
+            second_stop: None,
+            rival_at_arm: false,
         }
     }
     fn screens(mut self, s: &[&str]) -> Self {
@@ -221,11 +239,27 @@ impl Deps for Fake {
         false
     }
     fn arm(&mut self) -> io::Result<()> {
+        if self.rival_at_arm {
+            let session = session_key(SESSION_ID);
+            self.guard.waiters.insert(session, [1, self.now + 1]);
+        }
         Ok(())
     }
     fn wait_event(&mut self, _: i64) -> Event {
         self.now += 60;
         let e = self.events.pop_front().unwrap_or(Event::Deadline);
+        if e == Event::Superseded && self.second_stop.as_ref().is_some_and(Vec::is_empty) {
+            // The turn after this hook's own was started without a typed
+            // prompt, so no prompt marker was written; its `Stop` starts a
+            // second hook on the same guard state. It finds no move and
+            // waits until its deadline, which the stand-in reaches at once.
+            let mut second = Fake::new(None);
+            second.now = self.now;
+            second.guard = std::mem::take(&mut self.guard);
+            run(&mut second);
+            self.guard = std::mem::take(&mut second.guard);
+            self.second_stop = Some(second.lines);
+        }
         if e == Event::Swap
             && let Some(r) = self.swaps.pop_front()
         {
@@ -663,4 +697,58 @@ fn qualifies_needs_a_rotator_swap_onto_the_record_login() {
         ..r
     };
     assert!(!qualifies(&same, Some(&c), START - 300, None, START));
+}
+
+// ── One waiting hook per session ────────────────────────────────────────────
+
+#[test]
+fn a_second_stop_with_no_prompt_supersedes_the_waiting_hook() {
+    // The first hook finds no move and waits. The session's next turn is
+    // started by an `asyncRewake` wake, not a typed prompt, so no prompt
+    // marker ends the first hook; the second turn's `Stop` names a newer
+    // waiter, and the first hook ends on that event.
+    let mut d = Fake::new(None).events(&[Event::Superseded]);
+    d.second_stop = Some(Vec::new());
+    let (code, err) = run(&mut d);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert_eq!(
+        d.lines,
+        vec![(Outcome::MovedOn, Some(SUPERSEDED.to_string()))]
+    );
+    // The second hook ran its whole wait and was not itself superseded.
+    let second = d.second_stop.unwrap();
+    assert_eq!(second, vec![(Outcome::NoCapacityTimeout, None)]);
+    // The marker names the second hook, whose start is later.
+    let waiter = d.guard.waiters.get(&session_key(SESSION_ID)).copied();
+    assert_eq!(waiter.map(|[_, start]| start), Some(START + 60));
+    assert!(d.keys.is_empty());
+}
+
+#[test]
+fn a_waiter_marker_naming_this_hook_does_not_end_the_wait() {
+    // Another session's marker raises the same event; this session's
+    // marker still names this hook, so the wait goes on to the move.
+    let mut d = Fake::new(None)
+        .screens(&[NOTHING_SENT])
+        .events(&[Event::Superseded, Event::Swap]);
+    d.swaps.push_back(moved(4, -90));
+    run(&mut d);
+    assert_eq!(d.keys, RESUME_KEYS.to_vec());
+    assert_eq!(d.outcomes(), vec![Outcome::ResumedKeys]);
+}
+
+#[test]
+fn a_hook_already_replaced_before_it_waits_ends_at_once() {
+    // A newer hook claimed the session between this hook's claim and its
+    // watch, so no event shows it; the hook reads the marker once after
+    // arming and ends before it reads the swap record.
+    let mut d = Fake::new(Some(moved(4, 120))).screens(&[NOTHING_SENT]);
+    d.rival_at_arm = true;
+    run(&mut d);
+    assert!(d.keys.is_empty());
+    assert_eq!(d.captures, 0);
+    assert_eq!(
+        d.lines,
+        vec![(Outcome::MovedOn, Some(SUPERSEDED.to_string()))]
+    );
 }

@@ -19,6 +19,10 @@
 //!                       move-resume hook saw while the session was idle,
 //!                       taken by the session's next move-resume hook
 //!                       (issue #3777); kept as long as prompt markers
+//! waiting/<sha256 hex>  two lines, process id and start in epoch seconds,
+//!                       naming the session's newest move-resume hook; an
+//!                       older hook that sees it replaced ends (issue
+//!                       #3777); kept as long as prompt markers
 //! resume.log            see log.rs
 //! ```
 //!
@@ -108,6 +112,13 @@ pub trait GuardStore {
     /// Removes and returns the move [`GuardStore::defer_move`] remembered
     /// for `session`, so it is offered to one hook only.
     fn take_deferred_move(&mut self, session: &str) -> io::Result<Option<i64>>;
+    /// Names `waiter`, a move-resume hook's `[process id, start]`, as the
+    /// newest one for `session` (issue #3777), replacing any earlier one.
+    /// A waiting hook that reads another name has been superseded.
+    fn claim_waiter(&mut self, session: &str, waiter: [i64; 2]) -> io::Result<()>;
+    /// The move-resume hook [`GuardStore::claim_waiter`] last named for
+    /// `session`, if any.
+    fn waiter(&mut self, session: &str) -> io::Result<Option<[i64; 2]>>;
     /// Records a resume of `event` in `session` at `now`, for a hook that
     /// started at `start`. A session already resumed after `start` was
     /// woken by a newer or concurrent hook and is `Duplicate`.
@@ -426,6 +437,10 @@ impl GuardStore for FsGuard {
         if let Some(deferred) = self.existing_subdir("deferred")? {
             self.prune(&deferred, now, PROMPTED_RETENTION_SECS);
         }
+        // No waiter outlives MAX_WAIT, so an older name names no process.
+        if let Some(waiting) = self.existing_subdir("waiting")? {
+            self.prune(&waiting, now, PROMPTED_RETENTION_SECS);
+        }
         Ok(())
     }
 
@@ -458,6 +473,40 @@ impl GuardStore for FsGuard {
         match fs::remove_file(&file) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => Ok(at),
+        }
+    }
+
+    fn claim_waiter(&mut self, session: &str, waiter: [i64; 2]) -> io::Result<()> {
+        check_key(session)?;
+        let waiting = self.ensure_resume_dir()?.join("waiting");
+        ensure_private_dir(&waiting)?;
+        // Renamed into place, which is the event a waiting hook watches for.
+        // Not synced: a name lost in a crash names no live hook.
+        let [pid, start] = waiter;
+        write_private_atomic_nosync(&waiting, session, format!("{pid}\n{start}\n").as_bytes())
+    }
+
+    fn waiter(&mut self, session: &str) -> io::Result<Option<[i64; 2]>> {
+        check_key(session)?;
+        let Some(waiting) = self.existing_subdir("waiting")? else {
+            return Ok(None);
+        };
+        let Some((raw, meta)) = read_bounded_nofollow(&waiting.join(session), MAX_PROMPTED_BYTES)?
+        else {
+            return Ok(None);
+        };
+        if !owned_by_euid(&meta) || meta.mode() & 0o077 != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "waiter marker is not private",
+            ));
+        }
+        match parse_session(&raw).as_deref() {
+            Some(&[pid, start]) => Ok(Some([pid, start])),
+            _ => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "waiter marker is malformed",
+            )),
         }
     }
 

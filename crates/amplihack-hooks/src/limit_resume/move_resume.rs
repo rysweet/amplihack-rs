@@ -23,8 +23,12 @@
 //! arms the same watches as `limit-resume` and reads the swap record once.
 //! A record that qualifies is acted on at once; otherwise the hook waits,
 //! in [`Deps::wait_event`], for the next record, a prompt in the session
-//! (it moved on), the session's exit or `MAX_WAIT`. It never sleeps,
-//! retries or polls.
+//! (it moved on), a newer move-resume hook for the session (`moved-on`
+//! with [`SUPERSEDED`]), the session's exit or `MAX_WAIT`. It never
+//! sleeps, retries or polls. Before arming it names itself the session's
+//! waiter ([`claim_waiter`](super::guard::GuardStore::claim_waiter)), so
+//! at most one hook per session waits, whether or not a typed prompt
+//! started the turn.
 //!
 //! On a qualifying move it proves its pane ([`Deps::pane_check`]), takes
 //! one capture ([`Deps::move_screen`]) and takes at most one step:
@@ -81,6 +85,9 @@ pub const MENU_ANSWERED: &str = "menu-answered";
 /// `detail` of `not-resumed` for a qualifying move whose capture showed none
 /// of the move screens: the move is deferred to the session's next hook.
 pub const MOVE_DEFERRED: &str = "move-deferred";
+/// `detail` of `moved-on` for a waiting hook that a newer move-resume hook
+/// for the same session replaced: at most one hook per session waits.
+pub const SUPERSEDED: &str = "superseded";
 
 /// Whether `r`, with the ledger's last cycle `cycle` read at the same
 /// moment, is the rotator's own move between plan logins inside this
@@ -222,7 +229,23 @@ pub fn run_with<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogF
     // turn: the prompt that began it is the first the move could refuse.
     let since = prompted.filter(|&t| t <= start).unwrap_or(start);
     let since = deferred.filter(|&d| d < since).unwrap_or(since);
-    if let Err(e) = deps.arm() {
+    // One waiting hook per session. A turn that starts without a typed
+    // prompt (an `asyncRewake` wake, for one) writes no prompt marker, so
+    // the hook from the turn before would otherwise go on waiting beside
+    // this one. This hook names itself the session's newest; an older one
+    // reads the new name on its next wake and ends. With no prompt between
+    // them both hooks have the same `since`, so the newer sees every move
+    // the older would have, and a move the older deferred is taken above.
+    let me = [i64::from(std::process::id()), start];
+    if deps.guard().claim_waiter(&session, me).is_err() {
+        return end(deps, start, Outcome::GuardFailed);
+    }
+    let superseded = |deps: &mut D| {
+        deps.guard()
+            .waiter(&session)
+            .map(|w| w.is_some_and(|w| w != me))
+    };
+    if let Err(e) = deps.arm_move() {
         let kind = format!("{:?}", e.kind());
         return line(
             deps,
@@ -235,6 +258,32 @@ pub fn run_with<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogF
         );
     }
     let deadline = start.saturating_add(MAX_WAIT.as_secs() as i64);
+    let gone = |deps: &mut D, now: i64| match superseded(deps) {
+        Ok(true) => Some(line(
+            deps,
+            now,
+            Outcome::MovedOn,
+            None,
+            None,
+            None,
+            Some(SUPERSEDED),
+        )),
+        Ok(false) => None,
+        Err(_) => Some(line(
+            deps,
+            now,
+            Outcome::GuardFailed,
+            None,
+            None,
+            None,
+            None,
+        )),
+    };
+    // A hook that claimed the session between this one's claim and its
+    // watch raised no event this hook can see.
+    if let Some(outcome) = gone(deps, start) {
+        return outcome;
+    }
 
     // Read once after arming, so a move written before the watch is seen.
     let mut woke = Event::Swap;
@@ -254,6 +303,11 @@ pub fn run_with<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogF
                 Ok(_) => {}
                 Err(_) => return end(deps, now, Outcome::GuardFailed),
             },
+            Event::Superseded => {
+                if let Some(outcome) = gone(deps, now) {
+                    return outcome;
+                }
+            }
             Event::SessionGone => return end(deps, now, Outcome::SessionGone),
             Event::WatchLost => return end(deps, now, Outcome::WatchLost),
             Event::Deadline => return end(deps, now, Outcome::NoCapacityTimeout),

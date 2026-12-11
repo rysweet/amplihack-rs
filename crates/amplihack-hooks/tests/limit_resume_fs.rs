@@ -181,6 +181,22 @@ fn commit_creates_auto_switch_d_when_missing() {
     assert_eq!(mode(&t.path().join(".auto-switch.d")), 0o700);
 }
 
+/// Issue #3777: the move-resume waiter marker names the newest hook for a
+/// session, privately, and a later claim replaces it.
+#[test]
+fn a_later_waiter_claim_replaces_the_earlier_one() {
+    let r = root();
+    let mut g = FsGuard::new(r.path());
+    assert_eq!(g.waiter(&sess()).unwrap(), None);
+    g.claim_waiter(&sess(), [4242, NOW]).unwrap();
+    assert_eq!(g.waiter(&sess()).unwrap(), Some([4242, NOW]));
+    g.claim_waiter(&sess(), [4243, NOW + 60]).unwrap();
+    assert_eq!(g.waiter(&sess()).unwrap(), Some([4243, NOW + 60]));
+    let marker = resume_dir(r.path()).join("waiting").join(sess());
+    assert_eq!(mode(&marker), 0o600);
+    assert_eq!(mode(&resume_dir(r.path()).join("waiting")), 0o700);
+}
+
 #[test]
 fn seen_and_resumes_reflect_commits() {
     let r = root();

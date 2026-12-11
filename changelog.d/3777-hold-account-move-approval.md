@@ -37,7 +37,9 @@
   `nothing was sent`, and which menu option it selects by default.
 - Cost: every session with auto-switch on now keeps one waiting hook
   process, with inotify watches and a pidfd, between turns, for up to 7
-  days. Each rotator swap wakes all of them to read the swap record, and a
+  days. A newer `move-resume` hook for the same session ends the older one
+  (`moved-on` with `superseded`), so turns started without a typed prompt,
+  such as a `limit-resume` wake, do not add waiters. Each rotator swap wakes all of them to read the swap record, and a
   qualifying swap costs each a pane check and one `tmux capture-pane`.
   Each waiting process holds its own inotify instance, counted against
   `fs.inotify.max_user_instances` (128 by default on many distributions);

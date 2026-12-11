@@ -140,6 +140,14 @@ impl GuardStore for MemGuard {
         panic!("the limit path never takes a deferred login move")
     }
 
+    fn claim_waiter(&mut self, _: &str, _: [i64; 2]) -> io::Result<()> {
+        panic!("the limit path never names a move-resume waiter")
+    }
+
+    fn waiter(&mut self, _: &str) -> io::Result<Option<[i64; 2]>> {
+        panic!("the limit path never reads a move-resume waiter")
+    }
+
     fn prompted_at(&mut self, session: &str) -> io::Result<Option<i64>> {
         if self.fail_prompted {
             return Err(io::Error::other("injected"));

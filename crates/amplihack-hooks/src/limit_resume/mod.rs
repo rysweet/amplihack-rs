@@ -263,6 +263,9 @@ pub enum Event {
     Swap,
     /// A prompt marker was written: check whether the user moved on.
     Prompted,
+    /// A waiter marker was written (only after [`Deps::arm_move`]): check
+    /// whether a newer move-resume hook took over the session.
+    Superseded,
     /// The Claude Code session exited.
     SessionGone,
     /// A watch is gone, or the wait failed.
@@ -297,6 +300,13 @@ pub trait Deps {
     /// Sets up the watches on the swap record, the prompt markers and the
     /// session's process. An error means nothing can be waited on.
     fn arm(&mut self) -> io::Result<()>;
+    /// As [`Deps::arm`], and also watches the waiter markers, so a
+    /// move-resume hook learns that a newer one took over its session
+    /// ([`Event::Superseded`]). The default arms only [`Deps::arm`]'s
+    /// watches.
+    fn arm_move(&mut self) -> io::Result<()> {
+        self.arm()
+    }
     /// Blocks until an event or `deadline` (epoch seconds). Before a
     /// successful [`Deps::arm`] it returns [`Event::WatchLost`].
     fn wait_event(&mut self, deadline: i64) -> Event;
@@ -791,6 +801,8 @@ fn run_with_affinity<D: Deps + ?Sized>(
                 Ok(Some(why)) => return note(deps, now, Outcome::MovedOn, moved(why)),
                 Err(_) => return finish(deps, now, Outcome::GuardFailed),
             },
+            // Only `arm_move` watches the waiter markers.
+            Event::Superseded => {}
             Event::SessionGone => return finish(deps, now, Outcome::SessionGone),
             Event::WatchLost => return finish(deps, now, Outcome::WatchLost),
             Event::Deadline => return finish(deps, now, Outcome::NoCapacityTimeout),
@@ -997,6 +1009,12 @@ fn prompted_dir(root: &Path) -> PathBuf {
     root.join(".auto-switch.d").join("resume").join("prompted")
 }
 
+/// The move-resume waiter markers' directory,
+/// `<root>/.auto-switch.d/resume/waiting` (issue #3777).
+fn waiting_dir(root: &Path) -> PathBuf {
+    root.join(".auto-switch.d").join("resume").join("waiting")
+}
+
 impl SystemDeps {
     /// Leaves the fixed-name `log-write-failed` marker for a line that was
     /// not written; [`log::mark_failure`] writes only into a private resume
@@ -1011,6 +1029,50 @@ impl SystemDeps {
             log::mark_failure(&self.guard.resume_dir(), now, outcome, reason);
         }
         written
+    }
+
+    /// Sets up the waiter on the swap record, the prompt markers and, for
+    /// `waiting` (the move-resume hook's waiter markers), a third watch,
+    /// whose events are [`Event::Superseded`].
+    fn arm_with(&mut self, waiting: Option<PathBuf>) -> io::Result<()> {
+        let rotate = rotate_dir(&self.root);
+        let prompted = prompted_dir(&self.root);
+        check_watch_dir(&rotate)?;
+        check_watch_dir(&prompted)?;
+        if let Some(dir) = &waiting {
+            check_watch_dir(dir)?;
+        }
+        // S5: init adopts orphans, so a parent of 1 is no session.
+        if self.parent == 1 {
+            return Err(io::Error::other("the session has already exited"));
+        }
+        let mut watches = vec![
+            Watch {
+                dir: rotate,
+                name: Some(SWAP_FILE),
+                mask: SWAP_MASK,
+            },
+            Watch {
+                dir: prompted,
+                name: None,
+                mask: PROMPT_MASK,
+            },
+        ];
+        if let Some(dir) = waiting {
+            watches.push(Watch {
+                dir,
+                name: None,
+                mask: PROMPT_MASK,
+            });
+        }
+        let waiter = Waiter::new(&watches, self.parent)?;
+        // S5: the pidfd names the session only while it is still the
+        // parent; checked after it is open, so a reused pid cannot pass.
+        if std::os::unix::process::parent_id() != self.parent {
+            return Err(io::Error::other("the session has already exited"));
+        }
+        self.waiter = Some(waiter);
+        Ok(())
     }
 }
 
@@ -1073,34 +1135,12 @@ impl Deps for SystemDeps {
     }
 
     fn arm(&mut self) -> io::Result<()> {
-        let rotate = rotate_dir(&self.root);
-        let prompted = prompted_dir(&self.root);
-        check_watch_dir(&rotate)?;
-        check_watch_dir(&prompted)?;
-        // S5: init adopts orphans, so a parent of 1 is no session.
-        if self.parent == 1 {
-            return Err(io::Error::other("the session has already exited"));
-        }
-        let watches = [
-            Watch {
-                dir: rotate,
-                name: Some(SWAP_FILE),
-                mask: SWAP_MASK,
-            },
-            Watch {
-                dir: prompted,
-                name: None,
-                mask: PROMPT_MASK,
-            },
-        ];
-        let waiter = Waiter::new(&watches, self.parent)?;
-        // S5: the pidfd names the session only while it is still the
-        // parent; checked after it is open, so a reused pid cannot pass.
-        if std::os::unix::process::parent_id() != self.parent {
-            return Err(io::Error::other("the session has already exited"));
-        }
-        self.waiter = Some(waiter);
-        Ok(())
+        self.arm_with(None)
+    }
+
+    fn arm_move(&mut self) -> io::Result<()> {
+        let waiting = waiting_dir(&self.root);
+        self.arm_with(Some(waiting))
     }
 
     fn wait_event(&mut self, deadline: i64) -> Event {
@@ -1118,6 +1158,8 @@ impl Deps for SystemDeps {
         };
         match waiter.wait(until) {
             Ok(Woke::File(1)) => Event::Prompted,
+            // Watch 2 exists only after `arm_move`.
+            Ok(Woke::File(2)) => Event::Superseded,
             // An overflow may have dropped a write of the record.
             Ok(Woke::File(_) | Woke::Overflow) => Event::Swap,
             Ok(Woke::ProcessGone) => Event::SessionGone,
@@ -1125,7 +1167,6 @@ impl Deps for SystemDeps {
             Ok(Woke::Lost(_)) | Err(_) => Event::WatchLost,
         }
     }
-
     fn read_swap(&mut self, now: i64) -> Option<SwapRecord> {
         swap_record::read_swap(&self.root, now)
     }
