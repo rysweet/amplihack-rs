@@ -801,8 +801,9 @@ pub const SPEND_LIMIT_OPENINGS: [&str; 3] = [
 ///
 /// The line, with box sides, whitespace and a leading reply bullet (`●`,
 /// `⏺`) or result mark (`⎿`) taken off, must open with one of
-/// [`SPEND_LIMIT_OPENINGS`], and its first sentence, up to the first `·`
-/// with closing `.` or `!` dropped, must end with [`SPEND_LIMIT_MARKER`].
+/// [`SPEND_LIMIT_OPENINGS`], and its first sentence, up to the first `·`,
+/// `. ` or `! `, with a closing `.` or `!` dropped, must end with
+/// [`SPEND_LIMIT_MARKER`].
 /// A reply that only mentions a spend limit, such as `● Added a spend limit
 /// marker to keys.rs`, is not that line: it stays a turn, and it neither
 /// holds the pane nor makes the screen [`PromptScreen::Stopped`].
@@ -813,8 +814,12 @@ pub fn is_spend_limit_line(line: &str) -> bool {
     let Some(rest) = SPEND_LIMIT_OPENINGS.iter().find_map(|o| t.strip_prefix(o)) else {
         return false;
     };
-    let sentence = rest.split('·').next().unwrap_or(rest);
-    sentence
+    let end = [rest.find('·'), rest.find(". "), rest.find("! ")]
+        .into_iter()
+        .flatten()
+        .min()
+        .unwrap_or(rest.len());
+    rest[..end]
         .trim_end()
         .trim_end_matches(['.', '!'])
         .ends_with(SPEND_LIMIT_MARKER)

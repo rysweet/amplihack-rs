@@ -1882,7 +1882,7 @@ The spend-limit line is matched as a whole sentence, not as the words
 `spend limit`, which are common in conversation. With box sides,
 whitespace and a leading `●`, `⏺` or `⎿` taken off, the line must open
 with `you have hit your` or `you've hit your`, and its first sentence, up
-to the first `·`, must end with `spend limit`: `You have hit your
+to the first `·`, `. ` or `! `, must end with `spend limit`: `You have hit your
 individual spend limit` or `You've hit your org's monthly spend limit ·
 …`. A reply such as `● Added a spend limit marker` is not that line, so it
 is an ordinary turn.

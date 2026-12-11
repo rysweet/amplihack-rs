@@ -798,6 +798,8 @@ fn the_spend_limit_sentence_is_matched_whole() {
         "\u{23fa} you have hit your individual spend limit",
         "  \u{23bf}  you have hit your individual spend limit",
         "\u{2502} you have hit your individual spend limit \u{2502}",
+        "you have hit your individual spend limit. contact your admin to raise it",
+        "you've hit your org's monthly spend limit! ask an admin for more",
     ] {
         assert!(is_spend_limit_line(line), "{line}");
     }
@@ -810,6 +812,7 @@ fn the_spend_limit_sentence_is_matched_whole() {
         "you've hit your spend limit marker bug again",
         "\u{25cf} i think you have hit your individual spend limit",
         "you've hit your opus limit \u{b7} resets 5pm",
+        "you have hit your limit. the spend limit is next",
     ] {
         assert!(!is_spend_limit_line(line), "{line}");
     }
