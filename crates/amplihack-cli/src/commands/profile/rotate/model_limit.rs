@@ -47,7 +47,9 @@ pub const TOO_MANY_MODELS: &str = "too many model limits";
 /// One record: when the step met the limit, when the record ends, and
 /// whether the message stated the reset it ends at. Issue #3768: `credit`
 /// marks a record a step wrote for a credit login. It is written only when
-/// set, so a reader that does not know it reads the record as before.
+/// set, so a reader that does not know it reads the record as before. Such
+/// a reader judges it against [`MODEL_LIMIT_SECS`] and drops a credit
+/// record that runs longer, which the changelog states under Upgrade.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelLimit {
     pub at: i64,

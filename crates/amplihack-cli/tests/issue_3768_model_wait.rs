@@ -10,12 +10,19 @@
 //! so only the ledger writes can end the wait; the shared ceiling bounds a
 //! wait they do not end. The last test runs with no rotator, where the
 //! ledger's `live` is not kept current and the record holds nothing back.
+//!
+//! The rerun tests run a step that inherited the credit profile X with
+//! auto-switch on, so a limit on X is followed by a rerun under Y. The
+//! wait is planned from X's limit, and the model it holds and watches must
+//! come from that same attempt, whatever limit Y's rerun met.
 
 #![cfg(unix)]
 
-use crate::issue_1618_fixture::{Fixture, SPEND_TEXT, describe, events, private_file};
-use crate::issue_1618_wait_profiles::with_profiles;
-use crate::issue_1801_capacity_wait::{real_clock, real_now, rotator_running, run_during_wait};
+use crate::issue_1618_fixture::{Fixture, SPEND_TEXT, describe, events, executable, private_file};
+use crate::issue_1618_wait_profiles::{switch_on, with_profiles};
+use crate::issue_1801_capacity_wait::{
+    real_clock, real_now, rotator_running, run_during_wait, x_is_live,
+};
 use crate::issue_2857_limit_after_a_wait::home_step;
 use crate::support::wait::wait_until;
 use std::fs;
@@ -207,6 +214,146 @@ fn with_no_rotator_running_the_record_holds_no_change_back() {
     assert_eq!(
         last_two(&ev),
         ["end reason=rotator capacity", "resume attempt=2"],
+        "{ev:?}"
+    );
+}
+
+/// A session limit naming no model, with a reset hours away on any clock.
+const SESSION_TEXT: &str =
+    "You've hit your session limit \u{b7} resets 8:30am (America/Los_Angeles)";
+
+/// The auto-switch readings, stamped now: X with room, and Y at `y_pct`
+/// of its five-hour window.
+fn readings(y_pct: f64) -> String {
+    let at = real_now();
+    let reading = |pct: f64| {
+        serde_json::json!({
+            "five_hour": {"used_percentage": pct, "resets_at": at + 3600},
+            "seven_day": {"used_percentage": 5.0, "resets_at": at + 86_400},
+            "observed_at": at,
+            "source": "statusline",
+        })
+    };
+    serde_json::json!({
+        "version": 1,
+        "accounts": {"X": reading(10.0), "Y": reading(y_pct)},
+    })
+    .to_string()
+}
+
+/// Wraps the fixture's stub `claude` so its first call, under X, first
+/// moves `room` over the auto-switch readings: Y gains room while X's
+/// attempt runs. Before that Y is full, so the step starts under X and is
+/// not moved onto the plan login Y for having room.
+const ROOM_ON_FIRST_CALL: &str = r#"#!/bin/sh
+case "$1" in
+  --version) exec "$REAL_CLAUDE" "$@" ;;
+esac
+if [ -e "$ROOM_FILE" ]; then mv "$ROOM_FILE" "$USAGE_FILE"; fi
+exec "$REAL_CLAUDE" "$@"
+"#;
+
+/// A step that inherited the credit profile X, with auto-switch on: its
+/// first call, under X, meets `x_limit`; the rerun under the plan login Y
+/// meets `y_limit`; the retry after the wait succeeds.
+fn rerun_step(f: &Fixture, x_limit: &str, y_limit: &str) -> Command {
+    let out = f.run(&mut f.cmd(&["profile", "overflow", "add", "X"]));
+    assert!(out.status.success(), "overflow add X: {}", describe(&out));
+    switch_on(f);
+    x_is_live(f);
+    let usage = f.profiles.join(".auto-switch.d").join("usage.json");
+    let room = f.profiles.join(".auto-switch.d").join("usage.room");
+    private_file(&usage, &readings(100.0));
+    private_file(&room, &readings(10.0));
+    let real = f.tools.join("claude.real");
+    fs::rename(f.tools.join("claude"), &real).unwrap();
+    executable(&f.tools.join("claude"), ROOM_ON_FIRST_CALL);
+    let mut c = f.step();
+    c.env("AMPLIHACK_CLAUDE_PROFILE", "X")
+        .env("CLAUDE_CONFIG_DIR", f.profiles.join("X"))
+        .env("AMPLIHACK_CLAUDE_AUTO_SWITCH", "1")
+        .env("REAL_CLAUDE", real)
+        .env("ROOM_FILE", room)
+        .env("USAGE_FILE", usage)
+        .env("LIMIT_PROFILE", "")
+        .env("LIMIT_CALLS", "2")
+        .env("LIMIT_MESSAGE_X", x_limit)
+        .env("LIMIT_MESSAGE_Y", y_limit);
+    real_clock(&mut c);
+    c
+}
+
+fn assert_ran_x_then_y_then_x(f: &Fixture) {
+    assert_eq!(f.count("0"), 3, "X, then Y, then the retry after the wait");
+    assert_eq!(f.call("0", 1)["PROFILE"], "X");
+    assert_eq!(f.call("0", 2)["PROFILE"], "Y");
+    assert_eq!(f.call("0", 3)["PROFILE"], "X");
+}
+
+/// The model-wait markers the rotator reads, as file names.
+fn model_wait_markers(profiles: &Path) -> Vec<String> {
+    let dir = ledger_path(profiles).with_file_name("model_waits");
+    fs::read_dir(dir)
+        .map(|d| {
+            d.filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// X meets the Fable limit and the rerun under Y meets a limit naming no
+/// model. The wait is X's, so it still holds X's Fable record: it ends when
+/// that record ends.
+#[test]
+fn a_rerun_limit_naming_no_model_keeps_the_wait_on_xs_fable_record() {
+    let f = with_profiles();
+    let _rotator = rotator_running(&f);
+    let mut c = rerun_step(&f, &fable_in_two_hours(), SESSION_TEXT);
+    let profiles = f.profiles.clone();
+    let out = run_during_wait(&f, &mut c, move || {
+        assert_x_has_a_credit_fable_record(&profiles);
+        let markers = model_wait_markers(&profiles);
+        assert_eq!(markers.len(), 1, "one Fable marker: {markers:?}");
+        rotator_writes(&profiles, "X", false, |l| {
+            l["model_limits"].as_object_mut().unwrap().remove("X");
+        });
+    });
+    assert!(out.status.success(), "{}", describe(&out));
+    assert_ran_x_then_y_then_x(&f);
+    let ev = events(&out);
+    assert_eq!(
+        last_two(&ev),
+        ["end reason=record ended", "resume attempt=3"],
+        "{ev:?}"
+    );
+}
+
+/// X meets a limit naming no model and the rerun under Y meets the Fable
+/// limit. The wait is for X's own limit, so it holds no Fable marker.
+#[test]
+fn a_rerun_fable_limit_puts_no_model_on_xs_wait() {
+    let f = with_profiles();
+    let _rotator = rotator_running(&f);
+    let mut c = rerun_step(&f, SESSION_TEXT, &fable_in_two_hours());
+    let profiles = f.profiles.clone();
+    let out = run_during_wait(&f, &mut c, move || {
+        let markers = model_wait_markers(&profiles);
+        assert!(markers.is_empty(), "no model marker: {markers:?}");
+        // X's own capacity wait ends as any other does: readings with room.
+        let usage = profiles.join(".auto-switch.d").join("usage.json");
+        let tmp = usage.with_extension("tmp");
+        private_file(&tmp, &readings(10.0));
+        fs::rename(&tmp, &usage).unwrap();
+    });
+    assert!(out.status.success(), "{}", describe(&out));
+    assert_eq!(f.count("0"), 3, "X, then Y, then the retry after the wait");
+    assert_eq!(f.call("0", 1)["PROFILE"], "X");
+    assert_eq!(f.call("0", 2)["PROFILE"], "Y");
+    let ev = events(&out);
+    assert_eq!(
+        last_two(&ev),
+        ["end reason=login capacity", "resume attempt=3"],
         "{ev:?}"
     );
 }

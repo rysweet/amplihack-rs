@@ -588,14 +588,16 @@ fn attempts(
     // cleared with `inherited_wait`, and offered to the wait, which also ends
     // when an accepted call lifts the block on this login.
     let mut credit_block: Option<ProfileName> = None;
-    // Issue #3768: the model the limit behind `inherited_wait` named, set
-    // and cleared with it and offered to the wait.
+    // Issue #3768: the model the limit behind `inherited_wait` named, the
+    // credit login that limit's attempt started on (when it named a model),
+    // and whether this step's write left that login's record for the model
+    // standing. All three are taken from the same attempt as
+    // `inherited_wait` (the one under the step's own profile), set and
+    // cleared with it, and offered to the wait. A limit met by an
+    // auto-switch rerun under another profile changes none of them, as it
+    // does not change `inherited_wait`.
     let mut model_wait = None;
-    // Issue #3768: the credit login that limit's attempt started on, when
-    // the limit named a model; set and cleared with `inherited_wait`.
     let mut model_login: Option<ProfileName> = None;
-    // Issue #3768: whether this step's write left that login's record for
-    // the model standing; set and cleared with `model_login`.
     let mut model_written = false;
     // Set when the step was moved off the inherited profile only for being
     // over the auto-switch threshold (no window at 100%). That profile still
@@ -862,8 +864,10 @@ fn attempts(
         // retry that printed both is planned by the message here and the 429
         // beside it adds nothing.
         if let Some(lim) = &limited {
-            model_wait = lim.model;
-            model_written = false;
+            // Issue #3768: whether this attempt's write left a credit
+            // record for the model standing. It reaches `model_written`
+            // only when the attempt ran under the step's own profile.
+            let mut wrote_credit_model = false;
             // Issues #2890, #2911, #2909: every limit of every kind blocks
             // the login this attempt ran under, until the reset the message
             // stated, held to the kind's own window (five hours for a
@@ -928,7 +932,8 @@ fn attempts(
                     // Issue #3768: on a credit login the record is marked
                     // `credit` and ends at the stated reset.
                     (Some(Ok(login)), Some(model)) if sb::started_on_credit_login(root, login) => {
-                        model_written = sb::note_credit_model_limit(root, login, at, until, model);
+                        wrote_credit_model =
+                            sb::note_credit_model_limit(root, login, at, until, model);
                     }
                     (Some(Ok(login)), Some(model)) => {
                         sb::note_model_limit(root, login, at, until, model);
@@ -977,6 +982,10 @@ fn attempts(
                 // login's limit, and an attempt whose login cannot be told,
                 // keep the plan-login wait too.
                 credit_block = None;
+                // Issue #3768: the model, login and record behind the wait
+                // come from this attempt, the one that sets `inherited_wait`.
+                model_wait = lim.model;
+                model_written = wrote_credit_model;
                 model_login = match (ledger_root.as_deref(), &refused, lim.model) {
                     (Some(root), Some(Ok(login)), Some(_))
                         if rotate::step_block::started_on_credit_login(root, login) =>

@@ -20,3 +20,17 @@
   change only to a login with no record for the model. With no rotator running, the ledger's live
   login is not kept current, and the wait keeps the gate it had before.
 - `rotate status` lists the standing one-model records.
+- A step that meets a one-model limit and is then rerun by auto-switch
+  under another profile keeps the model, the credit login and the record
+  of the attempt that timed its wait. A limit met on the rerun no longer
+  changes what the wait holds back or watches.
+
+#### Upgrade
+
+- An older amplihack binary does not read `credit`. It judges a credit
+  record against the seven-day rule for one-model records and drops one
+  that runs longer, such as a monthly Fable record, when it loads the
+  ledger, and loses it when it saves the ledger. Until every rotator and
+  step on a host runs this release, such a record can be lost, and the
+  login then behaves as it did before this change. Restart rotators when
+  this release is installed.
