@@ -1266,6 +1266,7 @@ fn credits_off_rows_show_n_a_and_start_no_claude() {
                 "profile",
                 "session",
                 "session_limit",
+                "sign_in_ends",
                 "source",
                 "spend",
                 "stale",

@@ -67,6 +67,13 @@ pub struct Snap {
     /// `exclude` list. It is never probed or refreshed, nothing measured is
     /// recorded under its name, and the cycle moves off it.
     pub live_excluded: bool,
+    /// Issue #3750: the known sign-in end times of the live login and the
+    /// candidates, by profile name, epoch seconds.
+    pub sign_in_ends: BTreeMap<String, i64>,
+    /// Issue #3750: the logins whose end time is read, and where each login
+    /// file is. The snapshot reads only the cache; the cycle reads these
+    /// with the lock released (`sign_in_end::read_unlocked`).
+    pub(crate) sign_in_logins: Vec<(ProfileName, crate::commands::profile::sign_in_end::Place)>,
 }
 
 impl Snap {

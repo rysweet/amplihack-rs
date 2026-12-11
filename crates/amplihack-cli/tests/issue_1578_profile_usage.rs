@@ -61,7 +61,10 @@ fn reset_text(t: i64) -> String {
 /// `system` line and the canned answer. Without `<p>.json` it exits 1 at
 /// once, so the probe falls back to `/usage`. With `$CANNED/marks`, the
 /// `/usage` path appends `S <p>` and `E <p>` around a 0.5 s sleep.
+/// Issue #3750: `auth status`, the sign-in end read, exits 1 at once
+/// (`unknown`) and is not recorded as a start.
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
+case "$1 $2" in "auth status") exit 1 ;; esac
 case "$1" in
   --version) echo '2.1.319 (Claude Code)'; exit 0 ;;
 esac
@@ -340,6 +343,8 @@ fn table_rows(stdout: &str) -> Vec<&str> {
     assert!(header.starts_with("PROFILE"), "header first: {stdout}");
     // The capacity summary (issue #1797) follows the table.
     lines
+        // Issue #3750: the `sign-in ends:` section follows the rows.
+        .take_while(|l| *l != "sign-in ends:")
         .take_while(|l| !l.starts_with("weekly headroom "))
         // The Codex block (issue #2001) is printed last.
         .take_while(|l| !l.starts_with("Codex: ") && !l.starts_with("Codex accounts under "))

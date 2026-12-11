@@ -843,7 +843,7 @@ fn docs_describe_the_usage_bar_view() {
     assert!(
         REFERENCE.contains(
             "amplihack profile usage [--json | --summary-json | --table] [--utc] [--raw] \
-             [--spend] [--usable-session-pct <1-100>] [<name>...]"
+             [--spend] [--sign-in-ends] [--usable-session-pct <1-100>] [<name>...]"
         ),
         "reference synopsis"
     );

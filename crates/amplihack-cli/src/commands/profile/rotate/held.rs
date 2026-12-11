@@ -46,6 +46,9 @@ pub(super) fn held_cycle(
     let mut l = ctx.rs.load_ledger()?.unwrap_or_default();
     note_live(&mut l, first, t);
     clear_alert(&mut l);
+    // Issue #3750: an end time is no usage, so a pin does not stop its
+    // ALERTs. These are the cached times: no `claude` runs under the lock.
+    super::sign_in_end::alerts(ctx, out, &mut l, first)?;
     let watch = pinned_overflow_unblocked(first, &l, t);
     if l.last_cycle.as_ref().is_some_and(|c| c.outcome == SWITCHED) {
         // The switch's record stands for the whole hold: it is what lets
@@ -59,6 +62,9 @@ pub(super) fn held_cycle(
         save(ctx, &mut l, CycleOutcome::Held, t, None, None, None)?;
     }
     drop(lock);
+    // Issue #3750: with the lock released, so the next held cycle has the
+    // end times of logins this one found no cache entry for.
+    super::sign_in_end::read_for_next(ctx, out, first);
     match watch {
         Some(name) => watch_pinned_spend(ctx, out, state, first, &name),
         None => Ok(()),

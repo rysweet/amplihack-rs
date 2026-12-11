@@ -278,6 +278,12 @@ pub(super) struct Row {
     pub(super) extra_shape: Option<ExtraUsageShape>,
     /// The probe's model identity, retained until the batch is recorded.
     pub(super) model_login: Option<[u8; 32]>,
+    /// Issue #3750: the login's sign-in end time, epoch seconds; `None`
+    /// when it could not be read.
+    pub(super) sign_in_ends: Option<i64>,
+    /// Issue #3750: why `sign_in_ends` is `None`, when a run said: the
+    /// cause kept in the cache, shown beside `unknown`.
+    pub(super) sign_in_end_cause: Option<&'static str>,
 }
 
 impl Row {
@@ -345,6 +351,9 @@ pub(super) struct UsageOpts {
     pub(super) usable_session_pct: Option<u8>,
     /// Issue #1856: run a spend probe for each credits-on direct row.
     pub(super) spend: bool,
+    /// Issue #3750: run `claude auth status` for each login whose sign-in
+    /// end time has no cache entry for its login file.
+    pub(super) sign_in_ends: bool,
 }
 
 pub(super) fn run(store: &ProfileStore, names: &[String], opts: UsageOpts) -> Result<()> {
@@ -355,6 +364,7 @@ pub(super) fn run(store: &ProfileStore, names: &[String], opts: UsageOpts) -> Re
         timeout_secs: timeout_flag,
         usable_session_pct,
         spend,
+        sign_in_ends,
     } = opts;
     let json = matches!(output, Output::Json | Output::SummaryJson);
     super::reject_docker_env()?;
@@ -492,6 +502,22 @@ pub(super) fn run(store: &ProfileStore, names: &[String], opts: UsageOpts) -> Re
     let live_mark = live_name.as_ref().or(excluded_live.as_ref());
     let mut rows = build_rows(&marks, &profiles, probes, live_mark);
     rows.extend(keys.rows(&marks, &keyed));
+    // Issue #3750: the sign-in end times in the cache. Without
+    // `--sign-in-ends` no `claude` starts for them, so a run with every row
+    // passive or direct still starts none: a login file changes at each
+    // token refresh, and a read on every miss would start one for each
+    // profile after it. With the flag, each miss is read, at most
+    // `claude_bound` at once, as the spend probes are bounded.
+    #[cfg(unix)]
+    let claude = if sign_in_ends {
+        super::sign_in_end::Claude::Host
+    } else {
+        super::sign_in_end::Claude::CacheOnly
+    };
+    #[cfg(unix)]
+    read_sign_in_ends(store, home.as_deref(), &mut rows, claude_bound, &claude);
+    #[cfg(not(unix))]
+    let _ = sign_in_ends;
     order(&mut rows, at);
     // Issue #1797: the capacity summary, from these rows only; no probe.
     // `--raw` is diagnostic output and gets neither summary nor history.
@@ -1133,6 +1159,8 @@ impl ApiKeys {
                     spend: Spend::NotApplicable,
                     extra_shape: None,
                     model_login: None,
+                    sign_in_ends: None,
+                    sign_in_end_cause: None,
                 }
             })
             .collect()
@@ -1183,6 +1211,8 @@ fn build_rows(
                 spend: p.spend,
                 extra_shape: p.extra_shape,
                 model_login: p.model_login,
+                sign_in_ends: None,
+                sign_in_end_cause: None,
             }
         })
         .collect()
@@ -1210,12 +1240,14 @@ fn print_output(
                 std::env::var_os("NO_COLOR").as_deref(),
             );
             print!("{}", usage_view::render_bars(rows, time, colour));
+            print!("{}", sign_in_end_block(rows));
             if let Some(s) = summary {
                 print!("{}", summary_block(s));
             }
         }
         Output::Table => {
             print!("{}", render_table(rows));
+            print!("{}", sign_in_end_block(rows));
             if let Some(s) = summary {
                 print!("{}", summary_block(s));
             }
@@ -1231,6 +1263,99 @@ fn print_output(
     }
     if let Some(p) = swapped {
         eprintln!("{}", swap_warning(p));
+    }
+}
+
+/// Issue #3750: a row's sign-in end time as the JSON gives it: UTC, or
+/// `unknown`. The cause is a field of its own there.
+fn sign_in_end_text(end: Option<i64>) -> String {
+    #[cfg(unix)]
+    return super::sign_in_end::utc(end);
+    #[cfg(not(unix))]
+    {
+        // No end time is read off Unix, so every row is unknown.
+        let _ = end;
+        return "unknown".to_string();
+    }
+}
+
+/// Issue #3750: a row's sign-in end time as the text views show it: UTC,
+/// `unknown`, or `unknown (<cause>)`.
+fn sign_in_end_line(r: &Row) -> String {
+    #[cfg(unix)]
+    return super::sign_in_end::shown(r.sign_in_ends, r.sign_in_end_cause);
+    #[cfg(not(unix))]
+    {
+        let _ = r;
+        return "unknown".to_string();
+    }
+}
+
+/// Issue #3750: the `sign-in ends:` section after the rows of the text
+/// views: a blank line, the heading, then one line per profile row, always
+/// in UTC. Empty when no row is a profile's.
+pub(super) fn sign_in_end_block(rows: &[Row]) -> String {
+    let named: Vec<&Row> = rows
+        .iter()
+        .filter(|r| ProfileName::parse(&r.profile).is_ok())
+        .collect();
+    let Some(width) = named.iter().map(|r| r.profile.chars().count()).max() else {
+        return String::new();
+    };
+    let mut out = String::from("\nsign-in ends:\n");
+    for r in named {
+        let name = sanitize_display(&r.profile, false);
+        let when = sign_in_end_line(r);
+        out.push_str(&format!("  {name:<width$}  {when}\n"));
+    }
+    out
+}
+
+/// Issue #3750: each profile row's sign-in end time, read through the
+/// cache. With [`Claude::CacheOnly`](super::sign_in_end::Claude::CacheOnly)
+/// no `claude` starts and a miss is `unknown`; otherwise each miss runs
+/// `claude auth status`, at most `parallel` at once. An excluded, API-key or
+/// not-signed-in row is never read. The live row is read in `~/.claude`.
+#[cfg(unix)]
+pub(super) fn read_sign_in_ends(
+    store: &ProfileStore,
+    home: Option<&Path>,
+    rows: &mut [Row],
+    parallel: usize,
+    claude: &super::sign_in_end::Claude,
+) {
+    use super::sign_in_end::{Place, read_all};
+    let Some(home) = home else {
+        return;
+    };
+    let wanted: Vec<(usize, ProfileName, Place)> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| !r.api_key && !r.is_excluded())
+        // A login that is not signed in has no sign-in to end.
+        .filter(|(_, r)| !matches!(r.error, Some(ErrorReason::NotSignedIn(_))))
+        .filter_map(|(i, r)| {
+            let place = if r.live_in {
+                Place::Live
+            } else {
+                Place::Parked
+            };
+            ProfileName::parse(&r.profile).ok().map(|n| (i, n, place))
+        })
+        .collect();
+    let logins: Vec<(ProfileName, Place)> =
+        wanted.iter().map(|(_, n, p)| (n.clone(), *p)).collect();
+    // With `--sign-in-ends` a person asks for the times now, so a login
+    // whose kept result has no end time is read once more; this is the
+    // only retry of a failed read.
+    let again = *claude != super::sign_in_end::Claude::CacheOnly;
+    let (ends, unsaved) = read_all(store, home, claude, &logins, parallel, again);
+    if let Some(line) = unsaved {
+        eprintln!("{}", sanitize_display(&line, false));
+    }
+    for ((i, _, _), e) in wanted.iter().zip(ends) {
+        rows[*i].sign_in_ends = e.end;
+        rows[*i].sign_in_end_cause = e.cause.map(super::sign_in_end::Cause::text);
     }
 }
 
@@ -2095,6 +2220,38 @@ pub(super) fn call_accepted(
     accepted(&attempt(cmd, None, Instant::now() + timeout), now_secs())
 }
 
+/// Issue #3750: why [`run_for_stdout`] gave no stdout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RunFault {
+    /// It ran past the deadline.
+    TimedOut,
+    /// It exited with a status other than 0.
+    Exited,
+    /// It could not be started, read or waited for, or was cancelled.
+    NotRun,
+}
+
+/// Issue #3750: one run of `cmd` under the probe sandbox, its own process
+/// group and the probe deadline, as every probe runs. Its stdout only when
+/// it exited with status 0 before `timeout`; otherwise why not.
+pub(super) fn run_for_stdout(
+    cmd: Command,
+    home: &Path,
+    timeout: Duration,
+) -> Result<String, RunFault> {
+    let (cmd, fallback) = probe_sandbox::wrap(cmd, probe_sandbox::detected(), home);
+    if let Some(f) = fallback {
+        probe_sandbox::NOTICE.note(f);
+    }
+    let a = attempt(cmd, None, Instant::now() + timeout);
+    match (a.ended, a.output) {
+        (Ended::Exited, Some(o)) if a.success => Ok(o.stdout),
+        (Ended::Exited, Some(_)) => Err(RunFault::Exited),
+        (Ended::Deadline, _) => Err(RunFault::TimedOut),
+        _ => Err(RunFault::NotRun),
+    }
+}
+
 /// Issue #3627: what one run of the accepted-call check showed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CallAnswer {
@@ -2651,6 +2808,11 @@ struct JsonRow<'a> {
     overflow: bool,
     overflow_blocked_until: Option<i64>,
     kind: &'static str,
+    /// Issue #3750: the sign-in end time in UTC, or `unknown`.
+    sign_in_ends: String,
+    /// Issue #3750: why `sign_in_ends` is `unknown`, when a read said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sign_in_end_cause: Option<&'static str>,
     api_key_blocked: Option<ApiKeyBlock<'a>>,
     state: &'static str,
     source: Option<&'static str>,
@@ -2741,6 +2903,8 @@ fn json_rows(rows: &[Row]) -> Vec<JsonRow<'_>> {
             overflow: r.overflow,
             overflow_blocked_until: r.overflow_blocked_until,
             kind: if r.api_key { "api-key" } else { "subscription" },
+            sign_in_ends: sign_in_end_text(r.sign_in_ends),
+            sign_in_end_cause: r.sign_in_end_cause,
             api_key_blocked: r
                 .api_key_blocked
                 .as_ref()

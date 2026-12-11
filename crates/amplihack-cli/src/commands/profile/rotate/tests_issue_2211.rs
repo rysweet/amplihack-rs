@@ -1287,7 +1287,7 @@ mod evidence {
     #[test]
     fn locked_validation_rejects_newly_stale_target_even_when_identity_is_unchanged() {
         for previous in [false, true] {
-            let (e, mut c, snap) = fixture();
+            let (e, mut c, mut snap) = fixture();
             let t = clock();
             c.reread = Some(no_read);
             c.reread_live = Some(no_read);
@@ -1311,7 +1311,7 @@ mod evidence {
                 ledger.swapped_away.insert("spare".into(), t - 10);
             }
             e.rs.save_ledger(&ledger).unwrap();
-            let checked = revalidate::check(&mut c, &state, &snap, &m, 0).unwrap();
+            let checked = revalidate::check(&mut c, &state, &mut snap, &m, 0).unwrap();
             assert!(
                 matches!(&checked.verdict, revalidate::Verdict::Skip(v) if v.is_empty()),
                 "stale target must fail closed under the lock"
@@ -1324,7 +1324,7 @@ mod evidence {
     fn locked_reselection_checks_non_previous_use_without_external_reads() {
         let (e, mut c, _) = fixture();
         super::super::super::tests_revalidate_cause::add_stored(&e, "spare2");
-        let snap = observe::snapshot(&c, &State::new(&e.root).unwrap()).unwrap();
+        let mut snap = observe::snapshot(&c, &State::new(&e.root).unwrap()).unwrap();
         let t = clock();
         c.reread = Some(no_read);
         c.reread_live = Some(no_read);
@@ -1351,7 +1351,7 @@ mod evidence {
             .unwrap()
             .unwrap();
         let checked =
-            revalidate::check(&mut c, &State::new(&e.root).unwrap(), &snap, &m, 0).unwrap();
+            revalidate::check(&mut c, &State::new(&e.root).unwrap(), &mut snap, &m, 0).unwrap();
         assert!(matches!(checked.verdict, revalidate::Verdict::Skip(_)));
     }
 
@@ -1359,7 +1359,7 @@ mod evidence {
     /// the lock without another external read.
     #[test]
     fn unchanged_snapshot_with_a_fresh_target_proceeds_under_the_lock() {
-        let (e, mut c, snap) = fixture();
+        let (e, mut c, mut snap) = fixture();
         let t = clock();
         script([rd(0.0, 20.0, Some(t - 20))]);
         let m = observe::decide_measured(
@@ -1377,7 +1377,7 @@ mod evidence {
         c.reread_live = Some(no_read);
         let state = State::new(&e.root).unwrap();
         let _lock = state.try_lock(Duration::ZERO).unwrap().unwrap();
-        let checked = revalidate::check(&mut c, &state, &snap, &m, 0).unwrap();
+        let checked = revalidate::check(&mut c, &state, &mut snap, &m, 0).unwrap();
         assert!(
             matches!(checked.verdict, revalidate::Verdict::Proceed),
             "the same retried decision proceeds"
@@ -1392,7 +1392,7 @@ mod evidence {
     fn unchanged_snapshot_stale_target_leaves_an_unconfirmed_alternative_for_another_cycle() {
         let (e, mut c, _) = fixture();
         super::super::super::tests_revalidate_cause::add_stored(&e, "spare2");
-        let snap = observe::snapshot(&c, &State::new(&e.root).unwrap()).unwrap();
+        let mut snap = observe::snapshot(&c, &State::new(&e.root).unwrap()).unwrap();
         let t = clock();
         script([rd(0.0, 20.0, Some(t - 50))]);
         let mut spent = exh(100.0, 20.0);
@@ -1418,7 +1418,7 @@ mod evidence {
         CLOCK.set(t - 50 + fresh::MAX_READING_AGE_SECS + 1);
         let state = State::new(&e.root).unwrap();
         let _lock = state.try_lock(Duration::ZERO).unwrap().unwrap();
-        let checked = revalidate::check(&mut c, &state, &snap, &m, 0).unwrap();
+        let checked = revalidate::check(&mut c, &state, &mut snap, &m, 0).unwrap();
         assert!(matches!(checked.verdict, revalidate::Verdict::Skip(_)));
         CALLS.with_borrow(|v| assert_eq!(v.as_slice(), ["spare"]));
         e.assert_unchanged();
@@ -1428,7 +1428,7 @@ mod evidence {
     /// the lock ends the cycle with the bare skip line and no labels.
     #[test]
     fn unchanged_snapshot_stale_target_without_an_alternative_skips_with_the_bare_line() {
-        let (e, mut c, snap) = fixture();
+        let (e, mut c, mut snap) = fixture();
         let t = clock();
         c.reread = Some(no_read);
         c.reread_live = Some(no_read);
@@ -1446,7 +1446,7 @@ mod evidence {
         CLOCK.set(t - 50 + fresh::MAX_READING_AGE_SECS + 1);
         let state = State::new(&e.root).unwrap();
         let _lock = state.try_lock(Duration::ZERO).unwrap().unwrap();
-        let checked = revalidate::check(&mut c, &state, &snap, &m, 0).unwrap();
+        let checked = revalidate::check(&mut c, &state, &mut snap, &m, 0).unwrap();
         match checked.verdict {
             revalidate::Verdict::Skip(v) => {
                 assert!(v.is_empty(), "{v:?}");
@@ -1464,7 +1464,7 @@ mod evidence {
     /// unchanged snapshot it proceeds rather than skipping.
     #[test]
     fn unchanged_snapshot_without_probes_proceeds_under_the_lock() {
-        let (e, mut c, snap) = fixture();
+        let (e, mut c, mut snap) = fixture();
         let t = clock();
         c.reread = Some(no_read);
         c.reread_live = Some(no_read);
@@ -1480,7 +1480,7 @@ mod evidence {
         m.probed = None;
         let state = State::new(&e.root).unwrap();
         let _lock = state.try_lock(Duration::ZERO).unwrap().unwrap();
-        let checked = revalidate::check(&mut c, &state, &snap, &m, 0).unwrap();
+        let checked = revalidate::check(&mut c, &state, &mut snap, &m, 0).unwrap();
         assert!(matches!(checked.verdict, revalidate::Verdict::Proceed));
     }
 
@@ -1489,7 +1489,7 @@ mod evidence {
     /// further external read.
     #[test]
     fn a_reread_target_proceeds_through_locked_revalidation() {
-        let (e, mut c, snap) = fixture();
+        let (e, mut c, mut snap) = fixture();
         let t = clock();
         let mut ledger = e.rs.load_ledger().unwrap().unwrap();
         ledger.previous = Some("spare".into());
@@ -1511,7 +1511,7 @@ mod evidence {
         c.reread_live = Some(no_read);
         let state = State::new(&e.root).unwrap();
         let _lock = state.try_lock(Duration::ZERO).unwrap().unwrap();
-        let checked = revalidate::check(&mut c, &state, &snap, &m, 0).unwrap();
+        let checked = revalidate::check(&mut c, &state, &mut snap, &m, 0).unwrap();
         assert!(
             matches!(checked.verdict, revalidate::Verdict::Proceed),
             "a re-read target must not be skipped under the lock"

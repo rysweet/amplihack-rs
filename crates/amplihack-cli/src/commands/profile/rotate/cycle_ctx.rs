@@ -116,6 +116,10 @@ pub struct Ctx {
     /// makes no call, and the block stands until its reset.
     pub(in crate::commands::profile::rotate) call_check:
         Option<super::super::spend_blocks::call_check::CallCheckFn>,
+    /// Issue #3750: the `claude` that reads sign-in end times; only the
+    /// cache by default, the host's with [`Ctx::with_rereads`].
+    pub(in crate::commands::profile::rotate) sign_in_claude:
+        crate::commands::profile::sign_in_end::Claude,
 }
 
 impl Ctx {
@@ -173,6 +177,7 @@ impl Ctx {
             stored: super::event_read::Stored::default(),
             now: crate::commands::profile::auto_switch::kit::now,
             call_check: None,
+            sign_in_claude: crate::commands::profile::sign_in_end::Claude::CacheOnly,
         }
     }
 
@@ -183,6 +188,7 @@ impl Ctx {
         self.reread = Some(super::super::fresh::reread_as_configured);
         self.reread_live = Some(super::super::fresh::reread_live_as_configured);
         self.call_check = Some(super::super::spend_blocks::call_check::check);
+        self.sign_in_claude = crate::commands::profile::sign_in_end::Claude::Host;
         self
     }
 

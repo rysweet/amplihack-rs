@@ -252,6 +252,15 @@ pub(super) fn not_a_candidate(
                 || "its trusted login identity is unavailable".to_string(),
                 |(_, cause)| format!("its trusted login identity is unavailable: {cause}"),
             ),
+        Skip::SignInEnd => snap.sign_in_ends.get(name.as_str()).map_or_else(
+            || "its sign-in ends within --sign-in-end-margin".to_string(),
+            |e| {
+                format!(
+                    "its sign-in ends at {}, within --sign-in-end-margin; sign in to it again",
+                    crate::commands::profile::sign_in_end::utc(Some(*e))
+                )
+            },
+        ),
         Skip::NeedsSignIn => snap
             .candidate_refusals
             .iter()

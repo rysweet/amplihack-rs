@@ -168,6 +168,11 @@ pub fn changed(first: &Snap, fresh: &Snap, decision: &Decision, journal: bool) -
         home_no_oauth,
         // A swap's target only, through `still_eligible` below.
         candidate_accounts: _,
+        // Issue #3750: read again by each snapshot; a target within the
+        // margin is left out of `candidates`, which `still_eligible` checks.
+        sign_in_ends: _,
+        // The logins those are read for; follows from the fields above.
+        sign_in_logins: _,
         // Read from config; not compared (#2218 decision 11).
         live_excluded: _,
     } = first;
@@ -257,11 +262,12 @@ fn home_blinked(first: &Snap, fresh: &Snap, why: &[Changed]) -> bool {
 /// read again after [`REREAD_PAUSE`] when `~/.claude.json` held no account,
 /// and usage-based swaps pass the freshness gate on the probes already
 /// taken, limited to fresh candidates with unchanged accounts. A target-only
-/// change also permits reconsideration on those probes.
+/// change also permits reconsideration on those probes. Issue #3750: gives
+/// `first` the end times read under the lock, which its ALERTs then use.
 pub fn check(
     ctx: &mut Ctx,
     state: &State,
-    first: &Snap,
+    first: &mut Snap,
     m: &Measurement,
     failed_before: u32,
 ) -> Result<Checked, ProfileError> {
@@ -297,7 +303,9 @@ pub fn check(
             why.push(Changed::Affinity);
         }
     }
+    let ends = fresh.sign_in_ends.clone();
     let verdict = reconsider(ctx, first, fresh, why, m, failed_before)?;
+    first.sign_in_ends = ends;
     Ok(Checked { reread, verdict })
 }
 

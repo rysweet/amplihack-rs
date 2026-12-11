@@ -34,6 +34,8 @@ pub enum Skip {
     /// A subscription profile whose login file has no OAuth login or is
     /// unreadable: moved into `~/.claude` it would bill the API key.
     NotOAuth,
+    /// Issue #3750: its sign-in end time is within `--sign-in-end-margin`.
+    SignInEnd,
 }
 
 impl Skip {
@@ -50,6 +52,7 @@ impl Skip {
             Self::NoAccount => "no account",
             Self::NeedsSignIn => "needs sign-in",
             Self::NotOAuth => "not oauth",
+            Self::SignInEnd => "sign-in ends within margin",
         }
     }
 }

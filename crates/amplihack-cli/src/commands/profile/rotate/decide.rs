@@ -277,6 +277,9 @@ pub enum Reason {
     /// session use, or on a failed or stale reading near the threshold; see
     /// `fresh::live` (`live_fresh.rs`).
     Projected,
+    /// Issue #3750: the live login's sign-in end time is within
+    /// `--sign-in-end-margin`; see `sign_in_end::live_due`.
+    SignInEnd,
 }
 
 impl Reason {
@@ -289,6 +292,7 @@ impl Reason {
             Self::OverflowOut => "overflow-out",
             Self::PlanRoom => "plan-room",
             Self::Projected => "projected",
+            Self::SignInEnd => "sign-in-end",
         }
     }
     /// Issue #3181: a swap the live login needs, because it is at or near
@@ -298,7 +302,7 @@ impl Reason {
     /// credit when a plan login has room spends credit for nothing.
     pub fn live_needs_it(self) -> bool {
         match self {
-            Self::Threshold | Self::FailedProbe | Self::Projected => true,
+            Self::Threshold | Self::FailedProbe | Self::Projected | Self::SignInEnd => true,
             Self::OverflowIn | Self::OverflowOut => true,
             Self::Upgrade | Self::PlanRoom => false,
         }

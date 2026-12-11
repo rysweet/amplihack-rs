@@ -51,12 +51,30 @@ pub fn snapshot(ctx: &Ctx, state: &State) -> Result<Snap, ProfileError> {
         auto_switch: state.load_ledger()?,
     };
     let (mut candidates, mut skips) = identify::candidates(&ctx.store, &input)?;
+    // Issue #3750: every stored OAuth login that is not excluded has its end
+    // time read, a target or not, so a login a session runs on, or one that
+    // is leased, hosting or parked, still gets its ALERTs. The skips before
+    // these four are the live login, an excluded or refused profile, and one
+    // with no OAuth login.
+    let mut stored: Vec<ProfileName> = candidates.clone();
+    stored.extend(
+        skips
+            .iter()
+            .filter(|(_, why)| {
+                matches!(
+                    why,
+                    Skip::SessionRunning | Skip::Leased | Skip::Hosting | Skip::Parked
+                )
+            })
+            .map(|(n, _)| n.clone()),
+    );
     // Only the marked API-key profile the tier uses is ever a target: the
     // others share its credential, and an unmarked one has no consent to
     // per-token billing (issue #1804). None of them is probed or treated as
     // a plan login, so a synthetic 0/0 never counts as plan room.
     let kinds = kind::Ctx::load(&ctx.store, Some(&ctx.home));
     let platforms = kinds.platform_profiles(&ctx.store);
+    stored.retain(|n| !platforms.contains(n)); // the API key has no sign-in
     let marked = overflow
         .iter()
         .find(|e| e.tier == PLATFORM_TIER)
@@ -96,6 +114,21 @@ pub fn snapshot(ctx: &Ctx, state: &State) -> Result<Snap, ProfileError> {
         }
         readable
     });
+    // Issue #3750: the API key has no sign-in, and an excluded login is never
+    // read. A pinned rotator measures no usage; the end time is no usage, so
+    // it is read while pinned as well, and the held cycle writes its ALERTs.
+    let live_read = live_name
+        .as_ref()
+        .filter(|_| !live_excluded && !home_no_oauth);
+    stored.sort();
+    // No `claude` runs here: this runs with the rotate state lock held, so
+    // only the cache is read. The cycle reads the rest once it has dropped
+    // the lock (`sign_in_end::read_unlocked`).
+    let sign_in_logins = super::super::sign_in_end::logins(live_read, &stored);
+    let sign_in_ends = super::super::sign_in_end::cached(ctx, &sign_in_logins);
+    let pin = pin::read(&ctx.rs);
+    let (s, t) = (&ctx.settings, (ctx.now)());
+    super::super::sign_in_end::leave_out(s, &sign_in_ends, t, &mut candidates, &mut skips);
     candidate_refusals.retain(|(n, _)| !candidates.contains(n));
     Ok(Snap {
         account: trusted_live.as_ref().map(|a| a.key().to_string()),
@@ -112,12 +145,14 @@ pub fn snapshot(ctx: &Ctx, state: &State) -> Result<Snap, ProfileError> {
         unreadable,
         counted,
         overflow,
-        pin: pin::read(&ctx.rs),
+        pin,
         ignored,
         unmarked,
         detected_mark,
         home_no_oauth,
         live_excluded,
+        sign_in_ends,
+        sign_in_logins,
     })
 }
 

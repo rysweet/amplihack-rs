@@ -232,6 +232,8 @@ fn snap_on_unmarked_key() -> Snap {
         home_no_oauth: true,
         candidate_accounts: Vec::new(),
         live_excluded: false,
+        sign_in_ends: Default::default(),
+        sign_in_logins: Default::default(),
     }
 }
 
@@ -267,6 +269,8 @@ fn settings() -> Settings {
         overflow_unknown_reset: false,
         target_week_max: 95,
         overflow_ignores_model_week: Default::default(),
+        sign_in_end_margin: 7200,
+        sign_in_end_alert_days: 3,
     }
 }
 

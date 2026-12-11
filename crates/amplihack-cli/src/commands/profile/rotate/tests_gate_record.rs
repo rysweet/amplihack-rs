@@ -54,6 +54,8 @@ fn settings(overflow_wait: u64, unknown_reset: bool) -> Settings {
         overflow_unknown_reset: unknown_reset,
         target_week_max: 95,
         overflow_ignores_model_week: Default::default(),
+        sign_in_end_margin: 7200,
+        sign_in_end_alert_days: 3,
     }
 }
 

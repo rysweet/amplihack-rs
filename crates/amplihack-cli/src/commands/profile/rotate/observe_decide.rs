@@ -12,7 +12,6 @@ use super::super::damp::{damp, high_use, is_failed_probe_swap, keep_for_home_key
 use super::super::decide::target::{self, LiveRoom, NoMove};
 use super::super::decide::target_seen::{self, Extra, reading_used, stored_full};
 use super::super::decide::{Decision, Measured, Probed, Reading, Reason, needs_swap, session_room};
-use super::super::key_check;
 use super::super::log::msg;
 use super::super::overflow::{OverflowInput, Tag};
 use super::super::spend_blocks::call_check::lift_accepted;
@@ -20,6 +19,7 @@ use super::super::spend_blocks::window_reset::{
     credit_logins, lift, lift_contradicted, lift_plan, readings,
 };
 use super::super::spend_blocks::{OverflowBlock, kind_label};
+use super::super::{key_check, sign_in_end};
 use super::{Measurement, Snap, affinity};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
@@ -204,8 +204,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         let none = OverflowBlock::spend_limit_until(t, t.saturating_add(1));
         blocks.entry(n.to_string()).or_insert(none);
     }
-    let unmeasured_plan = snap.unmeasured_plan();
-    let refused = snap.refused_plan();
+    let (unmeasured_plan, refused) = (snap.unmeasured_plan(), snap.refused_plan());
     // Every rule runs on the live reading as measured, at no less than its
     // highest figure in the window (#3181).
     let input = OverflowInput {
@@ -236,6 +235,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         .live_outlook
         .as_ref()
         .filter(|o| !snap.platform_live() && !live_over && live_name == Some(&o.name));
+    let verdict = sign_in_end::live_due(snap, &input, verdict, &measured, &eligible); // #3750
     let alert_before = verdict.decision == Decision::Alert;
     let verdict = match outlook {
         None => verdict,

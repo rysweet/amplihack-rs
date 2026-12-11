@@ -51,6 +51,8 @@ fn settings(session_at: u8, week_at: u8, margin: u8, upgrade_margin: u8, hold: u
         overflow_unknown_reset: false,
         target_week_max: 95,
         overflow_ignores_model_week: Default::default(),
+        sign_in_end_margin: 7200,
+        sign_in_end_alert_days: 3,
     }
 }
 
@@ -367,6 +369,8 @@ fn ranked_uses_the_week_ceiling_of_the_settings() {
     let low = Settings {
         target_week_max: 50,
         overflow_ignores_model_week: Default::default(),
+        sign_in_end_margin: 7200,
+        sign_in_end_alert_days: 3,
         ..defaults()
     };
     assert_eq!(names(&ranked(&low, &c, 0)), ["b"]);

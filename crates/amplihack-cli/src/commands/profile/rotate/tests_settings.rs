@@ -204,6 +204,9 @@ fn to_args_round_trips_through_resolve() {
             // Issue #2910: passed on to `rotate start`, so a background
             // rotator uses the ceiling the starter resolved.
             "--target-week-max" => back.target_week_max = v,
+            // Issue #3750: the margin in seconds and the alert days.
+            "--sign-in-end-margin" => back.sign_in_end_margin = v,
+            "--sign-in-end-alert-days" => back.sign_in_end_alert_days = v,
             "--interval" => interval = v,
             other => panic!("unexpected flag {other}"),
         }

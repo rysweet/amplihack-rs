@@ -48,6 +48,9 @@ mod run;
 mod seed_cmd;
 mod settings_refresh;
 mod shared_dirs;
+/// Issue #3750: each login's sign-in end time.
+#[cfg(unix)]
+mod sign_in_end;
 mod store;
 mod supervise_gate;
 mod usage_cmd;
@@ -122,6 +125,8 @@ mod tests_seed;
 mod tests_settings_refresh;
 #[cfg(all(test, unix))]
 mod tests_shared_dirs;
+#[cfg(all(test, unix))]
+mod tests_sign_in_end;
 #[cfg(test)]
 mod tests_store;
 #[cfg(test)]
@@ -572,6 +577,9 @@ pub enum ProfileCommands {
         /// Also run one /usage probe per usage-credits-on account to fill SPEND (starts claude)
         #[arg(long)]
         spend: bool,
+        /// Also run `claude auth status` for each login whose sign-in end time the cache has not read since its login file changed, or whose last read failed (starts claude)
+        #[arg(long)]
+        sign_in_ends: bool,
         /// Seconds each probe may run (default 120, max 600; or AMPLIHACK_PROFILE_USAGE_TIMEOUT_SECS)
         #[arg(long, hide = true, value_parser = clap::value_parser!(u64).range(1..=probe_limits::MAX_TIMEOUT_SECS))]
         timeout_secs: Option<u64>,
@@ -765,6 +773,7 @@ fn handle(cmd: ProfileCommands) -> Result<()> {
             timeout_secs,
             usable_session_pct,
             spend,
+            sign_in_ends,
         } => {
             let output = if summary_json {
                 usage_cmd::Output::SummaryJson
@@ -787,6 +796,7 @@ fn handle(cmd: ProfileCommands) -> Result<()> {
                 timeout_secs,
                 usable_session_pct,
                 spend,
+                sign_in_ends,
             };
             usage_cmd::run(&store, &names, opts)?
         }

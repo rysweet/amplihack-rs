@@ -33,7 +33,7 @@ amplihack profile switch <name> | --none
 amplihack profile remove <name> --yes
 amplihack profile login <name>
 amplihack profile run <name> -- <claude-args>...
-amplihack profile usage [--json | --summary-json | --table] [--utc] [--raw] [--spend] [--usable-session-pct <1-100>] [<name>...]
+amplihack profile usage [--json | --summary-json | --table] [--utc] [--raw] [--spend] [--sign-in-ends] [--usable-session-pct <1-100>] [<name>...]
 amplihack profile auto-switch on [--threshold <1-100>] [--exclude <name,...>]
 amplihack profile auto-switch off [--exclude <name,...>]
 amplihack profile auto-switch status
@@ -43,7 +43,7 @@ amplihack profile auto-switch install
 amplihack profile auto-switch repair
 amplihack profile overflow add|remove|clear <name>
 amplihack profile overflow list
-amplihack profile rotate [--dry-run] [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]]
+amplihack profile rotate [--dry-run] [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N]
 amplihack profile rotate start|watch [<tuning flags>] [--interval SECS]
 amplihack profile rotate watch [<tuning flags>] [--interval SECS] --supervised[=UNIT]
 amplihack profile rotate stop|status
@@ -88,7 +88,7 @@ its own on Unix; see [No silent billing](#no-silent-billing).
 ### Usage command
 
 ```
-amplihack profile usage [--json | --summary-json | --table] [--utc] [--raw] [--spend] [--usable-session-pct <1-100>] [<name>...]
+amplihack profile usage [--json | --summary-json | --table] [--utc] [--raw] [--spend] [--sign-in-ends] [--usable-session-pct <1-100>] [<name>...]
 ```
 
 Shows how much of each profile's current session and weekly quota is used
@@ -114,6 +114,7 @@ read.
 | `--utc` | Show reset times in the bar view in UTC, as `MM-DD HH:MMZ`, instead of local time. See [Reset times](#reset-times). Conflicts with `--json`, `--summary-json` and `--table`. |
 | `--usable-session-pct <n>` | Session percentage below which a login counts as usable now in the summary, `1` to `100`; default `95`. Overrides `AMPLIHACK_PROFILE_USAGE_USABLE_SESSION_PCT`. A value out of range is a usage error (exit status 2). See [Usable now](#usable-now). |
 | `--spend` | Also run one `/usage` probe for each row whose account has [usage credits on](#usage-credits-on), to fill its [spend status](#spend-status): the `spend:` mark in the bar view, the `SPEND` cell with `--table`. Without it no `claude` is started for those rows and their spend is `not_probed`. See [Spend probe](#spend-probe). |
+| `--sign-in-ends` | Also run `claude auth status` for each login with no [sign-in end time](#sign-in-end-time) in the cache for its login file as it is now, and once more for each login whose kept read failed, at most as many at once as the probes, to fill its `sign_in_ends`. It is the only retry of a failed read. Without it no `claude` is started for the time, and a login the rotator has not read since its login file last changed shows `unknown`. Works under every probe method. |
 | `--raw` | Also print what `claude` wrote to stdout and stderr, for each profile, from the [attempt](#probe-method) that gave the row. Without it, that output is dropped once parsed. Rows read without `claude` print a fixed line instead. Also prints the `note:` lines for rows that fell back or whose account has [usage credits on](#usage-credits-on). It can include account details; see [Raw output](#raw-output). With `--raw` there is no summary and nothing is added to the [usage history](#usage-history). |
 | `<name>...` | Probe only these profiles, in the [usual order](#ordering). |
 
@@ -2998,6 +2999,130 @@ signed-in account always answers with its figures.
   read stops the app server so that a renewal under way can finish is in
   [Codex read deadline](#codex-read-deadline).
 
+#### Sign-in end time
+
+A Claude sign-in ends at a fixed time, which renewing the login does not
+move. `claude auth status` reports it as `loginExpiresAt`. The stored login
+(`claudeAiOauth` in `.credentials.json`) has no field for it: its
+`expiresAt` is the access token's expiry, which each refresh moves, and it
+is not used.
+
+Each rotate cycle reads the time of the live login and of every other
+stored OAuth login that is not excluded, whether or not it is a target, by
+running `claude auth status`, with no other argument:
+
+- for a parked login, with `CLAUDE_CONFIG_DIR` set to the profile's folder;
+- for the login live in `~/.claude`, with `CLAUDE_CONFIG_DIR` removed.
+
+It runs under the [probe sandbox](#probe-sandbox), within the probe timeout,
+and without `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or
+`CLAUDE_CODE_OAUTH_TOKEN`. Only `loginExpiresAt` is read from its output: an
+RFC 3339 time, or an integer epoch (seconds below 10^11, milliseconds
+otherwise). A missing field, a non-zero exit, a timeout, output that is not
+JSON, a missing `claude` or a refused profile folder gives `unknown`. A
+pinned rotator reads it as well, since an end time is no measure of usage. A
+dry run starts no `claude` for it.
+
+The result is kept in `<root>/.auto-switch.d/rotate/sign-in-end.json`,
+against the login file's path, device, inode, size and modification time.
+A cycle runs `claude` for a login at most once for each change of that
+file. A run that gives no end time is kept as `unknown` with its cause, and
+no cycle runs it again. The causes are:
+
+| Cause | Meaning |
+|---|---|
+| `claude not found` | No `claude` was found. |
+| `command not built` | The command could not be built (a refused profile folder). |
+| `claude auth status did not run` | It could not be started or read. |
+| `claude auth status exited non-zero` | It exited with a status other than 0. |
+| `claude auth status timed out` | It ran past the probe timeout. |
+| `no loginExpiresAt in the output` | Its output was not JSON with a `loginExpiresAt` time. |
+
+Each cause is logged once for each login and change of its login file, when
+the run gives it, as one stderr line with the profile and the cause and
+never the output: `sign-in end time of profile <name> unknown: <cause>`.
+`profile rotate status` and `profile usage` show it beside `unknown`, as
+`unknown (<cause>)`. A login with no login file is `unknown`, with no
+cause, and nothing runs for it.
+
+There is no timer, poll or retry. A failed read is read again only when its
+login file changes, or when a person runs `amplihack profile usage
+--sign-in-ends`, which reads once more each login whose kept result has no
+end time. That is the way to retry a parked login, whose file does not
+change while it is parked.
+
+A cache file that cannot be written stops nothing, but the results of that
+read are then kept nowhere, so the next cycle runs `claude` again for each
+login and logs each cause again. Each read whose write fails logs one line
+saying why, to the rotate log for a cycle and to stderr for `profile usage
+--sign-in-ends`: `sign-in end cache not written: <path>: <error>`. Entries
+of profiles no longer in the store are dropped when the file is written;
+when the store cannot be listed, none is dropped.
+
+A cycle adds no wait for a login already read, whether its read gave a time
+or failed. The cost falls on the first read after a change: one run of
+`claude auth status` for each login whose file has no cache entry as it is
+now, at most as many at once as the probes (the
+[probe parallelism](#probe-method), `AMPLIHACK_PROFILE_USAGE_PARALLEL`),
+each within the probe timeout (120 s by default,
+`AMPLIHACK_PROFILE_USAGE_TIMEOUT_SECS`). For N such logins and a
+parallelism of P, that cycle waits at most ceil(N / P) probe timeouts
+before it measures. Without the variable, P is derived from the host and is
+2 to 4, so with 48 logins and the default timeout the wait is at most 12
+to 24 × 120 s, that is 24 to 48 minutes; with the variable set to 8, it is
+at most 6 × 120 s = 12 minutes. The cache survives a restart of the
+rotator, so this falls on the first cycle that finds the cache empty (a new
+host, or a damaged or deleted `sign-in-end.json`) or many login files
+changed, not on every start. A later cycle reads only the logins whose
+files changed since, which is usually the live login after a token refresh.
+
+No `claude` runs for the time while the rotate state lock is held. The
+snapshots the cycle takes under the lock (in step 3, in a held cycle and in
+step 6) read the cache only. The cycle runs `claude auth status` for the
+logins with no cache entry once it has released the lock after step 3, and
+before it measures, so the wait above holds up no other command that takes
+the lock, and step 6 reads the same times from the cache. A held cycle
+writes its ALERTs under the lock from the cache, then reads with the lock
+released, so a login read for the first time while the rotator is pinned
+gets its ALERT from the next held cycle.
+
+The file is private and written atomically; it contains times, causes and
+file metadata, never a token. A damaged file is read as empty, which costs
+one more run for each login.
+
+`profile usage --sign-in-ends` reads the time in the same way for each
+login with no cache entry for its login file as it is now, and for each
+login whose kept result has no end time, at most as many at once as the
+probes, and keeps what it reads in the same cache.
+
+`profile usage` without `--sign-in-ends`, and `profile rotate status`, start
+no `claude` for the time. A login file changes at each token refresh, so
+reading on every miss would start one `claude` for each profile after the
+refresh, and the default `profile usage` run otherwise starts no `claude`
+when every row is passive or direct. These views show the cache entry for
+the login file as it is now, and `unknown` when there is none. A time is
+`unknown` for:
+
+- a login whose file changed since the rotator or `profile usage
+  --sign-in-ends` last read it, including the live login after each token
+  refresh, and every login on a host where neither has run;
+- a login whose read failed, shown as `unknown (<cause>)` (see above);
+- a login that is not signed in, an excluded profile and an API-key
+  profile, which are never read.
+
+Run `amplihack profile usage --sign-in-ends` to fill the cache when no
+rotator is running.
+The bar view and `--table` print the times after the rows, always in UTC,
+whatever `--utc` is set to:
+
+```
+sign-in ends:
+  alpha  2026-12-13T09:00:00Z
+  beta   unknown
+```
+
+`--json` and `--summary-json` give each row's time as `sign_in_ends`.
+
 #### JSON output
 
 `--json` prints one JSON array of Claude profile rows, in
@@ -3065,6 +3190,8 @@ Each row has these keys:
 | `account` | string or `null` | The account whose login is live in the profile's directory: the profile's own name unless it [hosts](#leases) another account. The numbers belong to this account. `null` only for an [excluded](#excluded-profiles) row. |
 | `default` | bool | Whether this is the default profile. |
 | `leased_to` | string or `null` | The directory this profile's login is lent to. |
+| `sign_in_ends` | string | The login's [sign-in end time](#sign-in-end-time) in UTC, as `2026-12-13T09:00:00Z`, or `"unknown"` when there is no cache entry for the login file as it is now and `--sign-in-ends` was not given, or the read failed. Always present. `"unknown"` for an excluded, API-key or not-signed-in row. |
+| `sign_in_end_cause` | string | Present only when `sign_in_ends` is `"unknown"` because a read of the [sign-in end time](#sign-in-end-time) failed: the kept cause, such as `"claude auth status timed out"`. Absent otherwise. |
 | `live_in` | string or `null` | `"~/.claude"` when this profile's login is [live in `~/.claude`](#logins-in-claude) and its numbers were read from there; otherwise `null`. The key is always present, and at most one row has a non-null value. The value is always the literal `~/.claude`, never the expanded home path. |
 | `overflow` | bool | Whether the profile is marked as [credit-backed overflow](#rotate-overflow). Always present. |
 | `overflow_blocked_until` | integer or `null` | Unix epoch seconds until which this profile is [blocked](#overflow-spend-limit-block) after a spend limit, whether by the rotator for an overflow profile or by a [step](#a-spend-limit-blocks-the-login-the-step-ran-under) for any login; `null` when it has no active block. Always present. |
@@ -6475,9 +6602,9 @@ that moves old session logs out of `~/.claude/projects`.
 ### Rotate commands
 
 ```
-amplihack profile rotate [--dry-run] [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]]
-amplihack profile rotate start  [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--interval SECS]
-amplihack profile rotate watch  [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--interval SECS] [--supervised[=UNIT]]
+amplihack profile rotate [--dry-run] [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N]
+amplihack profile rotate start  [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--interval SECS]
+amplihack profile rotate watch  [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--interval SECS] [--supervised[=UNIT]]
 amplihack profile rotate stop
 amplihack profile rotate status
 amplihack profile rotate autostart [on|off]
@@ -6636,12 +6763,19 @@ lines on failure. Output holds profile names, times and fixed text only.
 | `--overflow-wait SECS` | `AMPLIHACK_ROTATE_OVERFLOW_WAIT` | `1800` | `0`-`604800` (seconds); see [Rotate overflow](#rotate-overflow) |
 | `--overflow-unknown-reset 0\|1` | `AMPLIHACK_ROTATE_OVERFLOW_UNKNOWN_RESET` | `0` | `1` lets a plan reset that no reading reports count as further away than `--overflow-wait`, so it can move work onto an overflow profile and **spend money**; see [Overflow decision](#overflow-decision) |
 | `--overflow-ignores-model-week MODEL[,MODEL]` | `AMPLIHACK_ROTATE_OVERFLOW_IGNORES_MODEL_WEEK` | none | model labels, comma-separated; a spent week of a named model alone does not send the host to pay-per-token while a plan login has session and all-models room; unset, every per-model week counts; see [Rotate overflow](#rotate-overflow) |
+| `--sign-in-end-margin DURATION` | `AMPLIHACK_ROTATE_SIGN_IN_END_MARGIN` | `2h` | `0` to `30d`: a whole number with `s`, `m`, `h` or `d`, or a bare number of seconds; `0` turns it off; see [Rotate sign-in end](#rotate-sign-in-end) |
+| `--sign-in-end-alert-days N` | `AMPLIHACK_ROTATE_SIGN_IN_END_ALERT_DAYS` | `3` | `0`-`365` (days); `0` turns off only the ALERT it sets; see [Rotate sign-in end](#rotate-sign-in-end) |
 | `--interval SECS` | `AMPLIHACK_ROTATE_INTERVAL` | `600` | `1`-`86400` (seconds); `start` and `watch` only |
 
 `--interval` is the longest the rotator waits between cycles. A
 [limit event or a recorded reset](#rotate-wake) ends the wait sooner; with
 neither, a cycle still runs once per interval. It stays as that outer bound
-while limits arrive as events, and a later change may remove it.
+while limits arrive as events, and a later change may remove it. A cycle can
+also run past the interval while it reads
+[sign-in end times](#sign-in-end-time) missing from the cache: those reads
+run in parallel within the probe parallelism, each within the probe
+timeout. A login already read, including one whose read failed, adds no
+wait.
 
 A flag beats its variable, and the variable beats the default. An empty
 variable counts as unset. Values are unsigned decimal integers: a sign,
@@ -6719,6 +6853,10 @@ Every non-dry-run cycle runs these steps in order:
    clear the stored ALERT key, record the cycle as `held` (unless the last
    cycle is the `switched` record of a [`profile switch`](#rotate-switch),
    which is kept) and end the cycle without measuring. Release the lock.
+   The [sign-in end times](#sign-in-end-time) used here are those already
+   cached: no `claude` runs under the lock. With the lock released, run
+   `claude auth status` for each login with no cache entry for its login
+   file (a held cycle does this too, for the next cycle).
 4. **Measure.** Read the live login and every candidate, as
    [`profile usage`](#how-a-profile-is-probed) does (passive, direct, then
    `claude`). A live profile in the `exclude` list is not read; see
@@ -7049,6 +7187,7 @@ the [no-target line](#rotate-no-target) is written only when none does.
 | Has no room now: a window at 100%, a spend limit, or an active recorded block | Swap to the first-ranked eligible candidate, `reason=threshold` or `plan-room`. No margin on room applies, but off a live plan login a candidate needs [session room](#session-room): its session below `--session-at` by `--margin` (issue #1906). The rotator cannot swap straight back, because a login with no room is never a candidate. No eligible candidate: ALERT `no-capacity`, see [Rotate no target](#rotate-no-target). |
 | Probe failed | The failed-probe rule below: the live login counts as room `0` and a candidate qualifies when its room is at least `--margin`, and off a live plan login it needs [session room](#session-room) too: its session at or below `--session-at` minus `--margin` (issue #1906). The swap is subject to [failed-probe damping](#rotate-failed-live-probes). |
 | Has room, and `session_used >= session-at` or `week_used >= week-at` on a measured reading | Swap to the first-ranked qualifying candidate: one whose room is at least `max(--margin, 1)` more than the live login's. `reason=threshold` when the target is below both thresholds, otherwise `plan-room`. Eligible candidates but none qualifies, or the only qualifying ones are [held](#rotate-hold) or not [confirmed](#rotate-confirmation): stay, with a [stay note](#rotate-no-target). No eligible candidate: ALERT `no-capacity`. |
+| No threshold reached on the live reading, but the live plan login's [sign-in end](#rotate-sign-in-end) is within `--sign-in-end-margin` | The threshold ranking at the no-room floor, in the live login's organisation, with no hold, among eligible logins with [session room](#session-room) under rule 1 (a session at or below `--session-at` minus `--margin`). Swap, `reason=sign-in-end`. No qualifying candidate: stay, with no no-capacity ALERT. |
 | No threshold reached on the live reading, but its [projected session use](#rotate-live-reading-freshness) one interval ahead is at or above `session-at` | The same qualifying rule, with the live login's room taken on the projected figures and the target never in another organisation. Swap, `reason=projected`. No qualifying candidate: stay with a stay note, or the ALERT when no candidate is eligible. |
 | No threshold reached, `now - swapped_at >= hold` (or no earlier swap), and the best candidate's room is more than the live login's and at least `upgrade-margin` more | Swap to it, `reason=upgrade`. Never in another organisation. |
 | Otherwise | Stay. |
@@ -7148,11 +7287,11 @@ Two rules hold the plan target of a move onto a plan login (issue #1906,
 the maintainer's ruling of 11 December).
 
 **Rule 1, absolute room.** Every move onto a plan login, for any reason
-(`threshold`, `projected`, `plan-room`, `failed-probe`, `upgrade`, the
+(`threshold`, `projected`, `plan-room`, `failed-probe`, `upgrade`,
+[`sign-in-end`](#rotate-sign-in-end), the
 [model-week move](#overflow-decision) and `overflow-out`), takes a target
-only when its
-session is below `--session-at` and at or below `--session-at` minus
-`--margin`. With `--session-at 95 --margin 3`, a target qualifies at 92% or
+only when its session is below `--session-at` and at or below
+`--session-at` minus `--margin`. With `--session-at 95 --margin 3`, a target qualifies at 92% or
 lower; one at 93% or more is never taken. A live plan login at 100% of its
 session never moves to a login at 98% or 99%. A failed live probe says
 nothing about the live login, and nothing in favour of a target at 98%
@@ -7329,6 +7468,96 @@ organisation the note reads:
 If `rrowan` is alone in its organisation, a live login with room never moves
 to another one, so no other login counts and the same note reads `only a login
 in another organisation has room` in place of the figure.
+
+#### Rotate sign-in end
+
+Each cycle reads the [sign-in end time](#sign-in-end-time) of the live
+login and of every other stored OAuth login that is not excluded, including
+one that is no target because a session runs on it or it is leased, hosting
+or parked, and including every login while the rotator is
+[pinned](#rotate-pin). Only a candidate can be left out, and only the live
+login can make a swap due; every login read can get the ALERTs. With `left`
+the time from now to the end:
+
+- A login is within the margin when `--sign-in-end-margin` is above 0 and
+  `left` is at most the margin.
+- A login is within the alert days when `--sign-in-end-alert-days` is above
+  0 and `left` is at most that many days.
+
+An end time in the past is within both. An end time that cannot be read is
+within neither: it leaves out no login, makes no swap due, writes no ALERT
+and adds nothing to the ledger, so the cycle decides as it would without
+it.
+
+A candidate within the margin is no target. It is skipped as
+`sign-in ends within margin`. The skip lines give its end time when the
+set of skipped logins changes, and each cycle line ends with an entry for
+it:
+
+```
+skip: spare (sign-in ends within margin)
+skip: spare sign-in ends 2026-12-13T09:00:00Z
+cycle live=work work:s=91%,w=40% spare:sign-in ends 2026-12-13T09:00:00Z
+```
+
+With the margin at 0 it is a candidate again. `profile switch` to it is
+refused with the same reason.
+
+A live plan login within the margin makes a swap due, with
+`reason=sign-in-end`, even below both thresholds. The target is the best
+login the threshold rule ranks, in the live login's organisation, among the
+eligible logins with [session room](#session-room) under rule 1: a session
+below `--session-at` and at or below `--session-at` minus `--margin`. With
+`--session-at 95 --margin 3`, a login at 92% qualifies and one at 93% or
+more does not. Rule 2 does not apply, since the live login's session does
+not make this swap due. The ranking uses the relief floor for a live login
+with no room, so a target may have less room than the live login, since
+that room ends with the sign-in. The [hold](#rotate-hold) does not apply: a
+login within the margin is no target, so the rotator cannot move straight
+back to it, and a hold longer than the margin would keep the login past its
+end. With no such login the rotator stays. It writes no no-capacity ALERT
+for that: the margin ALERT below reports the condition, and a no-capacity
+ALERT would stop the limit-resume hook while other logins have room.
+
+The cycle writes at most two ALERTs for each login and end time, under its
+lock, and records each in the ledger's `sign_in_end_alerts`:
+
+```
+ALERT: profile spare sign-in ends 2026-12-13T09:00:00Z (within 3 days)
+ALERT: profile spare sign-in ends 2026-12-13T09:00:00Z (within the sign-in end margin)
+```
+
+The first is written when the end time first comes within the alert days,
+the second when it first comes within the margin. A time first seen within
+the margin gets both. A restarted rotator reads the record and writes
+neither again. A new sign-in has a new end time, and its own two ALERTs.
+These ALERTs set no `alert` key, block no hook and end no cycle. A
+measuring cycle writes them from the times it reads from the cache in step
+6, under the lock, not from those it read with the lock released: a swap
+or a new sign-in in that window changes the login file, so the time read
+before it no longer matches any login. A held cycle writes them
+from the times already cached (see [Sign-in end time](#sign-in-end-time)).
+
+A record the ledger cannot use is dropped when it loads, and the rest of
+the ledger still loads. The records dropped are: one whose name is not a
+valid profile name, one that is not a record, and each past the first 256
+by name. The worst a dropped record
+causes is one ALERT written again. The next cycle logs one line for them,
+before anything saves the ledger, naming each valid profile name and
+counting the others:
+
+```
+skip: sign-in end ALERT record: dropped 2 entries it cannot use (odd, 1 without a valid profile name); the rest of the rotate ledger is kept
+```
+
+The cycle keeps at most 256 records. Once there are 256, a login with no
+record gets no ALERT, since one that cannot be recorded would be written
+again at each cycle. Each cycle that passes a login over for this reason
+writes one line naming it:
+
+```
+sign-in end: 256 records held; no ALERT for spare
+```
 
 #### Rotate hold
 
@@ -11979,7 +12208,8 @@ fails to parse is left unchanged and reported as `RotateInconsistent`.
 
 | Path | Contents |
 |------|----------|
-| `ledger.json` | `live`, `account`, `since` (epoch seconds when `live` last changed), `swapped_at`, `previous`, `alert` (the de-duplication key, `<kind>:<live profile or ->`, of a hard ALERT), `advisory_alert` (the same key for an [advisory ALERT](#rotate-advisory-alert); never set together with `alert`), `last_cycle` (`at`, when the cycle was recorded; `measured_at`, when the usage it relied on was read, which for `stayed` is when the live reading was taken (see [Stays and capacity](#rotate-stays-and-capacity)) and for every other rotate outcome is when the cycle started measuring, absent for a cycle that measured nothing; `outcome`; for an [overflow](#rotate-overflow) cycle, `overflow`; and, for a cycle that measured the login live afterwards, `live_room`, see [Plan room in the ledger](#plan-room-in-the-ledger)), and `overflow_blocked` (the [blocks](#overflow-spend-limit-block), kept in the older-rotator form as well, see below; each with a `reason` that is a block kind such as `spend_limit`, `session_limit` or `week_limit`; any kind of 1 to 32 characters from `a-z`, `0-9` and `_` loads). `account` is the validated incoming account key after a swap. It is display only for recovery: no recovery decision treats that key alone as identity proof, and a hand-change recovery records its independently verified account. Optionally `hand_suspect`, an open [hand-change suspicion](#two-readings): `profile` (a valid profile name) and `first_seen` (epoch seconds, greater than 0). It holds no account data, is omitted when there is none, and a ledger without it loads as before; one that breaks these rules is `RotateInconsistent`. Optionally `guidance`, the current [hand-change](#rotate-hand-change-recovery) note, or ALERT and `fix` lines (at most 16, each at most 1024 bytes, with no control or bidirectional-override characters), and `lost_login`, the profiles that lost their login to a manual `/login` (at most 64 distinct valid names). Both are omitted when empty, and a ledger that breaks these limits is `RotateInconsistent`. Optionally the legacy `home_unreadable_since` timestamp; retained for format compatibility, never as ownership evidence (see [Stuck `~/.claude.json`](#stuck-claudejson)). Optionally `swapped_away`, the logins the rotator left while they were full, each mapped to the epoch seconds of that swap; see [Swap-back damping](#swap-back-damping). Optionally `model_limits`, the steps' [records of a limit on one model](#a-limit-on-one-model), by login and then model noun, each with `at`, `until` and optionally `stated`; at most 64 in all, omitted when empty, and an entry that breaks these rules is dropped when the ledger loads, never refusing it. Optionally `login_files`, each stored profile's login file as the last cycle found it, by profile name: `oauth` (it held an OAuth login with an access token), `size` (bytes), `mtime` (epoch seconds), `live` (it was `~/.claude/.credentials.json`) and `swapped_at` (the ledger's `swapped_at` at the time); at most 64 valid profile names, omitted when empty, and an entry that breaks these rules is dropped when the ledger loads, never refusing it. See [A login changed outside amplihack](#a-login-changed-outside-amplihack). Optionally `live_login_at`, the epoch seconds at which the last swap put the live login in `~/.claude`, read by `lstat` right after its exchange (a swap that recovery finished records none); only [local proof of an excluded live login](#local-proof-of-an-excluded-live-login) reads it, and a ledger without it falls back to `swapped_at` there. While a rotator from an older amplihack binary runs, `measured_at`, `live_room`, `overflow`, `guidance`, `lost_login`, `home_unreadable_since`, `hand_suspect`, `swapped_away`, `live_login_at`, `advisory_alert`, `model_limits` and `login_files` are left out so that rotator can read the file. `overflow_blocked` is not left out (#3105, which reverses the #2890 trade-off): a block the step records for a plan login cannot be derived again, and losing it let the rotator swap to a login that was spend-blocked. The cost falls on older rotators only, and only while a block is held (an empty map is not written): one built before #1659 refuses the ledger, one built from #1695 to before #2890 refuses any kind other than a spend limit, and both refuse loudly until restarted. One built between #1659 and #1695 ignores the field and drops it when it saves. A ledger whose `alert` or `advisory_alert` is not a valid key, or that sets both, is `RotateInconsistent`. The `no-capacity/known`, `no-capacity/stay`, `no-capacity/held` and `no-capacity/unconfirmed` keys are valid keys, none longer than 89 printable bytes. The ledger has no field for last good readings, rejections or the confirmation state: they are worked out again each cycle and never stored. |
+| `ledger.json` | `live`, `account`, `since` (epoch seconds when `live` last changed), `swapped_at`, `previous`, `alert` (the de-duplication key, `<kind>:<live profile or ->`, of a hard ALERT), `advisory_alert` (the same key for an [advisory ALERT](#rotate-advisory-alert); never set together with `alert`), `last_cycle` (`at`, when the cycle was recorded; `measured_at`, when the usage it relied on was read, which for `stayed` is when the live reading was taken (see [Stays and capacity](#rotate-stays-and-capacity)) and for every other rotate outcome is when the cycle started measuring, absent for a cycle that measured nothing; `outcome`; for an [overflow](#rotate-overflow) cycle, `overflow`; and, for a cycle that measured the login live afterwards, `live_room`, see [Plan room in the ledger](#plan-room-in-the-ledger)), and `overflow_blocked` (the [blocks](#overflow-spend-limit-block), kept in the older-rotator form as well, see below; each with a `reason` that is a block kind such as `spend_limit`, `session_limit` or `week_limit`; any kind of 1 to 32 characters from `a-z`, `0-9` and `_` loads). `account` is the validated incoming account key after a swap. It is display only for recovery: no recovery decision treats that key alone as identity proof, and a hand-change recovery records its independently verified account. Optionally `hand_suspect`, an open [hand-change suspicion](#two-readings): `profile` (a valid profile name) and `first_seen` (epoch seconds, greater than 0). It holds no account data, is omitted when there is none, and a ledger without it loads as before; one that breaks these rules is `RotateInconsistent`. Optionally `guidance`, the current [hand-change](#rotate-hand-change-recovery) note, or ALERT and `fix` lines (at most 16, each at most 1024 bytes, with no control or bidirectional-override characters), and `lost_login`, the profiles that lost their login to a manual `/login` (at most 64 distinct valid names). Both are omitted when empty, and a ledger that breaks these limits is `RotateInconsistent`. Optionally the legacy `home_unreadable_since` timestamp; retained for format compatibility, never as ownership evidence (see [Stuck `~/.claude.json`](#stuck-claudejson)). Optionally `swapped_away`, the logins the rotator left while they were full, each mapped to the epoch seconds of that swap; see [Swap-back damping](#swap-back-damping). Optionally `model_limits`, the steps' [records of a limit on one model](#a-limit-on-one-model), by login and then model noun, each with `at`, `until` and optionally `stated`; at most 64 in all, omitted when empty, and an entry that breaks these rules is dropped when the ledger loads, never refusing it. Optionally `login_files`, each stored profile's login file as the last cycle found it, by profile name: `oauth` (it held an OAuth login with an access token), `size` (bytes), `mtime` (epoch seconds), `live` (it was `~/.claude/.credentials.json`) and `swapped_at` (the ledger's `swapped_at` at the time); at most 64 valid profile names, omitted when empty, and an entry that breaks these rules is dropped when the ledger loads, never refusing it. See [A login changed outside amplihack](#a-login-changed-outside-amplihack). Optionally `sign_in_end_alerts`, the [sign-in end ALERTs](#rotate-sign-in-end) written, by profile name, each with `end` (the end time they were written for, epoch seconds), `days` and `margin`; at most 256, omitted when empty, and an entry that breaks these rules is dropped when the ledger loads, and the rest of the ledger still loads. Optionally `live_login_at`, the epoch seconds at which the last swap put the live login in `~/.claude`, read by `lstat` right after its exchange (a swap that recovery finished records none); only [local proof of an excluded live login](#local-proof-of-an-excluded-live-login) reads it, and a ledger without it falls back to `swapped_at` there. While a rotator from an older amplihack binary runs, `measured_at`, `live_room`, `overflow`, `guidance`, `lost_login`, `home_unreadable_since`, `hand_suspect`, `swapped_away`, `live_login_at`, `advisory_alert`, `model_limits`, `login_files` and `sign_in_end_alerts` are left out so that rotator can read the file. `overflow_blocked` is not left out (#3105, which reverses the #2890 trade-off): a block the step records for a plan login cannot be derived again, and losing it let the rotator swap to a login that was spend-blocked. The cost falls on older rotators only, and only while a block is held (an empty map is not written): one built before #1659 refuses the ledger, one built from #1695 to before #2890 refuses any kind other than a spend limit, and both refuse loudly until restarted. One built between #1659 and #1695 ignores the field and drops it when it saves. A ledger whose `alert` or `advisory_alert` is not a valid key, or that sets both, is `RotateInconsistent`. The `no-capacity/known`, `no-capacity/stay`, `no-capacity/held` and `no-capacity/unconfirmed` keys are valid keys, none longer than 89 printable bytes. The ledger has no field for last good readings, rejections or the confirmation state: they are worked out again each cycle and never stored. |
+| `sign-in-end.json` | The [sign-in end time](#sign-in-end-time) of each profile's login, against a marker of its login file. A cache: the rotator's cycles and `profile usage --sign-in-ends` write it, `profile usage` without that flag and `status` only read it, and a damaged file is read as empty. |
 | `journal.json` | The swap in progress: `from`, `to`, `adopt`, `phase` (`checking`, `j0`, `s1`, `s2`, `s3`, `s4` or `inconsistent`), `home`, `live_ino`, `target_ino`, `home_lock_ino` and `to_lock_ino` (each present once that refresh lock is taken), `started_at`, `pid`, and optional `identity` containing sanitized full incoming/outgoing accounts authorized before exchange. |
 | `rotate.pid` | The background process's pid, as ASCII decimal. |
 | `rotator.json` | Written by `rotate watch` when it starts: `version`, `pid`, `amplihack` (the version it runs, for diagnosis) and `capabilities`, which lists `switch_hold`. `profile switch` reads it to decide the [warning about an older rotator](#warning-about-an-older-rotator): only a record that names the running pid and lists `switch_hold` keeps it quiet. Unknown fields are ignored. If it cannot be written, the log says `skip: rotator record not written, profile switch will warn (<error>)` and the rotator runs on. |
@@ -12457,7 +12687,14 @@ the process is not responding, not that a cycle was slow.
 
 ### Rotate status
 
-`status` takes no lock and changes nothing. It prints `key: value` lines:
+`status` takes no lock and changes no rotation state. It prints `key: value`
+lines. Before the `hooks repaired:` line it prints one
+`sign-in ends: <name> <UTC time, unknown or unknown (<cause>)>` line for
+each profile, from the cache
+[Sign-in end time](#sign-in-end-time) describes. Status starts no `claude`
+for it, so a time shows `unknown` until a rotator cycle or `profile usage
+--sign-in-ends` has read the login file as it is now. The login recorded
+as live in the ledger is matched against `~/.claude/.credentials.json`.
 
 ```
 root: /home/you/.claude-profiles (source: config)

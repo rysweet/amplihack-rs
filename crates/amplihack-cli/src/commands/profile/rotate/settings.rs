@@ -34,6 +34,12 @@ pub struct Settings {
     /// to pay-per-token (`--overflow-ignores-model-week`). Empty by default:
     /// overflow counts every per-model week.
     pub overflow_ignores_model_week: ModelSet,
+    /// Issue #3750: seconds before a login's sign-in end time from which it
+    /// is no target and, live, is left; 0 turns this off.
+    pub sign_in_end_margin: u64,
+    /// Issue #3750: days before a sign-in end time at which its first ALERT
+    /// is written; 0 turns only that ALERT off.
+    pub sign_in_end_alert_days: u64,
 }
 
 /// One setting: its flag, its variable, its default and its range.
@@ -101,6 +107,13 @@ const TARGET_WEEK_MAX: Spec = Spec {
     min: 1,
     max: Some(100),
 };
+const SIGN_IN_END_ALERT_DAYS: Spec = Spec {
+    flag: "--sign-in-end-alert-days",
+    var: "AMPLIHACK_ROTATE_SIGN_IN_END_ALERT_DAYS",
+    default: 3,
+    min: 0,
+    max: Some(365),
+};
 const INTERVAL: Spec = Spec {
     flag: "--interval",
     var: "AMPLIHACK_ROTATE_INTERVAL",
@@ -110,7 +123,7 @@ const INTERVAL: Spec = Spec {
 };
 
 /// Shown value: the first 32 characters, escaped.
-fn shown(raw: &str) -> String {
+pub(super) fn shown(raw: &str) -> String {
     let head: String = raw.chars().take(32).collect();
     format!("{head:?}")
 }
@@ -182,6 +195,9 @@ pub fn resolve(
             tune.overflow_ignores_model_week.as_deref(),
             env,
         )?,
+        sign_in_end_margin: super::sign_in_end::margin(tune.sign_in_end_margin.as_deref(), env)?,
+        sign_in_end_alert_days: SIGN_IN_END_ALERT_DAYS
+            .resolve(tune.sign_in_end_alert_days.as_deref(), env)?,
     })
 }
 
@@ -225,6 +241,8 @@ impl Settings {
                 u64::from(self.overflow_unknown_reset),
             ),
             (TARGET_WEEK_MAX.flag, u64::from(self.target_week_max)),
+            (super::sign_in_end::MARGIN.0, self.sign_in_end_margin),
+            (SIGN_IN_END_ALERT_DAYS.flag, self.sign_in_end_alert_days),
         ] {
             args.push(flag.to_string());
             args.push(v.to_string());

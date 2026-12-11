@@ -101,6 +101,7 @@ pub fn locked_prelude(
     // only a change made outside amplihack can meet it.
     if hand_change {
         super::login_files::check(ctx, &mut out);
+        super::sign_in_end_record::log_dropped(ctx, &mut out);
     }
     if let Err(e) = recover_auto_switch(&state) {
         if !matches!(e, ProfileError::AutoSwitchInvariant(_)) {
@@ -259,6 +260,11 @@ fn log_skips(ctx: &mut Ctx, out: &mut Sink, snap: &Snap) {
             .filter(|(_, s)| snap.sees_sessions || *s != Skip::SessionRunning)
         {
             out.emit(t, &format!("skip: {n} ({})", s.as_str()));
+            if *s == Skip::SignInEnd
+                && let Some(line) = super::sign_in_end::skip_line(n, snap)
+            {
+                out.emit(t, &line); // Issue #3750.
+            }
         }
         ctx.last_skips = Some(skips);
     }
@@ -277,6 +283,33 @@ fn log_skips(ctx: &mut Ctx, out: &mut Sink, snap: &Snap) {
         t,
         counters.map(|(n, c)| msg::counted_line(n, c)).collect(),
     );
+}
+
+/// Issue #3750: releases the lock step 3 took, then runs `claude auth
+/// status` for each login with no cache entry for its login file
+/// (`sign_in_end::read_unlocked`), so no `claude` runs under the lock. Logs
+/// each candidate that left out, after the first snapshot's skips were
+/// logged, and adds it to what this process last logged.
+pub(super) fn unlock_and_read_sign_in_ends(
+    ctx: &mut Ctx,
+    out: &mut Sink,
+    snap: &mut Snap,
+    lock: Lock,
+) {
+    drop(lock);
+    let names = super::sign_in_end::read_unlocked(ctx, out, snap);
+    let t = now();
+    for n in &names {
+        let skip = (n.clone(), Skip::SignInEnd);
+        if ctx.last_skips.as_ref().is_some_and(|s| s.contains(&skip)) {
+            continue;
+        }
+        out.emit(t, &format!("skip: {n} ({})", Skip::SignInEnd.as_str()));
+        if let Some(line) = super::sign_in_end::skip_line(n, snap) {
+            out.emit(t, &line);
+        }
+        ctx.last_skips.get_or_insert_with(Vec::new).push(skip);
+    }
 }
 
 /// Fails with `RotatePrototypeRunning` while the external rotator holds

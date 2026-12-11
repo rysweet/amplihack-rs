@@ -147,6 +147,14 @@ pub struct RotateLedger {
     /// Issue #3706: a step's limit on one model, by login and model. Never a block.
     #[serde(default, skip_serializing_if = "model_limit::ModelLimits::is_empty")]
     pub model_limits: model_limit::ModelLimits,
+    /// Issue #3750: the sign-in end ALERTs written, by login. Entries it
+    /// cannot use are dropped on load, never refusing the ledger.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "super::sign_in_end_record::lenient"
+    )]
+    pub sign_in_end_alerts: BTreeMap<String, super::sign_in_end::SignInEndAlert>,
     /// Issue #3748: each stored profile's login file as the last cycle found
     /// it, so the next cycle can tell a login that lost its OAuth tokens
     /// outside amplihack. Metadata and key presence only. Entries it cannot
@@ -184,6 +192,7 @@ impl Default for RotateLedger {
             swapped_away: BTreeMap::new(),
             high_water: high_water::HighWater::default(),
             model_limits: model_limit::ModelLimits::default(),
+            sign_in_end_alerts: BTreeMap::new(),
             login_files: BTreeMap::new(),
         }
     }

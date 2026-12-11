@@ -63,7 +63,10 @@ pub const ABORT_ENV: &str = "AMPLIHACK_AUTO_SWITCH_TEST_ABORT_AFTER";
 pub const PROFILES: [&str; 3] = ["work", "spare", "extra"];
 const BANNER: &str = "You are currently using your subscription to power your Claude Code usage";
 
+// Issue #3750: `auth status`, the sign-in end read, exits 1 at once
+// (`unknown`) and is not recorded as a start.
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
+case "$1 $2" in "auth status") exit 1 ;; esac
 case "$1" in
   --version) echo '2.1.319 (Claude Code)'; exit 0 ;;
 esac

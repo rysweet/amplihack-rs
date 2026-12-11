@@ -1,5 +1,5 @@
-//! One rotate cycle: prototype check, lock and recover, identify, measure
-//! (unlocked), decide, revalidate under the lock and swap, record. See
+//! One rotate cycle: prototype check, lock and recover, identify, read end
+//! times and measure (unlocked), decide, revalidate, swap and record. See
 //! "Rotate cycle" in docs/reference/profile-command.md.
 
 use super::alert::{
@@ -118,13 +118,10 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
             return Ok(CycleOutcome::Alerted);
         }
     };
-    // Issue #1691: a `profile switch` pin stops the cycle here, before
-    // `claude` is looked for, so nothing is measured while pinned. The pin
-    // wins over every overflow rule (#1606): the overflow policy runs inside
-    // the measurement, so a held cycle neither moves off a pinned overflow
-    // profile nor moves a pinned plan login onto credits; `held_cycle` only
-    // checks a pinned overflow profile for the spend limit. See "Pin and
-    // overflow" in docs/reference/profile-command.md.
+    // Issue #1691: a pin stops the cycle before `claude` is looked for, so no
+    // usage is measured while pinned (an end time, #3750, is still read). The
+    // pin wins over every overflow rule (#1606); `held_cycle` only checks a
+    // pinned overflow profile for the spend limit. See profile-command.md.
     let (line, held) = match pin::gate(&first.pin) {
         PinGate::Open => (None, false),
         PinGate::Ignored(line) => (Some(line), false),
@@ -140,7 +137,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
         held_cycle(ctx, &mut out, lock, &state, &first)?;
         return Ok(CycleOutcome::Held);
     }
-    drop(lock);
+    super::prelude::unlock_and_read_sign_in_ends(ctx, &mut out, &mut first, lock); // #3750
     // Issue #2218: an unreadable exclude list pauses rotation.
     if let Some(alert) = exclude_paused(&ctx.store, |w| out.emit(now(), w)) {
         out.emit(now(), &format!("ALERT: {alert}"));
@@ -165,7 +162,8 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
     let (name, platform) = (live_name(&first.live), first.shown_platform());
     out.emit(
         now(),
-        &msg::cycle(name, &live_shown, &others_shown, platform),
+        &(msg::cycle(name, &live_shown, &others_shown, platform)
+            + &super::sign_in_end::cycle_entries(&first)), // Issue #3750.
     );
     let m = fresh::gate(ctx, &first, m, Reread::Allowed)?;
     let m = super::spend_blocks::credit_entry::check(ctx, &first, m, &mut out)?; // #3627
@@ -192,7 +190,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
     // The external rotator may have started while this one measured.
     prototype_guard(ctx.store.root())?;
     let t = now();
-    let checked = revalidate::check(ctx, &state, &first, &m, failed_before)?;
+    let checked = revalidate::check(ctx, &state, &mut first, &m, failed_before)?;
     if checked.reread {
         out.emit(t, revalidate::REREAD);
     }
@@ -366,6 +364,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
             room.alert(&mut out, &mut l, line.kind, &key, t, &line.text)
         }
     };
+    super::sign_in_end::alerts(ctx, &mut out, &mut l, &first)?; // Issue #3750.
     let used = saw.used(&others, probed.as_ref().map(|(_, p)| &p[..])); // #3728: swap record.
     let others = saw.recorded(&others); // #2820: a target taken on no fresh reading reads unread.
     record::record(
