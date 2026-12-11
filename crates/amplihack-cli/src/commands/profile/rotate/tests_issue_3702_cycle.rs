@@ -26,7 +26,9 @@ use super::tests_issue_2211_cycle::Live;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::State;
 use crate::commands::profile::auto_switch::kit::now;
+use crate::commands::profile::name::ProfileName;
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::time::Duration;
 
 const INTERVAL: i64 = 120;
 
@@ -248,4 +250,91 @@ fn the_live_logins_last_reading_shows_with_its_age_while_its_window_is_open() {
     assert_eq!(live.label, Some(ProbeLabel::Http429.as_str()));
     assert_eq!(live.cached, None, "the window has closed");
     assert_eq!(live.session, None);
+}
+
+lane!(stored);
+lane!(statusline);
+
+/// The live re-read as production gives it after a 429: a failed reading
+/// labelled `HTTP 429`, counted by the lane.
+fn stored_429(c: &Ctx, who: &ProfileName, left: Duration) -> (Probed, Option<ProbeLabel>) {
+    (stored::reread(c, who, left).0, Some(ProbeLabel::Http429))
+}
+
+fn statusline_429(c: &Ctx, who: &ProfileName, left: Duration) -> (Probed, Option<ProbeLabel>) {
+    (
+        statusline::reread(c, who, left).0,
+        Some(ProbeLabel::Http429),
+    )
+}
+
+/// Writes `work`'s stored reading, `session` percent, read `age` seconds
+/// before `t`, from `source` (`direct` or `statusline`).
+fn store_work(e: &Env, t: i64, session: f64, age: i64, source: &str) {
+    super::super::tests_swap::private(
+        &e.root.join(".auto-switch.d/usage.json"),
+        &serde_json::json!({"version":1,"accounts":{"work":{
+            "five_hour":{"used_percentage":session,"resets_at":t+3600},
+            "seven_day":{"used_percentage":51,"resets_at":t+86400},
+            "observed_at":t-age,"source":source
+        }}})
+        .to_string(),
+    );
+}
+
+/// Issue #3702, point 3. The live login's measured reading is ten minutes
+/// old, so the cycle reads it again. The rotator's own direct reading, read
+/// 10 seconds ago, is newer than the measured one, so the re-read takes it
+/// and sends no request: the stand-in that would answer 429 is never called.
+/// That reading, 97%, is over the line, so the cycle swaps to `spare`.
+#[test]
+fn the_live_re_read_takes_a_newer_stored_direct_reading_and_sends_nothing() {
+    let e = env();
+    take_key_from_home(&e);
+    let t = now();
+    stored::CLOCK.store(t, Ordering::SeqCst);
+    store_work(&e, t, 97.0, 10, "direct");
+    *stored::OTHERS.lock().unwrap() = spare_at(70.0);
+    let mut c = ctx(&e, stored::clock, stored::measure, stored::confirm);
+    c.reread_live = Some(stored_429);
+    let got = step(
+        &mut c,
+        &stored::CLOCK,
+        &stored::LIVE,
+        Live::Passive(50.0, 51.0, 600),
+    );
+    let log = log_of(&e);
+    assert_eq!(stored::live_calls(), 0, "no live request: {log}");
+    assert_eq!(got, CycleOutcome::Swapped, "{log}");
+    assert_eq!(ino_at(&e.live()), Some(e.t), "spare is live: {log}");
+}
+
+/// The same with a stored status-line reading: it is not one the rotator
+/// read from the usage endpoint, so the re-read sends its request. The
+/// request answers 429, and the live login is kept for the cycle.
+#[test]
+fn the_live_re_read_still_reads_when_the_stored_reading_is_not_direct() {
+    let e = env();
+    take_key_from_home(&e);
+    let t = now();
+    statusline::CLOCK.store(t, Ordering::SeqCst);
+    store_work(&e, t, 97.0, 10, "statusline");
+    *statusline::OTHERS.lock().unwrap() = spare_at(70.0);
+    let mut c = ctx(
+        &e,
+        statusline::clock,
+        statusline::measure,
+        statusline::confirm,
+    );
+    c.reread_live = Some(statusline_429);
+    let got = step(
+        &mut c,
+        &statusline::CLOCK,
+        &statusline::LIVE,
+        Live::Passive(50.0, 51.0, 600),
+    );
+    let log = log_of(&e);
+    assert_eq!(statusline::live_calls(), 1, "{log}");
+    assert_ne!(got, CycleOutcome::Swapped, "{log}");
+    assert_eq!(ino_at(&e.live()), Some(e.l), "work stays live: {log}");
 }

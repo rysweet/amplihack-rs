@@ -8646,6 +8646,20 @@ configured `claude` fallback, without a direct read. The log gets:
 2026-11-09T14:12:05Z stale live reading; re-read
 ```
 
+The live re-read sends no request in two cases (issue #3702):
+
+- The rotator holds a reading of the live login that it read directly from
+  the usage endpoint (stored as `direct` in the usage file), taken after
+  the reading the cycle measured and at most one `--interval` old. The
+  re-read takes that reading in place of a request, with its own reading
+  time.
+- The login's last read answered HTTP 429 with a retry deadline that has
+  not passed. The direct read declines locally and sends nothing, and the
+  re-read fails with the `HTTP 429` label, as any read of that login does
+  until the deadline.
+
+A stored status-line reading is never taken in place of the re-read.
+
 The direct live re-read loads credentials from the supplied home's
 `.claude` directory, even when the named profile's stored credentials are
 different or absent. It never reads that stored copy as a substitute and
