@@ -244,11 +244,14 @@ It also does three more things:
 
   `amplihack profile rotate` prints the same line and exits 0, and
   `rotate status` shows `hold: spare`.
-- **Does not wake sessions stopped by a usage limit.** `switch` writes no
-  [swap record](#the-swap-record), so the
-  [limit-resume hook](#resume-sessions-stopped-by-a-usage-limit) keeps
-  waiting. Each session's owner can
-  [continue it in their own terminal](#continue-a-session-yourself).
+- **Wakes sessions stopped by a usage limit.** A `switch` that moves a
+  login writes a [swap record](#the-swap-record), as a rotator swap does,
+  so the [limit-resume hook](#resume-sessions-stopped-by-a-usage-limit)
+  resumes sessions that stopped before it (issue #3771). The switch reads
+  no usage, so the record shows the login full only when the ledger holds
+  it as full or its high-water peak is at 100%. A session it does not
+  resume can be
+  [continued in its own terminal](#continue-a-session-yourself).
   A waiting recipe step follows the
   [recipe-step switch rule](#steps-that-wait-on-a-usage-limit).
 
@@ -1711,7 +1714,17 @@ rotator puts them back at the end of its next cycle, and sessions started with
      or `swap-no-room` and keeps waiting.
    - **You send a prompt in that session**, for example `continue`. The hook
      ends as `moved-on`. Background task reports and `/usage` are not
-     prompts and do not wake it.
+     prompts and do not wake it. Claude Code's own automatic continue
+     writes the same prompt marker, and when a login change stops it the
+     pane is left at `send a prompt to continue` (issue #3771). The marker
+     is written when the prompt is submitted, and the hook wakes within
+     milliseconds, which can be before Claude Code draws that line. So the
+     hook proves the pane, reads the screen once, and keeps waiting while
+     the screen shows the stop line or any other usage-limit phrase from
+     [the list below](#what-it-looks-for-on-the-screen); otherwise it ends as
+     `moved-on` with `detail=limit-screen-gone`. A pane it cannot prove or
+     read counts as moved on, with the refusal reason, `no-tmux-pane` or
+     `screen-unreadable` as the `detail`.
    - **The session exits.** The hook ends as `session-gone`.
    - **The watched directory goes away**, for example `rotate/` is deleted.
      The hook ends as `watch-lost` and never resumes.
@@ -1719,6 +1732,16 @@ rotator puts them back at the end of its next cycle, and sessions started with
      `no-capacity-timeout` and the session stays stopped.
 6. Before it resumes, the hook checks again that auto-switch is on
    (otherwise `disabled`) and that you have not sent a prompt (`moved-on`).
+   This re-check comes on a swap event, after the prompt event, and is
+   stricter: a prompt counts unless the proved pane shows `send a prompt to
+   continue` or the spend-limit menu's `What do you want to do?`. Bare
+   usage-limit text does not hold the wait here, because it can stay in view
+   above a turn you started, but your turn replaces the menu. The menu
+   matters when the automatic continue's marker lands before the swap
+   record and the stop line is not yet drawn, which a `profile switch` can
+   cause, since it writes its record just after the credentials move. It
+   reads the screen once, and a prompt that counts is logged as `moved-on`
+   with `detail=stop-line-absent` (or the refusal reason, as above).
    Then it proves the pane, once. It walks up its own ancestry to the nearest
    process whose standard input is a terminal, the holder, which can be
    Claude Code or a launcher around it. The pane's `#{pane_tty}`, as tmux
@@ -1779,9 +1802,10 @@ After each successful swap, and only then, the rotator writes
 
 `reading` is the new login's usage as the rotator measured it in that cycle,
 rounded up to whole percent. The file holds only login names, numbers, flags
-and times. A stay, an ALERT, a refused or failed swap, a
-[`profile switch`](#switch-to-a-login-by-hand) and an in-session auto-switch
-swap write nothing. For a plan login, a swap whose target reading was not a
+and times. A [`profile switch`](#switch-to-a-login-by-hand) that moves a
+login writes one too, with figures from the ledger (issue #3771). A stay, an
+ALERT, a refused or failed swap and an in-session auto-switch swap write
+nothing. For a plan login, a swap whose target reading was not a
 measured reading, or whose session or weekly figure is not a finite number,
 writes nothing either, so a missing figure is never recorded as 0%. The
 rotator logs `swap record not written: …` and the swap itself stands.
@@ -1832,17 +1856,26 @@ what is on it. Before it types anything, the hook reads the pane once with
 `tmux capture-pane -p`. Only the visible screen is read, never the
 scrollback.
 
-It types the keys when that screen holds any of six fixed phrases, matched
-without regard to case: `what do you want to do?`, `usage limit`,
-`continuing automatically`, `session limit`, `5-hour limit` or `weekly
-limit`. The first two are the screens the sessions in #2695 and #2085 were
-held on; the rest are the window names Claude Code prints when a usage
-limit stops a turn.
+It types the keys when that screen holds any of seven fixed phrases,
+matched without regard to case: `what do you want to do?`, `usage limit`,
+`continuing automatically`, `session limit`, `5-hour limit`, `weekly
+limit` or `send a prompt to continue`. The first two are the screens the
+sessions in #2695 and #2085 were held on; the next four are the window
+names Claude Code prints when a usage limit stops a turn; the last is the
+line a session is left on when its automatic continue stops after a login
+change (#3771).
 
 For anything else the hook types nothing and takes the exit `2` wake with
 outcome `screen-unrecognised`: `detail=screen-unknown` when the screen was
 read and matched none of the phrases, `detail=screen-unreadable` when
-`tmux` printed nothing or could not be run. The wake message names the
+`tmux` printed nothing or could not be run, and
+`detail=account-change-menu` when the screen shows Claude Code's
+account-change menu (a line that is `Exit Claude Code` or `Exit and stop
+tasks` on its own), whose first option Enter would choose (#3771), and
+`detail=turn-in-view` when the phrases are all above a conversation turn
+(a submitted `> prompt`, a `●` reply line or `esc to interrupt`), so a
+person has taken the session on. A stop line still in view above a
+person's turn does not hold the pane, so Escape never interrupts it. The wake message names the
 refusal. This is what keeps the keys off a permission prompt, a billing
 prompt or a shell that has taken the pane's place, where Ctrl+U would clear
 a draft and Enter would answer a question nobody asked.
@@ -1971,7 +2004,10 @@ tail ~/.claude-profiles/.auto-switch.d/resume/resume.log
 `rotator-down` means the rotator was not running when the limit hit; start
 it with `amplihack profile rotate start`. `no-capacity-timeout` means no
 swap to a login with room came within 7 days. `moved-on` means you sent a
-prompt in that session during the wait. `watch-lost` means the hook could
+prompt in that session during the wait, and the pane no longer showed
+`send a prompt to continue`; its `detail` names which check decided it
+(`limit-screen-gone`, `stop-line-absent`, `screen-unreadable`,
+`no-tmux-pane`, or a pane refusal reason). `watch-lost` means the hook could
 not watch for swaps; the `detail` field names the reason. `pane-unverified`
 means the hook typed nothing; see
 [Verify a wake](#verify-a-wake). `pane` is a hash of the pane id, not the
@@ -2006,7 +2042,8 @@ id. The other outcomes are listed in the
   same session during the wait, the waiting hook logs `duplicate`. The hook
   reads the same two rules again before it wakes the session, and logs
   `duplicate` instead of waking when either applies. If it
-  sees a prompt was sent during the wait, it logs `moved-on`.
+  sees a prompt was sent during the wait, and the pane no longer shows
+  `send a prompt to continue`, it logs `moved-on`.
 - **No count of resumes.** A session is resumed every time a login with
   room follows a limit, however many limits it met that day (issue #2912).
   The two rules above are what prevent a second resume for one event. Each
