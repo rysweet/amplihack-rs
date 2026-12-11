@@ -87,6 +87,9 @@ mod tests_issue_3755_block;
 #[path = "tests_issue_3758_cycle.rs"]
 #[cfg(target_os = "linux")]
 mod tests_issue_3758_cycle;
+#[path = "tests_issue_3763.rs"]
+#[cfg(target_os = "linux")]
+mod tests_issue_3763;
 #[path = "tests_issue_3765_cycle.rs"]
 #[cfg(target_os = "linux")]
 mod tests_issue_3765_cycle;

@@ -350,7 +350,8 @@ pub(crate) struct Waiter {
     /// Issue #3755: the same key read before the attempt started, under
     /// [`Waiter::ledger_root`], the root this step writes its limit block
     /// to. `None` when that is the store root, or when it has no readable
-    /// record; [`Waiter::refused_profile`] then uses `attempt_login`.
+    /// record. In the first case [`Waiter::refused_profile`] uses
+    /// `attempt_login`; in the second it names no login (issue #3763).
     block_login: Option<(Source, String)>,
     /// The name of the login the attempt now running was launched on (issue
     /// #2967): the profile the supervisor launched it under, else the
@@ -528,10 +529,7 @@ impl Waiter {
     pub(crate) fn note_attempt_login(&mut self, profile: Option<&ProfileName>) {
         self.attempt_login = self.watch.login();
         self.block_login = None;
-        if self.watch.is_home()
-            && let Some(root) = self.ledger_root()
-            && self.store_root() != Some(root.as_path())
-        {
+        if let Some(root) = self.split_ledger_root() {
             self.block_login = fingerprint::login_under(&root);
         }
         self.attempt_name = self
@@ -542,12 +540,24 @@ impl Waiter {
             .or_else(|| self.start_key().map(|(_, n)| n.clone()));
     }
 
-    /// Issue #3755: the login key the attempt started on, as the block is
-    /// keyed: the one read under [`Waiter::ledger_root`] when there was one,
-    /// else the one read under the store root. The wait's mark, its
-    /// `account=` lines and the block all name this one login.
+    /// Issue #3755: the login key the attempt started on: the one read under
+    /// [`Waiter::ledger_root`] when there was one, else the one read under
+    /// the store root. The wait's mark and its `account=` lines name this
+    /// login. Issue #3763: the block names it too, except where the ledger
+    /// root is split from the store root and nothing was read under it; the
+    /// block then names no login ([`Waiter::refused_profile`]).
     fn start_key(&self) -> Option<&(Source, String)> {
         self.block_login.as_ref().or(self.attempt_login.as_ref())
+    }
+
+    /// Issue #3763: for a `$HOME/.claude` step, the ledger root when it is
+    /// not the store root, the case in which `block_login` is read.
+    fn split_ledger_root(&self) -> Option<std::path::PathBuf> {
+        if !self.watch.is_home() {
+            return None;
+        }
+        self.ledger_root()
+            .filter(|root| self.store_root() != Some(root.as_path()))
     }
 
     /// The profile root whose rotate ledger this step's login is recorded
@@ -622,10 +632,26 @@ impl Waiter {
     /// ([`rotate::step_block::refused_login`]), as
     /// [`Waiter::note_attempt_login`] recorded it, whatever swap the rotator
     /// made while the attempt ran.
+    ///
+    /// Issue #3763: when the running rotator's root is not the step's store
+    /// root, the login is the one read under the rotator's root alone. If
+    /// that root had no readable record of the live login, this is `None`,
+    /// and the step stores no block and says why (`live login unknown`). The
+    /// login recorded under the step's own root is not used for the block:
+    /// it may be stale, and a spend block on it lasts until the spend reset.
+    /// `None` is chosen over `Some(Err(_))` because the latter would name
+    /// that stale login in the rotate log.
     pub(crate) fn refused_profile(
         &self,
         profile: Option<&ProfileName>,
     ) -> Option<Result<ProfileName, ProfileName>> {
+        if profile.is_none()
+            && self.watch.inherited_profile().is_none()
+            && self.block_login.is_none()
+            && self.split_ledger_root().is_some()
+        {
+            return None;
+        }
         // `attempt_profile` already falls back to `start_key`, the key read
         // under the ledger root when there was one (issue #3755).
         let began = self.attempt_profile(profile)?;

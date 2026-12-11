@@ -2966,6 +2966,12 @@ the attempt, it writes no block and logs:
 2026-11-30T14:08:03Z ALERT: login login-a spend limit not blocked (live login unknown)
 ```
 
+When the step writes to the running rotator's root, which is not its own,
+and that root holds no record of the live login, the step writes no block
+and prints `amplihack: spend limit not blocked on any login (live login
+unknown)` on its stderr only. It does not use the login recorded under its
+own root, which may be stale, and nothing is written to the rotate log.
+
 A credit block that a step wrote on an overflow profile ends at the next
 cycle whose reading of that profile shows its session and its week both
 below 100%, when another login has been live since before the block was
