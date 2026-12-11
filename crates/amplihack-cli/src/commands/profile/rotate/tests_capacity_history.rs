@@ -555,7 +555,8 @@ fn from_probes_a_login_with_no_session_limit_is_usable_now() {
 }
 
 #[test]
-fn from_probes_a_session_not_read_is_not_usable_now() {
+fn from_probes_a_week_below_100_with_no_session_window_is_usable_now() {
+    // Issue #3755: the session reads as 0%, flag or not.
     let probes = (
         probed(10.0, 20.0),
         vec![(n("blank"), weekly_only(40.0, false))],
@@ -563,7 +564,7 @@ fn from_probes_a_session_not_read_is_not_usable_now() {
     let s = from_probes(T, None, &probes, None, &[], &BTreeMap::new());
     let p = &s.points["blank"];
     assert_eq!((p.s, p.no_session_limit), (None, false));
-    assert!(!capacity_summary::usable_now(p, 95));
+    assert!(capacity_summary::usable_now(p, 95));
 }
 
 #[test]
@@ -579,10 +580,11 @@ fn the_capacity_line_counts_a_no_limit_login_as_usable_and_names_the_writer() {
     write_history(&e, &[newest]);
     // Issue #3717: `slow` has no reading anywhere, so it is unknown and in
     // no figure. The cycle left it out, so the runway is that of an entry
-    // that read every login; there is none, so it is unknown.
+    // that read every login; there is none, so it is unknown. Issue #3755:
+    // `blank`, a week below 100% with no session figure, is usable too.
     assert_eq!(
         capacity_line(&e.root, T + 60),
-        "capacity: headroom 1.20 login-weeks of 2 (60%), usable 1 of 2 logins, 1 unknown, \
+        "capacity: headroom 1.20 login-weeks of 2 (60%), usable 2 of 2 logins, 1 unknown, \
          runway unknown (as of 2026-10-30T16:15:00Z, 1m ago, rotate cycle)"
     );
 }

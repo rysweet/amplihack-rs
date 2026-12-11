@@ -465,7 +465,8 @@ fn the_threshold_in_force_is_printed_and_applied() {
 }
 
 #[test]
-fn a_full_week_or_a_missing_session_figure_is_not_usable_but_counts_in_headroom() {
+fn a_full_week_is_not_usable_and_a_missing_session_figure_is_but_both_count_in_headroom() {
+    // Issue #3755: a week below 100% with no session figure is usable.
     let s = plain(&snap(
         T,
         &[
@@ -476,7 +477,7 @@ fn a_full_week_or_a_missing_session_figure_is_not_usable_but_counts_in_headroom(
         &[],
     ));
     let v = js(&s);
-    assert_eq!(v["usable_now"], json!(1));
+    assert_eq!(v["usable_now"], json!(2));
     assert_eq!(v["valid_readings"], json!(3));
     assert_eq!(v["weekly_headroom_login_weeks"], json!(1.6));
 }

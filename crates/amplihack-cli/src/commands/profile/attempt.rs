@@ -411,6 +411,17 @@ impl Attempt {
 }
 
 impl Output {
+    /// A failed attempt's output carrying `stderr`, for tests outside this
+    /// module that read a limit from a harness message (issue #3755).
+    #[cfg(test)]
+    pub(crate) fn failed_with(stderr: &str) -> Output {
+        Output {
+            failed: true,
+            stderr: stderr.as_bytes().to_vec(),
+            stdout: Vec::new(),
+        }
+    }
+
     /// Whether this output carries a harness 429 envelope at the position
     /// [`limit_patterns::rate_limit`] reads one at (issue #2857). An attempt
     /// that succeeded or was signalled never does.

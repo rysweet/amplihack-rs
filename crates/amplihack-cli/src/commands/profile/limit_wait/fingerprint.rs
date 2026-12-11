@@ -268,12 +268,7 @@ impl Watch {
         let Kind::Home { root, .. } = &self.kind else {
             return None;
         };
-        let root = root.as_deref()?;
-        let now = fsx::now();
-        if let Some(live) = read_cycle(root, now).and_then(|c| c.live) {
-            return Some((Source::Cycle, live));
-        }
-        swap_record::read_swap(root, now).map(|r| (Source::Swap, r.live_login))
+        login_under(root.as_deref()?)
     }
 
     /// The rotate ledger's last cycle, for a `$HOME/.claude` watch only:
@@ -313,6 +308,18 @@ impl Watch {
             _ => Ledger::Missing,
         }
     }
+}
+
+/// The login key [`Watch::login`] reads, under `root`: the rotate ledger's
+/// `live` profile, else the swap record's live login; `None` when neither
+/// can be read. Issue #3755: a `$HOME/.claude` step also reads it under the
+/// root it writes its limit block to (`Waiter::note_attempt_login`).
+pub(crate) fn login_under(root: &Path) -> Option<(Source, String)> {
+    let now = fsx::now();
+    if let Some(live) = read_cycle(root, now).and_then(|c| c.live) {
+        return Some((Source::Cycle, live));
+    }
+    swap_record::read_swap(root, now).map(|r| (Source::Swap, r.live_login))
 }
 
 /// A `.claude.json` that is there but does not parse.

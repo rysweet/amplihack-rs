@@ -374,14 +374,13 @@ fn rate_of(i: &Inputs<'_>) -> Option<f64> {
 
 /// Usable now: the week is below 100% and the session is below the
 /// threshold. A login with no session limit (issue #1818) has no session to
-/// be below it and is usable on its week alone; a session that was not read
-/// is not usable, because nothing shows it is below the threshold.
+/// be below it and is usable on its week alone. Issue #3755: so is a plan
+/// login whose reading has a week and no session window, flagged or not: a
+/// direct probe reads that session as 0% (`Reading::from_report`), and a
+/// stored reading whose session reset has passed loses the flag. A failed
+/// reading gives no point at all, so it never counts here.
 pub(super) fn usable_now(p: &Point, threshold: u8) -> bool {
-    p.w < 100
-        && match p.s {
-            Some(s) => s < threshold,
-            None => p.no_session_limit,
-        }
+    p.w < 100 && p.s.is_none_or(|s| s < threshold)
 }
 
 /// Works out the summary.
