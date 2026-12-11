@@ -116,7 +116,9 @@ fn a_target_within_the_margin_is_left_out_and_the_cycle_line_says_so() {
     assert_eq!(live_of(&e).as_deref(), Some("work"));
     let log = log_of(&e);
     assert!(
-        log.lines().any(|l| l.contains("spare") && l.contains(&end)),
+        log.lines()
+            .filter(|l| l.contains("cycle live="))
+            .any(|l| l.contains("spare") && l.contains(&end)),
         "the cycle line gives the end time: {log}"
     );
     // With the margin off, the same login is chosen.

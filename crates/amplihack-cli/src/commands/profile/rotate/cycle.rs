@@ -165,7 +165,8 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
     let (name, platform) = (live_name(&first.live), first.shown_platform());
     out.emit(
         now(),
-        &msg::cycle(name, &live_shown, &others_shown, platform),
+        &(msg::cycle(name, &live_shown, &others_shown, platform)
+            + &super::sign_in_end::cycle_entries(&first)), // Issue #3750.
     );
     let m = fresh::gate(ctx, &first, m, Reread::Allowed)?;
     let m = super::spend_blocks::credit_entry::check(ctx, &first, m, &mut out)?; // #3627

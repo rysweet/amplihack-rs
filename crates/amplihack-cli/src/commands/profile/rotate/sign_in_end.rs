@@ -235,6 +235,19 @@ pub(super) fn skip_line(name: &ProfileName, snap: &Snap) -> Option<String> {
     Some(format!("skip: {name} sign-in ends {}", utc(Some(*end))))
 }
 
+/// The cycle line's entries for the candidates left out within the margin,
+/// as ` <name>:sign-in ends <UTC>`, appended after the measured logins.
+pub(super) fn cycle_entries(snap: &Snap) -> String {
+    snap.skips
+        .iter()
+        .filter(|(_, s)| *s == Skip::SignInEnd)
+        .map(|(n, _)| {
+            let end = snap.sign_in_ends.get(n.as_str()).copied();
+            format!(" {n}:sign-in ends {}", utc(end))
+        })
+        .collect()
+}
+
 /// A stay of a live plan login whose end time is within the margin becomes
 /// a swap to the top of the threshold ranking. Never across organisations.
 /// Any other verdict is returned as is.

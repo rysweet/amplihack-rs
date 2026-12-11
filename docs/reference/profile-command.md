@@ -7383,11 +7383,14 @@ and adds nothing to the ledger, so the cycle decides as it would without
 it.
 
 A candidate within the margin is no target. It is skipped as
-`sign-in ends within margin`, and the skip lines give its end time:
+`sign-in ends within margin`. The skip lines give its end time when the
+set of skipped logins changes, and each cycle line ends with an entry for
+it:
 
 ```
 skip: spare (sign-in ends within margin)
 skip: spare sign-in ends 2026-12-13T09:00:00Z
+cycle live=work work:s=91%,w=40% spare:sign-in ends 2026-12-13T09:00:00Z
 ```
 
 With the margin at 0 it is a candidate again. `profile switch` to it is
