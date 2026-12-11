@@ -29,6 +29,7 @@ use super::tests_issue_3504_cycle::{
 use crate::commands::agent::procfs::override_proc_root;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::ProfileStore;
+use crate::commands::profile::attempt::Output;
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::limit_wait::Waiter;
 use crate::commands::profile::limit_wait::claude_args::ClaudeArgs;
@@ -138,15 +139,25 @@ fn step(step_root: &Path, home: &Path) -> Waiter {
     w
 }
 
-/// What `auto_switch::rerun` does with a spend limit stating a reset `until`:
-/// the login the attempt started on, blocked in the ledger the step reads.
+/// A harness's spend-limit message, as a declined step's stderr carries it.
+const SPEND_TEXT: &str = "You've hit your org's monthly spend limit \u{b7} run /usage-credits to raise it, or visit claude.ai/admin-settings/usage\n";
+
+/// What `auto_switch::rerun` does with a step declined by a spend limit: the
+/// limit is read from the harness's own text, as `attempts` reads it, and
+/// the login the attempt started on is blocked in the ledger the step reads
+/// until `until`, the reset the rerun hands over.
 fn spend_limit(w: &Waiter, until: i64) -> PathBuf {
+    let lim = Output::failed_with(SPEND_TEXT)
+        .usage_limited(now())
+        .expect("the spend-limit text is read as a usage limit");
+    let (kind, _) = lim.block.expect("a block value for the limit");
+    assert_eq!(kind, LimitKind::Spend, "the text is read as a spend limit");
     let root = w.ledger_root().expect("a ledger root");
     let login = w
         .refused_profile(None)
         .expect("a login to name")
         .expect("the login the attempt started on");
-    note_limit_block(&root, &login, now(), Some(until), LimitKind::Spend);
+    note_limit_block(&root, &login, now(), Some(until), kind);
     root
 }
 
