@@ -15,6 +15,10 @@ use std::sync::{Mutex, PoisonError};
 /// retry deadline.
 static NO_DEADLINE: Mutex<NoDeadline> = Mutex::new(NoDeadline(BTreeSet::new()));
 
+/// Issue #3778: why a credit login's probe failed, in the rotate log.
+#[path = "credit_probe_why.rs"]
+pub(in crate::commands::profile::rotate) mod credit_why;
+
 /// The reading for `p`. A failed or timed-out probe counts as "swap needed",
 /// so its cause goes to stderr (the daemon's `rotate.err`); the text is fixed
 /// and never Claude's output. Both read `Failed`: never a target and never
@@ -93,11 +97,7 @@ pub(super) fn reading_to(who: &str, p: &Probe, err: &mut dyn Write) -> Probed {
         return Probed::from_report(&p.report);
     }
     if p.error.is_some() || p.report.state == UsageState::Error {
-        let why = p
-            .direct_failure
-            .map(ErrorReason::Direct)
-            .or(p.error)
-            .map_or_else(|| "unreadable /usage output".to_string(), |e| e.to_string());
+        let why = failure_why(p).unwrap_or_default();
         writeln!(err, "warning: rotate: probe of {who} failed: {why}").expect(ERR);
         return Probed::failed();
     }
@@ -120,6 +120,24 @@ pub(super) fn reading_to(who: &str, p: &Probe, err: &mut dyn Write) -> Probed {
         );
     }
     probe
+}
+
+/// Why the probe `p` read nothing, as the warning lines of [`reading_to`]
+/// give it: the direct read's reason, else the probe's error, else that the
+/// read timed out. Fixed text, never Claude's output or the server's
+/// answer. `None` for a probe that read its login (issue #3778).
+pub(in crate::commands::profile::rotate) fn failure_why(p: &Probe) -> Option<String> {
+    if let Some(e @ ErrorReason::NotSignedIn(_)) = p.error {
+        return Some(e.to_string());
+    }
+    if p.error.is_some() || p.report.state == UsageState::Error {
+        let why = p.direct_failure.map(ErrorReason::Direct).or(p.error);
+        return Some(why.map_or_else(|| "unreadable /usage output".to_string(), |e| e.to_string()));
+    }
+    (p.report.state == UsageState::Timeout).then(|| match p.direct_failure {
+        Some(why) => format!("timed out after direct read: {why}"),
+        None => "timed out".to_string(),
+    })
 }
 
 /// Issue #2910 (F7): why a probe said nothing about its login's room. Such a

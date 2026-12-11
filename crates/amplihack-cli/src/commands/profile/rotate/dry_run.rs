@@ -127,11 +127,9 @@ pub fn dry_run(ctx: &mut Ctx) -> Result<CycleOutcome, ProfileError> {
     // preview decided on, after the live step and before the target gate.
     let name = live_name(&snap.live);
     let (live_shown, others_shown) = super::log::cycle_shown(ctx, &snap, &m, (ctx.now)());
-    out.emit(
-        0,
-        &(msg::cycle(name, &live_shown, &others_shown, snap.shown_platform())
-            + &super::sign_in_end::cycle_entries(&snap)), // Issue #3750.
-    );
+    let line = msg::cycle(name, &live_shown, &others_shown, snap.shown_platform())
+        + &super::sign_in_end::cycle_entries(&snap); // Issue #3750.
+    ctx.probe_whys.emit(&mut out, 0, (&snap, &m), &line); // Issue #3778.
     let m = fresh::gate(ctx, &snap, m, Reread::Allowed)?;
     for line in &m.fresh_lines {
         out.emit(0, line);

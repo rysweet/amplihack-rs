@@ -17,11 +17,15 @@
 //!
 //! The tests assert on the outcome, the live login, the swap record, the
 //! stub's calls, the blocks `profile overflow list` reads, and the unknown
-//! plan logins the decision names. None checks the wording of a line.
+//! plan logins the decision names. None checks the wording of a line. The
+//! last test checks that the rotate log carries the line the cycle builds
+//! (`credit_why::line`) for each credit login whose probe failed, and how
+//! often; it compares with that function's output, not with fixed text.
 
 use super::super::cycle::{Ctx, CycleOutcome, MeasureFn, Mode, run_cycle};
 use super::super::decide::target_seen::Extra;
 use super::super::decide::{Probed, Reading};
+use super::super::measure::probe_reading::credit_why;
 use super::super::observe::{Measurement, Snap, decide_with, live_name};
 use super::super::spend_blocks::call_check;
 use super::super::step_block::note_limit_block;
@@ -31,7 +35,8 @@ use super::tests_issue_3504_cycle::{TIER1, listed, live_login, probed};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
-use crate::commands::profile::usage_cmd::{CallAnswer, ENV_CREDENTIAL_VARS};
+use crate::commands::profile::usage_cmd::{CallAnswer, ENV_CREDENTIAL_VARS, Probe};
+use crate::commands::profile::usage_direct::reason;
 use crate::commands::recipe::run::limit_patterns::LimitKind;
 use crate::test_support::{EnvGuard, env_lock};
 use amplihack_utils::rotator_status::swap_record::read_swap;
@@ -261,4 +266,45 @@ fn a_plan_login_whose_probe_failed_still_holds_the_api_key() {
     let (unknown, key_held) = NAMED.lock().unwrap().clone();
     assert_eq!(unknown, vec![n(SPARE)], "spare is unknown");
     assert_eq!(key_held, vec![n(SPARE)], "spare holds the API key");
+}
+
+/// Issue #3778, item 2: the reason a credit login's probe failed reaches the
+/// rotate log once per run of failures, and a plan login's does not.
+#[test]
+fn a_failed_credit_probe_writes_its_reason_to_the_log_once() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = start(false);
+    let _env = private_env(&f, &c);
+    answers(&[
+        (TIER1, CallAnswer::Declined),
+        (CREDITS, CallAnswer::Declined),
+    ]);
+    readings(Probed::platform(), Probed::failed());
+    // What the cycle's reads note: the usage endpoint's answer with no plan
+    // window for both credit logins, and the same for the plan login.
+    let credits_on = Probe::direct_error(reason::CREDITS_ON);
+    for who in [TIER1, CREDITS, SPARE] {
+        c.probe_whys.note(&n(who), &credits_on);
+    }
+    let why = format!("direct read: {}", reason::CREDITS_ON);
+    let lines = |who: &str| {
+        let want = credit_why::line(&n(who), &why);
+        f.logged().iter().filter(|l| **l == want).count()
+    };
+    for round in 1..=2 {
+        let got = run_cycle(&mut c, Mode::Watch).unwrap();
+        assert_ne!(got, CycleOutcome::Swapped, "{:?}", f.logged());
+        assert_eq!(lines(TIER1), 1, "round {round}: {:?}", f.logged());
+        assert_eq!(lines(CREDITS), 1, "round {round}: {:?}", f.logged());
+        assert_eq!(lines(SPARE), 0, "a plan login has no such line");
+        called();
+    }
+    // A read that succeeds ends the run, so the next failure is written again.
+    readings(Probed::platform(), Probed::failed());
+    READINGS.lock().unwrap()[2].1 = spent();
+    run_cycle(&mut c, Mode::Watch).unwrap();
+    READINGS.lock().unwrap()[2].1 = Probed::failed();
+    run_cycle(&mut c, Mode::Watch).unwrap();
+    assert_eq!(lines(TIER1), 2, "{:?}", f.logged());
+    assert_eq!(lines(CREDITS), 1, "{:?}", f.logged());
 }

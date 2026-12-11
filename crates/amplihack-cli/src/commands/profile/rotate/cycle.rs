@@ -161,11 +161,9 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
     // Issue #3702: computed once; the swap line takes its live part from here.
     let (live_shown, others_shown) = cycle_shown(ctx, &first, &m, (ctx.now)());
     let (name, platform) = (live_name(&first.live), first.shown_platform());
-    out.emit(
-        now(),
-        &(msg::cycle(name, &live_shown, &others_shown, platform)
-            + &super::sign_in_end::cycle_entries(&first)), // Issue #3750.
-    );
+    let line = msg::cycle(name, &live_shown, &others_shown, platform)
+        + &super::sign_in_end::cycle_entries(&first); // Issue #3750.
+    ctx.probe_whys.emit(&mut out, now(), (&first, &m), &line); // Issue #3778.
     let m = fresh::gate(ctx, &first, m, Reread::Allowed)?;
     let m = super::spend_blocks::credit_entry::check(ctx, &first, m, &mut out)?; // #3627
     // Issue #2909: what a later event cycle may take figures from; #3706: as measured.

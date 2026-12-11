@@ -1454,10 +1454,11 @@ the rest of the cycle, logged as `reread: <name> failed; treated as
 unknown`. It stays a target, as any credit login whose read failed does,
 and the entry call decides (issue #3778). When nothing is left of the time
 limit the login is treated the same way, logged as `reread: <name> time
-limit reached; treated as unknown`. The check under the
-lock takes no reading, so a credit login not read in the cycle is not moved
-onto there either. The [entry call](#entering-a-credit-login) is still made
-before the move, but an accepted call says nothing about the login's
+limit reached; treated as unknown`. The check under the lock takes no
+reading, so a credit login not read in the cycle has no reading there
+either. It stays a target there too, and the
+[entry call](#entering-a-credit-login), made before the move, decides
+whether it is entered. An accepted call says nothing about the login's
 session.
 
 The live login is read in every cycle. A cycle after an interval wake reads
@@ -2084,6 +2085,23 @@ read still running, a timeout or another failure does not end a run. A
 rotator that restarts starts with no run open. The line changes nothing else:
 the cycle line still shows `unknown, HTTP 429`, and each failed read still
 writes its `failed:` line.
+
+For a marked credit login, the reason also goes to the rotate log, after
+the cycle line, which shows such a login only as `<name>:failed`
+(issue #3778). The reason is the one the `failed:` or `timed out` line
+gives, for example `direct read: usage credits on` for a usage answer with
+no plan window:
+
+```
+probe: credit login <name> failed: <reason>
+```
+
+The line is written when the login first reads failed and again when the
+reason changes, not in every cycle. A reading of the login that succeeds
+ends the run, and the next failure writes the line again. A rotator that
+restarts starts with no run open. The line changes no decision: the credit
+login stays a target and its [entry call](#entering-a-credit-login)
+decides. A plan login or the API key writes no such line.
 
 A read that panics, which is a bug, gives no result and reads failed for
 that cycle; the rotator writes one line for it and reads that login again
@@ -12552,6 +12570,7 @@ run and prints their `reread:` lines; see
 | `unblock: block on credit login <name> ended; a call on it was accepted` | A block a step wrote on a credit login ended because the [accepted-call check](#the-accepted-call-check) found a call on that login accepted. Written once, by the cycle that removes the entry. |
 | `overflow: block on credit login <name> not lifted this cycle; no answer to a call on it: <cause>` | The [accepted-call check](#the-accepted-call-check) on a credit login with a standing block got no answer from the login, for a cause on this host, which the line names with the causes listed for the `not entered` line below. The block stands. Written each cycle in which that call gets no answer. |
 | `overflow: credit login <name> not entered this cycle; a call on it was declined` | A cycle decided to move to the credit login, and the call on it before the move was not accepted ([Entering a credit login](#entering-a-credit-login)). The cycle decides again without that login. With `answered with a spend limit` in place of `declined`, the cycle also wrote a spend block on the login. With `no answer to a call on it: <cause>`, the call got no answer for a cause on this host, which the line names: `no claude was found`, `its profile directory was refused`, `claude could not be started`, `claude's output could not be read`, `claude could not be waited for`, `the call did not end within the probe deadline` or `the call was cancelled`. |
+| `probe: credit login <name> failed: <reason>` | The usage probe of a marked credit login read nothing, for the reason given: the reason its `warning: rotate: probe of <name> failed` or `timed out` line on stderr gives ([Exhausted figures](#exhausted-figures)). Written when the login first reads failed and when the reason changes; a reading that succeeds ends the run. The login stays an overflow target, and its [entry call](#entering-a-credit-login) decides (issue #3778). |
 | `note: login <name> hit its <model> limit; no room for <model> until <time> (not blocked)` | A step met a limit on one model (`Fable`, `Opus` or `Sonnet`) and [recorded it](#a-limit-on-one-model): the login has no room for that model until `<time>`, and no block is written. Also printed on the step's stderr. With `(handed on by a step)` in place of `(not blocked)`, the rotator applied a record a step handed on. |
 | `note: login <name> <model> limit not recorded (<reason>)` | A step met a limit on one model and recorded nothing, for one of the reasons in [A limit on one model](#a-limit-on-one-model). Also printed on the step's stderr. |
 | `note: <model> limit recorded on no login (login unknown)` | A step met a limit on one model and no login could be named. Also printed on the step's stderr. |

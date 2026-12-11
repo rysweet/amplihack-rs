@@ -13,3 +13,14 @@
   ([#3778](https://github.com/rysweet/amplihack-rs/issues/3778)).
 - The API key's failed probe still leaves it out, and plan logins are
   unchanged.
+
+#### Added
+
+- The rotate log now gives the reason a marked credit login's usage probe
+  failed, in one line after the cycle line:
+  `probe: credit login <name> failed: <reason>`, for example
+  `direct read: usage credits on`. The line is written when the login first
+  reads failed and again when the reason changes; a reading that succeeds
+  ends the run. Before, the reason went only to `rotate.err`, and the cycle
+  line showed `<name>:failed`
+  ([#3778](https://github.com/rysweet/amplihack-rs/issues/3778)).
