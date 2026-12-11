@@ -923,15 +923,15 @@ fn attempts(
                         sb::note_unattributed_model(root, began, at, model);
                     }
                     (Some(Err(began)), None) => sb::note_unattributed(root, began, at, kind),
-                    (None, Some(model)) => sb::note_model_no_login(root, at, model),
+                    (None, Some(model)) => sb::note_model_no_login(model),
                     // Issue #3755: no login could be told; say so.
-                    (None, None) => sb::note_no_login(root, at, kind),
+                    (None, None) => sb::note_no_login(kind),
                 }
             }
             // Issue #3755: a limit whose kind was not read stores no block,
             // and says so.
             if lim.block.is_none() {
-                rotate::step_block::note_no_kind(ledger_root.as_deref(), fsx::now());
+                rotate::step_block::note_no_kind();
             }
             if profile.is_none() {
                 // This attempt ran under the inherited profile: its limit is
