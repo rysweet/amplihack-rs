@@ -8,7 +8,10 @@
   ([#3768](https://github.com/rysweet/amplihack-rs/issues/3768)).
 - Once a cycle, the rotator makes one `claude -p --model <model>` call on
   each credit login with a standing record for that model. An accepted call
-  ends the record; any other answer leaves it to its stated reset.
+  ends the record; any other answer leaves it to its stated reset. A call
+  that gets no answer from the login, for a cause on this host, writes one
+  `model limit: ... not ended this cycle` line to the rotate log naming the
+  cause.
 - While a step waits on such a limit, the rotator does not move onto a
   credit login whose record names that model when another usable credit
   login has none. A credit login whose entry call is declined or gets no

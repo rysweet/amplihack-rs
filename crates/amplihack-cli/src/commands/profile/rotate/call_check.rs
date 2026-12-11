@@ -74,6 +74,10 @@ pub(in crate::commands::profile::rotate) struct Calls {
     /// Issue #3768: the calls naming a model on a credit login with a
     /// standing credit record that were accepted (`model_check::for_cycle`).
     pub models: super::model_check::ModelCalls,
+    /// Issue #3768: the calls naming a model that got no answer from the
+    /// login, each with its cause, for one log line each
+    /// (`model_check::not_ended`).
+    pub model_unanswered: super::model_check::ModelUnanswered,
 }
 
 /// One call on each credit login of `snap` that has a standing block an
@@ -86,8 +90,10 @@ pub(in crate::commands::profile::rotate) struct Calls {
 /// every block standing is named in the rotate log. A declined call or a
 /// spend-limit answer leaves its block standing, as expected, with no line.
 pub(in crate::commands::profile::rotate) fn for_cycle(ctx: &Ctx, snap: &Snap) -> Calls {
+    let (models, model_unanswered) = super::model_check::for_cycle(ctx, snap);
     let mut calls = Calls {
-        models: super::model_check::for_cycle(ctx, snap),
+        models,
+        model_unanswered,
         ..Calls::default()
     };
     let Some(call) = ctx.call_check.filter(|_| !ctx.read_only) else {

@@ -10427,8 +10427,19 @@ record under the cycle's lock, and the rotate log gets one line:
 2026-12-11T09:14:03Z unrecord: Fable limit on credit login login-c ended; a call naming Fable was accepted
 ```
 
-Any other answer leaves the record to its `until`, with no line. A call that
-names no model, such as the accepted-call check of a block or the call on
+A declined call or a spend-limit answer leaves the record to its `until`,
+with no line. A call that gets no answer from the login, for a cause on this
+host (no `claude` found, the profile directory refused, `claude` could not
+start, the probe deadline reached), also leaves the record standing, and the
+rotate log gets one line for that record each cycle, naming the cause, so that
+a record held up by this host is told apart from a login that is still
+limited:
+
+```
+2026-12-11T09:14:03Z model limit: Fable limit on credit login login-c not ended this cycle; no answer to a call naming Fable: no claude was found
+```
+
+A call that names no model, such as the accepted-call check of a block or the call on
 entering a credit login, never ends a record. No call is made by a
 [`--dry-run`](#one-shot-and-dry-run) cycle, and none for a record on a plan
 login.
@@ -12710,6 +12721,7 @@ run and prints their `reread:` lines; see
 | `probe: credit login <name> failed: <reason>` | The usage probe of a marked credit login read nothing, for the reason given: the reason its `warning: rotate: probe of <name> failed` or `timed out` line on stderr gives ([Exhausted figures](#exhausted-figures)). Written when the login first reads failed and when the reason changes; a reading that succeeds ends the run. The login stays an overflow target, and its [entry call](#entering-a-credit-login) decides (issue #3778). |
 | `note: login <name> hit its <model> limit; no room for <model> until <time> (not blocked)` | A step met a limit on one model (`Fable`, `Opus` or `Sonnet`) and [recorded it](#a-limit-on-one-model): the login has no room for that model until `<time>`, and no block is written. Also printed on the step's stderr. With `(handed on by a step)` in place of `(not blocked)`, the rotator applied a record a step handed on. |
 | `note: login <name> <model> limit not recorded (<reason>)` | A step met a limit on one model and recorded nothing, for one of the reasons in [A limit on one model](#a-limit-on-one-model). Also printed on the step's stderr. |
+| `model limit: <model> limit on credit login <name> not ended this cycle; no answer to a call naming <model>: <cause>` | The cycle's call naming `<model>` on credit login `<name>`, made for its standing record of a limit on that model, got no answer from the login, for a cause on this host, which the line names with the causes listed for the `not entered` line below. The record stands. Written each cycle in which that call gets no answer. See [A limit on one model on a credit login](#a-limit-on-one-model-on-a-credit-login). |
 | `unrecord: <model> limit on credit login <name> ended; a call naming <model> was accepted` | A credit login's record of a limit on one model ended, because the cycle's call naming `<model>` on `<name>` was accepted. Written once, by the cycle that removes the record. See [A limit on one model on a credit login](#a-limit-on-one-model-on-a-credit-login). |
 | `unrecord: <model> limit on <name> ended; a later reading shows its <model> week` | A step's record of a limit on one model that stated no reset ended, because a reading of `<name>` taken after it shows a week for that model. Written once, by the cycle that removes the record. |
 | `ALERT: live profile <name> is excluded; no eligible candidate` | ALERT `excluded-live`: the live profile is in the auto-switch `exclude` list and no move off it is possible. The login stays in `~/.claude`, unprobed and unrefreshed. Written once per key. See [Rotate excluded live profile](#rotate-excluded-live-profile). |

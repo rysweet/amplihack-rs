@@ -23,6 +23,7 @@ use super::super::super::log::wake_msg::{self, Unread};
 use super::super::super::measure::Gathered;
 use super::super::super::observe::{Measurement, Snap, decide_with};
 use super::super::super::spend_blocks::call_check::{self, Calls};
+use super::super::super::spend_blocks::model_check;
 use super::super::Ctx;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
@@ -138,5 +139,9 @@ pub(super) fn on(
     let unanswered = c.calls.unanswered.iter();
     m.fresh_lines
         .extend(unanswered.map(|(n, fault)| call_check::not_lifted(n, *fault)));
+    let model_unanswered = c.calls.model_unanswered.iter();
+    m.fresh_lines.extend(
+        model_unanswered.map(|(n, model, fault)| model_check::not_ended(n, *model, *fault)),
+    );
     Ok(m)
 }

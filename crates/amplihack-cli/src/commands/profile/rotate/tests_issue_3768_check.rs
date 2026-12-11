@@ -10,20 +10,23 @@
 //! model and keeps the calls it was asked to make; the accepted-call check
 //! is a stub as well. No `claude` starts and no request is made. The tests
 //! assert on the records in the ledger, the blocks and the stub's calls.
+//! The test of a call that gets no answer runs the real measure step instead,
+//! with the test guard refusing every request, so that the lines
+//! `event_decide` adds reach the rotate log, and asserts on that log.
 
 use super::super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use super::super::decide::target_seen::Extra;
 use super::super::decide::{Probed, Reading};
 use super::super::ledger::model_limit::{self, ModelLimit};
 use super::super::observe::{Measurement, Snap, decide_with, live_name};
-use super::super::spend_blocks::call_check;
+use super::super::spend_blocks::{call_check, model_check};
 use super::super::step_block::note_limit_block;
 use super::super::tests_issue_1804_cycle::{CREDITS, Fx, n};
 use super::tests_issue_3504_cycle::{TIER1, listed, probed, tier1_live};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
-use crate::commands::profile::usage_cmd::{CallAnswer, ENV_CREDENTIAL_VARS};
+use crate::commands::profile::usage_cmd::{CallAnswer, CallFault, ENV_CREDENTIAL_VARS};
 use crate::commands::recipe::run::limit_patterns::LimitKind;
 use crate::test_support::{EnvGuard, env_lock};
 use amplihack_utils::limit_model::LimitModel;
@@ -36,10 +39,15 @@ const DAY: i64 = 86_400;
 static ACCEPTS: Mutex<Option<LimitModel>> = Mutex::new(None);
 /// The calls the model check was asked to make.
 static MODEL_CALLS: Mutex<Vec<(ProfileName, LimitModel)>> = Mutex::new(Vec::new());
+/// When set, every call the stub is asked to make gets no answer, for this
+/// cause.
+static FAULT: Mutex<Option<CallFault>> = Mutex::new(None);
 
 fn model_stub(_: &Ctx, who: &ProfileName, _: bool, model: LimitModel, _: Duration) -> CallAnswer {
     MODEL_CALLS.lock().unwrap().push((who.clone(), model));
-    if *ACCEPTS.lock().unwrap() == Some(model) {
+    if let Some(fault) = *FAULT.lock().unwrap() {
+        CallAnswer::Unanswered(fault)
+    } else if *ACCEPTS.lock().unwrap() == Some(model) {
         CallAnswer::Accepted
     } else {
         CallAnswer::Declined
@@ -98,6 +106,7 @@ fn start(accepts: Option<LimitModel>) -> (Fx, Ctx) {
     let (f, mut c) = tier1_live(&format!("{TIER1}:1,{CREDITS}:2"));
     c.model_check = Some(model_stub);
     *ACCEPTS.lock().unwrap() = accepts;
+    *FAULT.lock().unwrap() = None;
     model_calls();
     (f, c)
 }
@@ -197,4 +206,49 @@ fn a_dry_run_makes_no_model_call() {
     run_cycle(&mut c, Mode::DryRun).unwrap();
     assert!(model_calls().is_empty());
     assert!(stands(&f, CREDITS, LimitModel::Fable));
+}
+
+#[test]
+fn a_model_call_that_gets_no_answer_is_logged_and_the_credit_record_stands() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let faults = [
+        CallFault::NoClaude,
+        CallFault::ProfileRefused,
+        CallFault::StartFailed,
+        CallFault::Deadline,
+    ];
+    let unanswered = faults.map(|f| (Some(f), Some(f)));
+    // A declined call is the login's own answer: the record stands, no line.
+    let answered = [(None, None)];
+    for (fault, want) in unanswered.into_iter().chain(answered) {
+        let (f, mut c) = start(Some(LimitModel::Opus));
+        *FAULT.lock().unwrap() = fault;
+        let mut env = private_env(&f, &c);
+        // The real measure step reads usage directly, which never starts
+        // `claude`, and the test guard refuses every request it would make.
+        env.assign("AMPLIHACK_PROFILE_USAGE_PROBE", "direct");
+        env.assign("AMPLIHACK_TEST_HOME_GUARD", "1");
+        env.clear("AMPLIHACK_PROFILE_USAGE_API_BASE");
+        env.clear("AMPLIHACK_PROFILE_USAGE_TOKEN_URL");
+        record(&f, CREDITS, LimitModel::Fable, true);
+        c.measure = None;
+        run_cycle(&mut c, Mode::Watch).unwrap();
+        assert_eq!(
+            model_calls(),
+            vec![(n(CREDITS), LimitModel::Fable)],
+            "{fault:?}: one call for the record"
+        );
+        assert!(
+            stands(&f, CREDITS, LimitModel::Fable),
+            "{fault:?}: the record stands"
+        );
+        let logged = f.logged();
+        for each in faults {
+            let line = model_check::not_ended(&n(CREDITS), LimitModel::Fable, each);
+            let times = logged.iter().filter(|l| **l == line).count();
+            let expected = usize::from(want == Some(each));
+            assert_eq!(times, expected, "{fault:?}: the line for {each:?}");
+        }
+    }
+    *FAULT.lock().unwrap() = None;
 }
