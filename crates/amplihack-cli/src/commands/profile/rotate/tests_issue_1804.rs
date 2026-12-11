@@ -658,15 +658,16 @@ fn plan_room_never_fires_below_both_thresholds() {
     assert_eq!(v.decision, Decision::Stay, "{v:?}");
 }
 
-/// Issue #2910 changed this expectation (ruling D2, reversing #2857 for this
-/// case): an exhausted live login has no room, so it moves to any eligible
-/// login, spare at 97% session included.
+/// Issue #1906 changed this expectation (11 December 00:29Z case): an
+/// exhausted live login moves only to a plan login below `--session-at` by
+/// `--margin`, so spare at 97% session is not taken. With no overflow
+/// login, the cycle stays with the ALERT.
 #[test]
-fn an_exhausted_live_login_moves_onto_a_login_at_97_percent_session() {
+fn an_exhausted_live_login_never_moves_onto_a_login_at_97_percent_session() {
     let v = Case::new("work", exhausted(FAR))
         .cand("spare", measured(97.0, 10.0, FAR))
         .run();
-    assert_eq!(v.decision, swap("spare", Reason::Threshold), "{v:?}");
+    assert_eq!(v.decision, Decision::Alert, "{v:?}");
 }
 
 /// Issue #2910 (F1): a login above the week ceiling (95) is never a target,
@@ -817,15 +818,17 @@ fn plan_room_comes_before_the_api_key() {
     assert_eq!(v.tag, None);
 }
 
-/// Issue #2910 changed this expectation (ruling D2): the full live login
-/// moves to the plan login at 99% session, and the API key is not used.
+/// Issue #1906 changed this expectation (11 December 00:29Z case): the full
+/// live login does not move to the plan login at 99% session, which has no
+/// session room. That login still counts as plan room, so the API key stays
+/// held as before (#3538) and the cycle stays with the ALERT.
 #[test]
-fn a_full_live_login_moves_to_a_plan_login_at_99_percent_before_the_api_key() {
+fn a_full_live_login_never_moves_to_a_plan_login_at_99_percent_nor_the_api_key() {
     let v = Case::new("work", measured(100.0, 40.0, FAR))
         .cand("spare", measured(99.0, 50.0, FAR))
         .marked_key()
         .run();
-    assert_eq!(v.decision, swap("spare", Reason::Threshold), "{v:?}");
+    assert_eq!(v.decision, Decision::Alert, "{v:?}");
     assert_eq!(v.tag, None);
 }
 

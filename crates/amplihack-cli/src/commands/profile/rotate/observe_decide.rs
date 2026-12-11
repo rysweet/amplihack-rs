@@ -374,7 +374,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
                 needs: target::relief_floor(room, s.margin),
             };
         }
-        let live = (&why_live, &decided, on_overflow || live_blocked); // Issue #1906.
+        let live = (&why_live, &decided, on_overflow, live_blocked); // Issue #1906.
         seen.why = Some(session_room::stay(s, live, &movable, t, why));
     }
     let others = probes.iter().map(|(n, p)| (n.clone(), p.reading)).collect();

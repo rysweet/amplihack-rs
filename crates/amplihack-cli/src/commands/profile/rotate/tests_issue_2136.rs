@@ -77,10 +77,12 @@ fn plan_room(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
 }
 /// Issue #2910: the plan-room cycle with the live login at 100% of its
 /// session, so it has no room and every eligible login qualifies (D2).
+/// Issue #1906: the others read 80% of their session, not 84%, so they have
+/// session room (80 is at or below 85 minus the margin 5).
 fn plan_room_full(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     let probes = probes_for(
         snap,
-        &[("spare", ok(84.0, 89.0)), ("third", ok(84.0, 89.0))],
+        &[("spare", ok(80.0, 89.0)), ("third", ok(80.0, 89.0))],
     );
     decide_measured(ctx, snap, ok(100.0, 90.0), probes, at())
 }
@@ -419,14 +421,16 @@ fn same_org_swap_records_explicit_affinity_without_a_thinking_loss_warning() {
 fn threshold_boundary(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     let probes = probes_for(
         snap,
-        &[("spare", ok(95.0, 95.0)), ("third", ok(10.0, 10.0))],
+        &[("spare", ok(80.0, 95.0)), ("third", ok(10.0, 10.0))],
     );
     decide_measured(ctx, snap, ok(100.0, 100.0), probes, at())
 }
 
 /// Issue #2910 changed this expectation (ruling D12): logins in the live
-/// login's organisation come first, whatever their tier, so spare (95/95,
-/// at the week ceiling, room 5) is taken before the crossing to third.
+/// login's organisation come first, whatever their tier, so spare (80/95,
+/// past `--week-at` and at the week ceiling, room 5) is taken before the
+/// crossing to third. Issue #1906: spare's session moved from 95 to 80, so
+/// it has session room.
 #[test]
 fn issue_2136_same_org_room_above_threshold_comes_before_a_crossing() {
     let e = fixture(json!("org-a"), json!("org-a"), json!("org-b"));

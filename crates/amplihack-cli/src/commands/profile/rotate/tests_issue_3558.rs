@@ -11,7 +11,7 @@
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::OverflowEntry;
 use crate::commands::profile::rotate::decide::{
-    Decision, Measured, Probed, Reading, Reason, Win, Windows, decide,
+    Decision, Measured, Probed, Reading, Reason, Win, Windows, session_room,
 };
 use crate::commands::profile::rotate::ledger::OverflowBlock;
 use crate::commands::profile::rotate::overflow::{
@@ -140,7 +140,8 @@ impl Case {
         })
     }
 
-    /// `decide` alone on the plan logins, as with no overflow profile.
+    /// The plan rule alone on the plan logins, as with no overflow profile:
+    /// `decide` with the session-room guard of issue #1906.
     fn plan_decision(&self) -> Decision {
         let plan: Vec<Measured> = self
             .candidates
@@ -148,7 +149,7 @@ impl Case {
             .filter(|c| !self.overflow.iter().any(|e| e.name == c.name))
             .cloned()
             .collect();
-        decide(&self.s, &self.live.reading, &plan, None, NOW)
+        session_room::decide(&self.s, &self.live, false, &plan, None, NOW)
     }
 }
 

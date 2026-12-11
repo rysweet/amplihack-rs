@@ -99,7 +99,10 @@ fn ac2_a_live_login_alone_in_its_organisation_crosses_to_login_al_with_the_warni
 }
 
 /// With login-ar in the live login's organisation and login-al in another,
-/// the same-organisation login comes first, whatever its tier.
+/// the same-organisation login comes first, whatever its tier. Issue #1906:
+/// login-ar reads 82/95 here, not 88/20, so it has session room at 85/90
+/// (82 is at or below 85 minus 3); it ties login-al on room and week, and
+/// login-al ranks first by name.
 #[test]
 fn ac2_a_same_organisation_login_comes_before_a_better_one_in_another() {
     let f = fleet(
@@ -114,7 +117,7 @@ fn ac2_a_same_organisation_login_comes_before_a_better_one_in_another() {
         &f,
         reporter(),
         exh(100.0, 67.0),
-        &nov22_table(),
+        &with_login(nov22_table(), ("login-ar", rd(82.0, 95.0, None))),
         STILL_RUNNING,
     );
     let log = f.log();
@@ -122,6 +125,19 @@ fn ac2_a_same_organisation_login_comes_before_a_better_one_in_another() {
     assert!(f.live_is("login-ar"), "{log}");
     assert!(!log.contains("affinity: crossing"), "{log}");
     assert_no_stale_alert(&log);
+}
+
+/// `table` with `login`'s reading replaced.
+fn with_login(
+    mut table: Vec<(&'static str, Probed)>,
+    (who, reading): (&'static str, Probed),
+) -> Vec<(&'static str, Probed)> {
+    for (name, r) in &mut table {
+        if *name == who {
+            *r = reading.clone();
+        }
+    }
+    table
 }
 
 // --- 05:48 and the cycles after the swap (AC9) -------------------------------------------

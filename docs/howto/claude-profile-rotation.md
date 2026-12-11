@@ -860,10 +860,12 @@ The rotator moves `~/.claude` only to a login that has room now. A login is a
 On each cycle the rotator compares the live account with the targets:
 
 1. **The live login has no room.** A window is at 100%, or the login has a
-   recorded block. It swaps to the best target, whatever its room, and
-   `--margin` does not apply. A login below 100% on both windows is always
-   enough. The reason is `threshold`, or `plan-room` when the target is
-   itself at or above `--session-at` or `--week-at`.
+   recorded block. It swaps to the best target with session room: its
+   session below `--session-at` by at least `--margin`. It never moves to a
+   login at 99% of its session, for example. Beyond that, `--margin` does
+   not apply. The reason is `threshold`, or `plan-room` when the target's
+   week is at or above `--week-at`. With no such target, it stays, or the
+   overflow rules move it to a credit login.
 2. **The live login has room but has reached a threshold.** The session is at
    or above `--session-at`, or the weekly use is at or above `--week-at`. It
    swaps only to a target with at least `--margin` more room than the live

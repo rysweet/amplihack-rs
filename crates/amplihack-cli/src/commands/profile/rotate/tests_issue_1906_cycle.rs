@@ -313,6 +313,33 @@ fn a_projected_swap_takes_a_target_at_the_margin_or_below() {
     }
 }
 
+/// The 11 December 00:29Z case: live `work` used up (100% of its session,
+/// week 50%) and the only plan target, `spare`, at 99% of its session (week
+/// 20%). The plan-room move that took `spare` is not made: the cycle stays
+/// on `work`, as no overflow login is set up, for want of session room.
+#[test]
+fn a_plan_room_move_off_a_used_up_login_never_takes_a_target_at_99() {
+    exercise(&[], |f, ctx, start| {
+        let table = [("spare", at(start, 99.0, 20.0))];
+        let outcome = cycle(ctx, start, at(start, 100.0, 50.0), &table);
+        let first = SCENARIO.with(|s| s.borrow().decisions[0].clone());
+        assert!(!matches!(first, Decision::Swap { .. }), "{first:?}");
+        stayed_for_session_room(f, outcome);
+    });
+}
+
+/// A plan-room move off a used-up login still takes a target with session
+/// room: live `work` at 100%, `spare` at 92%.
+#[test]
+fn a_plan_room_move_off_a_used_up_login_takes_a_target_with_room() {
+    exercise(&[], |f, ctx, start| {
+        let table = [("spare", at(start, 92.0, 20.0))];
+        let outcome = cycle(ctx, start, at(start, 100.0, 50.0), &table);
+        assert_eq!(outcome, CycleOutcome::Swapped);
+        assert!(f.live_is("spare"));
+    });
+}
+
 /// How many times `why`'s stay line is in the rotate log.
 fn written(f: &Fleet, why: &NoMove) -> usize {
     let line = stay_note(why, &settings()).expect("a stay line");

@@ -22,4 +22,9 @@
 - Under the rule above, `--week-at` moves a live plan login with a low
   session only to a login with a lower session still; with none, it stays
   until its session reaches `--session-at` or its week fills.
-- The credit-login and plan-room rules are unchanged.
+- A move off a used-up or blocked live plan login, a `plan-room` move
+  included, also takes only a plan login whose session is below
+  `--session-at` by at least `--margin`. Before, a login at 100% moved to
+  one at 99%, whose calls were declined at once. With no such login, the
+  rotator stays, or the overflow rules move it to a credit login.
+- `failed-probe` moves and the credit-login rules are unchanged.

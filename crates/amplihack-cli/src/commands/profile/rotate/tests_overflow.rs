@@ -1305,34 +1305,27 @@ fn either_plan_limit_takes_away_capacity() {
 /// Issue #2910 moved this case onto spare at 86% session (ruling D2). Issue
 /// #3538 changed the expectation: spare is at or above `--session-at`, so it
 /// is no room for the credit tier. With the plan resets far the move goes
-/// onto credits; with them inside `--overflow-wait` the credit move cannot
-/// be made, and the move onto spare stands, as before. Issue #3728, point
-/// 12: the credit login is judged by the same line. One below it (`cred` at
-/// 20%) takes the move; one at 100% is no better than spare, which costs
-/// nothing, so the move onto spare stands with the resets far too.
+/// onto credits. Issue #3728, point 12: the credit login is judged by the
+/// same line. One below it (`cred` at 20%) takes the move. Issue #1906
+/// changed the other two rows (11 December 00:29Z case): spare has no
+/// session room, so it is never taken. With the resets inside
+/// `--overflow-wait`, or with `cred` at 100%, the cycle stays with the
+/// ALERT.
 #[test]
 fn a_plan_login_over_a_threshold_gives_way_to_overflow_while_the_plan_resets_are_far() {
     let below = |r| measured(20.0, 10.0, r, r);
-    for (reset, cred, to, reason, tag) in [
+    for (reset, cred, want, tag) in [
         (
             NOW + 5 * HOUR,
             below(Some(NOW + 5 * HOUR)),
-            "cred",
-            Reason::OverflowIn,
+            swap("cred", Reason::OverflowIn),
             Some(Tag::In),
         ),
-        (
-            NOW + 600,
-            below(Some(NOW + 600)),
-            "spare",
-            Reason::Threshold,
-            None,
-        ),
+        (NOW + 600, below(Some(NOW + 600)), Decision::Alert, None),
         (
             NOW + 5 * HOUR,
             exhausted(Some(NOW + 5 * HOUR), Some(NOW + 5 * HOUR)),
-            "spare",
-            Reason::Threshold,
+            Decision::Alert,
             None,
         ),
     ] {
@@ -1342,7 +1335,7 @@ fn a_plan_login_over_a_threshold_gives_way_to_overflow_while_the_plan_resets_are
             .cand("cred", cred)
             .overflow(&["cred"])
             .run();
-        assert_eq!(v.decision, swap(to, reason), "{v:?}");
+        assert_eq!(v.decision, want, "{v:?}");
         assert_eq!(v.tag, tag, "{v:?}");
     }
 }
@@ -1379,11 +1372,13 @@ fn a_plan_login_under_the_session_threshold_without_capacity_comes_before_overfl
     }
 }
 
+/// Issue #1906: spare reads 80% of its session, not 84%, so it has session
+/// room (80 is at or below 85 minus the margin 5).
 #[test]
 fn a_threshold_swap_onto_a_plan_login_with_capacity_is_never_replaced() {
     let far = Some(NOW + 5 * HOUR);
     let v = Case::new("work", exhausted(far, far))
-        .cand("spare", measured(84.0, 10.0, far, far))
+        .cand("spare", measured(80.0, 10.0, far, far))
         .cand("cred", measured(0.0, 0.0, far, far))
         .overflow(&["cred"])
         .run();

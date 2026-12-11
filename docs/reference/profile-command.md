@@ -7049,7 +7049,7 @@ the [no-target line](#rotate-no-target) is written only when none does.
 |----------------------------------------|---------|
 | In the `exclude` list, and a candidate is eligible | Swap to the first-ranked eligible candidate, `reason=threshold` or `plan-room`. The live login counts as having no room, so every eligible candidate qualifies, and no damping, hold or home-key stay applies. See [Rotate excluded live profile](#rotate-excluded-live-profile). |
 | In the `exclude` list, no candidate is eligible, and no [overflow](#overflow-decision) move is possible | ALERT `excluded-live`. No swap. |
-| Has no room now: a window at 100%, a spend limit, or an active recorded block | Swap to the first-ranked eligible candidate, `reason=threshold` or `plan-room`. No margin applies: every eligible candidate qualifies, so a login below 100% on both windows is always a target. The rotator cannot swap straight back, because a login with no room is never a candidate. No eligible candidate: ALERT `no-capacity`, see [Rotate no target](#rotate-no-target). |
+| Has no room now: a window at 100%, a spend limit, or an active recorded block | Swap to the first-ranked eligible candidate, `reason=threshold` or `plan-room`. No margin on room applies, but off a live plan login a candidate needs [session room](#session-room): its session below `--session-at` by `--margin` (issue #1906). The rotator cannot swap straight back, because a login with no room is never a candidate. No eligible candidate: ALERT `no-capacity`, see [Rotate no target](#rotate-no-target). |
 | Probe failed | The failed-probe rule below: the live login counts as room `0` and a candidate qualifies when its room is at least `--margin`. The swap is subject to [failed-probe damping](#rotate-failed-live-probes). |
 | Has room, and `session_used >= session-at` or `week_used >= week-at` on a measured reading | Swap to the first-ranked qualifying candidate: one whose room is at least `max(--margin, 1)` more than the live login's. `reason=threshold` when the target is below both thresholds, otherwise `plan-room`. Eligible candidates but none qualifies, or the only qualifying ones are [held](#rotate-hold) or not [confirmed](#rotate-confirmation): stay, with a [stay note](#rotate-no-target). No eligible candidate: ALERT `no-capacity`. |
 | No threshold reached on the live reading, but its [projected session use](#rotate-live-reading-freshness) one interval ahead is at or above `session-at` | The same qualifying rule, with the live login's room taken on the projected figures and the target never in another organisation. Swap, `reason=projected`. No qualifying candidate: stay with a stay note, or the ALERT when no candidate is eligible. |
@@ -7166,8 +7166,14 @@ week, and a live login whose session is near 0 has no target, so the
 rotator stays on it until a window fills and the overflow rules apply. The
 rule applies after the
 qualifying test above, so the room a relief needs, the ranking and the
-[hold](#rotate-hold) are unchanged. It does not apply to an upgrade, a
-`failed-probe` move, a move off a live login that cannot run, or the
+[hold](#rotate-hold) are unchanged. A move off a used-up or blocked live
+plan login, a `plan-room` move included, also needs a target with session
+room by the first two parts: below `--session-at` and at or below
+`--session-at` minus `--margin`. The third part does not apply to it, as the
+live login's session is not a bound there. A live plan login at 100% of its
+session therefore never moves to a login at 99%. With no such target, the
+cycle stays on the live login, or the overflow rules move it to a credit
+login. The rule does not apply to a `failed-probe` move, an upgrade, or the
 overflow moves. A plan login it holds back still counts as plan room, so the
 credit logins and the API key are held exactly as before.
 
@@ -8873,20 +8879,22 @@ Three tests use that figure, and they are not the same:
 | Eligible target | The [target rule](#rotate-target-choice): a reading in use, both windows below 100%, week at or below `--target-week-max`, no recorded block, not failed | Every usage swap the rotator makes |
 
 A *plan-room target* is an eligible plan login that qualifies against the
-live login. A login at or above `--session-at` can be one: it ranks after
-every eligible login below `--session-at`, because tier is the first
-ranking key, and it needs more room than the live login by the
-[margin](#rotate-target-choice), and the [hold](#rotate-hold) applies when
-the live login still has room.
+live login. Off a live plan login, a login above `--session-at` minus
+`--margin` is never one ([session room](#session-room), issue #1906), so
+`reason=plan-room` now marks a target whose week is past `--week-at`. Off an
+overflow profile, a login at or above `--session-at` can still be one: it
+ranks after every eligible login below `--session-at`, because tier is the
+first ranking key.
 
 The swap is considered in two cases:
 
 - the live login has no room now: a window at 100%, a spend limit or an
   active recorded block, or the live login is an
-  [overflow profile](#overflow-decision). Every eligible plan login
-  qualifies, so the rotator moves to the first in the ranking. No margin
-  applies, and no swap back is possible, because a login with no room is
-  never a candidate;
+  [overflow profile](#overflow-decision). Off a live plan login, every
+  eligible plan login with [session room](#session-room) qualifies, so the
+  rotator moves to the first in the ranking. No margin on room applies, and
+  no swap back is possible, because a login with no room is never a
+  candidate;
 - the live login has room, but has reached `--session-at` or `--week-at` on a
   measured reading (a failed live probe is left to the
   [failed-probe rules](#rotate-failed-live-probes), and a

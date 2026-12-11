@@ -18,10 +18,10 @@
 //!
 //! The guard sits on the plan target list `overflow::decide_restricted`
 //! gives the decision rule ([`decide`]), after the plan-room guard of #3736,
-//! so every decision and re-decision of a cycle uses it. It leaves alone a
-//! move off a live login that cannot run (a failed probe, an exhausted
-//! reading, a standing block, a credit or API-key login), every upgrade, and
-//! the overflow rules: a plan login it holds back still counts as plan room
+//! so every decision and re-decision of a cycle uses it. A move off a live
+//! plan login that cannot run (an exhausted reading, a standing block) is held to the room under `--session-at` by `--margin`
+//! only, not to the live login's session. It leaves alone a failed-probe
+//! move, moves off a credit or API-key login and the overflow rules: a plan login it holds back still counts as plan room
 //! (`overflow_near::rooms`), so the credit and API-key tiers are held exactly
 //! as before (#3731, #3737). When it leaves no target for a swap that was
 //! due, the cycle stays ([`stay`]) and writes the stay line once per stay.
@@ -74,17 +74,24 @@ pub(in crate::commands::profile::rotate) fn has_room(
     session < at && session <= f64::from(s.session_at.saturating_sub(s.margin)) && session < live
 }
 
-/// The plan targets a decision on `live` may move to: all of `targets` when
-/// the guard does not apply, else those that [`has_room`].
+/// The plan targets a decision on `live` may move to: those that
+/// [`has_room`]. When [`live_session`] gives no bound, as for a move off a
+/// login that cannot run or an upgrade, the live login's session does not
+/// bound them, but the room under `--session-at` by `--margin` still does,
+/// except after a failed live probe, which says nothing of the live login:
+/// a `plan-room` move off a used-up login never takes a login at 99% of its
+/// session (the maintainer's case on #1906 of 11 December 00:29Z). With no
+/// such target the decision is the ALERT, and the overflow rules apply.
 fn guard(s: &Settings, live: &Probed, not_run: bool, targets: &[Measured]) -> Vec<Measured> {
-    match live_session(s, live, not_run) {
-        None => targets.to_vec(),
-        Some(at) => targets
-            .iter()
-            .filter(|c| has_room(s, at, c))
-            .cloned()
-            .collect(),
+    if live.reading == Reading::Failed {
+        return targets.to_vec(); // The failed-probe rules and `damp` decide.
     }
+    let at = live_session(s, live, not_run).unwrap_or(f64::INFINITY);
+    targets
+        .iter()
+        .filter(|c| has_room(s, at, c))
+        .cloned()
+        .collect()
 }
 
 /// The decision rule (`super::decide`) on `live`'s figures, with the plan
@@ -105,22 +112,25 @@ pub(in crate::commands::profile::rotate) fn decide(
 /// rule gave it, or [`NoMove::NoSessionRoom`] when the guard applied and held
 /// back every login of `movable` with the room a move needs. `live` is the
 /// figures the ALERT came from, the live login's probe with its real windows,
-/// and whether it is an overflow login or blocked. The reset is the earliest
+/// whether it is an overflow login, and whether it is blocked. Off a plan
+/// login that cannot run, the guard holds back only the logins without room
+/// under `--session-at` by `--margin`, as in [`guard`]. The reset is the earliest
 /// one after `now` across the live login and `movable`.
 pub(in crate::commands::profile::rotate) fn stay(
     s: &Settings,
-    (figures, probe, not_run): (&Reading, &Probed, bool),
+    (figures, probe, on_overflow, blocked): (&Reading, &Probed, bool, bool),
     movable: &[Measured],
     now: i64,
     why: NoMove,
 ) -> NoMove {
+    if on_overflow || *figures == Reading::Failed {
+        return why;
+    }
     let live = Probed {
         reading: *figures,
         ..probe.clone()
     };
-    let Some(at) = live_session(s, &live, not_run) else {
-        return why;
-    };
+    let at = live_session(s, &live, blocked).unwrap_or(f64::INFINITY);
     let kept: Vec<Measured> = movable
         .iter()
         .filter(|c| has_room(s, at, c))

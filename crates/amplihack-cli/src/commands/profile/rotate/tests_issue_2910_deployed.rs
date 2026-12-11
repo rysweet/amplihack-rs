@@ -91,10 +91,12 @@ fn a_dry_run_on_the_0556_readings_names_the_same_login_at_both_settings() {
     }
 }
 
-/// login-bh (88/71) is the only login in the live login's organisation: tier
-/// 2 at 85/90 and tier 1 at 95/98, room 12 at both. Every login that ranks
-/// above it is in another organisation, and the live login has no room, so a
-/// crossing is open; the same-organisation login still comes first.
+/// login-bh is the only login in the live login's organisation. Issue #1906:
+/// it reads 82/95 here, not 88/71, so it has session room at both settings
+/// (82 is at or below 85 minus 3). It ties login-al on room and week at
+/// 85/90, and ranks below several logins at 95/98, and every login that
+/// ranks above it is in another organisation. The live login has no room,
+/// so a crossing is open; the same-organisation login still comes first.
 #[test]
 fn a_same_organisation_login_comes_before_a_better_one_in_another_at_both_settings() {
     for (_, s) in BOTH {
@@ -102,7 +104,13 @@ fn a_same_organisation_login_comes_before_a_better_one_in_another_at_both_settin
         orgs.retain(|(who, _)| *who != "login-bh");
         orgs.extend([("work", "org-a"), ("login-bh", "org-a")]);
         let f = fleet(NAMES, &orgs);
-        let out = run(&f, s(), exh(100.0, 67.0), &nov22_table(), STILL_RUNNING);
+        let mut table = nov22_table();
+        for (name, r) in &mut table {
+            if *name == "login-bh" {
+                *r = rd(82.0, 95.0, None);
+            }
+        }
+        let out = run(&f, s(), exh(100.0, 67.0), &table, STILL_RUNNING);
         let log = f.log();
         assert_eq!(out, CycleOutcome::Swapped, "{log}");
         assert!(f.live_is("login-bh"), "{log}");
@@ -364,13 +372,15 @@ fn a_restart_past_session_at_moves_and_wakes_the_waits_only_onto_a_login_below_i
 }
 
 /// Flag 8 of the PR (#3067), end to end. The only login with room is at 96%
-/// of its session, above `--session-at` at both settings. The live login is
-/// full, so the rotator moves there, records no room, and the waits stay
-/// held: a run woken there would meet its limit at once, which is what
-/// #2857 stopped. Once that login's session window resets, the next cycle
-/// reads it below `--session-at`, records room, and every wait wakes.
+/// of its session, above `--session-at` at both settings. Issue #1906
+/// changed this expectation (11 December 00:29Z case): the live login is
+/// full, but the rotator no longer moves to a login without session room.
+/// It stays, and the waits stay held. Once that login's session window
+/// resets, the next cycle reads it below `--session-at`, moves there,
+/// records room, and every wait wakes.
 #[test]
-fn after_a_move_onto_a_login_past_session_at_the_waits_wake_on_the_first_cycle_with_room() {
+fn with_only_a_login_past_session_at_the_rotator_stays_and_the_waits_wake_on_the_first_cycle_with_room()
+ {
     for (label, s) in BOTH {
         let f = fleet(&["login-ae", "login-aq"], &[]);
         // The move is two hours ago, so the ledger's times stay in the past
@@ -384,18 +394,22 @@ fn after_a_move_onto_a_login_past_session_at_the_waits_wake_on_the_first_cycle_w
         ];
         let out = run(&f, s(), exh(100.0, 67.0), &table, &[]);
         let log = f.log();
-        assert_eq!(out, CycleOutcome::Swapped, "{label}: {log}");
-        assert!(f.live_is("login-ae"), "{label}: {log}");
+        assert_ne!(out, CycleOutcome::Swapped, "{label}: {log}");
+        assert!(f.live_is("work"), "{label}: {log}");
         let v = wait_view(&f.e);
-        assert_eq!(v.live_room, Some(false), "{label}: {v:?}");
-        assert_waits_held(&format!("{label}, after the move"), &v, hits);
+        assert_ne!(v.live_room, Some(true), "{label}: {v:?}");
+        assert_waits_held(&format!("{label}, after the stay"), &v, hits);
 
         // Two hours later, now, login-ae's session window has reset.
         set_clock(now());
-        let table = [("work", exh(100.0, 67.0)), ("login-aq", exh(100.0, 99.0))];
-        let out = run(&f, s(), rd(4.0, 82.0, None), &table, &[]);
+        let table = [
+            ("login-ae", rd(4.0, 82.0, None)),
+            ("login-aq", exh(100.0, 99.0)),
+        ];
+        let out = run(&f, s(), exh(100.0, 67.0), &table, &[]);
         let log = f.log();
-        assert_eq!(out, CycleOutcome::Stayed, "{label}: {log}");
+        assert_eq!(out, CycleOutcome::Swapped, "{label}: {log}");
+        assert!(f.live_is("login-ae"), "{label}: {log}");
         let v = wait_view(&f.e);
         assert_eq!(v.live_room, Some(true), "{label}: {v:?}");
         assert_waits_wake(&format!("{label}, after the reset"), &v, hits);
