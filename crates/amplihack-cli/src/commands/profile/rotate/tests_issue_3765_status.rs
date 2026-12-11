@@ -143,6 +143,31 @@ fn an_invalid_variable_falls_back_to_its_default_with_a_warning() {
 }
 
 #[test]
+fn a_record_without_a_margin_warns_only_for_the_margin_variable() {
+    let e = env();
+    write_history(&e);
+    let mut r = gate_record::GateRecord::new(PID, &rotator(95, 3));
+    r.margin = None;
+    e.rs.write(gate_record::FILE, &serde_json::to_vec(&r).unwrap())
+        .unwrap();
+    // The record gives the session line, so its variable cannot warn.
+    let env = vars(&[
+        ("AMPLIHACK_ROTATE_SESSION_AT", "lots"),
+        ("AMPLIHACK_ROTATE_MARGIN", "3"),
+    ]);
+    let h = load_with(&e.root, T + 60, DaemonState::Running(PID), &env).expect("a recorded cycle");
+    assert_eq!(h.line, Line { at: 95, margin: 3 });
+    assert!(h.warnings.is_empty(), "{:?}", h.warnings);
+    let env = vars(&[
+        ("AMPLIHACK_ROTATE_SESSION_AT", "lots"),
+        ("AMPLIHACK_ROTATE_MARGIN", "lots"),
+    ]);
+    let h = load_with(&e.root, T + 60, DaemonState::Running(PID), &env).expect("a recorded cycle");
+    assert_eq!(h.line, Line { at: 95, margin: 5 });
+    assert_eq!(h.warnings.len(), 1, "{:?}", h.warnings);
+}
+
+#[test]
 fn a_refused_record_of_the_running_rotator_gives_way_to_the_variables_with_a_warning() {
     let e = env();
     write_history(&e);

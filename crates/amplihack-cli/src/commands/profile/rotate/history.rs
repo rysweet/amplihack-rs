@@ -157,14 +157,15 @@ fn session_line(
     state: DaemonState,
     env: &dyn Fn(&str) -> Option<OsString>,
 ) -> (Line, Vec<String>) {
-    let (at, margin, mut warnings) = session_line_from_env(env);
+    let ((at, at_warning), (margin, margin_warning)) = session_line_from_env(env);
+    let mut warnings = Vec::new();
     let recorded = match state {
         DaemonState::Running(pid) => match gate_record::load(&RotateState::new(root)) {
             Ok(r) => r.filter(|r| r.pid == pid),
             // A refused record leaves the line to the variables, so the
             // count may differ from the running rotator's: say so.
             Err(e) => {
-                warnings.insert(0, format!("{e}; counting under the rotator variables"));
+                warnings.push(format!("{e}; counting under the rotator variables"));
                 None
             }
         },
@@ -172,19 +173,23 @@ fn session_line(
     };
     match recorded {
         Some(r) => {
+            // Only the variable the record left to it can warn.
+            let margin_warning = if r.margin.is_some() {
+                None
+            } else {
+                margin_warning
+            };
             let line = Line {
                 at: r.session_at,
                 margin: r.margin.unwrap_or(margin),
             };
-            // Only the variable the record left to it can warn.
-            let warnings = if r.margin.is_some() {
-                Vec::new()
-            } else {
-                warnings
-            };
-            (line, warnings)
+            (line, margin_warning.into_iter().collect())
         }
-        None => (Line { at, margin }, warnings),
+        None => {
+            warnings.extend(at_warning);
+            warnings.extend(margin_warning);
+            (Line { at, margin }, warnings)
+        }
     }
 }
 

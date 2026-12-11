@@ -205,20 +205,20 @@ pub fn resolve(
 /// (`AMPLIHACK_ROTATE_SESSION_AT`, `AMPLIHACK_ROTATE_MARGIN`), for the
 /// `capacity:` line of `rotate status` when no running rotator recorded its
 /// own. An invalid variable gives its default and a warning line; it is
-/// never fatal.
-pub fn session_line_from_env(env: &dyn Fn(&str) -> Option<OsString>) -> (u8, u8, Vec<String>) {
-    let mut warnings = Vec::new();
-    let mut pct = |spec: &Spec| {
-        let v = spec.resolve(None, env).unwrap_or_else(|e| {
-            warnings.push(format!("{e}; using {}", spec.default));
-            spec.default
-        });
+/// never fatal. Each value comes with its own warning, so a caller that
+/// takes one value from elsewhere drops only that value's warning.
+pub fn session_line_from_env(
+    env: &dyn Fn(&str) -> Option<OsString>,
+) -> ((u8, Option<String>), (u8, Option<String>)) {
+    let pct = |spec: &Spec| match spec.resolve(None, env) {
         // At most 100 (`Spec::max`), so it fits in a u8.
-        v as u8
+        Ok(v) => (v as u8, None),
+        Err(e) => (
+            spec.default as u8,
+            Some(format!("{e}; using {}", spec.default)),
+        ),
     };
-    let at = pct(&SESSION_AT);
-    let margin = pct(&MARGIN);
-    (at, margin, warnings)
+    (pct(&SESSION_AT), pct(&MARGIN))
 }
 
 /// The overflow [`Gate`] from its four variables only

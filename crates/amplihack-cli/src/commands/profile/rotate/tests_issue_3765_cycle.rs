@@ -22,6 +22,7 @@
 
 use super::super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use super::super::decide::{Decision, Probed, Reading, Reason};
+use super::super::identify::Skip;
 use super::super::observe::{Measurement, Snap, decide_measured, live_name};
 use super::super::overflow::Hold;
 use super::super::tests_issue_1804_cycle::{CREDITS, CREDS, Fx, WORK, fx_credits, n};
@@ -51,6 +52,8 @@ type Decided = (Decision, Vec<(ProfileName, Hold)>);
 
 /// The decision of the last cycle and the plan logins that held overflow.
 static DECIDED: Mutex<Option<Decided>> = Mutex::new(None);
+/// The logins the last cycle's snapshot skipped, and why.
+static SKIPS: Mutex<Vec<(ProfileName, Skip)>> = Mutex::new(Vec::new());
 
 /// A login with `session` percent used and the week at 10%.
 fn at(session: f64) -> Probed {
@@ -64,10 +67,15 @@ fn at(session: f64) -> Probed {
     probed(reading, session, 10.0)
 }
 
+/// Hands the test's readings to the real decision. Like the real usage
+/// source, it reads no login the snapshot skipped, such as one a session
+/// runs on; those skips are kept for the test.
 fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     assert_eq!(live_name(&snap.live), Some(&n(WORK)), "work is live");
     let live = LIVE.lock().unwrap().clone().expect("the live reading");
-    let others = OTHERS.lock().unwrap().clone();
+    let mut others = OTHERS.lock().unwrap().clone();
+    others.retain(|(who, _)| !snap.skips.iter().any(|(n, _)| n == who));
+    *SKIPS.lock().unwrap() = snap.skips.clone();
     let m = decide_measured(ctx, snap, live, others, now())?;
     *DECIDED.lock().unwrap() = Some((m.decision.clone(), m.overflow_held.clone()));
     Ok(m)
@@ -123,16 +131,15 @@ fn fleet() -> (Fx, Ctx) {
     (f, c)
 }
 
-/// The readings of the other logins: `spare` at `spare`, the credit
-/// logins with room (`first-credits` only when `tier1` is read) and the API
-/// key.
-fn others(spare: f64, tier1: bool) -> Vec<(ProfileName, Probed)> {
-    let mut v = vec![(n(SPARE), at(spare)), (n(CREDITS), at(10.0))];
-    if tier1 {
-        v.push((n(TIER1), at(10.0)));
-    }
-    v.push((n(KEY), Probed::platform()));
-    v
+/// The readings of the other logins: `spare` at `spare`, both credit
+/// logins with room and the API key.
+fn others(spare: f64) -> Vec<(ProfileName, Probed)> {
+    vec![
+        (n(SPARE), at(spare)),
+        (n(CREDITS), at(10.0)),
+        (n(TIER1), at(10.0)),
+        (n(KEY), Probed::platform()),
+    ]
 }
 
 /// One watch cycle with `work` spent and `others` as the readings.
@@ -166,7 +173,7 @@ fn a_plan_login_short_of_the_margin_leaves_the_move_onto_credits() {
     let (f, mut c) = fleet();
     let _env = private_env(&f, &c);
     let tier1 = live_login(&f, TIER1);
-    let got = cycle(&mut c, others(94.0, true));
+    let got = cycle(&mut c, others(94.0));
     let (d, held) = decided();
     assert_eq!(d, onto(TIER1, Reason::OverflowIn), "the decision");
     assert!(
@@ -178,6 +185,8 @@ fn a_plan_login_short_of_the_margin_leaves_the_move_onto_credits() {
 }
 
 /// (b) As (a), with a session running on tier 1: the move takes tier 2.
+/// The readings are those of (a), so the running session alone sets the
+/// two cases apart.
 #[test]
 fn a_session_on_tier_1_leaves_the_move_to_tier_2() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
@@ -185,7 +194,14 @@ fn a_session_on_tier_1_leaves_the_move_to_tier_2() {
     let _env = private_env(&f, &c);
     c.scan = |_| Liveness::Known(BTreeSet::from([TIER1.to_string()]));
     let tier2 = live_login(&f, CREDITS);
-    let got = cycle(&mut c, others(94.0, false));
+    let got = cycle(&mut c, others(94.0));
+    assert!(
+        SKIPS
+            .lock()
+            .unwrap()
+            .contains(&(n(TIER1), Skip::SessionRunning)),
+        "tier 1 is skipped for its session"
+    );
     assert_eq!(
         decided().0,
         onto(CREDITS, Reason::OverflowIn),
@@ -203,7 +219,7 @@ fn a_plan_login_with_session_room_is_taken_ahead_of_credits() {
     let (f, mut c) = fleet();
     let _env = private_env(&f, &c);
     let spare = live_login(&f, SPARE);
-    let got = cycle(&mut c, others(92.0, true));
+    let got = cycle(&mut c, others(92.0));
     let Decision::Swap { to, reason } = decided().0 else {
         panic!("a swap: {:?}", decided().0);
     };
