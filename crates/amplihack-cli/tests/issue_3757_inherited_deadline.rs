@@ -20,82 +20,15 @@
 
 #![cfg(unix)]
 
-use crate::issue_1618_fixture::{Fixture, WAIT_PREFIX, describe};
+use crate::issue_1618_fixture::{Fixture, describe};
 use crate::issue_1618_wait_profiles::with_profiles;
 use crate::issue_1801_capacity_wait::real_now;
 use crate::issue_3754_swap_ends_wait::{
-    Line, Stage, ends, home_step, recipe_lines, replace, session_message, starts, stderr_lines,
-    swap, swap_record,
+    Line, On, Stage, ends, home_step, recipe_lines, replace, run_on_lines, session_message, starts,
+    stderr_lines, swap, swap_record,
 };
-use crate::support::wait::{CEILING, wait_until};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-use std::sync::mpsc::{RecvTimeoutError, channel};
-
-/// The step's wait line that fires a stage.
-#[derive(Clone, Copy)]
-enum On {
-    /// The `n`-th `progress` line.
-    Progress(usize),
-    /// The `n`-th `start` line.
-    Start(usize),
-}
-
-/// Runs `c`, firing each stage in order on its line, in the second after
-/// that line, so what the stage stamps is after it. A stage the run ends
-/// before reaching is not fired.
-fn run_on_lines(f: &Fixture, c: &mut Command, stages: Vec<(On, Stage)>) -> Output {
-    let triggers: Vec<On> = stages.iter().map(|(on, _)| *on).collect();
-    let (tx, rx) = channel::<i64>();
-    let writer = std::thread::spawn(move || {
-        for (k, (_, stage)) in stages.into_iter().enumerate() {
-            match rx.recv_timeout(CEILING) {
-                Ok(at) => {
-                    wait_until("the second after the line", || real_now() > at);
-                    stage();
-                }
-                Err(RecvTimeoutError::Disconnected) => return,
-                Err(RecvTimeoutError::Timeout) => {
-                    panic!("stage {k} was never reached within {CEILING:?}")
-                }
-            }
-        }
-    });
-    let progress = format!("{WAIT_PREFIX}progress ");
-    let start = format!("{WAIT_PREFIX}start ");
-    let (mut progresses, mut starts_seen, mut sent) = (0usize, 0usize, 0usize);
-    let mut tx = Some(tx);
-    let out = f.run_watching(c, |line| {
-        if line.starts_with(&progress) {
-            progresses += 1;
-        } else if line.starts_with(&start) {
-            starts_seen += 1;
-        } else {
-            return;
-        }
-        let Some(on) = triggers.get(sent) else {
-            return;
-        };
-        let reached = match *on {
-            On::Progress(n) => progresses >= n,
-            On::Start(n) => starts_seen >= n,
-        };
-        if reached {
-            if let Some(tx) = &tx {
-                tx.send(real_now()).expect("the writer is waiting");
-            }
-            sent += 1;
-            if sent == triggers.len() {
-                tx = None;
-            }
-        }
-    });
-    drop(tx);
-    if let Err(panic) = writer.join() {
-        std::panic::resume_unwind(panic);
-    }
-    out
-}
+use std::process::Output;
 
 fn events<'a>(lines: &'a [Line], event: &str) -> Vec<&'a Line> {
     lines.iter().filter(|l| l.event == event).collect()

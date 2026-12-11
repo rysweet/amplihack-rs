@@ -155,17 +155,26 @@ pub(crate) fn session_message() -> String {
     format!("Claude AI usage limit reached|{}", real_now() + 900)
 }
 
-/// Runs `c`, firing `stages` in order, stage `k` on the `2 + 2k`-th
-/// `progress` line, in the second after it, as the #2857 tests do. A stage
-/// the run ends before reaching is not fired.
-fn run_in_stages(f: &Fixture, c: &mut Command, stages: Vec<Stage>) -> Output {
-    let total = stages.len();
+/// The step's wait line that fires a stage.
+#[derive(Clone, Copy)]
+pub(crate) enum On {
+    /// The `n`-th `progress` line.
+    Progress(usize),
+    /// The `n`-th `start` line.
+    Start(usize),
+}
+
+/// Runs `c`, firing each stage in order on its line, in the second after
+/// that line, so what the stage stamps is after it. A stage the run ends
+/// before reaching is not fired.
+pub(crate) fn run_on_lines(f: &Fixture, c: &mut Command, stages: Vec<(On, Stage)>) -> Output {
+    let triggers: Vec<On> = stages.iter().map(|(on, _)| *on).collect();
     let (tx, rx) = channel::<i64>();
     let writer = std::thread::spawn(move || {
-        for (k, stage) in stages.into_iter().enumerate() {
+        for (k, (_, stage)) in stages.into_iter().enumerate() {
             match rx.recv_timeout(CEILING) {
                 Ok(at) => {
-                    wait_until("the second after the progress line", || real_now() > at);
+                    wait_until("the second after the line", || real_now() > at);
                     stage();
                 }
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -176,19 +185,30 @@ fn run_in_stages(f: &Fixture, c: &mut Command, stages: Vec<Stage>) -> Output {
         }
     });
     let progress = format!("{WAIT_PREFIX}progress ");
-    let (mut seen, mut sent) = (0usize, 0usize);
+    let start = format!("{WAIT_PREFIX}start ");
+    let (mut progresses, mut starts_seen, mut sent) = (0usize, 0usize, 0usize);
     let mut tx = Some(tx);
     let out = f.run_watching(c, |line| {
-        if !line.starts_with(&progress) {
+        if line.starts_with(&progress) {
+            progresses += 1;
+        } else if line.starts_with(&start) {
+            starts_seen += 1;
+        } else {
             return;
         }
-        seen += 1;
-        if sent < total && seen >= 2 + 2 * sent {
+        let Some(on) = triggers.get(sent) else {
+            return;
+        };
+        let reached = match *on {
+            On::Progress(n) => progresses >= n,
+            On::Start(n) => starts_seen >= n,
+        };
+        if reached {
             if let Some(tx) = &tx {
                 tx.send(real_now()).expect("the writer is waiting");
             }
             sent += 1;
-            if sent == total {
+            if sent == triggers.len() {
                 tx = None;
             }
         }
@@ -198,6 +218,18 @@ fn run_in_stages(f: &Fixture, c: &mut Command, stages: Vec<Stage>) -> Output {
         std::panic::resume_unwind(panic);
     }
     out
+}
+
+/// Runs `c`, firing `stages` in order, stage `k` on the `2 + 2k`-th
+/// `progress` line, in the second after it, as the #2857 tests do. A stage
+/// the run ends before reaching is not fired.
+fn run_in_stages(f: &Fixture, c: &mut Command, stages: Vec<Stage>) -> Output {
+    let stages = stages
+        .into_iter()
+        .enumerate()
+        .map(|(k, stage)| (On::Progress(2 + 2 * k), stage))
+        .collect();
+    run_on_lines(f, c, stages)
 }
 
 // --- reading the lines --------------------------------------------------------
