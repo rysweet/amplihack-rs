@@ -864,13 +864,15 @@ fn an_overflow_profile_skipped_as_directory_refused_holds_nothing() {
 }
 
 #[test]
-fn an_unknown_overflow_probe_is_skipped_for_the_next() {
+fn an_unknown_credit_probe_is_still_the_first_credit_target() {
+    // Issue #3778: a credit login's failed probe never leaves it out; the
+    // entry call decides, and passes it over for the next when declined.
     let v = Case::new("work", exhausted(FAR, FAR))
         .cand("cred", timed_out())
         .cand("cred2", exhausted(None, None))
         .overflow(&["cred", "cred2"])
         .run();
-    assert_eq!(v.decision, swap("cred2", Reason::OverflowIn));
+    assert_eq!(v.decision, swap("cred", Reason::OverflowIn));
 }
 
 #[test]
@@ -903,13 +905,14 @@ fn a_failed_live_probe_never_moves_onto_overflow() {
 }
 
 #[test]
-fn a_failed_overflow_candidate_is_not_eligible() {
+fn a_failed_credit_candidate_stays_eligible() {
+    // Issue #3778: the entry call, not the failed probe, decides.
     let v = Case::new("work", exhausted(FAR, FAR))
         .cand("cred", failed())
         .overflow(&["cred"])
         .run();
-    assert_eq!(v.decision, Decision::Alert);
-    assert_eq!(v.tag, None);
+    assert_eq!(v.decision, swap("cred", Reason::OverflowIn));
+    assert_eq!(v.tag, Some(Tag::In));
 }
 
 #[test]

@@ -86,16 +86,23 @@ fn the_api_key_waits_for_the_credit_logins_the_walk_has_not_read() {
 
 /// The first cycle of the two tests below: the live plan login's week is
 /// at 96%, `spare` has its week spent and the credit login `damson` answers
-/// HTTP 429, so the cycle moves onto the API key after reading `damson`,
-/// and the watch keeps no reading of `damson`.
+/// HTTP 429. Issue #3778: an unread credit login stays a target, so its
+/// entry call is declined here, and the cycle moves onto the API key after
+/// reading `damson`. The watch keeps no reading of `damson`, and later
+/// calls on it are accepted.
 fn onto_the_key(f: &Fleet, c: &mut Ctx, t0: i64) {
     api_key(f, c);
     f.mark_overflow("damson");
     set("work", rd(t0, 50.0, 96.0));
     set("spare", rd(t0, 50.0, 100.0));
     refuse("damson");
+    ACCEPT.with(|a| *a.borrow_mut() = false);
     assert_eq!(cycle(c, t0, Mode::Watch), CycleOutcome::Swapped);
-    assert_eq!(key_moves(), 1, "{}", f.log());
+    ACCEPT.with(|a| *a.borrow_mut() = true);
+    // `spare` is spent, so a swap that leaves `work` and `damson` is onto
+    // the API key.
+    assert!(!f.live_is("work") && !f.live_is("damson"), "{}", f.log());
+    assert_eq!(calls(), ["damson"], "its entry call was made and declined");
     assert_eq!(reads("damson"), 1, "read before the move onto the key");
 }
 

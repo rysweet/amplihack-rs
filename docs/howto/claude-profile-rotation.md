@@ -4069,7 +4069,8 @@ full rule is in
   account on credits still answers `claude -p /usage` after its plan limit,
   and that a used-up spend limit shows there as `spend_limit`. A profile
   marked as overflow is always probed with `/usage`, so it always pays the
-  transcript scan. An overflow profile whose probe fails is never used. A spend block
+  transcript scan. A credit login whose probe fails stays a target, and the
+  call made before the move onto it decides (issue #3778). A spend block
   always lasts until the 1st of the next month (UTC), whatever reset Claude
   states; lift it sooner with `amplihack profile overflow clear <name>`.
 - **The warning can say exhausted while on credits.** The status line and

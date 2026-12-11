@@ -24,14 +24,14 @@
 //! chosen by reading, and again whenever a decision it makes again moves
 //! onto such a login. A read that says nothing, HTTP 429 included, leaves
 //! the login with no reading for the rest of the cycle (`reread: <name>
-//! failed; treated as unknown`), so it is not a target, as a credit login
-//! whose read failed in the measurement is not. So is a login that cannot be
-//! read: under the lock (`Reread::Never`), with no reader, or with nothing
-//! left of the time limit (`reread: <name> time limit reached; treated as
-//! unknown`). On a stop request no read is made and the cycle stays. Each
-//! read replaces a carried reading with one of the cycle, so the gate reads
-//! each credit login at most once. The API key is never read: its reading
-//! is the synthetic one, which is never carried.
+//! failed; treated as unknown`). Issue #3778: it stays a target, as any
+//! credit login whose read failed does, and the entry call decides. So does
+//! a login that cannot be read: under the lock (`Reread::Never`), with no
+//! reader, or with nothing left of the time limit (`reread: <name> time
+//! limit reached; treated as unknown`). On a stop request no read is made
+//! and the cycle stays. Each read replaces a carried reading with one of the
+//! cycle, so the gate reads each credit login at most once. The API key is
+//! never read: its reading is the synthetic one, which is never carried.
 
 use super::super::cycle::Ctx;
 use super::super::decide::target_seen::Extra;

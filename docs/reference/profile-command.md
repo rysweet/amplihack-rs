@@ -1449,11 +1449,12 @@ once, within the confirmation's one time limit, logged as `reread: <name>
 reading stale ...; fresh ...`, and decides again on what the read finds. A
 move off a live credit login on its projected session is decided after the
 cycle's other reads, and is covered in the same way. A read that says
-nothing about the login, HTTP 429 included, leaves it out as a target for
+nothing about the login, HTTP 429 included, leaves it with no reading for
 the rest of the cycle, logged as `reread: <name> failed; treated as
-unknown`, as a credit login whose read in the cycle failed is left out.
-When nothing is left of the time limit the login is left out too, logged as
-`reread: <name> time limit reached; treated as unknown`. The check under the
+unknown`. It stays a target, as any credit login whose read failed does,
+and the entry call decides (issue #3778). When nothing is left of the time
+limit the login is treated the same way, logged as `reread: <name> time
+limit reached; treated as unknown`. The check under the
 lock takes no reading, so a credit login not read in the cycle is not moved
 onto there either. The [entry call](#entering-a-credit-login) is still made
 before the move, but an accepted call says nothing about the login's
@@ -1553,8 +1554,8 @@ never writes `no profile has capacity`: the
 counting such logins by their label, and the line that names the plan logins
 holding a marked overflow login back names each of them as `not measured`.
 That line is an ALERT, as it is for a read still running at the deadline.
-Such a credit login is not a target, as a credit login whose read failed is
-not, so after an early stop the API key can be taken while it is unread.
+Such a credit login stays a target, as a credit login whose read failed
+does, and the entry call decides before the API key is tried (issue #3778).
 The `no-capacity/unconfirmed` stay note is for a target the confirmation
 rejected, and here no target was chosen. When the cycle stopped because
 its decision was settled (a confirmed candidate, or a decision that needed
@@ -16293,7 +16294,8 @@ cycle until the directory is fixed or the profile removed, a reset more than 8 d
 the usage request that reports credits on, or reports them in a form
 amplihack does not recognise, is not accepted,
 profiles marked as overflow are probed with `/usage` only so a spend limit
-is always seen, an overflow profile whose probe failed is not used, `exclude` beats
+is always seen, an API-key profile whose probe failed is not used (a credit
+login's failed probe never leaves it out: its entry call decides), `exclude` beats
 `overflow`, an unknown plan reset never moves onto overflow without
 `--overflow-unknown-reset 1`, and auto-switch uses an overflow profile only
 under the running rotator's own gate (none when that rotator has not
