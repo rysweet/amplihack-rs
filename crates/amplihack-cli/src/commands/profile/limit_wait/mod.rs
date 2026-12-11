@@ -531,8 +531,9 @@ impl Waiter {
     /// Issue #3755: a `$HOME/.claude` step also reads the key under
     /// [`Waiter::ledger_root`] when that is not its store root, so a limit
     /// is blocked on the login the running rotator recorded as live, in the
-    /// ledger the block is written to. It is read here, before the launch,
-    /// so a swap made while the attempt runs does not change it.
+    /// ledger the block is written to. It is read here, before the launch;
+    /// a swap made while the attempt runs is detected at the limit by
+    /// [`Waiter::refused_profile`], which then books no block (issue #3783).
     pub(crate) fn note_attempt_login(&mut self, profile: Option<&ProfileName>) {
         let started_at = super::fsx::now();
         self.attempt_login = self.watch.login();

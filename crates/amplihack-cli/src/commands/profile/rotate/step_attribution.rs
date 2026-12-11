@@ -24,10 +24,11 @@ pub(super) const LIVE_UNKNOWN: &str = "live login unknown";
 /// met on, or [`LIVE_UNKNOWN`].
 ///
 /// It is the login the attempt started on: `start_key`, the live login read
-/// in `~/.claude` before the attempt was launched. A swap the rotator makes
-/// while the attempt runs does not change it. A missing key, or a name that
-/// fails [`ProfileName::parse`], is unknown. Pure: it reads no file and no
-/// clock.
+/// in `~/.claude` before the attempt was launched. This function does not
+/// look for a swap made while the attempt ran; the caller checks that with
+/// `login_moved` and books no block on a move (issue #3783). A missing key,
+/// or a name that fails [`ProfileName::parse`], is unknown. Pure: it reads
+/// no file and no clock.
 pub fn refused_login(start_key: Option<&(Source, String)>) -> Result<ProfileName, &'static str> {
     let (_, name) = start_key.ok_or(LIVE_UNKNOWN)?;
     ProfileName::parse(name).map_err(|_| LIVE_UNKNOWN)

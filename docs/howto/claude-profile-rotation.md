@@ -2936,9 +2936,14 @@ A step that meets a spend limit on a credit login writes a block whether the
 login is live or not, because the rotator's probe cannot read a spend limit.
 A login whose own week for one model is full is still read as full for that model.
 For a step that runs on `~/.claude`, the block goes on the login that was in
-`~/.claude` when the step's attempt started. A swap the rotator makes while
-the attempt runs does not change it. When the step read no live login before
-the attempt, it writes no block and logs:
+`~/.claude` when the step's attempt started, provided that login was still
+live when the limit was met. A running session takes the account moved into
+`~/.claude`, so at the limit the step reads the live login and the swap record
+again, under the root it read the start login from. When a swap record was
+written during the attempt, the live login differs from the one at the start,
+or the live login cannot be read, the step writes no block and waits as it
+would for an unknown login (issue #3783). It logs the same line as when the
+step read no live login before the attempt:
 
 ```
 2026-11-30T14:08:03Z ALERT: login login-a spend limit not blocked (live login unknown)
