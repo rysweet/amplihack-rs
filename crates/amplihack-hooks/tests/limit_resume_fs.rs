@@ -21,7 +21,7 @@ use amplihack_hooks::limit_resume::decide::{event_key, session_key};
 use amplihack_hooks::limit_resume::guard::{
     CommitError, FsGuard, GuardStore, LOCK_TIMEOUT, PROMPTED_RETENTION_SECS, Resumes,
 };
-use amplihack_hooks::limit_resume::keys::{Key, Pane, PaneCheck, ScreenCheck};
+use amplihack_hooks::limit_resume::keys::{Key, Pane, PaneCheck, PromptScreen, ScreenCheck};
 use amplihack_hooks::limit_resume::log::{
     LOG_MAX_BYTES, LogEntry, LogWriteFailure, append, format_line, sanitize,
 };
@@ -1004,6 +1004,10 @@ impl Deps for DiskDeps {
         assert!(self.keys, "no pane, so no screen is read");
         ScreenCheck::Held
     }
+    fn prompt_screen(&mut self, _pane: &Pane) -> PromptScreen {
+        assert!(self.keys, "no pane, so no screen is read");
+        PromptScreen::Other
+    }
     fn send_keys(&mut self, _pane: &Pane, key: Key) -> std::io::Result<()> {
         assert!(self.keys, "no pane, so no keys");
         self.sent.push(key);
@@ -1314,6 +1318,10 @@ impl Deps for SwapDeps {
     fn screen_check(&mut self, _pane: &Pane) -> ScreenCheck {
         assert!(self.keys, "no pane, so no screen is read");
         ScreenCheck::Held
+    }
+    fn prompt_screen(&mut self, _pane: &Pane) -> PromptScreen {
+        assert!(self.keys, "no pane, so no screen is read");
+        PromptScreen::Other
     }
     fn send_keys(&mut self, _pane: &Pane, key: Key) -> std::io::Result<()> {
         assert!(self.keys, "no pane, so no keys");

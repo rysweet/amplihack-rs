@@ -63,6 +63,19 @@
 //! `judge_at`, the guard is the real `FsGuard`, and the tmux runs go through
 //! `keys.rs`.
 //!
+//! Why these scenarios call `run_with_io` rather than the
+//! `amplihack-hooks limit-resume` binary. Issue #3771 asked for behaviour
+//! tests through the command; they run the hook's entry point instead, with
+//! the payload on stdin and the exit code and stderr it returns. The binary
+//! proves the pane from the real `/proc` ancestry of its own process: it
+//! needs a holder whose standard input is the pane's terminal and which is
+//! that terminal's foreground group. A process `cargo test` starts has no
+//! such terminal, so through the binary every scenario would end at the
+//! pane proof (`pane-unverified`) and never reach the screen reads #3771
+//! changed. The tree is the one injected part; the swap record, guard,
+//! prompt marker (`record_prompt_at`), screen reads and keys are the
+//! production code, and tmux is reached by `PATH` as the binary reaches it.
+//!
 //! No test here talks to a tmux server, opens a real home or profile root,
 //! sleeps, retries or polls. A child is run to completion with `output()`,
 //! so no process is left to stop.
@@ -71,10 +84,12 @@
 
 use amplihack_hooks::limit_resume::guard::{FsGuard, GuardStore};
 use amplihack_hooks::limit_resume::keys::{
-    self, Key, Pane, PaneCheck, ProcEntry, ProcView, ScreenCheck,
+    self, Key, Pane, PaneCheck, ProcEntry, ProcView, PromptScreen, ScreenCheck,
 };
 use amplihack_hooks::limit_resume::log::{LogEntry, LogWriteFailure, append, format_line};
-use amplihack_hooks::limit_resume::{Deps, Event, RESUME_MSG, UNRECOGNISED_MSG, run_with_io};
+use amplihack_hooks::limit_resume::{
+    Deps, Event, RESUME_MSG, UNRECOGNISED_MSG, record_prompt_at, run_with_io,
+};
 use amplihack_utils::rotator_status::CycleStatus;
 use amplihack_utils::rotator_status::swap_record::{
     SwapReading, SwapRecord, read_swap, rotate_dir,
@@ -163,6 +178,88 @@ Usage limit reached · Continuing automatically at 1:50am
 
 ";
 
+/// The screen a session is left on when its automatic continue stops
+/// after a login change (#3771).
+const STOPPED_SCREEN: &str = "\
+Usage limit reached · limit resets 3:00pm
+Automatic continue stopped · your login changed or ended · send a prompt to continue
+
+";
+
+/// A person's turn under usage-limit text that is still in view (#3771):
+/// the text matches a limit marker, the stop line is not there.
+const LIMIT_TEXT_ABOVE_A_TURN: &str = "\
+Usage limit reached · limit resets 3:00pm
+> continue
+● Reading the build log
+";
+
+/// A person's turn under the stop line, which is still in view (the review
+/// of PR #3772): they sent `continue` to a pane showing the stop line and
+/// the turn is running. Escape would interrupt it.
+const STOP_LINE_ABOVE_A_TURN: &str = "\
+Usage limit reached · limit resets 3:00pm
+Automatic continue stopped · your login changed or ended · send a prompt to continue
+
+> continue
+
+● Reading the build log
+✻ Working… (esc to interrupt)
+";
+
+/// Conversation output that names the account-change menu's options in a
+/// sentence, under a person's turn (the review of PR #3772). It is not that
+/// menu, and no limit phrase is in view.
+const EXIT_PHRASE_IN_CONVERSATION: &str = "\
+> continue
+
+● The keys must never choose Exit Claude Code, nor Exit and stop tasks.
+";
+
+/// The limit message drawn as an assistant reply, with the reply bullet,
+/// and only the input box below it (the review of PR #3772). Claude Code
+/// writes the limit text as an assistant message, so this is the ordinary
+/// screen of a session the rotator swaps.
+const LIMIT_LINE_AS_REPLY: &str = "\
+> fix the failing test
+
+● You've hit your 5-hour limit · resets 3pm
+
+───────────────────────────────────────
+> Try \"fix lint errors\"
+───────────────────────────────────────
+";
+
+/// The limit message and the automatic-continue stop line both drawn as
+/// assistant replies (the review of PR #3772), with only the input box
+/// below them.
+const STOP_LINE_AS_REPLY: &str = "\
+> continue
+
+● You've hit your 5-hour limit · resets 3pm
+
+● Automatic continue stopped · your login changed or ended · send a prompt to continue
+
+───────────────────────────────────────
+> Try \"fix lint errors\"
+───────────────────────────────────────
+";
+
+/// The stop line alone, with no `usage limit` in view (#3771).
+const STOPPED_LINE_ONLY: &str = "\
+send a prompt to continue
+";
+
+/// Claude Code's account-change menu after a login change (#3771), with
+/// the usage-limit text still above it. Enter on its first option opens
+/// `Exit and stop tasks`, so the keys must never answer it.
+const ACCOUNT_CHANGE_MENU: &str = "\
+Usage limit reached · limit resets 3:00pm
+Your login changed.
+
+> 1. Exit Claude Code
+";
+
 /// Scenarios take turns: a stand-in is written, made executable and run by
 /// a child within one scenario, and no other scenario of this binary may
 /// fork while it is open for writing (`ETXTBSY`).
@@ -207,6 +304,42 @@ enum Scenario {
     /// As `HostTimedWait`, but Claude Code leaves the foreground after the
     /// second key.
     HostTimedWaitHolderStopped,
+    /// #3771: a prompt marker is written during the wait while the pane
+    /// still shows the automatic-continue stop line, then a swap with room.
+    AutoContinueStopped,
+    /// #3771: a prompt marker is written during the wait and the pane is
+    /// at a shell prompt: a person moved on.
+    PersonPrompted,
+    /// #3771: room, and the pane shows `send a prompt to continue` alone.
+    StoppedLineOnly,
+    /// #3771: the automatic continue's marker wakes the hook while the pane
+    /// still shows only the usage limit; the stop line is drawn after, and
+    /// is on screen by the swap.
+    StopLineDrawnLate,
+    /// #3771: a person typed at the usage-limit screen. Its text is still
+    /// in view at the prompt event and by the swap, but the stop line never
+    /// shows.
+    PersonPromptedAtLimit,
+    /// #3771: a prompt marker is written during the wait while the pane
+    /// shows the account-change menu, then a swap with room.
+    AccountChangeMenu,
+    /// The review of PR #3772: the automatic continue's marker lands before
+    /// the swap record, and the pane still shows only the spend-limit menu
+    /// at the prompt event and at the swap.
+    MarkerBeforeSwapAtMenu,
+    /// The review of PR #3772: a person sends `continue` to a pane at the
+    /// stop line, which stays in view above their running turn at the
+    /// prompt event and at the swap.
+    StopLineAboveATurn,
+    /// The review of PR #3772: a person's turn whose output names the
+    /// account-change menu's options in a sentence.
+    ExitPhraseInConversation,
+    /// The review of PR #3772: room and its own pane, and the limit message
+    /// is drawn as a reply bullet with nothing but the input box below it.
+    LimitLineAsReply,
+    /// The review of PR #3772: as `AutoContinueStopped`, with the limit
+    /// message and the stop line drawn as reply bullets.
+    StopLineAsReply,
 }
 
 impl Scenario {
@@ -227,6 +360,17 @@ impl Scenario {
             Self::HostTimedWait => "host-timed-wait",
             Self::HostTimedWaitWithAgent => "host-timed-wait-with-agent",
             Self::HostTimedWaitHolderStopped => "host-timed-wait-holder-stopped",
+            Self::AutoContinueStopped => "auto-continue-stopped",
+            Self::PersonPrompted => "person-prompted",
+            Self::StoppedLineOnly => "stopped-line-only",
+            Self::StopLineDrawnLate => "stop-line-drawn-late",
+            Self::PersonPromptedAtLimit => "person-prompted-at-limit",
+            Self::AccountChangeMenu => "account-change-menu",
+            Self::MarkerBeforeSwapAtMenu => "marker-before-swap-at-menu",
+            Self::StopLineAboveATurn => "stop-line-above-a-turn",
+            Self::ExitPhraseInConversation => "exit-phrase-in-conversation",
+            Self::LimitLineAsReply => "limit-line-as-reply",
+            Self::StopLineAsReply => "stop-line-as-reply",
         }
     }
 
@@ -248,7 +392,17 @@ impl Scenario {
                 | Self::HostTimedWaitHolderStopped,
                 _,
             ) => Some(TIMED_WAIT_SCREEN),
-            (Self::UnknownScreen, _) | (Self::UnrecognisedThenMenu, 1) => Some(OTHER_SCREEN),
+            (Self::StopLineDrawnLate | Self::PersonPromptedAtLimit, _) => Some(TIMED_WAIT_SCREEN),
+            (Self::UnknownScreen | Self::PersonPrompted, _) | (Self::UnrecognisedThenMenu, 1) => {
+                Some(OTHER_SCREEN)
+            }
+            (Self::AutoContinueStopped, _) => Some(STOPPED_SCREEN),
+            (Self::StoppedLineOnly, _) => Some(STOPPED_LINE_ONLY),
+            (Self::AccountChangeMenu, _) => Some(ACCOUNT_CHANGE_MENU),
+            (Self::StopLineAboveATurn, _) => Some(STOP_LINE_ABOVE_A_TURN),
+            (Self::ExitPhraseInConversation, _) => Some(EXIT_PHRASE_IN_CONVERSATION),
+            (Self::LimitLineAsReply, _) => Some(LIMIT_LINE_AS_REPLY),
+            (Self::StopLineAsReply, _) => Some(STOP_LINE_AS_REPLY),
             (Self::BlankScreen, _) => None,
             _ => Some(MENU_SCREEN),
         }
@@ -275,6 +429,7 @@ impl Scenario {
     fn screen_detail(self) -> &'static str {
         match self {
             Self::BlankScreen => "screen-unreadable",
+            Self::AccountChangeMenu => "account-change-menu",
             _ => "screen-unknown",
         }
     }
@@ -313,6 +468,27 @@ impl Scenario {
             Self::HostTimedWaitHolderStopped => {
                 "a_holder_leaving_the_foreground_mid_keys_stops_the_rest"
             }
+            Self::AutoContinueStopped => {
+                "a_prompt_marker_with_the_pane_still_stopped_is_resumed_at_the_swap"
+            }
+            Self::PersonPrompted => "a_prompt_marker_with_the_pane_moved_on_is_moved_on",
+            Self::StoppedLineOnly => "a_pane_showing_only_the_stop_line_gets_the_four_keys",
+            Self::StopLineDrawnLate => "a_stop_line_drawn_after_the_marker_is_resumed_at_the_swap",
+            Self::PersonPromptedAtLimit => {
+                "a_person_prompt_under_limit_text_is_moved_on_at_the_re_check"
+            }
+            Self::AccountChangeMenu => "the_account_change_menu_keeps_the_wait_and_gets_no_keys",
+            Self::MarkerBeforeSwapAtMenu => {
+                "a_marker_before_the_swap_with_the_pane_at_the_menu_is_resumed"
+            }
+            Self::StopLineAboveATurn => {
+                "a_person_turn_under_the_stop_line_gets_no_keys_and_is_moved_on"
+            }
+            Self::ExitPhraseInConversation => {
+                "the_menu_phrases_in_conversation_text_do_not_hold_the_wait"
+            }
+            Self::LimitLineAsReply => "a_limit_line_drawn_as_a_reply_bullet_gets_the_four_keys",
+            Self::StopLineAsReply => "a_stop_line_drawn_as_a_reply_bullet_is_resumed_at_the_swap",
         }
     }
 
@@ -352,6 +528,34 @@ impl Scenario {
     /// The session window of the login the rotator swaps to.
     fn swap_session_percent(self) -> u8 {
         if self == Self::NoRoom { 100 } else { 12 }
+    }
+
+    /// Whether a prompt marker is written, one second into the wait, before
+    /// the swap (#3771).
+    fn prompts_first(self) -> bool {
+        matches!(
+            self,
+            Self::AutoContinueStopped
+                | Self::PersonPrompted
+                | Self::StopLineDrawnLate
+                | Self::PersonPromptedAtLimit
+                | Self::AccountChangeMenu
+                | Self::MarkerBeforeSwapAtMenu
+                | Self::StopLineAboveATurn
+                | Self::ExitPhraseInConversation
+                | Self::StopLineAsReply
+        )
+    }
+
+    /// What the pane shows from the swap on, when it changed after the
+    /// prompt event (#3771). The child writes it, as Claude Code would draw
+    /// it, between the two events.
+    fn screen_at_swap(self) -> Option<&'static str> {
+        match self {
+            Self::StopLineDrawnLate => Some(STOPPED_SCREEN),
+            Self::PersonPromptedAtLimit => Some(LIMIT_TEXT_ABOVE_A_TURN),
+            _ => None,
+        }
     }
 }
 
@@ -717,6 +921,10 @@ struct StandInDeps {
     /// The pane the child's environment names, parsed as the hook does.
     env_pane: Option<Pane>,
     armed: bool,
+    /// The scenario's prompt marker has been written.
+    prompted: bool,
+    /// The sandbox, so a scenario can change what the pane shows.
+    root: PathBuf,
     swapped: bool,
     /// The tree the hook is judged against, owned so a scenario can change it.
     tree: Tree,
@@ -761,14 +969,25 @@ impl Deps for StandInDeps {
         Ok(())
     }
     /// The first wake is the rotator's swap, 61 s into the wait; the second
-    /// is the hook's own deadline. Nothing sleeps: the clock is a number.
+    /// is the hook's own deadline. A scenario that prompts first is woken
+    /// one second into the wait by the marker the `UserPromptSubmit` hook
+    /// writes. Nothing sleeps: the clock is a number.
     fn wait_event(&mut self, deadline: i64) -> Event {
         assert!(self.armed, "wait before arm");
+        if self.scenario.prompts_first() && !self.prompted {
+            self.prompted = true;
+            self.clock = self.start + 1;
+            record_prompt_at(&self.profile, Some(SESSION), self.clock);
+            return Event::Prompted;
+        }
         if self.swapped {
             self.clock = deadline;
             return Event::Deadline;
         }
         self.swapped = true;
+        if let Some(text) = self.scenario.screen_at_swap() {
+            fs::write(self.root.join("screen"), text).unwrap();
+        }
         self.clock = self.start + SWAP_AFTER;
         write_swap(&self.profile, self.seq, self.clock, self.session_percent);
         Event::Swap
@@ -789,6 +1008,11 @@ impl Deps for StandInDeps {
     /// stand-in, then the hook's own rule on what it printed.
     fn screen_check(&mut self, pane: &Pane) -> ScreenCheck {
         keys::screen_of(pane)
+    }
+    /// The production prompt-screen check: one `capture-pane -p` against
+    /// the stand-in (#3771).
+    fn prompt_screen(&mut self, pane: &Pane) -> PromptScreen {
+        keys::prompt_screen_of(pane)
     }
     fn send_keys(&mut self, pane: &Pane, key: Key) -> io::Result<()> {
         self.attempts += 1;
@@ -885,6 +1109,8 @@ fn child(scenario: Scenario) {
         session_percent: scenario.swap_session_percent(),
         env_pane: Pane::parse(var("TMUX").as_deref(), var("TMUX_PANE").as_deref()),
         armed: false,
+        prompted: false,
+        root: root.clone(),
         swapped: false,
         tree: scenario.tree(),
         scenario,
@@ -1352,4 +1578,276 @@ fn a_holder_leaving_the_foreground_mid_keys_stops_the_rest() {
     let line = r.line("resume-keys-failed");
     assert!(line.contains("keys_sent=2"), "{line}");
     assert!(line.contains("detail=session-gone"), "{line}");
+}
+
+// ── #3771: a prompt marker the automatic continue wrote ─────────────────────
+
+/// The marker is written during the wait while the pane still shows the
+/// stop line. The prompt event proves the pane and reads it once, and the
+/// wait goes on; the swap's re-check does the same; then the keys answer
+/// the screen.
+#[test]
+fn a_prompt_marker_with_the_pane_still_stopped_is_resumed_at_the_swap() {
+    let Some(ran) = run(Scenario::AutoContinueStopped) else {
+        return;
+    };
+    let r = ran.only();
+    let mut want = vec![display(PANE), capture(PANE), display(PANE), capture(PANE)];
+    want.extend(proved_and_typed(PANE));
+    assert_eq!(
+        r.record, want,
+        "one proof and one screen read at the prompt event, the same at the \
+         swap's re-check, then the proof, the screen and the four keys"
+    );
+    assert_resumed_with_keys(r, PANE);
+    assert!(
+        !r.log.iter().any(|l| l.contains("outcome=moved-on")),
+        "{:?}",
+        r.log
+    );
+    assert_eq!((ran.events, ran.session_lines), (1, 1), "{}", ran.log);
+}
+
+/// A person's prompt leaves the pane off the stop line: the wait ends as
+/// `moved-on` at the prompt event, and nothing is typed or recorded.
+#[test]
+fn a_prompt_marker_with_the_pane_moved_on_is_moved_on() {
+    let Some(ran) = run(Scenario::PersonPrompted) else {
+        return;
+    };
+    let r = ran.only();
+    assert_eq!(
+        r.record,
+        [display(PANE), capture(PANE)],
+        "one proof and one screen read, and no key"
+    );
+    assert_eq!(r.attempts, 0);
+    assert_eq!(r.exit, 0);
+    assert_eq!(r.stderr, debug_str(""));
+    let line = r.line("moved-on");
+    assert!(line.contains("detail=limit-screen-gone"), "{line}");
+    assert!(
+        !r.log.iter().any(|l| l.contains("outcome=resumed-keys")),
+        "{:?}",
+        r.log
+    );
+    assert_nothing_recorded(&ran);
+}
+
+/// `send a prompt to continue` alone is a screen the keys answer.
+#[test]
+fn a_pane_showing_only_the_stop_line_gets_the_four_keys() {
+    let Some(ran) = run(Scenario::StoppedLineOnly) else {
+        return;
+    };
+    let r = ran.only();
+    assert_eq!(r.record, proved_and_typed(PANE));
+    assert_resumed_with_keys(r, PANE);
+    assert_eq!((ran.events, ran.session_lines), (1, 1), "{}", ran.log);
+}
+
+/// The ordering the review of PR #3772 raised: the marker wakes the hook
+/// before the failed automatic continue draws the stop line. The prompt
+/// event reads the usage-limit screen and keeps the wait; by the swap the
+/// stop line is drawn, the re-check reads it, and the keys answer it.
+#[test]
+fn a_stop_line_drawn_after_the_marker_is_resumed_at_the_swap() {
+    let Some(ran) = run(Scenario::StopLineDrawnLate) else {
+        return;
+    };
+    let r = ran.only();
+    let mut want = vec![display(PANE), capture(PANE), display(PANE), capture(PANE)];
+    want.extend(proved_and_typed(PANE));
+    assert_eq!(r.record, want);
+    assert_resumed_with_keys(r, PANE);
+    assert!(
+        !r.log.iter().any(|l| l.contains("outcome=moved-on")),
+        "{:?}",
+        r.log
+    );
+    assert_eq!((ran.events, ran.session_lines), (1, 1), "{}", ran.log);
+}
+
+/// A person's prompt under usage-limit text that stays in view: the prompt
+/// event keeps the wait, and the re-check at the swap, finding no stop
+/// line, ends it as `moved-on` with `detail=stop-line-absent`. Nothing is
+/// typed or recorded.
+#[test]
+fn a_person_prompt_under_limit_text_is_moved_on_at_the_re_check() {
+    let Some(ran) = run(Scenario::PersonPromptedAtLimit) else {
+        return;
+    };
+    let r = ran.only();
+    assert_eq!(
+        r.record,
+        [display(PANE), capture(PANE), display(PANE), capture(PANE)],
+        "one proof and one read at each check, and no key"
+    );
+    assert_eq!(r.attempts, 0);
+    assert_eq!(r.exit, 0);
+    let line = r.line("moved-on");
+    assert!(line.contains("detail=stop-line-absent"), "{line}");
+    assert_nothing_recorded(&ran);
+}
+
+/// The account-change menu a login change can leave (#3771). The marker
+/// written at the change does not end the wait while the menu shows; at the
+/// swap the screen check refuses the menu, so no key is typed and the log
+/// names it with `detail=account-change-menu`.
+#[test]
+fn the_account_change_menu_keeps_the_wait_and_gets_no_keys() {
+    let Some(ran) = run(Scenario::AccountChangeMenu) else {
+        return;
+    };
+    let r = ran.only();
+    assert_eq!(
+        r.record,
+        [
+            display(PANE),
+            capture(PANE),
+            display(PANE),
+            capture(PANE),
+            display(PANE),
+            capture(PANE)
+        ],
+        "one proof and one read at the prompt event, at the re-check and at \
+         the screen check, and no key"
+    );
+    assert!(
+        !r.log.iter().any(|l| l.contains("outcome=moved-on")),
+        "{:?}",
+        r.log
+    );
+    assert_reads_then_types_nothing(r, PANE, Scenario::AccountChangeMenu.screen_detail());
+    for l in &r.log {
+        assert!(
+            !l.contains("Exit Claude Code"),
+            "no screen text is logged: {l}"
+        );
+    }
+    assert_nothing_recorded(&ran);
+}
+
+/// The ordering the second review of PR #3772 raised: the automatic
+/// continue writes its marker before the swap record, and the stop line is
+/// not drawn by the swap. The pane shows only the spend-limit menu at the
+/// prompt event and at the re-check, so neither ends the wait, and the keys
+/// answer the menu.
+#[test]
+fn a_marker_before_the_swap_with_the_pane_at_the_menu_is_resumed() {
+    let Some(ran) = run(Scenario::MarkerBeforeSwapAtMenu) else {
+        return;
+    };
+    let r = ran.only();
+    let mut want = vec![display(PANE), capture(PANE), display(PANE), capture(PANE)];
+    want.extend(proved_and_typed(PANE));
+    assert_eq!(
+        r.record, want,
+        "one proof and one read at the prompt event and at the re-check, then \
+         the proof, the screen and the four keys"
+    );
+    assert_resumed_with_keys(r, PANE);
+    assert!(
+        !r.log.iter().any(|l| l.contains("outcome=moved-on")),
+        "{:?}",
+        r.log
+    );
+    assert_eq!((ran.events, ran.session_lines), (1, 1), "{}", ran.log);
+}
+
+/// The review of PR #3772: a person sends `continue` to a pane at the stop
+/// line, and the line stays in view above their running turn. The stop line
+/// holds only with no turn below it, so the prompt event reads limit text
+/// and keeps the wait (as it does before an automatic continue's stop line
+/// is drawn), and the re-check at the swap ends it as `moved-on`. No key is
+/// typed into the running turn.
+#[test]
+fn a_person_turn_under_the_stop_line_gets_no_keys_and_is_moved_on() {
+    let Some(ran) = run(Scenario::StopLineAboveATurn) else {
+        return;
+    };
+    let r = ran.only();
+    assert_eq!(
+        r.record,
+        [display(PANE), capture(PANE), display(PANE), capture(PANE)],
+        "one proof and one read at each check, and no key"
+    );
+    assert_eq!(r.attempts, 0);
+    assert_eq!(r.exit, 0);
+    let line = r.line("moved-on");
+    assert!(line.contains("detail=stop-line-absent"), "{line}");
+    assert!(
+        !r.log.iter().any(|l| l.contains("outcome=resumed-keys")),
+        "{:?}",
+        r.log
+    );
+    assert_nothing_recorded(&ran);
+}
+
+/// The review of PR #3772: conversation output that names `Exit Claude
+/// Code` in a sentence is not the account-change menu. A person's prompt
+/// there ends the wait at the prompt event, with no
+/// `detail=account-change-menu` logged and no key typed.
+#[test]
+fn the_menu_phrases_in_conversation_text_do_not_hold_the_wait() {
+    let Some(ran) = run(Scenario::ExitPhraseInConversation) else {
+        return;
+    };
+    let r = ran.only();
+    assert_eq!(
+        r.record,
+        [display(PANE), capture(PANE)],
+        "one proof and one screen read, and no key"
+    );
+    assert_eq!(r.attempts, 0);
+    let line = r.line("moved-on");
+    assert!(line.contains("detail=limit-screen-gone"), "{line}");
+    assert!(
+        !r.log.iter().any(|l| l.contains("account-change-menu")),
+        "{:?}",
+        r.log
+    );
+    assert_nothing_recorded(&ran);
+}
+
+// ── The review of PR #3772: the limit line drawn as a reply bullet ─────────
+
+/// Claude Code writes the limit message as an assistant message, so it can
+/// be drawn with the reply bullet. That line is the limit, not a turn after
+/// it: the screen check holds it and the swap's resume sends the four keys.
+#[test]
+fn a_limit_line_drawn_as_a_reply_bullet_gets_the_four_keys() {
+    let Some(ran) = run(Scenario::LimitLineAsReply) else {
+        return;
+    };
+    let r = ran.only();
+    assert_eq!(r.record, proved_and_typed(PANE));
+    assert_resumed_with_keys(r, PANE);
+    assert!(
+        !r.log.iter().any(|l| l.contains("turn-in-view")),
+        "{:?}",
+        r.log
+    );
+    assert_eq!((ran.events, ran.session_lines), (1, 1), "{}", ran.log);
+}
+
+/// A prompt marker while the stop line, drawn as a reply bullet, is the
+/// last thing above the input box: both checks read it as the stop line,
+/// the wait goes on, and the swap's resume sends the four keys.
+#[test]
+fn a_stop_line_drawn_as_a_reply_bullet_is_resumed_at_the_swap() {
+    let Some(ran) = run(Scenario::StopLineAsReply) else {
+        return;
+    };
+    let r = ran.only();
+    let mut want = vec![display(PANE), capture(PANE), display(PANE), capture(PANE)];
+    want.extend(proved_and_typed(PANE));
+    assert_eq!(r.record, want);
+    assert_resumed_with_keys(r, PANE);
+    assert!(
+        !r.log.iter().any(|l| l.contains("outcome=moved-on")),
+        "{:?}",
+        r.log
+    );
+    assert_eq!((ran.events, ran.session_lines), (1, 1), "{}", ran.log);
 }

@@ -13,11 +13,12 @@ use crate::commands::profile::store::ProfileStore;
 /// `profile switch --none`: under the rotate lock that `switch_live` holds
 /// while it writes the pin and the default pointer, checks for and removes
 /// both, so a concurrent switch either finishes first (and is undone) or
-/// starts after (and stands), and neither is left behind. Issue #3691: a
-/// busy lock is waited for with no timer, never refused. An error before
-/// the pin is removed leaves both files and the ledger and says the hold is
-/// still in place; an error removing `.default` after the pin is gone says
-/// so. Either way the command exits non-zero.
+/// starts after (and stands), and neither is left behind. Issue
+/// #3691: a busy lock is waited for with a blocking lock and no timer, never
+/// refused. An error before the pin is removed leaves both files and the
+/// ledger and says the rotation hold is still in place; an error removing
+/// `.default` after the pin is gone says so. Either way the command exits
+/// non-zero.
 pub fn release(store: &ProfileStore) -> Result<Released, ProfileError> {
     let rs = RotateState::new(store.root());
     let held = |e: ProfileError| ProfileError::RotateReleaseFailed(e.to_string());
