@@ -1501,8 +1501,9 @@ others once each: 40 reads, where the cycle read as few as 4 when it
 stopped at the first candidate with room. A login whose kept reading shows
 it spent until a stated reset is still not read. Nor is a plan login whose
 kept reading, taken in its session window that is still open, already
-shows it without the session room the swap needs: at or above the live
-login's session, or above `--session-at` minus `--margin`. A session figure
+shows it without the session room the swap needs: above `--session-at`
+minus `--margin`, or, for a swap the live session makes due, at or above
+the live login's session. A session figure
 only rises until its window resets, so a read now could not give it room.
 A no-room stay is a due swap with no target found; its first cycle reads
 the plan logins. Each later cycle of the stay reads the live login and the
@@ -6675,18 +6676,14 @@ past `--week-at`, so the rotator leaves it, and is still a valid target,
 because it is not above 95%. `start` passes the resolved value on to the
 background process like every other setting. Auto-switch does not read it.
 
-`--week-at` makes a swap due, but under the
-[session room](#session-room) rule (issue #1906) the swap goes only to a
-plan login whose session is below the live login's. A live plan login whose
-session is low therefore moves on its week only to a login whose session is
-lower still, such as one just past its session reset. With none, the
-rotator stays on it as its week rises, and it leaves only when its session
-reaches `--session-at` (a `threshold` swap with room for any login below
-that session), or when its week reaches 100% and the overflow rules move
-it. Running sessions can meet the weekly limit before that move. This
-follows the rule as the maintainer wrote it on 10 December ("whatever its
-week figure"); whether a week-only swap should be exempt has been put to
-the maintainer on #1906 and is not yet decided.
+`--week-at` makes a swap due. A swap the week alone makes due goes to any
+plan login with [session room](#session-room) under `--session-at` by
+`--margin` that meets the week rules (`--week-at`, `--target-week-max`),
+whatever its session compared with the live login's (issue #1906, the
+maintainer's ruling of 11 December). With `--session-at 95 --margin 3`, a
+live plan login at 2% of its session and 99% of its week moves to a login
+at 5% of its session and 10% of its week, and one at 40% and 99% moves to a
+login at 85% and 10%; neither moves to a login at 93% of its session.
 
 ### Rotate cycle
 
@@ -7050,7 +7047,7 @@ the [no-target line](#rotate-no-target) is written only when none does.
 | In the `exclude` list, and a candidate is eligible | Swap to the first-ranked eligible candidate, `reason=threshold` or `plan-room`. The live login counts as having no room, so every eligible candidate qualifies, and no damping, hold or home-key stay applies. See [Rotate excluded live profile](#rotate-excluded-live-profile). |
 | In the `exclude` list, no candidate is eligible, and no [overflow](#overflow-decision) move is possible | ALERT `excluded-live`. No swap. |
 | Has no room now: a window at 100%, a spend limit, or an active recorded block | Swap to the first-ranked eligible candidate, `reason=threshold` or `plan-room`. No margin on room applies, but off a live plan login a candidate needs [session room](#session-room): its session below `--session-at` by `--margin` (issue #1906). The rotator cannot swap straight back, because a login with no room is never a candidate. No eligible candidate: ALERT `no-capacity`, see [Rotate no target](#rotate-no-target). |
-| Probe failed | The failed-probe rule below: the live login counts as room `0` and a candidate qualifies when its room is at least `--margin`. The swap is subject to [failed-probe damping](#rotate-failed-live-probes). |
+| Probe failed | The failed-probe rule below: the live login counts as room `0` and a candidate qualifies when its room is at least `--margin`, and off a live plan login it needs [session room](#session-room) too: its session at or below `--session-at` minus `--margin` (issue #1906). The swap is subject to [failed-probe damping](#rotate-failed-live-probes). |
 | Has room, and `session_used >= session-at` or `week_used >= week-at` on a measured reading | Swap to the first-ranked qualifying candidate: one whose room is at least `max(--margin, 1)` more than the live login's. `reason=threshold` when the target is below both thresholds, otherwise `plan-room`. Eligible candidates but none qualifies, or the only qualifying ones are [held](#rotate-hold) or not [confirmed](#rotate-confirmation): stay, with a [stay note](#rotate-no-target). No eligible candidate: ALERT `no-capacity`. |
 | No threshold reached on the live reading, but its [projected session use](#rotate-live-reading-freshness) one interval ahead is at or above `session-at` | The same qualifying rule, with the live login's room taken on the projected figures and the target never in another organisation. Swap, `reason=projected`. No qualifying candidate: stay with a stay note, or the ALERT when no candidate is eligible. |
 | No threshold reached, `now - swapped_at >= hold` (or no earlier swap), and the best candidate's room is more than the live login's and at least `upgrade-margin` more | Swap to it, `reason=upgrade`. Never in another organisation. |
@@ -7147,35 +7144,38 @@ any login that has some.
 
 ##### Session room
 
-A `threshold` or `projected` swap off a live plan login that can still run
-takes only a plan login with session room (issue #1906). The live login can
-still run when its probe read it, it is not an overflow profile, it has no
-active recorded block, and its session and all-models week are below 100%.
-A plan login has session room when all of these hold:
+Two rules hold the plan target of a move off a live plan login (issue
+#1906, the maintainer's ruling of 11 December).
 
-1. its session is below `--session-at`;
-2. its session is at or below `--session-at` minus `--margin`;
-3. its session is below the live login's, whatever either login's week.
+**Rule 1, absolute room.** Every move onto a plan login, for any reason
+(`threshold`, `projected`, `plan-room`, `failed-probe`, `upgrade` and the
+[model-week move](#overflow-decision)), takes a target only when its
+session is below `--session-at` and at or below `--session-at` minus
+`--margin`. With `--session-at 95 --margin 3`, a target qualifies at 92% or
+lower; one at 93% or more is never taken. A live plan login at 100% of its
+session never moves to a login at 98% or 99%. A failed live probe says
+nothing about the live login, and nothing in favour of a target at 98%
+either, so a `failed-probe` move is held to this rule as well, before its
+[damping](#rotate-failed-live-probes).
 
-With `--session-at 95 --margin 3`, a target qualifies at 92% or lower. A
-live login at 93% never moves to a login at 95%, and a login at 97% never
-moves back to one at 94%. The third part holds for a `threshold` swap due
-on the week alone as well: a live login at 40% of its session and 99% of
-its week does not move to a login at 85% of its session and 10% of its
-week, and a live login whose session is near 0 has no target, so the
-rotator stays on it until a window fills and the overflow rules apply. The
-rule applies after the
-qualifying test above, so the room a relief needs, the ranking and the
-[hold](#rotate-hold) are unchanged. A move off a used-up or blocked live
-plan login, a `plan-room` move included, also needs a target with session
-room by the first two parts: below `--session-at` and at or below
-`--session-at` minus `--margin`. The third part does not apply to it, as the
-live login's session is not a bound there. A live plan login at 100% of its
-session therefore never moves to a login at 99%. With no such target, the
-cycle stays on the live login, or the overflow rules move it to a credit
-login. The rule does not apply to a `failed-probe` move, an upgrade, or the
-overflow moves. A plan login it holds back still counts as plan room, so the
-credit logins and the API key are held exactly as before.
+**Rule 2, less session than the live login.** A `threshold` or `projected`
+swap that the live login's session makes due (its session, or a projection
+of it, at or above `--session-at`) also takes a target only when its
+session is below the live login's, whatever either login's week. It applies
+while the live login can still run: its probe read it, it is not an
+overflow profile, it has no active recorded block, and its session and
+all-models week are below 100%. A live login at 93% never moves to a login
+at 95%, and a login at 97% never moves back to one at 94%. A swap the week
+alone makes due is exempt, and moves to any target that meets rule 1 and
+the week rules (`--week-at`, `--target-week-max`).
+
+The rules apply after the qualifying test above, so the room a relief
+needs, the ranking and the [hold](#rotate-hold) are unchanged. With no
+target that meets them, the cycle stays on the live login, or the overflow
+rules move it to a credit login. The rules do not hold the overflow moves
+or a move off an overflow profile. A plan login they hold back still counts
+as plan room, so the credit logins and the API key are held exactly as
+before.
 
 When the rule leaves no target, the rotator stays on the live login and
 writes one line for the stay:

@@ -306,7 +306,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         }
         // Issue #3689: session and all-models room comes before overflow.
         let paid = order.iter().any(|o| Some(*o) != i.live_name && !blocked(o));
-        if let Some((d, way)) = near::model_way(s, &targets, &d).filter(|_| paid) {
+        if paid && let Some((d, way)) = near::model_way(s, (&live, not_run), &targets, &d) {
             let model_way = Some(way);
             return Verdict {
                 model_way,

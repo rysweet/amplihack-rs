@@ -612,11 +612,20 @@ fn d3_a_failed_first_probe_with_no_series_keeps_failed_probe_damping() {
 // --- Crusty round 7: a substitution never blocks the failed-probe swap -----
 //
 // A failed probe means headroom 0 to the failed-probe rules, so any
-// candidate with --margin of headroom is their target. The substituted 70%
+// candidate with --margin of headroom was their target. The substituted 70%
 // leaves `work` 30 points, so `spare` at 68% (32 points) does not beat it,
-// and the outlook ALERTs. That ALERT must not replace the failed-probe swap:
-// the substitution only removes damping, and only for a target that beats
-// the substituted figure.
+// and the outlook ALERTs. That ALERT was not to replace the failed-probe
+// swap: the substitution only removes damping, and only for a target that
+// beats the substituted figure.
+//
+// Issue #1906 (the maintainer's ruling of 11 December 01:37Z, rule 1: every
+// move onto a plan login, `failed-probe` included, needs the target's
+// session at or below `--session-at` minus `--margin`) holds the
+// failed-probe move too, so `spare` at 68% is no target: 68 is above 70
+// minus 5. Under that rule every target with session room (at or below
+// 65%) has at least 35 points and beats the substituted 70% by `--margin`,
+// so the case round 7 guarded can no longer arise. The test now pins that a
+// failed probe never moves to `spare`, and that the cycle says why.
 
 /// `spare` at 68%: 32 points of headroom, 2 more than 70% leaves.
 fn spare_at_68() -> Vec<(&'static str, Probed)> {
@@ -629,7 +638,7 @@ fn spare_at_68() -> Vec<(&'static str, Probed)> {
 lane!(ld4);
 
 #[test]
-fn d4_failed_probes_after_66_with_a_68_candidate_make_the_failed_probe_swap() {
+fn d4_failed_probes_after_66_never_take_a_68_candidate_without_session_room() {
     let e = env();
     take_key_from_home(&e);
     seed(&ld4::CLOCK);
@@ -643,29 +652,22 @@ fn d4_failed_probes_after_66_with_a_68_candidate_make_the_failed_probe_swap() {
         ld4::confirm,
     );
     assert_eq!(step(&mut c, &ld4::CLOCK), CycleOutcome::Stayed);
-    // Failures 1 and 2: near the threshold, but the target does not beat
-    // 70%, so damping applies as without the substitution: a damped stay
-    // (unread, since the live probe failed), not the ALERT.
-    for nth in 1..=2 {
+    // Failures 1 to 3, and one more: no failed-probe swap to `spare`, damped
+    // or not, and the stay is for want of session room.
+    for nth in 1..=4 {
         let got = step(&mut c, &ld4::CLOCK);
         let log = log_of(&e);
-        assert_eq!(got, CycleOutcome::StayedUnread, "failure {nth}: {log}");
+        assert_ne!(got, CycleOutcome::Swapped, "failure {nth}: {log}");
+        assert_eq!(swaps(&log), 0, "failure {nth}: {log}");
         assert!(
-            log.contains(&format!("stay: live probe failed ({nth}/3)")),
-            "failure {nth}: {log}"
+            matches!(c.whys.last(), Some(Some(NoMove::NoSessionRoom { .. }))),
+            "failure {nth}: {:?}",
+            c.whys
         );
-        assert_eq!(basis(&c), Some(Basis::Substituted), "failure {nth}");
     }
-    // Failure 3: the failed-probe swap.
-    let got = step(&mut c, &ld4::CLOCK);
     let log = log_of(&e);
-    assert_eq!(got, CycleOutcome::Swapped, "{log}");
-    assert!(
-        log.contains("swap work->spare live failed target s=68% w=40% reason=failed-probe"),
-        "{log}"
-    );
+    assert!(!log.contains("reason=failed-probe"), "{log}");
     assert!(!log.contains("ALERT: no profile has capacity"), "{log}");
-    assert_eq!(swaps(&log), 1, "{log}");
 }
 
 lane!(ld5);
@@ -927,8 +929,14 @@ fn e2b_a_stale_reading_after_95_percent_is_decided_on_95_not_the_threshold() {
 
 lane!(lsg);
 
+/// Issue #1906 changed this test's expectation. A failed probe after 90% is
+/// still decided on 90%, not on the threshold, but `spare` at 75% is above
+/// `--session-at` 70 minus `--margin` 5, so no move takes it, for any
+/// reason (the maintainer's ruling of 11 December 01:37Z, rule 1). Before, the cycle
+/// swapped to it with `reason=projected`. The cycle stays, for want of
+/// session room, and makes no ALERT that says no login has capacity.
 #[test]
-fn e2c_a_failed_probe_after_90_percent_is_decided_on_90_not_the_threshold() {
+fn e2c_a_failed_probe_after_90_percent_never_takes_a_target_without_session_room() {
     let e = env();
     take_key_from_home(&e);
     seed(&lsg::CLOCK);
@@ -942,6 +950,7 @@ fn e2c_a_failed_probe_after_90_percent_is_decided_on_90_not_the_threshold() {
         lsg::confirm,
     );
     assert_ne!(step(&mut c, &lsg::CLOCK), CycleOutcome::Swapped);
+    let cycle1 = log_of(&e).len();
     // `spare` at 75%: 15 more headroom than 90%, none more than 70%.
     set(&lsg::LIVE, &[Live::Failed]);
     set(
@@ -954,9 +963,15 @@ fn e2c_a_failed_probe_after_90_percent_is_decided_on_90_not_the_threshold() {
     lsg::STEP.store(0, std::sync::atomic::Ordering::SeqCst);
     let got = step(&mut c, &lsg::CLOCK);
     let log = log_of(&e);
-    assert_eq!(got, CycleOutcome::Swapped, "not an ALERT: {log}");
-    assert!(log.contains("swap work->spare "), "{log}");
-    assert!(log.contains("reason=projected"), "{log}");
+    let cycle2 = &log[cycle1..];
+    assert_ne!(got, CycleOutcome::Swapped, "{log}");
+    assert_eq!(swaps(&log), 0, "{log}");
+    assert!(
+        matches!(c.whys.last(), Some(Some(NoMove::NoSessionRoom { .. }))),
+        "{:?}",
+        c.whys
+    );
+    assert!(!cycle2.contains("ALERT: no profile has capacity"), "{log}");
 }
 
 // --- A live re-read preserves an explicit evidence timestamp ----------------
@@ -1854,16 +1869,19 @@ fn o2_a_projection_never_crosses_and_a_login_with_no_room_does() {
 lane!(lo3);
 
 /// A failed probe after 66%: the substituted 70% leaves `work` 30 points.
-/// The failed-probe rules choose `spare` (org A, 32 points), which does
-/// not beat 70% by `--margin`. `third` (org B, 100 points) would, but
-/// another login's headroom never makes `spare`'s swap sooner: damping
-/// applies, and the failed-probe swap to `spare` comes on failure 3.
+/// `spare` (org A, 32 points) would not beat 70% by `--margin`; `third`
+/// (org B, 100 points) would, but another login's headroom never makes a
+/// failed-probe swap sooner: damping applies. Issue #1906 changed the
+/// target: `spare` at 68% is above `--session-at` 70 minus `--margin` 5, so
+/// the failed-probe move never takes it (the maintainer's ruling of 11
+/// December 01:37Z, rule 1). The failed-probe swap on failure 3 goes to `third`, the
+/// only login with session room, and crosses, as a failed-probe move may.
 #[cfg(target_os = "linux")]
 #[test]
-fn o3_a_substitution_tests_the_failed_probe_swaps_own_target() {
+fn o3_a_failed_probe_swap_skips_a_same_org_target_without_session_room() {
     in_two_orgs(|e| {
         take_key_from_home(e);
-        let wanted = stored(e, "spare");
+        let wanted = stored(e, "third");
         seed(&lo3::CLOCK);
         set(&lo3::LIVE, &[Live::Direct(66.0, 41.0), Live::Failed]);
         set(
@@ -1890,9 +1908,10 @@ fn o3_a_substitution_tests_the_failed_probe_swaps_own_target() {
         assert_eq!(got, CycleOutcome::Swapped, "{log}");
         assert_eq!(ino_at(&e.live()), wanted, "{log}");
         assert!(
-            log.contains("swap work->spare live failed target s=68% w=40% reason=failed-probe"),
+            log.contains("swap work->third live failed target s=0% w=0% reason=failed-probe"),
             "{log}"
         );
+        assert!(!log.contains("swap work->spare"), "{log}");
         assert_eq!(swaps(&log), 1, "{log}");
     });
 }

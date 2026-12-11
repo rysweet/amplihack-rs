@@ -41,7 +41,7 @@
 //! The rule reads the readings the decision already has and the settings;
 //! it reads no clock and does no I/O.
 
-use super::super::decide::{Decision, Measured, Probed, Reading, Reason, target};
+use super::super::decide::{Decision, Measured, Probed, Reading, Reason, session_room, target};
 use super::super::settings::Settings;
 use crate::commands::profile::name::ProfileName;
 
@@ -157,13 +157,19 @@ pub(super) fn model_only(
 /// [`aggregate`] reading passes [`plan_capacity`]. The one
 /// with the lowest all-models week wins, then the lower session, then the
 /// name. The swap keeps `d`'s reason, a threshold move when `d` is an
-/// ALERT. With it, the target and the label of its spent model, for the swap
-/// line. `None` when no target has session and all-models room.
+/// ALERT. Issue #1906: only a target with session room off the live login
+/// (`live`, and whether it cannot run) is taken
+/// ([`session_room::targets`]), so a login at or above `--session-at` minus
+/// `--margin` is never the way. With it, the target and the label of its
+/// spent model, for the swap line. `None` when no target has session and
+/// all-models room.
 pub(super) fn model_way(
     s: &Settings,
+    (live, not_run): (&Probed, bool),
     targets: &[Measured],
     d: &Decision,
 ) -> Option<(Decision, (ProfileName, String))> {
+    let targets = session_room::targets(s, live, not_run, targets);
     let reason = match d {
         Decision::Swap { reason, .. } => *reason,
         _ => Reason::Threshold,

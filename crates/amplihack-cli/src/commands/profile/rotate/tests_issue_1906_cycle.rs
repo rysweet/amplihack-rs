@@ -1,7 +1,7 @@
-//! Issue #1906: a threshold or projected swap off a live login that can
-//! still run takes only a plan login whose session is below `--session-at`
-//! by `--margin` and below the live login's, and with none the rotator stays
-//! and logs that once.
+//! Issue #1906: a move off a live plan login takes only a plan login whose
+//! session is at or below `--session-at` minus `--margin`, a swap the live
+//! session makes due only one below the live login's session, and with none
+//! the rotator stays and logs that once.
 //!
 //! Each cycle test runs the real `run_cycle` of a watch under a temporary
 //! HOME and profile root (`tests_issue_2910_fixture::fleet`: `work` live,
@@ -244,30 +244,40 @@ fn a_threshold_swap_never_takes_a_login_without_session_room() {
     });
 }
 
-/// A threshold swap the week alone makes due is held to the less-session
-/// rule too, whatever the target's week (#1906, 21:35Z: "never ... whatever
-/// its week figure"): live `work` at 40% session and 99% week (past
-/// `--week-at` 98, its session far below `--session-at`), `spare` at 85%
-/// session and 10% week. `spare` passes the room rule (85 is at or below
-/// 92) but has more session use than `work`, so no swap is taken.
+/// A threshold swap the week alone makes due is exempt from the less-session
+/// rule (the maintainer's ruling on #1906 of 11 December 01:37Z, rule 2):
+/// live `work` at 40% session and 99% week (past `--week-at` 98, its session
+/// far below `--session-at`), `spare` at 85% session and 10% week. `spare`
+/// meets the room rule (85 is at or below 92) and the week rules, so the
+/// move is taken although `spare` has more session use than `work`.
 #[test]
-fn a_week_only_threshold_swap_never_takes_a_target_with_more_session_use() {
+fn a_week_only_threshold_swap_takes_a_target_with_more_session_use_and_room() {
     exercise(&[], |f, ctx, start| {
         let table = [("spare", at(start, 85.0, 10.0))];
         let outcome = cycle(ctx, start, at(start, 40.0, 99.0), &table);
-        let first = SCENARIO.with(|s| s.borrow().decisions[0].clone());
-        assert_eq!(first, Decision::Alert);
-        stayed_for_session_room(f, outcome);
+        assert_eq!(outcome, CycleOutcome::Swapped);
+        assert!(f.live_is("spare"));
     });
 }
 
-/// The consequence the rule as written has for a live session near 0: live
-/// `work` at 2% session and 99% week has no target, even one with an almost
-/// empty week, unless its session is lower still. The cycle stays on `work`.
+/// The ruling's first example: live `work` at 2% session and 99% week moves
+/// to `spare` at 5% session and 10% week.
 #[test]
-fn a_week_only_threshold_swap_off_a_session_near_0_has_no_target() {
+fn a_week_only_threshold_swap_off_a_session_near_0_moves_to_a_login_with_room() {
     exercise(&[], |f, ctx, start| {
         let table = [("spare", at(start, 5.0, 10.0))];
+        let outcome = cycle(ctx, start, at(start, 2.0, 99.0), &table);
+        assert_eq!(outcome, CycleOutcome::Swapped);
+        assert!(f.live_is("spare"));
+    });
+}
+
+/// The ruling's second example: the same live login never moves to a login
+/// at 93% of its session, which fails the room rule (93 is above 92).
+#[test]
+fn a_week_only_threshold_swap_never_takes_a_target_without_session_room() {
+    exercise(&[], |f, ctx, start| {
+        let table = [("spare", at(start, 93.0, 10.0))];
         let outcome = cycle(ctx, start, at(start, 2.0, 99.0), &table);
         stayed_for_session_room(f, outcome);
     });
@@ -313,19 +323,25 @@ fn a_projected_swap_takes_a_target_at_the_margin_or_below() {
     }
 }
 
-/// The 11 December 00:29Z case: live `work` used up (100% of its session,
-/// week 50%) and the only plan target, `spare`, at 99% of its session (week
-/// 20%). The plan-room move that took `spare` is not made: the cycle stays
-/// on `work`, as no overflow login is set up, for want of session room.
+/// The 11 December 00:29Z and 01:29Z cases: live `work` used up (100% of
+/// its session, week 50%) and the only plan target, `spare`, at 99% (00:29Z)
+/// or 98% (01:29Z) of its session (week 20%). The plan-room move that took
+/// `spare` is not made: the cycle stays on `work`, as no overflow login is
+/// set up, for want of session room.
 #[test]
-fn a_plan_room_move_off_a_used_up_login_never_takes_a_target_at_99() {
-    exercise(&[], |f, ctx, start| {
-        let table = [("spare", at(start, 99.0, 20.0))];
-        let outcome = cycle(ctx, start, at(start, 100.0, 50.0), &table);
-        let first = SCENARIO.with(|s| s.borrow().decisions[0].clone());
-        assert!(!matches!(first, Decision::Swap { .. }), "{first:?}");
-        stayed_for_session_room(f, outcome);
-    });
+fn a_plan_room_move_off_a_used_up_login_never_takes_a_target_at_99_or_98() {
+    for session in [99.0, 98.0] {
+        exercise(&[], |f, ctx, start| {
+            let table = [("spare", at(start, session, 20.0))];
+            let outcome = cycle(ctx, start, at(start, 100.0, 50.0), &table);
+            let first = SCENARIO.with(|s| s.borrow().decisions[0].clone());
+            assert!(
+                !matches!(first, Decision::Swap { .. }),
+                "spare at {session}: {first:?}"
+            );
+            stayed_for_session_room(f, outcome);
+        });
+    }
 }
 
 /// A plan-room move off a used-up login still takes a target with session

@@ -1,91 +1,118 @@
-//! Issue #1906: a swap the live login's figures make due goes only to a plan
-//! login with session room by the margin, and less session use than the
-//! live login.
+//! Issue #1906: a move onto a plan login goes only to one with session room,
+//! and a swap the live login's session makes due only to one with less
+//! session use than the live login. The two rules are the maintainer's
+//! ruling on #1906 of 11 December 01:37Z.
 //!
-//! While the live plan login can still run ([`live_session`]), a threshold
-//! or projected swap (`needs_swap` on the figures the decision uses) may take
-//! a plan target only when its session is below `--session-at`, at or below
-//! `--session-at` minus `--margin`, and below the live login's measured
-//! session, whatever either login's week ([`has_room`]). This holds for a
-//! threshold swap the week alone makes due as well: a live login whose
-//! session is near 0 then has no target, and the cycle stays on it (the
-//! maintainer's rule on #1906 of 10 December 21:35Z, "never ... whatever its
-//! week figure"). The overflow rules, which take over once a window is full,
-//! are not held by it. The relief rule
+//! Rule 1, absolute room. Every move off a live plan login onto a plan login,
+//! whatever its reason (`threshold`, `projected`, `plan-room`, `upgrade`,
+//! `failed-probe`, and the model-week way of #3689), takes a target only when
+//! its session is below `--session-at` and at or below `--session-at` minus
+//! `--margin` ([`has_room`]). With `--session-at 95 --margin 3` a target at
+//! exactly 92% is taken and one at 93% or more is never taken. A failed live
+//! probe says nothing of the live login's session, and nothing in favour of a
+//! target at 98% either, so it is held to this rule too; `damp` then applies
+//! as before.
+//!
+//! Rule 2, less session than the live login. While the live plan login can
+//! still run, a `threshold` or `projected` swap that the live login's session
+//! makes due (the decision's session figure, an outlook's projection
+//! included, at or above `--session-at`) also needs the target's session
+//! below the live login's measured session, whatever either login's week
+//! ([`live_session`]). A swap the week alone makes due is exempt: it moves to
+//! any target that meets rule 1 and the existing week rules (`--week-at`,
+//! `--target-week-max`). So a live login at 2% of its session and 99% of its
+//! week moves to a login at 5% and 10%, and one at 40% and 99% to a login at
+//! 85% and 10%, but neither to a login at 93% of its session. The relief rule
 //! (`target::relief_floor`) compares a target only with the live login's
-//! room, so without this guard a live login at 91% projected past the line
-//! could move to a login at 93%, and a login at 97% back to one at 94%.
+//! room, so without rule 2 a live login at 91% projected past the line could
+//! move to a login at 93%, and a login at 97% back to one at 94%.
 //!
-//! The guard sits on the plan target list `overflow::decide_restricted`
-//! gives the decision rule ([`decide`]), after the plan-room guard of #3736,
-//! so every decision and re-decision of a cycle uses it. A move off a live
-//! plan login that cannot run (an exhausted reading, a standing block) is held to the room under `--session-at` by `--margin`
-//! only, not to the live login's session. It leaves alone a failed-probe
-//! move, moves off a credit or API-key login and the overflow rules: a plan login it holds back still counts as plan room
+//! The guard ([`targets`]) sits on the plan target list
+//! `overflow::decide_restricted` gives the decision rule ([`decide`]) and
+//! the model-week way (`overflow_near::model_way`), after the plan-room
+//! guard of #3736, so every decision and re-decision of a cycle uses it. The
+//! guard leaves alone moves off a credit or API-key login and the overflow
+//! rules (#3731, #3737): a plan login it holds back still counts as plan room
 //! (`overflow_near::rooms`), so the credit and API-key tiers are held exactly
-//! as before (#3731, #3737). When it leaves no target for a swap that was
-//! due, the cycle stays ([`stay`]) and writes the stay line once per stay.
+//! as before. When it leaves no target for a swap that was due, the cycle
+//! stays ([`stay`]) and writes the stay line once per stay, or the overflow
+//! rules move it.
 //!
 //! The rule reads the readings and the settings only; no clock and no I/O.
 
 use super::super::settings::Settings;
 use super::target::{self, NoMove};
-use super::{Decision, Measured, Probed, Reading, Windows, needs_swap};
+use super::{Decision, Measured, Probed, Reading, Windows};
 
 /// The live login's measured session, the bound a target's session must
-/// stay below, when the guard applies to a decision on `live`; `None` when
-/// it does not. The bound is the same whether the session or only the week
-/// makes the swap due. `live` holds the figures the decision
-/// uses (an outlook's projected figure included) with the live login's real
-/// windows; `not_run` is a live overflow login or a standing block on the
-/// live login. The guard applies when those figures need a swap, the live
-/// login was read, and its real session window and all-models week are below
-/// 100%. An outlook's figure is clamped at 100, so it is not used for that
-/// test. A window the reading did not carry is judged on the reading's own
-/// figure.
+/// stay below under rule 2, when that rule applies to a decision on `live`;
+/// `None` when it does not. `live` holds the figures the decision uses (an
+/// outlook's projected figure included) with the live login's real windows;
+/// `not_run` is a live overflow login or a standing block on the live login.
+/// Rule 2 applies when the live login was read, its real session window and
+/// all-models week are below 100%, and the session figure the decision uses
+/// is at or above `--session-at`, so the session makes the swap due. A swap
+/// the week alone makes due gives `None`. An outlook's figure is clamped at
+/// 100, so it is not used for the can-run test. A window the reading did not
+/// carry is judged on the reading's own figure.
 pub(in crate::commands::profile::rotate) fn live_session(
     s: &Settings,
     live: &Probed,
     not_run: bool,
 ) -> Option<f64> {
-    let Reading::Measured { session, week } = live.reading else {
+    let Reading::Measured {
+        session: figure,
+        week,
+    } = live.reading
+    else {
         return None;
     };
-    let session = live.windows.session.map_or(session, |w| w.used);
+    let session = live.windows.session.map_or(figure, |w| w.used);
     let week = live.windows.week.map_or(week, |w| w.used);
     let runs = !not_run && session < 100.0 && week < 100.0;
-    (runs && needs_swap(s, &live.reading)).then_some(session)
+    (runs && figure >= f64::from(s.session_at)).then_some(session)
 }
 
 /// Whether the plan target `c` has session room for a move off a live login
-/// at `live` session use: its session below `--session-at`, at or below
-/// `--session-at` minus `--margin`, and below `live` (the bound
-/// [`live_session`] gives), whatever its week. A login with no
-/// measured reading is kept: `target::fit` rules it out anyway.
+/// at `live` session use: its session below `--session-at` and at or below
+/// `--session-at` minus `--margin` (rule 1, so a target at exactly that
+/// figure has room), and below `live` (rule 2, the bound [`live_session`]
+/// gives, else infinity), whatever its week. The session is the measured
+/// reading's, else its session window's: a login whose reading is not
+/// measured only because a named model's week is spent is a target of the
+/// model-week way (`overflow_near::model_way`) on that window. A login with
+/// neither is kept: `target::fit` rules it out anyway.
 pub(in crate::commands::profile::rotate) fn has_room(
     s: &Settings,
     live: f64,
     c: &Measured,
 ) -> bool {
-    let Reading::Measured { session, .. } = c.reading else {
+    let session = match c.reading {
+        Reading::Measured { session, .. } => Some(session),
+        _ => c.windows.session.map(|w| w.used),
+    };
+    let Some(session) = session else {
         return true;
     };
     let at = f64::from(s.session_at);
-    session < at && session <= f64::from(s.session_at.saturating_sub(s.margin)) && session < live
+    let bound = f64::from(s.session_at.saturating_sub(s.margin));
+    session < at && session <= bound && session < live
 }
 
-/// The plan targets a decision on `live` may move to: those that
-/// [`has_room`]. When [`live_session`] gives no bound, as for a move off a
-/// login that cannot run or an upgrade, the live login's session does not
-/// bound them, but the room under `--session-at` by `--margin` still does,
-/// except after a failed live probe, which says nothing of the live login:
+/// The plan targets a move off `live` may take: those that [`has_room`].
+/// When [`live_session`] gives no bound, as for a move off a login that
+/// cannot run, an upgrade, a failed live probe or a swap the week alone makes
+/// due, the live login's session does not bound them, but rule 1 still does:
 /// a `plan-room` move off a used-up login never takes a login at 99% of its
-/// session (the maintainer's case on #1906 of 11 December 00:29Z). With no
-/// such target the decision is the ALERT, and the overflow rules apply.
-fn guard(s: &Settings, live: &Probed, not_run: bool, targets: &[Measured]) -> Vec<Measured> {
-    if live.reading == Reading::Failed {
-        return targets.to_vec(); // The failed-probe rules and `damp` decide.
-    }
+/// session (the maintainer's case on #1906 of 11 December 00:29Z), nor at
+/// 98% (01:29Z). With no such target the decision is the ALERT, and the
+/// overflow rules apply.
+pub(in crate::commands::profile::rotate) fn targets(
+    s: &Settings,
+    live: &Probed,
+    not_run: bool,
+    targets: &[Measured],
+) -> Vec<Measured> {
     let at = live_session(s, live, not_run).unwrap_or(f64::INFINITY);
     targets
         .iter()
@@ -104,7 +131,7 @@ pub(in crate::commands::profile::rotate) fn decide(
     swapped_at: Option<i64>,
     now: i64,
 ) -> Decision {
-    let targets = guard(s, live, not_run, targets);
+    let targets = self::targets(s, live, not_run, targets);
     super::decide(s, &live.reading, &targets, swapped_at, now)
 }
 
@@ -112,10 +139,10 @@ pub(in crate::commands::profile::rotate) fn decide(
 /// rule gave it, or [`NoMove::NoSessionRoom`] when the guard applied and held
 /// back every login of `movable` with the room a move needs. `live` is the
 /// figures the ALERT came from, the live login's probe with its real windows,
-/// whether it is an overflow login, and whether it is blocked. Off a plan
-/// login that cannot run, the guard holds back only the logins without room
-/// under `--session-at` by `--margin`, as in [`guard`]. The reset is the earliest
-/// one after `now` across the live login and `movable`.
+/// whether it is an overflow login, and whether it is blocked. Where
+/// [`live_session`] gives no bound, the guard holds back only the logins
+/// rule 1 rules out, as in [`targets`]. The reset is the earliest one after `now` across the live
+/// login and `movable`.
 pub(in crate::commands::profile::rotate) fn stay(
     s: &Settings,
     (figures, probe, on_overflow, blocked): (&Reading, &Probed, bool, bool),
@@ -123,7 +150,7 @@ pub(in crate::commands::profile::rotate) fn stay(
     now: i64,
     why: NoMove,
 ) -> NoMove {
-    if on_overflow || *figures == Reading::Failed {
+    if on_overflow {
         return why;
     }
     let live = Probed {

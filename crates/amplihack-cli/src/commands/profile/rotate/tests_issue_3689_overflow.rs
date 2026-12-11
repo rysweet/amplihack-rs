@@ -207,6 +207,43 @@ fn a_due_move_with_no_plan_session_room_enters_overflow_with_a_model_named() {
     });
 }
 
+/// Issue #1906 (the maintainer's ruling of 11 December 01:37Z, rule 1): the
+/// model-week way takes only a target with session room. With `--session-at
+/// 95 --margin 3` and Fable named, live `work` at 99% of its session, and
+/// the only plan target `spare` at 98% (or 94%) of its session with room on
+/// its all-models week but a spent Fable week: `spare` is above 95 minus 3,
+/// so the model-week way never takes it, and the due move goes to the
+/// credit login under the overflow rules instead.
+#[test]
+fn the_model_week_way_never_takes_a_target_without_session_room() {
+    for session in [98.0, 94.0] {
+        exercise(&["credit"], |f, ctx, start| {
+            name_fable(ctx);
+            ctx.settings.margin = 3;
+            f.mark_overflow("credit");
+            let live = reading(start, 99.0, 68.0, &[]);
+            let credit = reading(start, 0.0, 0.0, &[]);
+            SCENARIO.with(|s| s.borrow_mut().confirmation = Some(credit.clone()));
+            let table = [
+                (
+                    "spare",
+                    reading(start, session, 30.0, &[(100.0, start + 120)]),
+                ),
+                ("credit", credit),
+            ];
+            assert_eq!(cycle(ctx, start, live, &table), CycleOutcome::Swapped);
+            assert!(f.live_is("credit"), "spare at {session}: {}", f.log());
+            assert!(overflow_in());
+            let to_spare = SCENARIO.with(|s| {
+                s.borrow().decisions.iter().any(
+                    |(_, d, _)| matches!(d, Decision::Swap { to, .. } if to.as_str() == "spare"),
+                )
+            });
+            assert!(!to_spare, "spare at {session}: {}", f.log());
+        });
+    }
+}
+
 #[test]
 fn unset_an_overflow_host_stays_while_its_plan_login_has_a_spent_model_week() {
     exercise(&[], |f, ctx, start| {

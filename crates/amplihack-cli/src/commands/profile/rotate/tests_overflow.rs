@@ -1372,6 +1372,35 @@ fn a_plan_login_under_the_session_threshold_without_capacity_comes_before_overfl
     }
 }
 
+/// Issue #1906 (the maintainer's ruling of 11 December 01:37Z, rule 1): a
+/// failed live probe moves only to a plan login with session room, at or
+/// below `--session-at` minus `--margin`. With `--session-at 95 --margin 3`, a target at 98%, 97%,
+/// 96% or 93% is never taken, though its room is at least `--margin`; one at
+/// exactly 92%, or 91%, is (the caller labels it `failed-probe` and damps
+/// it).
+#[test]
+fn a_failed_probe_moves_only_to_a_target_with_session_room() {
+    let far = Some(NOW + 5 * HOUR);
+    for (session, want) in [
+        (98.0, false),
+        (97.0, false),
+        (96.0, false),
+        (93.0, false),
+        (92.0, true),
+        (91.0, true),
+    ] {
+        let mut case = Case::new("work", failed()).cand("spare", measured(session, 10.0, far, far));
+        case.s.session_at = 95;
+        case.s.margin = 3;
+        let v = case.run();
+        let moved = matches!(&v.decision, Decision::Swap { to, .. } if to == &n("spare"));
+        assert_eq!(moved, want, "spare at {session}: {v:?}");
+        if !want {
+            assert!(!matches!(v.decision, Decision::Swap { .. }), "{v:?}");
+        }
+    }
+}
+
 /// Issue #1906: spare reads 80% of its session, not 84%, so it has session
 /// room (80 is at or below 85 minus the margin 5).
 #[test]
