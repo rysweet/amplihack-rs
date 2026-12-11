@@ -268,10 +268,10 @@ impl Seen {
     }
 
     /// Issue #3728, point 11: the readings the swap record is written from:
-    /// `others`, with the reading the decision used for a target taken
-    /// without a fresh reading ([`reading_used`], its last good reading), so
-    /// a move on such a reading still writes its record. The probes are the
-    /// cycle's (`Measurement::probed`); without them `others` stand.
+    /// `others`, with the reading the swap line shows for a target taken
+    /// without a fresh reading (issue #3702, `target_msg::line_reading`), so
+    /// the record and the line agree. The probes are the cycle's
+    /// (`Measurement::probed`); without them `others` stand.
     pub fn used(
         &self,
         others: &[(ProfileName, Reading)],
@@ -280,7 +280,7 @@ impl Seen {
         let unconfirmed = self.unconfirmed.as_ref().map(|(n, _)| n);
         let probe = |n: &ProfileName| probes?.iter().find(|(p, _)| p == n).map(|(_, p)| p);
         let used = |n: &ProfileName, r: Reading| match probe(n) {
-            Some(p) if unconfirmed == Some(n) => reading_used(&self.extra, n, p),
+            Some(p) if unconfirmed == Some(n) => super::target_msg::line_reading(self, n, p),
             _ => r,
         };
         others

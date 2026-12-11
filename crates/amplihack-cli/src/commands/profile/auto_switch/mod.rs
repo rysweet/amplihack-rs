@@ -671,6 +671,7 @@ impl StoredUsage {
             // window dropped as implausible is unknown, not absent.
             no_session_window: r.no_session_window() && week.is_some(),
             observed_at: r.observed_at,
+            direct: r.source == usage::ReadingSource::Direct,
         })
     }
 
@@ -707,6 +708,9 @@ pub struct FreshReading {
     pub no_session_window: bool,
     /// When the status line stored the reading, epoch seconds.
     pub observed_at: i64,
+    /// Issue #3486: read from the usage endpoint itself and stored as
+    /// `direct`, not taken from Claude's status line.
+    pub direct: bool,
 }
 
 /// Issue #1818: the profiles among `names` whose stored reading has a week

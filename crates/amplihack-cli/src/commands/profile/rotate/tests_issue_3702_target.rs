@@ -1,0 +1,182 @@
+//! Issue #3702, fault 3: a target below `--session-at` is chosen over one at
+//! or above it.
+//!
+//! On 7 December the first swap went to a login at 98%, and a second swap
+//! was needed 69 seconds later. Under #3752's rule 1 a plan target at 93% or
+//! more is never taken with `--session-at 95 --margin 3`, a failed-probe
+//! move included, so a login below the line is chosen whenever one is
+//! known. The credit and overflow ways are covered by #3728's
+//! `an_overflow_move_takes_a_credit_login_below_the_session_line_over_one_at_it`.
+//!
+//! Each test runs the real `run_cycle` of a watch under a temporary private
+//! HOME and profile root (`tests_issue_2910_fixture::fleet`: `work` live,
+//! `spare` and `late` stored), with stand-in readings, a live probe that
+//! answers 429, and a synthetic clock. The tests assert on the cycle
+//! outcome and which login is live, never on wording, and use no timer,
+//! retry or poll. Wired from `tests.rs`.
+
+use super::super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
+use super::super::decide::Probed;
+use super::super::decide::target_seen::tests_issue_2910_fixture::{
+    Fleet, clock, fleet, reporter, set_clock,
+};
+use super::super::measure::ProbeLabel;
+use super::super::observe::{Measurement, Snap, decide_measured};
+use super::super::settings::Settings;
+use super::super::tests_revalidate_cause::{ctx_with, probes_for};
+use crate::commands::profile::ProfileError;
+use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::usage_cmd::{CallAnswer, ENV_CREDENTIAL_VARS};
+use crate::commands::profile::usage_parse::{UsageReport, UsageState, UsageWindow};
+use crate::test_support::{EnvGuard, env_lock};
+use std::cell::RefCell;
+use std::time::Duration;
+
+const INTERVAL: i64 = 30;
+
+/// The live reading, the stored logins' readings, and whether the live
+/// probe answers 429.
+type Scene = (Probed, Vec<(&'static str, Probed)>, bool);
+
+thread_local! {
+    static SCENE: RefCell<Option<Scene>> = RefCell::default();
+}
+
+fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    let (live, table, http429) = SCENE.with(|s| s.borrow().clone().unwrap());
+    let mut m = decide_measured(ctx, snap, live, probes_for(snap, &table), clock())?;
+    if http429 {
+        m.seen.extra.live_label = Some(ProbeLabel::Http429);
+    }
+    Ok(m)
+}
+
+fn confirm(_: &Ctx, target: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel>) {
+    SCENE.with(|s| {
+        let scene = s.borrow();
+        let (_, table, _) = scene.as_ref().unwrap();
+        let p = table
+            .iter()
+            .find(|(n, _)| *n == target.as_str())
+            .map(|(_, p)| p.clone())
+            .expect("a confirming reading");
+        (p, None)
+    })
+}
+
+fn call(_: &Ctx, _: &ProfileName, _: bool, _: Duration) -> CallAnswer {
+    CallAnswer::Accepted
+}
+
+/// The flags of 7 and 11 December.
+fn settings() -> Settings {
+    Settings {
+        session_at: 95,
+        week_at: 98,
+        margin: 3,
+        upgrade_margin: 30,
+        hold: 3600,
+        target_week_max: 95,
+        interval: INTERVAL as u64,
+        ..reporter()
+    }
+}
+
+fn exercise(scenario: impl FnOnce(&Fleet, &mut Ctx, i64)) {
+    let mut f = fleet(&["late"], &[]);
+    f.inodes.insert("spare".into(), f.e.t);
+    let _lock = env_lock().lock().unwrap_or_else(|err| err.into_inner());
+    let mut g = EnvGuard::set([
+        ("HOME", f.e.home.to_str().unwrap()),
+        ("AMPLIHACK_CLAUDE_PROFILE_ROOT", f.e.root.to_str().unwrap()),
+    ]);
+    for var in ENV_CREDENTIAL_VARS {
+        g.clear(var);
+    }
+    for var in ["CLAUDE_CONFIG_DIR", "AMPLIHACK_HOME", "CODEX_HOME"] {
+        g.clear(var);
+    }
+    let mut ctx = ctx_with(&f.e, measure);
+    ctx.settings = settings();
+    ctx.now = clock;
+    ctx.reread = Some(confirm);
+    ctx.call_check = Some(call);
+    SCENE.with(|s| *s.borrow_mut() = None);
+    scenario(&f, &mut ctx, clock());
+}
+
+fn window(label: &str, used_percentage: f64, reset: i64) -> UsageWindow {
+    UsageWindow {
+        label: label.into(),
+        used_percentage,
+        resets_at: Some(reset),
+        resets_text: None,
+        observed_at: None,
+    }
+}
+
+/// A direct reading whose session resets an hour after `start` and whose
+/// week a day after it.
+fn at(start: i64, session: f64, week: f64) -> Probed {
+    let mut report = UsageReport::empty(UsageState::Ok);
+    report.session = Some(window("session", session, start + 3_600));
+    report.week_all = Some(window("all models", week, start + 86_400));
+    Probed::from_report(&report)
+}
+
+fn cycle(
+    ctx: &mut Ctx,
+    t: i64,
+    live: Probed,
+    table: &[(&'static str, Probed)],
+    http429: bool,
+) -> CycleOutcome {
+    set_clock(t);
+    SCENE.with(|s| *s.borrow_mut() = Some((live, table.to_vec(), http429)));
+    run_cycle(ctx, Mode::Watch).unwrap()
+}
+
+/// `spare` at or above the line with a nearly empty week, `late` below it
+/// by the margin with a busier week. `late` at 70% is 24 points
+/// below a live login at 94%, under `--upgrade-margin` 30, so no upgrade
+/// moves a live login that reads.
+fn table(start: i64, spare: f64) -> [(&'static str, Probed); 2] {
+    [
+        ("spare", at(start, spare, 5.0)),
+        ("late", at(start, 70.0, 60.0)),
+    ]
+}
+
+/// A threshold swap off a live login at 97% takes `late` at 70%, not
+/// `spare` at 98% (the 7 December target) or at 94% (11 December).
+#[test]
+fn a_threshold_swap_takes_the_login_below_the_line() {
+    for spare in [98.0, 94.0] {
+        exercise(|f, ctx, start| {
+            let got = cycle(
+                ctx,
+                start,
+                at(start, 97.0, 12.0),
+                &table(start, spare),
+                false,
+            );
+            assert_eq!(got, CycleOutcome::Swapped, "spare at {spare}: {}", f.log());
+            assert!(f.live_is("late"), "spare at {spare}: {}", f.log());
+        });
+    }
+}
+
+/// A live login last read at 94% that then answers 429 swaps at once, and
+/// takes `late` below the line, not `spare` at 94%.
+#[test]
+fn a_swap_off_an_unknown_live_login_takes_the_login_below_the_line() {
+    exercise(|f, ctx, start| {
+        let rows = table(start, 94.0);
+        let first = cycle(ctx, start, at(start, 94.0, 51.0), &rows, false);
+        assert_eq!(first, CycleOutcome::Stayed, "{}", f.log());
+        let t = start + INTERVAL;
+        let got = cycle(ctx, t, Probed::failed(), &rows, true);
+        assert_eq!(got, CycleOutcome::Swapped, "{}", f.log());
+        assert!(f.live_is("late"), "{}", f.log());
+    });
+}

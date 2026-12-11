@@ -13,11 +13,9 @@
 //!   `--interval` (R1, R1b), or when it is below the last re-read after a
 //!   re-read that disagreed with it (the cached source is behind); the
 //!   re-read reads `~/.claude` with no token refresh (`Ctx::reread_live`).
-//!   A direct reading is never frozen, and it restarts the frozen count:
-//!   it was read from the usage source in this cycle, so identical direct
-//!   figures are an idle login, not a frozen cache. A failed re-read leaves
-//!   the frozen count as it was, so a frozen cached reading is read again on
-//!   every identical cycle until a re-read succeeds;
+//!   A direct reading is never frozen and restarts the frozen count:
+//!   identical direct figures are an idle login. A failed re-read leaves the
+//!   count as it was, so a frozen reading is read again each cycle;
 //! - also reads it again when a cached (passive) figure contradicts the
 //!   last accepted point: lower in the same session window, or from an
 //!   earlier one (`series::contradicts`). Use never falls within one window, so
@@ -31,11 +29,12 @@
 //!   the last known session use when the last known point was near the
 //!   threshold (R2b: within `--margin`, or reaching it one interval ahead at
 //!   the series rate; [`near`]), so the figure never falls. For a failed
-//!   probe the same substitution changes only the timing: the failed-probe
-//!   rules choose the target, and the substitution removes their damping
-//!   when that target beats the substituted figure (`outlook::on_failed`).
+//!   probe the same substitution makes a swap due at once (issue #3702): a
+//!   target that beats the substituted figure is taken without damping,
+//!   and otherwise the failed-probe rules apply (`outlook::on_failed`).
 //!   The last known point counts only while its session window can still
-//!   be open ([`Series::last_known`]).
+//!   be open ([`Series::last_known`]); after a restart, from the usage
+//!   history under the same bound (`stored::restored`).
 //!
 //! Issue #2889: a cycle decides on the freshest reading it holds for the
 //! live login, ranked by how the reading was obtained and not by the
@@ -114,7 +113,10 @@ pub const FROZEN_CYCLES: u32 = 2;
 mod failed_reread;
 #[path = "live_outlook.rs"]
 mod outlook;
+#[path = "live_stored.rs"]
+mod stored;
 pub use outlook::{Basis, Outlook, near, projected, with_outlook};
+pub(in crate::commands::profile::rotate) use stored::restored;
 // Used inside `with_outlook`; the tests check it on its own.
 #[cfg(test)]
 pub use outlook::map_reason;
@@ -271,23 +273,21 @@ pub(in crate::commands::profile::rotate) fn step(
                 .map(|p| (p, week, Basis::Projected))
         }
         Reading::Exhausted { .. } => None,
-        // A failed probe, or a reading still stale after the step: never
-        // decided on less than the last known session use while its window
-        // can still be open. For a failed probe the outlook only times the
-        // failed-probe rules' own swap (`outlook::on_failed`).
+        // A failed or still-stale reading: never decided on less than the
+        // last known session use while its window can be open; after a
+        // restart, the history's (`stored::restored`, issue #3702).
         other => {
             let stale = match other {
                 Reading::Measured { session, .. } => session,
                 _ => at,
             };
-            // Issue #2889: with a substitution the week is the held
-            // reading's own, not the last measured one.
+            // Issue #2889: a substitution takes the held reading's week.
             let week = held.map_or_else(|| ctx.live_series.week(), |h| Some(h.week));
             let rate = ctx.live_series.rate(span);
-            ctx.live_series
-                .last_known(&name, t)
-                .filter(|last| near(last.session, rate, s))
+            let last = (ctx.live_series.last_known(&name, t))
                 .zip(week.filter(|w| w.is_finite()))
+                .or_else(|| stored::restored(ctx, &name, t));
+            last.filter(|(last, _)| near(last.session, rate, s))
                 .map(|(last, w)| (at.max(last.session).max(stale), w, Basis::Substituted))
         }
     };
@@ -352,14 +352,12 @@ enum Reread {
 
 /// One direct re-read of the live login `name` in `~/.claude`, by
 /// `ctx.reread_live` (never the profile directory's copy, and never a token
-/// refresh), after the [`fresh_msg::STALE_LIVE`] line, timed at `t`.
-/// [`Reread::Skipped`] when no read may be made, or, after a
-/// [`fresh_msg::failed`] line, [`Reread::Failed`] when the read failed or is
-/// too old.
-///
-/// Issue #3458: the read is dated when it completes, which is after `t`. The
-/// future bound is therefore the clock taken after the read, never `t`; the
-/// bound on a reading that is too old stays on `t`.
+/// refresh), after the [`fresh_msg::STALE_LIVE`] line, timed at `t`; or,
+/// issue #3702, its stored direct reading when newer than the measured one
+/// (`stored::newer_direct`). [`Reread::Skipped`] when no read may be made,
+/// or, after a [`fresh_msg::failed`] line, [`Reread::Failed`] when the read
+/// failed or is too old. Issue #3458: the read is dated when it completes,
+/// after `t`, so the future bound is the clock after the read.
 fn reread_live(
     ctx: &Ctx,
     name: &ProfileName,
@@ -374,7 +372,10 @@ fn reread_live(
         return Reread::Skipped;
     }
     m.fresh_lines.push(fresh_msg::STALE_LIVE.to_string());
-    let (mut p, label) = reread(ctx, name, measure::timeout_quiet());
+    let (mut p, label) = match stored::newer_direct(ctx, name, m, t, interval) {
+        Some(p) => (p, None),
+        None => reread(ctx, name, measure::timeout_quiet()),
+    };
     m.seen.extra.live_label = label;
     let failed = p.reading == Reading::Failed || p.unknown || p.still_running || p.carried;
     let after = (ctx.now)().max(t);

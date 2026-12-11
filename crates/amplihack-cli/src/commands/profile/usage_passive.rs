@@ -66,6 +66,24 @@ pub(super) fn last_good(
 pub(super) fn fresh(root: &Path, dir: &ProfileName, max_age: u64, now: i64) -> Option<UsageReport> {
     let max_age = i64::try_from(max_age).ok()?;
     let reading = auto_switch::fresh_reading(root, dir.as_str(), max_age, now)?;
+    Some(report(reading))
+}
+
+/// Issue #3702: [`fresh`], but only for a reading stored as `direct`
+/// (issue #3486): one read from the usage endpoint itself.
+pub(super) fn fresh_direct(
+    root: &Path,
+    dir: &ProfileName,
+    max_age: u64,
+    now: i64,
+) -> Option<UsageReport> {
+    let max_age = i64::try_from(max_age).ok()?;
+    let reading = auto_switch::fresh_reading(root, dir.as_str(), max_age, now)?;
+    reading.direct.then(|| report(reading))
+}
+
+/// The stored reading `reading` as a report.
+fn report(reading: auto_switch::FreshReading) -> UsageReport {
     let session = reading.session.map(|w| window(w, "session"));
     let week_all = reading.week.map(|w| window(w, "all models"));
     let week_models: Vec<_> = reading
@@ -92,14 +110,14 @@ pub(super) fn fresh(root: &Path, dir: &ProfileName, max_age: u64, now: i64) -> O
     } else {
         UsageState::Ok
     };
-    Some(UsageReport {
+    UsageReport {
         state,
         session,
         week_all,
         week_models,
         session_limit: !reading.no_session_window,
         observed_at: Some(reading.observed_at),
-    })
+    }
 }
 
 fn window(w: Window, label: &str) -> UsageWindow {

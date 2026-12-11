@@ -24,6 +24,8 @@ use crate::commands::profile::kind;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::{OverflowEntry, PLATFORM_TIER, tiers_detail};
 use crate::commands::profile::store::ProfileStore;
+use crate::commands::profile::usage_cmd::home_dir;
+use crate::commands::recipe::run::limit_patterns::LimitKind;
 use std::path::Path;
 
 /// The entries `overflow=` marks under `root`, or `None` when the settings
@@ -94,4 +96,28 @@ pub(in crate::commands::profile::rotate) fn is_live(l: &RotateLedger, login: &st
 /// login. The writer asks again under the lock before it stores a block.
 pub(in crate::commands::profile::rotate) fn live_in(rs: &RotateState, login: &ProfileName) -> bool {
     matches!(rs.load_ledger(), Ok(Some(l)) if is_live(&l, login.as_str()))
+}
+
+/// Issue #3702: [`super::note_limit_block`] for a limit whose message may
+/// state a window's reset ([`limit_patterns::spend_window`]). A spend limit
+/// whose message states the session or weekly reset is, on a plan login,
+/// that window being full: the block and its ALERT name the window, and the
+/// block ends when a reading shows the window reset. A credit login keeps
+/// the spend limit (issue #3627).
+///
+/// [`limit_patterns::spend_window`]: crate::commands::recipe::run::limit_patterns::spend_window
+pub fn note_window_block(
+    root: &Path,
+    login: &ProfileName,
+    at: i64,
+    until: Option<i64>,
+    kind: LimitKind,
+    window: Option<LimitKind>,
+) {
+    let plan = || !is_credit_login(root, home_dir().as_deref(), login);
+    let kind = match window {
+        Some(w) if kind == LimitKind::Spend && plan() => w,
+        _ => kind,
+    };
+    super::note_limit_block(root, login, at, until, kind);
 }

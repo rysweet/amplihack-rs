@@ -139,6 +139,7 @@ pub use no_login::{note_no_kind, note_no_login};
 /// Issue #3537: credit logins, on which a step writes no block.
 #[path = "step_credit.rs"]
 pub(super) mod credit;
+pub use credit::note_window_block;
 
 /// Issue #3537: the blocks the auto-switch readers act on.
 #[path = "step_room.rs"]

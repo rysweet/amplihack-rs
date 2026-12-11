@@ -18,6 +18,8 @@
 //!   limit is waited out and the step's exit code is its retry's, so what
 //!   is pinned is that the record changes neither it nor the wait's lines.
 //! - `rotate status` prints `blocked logins: <name> (blocked until <time>)`.
+//! - Issue #3702: X is a plan login, so a spend message that states the
+//!   weekly reset records and names the weekly limit.
 
 #![cfg(unix)]
 
@@ -73,6 +75,7 @@ fn a_spend_limit_with_a_stated_reset_blocks_the_login_the_step_ran_under() {
     let b = &l["overflow_blocked"]["X"];
     assert!(b.is_object(), "no block for X: {l}\n{}", describe(&out));
     assert_eq!(b["reason"], "spend_limit");
+    assert_eq!(b["kind"], "week_limit", "issue #3702: the stated window");
     let (at, until) = (b["at"].as_i64().unwrap(), b["until"].as_i64().unwrap());
     assert_eq!(
         until - at,
@@ -85,7 +88,7 @@ fn a_spend_limit_with_a_stated_reset_blocks_the_login_the_step_ran_under() {
     );
     let log = rotate_log(&f);
     assert_eq!(
-        log.matches("ALERT: login X hit its spend limit; blocked until ")
+        log.matches("ALERT: login X hit its weekly limit; blocked until ")
             .count(),
         1,
         "{log}"
@@ -103,7 +106,7 @@ fn a_second_failing_step_neither_extends_the_block_nor_alerts_again() {
     assert_eq!(ledger(&f)["overflow_blocked"]["X"], first);
     assert_eq!(
         rotate_log(&f)
-            .matches("hit its spend limit; blocked until")
+            .matches("hit its weekly limit; blocked until")
             .count(),
         1
     );
@@ -199,7 +202,7 @@ fn a_stated_reset_out_of_range_is_reported_and_not_stored() {
     assert!(blocked.is_none_or(|b| b.is_empty()), "{l}");
     assert!(
         text(&out.stderr)
-            .contains("ALERT: login X spend limit not blocked (stated reset out of range)"),
+            .contains("ALERT: login X weekly limit not blocked (stated reset out of range)"),
         "{}",
         describe(&out)
     );

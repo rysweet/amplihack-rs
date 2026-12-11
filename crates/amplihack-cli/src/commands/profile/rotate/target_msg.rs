@@ -335,6 +335,14 @@ pub fn swap_line(
     line
 }
 
+/// Issue #3702, fault 4: the target reading a `swap` line shows for `to`,
+/// whose probe is `p`. The swap record of a target taken without a fresh
+/// reading is written from it ([`Seen::used`]), so a line that shows finite
+/// figures is never followed by "no finite measured reading".
+pub fn line_reading(seen: &Seen, to: &ProfileName, p: &super::Probed) -> Reading {
+    swap_target(seen, to, Shown::of(p)).reading
+}
+
 /// The target figures of a `swap` line: a target chosen on its last good
 /// reading shows that reading and its age; one accepted unread at a limit
 /// (#2820) shows its figures and how old they are; any other shows its
@@ -365,3 +373,7 @@ fn swap_target(seen: &Seen, to: &ProfileName, shown: Shown) -> Shown {
 #[cfg(test)]
 #[path = "tests_issue_2910_lines.rs"]
 mod tests_issue_2910_lines;
+
+#[cfg(test)]
+#[path = "tests_issue_3702_record.rs"]
+mod tests_issue_3702_record;
