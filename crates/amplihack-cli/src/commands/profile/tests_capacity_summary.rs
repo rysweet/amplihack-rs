@@ -86,7 +86,7 @@ fn summary(current: &Snapshot, weights: &Weights, threshold: u8, history: &[Entr
     compute(&Inputs {
         current,
         weights,
-        threshold,
+        line: threshold.into(),
         history,
         now: current.at,
     })
@@ -1050,7 +1050,7 @@ fn parts_with(current: &Snapshot, history: &[Entry], weights: &Weights) -> Optio
     rate_parts(&Inputs {
         current,
         weights,
-        threshold: 95,
+        line: 95.into(),
         history,
         now: current.at,
     })

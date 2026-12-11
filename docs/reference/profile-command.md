@@ -3477,9 +3477,23 @@ warning: ignored AMPLIHACK_PROFILE_USAGE_USABLE_SESSION_PCT "most" (use 1 to 100
 With the default, a session at 94% is usable and one at 95% is not. The
 line prints the threshold in force, for example
 `2 of 4 logins (session < 80% and weekly < 100%)` with `--usable-session-pct 80`.
-The threshold affects only this line, the `usable_now` key and the usable
-count on the `rotate status` [capacity line](#capacity-line). It does not change
-the rotator's or auto-switch's thresholds.
+The threshold affects only this line and the `usable_now` key. It does not
+change the rotator's or auto-switch's thresholds.
+
+The usable count on the `rotate status` [capacity line](#capacity-line) does
+not use this threshold. It counts a login as usable now by the rule the
+rotator uses for a swap target: its week below 100%, and its session below
+`--session-at` and at or below `--session-at` minus `--margin`, or no session
+limit. With `--session-at 95 --margin 3`, a login at 92% is usable there and
+one at 93% or 94% is not, though `profile usage` with its default counts 94%
+as usable. The line takes `--session-at` from the running rotator's
+`gate.json` and `--margin` from its `rotator.json` (see
+[Rotate state directory](#rotate-state-directory)). A rotator that recorded no margin, from
+an older amplihack, gives its `--session-at` and the margin from
+`AMPLIHACK_ROTATE_MARGIN`. With
+no running rotator, both come from `AMPLIHACK_ROTATE_SESSION_AT` and
+`AMPLIHACK_ROTATE_MARGIN`, or their defaults, `85` and `5`. An invalid
+variable prints a warning and its default is used.
 
 ##### Next session reset
 
@@ -9630,12 +9644,19 @@ For each profile in the plan pool, the time it *regains capacity* is:
 
 | Live or candidate reading | Regains capacity at |
 |---------------------------|---------------------|
-| Only the session window is at `--session-at` or exhausted | the session reset |
+| Only the session window has no [session room](#session-room) (above `--session-at` minus `--margin`, at `--session-at`, or exhausted) | the session reset |
 | Only the week window is at `--week-at` or exhausted | the week reset |
 | Both are | the later of the two resets |
 | Neither is | now |
 | Probe failed, or a needed reset time is missing | unknown |
 | The reset it gives is at or before now | unknown, and the login is [read again](#a-stored-reset-that-has-passed) |
+
+Issue #3765: the session counts by the same rule a swap target needs, so
+with `--session-at 95 --margin 3` a plan login at 94% regains capacity at its
+session reset, as one at 96% does. It holds a move onto credits when that
+reset is within `--overflow-wait`, and is read again when the stored reset
+has passed. The live login still keeps its below-`--session-at` test for
+staying off overflow.
 
 The *earliest plan reset* is the earliest of the known times; unknown ones
 are left out, so a plan login whose probe failed never shortens the wait.
@@ -9686,7 +9707,7 @@ The cycle then decides on the fresh reading, in the same cycle:
 
 | Fresh reading | Outcome |
 |---------------|---------|
-| Room below `--session-at` | The login is a target, as any login with room is. The rotator moves onto it in that cycle, and this reading confirms it as the target, so it is not read twice. |
+| [Session room](#session-room): below `--session-at` and at or below `--session-at` minus `--margin` | The login is a target, as any login with room is. The rotator moves onto it in that cycle, and this reading confirms it as the target, so it is not read twice. |
 | Room, but a model's week at or above `--week-at` | The login is rejected as a target, as a target whose confirming read shows that is, with the same `reject:` line. It is not read twice. |
 | Still at a threshold, with a reset ahead | That reset counts. The login holds the credit move only when the reset is within `--overflow-wait`; otherwise the move onto credits goes ahead. |
 | The read fails, or still shows a reset that has passed | The login stays unknown and holds the move, as a failed probe does. |
@@ -12304,8 +12325,8 @@ fails to parse is left unchanged and reported as `RotateInconsistent`.
 | `sign-in-end.json` | The [sign-in end time](#sign-in-end-time) of each profile's login, against a marker of its login file. A cache: the rotator's cycles and `profile usage --sign-in-ends` write it, `profile usage` without that flag and `status` only read it, and a damaged file is read as empty. |
 | `journal.json` | The swap in progress: `from`, `to`, `adopt`, `phase` (`checking`, `j0`, `s1`, `s2`, `s3`, `s4` or `inconsistent`), `home`, `live_ino`, `target_ino`, `home_lock_ino` and `to_lock_ino` (each present once that refresh lock is taken), `started_at`, `pid`, and optional `identity` containing sanitized full incoming/outgoing accounts authorized before exchange. |
 | `rotate.pid` | The background process's pid, as ASCII decimal. |
-| `rotator.json` | Written by `rotate watch` when it starts: `version`, `pid`, `amplihack` (the version it runs, for diagnosis) and `capabilities`, which lists `switch_hold`. `profile switch` reads it to decide the [warning about an older rotator](#warning-about-an-older-rotator): only a record that names the running pid and lists `switch_hold` keeps it quiet. Unknown fields are ignored. If it cannot be written, the log says `skip: rotator record not written, profile switch will warn (<error>)` and the rotator runs on. |
-| `gate.json` | Written by `rotate watch` when it starts: `version`, `pid`, and the [overflow](#rotate-overflow) gate it resolved from its flags (`overflow_wait`, `overflow_unknown_reset`, `session_at`, `week_at`). [Auto-switch](#auto-switch-and-overflow-profiles) uses it only while the rotator with that pid runs. If it cannot be written, the log says `overflow: gate not recorded, auto-switch will not use overflow (<error>)` and auto-switch uses no overflow profile. |
+| `rotator.json` | Written by `rotate watch` when it starts: `version`, `pid`, `amplihack` (the version it runs, for diagnosis) `capabilities`, which lists `switch_hold`, and `margin`, the rotator's `--margin` (issue #3765), which `rotate status` reads for its [usable count](#capacity-line); a record without it loads, and a margin above 100 is ignored with a warning there. `profile switch` reads it to decide the [warning about an older rotator](#warning-about-an-older-rotator): only a record that names the running pid and lists `switch_hold` keeps it quiet. Unknown fields are ignored. If it cannot be written, the log says `skip: rotator record not written, profile switch will warn (<error>)` and the rotator runs on. |
+| `gate.json` | Written by `rotate watch` when it starts: `version`, `pid`, and the [overflow](#rotate-overflow) gate it resolved from its flags (`overflow_wait`, `overflow_unknown_reset`, `session_at`, `week_at`). The rotator's `--margin` is not in this record but in `rotator.json` (issue #3765), because this record refuses unknown fields: an older auto-switch on the same host still reads it. [Auto-switch](#auto-switch-and-overflow-profiles) uses it only while the rotator with that pid runs. If it cannot be written, the log says `overflow: gate not recorded, auto-switch will not use overflow (<error>)` and auto-switch uses no overflow profile. |
 | `rotate.log` | The log. |
 | `rotate.log.1` | The previous log, after rotation. |
 | `rotate.err` | The background process's own stdout and stderr, and one line from each launch that [started](#rotate-autostart) a rotator or failed to. Not rotated. |
@@ -12993,8 +13014,9 @@ if a rotator entry, left no login unknown. A login unknown in a `profile
 usage` entry was tried and could not be read; that entry gives its own
 runway, as above.
 
-The usable threshold comes from
-`AMPLIHACK_PROFILE_USAGE_USABLE_SESSION_PCT`, or `95`. `<age>` after the
+A login counts as usable by the rotator's session line, `--session-at` and
+`--margin`, as described under [Usable now](#usable-now);
+`AMPLIHACK_PROFILE_USAGE_USABLE_SESSION_PCT` plays no part here. `<age>` after the
 entry's time is how long before the clock now that entry was written, in
 the largest whole unit: `45s`, `3m`, `2h` or `1d`, and the age in the
 older-readings clause uses the same units. An old entry is shown as it is,

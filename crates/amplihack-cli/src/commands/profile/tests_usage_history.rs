@@ -1162,7 +1162,7 @@ fn a_stale_passive_reading_adds_nothing_to_the_rate() {
         let s = compute(&Inputs {
             current: c,
             weights: &Weights::default(),
-            threshold: 95,
+            line: 95.into(),
             history: std::slice::from_ref(&start),
             now: T,
         });
@@ -1225,7 +1225,7 @@ fn a_row_whose_direct_read_failed_is_unknown_and_in_no_figure() {
     let summary = super::capacity_summary::compute(&super::capacity_summary::Inputs {
         current: &s,
         weights: &super::capacity_weight::Weights::default(),
-        threshold: 95,
+        line: 95.into(),
         history: &[],
         now: T,
     });

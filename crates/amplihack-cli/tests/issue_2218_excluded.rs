@@ -621,7 +621,10 @@ fn rotate_status_does_not_count_an_excluded_profile_from_history_written_before_
         .unwrap_or_else(|| panic!("no capacity line: {}", describe(&out)));
     // work 40 and extra 50 used: 60 + 50 points of 2 logins.
     assert!(line.contains("headroom 1.10 login-weeks of 2 "), "{line}");
-    assert!(line.contains("usable 2 of 2 logins"), "{line}");
+    // Issue #3765: status counts under the rotator's default line
+    // (--session-at 85, --margin 5), so work at 90 has no session room and
+    // only extra is usable.
+    assert!(line.contains("usable 1 of 2 logins"), "{line}");
     assert!(!line.contains("spare"), "{line}");
     assert_eq!(
         fs::read(history(&f)).unwrap(),

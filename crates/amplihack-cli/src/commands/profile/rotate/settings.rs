@@ -201,6 +201,26 @@ pub fn resolve(
     })
 }
 
+/// Issue #3765: `--session-at` and `--margin` from their variables only
+/// (`AMPLIHACK_ROTATE_SESSION_AT`, `AMPLIHACK_ROTATE_MARGIN`), for the
+/// `capacity:` line of `rotate status` when no running rotator recorded its
+/// own. An invalid variable gives its default and a warning line; it is
+/// never fatal. Each value comes with its own warning, so a caller that
+/// takes one value from elsewhere drops only that value's warning.
+pub fn session_line_from_env(
+    env: &dyn Fn(&str) -> Option<OsString>,
+) -> ((u8, Option<String>), (u8, Option<String>)) {
+    let pct = |spec: &Spec| match spec.resolve(None, env) {
+        // At most 100 (`Spec::max`), so it fits in a u8.
+        Ok(v) => (v as u8, None),
+        Err(e) => (
+            spec.default as u8,
+            Some(format!("{e}; using {}", spec.default)),
+        ),
+    };
+    (pct(&SESSION_AT), pct(&MARGIN))
+}
+
 /// The overflow [`Gate`] from its four variables only
 /// (`AMPLIHACK_ROTATE_OVERFLOW_WAIT`, `..._OVERFLOW_UNKNOWN_RESET`,
 /// `..._SESSION_AT`, `..._WEEK_AT`), for auto-switch when no rotator runs.

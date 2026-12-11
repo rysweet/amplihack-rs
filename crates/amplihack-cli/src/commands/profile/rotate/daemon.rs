@@ -295,7 +295,7 @@ pub fn watch(
         }
     }
     // Missing records make `profile switch` warn (#3677) and close overflow.
-    if let Err(e) = super::self_record::write(&rs, std::process::id()) {
+    if let Err(e) = super::self_record::write(&rs, std::process::id(), s.margin) {
         let why = format!("skip: rotator record not written, profile switch will warn ({e})");
         log_line(&rs, &why);
     }

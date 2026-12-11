@@ -2283,9 +2283,11 @@ of the logins it read.
 If your logins are on different plans, give the larger ones more weight in
 `<root>/.auto-switch.d/capacity-weights.json`, for example
 `{ "team": 2.0 }`, and the summary adds a weighted figure. To count a login
-as usable only below a lower session percentage, set
+as usable only below a lower session percentage in `profile usage`, set
 `AMPLIHACK_PROFILE_USAGE_USABLE_SESSION_PCT=80` or pass
-`--usable-session-pct 80`.
+`--usable-session-pct 80`. The `capacity:` line of `rotate status` counts a
+login as usable only with the session room the rotator needs for a swap
+target: below `--session-at` and at or below `--session-at` minus `--margin`.
 
 For scripts, `amplihack profile usage --summary-json` prints the rows and the
 summary as one JSON object. The details are in
