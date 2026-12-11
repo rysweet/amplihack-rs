@@ -11,6 +11,11 @@ use crate::commands::profile::name::ProfileName;
 use crate::commands::recipe::run::limit_patterns::{LimitKind, LimitModel};
 use std::path::Path;
 
+/// Issue #3783: whether the host login moved while the attempt ran.
+#[path = "step_moved.rs"]
+mod moved;
+pub(crate) use moved::login_moved;
+
 /// Issue #3277: the step cannot tell which login was in `~/.claude` when
 /// the attempt started.
 pub(super) const LIVE_UNKNOWN: &str = "live login unknown";
