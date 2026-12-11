@@ -691,12 +691,13 @@ impl Waiter {
     }
 
     /// Whether the wait that last ran ended at the instant
-    /// [`Waiter::offer_earliest_reset`] gave it: `end reason=reset reached`,
-    /// or `end reason=inherited deadline` when a full login kept that
-    /// deadline (issue #3757), with `bound=earliest_reset+margin`
-    /// (issue #2967). The retry then runs on the login whose block ended
-    /// there. Cleared as each wait is planned, so it only ever describes
-    /// the wait that just ran.
+    /// [`Waiter::offer_earliest_reset`] gave it: `end reason=reset reached`
+    /// with `bound=earliest_reset+margin` (issue #2967). The retry then runs
+    /// on the login whose block ended there. Cleared as each wait is
+    /// planned, so it only ever describes the wait that just ran. A full
+    /// login's wait that keeps that deadline is not marked inherited
+    /// (`plan::after_full_login`, issue #3757), so it too ends
+    /// `reset reached` there.
     pub(crate) fn reached_earliest_reset(&self) -> bool {
         self.reached_earliest_reset
     }
@@ -996,10 +997,10 @@ impl Waiter {
                 room_was_seen,
             });
             // Issue #2967: the other login's block ended, so the retry runs
-            // on it. A deadline kept from the wait a full login replaced is
-            // the same deadline (issue #3757).
-            self.reached_earliest_reset = matches!(end, End::ResetReached | End::InheritedDeadline)
-                && p.bound == Bound::EarliestReset;
+            // on it. A full login's wait that kept this deadline ends
+            // `reset reached` too (issue #3757).
+            self.reached_earliest_reset =
+                end == End::ResetReached && p.bound == Bound::EarliestReset;
             emit(&Event::End(end), account.as_deref());
             return match end {
                 End::Signal(sig) => AfterLimit::Finish(Some(128 + sig)),

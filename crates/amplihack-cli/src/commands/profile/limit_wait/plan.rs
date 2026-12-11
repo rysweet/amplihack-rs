@@ -487,7 +487,9 @@ pub(crate) struct Plan {
     /// Issue #3757: this wait kept its deadline from the wait it replaced
     /// when the login swapped to a full one ([`after_full_login`]). Reaching
     /// that deadline says nothing about the login now live, so the wait then
-    /// ends `inherited deadline` rather than `reset reached`. Set by
+    /// ends `inherited deadline` rather than `reset reached`. Never set on a
+    /// [`Bound::EarliestReset`] deadline, which is another login's recorded
+    /// block end, or on one equal to the new login's own. Set by
     /// [`after_full_login`] alone, which is why it is private.
     inherited: bool,
 }
@@ -683,15 +685,28 @@ pub(crate) fn earliest(p: Plan, other: Option<i64>, now: i64) -> Plan {
 /// Issue #3757: a plan that keeps `replaced`'s deadline is marked
 /// [`Plan::is_inherited`], and a plan built from a marked one stays marked.
 /// Its end at that deadline is then `inherited deadline`, because nothing
-/// recorded room on the login now live. A deadline from that login's own
-/// recorded reset is not marked, and nor is a plan with no deadline.
+/// recorded room on the login now live. Three deadlines are not marked:
+///
+/// - one from that login's own recorded reset, including a reset whose
+///   deadline equals `replaced`'s. That happens when the rotator swaps onto
+///   the very login whose recorded block end set `replaced`'s
+///   `earliest_reset+margin` deadline: both are mapped onto the wait's clock
+///   the same way and held the same way, so they agree, and the deadline is
+///   that login's own. It is taken as the new login's, with `bound=` and
+///   `reset=` saying so;
+/// - one with `bound=earliest_reset+margin` ([`Bound::EarliestReset`]). It is
+///   the end of a block the rotate ledger records on another login, which is
+///   a recorded signal to try now, and the retry at it moves to that login
+///   (`reached_earliest_reset`), not to the full one now live. It ends
+///   `reset reached`, and a limit on that retry is logged `reentered`;
+/// - a plan with no deadline.
 pub(crate) fn after_full_login(replaced: Plan, login_reset: Option<i64>, now: i64) -> Plan {
     if replaced.is_login_change() {
         return replaced;
     }
     let own = login_reset.filter(|r| *r > now).map(|r| held(r, now, None));
     match own {
-        Some(r) if replaced.until.is_none_or(|u| r.saturating_add(MARGIN) < u) => Plan {
+        Some(r) if replaced.until.is_none_or(|u| r.saturating_add(MARGIN) <= u) => Plan {
             until: Some(r.saturating_add(MARGIN)),
             bound: Bound::ResetMargin,
             reset: Some(r),
@@ -699,7 +714,8 @@ pub(crate) fn after_full_login(replaced: Plan, login_reset: Option<i64>, now: i6
             ..replaced
         },
         _ => Plan {
-            inherited: replaced.inherited || replaced.until.is_some(),
+            inherited: replaced.inherited
+                || (replaced.until.is_some() && replaced.bound != Bound::EarliestReset),
             ..replaced
         },
     }

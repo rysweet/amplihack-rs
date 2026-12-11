@@ -60,11 +60,56 @@ fn a_plan_with_no_deadline_on_either_side_is_not_inherited() {
 }
 
 #[test]
-fn an_inherited_earliest_reset_deadline_is_marked_and_keeps_its_bound() {
+fn a_kept_earliest_reset_deadline_is_not_inherited_and_keeps_its_bound() {
+    // The deadline is another login's recorded block end: a signal to try
+    // now, on which the retry moves to that login. It is not the replaced
+    // login's own deadline, so it is not marked.
     let old = plan_in(3600, Bound::EarliestReset);
-    let kept = after_full_login(old, None, T0);
-    assert_eq!(kept.bound, Bound::EarliestReset);
-    assert!(kept.is_inherited());
+    for login_reset in [None, Some(T0 + 7200), Some(T0 - 1)] {
+        let kept = after_full_login(old, login_reset, T0);
+        assert_eq!(
+            (kept.until, kept.bound, kept.kind, kept.reset),
+            (old.until, old.bound, old.kind, old.reset),
+            "{login_reset:?}"
+        );
+        assert!(!kept.is_inherited(), "{login_reset:?}");
+    }
+}
+
+#[test]
+fn a_kept_earliest_reset_deadline_still_ends_reset_reached() {
+    let plan = after_full_login(plan_in(900, Bound::EarliestReset), None, T0);
+    let mut f = Fake::new();
+    let end = wait(&plan, &mut f);
+    assert_eq!((end, f.elapsed()), (End::ResetReached, 900));
+    assert!(end.said_try_now());
+}
+
+#[test]
+fn an_own_reset_tied_with_the_kept_deadline_is_the_logins_own() {
+    // The swapped-in login is the one whose block end set the replaced
+    // wait's earliest-reset deadline, so its own reset plus the margin is
+    // that deadline exactly.
+    let own_reset = T0 + 600;
+    for bound in [Bound::EarliestReset, Bound::ResetMargin] {
+        let old = plan_in(600 + 120, bound);
+        let tied = after_full_login(old, Some(own_reset), T0);
+        assert_eq!(tied.until, old.until, "{bound:?}");
+        assert_eq!(tied.bound, Bound::ResetMargin, "{bound:?}");
+        assert_eq!(tied.reset, Some(own_reset), "{bound:?}");
+        assert!(!tied.is_inherited(), "{bound:?}");
+        let mut f = Fake::new();
+        assert_eq!(wait(&tied, &mut f), End::ResetReached, "{bound:?}");
+    }
+}
+
+#[test]
+fn an_inherited_plan_tied_with_an_own_reset_is_no_longer_inherited() {
+    let first = after_full_login(plan_in(720, Bound::ResetMargin), None, T0);
+    assert!(first.is_inherited());
+    let second = after_full_login(first, Some(T0 + 600), T0);
+    assert_eq!(second.until, first.until);
+    assert!(!second.is_inherited());
 }
 
 // --- how the wait ends ------------------------------------------------------

@@ -15000,7 +15000,7 @@ probe or an agent; nothing is read on an interval. See
 | `login capacity` | reset, capacity | the step runs under an inherited profile with auto-switch on, and a [reading](#readings) taken after the wait began shows that another stored profile has capacity (see [Capacity for a profile step](#capacity-for-a-profile-step)) | yes, under that profile |
 | `block lifted` | login-change, for a spend limit met on a credit login by a `$HOME/.claude` step or a step under an inherited credit profile | the block that limit wrote on the credit login, read standing during the wait, ended before its own `until`: the rotator lifted it after a call on the login was accepted, or a person ran `amplihack profile overflow clear` (see [Login-change wait](#login-change-wait)) | yes, on the login now live, or under the inherited profile |
 | `login full` | reset, capacity, on a `$HOME/.claude` step with a rotate ledger | the login changed to another login the readable rotate ledger records with no room (issue #3754); see [Waking only on room](#waking-only-on-room) | no; a wait for that login starts at once |
-| `inherited deadline` | reset, capacity, on a `$HOME/.claude` step, for the wait that follows `login full` | that wait reached the deadline it kept from the wait it replaced, and nothing recorded room on the login now live (issue #3757); see [Waking only on room](#waking-only-on-room) | yes, once; this is not a signal to try again, so a limit on that retry is not logged `reentered` |
+| `inherited deadline` | reset, capacity, on a `$HOME/.claude` step, for the wait that follows `login full` | that wait reached the deadline it kept from the wait it replaced, and nothing recorded room on the login now live (issue #3757); a kept `bound=earliest_reset+margin` deadline ends `reset reached` instead; see [Waking only on room](#waking-only-on-room) | yes, once; this is not a signal to try again, so a limit on that retry is not logged `reentered` |
 | `block ended` | login-change, as for `block lifted` | the block read standing during the wait reached its own `until` with no call on the login accepted, read at the rotator's next write to the ledger; the rotator makes no more calls for a block that has ended, so the wait does not outlive it | yes, on the login now live, or under the inherited profile |
 
 `max reached` and `capacity expired` are no longer written. They were the
@@ -15122,7 +15122,10 @@ limit. At a deadline from the reset the ledger records for a block on that
 login it ends `end reason=reset reached`; at the deadline it kept from the
 replaced wait it ends `end reason=inherited deadline` (issue #3757), which
 earns one retry but is not a signal to try again, so a limit on that retry is
-not logged `reentered`. The same holds for a login that changed before the wait: the first
+not logged `reentered`. A kept deadline equal to that login's recorded reset
+plus the margin, or one with `bound=earliest_reset+margin` (another login's
+recorded block end, where the retry moves to that login), still ends
+`end reason=reset reached`. The same holds for a login that changed before the wait: the first
 wait's `start` and `end reason=login full` are written together, then the new
 wait's `start`.
 

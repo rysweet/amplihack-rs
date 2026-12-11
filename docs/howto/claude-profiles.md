@@ -2322,7 +2322,8 @@ arrives, when a cycle that has capacity records that the login in
 `~/.claude` has room, or when the rotator moves in a login with room. At a
 deadline kept from the old wait it ends `end reason=inherited deadline`
 (issue #3757), and a limit on the retry that follows is not logged as a
-re-entry. A swap onto another full login repeats this. Only then does the
+re-entry. A kept deadline set by the end of another login's recorded block
+(`bound=earliest_reset+margin`) still ends `reset reached`. A swap onto another full login repeats this. Only then does the
 step run again.
 
 Switching the login by hand still wakes a waiting step. `amplihack profile

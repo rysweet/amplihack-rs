@@ -8,4 +8,7 @@
   `reset reached`, because nothing recorded room on the new login. The step
   still runs again once. A limit on that retry is no longer logged
   `reentered`. A deadline from a block the rotate ledger records on the new
-  login still ends `reset reached`.
+  login still ends `reset reached`, including one equal to the kept
+  deadline. So does a kept `bound=earliest_reset+margin` deadline: it is the
+  recorded end of another login's block, the retry moves to that login, and
+  a limit on it is still logged `reentered`.

@@ -649,8 +649,12 @@ login change to a login the rotate ledger records with no room (its
    from the replaced wait it ends `inherited deadline`
    ([#3757](https://github.com/rysweet/amplihack-rs/issues/3757)): nothing
    recorded room on the new login, so the step runs again once, and a limit
-   on that retry is not logged `reentered`. A further change to another full
-   login repeats these steps.
+   on that retry is not logged `reentered`. Two kept deadlines still end
+   `reset reached`: one equal to the new login's own recorded reset plus the
+   margin, which is taken as that login's, and one with
+   `bound=earliest_reset+margin`, the recorded end of another login's block,
+   where the retry moves to that login and a limit on it is logged
+   `reentered`. A further change to another full login repeats these steps.
 
 A capacity reading counts for the new wait if it was taken after the step met
 its limit, as it would have for the wait it replaced.

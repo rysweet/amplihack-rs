@@ -176,7 +176,9 @@ pub(crate) enum BlockEnd {
 /// Issue #3757: a wait for a full login that kept the deadline of the wait
 /// it replaced ends there `inherited deadline`, not `reset reached`: that
 /// deadline is the replaced login's, and nothing recorded room on the login
-/// now live.
+/// now live. A kept `bound=earliest_reset+margin` deadline is another
+/// login's recorded block end and still ends `reset reached`
+/// (`plan::after_full_login`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum End {
     ResetReached,
