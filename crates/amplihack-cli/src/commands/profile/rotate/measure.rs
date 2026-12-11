@@ -312,8 +312,7 @@ pub fn measure_ordered(
     );
     keys.extend(unbound.iter().cloned().map(Key::UnboundCandidate));
     let make = |k: &Key| -> Job<Probe> {
-        let reader = Arc::clone(&reader);
-        let k = k.clone();
+        let (reader, whys, k) = (Arc::clone(&reader), ctx.probe_whys.clone(), k.clone());
         Box::new(move || {
             let mut probe = match &k {
                 Key::Live(name, _) => reader.profile(name, true),
@@ -324,6 +323,9 @@ pub fn measure_ordered(
             };
             for window in &mut probe.report.week_models {
                 window.observed_at.get_or_insert(now);
+            }
+            if let Key::Live(n, _) | Key::Candidate(n, _) | Key::UnboundCandidate(n) = &k {
+                whys.note(n, &probe); // Issue #3778: why it failed, for the rotate log.
             }
             probe
         })

@@ -77,6 +77,7 @@ fn reread_configured(
 ) -> (Probed, Option<ProbeLabel>) {
     let reader = measure::reader(ctx, configured_env(left), 1, now());
     let p = reader.profile(name, live);
+    ctx.probe_whys.note(name, &p); // Issue #3778: a re-read's reason, for the rotate log.
     (measure::reading(name.as_str(), &p), measure::label_of(&p))
 }
 

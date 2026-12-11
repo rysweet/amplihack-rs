@@ -1449,15 +1449,28 @@ once, within the confirmation's one time limit, logged as `reread: <name>
 reading stale ...; fresh ...`, and decides again on what the read finds. A
 move off a live credit login on its projected session is decided after the
 cycle's other reads, and is covered in the same way. A read that says
-nothing about the login, HTTP 429 included, leaves it out as a target for
+nothing about the login, HTTP 429 included, leaves it with no reading for
 the rest of the cycle, logged as `reread: <name> failed; treated as
-unknown`, as a credit login whose read in the cycle failed is left out.
-When nothing is left of the time limit the login is left out too, logged as
-`reread: <name> time limit reached; treated as unknown`. The check under the
-lock takes no reading, so a credit login not read in the cycle is not moved
-onto there either. The [entry call](#entering-a-credit-login) is still made
-before the move, but an accepted call says nothing about the login's
+unknown`. It stays a target, as any credit login whose read failed does,
+and the entry call decides (issue #3778). When nothing is left of the time
+limit the login is treated the same way, logged as `reread: <name> time
+limit reached; treated as unknown`. The check under the lock takes no
+reading, so a credit login not read in the cycle has no reading there
+either. It stays a target there too, and the
+[entry call](#entering-a-credit-login), made before the move, decides
+whether it is entered. An accepted call says nothing about the login's
 session.
+
+An `overflow-out` move off the API key onto a credit login is chosen by
+reading, and the confirmation reads that login and decides again as it does
+for any target chosen by reading. A credit login whose probe failed in the
+cycle, the confirmation's own read included, is the exception (issue
+#3778): it has no reading to confirm or reject, so the confirmation leaves
+it to the [entry call](#entering-a-credit-login), as it leaves an
+`overflow-in` target, and writes no `reject:` line for it. The confirmation
+never leaves a credit login out: a credit login it rejects reads failed for
+the rest of the cycle, which leaves it a target, and its entry call decides.
+The check under the lock does not re-decide such a move either.
 
 The live login is read in every cycle. A cycle after an interval wake reads
 the live login, then the candidates one at a time, and decides as soon as it
@@ -1553,8 +1566,8 @@ never writes `no profile has capacity`: the
 counting such logins by their label, and the line that names the plan logins
 holding a marked overflow login back names each of them as `not measured`.
 That line is an ALERT, as it is for a read still running at the deadline.
-Such a credit login is not a target, as a credit login whose read failed is
-not, so after an early stop the API key can be taken while it is unread.
+Such a credit login stays a target, as a credit login whose read failed
+does, and the entry call decides before the API key is tried (issue #3778).
 The `no-capacity/unconfirmed` stay note is for a target the confirmation
 rejected, and here no target was chosen. When the cycle stopped because
 its decision was settled (a confirmed candidate, or a decision that needed
@@ -2083,6 +2096,25 @@ read still running, a timeout or another failure does not end a run. A
 rotator that restarts starts with no run open. The line changes nothing else:
 the cycle line still shows `unknown, HTTP 429`, and each failed read still
 writes its `failed:` line.
+
+For a marked credit login, the reason also goes to the rotate log, after
+the cycle line, which shows such a login only as `<name>:failed`
+(issue #3778). The reason is the one the `failed:` or `timed out` line
+gives, for example `direct read: usage credits on` for a usage answer with
+no plan window:
+
+```
+probe: credit login <name> failed: <reason>
+```
+
+The line is written when the login first reads failed and again when the
+reason changes, not in every cycle. A read the
+[confirmation](#rotate-confirmation) makes in the cycle counts too: when it
+fails, its reason follows the confirmation's `reread:` lines. A reading of the login that succeeds
+ends the run, and the next failure writes the line again. A rotator that
+restarts starts with no run open. The line changes no decision: the credit
+login stays a target and its [entry call](#entering-a-credit-login)
+decides. A plan login or the API key writes no such line.
 
 A read that panics, which is a bug, gives no result and reads failed for
 that cycle; the rotator writes one line for it and reads that login again
@@ -9471,7 +9503,8 @@ and passes the
 [freshness gate](#rotate-reading-freshness-and-swap-back-damping). When the
 gate reads it again, the whole order runs again from step 1 on the new
 figures. An `overflow-in` target is chosen by tier, not by a reading, and is
-not gated.
+not gated. Nor is an `overflow-out` move onto a credit login whose probe
+failed in the cycle; its entry call decides (issue #3778).
 
 ### Rotate overflow
 
@@ -12600,6 +12633,7 @@ run and prints their `reread:` lines; see
 | `unblock: block on credit login <name> ended; a call on it was accepted` | A block a step wrote on a credit login ended because the [accepted-call check](#the-accepted-call-check) found a call on that login accepted. Written once, by the cycle that removes the entry. |
 | `overflow: block on credit login <name> not lifted this cycle; no answer to a call on it: <cause>` | The [accepted-call check](#the-accepted-call-check) on a credit login with a standing block got no answer from the login, for a cause on this host, which the line names with the causes listed for the `not entered` line below. The block stands. Written each cycle in which that call gets no answer. |
 | `overflow: credit login <name> not entered this cycle; a call on it was declined` | A cycle decided to move to the credit login, and the call on it before the move was not accepted ([Entering a credit login](#entering-a-credit-login)). The cycle decides again without that login. With `answered with a spend limit` in place of `declined`, the cycle also wrote a spend block on the login. With `no answer to a call on it: <cause>`, the call got no answer for a cause on this host, which the line names: `no claude was found`, `its profile directory was refused`, `claude could not be started`, `claude's output could not be read`, `claude could not be waited for`, `the call did not end within the probe deadline` or `the call was cancelled`. |
+| `probe: credit login <name> failed: <reason>` | The usage probe of a marked credit login read nothing, for the reason given: the reason its `warning: rotate: probe of <name> failed` or `timed out` line on stderr gives ([Exhausted figures](#exhausted-figures)). Written when the login first reads failed and when the reason changes; a reading that succeeds ends the run. The login stays an overflow target, and its [entry call](#entering-a-credit-login) decides (issue #3778). |
 | `note: login <name> hit its <model> limit; no room for <model> until <time> (not blocked)` | A step met a limit on one model (`Fable`, `Opus` or `Sonnet`) and [recorded it](#a-limit-on-one-model): the login has no room for that model until `<time>`, and no block is written. Also printed on the step's stderr. With `(handed on by a step)` in place of `(not blocked)`, the rotator applied a record a step handed on. |
 | `note: login <name> <model> limit not recorded (<reason>)` | A step met a limit on one model and recorded nothing, for one of the reasons in [A limit on one model](#a-limit-on-one-model). Also printed on the step's stderr. |
 | `note: <model> limit recorded on no login (login unknown)` | A step met a limit on one model and no login could be named. Also printed on the step's stderr. |
@@ -16662,7 +16696,8 @@ cycle until the directory is fixed or the profile removed, a reset more than 8 d
 the usage request that reports credits on, or reports them in a form
 amplihack does not recognise, is not accepted,
 profiles marked as overflow are probed with `/usage` only so a spend limit
-is always seen, an overflow profile whose probe failed is not used, `exclude` beats
+is always seen, an API-key profile whose probe failed is not used (a credit
+login's failed probe never leaves it out: its entry call decides), `exclude` beats
 `overflow`, an unknown plan reset never moves onto overflow without
 `--overflow-unknown-reset 1`, and auto-switch uses an overflow profile only
 under the running rotator's own gate (none when that rotator has not

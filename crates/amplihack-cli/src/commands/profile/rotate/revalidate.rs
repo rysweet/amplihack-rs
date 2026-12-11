@@ -320,10 +320,9 @@ fn reconsider(
     failed_before: u32,
 ) -> Result<Verdict, ProfileError> {
     let unchanged = why.is_empty();
+    let gated = fresh::gated(m, &fresh::credit_logins(first)).is_some(); // #3778
     let (old, reason) = match (&m.decision, why.as_slice()) {
-        (Decision::Swap { to, .. }, []) if fresh::gated_target(&m.decision).is_some() => {
-            (to.clone(), "stale reading")
-        }
+        (Decision::Swap { to, .. }, []) if gated => (to.clone(), "stale reading"),
         (_, []) => return Ok(Verdict::Proceed),
         (Decision::Swap { to, .. }, [only]) => match only.retry_reason() {
             Some(reason) => (to.clone(), reason),

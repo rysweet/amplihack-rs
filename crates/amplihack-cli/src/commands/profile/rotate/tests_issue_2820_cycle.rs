@@ -913,6 +913,7 @@ fn gate_out_of_time(
     let m = decide_with(&ctx, &snap, live, probes, at, &extra).unwrap();
     fresh::settle_timed(
         &ctx,
+        &snap,
         m,
         Reread::Allowed,
         Duration::ZERO,
@@ -1033,6 +1034,7 @@ fn a_target_accepted_at_a_limit_is_unknown_once_the_live_login_is_not_blocked() 
     );
     let got = fresh::settle(
         &ctx,
+        &snap,
         m,
         Reread::Never,
         Duration::from_secs(120),
