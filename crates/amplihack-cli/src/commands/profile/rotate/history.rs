@@ -149,19 +149,25 @@ fn load_with(
 /// A running rotator (`state`) whose gate record names its pid gives its own
 /// `--session-at`, and its `--margin` when the record has one. Otherwise the
 /// `AMPLIHACK_ROTATE_SESSION_AT` and `AMPLIHACK_ROTATE_MARGIN` variables, or
-/// their defaults; an invalid one gives its default and a warning. The
+/// their defaults; an invalid one gives its default and a warning, as does a
+/// running rotator's gate record that is refused. The
 /// `profile usage` variable plays no part here.
 fn session_line(
     root: &Path,
     state: DaemonState,
     env: &dyn Fn(&str) -> Option<OsString>,
 ) -> (Line, Vec<String>) {
-    let (at, margin, warnings) = session_line_from_env(env);
+    let (at, margin, mut warnings) = session_line_from_env(env);
     let recorded = match state {
-        DaemonState::Running(pid) => gate_record::load(&RotateState::new(root))
-            .ok()
-            .flatten()
-            .filter(|r| r.pid == pid),
+        DaemonState::Running(pid) => match gate_record::load(&RotateState::new(root)) {
+            Ok(r) => r.filter(|r| r.pid == pid),
+            // A refused record leaves the line to the variables, so the
+            // count may differ from the running rotator's: say so.
+            Err(e) => {
+                warnings.insert(0, format!("{e}; counting under the rotator variables"));
+                None
+            }
+        },
         _ => None,
     };
     match recorded {

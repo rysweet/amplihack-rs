@@ -143,6 +143,23 @@ fn an_invalid_variable_falls_back_to_its_default_with_a_warning() {
 }
 
 #[test]
+fn a_refused_record_of_the_running_rotator_gives_way_to_the_variables_with_a_warning() {
+    let e = env();
+    write_history(&e);
+    e.rs.write(gate_record::FILE, b"not a record").unwrap();
+    let env = vars(&[
+        ("AMPLIHACK_ROTATE_SESSION_AT", "95"),
+        ("AMPLIHACK_ROTATE_MARGIN", "3"),
+    ]);
+    let h = load_with(&e.root, T + 60, DaemonState::Running(PID), &env).expect("a recorded cycle");
+    assert_eq!(h.line, Line { at: 95, margin: 3 });
+    assert_eq!(h.warnings.len(), 1, "{:?}", h.warnings);
+    // A stopped rotator's record is not read, so it gives no warning.
+    let h = load_with(&e.root, T + 60, DaemonState::Stopped, &env).expect("a recorded cycle");
+    assert!(h.warnings.is_empty(), "{:?}", h.warnings);
+}
+
+#[test]
 fn profile_usage_with_no_margin_still_counts_94_percent() {
     let p = pt(94);
     assert!(usable_now(&p, 95), "profile usage, margin 0");
