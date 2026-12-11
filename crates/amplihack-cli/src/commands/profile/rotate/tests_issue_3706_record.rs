@@ -79,7 +79,8 @@ fn a_stated_reset_is_recorded_until_that_reset_and_writes_no_block() {
         ModelLimit {
             at,
             until: at + 2 * DAY,
-            stated: true
+            stated: true,
+            credit: false
         }
     );
     assert!(r.ledger().overflow_blocked.is_empty());
@@ -140,6 +141,7 @@ fn the_cap_refuses_one_record_more() {
             at,
             until: at + DAY,
             stated: true,
+            credit: false,
         };
         assert!(insert(&mut l, &login, FABLE, rec, at).unwrap());
     }
@@ -249,6 +251,7 @@ fn a_ledger_written_for_an_older_rotator_leaves_the_records_out() {
         at,
         until: at + DAY,
         stated: true,
+        credit: false,
     };
     insert(&mut l, &n("plan"), FABLE, rec, at).unwrap();
     assert!(for_older_readers(&l, true).model_limits.is_empty());
@@ -266,6 +269,7 @@ fn a_new_record_wakes_the_watch_as_a_new_block_does() {
         at,
         until: at + DAY,
         stated: true,
+        credit: false,
     };
     insert(&mut after, &n("plan"), FABLE, rec, at).unwrap();
     assert!(Blocks::of(&before).differ_at(&Blocks::of(&after), at));
@@ -309,6 +313,7 @@ fn a_standing_record_reads_as_a_spent_week_for_its_model_only() {
             at,
             until: at + DAY,
             stated: true,
+            credit: false,
         },
     );
     let sonnet = week("Sonnet", 30.0, at + 2 * DAY, at + 5);
@@ -354,6 +359,7 @@ fn a_failed_probe_is_not_turned_into_one_with_no_room() {
             at,
             until: at + DAY,
             stated: true,
+            credit: false,
         },
     );
     let mut p = probe(at, Vec::new());
@@ -371,6 +377,7 @@ fn a_record_stands_until_its_end_and_a_resetless_one_until_a_week_is_seen() {
         at,
         until: at + DAY,
         stated: true,
+        credit: false,
     };
     let l = ledger_with("plan", stated);
     assert_eq!(added(&l.model_limits, "plan", &[], at + DAY - 1).len(), 1);
@@ -379,6 +386,7 @@ fn a_record_stands_until_its_end_and_a_resetless_one_until_a_week_is_seen() {
         at,
         until: at + 7 * DAY,
         stated: false,
+        credit: false,
     };
     let l = ledger_with("plan", open);
     let earlier = week("fable", 20.0, at + 2 * DAY, at - 60);
@@ -420,16 +428,19 @@ fn the_cycle_prunes_ended_records_with_one_line_for_a_week_seen() {
         at,
         until: at + HOUR,
         stated: true,
+        credit: false,
     };
     let open = ModelLimit {
         at,
         until: at + 7 * DAY,
         stated: false,
+        credit: false,
     };
     let stated = ModelLimit {
         at,
         until: at + DAY,
         stated: true,
+        credit: false,
     };
     insert(&mut l, &n("gone"), FABLE, ended, at).unwrap();
     insert(&mut l, &n("seen"), FABLE, open, at).unwrap();
@@ -463,6 +474,7 @@ fn the_swap_record_lists_only_the_models_the_new_login_has_no_room_for() {
         at: t - 600,
         until: t + DAY,
         stated: true,
+        credit: false,
     };
     insert(&mut l, &n("spare"), FABLE, rec, t - 600).unwrap();
     r.rs.save_ledger(&l).unwrap();

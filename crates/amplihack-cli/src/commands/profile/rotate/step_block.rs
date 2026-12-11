@@ -127,7 +127,9 @@ pub use attribution::{note_unattributed, refused_login, started_on_credit_login,
 #[path = "step_model.rs"]
 mod model;
 pub use model::no_store_model_line;
-pub use model::{note_model_limit, note_model_no_login, note_unattributed_model};
+pub use model::{
+    note_credit_model_limit, note_model_limit, note_model_no_login, note_unattributed_model,
+};
 
 /// Issue #3755: the lines for a limit that stores no block and has no other.
 #[path = "step_no_login.rs"]

@@ -911,6 +911,11 @@ fn attempts(
                 // model.
                 use rotate::step_block as sb;
                 match (&refused, lim.model) {
+                    // Issue #3768: on a credit login the record is marked
+                    // `credit` and ends at the stated reset.
+                    (Some(Ok(login)), Some(model)) if sb::started_on_credit_login(root, login) => {
+                        sb::note_credit_model_limit(root, login, at, until, model);
+                    }
                     (Some(Ok(login)), Some(model)) => {
                         sb::note_model_limit(root, login, at, until, model);
                     }

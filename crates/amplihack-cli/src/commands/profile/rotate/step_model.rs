@@ -46,12 +46,37 @@ pub fn note_model_limit(
     until: Option<i64>,
     model: LimitModel,
 ) {
+    note(root, login, at, until, model, false);
+}
+
+/// Issue #3768: as [`note_model_limit`], for a step whose attempt started on
+/// a credit login. The record is marked `credit` and ends at the reset the
+/// message stated, within the span the loader accepts for a block, or seven
+/// days after `at` when it stated none.
+pub fn note_credit_model_limit(
+    root: &Path,
+    login: &ProfileName,
+    at: i64,
+    until: Option<i64>,
+    model: LimitModel,
+) {
+    note(root, login, at, until, model, true);
+}
+
+fn note(
+    root: &Path,
+    login: &ProfileName,
+    at: i64,
+    until: Option<i64>,
+    model: LimitModel,
+    credit: bool,
+) {
     let rs = RotateState::new(root);
     // A host with no rotator: nothing reads a record and nothing is created.
     if !exists(&rs.ledger) {
         return eprintln!("{}", msg::step_model_limit_no_ledger(login, model));
     }
-    let rec = match end(at, until) {
+    let rec = match end(at, until, credit) {
         Ok(rec) => rec,
         Err(why) => {
             let line = msg::step_model_limit_not_recorded(login, model, why);
@@ -77,14 +102,17 @@ pub fn note_model_limit(
 /// reason none is written. The stated reset must pass the order of
 /// `bounded`: one already reached is named apart, and one outside the span
 /// the loader accepts for a block is out of range. The end is then the
-/// stated reset or seven days after `at`, whichever comes first.
-pub(super) fn end(at: i64, until: Option<i64>) -> Result<ModelLimit, &'static str> {
+/// stated reset or seven days after `at`, whichever comes first. Issue
+/// #3768: a credit login's record ends at the stated reset itself, as a
+/// monthly credit limit would otherwise be cut short.
+pub(super) fn end(at: i64, until: Option<i64>, credit: bool) -> Result<ModelLimit, &'static str> {
     let week = at.saturating_add(MODEL_LIMIT_SECS);
     let rec = match until {
         None => ModelLimit {
             at,
             until: week,
             stated: false,
+            credit,
         },
         Some(reset) if reset <= at => return Err(ALREADY_PASSED),
         Some(reset) if !valid_span(&OverflowBlock::spend_limit_until(at, reset)) => {
@@ -92,8 +120,9 @@ pub(super) fn end(at: i64, until: Option<i64>) -> Result<ModelLimit, &'static st
         }
         Some(reset) => ModelLimit {
             at,
-            until: reset.min(week),
+            until: if credit { reset } else { reset.min(week) },
             stated: true,
+            credit,
         },
     };
     if rec.valid() {

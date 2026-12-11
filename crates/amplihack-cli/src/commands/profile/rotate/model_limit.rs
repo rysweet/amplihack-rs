@@ -27,7 +27,7 @@
 
 use super::super::decide::{Probed, Reading, Windows};
 use super::super::log::{Sink, msg};
-use super::RotateLedger;
+use super::{MAX_BLOCK_SECS, RotateLedger};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_parse::UsageWindow;
 use amplihack_utils::limit_model::LimitModel;
@@ -45,24 +45,34 @@ pub const MODEL_LIMIT_SECS: i64 = 7 * 86_400;
 pub const TOO_MANY_MODELS: &str = "too many model limits";
 
 /// One record: when the step met the limit, when the record ends, and
-/// whether the message stated the reset it ends at.
+/// whether the message stated the reset it ends at. Issue #3768: `credit`
+/// marks a record a step wrote for a credit login. It is written only when
+/// set, so a reader that does not know it reads the record as before.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelLimit {
     pub at: i64,
     pub until: i64,
     #[serde(default)]
     pub stated: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub credit: bool,
 }
 
 impl ModelLimit {
     /// Recorded at a positive time, ending after it and within
-    /// [`MODEL_LIMIT_SECS`] of it.
+    /// [`MODEL_LIMIT_SECS`] of it, or, for a credit login's record (#3768),
+    /// within the span the loader accepts for a block ([`MAX_BLOCK_SECS`]).
     pub fn valid(&self) -> bool {
+        let span = if self.credit {
+            MAX_BLOCK_SECS
+        } else {
+            MODEL_LIMIT_SECS
+        };
         self.at > 0
             && self.at < self.until
             && self
                 .at
-                .checked_add(MODEL_LIMIT_SECS)
+                .checked_add(span)
                 .is_some_and(|max| self.until <= max)
     }
 
@@ -350,3 +360,7 @@ pub fn no_room_models(
 #[cfg(test)]
 #[path = "tests_issue_3706_record.rs"]
 mod tests_issue_3706_record;
+
+#[cfg(test)]
+#[path = "tests_issue_3768_record.rs"]
+mod tests_issue_3768_record;
