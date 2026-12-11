@@ -129,12 +129,15 @@ pub fn approve(v: &mut serde_json::Value, hold: Hold<'_>, to: &Account) -> usize
     added
 }
 
-/// The rotate log line for `added` pairs held on a move from profile `from`
-/// to profile `to`. It names only the profiles, as every log line does.
+/// The rotate log line for `added` pairs written on a move from profile
+/// `from` to profile `to`. It names only the profiles, as every log line
+/// does, and says the pairs were written, not held: the file is not read
+/// again, and Claude Code, which rewrites `~/.claude.json` from the copy a
+/// running session loaded, can drop a pair after this write (issue #3777).
 pub fn held_line(from: &str, to: &str, added: usize) -> String {
     format!(
-        "held Claude Code's account-move approval: {from} -> {to} \
-         ({added} pair(s) added to approvedAccountMoves)"
+        "wrote Claude Code's account-move approval: {from} -> {to} \
+         ({added} new pair(s) in approvedAccountMoves; not re-read)"
     )
 }
 

@@ -37,8 +37,12 @@
 //! * the account-change menu with `Continue, and don't ask again` the
 //!   selected line: Enter.
 //!
-//! Then it ends. No event between steps has been shown (that answering the
-//! menu raises `UserPromptSubmit` is not known), so, as the owner's ruling
+//! Then it ends. No event between steps has been shown: that answering the
+//! menu raises `UserPromptSubmit` is not known, and a tmux `alert-activity`
+//! hook, tried with stand-in output (`scripts/probe-tmux-activity-hook.sh`),
+//! is raised per window, at most once for a window in a detached session
+//! until a client selects it, and per screen only for the window a client
+//! shows with `activity-action any`. So, as the owner's ruling
 //! requires, no later step is taken: the confirm screen that follows the
 //! menu, and a menu whose cursor is on another line, wait for a person.
 //! Enter is never sent to a menu whose selected line is another option,

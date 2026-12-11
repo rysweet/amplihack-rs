@@ -13979,9 +13979,14 @@ as an overflow login a person approved by hand in Claude Code, is kept but
 never carried on. Nothing is typed into any pane.
 
 Each swap that adds a pair writes one line to the rotate log, naming the
-two profiles and the number of pairs added, for example
-`held Claude Code's account-move approval: first -> work (1 pair(s) added to approvedAccountMoves)`.
-No account or organization id is logged.
+two profiles and the number of pairs written, for example
+`wrote Claude Code's account-move approval: first -> work (1 new pair(s) in approvedAccountMoves; not re-read)`.
+No account or organization id is logged. The line records the write and
+nothing after it. Claude Code rewrites `~/.claude.json` itself, and a
+running session that saves the copy it loaded at start can drop the pair,
+as it can drop the `oauthAccount` the same write puts there. The rotator
+does not read the file again: a read straight after its own write would
+show only that write, not what a session saves later.
 
 What this has not shown: that a running session reads
 `approvedAccountMoves` again before it checks its owner, rather than using
@@ -14072,7 +14077,32 @@ matched by its own text, lowercased; nothing from it is logged.
 The hook takes at most one step per move and then ends. It does not wait
 for the screen that follows its keys, because no event between steps has
 been shown: that answering the menu raises `UserPromptSubmit` is not
-known, and a timer, retry or poll is not used. So:
+known, and a timer, retry or poll is not used.
+
+The other event considered, a tmux hook on activity in the session's pane,
+was tried with stand-in output in a private tmux server
+(`scripts/probe-tmux-activity-hook.sh`, tmux 3.7b) and does not give one
+event per screen. tmux has no activity hook for a single pane:
+`alert-activity` is raised for a window with `monitor-activity` on, and
+not again for a window already flagged until a client selects it. Four
+bursts of output, one second apart, in each of two windows gave these
+runs of the hook:
+
+| Session | `activity-action` | Current window | Other window |
+|---|---|---|---|
+| Detached | `other` (default) | 0 | 1 |
+| Detached | `any` | 1 | 1 |
+| Attached | `other` (default) | 0 | 0 |
+| Attached | `any` | 4 | 0 |
+
+Only a window a client is showing, with `activity-action any` (a session
+option that also changes what tmux shows the person), gets an event per
+screen. A session in a detached tmux session, as amplihack's own runs
+are, would get at most one event after the resume keys: enough to mark
+the menu, never the confirm screen after it, and with no way to tell
+which screen raised it. The steps after the first are therefore not
+taken, as the owner's ruling provides when they cannot be made
+event-driven. So:
 
 - after the resume keys are sent to the refusal, the account-change menu
   that the resumed turn brings up waits for a person, unless Claude Code

@@ -207,7 +207,7 @@ fn a_held_move_is_logged_by_profile_name_and_a_hand_switch_logs_none() {
     let others = vec![(n(WORK), full()), (n(CREDITS), at(10.0, 10.0))];
     assert_eq!(cycle(&f, &mut c, full(), others), CycleOutcome::Swapped);
     let log = rotate_log(&f);
-    let line = format!("held Claude Code's account-move approval: {FIRST} -> {CREDITS}");
+    let line = format!("wrote Claude Code's account-move approval: {FIRST} -> {CREDITS}");
     assert!(log.contains(&line), "{log}");
     assert!(!log.contains("login:u-"), "no account id is logged: {log}");
 }
@@ -243,7 +243,7 @@ fn only_pairs_from_recorded_plan_logins_are_carried_onto_the_incoming_login() {
         "a start that is not a recorded plan login is not carried: {got:?}"
     );
     assert!(
-        rotate_log(&f).contains("(2 pair(s) added"),
+        rotate_log(&f).contains("(2 new pair(s) in approvedAccountMoves; not re-read)"),
         "{}",
         rotate_log(&f)
     );

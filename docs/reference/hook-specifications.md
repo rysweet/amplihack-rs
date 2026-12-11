@@ -1340,7 +1340,10 @@ deferred by the hook of the turn before. It proves its pane as
 `nothing was sent` line gets the resume keys, and the account-change menu
 gets Enter only while `Continue, and don't ask again` is the selected line.
 It then ends. No later step is taken, because no event between steps has
-been shown: the account-change menu that the resume keys bring up, the
+been shown: a tmux `alert-activity` hook, tried with stand-in output, runs
+at most once for a window in a detached session and per screen only for
+the window a client is showing (see
+[Login-move resume](profile-command.md#login-move-resume)). The account-change menu that the resume keys bring up, the
 confirm screen after the menu, and a menu whose cursor is on another option
 all wait for a person. On the refusal path the hook removes only the first
 wait, at `nothing was sent`, unless Claude Code honours the held

@@ -9,7 +9,9 @@
   login and starts at another plan login is carried on to the incoming login.
   A hand switch, a move onto or off an overflow login or an API key, and a
   recovery write nothing. Each swap that adds a pair writes one line to the
-  rotate log, naming the two profiles.
+  rotate log, naming the two profiles and the number of pairs written. The
+  file is not read again, so the line does not show that a running session
+  kept the pair when it next saved `~/.claude.json`.
 - Whether a running session reads the held pair before it refuses with
   `nothing was sent` has not been shown.
 - The pairs are never pruned: with `N` distinct plan logins the rotator adds at most
@@ -26,7 +28,10 @@
   the account-change menu gets Enter only while `Continue, and don't ask
   again` is the selected line. It never sends Enter while `Exit Claude Code`
   is selected, sends no keys to any other screen, moves no cursor and never
-  exits 2. No event between steps has been shown, so the account-change
+  exits 2. No event between steps has been shown (a tmux `alert-activity`
+  hook, tried with stand-in output by
+  `scripts/probe-tmux-activity-hook.sh`, runs at most once for a window in
+  a detached session), so the account-change
   menu that the resume keys bring up, the confirm screen after the menu,
   and a menu with another option selected wait for a person. On the
   refusal path the hook removes only the first wait, at `nothing was
