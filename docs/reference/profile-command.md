@@ -7327,17 +7327,18 @@ under the [overflow rules](#rotate-overflow).
 Off a login that cannot serve, rule 1 is set aside (issue #3758). A credit
 login that cannot spend, or the API key while its
 [block](#api-key-block) stands, already declines every call, so staying
-serves nothing. After a credit login below `--session-at` and the API key,
-a plan login with session room is still taken first. A credit login at or
-above `--session-at` comes after the plan logins below 100% of both
-windows: it would meet its own session limit as soon as they do, and it
-costs money. With none, the rotator takes the best
-plan login below 100% of both windows, by the
-[target rule](#rotate-target-choice), and failing that the plan login that
-regains capacity first (issues #3538 and #3568). A plan login below 100% of
-its session serves until it fills, and the one that regains first serves
-soonest. The swap line names the live login's state and the way taken.
-With no such plan login, the ALERT stays.
+serves nothing. A plan login with session room is still taken first.
+Then, as the [overflow order](#rotate-overflow) allows, comes a usable
+credit login below `--session-at`. Then the rotator takes the best plan
+login below 100% of both windows, by the
+[target rule](#rotate-target-choice) (issues #3538 and #3568). A credit
+login at or above `--session-at`, and off a blocked credit login the API
+key, come only when no plan login is below 100% of both windows: such a
+credit login would meet its own session limit as soon as those plan logins
+do, and both cost money. Last comes the plan login that regains capacity
+first. A plan login below 100% of its session serves until it fills, and
+the one that regains first serves soonest. The swap line names the live
+login's state and the way taken. With no such plan login, the ALERT stays.
 
 This scope has a cost. A working credit login stays in use, and is billed,
 while plan logins sit at 93% or 94% of their session; before #1906,
