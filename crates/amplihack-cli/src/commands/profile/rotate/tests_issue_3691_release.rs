@@ -155,3 +155,16 @@ fn a_release_that_cannot_remove_the_pin_leaves_the_ledger_alone() {
     assert!(pointer::exists(&e.root));
     assert_eq!(std::fs::read(&e.rs.ledger).unwrap(), before);
 }
+
+/// Issue #3774 with #3663: where the rotator has never run there is no
+/// ledger, and `switch --none` does not create one to hold the marker.
+#[test]
+fn a_release_with_no_ledger_creates_none() {
+    let e = env();
+    pin::write(&e.rs, &n("spare")).unwrap();
+    pointer::write(&e.root, &n("spare")).unwrap();
+    std::fs::remove_file(&e.rs.ledger).unwrap();
+    release(&e.store).expect("release");
+    assert!(!e.rs.ledger.exists(), "a ledger was created");
+    assert_eq!(pin::read(&e.rs), PinState::None);
+}

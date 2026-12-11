@@ -38,9 +38,13 @@ impl Default for RotateLedger {
 
 impl RotateState {
     /// Issue #3774: sets the switch marker at `at`, so the next cycle reads
-    /// the live login again. Creates the default ledger when none exists.
+    /// the live login again. With no ledger the rotator has never run under
+    /// this root, so there is no cycle to mark and no ledger is created
+    /// (issue #3663: no ledger means no rotator).
     pub fn mark_switch_reread(&self, at: i64) -> Result<(), ProfileError> {
-        let mut l = self.load_ledger()?.unwrap_or_default();
+        let Some(mut l) = self.load_ledger()? else {
+            return Ok(());
+        };
         l.switch_reread = Some(at);
         self.save_ledger(&l)
     }

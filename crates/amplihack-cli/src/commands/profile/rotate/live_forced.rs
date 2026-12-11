@@ -20,7 +20,7 @@
 //! - [`Why::Switched`]: `profile switch` or `profile switch --none` ran
 //!   since a cycle last read the live login (the ledger's `switch_reread`).
 //!   This is an event, not a timer: the cycle's record clears the marker
-//!   once a read was made for it (`cycle_record.rs`).
+//!   once a read for it succeeded (`cycle_record.rs`).
 //!
 //! The test is on the probe as measured, whichever writer cached it: the
 //! status line, `profile usage`, a switch or the rotator. Nothing here
@@ -90,9 +90,9 @@ fn full_without_reset(probe: &Probed) -> bool {
     full(w.session, session) || full(w.week, week)
 }
 
-/// After a re-read was made or failed, the marker stays set for the cycle's
-/// record to clear. When no read could be made, it is kept for a later
-/// cycle.
+/// After a re-read succeeded, the marker stays set for the cycle's record
+/// to clear. When the read failed or no read could be made, it is kept for
+/// a later cycle.
 pub(super) fn not_read(ctx: &mut Ctx) {
     ctx.switch_read = None;
 }

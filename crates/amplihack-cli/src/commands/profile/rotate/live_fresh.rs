@@ -207,6 +207,7 @@ pub(in crate::commands::profile::rotate) fn step(
                 // Issue #3774: a passed reset's figures are no evidence.
                 Reread::Failed => {
                     ctx.live_series.after_reread((session, week), None);
+                    forced::not_read(ctx); // Issue #3774: the marker waits for a read.
                     let stale = Some((session, week));
                     return failed_reread::after(ctx, snap, &name, t, stale, forced, m);
                 }
@@ -224,7 +225,10 @@ pub(in crate::commands::profile::rotate) fn step(
         // reset has passed.
         match reread_live(ctx, &name, t, interval, &mut m) {
             Reread::Fresh(p) => live = p,
-            Reread::Failed => return failed_reread::after(ctx, snap, &name, t, None, forced, m),
+            Reread::Failed => {
+                forced::not_read(ctx); // Issue #3774: the marker waits for a read.
+                return failed_reread::after(ctx, snap, &name, t, None, forced, m);
+            }
             Reread::Skipped => forced::not_read(ctx),
         }
     }

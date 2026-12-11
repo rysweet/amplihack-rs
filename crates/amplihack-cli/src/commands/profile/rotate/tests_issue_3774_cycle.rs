@@ -387,3 +387,52 @@ fn a_full_live_reading_with_no_reset_that_reads_room_stays() {
     assert_ne!(got, CycleOutcome::Swapped, "{log}");
     assert!(f.live_is("work"), "{log}");
 }
+
+// --- After a switch, a full reading with a reset still ahead -----------------------
+
+/// A cached full reading whose session resets two hours ahead: only the
+/// switch marker reads it again.
+fn full_reset_ahead() -> Probed {
+    cached(
+        probe((100.0, Some(clock() + 2 * HOUR)), (24.0, clock() + 3 * DAY)),
+        10,
+    )
+}
+
+#[test]
+fn a_failed_read_after_a_switch_keeps_the_marker() {
+    let f = fleet(&["p2"], &[]);
+    release(&f.e.store).expect("release");
+    let set = marker(&f);
+    assert!(set.is_some());
+    cycle(
+        &f,
+        full_reset_ahead(),
+        &[("p2", spare())],
+        Probed::failed(),
+        &[],
+    );
+    assert_eq!(reads_of("live:work"), 1, "{}", f.log());
+    assert_eq!(marker(&f), set, "cleared after a failed read");
+}
+
+#[test]
+fn a_switch_marker_stays_on_a_full_reading_when_no_read_can_be_made() {
+    let f = fleet(&["p2"], &[]);
+    release(&f.e.store).expect("release");
+    let set = marker(&f);
+    READS.with(|r| r.borrow_mut().clear());
+    run_tuned(
+        &f,
+        reporter_deployed(),
+        full_reset_ahead(),
+        &[("p2", spare())],
+        &[],
+        Mode::Watch,
+        &|ctx| {
+            ctx.reread_live = None;
+        },
+    );
+    assert_eq!(reads_of("live:work"), 0);
+    assert_eq!(marker(&f), set, "cleared with no read made");
+}

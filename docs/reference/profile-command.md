@@ -8598,10 +8598,10 @@ the rotator. Issue #3774:
   reset, so nothing says when the login has room again.
 - `profile switch` or `profile switch --none` ran since a cycle last read
   the live login. Both set the ledger's `switch_reread` field. The record
-  of the first measuring cycle that reads the live login again clears it,
-  whether the read succeeded or failed. A held cycle, and a cycle in which
-  no read can be made (`rotate stop`, or a context with no re-read), keep
-  it. This is an event: there is no timer.
+  of the first measuring cycle that reads the live login again clears it.
+  A read that failed, a held cycle, and a cycle in which no read can be
+  made (`rotate stop`, or a context with no re-read) keep it, so the next
+  cycle reads again. This is an event: there is no timer.
 
 The read is the one live re-read of the cycle described under
 [Stale live reading](#stale-live-reading), made at most once per cycle with
@@ -12357,10 +12357,11 @@ the pin is removed and `.default` then cannot be, it fails with
 and exits 1. It never refuses because the lock is busy.
 
 Once the pin is removed, and whether or not `.default` could be, it sets the
-ledger's `switch_reread` to the current time, still under the lock and
-creating the ledger when there is none, so the first measuring cycle after
-it reads the live login again (see
+ledger's `switch_reread` to the current time, still under the lock, so
+the first measuring cycle after it reads the live login again (see
 [Live reading read again before it is judged](#live-reading-read-again-before-it-is-judged)).
+Where there is no ledger the rotator has never run under the root, so no
+ledger is created and nothing is marked.
 This marker is advisory. A ledger that cannot be read, fails validation or
 cannot be written does not fail `switch --none` and is left as it was: the
 command prints
