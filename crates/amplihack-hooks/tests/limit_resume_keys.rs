@@ -36,7 +36,8 @@ use amplihack_hooks::limit_resume::keys::{
     recognise, same_tty, send_with,
 };
 use amplihack_hooks::limit_resume::keys::{
-    MENU_MARKER, PromptScreen, SPEND_LIMIT_MARKER, STOPPED_MARKER, prompt_screen,
+    MENU_MARKER, PromptScreen, SPEND_LIMIT_MARKER, SPEND_LIMIT_OPENINGS, STOPPED_MARKER,
+    is_spend_limit_line, prompt_screen,
 };
 use amplihack_utils::limit_model::LimitModel;
 use std::ffi::OsStr;
@@ -736,7 +737,8 @@ fn an_unnumbered_account_change_cursor_is_the_menu() {
 
 #[test]
 fn the_spend_limit_line_is_a_stop_line() {
-    assert!(SCREEN_MARKERS.contains(&SPEND_LIMIT_MARKER));
+    // The bare words are not a marker: the line is matched as a sentence.
+    assert!(!SCREEN_MARKERS.contains(&SPEND_LIMIT_MARKER));
     for line in [
         "You have hit your individual spend limit",
         "You've hit your individual spend limit \u{b7} resets Dec 12, 5pm (UTC)",
@@ -777,6 +779,86 @@ fn the_spend_limit_line_above_a_turn_is_limit_text_only() {
         recognise(screen.as_bytes()),
         ScreenCheck::Unrecognised(SCREEN_TURN)
     );
+}
+
+// Review of PR #3785: the words `spend limit` in conversation are not the
+// stop line, so a reply that mentions them is a turn like any other.
+
+#[test]
+fn the_spend_limit_sentence_is_matched_whole() {
+    for o in SPEND_LIMIT_OPENINGS {
+        assert_eq!(*o, o.to_lowercase(), "{o} must be lowercase");
+    }
+    for line in [
+        "you have hit your individual spend limit",
+        "you have hit your individual spend limit.",
+        "you've hit your individual spend limit \u{b7} resets dec 12, 5pm (utc)",
+        "you\u{2019}ve hit your org's monthly spend limit \u{b7} 5 of 5 used",
+        "\u{25cf} you've hit your individual spend limit",
+        "\u{23fa} you have hit your individual spend limit",
+        "  \u{23bf}  you have hit your individual spend limit",
+        "\u{2502} you have hit your individual spend limit \u{2502}",
+    ] {
+        assert!(is_spend_limit_line(line), "{line}");
+    }
+    for line in [
+        "spend limit",
+        "\u{25cf} added a spend limit marker to keys.rs",
+        "\u{25cf} the spend limit line is now a stop line",
+        "> fix the spend limit marker",
+        "  2. raise your spend limit",
+        "you've hit your spend limit marker bug again",
+        "\u{25cf} i think you have hit your individual spend limit",
+        "you've hit your opus limit \u{b7} resets 5pm",
+    ] {
+        assert!(!is_spend_limit_line(line), "{line}");
+    }
+}
+
+#[test]
+fn a_reply_that_mentions_a_spend_limit_after_a_person_turn_is_not_a_stop_line() {
+    // The case in the review: the spend-limit line, then a person's prompt,
+    // then a reply that mentions a spend limit, then an idle prompt.
+    let screen = "You have hit your individual spend limit\n\n\
+                  > fix the spend limit marker\n\n\
+                  \u{25cf} Added a spend limit marker to keys.rs\n\n\
+                  \u{2500}\u{2500}\u{2500}\n>\n\u{2500}\u{2500}\u{2500}\n";
+    assert_eq!(prompt_screen(screen.as_bytes()), PromptScreen::Limit);
+    assert_eq!(
+        recognise(screen.as_bytes()),
+        ScreenCheck::Unrecognised(SCREEN_TURN)
+    );
+}
+
+#[test]
+fn a_conversation_about_spend_limits_is_no_limit_screen() {
+    let screen = "> fix the spend limit marker\n\n\
+                  \u{25cf} Added a spend limit marker to keys.rs\n\
+                  \u{25cf} The spend limit line is now a stop line\n\n\
+                  \u{2500}\u{2500}\u{2500}\n>\n\u{2500}\u{2500}\u{2500}\n";
+    assert_eq!(prompt_screen(screen.as_bytes()), PromptScreen::Other);
+    assert_eq!(
+        recognise(screen.as_bytes()),
+        ScreenCheck::Unrecognised(SCREEN_UNKNOWN)
+    );
+}
+
+#[test]
+fn a_spend_limit_menu_that_shows_the_sentence_reads_stopped() {
+    // A stop line is weighed before the menu question. Both hold the wait
+    // and both get the keys, so the order changes only the label.
+    let screen = "You've hit your individual spend limit \u{b7} resets 5pm\n\n\
+                  What do you want to do?\n\n> 1. Stop and wait for limit to reset\n";
+    assert_eq!(prompt_screen(screen.as_bytes()), PromptScreen::Stopped);
+    assert_eq!(recognise(screen.as_bytes()), ScreenCheck::Held);
+}
+
+#[test]
+fn a_spend_limit_menu_without_the_sentence_reads_menu() {
+    let screen = "What do you want to do?\n\n> 1. Stop and wait for limit to reset\n\
+                  \x20 2. Raise your spend limit\n";
+    assert_eq!(prompt_screen(screen.as_bytes()), PromptScreen::Menu);
+    assert_eq!(recognise(screen.as_bytes()), ScreenCheck::Held);
 }
 
 #[test]

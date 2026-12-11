@@ -114,10 +114,12 @@ const NO_PANE: &str = "no-tmux-pane";
 pub const LIMIT_SCREEN_GONE: &str = "limit-screen-gone";
 
 /// The `detail` logged with `moved-on` at the re-check before a resume when
-/// the proved pane was read and shows no stop line ([`keys::STOPPED_MARKER`]
-/// or [`keys::SPEND_LIMIT_MARKER`], #3784) and no [`keys::MENU_MARKER`]
-/// below the last conversation turn on screen (#3771). A stop line still in view above a person's turn is not the
-/// line holding the pane, so it ends the wait with this detail too.
+/// the proved pane was read and shows no stop line
+/// ([`keys::STOPPED_MARKER`] or the spend-limit line,
+/// [`keys::is_spend_limit_line`], #3784) and no [`keys::MENU_MARKER`]
+/// below the last conversation turn on screen (#3771). A stop line still in
+/// view above a person's turn is not the line holding the pane, so it ends
+/// the wait with this detail too.
 pub const STOP_LINE_ABSENT: &str = "stop-line-absent";
 
 /// Every `detail` a `moved-on` line can carry (#3771): the two screen

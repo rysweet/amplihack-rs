@@ -1258,8 +1258,9 @@ the terminal of this hook's own Claude Code; `#{pane_tty}` reports the
 pane's terminal device, not its text, so the screen is read separately. That
 reading is a substring match over the visible screen, not a parser: a screen
 that merely mentions a usage limit matches, and a future wording of the menu
-that uses none of the eleven phrases does not. The situation narrows the keys
-further: they are sent only after Claude Code ran this hook on a
+that uses none of the ten phrases, or the spend-limit sentence, does not.
+The situation narrows the keys further: they are sent only after Claude
+Code ran this hook on a
 `rate_limit` stop, only after the rotator recorded a swap onto a login with
 room, and only once per limit event. A session
 that had already recovered by itself, and is still showing the notice, can

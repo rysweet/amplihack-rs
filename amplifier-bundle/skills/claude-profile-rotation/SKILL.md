@@ -439,10 +439,13 @@ the holder is in that terminal's foreground. A pane named by `$TMUX_PANE`
 that fails the proof is refused and never
 replaced by the lookup. The hook then reads that pane once, with `tmux
 capture-pane -p`, and types nothing unless the visible screen holds one of
-eleven fixed phrases: `what do you want to do?`, `usage limit`, `continuing
+ten fixed phrases: `what do you want to do?`, `usage limit`, `continuing
 automatically`, `session limit`, `5-hour limit`, `weekly limit`, `hit your
-opus limit`, `hit your sonnet limit`, `hit your fable limit`, `send a
-prompt to continue` or `spend limit`. Only
+opus limit`, `hit your sonnet limit`, `hit your fable limit` or `send a
+prompt to continue`, or Claude Code's spend-limit line. That line is
+matched as a whole sentence (`You have hit your individual spend limit`,
+`You've hit your org's monthly spend limit · …`), so a reply that merely
+mentions a spend limit is not it. Only
 then does it send Esc, Ctrl+U, `continue` and Enter as four separate `tmux
 send-keys` runs. Esc is the key that dismisses the usage-limit menu and the
 timed wait. If the swap carries an organisation-affinity warning, the hook

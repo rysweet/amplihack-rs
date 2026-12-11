@@ -1738,8 +1738,13 @@ rotator puts them back at the end of its next cycle, and sessions started with
    `send a prompt to continue` and Claude Code's spend-limit line (`You have
    hit your individual spend limit`, or the org's monthly spend limit),
    which it shows above an empty prompt and waits at (issue #3784). Each
-   holds only with no conversation turn below it. Bare usage-limit text does not hold the wait here, because it can stay in view
-   above a turn you started, but your turn replaces the menu. The menu
+   holds only with no conversation turn below it. The spend-limit line
+   counts only as its whole sentence, so a reply that mentions a spend
+   limit is a turn, not a stop line. Bare usage-limit text does not hold
+   the wait here, because it can stay in view above a turn you started,
+   but your turn replaces the menu. A spend-limit menu that draws the
+   spend-limit sentence above its question is read as the stop line; the
+   wait and the keys are the same either way. The menu
    matters when the automatic continue's marker lands before the swap
    record and the stop line is not yet drawn, which a `profile switch` can
    cause, since it writes its record just after the credentials move. It
@@ -1859,19 +1864,28 @@ what is on it. Before it types anything, the hook reads the pane once with
 `tmux capture-pane -p`. Only the visible screen is read, never the
 scrollback.
 
-It types the keys when that screen holds any of eleven fixed phrases,
+It types the keys when that screen holds any of ten fixed phrases,
 matched without regard to case: `what do you want to do?`, `usage limit`,
 `continuing automatically`, `session limit`, `5-hour limit`, `weekly
 limit`, `hit your opus limit`, `hit your sonnet limit`, `hit your fable
-limit`, `send a prompt to continue` or `spend limit`. The first two are the
+limit` or `send a prompt to continue`, or Claude Code's spend-limit line
+(#3784). The first two are the
 screens the sessions in #2695 and #2085 were held on; the next four are the
 window names Claude Code prints when a usage limit stops a turn; the three
 model phrases are the stop lines for one model's own limit (`You've hit
 your Opus limit · resets 5pm`), and the notice that Claude Code moved to
 another model (`Opus limit reached · now using Sonnet`) does not match
 them. `send a prompt to continue` is the line a session is left on when its
-automatic continue stops after a login change (#3771), and `spend limit` is
-in Claude Code's spend-limit stop lines (#3784).
+automatic continue stops after a login change (#3771).
+
+The spend-limit line is matched as a whole sentence, not as the words
+`spend limit`, which are common in conversation. With box sides,
+whitespace and a leading `●`, `⏺` or `⎿` taken off, the line must open
+with `you have hit your` or `you've hit your`, and its first sentence, up
+to the first `·`, must end with `spend limit`: `You have hit your
+individual spend limit` or `You've hit your org's monthly spend limit ·
+…`. A reply such as `● Added a spend limit marker` is not that line, so it
+is an ordinary turn.
 
 For anything else the hook types nothing and takes the exit `2` wake with
 outcome `screen-unrecognised`: `detail=screen-unknown` when the screen was

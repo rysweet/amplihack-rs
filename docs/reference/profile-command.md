@@ -14194,8 +14194,9 @@ there is no retry, delay or poll.
 What tmux printed is matched, lowercased, against a closed list of fixed
 phrases: `what do you want to do?`, `usage limit`, `continuing
 automatically`, `session limit`, `5-hour limit`, `weekly limit`, `hit your
-opus limit`, `hit your sonnet limit`, `hit your fable limit`, `send a
-prompt to continue` and `spend limit`. The first two name the screens the
+opus limit`, `hit your sonnet limit`, `hit your fable limit` and `send a
+prompt to continue`, and against one fixed sentence, Claude Code's
+spend-limit line. The first two name the screens the
 sessions in [#2695](https://github.com/rysweet/amplihack-rs/issues/2695) and
 [#2085](https://github.com/rysweet/amplihack-rs/issues/2085) were held on;
 the next four are the window names Claude Code prints when a usage limit
@@ -14204,19 +14205,27 @@ own limit (`You've hit your Opus limit · resets 5pm`), and the notice that
 Claude Code moved to another model (`Opus limit reached · now using
 Sonnet`) does not match them. `send a prompt to continue` is the line a
 session is left on when its automatic continue stops after a login change
-([#3771](https://github.com/rysweet/amplihack-rs/issues/3771)), and `spend
-limit` is in Claude Code's spend-limit stop lines, such as `You have hit
-your individual spend limit`
-([#3784](https://github.com/rysweet/amplihack-rs/issues/3784)). Those two
-are the stop lines. A screen
-holding any of them gets the keys, unless every one of them is above a
-conversation turn.
+([#3771](https://github.com/rysweet/amplihack-rs/issues/3771)).
+
+The spend-limit line
+([#3784](https://github.com/rysweet/amplihack-rs/issues/3784)) is matched
+as a whole sentence, not as the words `spend limit`, because those words
+are common in conversation. With box sides, whitespace and a leading `●`,
+`⏺` or `⎿` taken off, the line must open with `you have hit your` or
+`you've hit your`, and its first sentence, up to the first `·`, must end
+with `spend limit`. `You have hit your individual spend limit`, `You've hit
+your individual spend limit · resets 5pm` and `You've hit your org's
+monthly spend limit · …` match; `● Added a spend limit marker to keys.rs`
+does not. `send a prompt to continue` and the spend-limit line are the stop
+lines. A screen holding any of the phrases or the spend-limit line gets the
+keys, unless every one of them is above a conversation turn.
 
 The phrases are matched line by line, and a phrase holds the pane only when
 no conversation turn comes after it on screen. A turn line is a submitted
 prompt (a line starting `>` or `❯` with text after it), a reply line
 (starting `●` or `⏺`) or a running turn (`esc to interrupt`). A reply
-line that itself holds one of the phrases is not a turn: Claude Code writes
+line that itself holds one of the phrases, or is the spend-limit line, is
+not a turn: Claude Code writes
 the limit message as an assistant message, so `● You've hit your 5-hour
 limit · resets 3pm` is the limit, and it holds the pane as the same text
 without a bullet does. A numbered menu option under a cursor (`> 1. …`), a
