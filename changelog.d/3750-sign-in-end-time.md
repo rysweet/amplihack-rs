@@ -41,6 +41,6 @@
   again; a store that cannot be listed drops no cache entry. The ALERTs
   come from the times read under the lock in step 6.
 - A `sign_in_end_alerts` ledger entry the rotator cannot use is dropped and
-  logged once, never refusing the ledger.
+  logged once, and the rest of the ledger still loads.
 - An end time that cannot be read changes no choice and writes no ALERT
   ([#3750](https://github.com/rysweet/amplihack-rs/issues/3750)).

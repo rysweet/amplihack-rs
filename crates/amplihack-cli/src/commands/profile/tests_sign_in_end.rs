@@ -49,7 +49,8 @@ printf '%s\n' "$*" >> "$D/args.$p"
 n=$(cat "$D/count.$p" 2>/dev/null || echo 0)
 echo $((n + 1)) > "$D/count.$p"
 if [ -f "$D/lock" ]; then
-  if flock -w 5 -x "$(cat "$D/lock")" true; then echo free >> "$D/lock.$p"; else echo held >> "$D/lock.$p"; fi
+  if ! command -v flock >/dev/null 2>&1; then echo no-flock >> "$D/lock.$p"
+  elif flock -w 5 -x "$(cat "$D/lock")" true; then echo free >> "$D/lock.$p"; else echo held >> "$D/lock.$p"; fi
 fi
 [ -f "$D/exit.$p" ] && exit "$(cat "$D/exit.$p")"
 [ -f "$D/answer.$p" ] && cat "$D/answer.$p"
@@ -87,8 +88,22 @@ exit 0
         fs::write(self.dir.join(format!("exit.{who}")), "3").unwrap();
     }
 
-    /// Each run tries `flock -w 5` on `lock` and records `free` or `held`.
+    /// Each run tries `flock -w 5` on `lock` and records `free` or `held`,
+    /// or `no-flock` when `flock(1)` is not on its path.
+    ///
+    /// # Panics
+    ///
+    /// When `flock(1)` cannot be run, so a test that checks the lock fails
+    /// rather than passing without the check.
     pub(crate) fn check_lock(&self, lock: &Path) {
+        let flock = std::process::Command::new("flock")
+            .arg("--version")
+            .output();
+        assert!(
+            flock.is_ok(),
+            "flock(1) is required to check the rotate lock from the stand-in `claude` \
+             (util-linux): {flock:?}"
+        );
         fs::write(self.dir.join("lock"), lock.to_string_lossy().as_bytes()).unwrap();
     }
 

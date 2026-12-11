@@ -354,14 +354,6 @@ fn an_end_time_that_cannot_be_read_changes_nothing() {
 #[test]
 fn no_claude_runs_while_the_rotate_lock_is_held() {
     let (e, s, mut ctx) = setup();
-    if std::process::Command::new("flock")
-        .arg("--version")
-        .output()
-        .is_err()
-    {
-        eprintln!("skipped: no flock(1) on this host to try the lock from the stand-in");
-        return;
-    }
     s.answer("spare", &at(2 * DAY));
     let state = State::new(&e.root).unwrap();
     s.check_lock(&state.dir.join("lock"));
