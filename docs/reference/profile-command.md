@@ -7187,6 +7187,19 @@ API key takes a plan login at 93% or more; the credit logins, the API key, a
 stay or the ALERT apply instead, under the
 [overflow rules](#rotate-overflow).
 
+This scope has a cost. A credit login stays in use, and is billed, while
+plan logins sit at 93% or 94% of their session; before, `overflow-out` took
+such a login at once. A credit login that cannot spend, or the API key,
+with no other way out raises the ALERT and stays, where before it moved to
+a plan login at 90% to 100% of its session. The alternative is an account
+change for every running session onto a login that may decline its calls
+within a minute, as in the cases of 11 December at 00:29Z and 01:29Z.
+Holding these ways to rule 1 changed the expected results of existing tests
+for #1606 P2, #1804, #2136, #3538 and #3568. The question of scope was put
+on issue #1906 on 11 December at 02:23Z, after the ruling; this reference
+follows the ruling's words, "every move onto a plan login, for any reason",
+and the change awaits the maintainer's confirmation there.
+
 When the rule leaves no target, the rotator stays on the live login and
 writes one line for the stay:
 
