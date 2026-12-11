@@ -26,13 +26,20 @@
   the account-change menu gets Enter only while `Continue, and don't ask
   again` is the selected line. It never sends Enter while `Exit Claude Code`
   is selected, sends no keys to any other screen, moves no cursor and never
-  exits 2. No event between steps has been shown, so the confirm screen
-  after the menu, and a menu with another option selected, wait for a
-  person. A move made while the session is idle is deferred to the hook of
-  the next turn.
+  exits 2. No event between steps has been shown, so the account-change
+  menu that the resume keys bring up, the confirm screen after the menu,
+  and a menu with another option selected wait for a person. On the
+  refusal path the hook removes only the first wait, at `nothing was
+  sent`, unless Claude Code honours the held pair and shows no menu, which
+  has not been shown. A move made while the session is idle is deferred to
+  the hook of the next turn.
 - Not observed: that Claude Code raises `Stop` for a turn it refuses with
   `nothing was sent`, and which menu option it selects by default.
 - Cost: every session with auto-switch on now keeps one waiting hook
   process, with inotify watches and a pidfd, between turns, for up to 7
   days. Each rotator swap wakes all of them to read the swap record, and a
   qualifying swap costs each a pane check and one `tmux capture-pane`.
+  Each waiting process holds its own inotify instance, counted against
+  `fs.inotify.max_user_instances` (128 by default on many distributions);
+  once that is used up, the hook logs `watch-lost` and other inotify users
+  under the same uid fail with `EMFILE`.

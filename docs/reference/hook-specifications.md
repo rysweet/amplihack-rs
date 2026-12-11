@@ -1340,8 +1340,11 @@ deferred by the hook of the turn before. It proves its pane as
 `nothing was sent` line gets the resume keys, and the account-change menu
 gets Enter only while `Continue, and don't ask again` is the selected line.
 It then ends. No later step is taken, because no event between steps has
-been shown: the confirm screen after the menu, and a menu whose cursor is
-on another option, wait for a person.
+been shown: the account-change menu that the resume keys bring up, the
+confirm screen after the menu, and a menu whose cursor is on another option
+all wait for a person. On the refusal path the hook removes only the first
+wait, at `nothing was sent`, unless Claude Code honours the held
+`approvedAccountMoves` pair and shows no menu, which has not been shown.
 
 Cost: because it is registered on `Stop`, every Claude Code session in
 which auto-switch is on keeps one waiting `amplihack-hooks` process, with
@@ -1349,6 +1352,15 @@ its inotify watches and a pidfd, from the end of each turn until the next
 prompt, the session's exit or 7 days. Each rotator swap wakes every such
 process to read the swap record; a swap that qualifies also costs each one
 a pane check and one `tmux capture-pane`. Nothing runs on a timer.
+
+Each waiting process opens its own inotify instance, which counts against
+`fs.inotify.max_user_instances` for the user (128 by default on many
+distributions). On a host with many sessions under one user, once that
+limit is reached the hook's wait ends as `watch-lost`, and other inotify
+users under the same uid, such as editors, file watchers and the
+`limit-resume` hook, fail with `EMFILE` (`Too many open files`). Raise the
+limit, for example `sysctl fs.inotify.max_user_instances=8192`, on such
+hosts.
 
 ## Capacity notice in hooks
 

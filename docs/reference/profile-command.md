@@ -14073,6 +14073,15 @@ for the screen that follows its keys, because no event between steps has
 been shown: that answering the menu raises `UserPromptSubmit` is not
 known, and a timer, retry or poll is not used. So:
 
+- after the resume keys are sent to the refusal, the account-change menu
+  that the resumed turn brings up waits for a person, unless Claude Code
+  honours the pair held in `approvedAccountMoves` and shows no menu, which
+  has not been shown. The keys end in Enter, which is what lets the session
+  go on and the menu appear; no `Stop` or swap event follows them while
+  the menu is open, so no hook captures it. On the refusal path the hook
+  therefore removes only the first wait, at `nothing was sent`. The menu
+  branch below runs only when a hook's one capture finds a menu already
+  on screen;
 - after the menu is answered, its confirm screen waits for a person;
 - a menu whose cursor is on `Continue this session as …` or any option
   other than `Continue, and don't ask again` waits for a person. The hook

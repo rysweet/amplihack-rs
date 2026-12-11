@@ -351,7 +351,12 @@ pub fn run_with<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogF
         );
     }
     // One step per move: no event has been shown to mark when a later
-    // capture may be taken, so the hook ends here.
+    // capture may be taken, so the hook ends here. The resume keys end in
+    // Enter, which lets the session go on and brings up the account-change
+    // menu; no `Stop` or swap event follows while that menu is open, so it
+    // waits for a person unless Claude Code honours the held
+    // `approvedAccountMoves` pair. On this path only the first wait, at
+    // `nothing was sent`, is removed.
     let now = deps.now();
     line(
         deps,
