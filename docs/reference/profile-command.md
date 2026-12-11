@@ -7195,10 +7195,9 @@ a plan login at 90% to 100% of its session. The alternative is an account
 change for every running session onto a login that may decline its calls
 within a minute, as in the cases of 11 December at 00:29Z and 01:29Z.
 Holding these ways to rule 1 changed the expected results of existing tests
-for #1606 P2, #1804, #2136, #3538 and #3568. The question of scope was put
-on issue #1906 on 11 December at 02:23Z, after the ruling; this reference
-follows the ruling's words, "every move onto a plan login, for any reason",
-and the change awaits the maintainer's confirmation there.
+for #1606 P2, #1804, #2136, #3538 and #3568. The scope follows the words of
+the maintainer's ruling on issue #1906: "every move onto a plan login, for
+any reason".
 
 When the rule leaves no target, the rotator stays on the live login and
 writes one line for the stay:
