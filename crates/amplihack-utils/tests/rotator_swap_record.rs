@@ -68,6 +68,7 @@ fn record(seq: u64, swapped_at: i64, measured_at: i64, session: u8, week: u8) ->
         },
         overflow: None,
         no_room_models: Vec::new(),
+        rotator_plan_move: false,
     }
 }
 

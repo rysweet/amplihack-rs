@@ -260,7 +260,9 @@ pub(super) struct HookSpec {
     pub timeout: Option<u64>,
     pub matcher: Option<&'static str>,
     /// Register with `"asyncRewake": true`: Claude Code runs the hook in the
-    /// background and exit code 2 wakes the session. Only `StopFailure`.
+    /// background and exit code 2 wakes the session. Only the resume hooks
+    /// (`StopFailure` `limit-resume`, `Stop` `move-resume`), which are
+    /// registered together, only with a Claude Code that supports them.
     pub async_rewake: bool,
 }
 
@@ -353,6 +355,20 @@ pub(super) const AMPLIHACK_HOOK_SPECS: &[HookSpec] = &[
         },
         timeout: Some(LIMIT_RESUME_TIMEOUT_SECS),
         matcher: Some("rate_limit"),
+        async_rewake: true,
+    },
+    // Login-move resume (issue #3777). Registered on `Stop` on the
+    // assumption, not observed, that a turn a login move refused ends like
+    // any other turn; no run has reached the refusal, so which event Claude
+    // Code raises for it, if any, is not known. The hook runs in the
+    // background like `limit-resume` and never exits 2.
+    HookSpec {
+        event: "Stop",
+        cmd: HookCommandKind::BinarySubcmd {
+            subcmd: "move-resume",
+        },
+        timeout: Some(LIMIT_RESUME_TIMEOUT_SECS),
+        matcher: None,
         async_rewake: true,
     },
 ];

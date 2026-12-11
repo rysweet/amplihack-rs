@@ -109,6 +109,7 @@ fn a_full_session_or_week_is_no_room_whatever_the_model() {
     let mut d = Fake::with_pane()
         .then(Act::Swap(SwapRecord {
             no_room_models: Vec::new(),
+            rotator_plan_move: false,
             ..record_at(2, 600, 100, 40)
         }))
         .then(Act::Swap(listing(3, &[])));

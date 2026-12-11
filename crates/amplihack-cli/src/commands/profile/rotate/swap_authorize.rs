@@ -81,6 +81,32 @@ pub fn check_snapshot(
     Ok(())
 }
 
+/// Who asked for a swap. Issue #3777: only [`Mover::Rotator`] may hold
+/// Claude Code's account-move choice; the organisation rule (S4) is a
+/// separate field of it, so no other flag decides who writes consent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mover {
+    /// A `profile switch`, a test primitive or any other hand move.
+    Hand,
+    /// The rotator's own cycle, with its decision's `may_cross`.
+    Rotator { may_cross: bool },
+}
+
+impl Mover {
+    /// The rotator's move under its decision's `may_cross`.
+    pub fn rotator(may_cross: bool) -> Self {
+        Mover::Rotator { may_cross }
+    }
+
+    /// The organisation rule [`check_org`] applies: none for a hand move.
+    pub fn may_cross(self) -> Option<bool> {
+        match self {
+            Mover::Hand => None,
+            Mover::Rotator { may_cross } => Some(may_cross),
+        }
+    }
+}
+
 /// The refusal of a crossing the rotator's decision did not allow (S4).
 pub const CROSS_REFUSED: &str =
     "the incoming login is in a different organisation from the live login";

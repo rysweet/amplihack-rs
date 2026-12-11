@@ -61,6 +61,12 @@
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/claude-plugin/bin/amplihack-hook\" stop",
             "timeout": 120
+          },
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/claude-plugin/bin/amplihack-hook\" move-resume",
+            "timeout": 608400,
+            "asyncRewake": true
           }
         ]
       }
