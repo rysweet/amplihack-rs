@@ -7,9 +7,9 @@
 //!
 //! Tested in `tests_log.rs` and `tests_log_recipe.rs`.
 
-use super::plan::{Bound, NoWait, Waiting};
+use super::plan::{Bound, EndsOn, NoWait, Waiting};
 use super::wait::End;
-use crate::commands::recipe::run::limit_patterns::Harness;
+use crate::commands::recipe::run::limit_patterns::{Harness, LimitKind};
 use chrono::TimeZone;
 use std::fmt::Display;
 
@@ -54,6 +54,9 @@ impl Shape {
 }
 
 /// One log line's content.
+///
+/// Issue #3754: a `start` line ends with `limit=` and `ends_on=`, after
+/// `bound=`, in both sinks.
 pub(super) enum Event {
     Start {
         harness: Harness,
@@ -65,6 +68,11 @@ pub(super) enum Event {
         bound: Bound,
         /// Which kind of wait this is; a reset wait's line is unchanged.
         shape: Shape,
+        /// Which window or budget the limit names (issue #3754), written
+        /// `limit=`; `None` is written `unknown`.
+        limit: Option<LimitKind>,
+        /// What may end this wait (issue #3754), written `ends_on=`.
+        ends_on: EndsOn,
     },
     Progress {
         /// Seconds to the deadline, or `None` for a wait that has none,
@@ -160,27 +168,51 @@ where
     t.map_or_else(|| "none".to_string(), |t| fmt_time(t, tz))
 }
 
+/// The `limit=` value of a `start` line (issue #3754): a closed set, and
+/// `unknown` when nothing names the window.
+fn limit_token(limit: Option<LimitKind>) -> &'static str {
+    match limit {
+        Some(LimitKind::Session) => "session",
+        Some(LimitKind::Weekly) => "weekly",
+        Some(LimitKind::Spend) => "spend",
+        Some(LimitKind::Credits) => "credits",
+        None => UNKNOWN,
+    }
+}
+
 /// A `start` line's body, with `who` naming the harness or the account.
-fn start_body<Z: TimeZone>(
-    shape: Shape,
-    who: &str,
-    reset: Option<i64>,
-    until: Option<i64>,
-    bound: Bound,
-    tz: &Z,
-) -> String
+///
+/// Issue #3754: `limit=` and `ends_on=` are appended after `bound=`, so a
+/// reader that matched the line up to `bound=` still matches it.
+/// `e` is the event's fields after its harness, in their order; any event
+/// other than [`Event::Start`] has no `start` line and gives `None`.
+fn start_body<Z: TimeZone>(e: &Event, who: &str, tz: &Z) -> Option<String>
 where
     Z::Offset: Display,
 {
-    format!(
-        "start reason={}{} {} reset={} until={} bound={}",
+    let Event::Start {
+        reset,
+        until,
+        bound,
+        shape,
+        limit,
+        ends_on,
+        ..
+    } = e
+    else {
+        return None;
+    };
+    Some(format!(
+        "start reason={}{} {} reset={} until={} bound={} limit={} ends_on={}",
         shape.reason(),
         shape.token(),
         who,
-        fmt_opt(reset, tz),
-        fmt_opt(until, tz),
-        bound.as_str()
-    )
+        fmt_opt(*reset, tz),
+        fmt_opt(*until, tz),
+        bound.as_str(),
+        limit_token(*limit),
+        ends_on.as_str()
+    ))
 }
 
 /// The line a wait appends to the run's recipe log, or `None` for an event
@@ -203,16 +235,9 @@ where
     Z::Offset: Display,
 {
     match e {
-        Event::Start {
-            reset,
-            until,
-            bound,
-            shape,
-            ..
-        } => Some(format!(
-            "{PREFIX} {}",
-            start_body(*shape, &account_field(account), *reset, *until, *bound, tz)
-        )),
+        Event::Start { .. } => {
+            start_body(e, &account_field(account), tz).map(|body| format!("{PREFIX} {body}"))
+        }
         Event::WaitingForCapacity { why, until, .. } => Some(format!(
             "{PREFIX} {}",
             capacity_body(*why, &account_field(account), *until, tz)
@@ -252,20 +277,9 @@ where
     Z::Offset: Display,
 {
     let rest = match e {
-        Event::Start {
-            harness,
-            reset,
-            until,
-            bound,
-            shape,
-        } => start_body(
-            *shape,
-            &format!("harness={}", harness.as_str()),
-            *reset,
-            *until,
-            *bound,
-            tz,
-        ),
+        Event::Start { harness, .. } => {
+            start_body(e, &format!("harness={}", harness.as_str()), tz).unwrap_or_default()
+        }
         Event::Progress { remaining } => match remaining {
             Some(secs) => format!("progress remaining={secs}s"),
             None => "progress remaining=none".to_string(),

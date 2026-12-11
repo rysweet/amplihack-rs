@@ -19,9 +19,9 @@
 
 use super::Met;
 use super::events::{Event, Shape, Skip, line, recipe_line};
-use super::plan::{Bound, NoWait, Waiting};
+use super::plan::{Bound, EndsOn, NoWait, Waiting};
 use super::wait::End;
-use crate::commands::recipe::run::limit_patterns::Harness;
+use crate::commands::recipe::run::limit_patterns::{Harness, LimitKind};
 
 /// 2026-10-18 08:00:00 -07:00.
 const T0: i64 = 1_792_335_600;
@@ -38,6 +38,8 @@ fn start(shape: Shape, reset: Option<i64>, until: i64, bound: Bound) -> Event {
         until: Some(until),
         bound,
         shape,
+        limit: Some(LimitKind::Session),
+        ends_on: EndsOn::ResetOrRoom,
     }
 }
 
@@ -49,6 +51,14 @@ fn unbounded(shape: Shape, reset: Option<i64>) -> Event {
         until: None,
         bound: Bound::Unbounded,
         shape,
+        limit: match shape {
+            Shape::LoginChange => Some(LimitKind::Spend),
+            Shape::Reset | Shape::Capacity => None,
+        },
+        ends_on: match shape {
+            Shape::LoginChange => EndsOn::LoginChange,
+            Shape::Reset | Shape::Capacity => EndsOn::Room,
+        },
     }
 }
 
@@ -67,7 +77,7 @@ fn a_reset_waits_start_line_is_unchanged() {
     assert_eq!(
         stderr(&start(Shape::Reset, Some(T30), T32, Bound::ResetMargin)),
         "amplihack.recipe.usage_limit_wait start reason=usage_limit harness=claude \
-         reset=2026-10-18 08:30:00 -07:00 until=2026-10-18 08:32:00 -07:00 bound=reset+margin"
+         reset=2026-10-18 08:30:00 -07:00 until=2026-10-18 08:32:00 -07:00 bound=reset+margin limit=session ends_on=reset_or_room"
     );
 }
 
@@ -76,7 +86,7 @@ fn a_capacity_waits_start_line_with_no_reset_has_no_deadline() {
     assert_eq!(
         stderr(&unbounded(Shape::Capacity, None)),
         "amplihack.recipe.usage_limit_wait start reason=usage_limit wait=capacity \
-         harness=claude reset=none until=none bound=none"
+         harness=claude reset=none until=none bound=none limit=unknown ends_on=room"
     );
 }
 
@@ -85,7 +95,7 @@ fn a_login_change_waits_start_line_says_so_in_the_same_place() {
     assert_eq!(
         stderr(&unbounded(Shape::LoginChange, None)),
         "amplihack.recipe.usage_limit_wait start reason=spend_limit wait=login_change \
-         harness=claude reset=none until=none bound=none"
+         harness=claude reset=none until=none bound=none limit=spend ends_on=login_change"
     );
 }
 
@@ -137,7 +147,7 @@ fn the_recipe_log_start_line_swaps_harness_for_account() {
         )
         .unwrap(),
         "amplihack.recipe.usage_limit_wait start reason=usage_limit account=work \
-         reset=2026-10-18 08:30:00 -07:00 until=2026-10-18 08:32:00 -07:00 bound=reset+margin"
+         reset=2026-10-18 08:30:00 -07:00 until=2026-10-18 08:32:00 -07:00 bound=reset+margin limit=session ends_on=reset_or_room"
     );
 }
 
@@ -146,7 +156,7 @@ fn the_recipe_log_keeps_the_wait_token_where_stderr_has_it() {
     assert_eq!(
         recipe(&unbounded(Shape::LoginChange, None), Some("work")).unwrap(),
         "amplihack.recipe.usage_limit_wait start reason=spend_limit wait=login_change \
-         account=work reset=none until=none bound=none"
+         account=work reset=none until=none bound=none limit=spend ends_on=login_change"
     );
     assert_eq!(
         recipe(
@@ -156,7 +166,7 @@ fn the_recipe_log_keeps_the_wait_token_where_stderr_has_it() {
         .unwrap(),
         "amplihack.recipe.usage_limit_wait start reason=usage_limit wait=capacity \
          account=c reset=2026-10-18 08:30:00 -07:00 until=2026-10-18 08:32:00 -07:00 \
-         bound=reset+margin"
+         bound=reset+margin limit=session ends_on=reset_or_room"
     );
 }
 
@@ -461,7 +471,7 @@ fn a_reset_wait_timed_by_another_logins_reset_says_so_in_bound() {
         stderr(&start(Shape::Reset, Some(T60), T32, Bound::EarliestReset)),
         "amplihack.recipe.usage_limit_wait start reason=usage_limit harness=claude \
          reset=2026-10-18 09:00:00 -07:00 until=2026-10-18 08:32:00 -07:00 \
-         bound=earliest_reset+margin"
+         bound=earliest_reset+margin limit=session ends_on=reset_or_room"
     );
 }
 
@@ -471,7 +481,7 @@ fn a_capacity_wait_with_no_reset_of_its_own_takes_a_deadline_from_another_login(
         stderr(&start(Shape::Capacity, None, T32, Bound::EarliestReset)),
         "amplihack.recipe.usage_limit_wait start reason=usage_limit wait=capacity \
          harness=claude reset=none until=2026-10-18 08:32:00 -07:00 \
-         bound=earliest_reset+margin"
+         bound=earliest_reset+margin limit=session ends_on=reset_or_room"
     );
 }
 
@@ -486,7 +496,7 @@ fn the_recipe_log_names_the_steps_own_login_for_such_a_wait() {
         Some(
             "amplihack.recipe.usage_limit_wait start reason=usage_limit account=work \
              reset=2026-10-18 09:00:00 -07:00 until=2026-10-18 08:32:00 -07:00 \
-             bound=earliest_reset+margin"
+             bound=earliest_reset+margin limit=session ends_on=reset_or_room"
         )
     );
 }

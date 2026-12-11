@@ -80,7 +80,7 @@ fn ac1_a_step_limited_once_waits_then_retries_with_identical_inputs() {
         events(&out),
         vec![
             "start reason=usage_limit harness=claude reset=2026-10-18 08:30:00 -07:00 \
-             until=2026-10-18 08:32:00 -07:00 bound=reset+margin",
+             until=2026-10-18 08:32:00 -07:00 bound=reset+margin limit=session ends_on=reset_or_room",
             "end reason=reset reached",
             "resume attempt=2",
         ]
@@ -130,7 +130,7 @@ fn the_epoch_form_gives_its_reset() {
     assert_eq!(
         events(&out)[0],
         "start reason=usage_limit harness=claude reset=2026-10-18 08:10:00 -07:00 \
-         until=2026-10-18 08:12:00 -07:00 bound=reset+margin"
+         until=2026-10-18 08:12:00 -07:00 bound=reset+margin limit=session ends_on=reset_or_room"
     );
 }
 
@@ -200,13 +200,27 @@ fn limits_a_wait_cannot_outlast_are_waited_for_not_passed_up() {
         let out = f.run_with_a_login_change_per_open_wait(&mut c);
         assert!(out.status.success(), "{why}: {}", describe(&out));
         assert_eq!(f.count("0"), 2, "{why}: the step waits, then retries once");
+        // Issue #3754: the window the message names, and what may end the
+        // wait, read from the wait's own kind.
+        let limit = if message.contains("spend limit") {
+            "spend"
+        } else if message.contains("weekly limit") {
+            "weekly"
+        } else {
+            "session"
+        };
+        let ends_on = match bound {
+            "none" if start_reason.contains("login_change") => "login_change",
+            "none" => "room",
+            _ => "reset_or_room",
+        };
         assert_eq!(
             events(&out),
             [
                 format!("waiting_for_capacity reason={why} harness=claude until={until}"),
                 format!(
                     "start reason={start_reason} harness=claude reset={reset} until={until} \
-                     bound={bound}"
+                     bound={bound} limit={limit} ends_on={ends_on}"
                 ),
                 format!("end reason={end}"),
                 "resume attempt=2".to_string(),
@@ -239,7 +253,7 @@ fn a_spend_limit_that_states_a_session_reset_waits_for_it() {
         events(&out),
         vec![
             "start reason=usage_limit harness=claude reset=2026-10-18 08:30:00 -07:00 \
-             until=2026-10-18 08:32:00 -07:00 bound=reset+margin",
+             until=2026-10-18 08:32:00 -07:00 bound=reset+margin limit=spend ends_on=reset_or_room",
             "end reason=reset reached",
             "resume attempt=2",
         ]
@@ -271,7 +285,7 @@ fn a_reset_already_behind_the_clock_waits_for_capacity() {
         vec![
             "waiting_for_capacity reason=passed_reset harness=claude until=none",
             "start reason=usage_limit wait=capacity harness=claude \
-             reset=2026-10-18 07:55:00 -07:00 until=none bound=none",
+             reset=2026-10-18 07:55:00 -07:00 until=none bound=none limit=session ends_on=room",
             "end reason=login changed",
             "resume attempt=2",
         ]
@@ -319,7 +333,7 @@ fn ac7_a_second_limit_is_waited_out_and_never_refused() {
         [
             // The limit's own reset, two minutes of margin added.
             "start reason=usage_limit harness=claude reset=2026-10-18 08:30:00 -07:00 \
-             until=2026-10-18 08:32:00 -07:00 bound=reset+margin",
+             until=2026-10-18 08:32:00 -07:00 bound=reset+margin limit=session ends_on=reset_or_room",
             "end reason=reset reached",
             "resume attempt=2",
             // The retry meets the same message, now read at 08:32: a reset
@@ -329,7 +343,7 @@ fn ac7_a_second_limit_is_waited_out_and_never_refused() {
             "reentered met=usage_limit",
             "waiting_for_capacity reason=passed_reset harness=claude until=none",
             "start reason=usage_limit wait=capacity harness=claude \
-             reset=2026-10-18 08:30:00 -07:00 until=none bound=none",
+             reset=2026-10-18 08:30:00 -07:00 until=none bound=none limit=session ends_on=room",
             "end reason=login changed",
             "resume attempt=3",
         ],
@@ -339,7 +353,7 @@ fn ac7_a_second_limit_is_waited_out_and_never_refused() {
     assert_eq!(starts.len(), 5, "{ev:?}");
     for l in &starts {
         assert!(
-            l.ends_with(" bound=reset+margin") || l.ends_with(" until=none bound=none"),
+            l.contains(" bound=reset+margin ") || l.contains(" until=none bound=none "),
             "each wait ends at a reset or on an event: {l}"
         );
     }

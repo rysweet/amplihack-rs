@@ -140,7 +140,7 @@ fi
         waits,
         [
             "waiting_for_capacity reason=credits account=unknown until=none",
-            "start reason=usage_limit wait=capacity account=unknown reset=none until=none bound=none",
+            "start reason=usage_limit wait=capacity account=unknown reset=none until=none bound=none limit=credits ends_on=room",
             "end reason=login changed",
         ],
         "one wait, on the credits line, ended by the login change\n{}",

@@ -265,7 +265,7 @@ count_in() {
 WAIT_LINES="$(grep -v 'amplihack.recipe.usage_limit_wait progress ' "$WORK/run.err" 2>/dev/null \
   | grep -c 'amplihack.recipe.usage_limit_wait ' || true)"
 [ -n "$WAIT_LINES" ] || WAIT_LINES=0
-STARTS="$(count_in 'amplihack.recipe.usage_limit_wait start reason=usage_limit harness=claude reset=.* bound=reset+margin$' "$WORK/run.err")"
+STARTS="$(count_in 'amplihack.recipe.usage_limit_wait start reason=usage_limit harness=claude reset=.* bound=reset+margin limit=session ends_on=[a-z_]*$' "$WORK/run.err")"
 ENDS="$(count_in 'amplihack.recipe.usage_limit_wait end reason=reset reached$' "$WORK/run.err")"
 RESUMES="$(count_in 'amplihack.recipe.usage_limit_wait resume attempt=2' "$WORK/run.err")"
 # A reset still ahead is a reset wait, so no `waiting_for_capacity` line is

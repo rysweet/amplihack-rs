@@ -62,6 +62,13 @@ pub(super) struct Fake {
     /// The virtual second of each question "may this change end the wait",
     /// which is asked only after a login change has been seen.
     pub(super) change_probes: Vec<i64>,
+    /// Virtual second from which a change the room gate held back is a
+    /// change to another login the rotator records full (issue #3754).
+    /// `None`, the default, is today's answer: no full login is named, so
+    /// the wait keeps its baseline.
+    pub(super) full_from: Option<i64>,
+    /// The virtual second of each question "is the new login full".
+    pub(super) full_probes: Vec<i64>,
     /// Virtual seconds at which a watched file is written without anything
     /// the checks read changing.
     pub(super) writes: Vec<i64>,
@@ -96,6 +103,8 @@ impl Fake {
             login_probes: Vec::new(),
             change_room_from: Some(0),
             change_probes: Vec::new(),
+            full_from: None,
+            full_probes: Vec::new(),
             writes: Vec::new(),
             lifted_from: None,
             ended_from: None,
@@ -199,6 +208,11 @@ impl WaitDeps for Fake {
     fn change_may_end(&mut self) -> bool {
         self.change_probes.push(self.elapsed());
         self.change_room_from.is_some_and(|t| self.elapsed() >= t)
+    }
+
+    fn login_full(&mut self) -> bool {
+        self.full_probes.push(self.elapsed());
+        self.full_from.is_some_and(|t| self.elapsed() >= t)
     }
 
     fn other_capacity(&mut self, start: i64) -> bool {

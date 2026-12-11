@@ -63,8 +63,21 @@ impl Done<'_> {
     /// until a cycle reads the new login below `--session-at`. `None` for a
     /// cycle that measured nothing about that login, which every reader
     /// takes as no room.
-    fn live_room(&self, session_at: u8) -> Option<bool> {
+    ///
+    /// Issue #3754: a marked overflow profile left live by the cycle (tag
+    /// `in` or `on`) is billed per token, and its plan figures, often at
+    /// 100% or unread, say nothing about room. Its room is whether no spend
+    /// block stands on it in `l` at the decision time, by the swap record's
+    /// own test ([`swap_record::spend_blocked`], issue #3484).
+    fn live_room(&self, l: &RotateLedger, session_at: u8) -> Option<bool> {
         let to = self.swapped.map(|[to, _]| to);
+        let live = to.or_else(|| live_name(&self.first.live));
+        let marked = live
+            .filter(|_| Tag::on_overflow(self.tag))
+            .and_then(|n| self.first.overflow.iter().find(|e| &e.name == n));
+        if let Some(e) = marked {
+            return Some(!swap_record::spend_blocked(l, &e.name, e.tier, self.t));
+        }
         let after = overflow_record::live_reading(to, self.live, self.others);
         after.map(|r| plan_room::has_room_under(r, session_at))
     }
@@ -109,7 +122,7 @@ pub(super) fn record(
     }
     l.high_water.prune(t);
     let at = capacity::recorded_at(d.outcome, d.probed, d.measured_at);
-    let live_room = d.live_room(ctx.settings.session_at);
+    let live_room = d.live_room(l, ctx.settings.session_at);
     save(ctx, l, d.outcome, now(), Some(at), d.tag, live_room)?;
     // Issue #2085: the record the limit-resume hook waits for, under the lock.
     // Issue #3484: with the target's tier when the snapshot marks it for
@@ -135,3 +148,7 @@ pub(super) fn record(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "tests_issue_3754_cycle.rs"]
+mod tests_issue_3754_cycle;

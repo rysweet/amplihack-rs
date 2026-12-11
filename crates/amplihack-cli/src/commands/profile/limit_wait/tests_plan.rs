@@ -47,8 +47,60 @@ const WEEKLY_IN_4_DAYS: &str =
 const LA_OCT_22: i64 = 1_792_652_400;
 const SEVEN_DAYS: i64 = 7 * 86_400;
 
+/// The wait a message earns, with its `limit` set aside: these tests are
+/// about which wait a limit earns, and `limit` is pinned on its own below
+/// (issue #3754).
 fn wait_for(stderr: &[u8], stdout: &[u8], now: i64) -> WaitFor {
-    wait_for_message(limit_patterns::limit_message(stderr, stdout, now), now)
+    match wait_for_message(limit_patterns::limit_message(stderr, stdout, now), now) {
+        WaitFor::Reset { harness, reset, .. } => WaitFor::Reset {
+            harness,
+            reset,
+            limit: None,
+        },
+        WaitFor::Capacity {
+            harness,
+            reset,
+            why,
+            ..
+        } => WaitFor::Capacity {
+            harness,
+            reset,
+            why,
+            limit: None,
+        },
+        other => other,
+    }
+}
+
+/// Issue #3754: every wait carries the kind of the limit its message names,
+/// for the `start` line's `limit=`, whichever wait it is.
+#[test]
+fn issue_3754_a_wait_carries_the_kind_its_message_names() {
+    use limit_patterns::LimitKind;
+    let cases = [
+        (SESSION, NOW, Some(LimitKind::Session)),
+        (SESSION, LA_1300 + 120, Some(LimitKind::Session)),
+        (WEEKLY_IN_4_DAYS, NOW, Some(LimitKind::Weekly)),
+        (WEEKLY, NOW, Some(LimitKind::Weekly)),
+        (SPEND, NOW, Some(LimitKind::Spend)),
+        (SPEND_SESSION, NOW, Some(LimitKind::Spend)),
+        (CREDITS, NOW, Some(LimitKind::Credits)),
+    ];
+    for (text, now, want) in cases {
+        let got = wait_for_message(
+            limit_patterns::limit_message(text.as_bytes(), b"", now),
+            now,
+        );
+        assert_eq!(got.limit(), want, "{text}");
+    }
+    assert_eq!(
+        super::plan::from_reading(Harness::Claude, NOW + 60, NOW).limit(),
+        None
+    );
+    assert_eq!(
+        rate_limit_capacity(Harness::Claude, || true).and_then(WaitFor::limit),
+        None
+    );
 }
 
 fn p(reset: i64) -> Plan {
@@ -59,6 +111,7 @@ fn reset_wait(reset: i64) -> WaitFor {
     WaitFor::Reset {
         harness: Harness::Claude,
         reset,
+        limit: None,
     }
 }
 
@@ -67,6 +120,7 @@ fn capacity_wait(reset: Option<i64>, why: Waiting) -> WaitFor {
         harness: Harness::Claude,
         reset,
         why,
+        limit: None,
     }
 }
 
@@ -163,6 +217,7 @@ fn issue_2911_codex_credits_wait_for_capacity() {
             harness: Harness::Codex,
             reset: None,
             why: Waiting::Credits,
+            limit: None,
         },
         "Codex states no reset, so there is nothing to sleep to"
     );

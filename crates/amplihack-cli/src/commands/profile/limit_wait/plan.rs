@@ -183,12 +183,18 @@ pub(crate) enum WaitFor {
     Reset {
         harness: Harness,
         reset: i64,
+        /// Which window the limit names, from the parsed message (issue
+        /// #3754); `None` when nothing says, as for a reset read from the
+        /// auto-switch readings.
+        limit: Option<LimitKind>,
     },
     Capacity {
         harness: Harness,
         reset: Option<i64>,
         /// Why this limit has no reset the step can wait for.
         why: Waiting,
+        /// Which window or budget the limit names, as for `Reset`.
+        limit: Option<LimitKind>,
     },
     /// The login in `$HOME/.claude` changing (issue #2731): a spend limit
     /// that states no reset, or a spend limit met on a credit login that
@@ -219,6 +225,17 @@ impl WaitFor {
         }
     }
 
+    /// Which window or budget the limit names, for the `start` line's
+    /// `limit=` (issue #3754). A login-change wait is started by a spend
+    /// limit and by nothing else; a skip names none.
+    pub(crate) fn limit(self) -> Option<LimitKind> {
+        match self {
+            WaitFor::Reset { limit, .. } | WaitFor::Capacity { limit, .. } => limit,
+            WaitFor::LoginChange { .. } => Some(LimitKind::Spend),
+            WaitFor::Skip(_) => None,
+        }
+    }
+
     /// Why this wait is for capacity, for the `waiting_for_capacity` line;
     /// `None` for a reset wait and for a skip.
     pub(crate) fn waiting_for_capacity(self) -> Option<Waiting> {
@@ -246,6 +263,7 @@ pub(crate) fn wait_for_message(message: Option<LimitMessage>, now: i64) -> WaitF
         harness: m.harness,
         reset: m.reset,
         why,
+        limit: Some(m.kind),
     };
     match m.reset {
         // No usage window's reset lifts a spend limit, and no login of the
@@ -261,11 +279,13 @@ pub(crate) fn wait_for_message(message: Option<LimitMessage>, now: i64) -> WaitF
             harness: m.harness,
             reset: Some(held(r, now, Some(m.kind))),
             why: Waiting::ResetTooFar,
+            limit: Some(m.kind),
         },
         Some(r) if r <= now => capacity(Waiting::PassedReset),
         Some(reset) => WaitFor::Reset {
             harness: m.harness,
             reset,
+            limit: Some(m.kind),
         },
     }
 }
@@ -348,13 +368,18 @@ pub(crate) fn from_reading(harness: Harness, reset: i64, now: i64) -> WaitFor {
         harness,
         reset: Some(reset),
         why,
+        limit: None,
     };
     if reset > now.saturating_add(FIVE_HOURS) {
         capacity(held(reset, now, None), Waiting::ResetTooFar)
     } else if reset <= now {
         capacity(reset, Waiting::PassedReset)
     } else {
-        WaitFor::Reset { harness, reset }
+        WaitFor::Reset {
+            harness,
+            reset,
+            limit: None,
+        }
     }
 }
 
@@ -377,6 +402,7 @@ pub(crate) fn rate_limit_capacity(
         harness,
         reset: None,
         why: Waiting::NoReset,
+        limit: None,
     })
 }
 
@@ -416,6 +442,32 @@ pub(crate) enum PlanKind {
     Capacity,
 }
 
+/// Which events may end a wait, for the `start` line's `ends_on=` (issue
+/// #3754). A closed set; every wait also ends on a stop signal and on the
+/// end of its session, which no token names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EndsOn {
+    /// A deadline (the limit's reset, or an earlier recorded reset, plus
+    /// [`MARGIN`]), or before it a login with room: the rotator's recorded
+    /// room, a change to a login with room, or another login's room.
+    ResetOrRoom,
+    /// No deadline: only a login with room ends it.
+    Room,
+    /// A login-change wait (issue #2731): only the login changing, or the
+    /// end of the block on a credit login (issue #3627).
+    LoginChange,
+}
+
+impl EndsOn {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            EndsOn::ResetOrRoom => "reset_or_room",
+            EndsOn::Room => "room",
+            EndsOn::LoginChange => "login_change",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Plan {
     /// When the wait ends if no event ends it first: the reset plus the
@@ -452,6 +504,19 @@ impl Plan {
     /// back onto the same spent login.
     pub(crate) fn capacity_may_end(&self) -> bool {
         !self.is_login_change()
+    }
+
+    /// What may end this wait, for the `start` line's `ends_on=` (issue
+    /// #3754). Read from the plan alone, so the line cannot disagree with
+    /// the wait it describes.
+    pub(crate) fn ends_on(&self) -> EndsOn {
+        if self.is_login_change() {
+            EndsOn::LoginChange
+        } else if self.until.is_some() {
+            EndsOn::ResetOrRoom
+        } else {
+            EndsOn::Room
+        }
     }
 
     /// A plan with a deadline the caller chooses, for the wait's own tests.
@@ -578,5 +643,38 @@ pub(crate) fn earliest(p: Plan, other: Option<i64>, now: i64) -> Plan {
         until: Some(until),
         bound: Bound::EarliestReset,
         ..p
+    }
+}
+
+/// The plan for the wait a step starts when the login in `$HOME/.claude`
+/// changed, during `replaced` or just before it, to a login the rotator
+/// records with no room (issue #3754).
+///
+/// The step now waits for that login. Its deadline is the earlier of
+/// `login_reset`, the end the rotate ledger records for a block on that
+/// login, held to the weekly window ([`held`]) and with [`MARGIN`] added,
+/// and `replaced`'s own deadline. With neither there is none. No timer is
+/// added: the wait still blocks on the files it watches, and only a
+/// deadline the replaced wait already had, or one the ledger records, can
+/// end it on time. A recorded reset at or before `now` is not a deadline.
+///
+/// The kind is `replaced`'s, so a capacity wait's retry may still move to
+/// another login. The `reset=` the line shows is the new login's recorded
+/// reset when it times the wait, and otherwise `replaced`'s. A login-change
+/// wait is never replaced this way (its room gate is open), and is returned
+/// as it was.
+pub(crate) fn after_full_login(replaced: Plan, login_reset: Option<i64>, now: i64) -> Plan {
+    if replaced.is_login_change() {
+        return replaced;
+    }
+    let own = login_reset.filter(|r| *r > now).map(|r| held(r, now, None));
+    match own {
+        Some(r) if replaced.until.is_none_or(|u| r.saturating_add(MARGIN) < u) => Plan {
+            until: Some(r.saturating_add(MARGIN)),
+            bound: Bound::ResetMargin,
+            reset: Some(r),
+            ..replaced
+        },
+        _ => replaced,
     }
 }

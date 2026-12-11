@@ -306,7 +306,7 @@ fn e1_with_no_login_left_the_wait_ends_at_the_earliest_reset_across_logins() {
         ),
         "{start}"
     );
-    assert!(start.ends_with(" bound=earliest_reset+margin"), "{start}");
+    assert!(start.contains(" bound=earliest_reset+margin "), "{start}");
     let until = instant(between(start, "until", "bound"));
     assert!(
         (TEST_NOW + 900 + 120 - 5..=TEST_NOW + 900 + 120).contains(&until),
@@ -349,7 +349,7 @@ fn e1_a_wait_with_no_deadline_of_its_own_takes_the_block_end() {
         ),
         "{start}"
     );
-    assert!(start.ends_with(" bound=earliest_reset+margin"), "{start}");
+    assert!(start.contains(" bound=earliest_reset+margin "), "{start}");
     assert_eq!(ev[2..], ["end reason=reset reached", "resume attempt=3"]);
     assert_ran_on_y(&f, 3);
 }
@@ -362,7 +362,7 @@ fn e1_a_later_block_on_another_login_leaves_the_wait_on_its_own_reset() {
     let out = f.run(&mut x_then_y(&f, LIMIT_TEXT, Y_LATER));
     assert!(out.status.success(), "{}", describe(&out));
     let start = &events(&out)[0];
-    assert!(start.ends_with(" bound=reset+margin"), "{start}");
+    assert!(start.contains(" bound=reset+margin "), "{start}");
     assert!(
         start.contains("reset=2026-10-18 08:30:00 -07:00"),
         "the message's reset: {start}"
@@ -452,7 +452,7 @@ fn one_login_run_on(f: &Fixture, auto_switch: bool) -> Command {
 /// after `TEST_NOW` plus the margin. Blocks are stamped on the real clock and
 /// moved onto the wait's by distance, so a few seconds may be lost.
 fn assert_ends_at_block(start: &str, ends_in: i64) {
-    assert!(start.ends_with(" bound=earliest_reset+margin"), "{start}");
+    assert!(start.contains(" bound=earliest_reset+margin "), "{start}");
     let until = instant(between(start, "until", "bound"));
     let want = TEST_NOW + ends_in + 120;
     assert!(
@@ -507,7 +507,7 @@ fn e2_an_excluded_login_and_one_with_no_login_of_its_own_are_passed_over() {
     let out = f.run(&mut c);
     assert!(out.status.success(), "{}", describe(&out));
     let start = &events(&out)[0];
-    assert!(start.ends_with(" bound=reset+margin"), "{start}");
+    assert!(start.contains(" bound=reset+margin "), "{start}");
     assert_eq!(f.count("0"), 2, "{}", describe(&out));
     assert_eq!(f.call("0", 2)["PROFILE"], "X", "the retry stays on X");
 
@@ -530,7 +530,7 @@ fn e2_with_auto_switch_off_no_other_logins_block_ends_the_wait() {
     let out = f.run(&mut one_login_run_on(&f, false));
     assert!(out.status.success(), "{}", describe(&out));
     let start = &events(&out)[0];
-    assert!(start.ends_with(" bound=reset+margin"), "{start}");
+    assert!(start.contains(" bound=reset+margin "), "{start}");
     assert_eq!(f.count("0"), 2, "{}", describe(&out));
     assert_eq!(f.call("0", 2)["PROFILE"], "X", "the retry stays on X");
 }

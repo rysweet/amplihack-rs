@@ -175,7 +175,7 @@ fn a_weekly_limit_runs_the_agent_once_at_its_reset_and_not_before() {
     assert!(
         starts[0].contains(" reset=2026-10-20 00:00:00 -07:00 ")
             && starts[0].contains(" until=2026-10-20 00:02:00 -07:00 ")
-            && starts[0].ends_with(" bound=reset+margin"),
+            && starts[0].contains(" bound=reset+margin "),
         "the wait's deadline is the stated reset plus the margin: {}",
         starts[0]
     );

@@ -55,7 +55,7 @@ fn spend_in_two_hours() -> String {
 /// the message.
 const SPEND_WAITING: &str = "waiting_for_capacity reason=spend_limit harness=claude until=none";
 const SPEND_START: &str = "start reason=spend_limit wait=login_change harness=claude \
-                           reset=none until=none bound=none";
+                           reset=none until=none bound=none limit=spend ends_on=login_change";
 
 /// Marks X as a credit login: an entry of the `overflow=` order.
 fn x_is_a_credit_login(f: &Fixture) {
@@ -146,7 +146,7 @@ fn a_plan_logins_far_spend_reset_is_still_a_capacity_wait_that_room_ends() {
     );
     assert!(
         ev[1].starts_with("start reason=usage_limit wait=capacity harness=claude reset=2")
-            && ev[1].ends_with(" bound=reset+margin"),
+            && ev[1].contains(" bound=reset+margin "),
         "{ev:?}"
     );
     assert!(ROTATOR_ENDINGS.contains(&ev[2].as_str()), "{ev:?}");
@@ -247,7 +247,7 @@ fn a_step_under_an_inherited_credit_profile_with_no_rotator_keeps_the_capacity_w
         );
         assert!(
             ev[1].starts_with("start reason=usage_limit wait=capacity harness=claude reset=2")
-                && ev[1].ends_with(" bound=reset+margin"),
+                && ev[1].contains(" bound=reset+margin "),
             "{ev:?}"
         );
         assert_eq!(ev[2], "end reason=reset reached", "{ev:?}");
@@ -405,7 +405,7 @@ fn an_inherited_credit_profiles_spend_limit_that_writes_no_block_waits_to_its_re
         );
         assert!(
             ev[1].starts_with("start reason=usage_limit wait=capacity harness=claude reset=2")
-                && ev[1].ends_with(" bound=reset+margin"),
+                && ev[1].contains(" bound=reset+margin "),
             "{ev:?}"
         );
         assert_eq!(ev[2], "end reason=reset reached", "{ev:?}");
@@ -472,7 +472,7 @@ fn an_inherited_credit_profiles_spend_limit_with_a_reset_already_reached_waits_f
     );
     assert!(
         ev[1].starts_with("start reason=usage_limit wait=capacity harness=claude reset=")
-            && ev[1].ends_with(" until=none bound=none"),
+            && ev[1].contains(" until=none bound=none "),
         "{ev:?}"
     );
     assert_eq!(ev[2..], ["end reason=login capacity", "resume attempt=2"]);

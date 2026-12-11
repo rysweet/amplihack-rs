@@ -15,7 +15,7 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
 const START: &str = "amplihack.recipe.usage_limit_wait start reason=usage_limit account=work \
-                     reset=none until=none bound=none";
+                     reset=none until=none bound=none limit=unknown ends_on=room";
 const END: &str = "amplihack.recipe.usage_limit_wait end reason=login changed";
 
 fn read(p: &Path) -> String {

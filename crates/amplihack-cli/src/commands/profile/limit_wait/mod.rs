@@ -68,6 +68,11 @@
 //! retry then runs on that login. Every wait names its login
 //! (`Waiter::note_attempt_login`).
 //!
+//! Issue #3754: a swap of `$HOME/.claude` onto a login the rotator records
+//! with no room ends the wait `login full`, with no retry, and a wait for
+//! that login starts at once (`full_login`). Each `start` line names the
+//! limit it waits for and what may end it (`limit=`, `ends_on=`).
+//!
 //! `Waiter` decides what happens after a limit; the one supervisor loop,
 //! `auto_switch::rerun::run`, runs the attempts with or without auto-switch.
 //! Log lines are built only from static text, integers and parsed instants.
@@ -78,6 +83,7 @@ pub(crate) mod credit_block;
 mod ending;
 mod events;
 pub(crate) mod fingerprint;
+mod full_login;
 mod ledger;
 mod marks;
 pub(crate) mod plan;
@@ -95,6 +101,8 @@ mod tests_claude_args;
 mod tests_fingerprint;
 #[cfg(test)]
 mod tests_fingerprint_ledgers;
+#[cfg(test)]
+mod tests_full_login;
 #[cfg(test)]
 mod tests_log;
 #[cfg(test)]
@@ -138,6 +146,7 @@ use super::attempt::Signals;
 use super::name::ProfileName;
 use super::rotate;
 use super::store::ProfileStore;
+use crate::commands::recipe::run::limit_patterns::LimitKind;
 use amplihack_utils::rotator_status::Ledger;
 use anyhow::Result;
 use clock::Clock;
@@ -205,6 +214,15 @@ struct RealDeps<'a> {
     /// is for, on `$HOME/.claude` or under an inherited credit profile;
     /// `None` for every other wait.
     credit_block: Option<CreditBlock>,
+    /// Issue #3754: the full login [`WaitDeps::login_full`] last found the
+    /// login changed to, for the wait `after_limit` starts for it.
+    full: Option<String>,
+    /// Issue #3754: when the first wait for this limit began, on the wait's
+    /// clock: the freshness floor of every capacity reading for the whole
+    /// chain of waits one limit makes. A wait started for a full login is
+    /// still waiting on the limit the attempt met, so a reading taken after
+    /// that limit counts for it, as it would have for the wait it replaced.
+    since: i64,
 }
 
 impl WaitDeps for RealDeps<'_> {
@@ -246,15 +264,20 @@ impl WaitDeps for RealDeps<'_> {
     }
 
     fn rotator_capacity(&mut self, start: i64) -> bool {
-        self.watch.rotator_capacity(start)
+        self.watch.rotator_capacity(start.min(self.since))
     }
 
     fn other_capacity(&mut self, start: i64) -> bool {
-        (self.probe)(start, self.clock.now())
+        (self.probe)(start.min(self.since), self.clock.now())
     }
 
     fn change_may_end(&mut self) -> bool {
         change_may_end(self.plan, self.watch)
+    }
+
+    fn login_full(&mut self) -> bool {
+        self.full = full_login::full_login(self.plan, self.watch, self.attempt_login);
+        self.full.is_some()
     }
 
     fn block_ended(&mut self) -> Option<BlockEnd> {
@@ -749,7 +772,7 @@ impl Waiter {
             .blocked
             .map_or(inherited, |(why, _)| WaitFor::Skip(why));
         let (harness, p, shape) = match waiting {
-            WaitFor::Reset { harness, reset } => (harness, plan(now, reset), Shape::Reset),
+            WaitFor::Reset { harness, reset, .. } => (harness, plan(now, reset), Shape::Reset),
             WaitFor::Capacity { harness, reset, .. } => {
                 (harness, plan_capacity(now, reset), Shape::Capacity)
             }
@@ -796,7 +819,7 @@ impl Waiter {
             };
         }
         self.marks.record(mark.clone());
-        let account = mark.as_deref();
+        let mut account = mark;
         // Each wait chooses its own retry login and only its own. The
         // clear is here, above the retry-before-wait return below, so a
         // value an earlier wait left behind can never pick the login a
@@ -810,7 +833,7 @@ impl Waiter {
         // Issue #2857: one line per re-entry, before the wait's own `start`,
         // so a re-entry whose limit the planner skipped writes nothing.
         if let Some(met) = reentry {
-            emit(&Event::Reentered { met }, account);
+            emit(&Event::Reentered { met }, account.as_deref());
         }
         // Issue #2911: a capacity or login-change wait says so plainly, on
         // stderr and in the run's recipe log, naming the login and why. Such
@@ -823,7 +846,7 @@ impl Waiter {
                     why,
                     until: p.until,
                 },
-                account,
+                account.as_deref(),
             );
             // A wait with no deadline lasts until an event, which on a host
             // with no rotator and no other login may be a person's action;
@@ -832,108 +855,175 @@ impl Waiter {
                 eprintln!("{NO_DEADLINE}");
             }
         }
-        emit(
-            &Event::Start {
-                harness,
-                reset: p.reset,
-                until: p.until,
-                bound: p.bound,
-                shape,
-            },
-            account,
-        );
-        // Issue #3627: only a credit login's login-change wait reads the
-        // block on that login, on `$HOME/.claude` or under an inherited
-        // profile; any other wait already ends on room or its reset. The
-        // block is in the rotate ledger, which the wait then also watches:
-        // a step under an inherited profile watches it for nothing else. A
-        // block the step handed to a busy rotator is the baseline from the
-        // start, read from the hand-off until that rotator applies it.
-        let credit_block = credit_login
-            .filter(|_| p.is_login_change())
-            .zip(self.ledger_root())
-            .map(|(login, root)| CreditBlock::new(root, login));
-        let also = credit_block.as_ref().map(CreditBlock::ledger_file);
-        // The watches are made before the login is read below, so a change
-        // that lands after that reading wakes the wait.
-        let mut wake = Wake::new(&self.watch, also, self.parent, signals.interrupt());
-        // The login may already have changed while the attempt was failing,
-        // which on a shared-login host is the common case: there is then
-        // nothing left to wait for. The comparison fails closed, so a ledger
-        // the rotator is mid-replace reads as no change and the step waits
-        // as it otherwise would.
-        //
-        // Issue #2857: a login that moved is not by itself a login that can
-        // be used. This is the one early exit that never sleeps, so a swap
-        // onto a login already at its limit sends the retry straight at it;
-        // the same room gate the wait's own exits use holds it back, and the
-        // step then waits as it would have had nothing moved.
-        if changed(&self.attempt_login, self.watch.login()) && change_may_end(&p, &self.watch) {
-            emit(&Event::End(End::LoginChanged), account);
-            if let Some(finish) = self.prompt_for_the_retry(replay, p.reset) {
-                return finish;
-            }
-            log(&Event::Resume {
-                attempt: n.saturating_add(1),
-            });
-            // A login change claims the retry will work, so a limit on that
-            // retry contradicts it (issue #2857).
-            self.said_try_now = End::LoginChanged.said_try_now();
-            // Nothing is recorded in the wait ledger: no time passed.
-            return AfterLimit::Retry;
-        }
-        let mut deps = RealDeps {
-            clock: &mut self.clock,
-            watch: &self.watch,
-            wake: &mut wake,
-            signals,
-            parent: self.parent,
-            probe,
-            attempt_login: &self.attempt_login,
-            plan: &p,
-            credit_block,
-        };
-        let waited_from = std::time::Instant::now();
-        let end = wait::wait(&p, &mut deps);
-        // Real time, not the test clock: auto-drive compares it with its own
-        // wall time (issue #1743).
-        ledger::record(waited_from.elapsed());
-        // The retry may move to another login after a capacity wait however
-        // it ended (#1801), and after a wait of any kind that ended because
-        // another login has room (#2694).
-        let room_was_seen = end == End::OtherCapacity;
-        let capacity = p.kind == PlanKind::Capacity;
-        self.retry_move = (capacity || room_was_seen).then_some(RetryMove {
-            start: now,
-            room_was_seen,
-        });
-        // Issue #2967: the other login's block ended, so the retry runs on it.
-        self.reached_earliest_reset = end == End::ResetReached && p.bound == Bound::EarliestReset;
-        emit(&Event::End(end), account);
-        match end {
-            End::Signal(sig) => AfterLimit::Finish(Some(128 + sig)),
-            End::SessionEnded => AfterLimit::Finish(None),
-            // Every other end is a limit event, and earns a retry. A limit on
-            // that retry is another wait, not a failure (issue #2911).
-            End::ResetReached
-            | End::LoginChanged
-            | End::RotatorCapacity
-            | End::OtherCapacity
-            | End::BlockLifted
-            | End::BlockEnded => {
-                if let Some(finish) = self.prompt_for_the_retry(replay, p.reset) {
-                    return finish;
+        let (mut p, mut limit, mut credit_login) = (p, waiting.limit(), credit_login);
+        // Issue #3754: one pass per login waited on. A pass ends with a
+        // retry, a finish, or `login full`, after which the next pass waits
+        // for the full login the rotator moved in. Each such pass needs a
+        // rotator write naming a login other than the one it is for, so the
+        // passes are paced by those writes and by nothing timed.
+        loop {
+            emit(
+                &Event::Start {
+                    harness,
+                    reset: p.reset,
+                    until: p.until,
+                    bound: p.bound,
+                    shape,
+                    limit,
+                    ends_on: p.ends_on(),
+                },
+                account.as_deref(),
+            );
+            // Issue #3627: only a credit login's login-change wait reads the
+            // block on that login, on `$HOME/.claude` or under an inherited
+            // profile; any other wait already ends on room or its reset. The
+            // block is in the rotate ledger, which the wait then also
+            // watches: a step under an inherited profile watches it for
+            // nothing else. A block the step handed to a busy rotator is the
+            // baseline from the start, read from the hand-off until that
+            // rotator applies it.
+            let credit_block = credit_login
+                .take()
+                .filter(|_| p.is_login_change())
+                .zip(self.ledger_root())
+                .map(|(login, root)| CreditBlock::new(root, login));
+            let also = credit_block.as_ref().map(CreditBlock::ledger_file);
+            let (end, full) = {
+                // The watches are made before the login is read below, so a
+                // change that lands after that reading wakes the wait.
+                let mut wake = Wake::new(&self.watch, also, self.parent, signals.interrupt());
+                // The login may already have changed while the attempt was
+                // failing, which on a shared-login host is the common case:
+                // there is then nothing left to wait for. The comparison
+                // fails closed, so a ledger the rotator is mid-replace reads
+                // as no change and the step waits as it otherwise would.
+                //
+                // Issue #2857: a login that moved is not by itself a login
+                // that can be used. This is the one early exit that never
+                // sleeps, so a swap onto a login already at its limit sends
+                // the retry straight at it; the same room gate the wait's own
+                // exits use holds it back.
+                if changed(&self.attempt_login, self.watch.login())
+                    && change_may_end(&p, &self.watch)
+                {
+                    emit(&Event::End(End::LoginChanged), account.as_deref());
+                    if let Some(finish) = self.prompt_for_the_retry(replay, p.reset) {
+                        return finish;
+                    }
+                    log(&Event::Resume {
+                        attempt: n.saturating_add(1),
+                    });
+                    // A login change claims the retry will work, so a limit on
+                    // that retry contradicts it (issue #2857).
+                    self.said_try_now = End::LoginChanged.said_try_now();
+                    // Nothing is recorded in the wait ledger: no time passed.
+                    return AfterLimit::Retry;
                 }
-                log(&Event::Resume {
-                    attempt: n.saturating_add(1),
-                });
-                // Issue #2857: each of these ends but a credit login's block
-                // that ended at its own end claimed the retry would work, so
-                // a limit on it contradicts that claim.
-                self.said_try_now = end.said_try_now();
-                AfterLimit::Retry
+                // Issue #3754: held back because the login now live is full,
+                // this wait ends at once and that login's own wait starts.
+                if let Some(login) = full_login::full_login(&p, &self.watch, &self.attempt_login) {
+                    (End::LoginFull, Some(login))
+                } else {
+                    let mut deps = RealDeps {
+                        clock: &mut self.clock,
+                        watch: &self.watch,
+                        wake: &mut wake,
+                        signals,
+                        parent: self.parent,
+                        probe,
+                        attempt_login: &self.attempt_login,
+                        plan: &p,
+                        credit_block,
+                        full: None,
+                        since: now,
+                    };
+                    let waited_from = std::time::Instant::now();
+                    let end = wait::wait(&p, &mut deps);
+                    // Real time, not the test clock: auto-drive compares it
+                    // with its own wall time (issue #1743).
+                    ledger::record(waited_from.elapsed());
+                    (end, deps.full.take())
+                }
+            };
+            if end == End::LoginFull
+                && let Some(login) = full
+            {
+                emit(&Event::End(end), account.as_deref());
+                (p, limit) = self.wait_for_full_login(p, &login);
+                account = Some(login);
+                continue;
             }
+            // The retry may move to another login after a capacity wait
+            // however it ended (#1801), and after a wait of any kind that
+            // ended because another login has room (#2694).
+            let room_was_seen = end == End::OtherCapacity;
+            let capacity = p.kind == PlanKind::Capacity;
+            self.retry_move = (capacity || room_was_seen).then_some(RetryMove {
+                start: now,
+                room_was_seen,
+            });
+            // Issue #2967: the other login's block ended, so the retry runs
+            // on it.
+            self.reached_earliest_reset =
+                end == End::ResetReached && p.bound == Bound::EarliestReset;
+            emit(&Event::End(end), account.as_deref());
+            return match end {
+                End::Signal(sig) => AfterLimit::Finish(Some(128 + sig)),
+                End::SessionEnded => AfterLimit::Finish(None),
+                // Every other end is a limit event, and earns a retry. A
+                // limit on that retry is another wait, not a failure (issue
+                // #2911). `LoginFull` always names its login and is handled
+                // above; it is listed here only so the match stays whole.
+                End::ResetReached
+                | End::LoginChanged
+                | End::RotatorCapacity
+                | End::OtherCapacity
+                | End::BlockLifted
+                | End::BlockEnded
+                | End::LoginFull => {
+                    if let Some(finish) = self.prompt_for_the_retry(replay, p.reset) {
+                        return finish;
+                    }
+                    log(&Event::Resume {
+                        attempt: n.saturating_add(1),
+                    });
+                    // Issue #2857: each of these ends but a credit login's
+                    // block that ended at its own end claimed the retry would
+                    // work, so a limit on it contradicts that claim.
+                    self.said_try_now = end.said_try_now();
+                    AfterLimit::Retry
+                }
+            };
         }
+    }
+
+    /// Issue #3754: moves this step onto `login`, the full login the rotator
+    /// moved into `$HOME/.claude` while it waited under `replaced`, and
+    /// returns the plan and the limit of that login's own wait.
+    ///
+    /// The login becomes the attempt's login (`attempt_login`, anchored on
+    /// the rotate ledger, and `attempt_name`), so the new wait's login
+    /// change is a change away from it, and it is recorded in [`Marks`].
+    /// The limit is the one the swap record read on it
+    /// ([`full_login::recorded_limit`]). The deadline is the earlier of the
+    /// reset the rotate ledger records for a block on it and `replaced`'s
+    /// ([`plan::after_full_login`]).
+    fn wait_for_full_login(
+        &mut self,
+        replaced: plan::Plan,
+        login: &str,
+    ) -> (plan::Plan, Option<LimitKind>) {
+        let real_now = super::fsx::now();
+        let limit = full_login::recorded_limit(self.watch.store_root(), login, real_now);
+        let now = self.clock.now();
+        let reset = self.ledger_root().and_then(|root| {
+            rotate::step_block::earliest_end(&root, &[login], real_now)
+                .map(|(_, until)| now.saturating_add(until.saturating_sub(real_now)))
+        });
+        self.attempt_login = Some((Source::Cycle, login.to_string()));
+        self.attempt_name = Some(login.to_string());
+        self.marks.record(Some(login.to_string()));
+        (plan::after_full_login(replaced, reset, now), limit)
     }
 
     /// The input for the retry this wait earned, asked of `replay` the
