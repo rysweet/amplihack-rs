@@ -134,8 +134,73 @@ fn the_rotator_does_not_move_onto_a_credit_login_with_a_session() {
     let session = Session::start(&f, "spare");
     let before = f.logins();
 
-    f.run(&["profile", "rotate"]);
+    let out = f.run(&["profile", "rotate"]);
+    // The cycle reached the target choice and skipped `spare` for its
+    // session, rather than stopping earlier for some other reason.
+    let log = f.log();
+    assert!(
+        log.contains("credit logins unavailable (session running): spare"),
+        "no session-running skip for spare in the rotate log:\n{log}\nstderr: {}",
+        text(&out.stderr)
+    );
     assert_eq!(f.logins(), before, "the rotator moved a login");
     assert_eq!(ino(&f.home_login()), Some(f.live_ino));
+    drop(session);
+}
+
+/// A running session hides auto-switch's hold in the snapshot's one skip
+/// reason; the pointer-only switch still refuses a parked login. The leased
+/// and hosting cases, which need a consistent auto-switch lease, are in
+/// `rotate::tests_switch_candidates`.
+#[test]
+fn a_parked_credit_login_with_a_session_is_still_refused() {
+    let f = Fixture::new();
+    credit(&f, "spare");
+    private_file(
+        &f.root
+            .join(".auto-switch.d")
+            .join("parked")
+            .join("spare")
+            .join(".credentials.json"),
+        "{}",
+    );
+    let session = Session::start(&f, "spare");
+    let before = f.logins();
+
+    let out = f.run(&["profile", "switch", "spare"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stdout));
+    assert!(
+        text(&out.stderr).contains("profile spare is not a rotate candidate (parked)"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(default_of(&f), None, "no pointer");
+    assert!(!pin(&f).exists());
+    assert_eq!(f.logins(), before);
+    drop(session);
+}
+
+/// An earlier pin is neither cleared nor kept silently: the switch prints
+/// that rotation is still held.
+#[test]
+fn a_pointer_only_switch_names_an_earlier_pin() {
+    let f = Fixture::new();
+    credit(&f, "spare");
+    f.ok(&["profile", "switch", "extra"]);
+    assert_eq!(fs::read_to_string(pin(&f)).unwrap(), "extra\n");
+    let session = Session::start(&f, "spare");
+    let before = f.logins();
+
+    let out = f.run(&["profile", "switch", "spare"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    assert_eq!(stdout.lines().count(), 2, "{stdout}");
+    assert!(
+        stdout.contains("Rotation is still held on extra"),
+        "{stdout}"
+    );
+    assert_eq!(fs::read_to_string(pin(&f)).unwrap(), "extra\n");
+    assert_eq!(default_of(&f).as_deref(), Some("spare\n"));
+    assert_eq!(f.logins(), before);
     drop(session);
 }

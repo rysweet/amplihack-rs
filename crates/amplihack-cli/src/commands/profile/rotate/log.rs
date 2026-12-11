@@ -336,6 +336,22 @@ pub mod msg {
         )
     }
 
+    /// Issue #3769: the second stdout line of that switch when an earlier
+    /// rotation pin is still in place, which it neither writes nor clears.
+    pub fn switch_pointer_only_held(pin: &super::super::pin::PinState) -> Option<String> {
+        use super::super::pin::PinState;
+        match pin {
+            PinState::None => None,
+            PinState::Pinned(p) | PinState::Missing(p) => Some(format!(
+                "Rotation is still held on {p} by an earlier switch; `amplihack profile switch --none` releases it."
+            )),
+            PinState::Unreadable => Some(
+                "A rotation hold file is in place but cannot be read; `amplihack profile switch --none` removes it."
+                    .to_string(),
+            ),
+        }
+    }
+
     /// After a swap off API-key profile `from` onto `to`.
     pub fn off_platform(from: &ProfileName, to: &ProfileName) -> String {
         format!("moved ~/.claude off API key profile {from} to {to}")

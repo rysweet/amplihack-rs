@@ -24,12 +24,12 @@ use super::platform_block;
 use super::prelude::{Prelude, locked_prelude};
 use super::settings;
 use super::swap::{self, LOGIN_NOT_MOVABLE, NO_STORED_LOGIN_HINT, Source};
+use super::switch_credit::{auto_switch_held, credit_session};
 use super::{Released, TuneFlags};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{CREDS, State, exists, now};
 use crate::commands::profile::kind::{self, Kind};
 use crate::commands::profile::name::ProfileName;
-use crate::commands::profile::overflow::PLATFORM_TIER;
 use crate::commands::profile::pointer;
 use crate::commands::profile::shared_dirs;
 use crate::commands::profile::store::ProfileStore;
@@ -149,7 +149,13 @@ pub(super) fn switch_in(
         }
         Some(_) if credit_session(&first, name) => {
             // Issue #3769: moving this login would log its session out, but
-            // launches through the pointer use its folder directly.
+            // launches through the pointer use its folder directly. Only
+            // the running-session refusal is lifted: the snapshot records
+            // one skip per profile, session first, so auto-switch's hold on
+            // this login is asked for here and still refuses.
+            if let Some(reason) = auto_switch_held(store, &first, name)? {
+                return Err(ProfileError::RotateRefused(reason));
+            }
             out.emit(now(), &msg::switched_pointer_only(name));
             Switched::PointedOnly(name.clone())
         }
@@ -195,7 +201,8 @@ pub(super) fn switch_in(
             Err(err)
         }
     };
-    // Issue #3769: a pointer-only switch sets no pin and keeps any pin.
+    // Issue #3769: a pointer-only switch sets no pin. An earlier pin stays,
+    // and `switch_live` prints it, so the hold is never kept silently.
     let pinned = !matches!(switched, Switched::PointedOnly(_));
     if pinned && let Err(err) = pin::write(&ctx.rs, name) {
         return after("rotation hold", err);
@@ -234,6 +241,17 @@ pub(super) fn not_a_candidate(
         .skips
         .iter()
         .find_map(|(n, s)| (n == name).then_some(*s))?;
+    skip_refusal(store, snap, name, skip)
+}
+
+/// The refusal [`not_a_candidate`] gives for `skip`; `None` for
+/// [`Skip::Live`].
+pub(super) fn skip_refusal(
+    store: &ProfileStore,
+    snap: &Snap,
+    name: &ProfileName,
+    skip: Skip,
+) -> Option<String> {
     let why = skip.as_str();
     let detail = match skip {
         // Checked by the caller; a live target moves nothing.
@@ -291,20 +309,6 @@ pub(super) fn not_a_candidate(
     Some(format!(
         "profile {name} is not a rotate candidate ({why}): {detail}"
     ))
-}
-
-/// Issue #3769: `name` is a credit login (marked `overflow=`, not at the
-/// API-key tier) that the locked snapshot skips for a running session. When
-/// `/proc` cannot be scanned every profile counts as having one; the
-/// pointer-only switch moves and pins nothing, so that is safe.
-fn credit_session(snap: &Snap, name: &ProfileName) -> bool {
-    snap.overflow
-        .iter()
-        .any(|e| &e.name == name && e.tier != PLATFORM_TIER)
-        && snap
-            .skips
-            .iter()
-            .any(|(n, s)| n == name && *s == Skip::SessionRunning)
 }
 
 /// Why `name` may not be pinned for its spend, if it may not: it is an

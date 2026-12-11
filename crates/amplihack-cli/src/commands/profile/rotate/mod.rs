@@ -137,6 +137,8 @@ mod swap_record;
 #[cfg(unix)]
 mod switch;
 #[cfg(unix)]
+mod switch_credit;
+#[cfg(unix)]
 mod token_reports;
 #[cfg(all(test, unix))]
 pub(super) use swap::DOCUMENTED as DOCUMENTED_REFUSALS;
@@ -310,10 +312,8 @@ pub fn run(store: &ProfileStore, source: RootSource, args: RotateArgs) -> anyhow
     }
 }
 
-/// `profile switch NAME` swaps the login, pins rotation and makes NAME the
-/// default; a credit login with a running session only gets the default
-/// (#3769). A refused switch changes nothing and exits 1 (#3732). A failed
-/// write after the swap is an error, not a refusal.
+/// `profile switch NAME`: swap, pin and default, or only the default for a credit login
+/// with a session (#3769). A refusal changes nothing (#3732); a later write failing errs.
 pub(in crate::commands::profile) fn switch_live(
     store: &ProfileStore,
     name: &ProfileName,
@@ -337,7 +337,7 @@ pub(in crate::commands::profile) fn switch_live(
                 Ok(())
             }
             Ok(switch::Switched::PointedOnly(n)) => {
-                println!("{}", log::msg::switch_pointer_only_note(&n));
+                switch_credit::print_pointed(store, &n);
                 Ok(())
             }
             Ok(switch::Switched::AlreadyLive(n)) => {

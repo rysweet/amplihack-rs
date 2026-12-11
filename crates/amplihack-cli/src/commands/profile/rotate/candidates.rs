@@ -110,7 +110,6 @@ pub fn candidates(
     // Past `NoLogin` the login file is there: the home login plays no part.
     let kinds = kind::Ctx::load(store, None);
     for name in names.iter().filter_map(|n| ProfileName::parse(n).ok()) {
-        let n = name.as_str();
         let dir = store.verify_profile_dir(&name).ok();
         let resolved = std::cell::OnceCell::new();
         let resolved = || resolved.get_or_init(|| kinds.resolve_kind(store, &name));
@@ -130,14 +129,8 @@ pub fn candidates(
             Some(Skip::Excluded)
         } else if input.liveness.is_live(&name) {
             Some(Skip::SessionRunning)
-        } else if input.auto_switch.leased_to(n).is_some() {
-            Some(Skip::Leased)
-        } else if input.auto_switch.hosts.contains_key(n) {
-            Some(Skip::Hosting)
-        } else if parked_login(store.root(), n) {
-            Some(Skip::Parked)
         } else {
-            None
+            auto_switch_skip(store.root(), &input.auto_switch, &name)
         };
         match skip {
             Some(s) => skips.push((name, s)),
@@ -145,6 +138,24 @@ pub fn candidates(
         }
     }
     Ok((ok, skips))
+}
+
+/// Why auto-switch holds `name`'s login, if it does: lent to another
+/// profile's session, hosting another account's login, or parked. The last
+/// three skip reasons of [`candidates`], in its order. `candidates` records
+/// only the first reason, so `profile switch` asks this directly for a
+/// profile that a running session already skips (issue #3769).
+pub fn auto_switch_skip(root: &Path, ledger: &Ledger, name: &ProfileName) -> Option<Skip> {
+    let n = name.as_str();
+    if ledger.leased_to(n).is_some() {
+        Some(Skip::Leased)
+    } else if ledger.hosts.contains_key(n) {
+        Some(Skip::Hosting)
+    } else if parked_login(root, n) {
+        Some(Skip::Parked)
+    } else {
+        None
+    }
 }
 
 /// The profiles skipped as [`Skip::Refused`], for the overflow rule.
