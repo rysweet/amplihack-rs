@@ -36,6 +36,7 @@ task-oriented guidance is in the
 - [Limit kinds](#limit-kinds)
 - [The limit record](#the-limit-record)
 - [Which wait a limit starts](#which-wait-a-limit-starts)
+- [A limit on one model on a credit login](#a-limit-on-one-model-on-a-credit-login)
 - [How a wait wakes](#how-a-wait-wakes)
     - [A wait with no file events](#a-wait-with-no-file-events)
 - [The waiting_for_capacity line](#the-waiting_for_capacity-line)
@@ -306,7 +307,10 @@ alike:
 
 - a limit on one model, such as the Fable limit, which leaves the login free
   for every other model: a reset wait, or a capacity wait to the stated
-  reset held to the 62-day span (`reset_too_far`);
+  reset held to the 62-day span (`reset_too_far`). The record it writes for
+  the login and model adds an end to that wait and holds back a login
+  change; see
+  [A limit on one model on a credit login](#a-limit-on-one-model-on-a-credit-login);
 - a stated reset already behind the clock: a capacity wait with no deadline
   (`passed_reset`), which a login with room or a login change ends;
 - a stated reset more than 62 days away, beyond the span a block may cover: a
@@ -348,6 +352,49 @@ step writes no wait line and hands the `429` back to the recipe runner.
 No wait is planned with a deadline of now. A reset already behind the clock
 becomes a capacity wait with no deadline, so the retry does not meet the same
 limit in a loop.
+
+## A limit on one model on a credit login
+
+A step whose attempt started on a credit login and met a limit on one model,
+such as the Fable limit, keeps the wait the rows above give it: a reset wait
+to the stated reset, or a capacity wait. It writes no block. It records the
+limit for the login and the model in the rotate ledger, with `credit` set, and
+that record ends at the reset the message stated, which can be up to a month
+away ([#3768](https://github.com/rysweet/amplihack-rs/issues/3768); see
+[A limit on one model on a credit login](./profile-command.md#a-limit-on-one-model-on-a-credit-login)).
+The wait also watches the rotate ledger for that record:
+
+- It ends `record ended` when a reading shows the record no longer standing
+  after an earlier reading showed it standing. The rotator ends the record
+  when a call naming the model on the login is accepted, and it lapses at its
+  `until`. The step's own write counts as the first reading when it left the
+  record standing, so a record the rotator ends before the wait first reads
+  the ledger still ends the wait. When the record was handed on to a busy
+  rotator, or not written, the first reading that shows it standing is the
+  baseline, and a wait that never reads it standing does not end this way.
+  The retry runs on the login now live, or under the inherited profile.
+- On a `$HOME/.claude` step, while a rotator is rotating logins for the
+  profile root, a change of the live login, and room the rotator records, end
+  the wait only when the ledger's live login is not the recorded login and
+  holds no standing record for the model. A swap records both, and room on a
+  login holding the record is not room for that model. A ledger that cannot
+  be read, or names no live login, holds the change back. The room gate every
+  change passes still applies.
+- With no rotator running, or one that auto-switch leaves idle, the ledger's
+  `live` need not follow `$HOME/.claude`, so the hold does not apply and the
+  wait keeps the gate it had before #3768.
+
+A step under an inherited profile gets only the `record ended` end, because
+the rotator swaps no directory but `$HOME/.claude`. A ledger that is missing
+or cannot be read is no reading: it neither ends the wait nor holds a change
+back beyond what is described above. Nothing sets a timer or polls.
+
+While a supervised step waits after a limit that named one model, on a plan
+login or a credit login, it also holds a marker in the rotate state
+directory's `model_waits/`, removed when the wait ends. The rotator reads the
+markers only when choosing a credit login to move to, and passes over one
+whose record names a model a step is waiting on when another usable credit
+login has none. A marker that cannot be written leaves the wait as it was.
 
 ## How a wait wakes
 
@@ -483,6 +530,7 @@ amplihack: nothing records when this limit lifts, so this step waits with no dea
 | The wait for a full login reaches the deadline it kept from the wait it replaced ([A swap onto a full login](#a-swap-onto-a-full-login)) | `inherited deadline` | the step runs again once; a limit on that retry is not a re-entry, so no `reentered` line is written |
 | The rotator records a cycle with room after the wait began (a step on `$HOME/.claude`) | `rotator capacity` | the step runs again on the live login |
 | A reading shows another stored login with room (a step under an inherited profile with auto-switch on) | `login capacity` | the step runs again under that profile |
+| The credit login the step started on no longer holds the record of the one-model limit that started the wait, after a reading showed it standing: a call naming the model on it was accepted, or the record reached its `until` (a credit login's one-model wait only; see [A limit on one model on a credit login](#a-limit-on-one-model-on-a-credit-login)) | `record ended` | the step runs again on the login now live, or under its inherited profile |
 | The login in the step's directory changes | `login changed` | the step runs again on the login now live |
 | The block on the credit login the step started on ends before its own end: the rotator lifted it after a call on the login was accepted, or a person ran `amplihack profile overflow clear` (a credit login's spend-limit wait only) | `block lifted` | the step runs again on the login now live, or under its inherited profile |
 | The block on the credit login the step started on reaches its own end with no call on the login accepted, read at the rotator's next write to the ledger (a credit login's spend-limit wait only) | `block ended` | the step runs again on the login now live, or under its inherited profile |
