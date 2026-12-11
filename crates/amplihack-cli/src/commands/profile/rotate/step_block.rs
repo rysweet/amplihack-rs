@@ -87,10 +87,11 @@
 //!    The block is then handed to the rotator instead ([`handoff`], issue
 //!    #3515), which applies it under the lock at its next cycle by the same
 //!    rules ([`apply`]). Only a hand-off that cannot be written is lost.
-//! 4. **Load**; a ledger that disappeared between 0 and 3 is left alone.
+//! 4. **Load**; a ledger that disappeared between 0 and 3 is left alone,
+//!    with a line on stderr (issue #3755).
 //! 5. **Expired blocks are pruned**, so that a block left for this login is
 //!    an active one. **It is then kept as it is**: never extended, never
-//!    alerted about twice.
+//!    alerted about twice. Issue #3755: the step's stderr says so.
 //! 6. **The cardinality cap**, before the insert.
 //! 7. **Save**; the lock is released as `store` returns.
 //! 8. **Log**, outside the lock.
@@ -127,6 +128,13 @@ pub use attribution::{note_unattributed, refused_login, started_on_credit_login,
 mod model;
 pub use model::no_store_model_line;
 pub use model::{note_model_limit, note_model_no_login, note_unattributed_model};
+
+/// Issue #3755: the lines for a limit that stores no block and has no other.
+#[path = "step_no_login.rs"]
+mod no_login;
+#[cfg(test)]
+pub(super) use no_login::SAID;
+pub use no_login::{note_no_kind, note_no_login};
 
 /// Issue #3537: credit logins, on which a step writes no block.
 #[path = "step_credit.rs"]
@@ -177,7 +185,7 @@ pub fn note_limit_block(
     //    any rotate log whatever the message said; issue #3663: stderr says
     //    so, with no path.
     if !exists(&rs.ledger) {
-        return eprintln!("{}", attribution::no_ledger_line(login, kind));
+        return no_login::stderr_line(&attribution::no_ledger_line(login, kind));
     }
     // Issues #3537 and #3568: a credit login is blocked only while it is live.
     // Issue #3627: for a spend limit it is blocked whether live or not.
@@ -198,7 +206,12 @@ pub fn note_limit_block(
     };
     match store(&rs, login, at, until, kind, credit) {
         Ok(Some(until)) => report(&rs, at, &msg::alert_step_limit_block(login, kind, until)),
-        Ok(None) => {}
+        Ok(None) => {
+            no_login::stderr_line(&no_login::not_stored_line(login, kind, no_login::STANDS))
+        }
+        Err(no_login::GONE) => {
+            no_login::stderr_line(&no_login::not_stored_line(login, kind, no_login::GONE));
+        }
         Err(NOT_LIVE) => report(&rs, at, &msg::step_limit_on_credit_login(login, kind)),
         // Issue #3515: the rotator held the lock. The block is handed to it
         // and is not lost, so the rotate log gets no ALERT now; the rotator
@@ -267,8 +280,9 @@ fn kind_token(kind: LimitKind) -> &'static str {
 }
 
 /// Steps 3 to 7, for an end [`bounded`] has already checked.
-/// `Ok(Some(until))` stored a block, `Ok(None)` found nothing to do,
-/// `Err(why)` is one of the fixed reasons above. The lock is released on
+/// `Ok(Some(until))` stored a block, `Ok(None)` found one standing,
+/// `Err(why)` is one of the fixed reasons above (issue #3755: a ledger
+/// gone since step 0 is `GONE`, and gets a stderr line only). The lock is released on
 /// every path before this returns, so the log append never holds it.
 /// `credit`: `login` is a credit login, stored only while it is live.
 fn store(
@@ -298,7 +312,7 @@ fn store(
     //    returning here is what keeps the writer from creating one.
     let mut l = match rs.load_ledger() {
         Ok(Some(l)) => l,
-        Ok(None) => return Ok(None),
+        Ok(None) => return Err(no_login::GONE),
         Err(e) => {
             eprintln!("amplihack: could not read the rotate ledger: {e}");
             return Err(UNREADABLE);

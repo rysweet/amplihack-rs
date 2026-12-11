@@ -15,10 +15,13 @@
 //!   even if an older point would have been usable (E17): the newest point
 //!   is what the login last showed.
 //! - L4: a point is unusable when its week has reset (`w_reset <= now`), or
-//!   when its session is missing and the login did not show "no session
-//!   limit".
+//!   when its session is missing, the login did not show "no session limit"
+//!   and its week is at 100% (issue #3755).
 //! - L5: a missing `w_reset` is accepted.
-//! - L6: a missing session with "no session limit" reads as session 0.
+//! - L6: a missing session reads as session 0 when the login showed "no
+//!   session limit", or (issue #3755) when its week is below 100%: a direct
+//!   probe reads such a login the same way (`Reading::from_report`). A
+//!   failed probe records no point, so it never stands in here.
 //! - L7: the result is [`Reading::Measured`] in whole percentages.
 //!
 //! The history stores whole percentages, so a stored 95 may have been 95.4.
@@ -51,7 +54,7 @@ fn usable(p: &Point, now: i64) -> Option<Reading> {
     }
     let session = match p.s {
         Some(s) => f64::from(s),
-        None if p.no_session_limit => 0.0,
+        None if p.no_session_limit || p.w < 100 => 0.0,
         None => return None,
     };
     Some(Reading::Measured {
@@ -122,3 +125,7 @@ pub fn live_last_good(
 #[cfg(test)]
 #[path = "tests_issue_2910_last_good.rs"]
 mod tests_issue_2910_last_good;
+
+#[cfg(test)]
+#[path = "tests_issue_3755_room.rs"]
+mod tests_issue_3755_room;
