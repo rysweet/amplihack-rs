@@ -15,6 +15,8 @@
 - The first cycle after `profile switch` or `profile switch --none` reads
   the live login again, whatever the age of its cached reading. Both
   commands set a new optional ledger field, `switch_reread`, which that
-  cycle's record clears.
+  cycle's record clears. `switch --none` sets it only after the pin is
+  removed, and a ledger it cannot read or write gives a warning on stderr
+  rather than keeping the rotation hold in place.
 - When that read fails and the reset has passed, the old window's figures
   are not taken as high-use evidence, so the cycle does not swap on them.

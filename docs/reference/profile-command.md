@@ -12329,25 +12329,32 @@ fixed `pin unreadable` text.
 
 `switch --none` takes the state lock, even when
 there is no pin, and waits for it with a blocking wait and no time limit
-while the rotator holds it (issue #3691). Under the lock it first sets the
-ledger's `switch_reread` to the current time, creating the ledger when there
-is none, so the first measuring cycle after it reads the live login again
-(see [Live reading read again before it is judged](#live-reading-read-again-before-it-is-judged)).
-It then checks for and removes the pin and then
-`.default`. A `switch` writes both under the same lock, so the two commands
+while the rotator holds it (issue #3691). Under the lock it checks for and
+removes the pin and then `.default`. A `switch` writes both under the same lock, so the two commands
 cannot interleave: whichever takes the lock second wins, and the pin and
 `.default` never name different profiles. It checks the path with
 `lstat` and never follows a symlink: a file or a symlink is removed (a
 symlink's target is left alone), an empty directory is removed, and anything
 else is refused with
 `pin path <path> is not a file; remove it by hand`. When the pin cannot be
-removed, the ledger cannot be read or written, or the lock cannot be taken
-because of an error,
-`switch --none` fails with `RotateReleaseFailed`, changes neither file, says
-`the rotation hold is still in place`, and exits 1. When the pin is removed
-and `.default` then cannot be, it fails with `RotateReleasePartial`, which
-ends `the pin is gone and .default remains`, and exits 1. It never refuses
-because the lock is busy.
+removed, or the lock cannot be taken because of an error,
+`switch --none` fails with `RotateReleaseFailed`, changes neither file nor
+the ledger, says `the rotation hold is still in place`, and exits 1. When
+the pin is removed and `.default` then cannot be, it fails with
+`RotateReleasePartial`, which ends `the pin is gone and .default remains`,
+and exits 1. It never refuses because the lock is busy.
+
+Once the pin is removed, and whether or not `.default` could be, it sets the
+ledger's `switch_reread` to the current time, still under the lock and
+creating the ledger when there is none, so the first measuring cycle after
+it reads the live login again (see
+[Live reading read again before it is judged](#live-reading-read-again-before-it-is-judged)).
+This marker is advisory. A ledger that cannot be read, fails validation or
+cannot be written does not fail `switch --none` and is left as it was: the
+command prints
+`warning: the rotate ledger was not marked for a fresh read of the live login (<reason>)`
+on stderr, the hold is still removed, and the next cycle judges the live
+login by the usual staleness rules.
 
 A rotator started before the pin existed does not read it. `switch` warns
 when one is running (see

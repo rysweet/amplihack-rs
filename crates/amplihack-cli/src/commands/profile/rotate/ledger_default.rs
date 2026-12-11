@@ -44,4 +44,17 @@ impl RotateState {
         l.switch_reread = Some(at);
         self.save_ledger(&l)
     }
+
+    /// Issue #3774: [`Self::mark_switch_reread`] for `profile switch --none`,
+    /// which writes the marker after the hold is removed. The marker is
+    /// advisory, so a ledger that cannot be read or written does not fail the
+    /// release: it is left as it was, with a warning on stderr, and the next
+    /// cycle judges the live login by the usual staleness rules.
+    pub fn note_switch_reread(&self, at: i64) {
+        if let Err(e) = self.mark_switch_reread(at) {
+            eprintln!(
+                "warning: the rotate ledger was not marked for a fresh read of the live login ({e})"
+            );
+        }
+    }
 }
