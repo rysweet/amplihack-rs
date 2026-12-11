@@ -69,7 +69,7 @@ fn invalidated_completion_reports_a_pending_transaction_instead_of_no_movement()
     e.rs.save_journal(&journal).unwrap();
     credential(&e.live(), "work");
     let error = crate::commands::profile::rotate::swap_finish::finish(
-        &e.rs, &e.home, &journal, &incoming, None,
+        &e.rs, &e.home, &journal, &incoming, None, None,
     )
     .unwrap_err();
     assert!(

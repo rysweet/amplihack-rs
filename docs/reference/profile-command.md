@@ -13912,6 +13912,41 @@ missing, when `live_login` or `from_login` fails the
 [name rules](#name-rules), or when `swapped_at` or `reading.measured_at` is
 0 or less or more than 300 seconds in the future.
 
+#### Account moves held for Claude Code
+
+Claude Code ties each session to the account that started it. After a
+login move, a session asks once whether it may go on as the account now
+signed in, with the options `Continue, and don't ask again` and `Exit
+Claude Code`. Until someone answers, it says that the session belongs to
+another account and that nothing was sent. Claude Code keeps the answer
+`Continue, and don't ask again` in `approvedAccountMoves` in
+`~/.claude.json`, one key for each pair of logins:
+`login:<account uuid>:<organization uuid>>login:<account uuid>:<organization uuid>`,
+with the value `true` (issue #3777).
+
+The rotator holds that answer for its own moves between plan logins. When
+a cycle's swap writes the incoming `oauthAccount` to `~/.claude.json`, the
+same write adds the pair from the outgoing login to the incoming one. For
+each pair already approved that ends at the outgoing login, it also adds
+the pair from that pair's start to the incoming login, so a session the
+rotator has moved more than once goes on as well. A session that the
+rotator moves therefore sends its next message on the new login with no
+menu. Nothing is typed into any pane.
+
+Nothing is written for:
+
+- a `profile switch` or any other hand move;
+- a move onto or off a login marked for overflow, including the API-key
+  profile, or off a live API key;
+- a login without both an account uuid and an organization uuid, or with
+  `:` or `>` in either;
+- a recovery of an interrupted swap.
+
+Existing pairs, including ones a person approved in Claude Code, are kept
+as they are, and a pair set to `false` is not carried on. A value of
+`approvedAccountMoves` that is not an object is left alone and nothing is
+added.
+
 #### Event wait
 
 The hook waits in one blocking `poll(2)` call, with nothing read on an

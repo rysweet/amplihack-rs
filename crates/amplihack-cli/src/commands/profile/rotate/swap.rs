@@ -284,11 +284,25 @@ pub(super) fn swap_with(
         .map_err(|_| ProfileError::RotateInconsistent(UNAVAILABLE.into()))?;
     super::swap_authorize::check_record(store, to, incoming.account())
         .map_err(|_| ProfileError::RotateInconsistent(UNAVAILABLE.into()))?;
-    finish(rs, home, &j, &incoming, live_login_at)?;
+    // Issue #3777: only the rotator's own move (`may_cross` is set for it
+    // alone) between plan logins holds Claude Code's "don't ask again".
+    let plan_move = may_cross.is_some()
+        && !platform
+        && !platform_out
+        && basis.is_some_and(|s| plan_logins(s, &from, to));
+    let approve_from = auth.outgoing.account().filter(|_| plan_move);
+    finish(rs, home, &j, &incoming, live_login_at, approve_from)?;
     drop_locks(store, rs, home, &mut j)?;
     rs.delete_journal()?;
     settle(store, &from, pending);
     Ok(from)
+}
+
+/// Issue #3777: whether a move from `from` to `to` is between plan logins
+/// in the snapshot the swap acts on: neither is marked for overflow (which
+/// includes the API-key profile) and the live login is not an API key.
+fn plan_logins(s: &super::observe::Snap, from: &ProfileName, to: &ProfileName) -> bool {
+    !s.platform_live() && !s.overflow.iter().any(|e| &e.name == from || &e.name == to)
 }
 
 /// Takes the refresh lock; an existing lock always refuses.

@@ -12,6 +12,9 @@ use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
+#[path = "account_moves.rs"]
+pub(super) mod account_moves;
+
 /// Write `s3` and `s4`; the caller releases its locks before deleting the journal.
 ///
 /// `live_login_at` is recorded as the ledger's field of that name (issue
@@ -20,12 +23,18 @@ use std::path::Path;
 /// passes `None`, which clears any earlier value: it runs after the
 /// exchange, so a refresh or `claude login` may already have written the
 /// login, and a time read then would hide that write.
+///
+/// Issue #3777: `approve_from` is the outgoing account when this is the
+/// rotator's own move between plan logins. The same write of
+/// `~/.claude.json` then holds Claude Code's "don't ask again" choice for
+/// the move (`account_moves::approve`). Every other caller passes `None`.
 pub(super) fn finish(
     rs: &RotateState,
     home: &Path,
     j: &RotateJournal,
     incoming: &super::login_identity::Bound,
     live_login_at: Option<i64>,
+    approve_from: Option<&Account>,
 ) -> Result<(), ProfileError> {
     let mut j = j.clone();
     if !incoming.current() {
@@ -34,7 +43,8 @@ pub(super) fn finish(
         ));
     }
     let block = incoming.account().map(Account::block);
-    patch_home_account(home, block.as_ref())?;
+    let approve = approve_from.zip(incoming.account());
+    patch_home_account(home, block.as_ref(), approve)?;
     step(rs, &mut j, Phase::S3)?;
     let mut l = rs.load_ledger()?.unwrap_or_default();
     l.live = Some(j.to.clone());
@@ -76,8 +86,14 @@ pub(super) fn installed_at(home: &Path) -> Option<i64> {
 /// `s3`: replaces only `oauthAccount` in `$HOME/.claude.json`, keeping
 /// every other key and the file's mode. A missing file is created. With no
 /// block (an API-key profile without `oauthAccount`) the file is left
-/// byte for byte as it was.
-fn patch_home_account(home: &Path, block: Option<&serde_json::Value>) -> Result<(), ProfileError> {
+/// byte for byte as it was. With `approve` (issue #3777) the approved
+/// moves from the outgoing to the incoming account are added in the same
+/// write.
+fn patch_home_account(
+    home: &Path,
+    block: Option<&serde_json::Value>,
+    approve: Option<(&Account, &Account)>,
+) -> Result<(), ProfileError> {
     let Some(block) = block else {
         return Ok(());
     };
@@ -91,7 +107,8 @@ fn patch_home_account(home: &Path, block: Option<&serde_json::Value>) -> Result<
             return Ok(());
         }
     };
-    if v.get("oauthAccount") == Some(block) {
+    let approved = approve.is_some_and(|(from, to)| account_moves::approve(&mut v, from, to));
+    if v.get("oauthAccount") == Some(block) && !approved {
         return Ok(());
     }
     v["oauthAccount"] = block.clone();
