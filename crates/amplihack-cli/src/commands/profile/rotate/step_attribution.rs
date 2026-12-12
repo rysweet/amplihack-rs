@@ -11,6 +11,11 @@ use crate::commands::profile::name::ProfileName;
 use crate::commands::recipe::run::limit_patterns::{LimitKind, LimitModel};
 use std::path::Path;
 
+/// Issue #3783: whether the host login moved while the attempt ran.
+#[path = "step_moved.rs"]
+mod moved;
+pub(crate) use moved::login_moved;
+
 /// Issue #3277: the step cannot tell which login was in `~/.claude` when
 /// the attempt started.
 pub(super) const LIVE_UNKNOWN: &str = "live login unknown";
@@ -19,10 +24,11 @@ pub(super) const LIVE_UNKNOWN: &str = "live login unknown";
 /// met on, or [`LIVE_UNKNOWN`].
 ///
 /// It is the login the attempt started on: `start_key`, the live login read
-/// in `~/.claude` before the attempt was launched. A swap the rotator makes
-/// while the attempt runs does not change it. A missing key, or a name that
-/// fails [`ProfileName::parse`], is unknown. Pure: it reads no file and no
-/// clock.
+/// in `~/.claude` before the attempt was launched. This function does not
+/// look for a swap made while the attempt ran; the caller checks that with
+/// `login_moved` and books no block on a move (issue #3783). A missing key,
+/// or a name that fails [`ProfileName::parse`], is unknown. Pure: it reads
+/// no file and no clock.
 pub fn refused_login(start_key: Option<&(Source, String)>) -> Result<ProfileName, &'static str> {
     let (_, name) = start_key.ok_or(LIVE_UNKNOWN)?;
     ProfileName::parse(name).map_err(|_| LIVE_UNKNOWN)

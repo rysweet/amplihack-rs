@@ -10130,10 +10130,15 @@ adds `{"at": <now>, "until": <reset>, "reason": "spend_limit", "kind":
 the attempt started on: the profile of a named-profile step, or, for a step on
 `~/.claude`, the profile in `~/.claude` when the attempt was launched. The step
 reads the live login from the rotate ledger, or from the rotator's swap record
-when the ledger records none, just before it launches the attempt. A swap the
-rotator makes while the attempt runs does not change the login the block is
-written for. When the step read no live login, or a name that the profile
-rules reject, the login cannot be told, and no block is written.
+when the ledger records none, just before it launches the attempt. Issue
+#3783: a running session takes the account moved into `~/.claude`, so when the
+limit is met the step reads the live login and the swap record again, under
+the same root. When a swap record was written during the attempt, the live
+login is not the one read at the start, or the live login cannot be read, the
+limit is not booked to the start login: no block is written, the step prints
+the `live login unknown` line and waits as for an unknown login. When the
+step read no live login, or a name that the profile rules reject, the login
+cannot be told, and no block is written.
 
 Issue #3702: on a plan login, a spend-limit message that states the session
 or weekly window's reset means that window is full and no spend is left to
@@ -10167,6 +10172,7 @@ rotator is not running is ignored.
 | The stated reset is more than 62 days away | Writes nothing and prints `ALERT: login <name> <kind> not blocked (stated reset out of range)`. |
 | The rotator holds the ledger lock for more than 10 seconds | Hands the block to the rotator: writes it, already checked and held to its kind's window, as one file in `.auto-switch.d/rotate/handoff/`, prints one line on stderr and nothing in the rotate log. The rotator applies it under the lock at its next cycle, or at once when it is waiting, by the rules in this table, and logs `ALERT: login <name> hit its <kind>; blocked until <time> (handed on by a step)` once. A hand-off that cannot be written is reported as below with the reason `rotator busy`. |
 | For a step on `~/.claude`, the login live when its attempt started is not known | Writes nothing and prints `ALERT: login <name> <kind> not blocked (live login unknown)` on stderr and in the rotate log, where `<name>` is the login the attempt was launched on. The row below applies instead when no login can be named. |
+| For a step on `~/.claude`, the login moved while the attempt ran: the swap record was written during the attempt, the live login read at the limit is not the one read at the start, or the live login cannot be read at the limit (issue #3783) | Writes nothing and prints `ALERT: login <name> <kind> not blocked (live login unknown)` on stderr and in the rotate log, where `<name>` is the login the attempt was launched on. The wait is planned as for an unknown login. A swap record written in the start second does not count when it is the swap that made the start login live. |
 | For a step on `~/.claude`, no login can be named: no record of the live login was read, or the step writes to the running rotator's root, which is not its own, and that root held no readable record of the login live when the attempt started | Writes nothing and prints `amplihack: <kind> not blocked on any login (live login unknown)` on stderr only, so a run of failing steps does not fill the rotate log. In the second case the login recorded under the step's own root is not used, because it may be stale, and a spend block on it would last until the spend reset. |
 | The step's output was read as a usage limit, but its kind could not be read | Writes nothing and prints `amplihack: usage limit not blocked on any login (limit kind not read)` on stderr only. This applies with or without a rotate ledger. |
 | The ledger cannot be read or written, or it already holds 256 blocks, or a hand-off cannot be written | Writes nothing and prints `ALERT: login <name> <kind> not blocked (<reason>)`, where `<reason>` is `rotator busy`, `ledger unreadable`, `ledger not written` or `too many blocks`. The login is then not recorded, so the wake condition of the wait is unchanged. |

@@ -124,6 +124,7 @@ pub(in crate::commands::profile) mod handoff;
 /// Issue #3277: which login a `$HOME/.claude` step's limit was met on.
 #[path = "step_attribution.rs"]
 mod attribution;
+pub(crate) use attribution::login_moved;
 pub use attribution::no_store_line;
 pub use attribution::{note_unattributed, refused_login, started_on_credit_login, writes_block};
 
