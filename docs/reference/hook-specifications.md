@@ -1259,8 +1259,10 @@ the terminal of this hook's own Claude Code; `#{pane_tty}` reports the
 pane's terminal device, not its text, so the screen is read separately. That
 reading is a substring match over the visible screen, not a parser: a screen
 that merely mentions a usage limit matches, and a future wording of the menu
-that uses none of the seven phrases does not. The situation narrows the keys
-further: they are sent only after Claude Code ran this hook on a
+that uses none of the seven phrases, the spend-limit sentence or the
+per-model stop sentences does not.
+The situation narrows the keys further: they are sent only after Claude
+Code ran this hook on a
 `rate_limit` stop, only after the rotator recorded a swap onto a login with
 room, and only once per limit event. A session
 that had already recovered by itself, and is still showing the notice, can
@@ -1377,6 +1379,16 @@ stop short of the last 32 instances, and `inotify-reserve` lines in
 `resume.log` show a host near its limit. A session whose hook did not arm
 is not resumed after a move in that turn; raise the limit, for example
 `sysctl fs.inotify.max_user_instances=8192`, on hosts with many sessions.
+Both `move-resume` and `limit-resume` end at once with `watch-lost` and
+`not-interactive` when the Claude Code session that ran them is not
+interactive or its kind cannot be read, since a print-mode step does not
+exit while its async hooks run (issue #3791). A session is not interactive
+when its Claude process (the nearest same-user ancestor whose `comm` or
+argv[0] is `claude`, or a `node` process running Claude Code's `cli.js`)
+has `-p` or `--print` on its command line, or when the hook's own
+`CLAUDE_CODE_ENTRYPOINT` starts with `sdk`. The entry point is read from
+the hook's environment, not from `/proc/<pid>/environ`, because Claude Code
+sets it at run time and that file holds only the start-up environment.
 
 ## Capacity notice in hooks
 

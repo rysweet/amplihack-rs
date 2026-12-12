@@ -1733,10 +1733,20 @@ rotator puts them back at the end of its next cycle, and sessions started with
 6. Before it resumes, the hook checks again that auto-switch is on
    (otherwise `disabled`) and that you have not sent a prompt (`moved-on`).
    This re-check comes on a swap event, after the prompt event, and is
-   stricter: a prompt counts unless the proved pane shows `send a prompt to
-   continue` or the spend-limit menu's `What do you want to do?`. Bare
-   usage-limit text does not hold the wait here, because it can stay in view
-   above a turn you started, but your turn replaces the menu. The menu
+   stricter: a prompt counts unless the proved pane shows a stop line or
+   the spend-limit menu's `What do you want to do?`. The stop lines are
+   `send a prompt to continue`, Claude Code's spend-limit line (`You have
+   hit your individual spend limit`, or the org's monthly spend limit) and
+   its per-model stop lines (`You've hit your Opus limit`, `Sonnet limit`
+   or `Fable limit`), which it shows above an empty prompt and waits at
+   (issue #3784). Each
+   holds only with no conversation turn below it. The spend-limit line
+   counts only as its whole sentence, so a reply that mentions a spend
+   limit is a turn, not a stop line. Bare usage-limit text does not hold
+   the wait here, because it can stay in view above a turn you started,
+   but your turn replaces the menu. A spend-limit menu that draws the
+   spend-limit sentence above its question is read as the stop line; the
+   wait and the keys are the same either way. The menu
    matters when the automatic continue's marker lands before the swap
    record and the stop line is not yet drawn, which a `profile switch` can
    cause, since it writes its record just after the credentials move. It
@@ -1859,11 +1869,29 @@ scrollback.
 It types the keys when that screen holds any of seven fixed phrases,
 matched without regard to case: `what do you want to do?`, `usage limit`,
 `continuing automatically`, `session limit`, `5-hour limit`, `weekly
-limit` or `send a prompt to continue`. The first two are the screens the
-sessions in #2695 and #2085 were held on; the next four are the window
-names Claude Code prints when a usage limit stops a turn; the last is the
-line a session is left on when its automatic continue stops after a login
-change (#3771).
+limit` or `send a prompt to continue`, or Claude Code's spend-limit line
+(#3784) or one of its per-model stop lines. The first two are the
+screens the sessions in #2695 and #2085 were held on; the next four are the
+window names Claude Code prints when a usage limit stops a turn. `send a
+prompt to continue` is the line a session is left on when its automatic
+continue stops after a login change (#3771).
+
+The spend-limit line is matched as a whole sentence, not as the words
+`spend limit`, which are common in conversation. With box sides,
+whitespace and a leading `●`, `⏺` or `⎿` taken off, the line must open
+with `you have hit your` or `you've hit your`, and its first sentence, up
+to the first `·`, `. ` or `! `, must end with `spend limit`: `You have hit your
+individual spend limit` or `You've hit your org's monthly spend limit ·
+…`. A reply such as `● Added a spend limit marker` is not that line, so it
+is an ordinary turn.
+
+The per-model stop lines are matched the same way: the first sentence
+after the opening must be exactly `opus limit`, `sonnet limit` or `fable
+limit` (`You've hit your Opus limit · resets 5pm`). The notice that Claude
+Code moved to another model (`Opus limit reached · now using Sonnet`) does
+not match. Like `send a prompt to continue`, the spend-limit line and the
+per-model lines are stop lines: with no turn below them, the re-check at
+the swap keeps the wait and the keys are sent.
 
 For anything else the hook types nothing and takes the exit `2` wake with
 outcome `screen-unrecognised`: `detail=screen-unknown` when the screen was
@@ -2005,7 +2033,8 @@ tail ~/.claude-profiles/.auto-switch.d/resume/resume.log
 it with `amplihack profile rotate start`. `no-capacity-timeout` means no
 swap to a login with room came within 7 days. `moved-on` means you sent a
 prompt in that session during the wait, and the pane no longer showed
-`send a prompt to continue`; its `detail` names which check decided it
+a stop line (`send a prompt to continue`, the spend-limit line or a
+per-model stop line such as `You've hit your Opus limit`); its `detail` names which check decided it
 (`limit-screen-gone`, `stop-line-absent`, `screen-unreadable`,
 `no-tmux-pane`, or a pane refusal reason). `watch-lost` means the hook could
 not watch for swaps; the `detail` field names the reason. `pane-unverified`
@@ -2936,9 +2965,14 @@ A step that meets a spend limit on a credit login writes a block whether the
 login is live or not, because the rotator's probe cannot read a spend limit.
 A login whose own week for one model is full is still read as full for that model.
 For a step that runs on `~/.claude`, the block goes on the login that was in
-`~/.claude` when the step's attempt started. A swap the rotator makes while
-the attempt runs does not change it. When the step read no live login before
-the attempt, it writes no block and logs:
+`~/.claude` when the step's attempt started, provided that login was still
+live when the limit was met. A running session takes the account moved into
+`~/.claude`, so at the limit the step reads the live login and the swap record
+again, under the root it read the start login from. When a swap record was
+written during the attempt, the live login differs from the one at the start,
+or the live login cannot be read, the step writes no block and waits as it
+would for an unknown login (issue #3783). It logs the same line as when the
+step read no live login before the attempt:
 
 ```
 2026-11-30T14:08:03Z ALERT: login login-a spend limit not blocked (live login unknown)

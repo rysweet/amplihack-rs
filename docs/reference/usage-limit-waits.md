@@ -294,8 +294,12 @@ wait. On a host with no other login to move to, no accepted call and a block
 that has not reached its end, nothing ends the wait except
 `amplihack profile switch` or a stop signal: no other timed bound is added,
 for the reason given in [A wait with no deadline](#a-wait-with-no-deadline).
-The step is attributed to the login it started on, so a credit login's limit
-never starts a wait keyed on a plan login moved in while the attempt ran.
+The step is attributed to the login it started on, and only when that login
+did not move while the attempt ran (issue #3783). When a swap record was
+written during the attempt, or the live login at the limit differs or cannot
+be read, the limit is attributed to no login and the step takes the wait for
+an unknown login, so a credit login's limit never starts a wait keyed on a
+plan login moved in while the attempt ran.
 
 The credit-login wait exists because of the block, so a spend limit that
 writes no block on the credit login never takes it: nothing would end a wait

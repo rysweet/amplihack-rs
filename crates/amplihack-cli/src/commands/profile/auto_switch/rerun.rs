@@ -894,6 +894,8 @@ fn attempts(
             // Issues #3277 and #3627: the login is the one the attempt
             // started on (`refused_profile`). A
             // `$HOME/.claude` step whose login cannot be told writes nothing.
+            // Issue #3783: nor does one whose host login moved while the
+            // attempt ran, or cannot be read at the limit.
             //
             // Issue #3663: the root is the one the running rotator reads
             // (`Waiter::ledger_root`), and a limit with no root to record it

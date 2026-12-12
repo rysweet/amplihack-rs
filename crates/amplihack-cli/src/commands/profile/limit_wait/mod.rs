@@ -365,6 +365,12 @@ pub(crate) struct Waiter {
     /// record. In the first case [`Waiter::refused_profile`] uses
     /// `attempt_login`; in the second it names no login (issue #3763).
     block_login: Option<(Source, String)>,
+    /// Issue #3783: when the attempt now running started, on the real
+    /// clock, and the root its start key was read under (the ledger root
+    /// when `block_login` was read, else the store root). The live login
+    /// and the swap record are read again there at the limit, so a move
+    /// made while the attempt ran is seen ([`Waiter::refused_profile`]).
+    attempt_started: Option<(i64, Option<PathBuf>)>,
     /// The name of the login the attempt now running was launched on (issue
     /// #2967): the profile the supervisor launched it under, else the
     /// inherited profile, else the rotator's live login for a
@@ -453,6 +459,7 @@ impl Waiter {
             marks: Marks::new(),
             attempt_login: None,
             block_login: None,
+            attempt_started: None,
             attempt_name: None,
             clock: Clock::new(),
             watch,
@@ -569,14 +576,21 @@ impl Waiter {
     /// Issue #3755: a `$HOME/.claude` step also reads the key under
     /// [`Waiter::ledger_root`] when that is not its store root, so a limit
     /// is blocked on the login the running rotator recorded as live, in the
-    /// ledger the block is written to. It is read here, before the launch,
-    /// so a swap made while the attempt runs does not change it.
+    /// ledger the block is written to. It is read here, before the launch;
+    /// a swap made while the attempt runs is detected at the limit by
+    /// [`Waiter::refused_profile`], which then books no block (issue #3783).
     pub(crate) fn note_attempt_login(&mut self, profile: Option<&ProfileName>) {
+        let started_at = super::fsx::now();
         self.attempt_login = self.watch.login();
         self.block_login = None;
+        let mut start_root = self.store_root().map(std::path::Path::to_path_buf);
         if let Some(root) = self.split_ledger_root() {
             self.block_login = fingerprint::login_under(&root);
+            if self.block_login.is_some() {
+                start_root = Some(root);
+            }
         }
+        self.attempt_started = Some((started_at, start_root));
         self.attempt_name = self
             .attempt_profile(profile)
             .map(|p| p.to_string())
@@ -675,8 +689,7 @@ impl Waiter {
     /// rotator never swaps those folders. A `$HOME/.claude` step is
     /// attributed to the login in `~/.claude` when the attempt started
     /// ([`rotate::step_block::refused_login`]), as
-    /// [`Waiter::note_attempt_login`] recorded it, whatever swap the rotator
-    /// made while the attempt ran.
+    /// [`Waiter::note_attempt_login`] recorded it.
     ///
     /// Issue #3763: when the running rotator's root is not the step's store
     /// root, the login is the one read under the rotator's root alone. If
@@ -686,6 +699,11 @@ impl Waiter {
     /// it may be stale, and a spend block on it lasts until the spend reset.
     /// `None` is chosen over `Some(Err(_))` because the latter would name
     /// that stale login in the rotate log.
+    ///
+    /// Issue #3783: a running session takes the account of the credentials
+    /// moved into `~/.claude`, so when the login moved while the attempt ran
+    /// (`rotate::step_block::login_moved`), or cannot be read at the limit,
+    /// the limit is not booked to the start login: it is `Err(began)`.
     pub(crate) fn refused_profile(
         &self,
         profile: Option<&ProfileName>,
@@ -703,8 +721,29 @@ impl Waiter {
         if profile.is_some() || self.watch.inherited_profile().is_some() {
             return Some(Ok(began));
         }
-        let login = rotate::step_block::refused_login(self.start_key());
-        Some(login.map_err(|_| began))
+        let Ok(login) = rotate::step_block::refused_login(self.start_key()) else {
+            return Some(Err(began));
+        };
+        if self.moved_during_attempt() {
+            return Some(Err(began));
+        }
+        Some(Ok(login))
+    }
+
+    /// Issue #3783: whether the live login, read again at the limit under
+    /// the root the start key came from, or the swap record there, shows a
+    /// move since [`Waiter::note_attempt_login`]. A start that was never
+    /// recorded, or no root to read under, counts as a move.
+    fn moved_during_attempt(&self) -> bool {
+        let (Some(start), Some((started_at, Some(root)))) =
+            (self.start_key(), self.attempt_started.as_ref())
+        else {
+            return true;
+        };
+        let at = super::fsx::now();
+        let live = fingerprint::login_under(root);
+        let swap = amplihack_utils::rotator_status::swap_record::read_swap(root, at);
+        rotate::step_block::login_moved(start, *started_at, live.as_ref(), swap.as_ref(), at)
     }
 
     /// Never wait for this step, for `why`. `cause` is the static sentence
