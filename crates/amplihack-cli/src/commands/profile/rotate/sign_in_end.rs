@@ -211,13 +211,18 @@ pub(super) fn read_unlocked(ctx: &Ctx, out: &mut Sink, snap: &mut Snap) -> Vec<P
 
 /// Reads the end times of the logins `snap` names, with the rotate state
 /// lock released. A held cycle calls this after dropping the lock, then
-/// takes a fresh locked snapshot to alert from the current file markers.
+/// takes a fresh locked snapshot only when a new or changed end was found,
+/// to alert from the current file markers. Returns whether that is needed.
 /// A cache that cannot be written is logged to `out`.
-pub(super) fn read_for_next(ctx: &Ctx, out: &mut Sink, snap: &Snap) {
+pub(super) fn read_for_next(ctx: &Ctx, out: &mut Sink, snap: &Snap) -> bool {
     let claude = claude(ctx);
-    if claude != Claude::CacheOnly {
-        log_unsaved(out, known(ctx, &snap.sign_in_logins, &claude).1);
+    if claude == Claude::CacheOnly {
+        return false;
     }
+    let (ends, unsaved) = known(ctx, &snap.sign_in_logins, &claude);
+    log_unsaved(out, unsaved);
+    ends.iter()
+        .any(|(name, end)| snap.sign_in_ends.get(name) != Some(end))
 }
 
 /// Moves each candidate within an enabled margin, including elapsed end

@@ -5,6 +5,7 @@
 
 use super::cycle::{Ctx, Mode, run_cycle};
 use super::decide::{Decision, Reason};
+use super::identify::Account;
 use super::identify::Skip;
 use super::log::Sink;
 use super::observe::{Measurement, Snap, decide_measured, snapshot};
@@ -23,6 +24,7 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
+use std::path::Path;
 
 const HOUR: i64 = 3600;
 const DAY: i64 = 86_400;
@@ -33,6 +35,18 @@ thread_local! {
     static LIVE: Cell<(f64, f64)> = const { Cell::new((10.0, 10.0)) };
     /// `spare`'s session and week use, as the stand-in probe reads.
     static SPARE: Cell<(f64, f64)> = const { Cell::new((10.0, 10.0)) };
+    static IDENTITY_READS: Cell<usize> = const { Cell::new(0) };
+}
+
+fn counted_identity(dir: &Path) -> Result<Account, &'static str> {
+    IDENTITY_READS.with(|c| c.set(c.get() + 1));
+    tests_fixture_identity::read(dir)
+}
+
+fn counted_cycle(ctx: &mut Ctx) -> usize {
+    IDENTITY_READS.with(|c| c.set(0));
+    cycle(ctx);
+    IDENTITY_READS.with(Cell::get)
 }
 
 fn now() -> i64 {
@@ -359,19 +373,51 @@ fn issue_3808_alert_first_held_discovery_is_unlocked_and_deduplicated() {
     pin::write(&e.rs, &n("work")).unwrap();
     let state = State::new(&e.root).unwrap();
     s.check_lock(&state.dir.join("lock"));
-    cycle(&mut ctx);
+    ctx.identity = counted_identity;
+    let discovery_reads = counted_cycle(&mut ctx);
     for (name, who) in [("work", "live"), ("spare", "spare")] {
         let alerts = sign_in_alerts(&e, name);
         assert_eq!(alerts.len(), 1, "first discovery: {}", log_of(&e));
         assert!(alerts[0].contains(&end));
         assert_eq!(s.lock_seen(who), ["free"]);
     }
-    cycle(&mut ctx);
+    let cached_reads = counted_cycle(&mut ctx);
+    assert!(
+        discovery_reads > cached_reads,
+        "first discovery revalidates"
+    );
+    assert_eq!(counted_cycle(&mut ctx), cached_reads, "cached held cycle");
+    ctx.sign_in_claude = Claude::CacheOnly;
+    assert_eq!(
+        counted_cycle(&mut ctx),
+        cached_reads,
+        "cache-only held cycle"
+    );
     for (name, who) in [("work", "live"), ("spare", "spare")] {
         assert_eq!(sign_in_alerts(&e, name).len(), 1, "deduplicated");
         assert_eq!(s.count(who), 1, "cached after discovery");
     }
     assert_eq!(live_of(&e).as_deref(), Some("work"));
+}
+
+#[test]
+fn issue_3808_alert_failed_held_discovery_does_not_repeat_identity_scan() {
+    let (e, s, mut ctx) = setup();
+    s.fail("live");
+    s.fail("spare");
+    pin::write(&e.rs, &n("work")).unwrap();
+    ctx.identity = counted_identity;
+    let failed_reads = counted_cycle(&mut ctx);
+    assert_eq!(counted_cycle(&mut ctx), failed_reads, "cached failure");
+    ctx.sign_in_claude = Claude::CacheOnly;
+    assert_eq!(
+        counted_cycle(&mut ctx),
+        failed_reads,
+        "cache-only held cycle"
+    );
+    assert!(sign_in_alerts(&e, "work").is_empty());
+    assert!(sign_in_alerts(&e, "spare").is_empty());
+    assert_eq!((s.count("live"), s.count("spare")), (1, 1));
 }
 
 #[test]

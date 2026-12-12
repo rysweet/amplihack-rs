@@ -64,8 +64,9 @@ pub(super) fn held_cycle(
     drop(lock);
     // Read with the lock released, then revalidate the cached file markers
     // under the lock so first discovery can alert in this held cycle.
-    super::sign_in_end::read_for_next(ctx, out, first);
-    record_discovered_ends(ctx, out, state)?;
+    if super::sign_in_end::read_for_next(ctx, out, first) {
+        record_discovered_ends(ctx, out, state)?;
+    }
     match watch {
         Some(name) => watch_pinned_spend(ctx, out, state, first, &name),
         None => Ok(()),
