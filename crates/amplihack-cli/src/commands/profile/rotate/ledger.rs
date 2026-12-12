@@ -209,7 +209,7 @@ fn inconsistent(msg: impl Into<String>) -> ProfileError {
 /// Issue #1947: the reasons [`RotateState::load_ledger`] gives for a ledger
 /// it parsed but whose fields it refuses. Each names a field in fixed text,
 /// never a stored value, so the unreadable-ledger stop and `status` show it.
-const FIELD_REFUSALS: [&str; 8] = [
+const FIELD_REFUSALS: [&str; 9] = [
     "unknown version",
     "invalid profile name",
     "invalid account or alert",
@@ -218,6 +218,7 @@ const FIELD_REFUSALS: [&str; 8] = [
     "invalid hand-change field",
     "invalid login_identity",
     "invalid live_credentials",
+    "invalid needs_sign_in",
 ];
 
 /// The load error for a refused field; `reason` is one of [`FIELD_REFUSALS`].

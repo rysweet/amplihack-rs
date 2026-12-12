@@ -1,6 +1,6 @@
 //! Synthetic login fixtures exercise normal and interrupted swap completion.
 use super::LiveCredentials;
-use crate::commands::profile::rotate::ledger::{Phase, for_older_readers};
+use crate::commands::profile::rotate::ledger::{Phase, for_older_readers, refused_field};
 use crate::commands::profile::rotate::swap::RecoverOutcome;
 use crate::commands::profile::rotate::tests_swap::{env, ino_at, private};
 use std::fs;
@@ -141,6 +141,32 @@ fn legacy_ledger_is_readable_without_proof_and_invalid_proof_is_refused() {
         private(&e.rs.ledger, &v.to_string());
         let before = fs::read(&e.rs.ledger).unwrap();
         assert!(e.rs.load_ledger().is_err());
+        assert_eq!(fs::read(&e.rs.ledger).unwrap(), before);
+    }
+}
+
+#[test]
+fn invalid_needs_sign_in_is_refused_without_disclosing_or_changing_stored_values() {
+    let e = env();
+    let original = fs::read_to_string(&e.rs.ledger).unwrap();
+    for (name, ino, nanos) in [
+        ("../PRIVATE-PROFILE", 2, 0),
+        ("work", 0, 0),
+        ("work", 2, -1),
+        ("work", 2, 1_000_000_000),
+    ] {
+        let mut value: serde_json::Value = serde_json::from_str(&original).unwrap();
+        value["needs_sign_in"] = serde_json::json!({
+            name: {"dev": 1, "ino": ino, "size": 42, "modified": [123, nanos]}
+        });
+        private(&e.rs.ledger, &value.to_string());
+        let before = fs::read(&e.rs.ledger).unwrap();
+        let error = e.rs.load_ledger().unwrap_err();
+        assert_eq!(refused_field(&error), Some("invalid needs_sign_in"));
+        assert_eq!(
+            error.to_string(),
+            "rotate state is inconsistent: rotate ledger: invalid needs_sign_in"
+        );
         assert_eq!(fs::read(&e.rs.ledger).unwrap(), before);
     }
 }
