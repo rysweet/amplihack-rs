@@ -84,6 +84,34 @@ pub fn move_check(
     m: &ProfileName,
     env: &Env<'_>,
 ) -> Option<(String, Fix)> {
+    if let Some(why) = record_only_check(store, home, m, env) {
+        return Some(why);
+    }
+    let Ok(dir) = store.verify_profile_dir(m) else {
+        return Some((
+            format!("profile {m} failed the directory check"),
+            Fix::ByHand,
+        ));
+    };
+    if !movable_login(&dir.join(CREDS)) {
+        return Some((LOGIN_NOT_MOVABLE.into(), Fix::ByHand));
+    }
+    let dot = home.join(".claude");
+    let devs = [dot.as_path(), dir.as_path(), store.root()].map(|p| (env.dev)(p));
+    if devs[0].is_none() || devs.iter().any(|d| *d != devs[0]) {
+        return Some((DIFFERENT_DEVICES.into(), Fix::ByHand));
+    }
+    None
+}
+
+/// Shared checks for recording a hand-moved login. No device or movable
+/// parked-file check applies when recording moves no login.
+pub fn record_only_check(
+    store: &ProfileStore,
+    home: &Path,
+    m: &ProfileName,
+    env: &Env<'_>,
+) -> Option<(String, Fix)> {
     if env.liveness.is_live(m) {
         return Some(match env.liveness {
             Liveness::Known(_) | Liveness::Partial { .. } | Liveness::Seen { .. } => {
@@ -111,13 +139,6 @@ pub fn move_check(
             format!("{m}'s login is lent out or it hosts another login"),
             Fix::Lease,
         ));
-    }
-    if !movable_login(&dir.join(CREDS)) {
-        return Some((LOGIN_NOT_MOVABLE.into(), Fix::ByHand));
-    }
-    let devs = [dot.as_path(), dir.as_path(), store.root()].map(|p| (env.dev)(p));
-    if devs[0].is_none() || devs.iter().any(|d| *d != devs[0]) {
-        return Some((DIFFERENT_DEVICES.into(), Fix::ByHand));
     }
     None
 }

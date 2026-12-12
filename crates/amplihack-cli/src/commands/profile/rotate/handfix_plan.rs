@@ -8,6 +8,9 @@
 //! step, and its contents are not read here. See "Rotate hand-change
 //! recovery" in docs/reference/profile-command.md.
 
+#[path = "handfix_record.rs"]
+pub(super) mod record_only;
+
 use super::account::home_readable;
 use super::backup::stamp;
 use super::cred_identity::{Finding, IDENTITY_BUDGET, Why, assess};
@@ -54,6 +57,8 @@ pub struct Confirmed<'a> {
     /// first seen this cycle; the move goes ahead only if both still are.
     pub seen: [Seen; 2],
     pub paths: Paths,
+    /// The matching record has no parked login. Only the ledger changes.
+    pub record_only: bool,
 }
 
 /// The plan. Each arm says what `hand_suspect` becomes.
@@ -72,7 +77,7 @@ pub enum Plan<'a> {
         lines: Vec<String>,
         suspect: Option<HandSuspect>,
     },
-    /// Move `m`'s own copy aside, then record `m` as live.
+    /// Move `m`'s own copy aside when present, then record `m` as live.
     Move(Box<Confirmed<'a>>),
 }
 
@@ -131,16 +136,17 @@ pub fn plan<'a>(input: &Input<'_>, env_for: impl FnOnce() -> Env<'a>) -> (Plan<'
         }
     }
     let seen_home = ino_ctime(&home.join(".claude").join(CREDS));
-    let m = match assess(store, home, &l, input.read, IDENTITY_BUDGET) {
+    let (m, record_only) = match assess(store, home, &l, input.read, IDENTITY_BUDGET) {
         Finding::Clear => return (Plan::Nothing { reset: true }, false),
         Finding::Unsure(why) => {
             let line = msg::note_unsure(&l, &why);
             let suspect = None;
             return (Plan::Note { line, suspect }, false);
         }
-        Finding::Suspect(m) => m,
+        Finding::Suspect(m) => (m, false),
+        Finding::SuspectRecorded(m) => (m, true),
     };
-    (confirm(input, l, m, seen_home, env_for), false)
+    (confirm(input, l, m, seen_home, record_only, env_for), false)
 }
 
 /// The two-reading rule for "Suspect `m`", then the checks.
@@ -149,6 +155,7 @@ fn confirm<'a>(
     l: ProfileName,
     m: ProfileName,
     seen_home: Seen,
+    record_only: bool,
     env_for: impl FnOnce() -> Env<'a>,
 ) -> Plan<'a> {
     let Input {
@@ -193,7 +200,12 @@ fn confirm<'a>(
         return Plan::Guide { lines, suspect };
     }
     let env = env_for();
-    if let Some(why) = move_check(store, home, &m, &env) {
+    let failed = if record_only {
+        super::precheck::record_only_check(store, home, &m, &env)
+    } else {
+        move_check(store, home, &m, &env)
+    };
+    if let Some(why) = failed {
         return refused(why, suspect);
     }
     let seen = [
@@ -206,6 +218,7 @@ fn confirm<'a>(
         env,
         seen,
         paths,
+        record_only,
     }))
 }
 

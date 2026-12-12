@@ -43,9 +43,9 @@ fn issue_3808_expiry_margin_filters_elapsed_exact_and_near_ends_in_both_modes() 
 }
 
 #[test]
-fn issue_3808_expiry_zero_disables_filter_and_unknown_ends_remain_targets() {
+fn issue_3808_expiry_zero_disables_advance_margin_but_never_allows_elapsed_targets() {
     for mode in [Mode::Watch, Mode::OneShot] {
-        for offset in [Some(-DAY), Some(0), Some(1), None] {
+        for offset in [Some(-DAY), Some(-1), Some(0), Some(1), None] {
             let f = fleet(&[], &[]);
             private_run(&f, |t| {
                 let mut ctx = watch(&f);
@@ -53,13 +53,17 @@ fn issue_3808_expiry_zero_disables_filter_and_unknown_ends_remain_targets() {
                 ctx.settings.sign_in_end_margin = 0;
                 set("work", rd(t, 96.0, 20.0));
                 set("spare", rd(t, 10.0, 10.0));
-                assert_eq!(
-                    cycle(&mut ctx, t, mode),
-                    CycleOutcome::Swapped,
-                    "{}",
-                    f.log()
-                );
-                assert!(f.live_is("spare"), "{}", f.log());
+                let before = std::fs::read(f.e.live()).unwrap();
+                let outcome = cycle(&mut ctx, t, mode);
+                if offset.is_some_and(|end| end <= 0) {
+                    assert_ne!(outcome, CycleOutcome::Swapped, "{}", f.log());
+                    assert!(f.live_is("work"), "{}", f.log());
+                    assert_eq!(reads("spare"), 0, "elapsed target excluded before usage");
+                    assert_eq!(std::fs::read(f.e.live()).unwrap(), before);
+                } else {
+                    assert_eq!(outcome, CycleOutcome::Swapped, "{}", f.log());
+                    assert!(f.live_is("spare"), "{}", f.log());
+                }
             });
         }
     }

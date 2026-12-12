@@ -145,7 +145,7 @@ pub fn locked_prelude(
     // Issue #2218: not on local evidence alone, which may be stale.
     if hand_change
         && !ctx.home_local_only()
-        && handfix::step(ctx, &state, &mut out, now())? == handfix::Step::Guided
+        && handfix::step(ctx, &state, &mut out, (ctx.now)())? == handfix::Step::Guided
     {
         super::login_files::settle(ctx, &mut out);
         return Ok((out, Prelude::Guided));

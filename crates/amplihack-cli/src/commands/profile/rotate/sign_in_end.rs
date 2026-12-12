@@ -216,8 +216,8 @@ pub(super) fn read_for_next(ctx: &Ctx, out: &mut Sink, snap: &Snap) -> bool {
         .any(|(name, end)| snap.sign_in_ends.get(name) != Some(end))
 }
 
-/// Moves each candidate within an enabled margin, including elapsed end
-/// times, to `skips`. A zero margin disables this filter.
+/// Moves each candidate with an elapsed end, or within an enabled margin,
+/// to `skips`. Zero disables the advance margin, never elapsed-end exclusion.
 pub(super) fn leave_out(
     s: &Settings,
     ends: &BTreeMap<String, i64>,
@@ -228,7 +228,7 @@ pub(super) fn leave_out(
     candidates.retain(|n| {
         let out = ends
             .get(n.as_str())
-            .is_some_and(|e| within_margin(s, *e, now));
+            .is_some_and(|e| *e <= now || within_margin(s, *e, now));
         if out {
             skips.push((n.clone(), Skip::SignInEnd));
         }

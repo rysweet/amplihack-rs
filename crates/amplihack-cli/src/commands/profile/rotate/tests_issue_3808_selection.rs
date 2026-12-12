@@ -10,8 +10,8 @@ fn ends(c: &mut Ctx, t: i64, answers: &[(&str, i64)]) -> StandIn {
         s.answer(name, &utc(Some(t + offset)));
     }
     c.sign_in_claude = s.claude();
-    // Elapsed reported ends are fallback candidates only with the margin
-    // disabled. This is lifetime preference, not dead-login authorization.
+    // Disable the advance margin to exercise lifetime preference separately.
+    // An elapsed end still excludes a target, without authorizing recovery.
     c.settings.sign_in_end_margin = 0;
     s
 }

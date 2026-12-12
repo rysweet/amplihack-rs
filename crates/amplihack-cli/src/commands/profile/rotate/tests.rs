@@ -147,5 +147,8 @@ mod tests_swap_record;
 #[path = "tests_issue_3808_cycle.rs"]
 #[cfg(target_os = "linux")]
 mod tests_issue_3808_cycle;
+#[path = "tests_issue_3808_handfix.rs"]
+#[cfg(target_os = "linux")]
+mod tests_issue_3808_handfix;
 #[path = "tests_issue_3808_status.rs"]
 mod tests_issue_3808_status;

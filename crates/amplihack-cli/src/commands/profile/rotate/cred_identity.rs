@@ -129,6 +129,9 @@ pub enum Finding {
     Clear,
     /// Exactly this other profile's own login holds the same account.
     Suspect(ProfileName),
+    /// Exactly one trusted record names the live account, and its safe
+    /// profile directory has no login. Recovery records it without a move.
+    SuspectRecorded(ProfileName),
     Unsure(Why),
 }
 
@@ -194,6 +197,9 @@ pub(super) fn assess_with_budget(
     let live_record = record_of(store, live);
     if live_record.as_ref().is_some_and(|r| r.names(&here)) {
         return Finding::Clear;
+    }
+    if let Some(name) = super::handfix_plan::record_only::candidate(store, &here) {
+        return Finding::SuspectRecorded(name);
     }
     let Some(profiles) = candidates(store) else {
         return Finding::Unsure(Why::Unread(Vec::new()));

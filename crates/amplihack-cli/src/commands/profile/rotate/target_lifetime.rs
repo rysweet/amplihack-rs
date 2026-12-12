@@ -1,6 +1,7 @@
 //! Sign-in lifetime preference after the existing target rules qualify a
-//! login. Unknown and elapsed ends remain fallback candidates. Only a known
-//! future end is preferred, with later ends first. Equal preferences retain
+//! login. Unknown ends remain fallback candidates; elapsed ends are excluded
+//! before ranking. A known future end is preferred, with later ends first.
+//! Equal preferences retain
 //! the existing capacity ranking and deterministic name order.
 
 use super::decide::{Decision, Measured, target};

@@ -903,9 +903,10 @@ On each cycle the rotator compares the live account with the targets:
 Target eligibility comes first: capacity, organisation, exclusions, running
 sessions, leases, standing blocks and billing rules still apply. Among
 qualifying plan targets, a known future sign-in end is preferred to an
-unknown or elapsed end. Later known ends rank ahead of earlier ones. An
-unknown end alone does not exclude a login. An elapsed end is a fallback
-only when the sign-in-end margin is disabled.
+unknown end. Later known ends rank ahead of earlier ones. An
+unknown end alone does not exclude a login. A login whose reported end has
+passed is never a target, even when its usage probe still answers or the
+sign-in-end margin is disabled. Explicit profile switching also refuses it.
 
 Within equal lifetime preference, the existing capacity order applies:
 
@@ -1034,7 +1035,9 @@ The rotator acts on it:
 - From `--sign-in-end-margin` (2 hours) before a login's end, it is no
   target. Equality at the boundary and ends already in the past are
   included. The log contains `skip: <name> (sign-in ends within margin)`.
-  Margin `0` disables both this filter and proactive expiry rotation.
+  Margin `0` disables the advance filter and proactive expiry rotation.
+  A reported end at or before the current time always excludes a target,
+  including an explicit `profile switch NAME`, regardless of usage answers.
 - When the live login enters the enabled margin, a swap is due even below
   the usage thresholds, with `reason=sign-in-end`. In that cycle the rotator
   can activate an eligible login whose session is below `--session-at` and
@@ -3492,6 +3495,23 @@ It does this only when the last swap is at least 10 minutes old
 (`SWAP_GRACE`, 600 seconds), and it acts only on two matching readings taken
 on separate cycles. The tokens are used in memory only, in the request
 header; they are never printed, logged or stored.
+
+If a person moved a profile's login into `~/.claude` and left that profile's
+slot empty, the same two-reading rule can correct the ledger without moving
+any login. The live account must match exactly one usable profile ownership
+record. Its profile directory must pass the safety checks and contain no
+login file, including no symlink. Unknown or conflicting ownership records
+refuse this correction. Unreadable login files in other profiles do not
+block it when their records name other accounts.
+
+After confirmation at least one rotation interval later, the ledger names
+that profile as live. The live file and all parked files remain in place.
+The previous owner's preserved ended login keeps its file-bound needs-sign-in
+state. If that owner's retained ledger identity agrees with its record and
+its parked login is tokenless, the correction records that state as well.
+This correction creates no last-swap inode proof. It still checks pending
+swaps, refresh locks, sessions and leases, and revalidates ownership and the
+live file before recording.
 
 The examples below use the root `/home/you/.claude-profiles`, a ledger
 naming `login-ay`, and a `/login` in `~/.claude` as the account of

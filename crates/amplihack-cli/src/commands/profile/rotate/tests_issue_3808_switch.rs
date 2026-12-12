@@ -211,3 +211,38 @@ fn preserved_login_is_skipped_until_its_material_is_replaced() {
     assert!(snap.candidates.contains(&n("spare")));
     assert!(e.root.join("retained-dead-login").exists());
 }
+
+#[test]
+fn issue_3808_switch_never_activates_elapsed_targets_even_with_zero_margin() {
+    use crate::commands::profile::sign_in_end::{Place, Reader, timeout, utc};
+    use crate::commands::profile::tests_sign_in_end::StandIn;
+
+    for margin in [0, 7200] {
+        for offset in [-86400, -1, 0] {
+            let e = env();
+            DEAD.with(|c| c.set(0));
+            let mut ctx = context(&e);
+            ctx.settings.sign_in_end_margin = margin;
+            let stand_in = StandIn::new();
+            let end = (ctx.now)() + offset;
+            stand_in.answer("spare", &utc(Some(end)));
+            let mut reader = Reader::new(&e.store, &e.home, stand_in.claude(), timeout());
+            assert_eq!(reader.end(&n("spare"), Place::Parked).end, Some(end));
+            reader.save().unwrap();
+            let live = (ino(&e.live()), fs::read(e.live()).unwrap());
+            let parked = (ino(&e.slot("spare")), fs::read(e.slot("spare")).unwrap());
+            let ledger = e.rs.load_ledger().unwrap();
+            let error = switch_in(ctx, &n("spare")).unwrap_err();
+            assert!(error.to_string().contains("sign-in end"), "{error}");
+            assert_eq!((ino(&e.live()), fs::read(e.live()).unwrap()), live);
+            assert_eq!(
+                (ino(&e.slot("spare")), fs::read(e.slot("spare")).unwrap()),
+                parked
+            );
+            assert_eq!(e.rs.load_ledger().unwrap(), ledger);
+            assert!(!e.rs.pin.exists());
+            assert_eq!(pointer::read(&e.root).unwrap(), None);
+            assert!(!e.rs.journal.exists());
+        }
+    }
+}
