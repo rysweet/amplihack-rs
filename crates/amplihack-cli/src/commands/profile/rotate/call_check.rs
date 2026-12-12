@@ -110,6 +110,9 @@ pub(in crate::commands::profile::rotate) fn for_cycle(ctx: &Ctx, snap: &Snap) ->
             .is_some_and(|b| step_written(b) || (call_lifts(b) && snap.platform() != Some(n)))
     });
     for n in called {
+        if ctx.stopping() {
+            break; // Issue #3782: no call is started once a stop is requested.
+        }
         match call(ctx, &n, live == Some(&n), timeout_quiet()) {
             CallAnswer::Accepted => {
                 calls.accepted.insert(n, (ctx.now)());

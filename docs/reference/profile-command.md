@@ -1566,6 +1566,10 @@ never writes `no profile has capacity`: the
 counting such logins by their label, and the line that names the plan logins
 holding a marked overflow login back names each of them as `not measured`.
 That line is an ALERT, as it is for a read still running at the deadline.
+A cycle cut by a stop request decides nothing and writes neither line: the
+logins it did not reach are counted only on its `wake: read` line, as
+`not read after a stop request`, and no cycle line names them
+([#3782](https://github.com/rysweet/amplihack-rs/issues/3782)).
 Such a credit login stays a target, as a credit login whose read failed
 does, and the entry call decides before the API key is tried (issue #3778).
 The `no-capacity/unconfirmed` stay note is for a target the confirmation
@@ -3059,7 +3063,15 @@ The result is kept in `<root>/.auto-switch.d/rotate/sign-in-end.json`,
 against the login file's path, device, inode, size and modification time.
 A cycle runs `claude` for a login at most once for each change of that
 file. A run that gives no end time is kept as `unknown` with its cause, and
-no cycle runs it again. The causes are:
+no cycle runs it again.
+
+When a kept end time has passed, and it was read before it passed, a cycle
+runs `claude auth status` once more for that login. A later end replaces
+it, and the cycle uses the later end at once. A run that gives the same or
+an earlier end is kept. A run that gives no end time keeps the end it had.
+Either way the same end is not read again. Each entry keeps the time it was
+read (`read_at`) for this. A dry run, and every read under the rotate lock,
+reads the cache only and runs nothing. The causes are:
 
 | Cause | Meaning |
 |---|---|
@@ -3075,7 +3087,9 @@ the run gives it, as one stderr line with the profile and the cause and
 never the output: `sign-in end time of profile <name> unknown: <cause>`.
 `profile rotate status` and `profile usage` show it beside `unknown`, as
 `unknown (<cause>)`. A login with no login file is `unknown`, with no
-cause, and nothing runs for it.
+cause, and nothing runs for it. When a cycle reads a passed end time again
+and that read fails, the end time is kept, with the cause beside it:
+`2026-12-13T09:00:00Z (read again: <cause>)`.
 
 There is no timer, poll or retry. A failed read is read again only when its
 login file changes, or when a person runs `amplihack profile usage
@@ -7542,12 +7556,13 @@ the time from now to the end:
 - A login is within the alert days when `--sign-in-end-alert-days` is above
   0 and `left` is at most that many days.
 
-An end time in the past is within both. An end time that cannot be read is
-within neither: it leaves out no login, makes no swap due, writes no ALERT
+An end time in the past is within both for the ALERTs. An end time that
+cannot be read is within neither: it leaves out no login, makes no swap due, writes no ALERT
 and adds nothing to the ledger, so the cycle decides as it would without
 it.
 
-A candidate within the margin is no target. It is skipped as
+A candidate whose end time is still ahead and within the margin is no
+target. It is skipped as
 `sign-in ends within margin`. The skip lines give its end time when the
 set of skipped logins changes, and each cycle line ends with an entry for
 it:
@@ -7558,10 +7573,48 @@ skip: spare sign-in ends 2026-12-13T09:00:00Z
 cycle live=work work:s=91%,w=40% spare:sign-in ends 2026-12-13T09:00:00Z
 ```
 
-With the margin at 0 it is a candidate again. `profile switch` to it is
-refused with the same reason.
+With the margin at 0 it is a candidate again, and nothing is within the
+margin, so nothing is skipped or warned for it.
 
-A live plan login within the margin makes a swap due, with
+An explicit `profile switch` to a login whose end time is still ahead and
+within the margin goes ahead, since a person asked for that login. The
+rotator still does not choose it. Once the swap has succeeded, the switch
+writes a warning to stderr and to the rotate log:
+
+```
+sign-in end warning: profile spare sign-in ends at 2026-12-13T09:00:00Z, within --sign-in-end-margin; switched as asked; sign in to it again soon
+```
+
+A switch that exits non-zero after this check, from the candidate check or
+from the swap, writes no warning.
+
+A candidate whose end time has passed is not left out for it. `claude auth
+status` can report a `loginExpiresAt` in the past for a login that still
+works, so the cycle probes the login as it probes any other, and its
+reading decides. A probe that answers with a reading, or with a reached
+limit, shows the login is still signed in: with room it can be the target.
+A probe that fails, or reads the login as signed out, makes it no target, as
+for any login. For each login past its end whose probe answered, the cycle
+writes one line, once for each end time, and records it in the ledger's
+`sign_in_end_alerts` as `passed`:
+
+```
+sign-in end passed: profile spare end 2026-12-13T09:00:00Z has passed; the login still answers
+```
+
+A held cycle probes nothing, so it writes no such line. The margin ALERT is
+still written once for a passed end, whatever the probe gives.
+
+`profile switch` to a login whose cached end time has passed goes ahead only
+when the login answers. A usage-history reading of it taken after the end
+time answers. With none, the switch makes one usage probe of the login
+before it takes the rotate state lock, the probe a cycle makes of a
+candidate, and a reading or a reached limit answers. When the probe fails,
+the switch exits with status 1, names the end time and asks for the login
+to be signed in again, and writes nothing.
+
+A live plan login whose end time is ahead and within the margin makes a
+swap due, with
 `reason=sign-in-end`, even below both thresholds. The target is the best
 login the threshold rule ranks, in the live login's organisation, among the
 eligible logins with [session room](#session-room) under rule 1: a session
@@ -7573,7 +7626,8 @@ with no room, so a target may have less room than the live login, since
 that room ends with the sign-in. The [hold](#rotate-hold) does not apply: a
 login within the margin is no target, so the rotator cannot move straight
 back to it, and a hold longer than the margin would keep the login past its
-end. With no such login the rotator stays. It writes no no-capacity ALERT
+end. With no such login the rotator stays. A live login whose end time has
+passed makes no swap due for it: its probe is judged as on any cycle. It writes no no-capacity ALERT
 for that: the margin ALERT below reports the condition, and a no-capacity
 ALERT would stop the limit-resume hook while other logins have room.
 
@@ -7667,7 +7721,7 @@ rotator keeps that apart from a login that read as full.
 | `still running` | had not finished when the cycle stopped waiting |
 | `probe error` | ended another way: an HTTP 3xx or 5xx answer, an answer that could not be parsed, or `claude` that could not be started, written to, read or waited for |
 | `HTTP 429 (usage retry deadline not passed)` | was not sent, because the retry deadline the server set for the login's token in an earlier read has not passed; `profile usage` shows `HTTP 429` for it |
-| `not read after HTTP 429`, `not read by the cycle's deadline`, `not read after a stop request` | was not made: a `watch` cycle stopped reading candidates for that reason before it reached the login, and the rotator kept no reading of it that can stand ([Rotate wake](#rotate-wake)) |
+| `not read after HTTP 429`, `not read by the cycle's deadline`, `not read after a stop request` | was not made: a `watch` cycle stopped reading candidates for that reason before it reached the login, and the rotator kept no reading of it that can stand ([Rotate wake](#rotate-wake)). A cycle cut by a stop request writes no cycle line, so `not read after a stop request` reaches the log only as the count on its `wake: read` line |
 
 A login with a label is *unknown*. A probe that failed for a credential
 reason (an expired token, HTTP 401 or 403, a refused or failed refresh, an
@@ -12512,7 +12566,7 @@ fails to parse is left unchanged and reported as `RotateInconsistent`.
 
 | Path | Contents |
 |------|----------|
-| `ledger.json` | `live`, `account`, `since` (epoch seconds when `live` last changed), `swapped_at`, `previous`, `alert` (the de-duplication key, `<kind>:<live profile or ->`, of a hard ALERT), `advisory_alert` (the same key for an [advisory ALERT](#rotate-advisory-alert); never set together with `alert`), `last_cycle` (`at`, when the cycle was recorded; `measured_at`, when the usage it relied on was read, which for `stayed` is when the live reading was taken (see [Stays and capacity](#rotate-stays-and-capacity)) and for every other rotate outcome is when the cycle started measuring, absent for a cycle that measured nothing; `outcome`; for an [overflow](#rotate-overflow) cycle, `overflow`; and, for a cycle that measured the login live afterwards, `live_room`, see [Plan room in the ledger](#plan-room-in-the-ledger)), and `overflow_blocked` (the [blocks](#overflow-spend-limit-block), kept in the older-rotator form as well, see below; each with a `reason` that is a block kind such as `spend_limit`, `session_limit` or `week_limit`; any kind of 1 to 32 characters from `a-z`, `0-9` and `_` loads). `account` is the validated incoming account key after a swap. It is display only for recovery: no recovery decision treats that key alone as identity proof, and a hand-change recovery records its independently verified account. Optionally `hand_suspect`, an open [hand-change suspicion](#two-readings): `profile` (a valid profile name) and `first_seen` (epoch seconds, greater than 0). It holds no account data, is omitted when there is none, and a ledger without it loads as before; one that breaks these rules is `RotateInconsistent`. Optionally `guidance`, the current [hand-change](#rotate-hand-change-recovery) note, or ALERT and `fix` lines (at most 16, each at most 1024 bytes, with no control or bidirectional-override characters), and `lost_login`, the profiles that lost their login to a manual `/login` (at most 64 distinct valid names). Both are omitted when empty, and a ledger that breaks these limits is `RotateInconsistent`. Optionally the legacy `home_unreadable_since` timestamp; retained for format compatibility, never as ownership evidence (see [Stuck `~/.claude.json`](#stuck-claudejson)). Optionally `swapped_away`, the logins the rotator left while they were full, each mapped to the epoch seconds of that swap; see [Swap-back damping](#swap-back-damping). Optionally `model_limits`, the steps' [records of a limit on one model](#a-limit-on-one-model), by login and then model noun, each with `at`, `until` and optionally `stated` and `credit` (a [credit login's record](#a-limit-on-one-model-on-a-credit-login), bounded by 62 days instead of seven); at most 64 in all, omitted when empty, and an entry that breaks these rules is dropped when the ledger loads, never refusing it. Optionally `login_files`, each stored profile's login file as the last cycle found it, by profile name: `oauth` (it held an OAuth login with an access token), `size` (bytes), `mtime` (epoch seconds), `live` (it was `~/.claude/.credentials.json`) and `swapped_at` (the ledger's `swapped_at` at the time); at most 64 valid profile names, omitted when empty, and an entry that breaks these rules is dropped when the ledger loads, never refusing it. See [A login changed outside amplihack](#a-login-changed-outside-amplihack). Optionally `sign_in_end_alerts`, the [sign-in end ALERTs](#rotate-sign-in-end) written, by profile name, each with `end` (the end time they were written for, epoch seconds), `days` and `margin`; at most 256, omitted when empty, and an entry that breaks these rules is dropped when the ledger loads, and the rest of the ledger still loads. Optionally `switch_reread`, the epoch seconds of the last `profile switch` or `profile switch --none`, kept until a measuring cycle reads the live login again; see [Live reading read again before it is judged](#live-reading-read-again-before-it-is-judged). Optionally `live_login_at`, the epoch seconds at which the last swap put the live login in `~/.claude`, read by `lstat` right after its exchange (a swap that recovery finished records none); only [local proof of an excluded live login](#local-proof-of-an-excluded-live-login) reads it, and a ledger without it falls back to `swapped_at` there. While a rotator from an older amplihack binary runs, `measured_at`, `live_room`, `overflow`, `guidance`, `lost_login`, `home_unreadable_since`, `hand_suspect`, `swapped_away`, `live_login_at`, `advisory_alert`, `model_limits`, `login_files`, `sign_in_end_alerts` and `switch_reread` are left out so that rotator can read the file. `overflow_blocked` is not left out (#3105, which reverses the #2890 trade-off): a block the step records for a plan login cannot be derived again, and losing it let the rotator swap to a login that was spend-blocked. The cost falls on older rotators only, and only while a block is held (an empty map is not written): one built before #1659 refuses the ledger, one built from #1695 to before #2890 refuses any kind other than a spend limit, and both refuse loudly until restarted. One built between #1659 and #1695 ignores the field and drops it when it saves. A ledger whose `alert` or `advisory_alert` is not a valid key, or that sets both, is `RotateInconsistent`. The `no-capacity/known`, `no-capacity/stay`, `no-capacity/held` and `no-capacity/unconfirmed` keys are valid keys, none longer than 89 printable bytes. The ledger has no field for last good readings, rejections or the confirmation state: they are worked out again each cycle and never stored. |
+| `ledger.json` | `live`, `account`, `since` (epoch seconds when `live` last changed), `swapped_at`, `previous`, `alert` (the de-duplication key, `<kind>:<live profile or ->`, of a hard ALERT), `advisory_alert` (the same key for an [advisory ALERT](#rotate-advisory-alert); never set together with `alert`), `last_cycle` (`at`, when the cycle was recorded; `measured_at`, when the usage it relied on was read, which for `stayed` is when the live reading was taken (see [Stays and capacity](#rotate-stays-and-capacity)) and for every other rotate outcome is when the cycle started measuring, absent for a cycle that measured nothing; `outcome`; for an [overflow](#rotate-overflow) cycle, `overflow`; and, for a cycle that measured the login live afterwards, `live_room`, see [Plan room in the ledger](#plan-room-in-the-ledger)), and `overflow_blocked` (the [blocks](#overflow-spend-limit-block), kept in the older-rotator form as well, see below; each with a `reason` that is a block kind such as `spend_limit`, `session_limit` or `week_limit`; any kind of 1 to 32 characters from `a-z`, `0-9` and `_` loads). `account` is the validated incoming account key after a swap. It is display only for recovery: no recovery decision treats that key alone as identity proof, and a hand-change recovery records its independently verified account. Optionally `hand_suspect`, an open [hand-change suspicion](#two-readings): `profile` (a valid profile name) and `first_seen` (epoch seconds, greater than 0). It holds no account data, is omitted when there is none, and a ledger without it loads as before; one that breaks these rules is `RotateInconsistent`. Optionally `guidance`, the current [hand-change](#rotate-hand-change-recovery) note, or ALERT and `fix` lines (at most 16, each at most 1024 bytes, with no control or bidirectional-override characters), and `lost_login`, the profiles that lost their login to a manual `/login` (at most 64 distinct valid names). Both are omitted when empty, and a ledger that breaks these limits is `RotateInconsistent`. Optionally the legacy `home_unreadable_since` timestamp; retained for format compatibility, never as ownership evidence (see [Stuck `~/.claude.json`](#stuck-claudejson)). Optionally `swapped_away`, the logins the rotator left while they were full, each mapped to the epoch seconds of that swap; see [Swap-back damping](#swap-back-damping). Optionally `model_limits`, the steps' [records of a limit on one model](#a-limit-on-one-model), by login and then model noun, each with `at`, `until` and optionally `stated` and `credit` (a [credit login's record](#a-limit-on-one-model-on-a-credit-login), bounded by 62 days instead of seven); at most 64 in all, omitted when empty, and an entry that breaks these rules is dropped when the ledger loads, never refusing it. Optionally `login_files`, each stored profile's login file as the last cycle found it, by profile name: `oauth` (it held an OAuth login with an access token), `size` (bytes), `mtime` (epoch seconds), `live` (it was `~/.claude/.credentials.json`) and `swapped_at` (the ledger's `swapped_at` at the time); at most 64 valid profile names, omitted when empty, and an entry that breaks these rules is dropped when the ledger loads, never refusing it. See [A login changed outside amplihack](#a-login-changed-outside-amplihack). Optionally `sign_in_end_alerts`, the [sign-in end ALERTs](#rotate-sign-in-end) written, by profile name, each with `end` (the end time they were written for, epoch seconds), `days`, `margin` and `passed` (the line for a passed end whose login still answers was written; absent in an older ledger, read as `false`); at most 256, omitted when empty, and an entry that breaks these rules is dropped when the ledger loads, and the rest of the ledger still loads. Optionally `switch_reread`, the epoch seconds of the last `profile switch` or `profile switch --none`, kept until a measuring cycle reads the live login again; see [Live reading read again before it is judged](#live-reading-read-again-before-it-is-judged). Optionally `live_login_at`, the epoch seconds at which the last swap put the live login in `~/.claude`, read by `lstat` right after its exchange (a swap that recovery finished records none); only [local proof of an excluded live login](#local-proof-of-an-excluded-live-login) reads it, and a ledger without it falls back to `swapped_at` there. While a rotator from an older amplihack binary runs, `measured_at`, `live_room`, `overflow`, `guidance`, `lost_login`, `home_unreadable_since`, `hand_suspect`, `swapped_away`, `live_login_at`, `advisory_alert`, `model_limits`, `login_files`, `sign_in_end_alerts` and `switch_reread` are left out so that rotator can read the file. `overflow_blocked` is not left out (#3105, which reverses the #2890 trade-off): a block the step records for a plan login cannot be derived again, and losing it let the rotator swap to a login that was spend-blocked. The cost falls on older rotators only, and only while a block is held (an empty map is not written): one built before #1659 refuses the ledger, one built from #1695 to before #2890 refuses any kind other than a spend limit, and both refuse loudly until restarted. One built between #1659 and #1695 ignores the field and drops it when it saves. A ledger whose `alert` or `advisory_alert` is not a valid key, or that sets both, is `RotateInconsistent`. The `no-capacity/known`, `no-capacity/stay`, `no-capacity/held` and `no-capacity/unconfirmed` keys are valid keys, none longer than 89 printable bytes. The ledger has no field for last good readings, rejections or the confirmation state: they are worked out again each cycle and never stored. |
 | `sign-in-end.json` | The [sign-in end time](#sign-in-end-time) of each profile's login, against a marker of its login file. A cache: the rotator's cycles and `profile usage --sign-in-ends` write it, `profile usage` without that flag and `status` only read it, and a damaged file is read as empty. |
 | `journal.json` | The swap in progress: `from`, `to`, `adopt`, `phase` (`checking`, `j0`, `s1`, `s2`, `s3`, `s4` or `inconsistent`), `home`, `live_ino`, `target_ino`, `home_lock_ino` and `to_lock_ino` (each present once that refresh lock is taken), `started_at`, `pid`, and optional `identity` containing sanitized full incoming/outgoing accounts authorized before exchange. |
 | `rotate.pid` | The background process's pid, as ASCII decimal. |
@@ -12725,7 +12779,7 @@ run and prints their `reread:` lines; see
 | `note: login <name> <kind> not blocked (credit login; its own probe decides)` | A step met a session, weekly or credits limit on a credit login that the rotate ledger does not record as live, or the rotator found a hand-off for one. No block is written. Also printed on the step's stderr. A spend limit on a credit login gets a block and its ALERT line instead. |
 | `unblock: block on credit login <name> ended; a call on it was accepted` | A block a step wrote on a credit login ended because the [accepted-call check](#the-accepted-call-check) found a call on that login accepted. Written once, by the cycle that removes the entry. |
 | `overflow: block on credit login <name> not lifted this cycle; no answer to a call on it: <cause>` | The [accepted-call check](#the-accepted-call-check) on a credit login with a standing block got no answer from the login, for a cause on this host, which the line names with the causes listed for the `not entered` line below. The block stands. Written each cycle in which that call gets no answer. |
-| `overflow: credit login <name> not entered this cycle; a call on it was declined` | A cycle decided to move to the credit login, and the call on it before the move was not accepted ([Entering a credit login](#entering-a-credit-login)). The cycle decides again without that login. With `answered with a spend limit` in place of `declined`, the cycle also wrote a spend block on the login. With `no answer to a call on it: <cause>`, the call got no answer for a cause on this host, which the line names: `no claude was found`, `its profile directory was refused`, `claude could not be started`, `claude's output could not be read`, `claude could not be waited for`, `the call did not end within the probe deadline` or `the call was cancelled`. |
+| `overflow: credit login <name> not entered this cycle; a call on it was declined` | A cycle decided to move to the credit login, and the call on it before the move was not accepted ([Entering a credit login](#entering-a-credit-login)). The cycle decides again without that login. With `answered with a spend limit` in place of `declined`, the cycle also wrote a spend block on the login. With `no answer to a call on it: <cause>`, the call got no answer for a cause on this host, which the line names: `no claude was found`, `its profile directory was refused`, `claude could not be started`, `claude's output could not be read`, `claude could not be waited for`, `the call did not end within the probe deadline` or `the call was cancelled`. A call that a `watch` stop request cut short writes no such line, whatever its answer: the cycle ends with the stop line (#3782). |
 | `probe: credit login <name> failed: <reason>` | The usage probe of a marked credit login read nothing, for the reason given: the reason its `warning: rotate: probe of <name> failed` or `timed out` line on stderr gives ([Exhausted figures](#exhausted-figures)). Written when the login first reads failed and when the reason changes; a reading that succeeds ends the run. The login stays an overflow target, and its [entry call](#entering-a-credit-login) decides (issue #3778). |
 | `note: login <name> hit its <model> limit; no room for <model> until <time> (not blocked)` | A step met a limit on one model (`Fable`, `Opus` or `Sonnet`) and [recorded it](#a-limit-on-one-model): the login has no room for that model until `<time>`, and no block is written. Also printed on the step's stderr. With `(handed on by a step)` in place of `(not blocked)`, the rotator applied a record a step handed on. |
 | `note: login <name> <model> limit not recorded (<reason>)` | A step met a limit on one model and recorded nothing, for one of the reasons in [A limit on one model](#a-limit-on-one-model). Also printed on the step's stderr. |
@@ -12777,11 +12831,11 @@ run and prints their `reread:` lines; see
 | `skip: the external rotator is running` / `skip: <error>` | `watch` only: the cycle failed with that error and the rotator carries on. |
 | `skip: prototype ledger ignored (<reason>)` | See [Rotate live profile](#rotate-live-profile). Written only when the reason changes. |
 | `wake: ledger changed` / `wake: reset due` / `wake: interval` | `watch` only: why the wait after the last cycle ended, written before the next cycle; see [Rotate wake](#rotate-wake). `wake: interval` is written only when the previous wake had another reason. |
-| `wake: read <r> of <t> logins, the others from their last reading` | `watch` only: a cycle read `<r>` of the `<t>` logins it decides on and took the others' figures from their last reading, after a limit event or a reset, or for a login whose week is spent until a stated reset; written after the `cycle` line. See [Rotate wake](#rotate-wake). |
-| `wake: read <r> of <t> logins, <c> from their last reading, <u> not read <why>` | `watch` only: the cycle read the live login and the candidates in order, took `<c>` candidates' figures from their last reading and left `<u>` out of the decision. `<why>` says why it read no further: `after a confirmed candidate`, `as the decision needed no credit login`, `after a read answered HTTP 429`, `after the cycle's deadline passed` or `after a stop request`; the last three are written even when `<u>` is `0`. Written after the `cycle` line. See [Rotate wake](#rotate-wake). |
+| `wake: read <r> of <t> logins, the others from their last reading` | `watch` only: a cycle read `<r>` of the `<t>` logins it decides on and took the others' figures from their last reading, after a limit event or a reset, or for a login whose week is spent until a stated reset; written after the `cycle` line, or before the stop line in a cycle stopped before its `cycle` line. See [Rotate wake](#rotate-wake). |
+| `wake: read <r> of <t> logins, <c> from their last reading, <u> not read <why>` | `watch` only: the cycle read the live login and the candidates in order, took `<c>` candidates' figures from their last reading and left `<u>` out of the decision. `<why>` says why it read no further: `after a confirmed candidate`, `as the decision needed no credit login`, `after a read answered HTTP 429`, `after the cycle's deadline passed` or `after a stop request`; the last three are written even when `<u>` is `0`. Written after the `cycle` line, or before the stop line in a cycle stopped before its `cycle` line. See [Rotate wake](#rotate-wake). |
 | `wake: swap due, read <r> of <p> plan logins, <n> kept without session room, <k> with room; <why>` | `watch` only: a cycle whose swap was due read `<r>` of its `<p>` plan logins before it chose, left `<n>` unread because the reading the watch kept of each, in its open session window, shows no session room a read could change, and `<k>` of them had the room the swap needs. `<why>` says why the target won: it is the only plan login with room, or it ranks first by room in every model week, by a session below `--session-at`, by the most room, by the lower week at equal room, or by name at equal room and week; or no plan login has the session room a swap needs; or a rule other than the room ranking chose it. See [Rotate wake](#rotate-wake). |
 | `wake: watch rebuilt` / `wake: unavailable (<cause>), using --interval` / `wake: lost (<cause>), using --interval` | `watch` only: the ledger watch was lost and rebuilt, could not be made, or stopped working. `<cause>` is fixed text; see [Rotate wake](#rotate-wake). Each is written at most once per process, and none ends the rotator. |
-| `stop: signal received; cycle abandoned` | `watch` stopped during measurement or before the swap; nothing was moved. |
+| `stop: signal received; cycle abandoned` | `watch` stopped during measurement or before the swap; nothing was moved. After the stop request the cycle writes only its `wake: read` line, which counts the logins not read after the stop request, and then this line: no cycle line and no decision line (#3782). A stop during measurement or the live login's re-read comes before the cycle line, so none is written. A stop during a target's re-read or a credit login's entry call comes after it, so the cycle line written before the request stands, and no line follows it but these two. |
 | `idle: auto-switch is off` | `watch` with auto-switch turned off; written once per change. |
 | `ALERT: auto-switch is off while the live login is exhausted (<profile>: <reason>)` | `watch` with auto-switch turned off, while the live login has no capacity left; see [Exhausted while off](#exhausted-while-off). Written on every cycle while the condition holds, and does not change what the cycle does. |
 | `skip: alert check failed: <error>` | `watch` with auto-switch turned off, when a ledger or `usage.json` cannot be read, so the [exhausted-while-off](#exhausted-while-off) check cannot run. Written on every paused cycle until the file loads again. |
@@ -12984,9 +13038,9 @@ name as the running `amplihack`.
 | When the signal arrives | What `watch` does |
 |-------------------------|-------------------|
 | Between cycles | Exits at once. |
-| During measurement | Stops its probes as it does at the probe deadline (`SIGKILL` to each probe's process group), writes `stop: signal received; cycle abandoned` and exits. Nothing is swapped. |
-| After measurement, before step 6 takes the lock | Writes the same line and exits without taking the lock. |
-| While it holds the lock (revalidation and swap) | Finishes the swap, writes the log lines, releases the lock, then exits. |
+| During measurement | Stops its probes as it does at the probe deadline (`SIGKILL` to each probe's process group), writes its `wake: read` line and then `stop: signal received; cycle abandoned`, and exits. It writes no cycle line and no decision line (no `wake: swap due`, `stay:`, swap, ALERT or `overflow: block ... not lifted` line). Nothing is swapped and no block is written. |
+| After measurement, before the cycle writes its decision lines | Writes the same lines and exits without taking the lock. A stop during the live login's re-read ends the cycle before its cycle line. A stop during a credit login's entry call ends the cycle before any `overflow: credit login ... not entered` line: the cancelled call writes none, and no further call is started. |
+| After the cycle has begun writing its decision lines, or while it holds the lock (revalidation and swap) | Finishes the cycle, including any swap, writes the log lines, releases the lock, then exits. |
 
 The swap holds no probe and waits on nothing but local file operations, so
 `stop`'s 10-second wait covers it. A `stop` that times out therefore means

@@ -1349,7 +1349,8 @@ pub(super) fn read_sign_in_ends(
     // whose kept result has no end time is read once more; this is the
     // only retry of a failed read.
     let again = *claude != super::sign_in_end::Claude::CacheOnly;
-    let (ends, unsaved) = read_all(store, home, claude, &logins, parallel, again);
+    let now = chrono::Utc::now().timestamp();
+    let (ends, unsaved) = read_all(store, home, claude, &logins, parallel, again, now);
     if let Some(line) = unsaved {
         eprintln!("{}", sanitize_display(&line, false));
     }

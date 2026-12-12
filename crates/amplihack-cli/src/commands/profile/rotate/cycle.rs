@@ -151,13 +151,15 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
         Some(stub) => stub(ctx, &first)?,
         None => measure_and_decide(ctx, &first)?,
     };
+    if ctx.stopping() {
+        return Ok(outcome::stopped(&mut out, &m)); // #3782: no cycle or decision line
+    }
     // Issues #2211, #1870: before `failed_live` moves on, so it is counted once.
     let m = fresh::live::step(ctx, &first, m)?;
-    // Issue #2889: after the live step, so the line reports the live figures
-    // the cycle decided on and not the ones its probe happened to read, and
-    // before the target gate, so the candidate figures on it stay as
-    // measured. The `fresh_lines` of both steps are emitted below, so the
-    // stale-reading and re-read lines still follow this one.
+    if ctx.stopping() {
+        return Ok(outcome::stopped(&mut out, &m)); // #3782: a stop in the live re-read
+    }
+    // Issue #2889: live figures as decided, candidates' as measured; the re-read lines follow.
     // Issue #3702: computed once; the swap line takes its live part from here.
     let (live_shown, others_shown) = cycle_shown(ctx, &first, &m, (ctx.now)());
     let (name, platform) = (live_name(&first.live), first.shown_platform());
@@ -174,14 +176,13 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
     if matches!(m.decision, Decision::Swap { reason, .. } if reason.live_needs_it()) {
         ctx.identity_budget.waive();
     }
+    if ctx.stopping() {
+        return Ok(outcome::stopped(&mut out, &m)); // #3782: a stop in the gate or a call
+    }
     m.fresh_lines.iter().for_each(|line| out.emit(now(), line));
     ctx.probe_whys.emit_new(&mut out, now(), (&first, &m)); // Issue #3778: re-reads.
     let failed_before = std::mem::replace(&mut ctx.failed_live, m.failed);
     note_home_key(ctx, &mut out, &first);
-    if ctx.stopping() {
-        out.emit(now(), msg::STOPPED);
-        return Ok(CycleOutcome::Stopped);
-    }
     // Step 6: revalidate and swap under the lock, held until the swap.
     let Some(lock) = state.try_lock(LOCK_WAIT)? else {
         out.emit(now(), msg::LOCK_BUSY);
@@ -364,7 +365,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
             room.alert(&mut out, &mut l, line.kind, &key, t, &line.text)
         }
     };
-    super::sign_in_end::alerts(ctx, &mut out, &mut l, &first)?; // Issue #3750.
+    super::sign_in_end::with_passed(ctx, &mut out, &mut l, &first, probes)?; // #3750, #3790.
     let used = saw.used(&others, probed.as_ref().map(|(_, p)| &p[..])); // #3728: swap record.
     let others = saw.recorded(&others); // #2820: a target taken on no fresh reading reads unread.
     record::record(

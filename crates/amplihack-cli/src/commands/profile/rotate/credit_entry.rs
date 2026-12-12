@@ -37,6 +37,11 @@
 //! `Extra::model_avoided` and goes through `model_avoid::check` again, so a
 //! login passed over for a model record (issue #3768) becomes the target
 //! once no other usable credit login is left.
+//!
+//! Issue #3782: no call is started once a stop is requested, and the answer
+//! to a call the stop cut short, `Cancelled` or any other, is dropped: no
+//! line, no block and no new decision. The decision is returned as it
+//! stands, and the stop check that follows in `run_cycle` ends the cycle.
 
 use super::super::cycle::Ctx;
 use super::super::decide::Decision;
@@ -70,7 +75,13 @@ pub(in crate::commands::profile::rotate) fn check(
         return Ok(m);
     };
     while let Some(to) = unchecked(snap, &m).cloned() {
+        if ctx.stopping() {
+            break;
+        }
         let answer = call(ctx, &to, false, timeout_quiet());
+        if ctx.stopping() {
+            break;
+        }
         let t = (ctx.now)();
         if answer == CallAnswer::Accepted {
             m.seen.extra.accepted.insert(to, t);
