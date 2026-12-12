@@ -89,7 +89,14 @@ fn explicit_switch_refuses_unproven_ownership_or_occupied_preservation() {
             2 => ledger.account = Some("conflicting-owner".into()),
             3 => private(&e.slot("spare"), "retained-login"),
             4 => {
+                // Keep the original inode allocated so the replacement cannot reuse it.
+                fs::rename(e.live(), e.home.join("retained-original-login")).unwrap();
                 login(&e.live());
+                assert_ne!(
+                    ino(&e.live()),
+                    ledger.live_credentials.as_ref().unwrap().ino,
+                    "replacement fixture reused the recorded inode"
+                );
                 DEAD.with(|c| c.set(ino(&e.live())));
             }
             _ => unreachable!(),
