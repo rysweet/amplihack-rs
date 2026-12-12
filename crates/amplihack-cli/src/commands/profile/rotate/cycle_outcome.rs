@@ -44,3 +44,19 @@ impl CycleOutcome {
 pub(super) fn newer_than(last: Option<&super::super::ledger::LastCycle>, measured_at: i64) -> bool {
     last.is_some_and(|c| c.outcome == super::super::ledger::SWITCHED || c.at >= measured_at)
 }
+
+/// Issue #3782: ends a watch cycle once a stop is requested. Of the
+/// measurement's lines only the `wake: read` line, which says what the walk
+/// did not read, is written, then the stop line. A cut cycle concludes
+/// nothing, so it writes no cycle line and no decision line, and acts on
+/// nothing: no swap, no block and no ledger save.
+pub(super) fn stopped(
+    out: &mut super::super::log::Sink,
+    m: &super::super::observe::Measurement,
+) -> CycleOutcome {
+    use super::super::log::{msg, wake_msg};
+    let read = m.fresh_lines.iter().filter(|l| wake_msg::is_read(l));
+    read.for_each(|line| out.emit(super::now(), line));
+    out.emit(super::now(), msg::STOPPED);
+    CycleOutcome::Stopped
+}
