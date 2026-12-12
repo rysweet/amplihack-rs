@@ -999,11 +999,6 @@ The rotator acts on it:
 - When the live login comes within that margin, a swap is due, with
   `reason=sign-in-end`, to a login whose session is at or below
   `--session-at` minus `--margin`. With nowhere to go, the rotator stays.
-- Once the end has passed, the end time no longer decides. A login whose
-  usage probe still answers is judged by its reading, as any login is, and
-  the log gets one `sign-in end passed:` line for that end. A login whose
-  probe fails is no target. The rotator also runs `claude auth status` once
-  more for that login, and uses a later end if it gets one.
 - When a login's end first comes within `--sign-in-end-alert-days` (3
   days), the log gets one ALERT naming the profile and the time, and one
   more when it comes within the margin. This applies to a login in use by
