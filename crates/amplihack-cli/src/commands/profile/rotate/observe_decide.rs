@@ -20,7 +20,7 @@ use super::super::spend_blocks::window_reset::{
 };
 use super::super::spend_blocks::{OverflowBlock, kind_label};
 use super::super::{key_check, sign_in_end};
-use super::{Measurement, Snap, affinity};
+use super::{Measurement, Snap, affinity, live_model_week as week};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::PLATFORM_TIER;
@@ -138,12 +138,11 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     // Issue #2218: an excluded live login is decided on as if no profile
     // owned it, so neither the hold, damping nor the home key keeps it, and
     // no synthetic reading of it is taken for a measured one.
-    let decided = match live_name {
-        Some(n) => floor(n, probe.clone()),
-        None => probe.clone(),
-    };
+    let raw = live_name.map_or_else(|| probe.clone(), |n| floor(n, probe.clone()));
     let overflow = snap.decision_overflow();
     let is_overflow = |n: &ProfileName| overflow.iter().any(|e| &e.name == n);
+    let plan_live = live_name.is_some_and(|n| !is_overflow(n) && !blocked(n));
+    let (decided, due_models, removed) = week::judge(s, raw, plan_live); // Issue #3799.
     // Issue #3538: a plan candidate whose probe failed, with no active
     // block, that its newest stored reading shows full until a reset still
     // ahead counts as measured and full.
@@ -185,7 +184,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let eligible: Vec<bool> = measured
         .iter()
         .map(|c| {
-            let spent = c.spend_limit && !credit(&c.name);
+            let spent = (c.spend_limit && !credit(&c.name)) || week::sideways(s, &due_models, c);
             !spent && !blocked(&c.name) && !extra.keeps_out(&c.name)
         })
         .collect();
@@ -268,8 +267,9 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         .then(|| key_check::reachable(&ctx.home).ok())
         .flatten();
     let (decision, note) = keep_for_home_key(decision, note, home_key, &live_reading);
-    let declined = verdict.model_declined.as_deref(); // Issue #3689.
-    let note = note.or_else(|| declined.map(|m| msg::model_declined(live_name, m)));
+    let stay = |_: &String| verdict.credit_available && decision == Decision::Stay;
+    let declined = verdict.model_declined.or(removed.filter(stay)); // #3689, #3799.
+    let note = note.or_else(|| declined.map(|m| msg::model_declined(live_name, &m)));
     // D15: a relief move onto a login past a threshold is a plan-room swap.
     let decision = match decision {
         Decision::Swap {
@@ -339,7 +339,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     (seen.passed, seen.session_line) = (verdict.passed, verdict.session_line); // #3558, #3736.
     (seen.live_spent, seen.move_due) = (verdict.live_spent, verdict.move_due);
     (seen.credit_available, seen.model_way) = (verdict.credit_available, verdict.model_way.clone());
-    seen.serve_way = verdict.serve_way.clone(); // #3758.
+    (seen.serve_way, seen.live_judged) = (verdict.serve_way.clone(), plan_live); // #3758, #3799.
     if decision == Decision::Alert {
         // Why no move: on the logins the rotator may move to (plan logins it
         // may reach by organisation, a blocked one with no room), and on the

@@ -45,6 +45,9 @@ mod due_swap;
 /// After the walk ends early, and the second event in the walk's own order.
 #[path = "tests_issue_3728_walk_end.rs"]
 mod end;
+/// Issue #3799: a per-model week on the live login and the walk.
+#[path = "tests_issue_3799_cycle.rs"]
+mod model_week;
 /// Issue #3695: the shared exclude file in the cycle and in the walk.
 #[path = "tests_issue_3695_cycle.rs"]
 mod shared_exclude;
@@ -58,6 +61,9 @@ mod unread_logins;
 
 /// The API-key profile the tests that add one mark.
 const KEY: &str = "api-key";
+
+/// The table entry that answers for a live login no profile owns.
+const UNOWNED: &str = "(unowned)";
 
 thread_local! {
     /// What each login gives when it is read, with the read's label.
@@ -77,6 +83,11 @@ thread_local! {
     static SLOW: RefCell<Duration> = const { RefCell::new(Duration::ZERO) };
     /// The plan logins the last measurement counted as unknown.
     static UNKNOWN: RefCell<Vec<ProfileName>> = const { RefCell::new(Vec::new()) };
+    /// Issue #3799: for each measurement, whether the decision judged the
+    /// live login as a live plan login (`Seen::live_judged`), and whether
+    /// the walk's due test (`walk_due::is_due`) counts the swap due had the
+    /// decision been a stay.
+    static JUDGED: RefCell<Vec<(bool, bool)>> = const { RefCell::new(Vec::new()) };
     /// The logins with no bound account each read was given, in order.
     static UNBOUND: RefCell<Vec<Vec<String>>> = const { RefCell::new(Vec::new()) };
     /// The time each test call was given, in order.
@@ -167,6 +178,8 @@ fn read(
     }
     let (live, live_label) = match live {
         Live::Profile(who) => answer(who.as_str()),
+        // A login no profile owns, answered as [`UNOWNED`].
+        Live::Unowned => answer(UNOWNED),
         // A later read of the walk, whose live reading is not used.
         Live::Done => (Probed::platform(), None),
         // The API key, which is never read.
@@ -203,10 +216,19 @@ fn call(_: &Ctx, who: &ProfileName, live: bool, timeout: Duration) -> CallAnswer
 }
 
 fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
-    let m = measure_and_decide_by(ctx, snap, read)?;
+    let mut m = measure_and_decide_by(ctx, snap, read)?;
+    let decided = std::mem::replace(&mut m.decision, Decision::Stay);
+    let due_on_stay = super::due::is_due(ctx, &m);
+    m.decision = decided;
+    JUDGED.with(|j| j.borrow_mut().push((m.seen.live_judged, due_on_stay)));
     DECIDED.with(|d| d.borrow_mut().push(m.decision.clone()));
     UNKNOWN.with(|u| *u.borrow_mut() = m.unknown_plan.clone());
     Ok(m)
+}
+
+/// Issue #3799: [`JUDGED`] for each measurement, in order.
+fn judged() -> Vec<(bool, bool)> {
+    JUDGED.with(|j| j.borrow().clone())
 }
 
 /// The plan logins the last measurement counted as unknown.
@@ -341,6 +363,7 @@ fn private_run(f: &Fleet, body: impl FnOnce(i64)) {
     DECIDED.with(|d| d.borrow_mut().clear());
     STARTS.with(|s| s.borrow_mut().clear());
     UNKNOWN.with(|u| u.borrow_mut().clear());
+    JUDGED.with(|j| j.borrow_mut().clear());
     UNBOUND.with(|u| u.borrow_mut().clear());
     GIVEN.with(|g| g.borrow_mut().clear());
     SLOW.with(|s| *s.borrow_mut() = Duration::ZERO);
