@@ -127,6 +127,9 @@ pub struct Ctx {
     /// Issue #3778: why each login's last probe failed, noted by the reads
     /// and written to the rotate log for a credit login.
     pub(in crate::commands::profile::rotate) probe_whys: ProbeWhys,
+    /// Issue #3790: the switch's probe of a login past its end; None probes.
+    pub(in crate::commands::profile::rotate) switch_probe:
+        Option<super::super::switch::SwitchProbeFn>,
 }
 
 impl Ctx {
@@ -187,6 +190,7 @@ impl Ctx {
             call_check: None,
             sign_in_claude: crate::commands::profile::sign_in_end::Claude::CacheOnly,
             probe_whys: ProbeWhys::default(),
+            switch_probe: None,
         }
     }
 
