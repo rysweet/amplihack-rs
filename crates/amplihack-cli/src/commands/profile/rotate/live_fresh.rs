@@ -86,9 +86,9 @@
 //! Issue #3804: after the `STALE_LIVE` line, one line names the source that
 //! answered, its figures and its observation time (`fresh_msg::answered`).
 //! After a failed re-read the first accepted reading is taken as before;
-//! later ones that repeat the last accepted figures while the series rises
-//! are not noted, and decide on the larger of the session use projected to
-//! the clock and the one-interval projection (`gap::repeat`).
+//! later repeats of the last accepted figures are not noted, and decide on
+//! the larger of the one-interval projection and the projection to the
+//! clock, whose rate may be the rise across the failures (`gap::repeat`).
 //!
 //! The live re-read runs after the measurement and is dated then, but it
 //! never makes the cycle's own target readings stale: the target gate caps
@@ -216,7 +216,7 @@ pub(in crate::commands::profile::rotate) fn step(
                 // Issue #3774: a passed reset's figures are no evidence.
                 Reread::Failed => {
                     ctx.live_series.after_reread((session, week), None);
-                    ctx.live_series.set_gap(&name, gap::Gap::Open); // Issue #3804.
+                    gap::open(&mut ctx.live_series, &name); // Issue #3804.
                     let stale = Some((session, week));
                     return failed_reread::after(ctx, snap, &name, t, stale, forced, m);
                 }

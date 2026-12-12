@@ -8881,7 +8881,9 @@ Two points closer together give no rate. A direct read and a status line
 written a few seconds after it say little about the rate: one point over
 five seconds would project 24 points over a 120-second interval. Over at
 least one interval, `rate * interval` is never more than the rise the series
-has seen, so the projection adds no more than that.
+has seen, so the projection adds no more than that. The rise across failed
+re-reads, used for readings that repeat after them, has no such floor; see
+[Repeated readings after failed re-reads](#repeated-readings-after-failed-re-reads).
 
 `interval` is `--interval`. The projection is limited to the range `0` to
 `100`. When `projected >= --session-at` and the live reading itself is below
@@ -8946,12 +8948,25 @@ clock:
 projected = last + rate * (now - time of last)
 ```
 
-where `last` is the last point's session figure and `rate` is the series
-rate over points at least one interval apart, counting the first reading
-after the failures. When the larger reaches `--session-at`, the decision
-runs again on it as for any projection, and a threshold swap it gives is
-logged with `reason=projected`. Below `--session-at`, the cycle is decided
-on the reading as measured.
+where `last` is the last point's session figure and `rate` is the larger
+of two rates:
+
+- the rise across the gap: from the last accepted reading before the failed
+  re-reads to the first accepted reading after them, over whatever span
+  lies between them, when the later one was read later, in the same session
+  window, and its session figure is higher. This rate has no floor of one
+  interval. The failed re-reads lie between the two readings, and at the
+  default `--interval` of 600 seconds such a floor would leave the logged
+  rise, 10 points in about seven minutes, with no rate. A short span gives a
+  steeper rate, which swaps sooner, never later;
+- the series rate of the one-interval projection above, over points at
+  least one interval apart, counting the first reading after the failures.
+  It covers a rise before the failures.
+
+When the larger projection reaches `--session-at`, the decision runs again
+on it as for any projection, and a threshold swap it gives is logged with
+`reason=projected`. Below `--session-at`, the cycle is decided on the
+reading as measured.
 
 The rule applies to every accepted reading, whether a direct re-read, the
 stored direct reading, a direct probe or a current cached reading. It ends,
@@ -8964,28 +8979,48 @@ and readings are decided as before, as soon as:
 - a reading's session window resets, by a reset time more than one hour
   later than the last point's;
 - the last point's session window can no longer be open; or
-- the series, counting the first reading after the failures, shows no rise,
-  as for an idle login.
+- neither rate shows a rise, as for an idle login.
 
-A later failed re-read starts the rule again.
+A later failed re-read starts the rule again. One that fails while repeats
+are held does not end it, and the rise across the gap stays in force, since
+the repeats were not accepted readings.
 
-For example, with `--interval 300 --session-at 95` and a cycle a minute, the
-login reads 62%. For the next six cycles its cached reading stays at 62% and
-five re-reads fail. Seven minutes after the 62% reading it reads 72%, and
-re-reads then answer 72% with new observation times. The 72% reading is
-added, so the rate is 10 points in 420 seconds, and the projection from 72%
-reaches 95% 966 seconds after it: the cycle 17 minutes after the 72% reading
-swaps with `reason=projected`. When both readings come before the failures,
-six minutes apart, the rate is 10 points in 360 seconds and the cycle 14
-minutes after the 72% reading swaps. Had the series stayed at 72%, the login
-would be kept.
+The rule cannot tell a usage source that repeats an old figure from a login
+that has really stopped. A login that rose before or across the failures
+and then goes idle, while the source answers its unchanged figures with new
+observation times, is still projected: the projection to the clock goes on
+rising, and the cycle swaps the login with `reason=projected` once it
+reaches `--session-at`. At the logged rate, 10 points in 420 seconds, a
+login idle at 72% is swapped 966 seconds after that reading, although it
+still had room. That swap is the cost of acting on repeats that cannot be
+told from a stale reading. Without it, a working login whose source repeats
+an old figure runs into its limit, as in the incident.
 
-The larger projection matters within one interval of the last point. With
-`--interval 600`, the login reads 62% at 0 seconds and 90% at 1200 seconds,
-where the swap is not made because the target's confirmation fails. A
-re-read fails at 1260 seconds and the next answers 90% at 1320 seconds. The
-projection to the clock is then 92.8%, but one interval ahead it is 100%, so
-that cycle swaps.
+For example, at the default `--interval` of 600 seconds, with
+`--session-at 95` and a cycle a minute, the login reads 62%. For the next
+six cycles its cached reading stays at 62% and five re-reads fail. Seven
+minutes after the 62% reading it reads 72%, and re-reads then answer 72%
+with new observation times. The 72% reading is added, and the rise across
+the gap is 10 points in 420 seconds. The two readings are less than one
+interval apart, so the series rate and the one-interval projection have
+none, and the projection to the clock at the rise across the gap decides:
+from 72% it reaches 95% 966 seconds after the 72% reading, and the cycle 17
+minutes after that reading swaps with `reason=projected`.
+
+When both readings come before the failures, six minutes apart, the first
+reading after the failures repeats 72%, so there is no rise across the gap
+and only the series rate applies. With `--interval 300` that rate is 10
+points in 360 seconds, and the cycle 14 minutes after the 72% reading
+swaps. At the default `--interval` the two readings are less than one
+interval apart, so there is no rate and the login is kept, as it would be
+had the series stayed at 72%.
+
+The larger projection matters within one interval of the last point. At
+the same default `--interval`, the login reads 62% at 0 seconds and 90% at
+1200 seconds, where the swap is not made because the target's confirmation
+fails. A re-read fails at 1260 seconds and the next answers 90% at 1320
+seconds. The projection to the clock is then 92.8%, but one interval ahead
+it is 100%, so that cycle swaps.
 
 ##### Failed or stale reading near the threshold
 

@@ -9,11 +9,16 @@
   no longer count as fresh while the series rises. They are not added to
   the series, and the cycle decides on the larger of the session use
   projected to its clock and the one-interval projection. It swaps with
-  `reason=projected` when that reaches `--session-at`. A later changed
-  figure, a new session window, or a series with no rise is decided as
-  before. In the incident the login read 62%, five re-reads failed, and the
-  usage source then answered 72% with new observation times for 17 cycles
-  while the login ran into its session limit.
+  `reason=projected` when that reaches `--session-at`. The projection to
+  the clock runs at the rise across the failures, from the last accepted
+  reading before them to the first after them over whatever span lies
+  between, or at the series rate when that is larger, so it acts at the
+  default `--interval` of 600 seconds. A login that goes idle after the
+  failures while the source repeats its figures is swapped the same way. A
+  later changed figure, a new session window, or a series with no rise is
+  decided as before. In the incident the login read 62%, five re-reads
+  failed, and the usage source then answered 72% with new observation times
+  for 17 cycles while the login ran into its session limit.
 - After `stale live reading; re-read`, one line names the source that
   answered (`stored direct reading` or `direct re-read`), the figures it
   returned, rounded down as in the `swap` line and marked `exhausted` for a

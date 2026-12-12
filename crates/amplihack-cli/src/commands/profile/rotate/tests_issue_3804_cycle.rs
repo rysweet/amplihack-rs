@@ -12,6 +12,14 @@
 //! re-reads, then 72%, then 72% again for 17 cycles, so the rise spans the
 //! failures (`the_logged_incident_...`). The maintainer's correction puts
 //! both good points before the failures (`repeats_after_failed_rereads_...`).
+//!
+//! The tests run at the default `--interval` of 600 seconds, as the
+//! incident did (it passed no `--interval`). The good points are six or
+//! seven minutes apart, less than one interval, so the series rate and the
+//! one-interval projection have none: the logged order swaps on the rise
+//! across the failures alone. With both good points before the failures
+//! there is no rise across them, so that order swaps on the series rate at
+//! `--interval 300` and keeps the login at the default.
 
 use super::super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use super::super::decide::{Probed, Reading};
@@ -26,7 +34,8 @@ use crate::commands::profile::name::ProfileName;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
-const INTERVAL: i64 = 300;
+/// The default `--interval`, which the incident ran with.
+const INTERVAL: i64 = 600;
 const SESSION_AT: u8 = 95;
 const WEEK: f64 = 15.0;
 /// The seconds between the two good points when both come before the
@@ -47,7 +56,9 @@ fn work() -> ProfileName {
 }
 
 lane!(logged);
+lane!(again);
 lane!(incident);
+lane!(incident_default);
 lane!(flat);
 lane!(changed);
 lane!(changed_high);
@@ -115,13 +126,18 @@ fn after_failures(answers: &[Probed]) -> Vec<Probed> {
 }
 
 /// Runs the good direct points `goods` (`GAP` apart, the last at the
-/// returned `t1`), then up to [`CYCLES`] cycles a minute apart with the
-/// cached reading still at the last good figure from `t1`. The live
-/// re-reads answer [`FAILED`] failures, then `answers` stamped with the
-/// clock. Returns the environment, `t1` and the cycle that swapped, if any.
+/// returned `t1`) with `--interval` `$interval` ([`INTERVAL`] when not
+/// given), then up to [`CYCLES`] cycles a minute apart with the cached
+/// reading still at the last good figure from `t1`. The live re-reads
+/// answer [`FAILED`] failures, then `answers` stamped with the clock.
+/// Returns the environment, `t1` and the cycle that swapped, if any.
 macro_rules! run {
-    ($lane:ident, $goods:expr, $answers:expr) => {{
+    ($lane:ident, $goods:expr, $answers:expr) => {
+        run!($lane, $goods, $answers, INTERVAL)
+    };
+    ($lane:ident, $goods:expr, $answers:expr, $interval:expr) => {{
         let (e, mut c) = start!($lane, after_failures($answers), $lane::confirm);
+        c.settings.interval = $interval as u64;
         let goods: &[f64] = $goods;
         let last = *goods.last().unwrap();
         let t0 = now();
@@ -140,70 +156,99 @@ macro_rules! run {
 
 /// The cycle after the last point at 72% whose decision first reaches
 /// `--session-at`: the larger of the projection to the clock at the rate of
-/// `rise` points in `span` seconds, and the projection one interval ahead.
-fn first_reaching(rise: f64, span: i64) -> i64 {
+/// `rise` points in `span` seconds, and the projection one `interval`
+/// ahead, which has a rate only over a span of at least one interval.
+fn first_reaching(rise: f64, span: i64, interval: i64) -> i64 {
     let rate = rise / span as f64;
-    let ahead = 72.0 + rate * INTERVAL as f64;
+    let ahead = (span >= interval).then_some(72.0 + rate * interval as f64);
     (1..=CYCLES)
-        .find(|k| (72.0 + rate * (k * CYCLE) as f64).max(ahead) >= f64::from(SESSION_AT))
+        .find(|k| {
+            let to_clock = 72.0 + rate * (k * CYCLE) as f64;
+            ahead.map_or(to_clock, |a| to_clock.max(a)) >= f64::from(SESSION_AT)
+        })
         .unwrap()
 }
 
-/// The incident in the order the issue logged it: 62% direct; cycles whose
-/// cached reading stays at 62% and whose re-reads fail five times; then 72%;
+/// Runs the incident in the order the issue logged it on `$lane`: 62%
+/// direct; cycles whose cached reading stays at 62% and whose re-reads fail
+/// [`FAILED`] times; then 72% direct, seven minutes after 62%; then up to
+/// [`CYCLES`] cycles a minute apart whose cached reading stays at 72% and
+/// whose re-reads answer `answers` stamped with the clock. Returns the
+/// environment, the seconds from 62% to 72%, and the cycle after 72% that
+/// swapped, if any.
+macro_rules! logged {
+    ($lane:ident, $answers:expr) => {{
+        let (e, mut c) = start!($lane, after_failures($answers), $lane::confirm);
+        let t0 = now();
+        let got = cycle!($lane, c, t0, Live::Direct(62.0, WEEK));
+        assert_ne!(got, CycleOutcome::Swapped, "{}", log_of(&e));
+        // The cached reading is frozen from the second of these cycles.
+        for k in 1..=FAILED as i64 + 1 {
+            let live = Live::Passive(62.0, WEEK, k * CYCLE);
+            let got = cycle!($lane, c, t0 + k * CYCLE, live);
+            assert_ne!(got, CycleOutcome::Swapped, "{}", log_of(&e));
+        }
+        assert_eq!($lane::live_calls(), FAILED, "{}", log_of(&e));
+        let t72 = t0 + (FAILED as i64 + 2) * CYCLE;
+        let got = cycle!($lane, c, t72, Live::Direct(72.0, WEEK));
+        assert_ne!(got, CycleOutcome::Swapped, "{}", log_of(&e));
+        let swapped = (1..=CYCLES).find(|k| {
+            let live = Live::Passive(72.0, WEEK, k * CYCLE);
+            cycle!($lane, c, t72 + k * CYCLE, live) == CycleOutcome::Swapped
+        });
+        (e, t72 - t0, swapped)
+    }};
+}
+
+/// The incident in the order the issue logged it, at the default
+/// `--interval`: 62%, five failed re-reads, 72% seven minutes after 62%,
 /// then re-reads that answer 72% with new observation times. The first
 /// reading after the failures carries the rise and is noted; its repeats are
-/// not, and the cycle swaps by the one whose projection from 72% at the
-/// 62%-to-72% rate reaches `--session-at`. Without the rule each repeat is a
-/// fresh point, 62% leaves the series and no cycle swaps.
+/// not, and the cycle swaps by the one whose projection from 72% at the rise
+/// across the failures reaches `--session-at`. The two points are less than
+/// one interval apart, so only that rise gives a rate. Without the rule each
+/// repeat is a fresh point, 62% leaves the series and no cycle swaps.
 #[test]
 fn the_logged_incident_swaps_when_the_projection_reaches_the_line() {
-    let (e, mut c) = start!(
-        logged,
-        after_failures(&[rd(72.0, WEEK, None)]),
-        logged::confirm
-    );
-    let t0 = now();
-    assert_ne!(
-        cycle!(logged, c, t0, Live::Direct(62.0, WEEK)),
-        CycleOutcome::Swapped
-    );
-    // The cached reading is frozen from the second of these cycles.
-    for k in 1..=FAILED as i64 + 1 {
-        let got = cycle!(
-            logged,
-            c,
-            t0 + k * CYCLE,
-            Live::Passive(62.0, WEEK, k * CYCLE)
-        );
-        assert_ne!(got, CycleOutcome::Swapped, "{}", log_of(&e));
-    }
-    assert_eq!(logged::live_calls(), FAILED, "{}", log_of(&e));
-    let t72 = t0 + (FAILED as i64 + 2) * CYCLE;
-    let got = cycle!(logged, c, t72, Live::Direct(72.0, WEEK));
-    assert_ne!(got, CycleOutcome::Swapped, "{}", log_of(&e));
-    let swapped = (1..=CYCLES).find(|k| {
-        let live = Live::Passive(72.0, WEEK, k * CYCLE);
-        cycle!(logged, c, t72 + k * CYCLE, live) == CycleOutcome::Swapped
-    });
+    let (e, span, swapped) = logged!(logged, &[rd(72.0, WEEK, None)]);
     let log = log_of(&e);
     assert!(logged::live_calls() > FAILED, "no re-read answered: {log}");
-    assert_eq!(swapped, Some(first_reaching(10.0, t72 - t0)), "{log}");
+    assert_eq!(swapped, Some(first_reaching(10.0, span, INTERVAL)), "{log}");
+}
+
+/// A live re-read that fails again while the repeats are held does not end
+/// the rule. The repeats were not accepted readings, so the rise across the
+/// failures still runs from 62% to 72%, and the cycle swaps when the logged
+/// order does.
+#[test]
+fn a_failed_reread_among_the_repeats_keeps_the_rise() {
+    let mut answers = vec![rd(72.0, WEEK, None); 2];
+    answers.extend([Probed::failed(), rd(72.0, WEEK, None)]);
+    let (e, span, swapped) = logged!(again, &answers);
+    let log = log_of(&e);
+    let failed = fresh_msg::answered(&work(), Source::Direct, &Probed::failed());
+    assert_eq!(log.matches(&failed).count(), FAILED + 1, "{log}");
+    assert_eq!(swapped, Some(first_reaching(10.0, span, INTERVAL)), "{log}");
 }
 
 /// Both good points before the failures: 62% then 72% `GAP` apart, five
 /// failed re-reads, then direct re-reads that answer 72% with new
-/// observation times. Without the rule each answer is a fresh point, the
-/// rise leaves the series and no cycle swaps.
+/// observation times. The first reading after the failures repeats 72%, so
+/// there is no rise across them, and the repeats run at the series rate,
+/// which needs points one interval apart. With `--interval 300` the cycle
+/// swaps when the projection reaches the line; without the rule each answer
+/// is a fresh point, the rise leaves the series and no cycle swaps. At the
+/// default `--interval` the two points give no rate, and the login is kept.
 #[test]
 fn repeats_after_failed_rereads_swap_when_the_projection_reaches_the_line() {
-    let (e, t1, swapped) = run!(incident, &[62.0, 72.0], &[rd(72.0, WEEK, None)]);
+    let answers = &[rd(72.0, WEEK, None)];
+    let (e, t1, swapped) = run!(incident, &[62.0, 72.0], answers, 300);
     let log = log_of(&e);
     assert!(
         incident::live_calls() > FAILED,
         "no re-read answered: {log}"
     );
-    let first = first_reaching(10.0, GAP);
+    let first = first_reaching(10.0, GAP, 300);
     assert_eq!(swapped, Some(first), "{log}");
     // The re-read lines name the source and what it returned.
     let swap_at = t1 + first * CYCLE;
@@ -211,6 +256,12 @@ fn repeats_after_failed_rereads_swap_when_the_projection_reaches_the_line() {
         let line = fresh_msg::answered(&work(), Source::Direct, &p);
         assert!(log.contains(&line), "{line}: {log}");
     }
+
+    let (e, _, swapped) = run!(incident_default, &[62.0, 72.0], answers);
+    let log = log_of(&e);
+    let calls = incident_default::live_calls();
+    assert!(calls > FAILED, "no re-read answered: {log}");
+    assert_eq!(swapped, None, "{log}");
 }
 
 /// The same repeats when the series did not rise before the gap, and the
@@ -256,16 +307,15 @@ fn confirm_late(c: &Ctx, who: &ProfileName, left: Duration) -> (Probed, Option<P
 
 /// Within one interval of the last point, a repeat is decided on the larger
 /// of its projection to the clock and the projection one interval ahead.
-/// With `--interval 600`, 62% at 0 s and 90% at 1200 s: the swap the
-/// one-interval projection gives at 1200 s is not made, because the target's
-/// confirmation fails. The live re-read fails at 1260 s and answers 90% at
-/// 1320 s. The projection to the clock is 92.8%, below the line; one
+/// At the default `--interval` of 600 s, 62% at 0 s and 90% at 1200 s: the
+/// swap the one-interval projection gives at 1200 s is not made, because the
+/// target's confirmation fails. The live re-read fails at 1260 s and answers
+/// 90% at 1320 s. The projection to the clock is 92.8%, below the line; one
 /// interval ahead it is 100%, so the cycle swaps.
 #[test]
 fn a_repeat_takes_the_larger_projection() {
     let answers = vec![Probed::failed(), rd(90.0, WEEK, None)];
     let (e, mut c) = start!(ahead, answers, confirm_late);
-    c.settings.interval = 600;
     let t0 = now();
     CONFIRM_FROM.store(t0 + 1260, Ordering::SeqCst);
     assert_ne!(
