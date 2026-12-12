@@ -222,13 +222,13 @@ git -C "${REPO}" worktree add -q "${REPO}/worktrees/${TARGET_BRANCH}" \
 run_step_body "${REPO}"
 if [[ "${RUN_RC}" -ne 0 ]]; then
     fail "B1-exit0" "step exited ${RUN_RC} (expected 0) for a registered+present worktree with repo_path=. (this is the #1121 exit-128 bug)"
-elif printf '%s\n' "${RUN_OUT}" | grep -qiF "already exists"; then
+elif grep -qiF "already exists" <<<"${RUN_OUT}"; then
     fail "B1-exit0" "step printed 'already exists' (spurious worktree-add collision)"
 else
     pass "B1-exit0" "registered+present worktree with repo_path=. exits 0, no 'already exists'"
 fi
 # B1b: it must be classified State 1 (reuse) -> created=false in the JSON output.
-if printf '%s\n' "${RUN_OUT}" | grep -qE '"created":[[:space:]]*false'; then
+if grep -qE '"created":[[:space:]]*false' <<<"${RUN_OUT}"; then
     pass "B1-reuse" "registered worktree REUSED (created=false, State 1)"
 else
     fail "B1-reuse" "registered worktree was NOT reused (expected \"created\": false in JSON output)"
@@ -244,7 +244,7 @@ echo "leftover from a partially-pruned prior run" \
 run_step_body "${REPO}"
 if [[ "${RUN_RC}" -ne 0 ]]; then
     fail "B2-converge" "step exited ${RUN_RC} (expected 0) for a present-but-unregistered dir (must converge, not exit 128)"
-elif printf '%s\n' "${RUN_OUT}" | grep -qiF "already exists"; then
+elif grep -qiF "already exists" <<<"${RUN_OUT}"; then
     fail "B2-converge" "step printed 'already exists' for a present-but-unregistered dir"
 else
     pass "B2-converge" "present-but-unregistered dir converges to exit 0 (no 128)"
