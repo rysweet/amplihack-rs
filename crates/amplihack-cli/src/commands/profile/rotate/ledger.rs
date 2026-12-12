@@ -88,8 +88,7 @@ pub struct RotateLedger {
     /// Full credential-bound identity; a legacy key alone cannot prove ownership.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login_identity: Option<super::login_identity::Identity>,
-    /// Issue #3808: the incoming file accepted by the last completed swap.
-    /// Never inferred from a failed login or an ordinary observation.
+    /// Issue #3808: incoming file proof from the last completed swap only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live_credentials: Option<super::swap_provenance::LiveCredentials>,
     /// Ended logins preserved by rename, ineligible until replaced.
@@ -206,9 +205,8 @@ fn inconsistent(msg: impl Into<String>) -> ProfileError {
     ProfileError::RotateInconsistent(msg.into())
 }
 
-/// Issue #1947: the reasons [`RotateState::load_ledger`] gives for a ledger
-/// it parsed but whose fields it refuses. Each names a field in fixed text,
-/// never a stored value, so the unreadable-ledger stop and `status` show it.
+/// Issue #1947: fixed field refusal reasons from [`RotateState::load_ledger`].
+/// Safe for the unreadable-ledger stop and `status`; never stored values.
 const FIELD_REFUSALS: [&str; 9] = [
     "unknown version",
     "invalid profile name",

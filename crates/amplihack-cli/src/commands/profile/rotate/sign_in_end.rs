@@ -1,5 +1,4 @@
-//! Issue #3750: what the rotator does with each login's sign-in end time
-//! (`profile::sign_in_end`).
+//! Issue #3750: rotation by sign-in end time (`profile::sign_in_end`).
 //!
 //! - A candidate whose end time is within `--sign-in-end-margin`
 //!   is no target ([`Skip::SignInEnd`]).
@@ -104,8 +103,7 @@ fn parse_duration(raw: &str) -> Option<u64> {
     digits.parse::<u64>().ok()?.checked_mul(unit)
 }
 
-/// Whether `end` is within the margin at `now`, for the margin ALERT. An
-/// end in the past is.
+/// Whether `end` is within the enabled margin, including past ends.
 pub(super) fn within_margin(s: &Settings, end: i64, now: i64) -> bool {
     let margin = i64::try_from(s.sign_in_end_margin).unwrap_or(i64::MAX);
     margin > 0 && end.saturating_sub(now) <= margin
@@ -126,8 +124,7 @@ fn claude(ctx: &Ctx) -> Claude {
     }
 }
 
-/// The logins a snapshot reads the end time of: the live login (when
-/// given), then `others`.
+/// The logins a snapshot reads: the live login (when given), then `others`.
 pub(super) fn logins<'a>(
     live: Option<&ProfileName>,
     others: impl IntoIterator<Item = &'a ProfileName>,
@@ -297,8 +294,7 @@ pub(super) fn live_due(
     v
 }
 
-/// Whether the live plan login has entered the enabled margin. This is a
-/// scheduling fact, not evidence authorizing movement of a dead login.
+/// Whether the live plan login is within the margin; never recovery proof.
 pub(super) fn live_ending(snap: &Snap, s: &Settings, now: i64) -> bool {
     let Some(live) = snap.measured_live() else {
         return false;
