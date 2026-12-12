@@ -42,6 +42,11 @@ use super::ledger::{RotateLedger, RotateState};
 /// - `switch_reread` (issue #3774), read only by this binary's cycle.
 ///   Without it the first cycle after a switch decides on the cached live
 ///   reading, as before.
+/// - `live_credentials` (issue #3808), proof of the file installed by a
+///   completed swap. Without it ended-login recovery must refuse.
+///
+/// `needs_sign_in` is kept. A preserved login must stay ineligible; older
+/// strict readers must refuse rather than silently lose that protection.
 ///
 /// `overflow_blocked` is kept (issue #3105, which reverses the trade-off
 /// #2890 accepted). A block a failed agent step records for a plan login
@@ -68,6 +73,7 @@ pub fn for_older_readers(l: &RotateLedger, older: bool) -> RotateLedger {
         out.no_room = None;
         // Full identity provenance is optional; legacy strict readers reject it.
         out.login_identity = None;
+        out.live_credentials = None; // Issue #3808: legacy state cannot authorize recovery.
         // Issue #1870: only this binary's freshness gate reads it.
         out.swapped_away.clear();
         // Issue #3181: only this binary reads the highest readings.

@@ -182,7 +182,11 @@ pub(super) fn recover_with(
         platform_in,
         platform_out,
         reader,
-        super::swap_authorize::Proof::Recovery(j.identity.as_ref()),
+        if j.ended_login.is_some() {
+            super::swap_authorize::Proof::EndedRecovery(&j)
+        } else {
+            super::swap_authorize::Proof::Recovery(j.identity.as_ref())
+        },
     ) {
         Ok(auth) if auth.current(store) => auth,
         result => {

@@ -60,6 +60,7 @@ The exact flags, files, exit codes and log lines are in the
 - [Change the thresholds](#change-the-thresholds)
 - [When a swap happens](#when-a-swap-happens)
 - [Before a sign-in ends](#before-a-sign-in-ends)
+- [Recover an ended live sign-in](#recover-an-ended-live-sign-in)
 - [When live usage stops changing](#when-live-usage-stops-changing)
 - [When the live login cannot be measured](#when-the-live-login-cannot-be-measured)
 - [When probes fail](#when-probes-fail)
@@ -110,8 +111,10 @@ order: rotator pick (most room in the worse of session and week, then name)
 The rows are sorted by the rotator's headroom, most room first, and
 `(live)` marks the login in `~/.claude`. Overflow and excluded profiles are
 sorted the same way, so the first row is not always the rotator's next
-pick. Only a profile in state `ok` can be chosen; an exhausted profile, or
-one whose probe failed, never is. A probe that failed or timed out means
+pick. Sign-in lifetime preference applies after target eligibility; the
+headroom order here does not include that preference. An exhausted profile,
+or one whose probe failed without usable replacement evidence, is not chosen.
+A probe that failed or timed out means
 the account's usage is unknown, not that it is used up: such a profile is not treated as
 exhausted and is probed again on the next cycle.
 
@@ -897,19 +900,29 @@ On each cycle the rotator compares the live account with the targets:
    `--hold` seconds ago. An upgrade never moves to a login in another
    organisation.
 
-When several targets qualify, the rotator picks the one with the most room it
-can use now, not the one with the lowest weekly use. It ranks them by:
+Target eligibility comes first: capacity, organisation, exclusions, running
+sessions, leases, standing blocks and billing rules still apply. Among
+qualifying plan targets, a known future sign-in end is preferred to an
+unknown or elapsed end. Later known ends rank ahead of earlier ones. An
+unknown end alone does not exclude a login. An elapsed end is a fallback
+only when the sign-in-end margin is disabled.
+
+Within equal lifetime preference, the existing capacity order applies:
 
 1. session use below `--session-at` first;
 2. most room;
 3. lowest weekly use;
 4. the name that sorts first.
 
+Watch traversal, one-shot selection, confirmation and locked reconsideration
+use this preference. A longer-lived login that fails an existing target
+rule cannot displace an eligible one.
+
 For example, with `--session-at 85`, `--week-at 90` and `--margin 3`, the live
 `rrowan` reaches 100% of its session. `login-al` reads `s=0%,w=95%` (room 5),
 `login-ar` `s=88%,w=20%` (room 12) and `login-aj` `s=90%,w=10%` (room 10).
-`login-al` is the only one below `--session-at`, so it ranks first, and the
-swap is made at once with `reason=plan-room`, because its week is past
+`login-al` is the only one below `--session-at`. With equal lifetime
+preference it ranks first, and the swap is made at once with `reason=plan-room`, because its week is past
 `--week-at`. Before the swap, `rrowan` at `s=86%,w=65%` had room 14, so it
 stayed: `login-al` did not have `14 + 3`.
 
@@ -982,6 +995,26 @@ It runs `claude auth status` only for a login whose file changed since it
 was last read, or whose last read gave no end time, and keeps the result
 for both views.
 
+When a known end has passed, usage shows `sign-in ended` in its state and
+beside the end time, even if the usage endpoint still answers. JSON uses
+the same state and keeps `sign_in_ends` as the reported UTC time. Rotation
+status adds `(sign-in ended)` beside that profile's end time. Missing OAuth
+tokens, the identity server's specific nonrenewable time-limit refusal,
+and a preserved login's needs-sign-in marker also supply ended-login
+evidence. A replacement login supersedes the marker. Unknown end times and
+generic auth or transport failures alone do not mean the sign-in ended.
+An elapsed reported end is display evidence and a margin input. It does
+not prove ownership or authorize automatic recovery.
+
+A nonzero auth-status exit reports a fixed explanation when its bounded
+output identifies a missing sign-in, an expired sign-in, a permission
+failure or a connection failure. For example, the cause can read
+`claude auth status exited non-zero: not signed in`. Unknown failures keep
+the general nonzero-exit cause. Raw stdout, stderr, credentials and terminal
+control sequences are never printed or saved by this read. These diagnostics
+do not authorize ended-login recovery. The existing sandbox, credential
+variable removal, noninteractive command and probe deadline still apply.
+
 The rotator runs `claude auth status` with its state lock released, so the
 reads hold up no other command. A login already read adds no wait. The
 first read after a change runs as many at once as the probes, each within
@@ -995,19 +1028,26 @@ login files change, not at every start. Set
 The rotator acts on it:
 
 - From `--sign-in-end-margin` (2 hours) before a login's end, it is no
-  target. The log contains `skip: <name> (sign-in ends within margin)`.
-- When the live login comes within that margin, a swap is due, with
-  `reason=sign-in-end`, to a login whose session is at or below
-  `--session-at` minus `--margin`. With nowhere to go, the rotator stays.
-- Once the end has passed, the end time no longer decides. A login whose
-  usage probe still answers is judged by its reading, as any login is, and
-  the log gets one `sign-in end passed:` line for that end. A login whose
-  probe fails is no target. The rotator also runs `claude auth status` once
-  more for that login, and uses a later end if it gets one.
-- When a login's end first comes within `--sign-in-end-alert-days` (3
-  days), the log gets one ALERT naming the profile and the time, and one
-  more when it comes within the margin. This applies to a login in use by
-  a session, leased or parked, and while the rotator is pinned.
+  target. Equality at the boundary and ends already in the past are
+  included. The log contains `skip: <name> (sign-in ends within margin)`.
+  Margin `0` disables both this filter and proactive expiry rotation.
+- When the live login enters the enabled margin, a swap is due even below
+  the usage thresholds, with `reason=sign-in-end`. In that cycle the rotator
+  can activate an eligible login whose session is below `--session-at` and
+  at or below `--session-at` minus `--margin`. Lifetime preference applies
+  after the existing protections. With nowhere to go, the rotator keeps
+  the live file and reports `no eligible target`.
+- A known elapsed end remains inside an enabled margin even when usage
+  still answers. An elapsed reported end is a scheduling fact. It does not
+  prove ownership or authorize [ended-login recovery](#recover-an-ended-live-sign-in).
+- On the first cycle that discovers an end inside
+  `--sign-in-end-alert-days` (3 days), the log gets an ALERT naming the
+  profile and end time. Discovery during a held cycle also alerts in that
+  cycle. One more ALERT is due inside the enabled margin. The ledger
+  deduplicates alerts for that end time. This applies to a login in use by
+  a session, leased or parked, and while the rotator is pinned. Auth-status
+  reads run outside the state lock; a fresh locked snapshot checks the
+  login file before recording an alert.
 
 Sign in to that profile again to give it a new end time:
 
@@ -1017,6 +1057,45 @@ amplihack profile login <name>
 
 An end time that cannot be read changes nothing. See
 [Rotate sign-in end](../reference/profile-command.md#rotate-sign-in-end).
+
+## Recover an ended live sign-in
+
+A live credential file can lose its OAuth tokens, or the identity service
+can conclusively report that its nonrenewable sign-in time limit ended.
+Rotation and `amplihack profile switch <name>` can preserve that dead login
+and activate an eligible target in the same operation. A network failure,
+timeout, malformed response, generic HTTP or authentication failure is not
+conclusive evidence and still refuses movement.
+
+Automatic recovery needs both trusted ledger ownership of the named live
+profile and the device/inode of the credential file retained from the last
+completed swap. Completion and interrupted-swap recovery retain this proof
+in optional ledger fields. Older ledgers remain readable, but missing
+proof cannot authorize ended-login recovery. The current failed login or
+session JSON cannot supply it. A different inode, conflicting ownership,
+unsafe directory or changed evidence refuses recovery and explains why.
+The watch log reports missing-token transitions once and deduplicates
+recovery refusals for the same live profile. A token-state report supplies
+no ownership proof and cannot authorize a move.
+
+Before activating a target, the swap takes the existing state and refresh
+locks and revalidates the evidence. It preserves the dead
+`~/.claude/.credentials.json` by rename into its owning profile directory.
+The rename retains the file's inode and content. An occupied or unsafe
+preservation destination refuses the operation without overwriting login
+material. Recovery never substitutes a copy or deletes the dead login.
+Incoming identity checks and the target's existing protections still apply.
+
+The ledger records that the preserved login needs sign-in. That state is
+bound to the affected file, so a replacement sign-in can supersede it; it
+is not a permanent exclusion of the profile. Sign in again with
+`amplihack profile login <name>` when ready to replace that login.
+
+With no eligible target, rotation preserves all login material in place,
+reports the lack of a target and does not claim successful recovery. An
+explicit switch applies the same ownership proof and preservation before
+activating the requested eligible target. It still uses the manual switch's
+existing capacity policy and sets the default and hold only after success.
 
 ## When live usage stops changing
 
@@ -3228,9 +3307,10 @@ organization, and recheck the evidence under the swap locks. A login that
 changes during a read must be read again successfully; a normal token
 refresh is accepted only after fresh evidence confirms the same account.
 
-If a required identity read fails, times out, lacks the fields needed for
-the ownership check, or conflicts with a record, the command reports an
-identity refusal and moves nothing. It also keeps the existing ledger identity. An unreadable
+Except for [ownership-proven ended-login recovery](#recover-an-ended-live-sign-in),
+a required identity read that fails, times out, lacks the fields needed for
+the ownership check, or conflicts with a record reports an identity refusal
+and moves nothing. It also keeps the existing ledger identity. An unreadable
 duplicate candidate is uncertainty, not proof that no duplicate exists.
 Identity refusals remain visible on every affected attempt or cycle.
 
@@ -3555,8 +3635,10 @@ conflicts before retrying. Editing session JSON does not resolve them.
 
 An expired login in `~/.claude` is refreshed before any identity read, even
 when the ledger is unreadable or the lease view bars the live profile. The
-refresh proves nothing about the account: only the fresh reading after it can
-let a login move. With an unreadable ledger the cycle then stops, with no move
+refresh proves nothing about the account. A fresh identity reading normally
+authorizes movement; the separate ended-login path requires conclusive
+failure plus the ledger ownership and last-swap inode described above. With
+an unreadable ledger the cycle then stops, with no move
 and no record; see
 [Unreadable-ledger stop](../reference/profile-command.md#unreadable-ledger-stop).
 
@@ -3565,7 +3647,9 @@ read, which can refresh expired credentials. A reading started without
 trusted identity cannot select that login. A later cycle must validate
 the refreshed credentials and take a new usage reading before a swap.
 
-Recovery still requires two consistent readings on separate cycles.
+Recovery from a manual account change still requires two consistent readings
+on separate cycles. This is separate from ownership-proven ended-login
+recovery, which can activate a target in the detecting cycle.
 An uncertain intervening reading cannot count as confirmation: a later
 match starts the confirmation sequence again. The 600-second grace and
 the protection against moving a profile's only login remain in force.

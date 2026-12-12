@@ -85,6 +85,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
+#[path = "tests_issue_3808_identity.rs"]
+mod issue_3808_identity;
+
 /// A stop flag that is never set.
 static NO_CANCEL: AtomicBool = AtomicBool::new(false);
 

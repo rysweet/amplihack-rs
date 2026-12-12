@@ -119,6 +119,7 @@ fn record(l: &mut RotateLedger, m: &ProfileName, account: &super::identify::Acco
     l.live = Some(m.to_string());
     l.account = Some(account.key().to_string());
     l.login_identity = Some(super::login_identity::Identity::new(account));
+    l.live_credentials = None; // A hand change is not a completed swap.
     l.since = Some(t);
     super::alert::clear_alert(l);
     l.guidance = None;

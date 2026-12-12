@@ -25,6 +25,11 @@ pub(crate) enum Cause {
     NotRun,
     /// It exited non-zero.
     Exited,
+    /// Fixed categories from bounded output. Raw process output is never kept.
+    ExitedNotSignedIn,
+    ExitedExpired,
+    ExitedPermission,
+    ExitedConnection,
     /// It ran past the probe timeout.
     TimedOut,
     /// Its output was not JSON with a `loginExpiresAt` time.
@@ -39,9 +44,48 @@ impl Cause {
             Self::NotBuilt => "command not built",
             Self::NotRun => "claude auth status did not run",
             Self::Exited => "claude auth status exited non-zero",
+            Self::ExitedNotSignedIn => "claude auth status exited non-zero: not signed in",
+            Self::ExitedExpired => "claude auth status exited non-zero: sign-in expired",
+            Self::ExitedPermission => "claude auth status exited non-zero: permission denied",
+            Self::ExitedConnection => "claude auth status exited non-zero: connection failed",
             Self::TimedOut => "claude auth status timed out",
             Self::Unparsed => "no loginExpiresAt in the output",
         }
+    }
+
+    /// Recognize a small set of explanations, emitting only fixed text.
+    /// This is a diagnostic, never evidence authorizing login recovery.
+    fn exited(stdout: &str, stderr: &str) -> Self {
+        const BOUND: usize = 4096;
+        for stream in [stderr, stdout] {
+            let end = stream.floor_char_boundary(stream.len().min(BOUND));
+            let text = stream[..end].to_ascii_lowercase();
+            if text.contains("sign-in expired")
+                || text.contains("login expired")
+                || text.contains("login has expired")
+            {
+                return Self::ExitedExpired;
+            }
+            if text.contains("not logged in")
+                || text.contains("not signed in")
+                || serde_json::from_str::<serde_json::Value>(&text)
+                    .ok()
+                    .is_some_and(|v| v.get("loggedin").and_then(|v| v.as_bool()) == Some(false))
+            {
+                return Self::ExitedNotSignedIn;
+            }
+            if text.contains("permission denied") {
+                return Self::ExitedPermission;
+            }
+            if text.contains("connection refused")
+                || text.contains("could not resolve host")
+                || text.contains("network is unreachable")
+                || text.contains("fetch failed")
+            {
+                return Self::ExitedConnection;
+            }
+        }
+        Self::Exited
     }
 }
 
@@ -124,7 +168,9 @@ pub(super) fn read_with(
     let out = match run_for_stdout(cmd, home, timeout) {
         Ok(out) => out,
         Err(RunFault::TimedOut) => return Read::failed(name, marker, Cause::TimedOut),
-        Err(RunFault::Exited) => return Read::failed(name, marker, Cause::Exited),
+        Err(RunFault::Exited { stdout, stderr }) => {
+            return Read::failed(name, marker, Cause::exited(&stdout, &stderr));
+        }
         Err(RunFault::NotRun) => return Read::failed(name, marker, Cause::NotRun),
     };
     match parse_end(&out) {

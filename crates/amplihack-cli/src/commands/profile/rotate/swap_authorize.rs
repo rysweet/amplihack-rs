@@ -7,6 +7,7 @@ use super::ledger::RotateState;
 use super::login_identity::{Bound, Reader, SwapIdentity, UNAVAILABLE, unavailable_line};
 use super::swap::Source;
 use super::swap_expect::{ACCOUNT_MISMATCH, Pending};
+use super::swap_outgoing::Outgoing;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::State;
 use crate::commands::profile::expected::Record;
@@ -42,6 +43,8 @@ pub enum Proof<'a> {
     Live,
     /// Recovery retains the complete original authorization, when available.
     Recovery(Option<&'a SwapIdentity>),
+    /// A journal retained the ended outgoing file's original authorization.
+    EndedRecovery(&'a super::ledger::RotateJournal),
 }
 
 /// Keep the final authorization tied to the accounts the accepted snapshot
@@ -67,7 +70,19 @@ pub fn check_snapshot(
     if (!snapshot.candidates.contains(to) && authorized.incoming.account().is_some())
         || !same(
             authorized.outgoing.account(),
-            snapshot.trusted_live.as_ref(),
+            match &authorized.outgoing {
+                Outgoing::Usable(_) if snapshot.ended_owner.is_none() => {
+                    snapshot.trusted_live.as_ref()
+                }
+                Outgoing::Ended(_) if snapshot.trusted_live.is_none() => {
+                    snapshot.ended_owner.as_ref()
+                }
+                _ => {
+                    return Err(refused(
+                        "live login authorization changed after revalidation",
+                    ));
+                }
+            },
         )
         || !same(
             authorized.incoming.account(),
@@ -136,12 +151,9 @@ pub fn check_org(authorized: &Authorized, may_cross: Option<bool>) -> Result<(),
     let Some(may_cross) = may_cross else {
         return Ok(());
     };
-    fn org(b: &Bound) -> Option<&str> {
-        b.account().and_then(Account::org)
-    }
     match org_check(
-        org(&authorized.outgoing),
-        org(&authorized.incoming),
+        authorized.outgoing.account().and_then(Account::org),
+        authorized.incoming.account().and_then(Account::org),
         may_cross,
     ) {
         OrgCheck::Same | OrgCheck::Cross => Ok(()),
@@ -152,7 +164,7 @@ pub fn check_org(authorized: &Authorized, may_cross: Option<bool>) -> Result<(),
 /// Trusted accounts and ownership dependencies accepted for one swap.
 pub struct Authorized {
     /// The login being filed under the outgoing profile.
-    pub outgoing: Bound,
+    pub outgoing: Outgoing,
     /// The login being made live.
     pub incoming: Bound,
     /// Deferred expected-record update from these trusted accounts.
@@ -171,7 +183,7 @@ impl Authorized {
         let Ok(state) = State::new(store.root()) else {
             return false;
         };
-        self.outgoing.current()
+        self.outgoing.current(store)
             && self.incoming.current()
             && self
                 .records
@@ -218,9 +230,16 @@ pub fn authorize(
         }
     }
     let state = State::new(store.root()).map_err(|_| refused(UNAVAILABLE))?;
-    let outgoing = reader
-        .bound(outgoing_dir, platform_out)
-        .map_err(read_refused)?;
+    let outgoing = Outgoing::read(store, rs, from, outgoing_dir, platform_out, reader, proof)?;
+    if rs
+        .load_ledger()?
+        .as_ref()
+        .is_some_and(|l| super::needs_sign_in::blocked(l, to.as_str(), incoming_dir))
+    {
+        return Err(refused(format!(
+            "profile {to} needs sign-in; its preserved login is ineligible"
+        )));
+    }
     let incoming = reader
         .bound(incoming_dir, platform_in)
         .map_err(read_refused)?;
@@ -229,6 +248,16 @@ pub fn authorize(
     {
         return Err(refused(
             "trusted login identity conflicts with the swap journal; no recovery movement",
+        ));
+    }
+    if let Proof::EndedRecovery(j) = proof
+        && !j
+            .identity
+            .as_ref()
+            .is_some_and(|prior| prior.names(outgoing.account(), incoming.account()))
+    {
+        return Err(refused(
+            "ended login recovery conflicts with the swap journal",
         ));
     }
     let mut records = Vec::new();
@@ -250,8 +279,22 @@ pub fn authorize(
                 )));
             }
             None => {
-                let scan = identity_claims::scan(store, &state, Some(to), a, reader)
-                    .map_err(read_refused)?;
+                // The dead outgoing file was authorized separately. Keep
+                // its record in the claim scan without asking it for a
+                // successful identity. The incoming account cannot be it.
+                let ended = outgoing.marker().is_some();
+                if ended && outgoing.account().is_some_and(|old| old.same(a)) {
+                    return Err(refused("incoming login is the ended account"));
+                }
+                let scan = identity_claims::scan_except(
+                    store,
+                    &state,
+                    Some(to),
+                    a,
+                    reader,
+                    ended.then_some(outgoing_dir),
+                )
+                .map_err(read_refused)?;
                 if matches!(scan.claim, Claim::Claimed) {
                     return Err(refused(
                         "trusted login identity: incoming login is claimed by another profile",
@@ -264,6 +307,7 @@ pub fn authorize(
     }
     records.push((to.clone(), incoming_record));
     let pending = match (from, outgoing.account()) {
+        _ if outgoing.marker().is_some() => Pending::Nothing,
         (Source::Profile(name), Some(a)) => {
             let rec = identity_claims::record(&state, name).map_err(refused)?;
             let pending = match &rec {

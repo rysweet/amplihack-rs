@@ -1,7 +1,6 @@
 //! The journalled swap (D9, D12) and its recovery (D10). `L` is
 //! `~/.claude/.credentials.json`, `T` is `<root>/<to>/.credentials.json` and
-//! `S` is `<root>/<from>/.credentials.json`. Each login stays in exactly
-//! one place and `~/.claude` always holds one.
+//! `S` is `<root>/<from>/.credentials.json`. Each login stays in one place.
 
 use super::identify::{Account, LoginKind, login_kind};
 use super::ledger::{Phase, RotateJournal, RotateState};
@@ -81,6 +80,9 @@ pub(super) fn describe(e: MoveError) -> String {
 #[cfg(test)]
 #[path = "swap_for_tests.rs"]
 mod for_tests;
+#[cfg(test)]
+#[path = "tests_issue_3808_swap.rs"]
+mod tests_issue_3808_swap;
 #[cfg(test)]
 pub use for_tests::{swap, swap_by};
 
@@ -208,6 +210,8 @@ pub(super) fn swap_with(
             home: home_str.to_string(),
             live_ino,
             target_ino,
+            target_dev: Some(auth.incoming.device_inode().0),
+            ended_login: auth.outgoing.marker(),
             identity: Some(super::login_identity::SwapIdentity::new(
                 auth.outgoing.account(),
                 auth.incoming.account(),

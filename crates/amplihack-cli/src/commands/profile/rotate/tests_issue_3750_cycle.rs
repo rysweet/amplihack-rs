@@ -329,6 +329,18 @@ fn a_pinned_rotator_still_writes_the_alerts() {
     pin::write(&e.rs, &n("work")).unwrap();
     assert_eq!(pin::read(&e.rs), PinState::Pinned(n("work")));
     cycle(&mut ctx);
+    assert_eq!(
+        sign_in_alerts(&e, "work").len(),
+        1,
+        "first cycle: {}",
+        log_of(&e)
+    );
+    assert_eq!(
+        sign_in_alerts(&e, "spare").len(),
+        2,
+        "first cycle: {}",
+        log_of(&e)
+    );
     cycle(&mut ctx);
     assert_eq!(live_of(&e).as_deref(), Some("work"), "a pin moves nothing");
     assert_eq!(sign_in_alerts(&e, "work").len(), 1, "{}", log_of(&e));
@@ -336,6 +348,49 @@ fn a_pinned_rotator_still_writes_the_alerts() {
     let l = e.rs.load_ledger().unwrap().unwrap();
     assert!(l.sign_in_end_alerts["work"].days);
     assert!(l.sign_in_end_alerts["spare"].margin);
+}
+
+#[test]
+fn issue_3808_alert_first_held_discovery_is_unlocked_and_deduplicated() {
+    let (e, s, mut ctx) = setup();
+    let end = at(2 * DAY);
+    s.answer("live", &end);
+    s.answer("spare", &end);
+    pin::write(&e.rs, &n("work")).unwrap();
+    let state = State::new(&e.root).unwrap();
+    s.check_lock(&state.dir.join("lock"));
+    cycle(&mut ctx);
+    for (name, who) in [("work", "live"), ("spare", "spare")] {
+        let alerts = sign_in_alerts(&e, name);
+        assert_eq!(alerts.len(), 1, "first discovery: {}", log_of(&e));
+        assert!(alerts[0].contains(&end));
+        assert_eq!(s.lock_seen(who), ["free"]);
+    }
+    cycle(&mut ctx);
+    for (name, who) in [("work", "live"), ("spare", "spare")] {
+        assert_eq!(sign_in_alerts(&e, name).len(), 1, "deduplicated");
+        assert_eq!(s.count(who), 1, "cached after discovery");
+    }
+    assert_eq!(live_of(&e).as_deref(), Some("work"));
+}
+
+#[test]
+fn issue_3808_alert_held_discovery_rejects_replaced_login_result() {
+    let (e, s, mut ctx) = setup();
+    s.answer("spare", &at(DAY));
+    s.replace_login("spare", &e.slot("spare"));
+    pin::write(&e.rs, &n("work")).unwrap();
+    cycle(&mut ctx);
+    assert_eq!(s.count("spare"), 1, "end was discovered");
+    assert!(sign_in_alerts(&e, "spare").is_empty(), "{}", log_of(&e));
+    assert!(
+        !e.rs
+            .load_ledger()
+            .unwrap()
+            .unwrap()
+            .sign_in_end_alerts
+            .contains_key("spare")
+    );
 }
 
 #[test]

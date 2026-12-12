@@ -195,6 +195,8 @@ pub(in crate::commands::profile::rotate) fn fleet(names: &[&str], orgs: &[(&str,
     e.rs.save_ledger(&l).unwrap();
     let mut inodes: BTreeMap<String, u64> = names
         .iter()
+        .copied()
+        .chain(["spare"])
         .map(|who| {
             (
                 who.to_string(),

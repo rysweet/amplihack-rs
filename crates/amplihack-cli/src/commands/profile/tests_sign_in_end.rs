@@ -52,8 +52,10 @@ if [ -f "$D/lock" ]; then
   if ! command -v flock >/dev/null 2>&1; then echo no-flock >> "$D/lock.$p"
   elif flock -w 5 -x "$(cat "$D/lock")" true; then echo free >> "$D/lock.$p"; else echo held >> "$D/lock.$p"; fi
 fi
-[ -f "$D/exit.$p" ] && exit "$(cat "$D/exit.$p")"
+if [ -f "$D/replace.$p" ]; then mv "$D/replacement.$p" "$(cat "$D/replace.$p")"; fi
+[ -f "$D/diagnostic.$p" ] && cat "$D/diagnostic.$p" >&2
 [ -f "$D/answer.$p" ] && cat "$D/answer.$p"
+[ -f "$D/exit.$p" ] && exit "$(cat "$D/exit.$p")"
 exit 0
 "#
         );
@@ -86,6 +88,21 @@ exit 0
 
     pub(crate) fn fail(&self, who: &str) {
         fs::write(self.dir.join(format!("exit.{who}")), "3").unwrap();
+    }
+
+    fn diagnostic(&self, who: &str, text: &str) {
+        fs::write(self.dir.join(format!("diagnostic.{who}")), text).unwrap();
+    }
+
+    /// Replace a synthetic login while auth status runs, after its marker
+    /// was taken, to exercise revalidation of the returned end time.
+    pub(crate) fn replace_login(&self, who: &str, file: &Path) {
+        private(&self.dir.join(format!("replacement.{who}")), &login_body());
+        fs::write(
+            self.dir.join(format!("replace.{who}")),
+            file.as_os_str().as_encoded_bytes(),
+        )
+        .unwrap();
     }
 
     /// Each run tries `flock -w 5` on `lock` and records `free` or `held`,
@@ -300,6 +317,81 @@ fn a_failing_claude_runs_once_for_each_change_of_the_login_file() {
 }
 
 #[test]
+fn issue_3808_auth_status_nonzero_has_only_fixed_bounded_diagnostics() {
+    for (stdout, stderr, cause, explanation) in [
+        (
+            "",
+            "Not logged in",
+            Cause::ExitedNotSignedIn,
+            "not signed in",
+        ),
+        (
+            r#"{"loggedIn":false}"#,
+            "",
+            Cause::ExitedNotSignedIn,
+            "not signed in",
+        ),
+        (
+            "",
+            "Login has expired",
+            Cause::ExitedExpired,
+            "sign-in expired",
+        ),
+        (
+            "",
+            "Permission denied",
+            Cause::ExitedPermission,
+            "permission denied",
+        ),
+        (
+            "",
+            "fetch failed",
+            Cause::ExitedConnection,
+            "connection failed",
+        ),
+    ] {
+        let (f, s) = (fixture(), StandIn::new());
+        s.fail("alpha");
+        s.raw("alpha", stdout);
+        // Control sequences, credentials and a large stream must never be
+        // copied into the cache, text view or machine-readable cause.
+        s.diagnostic(
+            "alpha",
+            &format!("{stderr}\n\u{1b}[31m{SENTINEL}{}", "x".repeat(100_000)),
+        );
+        let mut r = Reader::new(&f.store, &f.home, s.claude(), timeout());
+        let end = r.end(&n("alpha"), Place::Parked);
+        assert_eq!(end.end, None, "nonzero output never supplies an end");
+        assert_eq!(end.cause, Some(cause));
+        assert!(end.text().contains(explanation), "{}", end.text());
+        r.save().unwrap();
+        let cache = fs::read_to_string(cache_path(f.store.root())).unwrap();
+        assert!(!cache.contains(SENTINEL));
+        assert!(!cache.contains("31m"));
+        assert!(cache.len() < 4096);
+        let mut cached = Reader::new(&f.store, &f.home, Claude::CacheOnly, timeout());
+        assert_eq!(cached.end(&n("alpha"), Place::Parked), end);
+        assert_eq!(s.count("alpha"), 1);
+    }
+}
+
+#[test]
+fn issue_3808_auth_status_ignores_unknown_and_late_diagnostics() {
+    for diagnostic in [
+        format!("\u{1b}[31m{SENTINEL}"),
+        format!("{}Not logged in", "é".repeat(4095)),
+    ] {
+        let (f, s) = (fixture(), StandIn::new());
+        s.fail("alpha");
+        s.diagnostic("alpha", &diagnostic);
+        let mut r = Reader::new(&f.store, &f.home, s.claude(), timeout());
+        let end = r.end(&n("alpha"), Place::Parked);
+        assert_eq!(end.cause, Some(Cause::Exited));
+        assert_eq!(end.text(), "unknown (claude auth status exited non-zero)");
+    }
+}
+
+#[test]
 fn no_login_file_is_unknown_and_runs_nothing() {
     let (f, s) = (fixture(), StandIn::new());
     s.answer("alpha", END);
@@ -407,7 +499,7 @@ fn profile_usage_shows_each_end_time_in_utc_or_unknown() {
             .is_none()
     );
     assert!(
-        lines.contains(&vec!["gamma", "2026-12-11T18:30:00Z"]),
+        lines.contains(&vec!["gamma", "2026-12-11T18:30:00Z", "(sign-in", "ended)"]),
         "{text}"
     );
     assert!(lines.contains(&vec!["delta", "unknown"]), "{text}");

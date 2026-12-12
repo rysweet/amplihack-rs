@@ -1,5 +1,6 @@
 //! Issue #3790: a login whose sign-in end time has passed is judged by its
-//! usage probe, not left out for the end time.
+//! usage probe when the margin is disabled. Issue #3808 makes enabled
+//! margins include elapsed ends, without authorizing dead-login recovery.
 //!
 //! `work` is live in `~/.claude` and `spare` is parked, in a private home
 //! and profile root (`tests_swap::env`). A stand-in `claude auth status`
@@ -120,8 +121,9 @@ fn cached_end(e: &Env) -> Option<i64> {
 }
 
 #[test]
-fn a_passed_end_whose_probe_answers_is_a_target_and_logged_once() {
+fn a_passed_end_with_margin_disabled_is_a_target_and_logged_once() {
     let (e, s, mut ctx) = setup();
+    ctx.settings.sign_in_end_margin = 0;
     let end = now() - 3 * HOUR;
     s.answer("spare", &utc(Some(end)));
     SPARE.with(|c| c.set(Some((1.0, 72.0))));
@@ -144,8 +146,9 @@ fn a_passed_end_whose_probe_answers_is_a_target_and_logged_once() {
 }
 
 #[test]
-fn a_passed_end_is_a_target_on_the_first_cycle_that_reads_it() {
+fn a_passed_end_with_margin_disabled_is_a_target_on_the_first_cycle() {
     let (e, s, mut ctx) = setup();
+    ctx.settings.sign_in_end_margin = 0;
     s.answer("spare", &at(-3 * HOUR));
     SPARE.with(|c| c.set(Some((1.0, 72.0))));
     LIVE.with(|c| c.set((90.0, 10.0)));
@@ -183,7 +186,7 @@ fn an_end_ahead_within_the_margin_is_still_no_target() {
 }
 
 #[test]
-fn a_live_login_past_its_end_that_answers_makes_no_swap_due() {
+fn a_live_login_past_its_end_that_answers_still_makes_a_swap_due() {
     let (e, s, mut ctx) = setup();
     let end = now() - HOUR;
     s.answer("live", &utc(Some(end)));
@@ -192,10 +195,11 @@ fn a_live_login_past_its_end_that_answers_makes_no_swap_due() {
     LIVE.with(|c| c.set((40.0, 10.0)));
     let snap = snap_of(&e, &ctx);
     assert_eq!(snap.sign_in_ends.get("work"), Some(&end));
-    assert_eq!(measure(&ctx, &snap).unwrap().decision, Decision::Stay);
+    assert!(matches!(measure(&ctx, &snap).unwrap().decision,
+        Decision::Swap { to, reason: super::decide::Reason::SignInEnd } if to == n("spare")));
     cycle(&mut ctx);
     cycle(&mut ctx);
-    assert_eq!(live_of(&e).as_deref(), Some("work"), "{}", log_of(&e));
+    assert_eq!(live_of(&e).as_deref(), Some("spare"), "{}", log_of(&e));
     assert_eq!(passed_lines(&e, "work"), 1, "{}", log_of(&e));
 }
 

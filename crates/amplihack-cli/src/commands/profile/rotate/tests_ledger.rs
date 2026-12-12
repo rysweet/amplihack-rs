@@ -70,6 +70,8 @@ fn journal() -> RotateJournal {
         home: "/home/someone".into(),
         live_ino: 11,
         target_ino: 22,
+        target_dev: None,
+        ended_login: None,
         home_lock_ino: None,
         to_lock_ino: None,
         started_at: 1,

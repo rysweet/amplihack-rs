@@ -242,6 +242,8 @@ fn journal_appears(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> 
             home: home.to_str().unwrap().into(),
             live_ino: ino(&home.join(".claude").join(CREDS)),
             target_ino: ino(&ctx.store.root().join("spare").join(CREDS)),
+            target_dev: None,
+            ended_login: None,
             home_lock_ino: None,
             to_lock_ino: None,
             started_at: at,

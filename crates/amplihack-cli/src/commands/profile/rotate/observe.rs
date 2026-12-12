@@ -25,6 +25,9 @@ pub struct Snap {
     pub account: Option<String>,
     /// Full credential identity, compared with Account::same under the lock.
     pub trusted_live: Option<Account>,
+    /// Ledger ownership of an ended live file, proved against its last-swap inode.
+    /// This is preservation authority, never a successful identity reading.
+    pub ended_owner: Option<Account>,
     /// A fixed, redacted authorization refusal, naming only the profile.
     pub identity_refusal: Option<String>,
     /// Why `trusted_live` is empty: one of "Identity read causes".
@@ -242,12 +245,21 @@ pub fn live_alert(snap: &Snap) -> Option<(&'static str, String)> {
     if let Some(reason) = &snap.identity_refusal {
         let kind = if reason.starts_with(super::swap_expect::ACCOUNT_MISMATCH) {
             "account_mismatch"
+        } else if snap
+            .identity_cause
+            .is_some_and(crate::commands::profile::usage_direct::reason::ended_login)
+        {
+            "ended-login"
         } else {
             "trusted-identity"
         };
         return Some((kind, format!("ALERT: swap refused: {reason}")));
     }
-    if !snap.home_no_oauth && snap.trusted_live.is_none() && !matches!(snap.live, LiveId::NoLogin) {
+    if !snap.home_no_oauth
+        && snap.trusted_live.is_none()
+        && snap.ended_owner.is_none()
+        && !matches!(snap.live, LiveId::NoLogin)
+    {
         let text = snap.identity_cause.map_or_else(
             || super::login_identity::UNAVAILABLE.to_string(),
             super::login_identity::unavailable_line,

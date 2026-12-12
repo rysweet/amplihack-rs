@@ -43,6 +43,13 @@ pub struct RotateJournal {
     pub live_ino: u64,
     /// Inode of the incoming login (`<root>/<to>/.credentials.json`).
     pub target_ino: u64,
+    /// Issue #3808: the device of the incoming file before movement.
+    /// Absent in older journals, which cannot establish recovery provenance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_dev: Option<u64>,
+    /// Ownership-authorized dead outgoing file. Never inferred by recovery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_login: Option<super::super::needs_sign_in::Login>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home_lock_ino: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
