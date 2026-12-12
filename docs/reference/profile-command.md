@@ -14306,7 +14306,11 @@ together therefore stop short of the last 32 instances, and a
 host came near its limit. The count is taken once per hook, so hooks that
 start at the same moment can each see the same room; the reserve is the
 margin for that. A session whose hook did not arm is not resumed after a
-move in that turn.
+move in that turn. A hook run by a Claude Code session that is not
+interactive, such as a `claude -p` step or one whose hook environment has an
+`sdk` `CLAUDE_CODE_ENTRYPOINT`, or whose kind cannot be read, sets
+up no watch and logs `watch-lost` with `not-interactive`; this applies to
+`limit-resume` as well (issue #3791).
 
 #### Event wait
 

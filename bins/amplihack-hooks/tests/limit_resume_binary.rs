@@ -189,15 +189,19 @@ fn spawn_via(
     shell: bool,
 ) -> (std::process::Child, Instant) {
     let bin = env!("CARGO_BIN_EXE_amplihack-hooks");
-    let mut cmd = if shell {
-        let mut c = e.sandbox.command("/bin/sh");
-        c.args(["-c", &format!("\"{bin}\" limit-resume")]);
-        c
+    // The launcher is a stand-in interactive Claude Code process (#3791):
+    // the hook's parent directly, or the parent of the hook-command shell.
+    let mut cmd = e.sandbox.command("/bin/sh");
+    std::os::unix::process::CommandExt::arg0(&mut cmd, "claude");
+    if shell {
+        cmd.args([
+            "-c",
+            "/bin/sh -c '\"$0\" limit-resume' \"$0\"; exit $?",
+            bin,
+        ]);
     } else {
-        let mut c = e.sandbox.command(bin);
-        c.arg("limit-resume");
-        c
-    };
+        cmd.args(["-c", "\"$0\" limit-resume; exit $?", bin]);
+    }
     // PATH is an empty private directory of the sandbox, so the hook can
     // never reach a real tmux server: with no pane in its environment it
     // looks one up with `tmux list-panes` (#3104), and a test run from a

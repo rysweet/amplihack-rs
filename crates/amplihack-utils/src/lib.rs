@@ -39,6 +39,9 @@ pub mod bundle_generator;
 pub mod bundle_selection;
 pub mod claude_capacity;
 pub mod claude_md;
+/// What counts as a Claude Code process, shared by `amplihack agent` and
+/// the resume hooks (issue #3791).
+pub mod claude_names;
 /// Platform-package selection and native-binary materialization checks for
 /// `@anthropic-ai/claude-code`. See issue #1266.
 pub mod claude_native;

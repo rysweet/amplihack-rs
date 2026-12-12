@@ -29,7 +29,7 @@ use amplihack_hooks::limit_resume::keys::{
 use amplihack_hooks::limit_resume::log::{LogEntry, LogWriteFailure};
 use amplihack_hooks::limit_resume::move_resume::{
     DEFERRAL_DROPPED, INOTIFY_LOW, INOTIFY_RESERVE, INOTIFY_UNKNOWN, MENU_ANSWERED, MOVE_DEFERRED,
-    SUPERSEDED, qualifies, run_with_io,
+    NOT_INTERACTIVE, SUPERSEDED, qualifies, run_with_io,
 };
 use amplihack_hooks::limit_resume::move_screen::{
     CONFIRM_UNPROVEN, MoveScreen, SELECTION_UNPROVEN, classify,
@@ -104,6 +104,8 @@ struct MemGuard {
     deferred: Option<i64>,
     released: u32,
     waiters: HashMap<String, [i64; 2]>,
+    /// `claim_waiter` calls.
+    claims: u32,
 }
 
 impl GuardStore for MemGuard {
@@ -135,6 +137,7 @@ impl GuardStore for MemGuard {
         Ok(self.deferred.take())
     }
     fn claim_waiter(&mut self, session: &str, waiter: [i64; 2]) -> io::Result<()> {
+        self.claims += 1;
         self.waiters.insert(session.to_string(), waiter);
         Ok(())
     }
@@ -186,6 +189,14 @@ struct Fake {
     inotify_free: Option<u64>,
     /// Whether the hook armed its watches.
     armed: bool,
+    /// What `session_interactive` reports (issue #3791).
+    interactive: bool,
+    /// `arm` calls.
+    arms: u32,
+    /// `wait_event` calls.
+    waits: u32,
+    /// `read_swap` calls.
+    swap_reads: u32,
 }
 
 impl Fake {
@@ -215,6 +226,10 @@ impl Fake {
             rival_at_arm: false,
             inotify_free: Some(128),
             armed: false,
+            interactive: true,
+            arms: 0,
+            waits: 0,
+            swap_reads: 0,
         }
     }
     fn screens(mut self, s: &[&str]) -> Self {
@@ -254,6 +269,7 @@ impl Deps for Fake {
         false
     }
     fn arm(&mut self) -> io::Result<()> {
+        self.arms += 1;
         self.armed = true;
         if self.rival_at_arm {
             let session = session_key(SESSION_ID);
@@ -264,7 +280,11 @@ impl Deps for Fake {
     fn inotify_free(&mut self) -> Option<u64> {
         self.inotify_free
     }
+    fn session_interactive(&mut self) -> bool {
+        self.interactive
+    }
     fn wait_event(&mut self, _: i64) -> Event {
+        self.waits += 1;
         self.now += 60;
         let e = self.events.pop_front().unwrap_or(Event::Deadline);
         if e == Event::Superseded && self.second_stop.as_ref().is_some_and(Vec::is_empty) {
@@ -287,6 +307,7 @@ impl Deps for Fake {
         e
     }
     fn read_swap(&mut self, _: i64) -> Option<SwapRecord> {
+        self.swap_reads += 1;
         self.swap.clone()
     }
     fn stop_time(&mut self, _: Option<&Path>, _: i64) -> Option<i64> {
@@ -899,4 +920,49 @@ fn a_hook_with_more_than_the_reserve_free_arms_and_answers() {
     assert!(d.armed);
     assert_eq!(d.keys, RESUME_KEYS.to_vec());
     assert_eq!(d.outcomes(), vec![Outcome::ResumedKeys]);
+}
+
+// ── Print-mode sessions (issue #3791) ───────────────────────────────────────
+
+/// A `Stop` from a session that is not interactive, with auto-switch on, the
+/// rotator running and a qualifying move on record.
+fn not_interactive_stop() -> Fake {
+    let mut d = Fake::new(Some(moved(4, 120))).screens(&[NOTHING_SENT]);
+    d.interactive = false;
+    run(&mut d);
+    d
+}
+
+fn assert_ended_at_once(d: &Fake) {
+    assert_eq!(d.guard.claims, 0, "no waiter claimed");
+    assert!(d.guard.waiters.is_empty(), "no waiter recorded");
+    assert_eq!(d.arms, 0, "no watch armed");
+    assert_eq!(d.waits, 0, "no wait");
+    assert_eq!(d.swap_reads, 0, "no swap record read");
+    assert!(d.keys.is_empty());
+    assert_eq!(
+        d.lines,
+        vec![(Outcome::WatchLost, Some(NOT_INTERACTIVE.to_string()))]
+    );
+}
+
+#[test]
+fn a_print_mode_stop_ends_at_once_without_claiming_or_arming() {
+    let d = not_interactive_stop();
+    assert_ended_at_once(&d);
+}
+
+#[test]
+fn an_interactive_stop_claims_arms_and_waits_as_before() {
+    let mut d = Fake::new(None).events(&[Event::Deadline]);
+    let (code, _) = run(&mut d);
+    assert_eq!(code, 0);
+    assert_eq!(d.guard.claims, 1, "one waiter claimed");
+    assert_eq!(d.arms, 1, "one watch armed");
+    assert_eq!(d.waits, 1, "the stand-in event ends the wait");
+    assert!(
+        !d.lines
+            .iter()
+            .any(|(_, detail)| detail.as_deref() == Some(NOT_INTERACTIVE))
+    );
 }
