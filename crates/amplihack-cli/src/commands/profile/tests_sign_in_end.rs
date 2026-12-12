@@ -365,6 +365,81 @@ fn issue_3808_auth_status_nonzero_has_only_fixed_bounded_diagnostics() {
 }
 
 #[test]
+fn issue_3808_auth_status_cache_remains_readable_by_older_rotators() {
+    // The version-one reader's enum is deliberately frozen. Unknown causes
+    // reject the whole file, including unrelated known end times.
+    #[derive(Debug, PartialEq, serde::Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum OldCause {
+        NotFound,
+        NotBuilt,
+        NotRun,
+        Exited,
+        TimedOut,
+        Unparsed,
+    }
+    #[derive(serde::Deserialize)]
+    struct OldEntry {
+        end: Option<i64>,
+        cause: Option<OldCause>,
+    }
+    #[derive(serde::Deserialize)]
+    struct OldCache {
+        version: u32,
+        entries: std::collections::BTreeMap<String, OldEntry>,
+    }
+
+    for (diagnostic, cause) in [
+        ("Not logged in", Cause::ExitedNotSignedIn),
+        ("Login has expired", Cause::ExitedExpired),
+        ("Permission denied", Cause::ExitedPermission),
+        ("fetch failed", Cause::ExitedConnection),
+    ] {
+        let (f, s) = (fixture(), StandIn::new());
+        s.fail("alpha");
+        s.diagnostic("alpha", diagnostic);
+        s.answer("beta", END);
+        s.raw("gamma", "{}");
+        let logins = [
+            (n("alpha"), Place::Parked),
+            (n("beta"), Place::Parked),
+            (n("gamma"), Place::Parked),
+        ];
+        let read = || read_all(&f.store, &f.home, &s.claude(), &logins, 2, false);
+        let (first, unsaved) = read();
+        assert_eq!(unsaved, None);
+        assert_eq!(first[0].cause, Some(cause));
+        let path = cache_path(f.store.root());
+        let old: OldCache = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(old.version, 1);
+        assert_eq!(old.entries.len(), 3);
+        assert_eq!(old.entries["alpha"].cause, Some(OldCause::Exited));
+        assert_eq!(old.entries["alpha"].end, None);
+        assert_eq!(old.entries["beta"].end, Some(epoch(END)));
+        assert_eq!(old.entries["gamma"].cause, Some(OldCause::Unparsed));
+        assert_eq!(read(), (first.clone(), None), "new readers keep the detail");
+        for who in ["alpha", "beta", "gamma"] {
+            assert_eq!(s.count(who), 1, "cached {who} must not run again");
+        }
+
+        // An older writer drops unknown fields. The generic failure still
+        // remains cached, and unrelated times and failures survive.
+        let mut cache: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        cache["entries"]["alpha"]
+            .as_object_mut()
+            .unwrap()
+            .remove("exit_detail");
+        private(&path, &cache.to_string());
+        let (again, unsaved) = read();
+        assert_eq!(unsaved, None);
+        assert_eq!(again[0].cause, Some(Cause::Exited));
+        assert_eq!(again[1..], first[1..]);
+        assert_eq!(s.count("alpha"), 1);
+    }
+}
+
+#[test]
 fn issue_3808_auth_status_ignores_unknown_and_late_diagnostics() {
     for diagnostic in [
         format!("\u{1b}[31m{SENTINEL}"),

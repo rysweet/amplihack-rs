@@ -1,6 +1,9 @@
 //! Persistent sign-in state follows the preserved login, never the profile.
 //! A replacement still has to pass ordinary incoming identity authorization.
+use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{CREDS, movable_login};
+use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::store::ProfileStore;
 use serde::{Deserialize, Serialize};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -82,6 +85,56 @@ pub fn ended(ledger: Option<&super::ledger::RotateLedger>, name: &str, dir: &Pat
         == Err(crate::commands::profile::usage_direct::reason::NO_TOKEN)
 }
 
+/// Capture parked files before identity reads. Only private, movable files
+/// can later inherit a conclusive refusal. No credential contents are read.
+pub(super) fn parked_files(
+    store: &ProfileStore,
+) -> Result<Vec<(ProfileName, Login)>, ProfileError> {
+    Ok(store
+        .list()?
+        .into_iter()
+        .filter_map(|raw| {
+            let name = ProfileName::parse(&raw).ok()?;
+            let dir = store.verify_profile_dir(&name).ok()?;
+            Some((name, Login::at(&dir)?))
+        })
+        .collect())
+}
+
+/// Persist conclusive parked-login evidence under the state lock. The
+/// marker follows this file and grants no live ownership or swap provenance.
+pub(super) fn record_parked_ended(
+    rs: &super::ledger::RotateState,
+    store: &ProfileStore,
+    before: Vec<(ProfileName, Login)>,
+    refusals: &[(ProfileName, &'static str)],
+) -> Result<(), ProfileError> {
+    use crate::commands::profile::usage_direct::reason;
+    let Some(mut ledger) = rs.load_ledger()? else {
+        return Ok(());
+    };
+    let mut changed = false;
+    for (name, file) in before {
+        if !refusals
+            .iter()
+            .any(|(n, cause)| n == &name && *cause == reason::SIGN_IN_ENDED)
+            || !store
+                .verify_profile_dir(&name)
+                .is_ok_and(|dir| file.matches(&dir))
+        {
+            continue;
+        }
+        if ledger.needs_sign_in.get(name.as_str()) != Some(&file) {
+            ledger.needs_sign_in.insert(name.to_string(), file);
+            changed = true;
+        }
+    }
+    if changed {
+        rs.save_ledger(&ledger)?;
+    }
+    Ok(())
+}
+
 /// Record a conclusive identity refusal for display while the state lock is
 /// held. The caller captures `before` before reading identity. No read is added,
 /// and neither the failed identity nor this marker supplies recovery authority.
@@ -90,7 +143,7 @@ pub(super) fn record_ended(
     dir: &Path,
     before: Option<Login>,
     cause: Option<&str>,
-) -> Result<(), crate::commands::profile::ProfileError> {
+) -> Result<(), ProfileError> {
     if cause != Some(crate::commands::profile::usage_direct::reason::SIGN_IN_ENDED) {
         return Ok(());
     }

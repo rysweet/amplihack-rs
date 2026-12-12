@@ -98,6 +98,55 @@ fn issue_3808_cycle_recovers_in_the_detecting_watch_or_one_shot_cycle() {
 }
 
 #[test]
+fn issue_3808_cycle_preserved_tokenless_login_reports_only_one_missing_transition() {
+    use super::super::pin;
+    use super::super::tests_swap::n;
+    use super::super::token_reports::State;
+
+    let (e, mut ctx) = setup();
+    private(&e.live(), r#"{"claudeAiOauth":{}}"#);
+    let dead = fs::read(e.live()).unwrap();
+    let dead_ino = ino(&e.live());
+    assert_eq!(
+        run_cycle(&mut ctx, Mode::Watch).unwrap(),
+        CycleOutcome::Swapped
+    );
+    pin::write(&e.rs, &n("work")).unwrap();
+    for _ in 0..3 {
+        assert_eq!(
+            run_cycle(&mut ctx, Mode::Watch).unwrap(),
+            CycleOutcome::Held
+        );
+        assert_eq!(ino(&e.slot("spare")), dead_ino);
+        assert_eq!(fs::read(e.slot("spare")).unwrap(), dead);
+        let ledger = e.rs.load_ledger().unwrap().unwrap();
+        assert!(super::super::needs_sign_in::blocked(
+            &ledger,
+            "spare",
+            &e.root.join("spare")
+        ));
+        assert_eq!(ledger.live.as_deref(), Some("work"));
+    }
+    let records: Vec<_> = ctx
+        .token_reports
+        .records
+        .iter()
+        .filter(|r| r.profile == n("spare"))
+        .map(|r| r.state)
+        .collect();
+    assert_eq!(records, [State::Missing], "{}", log_of(&e));
+    assert_eq!(
+        log_of(&e)
+            .matches("ALERT: trusted login identity unavailable for profile spare: no oauth token")
+            .count(),
+        1,
+        "{}",
+        log_of(&e)
+    );
+    assert!(!log_of(&e).contains("ALERT: profile spare needs sign-in"));
+}
+
+#[test]
 fn issue_3808_cycle_without_capacity_reports_no_target_and_preserves_all_files() {
     let (e, mut ctx) = setup();
     TARGET_FULL.with(|c| c.set(true));

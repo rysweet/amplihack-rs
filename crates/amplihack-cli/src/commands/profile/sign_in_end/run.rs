@@ -37,6 +37,18 @@ pub(crate) enum Cause {
 }
 
 impl Cause {
+    /// Extra nonzero-exit detail. The shared cache keeps the original
+    /// `exited` cause so older running rotators can still read every entry.
+    pub(super) fn exit_detail(self) -> Option<Self> {
+        match self {
+            Self::ExitedNotSignedIn
+            | Self::ExitedExpired
+            | Self::ExitedPermission
+            | Self::ExitedConnection => Some(self),
+            _ => None,
+        }
+    }
+
     /// The words shown beside `unknown` and in the stderr line.
     pub(crate) fn text(self) -> &'static str {
         match self {

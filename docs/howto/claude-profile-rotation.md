@@ -1008,6 +1008,11 @@ refuse recovery. This observation supplies no ownership or last-swap proof.
 A replacement or in-place sign-in write supersedes it. A replacement login
 also supersedes the preserved login's marker. Unknown end times and
 generic auth or transport failures alone do not mean the sign-in ended.
+For a parked candidate, the same conclusive nonrenewable identity failure
+records a file-bound needs-sign-in marker. The file must still match the
+metadata captured before the read. Usage and rotation status then show
+`sign-in ended` even when its reported end is unknown. Replacement sign-in
+material supersedes this marker too; it supplies no recovery authority.
 An elapsed reported end is display evidence and a margin input. It does
 not prove ownership or authorize automatic recovery.
 

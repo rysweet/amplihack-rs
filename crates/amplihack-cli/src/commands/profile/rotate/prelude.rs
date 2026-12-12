@@ -152,8 +152,15 @@ pub fn locked_prelude(
     }
     let live_dir = ctx.home.join(".claude");
     let before = super::needs_sign_in::Login::at(&live_dir);
+    let parked = super::needs_sign_in::parked_files(&ctx.store)?;
     let first = snapshot(ctx, &state)?;
     super::needs_sign_in::record_ended(&ctx.rs, &live_dir, before, first.identity_cause)?;
+    super::needs_sign_in::record_parked_ended(
+        &ctx.rs,
+        &ctx.store,
+        parked,
+        &first.candidate_refusals,
+    )?;
     log_skips(ctx, &mut out, &first);
     super::token_reports::report(ctx, &mut out, &first);
     for (name, cause) in first

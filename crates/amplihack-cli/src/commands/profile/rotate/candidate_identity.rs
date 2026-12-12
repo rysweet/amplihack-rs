@@ -29,7 +29,18 @@ pub fn accounts_with(ctx: &Ctx, candidates: &[ProfileName]) -> CandidateReads {
                     .as_ref()
                     .is_some_and(|l| super::super::needs_sign_in::blocked(l, n.as_str(), &dir)) =>
             {
-                Err(crate::commands::profile::usage_direct::reason::SIGN_IN_ENDED)
+                // Keep missing-token transition reporting for preserved OAuth
+                // files. Both refusals leave the marked login ineligible and
+                // avoid renewal; the marker must not turn a once-only token
+                // alert into an identity-refusal alert on every watch cycle.
+                use crate::commands::profile::usage_direct::reason;
+                if super::super::login_identity::trusted_token_present(&dir)
+                    == Err(reason::NO_TOKEN)
+                {
+                    Err(reason::NO_TOKEN)
+                } else {
+                    Err(reason::SIGN_IN_ENDED)
+                }
             }
             Ok(dir) => ctx.identity_reader().oauth_renewed(&dir, renew, now_ms),
             Err(_) => Err(super::super::login_identity::DIR_NOT_PRIVATE),

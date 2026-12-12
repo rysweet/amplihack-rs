@@ -11560,9 +11560,9 @@ ALERT: rotate ledger unreadable[ (<field>)]; live identity: <readable|cause>; no
 refused. It is one of these fixed texts, and never a value from the file:
 `unknown version`, `invalid profile name`, `invalid account or alert`,
 `invalid overflow field`, `invalid no_room`, `invalid hand-change field`,
-`invalid login_identity`, `invalid live_credentials` or
-`invalid needs_sign_in`. A ledger that cannot be read, is not a private
-file or is not valid JSON gives the line without it.
+`invalid login_identity`, `invalid live_credentials`,
+`invalid needs_sign_in` or `invalid ended_observation`. A ledger that cannot
+be read, is not a private file or is not valid JSON gives the line without it.
 
 The cycle ends as `alerted`, seeds no record, moves no login and leaves the
 ledger file unchanged. With no ledger to hold an ALERT key, the line is written on
@@ -16974,20 +16974,34 @@ back to the choices they make with no ledger. The Claude Code status line
 reads the auto-switch ledger (`<root>/.auto-switch.d/ledger.json`), not this
 one, and is unaffected.
 
-The same ledger also has two optional ended-login fields:
+The same ledger also has three optional ended-login fields:
 
 - `live_credentials` holds `profile`, `dev` and `ino` from the incoming
   login accepted by the last completed swap, including journal completion.
   A valid profile name and nonzero inode are required. Missing proof in a
   legacy ledger remains readable but cannot authorize ended-login recovery.
   A failed login read never supplies this proof.
-- `needs_sign_in` maps profile names to the preserved login's `dev`, `ino`,
+- `needs_sign_in` maps profile names to the affected login's `dev`, `ino`,
   `size` and `modified` pair (seconds and nanoseconds). The inode must be
   nonzero and nanoseconds must be from 0 through 999999999. A matching
   login is ineligible until replacement material supersedes the marker.
   Renaming preserves the marker; a new file or an in-place sign-in write
   supersedes it. Replacement material still needs ordinary incoming
   identity authorization.
+  A parked candidate's conclusive nonrenewable identity failure also
+  records this marker, after revalidating the file captured before the
+  read. Generic failures and a replacement during the read record nothing.
+  The marker supplies neither live ownership nor last-swap provenance.
+- `ended_observation` holds the last live login conclusively reported as
+  ended by an identity read. It uses the same `dev`, `ino`, `size` and
+  `modified` fields and validation as a `needs_sign_in` entry. The file
+  must still match the metadata captured before the read when the
+  observation is saved under the state lock. Matching material is shown
+  as `sign-in ended` in usage and rotation status, including when recovery
+  refuses for lack of ownership or last-swap inode proof. A replacement
+  file or an in-place sign-in write supersedes the observation. This is
+  display evidence only. It supplies neither ownership nor last-swap
+  provenance and cannot authorize a rename or swap.
 
 An invalid value stops the ledger load with its corresponding fixed field
 refusal above. No invalid marker or proof is silently repaired or dropped.
