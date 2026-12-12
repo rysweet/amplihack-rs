@@ -10,6 +10,7 @@ use super::super::super::damp::high_use::Evidence;
 use super::super::super::decide::{Decision, Reading, Reason, needs_swap};
 use super::super::super::overflow::Verdict;
 use super::super::super::settings::Settings;
+use super::series::Point;
 use crate::commands::profile::name::ProfileName;
 
 /// `session + rate * interval`, limited to `[0, 100]`.
@@ -30,6 +31,14 @@ pub fn near(last: f64, rate: Option<f64>, s: &Settings) -> bool {
     let by_margin = last >= at - f64::from(s.margin);
     let by_rate = rate.is_some_and(|r| last + r * s.interval as f64 >= at);
     by_margin || by_rate
+}
+
+/// Issue #3804: whether the last known point `last`, at the series rate,
+/// reaches `--session-at` by the cycle's clock `t`. False with no rate, or a
+/// rate that is zero or falling.
+pub fn reaches_by(last: &Point, rate: Option<f64>, t: i64, s: &Settings) -> bool {
+    let gap = t.saturating_sub(last.at) as f64;
+    rate.is_some_and(|r| r > 0.0 && last.session + r * gap >= f64::from(s.session_at))
 }
 
 /// What an [`Outlook`]'s figures rest on. With no outlook the decision runs

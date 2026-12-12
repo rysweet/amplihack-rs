@@ -8870,6 +8870,26 @@ line, and the rules in
 [Failed or stale reading near the threshold](#failed-or-stale-reading-near-the-threshold)
 apply.
 
+Issue #3804: after the `stale live reading` line, and before any `failed`
+line, one line says which source answered, its figures and its observation
+time (epoch seconds, or `none` when the reading carried none):
+
+```
+2026-11-09T14:12:05Z reread: work live direct re-read s=72% w=15% observed 1762697160
+```
+
+The source is `stored direct reading` when the stored direct reading was
+taken, and `direct re-read` otherwise. A re-read with the same session
+figure, the same all-models week figure and the same observation time as
+the stale reading it was asked to replace is not fresh: it is a failed
+re-read. The failed re-read rules then project the session use from the
+accepted points before the gap to the cycle's clock. A direct re-read that
+answers the same figures with no observation time of its own is an idle
+login and is fresh, as before. A still-stale reading is also substituted
+when the last known point, at the series rate, reaches `--session-at` by
+the cycle's clock. With no rate, or a rate that is zero or falling, nothing
+changes.
+
 Failure does not make a known lagging cache, or a frozen one, trustworthy
 again. The accepted history remains available for the near-threshold rule,
 and the next cycle retries while the cache remains behind or the reading
