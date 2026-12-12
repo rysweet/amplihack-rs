@@ -1,7 +1,10 @@
 //! What counts as a `claude` process (A5): the comm or the basename of
 //! argv[0] is a Claude binary, or a `node` process runs Claude's script.
 //! Wider matching can only make a conversation look running, which is the
-//! safe direction. Re-exported by `procfs`.
+//! safe direction for `amplihack agent`. The resume hooks' print-mode gate
+//! (issue #3791) uses the same rule: there a missed match switches resume
+//! off for an interactive session, so a narrower rule would be the unsafe
+//! direction. Re-exported by the CLI's `procfs`.
 
 /// The names that identify Claude Code, injectable for tests (R4.3).
 #[derive(Debug, Clone, Copy)]

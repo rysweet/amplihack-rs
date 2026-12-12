@@ -8,7 +8,9 @@
 //! HOME, auto-switch on and a stand-in rotator, so without the check the
 //! hook would get past `rotator-down` to the claim and wait. The stand-in
 //! returns the hook's exit status only after the hook has ended; the test
-//! sets no timeout.
+//! sets no timeout. A second step has no print flag but runs the hook with
+//! an `sdk` `CLAUDE_CODE_ENTRYPOINT`, the value Claude Code sets at run time
+//! for SDK sessions; the hook reads it from its own environment.
 #![cfg(target_os = "linux")]
 
 #[path = "support/limit_resume_harness.rs"]
@@ -27,6 +29,18 @@ use std::process::Stdio;
 
 #[test]
 fn a_print_mode_step_ends_its_move_resume_hook_at_once() {
+    assert_step_ends_at_once(&["-p", "step-prompt"], None);
+}
+
+#[test]
+fn an_sdk_entrypoint_in_the_hooks_environment_ends_it_at_once() {
+    assert_step_ends_at_once(&["step-prompt"], Some("sdk-cli"));
+}
+
+/// Runs the hook under a stand-in `claude` with `args` after argv[0] and,
+/// when given, `CLAUDE_CODE_ENTRYPOINT` set to `entrypoint`, and checks
+/// that it ended at once with `not-interactive`.
+fn assert_step_ends_at_once(args: &[&str], entrypoint: Option<&str>) {
     let sandbox = HookSandbox::new();
     let home = sandbox.home();
     private_dir(&home);
@@ -48,8 +62,8 @@ fn a_print_mode_step_ends_its_move_resume_hook_at_once() {
     let mut claude = sandbox.command("/bin/sh");
     claude
         .arg0("claude")
-        .args(["-c", "\"$HOOK\" move-resume; exit $?", "claude", "-p"])
-        .arg("step-prompt")
+        .args(["-c", "\"$HOOK\" move-resume; exit $?", "claude"])
+        .args(args)
         .env("HOOK", env!("CARGO_BIN_EXE_amplihack-hooks"))
         .env("HOME", &home)
         .env("PATH", &empty_path)
@@ -58,6 +72,9 @@ fn a_print_mode_step_ends_its_move_resume_hook_at_once() {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if let Some(e) = entrypoint {
+        claude.env("CLAUDE_CODE_ENTRYPOINT", e);
+    }
     let mut child = claude.spawn().unwrap();
     {
         let mut stdin = child.stdin.take().unwrap();

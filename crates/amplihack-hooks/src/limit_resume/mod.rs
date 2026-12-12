@@ -54,8 +54,8 @@
 //! The hook reads only the toggle, the profile-root pointer, the rotate
 //! ledger, swap record and pid file, the rotator's `/proc/<pid>/cmdline`,
 //! `/proc/<pid>/{stat,fd/0}` of its own ancestry, `/proc/<pid>/{comm,cmdline}`
-//! of its ancestry up to the session's Claude process and that process's
-//! `environ` (matched and dropped), `$TMUX`, `$TMUX_PANE`,
+//! of its ancestry up to the session's Claude process (matched and
+//! dropped), its own `$CLAUDE_CODE_ENTRYPOINT`, `$TMUX`, `$TMUX_PANE`,
 //! the tmux pane ids and ttys of its server when the environment names no
 //! pane, and the visible text of its own pane (all matched and dropped;
 //! never logged), and its own resume state; it never opens a login file. Of
@@ -70,7 +70,7 @@ pub mod keys;
 pub mod log;
 pub mod move_resume;
 pub mod move_screen;
-mod print_mode;
+pub mod print_mode;
 
 use amplihack_types::HookInput;
 use amplihack_utils::file_event::{PROMPT_MASK, SWAP_MASK, Waiter, Watch, Woke};
@@ -1137,6 +1137,11 @@ struct SystemDeps {
     pane: Option<Pane>,
     /// Set by [`Deps::arm`].
     waiter: Option<Waiter>,
+    /// The hook's own `$CLAUDE_CODE_ENTRYPOINT` when it started (#3791).
+    /// Claude Code sets it at run time when its launcher did not, so it is
+    /// in the hook's environment but not in the Claude process's
+    /// `/proc/<pid>/environ`.
+    entrypoint: Option<std::ffi::OsString>,
 }
 
 impl Deps for SystemDeps {
@@ -1194,7 +1199,12 @@ impl Deps for SystemDeps {
     }
 
     fn session_interactive(&mut self) -> bool {
-        print_mode::session_interactive(self.parent, amplihack_utils::secure_files::euid())
+        print_mode::session_interactive(
+            &keys::ProcFs,
+            self.parent,
+            amplihack_utils::secure_files::euid(),
+            self.entrypoint.as_deref(),
+        )
     }
 
     fn wait_event(&mut self, deadline: i64) -> Event {
@@ -1324,5 +1334,6 @@ fn system_deps(name: &str) -> Option<SystemDeps> {
         parent: std::os::unix::process::parent_id(),
         pane: Pane::parse(var("TMUX").as_deref(), var("TMUX_PANE").as_deref()),
         waiter: None,
+        entrypoint: std::env::var_os("CLAUDE_CODE_ENTRYPOINT"),
     })
 }

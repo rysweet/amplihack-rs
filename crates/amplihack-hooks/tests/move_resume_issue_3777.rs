@@ -935,6 +935,7 @@ fn not_interactive_stop() -> Fake {
 
 fn assert_ended_at_once(d: &Fake) {
     assert_eq!(d.guard.claims, 0, "no waiter claimed");
+    assert!(d.guard.waiters.is_empty(), "no waiter recorded");
     assert_eq!(d.arms, 0, "no watch armed");
     assert_eq!(d.waits, 0, "no wait");
     assert_eq!(d.swap_reads, 0, "no swap record read");
@@ -949,14 +950,6 @@ fn assert_ended_at_once(d: &Fake) {
 fn a_print_mode_stop_ends_at_once_without_claiming_or_arming() {
     let d = not_interactive_stop();
     assert_ended_at_once(&d);
-}
-
-#[test]
-fn a_session_whose_kind_cannot_be_read_ends_at_once() {
-    // Through `Deps` an unreadable session is the same `false` answer.
-    let d = not_interactive_stop();
-    assert_ended_at_once(&d);
-    assert!(d.guard.waiters.is_empty());
 }
 
 #[test]

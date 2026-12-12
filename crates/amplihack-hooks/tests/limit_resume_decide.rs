@@ -2820,13 +2820,6 @@ fn a_print_mode_limit_stop_ends_at_once_without_arming() {
 }
 
 #[test]
-fn a_limit_stop_whose_session_kind_cannot_be_read_ends_at_once() {
-    // Through `Deps` an unreadable session is the same `false` answer.
-    let (out, d) = not_interactive_limit();
-    assert_limit_ended_at_once(out, &d);
-}
-
-#[test]
 fn an_interactive_limit_stop_arms_and_waits_as_before() {
     let mut d = Fake::with_pane().then(Act::Swap(fresh(1)));
     let out = run_with(&limit_input("s1", "You've hit your weekly limit"), &mut d);
