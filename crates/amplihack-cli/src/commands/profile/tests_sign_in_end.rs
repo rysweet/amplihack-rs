@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 /// A token value the stand-in prints; it must never be shown or kept.
 pub(crate) const SENTINEL: &str = "SENTINEL-TOKEN-3750-never-shown";
 /// The end time the stand-in reports by default, and how it is shown.
-pub(crate) const END: &str = "2026-12-13T09:00:00Z";
+pub(crate) const END: &str = "2036-12-13T09:00:00Z";
 
 /// A shell stand-in for `claude` in its own temporary folder. For each
 /// login it counts its runs and records its arguments, by the folder name
@@ -189,7 +189,7 @@ fn the_end_time_is_read_in_each_form_and_only_from_login_expires_at() {
         parse_end(&format!(r#"{{"loginExpiresAt":"{END}"}}"#)),
         Some(at)
     );
-    let offset = r#"{"loginExpiresAt":"2026-12-13T10:00:00+01:00"}"#;
+    let offset = r#"{"loginExpiresAt":"2036-12-13T10:00:00+01:00"}"#;
     assert_eq!(parse_end(offset), Some(at));
     assert_eq!(
         parse_end(&format!(r#"{{"loginExpiresAt":{at}}}"#)),
@@ -263,7 +263,18 @@ fn a_failing_claude_runs_once_for_each_change_of_the_login_file() {
     s.fail("alpha");
     let logins = [(n("alpha"), Place::Parked)];
     // Each call is one cycle's read.
-    let cycle = || read_all(&f.store, &f.home, &s.claude(), &logins, 2, false).0[0];
+    let cycle = || {
+        read_all(
+            &f.store,
+            &f.home,
+            &s.claude(),
+            &logins,
+            2,
+            false,
+            chrono::Utc::now().timestamp(),
+        )
+        .0[0]
+    };
     let failed = SignInEnd {
         end: None,
         cause: Some(Cause::Exited),
@@ -495,7 +506,15 @@ fn a_cache_that_cannot_be_written_is_reported_on_each_read() {
     let logins = [(n("alpha"), Place::Parked)];
     let line = format!("sign-in end cache not written: {}: ", path.display());
     for _ in 0..2 {
-        let (ends, unsaved) = read_all(&f.store, &f.home, &s.claude(), &logins, 2, false);
+        let (ends, unsaved) = read_all(
+            &f.store,
+            &f.home,
+            &s.claude(),
+            &logins,
+            2,
+            false,
+            chrono::Utc::now().timestamp(),
+        );
         assert_eq!(ends[0].end, Some(epoch(END)));
         let unsaved = unsaved.expect("the failed write is reported");
         assert!(unsaved.starts_with(&line), "{unsaved}");
@@ -510,7 +529,15 @@ fn a_store_that_cannot_be_listed_keeps_every_cache_entry() {
     s.answer("alpha", END);
     s.answer("beta", END);
     let both = [(n("alpha"), Place::Parked), (n("beta"), Place::Parked)];
-    let (_, unsaved) = read_all(&f.store, &f.home, &s.claude(), &both, 2, false);
+    let (_, unsaved) = read_all(
+        &f.store,
+        &f.home,
+        &s.claude(),
+        &both,
+        2,
+        false,
+        chrono::Utc::now().timestamp(),
+    );
     assert_eq!(unsaved, None);
     // The root can be passed through but not listed; alpha signs in again.
     let root = f.store.root().to_path_buf();
@@ -521,12 +548,28 @@ fn a_store_that_cannot_be_listed_keeps_every_cache_entry() {
         &format!("{} ", login_body()),
     );
     let alpha = [(n("alpha"), Place::Parked)];
-    let (_, unsaved) = read_all(&f.store, &f.home, &s.claude(), &alpha, 2, false);
+    let (_, unsaved) = read_all(
+        &f.store,
+        &f.home,
+        &s.claude(),
+        &alpha,
+        2,
+        false,
+        chrono::Utc::now().timestamp(),
+    );
     fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(unsaved, None);
     assert_eq!(s.count("alpha"), 2, "read again for the changed file");
     // beta's kept result survives, and is not read again.
-    let (ends, _) = read_all(&f.store, &f.home, &s.claude(), &both, 2, false);
+    let (ends, _) = read_all(
+        &f.store,
+        &f.home,
+        &s.claude(),
+        &both,
+        2,
+        false,
+        chrono::Utc::now().timestamp(),
+    );
     assert!(ends.iter().all(|e| e.end == Some(epoch(END))));
     assert_eq!((s.count("alpha"), s.count("beta")), (2, 1));
 }
