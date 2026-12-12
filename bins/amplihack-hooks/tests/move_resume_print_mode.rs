@@ -85,7 +85,14 @@ fn assert_step_ends_at_once(args: &[&str], entrypoint: Option<&str>) {
     let mut child = claude.spawn().unwrap();
     {
         let mut stdin = child.stdin.take().unwrap();
-        let _ = stdin.write_all(payload.as_bytes());
+        // The reader may exit before it reads everything; only a broken pipe is accepted.
+        if let Err(e) = stdin.write_all(payload.as_bytes()) {
+            assert_eq!(
+                e.kind(),
+                std::io::ErrorKind::BrokenPipe,
+                "payload write failed: {e}"
+            );
+        }
     }
     let out = child.wait_with_output().unwrap();
 
