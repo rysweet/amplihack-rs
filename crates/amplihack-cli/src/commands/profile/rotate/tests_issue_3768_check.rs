@@ -30,7 +30,8 @@ use crate::commands::profile::usage_cmd::{CallAnswer, CallFault, ENV_CREDENTIAL_
 use crate::commands::recipe::run::limit_patterns::LimitKind;
 use crate::test_support::{EnvGuard, env_lock};
 use amplihack_utils::limit_model::LimitModel;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const DAY: i64 = 86_400;
@@ -251,4 +252,60 @@ fn a_model_call_that_gets_no_answer_is_logged_and_the_credit_record_stands() {
         }
     }
     *FAULT.lock().unwrap() = None;
+}
+
+/// The measure stand-in for a stop requested before the model checks: it
+/// raises the stop, then measures as [`both_room`] does.
+fn stop_then_room(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    ctx.stop.as_ref().unwrap().store(true, Ordering::Relaxed);
+    both_room(ctx, snap)
+}
+
+/// The model check for a stop requested while a call ran: it keeps the call
+/// and raises the stop, and the call is cancelled.
+fn stop_during_call(
+    ctx: &Ctx,
+    who: &ProfileName,
+    _: bool,
+    model: LimitModel,
+    _: Duration,
+) -> CallAnswer {
+    MODEL_CALLS.lock().unwrap().push((who.clone(), model));
+    ctx.stop.as_ref().unwrap().store(true, Ordering::Relaxed);
+    CallAnswer::Unanswered(CallFault::Deadline)
+}
+
+/// Issue #3782: once a stop is requested, no model call is started, and the
+/// credit record stands.
+#[test]
+fn a_stop_requested_before_the_model_checks_starts_no_model_call() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = start(Some(LimitModel::Fable));
+    let _env = private_env(&f, &c);
+    record(&f, CREDITS, LimitModel::Fable, true);
+    c.stop = Some(Arc::new(AtomicBool::new(false)));
+    c.measure = Some(stop_then_room);
+    run_cycle(&mut c, Mode::Watch).unwrap();
+    assert!(model_calls().is_empty(), "no model call after the stop");
+    assert!(stands(&f, CREDITS, LimitModel::Fable));
+}
+
+/// Issue #3782: a stop requested during the first of two model calls on a
+/// credit login starts no second call.
+#[test]
+fn a_stop_requested_during_a_model_call_starts_no_further_model_call() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = start(None);
+    let _env = private_env(&f, &c);
+    c.model_check = Some(stop_during_call);
+    record(&f, CREDITS, LimitModel::Fable, true);
+    record(&f, CREDITS, LimitModel::Opus, true);
+    record(&f, TIER1, LimitModel::Fable, true);
+    c.stop = Some(Arc::new(AtomicBool::new(false)));
+    c.measure = Some(both_room);
+    run_cycle(&mut c, Mode::Watch).unwrap();
+    assert_eq!(model_calls().len(), 1, "no call is started after the stop");
+    assert!(stands(&f, CREDITS, LimitModel::Fable));
+    assert!(stands(&f, CREDITS, LimitModel::Opus));
+    assert!(stands(&f, TIER1, LimitModel::Fable));
 }

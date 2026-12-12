@@ -17,7 +17,9 @@
 //! record held up by a fault on this host is told apart from a login that is
 //! still limited. An accepted call that names no model
 //! (`call_check`, `credit_entry`) never ends a record. No call is made by a
-//! read-only cycle or without a check installed (`Ctx::model_check`).
+//! read-only cycle or without a check installed (`Ctx::model_check`), and,
+//! as for blocks (`call_check::for_cycle`, issue #3782), no call is started
+//! once a stop is requested (`Ctx::stopping`).
 //!
 //! The model is named as `claude --model` takes it, the noun in lower case
 //! (`fable`, `opus`, `sonnet`). `tests_issue_3768_claude.rs` runs [`check`]
@@ -65,7 +67,8 @@ pub(in crate::commands::profile::rotate) fn check(
 
 /// One call on each credit login of `snap` for each standing credit record
 /// it holds, naming the record's model. Nothing is called for a read-only
-/// cycle, with no check installed, or when the ledger cannot be read.
+/// cycle, with no check installed, or when the ledger cannot be read, and
+/// no further call is started once a stop is requested (issue #3782).
 ///
 /// Returns the accepted calls and the calls that got no answer, the latter
 /// with their cause for one log line each ([`not_ended`]). A declined call
@@ -93,6 +96,10 @@ pub(in crate::commands::profile::rotate) fn for_cycle(
             .map(|(m, _)| m)
             .collect();
         for model in models {
+            if ctx.stopping() {
+                // Issue #3782: no call is started once a stop is requested.
+                return (calls, unanswered);
+            }
             match call(ctx, &n, live == Some(&n), model, timeout_quiet()) {
                 CallAnswer::Accepted => {
                     calls.insert((n.clone(), model), (ctx.now)());

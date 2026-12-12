@@ -12,6 +12,8 @@
   that gets no answer from the login, for a cause on this host, writes one
   `model limit: ... not ended this cycle` line to the rotate log naming the
   cause.
+- No such call is started once a stop is requested, as for the calls that
+  lift blocks ([#3782](https://github.com/rysweet/amplihack-rs/issues/3782)).
 - While a step waits on such a limit, the rotator does not move onto a
   credit login whose record names that model when another usable credit
   login has none. A credit login whose entry call is declined or gets no
