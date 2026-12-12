@@ -10,7 +10,6 @@ use super::super::super::damp::high_use::Evidence;
 use super::super::super::decide::{Decision, Reading, Reason, needs_swap};
 use super::super::super::overflow::Verdict;
 use super::super::super::settings::Settings;
-use super::series::Point;
 use crate::commands::profile::name::ProfileName;
 
 /// `session + rate * interval`, limited to `[0, 100]`.
@@ -33,19 +32,12 @@ pub fn near(last: f64, rate: Option<f64>, s: &Settings) -> bool {
     by_margin || by_rate
 }
 
-/// Issue #3804: whether the last known point `last`, at the series rate,
-/// reaches `--session-at` by the cycle's clock `t`. False with no rate, or a
-/// rate that is zero or falling.
-pub fn reaches_by(last: &Point, rate: Option<f64>, t: i64, s: &Settings) -> bool {
-    let gap = t.saturating_sub(last.at) as f64;
-    rate.is_some_and(|r| r > 0.0 && last.session + r * gap >= f64::from(s.session_at))
-}
-
 /// What an [`Outlook`]'s figures rest on. With no outlook the decision runs
 /// on the reading as measured, so there is no variant for that.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Basis {
-    /// The session use projected one interval ahead.
+    /// The session use projected one interval ahead, or, issue #3804, to
+    /// the cycle's clock from the rise before a failed live re-read.
     Projected,
     /// The larger of `--session-at` and the last known session use,
     /// standing in for a failed or stale reading near the threshold.

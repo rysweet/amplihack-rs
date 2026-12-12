@@ -144,6 +144,9 @@ pub struct Series {
     /// Issue #2889: the last reading the step accepted, offered to a later
     /// cycle that can read nothing ([`Series::held`]).
     held: Option<Held>,
+    /// Issue #3804: a live re-read failed after the last accepted reading,
+    /// and no reading since has ended the gap (`live_gap.rs`).
+    gap: bool,
 }
 
 #[cfg(test)]
@@ -265,6 +268,19 @@ impl Series {
 
     pub fn clear(&mut self) {
         *self = Self::default();
+    }
+
+    /// Issue #3804: marks (`true`) or ends the gap after a failed live
+    /// re-read of `name`.
+    pub(super) fn set_gap(&mut self, name: &ProfileName, gap: bool) {
+        self.own(name);
+        self.gap = gap;
+    }
+
+    /// Issue #3804: whether a live re-read of `name` failed after its last
+    /// accepted reading and the gap has not ended.
+    pub(super) fn in_gap(&self, name: &ProfileName) -> bool {
+        self.gap && self.name.as_ref() == Some(name)
     }
 
     /// Session points per second from the first point to the last, when

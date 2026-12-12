@@ -16,8 +16,8 @@
 
 use super::super::super::cycle::Ctx;
 use super::super::super::damp::high_use::{Evidence, known_high_by};
+use super::super::super::decide::Decision;
 use super::super::super::decide::target::standing_block;
-use super::super::super::decide::{Decision, Probed, Reading};
 use super::super::super::fresh_msg;
 use super::super::super::observe::{Measurement, Snap, decide_with};
 use super::super::super::spend_blocks::window_reset::{lift, readings};
@@ -176,22 +176,4 @@ fn kept(name: &ProfileName, m: &mut Measurement) {
     m.fresh_lines.push(fresh_msg::kept_live(name));
     m.decision = Decision::Stay;
     m.note = None;
-}
-
-/// Issue #3804: whether the re-read `new` repeats the stale probe `old`
-/// (measured at `measured_at`): the same session and aggregate week figures
-/// with the same observation time. A re-read with no observation time of its
-/// own is never a repeat: it is a new reading of an idle login.
-pub(super) fn repeats(old: &Probed, measured_at: i64, new: &Probed) -> bool {
-    let figures = |p: &Probed| match p.reading {
-        Reading::Measured { session, week } => {
-            Some((session, p.windows.week.map_or(week, |w| w.used)))
-        }
-        _ => None,
-    };
-    let old_at = super::read_at(old, measured_at);
-    old_at.is_some()
-        && new.observed_at == old_at
-        && figures(old).is_some()
-        && figures(new) == figures(old)
 }

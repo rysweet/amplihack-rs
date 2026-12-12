@@ -85,12 +85,10 @@
 //!
 //! Issue #3804: after the `STALE_LIVE` line, one line names the source that
 //! answered (the stored direct reading or a direct re-read), its figures and
-//! its observation time (`fresh_msg::answered`). A re-read with the stale
-//! reading's own session and week figures and observation time is a failed
-//! re-read (`failed_reread::repeats`), so #3489 projects from the points
-//! before the gap to the cycle's clock. A still-stale reading is substituted
-//! when the last point reaches `--session-at` by the clock at the series
-//! rate (`outlook::reaches_by`).
+//! its observation time (`fresh_msg::answered`). After a failed re-read, an
+//! accepted reading that repeats the last accepted figures while the series
+//! rose before the gap is not noted, and the decision uses the session use
+//! projected to the clock from that rise (`gap::projected`).
 //!
 //! The live re-read runs after the measurement and is dated then, but it
 //! never makes the cycle's own target readings stale: the target gate caps
@@ -131,11 +129,13 @@ pub const FROZEN_CYCLES: u32 = 2;
 mod failed_reread;
 #[path = "live_forced.rs"]
 mod forced;
+#[path = "live_gap.rs"]
+mod gap;
 #[path = "live_outlook.rs"]
 mod outlook;
 #[path = "live_stored.rs"]
 mod stored;
-pub use outlook::{Basis, Outlook, near, projected, reaches_by, with_outlook};
+pub use outlook::{Basis, Outlook, near, projected, with_outlook};
 pub(in crate::commands::profile::rotate) use stored::restored;
 // Used inside `with_outlook`; the tests check it on its own.
 #[cfg(test)]
@@ -216,6 +216,7 @@ pub(in crate::commands::profile::rotate) fn step(
                 // Issue #3774: a passed reset's figures are no evidence.
                 Reread::Failed => {
                     ctx.live_series.after_reread((session, week), None);
+                    ctx.live_series.set_gap(&name, true); // Issue #3804.
                     let stale = Some((session, week));
                     return failed_reread::after(ctx, snap, &name, t, stale, forced, m);
                 }
@@ -259,8 +260,13 @@ pub(in crate::commands::profile::rotate) fn step(
     let span = interval;
     let basis = match live.reading {
         Reading::Measured { session, week } if !still_stale => {
-            if let Some(read) = read_at(&live, m.measured_at) {
-                let resets = session_resets(&live);
+            let read = read_at(&live, m.measured_at);
+            let resets = session_resets(&live);
+            // Issue #3804: a repeat after a failed re-read is not noted.
+            let figures = (session, live.windows.week.map_or(week, |w| w.used));
+            let series = &mut ctx.live_series;
+            let repeat = read.and_then(|_| gap::projected(series, &name, figures, resets, t, span));
+            if let Some(read) = read.filter(|_| repeat.is_none()) {
                 // Issue #2889: only a reading the series accepted is held;
                 // one it refused as stale must never stand in later.
                 // A re-read finishes after `t`, so the series is told the
@@ -284,10 +290,9 @@ pub(in crate::commands::profile::rotate) fn step(
                     );
                 }
             }
-            ctx.live_series
-                .rate(span)
-                .filter(|r| *r > 0.0 && session < at)
-                .map(|r| projected(session, r, s.interval))
+            let rate = (ctx.live_series.rate(span)).filter(|r| *r > 0.0 && session < at);
+            // A repeat is decided on its projection to the clock alone.
+            (repeat.or_else(|| rate.map(|r| projected(session, r, s.interval))))
                 .filter(|p| *p >= at)
                 .map(|p| (p, week, Basis::Projected))
         }
@@ -306,7 +311,7 @@ pub(in crate::commands::profile::rotate) fn step(
             let last = (ctx.live_series.last_known(&name, t))
                 .zip(week.filter(|w| w.is_finite()))
                 .or_else(|| stored::restored(ctx, &name, t));
-            last.filter(|(last, _)| near(last.session, rate, s) || reaches_by(last, rate, t, s))
+            last.filter(|(last, _)| near(last.session, rate, s))
                 .map(|(last, w)| (at.max(last.session).max(stale), w, Basis::Substituted))
         }
     };
@@ -347,7 +352,7 @@ enum Reread {
 /// issue #3702, its stored direct reading when newer than the measured one
 /// (`stored::newer_direct`). [`Reread::Skipped`] when no read may be made,
 /// or, after a [`fresh_msg::failed`] line, [`Reread::Failed`] when the read
-/// failed, is too old or repeats the stale reading (issue #3804). Issue #3458: the read is dated when it completes,
+/// failed or is too old. Issue #3458: the read is dated when it completes,
 /// after `t`, so the future bound is the clock after the read.
 fn reread_live(
     ctx: &Ctx,
@@ -372,9 +377,6 @@ fn reread_live(
     };
     m.fresh_lines.push(fresh_msg::answered(name, source, &p));
     m.seen.extra.live_label = label;
-    // Issue #3804: the stale reading's own figures and time are not fresh.
-    let repeat =
-        (m.probed.as_ref()).is_some_and(|(old, _)| failed_reread::repeats(old, m.measured_at, &p));
     let failed = p.reading == Reading::Failed || p.unknown || p.still_running || p.carried;
     let after = (ctx.now)().max(t);
     // The re-read has just run, so a missing observation time means now.
@@ -383,7 +385,7 @@ fn reread_live(
         .live_series
         .last_for(name)
         .is_some_and(|last| at < last.at);
-    if failed || at < t.saturating_sub(interval) || at > after || older || repeat {
+    if failed || at < t.saturating_sub(interval) || at > after || older {
         m.fresh_lines.push(fresh_msg::failed(name));
         return Reread::Failed;
     }
