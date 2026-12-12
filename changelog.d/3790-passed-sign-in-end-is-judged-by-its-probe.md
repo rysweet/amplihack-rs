@@ -9,8 +9,11 @@
   whose probe fails is still no target, and its margin ALERT stands
   ([#3790](https://github.com/rysweet/amplihack-rs/issues/3790)).
 - An end time that has passed is read again from `claude auth status` once,
-  so a renewed sign-in is seen in the same cycle.
+  so a renewed sign-in is seen in the same cycle. When that read fails, the
+  end time is kept and shown with the cause, as
+  `<end> (read again: <cause>)`.
 - `profile switch` to a login past its end goes ahead when the login
   answers a usage probe, or has a reading taken after the end, and is
   refused with the reason when it does not. A switch to a login whose end
-  is ahead and within the margin writes a warning and switches.
+  is ahead and within the margin switches and, once the swap has
+  succeeded, writes a warning.

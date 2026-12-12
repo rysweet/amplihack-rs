@@ -10,8 +10,9 @@
 //!   any refusal does: nothing is written.
 //! - An end time ahead and within `--sign-in-end-margin`: the rotator does
 //!   not choose the login (`Skip::SignInEnd`), but a person asked for it.
-//!   The switch writes a warning to the rotate log and to stderr, and goes
-//!   ahead.
+//!   The switch goes ahead, and once the swap has succeeded it writes a
+//!   warning to the rotate log and to stderr ([`warn`]). A switch refused
+//!   after [`judge`] writes no warning.
 //! - Any other end time, or none known, changes nothing.
 
 use super::super::cycle::Ctx;
@@ -82,24 +83,25 @@ pub(in crate::commands::profile::rotate) fn ask(ctx: &Ctx, name: &ProfileName) -
 /// Under the lock, what the switch does with `name`'s end time in `snap`:
 /// `Err` with the refusal for a passed end that did not answer, or one
 /// that passed after [`ask`] ran. For an end ahead within the margin it
-/// writes the warning and puts `name` back among `snap`'s candidates, as
-/// the snapshot had it before `sign_in_end::leave_out`, so the candidate
-/// check and the swap's own checks judge it as any other candidate.
+/// puts `name` back among `snap`'s candidates, as the snapshot had it
+/// before `sign_in_end::leave_out`, so the candidate check and the swap's
+/// own checks judge it as any other candidate, and returns the warning
+/// line. Nothing is written here: the caller passes the line to [`warn`]
+/// only after the swap has succeeded.
 pub(in crate::commands::profile::rotate) fn judge(
     ctx: &Ctx,
-    out: &mut Sink,
     snap: &mut Snap,
     name: &ProfileName,
     answer: Answer,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let now = (ctx.now)();
     let Some(&end) = snap.sign_in_ends.get(name.as_str()) else {
-        return Ok(());
+        return Ok(None);
     };
     let when = utc(Some(end));
     if end <= now {
         return match answer {
-            Answer::Answered(e) if e == end => Ok(()),
+            Answer::Answered(e) if e == end => Ok(None),
             Answer::Silent(e) if e == end => Err(format!(
                 "profile {name} is not a rotate candidate (sign-in end): its sign-in ended at \
                  {when} and its login did not answer a usage probe; sign in to it again"
@@ -114,14 +116,19 @@ pub(in crate::commands::profile::rotate) fn judge(
     snap.skips
         .retain(|(n, s)| !(n == name && *s == Skip::SignInEnd));
     if snap.skips.len() == before {
-        return Ok(());
+        return Ok(None);
     }
     snap.candidates.push(name.clone());
-    let line = format!(
+    Ok(Some(format!(
         "{WARNED} profile {name} sign-in ends at {when}, within --sign-in-end-margin; \
          switched as asked; sign in to it again soon"
-    );
-    out.emit(now, &line);
+    )))
+}
+
+/// Writes the warning [`judge`] returned to the rotate log and to stderr.
+/// Called only once the swap has succeeded, so the line never records a
+/// switch that did not happen.
+pub(in crate::commands::profile::rotate) fn warn(ctx: &Ctx, out: &mut Sink, line: &str) {
+    out.emit((ctx.now)(), line);
     eprintln!("warning: {}", line.trim_start_matches(WARNED).trim_start());
-    Ok(())
 }

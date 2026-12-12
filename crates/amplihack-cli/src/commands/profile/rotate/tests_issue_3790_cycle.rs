@@ -105,6 +105,14 @@ fn margin_alerts(e: &Env, name: &str) -> usize {
 }
 
 /// `spare`'s end time as the end-time cache file holds it.
+fn cached_cause(e: &Env) -> Option<String> {
+    let raw = std::fs::read(cache_path(&e.root)).unwrap();
+    let file: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    file["entries"]["spare"]["cause"]
+        .as_str()
+        .map(str::to_string)
+}
+
 fn cached_end(e: &Env) -> Option<i64> {
     let raw = std::fs::read(cache_path(&e.root)).unwrap();
     let file: serde_json::Value = serde_json::from_slice(&raw).unwrap();
@@ -242,6 +250,10 @@ fn a_failed_read_of_a_passed_end_keeps_the_end_it_had() {
     cycle(&mut ctx);
     assert_eq!(s.count("spare"), 2);
     assert_eq!(cached_end(&e), Some(end), "the end is not lost");
+    assert!(
+        cached_cause(&e).is_some(),
+        "the failed read keeps its cause beside the end"
+    );
     assert_eq!(margin_alerts(&e, "spare"), 1, "{}", log_of(&e));
     cycle(&mut ctx);
     assert_eq!(s.count("spare"), 2, "no retry");

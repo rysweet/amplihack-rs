@@ -74,10 +74,20 @@ fn setup(secs: i64, answers: bool) -> (Env, i64) {
 }
 
 fn switch(e: &Env) -> Result<Switched, ProfileError> {
+    switch_by(e, true)
+}
+
+/// The switch, with an atomic exchange that works or, with `exchange`
+/// false, one that is absent, so the swap itself refuses.
+fn switch_by(e: &Env, exchange: bool) -> Result<Switched, ProfileError> {
     let s = settings::resolve(&super::TuneFlags::default(), None, &|_| None).unwrap();
     assert_eq!(s.sign_in_end_margin, 2 * HOUR as u64);
     let mut ctx = Ctx::new(e.store.clone(), e.home.clone(), s);
-    ctx.exchange = FakeExchange::working();
+    ctx.exchange = if exchange {
+        FakeExchange::working()
+    } else {
+        FakeExchange::absent()
+    };
     ctx.now = now;
     ctx.switch_probe = Some(probe);
     match switch_in(ctx, &n("spare")) {
@@ -173,4 +183,19 @@ fn an_end_beyond_the_margin_switches_with_no_warning_and_no_probe() {
     let (e, _) = setup(3 * HOUR, false);
     assert_eq!(switch(&e).unwrap(), moved(), "{}", log_of(&e));
     assert_eq!((probes(), warnings(&e)), (0, 0));
+}
+
+#[test]
+fn an_end_ahead_within_the_margin_whose_swap_is_refused_writes_no_warning() {
+    let (e, _) = setup(30 * 60, false);
+    let live_before = std::fs::read(e.live()).unwrap();
+    let default_before = pointer::read(&e.root).unwrap();
+    match switch_by(&e, false) {
+        Err(ProfileError::RotateRefused(_)) => {}
+        other => panic!("expected the swap to refuse, got {other:?}"),
+    }
+    assert_eq!(warnings(&e), 0, "{}", log_of(&e));
+    assert_eq!(std::fs::read(e.live()).unwrap(), live_before);
+    assert_eq!(pointer::read(&e.root).unwrap(), default_before);
+    assert!(!e.rs.pin.exists(), "a refusal writes no pin");
 }

@@ -21,7 +21,8 @@
 //! shown beside `unknown`; no cycle runs it again. Issue #3790: an entry
 //! whose end time has passed, and that was read before that end, is run
 //! once more (not in [`Claude::CacheOnly`]): a later end replaces it, and a
-//! run that gives no end time keeps the end it had. There is no timer, poll
+//! run that gives no end time keeps the end it had together with that run's
+//! cause, shown beside the end as `(read again: <cause>)`. There is no timer, poll
 //! or retry. A person retries with `profile usage --sign-in-ends`
 //! ([`read_all`] with `again`), which runs `claude` once more for each
 //! login whose kept result has no end time; a changed login file is read
@@ -113,7 +114,8 @@ struct Entry {
     marker: Marker,
     /// Epoch seconds; `None` when it could not be read.
     end: Option<i64>,
-    /// Why `end` is `None`.
+    /// Why `end` is `None`; beside a passed `end`, why reading it again
+    /// failed (issue #3790).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cause: Option<Cause>,
     /// Issue #3790: when `claude` gave this result, epoch seconds; `None`
@@ -145,12 +147,14 @@ struct CacheFile {
 pub(crate) struct SignInEnd {
     /// Epoch seconds.
     pub(crate) end: Option<i64>,
-    /// Why `end` is `None`, when a run said.
+    /// Why `end` is `None`, when a run said; beside a passed `end`, why
+    /// reading it again failed (issue #3790).
     pub(crate) cause: Option<Cause>,
 }
 
 impl SignInEnd {
-    /// `2026-12-13T09:00:00Z`, `unknown`, or `unknown (<cause>)`.
+    /// `2026-12-13T09:00:00Z`, `unknown`, `unknown (<cause>)`, or
+    /// `2026-12-13T09:00:00Z (read again: <cause>)`.
     pub(crate) fn text(&self) -> String {
         shown(self.end, self.cause.map(Cause::text))
     }
@@ -184,10 +188,13 @@ pub(crate) fn utc(end: Option<i64>) -> String {
 }
 
 /// `2026-12-13T09:00:00Z`, `unknown`, or `unknown (<cause>)` when the
-/// time is unknown for a known cause.
+/// time is unknown for a known cause. Issue #3790: an end kept after a
+/// failed read again of it shows `2026-12-13T09:00:00Z (read again:
+/// <cause>)`, so the failure stays visible.
 pub(crate) fn shown(end: Option<i64>, cause: Option<&str>) -> String {
     match (end, cause) {
         (None, Some(c)) => format!("{UNKNOWN} ({c})"),
+        (Some(_), Some(c)) => format!("{} (read again: {c})", utc(end)),
         _ => utc(end),
     }
 }
@@ -269,7 +276,8 @@ impl<'a> Reader<'a> {
     /// Keeps a run's result, with its cause when it gave no end time, and
     /// returns what the caller uses. A run for the same login file that
     /// gives no end time keeps the end time it had (issue #3790: a passed
-    /// end read again), so a failed re-read loses nothing.
+    /// end read again) and the run's cause beside it, so a failed re-read
+    /// loses no end and still shows why it failed.
     fn keep(&mut self, name: &ProfileName, read: &Read) -> SignInEnd {
         let Some(marker) = read.marker.clone() else {
             return read.known();
@@ -278,7 +286,7 @@ impl<'a> Reader<'a> {
         let had = self.changed.get(key).or_else(|| self.entries.get(key));
         let had = had.filter(|e| e.marker == marker).and_then(|e| e.end);
         let (end, cause) = match (read.end, had) {
-            (None, Some(old)) => (Some(old), None),
+            (None, Some(old)) => (Some(old), read.cause),
             _ => (read.end, read.cause),
         };
         let entry = Entry {

@@ -3083,7 +3083,9 @@ the run gives it, as one stderr line with the profile and the cause and
 never the output: `sign-in end time of profile <name> unknown: <cause>`.
 `profile rotate status` and `profile usage` show it beside `unknown`, as
 `unknown (<cause>)`. A login with no login file is `unknown`, with no
-cause, and nothing runs for it.
+cause, and nothing runs for it. When a cycle reads a passed end time again
+and that read fails, the end time is kept, with the cause beside it:
+`2026-12-13T09:00:00Z (read again: <cause>)`.
 
 There is no timer, poll or retry. A failed read is read again only when its
 login file changes, or when a person runs `amplihack profile usage
@@ -7567,13 +7569,20 @@ skip: spare sign-in ends 2026-12-13T09:00:00Z
 cycle live=work work:s=91%,w=40% spare:sign-in ends 2026-12-13T09:00:00Z
 ```
 
-With the margin at 0 it is a candidate again. `profile switch` to it goes
-ahead, since a person asked for that login, and first writes a warning to
-stderr and to the rotate log:
+With the margin at 0 it is a candidate again, and nothing is within the
+margin, so nothing is skipped or warned for it.
+
+An explicit `profile switch` to a login whose end time is still ahead and
+within the margin goes ahead, since a person asked for that login. The
+rotator still does not choose it. Once the swap has succeeded, the switch
+writes a warning to stderr and to the rotate log:
 
 ```
 sign-in end warning: profile spare sign-in ends at 2026-12-13T09:00:00Z, within --sign-in-end-margin; switched as asked; sign in to it again soon
 ```
+
+A switch that is refused after this check, by the candidate check or by the
+swap, writes no warning.
 
 A candidate whose end time has passed is not left out for it. `claude auth
 status` can report a `loginExpiresAt` in the past for a login that still

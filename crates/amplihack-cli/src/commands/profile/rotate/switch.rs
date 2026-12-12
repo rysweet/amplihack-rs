@@ -177,7 +177,7 @@ pub(super) fn switch_in(
             Switched::PointedOnly(name.clone())
         }
         Some(source) => {
-            sign_in_end::judge(&ctx, &mut out, &mut first, name, answer)
+            let warning = sign_in_end::judge(&ctx, &mut first, name, answer)
                 .map_err(ProfileError::RotateRefused)?;
             if let Some(reason) = not_a_candidate(store, &first, name) {
                 return Err(ProfileError::RotateRefused(reason));
@@ -198,6 +198,11 @@ pub(super) fn switch_in(
                 swap::Mover::Hand,
                 ctx.exchange.as_ref(),
             )?;
+            // Issue #3790: the sign-in end warning says the login was
+            // switched to, so it is written only now the swap has succeeded.
+            if let Some(line) = warning {
+                sign_in_end::warn(&ctx, &mut out, &line);
+            }
             out.emit(now(), &msg::switched(&from, name));
             Switched::Moved {
                 from,
