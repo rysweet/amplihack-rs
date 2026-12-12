@@ -1,11 +1,16 @@
 //! Issue #3750: what the rotator does with each login's sign-in end time
 //! (`profile::sign_in_end`).
 //!
-//! - A candidate whose end time is within `--sign-in-end-margin` is no
-//!   target ([`Skip::SignInEnd`]).
-//! - A live login whose end time is within the margin makes a swap due
-//!   ([`Reason::SignInEnd`]) to the best login the threshold rule would
-//!   take; with none, the rotator stays.
+//! - A candidate whose end time is ahead and within `--sign-in-end-margin`
+//!   is no target ([`Skip::SignInEnd`]).
+//! - A live login whose end time is ahead and within the margin makes a
+//!   swap due ([`Reason::SignInEnd`]) to the best login the threshold rule
+//!   would take; with none, the rotator stays.
+//! - Issue #3790: an end time that has passed excludes nothing and makes no
+//!   swap due. The login is judged by its usage probe: one that answers is
+//!   a target as any plan login is, and one that fails is no target. The
+//!   cycle writes one line for each passed end whose probe answered
+//!   (`sign_in_end_passed`).
 //! - One ALERT is written for each login and end time when the end time
 //!   first comes within `--sign-in-end-alert-days`, and one more when it
 //!   first comes within the margin. The ledger records each. This covers
@@ -37,12 +42,17 @@ use super::overflow::{OverflowInput, Verdict};
 use super::settings::{Settings, shown};
 pub(super) use super::sign_in_end_lines::{cycle_entries, skip_line, status_lines};
 pub(super) use super::sign_in_end_record::SignInEndAlert;
+#[path = "sign_in_end_passed.rs"]
+mod passed;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::probe_limits;
 use crate::commands::profile::sign_in_end::{Claude, Place, read_all, utc};
 use amplihack_utils::organisation_affinity::Affinity;
+#[cfg(test)]
+pub(super) use passed::PASSED;
+pub(super) use passed::with_passed;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 
@@ -96,7 +106,15 @@ fn parse_duration(raw: &str) -> Option<u64> {
     digits.parse::<u64>().ok()?.checked_mul(unit)
 }
 
-/// Whether `end` is within the margin at `now`. An end in the past is.
+/// Whether `end` is still ahead at `now` and within the margin (issue
+/// #3790). An end in the past is not: a login past it is judged by its
+/// usage probe. With a margin of 0, nothing is.
+pub(super) fn ahead_within_margin(s: &Settings, end: i64, now: i64) -> bool {
+    end > now && within_margin(s, end, now)
+}
+
+/// Whether `end` is within the margin at `now`, for the margin ALERT. An
+/// end in the past is.
 pub(super) fn within_margin(s: &Settings, end: i64, now: i64) -> bool {
     let margin = i64::try_from(s.sign_in_end_margin).unwrap_or(i64::MAX);
     margin > 0 && end.saturating_sub(now) <= margin
@@ -147,7 +165,8 @@ fn known(
     claude: &Claude,
 ) -> (BTreeMap<String, i64>, Option<String>) {
     let (parallel, _) = probe_limits::parallel_from_host(logins.len());
-    let (ends, unsaved) = read_all(&ctx.store, &ctx.home, claude, logins, parallel, false);
+    let t = (ctx.now)();
+    let (ends, unsaved) = read_all(&ctx.store, &ctx.home, claude, logins, parallel, false, t);
     let ends = logins
         .iter()
         .zip(ends)
@@ -174,7 +193,7 @@ fn log_unsaved(out: &mut Sink, unsaved: Option<String>) {
 /// and not run again until its login file changes or a person runs
 /// `profile usage --sign-in-ends`. The results replace `snap`'s end times,
 /// and a candidate now within the margin is left out; the names so left
-/// out are returned. A dry run starts no `claude` and changes nothing. A
+/// out are returned (none for an end that has passed, issue #3790). A dry run starts no `claude` and changes nothing. A
 /// cache that cannot be written is logged to `out`.
 pub(super) fn read_unlocked(ctx: &Ctx, out: &mut Sink, snap: &mut Snap) -> Vec<ProfileName> {
     let claude = claude(ctx);
@@ -209,7 +228,8 @@ pub(super) fn read_for_next(ctx: &Ctx, out: &mut Sink, snap: &Snap) {
     }
 }
 
-/// Moves each candidate whose end time is within the margin to `skips`.
+/// Moves each candidate whose end time is ahead and within the margin to
+/// `skips`. A candidate past its end stays: its probe decides (#3790).
 pub(super) fn leave_out(
     s: &Settings,
     ends: &BTreeMap<String, i64>,
@@ -220,7 +240,7 @@ pub(super) fn leave_out(
     candidates.retain(|n| {
         let out = ends
             .get(n.as_str())
-            .is_some_and(|e| within_margin(s, *e, now));
+            .is_some_and(|e| ahead_within_margin(s, *e, now));
         if out {
             skips.push((n.clone(), Skip::SignInEnd));
         }
@@ -228,9 +248,10 @@ pub(super) fn leave_out(
     });
 }
 
-/// A stay of a live plan login whose end time is within the margin becomes
-/// a swap to the top of the threshold ranking. Never across organisations.
-/// Any other verdict is returned as is.
+/// A stay of a live plan login whose end time is ahead and within the margin
+/// becomes a swap to the top of the threshold ranking. Never across
+/// organisations. Any other verdict is returned as is. An end that has
+/// passed makes no swap due (issue #3790): the live probe decides.
 ///
 /// The targets are the eligible plan logins with session room under rule 1
 /// of [`session_room`] ([`session_room::with_room`]): a session below
@@ -258,7 +279,7 @@ pub(super) fn live_due(
     let ending = snap
         .sign_in_ends
         .get(live.as_str())
-        .is_some_and(|e| within_margin(s, *e, i.now));
+        .is_some_and(|e| ahead_within_margin(s, *e, i.now));
     if !ending || on_paid(live) || snap.platform_live() {
         return v;
     }
@@ -310,6 +331,7 @@ pub(super) fn alerts(
             end,
             days: false,
             margin: false,
+            passed: false,
         };
         let old = l.sign_in_end_alerts.get(name).copied();
         // A ledger with more than MAX_BLOCKS records does not load. An ALERT
@@ -336,7 +358,7 @@ pub(super) fn alerts(
             out.emit(t, &line);
             a.margin = true;
         }
-        if a.days || a.margin {
+        if a.days || a.margin || a.passed {
             l.sign_in_end_alerts.insert(name.clone(), a);
         } else {
             l.sign_in_end_alerts.remove(name);

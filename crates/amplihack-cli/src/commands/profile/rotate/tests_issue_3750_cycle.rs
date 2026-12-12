@@ -580,6 +580,7 @@ fn a_full_alert_record_passes_over_a_new_login_and_the_ledger_still_loads() {
         end: now() + DAY,
         days: true,
         margin: false,
+        passed: false,
     };
     for i in 0..super::ledger::MAX_BLOCKS {
         let name = format!("p{i:03}");
