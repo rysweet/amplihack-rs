@@ -738,6 +738,14 @@ const MAX_CAPTURE_BYTES: usize = 64 * 1024;
 /// left on when its automatic continue stops after a login change (#3771),
 /// and it can show without `usage limit` in view.
 ///
+/// Claude Code's spend-limit stop line (#3784) and its per-model stop lines
+/// ("You've hit your Opus limit · resets 5pm") are not in this list. Their
+/// words are ordinary conversation vocabulary, so a substring match would
+/// make any reply that mentions them limit text, and a reply line that is
+/// limit text is not a turn ([`is_turn_line`]). Those lines are matched on
+/// their whole sentence instead, by [`is_spend_limit_line`] and
+/// [`is_model_limit_line`].
+///
 /// `amplihack-cli`'s `limit_patterns.rs` holds the recipe runner's own
 /// limit vocabulary. It is not shared here: this crate does not depend on
 /// the CLI, and the two answer different questions. That list asks whether
@@ -766,6 +774,86 @@ pub const MENU_MARKER: &str = "what do you want to do?";
 /// clears the line when a person sends a prompt, so a turn below it ends
 /// its hold ([`shown`]).
 pub const STOPPED_MARKER: &str = "send a prompt to continue";
+
+/// The words that end the sentence of Claude Code's spend-limit stop lines
+/// (#3784): `You have hit your individual spend limit`, `You've hit your
+/// individual spend limit · …` and `You've hit your org's monthly spend
+/// limit · …`. On their own they are not a marker: [`is_spend_limit_line`]
+/// matches them only at the end of a sentence that opens with one of
+/// [`SPEND_LIMIT_OPENINGS`].
+pub const SPEND_LIMIT_MARKER: &str = "spend limit";
+
+/// How Claude Code's spend-limit stop line opens, lowercased, with the
+/// straight and the typographic apostrophe.
+pub const SPEND_LIMIT_OPENINGS: [&str; 3] = [
+    "you have hit your ",
+    "you've hit your ",
+    "you\u{2019}ve hit your ",
+];
+
+/// Whether a lowercased screen line is Claude Code's spend-limit stop line
+/// (#3784).
+///
+/// The line, with box sides, whitespace and a leading reply bullet (`●`,
+/// `⏺`) or result mark (`⎿`) taken off, must open with one of
+/// [`SPEND_LIMIT_OPENINGS`], and its first sentence, up to the first `·`,
+/// `. ` or `! `, with a closing `.` or `!` dropped, must end with
+/// [`SPEND_LIMIT_MARKER`].
+/// A reply that only mentions a spend limit, such as `● Added a spend limit
+/// marker to keys.rs`, is not that line: it stays a turn, and it neither
+/// holds the pane nor makes the screen [`PromptScreen::Stopped`].
+pub fn is_spend_limit_line(line: &str) -> bool {
+    hit_your_sentence(line).is_some_and(|s| s.ends_with(SPEND_LIMIT_MARKER))
+}
+
+/// The first sentences of Claude Code's per-model stop lines, after the
+/// opening (`You've hit your Opus limit · resets 5pm`), lowercased.
+pub const MODEL_LIMIT_SENTENCES: [&str; 3] = ["opus limit", "sonnet limit", "fable limit"];
+
+/// Whether a lowercased screen line is one of Claude Code's per-model stop
+/// lines: it opens like the spend-limit line ([`SPEND_LIMIT_OPENINGS`]) and
+/// its first sentence is exactly one of [`MODEL_LIMIT_SENTENCES`]. It is
+/// matched whole for the same reason as [`is_spend_limit_line`], so a reply
+/// that mentions an Opus limit stays a turn. The notice that Claude Code has
+/// moved to another model (`Opus limit reached · now using Sonnet`) holds no
+/// turn and is not this line.
+pub fn is_model_limit_line(line: &str) -> bool {
+    hit_your_sentence(line).is_some_and(|s| MODEL_LIMIT_SENTENCES.contains(&s))
+}
+
+/// The first sentence of a `you have hit your …` line, after the opening:
+/// box sides, whitespace and a leading reply bullet or result mark taken off,
+/// cut at the first `·`, `. ` or `! `, with a closing `.` or `!` dropped.
+fn hit_your_sentence(line: &str) -> Option<&str> {
+    let box_side = |c: char| c.is_whitespace() || matches!(c, '│' | '┃' | '|');
+    let t = line.trim_matches(box_side);
+    let t = t.strip_prefix(['●', '⏺', '⎿']).unwrap_or(t).trim_start();
+    let rest = SPEND_LIMIT_OPENINGS
+        .iter()
+        .find_map(|o| t.strip_prefix(o))?;
+    let end = [rest.find('·'), rest.find(". "), rest.find("! ")]
+        .into_iter()
+        .flatten()
+        .min()
+        .unwrap_or(rest.len());
+    Some(rest[..end].trim_end().trim_end_matches(['.', '!']))
+}
+
+/// Whether a lowercased screen line is a line a session is left waiting at
+/// for a prompt: the automatic continue's stop line, [`STOPPED_MARKER`]
+/// (#3771), the spend-limit line, [`is_spend_limit_line`] (#3784), or a
+/// per-model stop line, [`is_model_limit_line`]. Each of them, with no
+/// conversation turn after it, makes the screen [`PromptScreen::Stopped`]:
+/// Claude Code stops the call at each and waits for a prompt.
+fn is_stop_line(line: &str) -> bool {
+    line.contains(STOPPED_MARKER) || is_spend_limit_line(line) || is_model_limit_line(line)
+}
+
+/// Whether a lowercased screen line is limit text: it holds one of
+/// [`SCREEN_MARKERS`], or it is a stop line ([`is_stop_line`]).
+fn is_limit_line(line: &str) -> bool {
+    SCREEN_MARKERS.iter().any(|m| line.contains(m)) || is_stop_line(line)
+}
 
 /// The phrases of Claude Code's account-change menu (#3771). After a login
 /// change some panes show a menu whose first option is `Exit Claude Code`,
@@ -815,11 +903,13 @@ fn is_rule(trimmed: &str) -> bool {
 /// a submitted prompt (`> continue`), a line of the reply (`●` or `⏺`) or
 /// the line of a turn still running (`esc to interrupt`).
 ///
-/// A reply line that carries one of [`SCREEN_MARKERS`] is not a turn. Claude
+/// A reply line that is limit text ([`is_limit_line`]) is not a turn. Claude
 /// Code writes the limit message as an assistant message, so it can be
 /// drawn with the reply bullet (`● You've hit your 5-hour limit · resets
 /// 3pm`). That line is the limit, not a turn after it, and it must hold the
 /// pane like the same text drawn without a bullet (review of PR #3772).
+/// The spend-limit line counts here only as its whole sentence, so a reply
+/// that merely mentions a spend limit is still a turn (review of PR #3785).
 ///
 /// A `>` line is not a turn when it is a numbered menu option (the menu
 /// cursor), an option or title of the account-change menu with or without
@@ -832,7 +922,7 @@ fn is_turn_line(line: &str, after_rule: bool) -> bool {
         return true;
     }
     if t.starts_with(['●', '⏺']) {
-        return !SCREEN_MARKERS.iter().any(|m| t.contains(m));
+        return !is_limit_line(t);
     }
     let Some(rest) = t.strip_prefix(['>', '❯']) else {
         return false;
@@ -860,13 +950,13 @@ fn is_turn_line(line: &str, after_rule: bool) -> bool {
 struct Shown {
     /// An account-change menu line with no turn after it.
     exit_menu: bool,
-    /// [`STOPPED_MARKER`] with no turn after it.
+    /// A stop line ([`is_stop_line`]) with no turn after it.
     stopped: bool,
     /// [`MENU_MARKER`] with no turn after it.
     menu: bool,
-    /// Any of [`SCREEN_MARKERS`] with no turn after it.
+    /// Limit text ([`is_limit_line`]) with no turn after it.
     held: bool,
-    /// Any of [`SCREEN_MARKERS`] anywhere on screen.
+    /// Limit text ([`is_limit_line`]) anywhere on screen.
     limit_text: bool,
 }
 
@@ -893,19 +983,19 @@ fn shown(text: &str) -> Shown {
     let last_turn = last_turn(&lines, &|_| false);
     let below_turn = |i: usize| last_turn.is_none_or(|t| i > t);
     let last = |pred: &dyn Fn(&str) -> bool| lines.iter().rposition(|l| pred(l));
-    let any_marker = |l: &str| SCREEN_MARKERS.iter().any(|m| l.contains(m));
     Shown {
         exit_menu: last(&is_exit_menu_line).is_some_and(below_turn),
-        stopped: last(&|l: &str| l.contains(STOPPED_MARKER)).is_some_and(below_turn),
+        stopped: last(&is_stop_line).is_some_and(below_turn),
         menu: last(&|l: &str| l.contains(MENU_MARKER)).is_some_and(below_turn),
-        held: last(&any_marker).is_some_and(below_turn),
-        limit_text: lines.iter().any(|l| any_marker(l)),
+        held: last(&is_limit_line).is_some_and(below_turn),
+        limit_text: lines.iter().any(|l| is_limit_line(l)),
     }
 }
 
 /// tmux could not be asked what the pane shows, or it printed nothing.
 pub const SCREEN_UNREADABLE: &str = "screen-unreadable";
-/// The pane was read and shows none of [`SCREEN_MARKERS`].
+/// The pane was read and shows no limit text: none of [`SCREEN_MARKERS`]
+/// and no stop line ([`is_stop_line`]).
 pub const SCREEN_UNKNOWN: &str = "screen-unknown";
 /// The pane was read and shows the account-change menu,
 /// [`EXIT_MENU_MARKERS`] (#3771).
@@ -928,7 +1018,8 @@ pub const UNRECOGNISED_REASONS: [&str; 4] = [
 /// The verdict on what the proved pane is showing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScreenCheck {
-    /// The screen holds one of [`SCREEN_MARKERS`]: the keys answer it.
+    /// The screen holds limit text ([`is_limit_line`]) with no turn after
+    /// it: the keys answer it.
     Held,
     /// It does not, or it could not be read. The reason is one of
     /// [`UNRECOGNISED_REASONS`].
@@ -973,23 +1064,30 @@ pub fn recognise(capture: &[u8]) -> ScreenCheck {
 /// hook keeps no screen text, only this verdict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromptScreen {
-    /// The screen holds [`STOPPED_MARKER`] with no conversation turn after
-    /// it: an automatic continue stopped after a login change and the
+    /// The screen holds a stop line ([`is_stop_line`]) with no conversation
+    /// turn after it: an automatic continue stopped after a login change, or
+    /// a call stopped at a spend limit or a per-model limit (#3784), and the
     /// session waits for a prompt.
+    ///
+    /// A stop line is weighed before [`MENU_MARKER`], so a spend-limit menu
+    /// that draws the spend-limit sentence above its question reads
+    /// `Stopped`, not `Menu`. The hook treats the two alike at both checks:
+    /// neither is a move-on, and the keys answer either.
     Stopped,
     /// The screen holds [`MENU_MARKER`] but not the stop line: the session
     /// is still held on the spend-limit menu. Claude Code's automatic
     /// continue can write its prompt marker before it draws the stop line,
     /// so the menu alone is no move-on at either check (#3771).
     Menu,
-    /// The screen holds another of [`SCREEN_MARKERS`], but neither the stop
-    /// line nor the menu, or holds them only above a conversation turn:
-    /// limit text is in view, which can stay above a turn a person started.
+    /// The screen holds other limit text ([`is_limit_line`]), but neither
+    /// the stop line nor the menu, or holds them only above a conversation
+    /// turn: limit text is in view, which can stay above a turn a person
+    /// started.
     Limit,
     /// The screen shows the account-change menu ([`EXIT_MENU_MARKERS`]) with
     /// no turn after it: the session is held there and has not moved on.
     ExitMenu,
-    /// The screen was read and holds none of [`SCREEN_MARKERS`].
+    /// The screen was read and holds no limit text ([`is_limit_line`]).
     Other,
     /// tmux could not be asked what the pane shows, or it printed nothing.
     Unreadable,

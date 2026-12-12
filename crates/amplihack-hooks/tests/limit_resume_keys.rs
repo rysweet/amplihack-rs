@@ -36,8 +36,10 @@ use amplihack_hooks::limit_resume::keys::{
     recognise, same_tty, send_with,
 };
 use amplihack_hooks::limit_resume::keys::{
-    MENU_MARKER, PromptScreen, STOPPED_MARKER, prompt_screen,
+    MENU_MARKER, MODEL_LIMIT_SENTENCES, PromptScreen, SPEND_LIMIT_MARKER, SPEND_LIMIT_OPENINGS,
+    STOPPED_MARKER, is_model_limit_line, is_spend_limit_line, prompt_screen,
 };
+use amplihack_utils::limit_model::LimitModel;
 use std::ffi::OsStr;
 use std::path::Path;
 
@@ -729,4 +731,219 @@ fn an_unnumbered_account_change_cursor_is_the_menu() {
             "{screen}"
         );
     }
+}
+
+// ── #3784: the spend-limit line and the per-model stop lines ────────────────
+
+#[test]
+fn the_spend_limit_line_is_a_stop_line() {
+    // The bare words are not a marker: the line is matched as a sentence.
+    assert!(!SCREEN_MARKERS.contains(&SPEND_LIMIT_MARKER));
+    for line in [
+        "You have hit your individual spend limit",
+        "You've hit your individual spend limit \u{b7} resets Dec 12, 5pm (UTC)",
+        "You've hit your org's monthly spend limit \u{b7} 5 of 5 used",
+        "YOU HAVE HIT YOUR INDIVIDUAL SPEND LIMIT",
+    ] {
+        let screen = format!("{line}\n\n> \n");
+        assert_eq!(recognise(screen.as_bytes()), ScreenCheck::Held, "{line}");
+        assert_eq!(
+            prompt_screen(screen.as_bytes()),
+            PromptScreen::Stopped,
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn the_spend_limit_line_below_the_automatic_continue_reads_stopped() {
+    let screen = "> continue\n\nYou have hit your individual spend limit\n\n\
+                  \u{2500}\u{2500}\u{2500}\n>\n\u{2500}\u{2500}\u{2500}\n";
+    assert_eq!(prompt_screen(screen.as_bytes()), PromptScreen::Stopped);
+    assert_eq!(recognise(screen.as_bytes()), ScreenCheck::Held);
+}
+
+#[test]
+fn the_spend_limit_line_drawn_as_a_reply_bullet_reads_stopped() {
+    let screen = "> continue\n\n\u{25cf} You've hit your individual spend limit\n";
+    assert_eq!(prompt_screen(screen.as_bytes()), PromptScreen::Stopped);
+    assert_eq!(recognise(screen.as_bytes()), ScreenCheck::Held);
+}
+
+#[test]
+fn the_spend_limit_line_above_a_turn_is_limit_text_only() {
+    let screen = "You have hit your individual spend limit\n\n> continue\n\n\
+                  \u{25cf} Reading the build log\n";
+    assert_eq!(prompt_screen(screen.as_bytes()), PromptScreen::Limit);
+    assert_eq!(
+        recognise(screen.as_bytes()),
+        ScreenCheck::Unrecognised(SCREEN_TURN)
+    );
+}
+
+// Review of PR #3785: the words `spend limit` in conversation are not the
+// stop line, so a reply that mentions them is a turn like any other.
+
+#[test]
+fn the_spend_limit_sentence_is_matched_whole() {
+    for o in SPEND_LIMIT_OPENINGS {
+        assert_eq!(*o, o.to_lowercase(), "{o} must be lowercase");
+    }
+    for line in [
+        "you have hit your individual spend limit",
+        "you have hit your individual spend limit.",
+        "you've hit your individual spend limit \u{b7} resets dec 12, 5pm (utc)",
+        "you\u{2019}ve hit your org's monthly spend limit \u{b7} 5 of 5 used",
+        "\u{25cf} you've hit your individual spend limit",
+        "\u{23fa} you have hit your individual spend limit",
+        "  \u{23bf}  you have hit your individual spend limit",
+        "\u{2502} you have hit your individual spend limit \u{2502}",
+        "you have hit your individual spend limit. contact your admin to raise it",
+        "you've hit your org's monthly spend limit! ask an admin for more",
+    ] {
+        assert!(is_spend_limit_line(line), "{line}");
+    }
+    for line in [
+        "spend limit",
+        "\u{25cf} added a spend limit marker to keys.rs",
+        "\u{25cf} the spend limit line is now a stop line",
+        "> fix the spend limit marker",
+        "  2. raise your spend limit",
+        "you've hit your spend limit marker bug again",
+        "\u{25cf} i think you have hit your individual spend limit",
+        "you've hit your opus limit \u{b7} resets 5pm",
+        "you have hit your limit. the spend limit is next",
+    ] {
+        assert!(!is_spend_limit_line(line), "{line}");
+    }
+}
+
+#[test]
+fn a_reply_that_mentions_a_spend_limit_after_a_person_turn_is_not_a_stop_line() {
+    // The case in the review: the spend-limit line, then a person's prompt,
+    // then a reply that mentions a spend limit, then an idle prompt.
+    let screen = "You have hit your individual spend limit\n\n\
+                  > fix the spend limit marker\n\n\
+                  \u{25cf} Added a spend limit marker to keys.rs\n\n\
+                  \u{2500}\u{2500}\u{2500}\n>\n\u{2500}\u{2500}\u{2500}\n";
+    assert_eq!(prompt_screen(screen.as_bytes()), PromptScreen::Limit);
+    assert_eq!(
+        recognise(screen.as_bytes()),
+        ScreenCheck::Unrecognised(SCREEN_TURN)
+    );
+}
+
+#[test]
+fn a_conversation_about_spend_limits_is_no_limit_screen() {
+    let screen = "> fix the spend limit marker\n\n\
+                  \u{25cf} Added a spend limit marker to keys.rs\n\
+                  \u{25cf} The spend limit line is now a stop line\n\n\
+                  \u{2500}\u{2500}\u{2500}\n>\n\u{2500}\u{2500}\u{2500}\n";
+    assert_eq!(prompt_screen(screen.as_bytes()), PromptScreen::Other);
+    assert_eq!(
+        recognise(screen.as_bytes()),
+        ScreenCheck::Unrecognised(SCREEN_UNKNOWN)
+    );
+}
+
+#[test]
+fn a_spend_limit_menu_that_shows_the_sentence_reads_stopped() {
+    // A stop line is weighed before the menu question. Both hold the wait
+    // and both get the keys, so the order changes only the label.
+    let screen = "You've hit your individual spend limit \u{b7} resets 5pm\n\n\
+                  What do you want to do?\n\n> 1. Stop and wait for limit to reset\n";
+    assert_eq!(prompt_screen(screen.as_bytes()), PromptScreen::Stopped);
+    assert_eq!(recognise(screen.as_bytes()), ScreenCheck::Held);
+}
+
+#[test]
+fn a_spend_limit_menu_without_the_sentence_reads_menu() {
+    let screen = "What do you want to do?\n\n> 1. Stop and wait for limit to reset\n\
+                  \x20 2. Raise your spend limit\n";
+    assert_eq!(prompt_screen(screen.as_bytes()), PromptScreen::Menu);
+    assert_eq!(recognise(screen.as_bytes()), ScreenCheck::Held);
+}
+
+#[test]
+fn the_account_change_menu_wins_over_the_spend_limit_line() {
+    let screen = "You have hit your individual spend limit\nYour login changed.\n\n\
+                  > 1. Exit Claude Code\n";
+    assert_eq!(prompt_screen(screen.as_bytes()), PromptScreen::ExitMenu);
+    assert_eq!(
+        recognise(screen.as_bytes()),
+        ScreenCheck::Unrecognised(SCREEN_EXIT_MENU)
+    );
+}
+
+#[test]
+fn each_model_stop_line_is_a_stop_line_the_keys_answer() {
+    for m in LimitModel::ALL {
+        let screen = format!(
+            "> continue\n\nYou've hit your {} limit \u{b7} resets 5pm (UTC)\n\n> \n",
+            m.noun()
+        );
+        assert_eq!(recognise(screen.as_bytes()), ScreenCheck::Held, "{screen}");
+        assert_eq!(
+            prompt_screen(screen.as_bytes()),
+            PromptScreen::Stopped,
+            "{screen}"
+        );
+    }
+}
+
+#[test]
+fn a_model_switch_notice_is_not_a_stop_line() {
+    for m in LimitModel::ALL {
+        let screen = format!(
+            "{} limit reached \u{b7} now using another model\n",
+            m.noun()
+        );
+        assert_ne!(recognise(screen.as_bytes()), ScreenCheck::Held, "{screen}");
+        assert_eq!(
+            prompt_screen(screen.as_bytes()),
+            PromptScreen::Other,
+            "{screen}"
+        );
+    }
+}
+
+// Review of PR #3785: the per-model stop lines are matched as a whole
+// sentence, like the spend-limit line, so a reply that mentions a model's
+// limit is still a turn.
+
+#[test]
+fn the_model_limit_sentence_is_matched_whole() {
+    for s in MODEL_LIMIT_SENTENCES {
+        assert_eq!(*s, s.to_lowercase(), "{s} must be lowercase");
+    }
+    for line in [
+        "you've hit your opus limit \u{b7} resets 5pm (utc)",
+        "you have hit your sonnet limit",
+        "\u{25cf} you\u{2019}ve hit your fable limit \u{b7} resets dec 12, 5pm",
+        "\u{2502} you've hit your opus limit. \u{2502}",
+    ] {
+        assert!(is_model_limit_line(line), "{line}");
+    }
+    for line in [
+        "\u{25cf} i think you've hit your opus limit",
+        "\u{25cf} added a hit your opus limit marker",
+        "you've hit your opus limit marker bug again",
+        "opus limit reached \u{b7} now using sonnet",
+        "> why did i hit your opus limit",
+    ] {
+        assert!(!is_model_limit_line(line), "{line}");
+    }
+}
+
+#[test]
+fn a_reply_that_mentions_a_model_limit_after_a_person_turn_is_a_turn() {
+    let screen = "You've hit your Opus limit \u{b7} resets 5pm\n\n\
+                  > why did the opus limit stop me\n\n\
+                  \u{25cf} Claude Code said you hit your Opus limit before the swap\n\n\
+                  \u{2500}\u{2500}\u{2500}\n>\n\u{2500}\u{2500}\u{2500}\n";
+    assert_eq!(prompt_screen(screen.as_bytes()), PromptScreen::Limit);
+    assert_eq!(
+        recognise(screen.as_bytes()),
+        ScreenCheck::Unrecognised(SCREEN_TURN)
+    );
 }
