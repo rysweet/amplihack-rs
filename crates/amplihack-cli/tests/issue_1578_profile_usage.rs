@@ -1485,11 +1485,16 @@ fn token_less() -> Fixture {
     f
 }
 
-/// The profiles that are not signed in on this platform, with the reason.
-fn not_signed_in_cases() -> Vec<(&'static str, &'static str)> {
-    let mut v = vec![("tl", "no oauth token"), ("xr", "no refresh token")];
+/// Profiles without a usable login, with the reason and displayed state.
+/// Missing OAuth tokens conclusively end the login (#3808). A missing
+/// file or an expired access token alone does not establish that state.
+fn not_signed_in_cases() -> Vec<(&'static str, &'static str, &'static str)> {
+    let mut v = vec![
+        ("tl", "no oauth token", "sign-in ended"),
+        ("xr", "no refresh token", "not_logged_in"),
+    ];
     if cfg!(target_os = "linux") {
-        v.push(("nf", "no credentials file"));
+        v.push(("nf", "no credentials file", "not_logged_in"));
     }
     v
 }
@@ -1546,9 +1551,9 @@ fn a_token_less_profile_starts_no_claude_and_reads_not_signed_in() {
             .unwrap_or_else(|| panic!("no row for {p}: {rows:?}"))
             .clone()
     };
-    for (p, why) in not_signed_in_cases() {
+    for (p, why, state) in not_signed_in_cases() {
         let r = row(p);
-        assert_eq!(r["state"], "not_logged_in", "{r}");
+        assert_eq!(r["state"], state, "{r}");
         assert_eq!(r["source"], "direct", "{r}");
         assert_eq!(r["spend"], "unknown", "{r}");
         // D6: not an error row, so `error` stays `null`.
@@ -1605,7 +1610,7 @@ fn a_token_less_profile_in_the_table_and_bar_view() {
         .find(|l| first_word(l) == "tl")
         .unwrap_or_else(|| panic!("{stdout}"));
     assert!(tl.contains("not signed in (no oauth token)"), "{tl}");
-    assert!(tl.contains("not_logged_in"), "{tl}");
+    assert!(tl.contains("sign-in ended"), "{tl}");
     assert!(!tl.contains("(fallback)") && !tl.contains('%'), "{tl}");
 
     let out = f.ok(&["profile", "usage"]);
@@ -1622,7 +1627,7 @@ fn a_token_less_profile_in_the_table_and_bar_view() {
         "{xr}"
     );
     assert!(xr.contains("spend:unknown"), "{xr}");
-    for (p, _) in not_signed_in_cases() {
+    for (p, _, _) in not_signed_in_cases() {
         assert_never_started(&f, p);
     }
 }
@@ -1670,7 +1675,7 @@ fn raw_adds_no_line_and_no_note_for_a_token_less_profile() {
 #[test]
 fn direct_mode_gives_a_token_less_profile_the_same_row() {
     let f = token_less();
-    let names: Vec<&str> = not_signed_in_cases().iter().map(|(p, _)| *p).collect();
+    let names: Vec<&str> = not_signed_in_cases().iter().map(|(p, _, _)| *p).collect();
     let mut args = vec!["profile", "usage", "--json"];
     args.extend(&names);
     let out = f
@@ -1683,11 +1688,11 @@ fn direct_mode_gives_a_token_less_profile_the_same_row() {
     let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(rows.len(), names.len());
     for r in &rows {
-        let (_, why) = not_signed_in_cases()
+        let (_, why, state) = not_signed_in_cases()
             .into_iter()
-            .find(|(p, _)| r["profile"] == *p)
+            .find(|(p, _, _)| r["profile"] == *p)
             .unwrap();
-        assert_eq!(r["state"], "not_logged_in", "{r}");
+        assert_eq!(r["state"], state, "{r}");
         assert_eq!(r["source"], "direct", "{r}");
         // D6: not an error row, so `error` stays `null`.
         assert!(r["error"].is_null(), "{why}: {r}");
@@ -1727,7 +1732,11 @@ fn a_token_less_profile_needs_no_claude_binary() {
     let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(rows.len(), 2);
     for r in &rows {
-        assert_eq!(r["state"], "not_logged_in", "{r}");
+        let (_, _, state) = not_signed_in_cases()
+            .into_iter()
+            .find(|(p, _, _)| r["profile"] == *p)
+            .unwrap();
+        assert_eq!(r["state"], state, "{r}");
         assert!(r["error"].is_null(), "{r}");
     }
 }
@@ -1740,7 +1749,11 @@ fn summary_json_gives_a_token_less_profile_the_same_row() {
     assert_no_canary(&f, &out);
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     for r in v["profiles"].as_array().unwrap() {
-        assert_eq!(r["state"], "not_logged_in", "{r}");
+        let (_, _, state) = not_signed_in_cases()
+            .into_iter()
+            .find(|(p, _, _)| r["profile"] == *p)
+            .unwrap();
+        assert_eq!(r["state"], state, "{r}");
         assert_eq!(r["source"], "direct", "{r}");
         assert!(r["error"].is_null(), "{r}");
     }
@@ -1755,7 +1768,7 @@ fn summary_json_gives_a_token_less_profile_the_same_row() {
 
 impl Fixture {
     /// `Fixture::new(true)` with every login signed out (issue #3672): each
-    /// login file holds no token, so every row is a final `not_logged_in`
+    /// login file holds no token, so every row is a final `sign-in ended`
     /// read from that file alone and no `claude` or sandbox is started. A
     /// row read through a started process can come back as `transport` when
     /// a busy host cannot start it, and then two runs differ.
