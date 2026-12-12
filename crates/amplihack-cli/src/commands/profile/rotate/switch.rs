@@ -44,11 +44,6 @@ pub use switch_release::release;
 #[path = "switch_refusal.rs"]
 mod refusal;
 pub(super) use refusal::{not_a_candidate, skip_refusal};
-#[path = "switch_sign_in_end.rs"]
-mod sign_in_end;
-pub(super) use sign_in_end::SwitchProbeFn;
-#[cfg(test)]
-pub(super) use sign_in_end::WARNED;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Switched {
@@ -119,8 +114,6 @@ pub(super) fn switch_in(
 ) -> Result<Result<Switched, AfterSwapFailure>, ProfileError> {
     let store = &ctx.store.clone();
     let home = &ctx.home.clone();
-    // Issue #3790: any probe of a login past its end runs before the lock.
-    let answer = sign_in_end::ask(&ctx, name);
     let (mut out, prelude) = locked_prelude(&mut ctx, false, false)?;
     // Issue #1700: a pinned API key that cannot work would hold the login
     // there, and `.default` would launch it directly, so a blocked key
@@ -131,7 +124,7 @@ pub(super) fn switch_in(
     ) {
         platform_blocked(&ctx.rs, store, home, name)?;
     }
-    let (lock, mut first) = match prelude {
+    let (lock, first) = match prelude {
         Prelude::Ready { lock, first, .. } => (lock, *first),
         Prelude::LockBusy => return Err(lock_busy()),
         Prelude::AutoSwitchInconsistent => return Err(refused(msg::AUTO_SWITCH_INCONSISTENT)),
@@ -177,8 +170,6 @@ pub(super) fn switch_in(
             Switched::PointedOnly(name.clone())
         }
         Some(source) => {
-            let warning = sign_in_end::judge(&ctx, &mut first, name, answer)
-                .map_err(ProfileError::RotateRefused)?;
             if let Some(reason) = not_a_candidate(store, &first, name) {
                 return Err(ProfileError::RotateRefused(reason));
             }
@@ -198,11 +189,6 @@ pub(super) fn switch_in(
                 swap::Mover::Hand,
                 ctx.exchange.as_ref(),
             )?;
-            // Issue #3790: the sign-in end warning says the login was
-            // switched to, so it is written only now the swap has succeeded.
-            if let Some(line) = warning {
-                sign_in_end::warn(&ctx, &mut out, &line);
-            }
             out.emit(now(), &msg::switched(&from, name));
             Switched::Moved {
                 from,
