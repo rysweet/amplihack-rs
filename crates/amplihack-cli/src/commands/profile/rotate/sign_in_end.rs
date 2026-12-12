@@ -39,17 +39,12 @@ use super::overflow::{OverflowInput, Verdict};
 use super::settings::{Settings, shown};
 pub(super) use super::sign_in_end_lines::{cycle_entries, skip_line, status_lines};
 pub(super) use super::sign_in_end_record::SignInEndAlert;
-#[path = "sign_in_end_passed.rs"]
-mod passed;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::probe_limits;
 use crate::commands::profile::sign_in_end::{Claude, Place, read_all, utc};
 use amplihack_utils::organisation_affinity::Affinity;
-#[cfg(test)]
-pub(super) use passed::PASSED;
-pub(super) use passed::with_passed;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 
@@ -153,8 +148,7 @@ fn known(
     claude: &Claude,
 ) -> (BTreeMap<String, i64>, Option<String>) {
     let (parallel, _) = probe_limits::parallel_from_host(logins.len());
-    let t = (ctx.now)();
-    let (ends, unsaved) = read_all(&ctx.store, &ctx.home, claude, logins, parallel, false, t);
+    let (ends, unsaved) = read_all(&ctx.store, &ctx.home, claude, logins, parallel, false);
     let ends = logins
         .iter()
         .zip(ends)
@@ -353,7 +347,6 @@ pub(super) fn alerts(
             end,
             days: false,
             margin: false,
-            passed: false,
         };
         let old = l.sign_in_end_alerts.get(name).copied();
         // A ledger with more than MAX_BLOCKS records does not load. An ALERT
@@ -380,7 +373,7 @@ pub(super) fn alerts(
             out.emit(t, &line);
             a.margin = true;
         }
-        if a.days || a.margin || a.passed {
+        if a.days || a.margin {
             l.sign_in_end_alerts.insert(name.clone(), a);
         } else {
             l.sign_in_end_alerts.remove(name);

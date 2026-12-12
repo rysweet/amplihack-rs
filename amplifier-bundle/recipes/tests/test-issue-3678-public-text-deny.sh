@@ -119,7 +119,7 @@ run_case() {
 }
 
 no_term_in_output() { # <id>
-  if printf '%s' "$OUT" | grep -qwi -e "$TERM_WORD"; then
+  if grep -qwi -e "$TERM_WORD" <<<"$OUT"; then
     fail "$1-no-term" "a term reached the output"
   else
     pass "$1-no-term" "no term in the output"
@@ -222,7 +222,7 @@ direct() { # <title> <message> <description>
 expect_direct() { # <id> <rc>
   if [ "$RC" -eq "$2" ]; then pass "$1" "rc $2"
   else fail "$1" "rc=$RC; want $2"; fi
-  if printf '%s' "$REASON" | grep -qwi -e "$TERM_WORD" -e secondprivword; then fail "$1-no-term" "a term reached the reason"
+  if grep -qwi -e "$TERM_WORD" -e secondprivword <<<"$REASON"; then fail "$1-no-term" "a term reached the reason"
   else pass "$1-no-term" "no term in the reason"; fi
 }
 direct "Clean title" "Mentions $TERM_WORD." "Clean description"

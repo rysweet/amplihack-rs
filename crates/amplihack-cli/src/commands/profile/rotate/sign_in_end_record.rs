@@ -20,10 +20,6 @@ pub struct SignInEndAlert {
     pub days: bool,
     /// The ALERT for the margin was written.
     pub margin: bool,
-    /// Issue #3790: the line that the end has passed and the login still
-    /// answers was written. Absent in a ledger written before this field.
-    #[serde(default)]
-    pub passed: bool,
 }
 
 /// The ledger's records, split into those kept and the names of those

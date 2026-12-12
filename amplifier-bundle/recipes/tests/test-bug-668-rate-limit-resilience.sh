@@ -67,7 +67,7 @@ step_06c_block=$(awk '
 if [[ -z "${step_06c_block}" ]]; then
     fail 1 "step-06c-documentation-refinement not found in workflow-design.yaml"
 else
-    if echo "${step_06c_block}" | grep -qE 'continue_on_error:[[:space:]]*true'; then
+    if grep -qE 'continue_on_error:[[:space:]]*true' <<<"${step_06c_block}"; then
         pass 1 "step-06c has continue_on_error: true"
     else
         fail 1 "step-06c does NOT have continue_on_error: true"
@@ -100,7 +100,7 @@ for step_id in "${CRITICAL_STEPS[@]}"; do
         found { print }
     ' "${WORKFLOW_DESIGN}")
 
-    if echo "${step_block}" | grep -qE 'continue_on_error:[[:space:]]*true'; then
+    if grep -qE 'continue_on_error:[[:space:]]*true' <<<"${step_block}"; then
         fail "2:${step_id}" "critical step has continue_on_error: true (DANGEROUS)"
         critical_fail=true
     fi
@@ -130,19 +130,19 @@ if [[ -z "${kfp_section}" ]]; then
     fail 4a "Could not extract Known Failure Points section"
     fail 4b "Skipped (depends on 4a)"
 else
-    if echo "${kfp_section}" | grep -qiE 'rate.?limit'; then
+    if grep -qiE 'rate.?limit' <<<"${kfp_section}"; then
         pass 4a "Known Failure Points mentions rate-limit"
     else
         fail 4a "Known Failure Points does not mention rate-limit"
     fi
 
-    if echo "${kfp_section}" | grep -qE 'continue_on_error'; then
+    if grep -qE 'continue_on_error' <<<"${kfp_section}"; then
         pass 4b "Known Failure Points documents continue_on_error as fix"
     else
         fail 4b "Known Failure Points does not document continue_on_error"
     fi
 
-    if echo "${kfp_section}" | grep -qiE 'step-06c|documentation.refinement|doc.*polish'; then
+    if grep -qiE 'step-06c|documentation.refinement|doc.*polish' <<<"${kfp_section}"; then
         pass 4c "Known Failure Points specifically mentions the non-critical doc step"
     else
         fail 4c "Known Failure Points does not mention the specific non-critical step"

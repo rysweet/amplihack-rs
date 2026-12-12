@@ -152,8 +152,8 @@ for f in "${RECIPE_FILES[@]}"; do
     rc=$?
     set -e
     if [[ ${rc} -eq 0 ]] \
-       && printf '%s\n' "${out}" | grep -q 'STUB_GITID_SOURCED' \
-       && printf '%s\n' "${out}" | grep -qF "${HOME_AMPLIHACK}/.amplihack/amplifier-bundle/tools/git-identity.sh"; then
+       && grep -q 'STUB_GITID_SOURCED' <<<"${out}" \
+       && grep -qF "${HOME_AMPLIHACK}/.amplihack/amplifier-bundle/tools/git-identity.sh" <<<"${out}"; then
         pass "POS-amplihack:${f}" "resolves via \${HOME}/.amplihack fallback and sources helper"
     else
         fail "POS-amplihack:${f}" "did not resolve via \${HOME}/.amplihack fallback (rc=${rc}): ${out}"
@@ -169,8 +169,8 @@ for f in "${RECIPE_FILES[@]}"; do
     rc=$?
     set -e
     if [[ ${rc} -eq 0 ]] \
-       && printf '%s\n' "${out}" | grep -q 'STUB_GITID_SOURCED' \
-       && printf '%s\n' "${out}" | grep -qF "${HOME_COPILOT}/.copilot/amplifier-bundle/tools/git-identity.sh"; then
+       && grep -q 'STUB_GITID_SOURCED' <<<"${out}" \
+       && grep -qF "${HOME_COPILOT}/.copilot/amplifier-bundle/tools/git-identity.sh" <<<"${out}"; then
         pass "POS-copilot:${f}" "resolves via \${HOME}/.copilot fallback and sources helper"
     else
         fail "POS-copilot:${f}" "did not resolve via \${HOME}/.copilot fallback (rc=${rc}): ${out}"
@@ -186,7 +186,7 @@ for f in "${RECIPE_FILES[@]}"; do
     rc=$?
     set -e
     if [[ ${rc} -eq 2 ]] \
-       && printf '%s\n' "${out}" | grep -q 'git identity helper not found'; then
+       && grep -q 'git identity helper not found' <<<"${out}"; then
         pass "NEG-failvisible:${f}" "absent helper still exits 2 with ERROR (fail-visible)"
     else
         fail "NEG-failvisible:${f}" "did not fail visibly with exit 2 (rc=${rc}): ${out}"

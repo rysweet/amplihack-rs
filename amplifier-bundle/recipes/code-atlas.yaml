@@ -550,12 +550,12 @@ steps:
       cd -- "${RECIPE_VAR_codebase_path:?codebase_path is not set}"
       echo "Ensuring labels exist..."
       labels="$(gh label list --limit 1000 --json name -q '.[].name')"
-      if ! printf '%s\n' "$labels" | grep -qx 'code-atlas-bughunt'; then
+      if ! grep -qx 'code-atlas-bughunt' <<<"$labels"; then
         gh label create "code-atlas-bughunt" \
           --description "Bug found by /code-atlas graph-based bug hunt" \
           --color "D93F0B"
       fi
-      if ! printf '%s\n' "$labels" | grep -qx 'code-atlas-needs-review'; then
+      if ! grep -qx 'code-atlas-needs-review' <<<"$labels"; then
         gh label create "code-atlas-needs-review" \
           --description "Finding from /code-atlas that did not pass multi-agent validation" \
           --color "FBCA04"

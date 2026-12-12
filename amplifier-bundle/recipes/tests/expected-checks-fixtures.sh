@@ -75,7 +75,7 @@ respond() { # respond <status> <body> [next page]
   exit 1
 }
 # Forced failure for an endpoint (a 500, a broken page).
-if [ -n "${GH_FAIL_RE:-}" ] && printf '%s' "$P" | grep -qE "${GH_FAIL_RE}"; then
+if [ -n "${GH_FAIL_RE:-}" ] && grep -qE "${GH_FAIL_RE}" <<<"$P"; then
   respond 500 '{"message":"Server Error"}'
 fi
 nf() { respond 404 '{"message":"Not Found","status":"404"}'; }

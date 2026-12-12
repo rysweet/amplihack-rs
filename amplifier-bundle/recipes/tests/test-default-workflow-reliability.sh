@@ -1303,11 +1303,11 @@ assert_pr_title_ignores_lockfiles() {
     local mixed_title
     mixed_title="$(head -n1 "${mixed_titles}")"
     [ -n "${mixed_title}" ] || fail "workflow_publish_pr.sh did not record a PR title for the mixed diff"
-    if printf '%s' "${mixed_title}" | grep -qi 'Cargo\.lock'; then
+    if grep -qi 'Cargo\.lock' <<<"${mixed_title}"; then
         echo "PR title was: ${mixed_title}" >&2
         fail "issue #929: PR title must not label a feature diff as a Cargo.lock change"
     fi
-    printf '%s' "${mixed_title}" | grep -qF 'workflow recipes' \
+    grep -qF 'workflow recipes' <<<"${mixed_title}" \
         || { echo "PR title was: ${mixed_title}" >&2; fail "issue #929: mixed diff PR title must reflect the substantive (recipe) scope"; }
 
     # Case 2 (fallback): a genuinely lockfile-only diff may still use the
@@ -1327,7 +1327,7 @@ assert_pr_title_ignores_lockfiles() {
     fi
     local lock_title
     lock_title="$(head -n1 "${lock_titles}")"
-    printf '%s' "${lock_title}" | grep -qi 'Cargo\.lock' \
+    grep -qi 'Cargo\.lock' <<<"${lock_title}" \
         || { echo "PR title was: ${lock_title}" >&2; fail "issue #929: a genuinely lockfile-only diff should keep the Cargo.lock scope"; }
 }
 
@@ -1758,7 +1758,7 @@ ROWS
         out40="$(seq -f 'f%02g' 1 40 | format_changed_files_body)"
         eq "format_changed_files_body 40: header" "40 files changed" "${out40%%$'\n'*}"
         eq "format_changed_files_body 40: entries" "40" "$(printf '%s\n' "${out40}" | grep -c '^- f')"
-        if printf '%s\n' "${out40}" | grep -qF 'more'; then fail "issue #1968 helper: 40 files must not get a '... and N more' line"; fi
+        if grep -qF 'more' <<<"${out40}"; then fail "issue #1968 helper: 40 files must not get a '... and N more' line"; fi
         out41="$(seq -f 'f%02g' 1 41 | format_changed_files_body)"
         eq "format_changed_files_body 41: last line" "- ... and 1 more" "${out41##*$'\n'}"
         rc=0
@@ -1836,17 +1836,17 @@ assert_pr_title_from_issue_on_moved_base() {
     body="${WORK}/publish-1968-${tag}.body"
     err="${WORK}/publish-1968-${tag}.err"
     [ -n "${title}" ] || publish_1968_fail "${tag}" "issue #1968 case 1: no PR title was recorded"
-    if printf '%s' "${title}" | grep -qF '.github'; then publish_1968_fail "${tag}" "issue #1968 case 1(a): title names .github, a file from main: ${title}"; fi
+    if grep -qF '.github' <<<"${title}"; then publish_1968_fail "${tag}" "issue #1968 case 1(a): title names .github, a file from main: ${title}"; fi
     if grep -qF '.github' "${body}"; then publish_1968_fail "${tag}" "issue #1968 case 1(a): body lists .github, a file from main"; fi
     section="$(publish_1968_changed_files_section "${body}")"
     [ "${section%%$'\n'*}" = "${expected} files changed" ] \
         || publish_1968_fail "${tag}" "issue #1968 case 1(b): Changed files must open with '${expected} files changed'"
     [ "${expected}" -eq 3 ] || fail "issue #1968 case 1(b): expected count ${expected} is not 3"
-    [ "$(printf '%s\n' "${section}" | grep -c '^- ')" -eq 3 ] \
+    [ "$(grep -c '^- ' <<<"${section}")" -eq 3 ] \
         || publish_1968_fail "${tag}" "issue #1968 case 1(b): Changed files must list exactly the 3 branch files"
     [ "${title}" = "fix: ${PUBLISH_1968_ISSUE_TITLE} (#1968)" ] \
         || publish_1968_fail "${tag}" "issue #1968 case 1(c): title must come from the issue title with a fix: prefix, got: ${title}"
-    if printf '%s' "${title}" | grep -qE 'Update .* with [0-9]+ changed files'; then
+    if grep -qE 'Update .* with [0-9]+ changed files' <<<"${title}"; then
         publish_1968_fail "${tag}" "issue #1968 case 1(c): the file-count template must not be used when the issue title is known"
     fi
     grep -qxF "Workflow-generated PR for #1968: fix: ${PUBLISH_1968_ISSUE_TITLE}." "${body}" \
@@ -1869,12 +1869,12 @@ assert_pr_title_from_issue_on_moved_base() {
     section="$(publish_1968_changed_files_section "${body}")"
     [ "${section%%$'\n'*}" = "45 files changed" ] \
         || publish_1968_fail "${tag}" "issue #1968 case 2: Changed files must open with '45 files changed'"
-    [ "$(printf '%s\n' "${section}" | grep -c '^- [^.]')" -eq 40 ] \
+    [ "$(grep -c '^- [^.]' <<<"${section}")" -eq 40 ] \
         || publish_1968_fail "${tag}" "issue #1968 case 2: Changed files must list 40 entries"
     [ "${section##*$'\n'}" = "- ... and 5 more" ] \
         || publish_1968_fail "${tag}" "issue #1968 case 2: Changed files must end with '- ... and 5 more'"
     if grep -qE '(^|[^0-9])40 files changed|with 40 changed files' "${body}" \
-        || printf '%s' "${title}" | grep -qE '(^|[^0-9])40 (changed )?files'; then
+        || grep -qE '(^|[^0-9])40 (changed )?files' <<<"${title}"; then
         publish_1968_fail "${tag}" "issue #1968 case 2: 40 must never be reported as the count"
     fi
     if grep -qF '.github' "${body}"; then publish_1968_fail "${tag}" "issue #1968 case 2: body lists .github, a file from main"; fi
@@ -1949,11 +1949,11 @@ assert_pr_title_from_issue_on_moved_base() {
     for subject in "title" "body"; do
         local text
         if [ "${subject}" = "title" ]; then text="${title}"; else text="$(cat "${body}")"; fi
-        if printf '%s' "${text}" | grep -qF '(#999)'; then publish_1968_fail "${tag}" "issue #1968 case 6: ${subject} still claims #999 with '(#999)'"; fi
-        if printf '%s' "${text}" | grep -qiE '(^|[^A-Za-z0-9_])(close[sd]?|fix(e[sd])?|resolve[sd]?):?[[:space:]]*#(7|999)([^0-9]|$)'; then
+        if grep -qF '(#999)' <<<"${text}"; then publish_1968_fail "${tag}" "issue #1968 case 6: ${subject} still claims #999 with '(#999)'"; fi
+        if grep -qiE '(^|[^A-Za-z0-9_])(close[sd]?|fix(e[sd])?|resolve[sd]?):?[[:space:]]*#(7|999)([^0-9]|$)' <<<"${text}"; then
             publish_1968_fail "${tag}" "issue #1968 case 6: ${subject} has a closing keyword directly before #7 or #999"
         fi
-        if printf '%s' "${text}" | LC_ALL=C grep -q "$(printf '\033')"; then
+        if LC_ALL=C grep -q "$(printf '\033')" <<<"${text}"; then
             publish_1968_fail "${tag}" "issue #1968 case 6: ${subject} contains an ESC byte"
         fi
     done
@@ -2659,15 +2659,15 @@ assert_sanitize_cli_output_redacts_secrets() {
     # 1. Generic Authorization: Bearer <token> is redacted: the raw token must NOT
     #    survive, while the literal "Bearer" scheme keyword may remain.
     out="$(sanitize_cli_output "Authorization: Bearer ${bearer_token}")"
-    if printf '%s' "${out}" | grep -qF "${bearer_token}"; then
+    if grep -qF "${bearer_token}" <<<"${out}"; then
         fail "issue #1103: Bearer token value was not redacted (raw token survived output)"
     fi
-    printf '%s' "${out}" | grep -qi 'bearer' \
+    grep -qi 'bearer' <<<"${out}" \
         || fail "issue #1103: Bearer redaction must preserve the literal Bearer keyword"
 
     # 2. A 52-char AzDO-PAT-shaped value is redacted (raw value must NOT survive).
     out="$(sanitize_cli_output "az repos error token=${azdo_pat} (auth failed)")"
-    if printf '%s' "${out}" | grep -qF "${azdo_pat}"; then
+    if grep -qF "${azdo_pat}" <<<"${out}"; then
         fail "issue #1103: 52-char AzDO PAT value was not redacted (raw value survived output)"
     fi
 
@@ -2682,10 +2682,10 @@ assert_sanitize_cli_output_redacts_secrets() {
 
     # 4. Regression: pre-existing gh[pousr]_ and github_pat_ clauses still redact.
     out="$(sanitize_cli_output "creds ${gh_token} and ${gh_pat} end")"
-    if printf '%s' "${out}" | grep -qF "${gh_token}"; then
+    if grep -qF "${gh_token}" <<<"${out}"; then
         fail "issue #1103: regression - existing ghp_ token clause no longer redacts"
     fi
-    if printf '%s' "${out}" | grep -qF "${gh_pat}"; then
+    if grep -qF "${gh_pat}" <<<"${out}"; then
         fail "issue #1103: regression - existing github_pat_ token clause no longer redacts"
     fi
 
@@ -2722,9 +2722,9 @@ assert_sanitize_cli_output_redacts_secrets() {
         clause_count="$(printf '%s' "${line}" | grep -oE 's#[^#]*#[^#]*#g' | wc -l | tr -d ' ')"
         [ "${clause_count}" -ge 5 ] \
             || fail "issue #1103: a <redacted-token> sed chain has ${clause_count} clauses (<5), divergence detected at ${loc}"
-        printf '%s' "${line}" | grep -q 'Bearer' \
+        grep -q 'Bearer' <<<"${line}" \
             || fail "issue #1103: a <redacted-token> sed chain is missing the Bearer clause (divergence) at ${loc}"
-        printf '%s' "${line}" | grep -q '{52}' \
+        grep -q '{52}' <<<"${line}" \
             || fail "issue #1103: a <redacted-token> sed chain is missing the 52-char AzDO-PAT clause (divergence) at ${loc}"
         if [ -z "${ref_count}" ]; then
             ref_count="${clause_count}"

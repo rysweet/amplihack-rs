@@ -81,7 +81,7 @@ Strategy: cargo test. Executed: 19/19 tests pass."
 set +e
 out="$(run_gate "${POS_GATE}" 2>&1)"; rc=$?
 set -e
-if [[ ${rc} -eq 0 ]] && printf '%s\n' "${out}" | grep -qi 'PASSED'; then
+if [[ ${rc} -eq 0 ]] && grep -qi 'PASSED' <<<"${out}"; then
     pass "POS" "populated benign gate passes (rc=0)"
 else
     fail "POS" "populated benign gate did not pass (rc=${rc}): ${out}"
@@ -93,7 +93,7 @@ fi
 set +e
 out="$(run_gate "" 2>&1)"; rc=$?
 set -e
-if [[ ${rc} -eq 0 ]] && printf '%s\n' "${out}" | grep -qi 'WARNING'; then
+if [[ ${rc} -eq 0 ]] && grep -qi 'WARNING' <<<"${out}"; then
     pass "DEGRADE-na" "empty gate degrades visibly (WARNING) and exits 0 — no cascade/discard"
 else
     fail "DEGRADE-na" "empty gate did not degrade visibly with exit 0 (rc=${rc}): ${out}"
@@ -120,7 +120,7 @@ Executed: cargo test. Summary: 0 tests failed, 19 passed."
 set +e
 out="$(run_gate "${BENIGN_GATE}" 2>&1)"; rc=$?
 set -e
-if [[ ${rc} -eq 0 ]] && printf '%s\n' "${out}" | grep -qi 'PASSED'; then
+if [[ ${rc} -eq 0 ]] && grep -qi 'PASSED' <<<"${out}"; then
     pass "POS-benign-failword" "benign 'N tests failed, M passed' summary is not misread as fatal (rc=0)"
 else
     fail "POS-benign-failword" "benign summary containing the word 'failed' was wrongly treated as non-pass (rc=${rc}): ${out}"

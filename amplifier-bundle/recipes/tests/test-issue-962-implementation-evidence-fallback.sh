@@ -130,7 +130,7 @@ run_body() {
 set +e
 out="$(run_body "${HOME_AMPLIHACK}" 2>&1)"; rc=$?
 set -e
-if [[ ${rc} -eq 0 ]] && printf '%s\n' "${out}" | grep -q 'STUB_IMPL_EVIDENCE_RAN'; then
+if [[ ${rc} -eq 0 ]] && grep -q 'STUB_IMPL_EVIDENCE_RAN' <<<"${out}"; then
     pass "POS-amplihack" "resolves via \${HOME}/.amplihack tier and runs the helper (rc=0)"
 else
     fail "POS-amplihack" "did not resolve/run via \${HOME}/.amplihack (rc=${rc}): ${out}"
@@ -140,7 +140,7 @@ fi
 set +e
 out="$(run_body "${HOME_COPILOT}" 2>&1)"; rc=$?
 set -e
-if [[ ${rc} -eq 0 ]] && printf '%s\n' "${out}" | grep -q 'STUB_IMPL_EVIDENCE_RAN'; then
+if [[ ${rc} -eq 0 ]] && grep -q 'STUB_IMPL_EVIDENCE_RAN' <<<"${out}"; then
     pass "POS-copilot" "resolves via \${HOME}/.copilot tier and runs the helper (rc=0)"
 else
     fail "POS-copilot" "did not resolve/run via \${HOME}/.copilot (rc=${rc}): ${out}"
@@ -153,7 +153,7 @@ fi
 set +e
 out="$(run_body "${HOME_EMPTY}" 2>&1)"; rc=$?
 set -e
-if [[ ${rc} -eq 0 ]] && printf '%s\n' "${out}" | grep -qi 'WARNING'; then
+if [[ ${rc} -eq 0 ]] && grep -qi 'WARNING' <<<"${out}"; then
     pass "DEGRADE-nodiscard" "unresolvable helper degrades visibly (WARNING) and exits 0 — work preserved"
 else
     fail "DEGRADE-nodiscard" "unresolvable helper did not degrade visibly with exit 0 (rc=${rc}): ${out}"
@@ -164,7 +164,7 @@ for tier in \
     "\$(pwd)/amplifier-bundle/tools/${HELPER_FILE}" \
     "\${HOME:-/root}/.copilot/amplifier-bundle/tools/${HELPER_FILE}" \
     "\${HOME:-/root}/.amplihack/amplifier-bundle/tools/${HELPER_FILE}"; do
-    if printf '%s\n' "${BODY}" | grep -qF "${tier}"; then
+    if grep -qF "${tier}" <<<"${BODY}"; then
         pass "STATIC-tier" "carries tier ${tier}"
     else
         fail "STATIC-tier" "missing canonical tier ${tier}"
@@ -172,7 +172,7 @@ for tier in \
 done
 
 # --- STATIC: no bare terminal exit 2 (degrade, not abort) ------------------
-if printf '%s\n' "${BODY}" | grep -qE 'exit[[:space:]]+2'; then
+if grep -qE 'exit[[:space:]]+2' <<<"${BODY}"; then
     fail "STATIC-nodiscard" "step still contains a bare terminal 'exit 2' for the evidence gate (must degrade)"
 else
     pass "STATIC-nodiscard" "no bare terminal 'exit 2' — evidence gate degrades instead of aborting"

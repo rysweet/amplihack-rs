@@ -151,11 +151,11 @@ run_env_step() {
 # --- CREATE-OK: default assignment = resolved UPN, type Issue ----------------
 run_env_step "create-ok" "Fix the widget alignment bug"
 if [[ ${LAST_RC} -eq 0 ]] \
-   && printf '%s' "${LAST_OUT}" | grep -q '_workitems/edit/9001' \
-   && printf '%s' "${LAST_ARGS}" | grep -q -- '--assigned-to caller@example.com' \
-   && ! printf '%s' "${LAST_ARGS}" | grep -q -- '--assigned-to @me' \
-   && printf '%s' "${LAST_ARGS}" | grep -q -- '--type Issue' \
-   && ! printf '%s' "${LAST_ARGS}" | grep -q -- '--type Task'; then
+   && grep -q '_workitems/edit/9001' <<<"${LAST_OUT}" \
+   && grep -q -- '--assigned-to caller@example.com' <<<"${LAST_ARGS}" \
+   && ! grep -q -- '--assigned-to @me' <<<"${LAST_ARGS}" \
+   && grep -q -- '--type Issue' <<<"${LAST_ARGS}" \
+   && ! grep -q -- '--type Task' <<<"${LAST_ARGS}"; then
     pass "DYN-create-ok" "default create is type=Issue, assigned-to=resolved UPN (not @me), prints URL, exit 0"
 else
     fail "DYN-create-ok" "rc=${LAST_RC} out='${LAST_OUT}' args='${LAST_ARGS}'"
@@ -165,8 +165,8 @@ fi
 run_env_step "create-ok" "Fix the widget alignment bug" \
     AZDO_ASSIGNED_TO="dev@example.com" AZDO_WORK_ITEM_TYPE="Product Backlog Item"
 if [[ ${LAST_RC} -eq 0 ]] \
-   && printf '%s' "${LAST_ARGS}" | grep -q -- '--assigned-to dev@example.com' \
-   && printf '%s' "${LAST_ARGS}" | grep -q -- '--type Product Backlog Item'; then
+   && grep -q -- '--assigned-to dev@example.com' <<<"${LAST_ARGS}" \
+   && grep -q -- '--type Product Backlog Item' <<<"${LAST_ARGS}"; then
     pass "DYN-override" "honors AZDO_ASSIGNED_TO and AZDO_WORK_ITEM_TYPE overrides"
 else
     fail "DYN-override" "rc=${LAST_RC} args='${LAST_ARGS}'"
@@ -175,8 +175,8 @@ fi
 # --- REUSE: task references AB#N, existing item resolved, no create ---------
 run_env_step "reuse" "Fix the thing AB#4242"
 if [[ ${LAST_RC} -eq 0 ]] \
-   && printf '%s' "${LAST_OUT}" | grep -q '_workitems/edit/4242' \
-   && ! printf '%s' "${LAST_ARGS}" | grep -q -- 'work-item create'; then
+   && grep -q '_workitems/edit/4242' <<<"${LAST_OUT}" \
+   && ! grep -q -- 'work-item create' <<<"${LAST_ARGS}"; then
     pass "DYN-reuse" "reuses AB#4242 via work-item show, never calls create"
 else
     fail "DYN-reuse" "rc=${LAST_RC} out='${LAST_OUT}' args='${LAST_ARGS}'"
@@ -187,8 +187,8 @@ fi
 # where the run can continue). It is never silent (#983).
 run_env_step "create-fail" "Fix the widget alignment bug"
 if [[ ${LAST_RC} -eq 0 ]] \
-   && printf '%s' "${LAST_ERR}" | grep -qF 'TF401232: Work item type does not exist.' \
-   && printf '%s' "${LAST_OUT}" | grep -q 'tracking_system=local'; then
+   && grep -qF 'TF401232: Work item type does not exist.' <<<"${LAST_ERR}" \
+   && grep -q 'tracking_system=local' <<<"${LAST_OUT}"; then
     pass "DYN-fail-loud" "a genuine create failure is reported with the provider's error and the run carries on with local tracking"
 else
     fail "DYN-fail-loud" "rc=${LAST_RC} out='${LAST_OUT}' err='${LAST_ERR}'"
@@ -201,9 +201,9 @@ fi
 # path degrades gracefully to local tracking instead of aborting the workflow.
 run_env_step "no-identity" "Fix the widget alignment bug"
 if [[ ${LAST_RC} -eq 0 ]] \
-   && printf '%s' "${LAST_ERR}" | grep -qi 'could not resolve' \
-   && ! printf '%s' "${LAST_ARGS}" | grep -q -- 'work-item create' \
-   && printf '%s' "${LAST_OUT}" | grep -q 'tracking_system=local'; then
+   && grep -qi 'could not resolve' <<<"${LAST_ERR}" \
+   && ! grep -q -- 'work-item create' <<<"${LAST_ARGS}" \
+   && grep -q 'tracking_system=local' <<<"${LAST_OUT}"; then
     pass "DYN-no-identity" "unresolved identity reports the reason and degrades to local tracking, never creating an unassigned item"
 else
     fail "DYN-no-identity" "rc=${LAST_RC} out='${LAST_OUT}' args='${LAST_ARGS}' err='${LAST_ERR}'"
@@ -212,7 +212,7 @@ fi
 # --- OVERRIDE-NO-IDENTITY: identity unresolved but AZDO_ASSIGNED_TO set → create OK ---
 run_env_step "no-identity" "Fix the widget alignment bug" AZDO_ASSIGNED_TO="dev@example.com"
 if [[ ${LAST_RC} -eq 0 ]] \
-   && printf '%s' "${LAST_ARGS}" | grep -q -- '--assigned-to dev@example.com'; then
+   && grep -q -- '--assigned-to dev@example.com' <<<"${LAST_ARGS}"; then
     pass "DYN-override-no-identity" "explicit AZDO_ASSIGNED_TO bypasses identity resolution"
 else
     fail "DYN-override-no-identity" "rc=${LAST_RC} args='${LAST_ARGS}' err='${LAST_ERR}'"
@@ -240,7 +240,7 @@ else
     ABSENT_RC=$?
     ABSENT_ERR="$(cat "${ABSENT_ERRLOG}" 2>/dev/null || true)"
     if [[ ${ABSENT_RC} -eq 0 ]] \
-       && printf '%s%s' "${ABSENT_OUT}" "${ABSENT_ERR}" | grep -q 'local tracking'; then
+       && grep -q 'local tracking' <<<"${ABSENT_OUT}${ABSENT_ERR}"; then
         pass "DYN-env-absence" "no az → WARN + local tracking, exit 0 (preserved)"
     else
         fail "DYN-env-absence" "rc=${ABSENT_RC} out='${ABSENT_OUT}' err='${ABSENT_ERR}'"

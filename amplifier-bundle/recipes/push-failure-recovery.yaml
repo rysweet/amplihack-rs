@@ -338,7 +338,7 @@ steps:
       case "$BRANCH" in -*) fail unsafe-ref "$STEP: branch name starts with '-'" ;; esac
       git check-ref-format --branch "$BRANCH" >/dev/null 2>&1 || fail unsafe-ref "$STEP: '$BRANCH' is not a valid branch name"
       HEAD_SHA="$(git rev-parse --verify HEAD 2>/dev/null)" || HEAD_SHA=""
-      printf '%s' "$HEAD_SHA" | grep -qE '^[0-9a-f]{40}$' || fail unsafe-ref "$STEP: HEAD is not a full commit id"
+      grep -qE '^[0-9a-f]{40}$' <<<"$HEAD_SHA" || fail unsafe-ref "$STEP: HEAD is not a full commit id"
       # Rule 8b: the local branch, as the push steps refuse it (step-15: protected; step-18c: detached).
       LOCAL="$(git symbolic-ref -q --short HEAD)" || LOCAL=""
       [ -n "$LOCAL" ] || fail unsafe-ref "$STEP: HEAD is detached"

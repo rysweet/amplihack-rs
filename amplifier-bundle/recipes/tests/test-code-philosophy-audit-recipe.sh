@@ -270,7 +270,7 @@ echo "PASS[11]: Recipe matches its digest in _recipe_manifest.json"
 RAW=$(cat "${RECIPE}")
 
 for pattern in "L1-" "L2-" "L3-" "C-" "R-"; do
-  if ! echo "${RAW}" | grep -q "${pattern}"; then
+  if ! grep -q "${pattern}" <<<"${RAW}"; then
     fail "[13] Recipe missing finding ID pattern: ${pattern}"
   fi
 done
@@ -288,7 +288,7 @@ for s in r.get('steps', []):
         print(s.get('prompt', ''))
 ")
 
-if ! echo "${L2_PROMPT}" | grep -q "layer_1_findings"; then
+if ! grep -q "layer_1_findings" <<<"${L2_PROMPT}"; then
   fail "[14] Layer 2 prompt does not reference layer_1_findings for dedup"
 fi
 echo "PASS[14]: Layer 2 receives Layer 1 findings for deduplication"
@@ -304,10 +304,10 @@ for s in r.get('steps', []):
         print(s.get('prompt', ''))
 ")
 
-if ! echo "${L3_PROMPT}" | grep -q "layer_1_findings"; then
+if ! grep -q "layer_1_findings" <<<"${L3_PROMPT}"; then
   fail "[15a] Layer 3 prompt does not reference layer_1_findings"
 fi
-if ! echo "${L3_PROMPT}" | grep -q "layer_2_findings"; then
+if ! grep -q "layer_2_findings" <<<"${L3_PROMPT}"; then
   fail "[15b] Layer 3 prompt does not reference layer_2_findings"
 fi
 echo "PASS[15]: Layer 3 receives both Layer 1 and Layer 2 findings"

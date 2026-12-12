@@ -25,6 +25,7 @@
 #   9. Security: S1 spoof, S2 paths and run ids, name injection, jq version.
 #  10. Callers: the platform facts comment and the SKILL.md copies (#3129
 #      removed merge-evidence step-03 and the light drive's merge loop).
+#  11. The line helpers on output larger than a pipe buffer (#3793).
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -100,8 +101,8 @@ run_helper() {
   MISSING="$(printf '%s' "$LAST" | jq -c '.missing // empty' 2>/dev/null)"
 }
 ran() { [ -n "$STATUS" ]; }   # the helper printed a verdict line
-has_line() { printf '%s\n' "$OUT" | grep -qxF -- "$1"; }
-has_prefix() { printf '%s\n' "$OUT" | grep -qF -- "$1"; }
+has_line() { grep -qxF -- "$1" <<<"$OUT"; }
+has_prefix() { grep -qF -- "$1" <<<"$OUT"; }
 blockers() { printf '%s\n' "$OUT" | grep -c '^blocker: ' || true; }
 verdict_is() { # verdict_is <status> <rc>
   [ "$STATUS" = "$1" ] && [ "$RC" = "$2" ]
@@ -1530,6 +1531,35 @@ check "EC-D18-advisory" "autodrive_platform_facts.sh says CHECKS is advisory and
 # The two SKILL.md copies.
 check "EC-skill-copies-identical" "both auto-drive-to-merge SKILL.md copies are identical" \
   cmp -s "${REPO_ROOT}/amplifier-bundle/skills/auto-drive-to-merge/SKILL.md" "${REPO_ROOT}/docs/claude/skills/auto-drive-to-merge/SKILL.md"
+
+# ---------------------------------------------------------------------------
+# 11. The line helpers on output larger than a pipe buffer (#3793).
+# ---------------------------------------------------------------------------
+# Under pipefail, a writer piped into grep -q fails with SIGPIPE when grep
+# exits at its first match before the writer is done, so a present line reads
+# as missing. A first line followed by more than 64 KiB of filler makes that
+# certain for a pipe. The helpers must read the text without a pipe.
+(
+  filler="$(head -c 70000 /dev/zero | tr '\0' 'x')"
+  OUT="$(printf 'blocker: first line\n%s\nlast line' "$filler")"
+  bad=0
+  for _ in $(seq 1 20); do
+    has_line "blocker: first line" || bad=$((bad + 1))
+    has_prefix "blocker: first" || bad=$((bad + 1))
+  done
+  [ "$bad" -eq 0 ]
+)
+rc_3793=$?
+check "EC-3793-present-large" "has_line and has_prefix find the first line of a text over 64 KiB, 20 times" \
+  test "$rc_3793" -eq 0
+(
+  filler="$(head -c 70000 /dev/zero | tr '\0' 'x')"
+  OUT="$(printf 'blocker: first line\n%s\nlast line' "$filler")"
+  ! has_line "blocker: absent line" && ! has_prefix "blocker: absent"
+)
+rc_3793=$?
+check "EC-3793-absent-large" "has_line and has_prefix report a line that is absent" \
+  test "$rc_3793" -eq 0
 
 echo
 echo "=== #2186 expected checks: ${PASS_COUNT} passed, ${FAIL_COUNT} failed ==="
