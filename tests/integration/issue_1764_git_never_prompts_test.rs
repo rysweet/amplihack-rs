@@ -1348,14 +1348,17 @@ const STOP_REPORTER_MARKER_ENV: &str = "ISSUE_2099_STOP_REPORTER_MARKER";
 
 /// Not a check of its own: the direct child of
 /// `issue_2099_owned_reaps_child_and_stopped_grandchild_by_marker`, which
-/// starts this test binary again to run only this function. It returns at
-/// once unless `ISSUE_2099_STOP_REPORTER_MARKER` is set. When it is set, it
+/// starts this test binary again with `--ignored` to run only this function.
+/// It is ignored so that a normal run does not report a pass that checked
+/// nothing, and it returns at once unless `ISSUE_2099_STOP_REPORTER_MARKER`
+/// is set. When it is set, it
 /// starts a grandchild that stops itself with SIGSTOP and carries the marker,
 /// waits for that stop through `waitid`, prints `ready <grandchild pid>`, and
 /// then waits for the grandchild to end, which happens only when `Owned`
 /// kills both processes. No wait is timed.
 #[cfg(target_os = "linux")]
 #[test]
+#[ignore = "run only as the direct child of the owned reap test"]
 fn issue_2099_stop_reporter() {
     let Some(marker) = std::env::var_os(STOP_REPORTER_MARKER_ENV) else {
         return;
@@ -1409,6 +1412,7 @@ fn issue_2099_owned_reaps_child_and_stopped_grandchild_by_marker() {
     let mut child = Command::new(std::env::current_exe().expect("the test binary's path"))
         .args([
             "--exact",
+            "--ignored",
             reporter.as_str(),
             "--nocapture",
             "--test-threads=1",
