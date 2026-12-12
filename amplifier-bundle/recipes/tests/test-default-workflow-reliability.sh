@@ -1953,7 +1953,7 @@ assert_pr_title_from_issue_on_moved_base() {
         if grep -qiE '(^|[^A-Za-z0-9_])(close[sd]?|fix(e[sd])?|resolve[sd]?):?[[:space:]]*#(7|999)([^0-9]|$)' <<<"${text}"; then
             publish_1968_fail "${tag}" "issue #1968 case 6: ${subject} has a closing keyword directly before #7 or #999"
         fi
-        if printf '%s' "${text}" | LC_ALL=C grep -q "$(printf '\033')"; then
+        if LC_ALL=C grep -q "$(printf '\033')" <<<"${text}"; then
             publish_1968_fail "${tag}" "issue #1968 case 6: ${subject} contains an ESC byte"
         fi
     done
