@@ -346,9 +346,14 @@ impl Rig {
 
     /// A hook command on the rig's environment: cleared, `PATH` the
     /// stand-in directory alone, `TMUX` a socket path nothing listens on,
-    /// `TMUX_PANE` the stand-in's pane.
+    /// `TMUX_PANE` the stand-in's pane. A `/bin/sh` launcher is named
+    /// `claude`, so the hook sees an interactive Claude Code session above
+    /// it (#3791).
     fn base(&self, program: &str, toggle: Option<&str>) -> Command {
         let mut c = self.sandbox.command(program);
+        if program == "/bin/sh" {
+            c.arg0("claude");
+        }
         c.env("PATH", &self.standin.bin)
             .env("HOME", &self.home)
             .env("AMPLIHACK_CLAUDE_PROFILE_ROOT", &self.root)
@@ -364,8 +369,9 @@ impl Rig {
     /// The hook, run directly, with `stdin` as its input. For gates that
     /// end before any pane is looked at.
     pub fn run_plain(&self, toggle: Option<&str>, stdin: &[u8]) -> Output {
-        let mut cmd = self.base(env!("CARGO_BIN_EXE_amplihack-hooks"), toggle);
-        cmd.arg("limit-resume")
+        let mut cmd = self.base("/bin/sh", toggle);
+        cmd.args(["-c", "\"$0\" limit-resume; exit $?"])
+            .arg(env!("CARGO_BIN_EXE_amplihack-hooks"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

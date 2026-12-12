@@ -6,7 +6,11 @@
 //! Order of checks (see [`decide::gate`]): auto-switch on, a limit stop
 //! with a usable session id, no `stop_hook_active`, an event not resumed
 //! before, a rotator that runs (see
-//! [`rotator_status::rotator_down`]). Then the hook takes a snapshot of the
+//! [`rotator_status::rotator_down`]). Directly after the
+//! `stop_hook_active` check, a session that is not interactive
+//! ([`Deps::session_interactive`], issue #3791) ends at once with
+//! `watch-lost` and [`move_resume::NOT_INTERACTIVE`], before any guard
+//! read. Then the hook takes a snapshot of the
 //! swap record (`rotate/swap.json`), arms its watches ([`Deps::arm`]),
 //! reads the record once, and blocks in [`Deps::wait_event`] until the
 //! rotator writes a new record, the user prompts in the session (see
@@ -49,7 +53,9 @@
 //!
 //! The hook reads only the toggle, the profile-root pointer, the rotate
 //! ledger, swap record and pid file, the rotator's `/proc/<pid>/cmdline`,
-//! `/proc/<pid>/{stat,fd/0}` of its own ancestry, `$TMUX`, `$TMUX_PANE`,
+//! `/proc/<pid>/{stat,fd/0}` of its own ancestry, `/proc/<pid>/{comm,cmdline}`
+//! of its ancestry up to the session's Claude process (matched and
+//! dropped), its own `$CLAUDE_CODE_ENTRYPOINT`, `$TMUX`, `$TMUX_PANE`,
 //! the tmux pane ids and ttys of its server when the environment names no
 //! pane, and the visible text of its own pane (all matched and dropped;
 //! never logged), and its own resume state; it never opens a login file. Of
@@ -64,6 +70,7 @@ pub mod keys;
 pub mod log;
 pub mod move_resume;
 pub mod move_screen;
+pub mod print_mode;
 
 use amplihack_types::HookInput;
 use amplihack_utils::file_event::{PROMPT_MASK, SWAP_MASK, Waiter, Watch, Woke};
@@ -117,10 +124,13 @@ const NO_PANE: &str = "no-tmux-pane";
 pub const LIMIT_SCREEN_GONE: &str = "limit-screen-gone";
 
 /// The `detail` logged with `moved-on` at the re-check before a resume when
-/// the proved pane was read and shows neither [`keys::STOPPED_MARKER`] nor
-/// [`keys::MENU_MARKER`] below the last conversation turn on screen
-/// (#3771). A stop line still in view above a person's turn is not the
-/// line holding the pane, so it ends the wait with this detail too.
+/// the proved pane was read and shows no stop line
+/// ([`keys::STOPPED_MARKER`], the spend-limit line,
+/// [`keys::is_spend_limit_line`], #3784, or a per-model stop line,
+/// [`keys::is_model_limit_line`]) and no [`keys::MENU_MARKER`]
+/// below the last conversation turn on screen (#3771). A stop line still in
+/// view above a person's turn is not the line holding the pane, so it ends
+/// the wait with this detail too.
 pub const STOP_LINE_ABSENT: &str = "stop-line-absent";
 
 /// Every `detail` a `moved-on` line can carry (#3771): the two screen
@@ -315,6 +325,16 @@ pub trait Deps {
     /// no limit.
     fn inotify_free(&mut self) -> Option<u64> {
         Some(u64::MAX)
+    }
+    /// Issue #3791: whether the Claude Code session that ran the hook is
+    /// interactive. Both hooks read it once, right after the
+    /// `stop_hook_active` check, and end at once with `watch-lost` and
+    /// [`move_resume::NOT_INTERACTIVE`] when it is not, since a print-mode
+    /// session does not exit while its async hooks run. A session whose
+    /// kind cannot be read is not interactive. The default, for stand-ins
+    /// that model an interactive session, reports one.
+    fn session_interactive(&mut self) -> bool {
+        true
     }
     /// Blocks until an event or `deadline` (epoch seconds). Before a
     /// successful [`Deps::arm`] it returns [`Event::WatchLost`].
@@ -680,6 +700,21 @@ fn run_with_affinity<D: Deps + ?Sized>(
     if stop_hook {
         return finish(deps, start, Outcome::StopHookActive);
     }
+    // Issue #3791: a print-mode session does not exit while this hook
+    // waits, and has no screen to answer; the launcher's own limit wait
+    // handles steps.
+    if !deps.session_interactive() {
+        let detail = Some(move_resume::NOT_INTERACTIVE.to_string());
+        return note(
+            deps,
+            start,
+            Outcome::WatchLost,
+            Note {
+                detail,
+                ..Note::default()
+            },
+        );
+    }
     // Checked here so a duplicate event exits at once; checked again before
     // a wake and under the lock by `commit`.
     match deps.guard().seen(&event) {
@@ -720,7 +755,9 @@ fn run_with_affinity<D: Deps + ?Sized>(
     // The `UserPromptSubmit` hook writes the marker for every prompt, and
     // its payload does not say whether a person or Claude Code's own
     // automatic continue sent it (#3771). An automatic continue that a
-    // login change stops leaves the pane at `send a prompt to continue`.
+    // login change stops leaves the pane at `send a prompt to continue`,
+    // and a call stopped at a spend limit leaves it at the spend-limit line
+    // above an empty prompt (#3784). Both are stop lines.
     //
     // The marker is written when the prompt is submitted, before Claude
     // Code acts on it, and the file watch wakes this hook within
@@ -1100,6 +1137,11 @@ struct SystemDeps {
     pane: Option<Pane>,
     /// Set by [`Deps::arm`].
     waiter: Option<Waiter>,
+    /// The hook's own `$CLAUDE_CODE_ENTRYPOINT` when it started (#3791).
+    /// Claude Code sets it at run time when its launcher did not, so it is
+    /// in the hook's environment but not in the Claude process's
+    /// `/proc/<pid>/environ`.
+    entrypoint: Option<std::ffi::OsString>,
 }
 
 impl Deps for SystemDeps {
@@ -1154,6 +1196,15 @@ impl Deps for SystemDeps {
 
     fn inotify_free(&mut self) -> Option<u64> {
         inotify_room::free_instances()
+    }
+
+    fn session_interactive(&mut self) -> bool {
+        print_mode::session_interactive(
+            &keys::ProcFs,
+            self.parent,
+            amplihack_utils::secure_files::euid(),
+            self.entrypoint.as_deref(),
+        )
     }
 
     fn wait_event(&mut self, deadline: i64) -> Event {
@@ -1283,5 +1334,6 @@ fn system_deps(name: &str) -> Option<SystemDeps> {
         parent: std::os::unix::process::parent_id(),
         pane: Pane::parse(var("TMUX").as_deref(), var("TMUX_PANE").as_deref()),
         waiter: None,
+        entrypoint: std::env::var_os("CLAUDE_CODE_ENTRYPOINT"),
     })
 }

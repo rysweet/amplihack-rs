@@ -117,7 +117,7 @@ pub struct WrapRequest<'a> {
 }
 
 #[cfg(unix)]
-mod claude_names;
+use amplihack_utils::claude_names;
 #[cfg(unix)]
 mod cmdline;
 #[cfg(unix)]
