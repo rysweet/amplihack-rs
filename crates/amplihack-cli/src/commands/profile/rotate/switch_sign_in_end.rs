@@ -6,13 +6,13 @@
 //!   answers. With none, the switch makes one usage probe of it before it
 //!   takes the rotate state lock, the probe a cycle makes of a candidate. A
 //!   reading (`Reading::Measured`) or a reached limit
-//!   (`Reading::Exhausted`) answers. A failed probe refuses the switch, as
-//!   any refusal does: nothing is written.
+//!   (`Reading::Exhausted`) answers. A failed probe ends the switch with an
+//!   error and the reason, and nothing is written.
 //! - An end time ahead and within `--sign-in-end-margin`: the rotator does
 //!   not choose the login (`Skip::SignInEnd`), but a person asked for it.
 //!   The switch goes ahead, and once the swap has succeeded it writes a
-//!   warning to the rotate log and to stderr ([`warn`]). A switch refused
-//!   after [`judge`] writes no warning.
+//!   warning to the rotate log and to stderr ([`warn`]). A switch that ends
+//!   with an error after [`judge`] writes no warning.
 //! - Any other end time, or none known, changes nothing.
 
 use super::super::cycle::Ctx;
@@ -81,7 +81,7 @@ pub(in crate::commands::profile::rotate) fn ask(ctx: &Ctx, name: &ProfileName) -
 }
 
 /// Under the lock, what the switch does with `name`'s end time in `snap`:
-/// `Err` with the refusal for a passed end that did not answer, or one
+/// `Err` with the reason for a passed end that did not answer, or one
 /// that passed after [`ask`] ran. For an end ahead within the margin it
 /// puts `name` back among `snap`'s candidates, as the snapshot had it
 /// before `sign_in_end::leave_out`, so the candidate check and the swap's

@@ -7581,8 +7581,8 @@ writes a warning to stderr and to the rotate log:
 sign-in end warning: profile spare sign-in ends at 2026-12-13T09:00:00Z, within --sign-in-end-margin; switched as asked; sign in to it again soon
 ```
 
-A switch that is refused after this check, by the candidate check or by the
-swap, writes no warning.
+A switch that exits non-zero after this check, from the candidate check or
+from the swap, writes no warning.
 
 A candidate whose end time has passed is not left out for it. `claude auth
 status` can report a `loginExpiresAt` in the past for a login that still

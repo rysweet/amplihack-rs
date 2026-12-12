@@ -13,7 +13,7 @@
   end time is kept and shown with the cause, as
   `<end> (read again: <cause>)`.
 - `profile switch` to a login past its end goes ahead when the login
-  answers a usage probe, or has a reading taken after the end, and is
-  refused with the reason when it does not. A switch to a login whose end
-  is ahead and within the margin switches and, once the swap has
-  succeeded, writes a warning.
+  answers a usage probe, or has a reading taken after the end, and exits
+  non-zero with the reason, changing nothing, when it does not. A
+  switch to a login whose end is ahead and within the margin switches
+  and, once the swap has succeeded, writes a warning.
