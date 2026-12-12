@@ -24,6 +24,8 @@ use crate::commands::recipe::run::limit_patterns::LimitKind;
 
 /// The credit login with a standing block.
 const CREDIT: &str = "damson";
+/// A second credit login with a standing block, for test (a).
+const SECOND: &str = "elder";
 
 thread_local! {
     /// The log's length in bytes when the cycle's first read began.
@@ -33,6 +35,8 @@ thread_local! {
     static LATE: RefCell<bool> = const { RefCell::new(false) };
     /// The log's length in bytes when each call on a credit login began.
     static CALLED: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+    /// The log's length in bytes when the gate's re-read raised the stop.
+    static RAISED: RefCell<Option<usize>> = const { RefCell::new(None) };
 }
 
 fn log_len(ctx: &Ctx) -> usize {
@@ -126,21 +130,26 @@ fn written(f: &Fleet, before: usize) -> Vec<String> {
         .collect()
 }
 
-/// (a) A stop requested during the walk's first read: the cycle writes its
-/// `wake: read` line and the stop line, and nothing else. No swap is made,
+/// (a) A stop requested during the call on the first of two credit logins
+/// with a standing block: no call is started on the second, and the cycle
+/// writes its `wake: read` line and the stop line, and nothing else. No swap is made,
 /// no swap record is written, and the blocks are as they were.
 #[test]
 fn a_stopped_cycle_writes_only_its_read_line_and_the_stop_line() {
     let (names, f) = forty();
     private_run(&f, |t| {
         let mut c = due_swap(&f, &names, t);
+        f.mark_overflow(SECOND);
+        note_limit_block(&f.e.root, &name(SECOND), t - 60, None, LimitKind::Spend);
         c.stop = Some(Arc::new(AtomicBool::new(false)));
         let held = blocks(&f);
         assert!(
-            held.contains_key(CREDIT),
-            "the block stands before the cycle"
+            held.contains_key(CREDIT) && held.contains_key(SECOND),
+            "both blocks stand before the cycle"
         );
         assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Stopped);
+        let called = CALLED.with(|c| c.borrow().len());
+        assert_eq!(called, 1, "no call is started after the stop");
         let lines = written(&f, MARK.with(|m| m.borrow().expect("a read")));
         assert_eq!(lines.len(), 2, "{lines:?}");
         assert!(wake_msg::is_read(&lines[0]), "{lines:?}");
@@ -258,6 +267,7 @@ fn a_stop_during_the_live_reread_writes_no_cycle_line() {
 /// stop requested while it ran. It raises the stop and answers a fresh
 /// reading.
 fn target_reread(ctx: &Ctx, _: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel>) {
+    RAISED.with(|r| *r.borrow_mut() = Some(log_len(ctx)));
     if let Some(stop) = &ctx.stop {
         stop.store(true, Ordering::Relaxed);
     }
@@ -286,6 +296,14 @@ fn a_stop_during_the_gate_starts_no_entry_call() {
         assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Stopped);
         let called = CALLED.with(|c| c.borrow().clone());
         assert!(called.is_empty(), "no call after the stop: {called:?}");
+        let raised = RAISED
+            .with(|r| r.borrow_mut().take())
+            .expect("the gate re-read");
+        let lines = written(&f, raised);
+        let (last, before) = lines.split_last().expect("the stop line");
+        assert_eq!(last, msg::STOPPED, "{lines:?}");
+        assert!(before.len() <= 1, "{lines:?}");
+        assert!(before.iter().all(|l| wake_msg::is_read(l)), "{lines:?}");
         let log = f.log();
         assert!(lines_with(&log, "not entered").is_empty(), "{log}");
         assert!(f.live_is("work"));
