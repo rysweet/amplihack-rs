@@ -94,15 +94,15 @@ fn without_the_flag_a_model_week_swap_never_moves_onto_the_same_spent_week() {
     });
 }
 
-/// A live login at its session line swaps as before, with or without the
-/// flag.
+/// A live login at its session or all-models week line swaps as before,
+/// with or without the flag.
 #[test]
-fn a_live_login_at_its_session_line_swaps_as_before() {
-    for named in [false, true] {
+fn a_live_login_at_its_session_or_week_line_swaps_as_before() {
+    for (named, session, week) in [(false, 100.0, 23.0), (true, 100.0, 23.0), (true, 8.0, 98.0)] {
         let f = fleet(&["aspen"], &[]);
         private_run(&f, |t| {
             let mut c = watch_3799(&f, named);
-            set("work", fable(t, 100.0, 23.0, 100.0));
+            set("work", fable(t, session, week, 100.0));
             set("aspen", fable(t, 0.0, 20.0, 40.0));
             set("spare", fable(t, 0.0, 20.0, 100.0));
             let outcome = cycle(&mut c, t, Mode::Watch);

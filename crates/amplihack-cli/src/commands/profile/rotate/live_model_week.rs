@@ -20,7 +20,8 @@ use super::super::settings::Settings;
 /// weeks alone make a swap off it due (none when its aggregate reading needs
 /// a swap too, or when its reading failed); and the label of the named spent
 /// model when judging removed the swap its reading needed, for issue #3689's
-/// note. `plan` is a live plan login with no standing block.
+/// note. The caller gives that note only where #3689 gives it: a credit
+/// login was there to take (`credit_available`) and the cycle stays. `plan` is a live plan login with no standing block.
 pub(super) fn judge(s: &Settings, p: Probed, plan: bool) -> (Probed, Vec<String>, Option<String>) {
     if !plan {
         return (p, Vec::new(), None);

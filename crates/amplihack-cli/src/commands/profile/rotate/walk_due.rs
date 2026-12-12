@@ -103,15 +103,17 @@ pub(super) fn plan<'a>(
 /// or no move on live figures that need a swap. Issue #3799: a live login
 /// whose every spent per-model week is a model `--overflow-ignores-model-week`
 /// names is judged on its session and all-models week
-/// (`Windows::judged_live`); a standing block is `fresh::due`'s.
-pub(super) fn is_due(ctx: &Ctx, m: &Measurement) -> bool {
+/// (`Windows::judged_live`), as the decision judges it: only a live plan
+/// login with no standing block (`not_run`).
+pub(super) fn is_due(ctx: &Ctx, snap: &Snap, m: &Measurement) -> bool {
     let s = &ctx.settings;
     let no_move = matches!(m.decision, Decision::Alert | Decision::Stay);
     let live = match &m.probed {
-        Some((p, _)) => p
-            .windows
-            .judged_live(m.live, s.week_at, s.overflow_ignores_model_week),
-        None => m.live,
+        Some((p, _)) if !not_run(snap, m) => {
+            p.windows
+                .judged_live(m.live, s.week_at, s.overflow_ignores_model_week)
+        }
+        _ => m.live,
     };
     fresh::due(m) || no_move && needs_swap(s, &live)
 }
