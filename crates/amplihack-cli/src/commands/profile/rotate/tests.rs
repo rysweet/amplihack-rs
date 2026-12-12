@@ -116,6 +116,8 @@ mod tests_issue_3778_cycle;
 mod tests_issue_3783_moved;
 #[path = "tests_issue_3804_cycle.rs"]
 mod tests_issue_3804_cycle;
+#[path = "tests_issue_3804_msg.rs"]
+mod tests_issue_3804_msg;
 #[path = "tests_issue_3810.rs"]
 #[cfg(target_os = "linux")]
 mod tests_issue_3810;

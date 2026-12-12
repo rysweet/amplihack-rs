@@ -46,19 +46,23 @@ pub enum Source {
 }
 
 /// Issue #3804: what a live re-read returned, before it is judged.
-/// `reread: <name> live <stored direct reading|direct re-read> s=<a>% w=<b>%
-/// observed <epoch|none>`, or `unknown` in place of the figures.
+/// `reread: <name> live <stored direct reading|direct re-read> <figures>
+/// observed <epoch|none>`. The figures are written as the other rotate
+/// lines write them (`msg::usage`), rounded down: `s=<a>% w=<b>%` for a
+/// measured reading, `exhausted s=<a>% w=<b>%` for a full (`Exhausted`) one,
+/// `failed` for a failed one, and `unknown, still running` for a read that
+/// had not finished.
 pub fn answered(name: &ProfileName, source: Source, p: &Probed) -> String {
     let source = match source {
         Source::Stored => "stored direct reading",
         Source::Direct => "direct re-read",
     };
-    let figures = match p.reading {
-        Reading::Measured { session, week } if !p.unknown => {
-            let week = p.windows.week.map_or(week, |w| w.used);
-            format!("s={session:.0}% w={week:.0}%")
-        }
-        _ => "unknown".to_string(),
+    let full = matches!(p.reading, Reading::Exhausted { .. });
+    let figures = usage(&Shown::of(p), " ");
+    let figures = if full {
+        format!("exhausted {figures}")
+    } else {
+        figures
     };
     let observed = p.observed_at.map_or("none".to_string(), |t| t.to_string());
     format!("reread: {name} live {source} {figures} observed {observed}")

@@ -8829,9 +8829,12 @@ time (epoch seconds, or `none` when the reading carried none):
 ```
 
 The source is `stored direct reading` when the stored direct reading was
-taken, and `direct re-read` otherwise. The figures are `unknown` when the
-read gave none. After a failed re-read, readings that repeat the last
-accepted figures follow the rule in
+taken, and `direct re-read` otherwise. The figures are written as the `swap`
+line writes the live login's, rounded down to whole percentages like every
+rotate line. A full reading shows `exhausted` and then its figures, a failed
+read shows `failed`, and a read that had not finished shows `unknown, still
+running`. After a failed re-read, readings that repeat the last accepted
+figures follow the rule in
 [Repeated readings after failed re-reads](#repeated-readings-after-failed-re-reads).
 
 Failure does not make a known lagging cache, or a frozen one, trustworthy
@@ -8919,48 +8922,70 @@ one.
 ##### Repeated readings after failed re-reads
 
 Issue #3804. When a live re-read fails, for example on HTTP 429, the usage
-source can go on answering with the figure it held before the failures,
-with a new observation time each time, while the login keeps working. Each
-answer would be accepted as fresh, the earlier rise would leave the series,
-and the projection above would see no rise.
+source can go on answering with one figure, with a new observation time
+each time, while the login keeps working. In the logged incident, at about
+one cycle a minute, the login read 62%, five re-reads failed, the next
+reading was 72%, and 17 more cycles read 72% while the login ran into its
+session limit. Each repeat was accepted as fresh, the rise left the series,
+and the projection above saw none.
 
-So after a failed live re-read, an accepted reading of the live login that
-repeats the session figure and the all-models week figure of the last
-accepted reading, in the same session window, is not fresh evidence while
-the series rose before the failures. It is not added to the series and is
-not held. The decision instead uses the session use projected to the
-cycle's clock from the rise before the failures:
+After a failed live re-read, the first accepted reading of the live login is
+decided on as before. When it changes the figures it is added to the series,
+since it carries the rise across the failures. From then on, an accepted
+reading that repeats the session figure and the all-models week figure of
+the last accepted reading, in the same session window, is not fresh evidence
+while the series rises. It is not added to the series and is not held. A
+first reading that already repeats the figures from before the failures is
+such a repeat.
+
+For a repeat, the decision uses the larger of two projections: the
+one-interval projection above, and the session use projected to the cycle's
+clock:
 
 ```
 projected = last + rate * (now - time of last)
 ```
 
-where `last` is the last accepted session figure and `rate` is the series
-rate over points at least one interval apart, both as they stood before the
-failures. When `projected >= --session-at`, the decision runs again on that
-figure as for any projection, and a threshold swap it gives is logged with
-`reason=projected`. Below `--session-at`, the cycle is decided on the reading
-as measured.
+where `last` is the last point's session figure and `rate` is the series
+rate over points at least one interval apart, counting the first reading
+after the failures. When the larger reaches `--session-at`, the decision
+runs again on it as for any projection, and a threshold swap it gives is
+logged with `reason=projected`. Below `--session-at`, the cycle is decided
+on the reading as measured.
 
 The rule applies to every accepted reading, whether a direct re-read, the
 stored direct reading, a direct probe or a current cached reading. It ends,
 and readings are decided as before, as soon as:
 
-- a reading changes the session or the all-models week figure, which is
-  then decided on as before;
+- a reading after the first differs from the last accepted session or
+  all-models week figure, which is then decided on as before;
+- the series refuses the first reading, as it refuses a lower figure in the
+  same session window;
 - a reading's session window resets, by a reset time more than one hour
   later than the last point's;
 - the last point's session window can no longer be open; or
-- the series did not rise before the failures, as for an idle login.
+- the series, counting the first reading after the failures, shows no rise,
+  as for an idle login.
 
-A later failed re-read starts the rule again. For example, with
-`--interval 300 --session-at 95`, the login reads 62% and then 72% six
-minutes apart, five re-reads fail, and the next re-reads answer 72% with new
-observation times. The rate before the failures is 10 points in 360 seconds,
-so the projection reaches 95% 828 seconds after the 72% reading. With a
-cycle a minute, the cycle 14 minutes after that reading swaps with
-`reason=projected`. Had the series stayed at 72% before the failures, the
-login would be kept.
+A later failed re-read starts the rule again.
+
+For example, with `--interval 300 --session-at 95` and a cycle a minute, the
+login reads 62%. For the next six cycles its cached reading stays at 62% and
+five re-reads fail. Seven minutes after the 62% reading it reads 72%, and
+re-reads then answer 72% with new observation times. The 72% reading is
+added, so the rate is 10 points in 420 seconds, and the projection from 72%
+reaches 95% 966 seconds after it: the cycle 17 minutes after the 72% reading
+swaps with `reason=projected`. When both readings come before the failures,
+six minutes apart, the rate is 10 points in 360 seconds and the cycle 14
+minutes after the 72% reading swaps. Had the series stayed at 72%, the login
+would be kept.
+
+The larger projection matters within one interval of the last point. With
+`--interval 600`, the login reads 62% at 0 seconds and 90% at 1200 seconds,
+where the swap is not made because the target's confirmation fails. A
+re-read fails at 1260 seconds and the next answers 90% at 1320 seconds. The
+projection to the clock is then 92.8%, but one interval ahead it is 100%, so
+that cycle swaps.
 
 ##### Failed or stale reading near the threshold
 
@@ -12771,7 +12796,7 @@ run and prints their `reread:` lines; see
 | `stay: live probe failed (<k>/3)` | The live probe failed for the `k`th cycle in a row; no swap yet. |
 | `reread: <name> reading stale s=<n>% w=<n>%; fresh s=<n>% w=<n>%` | The chosen swap target received its required confirmation by the [probe method](#probe-method), with passive readings off. The first figures are those the decision used, the second those of the new read, formatted as in the `swap` line (`w=?` when no weekly window was read). The decision was then made again on the new figures. |
 | `stale live reading; re-read` | The live login's reading was [frozen, old or lagging](#stale-live-reading) and was read again by the configured probe method, with passive readings off. A direct read uses the supplied home's live credentials and never refreshes them. Written at most once per cycle, before the decision. The line holds no name or figures. |
-| `reread: <name> live <stored direct reading\|direct re-read> s=<n>% w=<n>% observed <epoch\|none>` | Issue #3804. Written after `stale live reading; re-read`, before any `failed` line: which source answered the live re-read, the figures it returned (`unknown` in place of both when it gave none) and the reading's observation time in epoch seconds (`none` when it carried none). See [Repeated readings after failed re-reads](#repeated-readings-after-failed-re-reads). |
+| `reread: <name> live <stored direct reading\|direct re-read> <figures> observed <epoch\|none>` | Issue #3804. Written after `stale live reading; re-read`, before any `failed` line: which source answered the live re-read, the figures it returned, written as in the `swap` line (`s=<n>% w=<n>%` rounded down, `exhausted s=<n>% w=<n>%` for a full reading, `failed`, or `unknown, still running`), and the reading's observation time in epoch seconds (`none` when it carried none). See [Repeated readings after failed re-reads](#repeated-readings-after-failed-re-reads). |
 | `reread: <name> failed; treated as unknown` | The read failed or remained stale. A target cannot be swapped to on this confirmation, including when the active login has a standing block. For a failed live re-read, the existing [near-threshold rule](#failed-or-stale-reading-near-the-threshold) applies. |
 | `reread: <name> limit reached; treated as unknown` | The cycle has already used its one target confirmation. Selection is reconsidered, but another target waits for a later cycle. |
 | `reread: <name> time limit reached; treated as unknown` | The existing target probe deadline left no time for confirmation. The target remains unconfirmed and no swap is made. The live re-read has a separate existing budget. |
