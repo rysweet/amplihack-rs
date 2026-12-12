@@ -36,7 +36,8 @@ pub fn near(last: f64, rate: Option<f64>, s: &Settings) -> bool {
 /// on the reading as measured, so there is no variant for that.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Basis {
-    /// The session use projected one interval ahead.
+    /// The session use projected one interval ahead, or, issue #3804, to
+    /// the cycle's clock from the rise before a failed live re-read.
     Projected,
     /// The larger of `--session-at` and the last known session use,
     /// standing in for a failed or stale reading near the threshold.
