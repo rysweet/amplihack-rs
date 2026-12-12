@@ -16,7 +16,9 @@
   credit login whose record names that model when another usable credit
   login has none. A credit login whose entry call is declined or gets no
   answer is not usable, so the login holding the record is taken again
-  when no other is left.
+  when no other is left. A step that cannot write its wait marker prints
+  one stderr line naming the cause, and the rotator reads only names of the
+  marker's form, so it never removes a marker a step is still writing.
 - The step's wait also ends when the record ends, including when the
   rotator ends it before the wait first reads the ledger. On a
   `$HOME/.claude` step with a rotator rotating logins, it ends on a login

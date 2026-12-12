@@ -1042,14 +1042,23 @@ impl Waiter {
                     (End::LoginFull, Some(login))
                 } else {
                     // Issue #3768: removed when the wait ends, as `_marker` drops.
-                    let _marker = model_wait
-                        .zip(self.ledger_root())
-                        .and_then(|(model, root)| {
-                            rotate::step_block::hold_model_wait(
-                                &rotate::ledger::RotateState::new(&root),
-                                model,
-                            )
-                        });
+                    // A marker that cannot be written leaves the rotator
+                    // unaware of this wait, so the cause is printed.
+                    let _marker = model_wait.zip(self.ledger_root()).and_then(
+                        |(model, root)| match rotate::step_block::hold_model_wait(
+                            &rotate::ledger::RotateState::new(&root),
+                            model,
+                        ) {
+                            Ok(marker) => Some(marker),
+                            Err(why) => {
+                                eprintln!(
+                                    "amplihack: no wait marker for {}, so the rotator is not told of this wait: {why}",
+                                    model.noun()
+                                );
+                                None
+                            }
+                        },
+                    );
                     let mut deps = RealDeps {
                         clock: &mut self.clock,
                         watch: &self.watch,

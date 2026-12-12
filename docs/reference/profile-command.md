@@ -10448,7 +10448,9 @@ login.
 one model, on any login, it holds a marker file in
 `.auto-switch.d/rotate/model_waits/`, named after its pid and holding
 `{"pid", "model"}`, and removes it when the wait ends. A marker that cannot be
-written leaves the wait as it was before #3768. When a cycle decides to move
+written leaves the wait as it was before #3768, and the step prints one line
+on stderr, `amplihack: no wait marker for <model>, so the rotator is not told
+of this wait: <cause>`. When a cycle decides to move
 onto a credit login that holds a standing record for a model a running step
 is waiting on, it decides once more on the same readings, counting every
 credit login with such a record as it counts a login whose entry call was
@@ -12518,7 +12520,7 @@ fails to parse is left unchanged and reported as `RotateInconsistent`.
 | `pin` | The [rotation pin](#rotate-pin): one profile name and a newline. Written by `profile switch <name>`, removed by `profile switch --none`. Not part of the ledger. |
 | `sessions-archive.last` | When the [daily session archive](#rotate-daily-session-archive) last started: epoch seconds and a newline. Written atomically before each run; removed when a run stops early after archiving something, so the next pass carries on. |
 | `owner` | The [owner marker](#rotate-owner): `unit=`, `pid=` and `since=` lines. Written by a supervised `rotate watch`, removed only by `rotate owner clear`. Not part of the ledger. |
-| `model_waits/` | The [wait markers](#a-limit-on-one-model-on-a-credit-login): one private file for each supervised step waiting after a limit on one model, named `<pid>-<unique>` and holding `pid` and `model`. Written without the lock by the step and removed by it when the wait ends; the cycle reads them only when about to move onto a credit login, and removes one it cannot parse or whose process has ended. At most 256 are read, each at most 256 bytes. Not part of the ledger. |
+| `model_waits/` | The [wait markers](#a-limit-on-one-model-on-a-credit-login): one private file for each supervised step waiting after a limit on one model, named `<pid>-<unique>` and holding `pid` and `model`. Written without the lock by the step and removed by it when the wait ends; the cycle reads them only when about to move onto a credit login, and removes one it cannot parse or whose process has ended. It reads only names of the form `<pid>-<nanos>-<seq>`, so the temporary file a step is still writing before it renames it into place is neither counted nor removed. At most 256 are read, each at most 256 bytes. Not part of the ledger. |
 
 The auto-switch `ledger.json` and `journal.json` one level up are separate
 files and are not changed by rotation.

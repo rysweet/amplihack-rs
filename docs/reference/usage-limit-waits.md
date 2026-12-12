@@ -394,7 +394,8 @@ login or a credit login, it also holds a marker in the rotate state
 directory's `model_waits/`, removed when the wait ends. The rotator reads the
 markers only when choosing a credit login to move to, and passes over one
 whose record names a model a step is waiting on when another usable credit
-login has none. A marker that cannot be written leaves the wait as it was.
+login has none. A marker that cannot be written leaves the wait as it was,
+and the step prints one line on stderr naming the cause.
 
 ## How a wait wakes
 
