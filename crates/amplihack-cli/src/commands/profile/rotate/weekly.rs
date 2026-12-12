@@ -75,6 +75,30 @@ impl Windows {
             .map(|w| w.label.as_str())
     }
 
+    /// Issue #3799: the reading a live login is judged on. When every
+    /// per-model week at or above `week_at` is one of `named`, its session
+    /// and all-models week alone ([`Self::aggregate_reading`]); else, or
+    /// when that would be `Failed`, `reading` as it is.
+    pub fn judged_live(&self, reading: Reading, week_at: u8, named: ModelSet) -> Reading {
+        if reading == Reading::Failed || self.ignored_model(week_at, named).is_none() {
+            return reading;
+        }
+        match self.aggregate_reading(reading) {
+            Reading::Failed => reading,
+            judged => judged,
+        }
+    }
+
+    /// Issue #3799: the labels of the per-model weeks at or above `week_at`
+    /// that `named` does not name.
+    pub fn due_models(&self, week_at: u8, named: ModelSet) -> Vec<&str> {
+        let due = |w: &&UsageWindow| w.used_percentage >= f64::from(week_at);
+        let due = self.week_models.iter().filter(due);
+        due.filter(|w| !named.contains(&w.label))
+            .map(|w| w.label.as_str())
+            .collect()
+    }
+
     /// `reading` from the session and the all-models week alone. A model
     /// reaching its limit cannot put a peak in the aggregate window.
     pub fn aggregate_reading(&self, reading: Reading) -> Reading {

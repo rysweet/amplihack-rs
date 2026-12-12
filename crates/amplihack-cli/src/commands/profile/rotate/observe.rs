@@ -204,6 +204,8 @@ pub(super) use decided::decide_with;
 #[path = "observe_snapshot.rs"]
 mod take;
 pub use take::snapshot;
+#[path = "live_model_week.rs"]
+mod live_model_week;
 #[path = "model_evidence.rs"]
 pub(super) mod model_evidence;
 #[cfg(test)]
