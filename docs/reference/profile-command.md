@@ -7567,8 +7567,13 @@ skip: spare sign-in ends 2026-12-13T09:00:00Z
 cycle live=work work:s=91%,w=40% spare:sign-in ends 2026-12-13T09:00:00Z
 ```
 
-With the margin at 0 it is a candidate again. `profile switch` to it is
-refused with the same reason.
+With the margin at 0 it is a candidate again. `profile switch` to it goes
+ahead, since a person asked for that login, and first writes a warning to
+stderr and to the rotate log:
+
+```
+sign-in end warning: profile spare sign-in ends at 2026-12-13T09:00:00Z, within --sign-in-end-margin; switched as asked; sign in to it again soon
+```
 
 A candidate whose end time has passed is not left out for it. `claude auth
 status` can report a `loginExpiresAt` in the past for a login that still
@@ -7586,6 +7591,14 @@ sign-in end passed: profile spare end 2026-12-13T09:00:00Z has passed; the login
 
 A held cycle probes nothing, so it writes no such line. The margin ALERT is
 still written once for a passed end, whatever the probe gives.
+
+`profile switch` to a login whose cached end time has passed goes ahead only
+when the login answers. A usage-history reading of it taken after the end
+time answers. With none, the switch makes one usage probe of the login
+before it takes the rotate state lock, the probe a cycle makes of a
+candidate, and a reading or a reached limit answers. When the probe fails,
+the switch exits with status 1, names the end time and asks for the login
+to be signed in again, and writes nothing.
 
 A live plan login whose end time is ahead and within the margin makes a
 swap due, with
