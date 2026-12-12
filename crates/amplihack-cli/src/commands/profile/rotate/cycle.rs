@@ -240,9 +240,9 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
         ..
     } = m;
     ctx.note_why(saw.why.as_ref()); // Issue #1906: for behaviour tests only.
-    let (accepted, spent) = (&saw.extra.accepted, &saw.extra.spent); // Issues #3568, #3717.
+    let spent = &saw.extra.spent; // Issue #3717.
     let probes = probed.as_ref();
-    let (mut l, lifted) = lift_locked(ctx, &mut out, &first, probes, accepted, measured_at, t)?;
+    let (mut l, lifted) = lift_locked(ctx, &mut out, &first, probes, &saw.extra, measured_at, t)?;
     let blocked = capacity::spend_blocked(&l, live_name(&first.live), &new_blocks, t);
     let room = Room::live(probed.as_ref(), &live, first.platform_live(), tag, blocked);
     let at = (next_plan_reset, &saw.extra.near[..], &unread[..]); // #3538, #3689.

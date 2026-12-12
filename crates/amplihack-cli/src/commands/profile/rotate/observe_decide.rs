@@ -61,7 +61,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     extra: &Extra,
 ) -> Result<Measurement, ProfileError> {
     let s = &ctx.settings;
-    let mut ledger = ctx.rs.load_ledger()?;
+    let mut ledger = super::super::spend_blocks::model_check::load(ctx, &extra.model_accepted)?;
     let t = (ctx.now)();
     let live_name = snap.measured_live();
     let mut extra = extra.clone();
@@ -186,7 +186,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         .iter()
         .map(|c| {
             let spent = c.spend_limit && !credit(&c.name);
-            !spent && !blocked(&c.name) && !extra.declined.contains(&c.name)
+            !spent && !blocked(&c.name) && !extra.keeps_out(&c.name)
         })
         .collect();
     // An unreadable ledger ends the cycle here, before any move onto credits:
@@ -197,10 +197,10 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         .as_ref()
         .map(|l| l.overflow_blocked.clone())
         .unwrap_or_default();
-    // Issue #3627: a credit login whose call before a move to it was not
-    // accepted this cycle has no room for the rest of the cycle. In memory
-    // only: the ledger is not changed.
-    for n in &extra.declined {
+    // Issues #3627, #3768: a credit login kept out this cycle (`Extra::kept_out`)
+    // has no room for the rest of the cycle. In memory only: the ledger is
+    // not changed.
+    for n in extra.kept_out() {
         let none = OverflowBlock::spend_limit_until(t, t.saturating_add(1));
         blocks.entry(n.to_string()).or_insert(none);
     }

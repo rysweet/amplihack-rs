@@ -41,6 +41,11 @@
 //! makes no more calls for it. That is checked last, so a login that changed
 //! in the same write ends the wait `login changed`.
 //!
+//! Issue #3768: a wait for a one-model limit met on a credit login also ends
+//! `record ended` when the login's record for the model, read standing
+//! during the wait, no longer stands ([`WaitDeps::record_ended`]). It is
+//! checked after everything else.
+//!
 //! Issue #3754: a change the room gate holds back because the rotator
 //! records the login now live with no room ends the wait `login full`
 //! ([`WaitDeps::login_full`]), after every check that could end it with a
@@ -150,6 +155,13 @@ pub(crate) trait WaitDeps {
     /// end. Always `None` for any other wait, and whenever the block cannot
     /// be read.
     fn block_ended(&mut self) -> Option<BlockEnd>;
+    /// Issue #3768: the record of a one-model limit on the credit login
+    /// this step's attempt started on, read standing during the wait, no
+    /// longer stands (`model_record`). False for every other wait, and by
+    /// default, so a wait with no such record is unchanged.
+    fn record_ended(&mut self) -> bool {
+        false
+    }
     fn log(&mut self, line: &str);
 }
 
@@ -197,6 +209,10 @@ pub(crate) enum End {
     /// accepted, so the rotator makes no more calls for it, and the wait
     /// does not outlive it.
     BlockEnded,
+    /// Issue #3768: the record of a one-model limit on the credit login the
+    /// wait was for no longer stands: a call naming the model was accepted,
+    /// or the record reached its end. It says to try now.
+    RecordEnded,
     /// Issue #3754: the login in `$HOME/.claude` changed to another login
     /// the rotator records with no room. It earns no retry: the caller ends
     /// this wait and starts one for that login.
@@ -215,6 +231,7 @@ impl End {
             End::OtherCapacity => "login capacity",
             End::BlockLifted => "block lifted",
             End::BlockEnded => "block ended",
+            End::RecordEnded => "record ended",
             End::LoginFull => "login full",
             End::SessionEnded => "session ended",
             End::Signal(_) => "signal",
@@ -241,6 +258,7 @@ impl End {
                 | End::LoginChanged
                 | End::OtherCapacity
                 | End::BlockLifted
+                | End::RecordEnded
         )
     }
 }
@@ -352,10 +370,15 @@ fn read_files<D: WaitDeps>(
     }
     // Issue #3627: last, so a change of login names the end. Only a credit
     // login's spend-limit wait reads it; every other wait answers `None`.
-    deps.block_ended().map(|e| match e {
-        BlockEnd::Lifted => End::BlockLifted,
-        BlockEnd::Ended => End::BlockEnded,
-    })
+    if let Some(e) = deps.block_ended() {
+        return Some(match e {
+            BlockEnd::Lifted => End::BlockLifted,
+            BlockEnd::Ended => End::BlockEnded,
+        });
+    }
+    // Issue #3768: last of all, for the same reason. Only a credit login's
+    // one-model wait reads it.
+    deps.record_ended().then_some(End::RecordEnded)
 }
 
 /// The end of a pass that saw the login change, once the room read has

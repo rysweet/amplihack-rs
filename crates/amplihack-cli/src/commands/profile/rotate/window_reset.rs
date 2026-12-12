@@ -322,21 +322,25 @@ pub(in crate::commands::profile::rotate) fn readings<'a>(
 /// The ledger a cycle saves, loaded under the lock at `t`, with every block
 /// that the readings the cycle acts on (`probed`, measured from
 /// `measured_at`, the live login's being `snap`'s) show has reset ended and
-/// pruned, with each block whose login's call `accepted` records (issue
-/// #3568), and one log line for each. `true` when one was ended, so the
+/// pruned, with each block whose login's call `extra.accepted` records
+/// (issue #3568) and each credit record whose model call
+/// `extra.model_accepted` records (issue #3768), and one log line for each. `true` when one was ended, so the
 /// cycle saves the ledger before any swap.
 pub(in crate::commands::profile::rotate) fn lift_locked(
     ctx: &Ctx,
     out: &mut Sink,
     snap: &Snap,
     probed: Option<&Probes>,
-    accepted: &BTreeMap<ProfileName, i64>,
+    extra: &super::super::decide::target_seen::Extra,
     measured_at: i64,
     t: i64,
 ) -> Result<(RotateLedger, bool), ProfileError> {
     let mut l = ctx.rs.load_ledger()?.unwrap_or_default();
+    let (accepted, model_accepted) = (&extra.accepted, &extra.model_accepted);
+    // Issue #3768: a credit record whose model call was accepted.
+    let model_call = super::model_check::end_locked(&mut l, model_accepted, t, out);
     let Some((probe, probes)) = probed else {
-        return Ok((l, false));
+        return Ok((l, model_call));
     };
     let live = snap.measured_live();
     let ended = lift(
@@ -370,7 +374,13 @@ pub(in crate::commands::profile::rotate) fn lift_locked(
     // Issue #3706: step records of a limit on one model that have ended.
     let read = readings(snap.measured_live(), probe, probes);
     let models = super::super::ledger::model_limit::prune(&mut l, read, t, out);
-    if ended.is_empty() && contra.is_empty() && plan.is_empty() && call.is_empty() && !models {
+    if ended.is_empty()
+        && contra.is_empty()
+        && plan.is_empty()
+        && call.is_empty()
+        && !models
+        && !model_call
+    {
         return Ok((l, false));
     }
     prune_blocks(&mut l, t);

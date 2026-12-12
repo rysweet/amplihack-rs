@@ -806,7 +806,12 @@ runner sees the failure:
    spend limit on a credit login also ends on `block lifted`, when the
    rotator lifts that login's block after a call on it is accepted, and on
    `block ended`, when that block reaches its own end with no call accepted
-   ([#3627](https://github.com/rysweet/amplihack-rs/issues/3627)). On a
+   ([#3627](https://github.com/rysweet/amplihack-rs/issues/3627)). A reset
+   or capacity wait started by a limit on one model, such as the Fable
+   limit, met on a credit login also ends on `record ended`, when that
+   login's record of the limit no longer stands: the rotator ended it after
+   a call naming the model was accepted, or it reached its `until`
+   ([#3768](https://github.com/rysweet/amplihack-rs/issues/3768)). On a
    host where every step shares one `~/.claude` login, the wait usually ends
    on `login changed` within seconds, because the rotator has already
    swapped the login by the time the failed attempt returns.

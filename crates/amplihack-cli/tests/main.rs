@@ -548,6 +548,8 @@ mod issue_2967_other_logins;
 mod issue_3627_spend_limit_wait;
 #[path = "issue_3763_rerun_notes.rs"]
 mod issue_3763_rerun_notes;
+#[path = "issue_3768_model_wait.rs"]
+mod issue_3768_model_wait;
 #[path = "issue_439_no_per_step_timeout.rs"]
 mod issue_439_no_per_step_timeout;
 #[path = "issue_507_routing_question_passthrough.rs"]

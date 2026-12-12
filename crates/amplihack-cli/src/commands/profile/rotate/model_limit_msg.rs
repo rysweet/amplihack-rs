@@ -93,3 +93,10 @@ pub fn model_limit_week_seen(name: &ProfileName, model: LimitModel) -> String {
     let m = model.noun();
     format!("unrecord: {m} limit on {name} ended; a later reading shows its {m} week")
 }
+
+/// Issue #3768: a credit login's record ended, because a call naming its
+/// model on that login was accepted.
+pub fn model_limit_call_accepted(name: &ProfileName, model: LimitModel) -> String {
+    let m = model.noun();
+    format!("unrecord: {m} limit on credit login {name} ended; a call naming {m} was accepted")
+}

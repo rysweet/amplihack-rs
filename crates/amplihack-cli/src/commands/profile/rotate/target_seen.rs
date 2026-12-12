@@ -33,6 +33,10 @@ use std::sync::Arc;
 #[path = "stored_full.rs"]
 pub(in crate::commands::profile::rotate) mod stored_full;
 
+#[path = "target_basis.rs"]
+mod basis;
+pub use basis::Basis;
+
 /// The cycle's extra inputs to the decision.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Extra {
@@ -82,6 +86,15 @@ pub struct Extra {
     /// not accepted this cycle (`credit_entry::check`). The decision counts
     /// each as a login without room.
     pub declined: BTreeSet<ProfileName>,
+    /// Issue #3768: the calls naming a model on a credit login that were
+    /// accepted this cycle (`model_check::for_cycle`). Each ends that
+    /// login's credit record for the model.
+    pub(in crate::commands::profile::rotate) model_accepted:
+        super::super::spend_blocks::model_check::ModelCalls,
+    /// Issue #3768: the credit logins with a standing record of a limit on
+    /// a model a step is waiting on, passed over for another credit login
+    /// (`model_avoid::check`). Counted as [`declined`](Self::declined) is.
+    pub(in crate::commands::profile::rotate) model_avoided: BTreeSet<ProfileName>,
     /// Issue #3728: the plan logins a test call was made on this cycle, and
     /// whether it was accepted (`fresh::post::test_call`).
     pub tested: BTreeMap<ProfileName, bool>,
@@ -95,6 +108,18 @@ pub struct Extra {
 }
 
 impl Extra {
+    /// The credit logins the decision counts as without room this cycle.
+    pub(in crate::commands::profile::rotate) fn kept_out(
+        &self,
+    ) -> impl Iterator<Item = &ProfileName> {
+        self.declined.iter().chain(&self.model_avoided)
+    }
+
+    /// Whether [`kept_out`](Self::kept_out) holds `name`.
+    pub(in crate::commands::profile::rotate) fn keeps_out(&self, name: &ProfileName) -> bool {
+        self.declined.contains(name) || self.model_avoided.contains(name)
+    }
+
     /// The cycle's `Extra`: `labels` from the measurement, and the last good
     /// readings of the labelled candidates that are neither the live login
     /// nor an overflow profile, from one read of the usage history. With no
@@ -149,35 +174,6 @@ impl Extra {
         let lg = self.last_good.as_ref()?.get(name)?;
         self.older_by(name, lg.at).is_none().then_some(lg)
     }
-}
-
-/// Where the reading the cycle used for a login came from.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Basis {
-    /// The cycle's own probe or re-read.
-    Probe,
-    /// The probe said nothing (`label`); its last good reading, `age`
-    /// seconds old, stands in.
-    LastGood {
-        label: ProbeLabel,
-        reading: Reading,
-        age: u64,
-    },
-    /// The probe said nothing and there is no last good reading.
-    Unknown(ProbeLabel),
-    /// The probe failed for a reason about the login, or with no label.
-    Failed,
-    /// The login was not probed because its identity could not be read.
-    IdentityUnavailable,
-    /// The cycle did not read this plan login at all, for the reason the
-    /// `skip:` line of the same cycle gives (issue #2910): a directory that
-    /// failed the ownership and mode check, a session running on it, a lease,
-    /// a host, or a parked login. Its room is not known, so the cycle cannot
-    /// say that no login has room.
-    NotRead(&'static str),
-    /// Issue #2378: the login cannot be renewed and needs a fresh sign-in
-    /// (`Skip::NeedsSignIn`). Its room is not counted as unknown.
-    NeedsSignIn,
 }
 
 /// One plan login's standing in the cycle.

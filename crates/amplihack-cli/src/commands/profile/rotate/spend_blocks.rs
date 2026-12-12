@@ -32,6 +32,18 @@ pub(super) mod call_check;
 #[path = "credit_entry.rs"]
 pub(super) mod credit_entry;
 
+/// Issue #3768: the model check on a credit login's record of a limit on one model.
+#[path = "model_check.rs"]
+pub(super) mod model_check;
+
+/// Issue #3768: a move onto a credit login passes over one whose record names a waited model.
+#[path = "model_avoid.rs"]
+pub(super) mod model_avoid;
+
+/// Issue #3768: the models a running step on this host waits on.
+#[path = "model_wait.rs"]
+pub(super) mod model_wait;
+
 /// A login not used from `at` until `until`, or until `profile overflow
 /// clear`: an overflow profile that reported the organisation's spend limit
 /// (until the 1st of the next month, 00:00 UTC), an API-key block, or a

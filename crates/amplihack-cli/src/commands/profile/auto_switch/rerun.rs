@@ -588,6 +588,17 @@ fn attempts(
     // cleared with `inherited_wait`, and offered to the wait, which also ends
     // when an accepted call lifts the block on this login.
     let mut credit_block: Option<ProfileName> = None;
+    // Issue #3768: the model the limit behind `inherited_wait` named, the
+    // credit login that limit's attempt started on (when it named a model),
+    // and whether this step's write left that login's record for the model
+    // standing. All three are taken from the same attempt as
+    // `inherited_wait` (the one under the step's own profile), set and
+    // cleared with it, and offered to the wait. A limit met by an
+    // auto-switch rerun under another profile changes none of them, as it
+    // does not change `inherited_wait`.
+    let mut model_wait = None;
+    let mut model_login: Option<ProfileName> = None;
+    let mut model_written = false;
     // Set when the step was moved off the inherited profile only for being
     // over the auto-switch threshold (no window at 100%). That profile still
     // has capacity, so when the candidate is limited the step goes back to
@@ -844,12 +855,19 @@ fn attempts(
             };
             inherited_wait = Some(planned);
             credit_block = None;
+            model_wait = None;
+            model_login = None;
+            model_written = false;
         }
         // Issue #2857: a usage limit decides the wait, as it always has. The
         // 429 arm above ran only when there is no limit message at all, so a
         // retry that printed both is planned by the message here and the 429
         // beside it adds nothing.
         if let Some(lim) = &limited {
+            // Issue #3768: whether this attempt's write left a credit
+            // record for the model standing. It reaches `model_written`
+            // only when the attempt ran under the step's own profile.
+            let mut wrote_credit_model = false;
             // Issues #2890, #2911, #2909: every limit of every kind blocks
             // the login this attempt ran under, until the reset the message
             // stated, held to the kind's own window (five hours for a
@@ -913,6 +931,12 @@ fn attempts(
                 // model.
                 use rotate::step_block as sb;
                 match (&refused, lim.model) {
+                    // Issue #3768: on a credit login the record is marked
+                    // `credit` and ends at the stated reset.
+                    (Some(Ok(login)), Some(model)) if sb::started_on_credit_login(root, login) => {
+                        wrote_credit_model =
+                            sb::note_credit_model_limit(root, login, at, until, model);
+                    }
                     (Some(Ok(login)), Some(model)) => {
                         sb::note_model_limit(root, login, at, until, model);
                     }
@@ -960,6 +984,18 @@ fn attempts(
                 // login's limit, and an attempt whose login cannot be told,
                 // keep the plan-login wait too.
                 credit_block = None;
+                // Issue #3768: the model, login and record behind the wait
+                // come from this attempt, the one that sets `inherited_wait`.
+                model_wait = lim.model;
+                model_written = wrote_credit_model;
+                model_login = match (ledger_root.as_deref(), &refused, lim.model) {
+                    (Some(root), Some(Ok(login)), Some(_))
+                        if rotate::step_block::started_on_credit_login(root, login) =>
+                    {
+                        Some(login.clone())
+                    }
+                    _ => None,
+                };
                 let mut wait = lim.wait;
                 if let Some(credit_wait) = lim.credit_wait
                     && let (Some(root), Some(Ok(login))) = (ledger_root.as_deref(), &refused)
@@ -1089,6 +1125,7 @@ fn attempts(
             waiter.offer_earliest_reset(block.as_ref().map(|(_, at)| *at));
             waiter.offer_overflow(target.is_some());
             waiter.offer_credit_block(credit_block.clone());
+            waiter.offer_model_wait(model_wait, model_login.clone(), model_written);
             // Issue #2816: the retry the wait earns is announced only once
             // its prompt is known not to be cut short. `replay` is asked at
             // that moment and not before, so a source that failed during the

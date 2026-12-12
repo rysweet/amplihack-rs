@@ -283,6 +283,7 @@ fn with_standing_record(f: &Fleet, stated: bool, blocked: bool) {
             at: clock() - 600,
             until: clock() + 3 * 86_400,
             stated,
+            credit: false,
         },
     );
 }
@@ -356,16 +357,19 @@ fn ended(which: usize) -> ModelLimit {
             at: now - 2 * day,
             until: now - 3600,
             stated: true,
+            credit: false,
         },
         ModelLimit {
             at: unstated,
             until: unstated + 7 * day,
             stated: false,
+            credit: false,
         },
         ModelLimit {
             at: now - 600,
             until: now,
             stated: true,
+            credit: false,
         },
     ];
     records[which]
