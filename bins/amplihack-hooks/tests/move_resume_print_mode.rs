@@ -10,7 +10,9 @@
 //! returns the hook's exit status only after the hook has ended; the test
 //! sets no timeout. A second step has no print flag but runs the hook with
 //! an `sdk` `CLAUDE_CODE_ENTRYPOINT`, the value Claude Code sets at run time
-//! for SDK sessions; the hook reads it from its own environment.
+//! for SDK sessions; the hook reads it from its own environment. The value
+//! is set only on the hook's command inside the stand-in, so it is absent
+//! from the stand-in's own `/proc/<pid>/environ`.
 #![cfg(target_os = "linux")]
 
 #[path = "support/limit_resume_harness.rs"]
@@ -38,7 +40,8 @@ fn an_sdk_entrypoint_in_the_hooks_environment_ends_it_at_once() {
 }
 
 /// Runs the hook under a stand-in `claude` with `args` after argv[0] and,
-/// when given, `CLAUDE_CODE_ENTRYPOINT` set to `entrypoint`, and checks
+/// when given, `CLAUDE_CODE_ENTRYPOINT` set to `entrypoint` on the hook's
+/// command only, not on the stand-in, and checks
 /// that it ended at once with `not-interactive`.
 fn assert_step_ends_at_once(args: &[&str], entrypoint: Option<&str>) {
     let sandbox = HookSandbox::new();
@@ -59,10 +62,14 @@ fn assert_step_ends_at_once(args: &[&str], entrypoint: Option<&str>) {
     })
     .to_string();
 
+    let script = match entrypoint {
+        Some(_) => "CLAUDE_CODE_ENTRYPOINT=\"$HOOK_ENTRYPOINT\" \"$HOOK\" move-resume; exit $?",
+        None => "\"$HOOK\" move-resume; exit $?",
+    };
     let mut claude = sandbox.command("/bin/sh");
     claude
         .arg0("claude")
-        .args(["-c", "\"$HOOK\" move-resume; exit $?", "claude"])
+        .args(["-c", script, "claude"])
         .args(args)
         .env("HOOK", env!("CARGO_BIN_EXE_amplihack-hooks"))
         .env("HOME", &home)
@@ -73,7 +80,7 @@ fn assert_step_ends_at_once(args: &[&str], entrypoint: Option<&str>) {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let Some(e) = entrypoint {
-        claude.env("CLAUDE_CODE_ENTRYPOINT", e);
+        claude.env("HOOK_ENTRYPOINT", e);
     }
     let mut child = claude.spawn().unwrap();
     {
