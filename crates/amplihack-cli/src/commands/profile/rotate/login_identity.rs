@@ -141,6 +141,12 @@ fn stamp(dir: &Path) -> Result<Stamp, &'static str> {
     })
 }
 
+/// Whether a private live file is still the inode installed by the swap.
+/// This classifies the snapshot only; ended-login movement repeats ownership checks.
+pub(super) fn retained_file(dir: &Path, proof: &super::swap_provenance::LiveCredentials) -> bool {
+    stamp(dir).is_ok_and(|s| (s.file.dev, s.file.ino) == (proof.dev, proof.ino))
+}
+
 /// Local token presence from an unchanged trusted file, without a request.
 pub(super) fn trusted_token_present(dir: &Path) -> Result<(), &'static str> {
     let before = stamp(dir)?;

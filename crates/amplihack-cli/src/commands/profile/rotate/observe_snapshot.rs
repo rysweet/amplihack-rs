@@ -30,12 +30,16 @@ pub fn snapshot(ctx: &Ctx, state: &State) -> Result<Snap, ProfileError> {
     }
     let (mut live, proto) =
         identify::live_with(&ctx.store, &ctx.rs, &ctx.home, trusted_live.as_ref())?;
-    // A recorded OAuth login stays OAuth after sign-out. An actual API-key
-    // login has no OAuth tokens and must keep the ordinary platform path.
+    // Only the file installed by the swap retains OAuth classification after
+    // sign-out. A replacement or a legacy ledger keeps the platform path.
     let recorded_oauth = ledger.as_ref().is_some_and(|l| {
         l.live.is_some()
             && l.live_kind.is_none()
             && (l.login_identity.is_some() || l.account.is_some())
+            && l.live_credentials.as_ref().is_some_and(|proof| {
+                l.live.as_deref() == Some(proof.profile.as_str())
+                    && super::super::login_identity::retained_file(&ctx.home.join(".claude"), proof)
+            })
     });
     let home_no_oauth = !recorded_oauth
         && identify::login_kind(&ctx.home.join(".claude").join(CREDS)) == LoginKind::NoOAuth;

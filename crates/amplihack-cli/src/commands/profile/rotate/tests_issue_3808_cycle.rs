@@ -168,44 +168,82 @@ fn issue_3808_cycle_revalidates_ownership_after_measurement() {
 
 #[test]
 fn issue_3808_cycle_signed_out_oauth_cannot_be_reclassified_as_an_api_key() {
-    for proven in [false, true] {
-        let (e, mut ctx) = setup();
-        e.store
-            .add(&super::super::tests_swap::n("api-key"))
-            .unwrap();
-        private(&e.slot("api-key"), "{}");
-        private(&e.live(), "{}");
-        if !proven {
+    let (e, mut ctx) = setup();
+    e.store
+        .add(&super::super::tests_swap::n("api-key"))
+        .unwrap();
+    private(&e.slot("api-key"), "{}");
+    private(&e.live(), "{}");
+    let dead_ino = ino(&e.live());
+    assert_eq!(
+        run_cycle(&mut ctx, Mode::Watch).unwrap(),
+        CycleOutcome::Swapped,
+        "{}",
+        log_of(&e)
+    );
+    assert_eq!(ino(&e.slot("spare")), dead_ino);
+    let ledger = e.rs.load_ledger().unwrap().unwrap();
+    assert!(super::super::needs_sign_in::blocked(
+        &ledger,
+        "spare",
+        &e.root.join("spare")
+    ));
+    assert_eq!(ledger.live.as_deref(), Some("work"));
+    assert_eq!(fs::read_to_string(e.slot("api-key")).unwrap(), "{}");
+}
+
+#[test]
+fn issue_3808_cycle_replacement_api_key_and_legacy_ledgers_converge_to_platform() {
+    use super::super::pin;
+    use super::super::tests_swap::n;
+
+    for mode in [Mode::Watch, Mode::OneShot] {
+        for legacy in 0..4 {
+            let (e, mut ctx) = setup();
+            e.store.add(&n("api-key")).unwrap();
+            private(&e.slot("api-key"), "{}");
+            // Preserve the installed file so the replacement cannot reuse its inode.
+            let retained = e.home.join("retained-oauth-login");
+            fs::rename(e.live(), &retained).unwrap();
+            private(&e.live(), "{}");
+            let replacement_ino = ino(&e.live());
+            assert_ne!(replacement_ino, ino(&retained));
             let mut ledger = e.rs.load_ledger().unwrap().unwrap();
-            ledger.live_credentials = None;
-            e.rs.save_ledger(&ledger).unwrap();
+            if legacy != 0 {
+                ledger.live_credentials = None;
+                if legacy == 2 {
+                    ledger.login_identity = None; // Legacy account-only ownership.
+                } else if legacy == 3 {
+                    ledger.account = None; // Identity-only ownership.
+                }
+                e.rs.save_ledger(&ledger).unwrap();
+            }
+            let retained_bytes = fs::read(&retained).unwrap();
+            let incoming = fs::read(e.slot("work")).unwrap();
+            // Existing kind detection assigns the login without OAuth to
+            // the ledger's current profile, even with another API-key profile.
+            pin::write(&e.rs, &n("spare")).unwrap();
+            for _ in 0..2 {
+                assert_eq!(run_cycle(&mut ctx, mode).unwrap(), CycleOutcome::Held);
+                let ledger = e.rs.load_ledger().unwrap().unwrap();
+                assert_eq!(ledger.live.as_deref(), Some("spare"));
+                assert_eq!(ledger.live_kind.as_deref(), Some("platform"));
+                assert!(ledger.account.is_none());
+                assert!(ledger.login_identity.is_none());
+                assert!(ledger.live_credentials.is_none());
+                assert!(ledger.needs_sign_in.is_empty());
+                assert_eq!(ino(&e.live()), replacement_ino);
+                assert_eq!(fs::read_to_string(e.live()).unwrap(), "{}");
+                assert_eq!(fs::read(&retained).unwrap(), retained_bytes);
+                assert_eq!(fs::read(e.slot("work")).unwrap(), incoming);
+                assert!(!e.slot("spare").exists());
+                assert!(!e.rs.journal.exists());
+                assert!(
+                    !log_of(&e).contains("ended login recovery"),
+                    "{}",
+                    log_of(&e)
+                );
+            }
         }
-        let dead_ino = ino(&e.live());
-        let outcome = run_cycle(&mut ctx, Mode::Watch).unwrap();
-        assert_eq!(
-            outcome,
-            if proven {
-                CycleOutcome::Swapped
-            } else {
-                CycleOutcome::Alerted
-            },
-            "{}",
-            log_of(&e)
-        );
-        if proven {
-            assert_eq!(ino(&e.slot("spare")), dead_ino);
-            let ledger = e.rs.load_ledger().unwrap().unwrap();
-            assert!(super::super::needs_sign_in::blocked(
-                &ledger,
-                "spare",
-                &e.root.join("spare")
-            ));
-            assert_eq!(ledger.live.as_deref(), Some("work"));
-        } else {
-            assert_eq!(ino(&e.live()), dead_ino);
-            assert!(!e.slot("spare").exists());
-            assert!(log_of(&e).contains("last swap's credential inode"));
-        }
-        assert_eq!(fs::read_to_string(e.slot("api-key")).unwrap(), "{}");
     }
 }
