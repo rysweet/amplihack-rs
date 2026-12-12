@@ -146,3 +146,9 @@ mod tests_settings;
 mod tests_step_block;
 #[path = "tests_swap_record.rs"]
 mod tests_swap_record;
+
+#[path = "tests_issue_3808_cycle.rs"]
+#[cfg(target_os = "linux")]
+mod tests_issue_3808_cycle;
+#[path = "tests_issue_3808_status.rs"]
+mod tests_issue_3808_status;

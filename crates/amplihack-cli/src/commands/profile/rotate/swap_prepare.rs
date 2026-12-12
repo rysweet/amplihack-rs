@@ -31,6 +31,8 @@ pub(super) fn begin(
             .into(),
         live_ino: ino_at(live).ok_or_else(|| refused(LOGIN_NOT_MOVABLE))?,
         target_ino: ino_at(target).ok_or_else(|| refused(LOGIN_NOT_MOVABLE))?,
+        target_dev: Some(fs::symlink_metadata(target)?.dev()),
+        ended_login: None,
         home_lock_ino: None,
         to_lock_ino: None,
         started_at: now,

@@ -284,6 +284,9 @@ pub(super) struct Row {
     /// Issue #3750: why `sign_in_ends` is `None`, when a run said: the
     /// cause kept in the cache, shown beside `unknown`.
     pub(super) sign_in_end_cause: Option<&'static str>,
+    /// Display evidence from an elapsed end or the affected login file.
+    /// This never authorizes recovery or changes the recorded usage report.
+    pub(super) sign_in_ended: bool,
 }
 
 impl Row {
@@ -1087,31 +1090,19 @@ fn overflow_blocks(_store: &ProfileStore) -> std::collections::BTreeMap<String, 
 /// The selected API-key profiles (issue #1700), which of them is live in
 /// `~/.claude`, and the API-key block.
 #[derive(Default)]
-struct ApiKeys {
-    names: Vec<ProfileName>,
+pub(super) struct ApiKeys {
+    pub(super) names: Vec<ProfileName>,
     live: Option<ProfileName>,
     block: Option<(String, i64)>,
 }
 
 impl ApiKeys {
     #[cfg(unix)]
-    fn load(
+    pub(super) fn load(
         store: &ProfileStore,
         home: Option<&std::path::Path>,
         selected: &[ProfileName],
     ) -> Self {
-        let names: Vec<ProfileName> = super::kind::Ctx::load(store, home)
-            .platform_profiles(store)
-            .into_iter()
-            .filter(|p| selected.contains(p))
-            .collect();
-        if names.is_empty() {
-            return Self::default();
-        }
-        let live = names
-            .iter()
-            .find(|n| super::rotate::is_live(store, home, n))
-            .cloned();
         let ledger = super::rotate::ledger::RotateState::new(store.root())
             .load_ledger()
             .unwrap_or_else(|e| {
@@ -1120,6 +1111,28 @@ impl ApiKeys {
                 );
                 None
             });
+        let names: Vec<ProfileName> = super::kind::Ctx::load(store, home)
+            .platform_profiles(store)
+            .into_iter()
+            .filter(|p| selected.contains(p))
+            .filter(|p| {
+                let dir = if ledger.as_ref().and_then(|l| l.live.as_deref()) == Some(p.as_str()) {
+                    home.map(|h| h.join(".claude"))
+                } else {
+                    Some(store.root().join(p.as_str()))
+                };
+                !dir.is_some_and(|dir| {
+                    super::rotate::needs_sign_in::recorded_ended(ledger.as_ref(), p.as_str(), &dir)
+                })
+            })
+            .collect();
+        if names.is_empty() {
+            return Self::default();
+        }
+        let live = names
+            .iter()
+            .find(|n| super::rotate::is_live(store, home, n))
+            .cloned();
         let block = ledger.and_then(|l| {
             super::rotate::platform_block::active(&l, now_secs())
                 .map(|b| (b.reason.clone(), b.until))
@@ -1161,6 +1174,7 @@ impl ApiKeys {
                     model_login: None,
                     sign_in_ends: None,
                     sign_in_end_cause: None,
+                    sign_in_ended: false,
                 }
             })
             .collect()
@@ -1213,6 +1227,7 @@ fn build_rows(
                 model_login: p.model_login,
                 sign_in_ends: None,
                 sign_in_end_cause: None,
+                sign_in_ended: false,
             }
         })
         .collect()
@@ -1283,7 +1298,14 @@ fn sign_in_end_text(end: Option<i64>) -> String {
 /// `unknown`, or `unknown (<cause>)`.
 fn sign_in_end_line(r: &Row) -> String {
     #[cfg(unix)]
-    return super::sign_in_end::shown(r.sign_in_ends, r.sign_in_end_cause);
+    {
+        let shown = super::sign_in_end::shown(r.sign_in_ends, r.sign_in_end_cause);
+        if r.sign_in_ended {
+            format!("{shown} (sign-in ended)")
+        } else {
+            shown
+        }
+    }
     #[cfg(not(unix))]
     {
         let _ = r;
@@ -1357,6 +1379,24 @@ pub(super) fn read_sign_in_ends(
     for ((i, _, _), e) in wanted.iter().zip(ends) {
         rows[*i].sign_in_ends = e.end;
         rows[*i].sign_in_end_cause = e.cause.map(super::sign_in_end::Cause::text);
+    }
+    let ledger = super::rotate::ledger::RotateState::new(store.root())
+        .load_ledger()
+        .ok()
+        .flatten();
+    for r in rows.iter_mut().filter(|r| !r.api_key && !r.is_excluded()) {
+        let Ok(name) = ProfileName::parse(&r.profile) else {
+            continue;
+        };
+        let dir = if r.live_in {
+            home.join(".claude")
+        } else {
+            store.root().join(name.as_str())
+        };
+        r.sign_in_ended = r.sign_in_ends.is_some_and(|end| end <= now)
+            || r.direct_failure
+                .is_some_and(super::usage_direct::reason::ended_login)
+            || super::rotate::needs_sign_in::ended(ledger.as_ref(), name.as_str(), &dir);
     }
 }
 
@@ -2227,12 +2267,13 @@ pub(super) fn call_accepted(
 }
 
 /// Issue #3750: why [`run_for_stdout`] gave no stdout.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RunFault {
     /// It ran past the deadline.
     TimedOut,
-    /// It exited with a status other than 0.
-    Exited,
+    /// It exited with a status other than 0. Each stream is bounded by
+    /// `STREAM_CAP`. The caller must classify it into fixed diagnostic
+    /// text, never display or persist these potentially sensitive bytes.
+    Exited { stdout: String, stderr: String },
     /// It could not be started, read or waited for, or was cancelled.
     NotRun,
 }
@@ -2252,7 +2293,10 @@ pub(super) fn run_for_stdout(
     let a = attempt(cmd, None, Instant::now() + timeout);
     match (a.ended, a.output) {
         (Ended::Exited, Some(o)) if a.success => Ok(o.stdout),
-        (Ended::Exited, Some(_)) => Err(RunFault::Exited),
+        (Ended::Exited, Some(o)) => Err(RunFault::Exited {
+            stdout: o.stdout,
+            stderr: o.stderr,
+        }),
         (Ended::Deadline, _) => Err(RunFault::TimedOut),
         _ => Err(RunFault::NotRun),
     }
@@ -2762,6 +2806,8 @@ pub(super) fn state_label(r: &Row) -> &'static str {
         "excluded"
     } else if r.api_key {
         "api_key"
+    } else if r.sign_in_ended {
+        "sign-in ended"
     } else {
         r.report.state.as_str()
     }

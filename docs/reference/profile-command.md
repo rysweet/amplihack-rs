@@ -1965,6 +1965,7 @@ Every profile gets exactly one state:
 | State | Meaning |
 |-------|---------|
 | `excluded` | The profile is in the auto-switch `exclude` list and was not probed. See [Excluded profiles](#excluded-profiles). |
+| `sign-in ended` | A known sign-in end has passed, a direct identity read conclusively reports an ended login, the login has no OAuth token, or the preserved login still matches its `needs_sign_in` marker. Human and JSON output use this same state even when usage still answers. Excluded and API-key rows retain their own states. This display state does not authorize recovery or prove ownership. |
 | `ok` | The session or the all-models week was read, from a passive reading, a direct read, an accepted usage request or a `/usage` line, and neither is at 100%. |
 | `session_exhausted` | The session is at 100% or more and a session limit applies. A reading with [no session limit](#no-session-limit) never has this state. |
 | `weekly_exhausted` | The all-models week is at 100% or more and the session is not. |
@@ -1974,7 +1975,8 @@ Every profile gets exactly one state:
 | `unparsed` | The `/usage` output had nothing recognisable. Run again with `--raw` to see what Claude said. |
 | `error` | The probe could not run. The reason goes to stderr in both modes, and the JSON also has it in `error`. |
 
-When several apply, the first in this order wins: `excluded`, `error`, `timeout`,
+After the excluded, API-key and `sign-in ended` row rules, the first applicable
+usage state in this order wins: `error`, `timeout`,
 `spend_limit`, `session_exhausted`, `weekly_exhausted`, `ok`,
 `not_logged_in`, `unparsed`. A model-specific week line at 100% (for example
 `Current week (Opus)`) does not make a profile exhausted; the profile can
@@ -3079,6 +3081,10 @@ reads the cache only and runs nothing. The causes are:
 | `command not built` | The command could not be built (a refused profile folder). |
 | `claude auth status did not run` | It could not be started or read. |
 | `claude auth status exited non-zero` | It exited with a status other than 0. |
+| `claude auth status exited non-zero: not signed in` | Its bounded output reports that no login is signed in. |
+| `claude auth status exited non-zero: sign-in expired` | Its bounded output reports an expired sign-in. |
+| `claude auth status exited non-zero: permission denied` | Its bounded output reports a permission failure. |
+| `claude auth status exited non-zero: connection failed` | Its bounded output reports a connection or name-resolution failure. |
 | `claude auth status timed out` | It ran past the probe timeout. |
 | `no loginExpiresAt in the output` | Its output was not JSON with a `loginExpiresAt` time. |
 
@@ -3090,6 +3096,12 @@ never the output: `sign-in end time of profile <name> unknown: <cause>`.
 cause, and nothing runs for it. When a cycle reads a passed end time again
 and that read fails, the end time is kept, with the cause beside it:
 `2026-12-13T09:00:00Z (read again: <cause>)`.
+
+Non-zero exit diagnostics inspect at most the first 4096 bytes of each
+output stream, at a character boundary. They emit only the fixed categories
+above and never retain or print raw output. Unrecognized output keeps the
+generic non-zero cause. These diagnostics cannot authorize ended-login
+recovery. The sandbox, credential-variable removal and timeout still apply.
 
 There is no timer, poll or retry. A failed read is read again only when its
 login file changes, or when a person runs `amplihack profile usage
@@ -3129,8 +3141,10 @@ logins with no cache entry once it has released the lock after step 3, and
 before it measures, so the wait above holds up no other command that takes
 the lock, and step 6 reads the same times from the cache. A held cycle
 writes its ALERTs under the lock from the cache, then reads with the lock
-released, so a login read for the first time while the rotator is pinned
-gets its ALERT from the next held cycle.
+released. If it discovers a new end, it takes the lock again and revalidates
+the snapshot before recording the ALERT. A login first discovered inside
+the alert margin gets its ALERT in that held cycle, with the profile name
+and end time. Existing ALERT deduplication still applies.
 
 The file is private and written atomically; it contains times, causes and
 file metadata, never a token. A damaged file is read as empty, which costs
@@ -11383,6 +11397,7 @@ A cause never holds a token, an account or server text.
 | Cause | When |
 |-------|------|
 | `token expired` | The token is at or past its `expiresAt`, and no refresh replaced it. |
+| `sign-in ended` | HTTP 401 with a structured `authentication_error` whose message specifically says the login reached its time limit and cannot be renewed. Generic authentication errors retain their HTTP cause. This conclusive failure still needs ledger ownership and last-swap inode proof before preservation. |
 | `http 401`, `http 403`, `http 429` | The endpoint answered with that status. |
 | `http 3xx`, `http 4xx`, `http 5xx` | Any other status of that class. |
 | `timeout` | No answer within the 5-second timeout. |
@@ -11594,8 +11609,9 @@ ALERT: rotate ledger unreadable[ (<field>)]; live identity: <readable|cause>; no
 `(<field>)` appears when the ledger was read and parsed but a field was
 refused. It is one of these fixed texts, and never a value from the file:
 `unknown version`, `invalid profile name`, `invalid account or alert`,
-`invalid overflow field`, `invalid no_room`, `invalid hand-change field` or
-`invalid login_identity`. A ledger that cannot be read, is not a private
+`invalid overflow field`, `invalid no_room`, `invalid hand-change field`,
+`invalid login_identity`, `invalid live_credentials` or
+`invalid needs_sign_in`. A ledger that cannot be read, is not a private
 file or is not valid JSON gives the line without it.
 
 The cycle ends as `alerted`, seeds no record, moves no login and leaves the
@@ -17008,7 +17024,31 @@ back to the choices they make with no ledger. The Claude Code status line
 reads the auto-switch ledger (`<root>/.auto-switch.d/ledger.json`), not this
 one, and is unaffected.
 
-To recover, stop the rotator with `amplihack profile rotate stop`. In
+The same ledger also has two optional ended-login fields:
+
+- `live_credentials` holds `profile`, `dev` and `ino` from the incoming
+  login accepted by the last completed swap, including journal completion.
+  A valid profile name and nonzero inode are required. Missing proof in a
+  legacy ledger remains readable but cannot authorize ended-login recovery.
+  A failed login read never supplies this proof.
+- `needs_sign_in` maps profile names to the preserved login's `dev`, `ino`,
+  `size` and `modified` pair (seconds and nanoseconds). The inode must be
+  nonzero and nanoseconds must be from 0 through 999999999. A matching
+  login is ineligible until replacement material supersedes the marker.
+  Renaming preserves the marker; a new file or an in-place sign-in write
+  supersedes it. Replacement material still needs ordinary incoming
+  identity authorization.
+
+An invalid value stops the ledger load with its corresponding fixed field
+refusal above. No invalid marker or proof is silently repaired or dropped.
+These fields contain file metadata, never credential contents. See
+[Ended live sign-ins](../howto/claude-profile-rotation.md#recover-an-ended-live-sign-in)
+for preservation, ownership checks and no-target behavior. A known elapsed
+end alone can label a login `sign-in ended` in usage and rotation status;
+it cannot establish the ownership needed to rename that login.
+
+To recover from `invalid login_identity`, stop the rotator with
+`amplihack profile rotate stop`. In
 `<root>/.auto-switch.d/rotate/ledger.json`, remove the `login_identity` key
 or set it to `null`, and keep the file at mode `0600`. Then start the
 rotator again with `amplihack profile rotate start`. The block is written

@@ -218,6 +218,7 @@ fn snap_on_unmarked_key() -> Snap {
         trusted_live: None,
         identity_refusal: None,
         identity_cause: None,
+        ended_owner: None,
         candidate_refusals: Vec::new(),
         candidates: vec![n("work"), n("spare")],
         skips: Vec::new(),

@@ -70,6 +70,9 @@ impl Done<'_> {
     /// block stands on it in `l` at the decision time, by the swap record's
     /// own test ([`swap_record::spend_blocked`], issue #3484).
     fn live_room(&self, l: &RotateLedger, session_at: u8) -> Option<bool> {
+        if self.swapped.is_none() && self.first.ended_owner.is_some() {
+            return Some(false);
+        }
         let to = self.swapped.map(|[to, _]| to);
         let live = to.or_else(|| live_name(&self.first.live));
         let marked = live
@@ -93,10 +96,18 @@ pub(super) fn record(
     // Issue #2218: nothing measured is recorded under an excluded live
     // login's name; it was never probed.
     let recorded_live = live_name(&d.first.live).filter(|_| !d.first.live_excluded);
+    // A usage response from an ended login proves no capacity. Keep the
+    // response for display, but never offer it to waiting work as room.
+    let dead = super::super::decide::Probed::excluded().reading;
+    let capacity_live = if d.first.ended_owner.is_some() {
+        &dead
+    } else {
+        d.live
+    };
     let unreadable = refresh_capacity(
         ctx,
         recorded_live,
-        d.live,
+        capacity_live,
         d.others,
         d.t,
         d.tag,
@@ -104,10 +115,17 @@ pub(super) fn record(
     );
     // Issue #2885: said once, not left as a silent skip.
     ctx.note_keychain(out, d.t, unreadable);
-    no_room::record(l, ctx, d.first, (d.live, d.others), d.probed, d.measured_at);
+    no_room::record(
+        l,
+        ctx,
+        d.first,
+        (capacity_live, d.others),
+        d.probed,
+        d.measured_at,
+    );
     let left = d
         .swapped
-        .filter(|_| !d.first.live_excluded)
+        .filter(|_| !d.first.live_excluded && d.first.ended_owner.is_none())
         .map(|[_, from]| (from, d.live));
     let (s, m, t) = (&ctx.settings, d.measured_at, d.t);
     for line in swap_back::update(l, s, recorded_live, d.probed, left, m, t) {

@@ -11,7 +11,8 @@ pub fn snapshot(ctx: &Ctx, state: &State) -> Result<Snap, ProfileError> {
     let identity_cause = live_read.as_ref().err().copied();
     let trusted_live = live_read.ok();
     let mut identity_refusal = None;
-    if let Some(l) = ctx.rs.load_ledger()?
+    let ledger = ctx.rs.load_ledger()?;
+    if let Some(l) = &ledger
         && let Some(raw) = l.live.as_deref()
     {
         let n = ProfileName::parse(raw)?;
@@ -27,7 +28,40 @@ pub fn snapshot(ctx: &Ctx, state: &State) -> Result<Snap, ProfileError> {
             _ => None,
         };
     }
-    let (live, proto) = identify::live_with(&ctx.store, &ctx.rs, &ctx.home, trusted_live.as_ref())?;
+    let (mut live, proto) =
+        identify::live_with(&ctx.store, &ctx.rs, &ctx.home, trusted_live.as_ref())?;
+    // Only the file installed by the swap retains OAuth classification after
+    // sign-out. A replacement or a legacy ledger keeps the platform path.
+    let recorded_oauth = ledger.as_ref().is_some_and(|l| {
+        l.live.is_some()
+            && l.live_kind.is_none()
+            && (l.login_identity.is_some() || l.account.is_some())
+            && l.live_credentials.as_ref().is_some_and(|proof| {
+                l.live.as_deref() == Some(proof.profile.as_str())
+                    && super::super::login_identity::retained_file(&ctx.home.join(".claude"), proof)
+            })
+    });
+    let home_no_oauth = !recorded_oauth
+        && identify::login_kind(&ctx.home.join(".claude").join(CREDS)) == LoginKind::NoOAuth;
+    // An ended read supplies no account. Only the retained ledger and inode
+    // proof can name this file, and the swap repeats that proof under refresh locks.
+    let mut ended_owner = None;
+    if !home_no_oauth
+        && identity_cause.is_some_and(crate::commands::profile::usage_direct::reason::ended_login)
+    {
+        match super::super::login_identity::Ended::read(
+            &ctx.store,
+            &ctx.rs,
+            &ctx.home,
+            ctx.identity_reader(),
+        ) {
+            Ok(ended) => {
+                live = LiveId::Known(ended.owner);
+                ended_owner = Some(ended.account);
+            }
+            Err(error) => identity_refusal = Some(error.to_string()),
+        }
+    }
     let liveness = (ctx.scan)(root);
     // Issue #2820: an unreadable process no longer hides every session;
     // only a process table that cannot be used does.
@@ -79,8 +113,6 @@ pub fn snapshot(ctx: &Ctx, state: &State) -> Result<Snap, ProfileError> {
         .iter()
         .find(|e| e.tier == PLATFORM_TIER)
         .map(|e| &e.name);
-    let home_no_oauth =
-        identify::login_kind(&ctx.home.join(".claude").join(CREDS)) == LoginKind::NoOAuth;
     // On an API-key profile, no other one is a target: they share one
     // credential, so such a move would change nothing but the name.
     let on_key = home_no_oauth && live_name.as_ref().is_some_and(|n| platforms.contains(n));
@@ -133,6 +165,7 @@ pub fn snapshot(ctx: &Ctx, state: &State) -> Result<Snap, ProfileError> {
     Ok(Snap {
         account: trusted_live.as_ref().map(|a| a.key().to_string()),
         trusted_live,
+        ended_owner,
         identity_refusal,
         identity_cause,
         candidate_refusals,

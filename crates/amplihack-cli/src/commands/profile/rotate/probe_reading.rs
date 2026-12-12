@@ -222,6 +222,7 @@ fn direct_label(why: &str) -> Option<ProbeLabel> {
         Reason::NoFile
         | Reason::Refused
         | Reason::NoToken
+        | Reason::SignInEnded
         | Reason::Expired
         | Reason::CreditsOn
         | Reason::RefreshRefused

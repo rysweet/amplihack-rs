@@ -32,6 +32,7 @@ fn snap() -> Snap {
         trusted_live: None,
         identity_refusal: None,
         identity_cause: None,
+        ended_owner: None,
         candidate_refusals: Vec::new(),
         candidates: vec![n("quiet"), n("tried"), n("stale")],
         skips: vec![(n("busy"), Skip::SessionRunning), (n("lent"), Skip::Leased)],

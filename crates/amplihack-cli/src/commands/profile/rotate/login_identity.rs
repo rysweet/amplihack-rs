@@ -22,6 +22,11 @@ impl std::fmt::Debug for Identity {
     }
 }
 impl Identity {
+    /// Recover only the identity already retained in trusted state.
+    pub(super) fn account(&self) -> Option<Account> {
+        Account::from_block(&self.0)
+    }
+
     /// Capture an account returned by the trusted reader.
     pub fn new(account: &Account) -> Self {
         Self(account.block())
@@ -134,6 +139,12 @@ fn stamp(dir: &Path) -> Result<Stamp, &'static str> {
             links: f.nlink(),
         },
     })
+}
+
+/// Whether a private live file is still the inode installed by the swap.
+/// This classifies the snapshot only; ended-login movement repeats ownership checks.
+pub(super) fn retained_file(dir: &Path, proof: &super::swap_provenance::LiveCredentials) -> bool {
+    stamp(dir).is_ok_and(|s| (s.file.dev, s.file.ino) == (proof.dev, proof.ino))
 }
 
 /// Local token presence from an unchanged trusted file, without a request.
@@ -315,6 +326,10 @@ impl Bound {
     pub fn current(&self) -> bool {
         stamp(&self.dir).is_ok_and(|now| now == self.stamp)
     }
+    /// Non-secret file identity captured by this accepted reading.
+    pub(super) fn device_inode(&self) -> (u64, u64) {
+        (self.stamp.file.dev, self.stamp.file.ino)
+    }
     /// Rebinds the exact login after our journalled rename while its
     /// refresh lock is held. Rename changes ctime, never file contents,
     /// inode, size, mtime, owner, mode or link count.
@@ -340,46 +355,12 @@ impl Bound {
         }
     }
 }
-impl Reader<'_> {
-    /// Reads only an unchanged private regular login; platform evidence must
-    /// be explicitly permitted by the caller's existing kind policy. The
-    /// error is the cause, one of "Identity read causes".
-    pub fn bound(&self, dir: &Path, platform: bool) -> Result<Bound, &'static str> {
-        let before = stamp(dir)?;
-        let kind = login_kind(&dir.join(CREDS));
-        if kind == LoginKind::NoOAuth && !platform {
-            return Err(reason::NO_TOKEN);
-        }
-        // Excluded logins use local identity even with an empty OAuth block;
-        // token reporting observes presence separately from authorization.
-        if kind == LoginKind::OAuth && !self.budget.is_local_only(dir) {
-            crate::commands::profile::usage_direct::token_present(dir)?;
-        }
-        if !self.budget.available() {
-            return Err(BUDGET_SPENT);
-        }
-        let account = match kind {
-            LoginKind::OAuth if self.budget.is_local_only(dir) => {
-                Some(self.budget.local_account(dir)?)
-            }
-            LoginKind::OAuth => Some(self.budget.read(self.read, dir)?),
-            LoginKind::NoOAuth => None,
-            LoginKind::Unreadable | LoginKind::Missing => return Err(LOGIN_UNTRUSTED),
-        };
-        if !stamp(dir).is_ok_and(|now| now == before) {
-            return Err(LOGIN_CHANGED);
-        }
-        Ok(Bound {
-            dir: dir.to_path_buf(),
-            stamp: before,
-            account,
-        })
-    }
-    /// Read an OAuth identity without accepting a platform login.
-    pub fn oauth(&self, dir: &Path) -> Result<Account, &'static str> {
-        self.bound(dir, false)?.account.ok_or(reason::NO_TOKEN)
-    }
-}
+#[path = "login_bound.rs"]
+mod bound;
+
+#[path = "login_ended.rs"]
+mod ended;
+pub(super) use ended::Ended;
 
 /// Default bounded reader for standalone rotation entry points.
 pub fn default_read() -> ReadFn {

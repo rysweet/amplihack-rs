@@ -45,14 +45,8 @@ pub use outcome::{CycleOutcome, Mode};
 /// Steps 4 and 5 of a cycle: measure, then decide.
 pub(super) type MeasureFn = fn(&Ctx, &Snap) -> Result<Measurement, ProfileError>;
 
-/// Records the cycle as ended at `t`, after measuring from `measured_at`,
-/// with its overflow tag and its room reading; see
-/// [`overflow_record::record`].
-///
-/// `live_room` is `None` for every cycle that measured nothing about the
-/// login left in place: a guided cycle, a cycle skipped because the ledger
-/// moved under it, an idle record and a `profile switch` record all pass
-/// `None`, and every reader of the ledger takes that as no room.
+/// Record the cycle's end, measurement time, overflow tag and room reading.
+/// Unmeasured cycles pass `live_room: None`, which readers treat as no room.
 pub(super) fn save(
     ctx: &Ctx,
     l: &mut RotateLedger,
@@ -244,7 +238,13 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
     let probes = probed.as_ref();
     let (mut l, lifted) = lift_locked(ctx, &mut out, &first, probes, &saw.extra, measured_at, t)?;
     let blocked = capacity::spend_blocked(&l, live_name(&first.live), &new_blocks, t);
-    let room = Room::live(probed.as_ref(), &live, first.platform_live(), tag, blocked);
+    let room = if first.ended_owner.is_some() {
+        // Usage can still answer for an ended login. It cannot establish
+        // capacity or turn the no-target recovery ALERT into an advisory.
+        Room::Unread
+    } else {
+        Room::live(probed.as_ref(), &live, first.platform_live(), tag, blocked)
+    };
     let at = (next_plan_reset, &saw.extra.near[..], &unread[..]); // #3538, #3689.
     let stay_line = stay_note(tag, live_name(&first.live), saw.leave_due(), at);
     if block_spend_limited(&mut out, &mut l, &new_blocks, t) || lifted {

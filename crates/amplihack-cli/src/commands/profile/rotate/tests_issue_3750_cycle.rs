@@ -5,6 +5,7 @@
 
 use super::cycle::{Ctx, Mode, run_cycle};
 use super::decide::{Decision, Reason};
+use super::identify::Account;
 use super::identify::Skip;
 use super::log::Sink;
 use super::observe::{Measurement, Snap, decide_measured, snapshot};
@@ -23,6 +24,7 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
+use std::path::Path;
 
 const HOUR: i64 = 3600;
 const DAY: i64 = 86_400;
@@ -33,6 +35,18 @@ thread_local! {
     static LIVE: Cell<(f64, f64)> = const { Cell::new((10.0, 10.0)) };
     /// `spare`'s session and week use, as the stand-in probe reads.
     static SPARE: Cell<(f64, f64)> = const { Cell::new((10.0, 10.0)) };
+    static IDENTITY_READS: Cell<usize> = const { Cell::new(0) };
+}
+
+fn counted_identity(dir: &Path) -> Result<Account, &'static str> {
+    IDENTITY_READS.with(|c| c.set(c.get() + 1));
+    tests_fixture_identity::read(dir)
+}
+
+fn counted_cycle(ctx: &mut Ctx) -> usize {
+    IDENTITY_READS.with(|c| c.set(0));
+    cycle(ctx);
+    IDENTITY_READS.with(Cell::get)
 }
 
 fn now() -> i64 {
@@ -329,6 +343,18 @@ fn a_pinned_rotator_still_writes_the_alerts() {
     pin::write(&e.rs, &n("work")).unwrap();
     assert_eq!(pin::read(&e.rs), PinState::Pinned(n("work")));
     cycle(&mut ctx);
+    assert_eq!(
+        sign_in_alerts(&e, "work").len(),
+        1,
+        "first cycle: {}",
+        log_of(&e)
+    );
+    assert_eq!(
+        sign_in_alerts(&e, "spare").len(),
+        2,
+        "first cycle: {}",
+        log_of(&e)
+    );
     cycle(&mut ctx);
     assert_eq!(live_of(&e).as_deref(), Some("work"), "a pin moves nothing");
     assert_eq!(sign_in_alerts(&e, "work").len(), 1, "{}", log_of(&e));
@@ -336,6 +362,81 @@ fn a_pinned_rotator_still_writes_the_alerts() {
     let l = e.rs.load_ledger().unwrap().unwrap();
     assert!(l.sign_in_end_alerts["work"].days);
     assert!(l.sign_in_end_alerts["spare"].margin);
+}
+
+#[test]
+fn issue_3808_alert_first_held_discovery_is_unlocked_and_deduplicated() {
+    let (e, s, mut ctx) = setup();
+    let end = at(2 * DAY);
+    s.answer("live", &end);
+    s.answer("spare", &end);
+    pin::write(&e.rs, &n("work")).unwrap();
+    let state = State::new(&e.root).unwrap();
+    s.check_lock(&state.dir.join("lock"));
+    ctx.identity = counted_identity;
+    let discovery_reads = counted_cycle(&mut ctx);
+    for (name, who) in [("work", "live"), ("spare", "spare")] {
+        let alerts = sign_in_alerts(&e, name);
+        assert_eq!(alerts.len(), 1, "first discovery: {}", log_of(&e));
+        assert!(alerts[0].contains(&end));
+        assert_eq!(s.lock_seen(who), ["free"]);
+    }
+    let cached_reads = counted_cycle(&mut ctx);
+    assert!(
+        discovery_reads > cached_reads,
+        "first discovery revalidates"
+    );
+    assert_eq!(counted_cycle(&mut ctx), cached_reads, "cached held cycle");
+    ctx.sign_in_claude = Claude::CacheOnly;
+    assert_eq!(
+        counted_cycle(&mut ctx),
+        cached_reads,
+        "cache-only held cycle"
+    );
+    for (name, who) in [("work", "live"), ("spare", "spare")] {
+        assert_eq!(sign_in_alerts(&e, name).len(), 1, "deduplicated");
+        assert_eq!(s.count(who), 1, "cached after discovery");
+    }
+    assert_eq!(live_of(&e).as_deref(), Some("work"));
+}
+
+#[test]
+fn issue_3808_alert_failed_held_discovery_does_not_repeat_identity_scan() {
+    let (e, s, mut ctx) = setup();
+    s.fail("live");
+    s.fail("spare");
+    pin::write(&e.rs, &n("work")).unwrap();
+    ctx.identity = counted_identity;
+    let failed_reads = counted_cycle(&mut ctx);
+    assert_eq!(counted_cycle(&mut ctx), failed_reads, "cached failure");
+    ctx.sign_in_claude = Claude::CacheOnly;
+    assert_eq!(
+        counted_cycle(&mut ctx),
+        failed_reads,
+        "cache-only held cycle"
+    );
+    assert!(sign_in_alerts(&e, "work").is_empty());
+    assert!(sign_in_alerts(&e, "spare").is_empty());
+    assert_eq!((s.count("live"), s.count("spare")), (1, 1));
+}
+
+#[test]
+fn issue_3808_alert_held_discovery_rejects_replaced_login_result() {
+    let (e, s, mut ctx) = setup();
+    s.answer("spare", &at(DAY));
+    s.replace_login("spare", &e.slot("spare"));
+    pin::write(&e.rs, &n("work")).unwrap();
+    cycle(&mut ctx);
+    assert_eq!(s.count("spare"), 1, "end was discovered");
+    assert!(sign_in_alerts(&e, "spare").is_empty(), "{}", log_of(&e));
+    assert!(
+        !e.rs
+            .load_ledger()
+            .unwrap()
+            .unwrap()
+            .sign_in_end_alerts
+            .contains_key("spare")
+    );
 }
 
 #[test]

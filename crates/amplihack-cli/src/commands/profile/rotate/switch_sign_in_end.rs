@@ -101,7 +101,12 @@ pub(in crate::commands::profile::rotate) fn judge(
     let when = utc(Some(end));
     if end <= now {
         return match answer {
-            Answer::Answered(e) if e == end => Ok(None),
+            Answer::Answered(e) if e == end => {
+                // An explicit switch may override the automatic margin only
+                // after its existing post-end usage proof succeeds.
+                restore(snap, name);
+                Ok(None)
+            }
             Answer::Silent(e) if e == end => Err(format!(
                 "profile {name} is not a rotate candidate (sign-in end): its sign-in ended at \
                  {when} and its login did not answer a usage probe; sign in to it again"
@@ -112,17 +117,25 @@ pub(in crate::commands::profile::rotate) fn judge(
             )),
         };
     }
-    let before = snap.skips.len();
-    snap.skips
-        .retain(|(n, s)| !(n == name && *s == Skip::SignInEnd));
-    if snap.skips.len() == before {
+    if !restore(snap, name) {
         return Ok(None);
     }
-    snap.candidates.push(name.clone());
     Ok(Some(format!(
         "{WARNED} profile {name} sign-in ends at {when}, within --sign-in-end-margin; \
          switched as asked; sign in to it again soon"
     )))
+}
+
+/// Undo only the margin filter for the named, explicitly requested login.
+fn restore(snap: &mut Snap, name: &ProfileName) -> bool {
+    let before = snap.skips.len();
+    snap.skips
+        .retain(|(n, s)| !(n == name && *s == Skip::SignInEnd));
+    if snap.skips.len() == before {
+        return false;
+    }
+    snap.candidates.push(name.clone());
+    true
 }
 
 /// Writes the warning [`judge`] returned to the rotate log and to stderr.

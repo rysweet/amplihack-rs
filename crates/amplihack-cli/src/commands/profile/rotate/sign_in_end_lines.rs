@@ -45,6 +45,12 @@ pub(super) fn status_lines(
     let names = store.list().unwrap_or_default();
     // An unreadable exclude list excludes every profile, as it does for a read.
     let excluded = crate::commands::profile::usage_cmd::exclude_list(store.root(), |_| {});
+    let ledger = super::ledger::RotateState::new(store.root())
+        .load_ledger()
+        .ok()
+        .flatten();
+    let kinds = crate::commands::profile::kind::Ctx::load(store, Some(home));
+    let now = chrono::Utc::now().timestamp();
     let lines = names
         .iter()
         .filter_map(|n| ProfileName::parse(n).ok())
@@ -54,13 +60,23 @@ pub(super) fn status_lines(
             } else {
                 Place::Parked
             };
-            let read = excluded.as_ref().is_ok_and(|x| !x.contains(&n));
+            let file = crate::commands::profile::sign_in_end::login_file(store, home, &n, place);
+            let dir = file.parent().expect("login file has a directory");
+            // A preserved or retained signed-out OAuth login can look like
+            // an API-key file. Consult its recorded evidence before kind.
+            let read = excluded.as_ref().is_ok_and(|x| !x.contains(&n))
+                && (super::needs_sign_in::recorded_ended(ledger.as_ref(), n.as_str(), dir)
+                    || kinds.kind(store, &n) != crate::commands::profile::kind::Kind::Platform);
             let end = if read {
                 r.end(&n, place)
             } else {
                 SignInEnd::default()
             };
-            format!("sign-in ends: {n} {}", end.text())
+            let ended = read
+                && (end.end.is_some_and(|at| at <= now)
+                    || super::needs_sign_in::ended(ledger.as_ref(), n.as_str(), dir));
+            let state = if ended { " (sign-in ended)" } else { "" };
+            format!("sign-in ends: {n} {}{state}", end.text())
         })
         .collect();
     if let Err(line) = r.save() {
