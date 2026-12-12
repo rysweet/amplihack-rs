@@ -72,6 +72,8 @@ fn a_named_model_week_alone_makes_no_swap_due() {
         assert_eq!(reads("aspen"), 1);
         assert_eq!((reads("birch"), reads("spare")), (0, 0), "{}", f.log());
         assert!(calls().is_empty());
+        // The decision judged the live plan login, and so did the walk.
+        assert_eq!(judged(), vec![(true, false)], "{}", f.log());
     });
 }
 
@@ -111,4 +113,44 @@ fn a_live_login_at_its_session_or_week_line_swaps_as_before() {
             assert!(!no_swap_entry(&f));
         });
     }
+}
+
+/// A live login no profile owns is decided on with no profile's name
+/// (`Snap::measured_live` is `None`), so the decision does not judge its
+/// per-model weeks away: its named Fable week still needs a swap. The walk's
+/// due test takes the decision's own answer (`Seen::live_judged`) rather
+/// than a copy of the rule, so it counts that swap due too, even where the
+/// decision is a stay; a copy that judged every live login with no credit
+/// login or standing block would count it not due and stop reading.
+///
+/// Here the decision moves at once (a week-due swap gives no rule-2 bound,
+/// so `aspen` has session room), and the walk reads every plan login, as
+/// due swaps do (#1906). An excluded live login is never read, so it has no
+/// per-model week to judge.
+#[test]
+fn an_unowned_live_login_with_a_named_model_week_is_judged_as_the_decision_judges_it() {
+    use crate::commands::profile::rotate::identify::LiveId;
+    let f = fleet(&["aspen", "birch"], &[]);
+    private_run(&f, |t| {
+        let mut l = f.e.rs.load_ledger().unwrap().unwrap();
+        l.live = None;
+        f.e.rs.save_ledger(&l).unwrap();
+        let stranger =
+            r#"{"oauthAccount":{"accountUuid":"u-new","emailAddress":"new@example.com"}}"#;
+        std::fs::write(f.e.home.join(".claude.json"), stranger).unwrap();
+        let mut c = watch_3799(&f, true);
+        let snap = snapshot(&c, &State::new(c.store.root()).unwrap()).unwrap();
+        assert_eq!(snap.live, LiveId::Adopt, "no profile owns the live login");
+        set(UNOWNED, fable(t, 8.0, 23.0, 98.5));
+        set("aspen", fable(t, 60.0, 20.0, 40.0));
+        set("birch", fable(t, 0.0, 20.0, 40.0));
+        set("spare", fable(t, 0.0, 20.0, 100.0));
+        let outcome = cycle(&mut c, t, Mode::Watch);
+        let log = f.log();
+        assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
+        assert_eq!(judged(), vec![(false, true)], "{log}");
+        assert_eq!(reads(UNOWNED), 1, "{log}");
+        assert_eq!((reads("aspen"), reads("birch")), (1, 1), "{log}");
+        assert!(f.live_is("birch"), "{log}");
+    });
 }

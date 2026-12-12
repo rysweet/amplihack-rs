@@ -208,7 +208,7 @@ pub(super) fn measure(
             let g = (probe.clone(), live_label, probes, said);
             let mut m = decide::on(ctx, snap, c, g, stored, Some(&walked))?;
             let credit_left = queue.iter().any(is_credit);
-            due |= due::is_due(ctx, snap, &m);
+            due |= due::is_due(ctx, &m);
             bound = due.then(|| due::bound(ctx, snap, &m)).flatten();
             let read_on = due && end.is_none() && !plan_done(&queue);
             let step = if read_on || credit_left && waits_for_credit(snap, &m, confirmed) {

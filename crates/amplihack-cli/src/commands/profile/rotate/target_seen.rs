@@ -241,6 +241,8 @@ pub struct Seen {
     /// Issue #3736: the plan logins held back by the session line
     /// (`overflow::Verdict::session_line`), which the ALERT line names.
     pub session_line: Vec<ProfileName>,
+    /// Issue #3799: the decision judged the live login (`live_model_week`); `walk_due` follows.
+    pub live_judged: bool,
 }
 
 impl Seen {
@@ -307,8 +309,7 @@ pub fn reading_used(extra: &Extra, name: &ProfileName, p: &Probed) -> Reading {
 }
 
 /// The cycle's [`Seen`] for the plan candidates in `probes` and the plan
-/// logins `snap` skipped as `no account`. `may_cross`, `why` and
-/// `live_blocked` are set by the caller.
+/// logins `snap` skipped as `no account`; the caller sets the rest.
 pub fn build(
     snap: &Snap,
     extra: Extra,
@@ -339,12 +340,11 @@ pub fn build(
         let fit = fit_blocked(&m, block, week_max);
         logins.insert(name.clone(), Standing { basis, fit, block });
     }
-    // Issue #2910: every plan login the cycle did not read, with the reason
-    // the cycle's own `skip:` line gives. Without these a cycle could log
-    // `skip: x (directory refused)` and then claim `no profile has capacity`
-    // in the same breath, which is the wording the deputy reported on 22
-    // November. `no account` keeps its own basis, which the line already
-    // reports as `unknown (identity unavailable)`.
+    // Issue #2910: every plan login the cycle did not read, with the reason the cycle's own
+    // `skip:` line gives. Without these a cycle could log `skip: x (directory refused)` and then
+    // claim `no profile has capacity` in the same breath, which is the wording the deputy
+    // reported on 22 November. `no account` keeps its own basis, which the line already reports
+    // as `unknown (identity unavailable)`.
     let reason_of =
         |name: &ProfileName| snap.skips.iter().find(|(s, _)| s == name).map(|(_, k)| *k);
     let unread = snap
