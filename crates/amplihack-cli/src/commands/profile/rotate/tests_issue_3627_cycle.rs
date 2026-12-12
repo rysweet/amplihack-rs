@@ -1,7 +1,7 @@
 //! Issue #3627: the rotator enters a credit login only after a call on it is
 //! accepted, a spend-limit answer keeps a credit login out until a later
 //! call on it is accepted, and a step's limit block is written for the login
-//! the attempt started on.
+//! the attempt started on, unless the host login moved while it ran (#3783).
 //!
 //! The real `run_cycle` runs on the #3504 cycle fixture: a private HOME and
 //! profile root under the test's temporary folder, with the stand-in credit
@@ -40,7 +40,7 @@ use super::super::decide::Reading;
 use super::super::decide::target_seen::Extra;
 use super::super::observe::{Measurement, Snap, decide_with, live_name};
 use super::super::spend_blocks::{call_check, credit_entry};
-use super::super::step_block::{handoff, note_limit_block};
+use super::super::step_block::{handoff, note_limit_block, note_unattributed};
 use super::super::tests_issue_1804_cycle::{CREDITS, CREDS, Fx, WORK, n};
 use super::super::tests_swap::{login, private};
 use super::tests_issue_3504_cycle::{TIER1, listed, live_login, probed, tier1_live};
@@ -457,7 +457,7 @@ fn home_waiter(f: &Fx, home: &std::path::Path) -> Waiter {
 }
 
 #[test]
-fn an_attempt_that_ends_after_a_swap_blocks_the_login_it_started_on() {
+fn an_attempt_that_ends_after_a_swap_blocks_no_login() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, c) = start(CallAnswer::Declined);
     let _env = private_env(&f, &c);
@@ -470,15 +470,19 @@ fn an_attempt_that_ends_after_a_swap_blocks_the_login_it_started_on() {
     w.note_attempt_login(None);
     // The rotator swaps to `work` while the attempt runs; the attempt then
     // meets a limit.
-    write_record(&f.root, &record(TIER1, WORK, t - 1));
+    write_record(&f.root, &record(TIER1, WORK, now()));
+    // Issue #3783: the session took the login swapped in, so the limit
+    // cannot be booked to the starting login.
     let login = w.refused_profile(None);
-    assert_eq!(login, Some(Ok(n(TIER1))), "the starting login");
-    let Some(Ok(login)) = login else {
-        unreachable!()
-    };
-    note_limit_block(&f.root, &login, t, Some(t + 3600), LimitKind::Session);
-    assert!(listed(&f, TIER1).is_some(), "the starting login is blocked");
-    assert_eq!(listed(&f, WORK), None, "the login swapped in is not");
+    assert_eq!(login, Some(Err(n(TIER1))), "the login cannot be told");
+    // Book the answer as `auto_switch::rerun` does, so a regression to an
+    // `Ok` answer writes a block and fails the checks below.
+    match login.expect("the start login is named") {
+        Ok(login) => note_limit_block(&f.root, &login, t, Some(t + 3600), LimitKind::Session),
+        Err(began) => note_unattributed(&f.root, &began, t, LimitKind::Session),
+    }
+    assert_eq!(listed(&f, TIER1), None, "the starting login is not blocked");
+    assert_eq!(listed(&f, WORK), None, "nor is the login swapped in");
 }
 
 #[test]

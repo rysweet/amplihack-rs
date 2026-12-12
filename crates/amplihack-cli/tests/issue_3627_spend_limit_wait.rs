@@ -64,11 +64,15 @@ fn x_is_a_credit_login(f: &Fixture) {
 }
 
 /// The rotator swaps X out for Y while call 1 is failing, and its reading of
-/// Y shows no room, as a plan login at 100% that still answers calls reads.
-/// The step does not wait for X's reset: it retries on Y at once. This is
-/// the behaviour test item 5 asks for.
+/// Y shows no room. Since #3783 a swap during the attempt is a move: the
+/// limit cannot be told to belong to X, so the step writes no block on X,
+/// does not take the credit login's wait for a login change, and waits as
+/// for an unknown login. That is a capacity wait for the stated reset, which
+/// here runs to its deadline on the virtual clock before the step retries.
+/// #3627's credit wait still applies when the swap comes during the wait
+/// (the next test).
 #[test]
-fn a_credit_spend_limit_then_a_swap_retries_on_the_new_login_without_waiting_for_the_reset() {
+fn a_credit_spend_limit_after_a_swap_during_the_attempt_waits_as_for_an_unknown_login() {
     let f = with_profiles();
     x_is_a_credit_login(&f);
     let _rotator = rotator_running(&f);
@@ -78,18 +82,26 @@ fn a_credit_spend_limit_then_a_swap_retries_on_the_new_login_without_waiting_for
         .env("ROOM_ON_CALL", room_on_login(1, 5, false, "Y"));
     let out = f.run(&mut c);
     assert!(out.status.success(), "{}", describe(&out));
-    assert_eq!(f.count("0"), 2, "the limit on X, then the retry on Y");
+    assert_eq!(f.count("0"), 2, "the limit, then the retry on Y");
     let ev = events(&out);
+    assert!(
+        ev[0].starts_with("waiting_for_capacity reason=reset_too_far harness=claude until=2"),
+        "a capacity wait with a deadline, not the credit wait: {ev:?}"
+    );
+    assert!(
+        ev.iter().all(|e| !e.contains("wait=login_change")),
+        "no login-change wait: {ev:?}"
+    );
+    assert!(
+        ev.iter().any(|e| e.contains(" limit=unknown ")),
+        "a wait for an unknown login: {ev:?}"
+    );
     assert_eq!(
-        ev,
-        [
-            SPEND_WAITING,
-            SPEND_START,
-            "end reason=login changed",
-            "resume attempt=2",
-        ],
+        ev.last().map(String::as_str),
+        Some("resume attempt=2"),
         "{ev:?}"
     );
+    assert!(no_block_on_x(&f.profiles), "no block on X");
     assert_eq!(claude_stdout(&out), "attempt 2 output\n");
 }
 
