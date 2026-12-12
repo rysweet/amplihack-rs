@@ -99,9 +99,9 @@ CHECKPOINT_COMMAND="$(printf '%s\n' "$CHECKPOINT_BLOCK" | awk '
 ')"
 CHECKPOINT_HELPER="$REPO_ROOT/amplifier-bundle/tools/workflow_doc_review_checkpoint.sh"
 if [[ -f "$CHECKPOINT_HELPER" ]] \
-   && printf '%s\n' "$CHECKPOINT_COMMAND" | grep -qxF '  CONTEXT_HELPER="${AMPLIHACK_BUNDLE_ROOT:-$AMPLIHACK_HOME}/amplifier-bundle/tools/workflow_context.sh"' \
-   && printf '%s\n' "$CHECKPOINT_COMMAND" | grep -qxF 'DOC_CHECKPOINT_HELPER="$(dirname "$CONTEXT_HELPER")/workflow_doc_review_checkpoint.sh"' \
-   && printf '%s\n' "$CHECKPOINT_COMMAND" | grep -qxF '  . "$DOC_CHECKPOINT_HELPER"'; then
+   && grep -qxF '  CONTEXT_HELPER="${AMPLIHACK_BUNDLE_ROOT:-$AMPLIHACK_HOME}/amplifier-bundle/tools/workflow_context.sh"' <<<"$CHECKPOINT_COMMAND" \
+   && grep -qxF 'DOC_CHECKPOINT_HELPER="$(dirname "$CONTEXT_HELPER")/workflow_doc_review_checkpoint.sh"' <<<"$CHECKPOINT_COMMAND" \
+   && grep -qxF '  . "$DOC_CHECKPOINT_HELPER"' <<<"$CHECKPOINT_COMMAND"; then
     pass linkage "canonical command sources the fixed sibling of selected context helper"
 else
     fail linkage "canonical command/helper sourcing relationship is broken"
@@ -116,7 +116,7 @@ $(cat "$CHECKPOINT_HELPER")"
 # ---------------------------------------------------------------------------
 if [[ -z "${REVIEW_BLOCK}" ]]; then
     fail 1 "${REVIEW_STEP_ID} step not found in workflow-design.yaml"
-elif printf '%s\n' "${REVIEW_BLOCK}" | grep -qE '^[[:space:]]*continue_on_error:[[:space:]]*true'; then
+elif grep -qE '^[[:space:]]*continue_on_error:[[:space:]]*true' <<<"${REVIEW_BLOCK}"; then
     pass 1 "${REVIEW_STEP_ID} has continue_on_error: true (non-fatal)"
 else
     fail 1 "${REVIEW_STEP_ID} is missing continue_on_error: true — a doc-review failure still hard-fails the workflow"
@@ -131,13 +131,13 @@ if [[ -z "${CHECKPOINT_BLOCK}" ]]; then
 else
     pass 2a "${CHECKPOINT_STEP_ID} checkpoint step exists"
 
-    if printf '%s\n' "${CHECKPOINT_BLOCK}" | grep -qE '^[[:space:]]*type:[[:space:]]*["'\'']?bash'; then
+    if grep -qE '^[[:space:]]*type:[[:space:]]*["'\'']?bash' <<<"${CHECKPOINT_BLOCK}"; then
         pass 2b "${CHECKPOINT_STEP_ID} is a type: bash step"
     else
         fail 2b "${CHECKPOINT_STEP_ID} is not a type: bash step"
     fi
 
-    if printf '%s\n' "${CHECKPOINT_BLOCK}" | grep -qE "^[[:space:]]*output:[[:space:]]*[\"']?${CHECKPOINT_OUTPUT}"; then
+    if grep -qE "^[[:space:]]*output:[[:space:]]*[\"']?${CHECKPOINT_OUTPUT}" <<<"${CHECKPOINT_BLOCK}"; then
         pass 2c "${CHECKPOINT_STEP_ID} declares output: ${CHECKPOINT_OUTPUT} (propagated to summary)"
     else
         fail 2c "${CHECKPOINT_STEP_ID} does not declare output: ${CHECKPOINT_OUTPUT}"
@@ -150,14 +150,14 @@ fi
 #   - a NEEDS_ATTENTION marker (machine-consumable, lands in the summary).
 # ---------------------------------------------------------------------------
 if [[ -n "${CHECKPOINT_BLOCK}" ]]; then
-    if printf '%s\n' "${CHECKPOINT_BLOCK}" | grep -qE 'WARNING' \
-       && printf '%s\n' "${CHECKPOINT_BLOCK}" | grep -qE '>&2'; then
+    if grep -qE 'WARNING' <<<"${CHECKPOINT_BLOCK}" \
+       && grep -qE '>&2' <<<"${CHECKPOINT_BLOCK}"; then
         pass 3a "checkpoint emits a WARNING line to stderr"
     else
         fail 3a "checkpoint does not emit a WARNING to stderr (failure is hidden)"
     fi
 
-    if printf '%s\n' "${CHECKPOINT_BLOCK}" | grep -qE 'NEEDS_ATTENTION'; then
+    if grep -qE 'NEEDS_ATTENTION' <<<"${CHECKPOINT_BLOCK}"; then
         pass 3b "checkpoint records a NEEDS_ATTENTION marker in the summary output"
     else
         fail 3b "checkpoint does not record a NEEDS_ATTENTION marker (degraded state not surfaced)"
@@ -177,7 +177,7 @@ if [[ -n "${CHECKPOINT_BLOCK}" ]]; then
         'PR_URL|PR_NUMBER|PULL_REQUEST' \
         'COMMIT_SHA|HEAD_SHA|COMMIT' \
         'REVIEW_THREAD|REVIEW_COMMENT|THREAD_ID|COMMENT_ID'; do
-        if printf '%s\n' "${CHECKPOINT_BLOCK}" | grep -qE "\\\$\\{(${ref_re})[A-Z_]*:-"; then
+        if grep -qE "\\\$\\{(${ref_re})[A-Z_]*:-" <<<"${CHECKPOINT_BLOCK}"; then
             :
         else
             fail "4:${ref_re}" "checkpoint does not surface a guarded durable ref matching: ${ref_re}"
@@ -197,14 +197,14 @@ fi
 if [[ -n "${CHECKPOINT_BLOCK}" ]]; then
     # Selected structured context or legacy DOC_REVIEW_FEEDBACK stays data.
     # It must be piped through printf '%s' before structured parsing, never word-split into a command.
-    if printf '%s\n' "${CHECKPOINT_BLOCK}" | grep -qE "printf[[:space:]]+'%s'"; then
+    if grep -qE "printf[[:space:]]+'%s'" <<<"${CHECKPOINT_BLOCK}"; then
         pass 5a "checkpoint uses printf '%s' to consume untrusted feedback safely"
     else
         fail 5a "checkpoint does not use printf '%s' for untrusted feedback (format-string risk)"
     fi
 
     # Must NOT use the format-string-injection-prone `printf "$VAR"` form.
-    if printf '%s\n' "${CHECKPOINT_BLOCK}" | grep -qE 'printf[[:space:]]+"\$'; then
+    if grep -qE 'printf[[:space:]]+"\$' <<<"${CHECKPOINT_BLOCK}"; then
         fail 5b "checkpoint uses printf with a variable as the format string (injection risk)"
     else
         pass 5b "checkpoint never uses a variable as a printf format string"
@@ -304,7 +304,7 @@ if [[ -n "${CHECKPOINT_BLOCK}" ]]; then
     if [[ "$CLASSIFIER_EXIT" != 0 ]]; then
         fail 6 "source classifier failed with exit $CLASSIFIER_EXIT"
     elif [[ -n "$UNTRUSTED_SOURCE" ]] \
-       || printf '%s\n' "$SECURITY_CODE" | grep -qE '(^|[^[:alnum:]_])eval([^[:alnum:]_]|$)|\$\{![A-Za-z_]|@P\}'; then
+       || grep -qE '(^|[^[:alnum:]_])eval([^[:alnum:]_]|$)|\$\{![A-Za-z_]|@P\}' <<<"$SECURITY_CODE"; then
         fail 6 "checkpoint executes untrusted source/eval/indirect-expansion"
     else
         pass 6 "checkpoint sources only fixed trusted helpers; feedback is never code"
@@ -317,10 +317,10 @@ fi
 # non-fatal (it must not `exit 1`).
 # ---------------------------------------------------------------------------
 if [[ -n "${CHECKPOINT_BLOCK}" ]]; then
-    if printf '%s\n' "${CHECKPOINT_BLOCK}" | grep -qE 'set[[:space:]]+-uo[[:space:]]+pipefail' \
-       || printf '%s\n' "${CHECKPOINT_BLOCK}" | grep -qE 'set[[:space:]]+-[[:alpha:]]*u[[:alpha:]]*o[[:alpha:]]*[[:space:]]+pipefail'; then
+    if grep -qE 'set[[:space:]]+-uo[[:space:]]+pipefail' <<<"${CHECKPOINT_BLOCK}" \
+       || grep -qE 'set[[:space:]]+-[[:alpha:]]*u[[:alpha:]]*o[[:alpha:]]*[[:space:]]+pipefail' <<<"${CHECKPOINT_BLOCK}"; then
         # ensure -e is not enabled
-        if printf '%s\n' "${CHECKPOINT_BLOCK}" | grep -qE 'set[[:space:]]+-[[:alpha:]]*e'; then
+        if grep -qE 'set[[:space:]]+-[[:alpha:]]*e' <<<"${CHECKPOINT_BLOCK}"; then
             fail 7a "checkpoint enables 'set -e' — a failed sub-command would abort the non-fatal checkpoint"
         else
             pass 7a "checkpoint uses 'set -uo pipefail' without -e"
@@ -329,7 +329,7 @@ if [[ -n "${CHECKPOINT_BLOCK}" ]]; then
         fail 7a "checkpoint does not use 'set -uo pipefail'"
     fi
 
-    if printf '%s\n' "${CHECKPOINT_BLOCK}" | grep -qE 'exit[[:space:]]+1'; then
+    if grep -qE 'exit[[:space:]]+1' <<<"${CHECKPOINT_BLOCK}"; then
         fail 7b "checkpoint contains 'exit 1' — the checkpoint must be non-fatal"
     else
         pass 7b "checkpoint never 'exit 1' (structurally non-fatal)"
@@ -340,8 +340,8 @@ fi
 # Assertion 8 (security): no secret/env dumping in the checkpoint.
 # ---------------------------------------------------------------------------
 if [[ -n "${CHECKPOINT_BLOCK}" ]]; then
-    if printf '%s\n' "${CHECKPOINT_BLOCK}" | grep -qE '(^|[^[:alnum:]_/.-])(env|set)[[:space:]]*$' \
-       || printf '%s\n' "${CHECKPOINT_BLOCK}" | grep -qiE 'GITHUB_TOKEN|GH_TOKEN|[[:space:]]TOKEN[[:space:]=]'; then
+    if grep -qE '(^|[^[:alnum:]_/.-])(env|set)[[:space:]]*$' <<<"${CHECKPOINT_BLOCK}" \
+       || grep -qiE 'GITHUB_TOKEN|GH_TOKEN|[[:space:]]TOKEN[[:space:]=]' <<<"${CHECKPOINT_BLOCK}"; then
         fail 8 "checkpoint may dump env/secrets/tokens into the summary"
     else
         pass 8 "checkpoint does not dump env or print tokens"

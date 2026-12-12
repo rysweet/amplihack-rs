@@ -111,36 +111,36 @@ assert_softened() {
     fi
 
     # A1: WARNING, not ERROR, on the missing-helper line.
-    if printf '%s\n' "${helper_line}" | grep -qE 'WARNING' \
-       && ! printf '%s\n' "${helper_line}" | grep -qE 'ERROR'; then
+    if grep -qE 'WARNING' <<<"${helper_line}" \
+       && ! grep -qE 'ERROR' <<<"${helper_line}"; then
         pass "${label}:warn" "missing-helper branch warns (not errors)"
     else
         fail "${label}:warn" "missing-helper branch still ERRORs instead of WARNING: ${helper_line}"
     fi
 
     # A2: includes cwd= (issue #829 explicit ask: report cwd).
-    if printf '%s\n' "${helper_line}" | grep -qE 'cwd='; then
+    if grep -qE 'cwd=' <<<"${helper_line}"; then
         pass "${label}:cwd" "missing-helper WARNING reports cwd="
     else
         fail "${label}:cwd" "missing-helper WARNING does not report cwd=: ${helper_line}"
     fi
 
     # A3: names the searched paths (diagnosis aid).
-    if printf '%s\n' "${helper_line}" | grep -qE 'searched'; then
+    if grep -qE 'searched' <<<"${helper_line}"; then
         pass "${label}:paths" "missing-helper WARNING names searched paths"
     else
         fail "${label}:paths" "missing-helper WARNING does not name searched paths: ${helper_line}"
     fi
 
     # A4: the missing-helper branch MUST NOT abort with `exit 2`.
-    if printf '%s\n' "${helper_line}" | grep -qE 'exit[[:space:]]+2'; then
+    if grep -qE 'exit[[:space:]]+2' <<<"${helper_line}"; then
         fail "${label}:no-exit2" "missing-helper branch still hard-aborts with exit 2"
     else
         pass "${label}:no-exit2" "missing-helper branch does not exit 2"
     fi
 
     # B: present branch still sources + runs preflight enrichment.
-    if printf '%s\n' "${block}" | grep -qE 'preflight_known_workflow_runtime_artifacts'; then
+    if grep -qE 'preflight_known_workflow_runtime_artifacts' <<<"${block}"; then
         pass "${label}:preflight" "present branch still runs preflight enrichment"
     else
         fail "${label}:preflight" "present branch dropped preflight enrichment"
@@ -212,7 +212,7 @@ assert_contains() {
     local label="$1" file="$2" step="$3" pattern="$4" desc="$5"
     local block
     block="$(extract_step "${file}" "${step}")"
-    if printf '%s\n' "${block}" | grep -qE "${pattern}"; then
+    if grep -qE "${pattern}" <<<"${block}"; then
         pass "${label}" "${desc}"
     else
         fail "${label}" "${desc} — MISSING in ${step}"
