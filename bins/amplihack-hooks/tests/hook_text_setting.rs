@@ -230,8 +230,14 @@ fn run_with(case: Case, protocol: Protocol, setting: Option<&OsStr>, stderr: Std
     let mut child = command.spawn().expect("start amplihack-hooks");
     {
         let mut stdin = child.stdin.take().unwrap();
-        // A hook may exit before it reads everything; a broken pipe is fine.
-        let _ = stdin.write_all(payload(case.payload, protocol).as_bytes());
+        // A hook may exit before it reads everything; only a broken pipe is accepted.
+        if let Err(e) = stdin.write_all(payload(case.payload, protocol).as_bytes()) {
+            assert_eq!(
+                e.kind(),
+                std::io::ErrorKind::BrokenPipe,
+                "payload write failed: {e}"
+            );
+        }
     }
     let output = child.wait_with_output().unwrap();
     Run {

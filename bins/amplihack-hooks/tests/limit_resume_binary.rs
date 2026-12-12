@@ -222,8 +222,14 @@ fn spawn_via(
     let mut child = cmd.spawn().unwrap();
     {
         let mut sin = child.stdin.take().unwrap();
-        // The hook may stop reading at its 1 MiB cap; a broken pipe is fine.
-        let _ = sin.write_all(stdin);
+        // The hook may stop reading at its 1 MiB cap; only a broken pipe is accepted.
+        if let Err(e) = sin.write_all(stdin) {
+            assert_eq!(
+                e.kind(),
+                std::io::ErrorKind::BrokenPipe,
+                "payload write failed: {e}"
+            );
+        }
     }
     (child, start)
 }

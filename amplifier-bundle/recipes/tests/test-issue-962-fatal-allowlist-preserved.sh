@@ -64,15 +64,15 @@ if [[ -f "$ENFORCE_HELPER" ]]; then
 else fail linkage "canonical enforcer helper is missing: $ENFORCE_HELPER"; fi
 ENFORCE="$ENFORCE_COMMAND
 $(cat "$ENFORCE_HELPER" 2>/dev/null || true)"
-if printf '%s\n' "${ENFORCE}" | grep -qF 'HOLLOW_SUCCESS' \
-   && printf '%s\n' "${ENFORCE}" | grep -qE 'exit[[:space:]]+1'; then
+if grep -qF 'HOLLOW_SUCCESS' <<<"${ENFORCE}" \
+   && grep -qE 'exit[[:space:]]+1' <<<"${ENFORCE}"; then
     pass "FATAL:step-08c" "enforce-verdict keeps HOLLOW_SUCCESS -> exit 1"
 else
     fail "FATAL:step-08c" "enforce-verdict lost its fatal HOLLOW_SUCCESS exit 1"
 fi
 
 ZEROBS="$(extract_step_command "${RECIPES}/workflow-pr-review.yaml" "step-19c-zero-bs-verification")"
-if printf '%s\n' "${ZEROBS}" | grep -qE 'exit[[:space:]]+1'; then
+if grep -qE 'exit[[:space:]]+1' <<<"${ZEROBS}"; then
     pass "FATAL:step-19c" "zero-bs-verification keeps a fatal exit 1"
 else
     fail "FATAL:step-19c" "zero-bs-verification lost its fatal exit 1"
@@ -97,19 +97,19 @@ fi
 # CONVERTED gates — MUST degrade, not abort.
 # ---------------------------------------------------------------------------
 IMPL="$(extract_step_command "${RECIPES}/workflow-tdd.yaml" "implementation-terminal-evidence")"
-if printf '%s\n' "${IMPL}" | grep -qE 'exit[[:space:]]+2'; then
+if grep -qE 'exit[[:space:]]+2' <<<"${IMPL}"; then
     fail "DEGRADE:impl-evidence" "implementation-terminal-evidence still has a fatal exit 2"
 else
     pass "DEGRADE:impl-evidence" "implementation-terminal-evidence no longer aborts (no exit 2)"
 fi
-if printf '%s\n' "${IMPL}" | grep -qi 'WARNING'; then
+if grep -qi 'WARNING' <<<"${IMPL}"; then
     pass "DEGRADE:impl-evidence-warn" "implementation-terminal-evidence degrades visibly (WARNING)"
 else
     fail "DEGRADE:impl-evidence-warn" "implementation-terminal-evidence lacks a visible WARNING degrade"
 fi
 
 STEP17A="$(extract_step_command "${RECIPES}/workflow-pr-review.yaml" "step-17a-testing-evidence-gate")"
-if printf '%s\n' "${STEP17A}" | grep -qi 'WARNING'; then
+if grep -qi 'WARNING' <<<"${STEP17A}"; then
     pass "DEGRADE:step-17a" "step-17a degrades visibly (WARNING) on the N/A path"
 else
     fail "DEGRADE:step-17a" "step-17a lacks a visible WARNING degrade for the N/A/empty case"

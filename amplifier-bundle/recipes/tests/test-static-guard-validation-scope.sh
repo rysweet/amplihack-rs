@@ -78,7 +78,7 @@ for root in recipes agents prompts; do
         exit 1
     fi
 
-    if ! printf '%s\n' "${output}" | grep -qF "${FIXTURE_NAME}"; then
+    if ! grep -qF "${FIXTURE_NAME}" <<<"${output}"; then
         echo "FAIL[3b:${root}]: guard exited non-zero but did not name the fixture" >&2
         printf '%s\n' "${output}" >&2
         exit 1

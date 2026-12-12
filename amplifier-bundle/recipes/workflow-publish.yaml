@@ -261,7 +261,7 @@ steps:
         if [ "$COMMITS_AHEAD" -eq 0 ]; then
           echo "INFO: HEAD no longer ahead of upstream '$UPSTREAM_REF' after fetch — nothing to push" >&2
           raw_sha=$(git rev-parse HEAD 2>/dev/null || echo "")
-          if printf '%s' "$raw_sha" | grep -qE '^[0-9a-f]{40}$'; then sha="$raw_sha"; fi
+          if grep -qE '^[0-9a-f]{40}$' <<<"$raw_sha"; then sha="$raw_sha"; fi
           pushed="true"; reason="already-pushed"
           echo "=== Commit and Push Complete ===" >&2
           exit 0
@@ -291,7 +291,7 @@ steps:
           V=""; for c in "${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-}}" "${REPO_PATH:-}" "$(pwd)" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do [ -n "$c" ] && [ -f "$c/amplifier-bundle/tools/verify_pushed_ref.sh" ] && { V="$c/amplifier-bundle/tools/verify_pushed_ref.sh"; break; }; [ -z "${AMPLIHACK_BUNDLE_ROOT:-}" ] || break; done || true
           raw_sha=$(git rev-parse HEAD 2>/dev/null || echo "")
           if [ -n "$V" ]; then bash "$V" origin "$PUSH_RB" "$raw_sha" || { reason="push-verify-failed"; exit 1; }; else echo "WARNING: verify_pushed_ref.sh not reachable; published commit unverified (#1269)" >&2; fi
-          if printf '%s' "$raw_sha" | grep -qE '^[0-9a-f]{40}$'; then sha="$raw_sha"; fi
+          if grep -qE '^[0-9a-f]{40}$' <<<"$raw_sha"; then sha="$raw_sha"; fi
           pushed="true"; reason="pushed"  # step-16 gate: only after verification
         else
           push_rc=$?
@@ -306,7 +306,7 @@ steps:
       else
         echo "INFO: Nothing to push - branch is already up to date with remote" >&2
         raw_sha=$(git rev-parse HEAD 2>/dev/null || echo "")
-        if printf '%s' "$raw_sha" | grep -qE '^[0-9a-f]{40}$'; then
+        if grep -qE '^[0-9a-f]{40}$' <<<"$raw_sha"; then
           sha="$raw_sha"
         fi
         pushed="true"

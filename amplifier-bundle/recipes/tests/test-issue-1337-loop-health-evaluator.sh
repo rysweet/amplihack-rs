@@ -1177,7 +1177,7 @@ $FALSE_MARK" -c "loop_history=$TRUE_MARK"
     e2e_run structured-refusal '{"loop_verdict":"CONTINUE"}' \
         -c loop_child_exit_code=1 -c "loop_last_round_output=$TRUE_MARK"
     if [[ $E2E_RC -ne 0 && "$E2E_OUT" == *'terminal_policy_refusal'* ]] \
-        && ! printf '%s' "$E2E_OUT" | grep -qE '"loop_health_assessment"[[:space:]]*:[[:space:]]*".+"'; then
+        && ! grep -qE '"loop_health_assessment"[[:space:]]*:[[:space:]]*".+"' <<<"$E2E_OUT"; then
         pass "E2E-structured-refusal" "a structured refusal skips the agent step and forces STUCK"
     else
         fail "E2E-structured-refusal" "structured refusal failed (rc=$E2E_RC): $E2E_OUT"

@@ -107,7 +107,7 @@ for tier in \
 done
 # Honor #684: the runtime-artifact ladder in step-18c must NOT reference REPO_PATH.
 STEP_18C_ARTIFACT="$(grep -F 'RUNTIME_ARTIFACT_HELPER=' "${PR_REVIEW}")"
-if printf '%s\n' "${STEP_18C_ARTIFACT}" | grep -qF ':-${REPO_PATH'; then
+if grep -qF ':-${REPO_PATH' <<<"${STEP_18C_ARTIFACT}"; then
     fail "STATIC-no-repo-path:step-18c" "pr-review runtime-artifact ladder must NOT reference REPO_PATH (#684)"
 else
     pass "STATIC-no-repo-path:step-18c" "pr-review runtime-artifact ladder omits REPO_PATH (#684 honored)"
@@ -168,7 +168,7 @@ out="$(
 rc=$?
 set -e
 if [[ ${rc} -eq 0 ]] \
-   && printf '%s\n' "${out}" | grep -qF "RESOLVED=${TMP_HOME}/.amplihack/amplifier-bundle/tools/workflow_runtime_artifacts.sh"; then
+   && grep -qF "RESOLVED=${TMP_HOME}/.amplihack/amplifier-bundle/tools/workflow_runtime_artifacts.sh" <<<"${out}"; then
     pass "DYNAMIC-install-root" "pr-review ladder resolves via the \${HOME}/.amplihack tier, ignoring the REPO_PATH decoy (rc=0)"
 else
     fail "DYNAMIC-install-root" "pr-review ladder did not resolve via \${HOME}/.amplihack (rc=${rc}): ${out}"

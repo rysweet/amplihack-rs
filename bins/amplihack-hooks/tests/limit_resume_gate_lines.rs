@@ -385,11 +385,18 @@ fn an_unresolvable_profile_root_writes_one_stderr_line() {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
         let mut child = cmd.spawn().unwrap();
-        std::io::Write::write_all(
-            &mut child.stdin.take().unwrap(),
-            &payload(json!("rate_limit")),
-        )
-        .unwrap();
+        // The hook may reject the root and exit before it reads stdin.
+        // Only a broken pipe is accepted on this write.
+        {
+            let mut stdin = child.stdin.take().unwrap();
+            if let Err(e) = std::io::Write::write_all(&mut stdin, &payload(json!("rate_limit"))) {
+                assert_eq!(
+                    e.kind(),
+                    std::io::ErrorKind::BrokenPipe,
+                    "payload write failed: {e}"
+                );
+            }
+        }
         let out = child.wait_with_output().unwrap();
         assert_zero_with_one_stderr_line(&out);
     }

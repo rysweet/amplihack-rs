@@ -176,7 +176,14 @@ fn run(hook: Hook, setup: &Setup<'_>) -> Run {
     let mut child = command.spawn().expect("start amplihack-hooks");
     {
         let mut stdin = child.stdin.take().unwrap();
-        let _ = stdin.write_all(hook.payload().as_bytes());
+        // A hook may exit before it reads everything; only a broken pipe is accepted.
+        if let Err(e) = stdin.write_all(hook.payload().as_bytes()) {
+            assert_eq!(
+                e.kind(),
+                std::io::ErrorKind::BrokenPipe,
+                "payload write failed: {e}"
+            );
+        }
     }
     let output = child.wait_with_output().unwrap();
     let mut stdout = String::from_utf8_lossy(&output.stdout).into_owned();
