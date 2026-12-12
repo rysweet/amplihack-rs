@@ -114,6 +114,75 @@ fn replacement_live_inode_cannot_supply_its_own_provenance() {
 }
 
 #[test]
+fn successful_token_refresh_does_not_rewrite_last_swap_proof() {
+    use crate::commands::profile::tests_fake_http::{FakeHttp, Reply};
+    use crate::commands::profile::usage_direct::{self, Ctx, Endpoints, Request};
+    use crate::test_support::virtual_clock::VirtualClock;
+    use std::os::unix::fs::MetadataExt;
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
+    use std::time::Duration;
+
+    let e = installed();
+    let ledger = fs::read(&e.rs.ledger).unwrap();
+    let original_inode = fs::symlink_metadata(e.live()).unwrap().ino();
+    let mut login: serde_json::Value =
+        serde_json::from_slice(&fs::read(e.live()).unwrap()).unwrap();
+    login["claudeAiOauth"]["expiresAt"] = 1.into();
+    login["claudeAiOauth"]["refreshToken"] = "FAKE-REFRESH-3808".into();
+    private(&e.live(), &login.to_string());
+    let fake = FakeHttp::scripted(|seen, _| {
+        assert_eq!(seen.method, "POST");
+        assert_eq!(seen.path, "/v1/oauth/token");
+        Reply::json(
+            200,
+            &serde_json::json!({
+                "access_token": "FAKE-ACCESS-3808-RENEWED",
+                "refresh_token": "FAKE-REFRESH-3808-RENEWED",
+                "expires_in": 28800
+            }),
+        )
+    });
+    let (endpoints, warnings) =
+        Endpoints::resolve(Some(fake.base().as_ref()), Some(fake.token_url().as_ref()));
+    assert!(warnings.is_empty());
+    let clock = VirtualClock::new();
+    let counter = AtomicUsize::new(0);
+    let cancel = AtomicBool::new(false);
+    let dir = e.home.join(".claude");
+    let journals = [e.rs.journal.clone()];
+    let request = Request {
+        creds_dir: &dir,
+        journals: &journals,
+        allow_refresh: true,
+        cancel: &cancel,
+        timeout: Duration::from_secs(10),
+        now_ms: 2000,
+    };
+    let ctx = Ctx::new(&clock, &counter, Duration::from_secs(120)).with_transport(&fake);
+    assert_eq!(
+        usage_direct::refresh_expired_noted(&endpoints, &request, &ctx).map_err(|r| r.why),
+        Ok(true)
+    );
+    assert_eq!(fake.seen().len(), 1);
+    assert_ne!(
+        fs::symlink_metadata(e.live()).unwrap().ino(),
+        original_inode
+    );
+    let refreshed = fs::read(e.live()).unwrap();
+    assert_eq!(fs::read(&e.rs.ledger).unwrap(), ledger);
+    assert!(
+        read(&e, reason::SIGN_IN_ENDED)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("inode differs")
+    );
+    assert_eq!(fs::read(e.live()).unwrap(), refreshed);
+    assert_eq!(fs::read(&e.rs.ledger).unwrap(), ledger);
+    assert!(!e.slot("spare").exists());
+}
+
+#[test]
 fn occupied_or_symlink_preservation_destination_refuses_and_keeps_both_files() {
     for symlink in [false, true] {
         let e = installed();
