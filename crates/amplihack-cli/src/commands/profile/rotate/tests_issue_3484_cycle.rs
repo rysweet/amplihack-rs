@@ -353,8 +353,12 @@ fn an_unknown_figure_of_a_marked_target_is_written_as_full() {
 #[test]
 fn a_plan_login_swap_is_recorded_and_judged_as_before() {
     let (_tmp, rs) = ledger_with(CREDITS, &[CREDITS], false);
+    // Issue #3798: a plan target that is not measured is still recorded,
+    // its unknown week as 100.
     record_after(&rs, CREDITS, Some(credits_reading()), None);
-    assert!(!rs.dir.join("swap.json").exists(), "not a measured reading");
+    let r = parse_swap(&raw_record(&rs), T).unwrap();
+    assert_eq!((r.reading.session, r.reading.week), (0, 100));
+    assert_eq!(judged(&r), Judgement::NoRoom);
     let full_week = Reading::Measured {
         session: 10.0,
         week: 100.0,

@@ -7849,7 +7849,7 @@ A swap taken on a target's reading without a fresh read writes its
 last good reading with its age, or the figures read earlier with how old they
 are (issue #3702). A swap line that shows finite figures is therefore never
 followed by `swap record not written`. A line that shows the target unknown
-writes no record. The capacity
+still writes a record, with each unknown figure as 100 (issue #3798). The capacity
 file, the no-room marks and the live room still record the target as unread,
 so a waiting step is not woken onto it until a cycle reads it with room.
 
@@ -14078,10 +14078,15 @@ A swap onto a marked overflow profile looks like this:
 The record holds only these fields: profile names, numbers, flags and
 times, never an account, a token or a path. Nothing is written for a stay,
 an ALERT, a refused or failed swap, a [`profile switch`](#rotate-switch) or
-an [in-session swap](#in-session-swap). For a plan login, a swap whose
-target reading is not a measured reading, or whose session or weekly figure
-is not a finite number, writes nothing, so a missing figure is never
-recorded as 0%.
+an [in-session swap](#in-session-swap). Every swap a rotate cycle makes is
+recorded once the ledger shows the target live (issue #3798). For a plan
+login whose reading is not a measured reading with finite session and weekly
+figures, for example one whose only full window is one model's week, the
+record holds its known session figure (from the reading, then from the
+probe's session window, or 0 when the probe showed no session limit) and its
+all-models week from the probe. Each figure that is not known is written as
+100, never as 0%. A model's week is never written as `reading.week`; the
+model is listed in `no_room_models`.
 
 A swap onto a marked overflow profile, by any reason (`overflow-in` from a
 plan login, from one overflow profile to the next tier, or `overflow-out`
@@ -14092,7 +14097,8 @@ not its plan figures. Each figure is written as read when it is known and
 finite, and as 100 otherwise. A hook built before the `overflow` field
 ignores it and judges the figures: it resumes on figures below 100% and
 otherwise waits, and it never fails on the record. When the record
-is not written the rotator logs one line,
+is not written, because the ledger cannot be loaded, the ledger does not
+show the target live or the write fails, the rotator logs one line,
 `swap record not written: <reason>`, and the swap and the cycle's outcome
 stand.
 When a previous record exists but cannot be read or parsed, the new record

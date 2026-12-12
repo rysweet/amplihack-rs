@@ -3,10 +3,11 @@
 //!
 //! Contract (design C2, D1, D2):
 //! - `swap_record::record_swap(rs, out, from, to, reading, measured_at, t) ->
-//!   Result<bool, ProfileError>` writes `<rotate dir>/swap.json` through
-//!   `RotateState::write` (0600, temp file then rename) and returns
-//!   `Ok(true)`. A reading that is not `Reading::Measured`, or one whose
-//!   session or week figure is not finite, writes nothing: `Ok(false)` (S8).
+//!   Result<(), ProfileError>` writes `<rotate dir>/swap.json` through
+//!   `RotateState::write` (0600, temp file then rename) for every reading
+//!   (issue #3798). A finite `Reading::Measured` is written as read. Any
+//!   other reading, with no probe windows, writes the reading's finite
+//!   session figure and 100 for each unknown figure, never 0 (S8).
 //!   Percentages are `ceil().clamp(0, 255)`. `seq` is the previous record's
 //!   `seq + 1`, or 1 when there is none or it cannot be read; a previous
 //!   record that exists but cannot be read or parsed is one log line
@@ -85,7 +86,7 @@ fn rs_in(tmp: &tempfile::TempDir) -> RotateState {
 fn a_measured_reading_writes_a_private_record() {
     let tmp = tempfile::tempdir().unwrap();
     let rs = rs_in(&tmp);
-    let wrote = record_swap(
+    record_swap(
         &rs,
         &mut quiet(),
         &n("work"),
@@ -93,8 +94,8 @@ fn a_measured_reading_writes_a_private_record() {
         &measured(12.2, 40.0),
         T - 30,
         T,
-    );
-    assert!(wrote.unwrap(), "a measured reading is recorded");
+    )
+    .unwrap();
     let meta = fs::symlink_metadata(swap_file(&rs)).unwrap();
     assert!(meta.file_type().is_file());
     assert_eq!(meta.permissions().mode() & 0o777, 0o600);
@@ -198,8 +199,28 @@ fn percentages_are_rounded_up_and_clamped() {
     }
 }
 
+/// The figures `record_swap` writes for `reading` in a fresh rotate dir.
+fn figures_for(reading: &Reading) -> (u8, u8) {
+    let tmp = tempfile::tempdir().unwrap();
+    let rs = rs_in(&tmp);
+    record_swap(
+        &rs,
+        &mut quiet(),
+        &n("work"),
+        &n("spare"),
+        reading,
+        T - 1,
+        T,
+    )
+    .unwrap();
+    let r = on_disk(&rs);
+    (r.reading.session, r.reading.week)
+}
+
 #[test]
-fn a_reading_that_is_not_measured_writes_nothing() {
+fn a_reading_that_is_not_measured_is_recorded_with_unknown_figures_as_100() {
+    // Issue #3798: every swap is recorded. Without probe windows the week
+    // is unknown, and so is the session unless the reading states it.
     for reading in [
         Reading::Failed,
         Reading::Exhausted {
@@ -211,49 +232,31 @@ fn a_reading_that_is_not_measured_writes_nothing() {
             week: None,
         },
     ] {
-        let tmp = tempfile::tempdir().unwrap();
-        let rs = rs_in(&tmp);
-        let wrote = record_swap(
-            &rs,
-            &mut quiet(),
-            &n("work"),
-            &n("spare"),
-            &reading,
-            T - 1,
-            T,
-        );
-        assert!(!wrote.unwrap(), "{reading:?}");
-        assert!(!swap_file(&rs).exists(), "{reading:?}");
+        assert_eq!(figures_for(&reading), (100, 100), "{reading:?}");
     }
+    let known_session = Reading::Exhausted {
+        session: Some(12.5),
+        week: Some(100.0),
+    };
+    assert_eq!(figures_for(&known_session), (13, 100));
 }
 
 #[test]
-fn a_non_finite_figure_writes_nothing() {
-    // S8: NaN would otherwise be written as 0% used.
-    for (s, w) in [
-        (f64::NAN, 10.0),
-        (10.0, f64::NAN),
-        (f64::INFINITY, 10.0),
-        (10.0, f64::NEG_INFINITY),
+fn a_non_finite_figure_is_recorded_as_100() {
+    // S8: NaN would otherwise be written as 0% used. The finite session is
+    // kept; a week is known only from the probe's all-models window.
+    for ((s, w), want) in [
+        ((f64::NAN, 10.0), (100, 100)),
+        ((10.0, f64::NAN), (10, 100)),
+        ((f64::INFINITY, 10.0), (100, 100)),
+        ((10.0, f64::NEG_INFINITY), (10, 100)),
     ] {
-        let tmp = tempfile::tempdir().unwrap();
-        let rs = rs_in(&tmp);
-        let wrote = record_swap(
-            &rs,
-            &mut quiet(),
-            &n("work"),
-            &n("spare"),
-            &measured(s, w),
-            T - 1,
-            T,
-        );
-        assert!(!wrote.unwrap(), "{s}/{w}");
-        assert!(!swap_file(&rs).exists(), "{s}/{w}");
+        assert_eq!(figures_for(&measured(s, w)), want, "{s}/{w}");
     }
 }
 
 #[test]
-fn a_skipped_reading_leaves_the_previous_record_untouched() {
+fn a_failed_reading_after_a_full_record_writes_the_next_seq_with_100s() {
     let tmp = tempfile::tempdir().unwrap();
     let rs = rs_in(&tmp);
     record_swap(
@@ -266,8 +269,7 @@ fn a_skipped_reading_leaves_the_previous_record_untouched() {
         T,
     )
     .unwrap();
-    let before = fs::read(swap_file(&rs)).unwrap();
-    let wrote = record_swap(
+    record_swap(
         &rs,
         &mut quiet(),
         &n("spare"),
@@ -275,9 +277,13 @@ fn a_skipped_reading_leaves_the_previous_record_untouched() {
         &Reading::Failed,
         T,
         T + 1,
-    );
-    assert!(!wrote.unwrap());
-    assert_eq!(fs::read(swap_file(&rs)).unwrap(), before);
+    )
+    .unwrap();
+    let r = on_disk(&rs);
+    assert_eq!(r.seq, 2);
+    assert_eq!(r.live_login, "work");
+    assert_eq!((r.reading.session, r.reading.week), (100, 100));
+    assert!(!r.has_room(), "an unknown reading is never room");
 }
 
 #[test]
