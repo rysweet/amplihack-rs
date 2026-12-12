@@ -260,6 +260,85 @@ Your login changed.
 > 1. Exit Claude Code
 ";
 
+/// Claude Code's spend-limit line above an empty prompt, with no menu and
+/// no other limit phrase (#3784).
+const SPEND_LIMIT_SCREEN: &str = "\
+You have hit your individual spend limit · resets Dec 12, 5pm (UTC)
+
+───────────────────────────────────────
+>
+───────────────────────────────────────
+";
+
+/// The automatic continue's `> continue` above the spend-limit line, which
+/// the stopped call drew after it (#3784).
+const SPEND_LIMIT_AFTER_CONTINUE: &str = "\
+> continue
+
+You have hit your individual spend limit · resets Dec 12, 5pm (UTC)
+
+───────────────────────────────────────
+>
+───────────────────────────────────────
+";
+
+/// The spend-limit line drawn as an assistant reply, with only the input
+/// box below it (#3784).
+const SPEND_LIMIT_AS_REPLY: &str = "\
+> continue
+
+● You've hit your individual spend limit · resets Dec 12, 5pm (UTC)
+
+───────────────────────────────────────
+> Try \"fix lint errors\"
+───────────────────────────────────────
+";
+
+/// The automatic continue.s `> continue` above a per-model stop line (review
+/// of PR #3785).
+const MODEL_LIMIT_AFTER_CONTINUE: &str = "\
+> continue
+
+You've hit your Opus limit · resets 5pm (UTC)
+
+───────────────────────────────────────
+>
+───────────────────────────────────────
+";
+
+/// A person's turn under the spend-limit line, which stays in view (#3784).
+const SPEND_LIMIT_ABOVE_A_TURN: &str = "\
+You have hit your individual spend limit · resets Dec 12, 5pm (UTC)
+
+> continue
+
+● Reading the build log
+✻ Working… (esc to interrupt)
+";
+
+/// A person's turn under the spend-limit line whose reply mentions a spend
+/// limit, then an idle prompt (review of PR #3785). The reply is a turn,
+/// not the stop line.
+const SPEND_LIMIT_REPLY_AFTER_A_TURN: &str = "\
+You have hit your individual spend limit · resets Dec 12, 5pm (UTC)
+
+> fix the spend limit marker
+
+● Added a spend limit marker to keys.rs
+
+───────────────────────────────────────
+>
+───────────────────────────────────────
+";
+
+/// The account-change menu under the spend-limit line (#3784, #3771).
+const SPEND_LIMIT_WITH_ACCOUNT_MENU: &str = "\
+You have hit your individual spend limit · resets Dec 12, 5pm (UTC)
+Your login changed.
+
+> 1. Exit Claude Code
+";
+
 /// Scenarios take turns: a stand-in is written, made executable and run by
 /// a child within one scenario, and no other scenario of this binary may
 /// fork while it is open for writing (`ETXTBSY`).
@@ -340,6 +419,30 @@ enum Scenario {
     /// The review of PR #3772: as `AutoContinueStopped`, with the limit
     /// message and the stop line drawn as reply bullets.
     StopLineAsReply,
+    /// #3784: room and its own pane, and the pane shows the spend-limit
+    /// line above an empty prompt, with no prompt marker.
+    SpendLimitOnly,
+    /// #3784: a prompt marker is written during the wait while the pane
+    /// shows `> continue` above the spend-limit line, then a swap with room.
+    SpendLimitAfterContinue,
+    /// #3784: as `SpendLimitAfterContinue`, with the spend-limit line drawn
+    /// as a reply bullet.
+    SpendLimitAsReply,
+    /// Review of PR #3785: as `SpendLimitAfterContinue`, with a per-model
+    /// stop line in place of the spend-limit line.
+    ModelLimitAfterContinue,
+    /// #3784: a person sends `continue` to a pane at the spend-limit line,
+    /// which stays in view above their running turn.
+    SpendLimitAboveATurn,
+    /// Review of PR #3785: a person's turn under the spend-limit line, whose
+    /// reply mentions a spend limit, with a prompt marker before the swap.
+    SpendLimitReplyAfterATurn,
+    /// #3784: a prompt marker while the pane shows the account-change menu
+    /// under the spend-limit line, then a swap with room.
+    SpendLimitWithAccountMenu,
+    /// #3784: the spend-limit screen, `$TMUX_PANE=%5` and `$TMUX` unset: an
+    /// unproven pane.
+    SpendLimitUnprovenPane,
 }
 
 impl Scenario {
@@ -371,6 +474,14 @@ impl Scenario {
             Self::ExitPhraseInConversation => "exit-phrase-in-conversation",
             Self::LimitLineAsReply => "limit-line-as-reply",
             Self::StopLineAsReply => "stop-line-as-reply",
+            Self::SpendLimitOnly => "spend-limit-only",
+            Self::SpendLimitAfterContinue => "spend-limit-after-continue",
+            Self::SpendLimitAsReply => "spend-limit-as-reply",
+            Self::ModelLimitAfterContinue => "model-limit-after-continue",
+            Self::SpendLimitAboveATurn => "spend-limit-above-a-turn",
+            Self::SpendLimitReplyAfterATurn => "spend-limit-reply-after-a-turn",
+            Self::SpendLimitWithAccountMenu => "spend-limit-with-account-menu",
+            Self::SpendLimitUnprovenPane => "spend-limit-unproven-pane",
         }
     }
 
@@ -403,6 +514,13 @@ impl Scenario {
             (Self::ExitPhraseInConversation, _) => Some(EXIT_PHRASE_IN_CONVERSATION),
             (Self::LimitLineAsReply, _) => Some(LIMIT_LINE_AS_REPLY),
             (Self::StopLineAsReply, _) => Some(STOP_LINE_AS_REPLY),
+            (Self::SpendLimitOnly | Self::SpendLimitUnprovenPane, _) => Some(SPEND_LIMIT_SCREEN),
+            (Self::SpendLimitAfterContinue, _) => Some(SPEND_LIMIT_AFTER_CONTINUE),
+            (Self::SpendLimitAsReply, _) => Some(SPEND_LIMIT_AS_REPLY),
+            (Self::ModelLimitAfterContinue, _) => Some(MODEL_LIMIT_AFTER_CONTINUE),
+            (Self::SpendLimitAboveATurn, _) => Some(SPEND_LIMIT_ABOVE_A_TURN),
+            (Self::SpendLimitReplyAfterATurn, _) => Some(SPEND_LIMIT_REPLY_AFTER_A_TURN),
+            (Self::SpendLimitWithAccountMenu, _) => Some(SPEND_LIMIT_WITH_ACCOUNT_MENU),
             (Self::BlankScreen, _) => None,
             _ => Some(MENU_SCREEN),
         }
@@ -429,7 +547,7 @@ impl Scenario {
     fn screen_detail(self) -> &'static str {
         match self {
             Self::BlankScreen => "screen-unreadable",
-            Self::AccountChangeMenu => "account-change-menu",
+            Self::AccountChangeMenu | Self::SpendLimitWithAccountMenu => "account-change-menu",
             _ => "screen-unknown",
         }
     }
@@ -489,13 +607,38 @@ impl Scenario {
             }
             Self::LimitLineAsReply => "a_limit_line_drawn_as_a_reply_bullet_gets_the_four_keys",
             Self::StopLineAsReply => "a_stop_line_drawn_as_a_reply_bullet_is_resumed_at_the_swap",
+            Self::SpendLimitOnly => "a_pane_at_the_spend_limit_line_gets_the_four_keys",
+            Self::SpendLimitAfterContinue => {
+                "a_prompt_marker_above_the_spend_limit_line_is_resumed_at_the_swap"
+            }
+            Self::ModelLimitAfterContinue => {
+                "a_prompt_marker_above_a_model_limit_line_is_resumed_at_the_swap"
+            }
+            Self::SpendLimitAsReply => {
+                "a_spend_limit_line_drawn_as_a_reply_bullet_is_resumed_at_the_swap"
+            }
+            Self::SpendLimitAboveATurn => {
+                "a_person_turn_under_the_spend_limit_line_gets_no_keys_and_is_moved_on"
+            }
+            Self::SpendLimitReplyAfterATurn => {
+                "a_reply_that_mentions_a_spend_limit_gets_no_keys_and_is_moved_on"
+            }
+            Self::SpendLimitWithAccountMenu => {
+                "the_account_change_menu_under_the_spend_limit_line_gets_no_keys"
+            }
+            Self::SpendLimitUnprovenPane => {
+                "a_spend_limit_screen_on_an_unproven_pane_only_lists_panes_and_types_nothing"
+            }
         }
     }
 
     /// The `$TMUX` the child is given.
     fn tmux(self, root: &Path) -> Option<String> {
         match self {
-            Self::PaneWithoutTmux | Self::FoundWithoutTmux | Self::NeverFound => None,
+            Self::PaneWithoutTmux
+            | Self::FoundWithoutTmux
+            | Self::NeverFound
+            | Self::SpendLimitUnprovenPane => None,
             _ => Some(format!("{}/{SOCKET_AND_SESSION}", root.display())),
         }
     }
@@ -544,6 +687,12 @@ impl Scenario {
                 | Self::StopLineAboveATurn
                 | Self::ExitPhraseInConversation
                 | Self::StopLineAsReply
+                | Self::SpendLimitAfterContinue
+                | Self::SpendLimitAsReply
+                | Self::ModelLimitAfterContinue
+                | Self::SpendLimitAboveATurn
+                | Self::SpendLimitReplyAfterATurn
+                | Self::SpendLimitWithAccountMenu
         )
     }
 
@@ -1838,6 +1987,190 @@ fn a_limit_line_drawn_as_a_reply_bullet_gets_the_four_keys() {
 #[test]
 fn a_stop_line_drawn_as_a_reply_bullet_is_resumed_at_the_swap() {
     let Some(ran) = run(Scenario::StopLineAsReply) else {
+        return;
+    };
+    let r = ran.only();
+    let mut want = vec![display(PANE), capture(PANE), display(PANE), capture(PANE)];
+    want.extend(proved_and_typed(PANE));
+    assert_eq!(r.record, want);
+    assert_resumed_with_keys(r, PANE);
+    assert!(
+        !r.log.iter().any(|l| l.contains("outcome=moved-on")),
+        "{:?}",
+        r.log
+    );
+    assert_eq!((ran.events, ran.session_lines), (1, 1), "{}", ran.log);
+}
+
+// ── #3784: Claude Code's spend-limit line ──────────────────────────────────
+
+/// The spend-limit line above an empty prompt, with no menu and no prompt
+/// marker, is a screen the keys answer: the swap's resume proves the pane,
+/// reads it once and sends the four keys.
+#[test]
+fn a_pane_at_the_spend_limit_line_gets_the_four_keys() {
+    let Some(ran) = run(Scenario::SpendLimitOnly) else {
+        return;
+    };
+    let r = ran.only();
+    assert_eq!(r.record, proved_and_typed(PANE));
+    assert_resumed_with_keys(r, PANE);
+    assert_eq!((ran.events, ran.session_lines), (1, 1), "{}", ran.log);
+}
+
+/// The case in #3784: the automatic continue's marker is written during the
+/// wait, and the pane shows `> continue` above the spend-limit line. The
+/// spend-limit line is a stop line, so neither the prompt event nor the
+/// swap's re-check ends the wait, and the keys answer the screen. Before
+/// the fix the re-check ended it as `moved-on` with `stop-line-absent`.
+#[test]
+fn a_prompt_marker_above_the_spend_limit_line_is_resumed_at_the_swap() {
+    let Some(ran) = run(Scenario::SpendLimitAfterContinue) else {
+        return;
+    };
+    let r = ran.only();
+    let mut want = vec![display(PANE), capture(PANE), display(PANE), capture(PANE)];
+    want.extend(proved_and_typed(PANE));
+    assert_eq!(
+        r.record, want,
+        "one proof and one read at the prompt event and at the re-check, then \
+         the proof, the screen and the four keys"
+    );
+    assert_resumed_with_keys(r, PANE);
+    assert!(
+        !r.log.iter().any(|l| l.contains("outcome=moved-on")),
+        "{:?}",
+        r.log
+    );
+    assert_eq!((ran.events, ran.session_lines), (1, 1), "{}", ran.log);
+}
+
+/// The spend-limit line drawn as a reply bullet is the stop line, not a
+/// turn after it: with a prompt marker, the wait goes on and the keys are
+/// sent.
+#[test]
+fn a_spend_limit_line_drawn_as_a_reply_bullet_is_resumed_at_the_swap() {
+    let Some(ran) = run(Scenario::SpendLimitAsReply) else {
+        return;
+    };
+    let r = ran.only();
+    let mut want = vec![display(PANE), capture(PANE), display(PANE), capture(PANE)];
+    want.extend(proved_and_typed(PANE));
+    assert_eq!(r.record, want);
+    assert_resumed_with_keys(r, PANE);
+    assert!(
+        !r.log.iter().any(|l| l.contains("outcome=moved-on")),
+        "{:?}",
+        r.log
+    );
+    assert_eq!((ran.events, ran.session_lines), (1, 1), "{}", ran.log);
+}
+
+/// A person's turn under the spend-limit line: the line holds only with no
+/// turn below it, so the re-check at the swap ends the wait as `moved-on`
+/// with `stop-line-absent`, and no key is typed into the running turn.
+#[test]
+fn a_person_turn_under_the_spend_limit_line_gets_no_keys_and_is_moved_on() {
+    let Some(ran) = run(Scenario::SpendLimitAboveATurn) else {
+        return;
+    };
+    let r = ran.only();
+    assert_eq!(
+        r.record,
+        [display(PANE), capture(PANE), display(PANE), capture(PANE)],
+        "one proof and one read at each check, and no key"
+    );
+    assert_eq!(r.attempts, 0);
+    assert_eq!(r.exit, 0);
+    let line = r.line("moved-on");
+    assert!(line.contains("detail=stop-line-absent"), "{line}");
+    assert!(
+        !r.log.iter().any(|l| l.contains("outcome=resumed-keys")),
+        "{:?}",
+        r.log
+    );
+    assert_nothing_recorded(&ran);
+}
+
+/// Review of PR #3785: a person's turn under the spend-limit line, whose
+/// reply mentions a spend limit. The reply is a turn and not the stop line,
+/// so the re-check at the swap ends the wait as `moved-on` with
+/// `stop-line-absent`, and no key is typed into the person's session.
+#[test]
+fn a_reply_that_mentions_a_spend_limit_gets_no_keys_and_is_moved_on() {
+    let Some(ran) = run(Scenario::SpendLimitReplyAfterATurn) else {
+        return;
+    };
+    let r = ran.only();
+    assert_eq!(
+        r.record,
+        [display(PANE), capture(PANE), display(PANE), capture(PANE)],
+        "one proof and one read at each check, and no key"
+    );
+    assert_eq!(r.attempts, 0);
+    assert_eq!(r.exit, 0);
+    let line = r.line("moved-on");
+    assert!(line.contains("detail=stop-line-absent"), "{line}");
+    assert!(
+        !r.log.iter().any(|l| l.contains("outcome=resumed-keys")),
+        "{:?}",
+        r.log
+    );
+    assert_nothing_recorded(&ran);
+}
+
+/// The account-change menu wins over the spend-limit line above it: the
+/// wait goes on, the screen check refuses the menu, and no key is typed.
+#[test]
+fn the_account_change_menu_under_the_spend_limit_line_gets_no_keys() {
+    let Some(ran) = run(Scenario::SpendLimitWithAccountMenu) else {
+        return;
+    };
+    let r = ran.only();
+    assert_eq!(
+        r.record,
+        [
+            display(PANE),
+            capture(PANE),
+            display(PANE),
+            capture(PANE),
+            display(PANE),
+            capture(PANE)
+        ],
+        "one proof and one read at the prompt event, at the re-check and at \
+         the screen check, and no key"
+    );
+    assert!(
+        !r.log.iter().any(|l| l.contains("outcome=moved-on")),
+        "{:?}",
+        r.log
+    );
+    assert_reads_then_types_nothing(r, PANE, Scenario::SpendLimitWithAccountMenu.screen_detail());
+    for l in &r.log {
+        assert!(!l.contains("spend limit"), "no screen text is logged: {l}");
+    }
+    assert_nothing_recorded(&ran);
+}
+
+/// An inherited `$TMUX_PANE` with no `$TMUX` is no pane, whatever the
+/// screen shows: the hook lists the panes once, finds none on the
+/// session's terminal, and reads no screen and types nothing.
+#[test]
+fn a_spend_limit_screen_on_an_unproven_pane_only_lists_panes_and_types_nothing() {
+    let Some(ran) = run(Scenario::SpendLimitUnprovenPane) else {
+        return;
+    };
+    assert_not_resumed_without_a_pane(ran.only());
+    assert_nothing_recorded(&ran);
+}
+
+/// Review of PR #3785: a per-model stop line is a stop line like the
+/// spend-limit line. With `> continue` above it and a prompt marker in the
+/// wait, the swap's re-check does not end the wait as `moved-on` with
+/// `stop-line-absent`, and the keys answer the screen.
+#[test]
+fn a_prompt_marker_above_a_model_limit_line_is_resumed_at_the_swap() {
+    let Some(ran) = run(Scenario::ModelLimitAfterContinue) else {
         return;
     };
     let r = ran.only();

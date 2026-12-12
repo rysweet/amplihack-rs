@@ -13771,7 +13771,7 @@ The checks run in this order. The first one that fails decides the outcome.
 | 6 | The rotator is running: `<root>/.auto-switch.d/rotate/rotate.pid` names a running `amplihack profile rotate watch` process of yours (checked in `/proc`; skipped where there is none), and the ledger, if present, can be read by the trust rules in [Rotator capacity rule](#rotator-capacity-rule). | Exit `0` without waiting, outcome `rotator-down`. |
 | 7 | `resume/` and `resume/prompted/` exist or can be created safely, so a prompt during the wait can be recorded; prompt markers older than 7 days and 1 hour are removed. | Exit `0`, outcome `guard-failed`. |
 | 8 | The hook keeps the swap record it noted in step 3 (or that there was none), sets up the [event wait](#event-wait), and reads the swap record once. Then it waits for a record that passes [Capacity for a resume](#capacity-for-a-resume), for at most 7 days from its start. A record that fails is logged (`swap-stale` or `swap-no-room`) and the wait goes on. | Exit `0`, outcome `watch-lost` if the wait cannot be set up or a watch is lost; `moved-on` if you sent a prompt in that session and its proved pane, read once, shows none of the [resume screen](#resume-screen) phrases (`detail=limit-screen-gone`; a limit screen keeps the wait, because the marker can wake the hook before Claude Code draws `send a prompt to continue`, #3771), or the pane cannot be proved or read (`detail` is the refusal reason, `no-tmux-pane` or `screen-unreadable`); `session-gone` if the session exited; `no-capacity-timeout` at the 7-day deadline; `guard-failed` if a prompt marker cannot be read safely. |
-| 9 | Auto-switch is still on, no prompt was sent in the session since the hook started, and the hook has a pane (the named pane, or the single pane on the session's terminal, see [Resume keys](#resume-keys)) that [passes its check](#resume-keys) and is [showing a screen the keys answer](#resume-screen); otherwise the wake is used instead, with outcome `not-resumed`, `pane-unverified` or `screen-unrecognised`, and the hook reads the event marker and the session's last resume once more, without the lock and writing nothing (`duplicate` if either applies; `guard-failed` is logged and the wake still given if the read fails). On the keys path, under the resume lock, steps 4 and 5 still pass, the session has no resume after this hook's start, the event marker is created and the session record is updated and synced to disk. | Exit `0`, outcome `disabled` if auto-switch was turned off; `moved-on` if a prompt was sent and the proved pane, read once, shows neither `send a prompt to continue` nor `What do you want to do?` (`detail=stop-line-absent`), or the pane cannot be proved or read (`detail` as in step 8); `duplicate` if another hook resumed this event or this session first; `guard-failed` if the lock is not taken within 5 seconds or any write fails. |
+| 9 | Auto-switch is still on, no prompt was sent in the session since the hook started, and the hook has a pane (the named pane, or the single pane on the session's terminal, see [Resume keys](#resume-keys)) that [passes its check](#resume-keys) and is [showing a screen the keys answer](#resume-screen); otherwise the wake is used instead, with outcome `not-resumed`, `pane-unverified` or `screen-unrecognised`, and the hook reads the event marker and the session's last resume once more, without the lock and writing nothing (`duplicate` if either applies; `guard-failed` is logged and the wake still given if the read fails). On the keys path, under the resume lock, steps 4 and 5 still pass, the session has no resume after this hook's start, the event marker is created and the session record is updated and synced to disk. | Exit `0`, outcome `disabled` if auto-switch was turned off; `moved-on` if a prompt was sent and the proved pane, read once, shows no stop line (`send a prompt to continue`, the spend-limit line or a per-model stop line such as `You've hit your Opus limit`, #3784) and not `What do you want to do?`, with no conversation turn below it (`detail=stop-line-absent`), or the pane cannot be proved or read (`detail` as in step 8); `duplicate` if another hook resumed this event or this session first; `guard-failed` if the lock is not taken within 5 seconds or any write fails. |
 | 10 | With a pane: send the [resume keys](#resume-keys). | Exit `0`, outcome `resume-keys-failed`, with the number of keys sent. The hook releases the marker and its session time under the lock, so the event stays armed, and does not exit `2`. If the release fails, `guard-failed` is logged first and the event stays used. |
 | 11 | No further check | Exit `0`, outcome `resumed-keys`, when keys were sent; exit `2` with the resume message when there was no keys path: outcome `not-resumed` with `detail=no-tmux-pane` for no pane named or found, `pane-unverified` for a pane that was not proved to be this session's terminal, `screen-unrecognised` for a proved pane that was not showing a screen the keys answer. |
 
@@ -13830,9 +13830,15 @@ once with `capture-pane -p` at each check, with no retry or poll:
   within milliseconds, so the stop line may not be drawn yet; the usage-limit
   text is already on screen. A pane showing none of the phrases ends the wait
   with `detail=limit-screen-gone`.
-- At the re-check in step 9, which comes on a later swap event, only
-  `send a prompt to continue` or the spend-limit menu's `What do you want to
-  do?` keeps the wait, and only with no conversation turn below it on
+- At the re-check in step 9, which comes on a later swap event, only a
+  stop line or the spend-limit menu's `What do you want to do?` keeps the
+  wait. The stop lines are `send a prompt to continue`, Claude Code's
+  spend-limit line (`You have hit your individual spend limit`, or the
+  org's monthly spend limit) and its per-model stop lines (`You've hit
+  your Opus limit`, `Sonnet limit` or `Fable limit`), which it shows above
+  an empty prompt and waits at
+  ([#3784](https://github.com/rysweet/amplihack-rs/issues/3784)).
+  Each keeps the wait only with no conversation turn below it on
   screen. Bare usage-limit text does not, since it can stay in view above a
   turn a person started, and neither does a stop line or menu above a turn
   (see [Resume screen](#resume-screen)). Otherwise
@@ -14455,21 +14461,38 @@ there is no retry, delay or poll.
 What tmux printed is matched, lowercased, against a closed list of fixed
 phrases: `what do you want to do?`, `usage limit`, `continuing
 automatically`, `session limit`, `5-hour limit`, `weekly limit` and `send a
-prompt to continue`. The first two name the screens the sessions in
-[#2695](https://github.com/rysweet/amplihack-rs/issues/2695) and
+prompt to continue`, and against fixed sentences, Claude Code's
+spend-limit line and its per-model stop lines. The first two name the screens the
+sessions in [#2695](https://github.com/rysweet/amplihack-rs/issues/2695) and
 [#2085](https://github.com/rysweet/amplihack-rs/issues/2085) were held on;
 the next four are the window names Claude Code prints when a usage limit
-stops a turn; the last is the line a session is left on when its automatic
-continue stops after a login change
-([#3771](https://github.com/rysweet/amplihack-rs/issues/3771)). A screen
-holding any of them gets the keys, unless every one of them is above a
-conversation turn.
+stops a turn. `send a prompt to continue` is the line a
+session is left on when its automatic continue stops after a login change
+([#3771](https://github.com/rysweet/amplihack-rs/issues/3771)).
+
+The spend-limit line
+([#3784](https://github.com/rysweet/amplihack-rs/issues/3784)) is matched
+as a whole sentence, not as the words `spend limit`, because those words
+are common in conversation. With box sides, whitespace and a leading `●`,
+`⏺` or `⎿` taken off, the line must open with `you have hit your` or
+`you've hit your`, and its first sentence, up to the first `·`, `. ` or `! `, must end
+with `spend limit`. `You have hit your individual spend limit`, `You've hit
+your individual spend limit · resets 5pm` and `You've hit your org's
+monthly spend limit · …` match; `● Added a spend limit marker to keys.rs`
+does not. A per-model stop line is matched the same way, and its first
+sentence must be exactly `opus limit`, `sonnet limit` or `fable limit`
+(`You've hit your Opus limit · resets 5pm`); the notice that Claude Code
+moved to another model (`Opus limit reached · now using Sonnet`) does not
+match. `send a prompt to continue`, the spend-limit line and the per-model
+lines are the stop lines. A screen holding any of the phrases or stop
+lines gets the keys, unless every one of them is above a conversation turn.
 
 The phrases are matched line by line, and a phrase holds the pane only when
 no conversation turn comes after it on screen. A turn line is a submitted
 prompt (a line starting `>` or `❯` with text after it), a reply line
 (starting `●` or `⏺`) or a running turn (`esc to interrupt`). A reply
-line that itself holds one of the phrases is not a turn: Claude Code writes
+line that itself holds one of the phrases, or is a stop line, is
+not a turn: Claude Code writes
 the limit message as an assistant message, so `● You've hit your 5-hour
 limit · resets 3pm` is the limit, and it holds the pane as the same text
 without a bullet does. A numbered menu option under a cursor (`> 1. …`), a
@@ -14764,7 +14787,7 @@ outcome or the exit code, and it is never silent:
 | `swap-no-room` | — | A new swap record shows the new login at 100% on a window, or, for a session stopped by one model's limit, lists that model in `no_room_models`. The hook keeps waiting. Never the final outcome. |
 | `watch-lost` | `0` | The [event wait](#event-wait) could not be set up, or a watch was lost. Never resumes. |
 | `no-capacity-timeout` | `0` | No swap record with room within 7 days. |
-| `moved-on` | `0` | You sent a prompt in that session during the wait, so the hook did not resume it. `detail` names the check that decided it: `limit-screen-gone` at the prompt event, `stop-line-absent` at the re-check before a resume, `screen-unreadable`, `no-tmux-pane`, or a pane refusal reason. A prompt marker written by Claude Code's own automatic continue does not end the wait while the pane shows a limit screen (#3771); see step 8 of [Resume decision](#resume-decision). |
+| `moved-on` | `0` | You sent a prompt in that session during the wait, so the hook did not resume it. `detail` names the check that decided it: `limit-screen-gone` at the prompt event, `stop-line-absent` at the re-check before a resume, when the pane shows no stop line (`send a prompt to continue`, the spend-limit line or a per-model stop line, #3784) and no spend-limit menu below the last turn, `screen-unreadable`, `no-tmux-pane`, or a pane refusal reason. A prompt marker written by Claude Code's own automatic continue does not end the wait while the pane shows a limit screen (#3771); see step 8 of [Resume decision](#resume-decision). |
 | `disabled` | `0` | Auto-switch was off, at the start of the call or when a swap record would have resumed the session. At the start, the line is written only if a private `resume/` folder already exists; otherwise nothing is created and the call is recorded by one stderr line with reason `dir_missing`; no failure marker is written. |
 | `not-limit` | `0` | The stop was not a usage limit: its `error` is a known non-limit value (see [Limit detection](#limit-detection)), or the input was not a `StopFailure`. `error=` shows which value. `session=` is the session prefix when the id is valid, else `-`; `event=` is `-`. |
 | `bad-session-id` | `0` | `session_id` was missing, over 256 bytes or invalid. The line has `session=-`. |
