@@ -20,7 +20,10 @@
 //! overwrite the ledger's last cycle.
 //!
 //! Order: auto-switch on, a `Stop` payload with a usable session id, no
-//! `stop_hook_active`, a rotator that runs. It takes any move an earlier
+//! `stop_hook_active`, an interactive session ([`Deps::session_interactive`],
+//! issue #3791; otherwise `watch-lost` with [`NOT_INTERACTIVE`] at once,
+//! since print mode does not exit while this hook waits), a rotator that
+//! runs. It takes any move an earlier
 //! hook deferred for the session
 //! ([`take_deferred_move`](super::guard::GuardStore::take_deferred_move)),
 //! arms the same watches as `limit-resume` and reads the swap record once.
@@ -113,6 +116,10 @@ pub const INOTIFY_LOW: &str = "inotify-reserve";
 /// `detail` of `watch-lost` for a hook that did not arm because the free
 /// inotify instances could not be counted.
 pub const INOTIFY_UNKNOWN: &str = "inotify-unknown";
+/// `detail` of `watch-lost` for a hook that ended at once because the
+/// Claude Code session that ran it is not interactive, or its kind could
+/// not be read (issue #3791). Both `move-resume` and `limit-resume` log it.
+pub const NOT_INTERACTIVE: &str = "not-interactive";
 
 /// The inotify instances left for other programs of the same user. A
 /// `move-resume` hook arms only while more than this many are free
@@ -254,6 +261,18 @@ pub fn run_with<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogF
 
     if stop_hook_active {
         return end(deps, start, Outcome::StopHookActive);
+    }
+    // Issue #3791: print mode does not exit while this hook waits.
+    if !deps.session_interactive() {
+        return line(
+            deps,
+            start,
+            Outcome::WatchLost,
+            None,
+            None,
+            None,
+            Some(NOT_INTERACTIVE),
+        );
     }
     if deps.rotator_down(start) {
         return end(deps, start, Outcome::RotatorDown);

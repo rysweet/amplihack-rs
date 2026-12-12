@@ -269,6 +269,8 @@ struct Fake {
     stop: Option<i64>,
     /// Each `stop_time` call: the transcript path it was given and `start`.
     stop_calls: Vec<(Option<PathBuf>, i64)>,
+    /// What `session_interactive` reports (issue #3791).
+    interactive: bool,
 }
 
 impl Fake {
@@ -305,6 +307,7 @@ impl Fake {
             gone_after_keys: None,
             stop: None,
             stop_calls: Vec::new(),
+            interactive: true,
         }
     }
 
@@ -386,6 +389,9 @@ impl Deps for Fake {
         }
         self.armed = true;
         Ok(())
+    }
+    fn session_interactive(&mut self) -> bool {
+        self.interactive
     }
     fn wait_event(&mut self, deadline: i64) -> Event {
         assert!(self.armed, "wait_event before a successful arm");
@@ -2781,4 +2787,51 @@ fn no_outcome_is_logged_as_resumed() {
         assert_eq!(o.exit_code(), code);
         assert_ne!(o.as_str(), "resumed");
     }
+}
+
+// ── Print-mode sessions (issue #3791) ───────────────────────────────────────
+
+fn not_interactive_limit() -> (Outcome, Fake) {
+    let mut d = Fake::with_pane().then(Act::Swap(fresh(1)));
+    d.interactive = false;
+    let out = run_with(&limit_input("s1", "You've hit your weekly limit"), &mut d);
+    (out, d)
+}
+
+fn assert_limit_ended_at_once(out: Outcome, d: &Fake) {
+    assert_eq!(out, Outcome::WatchLost);
+    assert_eq!(out.exit_code(), 0, "never wakes the session");
+    assert_eq!(d.arms, 0, "no watch armed");
+    assert!(d.waits.is_empty(), "no wait");
+    assert_eq!(d.guard.prepared, 0, "prepare not reached");
+    assert_eq!(d.key_attempts, 0);
+    assert!(d.guard_is_empty(), "nothing recorded");
+    assert_eq!(d.outcomes(), [Outcome::WatchLost]);
+    assert_eq!(
+        d.last_log().detail.as_deref(),
+        Some(amplihack_hooks::limit_resume::move_resume::NOT_INTERACTIVE)
+    );
+}
+
+#[test]
+fn a_print_mode_limit_stop_ends_at_once_without_arming() {
+    let (out, d) = not_interactive_limit();
+    assert_limit_ended_at_once(out, &d);
+}
+
+#[test]
+fn a_limit_stop_whose_session_kind_cannot_be_read_ends_at_once() {
+    // Through `Deps` an unreadable session is the same `false` answer.
+    let (out, d) = not_interactive_limit();
+    assert_limit_ended_at_once(out, &d);
+}
+
+#[test]
+fn an_interactive_limit_stop_arms_and_waits_as_before() {
+    let mut d = Fake::with_pane().then(Act::Swap(fresh(1)));
+    let out = run_with(&limit_input("s1", "You've hit your weekly limit"), &mut d);
+    assert_eq!(out, Outcome::ResumedKeys);
+    assert_eq!(d.arms, 1, "one watch armed");
+    assert_eq!(d.waits.len(), 1, "the stand-in event ends the wait");
+    assert_eq!(d.guard.prepared, 1);
 }

@@ -1,0 +1,81 @@
+//! Issue #3791: `amplihack-hooks move-resume` under a print-mode Claude Code
+//! step. Claude Code in print mode does not exit until its async hooks end,
+//! so the hook must end at once there, before it claims the session's
+//! waiter or arms a watch.
+//!
+//! A stand-in `claude -p` (`/bin/sh` named `claude`, with `-p` among its
+//! arguments) runs the real hook binary on a `Stop` payload, with a private
+//! HOME, auto-switch on and a stand-in rotator, so without the check the
+//! hook would get past `rotator-down` to the claim and wait. The stand-in
+//! returns the hook's exit status only after the hook has ended; the test
+//! sets no timeout.
+#![cfg(target_os = "linux")]
+
+#[path = "support/limit_resume_harness.rs"]
+mod harness;
+#[path = "../../../tests/support/isolated_hook.rs"]
+mod isolated_hook;
+
+use amplihack_hooks::limit_resume::move_resume::NOT_INTERACTIVE;
+use harness::{StandInRotator, field, private_dir, write_ledger};
+use isolated_hook::HookSandbox;
+use serde_json::json;
+use std::fs;
+use std::io::Write;
+use std::os::unix::process::CommandExt;
+use std::process::Stdio;
+
+#[test]
+fn a_print_mode_step_ends_its_move_resume_hook_at_once() {
+    let sandbox = HookSandbox::new();
+    let home = sandbox.home();
+    private_dir(&home);
+    let root = sandbox.profiles();
+    private_dir(&root);
+    write_ledger(&root, "stayed", -30);
+    let _rotator = StandInRotator::start(&root);
+    let empty_path = sandbox.root().join("empty-path");
+    private_dir(&empty_path);
+
+    let payload = json!({
+        "hook_event_name": "Stop",
+        "session_id": "3791-print-mode-step",
+        "transcript_path": "/tmp/t.jsonl",
+        "stop_hook_active": false
+    })
+    .to_string();
+
+    let mut claude = sandbox.command("/bin/sh");
+    claude
+        .arg0("claude")
+        .args(["-c", "\"$HOOK\" move-resume; exit $?", "claude", "-p"])
+        .arg("step-prompt")
+        .env("HOOK", env!("CARGO_BIN_EXE_amplihack-hooks"))
+        .env("HOME", &home)
+        .env("PATH", &empty_path)
+        .env("AMPLIHACK_CLAUDE_PROFILE_ROOT", &root)
+        .env("AMPLIHACK_CLAUDE_AUTO_SWITCH", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = claude.spawn().unwrap();
+    {
+        let mut stdin = child.stdin.take().unwrap();
+        let _ = stdin.write_all(payload.as_bytes());
+    }
+    let out = child.wait_with_output().unwrap();
+
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let waiting = root.join(".auto-switch.d/resume/waiting");
+    let markers = fs::read_dir(&waiting).map_or(0, Iterator::count);
+    assert_eq!(markers, 0, "no waiter was claimed");
+    let log = fs::read_to_string(root.join(".auto-switch.d/resume/resume.log")).unwrap();
+    let lines: Vec<&str> = log.lines().collect();
+    assert_eq!(lines.len(), 1, "one line");
+    assert_eq!(field(lines[0], "detail"), Some(NOT_INTERACTIVE));
+}
