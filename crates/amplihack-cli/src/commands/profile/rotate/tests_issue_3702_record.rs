@@ -115,13 +115,16 @@ fn a_target_accepted_unread_after_a_rejection_writes_the_reading_its_line_shows(
 }
 
 #[test]
-fn a_target_whose_line_shows_no_figures_writes_no_record() {
+fn a_target_whose_line_shows_no_figures_is_recorded_with_unknown_figures() {
+    // Issue #3798: every cycle swap is recorded; unknown figures are 100.
     let k = n("k");
     let seen = accepted_unread(&k);
     let p = Probed::failed();
     assert_eq!(line_reading(&seen, &k, &p), Reading::Failed);
     let used = seen.used(&[(k.clone(), Reading::Failed)], Some(&[(k.clone(), p)]));
-    assert!(record(&k, &used).is_none());
+    let rec = record(&k, &used).expect("the swap record is written");
+    assert_eq!((rec.reading.session, rec.reading.week), (100, 100));
+    assert_eq!(rec.live_login, "k");
 }
 
 #[test]
