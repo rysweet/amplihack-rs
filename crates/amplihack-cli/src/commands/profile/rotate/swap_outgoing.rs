@@ -14,10 +14,9 @@ pub enum Outgoing {
 }
 
 impl Outgoing {
-    /// A token-less file cannot turn a recorded OAuth login into an API-key
-    /// login. Kind detection alone would classify a signed-out `{}` that
-    /// way and silently skip preservation's needs-sign-in marker. A legacy
-    /// OAuth ledger still requires ownership proof before recovery.
+    /// The retained swap inode keeps a signed-out `{}` classified as OAuth,
+    /// as in the snapshot. A replacement or legacy file keeps the ordinary
+    /// kind policy; neither can gain ended-login recovery authorization.
     pub fn read(
         store: &ProfileStore,
         rs: &RotateState,
@@ -38,6 +37,10 @@ impl Outgoing {
                 matches!(from, Source::Profile(n) if l.live.as_deref() == Some(n.as_str()))
                     && l.live_kind.is_none()
                     && (l.login_identity.is_some() || l.account.is_some())
+                    && l.live_credentials.as_ref().is_some_and(|p| {
+                        l.live.as_deref() == Some(p.profile.as_str())
+                            && super::login_identity::retained_file(dir, p)
+                    })
             }),
         };
         match reader.bound(dir, platform && !recorded_oauth) {

@@ -1078,15 +1078,16 @@ The watch log reports missing-token transitions once and deduplicates
 recovery refusals for the same live profile. A token-state report supplies
 no ownership proof and cannot authorize a move.
 
-Token refresh saves credentials by atomic rename. This includes the
-rotator's own refresh as well as Claude's refresh, and changes the file's
-inode. A refreshed replacement therefore no longer matches the last-swap
-proof. If that login later ends, automatic recovery refuses with
+The rotator's token refresh saves credentials by atomic rename and changes
+the file's inode. Every login replaced this way no longer matches the
+last-swap proof. If that login later ends, automatic recovery refuses with
 `live credential inode differs from the last swap` and leaves the login in
 place. A successful refresh or identity read does not rewrite last-swap
 provenance. Ordinary swaps still require a fresh identity and record new
-proof on completion. This recovery is limited to the file installed by
-that swap; it cannot recover every login that ends after a refresh.
+proof on completion. Recovery cannot recover any login whose inode changed
+after the last swap. An external process, including Claude, that replaces
+the file with a different inode reaches the same refusal boundary; its
+refresh implementation is not assumed here.
 
 Before activating a target, the swap takes the existing state and refresh
 locks and revalidates the evidence. It preserves the dead

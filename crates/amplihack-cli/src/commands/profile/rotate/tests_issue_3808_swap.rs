@@ -76,7 +76,8 @@ fn missing_token_and_nonrenewable_logins_are_renamed_and_marked() {
 fn missing_tokens_without_swap_provenance_cannot_be_treated_as_an_api_key() {
     for mode in 0..3 {
         let e = installed();
-        private(&e.live(), "{}");
+        private(&e.live(), r#"{"claudeAiOauth":{}}"#);
+        let dead = (ino(&e.live()), fs::read(e.live()).unwrap());
         let mut l = e.rs.load_ledger().unwrap().unwrap();
         l.live_credentials = None;
         if mode == 1 {
@@ -88,7 +89,7 @@ fn missing_tokens_without_swap_provenance_cannot_be_treated_as_an_api_key() {
         let incoming = fs::read(e.slot("work")).unwrap();
         let error = ended_swap(&e, reason::HTTP_401).unwrap_err();
         assert!(error.to_string().contains("last swap"), "{error}");
-        assert_eq!(fs::read_to_string(e.live()).unwrap(), "{}");
+        assert_eq!((ino(&e.live()), fs::read(e.live()).unwrap()), dead);
         assert_eq!(fs::read(e.slot("work")).unwrap(), incoming);
         assert!(!e.slot("spare").exists());
         assert!(!e.rs.journal.exists());

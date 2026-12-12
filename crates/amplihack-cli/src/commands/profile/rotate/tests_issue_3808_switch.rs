@@ -112,6 +112,44 @@ fn explicit_switch_refuses_unproven_ownership_or_occupied_preservation() {
 }
 
 #[test]
+fn explicit_switch_from_replacement_api_key_needs_no_intervening_cycle() {
+    for legacy in 0..4 {
+        let e = setup();
+        let retained = e.home.join("retained-oauth-login");
+        fs::rename(e.live(), &retained).unwrap();
+        let retained_bytes = fs::read(&retained).unwrap();
+        private(&e.live(), "{}");
+        let replacement_ino = ino(&e.live());
+        assert_ne!(replacement_ino, ino(&retained));
+        let mut ledger = e.rs.load_ledger().unwrap().unwrap();
+        if legacy != 0 {
+            ledger.live_credentials = None;
+            if legacy == 2 {
+                ledger.login_identity = None;
+            } else if legacy == 3 {
+                ledger.account = None;
+            }
+            e.rs.save_ledger(&ledger).unwrap();
+        }
+        assert_eq!(
+            switch_in(context(&e), &n("work")).unwrap().unwrap(),
+            Switched::Moved {
+                from: n("spare"),
+                to: n("work")
+            }
+        );
+        assert_eq!(ino(&e.live()), e.l);
+        assert_eq!(ino(&e.slot("spare")), replacement_ino);
+        assert_eq!(fs::read_to_string(e.slot("spare")).unwrap(), "{}");
+        assert_eq!(fs::read(&retained).unwrap(), retained_bytes);
+        let ledger = e.rs.load_ledger().unwrap().unwrap();
+        assert_eq!(ledger.live.as_deref(), Some("work"));
+        assert!(ledger.needs_sign_in.is_empty());
+        assert!(!e.rs.journal.exists());
+    }
+}
+
+#[test]
 fn explicit_switch_refuses_generic_identity_failures() {
     for cause in [
         reason::HTTP_401,

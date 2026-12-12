@@ -49,6 +49,7 @@ pub(super) fn status_lines(
         .load_ledger()
         .ok()
         .flatten();
+    let kinds = crate::commands::profile::kind::Ctx::load(store, Some(home));
     let now = chrono::Utc::now().timestamp();
     let lines = names
         .iter()
@@ -59,7 +60,10 @@ pub(super) fn status_lines(
             } else {
                 Place::Parked
             };
-            let read = excluded.as_ref().is_ok_and(|x| !x.contains(&n));
+            // API-key profiles have no OAuth sign-in to end. Use the same
+            // kind resolution as usage, including explicit kind overrides.
+            let read = excluded.as_ref().is_ok_and(|x| !x.contains(&n))
+                && kinds.kind(store, &n) != crate::commands::profile::kind::Kind::Platform;
             let end = if read {
                 r.end(&n, place)
             } else {

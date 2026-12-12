@@ -88,7 +88,7 @@ fn issue_3808_status_missing_tokens_and_preserved_login_marker_are_ended() {
     for missing in [false, true] {
         let e = env();
         if missing {
-            private(&e.slot("spare"), "{}");
+            private(&e.slot("spare"), r#"{"claudeAiOauth":{}}"#);
         } else {
             let mut ledger = e.rs.load_ledger().unwrap().unwrap();
             ledger
@@ -108,6 +108,40 @@ fn issue_3808_status_missing_tokens_and_preserved_login_marker_are_ended() {
             "replacement supersedes affected login"
         );
         assert!(!status(&e).contains("sign-in ended"));
+    }
+}
+
+#[test]
+fn issue_3808_status_api_key_profiles_have_no_ended_oauth_sign_in() {
+    for explicit in [false, true] {
+        let (e, s) = (env(), StandIn::new());
+        if explicit {
+            private(
+                &e.root.join(".auto-switch"),
+                "enabled=off\nkind=work:platform,spare:platform\n",
+            );
+        } else {
+            // The documented API-key fallback, in both live and parked files.
+            private(&e.live(), "{}");
+            private(&e.slot("spare"), "{}");
+        }
+        let lines = status_lines(&e.store, Some(&e.home), Some("work"), s.claude());
+        assert_eq!(
+            lines,
+            ["sign-in ends: spare unknown", "sign-in ends: work unknown"]
+        );
+        assert_eq!((s.count("live"), s.count("spare")), (0, 0));
+        let mut shown = vec![
+            row("work", UsageReport::empty(UsageState::Ok)),
+            row("spare", UsageReport::empty(UsageState::Ok)),
+        ];
+        for r in &mut shown {
+            r.api_key = true;
+        }
+        read_sign_in_ends(&e.store, Some(&e.home), &mut shown, 2, &s.claude());
+        assert!(shown.iter().all(|r| !r.sign_in_ended));
+        assert!(!render_json(&shown).contains("sign-in ended"));
+        assert!(!render_table(&shown).contains("sign-in ended"));
     }
 }
 
