@@ -154,6 +154,26 @@ fn issue_3808_cycle_refuses_unproven_or_inconclusive_dead_logins() {
         assert_eq!(fs::read(e.live()).unwrap(), dead);
         assert_eq!(fs::read(e.slot("work")).unwrap(), incoming);
         assert!(!e.rs.journal.exists());
+        let after = e.rs.load_ledger().unwrap().unwrap();
+        assert_eq!(after.live_credentials, ledger.live_credentials);
+        assert!(after.needs_sign_in.is_empty());
+        assert_eq!(after.ended_observation.is_some(), mode != 4);
+        let shown = super::tests_issue_3808_status::rows(&e, &Claude::CacheOnly);
+        if mode != 4 {
+            super::tests_issue_3808_status::assert_ended(&shown, "spare");
+            assert!(
+                super::tests_issue_3808_status::status(&e)
+                    .contains("spare unknown (sign-in ended)")
+            );
+            // Keep the refused file allocated so a replacement cannot reuse its inode.
+            fs::rename(e.live(), e.home.join("retained-ended-fixture")).unwrap();
+            private(&e.live(), std::str::from_utf8(&dead).unwrap());
+            assert!(!super::tests_issue_3808_status::rows(&e, &Claude::CacheOnly)[1].sign_in_ended);
+            assert!(!super::tests_issue_3808_status::status(&e).contains("sign-in ended"));
+        } else {
+            assert!(!shown[1].sign_in_ended);
+            assert!(!super::tests_issue_3808_status::status(&e).contains("sign-in ended"));
+        }
     }
 }
 

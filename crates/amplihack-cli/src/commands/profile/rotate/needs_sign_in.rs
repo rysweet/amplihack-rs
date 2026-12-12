@@ -56,6 +56,9 @@ pub fn recorded_ended(
 ) -> bool {
     ledger.is_some_and(|l| {
         blocked(l, name, dir)
+            || l.ended_observation
+                .as_ref()
+                .is_some_and(|file| file.matches(dir))
             || (l.live.as_deref() == Some(name)
                 && l.live_kind.is_none()
                 && (l.login_identity.is_some() || l.account.is_some())
@@ -70,7 +73,36 @@ pub fn recorded_ended(
 /// Display evidence only. This does not prove ownership or authorize a swap.
 /// A preserved login's marker expires when replacement material supersedes it.
 pub fn ended(ledger: Option<&super::ledger::RotateLedger>, name: &str, dir: &Path) -> bool {
-    ledger.is_some_and(|l| blocked(l, name, dir))
-        || crate::commands::profile::usage_direct::token_present(dir)
-            == Err(crate::commands::profile::usage_direct::reason::NO_TOKEN)
+    ledger.is_some_and(|l| {
+        blocked(l, name, dir)
+            || l.ended_observation
+                .as_ref()
+                .is_some_and(|file| file.matches(dir))
+    }) || crate::commands::profile::usage_direct::token_present(dir)
+        == Err(crate::commands::profile::usage_direct::reason::NO_TOKEN)
+}
+
+/// Record a conclusive identity refusal for display while the state lock is
+/// held. The caller captures `before` before reading identity. No read is added,
+/// and neither the failed identity nor this marker supplies recovery authority.
+pub(super) fn record_ended(
+    rs: &super::ledger::RotateState,
+    dir: &Path,
+    before: Option<Login>,
+    cause: Option<&str>,
+) -> Result<(), crate::commands::profile::ProfileError> {
+    if cause != Some(crate::commands::profile::usage_direct::reason::SIGN_IN_ENDED) {
+        return Ok(());
+    }
+    let Some(file) = before.filter(|file| file.matches(dir)) else {
+        return Ok(());
+    };
+    let Some(mut ledger) = rs.load_ledger()? else {
+        return Ok(());
+    };
+    if ledger.ended_observation.as_ref() != Some(&file) {
+        ledger.ended_observation = Some(file);
+        rs.save_ledger(&ledger)?;
+    }
+    Ok(())
 }

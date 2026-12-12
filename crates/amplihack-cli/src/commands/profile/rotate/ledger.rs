@@ -94,6 +94,10 @@ pub struct RotateLedger {
     /// Ended logins preserved by rename, ineligible until replaced.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub needs_sign_in: BTreeMap<String, super::needs_sign_in::Login>,
+    /// Last conclusively ended live file. Display evidence only, never ownership
+    /// or last-swap provenance. Replacement material supersedes this observation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_observation: Option<super::needs_sign_in::Login>,
     /// When `live` last changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<i64>,
@@ -207,7 +211,7 @@ fn inconsistent(msg: impl Into<String>) -> ProfileError {
 
 /// Issue #1947: fixed field refusal reasons from [`RotateState::load_ledger`].
 /// Safe for the unreadable-ledger stop and `status`; never stored values.
-const FIELD_REFUSALS: [&str; 9] = [
+const FIELD_REFUSALS: [&str; 10] = [
     "unknown version",
     "invalid profile name",
     "invalid account or alert",
@@ -217,6 +221,7 @@ const FIELD_REFUSALS: [&str; 9] = [
     "invalid login_identity",
     "invalid live_credentials",
     "invalid needs_sign_in",
+    "invalid ended_observation",
 ];
 
 /// The load error for a refused field; `reason` is one of [`FIELD_REFUSALS`].
@@ -328,6 +333,12 @@ impl RotateState {
             .any(|(name, file)| ProfileName::parse(name).is_err() || !file.valid())
         {
             return Err(refuse("invalid needs_sign_in"));
+        }
+        if l.ended_observation
+            .as_ref()
+            .is_some_and(|file| !file.valid())
+        {
+            return Err(refuse("invalid ended_observation"));
         }
         high_water::on_load(&mut l, now());
         Ok(Some(l))

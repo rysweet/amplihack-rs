@@ -199,3 +199,40 @@ fn issue_3808_status_inconclusive_failures_and_exclusions_remain_distinct() {
     let json: serde_json::Value = serde_json::from_str(&render_json(&shown)).unwrap();
     assert_eq!(json[1]["state"], "excluded");
 }
+
+#[test]
+fn issue_3808_display_observation_revalidates_the_file_and_adds_no_recovery_proof() {
+    use super::super::needs_sign_in::record_ended;
+
+    let e = env();
+    let dir = e.home.join(".claude");
+    let before = Login::at(&dir).unwrap();
+    let original = e.rs.load_ledger().unwrap().unwrap();
+    // A replacement between the read and recording cannot inherit the refusal.
+    std::fs::rename(e.live(), e.home.join("retained-fixture")).unwrap();
+    private(
+        &e.live(),
+        &std::fs::read_to_string(e.home.join("retained-fixture")).unwrap(),
+    );
+    record_ended(&e.rs, &dir, Some(before), Some(reason::SIGN_IN_ENDED)).unwrap();
+    assert_eq!(e.rs.load_ledger().unwrap().unwrap(), original);
+    for cause in [
+        reason::HTTP_401,
+        reason::TIMEOUT,
+        reason::TRANSPORT,
+        reason::NO_TOKEN,
+    ] {
+        record_ended(&e.rs, &dir, Login::at(&dir), Some(cause)).unwrap();
+        assert_eq!(e.rs.load_ledger().unwrap().unwrap(), original);
+    }
+    record_ended(&e.rs, &dir, Login::at(&dir), Some(reason::SIGN_IN_ENDED)).unwrap();
+    let mut observed = e.rs.load_ledger().unwrap().unwrap();
+    assert_eq!(observed.ended_observation, Login::at(&dir));
+    assert_ended(&rows(&e, &Claude::CacheOnly), "work");
+    assert!(status(&e).contains("work unknown (sign-in ended)"));
+    observed.ended_observation = None;
+    assert_eq!(
+        observed, original,
+        "display evidence cannot manufacture provenance"
+    );
+}

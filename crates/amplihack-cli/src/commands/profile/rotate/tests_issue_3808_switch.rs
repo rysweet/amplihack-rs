@@ -111,7 +111,13 @@ fn explicit_switch_refuses_unproven_ownership_or_occupied_preservation() {
         );
         assert_eq!(fs::read(e.live()).unwrap(), dead);
         assert_eq!(fs::read(e.slot("work")).unwrap(), incoming);
-        assert_eq!(e.rs.load_ledger().unwrap().unwrap(), ledger);
+        let mut observed = e.rs.load_ledger().unwrap().unwrap();
+        assert_eq!(
+            observed.ended_observation,
+            super::super::needs_sign_in::Login::at(&e.home.join(".claude"))
+        );
+        observed.ended_observation = None;
+        assert_eq!(observed, ledger, "refusal cannot change recovery authority");
         assert_eq!(pointer::read(&e.root).unwrap(), None);
         assert!(!e.rs.pin.exists());
         assert!(!e.rs.journal.exists());

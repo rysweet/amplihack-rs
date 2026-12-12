@@ -170,3 +170,24 @@ fn invalid_needs_sign_in_is_refused_without_disclosing_or_changing_stored_values
         assert_eq!(fs::read(&e.rs.ledger).unwrap(), before);
     }
 }
+
+#[test]
+fn issue_3808_invalid_display_observation_is_refused_without_disclosing_stored_values() {
+    let e = env();
+    let original = fs::read_to_string(&e.rs.ledger).unwrap();
+    for (ino, nanos) in [(0, 0), (2, -1), (2, 1_000_000_000)] {
+        let mut value: serde_json::Value = serde_json::from_str(&original).unwrap();
+        value["ended_observation"] = serde_json::json!({
+            "dev": 1, "ino": ino, "size": 42, "modified": [123, nanos]
+        });
+        private(&e.rs.ledger, &value.to_string());
+        let before = fs::read(&e.rs.ledger).unwrap();
+        let error = e.rs.load_ledger().unwrap_err();
+        assert_eq!(refused_field(&error), Some("invalid ended_observation"));
+        assert_eq!(
+            error.to_string(),
+            "rotate state is inconsistent: rotate ledger: invalid ended_observation"
+        );
+        assert_eq!(fs::read(&e.rs.ledger).unwrap(), before);
+    }
+}

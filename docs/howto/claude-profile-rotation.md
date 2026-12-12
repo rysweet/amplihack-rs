@@ -1001,7 +1001,11 @@ the same state and keeps `sign_in_ends` as the reported UTC time. Rotation
 status adds `(sign-in ended)` beside that profile's end time. Missing OAuth
 tokens, the identity server's specific nonrenewable time-limit refusal,
 and a preserved login's needs-sign-in marker also supply ended-login
-evidence. A replacement login supersedes the marker. Unknown end times and
+evidence. The rotator retains the nonrenewable refusal as display evidence
+bound to the unchanged login file, including when ownership or inode checks
+refuse recovery. This observation supplies no ownership or last-swap proof.
+A replacement or in-place sign-in write supersedes it. A replacement login
+also supersedes the preserved login's marker. Unknown end times and
 generic auth or transport failures alone do not mean the sign-in ended.
 An elapsed reported end is display evidence and a margin input. It does
 not prove ownership or authorize automatic recovery.

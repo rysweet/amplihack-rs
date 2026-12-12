@@ -150,7 +150,10 @@ pub fn locked_prelude(
         super::login_files::settle(ctx, &mut out);
         return Ok((out, Prelude::Guided));
     }
+    let live_dir = ctx.home.join(".claude");
+    let before = super::needs_sign_in::Login::at(&live_dir);
     let first = snapshot(ctx, &state)?;
+    super::needs_sign_in::record_ended(&ctx.rs, &live_dir, before, first.identity_cause)?;
     log_skips(ctx, &mut out, &first);
     super::token_reports::report(ctx, &mut out, &first);
     for (name, cause) in first

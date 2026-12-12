@@ -13,6 +13,7 @@ impl Default for RotateLedger {
             login_identity: None,
             live_credentials: None,
             needs_sign_in: BTreeMap::new(),
+            ended_observation: None,
             since: None,
             swapped_at: None,
             live_login_at: None,

@@ -74,6 +74,7 @@ pub fn for_older_readers(l: &RotateLedger, older: bool) -> RotateLedger {
         // Full identity provenance is optional; legacy strict readers reject it.
         out.login_identity = None;
         out.live_credentials = None; // Issue #3808: legacy state cannot authorize recovery.
+        out.ended_observation = None; // Display evidence only; old readers ignore it.
         // Issue #1870: only this binary's freshness gate reads it.
         out.swapped_away.clear();
         // Issue #3181: only this binary reads the highest readings.
