@@ -33,6 +33,8 @@ pub use super::spend_blocks::{
 };
 const VERSION: u32 = 1;
 const MAX_STATE: u64 = 64 * 1024;
+#[path = "ledger_sign_in.rs"]
+mod sign_in_fields;
 /// The longest account value accepted (an e-mail address is at most 320).
 pub const MAX_ACCOUNT: usize = 320;
 
@@ -322,24 +324,7 @@ impl RotateState {
         if l.login_identity.as_ref().is_some_and(|i| !i.valid()) {
             return Err(refuse("invalid login_identity"));
         }
-        if l.live_credentials
-            .as_ref()
-            .is_some_and(|p| ProfileName::parse(&p.profile).is_err() || p.ino == 0)
-        {
-            return Err(refuse("invalid live_credentials"));
-        }
-        if l.needs_sign_in
-            .iter()
-            .any(|(name, file)| ProfileName::parse(name).is_err() || !file.valid())
-        {
-            return Err(refuse("invalid needs_sign_in"));
-        }
-        if l.ended_observation
-            .as_ref()
-            .is_some_and(|file| !file.valid())
-        {
-            return Err(refuse("invalid ended_observation"));
-        }
+        sign_in_fields::validate(&l)?;
         high_water::on_load(&mut l, now());
         Ok(Some(l))
     }
