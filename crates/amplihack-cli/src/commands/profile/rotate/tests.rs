@@ -114,12 +114,9 @@ mod tests_issue_3778_cycle;
 #[path = "tests_issue_3783_moved.rs"]
 #[cfg(target_os = "linux")]
 mod tests_issue_3783_moved;
-#[path = "tests_issue_3790_cycle.rs"]
+#[path = "tests_issue_3810.rs"]
 #[cfg(target_os = "linux")]
-mod tests_issue_3790_cycle;
-#[path = "tests_issue_3790_switch.rs"]
-#[cfg(target_os = "linux")]
-mod tests_issue_3790_switch;
+mod tests_issue_3810;
 #[path = "tests_ledger.rs"]
 mod tests_ledger;
 #[path = "tests_live_readers.rs"]
