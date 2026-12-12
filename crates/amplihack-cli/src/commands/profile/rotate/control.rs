@@ -23,8 +23,8 @@ use std::time::{Duration, Instant};
 /// The ledger-derived `status` fields, split out for the line budget.
 #[path = "status_fields.rs"]
 mod status_fields;
-pub(super) use status_fields::blocked_logins_line;
 use status_fields::{api_key_line, overflow_line};
+pub(super) use status_fields::{blocked_logins_line, model_limit_lines};
 
 const STOP_WAIT: Duration = Duration::from_secs(10);
 /// How long `profile overflow clear` waits for the rotate state lock, and
@@ -149,6 +149,10 @@ pub fn status(store: &ProfileStore, home: Option<&Path>, source: RootSource) {
     println!(
         "overflow: {overflow}\napi key: {api_key}\nblocked logins: {blocked_logins}\non overflow: {on_overflow}"
     );
+    // Issue #3768: the standing records of a limit on one model.
+    for line in model_limit_lines(ledger.as_ref(), at) {
+        println!("{line}");
+    }
     if let Some(line) = super::platform_live_line(store.root()) {
         println!("{line}");
     }

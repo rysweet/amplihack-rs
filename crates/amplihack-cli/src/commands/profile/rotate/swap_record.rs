@@ -13,6 +13,11 @@
 //! Issue #3706: the record lists the models the login made live had no room
 //! for at the swap (`no_room_models`), so the hook does not resume a
 //! session stopped by one model's limit onto a login without room for it.
+//!
+//! Issue #3798: every cycle swap is recorded once the ledger shows the
+//! target live, whatever its reading. A plan target without a finite
+//! measured reading is written with [`plan_figures`]: its known session
+//! figure and all-models week, and 100 for each unknown figure.
 
 use super::decide::target::standing_block;
 use super::decide::{Reading, Windows};
@@ -56,6 +61,44 @@ fn overflow_figures(reading: &Reading) -> (u8, u8) {
     (known(session), known(week))
 }
 
+/// The figures written for a plan target (issue #3798). A `Measured`
+/// reading with both figures finite is written as read, as before. Any
+/// other reading takes the session from the reading when it is known and
+/// finite, then from the probe's session window, then 0 when the probe
+/// showed no session limit (D1), and otherwise 100. The week is the probe's
+/// all-models week, or 100. The reading's deciding week may be a per-model
+/// week, which `no_room_models` carries, so it is never written here: a
+/// Fable week at 100% must not read as no room for every model. An unknown
+/// figure is never 0 (S8).
+fn plan_figures(reading: &Reading, windows: Option<&Windows>) -> (u8, u8) {
+    if let Reading::Measured { session, week } = *reading
+        && session.is_finite()
+        && week.is_finite()
+    {
+        return (percent(session), percent(week));
+    }
+    let finite = |v: Option<f64>| v.filter(|v| v.is_finite());
+    let read_session = match *reading {
+        Reading::Measured { session, .. } => Some(session),
+        Reading::Exhausted { session, .. } => session,
+        Reading::Failed => None,
+    };
+    let session = finite(read_session)
+        .or_else(|| finite(windows.and_then(|w| w.session).map(|w| w.used)))
+        .map_or_else(
+            || {
+                if windows.is_some_and(|w| w.no_session_limit) {
+                    0
+                } else {
+                    100
+                }
+            },
+            percent,
+        );
+    let week = finite(windows.and_then(|w| w.week).map(|w| w.used)).map_or(100, percent);
+    (session, week)
+}
+
 /// Whether a spend block stands on the marked overflow profile `to`, at
 /// `tier`, at `now`: its own block in `overflow_blocked`, or the API-key
 /// block for the API-key profile. These are the decision's own tests of a
@@ -67,9 +110,9 @@ pub(super) fn spend_blocked(l: &RotateLedger, to: &ProfileName, tier: u8, now: i
 }
 
 /// Writes the record for a swap from `from` to `to` at `t`, whose target
-/// reading `reading` was measured from `measured_at`. `Ok(false)`, writing
-/// nothing, when the reading is not `Reading::Measured` or a figure is not
-/// finite (S8: a NaN must never read as 0% used). `seq` is the previous
+/// reading `reading` was measured from `measured_at`, with the figures from
+/// [`plan_figures`] and no probe windows: a figure that is not known and
+/// finite is written as 100 (S8: a NaN must never read as 0% used). `seq` is the previous
 /// record's plus one, or 1 when there is none or it cannot be read; a
 /// previous record that exists but cannot be read or parsed is one line on
 /// `out`. The write is private (0600) and atomic.
@@ -82,13 +125,14 @@ pub(super) fn record_swap(
     reading: &Reading,
     measured_at: i64,
     t: i64,
-) -> Result<bool, ProfileError> {
+) -> Result<(), ProfileError> {
     record_with_affinity(
         rs,
         out,
         from,
         to,
         reading,
+        None,
         measured_at,
         t,
         None,
@@ -101,9 +145,11 @@ pub(super) fn record_swap(
 }
 
 /// `record_swap` with the organisations and, for a marked overflow
-/// target (issue #3484), `overflow`. With `overflow` the record is always
-/// written, with the figures from [`overflow_figures`]. `no_room_models`
-/// (issue #3706) is written as given.
+/// target (issue #3484), `overflow`. With `overflow` the figures are from
+/// [`overflow_figures`]; without, from [`plan_figures`] with `windows`, the
+/// target's probe windows when it was read (issue #3798). The record is
+/// always written unless the write itself fails. `no_room_models` (issue
+/// #3706) is written as given.
 #[allow(clippy::too_many_arguments)]
 fn record_with_affinity(
     rs: &RotateState,
@@ -111,6 +157,7 @@ fn record_with_affinity(
     from: &ProfileName,
     to: &ProfileName,
     reading: &Reading,
+    windows: Option<&Windows>,
     measured_at: i64,
     t: i64,
     from_org: Option<&str>,
@@ -119,13 +166,10 @@ fn record_with_affinity(
     overflow: Option<OverflowTarget>,
     no_room_models: Vec<String>,
     rotator_plan_move: bool,
-) -> Result<bool, ProfileError> {
-    let (session, week) = match (overflow, *reading) {
-        (Some(_), r) => overflow_figures(&r),
-        (None, Reading::Measured { session, week }) if session.is_finite() && week.is_finite() => {
-            (percent(session), percent(week))
-        }
-        (None, _) => return Ok(false),
+) -> Result<(), ProfileError> {
+    let (session, week) = match overflow {
+        Some(_) => overflow_figures(reading),
+        None => plan_figures(reading, windows),
     };
     let from_org = from_org.filter(|id| amplihack_utils::organisation_affinity::valid_id(id));
     let to_org = to_org.filter(|id| amplihack_utils::organisation_affinity::valid_id(id));
@@ -164,22 +208,27 @@ fn record_with_affinity(
     let bytes = serde_json::to_vec(&record)
         .map_err(|e| ProfileError::Io(std::io::Error::other(e.to_string())))?;
     rs.write(SWAP_FILE, &bytes)?;
-    Ok(true)
+    Ok(())
 }
 
 /// After a cycle's swap is saved, under the rotate lock: writes the record
-/// when the ledger on disk shows `to` live. Any reason it is not written is
-/// one log line; the swap stands and the cycle outcome is unchanged.
+/// when the ledger on disk shows `to` live. Only a ledger that cannot be
+/// loaded or does not show `to` live, or a failed write, leaves it
+/// unwritten, each with one log line; the swap stands and the cycle outcome
+/// is unchanged. The target's reading never prevents the write (issue
+/// #3798): a target with no reading in `others` is recorded as
+/// `Reading::Failed`, with the figures from its probe windows.
 /// `swapped_at` is when `swap_with` returned, never the cycle's start time.
 ///
 /// `tier` is `to`'s tier when it is a marked overflow profile (issue #3484).
-/// Such a target is recorded whatever its reading, with whether a spend
-/// block stands on it in the ledger just loaded; a reading that is missing
-/// is written as unknown.
+/// Such a target is recorded with whether a spend block stands on it in the
+/// ledger just loaded.
 ///
 /// Issue #3706: `models` is `to`'s probe windows from the cycle, if it was
 /// read, and `--week-at`; with the ledger's records they give the models
-/// `to` has no room for (`model_limit::no_room_models`).
+/// `to` has no room for (`model_limit::no_room_models`). The windows also
+/// give a plan target's figures when its reading is not finite and measured
+/// (issue #3798).
 ///
 /// Issue #3777: `plan_move` is whether both logins are plan logins
 /// (`account_moves::plan_move`), written as `rotator_plan_move`. Only this
@@ -216,21 +265,18 @@ pub(super) fn after_swap(
         tier,
         spend_block: spend_blocked(&l, to, tier, swapped_at),
     });
-    let reading = match others.iter().find(|(n, _)| n == to) {
-        Some((_, r)) => *r,
-        None if overflow.is_some() => Reading::Failed,
-        None => {
-            out.emit(now(), &format!("{NOT_WRITTEN}: no reading of {to}"));
-            return;
-        }
-    };
+    let reading = others
+        .iter()
+        .find(|(n, _)| n == to)
+        .map_or(Reading::Failed, |(_, r)| *r);
     let no_room = no_room_models(&l, to, models.0, models.1, swapped_at);
-    match record_with_affinity(
+    if let Err(e) = record_with_affinity(
         rs,
         out,
         from,
         to,
         &reading,
+        models.0,
         measured_at,
         swapped_at,
         organisations.0,
@@ -240,12 +286,7 @@ pub(super) fn after_swap(
         no_room,
         plan_move && overflow.is_none(),
     ) {
-        Ok(true) => {}
-        Ok(false) => out.emit(
-            now(),
-            &format!("{NOT_WRITTEN}: {to} has no finite measured reading"),
-        ),
-        Err(e) => out.emit(now(), &format!("{NOT_WRITTEN}: {e}")),
+        out.emit(now(), &format!("{NOT_WRITTEN}: {e}"));
     }
 }
 
@@ -311,10 +352,9 @@ pub(super) fn after_switch(
         week: f64::from(week),
     };
     let no_room = no_room_models(&l, to, None, week_at, t);
-    match record_with_affinity(
-        rs, out, from, to, &reading, t, t, None, None, false, overflow, no_room, false,
+    if let Err(e) = record_with_affinity(
+        rs, out, from, to, &reading, None, t, t, None, None, false, overflow, no_room, false,
     ) {
-        Ok(_) => {}
-        Err(e) => out.emit(now(), &format!("{NOT_WRITTEN}: {e}")),
+        out.emit(now(), &format!("{NOT_WRITTEN}: {e}"));
     }
 }

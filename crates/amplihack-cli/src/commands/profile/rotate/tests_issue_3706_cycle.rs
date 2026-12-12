@@ -30,6 +30,7 @@ fn record(f: &Fleet, who: &str, start: i64, until: i64, stated: bool) {
         at: start - 600,
         until,
         stated,
+        credit: false,
     };
     assert!(model_limit::insert(&mut l, &name(who), FABLE, rec, start - 600).unwrap());
     f.e.rs.save_ledger(&l).unwrap();

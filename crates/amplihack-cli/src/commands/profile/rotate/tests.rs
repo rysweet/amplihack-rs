@@ -93,6 +93,15 @@ mod tests_issue_3763;
 #[path = "tests_issue_3765_cycle.rs"]
 #[cfg(target_os = "linux")]
 mod tests_issue_3765_cycle;
+#[path = "tests_issue_3768_avoid.rs"]
+#[cfg(target_os = "linux")]
+mod tests_issue_3768_avoid;
+#[path = "tests_issue_3768_check.rs"]
+#[cfg(target_os = "linux")]
+mod tests_issue_3768_check;
+#[path = "tests_issue_3768_claude.rs"]
+#[cfg(target_os = "linux")]
+mod tests_issue_3768_claude;
 #[path = "tests_issue_3774_cycle.rs"]
 #[cfg(target_os = "linux")]
 mod tests_issue_3774_cycle;

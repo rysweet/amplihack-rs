@@ -157,9 +157,11 @@ impl Drop for AlwaysUnauthorised {
 
 // ── Process events ───────────────────────────────────────────────────────────
 //
-// The unsafe code in this file is in the five wrappers below, the geteuid
-// call in `owned_by_me` and the `pre_exec` hook in
-// `issue_2099_sigttin_seen_reports_the_stop`. Each wrapper reads `errno` straight after its call.
+// The unsafe code in this file is in the six wrappers below (`pidfd_open`,
+// `pidfd_send_signal`, `poll_exit`, `ptrace_request`, `waitpid_wall` and
+// `waitid_stop_or_exit`), the geteuid call in `owned_by_me` and the
+// `pre_exec` hook in `issue_2099_sigttin_seen_reports_the_stop`. Each wrapper
+// reads `errno` straight after its call.
 
 /// Open a pidfd for `pid`. ESRCH means the process has already gone.
 #[cfg(target_os = "linux")]
@@ -269,6 +271,38 @@ fn waitpid_wall(pid: libc::pid_t) -> std::io::Result<libc::c_int> {
         if error.kind() != std::io::ErrorKind::Interrupted {
             return Err(std::io::Error::other(format!(
                 "waitpid({pid}, __WALL) failed: {error}"
+            )));
+        }
+    }
+}
+
+/// `waitid(P_PID, pid, WSTOPPED | WEXITED)` for one child of this process:
+/// blocks until it stops or exits and returns what the kernel reports. A
+/// stopped child is left stopped and unreaped. A signal that interrupts the
+/// wait repeats the same call.
+#[cfg(target_os = "linux")]
+fn waitid_stop_or_exit(pid: libc::pid_t) -> std::io::Result<libc::siginfo_t> {
+    loop {
+        // SAFETY: siginfo_t is plain data, for which all zero bytes is a
+        // valid value.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: `info` is a valid, writable siginfo_t for the duration of
+        // the call, and `pid` names one process, never a group or any child.
+        let rc = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                pid as libc::id_t,
+                &mut info,
+                libc::WSTOPPED | libc::WEXITED,
+            )
+        };
+        if rc == 0 {
+            return Ok(info);
+        }
+        let error = std::io::Error::last_os_error();
+        if error.kind() != std::io::ErrorKind::Interrupted {
+            return Err(std::io::Error::other(format!(
+                "waitid({pid}, WSTOPPED | WEXITED) failed: {error}"
             )));
         }
     }
@@ -1307,51 +1341,139 @@ fn unit_marker(name: &str) -> String {
     )
 }
 
+/// The environment variable that turns [`issue_2099_stop_reporter`] on and
+/// carries the marker of the case that started it.
+#[cfg(target_os = "linux")]
+const STOP_REPORTER_MARKER_ENV: &str = "ISSUE_2099_STOP_REPORTER_MARKER";
+
+/// Not a check of its own: the direct child of
+/// `issue_2099_owned_reaps_child_and_stopped_grandchild_by_marker`, which
+/// starts this test binary again with `--ignored` to run only this function.
+/// It is ignored so that a normal run does not report a pass that checked
+/// nothing, and it returns at once unless `ISSUE_2099_STOP_REPORTER_MARKER`
+/// is set. When it is set, it
+/// starts a grandchild that stops itself with SIGSTOP and carries the marker,
+/// waits for that stop through `waitid`, prints `ready <grandchild pid>`, and
+/// then waits for the grandchild to end, which happens only when `Owned`
+/// kills both processes. No wait is timed.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "run only as the direct child of the owned reap test"]
+fn issue_2099_stop_reporter() {
+    let Some(marker) = std::env::var_os(STOP_REPORTER_MARKER_ENV) else {
+        return;
+    };
+    let mut grandchild = Command::new("sh")
+        .arg("-c")
+        .arg("kill -STOP $$")
+        .arg(&marker)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn the grandchild");
+    let pid = grandchild.id() as libc::pid_t;
+    let info = waitid_stop_or_exit(pid).expect("wait for the grandchild to stop");
+    assert_eq!(
+        info.si_code,
+        libc::CLD_STOPPED,
+        "the grandchild must stop, not exit"
+    );
+    // SAFETY: `info` was filled in by a successful waitid for a child, so the
+    // status field is the one the kernel wrote.
+    let signal = unsafe { info.si_status() };
+    assert_eq!(signal, libc::SIGSTOP, "the grandchild stops on SIGSTOP");
+    let mut stdout = std::io::stdout().lock();
+    writeln!(stdout, "\nready {pid}").expect("write the ready line");
+    stdout.flush().expect("flush the ready line");
+    drop(stdout);
+    // Returns only when `Owned` kills the grandchild; by then this process
+    // has had SIGKILL too.
+    let _ = grandchild.wait();
+}
+
 /// D4, D5, AC8: dropping `Owned` kills and reaps the direct child and a
 /// stopped grandchild found by the marker, and leaves nothing behind. The
-/// readiness event is the `ready` line; no wait is timed.
+/// direct child is this test binary, run again for
+/// [`issue_2099_stop_reporter`] alone. It reports the grandchild's stop,
+/// which it saw through `waitid`, in its `ready <pid>` line, so the
+/// grandchild exists and is stopped before anything here looks for it. No
+/// wait is timed.
 #[cfg(target_os = "linux")]
 #[test]
 fn issue_2099_owned_reaps_child_and_stopped_grandchild_by_marker() {
     use std::io::{BufRead, BufReader};
     let marker = unit_marker("reap");
-    // The grandchild stops itself with SIGSTOP; the child waits on it, which
-    // returns only when it ends.
-    let mut child = Command::new("sh")
+    // libtest names a test by its module path without the crate segment.
+    let module = module_path!()
+        .split_once("::")
+        .map_or(module_path!(), |(_, rest)| rest);
+    let reporter = format!("{module}::issue_2099_stop_reporter");
+    let mut child = Command::new(std::env::current_exe().expect("the test binary's path"))
         .args([
-            "-c",
-            "sh -c 'kill -STOP $$' \"$0\" & echo ready; wait",
-            &marker,
+            "--exact",
+            "--ignored",
+            reporter.as_str(),
+            "--nocapture",
+            "--test-threads=1",
+            marker.as_str(),
         ])
+        .env(STOP_REPORTER_MARKER_ENV, &marker)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .expect("spawn sh");
-    let mut ready = String::new();
-    BufReader::new(child.stdout.take().expect("piped stdout"))
-        .read_line(&mut ready)
-        .expect("read the ready line");
-    assert_eq!(ready.trim(), "ready");
+        .expect("spawn the stop reporter");
+    let stdout = BufReader::new(child.stdout.take().expect("piped stdout"));
+    let guard = Owned {
+        child: Some(child),
+        marker: marker.clone(),
+    };
+    let child_pid = guard.child.as_ref().map(|c| c.id() as libc::pid_t);
+
+    let mut seen = Vec::new();
+    let mut grandchild = None;
+    for line in stdout.lines() {
+        let line = line.expect("read the stop reporter's output");
+        if let Some(pid) = line.strip_prefix("ready ") {
+            grandchild = Some(
+                pid.trim()
+                    .parse::<libc::pid_t>()
+                    .unwrap_or_else(|_| panic!("the ready line names a pid: {line:?}")),
+            );
+            break;
+        }
+        seen.push(line);
+    }
+    let grandchild = grandchild.unwrap_or_else(|| {
+        panic!("the stop reporter ended without a ready line; it printed: {seen:#?}")
+    });
 
     let found = marker_pids(&marker);
     assert!(
-        found.contains(&(child.id() as libc::pid_t)),
-        "marker_pids finds the direct child: {found:?}"
+        child_pid.is_some_and(|pid| found.contains(&pid)),
+        "marker_pids finds the direct child {child_pid:?}: {found:?}"
     );
     assert!(
-        found.len() >= 2,
-        "marker_pids finds the grandchild too: {found:?}"
+        found.contains(&grandchild),
+        "marker_pids finds the grandchild {grandchild}: {found:?}"
     );
     assert!(
         !found.contains(&(std::process::id() as libc::pid_t)),
         "marker_pids never returns the test process"
     );
+    let stat =
+        fs::read_to_string(format!("/proc/{grandchild}/stat")).expect("read the grandchild's stat");
+    let state = stat
+        .rsplit_once(')')
+        .and_then(|(_, rest)| rest.split_whitespace().next())
+        .unwrap_or("");
+    assert!(
+        state == "T" || state == "t",
+        "the grandchild {grandchild} is stopped before the drop; its state is {state:?}"
+    );
 
-    drop(Owned {
-        child: Some(child),
-        marker: marker.clone(),
-    });
+    drop(guard);
     assert!(
         processes_mentioning(&marker).is_empty(),
         "Owned::drop left processes behind: {:#?}",

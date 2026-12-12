@@ -78,6 +78,9 @@ struct Handoff {
     model: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     stated: bool,
+    /// Issue #3768: a credit login's model record.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    credit: bool,
 }
 
 /// What a valid hand-off records.
@@ -115,6 +118,7 @@ pub(in super::super) fn hand_on(
         kind: kind_word(kind).to_string(),
         model: None,
         stated: false,
+        credit: false,
     };
     write(rs, login, &body)
 }
@@ -135,6 +139,7 @@ pub(in super::super) fn hand_on_model(
         kind: String::new(),
         model: Some(model.noun().to_string()),
         stated: rec.stated,
+        credit: rec.credit,
     };
     write(rs, login, &body)
 }
@@ -287,6 +292,7 @@ fn one(
                 at: h.at,
                 until: h.until,
                 stated: h.stated,
+                credit: h.credit,
             };
             if !rec.valid() {
                 return Err(OUT_OF_RANGE);
@@ -324,7 +330,7 @@ fn valid(h: &Handoff) -> Option<(ProfileName, What)> {
     }
     let what = match (&h.model, h.kind.is_empty()) {
         (Some(word), true) => What::Model(LimitModel::parse(word)?),
-        (None, false) if !h.stated => What::Block(kind_of(&h.kind)?),
+        (None, false) if !h.stated && !h.credit => What::Block(kind_of(&h.kind)?),
         _ => return None,
     };
     Some((ProfileName::parse(&h.login).ok()?, what))
