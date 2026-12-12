@@ -351,7 +351,7 @@ fn an_unknown_figure_of_a_marked_target_is_written_as_full() {
 }
 
 #[test]
-fn a_plan_login_swap_is_recorded_and_judged_as_before() {
+fn a_plan_login_swap_is_recorded_whether_measured_or_not() {
     let (_tmp, rs) = ledger_with(CREDITS, &[CREDITS], false);
     // Issue #3798: a plan target that is not measured is still recorded,
     // its unknown week as 100.
