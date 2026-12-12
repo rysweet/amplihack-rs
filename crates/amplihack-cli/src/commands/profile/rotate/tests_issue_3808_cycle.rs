@@ -87,6 +87,12 @@ fn issue_3808_cycle_recovers_in_the_detecting_watch_or_one_shot_cycle() {
                 &e.root.join("spare")
             ));
             assert!(!e.rs.journal.exists());
+            let shown = super::tests_issue_3808_status::rows(&e, &Claude::CacheOnly);
+            super::tests_issue_3808_status::assert_ended(&shown, "spare");
+            assert!(
+                super::tests_issue_3808_status::status(&e)
+                    .contains("spare unknown (sign-in ended)")
+            );
         }
     }
 }

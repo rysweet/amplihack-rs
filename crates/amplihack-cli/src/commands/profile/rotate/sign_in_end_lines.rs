@@ -60,23 +60,21 @@ pub(super) fn status_lines(
             } else {
                 Place::Parked
             };
-            // API-key profiles have no OAuth sign-in to end. Use the same
-            // kind resolution as usage, including explicit kind overrides.
+            let file = crate::commands::profile::sign_in_end::login_file(store, home, &n, place);
+            let dir = file.parent().expect("login file has a directory");
+            // A preserved or retained signed-out OAuth login can look like
+            // an API-key file. Consult its recorded evidence before kind.
             let read = excluded.as_ref().is_ok_and(|x| !x.contains(&n))
-                && kinds.kind(store, &n) != crate::commands::profile::kind::Kind::Platform;
+                && (super::needs_sign_in::recorded_ended(ledger.as_ref(), n.as_str(), dir)
+                    || kinds.kind(store, &n) != crate::commands::profile::kind::Kind::Platform);
             let end = if read {
                 r.end(&n, place)
             } else {
                 SignInEnd::default()
             };
-            let file = crate::commands::profile::sign_in_end::login_file(store, home, &n, place);
             let ended = read
                 && (end.end.is_some_and(|at| at <= now)
-                    || super::needs_sign_in::ended(
-                        ledger.as_ref(),
-                        n.as_str(),
-                        file.parent().expect("login file has a directory"),
-                    ));
+                    || super::needs_sign_in::ended(ledger.as_ref(), n.as_str(), dir));
             let state = if ended { " (sign-in ended)" } else { "" };
             format!("sign-in ends: {n} {}{state}", end.text())
         })

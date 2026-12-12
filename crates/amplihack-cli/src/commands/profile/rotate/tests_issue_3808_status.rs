@@ -1,29 +1,44 @@
 //! Usage and status share display evidence without granting swap authority.
 use super::super::needs_sign_in::Login;
 use super::super::sign_in_end::status_lines;
-use super::super::tests_swap::{Env, env, private};
+use super::super::tests_swap::{Env, env, n, private};
 use crate::commands::profile::sign_in_end::Claude;
 use crate::commands::profile::tests_sign_in_end::StandIn;
 use crate::commands::profile::tests_usage_cmd::row;
 use crate::commands::profile::usage_cmd::{
-    ErrorReason, Row, read_sign_in_ends, render_json, render_table, sign_in_end_block,
+    ApiKeys, ErrorReason, Row, read_sign_in_ends, render_json, render_table, sign_in_end_block,
 };
 use crate::commands::profile::usage_direct::reason;
 use crate::commands::profile::usage_parse::{UsageReport, UsageState};
 
-fn rows(e: &Env, claude: &Claude) -> Vec<Row> {
-    let mut live = row("work", UsageReport::empty(UsageState::Ok));
-    live.live_in = true;
-    let mut rows = vec![live, row("spare", UsageReport::empty(UsageState::Ok))];
+pub(super) fn rows(e: &Env, claude: &Claude) -> Vec<Row> {
+    let ledger = e.rs.load_ledger().unwrap().unwrap();
+    let keys = ApiKeys::load(&e.store, Some(&e.home), &[n("work"), n("spare")]);
+    let mut rows: Vec<Row> = ["work", "spare"]
+        .into_iter()
+        .map(|name| {
+            let mut r = row(name, UsageReport::empty(UsageState::Ok));
+            r.live_in = ledger.live.as_deref() == Some(name);
+            r.api_key = keys.names.contains(&n(name));
+            r
+        })
+        .collect();
     read_sign_in_ends(&e.store, Some(&e.home), &mut rows, 2, claude);
     rows
 }
 
-fn status(e: &Env) -> String {
-    status_lines(&e.store, Some(&e.home), Some("work"), Claude::CacheOnly).join("\n")
+pub(super) fn status(e: &Env) -> String {
+    let ledger = e.rs.load_ledger().unwrap().unwrap();
+    status_lines(
+        &e.store,
+        Some(&e.home),
+        ledger.live.as_deref(),
+        Claude::CacheOnly,
+    )
+    .join("\n")
 }
 
-fn assert_ended(rows: &[Row], who: &str) {
+pub(super) fn assert_ended(rows: &[Row], who: &str) {
     let json: serde_json::Value = serde_json::from_str(&render_json(rows)).unwrap();
     let found = json
         .as_array()
@@ -47,6 +62,23 @@ fn assert_ended(rows: &[Row], who: &str) {
         UsageState::Ok,
         "display evidence must not rewrite the usage report"
     );
+}
+
+#[test]
+fn issue_3808_status_retained_tokenless_live_login_uses_swap_evidence() {
+    let e = env();
+    e.swap().unwrap();
+    private(&e.live(), "{}");
+    assert_ended(&rows(&e, &Claude::CacheOnly), "spare");
+    assert!(status(&e).contains("spare unknown (sign-in ended)"));
+
+    // Replacement breaks the swap proof, leaving ordinary API-key detection.
+    std::fs::rename(e.live(), e.home.join("old-fixture-login")).unwrap();
+    private(&e.live(), "{}");
+    let shown = rows(&e, &Claude::CacheOnly);
+    assert!(shown[1].api_key);
+    assert!(!shown[1].sign_in_ended);
+    assert!(!status(&e).contains("sign-in ended"));
 }
 
 #[test]

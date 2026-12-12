@@ -1090,31 +1090,19 @@ fn overflow_blocks(_store: &ProfileStore) -> std::collections::BTreeMap<String, 
 /// The selected API-key profiles (issue #1700), which of them is live in
 /// `~/.claude`, and the API-key block.
 #[derive(Default)]
-struct ApiKeys {
-    names: Vec<ProfileName>,
+pub(super) struct ApiKeys {
+    pub(super) names: Vec<ProfileName>,
     live: Option<ProfileName>,
     block: Option<(String, i64)>,
 }
 
 impl ApiKeys {
     #[cfg(unix)]
-    fn load(
+    pub(super) fn load(
         store: &ProfileStore,
         home: Option<&std::path::Path>,
         selected: &[ProfileName],
     ) -> Self {
-        let names: Vec<ProfileName> = super::kind::Ctx::load(store, home)
-            .platform_profiles(store)
-            .into_iter()
-            .filter(|p| selected.contains(p))
-            .collect();
-        if names.is_empty() {
-            return Self::default();
-        }
-        let live = names
-            .iter()
-            .find(|n| super::rotate::is_live(store, home, n))
-            .cloned();
         let ledger = super::rotate::ledger::RotateState::new(store.root())
             .load_ledger()
             .unwrap_or_else(|e| {
@@ -1123,6 +1111,28 @@ impl ApiKeys {
                 );
                 None
             });
+        let names: Vec<ProfileName> = super::kind::Ctx::load(store, home)
+            .platform_profiles(store)
+            .into_iter()
+            .filter(|p| selected.contains(p))
+            .filter(|p| {
+                let dir = if ledger.as_ref().and_then(|l| l.live.as_deref()) == Some(p.as_str()) {
+                    home.map(|h| h.join(".claude"))
+                } else {
+                    Some(store.root().join(p.as_str()))
+                };
+                !dir.is_some_and(|dir| {
+                    super::rotate::needs_sign_in::recorded_ended(ledger.as_ref(), p.as_str(), &dir)
+                })
+            })
+            .collect();
+        if names.is_empty() {
+            return Self::default();
+        }
+        let live = names
+            .iter()
+            .find(|n| super::rotate::is_live(store, home, n))
+            .cloned();
         let block = ledger.and_then(|l| {
             super::rotate::platform_block::active(&l, now_secs())
                 .map(|b| (b.reason.clone(), b.until))

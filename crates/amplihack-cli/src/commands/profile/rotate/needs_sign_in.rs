@@ -47,6 +47,26 @@ pub fn blocked(ledger: &super::ledger::RotateLedger, name: &str, dir: &Path) -> 
         .is_some_and(|file| file.matches(dir))
 }
 
+/// Display classification for a token-less login that would otherwise look
+/// like an API-key file. This evidence does not authorize recovery.
+pub fn recorded_ended(
+    ledger: Option<&super::ledger::RotateLedger>,
+    name: &str,
+    dir: &Path,
+) -> bool {
+    ledger.is_some_and(|l| {
+        blocked(l, name, dir)
+            || (l.live.as_deref() == Some(name)
+                && l.live_kind.is_none()
+                && (l.login_identity.is_some() || l.account.is_some())
+                && l.live_credentials.as_ref().is_some_and(|proof| {
+                    proof.profile == name && super::login_identity::retained_file(dir, proof)
+                })
+                && crate::commands::profile::usage_direct::token_present(dir)
+                    == Err(crate::commands::profile::usage_direct::reason::NO_TOKEN))
+    })
+}
+
 /// Display evidence only. This does not prove ownership or authorize a swap.
 /// A preserved login's marker expires when replacement material supersedes it.
 pub fn ended(ledger: Option<&super::ledger::RotateLedger>, name: &str, dir: &Path) -> bool {
