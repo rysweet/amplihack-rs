@@ -49,8 +49,9 @@
 //! credit login with no accepted call this cycle, that one call names the
 //! model and is also this check, except after a failed exit or an empty
 //! answer. Its answer, folded, is handled here as above, with the model
-//! named in its line, and a limit answer also writes a credit record of a
-//! limit on that model. No answer is a fault on this host or of the run,
+//! named in its line. Issue #3824: a limit answer writes only an ordinary
+//! bounded record for that model, without a whole-login block or recurring
+//! credit check. No answer is a fault on this host or of the run,
 //! not an answer about the model, so it keeps the login out as above. A
 //! failed exit or an empty answer does not show whether the login accepts a
 //! call, since the model flag alone may have failed it. So, as
@@ -141,7 +142,7 @@ pub(in crate::commands::profile::rotate) fn check(
 /// Issue #3818: when the call was the entry call naming `model`, its reply
 /// is given too (accepted, a limit or no answer; never a failed exit, which
 /// `check` hands to `model_entry`), the line names the model, and a limit
-/// answer also writes a credit record for that model, with its own line.
+/// answer writes only an ordinary record for that model, with its own line.
 fn entered(
     ctx: &Ctx,
     snap: &Snap,
@@ -160,11 +161,11 @@ fn entered(
         return Ok(m);
     }
     out.emit(t, &not_entered(&to, answer, model.map(|(m, _)| m)));
-    if let CallAnswer::SpendLimit { reset } = answer {
+    if let (None, CallAnswer::SpendLimit { reset }) = (model, answer) {
         handoff::entry_block(&ctx.rs, &to, t, reset);
     }
     if let Some((model, CallReply::Limit { reset, .. })) = model {
-        let record = model_entry::record(ctx, &to, model, reset, true, t);
+        let record = model_entry::record(ctx, &to, model, reset, t);
         out.emit(t, &msg::model_entry_recorded(&to, model, record));
     }
     // Issue #3768: a login passed over for its model record is passed over
