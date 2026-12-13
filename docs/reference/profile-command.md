@@ -6878,7 +6878,7 @@ lines on failure. Output holds profile names, times and fixed text only.
 | `--overflow-ignores-model-week MODEL[,MODEL]` | `AMPLIHACK_ROTATE_OVERFLOW_IGNORES_MODEL_WEEK` | none | model labels, comma-separated; a spent week of a named model alone does not send the host to pay-per-token while a plan login has session and all-models room; unset, every per-model week counts; see [Rotate overflow](#rotate-overflow) |
 | `--sign-in-end-margin DURATION` | `AMPLIHACK_ROTATE_SIGN_IN_END_MARGIN` | `2h` | `0` to `30d`: a whole number with `s`, `m`, `h` or `d`, or a bare number of seconds; `0` turns it off; see [Rotate sign-in end](#rotate-sign-in-end) |
 | `--sign-in-end-alert-days N` | `AMPLIHACK_ROTATE_SIGN_IN_END_ALERT_DAYS` | `3` | `0`-`365` (days); `0` turns off only the ALERT it sets; see [Rotate sign-in end](#rotate-sign-in-end) |
-| `--models MODEL[,MODEL]` | `AMPLIHACK_ROTATE_MODELS` | none | `Fable`, `Opus` or `Sonnet`, comma-separated, in any case: the models this host's sessions use. A move onto a login whose reading has no week for a named model waits on one call naming it, and a record of a limit on a model the setting does not name does not keep a login out. Any other label is refused. Unset, both are as before; see [A model this host uses](#a-model-this-host-uses) |
+| `--models MODEL[,MODEL]` | `AMPLIHACK_ROTATE_MODELS` | none | `Fable`, `Opus` or `Sonnet`, comma-separated, in any case: the models this host's sessions use. A move onto a login whose reading has no week for a named model waits on one call naming it, and a record of a limit on a model the setting does not name does not keep a login out. An unknown label produces an error identifying the supplied label and exits 1. Unset, both are as before; see [A model this host uses](#a-model-this-host-uses) |
 | `--interval SECS` | `AMPLIHACK_ROTATE_INTERVAL` | `600` | `1`-`86400` (seconds); `start` and `watch` only |
 
 `--interval` is the longest the rotator waits between cycles. A
@@ -10844,8 +10844,13 @@ as above, and the line names the model:
 2026-12-13T07:25:01Z overflow: credit login login-c not entered this cycle; no answer to a call on it naming Fable: no claude was found
 ```
 
-A limit answer to it also writes a record of a limit on that model for the
-login, with `credit` set, and one more line. A failed exit or an empty
+A limit answer to it writes only an ordinary record of a limit on that
+model for the login, with one more line. It writes no whole-login block or
+associated ALERT. The record ends at a usable stated future reset or seven
+days after recording, whichever comes first; without a usable reset it
+uses seven days. It starts no recurring model check or companion block
+check. Calls naming no model and hosts without the setting keep the
+whole-login handling above (issue #3824). A failed exit or an empty
 answer to it is the exception: it does not show whether the login accepts a
 call, since the model named may be what failed it, so it does not decide
 entry. The cycle writes the model line for it, and then makes this
@@ -10881,8 +10886,10 @@ both checks, in one call:
 - An accepted call: the move goes ahead.
 - A limit answer, a spend limit or any other limit message: the cycle writes
   a record of a limit on that model for the login, with the reset the answer
-  stated, by the rules a step's record follows (on a credit login, with
-  `credit` set). The login counts as without room for the rest of the cycle,
+  stated or seven days after recording, whichever comes first. A missing,
+  invalid or passed reset uses seven days. Plan and credit logins both get
+  ordinary bounded records, with no whole-login block or associated ALERT.
+  The login counts as without room for the rest of the cycle,
   and the cycle decides again on the same readings. One line:
 
   ```
@@ -10901,9 +10908,10 @@ both checks, in one call:
 
 - A credit login with no accepted call in the cycle: the one call naming the
   model is its [entry call](#entering-a-credit-login) too, and that section's
-  rules decide entry, with the model named in its line. A limit answer also
-  writes the credit record, with a line that gives its end. No answer keeps
-  the login out, as it does for that call. A failed exit or an empty answer
+  rules decide entry, with the model named in its line. A limit answer
+  writes only the ordinary model record described above, with a line that
+  gives its end. No answer keeps the login out, as it does for that call.
+  A failed exit or an empty answer
   writes the model line above and does not decide entry: the cycle then
   makes that section's call with no model named, and its answer decides, so
   the login is checked by both calls.
@@ -10926,15 +10934,13 @@ organisation meets its spend limit may call each such login once. A credit
 login whose call naming the model fails or gives an empty answer costs one
 more call, with no model named.
 
-A limit answer on a credit login costs more than its own call. The credit
-record it writes starts the [model check](#a-limit-on-one-model-on-a-credit-login):
-one call naming the model on that login in every cycle, including cycles
-that events start, until the record ends. With the default `--interval` of
-600 seconds that is about 144 calls a day, and a record that states the
-monthly spend reset can stand for weeks. A spend-limit answer also writes a
-spend block, and the [accepted-call check](#the-accepted-call-check) makes
-its own call on the login each cycle while the block stands, so such a
-login gets two calls a cycle. A record on a plan login starts no such call.
+A limit answer to this entry call writes an ordinary bounded model record,
+on a plan or credit login. That record starts no recurring model check,
+and this path writes no companion whole-login block that would start its
+own check. Existing unrelated records and blocks keep their own checks.
+The ordinary entry calls, their startup input tokens, first-cycle candidate
+calls and the extra unscoped call after a failed or empty model answer
+still have the costs described above.
 
 Measured per-model weeks are read as before: a week a login's reading shows
 for a model the setting does not name still counts in every rule that reads

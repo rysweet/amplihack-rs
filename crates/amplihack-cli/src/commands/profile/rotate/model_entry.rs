@@ -13,13 +13,13 @@
 //! checked by both checks, and once per login a cycle.
 //!
 //! An accepted call allows the move. A limit answer writes a record of a
-//! limit on that model for the login (`step_model::entry_record`, with
-//! `credit` set for a credit login), keeps the login out for the cycle, and
-//! the cycle decides again on the same readings ([`refuse`]). The #3768
-//! model check (`model_check`) calls once a cycle, naming its model, on a
-//! credit record until it ends, so a credit record written here costs that
-//! call each cycle, as a step's credit record does. A failed exit, an empty
-//! answer or no answer writes nothing and the move goes ahead as it would
+//! limit on that model for the login (`step_model::entry_record`), keeps
+//! the login out for the cycle, and the cycle decides again on the same
+//! readings ([`refuse`]). The #3768
+//! model check (`model_check`) does not call for these ordinary records,
+//! including on credit logins. Their end is bounded to seven days, with
+//! unusable resets treated as missing here (issue #3824). A failed exit,
+//! an empty answer or no answer writes nothing and the move goes ahead as it would
 //! have, with one line naming the cause: a fault on this side must not stop
 //! a move ([`unchecked`]). A move onto a credit login still waits on its own
 //! #3627 call (`credit_entry`): after a failed exit or an empty answer that
@@ -204,9 +204,8 @@ fn unchecked(
 /// credit login already accepted this cycle, or a credit login whose call
 /// failed or gave an empty answer (its own call with no model then decides
 /// entry, `credit_entry::check`): an accepted call allows the move, a limit
-/// answer refuses it ([`refuse`], with `credit` set on the record for a
-/// credit login), and a failed exit, an empty answer or no answer allows it
-/// with one line ([`unchecked`]).
+/// answer refuses it ([`refuse`]), and a failed exit, an empty answer or no
+/// answer allows it with one line ([`unchecked`]).
 pub(in crate::commands::profile::rotate) fn answer(
     ctx: &Ctx,
     snap: &Snap,
@@ -221,10 +220,7 @@ pub(in crate::commands::profile::rotate) fn answer(
             m.seen.extra.model_entry.allowed.insert(to);
             Ok(m)
         }
-        CallReply::Limit { reset, .. } => {
-            let credit = super::model_avoid::credit_move(snap, &m).is_some();
-            refuse(ctx, snap, m, (to, model), reset, credit, t, out)
-        }
+        CallReply::Limit { reset, .. } => refuse(ctx, snap, m, (to, model), reset, t, out),
         CallReply::Failed | CallReply::Unanswered(_) => {
             unchecked(&mut m, to, model, reply, t, out);
             Ok(m)
@@ -239,28 +235,31 @@ pub(in crate::commands::profile::rotate) fn record(
     to: &ProfileName,
     model: LimitModel,
     reset: Option<i64>,
-    credit: bool,
     t: i64,
 ) -> Result<i64, &'static str> {
-    entry_record(&ctx.rs, to, t, reset, model, credit)
+    // Normalize only entry-created records. Step producers keep their own
+    // reset validation and credit-record lifetime. An unusable reset must
+    // still leave model evidence here, with the ordinary seven-day fallback.
+    let reset = reset.filter(|&reset| {
+        reset > t && super::valid_span(&super::OverflowBlock::spend_limit_until(t, reset))
+    });
+    entry_record(&ctx.rs, to, t, reset, model, false)
 }
 
 /// A limit answer to an entry call naming `model` on `to`: the record, one
 /// line, the login kept out, and the decision taken again on the same
 /// readings, with the freshness gate and the #3768 check. With no probes
 /// to decide on, the cycle stays.
-#[allow(clippy::too_many_arguments)]
 fn refuse(
     ctx: &Ctx,
     snap: &Snap,
     m: Measurement,
     (to, model): (ProfileName, LimitModel),
     reset: Option<i64>,
-    credit: bool,
     t: i64,
     out: &mut Sink,
 ) -> Result<Measurement, ProfileError> {
-    let record = record(ctx, &to, model, reset, credit, t);
+    let record = record(ctx, &to, model, reset, t);
     out.emit(t, &msg::model_entry_refused(&to, model, record));
     again(ctx, snap, m, |extra| {
         extra.model_entry.refused.insert(to);

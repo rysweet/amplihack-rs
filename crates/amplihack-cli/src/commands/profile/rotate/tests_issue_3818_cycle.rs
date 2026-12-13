@@ -51,6 +51,9 @@ use std::time::Duration;
 
 const DAY: i64 = 86_400;
 
+#[path = "tests_issue_3824_entry.rs"]
+mod tests_issue_3824_entry;
+
 type Table = (Probed, Vec<(&'static str, Probed)>);
 
 thread_local! {
@@ -131,6 +134,7 @@ fn stand_in(dir: &Path) -> PathBuf {
          [ -f {answers}/\"$login\" ] && read -r answer < {answers}/\"$login\"\n\
          case \"$answer\" in\n\
          \x20 limit) echo {msg}; exit 1 ;;\n\
+         \x20 fail-model) case \"$*\" in *--model*) exit 1 ;; *) echo {msg}; exit 1 ;; esac ;;\n\
          \x20 fail) exit 1 ;;\n\
          \x20 *) echo ok; exit 0 ;;\n\
          esac\n",
@@ -421,12 +425,12 @@ fn a_credit_login_reached_after_a_model_refusal_gets_one_call_that_governs_entry
                 assert!(!blocked(f, "credit"));
                 assert_eq!(record(f, "credit", Fable), None);
             } else {
-                // #3627: a spend-limit answer keeps the credit login out and
-                // blocks it; the record is marked as a credit login's.
+                // #3824: a named-model limit keeps the credit login out
+                // this cycle and writes only an ordinary model record.
                 assert_ne!(got, CycleOutcome::Swapped, "{}", f.log());
                 assert!(f.live_is("work"));
-                assert!(blocked(f, "credit"), "{}", f.log());
-                assert!(record(f, "credit", Fable).is_some_and(|r| r.credit));
+                assert!(!blocked(f, "credit"), "{}", f.log());
+                assert!(record(f, "credit", Fable).is_some_and(|r| !r.credit));
             }
         });
     }

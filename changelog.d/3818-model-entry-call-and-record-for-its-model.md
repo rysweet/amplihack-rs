@@ -4,7 +4,8 @@
 
 - `profile rotate` takes `--models MODEL[,MODEL]` (variable
   `AMPLIHACK_ROTATE_MODELS`): the models this host's sessions use, `Fable`,
-  `Opus` or `Sonnet`. Any other label is refused. `rotate start` passes it
+  `Opus` or `Sonnet`. An unknown label produces an error identifying the
+  supplied label and exits 1. `rotate start` passes it
   to the background rotator. With no setting, every rule below is as it was.
 
 #### Fixed
@@ -20,9 +21,14 @@
   call, naming the model, and its answer decides entry as before, with the
   model named in the line. A failed exit or an empty answer to it does not
   decide entry: the credit login's own call, with no model named, is then
-  made and decides. A limit answer on a credit login writes a credit record,
-  which the model check calls on, naming the model, once a cycle until it
-  ends. When the check under the lock moves the target onto a login that
+  made and decides. A limit answer to the call naming the configured model
+  writes only an ordinary model record, on plan and credit logins alike,
+  without a whole-login block or associated ALERT. It ends at a usable
+  stated future reset or seven days after recording, whichever comes first;
+  without a usable reset it uses seven days. It starts no recurring model
+  check or companion block check. Unscoped calls and hosts without the
+  setting retain whole-login handling (issue #3824). When the check under
+  the lock moves the target onto a login that
   needs this call and had none, the cycle stays. Each login gets at most one
   such call in a cycle, and none is made by a dry run or after a stop
   request.
