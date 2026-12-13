@@ -1,11 +1,13 @@
-//! Issue #3750: what the rotator does with each login's sign-in end time
-//! (`profile::sign_in_end`).
+//! Issue #3750: rotation by sign-in end time (`profile::sign_in_end`).
 //!
-//! - A candidate whose end time is within `--sign-in-end-margin` is no
-//!   target ([`Skip::SignInEnd`]).
-//! - A live login whose end time is within the margin makes a swap due
-//!   ([`Reason::SignInEnd`]) to the best login the threshold rule would
-//!   take; with none, the rotator stays.
+//! - A candidate whose end time is within `--sign-in-end-margin`
+//!   is no target ([`Skip::SignInEnd`]).
+//! - A live login whose end time is within the margin makes a
+//!   swap due ([`Reason::SignInEnd`]) to the best login the threshold rule
+//!   would take; with none, the rotator stays.
+//! - Issue #3808: an enabled margin includes elapsed end times. A reported
+//!   end alone never authorizes dead-login recovery; that requires conclusive
+//!   identity evidence, ledger ownership and the last swap's credential inode.
 //! - One ALERT is written for each login and end time when the end time
 //!   first comes within `--sign-in-end-alert-days`, and one more when it
 //!   first comes within the margin. The ledger records each. This covers
@@ -23,8 +25,8 @@
 //! the lock after step 3, before it measures ([`read_unlocked`]), so step
 //! 6, which reads the cache again, sees the same times. A held cycle writes
 //! its ALERTs under the lock from the cache, then reads with the lock
-//! released ([`read_for_next`]), so a login read for the first time while
-//! pinned gets its ALERT from the next held cycle.
+//! released ([`read_for_next`]) and takes a fresh locked snapshot before
+//! recording any newly discovered ALERT in the same held cycle.
 
 use super::cycle::Ctx;
 use super::decide::target::{self, LiveRoom};
@@ -96,7 +98,7 @@ fn parse_duration(raw: &str) -> Option<u64> {
     digits.parse::<u64>().ok()?.checked_mul(unit)
 }
 
-/// Whether `end` is within the margin at `now`. An end in the past is.
+/// Whether `end` is within the enabled margin, including past ends.
 pub(super) fn within_margin(s: &Settings, end: i64, now: i64) -> bool {
     let margin = i64::try_from(s.sign_in_end_margin).unwrap_or(i64::MAX);
     margin > 0 && end.saturating_sub(now) <= margin
@@ -117,8 +119,7 @@ fn claude(ctx: &Ctx) -> Claude {
     }
 }
 
-/// The logins a snapshot reads the end time of: the live login (when
-/// given), then `others`.
+/// The logins a snapshot reads: the live login (when given), then `others`.
 pub(super) fn logins<'a>(
     live: Option<&ProfileName>,
     others: impl IntoIterator<Item = &'a ProfileName>,
@@ -174,7 +175,8 @@ fn log_unsaved(out: &mut Sink, unsaved: Option<String>) {
 /// and not run again until its login file changes or a person runs
 /// `profile usage --sign-in-ends`. The results replace `snap`'s end times,
 /// and a candidate now within the margin is left out; the names so left
-/// out are returned. A dry run starts no `claude` and changes nothing. A
+/// out are returned, including elapsed ends when the margin is enabled. A
+/// dry run starts no `claude` and changes nothing. A
 /// cache that cannot be written is logged to `out`.
 pub(super) fn read_unlocked(ctx: &Ctx, out: &mut Sink, snap: &mut Snap) -> Vec<ProfileName> {
     let claude = claude(ctx);
@@ -199,17 +201,23 @@ pub(super) fn read_unlocked(ctx: &Ctx, out: &mut Sink, snap: &mut Snap) -> Vec<P
 }
 
 /// Reads the end times of the logins `snap` names, with the rotate state
-/// lock released, for the next cycle: a held cycle writes its ALERTs under
-/// the lock from the cache, then calls this once it has dropped the lock.
+/// lock released. A held cycle calls this after dropping the lock, then
+/// takes a fresh locked snapshot only when a new or changed end was found,
+/// to alert from the current file markers. Returns whether that is needed.
 /// A cache that cannot be written is logged to `out`.
-pub(super) fn read_for_next(ctx: &Ctx, out: &mut Sink, snap: &Snap) {
+pub(super) fn read_for_next(ctx: &Ctx, out: &mut Sink, snap: &Snap) -> bool {
     let claude = claude(ctx);
-    if claude != Claude::CacheOnly {
-        log_unsaved(out, known(ctx, &snap.sign_in_logins, &claude).1);
+    if claude == Claude::CacheOnly {
+        return false;
     }
+    let (ends, unsaved) = known(ctx, &snap.sign_in_logins, &claude);
+    log_unsaved(out, unsaved);
+    ends.iter()
+        .any(|(name, end)| snap.sign_in_ends.get(name) != Some(end))
 }
 
-/// Moves each candidate whose end time is within the margin to `skips`.
+/// Moves each candidate with an elapsed end, or within an enabled margin,
+/// to `skips`. Zero disables the advance margin, never elapsed-end exclusion.
 pub(super) fn leave_out(
     s: &Settings,
     ends: &BTreeMap<String, i64>,
@@ -220,7 +228,7 @@ pub(super) fn leave_out(
     candidates.retain(|n| {
         let out = ends
             .get(n.as_str())
-            .is_some_and(|e| within_margin(s, *e, now));
+            .is_some_and(|e| *e <= now || within_margin(s, *e, now));
         if out {
             skips.push((n.clone(), Skip::SignInEnd));
         }
@@ -228,9 +236,10 @@ pub(super) fn leave_out(
     });
 }
 
-/// A stay of a live plan login whose end time is within the margin becomes
-/// a swap to the top of the threshold ranking. Never across organisations.
-/// Any other verdict is returned as is.
+/// A stay of a live plan login whose end time is within the enabled margin
+/// becomes a swap to the top of the threshold ranking. Never across
+/// organisations. Any other verdict is returned as is. Elapsed ends are
+/// included, even when usage still answers.
 ///
 /// The targets are the eligible plan logins with session room under rule 1
 /// of [`session_room`] ([`session_room::with_room`]): a session below
@@ -255,11 +264,7 @@ pub(super) fn live_due(
         return v;
     };
     let on_paid = |n: &ProfileName| i.overflow.iter().any(|e| &e.name == n);
-    let ending = snap
-        .sign_in_ends
-        .get(live.as_str())
-        .is_some_and(|e| within_margin(s, *e, i.now));
-    if !ending || on_paid(live) || snap.platform_live() {
+    if !live_ending(snap, s, i.now) || on_paid(live) || snap.platform_live() {
         return v;
     }
     let source = snap.source_org();
@@ -272,7 +277,7 @@ pub(super) fn live_due(
         .collect();
     let plan = session_room::with_room(s, &plan);
     let floor = target::relief_floor(LiveRoom::NoRoom, s.margin);
-    let ranked = target::ranked(s, &plan, floor);
+    let ranked = super::target_lifetime::ranked(snap, s, &plan, floor, i.now);
     let Some((to, _)) = ranked.first() else {
         return v;
     };
@@ -281,6 +286,38 @@ pub(super) fn live_due(
         reason: Reason::SignInEnd,
     };
     v
+}
+
+/// Whether the live plan login is within the margin; never recovery proof.
+pub(super) fn live_ending(snap: &Snap, s: &Settings, now: i64) -> bool {
+    let Some(live) = snap.measured_live() else {
+        return false;
+    };
+    !snap.platform_live()
+        && !snap.overflow.iter().any(|e| &e.name == live)
+        && snap
+            .sign_in_ends
+            .get(live.as_str())
+            .is_some_and(|e| within_margin(s, *e, now))
+}
+
+/// Explain a proactive move that could not find an eligible target.
+pub(super) fn no_target(
+    snap: &Snap,
+    s: &Settings,
+    now: i64,
+    decision: &Decision,
+) -> Option<String> {
+    (*decision == Decision::Stay && live_ending(snap, s, now)).then(|| {
+        let live = snap
+            .measured_live()
+            .expect("live_ending requires a live name");
+        let end = snap.sign_in_ends[live.as_str()];
+        format!(
+            "sign-in end: profile {live} end {} is within the enabled margin; no eligible target",
+            utc(Some(end))
+        )
+    })
 }
 
 /// Writes each ALERT due for the end times in `snap` and records it in `l`,

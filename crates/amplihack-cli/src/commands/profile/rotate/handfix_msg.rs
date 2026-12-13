@@ -19,6 +19,13 @@ pub fn recovered_moved(m: &ProfileName, to: &std::path::Path) -> String {
     )
 }
 
+/// A unique recorded owner had no parked copy, so no login moved.
+pub fn recovered_recorded(m: &ProfileName) -> String {
+    format!(
+        "recovered: ~/.claude holds the account recorded for {m}; recorded {m} as live; no login moved"
+    )
+}
+
 /// Issue #1886: the first reading, or one before the interval has passed,
 /// that `~/.claude` holds the same account as `m`'s own login while the
 /// ledger names `l`.

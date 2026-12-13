@@ -147,7 +147,7 @@ pub(in crate::commands::profile::rotate) fn step(
     // the snapshot applied). This does not rely on `Probed::excluded()`
     // being `Exhausted`.
     let name = match snap.measured_live() {
-        Some(n) if !snap.platform_live() => n.clone(),
+        Some(n) if !snap.platform_live() && snap.ended_owner.is_none() => n.clone(),
         _ => {
             ctx.live_series.clear();
             return Ok(m);

@@ -77,6 +77,8 @@ mod lost;
 #[cfg(unix)]
 pub(super) mod measure;
 #[cfg(unix)]
+pub(super) mod needs_sign_in;
+#[cfg(unix)]
 mod observe;
 #[cfg(unix)]
 mod older_readers;
@@ -133,11 +135,17 @@ mod swap_expect;
 #[cfg(unix)]
 mod swap_finish;
 #[cfg(unix)]
+mod swap_outgoing;
+#[cfg(unix)]
+mod swap_provenance;
+#[cfg(unix)]
 mod swap_record;
 #[cfg(unix)]
 mod switch;
 #[cfg(unix)]
 mod switch_credit;
+#[cfg(unix)]
+mod target_lifetime;
 #[cfg(unix)]
 mod token_reports;
 #[cfg(all(test, unix))]
@@ -232,15 +240,12 @@ pub(super) use gate_record::effective_at as overflow_gate_at;
 #[cfg(unix)]
 pub(super) use gate_record::{GateSource, effective as overflow_gate, line as overflow_gate_line};
 
-/// The tail of the warning after `profile switch NAME` (#1691) while a rotator
-/// runs that has not recorded that it honours the switch hold (#3677).
+/// Warn when the running rotator has not recorded switch-hold support (#3677).
 #[cfg(unix)]
 const HOLD_NOT_RECORDED: &str = "has not recorded that it honours the switch hold and may \
     swap away; restart it: amplihack profile rotate stop && amplihack profile rotate start";
 
-/// The switch-hold warning for the rotator of `rs`, judged against
-/// `proc_root` and the rotator's own start-up record; `None` when no
-/// rotator runs or it recorded that it honours the hold.
+/// Compare the running rotator's start-up record with its process in `proc_root`.
 #[cfg(unix)]
 fn hold_note_for(rs: &ledger::RotateState, proc_root: &std::path::Path) -> Option<String> {
     match amplihack_utils::rotator_status::daemon_state(&rs.pid, proc_root, None) {
@@ -251,8 +256,7 @@ fn hold_note_for(rs: &ledger::RotateState, proc_root: &std::path::Path) -> Optio
     }
 }
 
-/// After a successful switch: warn on stderr if the rotator may ignore
-/// the hold. The warning never changes the exit code.
+/// Warn on stderr after a switch if the rotator may ignore the hold.
 #[cfg(unix)]
 fn warn_switch_hold(root: &std::path::Path) {
     let rs = ledger::RotateState::new(root);
@@ -261,8 +265,7 @@ fn warn_switch_hold(root: &std::path::Path) {
     }
 }
 
-/// Starts the rotator from a launch when auto-switch is on; see
-/// `autostart`. Nothing to start off Unix.
+/// No rotator starts off Unix.
 #[cfg(not(unix))]
 pub(crate) fn autostart_on_launch(_docker_flag: bool) {}
 
@@ -321,8 +324,7 @@ pub(in crate::commands::profile) fn switch_live(
     #[cfg(unix)]
     {
         let home = settings::home_dir()?;
-        // Judged before the move, from the profile's own login (or from
-        // `~/.claude` when it is already live), as the kind guard does.
+        // Use the kind guard's pre-move login location.
         let platform = super::kind::kind_of(store, name, &home) == super::kind::Kind::Platform;
         let note = || {
             if platform {
@@ -363,7 +365,6 @@ pub(in crate::commands::profile) fn switch_live(
     }
 }
 
-/// The last two lines of a switch that moved the login or found it live.
 #[cfg(unix)]
 fn print_held(store: &ProfileStore, name: &ProfileName) {
     println!("Default for new launches: {name}");
@@ -371,12 +372,9 @@ fn print_held(store: &ProfileStore, name: &ProfileName) {
     warn_switch_hold(store.root());
 }
 
-/// What `profile switch --none` removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Released {
-    /// Something was at the rotation pin path.
     pub pin: bool,
-    /// Something was at the default pointer path.
     pub default: bool,
 }
 

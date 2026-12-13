@@ -125,6 +125,9 @@ pub(super) mod reason {
         NO_FILE = NoFile: "no credentials file";
         REFUSED = Refused: "credentials refused";
         NO_TOKEN = NoToken: "no oauth token";
+        /// Issue #3808: the identity endpoint's specific nonrenewable login
+        /// time-limit refusal. Generic HTTP/authentication errors are not this.
+        SIGN_IN_ENDED = SignInEnded: "sign-in ended";
         EXPIRED = Expired: "token expired";
         TIMEOUT = Timeout: "timeout";
         TRANSPORT = Transport: "transport";
@@ -178,7 +181,13 @@ pub(super) mod reason {
     /// token`), or it holds no access token (`no oauth token`). Every other
     /// reason says nothing final about the login.
     pub fn needs_sign_in(why: &str) -> bool {
-        refresh_rejected(why) || matches!(why, NO_REFRESH_TOKEN | NO_TOKEN)
+        refresh_rejected(why) || why == NO_REFRESH_TOKEN || ended_login(why)
+    }
+
+    /// Conclusive ended-login evidence, separate from refresh failures and
+    /// access-token expiry. Ownership must still be proved before recovery.
+    pub fn ended_login(why: &str) -> bool {
+        matches!(why, NO_TOKEN | SIGN_IN_ENDED)
     }
 
     /// Issue #3645: whether `why` is the token server rejecting a refresh,
@@ -1260,14 +1269,44 @@ pub(super) fn account_with(
     }
     let resp = match ctx.send(req, None) {
         Ok(resp) => resp,
-        Err(e) => return Err(map_err(&e)),
+        Err(e) => match *e {
+            HttpError::Status(401, resp) => resp,
+            _ => return Err(map_err(&e)),
+        },
     };
-    if resp.status() != 200 {
-        return Err(status_reason(resp.status()));
+    let status = resp.status();
+    if status != 200 && status != 401 {
+        return Err(status_reason(status));
     }
     let raw = body(resp)?;
+    if status == 401 {
+        return Err(identity_refusal(&raw));
+    }
     let value: Value = serde_json::from_slice(&raw).map_err(|_| reason::UNPARSEABLE)?;
     Account::from_profile(&value).ok_or(reason::UNPARSEABLE)
+}
+
+/// Only the structured authentication error with the server's specific
+/// nonrenewable time-limit sentence is conclusive. Body bytes never escape.
+fn identity_refusal(raw: &[u8]) -> &'static str {
+    let Ok(value) = serde_json::from_slice::<Value>(raw) else {
+        return reason::HTTP_401;
+    };
+    let error = &value["error"];
+    if error["type"].as_str() == Some("authentication_error")
+        && error["message"].as_str().is_some_and(|message| {
+            let message = message
+                .strip_prefix("Failed to authenticate: ")
+                .unwrap_or(message);
+            let message = message.to_ascii_lowercase();
+            let sentence = "this login reached its time limit and cannot be renewed";
+            message == sentence || message.starts_with(&format!("{sentence}."))
+        })
+    {
+        reason::SIGN_IN_ENDED
+    } else {
+        reason::HTTP_401
+    }
 }
 
 /// Issue #1753 (R1): refreshes the login in `req.creds_dir` once, under

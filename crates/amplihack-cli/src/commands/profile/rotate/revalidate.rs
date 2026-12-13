@@ -77,39 +77,9 @@ fn target_reason(why: Option<Skip>) -> &'static str {
     why.map_or("gone", Skip::as_str)
 }
 
-/// The accounts of [`Snap::candidate_accounts`], and why a read failed.
-type CandidateReads = (
-    Vec<(ProfileName, Option<Account>)>,
-    Vec<(ProfileName, &'static str)>,
-);
-
-/// The trusted account bound to each candidate's login, for
-/// [`Snap::candidate_accounts`], and the cause of each failed read, for
-/// [`Snap::candidate_refusals`]. Compared and logged by cause, never by account.
-///
-/// Issue #2378: a candidate whose token has expired is renewed once first,
-/// through `ctx.refresh`, unless the run is read-only (`--dry-run`). The
-/// expiry is compared in epoch milliseconds from the cycle's UTC clock.
-pub fn accounts_with(ctx: &Ctx, candidates: &[ProfileName]) -> CandidateReads {
-    let mut accounts = Vec::with_capacity(candidates.len());
-    let mut refusals = Vec::new();
-    let renew = (!ctx.read_only).then_some((ctx.store.root(), ctx.refresh));
-    let now_ms = (ctx.now)().saturating_mul(1000);
-    for n in candidates {
-        let read = match ctx.store.verify_profile_dir(n) {
-            Ok(dir) => ctx.identity_reader().oauth_renewed(&dir, renew, now_ms),
-            Err(_) => Err(super::login_identity::DIR_NOT_PRIVATE),
-        };
-        match read {
-            Ok(account) => accounts.push((n.clone(), Some(account))),
-            Err(cause) => {
-                accounts.push((n.clone(), None));
-                refusals.push((n.clone(), cause));
-            }
-        }
-    }
-    (accounts, refusals)
-}
+#[path = "candidate_identity.rs"]
+mod candidate_identity;
+pub use candidate_identity::accounts_with;
 
 /// Whether `name` is a candidate in `fresh` and holds the account it held
 /// in `first`, by [`Account::same`]. A profile with no account in both
@@ -148,6 +118,7 @@ pub fn changed(first: &Snap, fresh: &Snap, decision: &Decision, journal: bool) -
         proto,
         account,
         trusted_live,
+        ended_owner,
         identity_refusal,
         // Only say why a reading above is missing, and only log.
         identity_cause: _,
@@ -185,6 +156,7 @@ pub fn changed(first: &Snap, fresh: &Snap, decision: &Decision, journal: bool) -
         || *account != fresh.account
         || *identity_refusal != fresh.identity_refusal
         || !same_account(trusted_live.as_ref(), fresh.trusted_live.as_ref())
+        || !same_account(ended_owner.as_ref(), fresh.ended_owner.as_ref())
         || *home_no_oauth != fresh.home_no_oauth
     {
         why.push(Changed::Live);

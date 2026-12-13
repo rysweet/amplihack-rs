@@ -62,13 +62,29 @@ pub(super) fn held_cycle(
         save(ctx, &mut l, CycleOutcome::Held, t, None, None, None)?;
     }
     drop(lock);
-    // Issue #3750: with the lock released, so the next held cycle has the
-    // end times of logins this one found no cache entry for.
-    super::sign_in_end::read_for_next(ctx, out, first);
+    // Read with the lock released, then revalidate the cached file markers
+    // under the lock so first discovery can alert in this held cycle.
+    if super::sign_in_end::read_for_next(ctx, out, first) {
+        record_discovered_ends(ctx, out, state)?;
+    }
     match watch {
         Some(name) => watch_pinned_spend(ctx, out, state, first, &name),
         None => Ok(()),
     }
+}
+
+/// Record newly discovered end times against the current files and ledger.
+/// A replaced login has no matching cache entry and cannot inherit an ALERT.
+fn record_discovered_ends(ctx: &Ctx, out: &mut Sink, state: &State) -> Result<(), ProfileError> {
+    let Some(_lock) = state.try_lock(LOCK_WAIT)? else {
+        out.emit(now(), msg::LOCK_BUSY);
+        return Ok(());
+    };
+    prototype_guard(ctx.store.root())?;
+    let fresh = snapshot(ctx, state)?;
+    let mut l = ctx.rs.load_ledger()?.unwrap_or_default();
+    super::sign_in_end::alerts(ctx, out, &mut l, &fresh)?;
+    ctx.rs.save_ledger(&l)
 }
 
 /// The pinned profile, when the pin holds the live login on the API-key

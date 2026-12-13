@@ -45,6 +45,11 @@ mod due_swap;
 /// After the walk ends early, and the second event in the walk's own order.
 #[path = "tests_issue_3728_walk_end.rs"]
 mod end;
+#[path = "tests_issue_3808_expiry.rs"]
+mod expiry;
+/// Issue #3808: lifetime preference through the real walk and cycle.
+#[path = "tests_issue_3808_selection.rs"]
+mod lifetime;
 /// Issue #3799: a per-model week on the live login and the walk.
 #[path = "tests_issue_3799_cycle.rs"]
 mod model_week;

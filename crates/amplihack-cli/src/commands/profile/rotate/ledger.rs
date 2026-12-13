@@ -33,6 +33,8 @@ pub use super::spend_blocks::{
 };
 const VERSION: u32 = 1;
 const MAX_STATE: u64 = 64 * 1024;
+#[path = "ledger_sign_in.rs"]
+mod sign_in_fields;
 /// The longest account value accepted (an e-mail address is at most 320).
 pub const MAX_ACCOUNT: usize = 320;
 
@@ -88,6 +90,16 @@ pub struct RotateLedger {
     /// Full credential-bound identity; a legacy key alone cannot prove ownership.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login_identity: Option<super::login_identity::Identity>,
+    /// Issue #3808: incoming file proof from the last completed swap only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_credentials: Option<super::swap_provenance::LiveCredentials>,
+    /// Ended logins preserved by rename, ineligible until replaced.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub needs_sign_in: BTreeMap<String, super::needs_sign_in::Login>,
+    /// Last conclusively ended live file. Display evidence only, never ownership
+    /// or last-swap provenance. Replacement material supersedes this observation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_observation: Option<super::needs_sign_in::Login>,
     /// When `live` last changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<i64>,
@@ -125,10 +137,8 @@ pub struct RotateLedger {
     /// Profiles recorded as live that lost their login to a manual `/login`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lost_login: Vec<String>,
-    /// `"platform"` while `live` is an API-key profile (issue #1700);
-    /// absent for a subscription login. Readers that cannot detect kinds,
-    /// such as the limit-resume hook, use it; the rotator repairs it on
-    /// every cycle.
+    /// `"platform"` for API-key profiles, absent for subscriptions (#1700).
+    /// Repaired each cycle for readers that cannot detect kinds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live_kind: Option<String>,
     /// The API-key block (issue #1700): it covers every API-key profile.
@@ -155,18 +165,15 @@ pub struct RotateLedger {
         deserialize_with = "super::sign_in_end_record::lenient"
     )]
     pub sign_in_end_alerts: BTreeMap<String, super::sign_in_end::SignInEndAlert>,
-    /// Issue #3748: each stored profile's login file as the last cycle found
-    /// it, so the next cycle can tell a login that lost its OAuth tokens
-    /// outside amplihack. Metadata and key presence only. Entries it cannot
-    /// use are dropped on load, never refusing the ledger.
+    /// Previous login metadata and key presence detect lost OAuth tokens (#3748).
+    /// Unusable entries are dropped on load without refusing the ledger.
     #[serde(
         default,
         skip_serializing_if = "BTreeMap::is_empty",
         deserialize_with = "super::login_files::lenient"
     )]
     pub login_files: super::login_files::LoginFiles,
-    /// Issue #3774: when `profile switch` or `profile switch --none` last
-    /// ran, until a cycle reads the live login again after it.
+    /// Last switch time, until a later cycle rereads the live login (#3774).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub switch_reread: Option<i64>,
 }
@@ -204,10 +211,9 @@ fn inconsistent(msg: impl Into<String>) -> ProfileError {
     ProfileError::RotateInconsistent(msg.into())
 }
 
-/// Issue #1947: the reasons [`RotateState::load_ledger`] gives for a ledger
-/// it parsed but whose fields it refuses. Each names a field in fixed text,
-/// never a stored value, so the unreadable-ledger stop and `status` show it.
-const FIELD_REFUSALS: [&str; 7] = [
+/// Issue #1947: fixed field refusal reasons from [`RotateState::load_ledger`].
+/// Safe for the unreadable-ledger stop and `status`; never stored values.
+const FIELD_REFUSALS: [&str; 10] = [
     "unknown version",
     "invalid profile name",
     "invalid account or alert",
@@ -215,6 +221,9 @@ const FIELD_REFUSALS: [&str; 7] = [
     "invalid no_room",
     "invalid hand-change field",
     "invalid login_identity",
+    "invalid live_credentials",
+    "invalid needs_sign_in",
+    "invalid ended_observation",
 ];
 
 /// The load error for a refused field; `reason` is one of [`FIELD_REFUSALS`].
@@ -315,6 +324,7 @@ impl RotateState {
         if l.login_identity.as_ref().is_some_and(|i| !i.valid()) {
             return Err(refuse("invalid login_identity"));
         }
+        sign_in_fields::validate(&l)?;
         high_water::on_load(&mut l, now());
         Ok(Some(l))
     }
@@ -355,6 +365,17 @@ impl RotateState {
         }
         if ProfileName::parse(&j.from).is_err() || ProfileName::parse(&j.to).is_err() {
             return Err(inconsistent(format!("{WHAT}: invalid profile name")));
+        }
+        if j.ended_login.as_ref().is_some_and(|file| {
+            !file.valid()
+                || file.ino != j.live_ino
+                || j.adopt
+                || j.identity
+                    .as_ref()
+                    .and_then(|i| i.outgoing.as_ref())
+                    .is_none_or(|i| !i.valid())
+        }) {
+            return Err(inconsistent(format!("{WHAT}: invalid ended login proof")));
         }
         Ok(Some(j))
     }

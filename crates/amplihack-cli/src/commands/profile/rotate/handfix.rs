@@ -21,7 +21,7 @@ use super::cycle::Ctx;
 use super::guide::{self, Fix, Kind};
 use super::handfix_msg as msg;
 pub use super::handfix_plan::Read;
-use super::handfix_plan::{Confirmed, Input, Plan, ino_ctime, plan, unreadable_since};
+use super::handfix_plan::{Confirmed, Input, Plan, ino_ctime, plan, record_only, unreadable_since};
 use super::ledger::{MAX_GUIDANCE_LINE, RotateLedger, RotateState};
 use super::log::{Sink, cut};
 use super::lost;
@@ -119,6 +119,7 @@ fn record(l: &mut RotateLedger, m: &ProfileName, account: &super::identify::Acco
     l.live = Some(m.to_string());
     l.account = Some(account.key().to_string());
     l.login_identity = Some(super::login_identity::Identity::new(account));
+    l.live_credentials = None; // A hand change is not a completed swap.
     l.since = Some(t);
     super::alert::clear_alert(l);
     l.guidance = None;
@@ -194,10 +195,22 @@ pub fn step_with<'a>(
                 read,
                 t,
             };
-            match move_aside(&c, &mv) {
+            let result = if c.record_only {
+                record_only::confirm(store, rs, home, read, &c).map(|a| (None, a))
+            } else {
+                move_aside(&c, &mv).map(|(to, a)| (Some(to), a))
+            };
+            match result {
                 Ok((to, account)) => {
+                    if c.record_only {
+                        record_only::mark_previous(store, &mut ledger, &c.l);
+                    }
                     record(&mut ledger, &c.m, &account, t);
-                    (Step::Recovered, vec![msg::recovered_moved(&c.m, &to)])
+                    let line = to.map_or_else(
+                        || msg::recovered_recorded(&c.m),
+                        |to| msg::recovered_moved(&c.m, &to),
+                    );
+                    (Step::Recovered, vec![line])
                 }
                 Err(why) => {
                     let lines = refused_lines(&c, why);
@@ -272,6 +285,13 @@ pub fn preview<'a>(
             return Ok(vec![format!("would note: {text}")]);
         }
         Plan::Guide { lines, .. } => lines,
+        Plan::Move(c) if c.record_only => {
+            let line = msg::recovered_recorded(&c.m);
+            return Ok(vec![format!(
+                "would recover: {}",
+                line.strip_prefix("recovered: ").unwrap_or(&line)
+            )]);
+        }
         Plan::Move(c) => match first_free(&store.root().join(REJECTED_DIR), &c.m, t) {
             Some(dir) => {
                 let line = msg::recovered_moved(&c.m, &dir.join(CREDS));

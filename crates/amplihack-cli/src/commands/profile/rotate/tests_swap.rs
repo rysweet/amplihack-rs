@@ -196,6 +196,8 @@ impl Env {
             home: self.home.to_str().unwrap().into(),
             live_ino: self.l,
             target_ino: self.t,
+            target_dev: Some(fs::symlink_metadata(self.live()).unwrap().dev()),
+            ended_login: None,
             home_lock_ino: None,
             to_lock_ino: None,
             started_at: NOW,

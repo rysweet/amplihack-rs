@@ -819,6 +819,7 @@ mod note_live_account {
             trusted_live: None,
             identity_refusal: None,
             identity_cause: None,
+            ended_owner: None,
             candidate_refusals: Vec::new(),
             candidates: Vec::new(),
             skips: Vec::new(),

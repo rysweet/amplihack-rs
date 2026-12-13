@@ -825,6 +825,8 @@ fn a_pending_journal_means_no_read_and_no_move() {
         home: f.home.to_str().unwrap().into(),
         live_ino: 1,
         target_ino: 2,
+        target_dev: None,
+        ended_login: None,
         home_lock_ino: None,
         to_lock_ino: None,
         started_at: T - 60,

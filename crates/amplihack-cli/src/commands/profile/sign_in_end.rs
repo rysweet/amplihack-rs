@@ -106,13 +106,59 @@ impl Marker {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "CacheEntry", into = "CacheEntry")]
 struct Entry {
+    marker: Marker,
+    end: Option<i64>,
+    cause: Option<Cause>,
+}
+
+/// Version-one wire format. Older readers ignore the optional detail but
+/// must still understand `cause`, or they discard the entire shared cache.
+#[derive(Serialize, Deserialize)]
+struct CacheEntry {
     marker: Marker,
     /// Epoch seconds; `None` when it could not be read.
     end: Option<i64>,
     /// Why `end` is `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cause: Option<Cause>,
+    /// A fixed diagnostic category, never process output or auth evidence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    exit_detail: Option<Cause>,
+}
+
+impl From<Entry> for CacheEntry {
+    fn from(entry: Entry) -> Self {
+        let exit_detail = entry.cause.and_then(Cause::exit_detail);
+        Self {
+            marker: entry.marker,
+            end: entry.end,
+            cause: if exit_detail.is_some() {
+                Some(Cause::Exited)
+            } else {
+                entry.cause
+            },
+            exit_detail,
+        }
+    }
+}
+
+impl From<CacheEntry> for Entry {
+    fn from(entry: CacheEntry) -> Self {
+        Self {
+            marker: entry.marker,
+            end: entry.end,
+            cause: if entry.cause == Some(Cause::Exited) {
+                entry
+                    .exit_detail
+                    .and_then(Cause::exit_detail)
+                    .or(entry.cause)
+            } else {
+                entry.cause
+            },
+        }
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]

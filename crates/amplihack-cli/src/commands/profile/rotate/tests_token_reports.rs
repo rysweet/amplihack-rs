@@ -80,7 +80,7 @@ fn missing_token_is_reported_once_and_recovers_once() {
 }
 
 #[test]
-fn live_missing_token_is_reported_once_without_a_duplicate_live_alert() {
+fn live_missing_token_and_unproven_recovery_are_each_reported_once() {
     let e = env();
     let mut ctx = ctx_with(&e, measure);
     ctx.pause = |_| {};
@@ -92,6 +92,23 @@ fn live_missing_token_is_reported_once_without_a_duplicate_live_alert() {
         CycleOutcome::Alerted
     );
     let size = std::fs::metadata(&e.rs.log).unwrap().len();
+    let log = std::fs::read_to_string(&e.rs.log).unwrap();
+    assert_eq!(
+        log.matches("ALERT: trusted login identity unavailable for profile work: no oauth token")
+            .count(),
+        1,
+        "{log}"
+    );
+    assert_eq!(
+        log.matches("last swap's credential inode").count(),
+        1,
+        "{log}"
+    );
+    assert_eq!(super::super::tests_swap::ino_at(&e.live()), Some(e.l));
+    assert_eq!(
+        super::super::tests_swap::ino_at(&e.slot("spare")),
+        Some(e.t)
+    );
     for _ in 0..3 {
         assert_eq!(
             run_cycle(&mut ctx, Mode::Watch).unwrap(),
@@ -115,7 +132,7 @@ fn live_missing_token_is_reported_once_without_a_duplicate_live_alert() {
     assert_eq!(
         ledger.alert,
         Some(crate::commands::profile::rotate::alert::alert_key(
-            "trusted-identity",
+            "ended-login",
             Some(&n("work"))
         ))
     );
