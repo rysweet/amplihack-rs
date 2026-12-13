@@ -27,6 +27,7 @@
 
 use super::super::decide::{Probed, Reading, Windows};
 use super::super::log::{Sink, msg};
+use super::super::settings::HostModels;
 use super::{MAX_BLOCK_SECS, RotateLedger};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_parse::UsageWindow;
@@ -195,6 +196,22 @@ impl ModelLimits {
     /// The records not yet ended at `now`, for the watch loop's comparison.
     pub fn in_force(&self, now: i64) -> Vec<(&str, LimitModel, &ModelLimit)> {
         self.all().filter(|(_, _, rec)| now < rec.until).collect()
+    }
+
+    /// Issue #3818: the records that count as a spent week on a host whose
+    /// sessions use `models` (`--models`): every record when the setting is
+    /// empty, as before, and otherwise only those whose model it names. A
+    /// record for another model keeps its login from that model only, so it
+    /// serves this host. Plan and credit records alike.
+    pub fn counted(&self, models: HostModels) -> ModelLimits {
+        if models.is_empty() {
+            return self.clone();
+        }
+        let mut out = Self::default();
+        for (login, model, rec) in self.all().filter(|(_, m, _)| models.contains(*m)) {
+            out.insert(login, model, *rec);
+        }
+        out
     }
 }
 

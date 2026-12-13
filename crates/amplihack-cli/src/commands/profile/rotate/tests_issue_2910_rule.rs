@@ -53,6 +53,7 @@ fn settings(session_at: u8, week_at: u8, margin: u8, upgrade_margin: u8, hold: u
         overflow_ignores_model_week: Default::default(),
         sign_in_end_margin: 7200,
         sign_in_end_alert_days: 3,
+        models: Default::default(),
     }
 }
 
@@ -371,6 +372,7 @@ fn ranked_uses_the_week_ceiling_of_the_settings() {
         overflow_ignores_model_week: Default::default(),
         sign_in_end_margin: 7200,
         sign_in_end_alert_days: 3,
+        models: Default::default(),
         ..defaults()
     };
     assert_eq!(names(&ranked(&low, &c, 0)), ["b"]);

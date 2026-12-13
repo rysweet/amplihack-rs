@@ -95,6 +95,11 @@ pub struct Extra {
     /// a model a step is waiting on, passed over for another credit login
     /// (`model_avoid::check`). Counted as [`declined`](Self::declined) is.
     pub(in crate::commands::profile::rotate) model_avoided: BTreeSet<ProfileName>,
+    /// Issue #3818: the logins this cycle's entry calls naming the host's
+    /// model allowed and refused (`model_entry`). A refused one is counted
+    /// as [`declined`](Self::declined) is (`Extra::kept_out`).
+    pub(in crate::commands::profile::rotate) model_entry:
+        super::super::spend_blocks::model_entry::Entries,
     /// Issue #3728: the plan logins a test call was made on this cycle, and
     /// whether it was accepted (`fresh::post::test_call`).
     pub tested: BTreeMap<ProfileName, bool>,
@@ -108,18 +113,6 @@ pub struct Extra {
 }
 
 impl Extra {
-    /// The credit logins the decision counts as without room this cycle.
-    pub(in crate::commands::profile::rotate) fn kept_out(
-        &self,
-    ) -> impl Iterator<Item = &ProfileName> {
-        self.declined.iter().chain(&self.model_avoided)
-    }
-
-    /// Whether [`kept_out`](Self::kept_out) holds `name`.
-    pub(in crate::commands::profile::rotate) fn keeps_out(&self, name: &ProfileName) -> bool {
-        self.declined.contains(name) || self.model_avoided.contains(name)
-    }
-
     /// The cycle's `Extra`: `labels` from the measurement, and the last good
     /// readings of the labelled candidates that are neither the live login
     /// nor an overflow profile, from one read of the usage history. With no

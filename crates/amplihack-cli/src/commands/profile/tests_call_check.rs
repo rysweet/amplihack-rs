@@ -4,7 +4,7 @@
 //! cause. The runs are written by the test; no `claude` starts. Each case
 //! asserts the answer only.
 
-use super::{Attempt, CallAnswer, CallFault, Ended, ErrorReason, Raw, accepted};
+use super::{Attempt, CallAnswer, CallFault, CallReply, Ended, ErrorReason, Raw, accepted, reply};
 
 const NOW: i64 = 1_800_000_000;
 
@@ -139,4 +139,50 @@ fn each_cause_has_its_own_fixed_words() {
     ];
     let words: std::collections::BTreeSet<&str> = all.iter().map(|f| f.as_str()).collect();
     assert_eq!(words.len(), all.len(), "{words:?}");
+}
+
+// --- Issue #3818: the reply the entry call before a move reads -------------------------
+
+/// A limit message of any kind is a limit, told apart from a spend limit,
+/// whatever the exit status; its fold is what `accepted` gives.
+#[test]
+fn any_limit_message_is_a_limit_and_folds_as_before() {
+    let weekly = "You've hit your weekly limit \u{b7} resets Dec 5, 11pm (UTC)\n";
+    let spend = "You've hit your org's monthly spend limit \u{b7} run /usage-credits to raise it\n";
+    for success in [true, false] {
+        let a = run(Ended::Exited, success, weekly, "");
+        assert!(matches!(
+            reply(&a, NOW),
+            CallReply::Limit { spend: false, .. }
+        ));
+        assert_eq!(CallAnswer::from(reply(&a, NOW)), accepted(&a, NOW));
+        let a = run(Ended::Exited, success, "", spend);
+        assert!(matches!(
+            reply(&a, NOW),
+            CallReply::Limit { spend: true, .. }
+        ));
+        assert_eq!(CallAnswer::from(reply(&a, NOW)), accepted(&a, NOW));
+    }
+}
+
+/// A failed exit or an empty answer with no limit message is `Failed`, and
+/// folds to a declined call; a clean answer and a run with no answer fold to
+/// what they were.
+#[test]
+fn a_failed_exit_or_an_empty_answer_is_failed_and_folds_to_declined() {
+    for a in [
+        run(Ended::Exited, false, "ok\n", ""),
+        run(Ended::Exited, true, "  \n", ""),
+    ] {
+        assert_eq!(reply(&a, NOW), CallReply::Failed);
+        assert_eq!(CallAnswer::from(reply(&a, NOW)), CallAnswer::Declined);
+    }
+    let ok = run(Ended::Exited, true, "ok\n", "");
+    assert_eq!(reply(&ok, NOW), CallReply::Accepted);
+    let late = run(Ended::Deadline, false, "ok\n", "");
+    assert_eq!(
+        reply(&late, NOW),
+        CallReply::Unanswered(CallFault::Deadline)
+    );
+    assert_eq!(CallAnswer::from(reply(&late, NOW)), accepted(&late, NOW));
 }

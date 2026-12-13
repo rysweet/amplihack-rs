@@ -100,3 +100,54 @@ pub fn model_limit_call_accepted(name: &ProfileName, model: LimitModel) -> Strin
     let m = model.noun();
     format!("unrecord: {m} limit on credit login {name} ended; a call naming {m} was accepted")
 }
+
+/// Issue #3818: the tail of an entry-call line about the record a limit
+/// answer gave: its end, or why none was written (one of the writer's fixed
+/// reasons).
+fn recorded(model: LimitModel, record: Result<i64, &str>) -> String {
+    let m = model.noun();
+    match record {
+        Ok(until) => format!("no room for {m} until {}", timestamp(until)),
+        Err(why) => format!("{m} limit not recorded ({why})"),
+    }
+}
+
+/// Issue #3818: the entry call naming `model` on `name`, a target whose
+/// reading has no week for the host's model, met a limit. The login is not
+/// entered this cycle.
+pub fn model_entry_refused(
+    name: &ProfileName,
+    model: LimitModel,
+    record: Result<i64, &str>,
+) -> String {
+    format!(
+        "model entry: login {name} not entered this cycle; a call naming {} met a limit; {}",
+        model.noun(),
+        recorded(model, record)
+    )
+}
+
+/// Issue #3818: a credit login's entry call, which named `model`, met a
+/// limit; the credit line says it is not entered, and this one gives the
+/// record.
+pub fn model_entry_recorded(
+    name: &ProfileName,
+    model: LimitModel,
+    record: Result<i64, &str>,
+) -> String {
+    format!(
+        "model entry: credit login {name}; a call naming {} met a limit; {}",
+        model.noun(),
+        recorded(model, record)
+    )
+}
+
+/// Issue #3818: the entry call naming `model` on `name` failed or got no
+/// answer, for `cause` (fixed words). Nothing is recorded and the move goes
+/// ahead as it would have without the call.
+pub fn model_entry_unchecked(name: &ProfileName, model: LimitModel, cause: &str) -> String {
+    format!(
+        "model entry: move onto login {name} goes ahead without a {} check; {cause}",
+        model.noun()
+    )
+}

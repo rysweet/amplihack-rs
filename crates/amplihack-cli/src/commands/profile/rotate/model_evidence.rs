@@ -127,7 +127,7 @@ pub(super) fn snapshot<'a>(
 /// The model evidence of each probe, then, issue #3706, each step record of
 /// a limit on one model standing for its login (`model_limit::apply`). A
 /// week a record added is taken off first, so the merge reads only what was
-/// measured.
+/// measured. Issue #3818: only the records this host's `--models` counts.
 pub(super) fn apply<'a>(
     ctx: &Ctx,
     snap: &Snap,
@@ -139,6 +139,7 @@ pub(super) fn apply<'a>(
 ) {
     let none = ModelLimits::default();
     let limits = ledger.map_or(&none, |l| &l.model_limits);
+    let counted = limits.counted(ctx.settings.models); // Issue #3818.
     for (name, probe) in probes {
         model_limit::strip(probe, limits, name);
         let high_water = ledger.map(|l| &l.high_water);
@@ -151,7 +152,7 @@ pub(super) fn apply<'a>(
             measured_at,
             now,
         );
-        model_limit::apply(probe, limits, name, now);
+        model_limit::apply(probe, &counted, name, now);
     }
 }
 
@@ -199,7 +200,7 @@ pub(in crate::commands::profile::rotate) fn reread(
     let mut old = old.clone();
     model_limit::strip(&mut old, &limits, name);
     evidence_again(ctx, name, &old, probe, m, &ledger, now);
-    model_limit::apply(probe, &limits, name, now);
+    model_limit::apply(probe, &limits.counted(ctx.settings.models), name, now);
 }
 
 /// Issue #3706: `probes` as measured, without the weeks the records of a
@@ -300,7 +301,7 @@ pub(in crate::commands::profile::rotate) fn stored_for(
         .and_then(|known| known.get(name))
         .filter(|known| known.still_expected(ctx, name))
         .map_or_else(Vec::new, |known| stored_now(ctx, name, known, now));
-    let limits = limits_of(&ctx.rs.load_ledger());
+    let limits = limits_of(&ctx.rs.load_ledger()).counted(ctx.settings.models);
     let more = model_limit::added(&limits, name.as_str(), &stored, now);
     stored.into_iter().chain(more).collect()
 }

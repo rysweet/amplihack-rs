@@ -32,6 +32,10 @@ pub(super) mod call_check;
 #[path = "credit_entry.rs"]
 pub(super) mod credit_entry;
 
+/// Issue #3818: the call naming the host's model before a move onto a login with no week for it.
+#[path = "model_entry.rs"]
+pub(super) mod model_entry;
+
 /// Issue #3768: the model check on a credit login's record of a limit on one model.
 #[path = "model_check.rs"]
 pub(super) mod model_check;

@@ -124,6 +124,10 @@ pub struct Ctx {
     /// credit record of a limit on one model; None makes no call.
     pub(in crate::commands::profile::rotate) model_check:
         Option<super::super::spend_blocks::model_check::ModelCheckFn>,
+    /// Issue #3818: the call naming the host's model before a move onto a
+    /// login whose reading has no week for it; None makes no call.
+    pub(in crate::commands::profile::rotate) entry_check:
+        Option<super::super::spend_blocks::model_entry::EntryCheckFn>,
     /// Issue #3750: the `claude` that reads sign-in end times; only the
     /// cache by default, the host's with [`Ctx::with_rereads`].
     pub(in crate::commands::profile::rotate) sign_in_claude:
@@ -190,19 +194,21 @@ impl Ctx {
             now: crate::commands::profile::auto_switch::kit::now,
             call_check: None,
             model_check: None,
+            entry_check: None,
             sign_in_claude: crate::commands::profile::sign_in_end::Claude::CacheOnly,
             probe_whys: ProbeWhys::default(),
         }
     }
 
     /// Installs the configured re-read hooks for the profile copies (issue
-    /// #1870) and for the live login (issue #2211), and the accepted-call
-    /// check (issue #3568).
+    /// #1870) and for the live login (issue #2211), the accepted-call check
+    /// (issue #3568), and the model entry call (issue #3818).
     pub(in crate::commands::profile::rotate) fn with_rereads(mut self) -> Self {
         self.reread = Some(super::super::fresh::reread_as_configured);
         self.reread_live = Some(super::super::fresh::reread_live_as_configured);
         self.call_check = Some(super::super::spend_blocks::call_check::check);
         self.model_check = Some(super::super::spend_blocks::model_check::check);
+        self.entry_check = Some(super::super::spend_blocks::model_entry::check);
         self.sign_in_claude = crate::commands::profile::sign_in_end::Claude::Host;
         self
     }

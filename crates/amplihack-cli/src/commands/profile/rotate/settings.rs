@@ -7,6 +7,11 @@ use crate::commands::profile::ProfileError;
 use crate::commands::profile::overflow::Gate;
 use std::ffi::OsString;
 
+/// Issue #3818: the models this host's sessions use (`--models`).
+#[path = "host_models.rs"]
+pub(super) mod host_models;
+pub use host_models::HostModels;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
     pub session_at: u8,
@@ -40,6 +45,9 @@ pub struct Settings {
     /// Issue #3750: days before a sign-in end time at which its first ALERT
     /// is written; 0 turns only that ALERT off.
     pub sign_in_end_alert_days: u64,
+    /// Issue #3818: the models this host's sessions use (`--models`). Empty
+    /// by default, which leaves every rule as it was.
+    pub models: HostModels,
 }
 
 /// One setting: its flag, its variable, its default and its range.
@@ -198,6 +206,7 @@ pub fn resolve(
         sign_in_end_margin: super::sign_in_end::margin(tune.sign_in_end_margin.as_deref(), env)?,
         sign_in_end_alert_days: SIGN_IN_END_ALERT_DAYS
             .resolve(tune.sign_in_end_alert_days.as_deref(), env)?,
+        models: HostModels::resolve(tune.models.as_deref(), env)?,
     })
 }
 
@@ -270,6 +279,10 @@ impl Settings {
         if !self.overflow_ignores_model_week.is_empty() {
             args.push(IGNORES.0.to_string());
             args.push(self.overflow_ignores_model_week.to_string());
+        }
+        if !self.models.is_empty() {
+            args.push(host_models::MODELS.0.to_string());
+            args.push(self.models.to_string());
         }
         if with_interval {
             args.push(INTERVAL.flag.to_string());
