@@ -10370,7 +10370,7 @@ rotator is not running is ignored.
 | Situation | What the step does |
 |-----------|--------------------|
 | The login is a credit login that the rotate ledger does not record as live, and the limit is a session, weekly or credits limit | Writes nothing and prints `note: login <name> <kind> not blocked (credit login; its own probe decides)` on stderr and in the rotate log. This row applies before the reset is read, so a message with no stated reset gives this line too. The live credit login follows the rows below, as a plan login does, and so does a spend limit on any credit login, because the rotator's probe cannot read a spend limit. |
-| The message is about one model's limit | Writes no block. Records the limit for the login and model, and prints `note: login <name> hit its <model> limit; no room for <model> until <time> (not blocked)` on stderr and in the rotate log, where `<model>` is `Fable`, `Opus` or `Sonnet`. See [A limit on one model](#a-limit-on-one-model) for the record and the lines given when none is written. |
+| The message is about one model's limit, or, on a plan login, it is a spend limit that names no model and states no window's reset, met by a step whose own `--model` names one model (issue #3817) | Writes no block. Records the limit for the login and model, and prints `note: login <name> hit its <model> limit; no room for <model> until <time> (not blocked)` on stderr and in the rotate log, where `<model>` is `Fable`, `Opus` or `Sonnet`. See [A limit on one model](#a-limit-on-one-model) for the record, how the step's own model is read, and the lines given when none is written. A spend limit naming no model on a credit login, or met by a step whose model cannot be told, follows the rows below as before. |
 | The message states a reset ahead of now and no more than 62 days away | Writes the block, prints `ALERT: login <name> hit its <kind>; blocked until <time>` on stderr and in the rotate log once, and plans the wait. `<kind>` is `session limit`, `weekly limit`, `spend limit` or `credit limit`; the spend-limit line is the one 1.2.193 wrote. |
 | The login already has an active block | Writes nothing and prints no second ALERT; the existing `until` is not extended. |
 | The message states no reset | A spend limit is recorded until the rotator's own spend reset (00:00 UTC on the 1st of the next month). A session, weekly or credits limit writes nothing and prints one line with the fixed reason `no stated reset`. The wait is a [login-change wait](#login-change-wait) for a spend limit and a [capacity wait](#capacity-wait) for the others. |
@@ -10531,6 +10531,39 @@ for a block, and on the model's noun:
 ```json
 "model_limits": { "login-b": { "Fable": { "at": 1764518560, "until": 1764522000, "stated": true } } }
 ```
+
+A spend limit met on one model is recorded the same way (issue #3817). A
+plan login with no allowance for a model reports no week for it, and its
+calls on that model are paid from the organisation's usage credits. Once
+the organisation's spend limit is met, every call on that model fails while
+the plan still serves every other model, and the message (`You've hit your
+org's monthly spend limit · …`) names no model. When a step meets a spend
+limit whose message names no model and states no window's reset, the login
+is a plan login, and the step's own model can be told, the step records the
+limit for that model, with the same record and ends as above, and writes no
+block. The login is a plan login when the settings and the profile kinds
+can be read and it is neither an entry of the
+[overflow order](#overflow-commands) nor an API-key profile. The step's own
+model is read from the last `--model` before `--` on its Claude arguments,
+resolved as the launch resolves it: a concrete id is kept, a tier word
+(`fast`, `standard`, `strong`) becomes the model the
+[tier table](model-tiers.md) gives it, and `model.force` applies. A tier
+with no entry, or a launch through the LiteLLM gateway, gives no model. The
+id's words, split on every character that is not a letter or a digit, must
+name exactly one of `Fable`, `Opus` and `Sonnet`, without regard to case:
+`fable`, `opus`, `claude-opus-5[1m]`, `claude-sonnet-5-5` and `sonnet[1m]`
+name one, and `opusplan`, `haiku`, `default` and an id naming two models
+name none. With no `--model`, nothing else is read: not
+`AMPLIHACK_DEFAULT_MODEL` and not Claude Code's own settings. When the model
+cannot be told, or the login is a credit login, an API-key profile or one
+whose kind cannot be read, the step writes the block it wrote before; a
+credit login keeps its spend block and its wait
+([#3627](https://github.com/rysweet/amplihack-rs/issues/3627)) whatever the
+step's `--model`. The model is read only at such a stop. In the lines below,
+such a stop names the step's model where no login can be checked (no
+profile root, or no login named), and, when the live login is unknown, when
+the login the attempt was launched on is a plan login; otherwise it gives
+the line for a block.
 
 | Field | Meaning |
 |-------|---------|

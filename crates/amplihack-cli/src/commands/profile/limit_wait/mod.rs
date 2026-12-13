@@ -445,6 +445,10 @@ pub(crate) struct Waiter {
     /// for the rest of the step, so every read and write of one step uses
     /// one ledger even if a rotator starts or stops while it runs.
     ledger_root: std::cell::OnceCell<Option<std::path::PathBuf>>,
+    /// Issue #3817: the step's Claude arguments as given, read for its own
+    /// `--model` only at a spend limit that names no model
+    /// ([`Waiter::step_model`]). Empty unless [`Waiter::with_tail`] set them.
+    tail: Vec<String>,
 }
 
 impl Waiter {
@@ -479,7 +483,23 @@ impl Waiter {
             model_login: None,
             model_written: false,
             ledger_root: std::cell::OnceCell::new(),
+            tail: Vec::new(),
         }
+    }
+
+    /// Hands the waiter this step's Claude arguments, as the supervisor was
+    /// given them (issue #3817). Nothing reads them until a spend limit
+    /// that names no model ([`Waiter::step_model`]).
+    pub(crate) fn with_tail(mut self, args: &[String]) -> Self {
+        self.tail = args.to_vec();
+        self
+    }
+
+    /// Issue #3817: the one model this step's own `--model` runs it on, as
+    /// the launch resolves it, or `None` when it cannot be told
+    /// (`rotate::step_block::spend::of_tail`). Read when asked, never kept.
+    pub(crate) fn step_model(&self) -> Option<LimitModel> {
+        rotate::step_block::spend::of_tail(&self.tail)
     }
 
     /// Hands this step's overflow context to the supervisor (issue #1621).
@@ -1364,13 +1384,15 @@ pub(crate) fn not_supervised(settings: Option<WaitSettings>) {
 /// Supervises a `-p` step with no inherited profile and the wait enabled:
 /// no profile substitution, no ledger, scratch in `$HOME/.amplihack/rerun`.
 /// `default` is the profile the launch will apply from the `.default`
-/// pointer, if any; the wait then watches that profile's login.
+/// pointer, if any; the wait then watches that profile's login. `tail` is
+/// the step's Claude arguments as given (issue #3817: [`Waiter::with_tail`]).
 /// `Ok(None)` when the step could not be supervised and runs once as before.
 pub(crate) fn supervise_unprofiled(
     settings: WaitSettings,
     store: Option<&ProfileStore>,
     default: Option<&super::name::ProfileName>,
     args: claude_args::ClaudeArgs,
+    tail: &[String],
     overflow: Option<super::harness_overflow::Step>,
 ) -> Result<Option<i32>> {
     let path = |name: &str| {
@@ -1389,6 +1411,8 @@ pub(crate) fn supervise_unprofiled(
     // length and the step retries; before, it ended the step instead.
     super::auto_switch::rerun::run(
         None,
-        Waiter::new(Some(settings), watch, args, home_takeover).with_overflow(overflow),
+        Waiter::new(Some(settings), watch, args, home_takeover)
+            .with_overflow(overflow)
+            .with_tail(tail),
     )
 }
