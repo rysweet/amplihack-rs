@@ -4,8 +4,8 @@
 //! Issue #3714: also the end of a `reject:` line that names the records of a
 //! limit on one model, which adds model nouns and times.
 
-use super::decide::Probed;
 use super::decide::target_confirm::Why;
+use super::decide::{Probed, Reading};
 use super::ledger::model_limit::{self, ModelLimits};
 use super::log::Shown;
 use super::log::msg::{self, usage};
@@ -35,6 +35,38 @@ pub fn stale(name: &ProfileName, old: &Shown, new: &Shown) -> String {
 /// Issue #2211: the live login's reading was frozen or old and is read
 /// again. Fixed text, with no figures.
 pub const STALE_LIVE: &str = "stale live reading; re-read";
+
+/// Issue #3804: which source answered a live re-read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// The stored direct reading (issue #3702).
+    Stored,
+    /// A direct re-read of the usage source.
+    Direct,
+}
+
+/// Issue #3804: what a live re-read returned, before it is judged.
+/// `reread: <name> live <stored direct reading|direct re-read> <figures>
+/// observed <epoch|none>`. The figures are written as the other rotate
+/// lines write them (`msg::usage`), rounded down: `s=<a>% w=<b>%` for a
+/// measured reading, `exhausted s=<a>% w=<b>%` for a full (`Exhausted`) one,
+/// `failed` for a failed one, and `unknown, still running` for a read that
+/// had not finished.
+pub fn answered(name: &ProfileName, source: Source, p: &Probed) -> String {
+    let source = match source {
+        Source::Stored => "stored direct reading",
+        Source::Direct => "direct re-read",
+    };
+    let full = matches!(p.reading, Reading::Exhausted { .. });
+    let figures = usage(&Shown::of(p), " ");
+    let figures = if full {
+        format!("exhausted {figures}")
+    } else {
+        figures
+    };
+    let observed = p.observed_at.map_or("none".to_string(), |t| t.to_string());
+    format!("reread: {name} live {source} {figures} observed {observed}")
+}
 
 /// `reread: <name> failed; treated as unknown`.
 pub fn failed(name: &ProfileName) -> String {

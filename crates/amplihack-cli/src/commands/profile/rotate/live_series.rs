@@ -15,6 +15,7 @@
 
 use super::super::super::decide::{Probed, Reading};
 use super::super::read_at;
+use super::gap::Gap;
 use crate::commands::profile::name::ProfileName;
 use std::collections::VecDeque;
 
@@ -144,6 +145,9 @@ pub struct Series {
     /// Issue #2889: the last reading the step accepted, offered to a later
     /// cycle that can read nothing ([`Series::held`]).
     held: Option<Held>,
+    /// Issue #3804: how far the live login has come since a failed live
+    /// re-read (`live_gap.rs`).
+    gap: Gap,
 }
 
 #[cfg(test)]
@@ -265,6 +269,19 @@ impl Series {
 
     pub fn clear(&mut self) {
         *self = Self::default();
+    }
+
+    /// Issue #3804: opens, bridges or ends the gap of `name` (`live_gap.rs`).
+    pub(super) fn set_gap(&mut self, name: &ProfileName, gap: Gap) {
+        self.own(name);
+        self.gap = gap;
+    }
+
+    /// Issue #3804: the gap after a failed live re-read of `name`.
+    pub(super) fn gap(&self, name: &ProfileName) -> Gap {
+        (self.name.as_ref())
+            .filter(|n| *n == name)
+            .map_or(Gap::None, |_| self.gap)
     }
 
     /// Session points per second from the first point to the last, when
