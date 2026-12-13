@@ -17,10 +17,15 @@
   same readings. A failed exit, an empty answer or no answer writes nothing
   and the move goes ahead, with one line naming the cause. The call is made
   in the same loop as the call on a credit login, so a credit login gets one
-  call, naming the model, and its answer decides entry as before. When the
-  check under the lock moves the target onto a login that needs this call
-  and had none, the cycle stays. Each login gets at most one such call in a
-  cycle, and none is made by a dry run or after a stop request.
+  call, naming the model, and its answer decides entry as before, with the
+  model named in the line. A failed exit or an empty answer to it does not
+  decide entry: the credit login's own call, with no model named, is then
+  made and decides. A limit answer on a credit login writes a credit record,
+  which the model check calls on, naming the model, once a cycle until it
+  ends. When the check under the lock moves the target onto a login that
+  needs this call and had none, the cycle stays. Each login gets at most one
+  such call in a cycle, and none is made by a dry run or after a stop
+  request.
 - On a host whose setting names models, a record of a limit on one model
   counts only when the setting names that model. A login with a Fable record
   is a target on a host whose sessions use Opus, and not on one whose

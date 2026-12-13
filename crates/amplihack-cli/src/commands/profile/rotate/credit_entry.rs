@@ -47,9 +47,17 @@
 //! loop makes the model entry call (`model_entry`) before a move onto a
 //! login whose reading has no week for it, plan logins included. On a
 //! credit login with no accepted call this cycle, that one call names the
-//! model and is also this check: its answer, folded, is handled here as
-//! above, and a limit answer also writes a credit record of a limit on that
-//! model. The check under the lock stays for either need ([`hold`]).
+//! model and is also this check, except after a failed exit or an empty
+//! answer. Its answer, folded, is handled here as above, with the model
+//! named in its line, and a limit answer also writes a credit record of a
+//! limit on that model. No answer is a fault on this host or of the run,
+//! not an answer about the model, so it keeps the login out as above. A
+//! failed exit or an empty answer does not show whether the login accepts a
+//! call, since the model flag alone may have failed it. So, as
+//! `model_entry` has it, that answer does not stop the move, and this check
+//! is then made by its own call, with no model named, on the next pass: the
+//! login is checked by both, and only in that case gets two calls. The
+//! check under the lock stays for either need ([`hold`]).
 
 use super::super::cycle::Ctx;
 use super::super::decide::Decision;
@@ -75,9 +83,10 @@ fn unchecked<'a>(snap: &Snap, m: &'a Measurement) -> Option<&'a ProfileName> {
 /// issue #3818, after the entry call naming the host's model on each login
 /// it would move to whose reading has no week for it (`model_entry`). One
 /// loop runs both checks until neither is needed, so a target the second
-/// decision of either reaches is checked by both, and each login gets at
-/// most one call. Unchanged for a read-only cycle and without a check
-/// installed.
+/// decision of either reaches is checked by both. Each login gets at most
+/// one call of each check, and a credit login gets its own call only when
+/// the entry call on it failed or gave an empty answer. Unchanged for a
+/// read-only cycle and without a check installed.
 pub(in crate::commands::profile::rotate) fn check(
     ctx: &Ctx,
     snap: &Snap,
@@ -97,13 +106,17 @@ pub(in crate::commands::profile::rotate) fn check(
         m = match (credit, need, ctx.entry_check) {
             // Issue #3818: a model entry call is needed, and when the login
             // is also a credit login with no accepted call, the one call
-            // naming the model is its accepted-call check too.
+            // naming the model is its accepted-call check too, when the
+            // login answered it.
             (credit, Some((to, model)), Some(call)) => {
                 let reply = call(ctx, &to, false, model, timeout_quiet());
                 if ctx.stopping() {
                     break;
                 }
-                if credit.is_none() {
+                // A failed exit or an empty answer allows the model half
+                // with its line, and leaves a credit login's own check to a
+                // call with no model on the next pass.
+                if credit.is_none() || reply == CallReply::Failed {
                     model_entry::answer(ctx, snap, m, (to, model), reply, out)?
                 } else {
                     entered(ctx, snap, m, to, reply.into(), Some((model, reply)), out)?
@@ -126,8 +139,9 @@ pub(in crate::commands::profile::rotate) fn check(
 /// accepted call allows the move; any other keeps the login out, with its
 /// line and, for a spend limit, its block, and the decision is taken again.
 /// Issue #3818: when the call was the entry call naming `model`, its reply
-/// is given too, and a limit answer also writes a credit record for that
-/// model, with its own line.
+/// is given too (accepted, a limit or no answer; never a failed exit, which
+/// `check` hands to `model_entry`), the line names the model, and a limit
+/// answer also writes a credit record for that model, with its own line.
 fn entered(
     ctx: &Ctx,
     snap: &Snap,
@@ -145,7 +159,7 @@ fn entered(
         m.seen.extra.accepted.insert(to, t);
         return Ok(m);
     }
-    out.emit(t, &not_entered(&to, answer));
+    out.emit(t, &not_entered(&to, answer, model.map(|(m, _)| m)));
     if let CallAnswer::SpendLimit { reset } = answer {
         handoff::entry_block(&ctx.rs, &to, t, reset);
     }
@@ -183,21 +197,27 @@ pub(in crate::commands::profile::rotate) fn hold(
 
 /// The line for a call on `name`, a credit login the cycle would move to,
 /// that was not accepted. A call that got no answer names its cause, which
-/// is this host's or the run's, not the login's.
+/// is this host's or the run's, not the login's. Issue #3818: a call that
+/// named `model` (the entry call) says so.
 pub(in crate::commands::profile::rotate) fn not_entered(
     name: &ProfileName,
     answer: CallAnswer,
+    model: Option<LimitModel>,
 ) -> String {
     let head = format!("overflow: credit login {name} not entered this cycle;");
+    let call = match model {
+        Some(m) => format!("a call on it naming {}", m.noun()),
+        None => "a call on it".to_string(),
+    };
     match answer {
         CallAnswer::SpendLimit { .. } => {
-            format!("{head} a call on it was answered with a spend limit")
+            format!("{head} {call} was answered with a spend limit")
         }
         CallAnswer::Unanswered(fault) => {
-            format!("{head} no answer to a call on it: {}", fault.as_str())
+            format!("{head} no answer to {call}: {}", fault.as_str())
         }
         CallAnswer::Declined | CallAnswer::Accepted => {
-            format!("{head} a call on it was declined")
+            format!("{head} {call} was declined")
         }
     }
 }

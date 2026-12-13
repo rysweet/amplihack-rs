@@ -15,13 +15,19 @@
 //! An accepted call allows the move. A limit answer writes a record of a
 //! limit on that model for the login (`step_model::entry_record`, with
 //! `credit` set for a credit login), keeps the login out for the cycle, and
-//! the cycle decides again on the same readings ([`refuse`]). A failed exit,
-//! an empty answer or no answer writes nothing and the move goes ahead as it
-//! would have, with one line naming the cause: a fault on this side must not
-//! stop a move ([`unchecked`]). When the decision under the lock moves onto
-//! a login that needs a call and had none this cycle, the cycle stays
-//! (`credit_entry::hold`). No call is made by a read-only cycle, without a
-//! check installed (`Ctx::entry_check`) or on a host with no setting.
+//! the cycle decides again on the same readings ([`refuse`]). The #3768
+//! model check (`model_check`) calls once a cycle, naming its model, on a
+//! credit record until it ends, so a credit record written here costs that
+//! call each cycle, as a step's credit record does. A failed exit, an empty
+//! answer or no answer writes nothing and the move goes ahead as it would
+//! have, with one line naming the cause: a fault on this side must not stop
+//! a move ([`unchecked`]). A move onto a credit login still waits on its own
+//! #3627 call (`credit_entry`): after a failed exit or an empty answer that
+//! call is made with no model named, and no answer decides it as it does
+//! there. When the decision under the lock moves onto a login that needs a
+//! call and had none this cycle, the cycle stays (`credit_entry::hold`). No
+//! call is made by a read-only cycle, without a check installed
+//! (`Ctx::entry_check`) or on a host with no setting.
 //!
 //! The model is named as `claude --model` takes it, the noun in lower case.
 
@@ -194,11 +200,13 @@ fn unchecked(
     m.seen.extra.model_entry.allowed.insert(to);
 }
 
-/// The `reply` to an entry call naming `model` on `to`, a plan login or a
-/// credit login already accepted this cycle: an accepted call allows the
-/// move, a limit answer refuses it ([`refuse`], with `credit` set on the
-/// record for a credit login), and a failed exit, an empty answer or no
-/// answer allows it with one line ([`unchecked`]).
+/// The `reply` to an entry call naming `model` on `to`, a plan login, a
+/// credit login already accepted this cycle, or a credit login whose call
+/// failed or gave an empty answer (its own call with no model then decides
+/// entry, `credit_entry::check`): an accepted call allows the move, a limit
+/// answer refuses it ([`refuse`], with `credit` set on the record for a
+/// credit login), and a failed exit, an empty answer or no answer allows it
+/// with one line ([`unchecked`]).
 pub(in crate::commands::profile::rotate) fn answer(
     ctx: &Ctx,
     snap: &Snap,

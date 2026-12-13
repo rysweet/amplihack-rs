@@ -16,8 +16,9 @@
 //! writes: accepted, the Fable spend-limit message with exit status 1, or a
 //! bare exit status 1. One test has no `claude` on `PATH` at all. The bare
 //! accepted-call check of #3627 is a stub that counts its calls and accepts,
-//! as the #3627 tests use it, and one test stubs the entry call to stand
-//! for a stop during it. No real `claude` starts and no request is made.
+//! as the #3627 tests use it (in one test, a stub that declines), and one
+//! test stubs the entry call to stand for a stop during it. No real `claude`
+//! starts and no request is made.
 //!
 //! The tests assert on the ledger's records and blocks, the swap record,
 //! the live login, the outcome and the calls per login. The one count of
@@ -426,6 +427,53 @@ fn a_credit_login_reached_after_a_model_refusal_gets_one_call_that_governs_entry
                 assert!(f.live_is("work"));
                 assert!(blocked(f, "credit"), "{}", f.log());
                 assert!(record(f, "credit", Fable).is_some_and(|r| r.credit));
+            }
+        });
+    }
+}
+
+/// The bare accepted-call check, declining every call it counts.
+fn bare_declines(_: &Ctx, who: &ProfileName, _: bool, _: Duration) -> CallAnswer {
+    BARE.with(|b| b.borrow_mut().push(who.to_string()));
+    CallAnswer::Declined
+}
+
+#[test]
+fn a_credit_login_whose_model_call_fails_bare_is_entered_on_its_own_call() {
+    // The call naming Fable on `credit` exits 1 with no limit message. That
+    // does not stop the move (#3818), and the #3627 call with no model then
+    // decides entry: accepted, the cycle moves; declined, it does not.
+    for bare_accepts in [true, false] {
+        exercise(&["credit"], &[Fable], false, |f, ctx, dir| {
+            f.mark_overflow("credit");
+            answers(dir, "spare", "limit");
+            answers(dir, "credit", "fail");
+            if !bare_accepts {
+                ctx.call_check = Some(bare_declines);
+            }
+            let table = [
+                ("spare", read(10.0, 30.0, &[])),
+                ("credit", read(0.0, 0.0, &[])),
+            ];
+            let got = cycle(ctx, live_out(), &table, Mode::Watch);
+            let on_credit: Vec<String> = calls(dir)
+                .into_iter()
+                .filter(|(who, _)| who == "credit")
+                .map(|(_, args)| args)
+                .collect();
+            assert_eq!(on_credit.len(), 2, "{on_credit:?}: {}", f.log());
+            assert!(on_credit[0].ends_with("--model fable"), "{on_credit:?}");
+            assert_eq!(on_credit[1], "", "then the bare call: {on_credit:?}");
+            assert_eq!(record(f, "credit", Fable), None, "nothing recorded");
+            assert!(!blocked(f, "credit"), "nothing blocked");
+            assert!(record(f, "spare", Fable).is_some_and(|r| !r.credit));
+            if bare_accepts {
+                assert_eq!(got, CycleOutcome::Swapped, "{}", f.log());
+                assert!(f.live_is("credit"), "{}", f.log());
+                assert_eq!(swapped_to(f).as_deref(), Some("credit"));
+            } else {
+                assert_ne!(got, CycleOutcome::Swapped, "{}", f.log());
+                assert!(f.live_is("work"), "{}", f.log());
             }
         });
     }

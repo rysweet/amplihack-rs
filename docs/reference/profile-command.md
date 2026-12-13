@@ -10672,7 +10672,9 @@ limited:
 A call that names no model, such as the accepted-call check of a block or the call on
 entering a credit login, never ends a record. No call is made by a
 [`--dry-run`](#one-shot-and-dry-run) cycle, and none for a record on a plan
-login.
+login. A credit record the [entry call](#a-model-this-host-uses) writes on a
+host with a `--models` setting is checked in the same way, so it adds this
+call to every cycle until it ends.
 
 **The wait markers.** While a supervised step waits after a limit that named
 one model, on any login, it holds a marker file in
@@ -10803,8 +10805,19 @@ becomes unreadable while the cycle measures cannot let a move skip its call.
 On a host whose `--models` setting names a model the credit login's reading
 has no week for, the one call names that model, as described in
 [A model this host uses](#a-model-this-host-uses). Its answer decides entry
-as above. A limit answer to it also writes a record of a limit on that model
-for the login, with `credit` set, and one more line.
+as above, and the line names the model:
+
+```
+2026-12-13T07:25:01Z overflow: credit login login-c not entered this cycle; no answer to a call on it naming Fable: no claude was found
+```
+
+A limit answer to it also writes a record of a limit on that model for the
+login, with `credit` set, and one more line. A failed exit or an empty
+answer to it is the exception: it does not show whether the login accepts a
+call, since the model named may be what failed it, so it does not decide
+entry. The cycle writes the model line for it, and then makes this
+section's call on the login with no model named, which decides entry as
+above. Only then does a credit login get two calls in a cycle.
 
 #### A model this host uses
 
@@ -10855,8 +10868,12 @@ both checks, in one call:
 
 - A credit login with no accepted call in the cycle: the one call naming the
   model is its [entry call](#entering-a-credit-login) too, and that section's
-  rules decide entry. A limit answer also writes the credit record, with a
-  line that gives its end.
+  rules decide entry, with the model named in its line. A limit answer also
+  writes the credit record, with a line that gives its end. No answer keeps
+  the login out, as it does for that call. A failed exit or an empty answer
+  writes the model line above and does not decide entry: the cycle then
+  makes that section's call with no model named, and its answer decides, so
+  the login is checked by both calls.
 
 When the record cannot be written, the line says why, with the reasons a
 step's record gives; when the rotator's lock is busy or no ledger exists yet,
@@ -10872,7 +10889,19 @@ Each call is `claude -p` with a one-word prompt, one turn and no tools. It
 still loads the login's CLAUDE.md files, MCP servers and hooks, so it costs
 the input tokens of that start-up. Each move onto a login that shows no week
 for the host's model costs one call, and the first cycle after an
-organisation meets its spend limit may call each such login once.
+organisation meets its spend limit may call each such login once. A credit
+login whose call naming the model fails or gives an empty answer costs one
+more call, with no model named.
+
+A limit answer on a credit login costs more than its own call. The credit
+record it writes starts the [model check](#a-limit-on-one-model-on-a-credit-login):
+one call naming the model on that login in every cycle, including cycles
+that events start, until the record ends. With the default `--interval` of
+600 seconds that is about 144 calls a day, and a record that states the
+monthly spend reset can stand for weeks. A spend-limit answer also writes a
+spend block, and the [accepted-call check](#the-accepted-call-check) makes
+its own call on the login each cycle while the block stands, so such a
+login gets two calls a cycle. A record on a plan login starts no such call.
 
 Measured per-model weeks are read as before: a week a login's reading shows
 for a model the setting does not name still counts in every rule that reads
@@ -13010,7 +13039,7 @@ run and prints their `reread:` lines; see
 | `ALERT: overflow profile <name> hit its spend limit; not blocked (too many blocks\|no end time)` | A spend-limit reading that could not be stored as a block: the ledger already holds 256 active blocks, or the cycle's time is outside the range for which the next month can be computed. The profile is still not used in that cycle; the ledger is left as it was, so it still loads. |
 | `model entry: login <name> not entered this cycle; a call naming <model> met a limit; no room for <model> until <time>` | On a host whose `--models` setting names `<model>`, the [entry call](#a-model-this-host-uses) on target `<name>` met a limit. A record of a limit on that model was written, or handed on, until `<time>`; when none could be, the end reads `<model> limit not recorded (<reason>)`. The cycle decides again without `<name>`. |
 | `model entry: credit login <name>; a call naming <model> met a limit; no room for <model> until <time>` | The entry call on credit login `<name>` named `<model>` and met a limit. Written after the `overflow: credit login <name> not entered this cycle` line: the credit record of that limit, or `<model> limit not recorded (<reason>)`. |
-| `model entry: move onto login <name> goes ahead without a <model> check; <cause>` | The entry call naming `<model>` on target `<name>` failed or gave an empty answer, or got no answer, for the cause given. Nothing is recorded and the move goes ahead. |
+| `model entry: move onto login <name> goes ahead without a <model> check; <cause>` | The entry call naming `<model>` on target `<name>` failed or gave an empty answer, or got no answer, for the cause given. Nothing is recorded and the move goes ahead. On a credit login with no accepted call in the cycle, this line follows a failed exit or an empty answer only, and the move still waits on the [call on that login](#entering-a-credit-login) with no model named. |
 | `stay: live probe failed (<k>/3)` | The live probe failed for the `k`th cycle in a row; no swap yet. |
 | `reread: <name> reading stale s=<n>% w=<n>%; fresh s=<n>% w=<n>%` | The chosen swap target received its required confirmation by the [probe method](#probe-method), with passive readings off. The first figures are those the decision used, the second those of the new read, formatted as in the `swap` line (`w=?` when no weekly window was read). The decision was then made again on the new figures. |
 | `stale live reading; re-read` | The live login's reading was [frozen, old or lagging](#stale-live-reading) and was read again by the configured probe method, with passive readings off. A direct read uses the supplied home's live credentials and never refreshes them. Written at most once per cycle, before the decision. The line holds no name or figures. |
@@ -13033,7 +13062,7 @@ run and prints their `reread:` lines; see
 | `note: login <name> <kind> not blocked (credit login; its own probe decides)` | A step met a session, weekly or credits limit on a credit login that the rotate ledger does not record as live, or the rotator found a hand-off for one. No block is written. Also printed on the step's stderr. A spend limit on a credit login gets a block and its ALERT line instead. |
 | `unblock: block on credit login <name> ended; a call on it was accepted` | A block a step wrote on a credit login ended because the [accepted-call check](#the-accepted-call-check) found a call on that login accepted. Written once, by the cycle that removes the entry. |
 | `overflow: block on credit login <name> not lifted this cycle; no answer to a call on it: <cause>` | The [accepted-call check](#the-accepted-call-check) on a credit login with a standing block got no answer from the login, for a cause on this host, which the line names with the causes listed for the `not entered` line below. The block stands. Written each cycle in which that call gets no answer. |
-| `overflow: credit login <name> not entered this cycle; a call on it was declined` | A cycle decided to move to the credit login, and the call on it before the move was not accepted ([Entering a credit login](#entering-a-credit-login)). The cycle decides again without that login. With `answered with a spend limit` in place of `declined`, the cycle also wrote a spend block on the login. With `no answer to a call on it: <cause>`, the call got no answer for a cause on this host, which the line names: `no claude was found`, `its profile directory was refused`, `claude could not be started`, `claude's output could not be read`, `claude could not be waited for`, `the call did not end within the probe deadline` or `the call was cancelled`. A call that a `watch` stop request cut short writes no such line, whatever its answer: the cycle ends with the stop line (#3782). |
+| `overflow: credit login <name> not entered this cycle; a call on it was declined` | A cycle decided to move to the credit login, and the call on it before the move was not accepted ([Entering a credit login](#entering-a-credit-login)). The cycle decides again without that login. With `answered with a spend limit` in place of `declined`, the cycle also wrote a spend block on the login. With `no answer to a call on it: <cause>`, the call got no answer for a cause on this host, which the line names: `no claude was found`, `its profile directory was refused`, `claude could not be started`, `claude's output could not be read`, `claude could not be waited for`, `the call did not end within the probe deadline` or `the call was cancelled`. When the call named the host's model ([A model this host uses](#a-model-this-host-uses)), `a call on it` reads `a call on it naming <model>`. A call that a `watch` stop request cut short writes no such line, whatever its answer: the cycle ends with the stop line (#3782). |
 | `probe: credit login <name> failed: <reason>` | The usage probe of a marked credit login read nothing, for the reason given: the reason its `warning: rotate: probe of <name> failed` or `timed out` line on stderr gives ([Exhausted figures](#exhausted-figures)). Written when the login first reads failed and when the reason changes; a reading that succeeds ends the run. The login stays an overflow target, and its [entry call](#entering-a-credit-login) decides (issue #3778). |
 | `note: login <name> hit its <model> limit; no room for <model> until <time> (not blocked)` | A step met a limit on one model (`Fable`, `Opus` or `Sonnet`) and [recorded it](#a-limit-on-one-model): the login has no room for that model until `<time>`, and no block is written. Also printed on the step's stderr. With `(handed on by a step)` in place of `(not blocked)`, the rotator applied a record a step handed on. |
 | `note: login <name> <model> limit not recorded (<reason>)` | A step met a limit on one model and recorded nothing, for one of the reasons in [A limit on one model](#a-limit-on-one-model). Also printed on the step's stderr. |
