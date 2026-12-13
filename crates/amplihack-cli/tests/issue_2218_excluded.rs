@@ -15,12 +15,12 @@
 //!
 //! Contract (see "Excluded profiles" and "Rotate excluded live profile" in
 //! docs/reference/profile-command.md):
-//! - `profile usage` with no names lists C as `excluded (not probed)`, makes no
-//!   request for C, writes no history or `usage.json` entry for C, leaves C out
-//!   of the summary and exits 0. With names, C is refused and the others are
-//!   reported once all of them are done; the refusal ends with
-//!   ` (amplihack profile auto-switch exclude)` and the exit is non-zero. An
-//!   unknown name still wins.
+//! - `profile usage`, with or without names, reads C with its stored access
+//!   token only (issue #3813): at most one usage request, and no token or
+//!   identity request. C's row stays `excluded`. It writes no history or
+//!   `usage.json` entry for C, leaves C out of the summary and exits 0. An
+//!   unknown name still wins. With an unreadable `.auto-switch`, nothing is
+//!   read at all.
 //! - `profile verify` prints `C: excluded (not probed)`, and for an excluded
 //!   live profile `~/.claude: excluded (not probed), live profile C`.
 //! - The rotator never sends any request with C's token (usage, token or
@@ -341,6 +341,21 @@ fn assert_no_request_for(ep: &Endpoint, p: &str) {
     assert!(reqs.is_empty(), "requests made for excluded {p}: {reqs:?}");
 }
 
+/// Issue #3813: `profile usage` read excluded `p` with its stored access
+/// token only: one usage GET with that token, and no token or identity
+/// request for `p`.
+fn assert_stored_token_read(ep: &Endpoint, p: &str) {
+    let reqs = ep.for_profile(p);
+    assert!(
+        reqs.len() == 1
+            && reqs[0].method == "GET"
+            && reqs[0].is_usage()
+            && reqs[0].bearer.as_deref() == Some(p),
+        "one usage read with {p}'s stored token: {reqs:?}"
+    );
+    assert!(!reqs.iter().any(|r| r.is_token() || r.is_identity()));
+}
+
 fn history(f: &Fixture) -> PathBuf {
     f.root.join(".auto-switch.d/usage-history.jsonl")
 }
@@ -362,7 +377,7 @@ fn json_row(rows: &serde_json::Value, p: &str) -> serde_json::Value {
 // --- profile usage (R1, R2) ---------------------------------------------------
 
 #[test]
-fn usage_with_no_names_lists_the_excluded_profile_and_probes_nothing_for_it() {
+fn usage_with_no_names_reads_the_excluded_profile_with_its_stored_token_only() {
     let (f, ep) = fixture();
     exclude(&f, &["spare"]);
     let before = stamp(&f.slot("spare"));
@@ -373,8 +388,9 @@ fn usage_with_no_names_lists_the_excluded_profile_and_probes_nothing_for_it() {
         .lines()
         .find(|l| l.trim_start().starts_with("spare"))
         .unwrap_or_else(|| panic!("spare is still listed: {stdout}"));
-    assert!(row.contains("excluded (not probed)"), "{row}");
-    assert_no_request_for(&ep, "spare");
+    assert!(row.contains("excluded"), "{row}");
+    assert!(row.contains("10%") && row.contains("20%"), "{row}");
+    assert_stored_token_read(&ep, "spare");
     assert_eq!(f.usage_probes("spare"), 0, "no `claude /usage` for spare");
     assert_eq!(stamp(&f.slot("spare")), before, "spare's login untouched");
     // The others are still probed.
@@ -398,14 +414,14 @@ fn usage_table_view_shows_the_excluded_state() {
         .lines()
         .find(|l| l.trim_start().starts_with("spare"))
         .unwrap_or_else(|| panic!("{stdout}"));
-    assert!(row.contains("excluded (not probed)"), "{row}");
     assert!(row.contains("excluded"), "STATE column: {row}");
+    assert!(row.contains("10%") && row.contains("20%"), "{row}");
     assert!(row.contains("n/a"), "SPEND column: {row}");
-    assert_no_request_for(&ep, "spare");
+    assert_stored_token_read(&ep, "spare");
 }
 
 #[test]
-fn usage_json_gives_the_excluded_row_null_fields_and_no_cached_figures() {
+fn usage_json_gives_the_excluded_row_its_read_figures_and_no_account_or_cached_figures() {
     let (f, ep) = fixture();
     // A reading recorded before the exclusion must not reappear.
     let first = usage(&f, &ep, &["--json"]);
@@ -418,45 +434,39 @@ fn usage_json_gives_the_excluded_row_null_fields_and_no_cached_figures() {
         serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", describe(&out)));
     let row = json_row(&rows, "spare");
     assert_eq!(row["state"], "excluded", "{row}");
-    for key in ["source", "account", "session", "week_all", "error"] {
+    for key in ["account", "error"] {
         assert!(
             row.get(key).is_some_and(serde_json::Value::is_null),
             "{key} present and null: {row}"
         );
     }
-    assert_eq!(row["week_models"], serde_json::json!([]), "{row}");
+    assert_eq!(row["source"], "direct", "{row}");
+    assert_eq!(row["session"]["used_percentage"], 10.0, "{row}");
+    assert_eq!(row["week_all"]["used_percentage"], 20.0, "{row}");
     assert_eq!(row["spend"], "n/a", "{row}");
+    assert!(row.get("cached").is_none(), "no cached figures: {row}");
     let shown = row.to_string();
     assert!(!shown.contains("@example.com"), "no e-mail: {shown}");
     assert!(!shown.contains("uuid-"), "no account: {shown}");
     // Excluded rows sort last.
     let last = rows.as_array().unwrap().last().unwrap();
     assert_eq!(last["profile"], "spare", "excluded row last: {rows}");
-    assert_no_request_for(&ep, "spare");
+    assert_stored_token_read(&ep, "spare");
 }
 
 #[test]
-fn usage_naming_an_excluded_profile_refuses_it_and_reports_the_others() {
+fn usage_naming_an_excluded_profile_reads_it_with_its_stored_token_and_reports_the_others() {
     let (f, ep) = fixture();
     exclude(&f, &["spare"]);
     let before = stamp(&f.slot("spare"));
     let out = usage(&f, &ep, &["spare", "extra"]);
-    // D5: extra is read and printed, spare is refused, and the run exits
-    // non-zero once every other name is done.
-    assert_ne!(out.status.code(), Some(0), "{}", describe(&out));
-    let stderr = text(&out.stderr);
-    assert!(
-        stderr.lines().any(|l| l
-            == "spare: excluded (in auto-switch exclude list); not probed \
-                (amplihack profile auto-switch exclude)"),
-        "{}",
-        describe(&out)
-    );
+    // Issue #3813: a named excluded profile is no longer refused.
+    assert!(out.status.success(), "{}", describe(&out));
     assert!(
         ep.requests()
             .iter()
             .any(|r| r.is_usage() && r.for_profile("extra")),
-        "extra was probed before the refusal exit: {:?}",
+        "extra was probed: {:?}",
         ep.requests()
     );
     let stdout = text(&out.stdout);
@@ -465,34 +475,25 @@ fn usage_naming_an_excluded_profile_refuses_it_and_reports_the_others() {
         "extra still reported: {}",
         describe(&out)
     );
-    // The refused name is still listed, as not probed.
     assert!(
         stdout
             .lines()
-            .any(|l| l.starts_with("spare") && l.contains("excluded (not probed)")),
-        "spare listed as not probed: {}",
+            .any(|l| l.starts_with("spare") && l.contains("excluded") && l.contains("20%")),
+        "spare listed as excluded, with its figures: {}",
         describe(&out)
     );
-    assert_no_request_for(&ep, "spare");
+    assert_stored_token_read(&ep, "spare");
     assert_eq!(f.usage_probes("spare"), 0);
     assert_eq!(stamp(&f.slot("spare")), before);
 }
 
 #[test]
-fn usage_naming_only_an_excluded_profile_exits_non_zero_and_probes_nothing() {
+fn usage_naming_only_an_excluded_profile_exits_zero_and_reads_it_with_its_stored_token() {
     let (f, ep) = fixture();
     exclude(&f, &["spare"]);
     let out = usage(&f, &ep, &["spare"]);
-    assert_ne!(out.status.code(), Some(0), "{}", describe(&out));
-    assert!(
-        text(&out.stderr).contains(
-            "spare: excluded (in auto-switch exclude list); not probed \
-             (amplihack profile auto-switch exclude)"
-        ),
-        "{}",
-        describe(&out)
-    );
-    assert_no_request_for(&ep, "spare");
+    assert!(out.status.success(), "{}", describe(&out));
+    assert_stored_token_read(&ep, "spare");
 }
 
 #[test]
@@ -535,7 +536,7 @@ fn usage_writes_no_history_and_leaves_an_old_usage_json_entry_alone() {
     ep.clear();
     let out = usage(&f, &ep, &[]);
     assert!(out.status.success(), "{}", describe(&out));
-    assert_no_request_for(&ep, "spare");
+    assert_stored_token_read(&ep, "spare");
 
     // The history line of this run names no spare, not even as unknown.
     let hist = fs::read_to_string(history(&f)).unwrap();
@@ -651,7 +652,7 @@ fn usage_does_not_count_an_excluded_profile_from_history_written_before_the_fix(
         stdout.contains("\nunknown              0 profiles"),
         "an excluded profile in an old line is not unknown: {stdout}"
     );
-    assert_no_request_for(&ep, "spare");
+    assert_stored_token_read(&ep, "spare");
 }
 
 #[test]
@@ -678,7 +679,8 @@ fn an_invalid_private_config_still_applies_its_exclude_list() {
         "spare is shown excluded: {}",
         describe(&out)
     );
-    assert_no_request_for(&ep, "spare");
+    // Its list applies, so spare is read with its stored token only.
+    assert_stored_token_read(&ep, "spare");
     assert_eq!(stamp(&f.slot("spare")), before, "same bytes and mtime");
 }
 
@@ -854,7 +856,8 @@ fn auto_switch_on_or_off_over_a_config_others_can_write_is_refused_without_exclu
         0o600,
         "rewritten private"
     );
-    // The rewritten file is trusted again, and `spare` is still excluded.
+    // The rewritten file is trusted again, and `spare` is still excluded:
+    // read with its stored token only.
     let out = usage(&f, &ep, &[]);
     assert!(!text(&out.stderr).contains(UNTRUSTED), "{}", describe(&out));
     assert!(
@@ -862,7 +865,7 @@ fn auto_switch_on_or_off_over_a_config_others_can_write_is_refused_without_exclu
         "{}",
         describe(&out)
     );
-    assert_no_request_for(&ep, "spare");
+    assert_stored_token_read(&ep, "spare");
 }
 
 #[test]
@@ -1061,22 +1064,25 @@ fn verify_skips_the_home_row_when_only_claude_json_names_the_excluded_profile() 
 }
 
 #[test]
-fn usage_home_row_is_not_read_when_only_claude_json_names_the_excluded_profile() {
+fn usage_reads_an_excluded_login_named_only_by_claude_json_with_its_stored_token_only() {
     let (f, ep) = fixture();
     exclude(&f, &["work"]);
     drop_ledger_live(&f);
     let before = stamp(&f.home_login());
     let out = usage(&f, &ep, &[]);
     assert!(out.status.success(), "{}", describe(&out));
-    assert_no_request_for(&ep, "work");
+    // Issue #3813: work's own row reads the token stored in `~/.claude`
+    // once; no other profile is read against `~/.claude`.
+    assert_stored_token_read(&ep, "work");
     assert_eq!(stamp(&f.home_login()), before);
 }
 
 #[test]
-fn usage_marks_an_excluded_live_login_live_without_reading_it() {
+fn usage_marks_an_excluded_live_login_live_and_reads_it_with_its_stored_token_only() {
     // Rule 3 only: no ledger `live`, no ~/.claude.json, and ~/.claude holds
     // a byte-for-byte copy of extra's login. The excluded row is the one
-    // marked live, and nothing is read for it.
+    // marked live, and (issue #3813) it is read once with the token stored
+    // in its own folder.
     let (f, ep) = fixture();
     exclude(&f, &["extra"]);
     drop_ledger_live(&f);
@@ -1099,15 +1105,17 @@ fn usage_marks_an_excluded_live_login_live_without_reading_it() {
         .filter(|r| r["profile"] != "extra" && !r["live_in"].is_null())
         .count();
     assert_eq!(others_live, 0, "only extra is live: {rows}");
+    assert_stored_token_read(&ep, "extra");
+    ep.clear();
     let bar = usage(&f, &ep, &[]);
     assert!(
         text(&bar.stdout)
             .lines()
-            .any(|l| l.starts_with("extra (live)") && l.contains("excluded (not probed)")),
+            .any(|l| l.starts_with("extra (live)") && l.contains("excluded")),
         "{}",
         describe(&bar)
     );
-    assert_no_request_for(&ep, "extra");
+    assert_stored_token_read(&ep, "extra");
     assert_eq!(stamp(&f.home_login()), before);
 }
 

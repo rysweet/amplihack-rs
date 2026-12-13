@@ -99,6 +99,10 @@ pub(super) enum ErrorReason {
     /// is never read: no credential read, no request and no refresh. Not an
     /// error: [`error_warnings`] and `--json`'s `error` leave it out.
     Excluded,
+    /// Issue #3813: an excluded login whose stored token is expired or
+    /// absent, so nothing was requested. Holds the fixed cause. Not an
+    /// error either; `--json` gives the cause in `not_refreshed`.
+    NotRefreshed(&'static str),
 }
 
 impl ErrorReason {
@@ -112,6 +116,7 @@ impl ErrorReason {
             Self::Direct(why) => format!("direct read: {why}").into(),
             Self::NotSignedIn(why) => format!("not signed in ({why})").into(),
             Self::Excluded => EXCLUDED_CELL.into(),
+            Self::NotRefreshed(why) => format!("{why}; not refreshed").into(),
         }
     }
 
@@ -119,10 +124,11 @@ impl ErrorReason {
     /// (D6): a not-signed-in row is not an error row, so its `error` is
     /// `null`, as it was when `claude` reported the same login; its state
     /// is `not_logged_in`. Issue #2218: an excluded row is not an error
-    /// either. Every other reason is [`Self::as_str`].
+    /// either, nor (issue #3813) a not-refreshed one. Every other reason is
+    /// [`Self::as_str`].
     pub(super) fn json_error(self) -> Option<std::borrow::Cow<'static, str>> {
         match self {
-            Self::NotSignedIn(_) | Self::Excluded => None,
+            Self::NotSignedIn(_) | Self::Excluded | Self::NotRefreshed(_) => None,
             other => Some(other.as_str()),
         }
     }
@@ -287,6 +293,9 @@ pub(super) struct Row {
     /// Display evidence from an elapsed end or the affected login file.
     /// This never authorizes recovery or changes the recorded usage report.
     pub(super) sign_in_ended: bool,
+    /// Issue #3813: the profile is in the auto-switch `exclude` list. Its
+    /// usage may have been read with its stored token; see [`Self::is_excluded`].
+    pub(super) excluded: bool,
 }
 
 impl Row {
@@ -316,10 +325,11 @@ impl Row {
         }
     }
 
-    /// Issue #2218: the profile is in the auto-switch `exclude` list and was
-    /// not read.
+    /// Issue #2218: the profile is in the auto-switch `exclude` list. Issue
+    /// #3813: whether or not its stored token was read, it is never recorded,
+    /// counted or floored, and its `STATE` is `excluded`.
     pub(super) fn is_excluded(&self) -> bool {
-        self.error == Some(ErrorReason::Excluded)
+        self.excluded || self.error == Some(ErrorReason::Excluded)
     }
 
     /// A subscription login that was (or could have been) read: neither an
@@ -385,23 +395,11 @@ pub(super) fn run(store: &ProfileStore, names: &[String], opts: UsageOpts) -> Re
         eprintln!("{}", env_credential_warning(var));
     }
     let profiles = selected_profiles(store, names)?;
-    // Issue #2218: an excluded profile is never read. Named, it is refused
-    // on stderr, still listed as not probed, and the others are reported;
-    // with no names it is listed as not probed. An unknown name has already
-    // failed above.
-    let excluded = exclude_list(store.root(), |w| eprintln!("{w}"))?;
-    let refused: Vec<ProfileName> = if names.is_empty() {
-        Vec::new()
-    } else {
-        profiles
-            .iter()
-            .filter(|p| excluded.contains(p))
-            .cloned()
-            .collect()
-    };
-    for p in &refused {
-        eprintln!("{}", excluded_refusal(p));
-    }
+    // Issue #3813: an excluded profile, named or not, is read with its
+    // stored token only (`usage_excluded`), and only when `.auto-switch`
+    // could be read: otherwise which logins are excluded is unknown and none
+    // is read (#2218). An unknown name has already failed above.
+    let (excluded, readable) = exclude_list_read(store.root(), |w| eprintln!("{w}"))?;
     // Issue #2001: names select Claude profiles only; with none, every
     // Codex account is read alongside the Claude probes. `--json` keeps its
     // array of Claude rows, so it has no place for Codex rows and skips the
@@ -409,7 +407,7 @@ pub(super) fn run(store: &ProfileStore, names: &[String], opts: UsageOpts) -> Re
     let mut codex = (names.is_empty() && output != Output::Json).then(CodexRead::start);
     if profiles.is_empty() {
         print_empty(output, &time, codex);
-        return refusal_result(&refused);
+        return Ok(());
     }
     let home = home_dir();
     let live = detect_live(store, home.as_deref(), &profiles);
@@ -464,7 +462,12 @@ pub(super) fn run(store: &ProfileStore, names: &[String], opts: UsageOpts) -> Re
     };
     let mut probes = pooled(profiles.len(), pool, |i| {
         let name = &profiles[i];
-        reader.profile(name, live_name.as_ref() == Some(name))
+        let live = live_name.as_ref() == Some(name);
+        if readable && reader.is_excluded(name) {
+            reader.stored_only(name, live)
+        } else {
+            reader.profile(name, live)
+        }
     });
     // The login in `~/.claude` may have been swapped during the probe; its
     // numbers are shown but not recorded against the profile. Checked
@@ -501,9 +504,12 @@ pub(super) fn run(store: &ProfileStore, names: &[String], opts: UsageOpts) -> Re
         );
     }
     // Issue #2218: an excluded live login proven from local files only is
-    // marked live, though nothing was read from it.
+    // marked live, though nothing was read from `~/.claude` for it (issue
+    // #3813: its stored-token read used its own directory).
     let live_mark = live_name.as_ref().or(excluded_live.as_ref());
-    let mut rows = build_rows(&marks, &profiles, probes, live_mark);
+    let mut rows = build_rows(&marks, &profiles, probes, live_mark, &|n| {
+        reader.is_excluded(n)
+    });
     rows.extend(keys.rows(&marks, &keyed));
     // Issue #3750: the sign-in end times in the cache. Without
     // `--sign-in-ends` no `claude` starts for them, so a run with every row
@@ -580,10 +586,7 @@ pub(super) fn run(store: &ProfileStore, names: &[String], opts: UsageOpts) -> Re
     }
     // Issue #2271: the Claude output is complete; only now wait for Codex.
     print_codex_last(output, codex, &time);
-    // Issue #2218: once every other row is reported and recorded, a named
-    // excluded profile makes the run exit non-zero (the refusals are
-    // already on stderr).
-    refusal_result(&refused)
+    Ok(())
 }
 
 /// Issue #3181: the rows as shown. Each login's session and week figures are
@@ -692,25 +695,37 @@ fn shared_warned(
 /// that cannot be listed is an error, never an empty list. Issue #3695: the
 /// names in the shared exclude file are added through the same reader, and
 /// an unreadable shared file leaves the local list in force.
-#[cfg(unix)]
 pub(super) fn exclude_list(
     root: &std::path::Path,
-    mut warn: impl FnMut(&str),
+    warn: impl FnMut(&str),
 ) -> Result<Vec<ProfileName>, ProfileError> {
-    use super::auto_switch::config::{excluded_with, read_exclude, shared_for};
+    exclude_list_read(root, warn).map(|(list, _)| list)
+}
+
+/// Issue #3813: [`exclude_list`], and whether `.auto-switch` could be read
+/// for its list. When it could not, every profile is excluded and none may
+/// be read, not even with its stored token. An invalid private file whose
+/// list applies ([`EXCLUDE_UNTRUSTED`]) counts as read.
+#[cfg(unix)]
+pub(super) fn exclude_list_read(
+    root: &std::path::Path,
+    mut warn: impl FnMut(&str),
+) -> Result<(Vec<ProfileName>, bool), ProfileError> {
+    use super::auto_switch::config::{ExcludeFile, excluded_with, read_exclude, shared_for};
     // One read of each file: warn about it, then apply the shared rule to it.
     let file = warned(read_exclude(root), &mut warn);
+    let readable = !matches!(file, ExcludeFile::Unreadable);
     let shared = shared_warned(shared_for(&file, root), &mut warn);
-    excluded_with(file, shared, root)
+    excluded_with(file, shared, root).map(|list| (list, readable))
 }
 
 /// Auto-switch has no config on this platform, so nothing is excluded.
 #[cfg(not(unix))]
-pub(super) fn exclude_list(
+pub(super) fn exclude_list_read(
     _: &std::path::Path,
     _: impl FnMut(&str),
-) -> Result<Vec<ProfileName>, ProfileError> {
-    Ok(Vec::new())
+) -> Result<(Vec<ProfileName>, bool), ProfileError> {
+    Ok((Vec::new(), true))
 }
 
 /// Issue #2218: the excluded profile a rule of the local proof names as
@@ -731,25 +746,6 @@ fn excluded_live(
     _: Option<&std::path::Path>,
 ) -> Result<Option<ProfileName>, ProfileError> {
     Ok(None)
-}
-
-/// The stderr line for a named profile that is excluded (issue #2218).
-pub(super) fn excluded_refusal(name: &ProfileName) -> String {
-    format!(
-        "{}: excluded (in auto-switch exclude list); not probed \
-         (amplihack profile auto-switch exclude)",
-        sanitize_display(name.as_str(), false)
-    )
-}
-
-/// The exit of a run that named an excluded profile: status 1 with no
-/// further message, since [`excluded_refusal`] already printed a line for
-/// each refused name.
-fn refusal_result(refused: &[ProfileName]) -> Result<()> {
-    if refused.is_empty() {
-        return Ok(());
-    }
-    Err(crate::command_error::exit_error(1))
 }
 
 /// Which login a spend probe reads: a profile, against `~/.claude` when
@@ -776,7 +772,11 @@ fn spend_pass(
     bound: usize,
 ) {
     let needs = |p: &Probe| p.source == Some(Source::Direct) && p.extra_shape.is_some();
-    let slots: Vec<usize> = (0..probes.len()).filter(|&i| needs(&probes[i])).collect();
+    // Issue #3813: an excluded row read with its stored token keeps its
+    // `not_probed`: no spend probe runs for it.
+    let slots: Vec<usize> = (0..probes.len())
+        .filter(|&i| needs(&probes[i]) && !reader.is_excluded(&profiles[i]))
+        .collect();
     if slots.is_empty() {
         return;
     }
@@ -1175,18 +1175,21 @@ impl ApiKeys {
                     sign_in_ends: None,
                     sign_in_end_cause: None,
                     sign_in_ended: false,
+                    excluded: false,
                 }
             })
             .collect()
     }
 }
 
-/// One row per probe, with the default, lease and `~/.claude` marks.
+/// One row per probe, with the default, lease and `~/.claude` marks, and
+/// (issue #3813) whether `excluded` names the profile.
 fn build_rows(
     marks: &Marks,
     profiles: &[ProfileName],
     probes: Vec<Probe>,
     live: Option<&ProfileName>,
+    excluded: &dyn Fn(&ProfileName) -> bool,
 ) -> Vec<Row> {
     let Marks {
         default,
@@ -1228,6 +1231,7 @@ fn build_rows(
                 sign_in_ends: None,
                 sign_in_end_cause: None,
                 sign_in_ended: false,
+                excluded: excluded(name),
             }
         })
         .collect()
@@ -1478,6 +1482,8 @@ pub(super) struct RowReader {
     /// Issue #2218: the auto-switch `exclude` list. These profiles are never
     /// read: no credential read, no request and no refresh. `None` when the
     /// list cannot be worked out, which counts every profile as excluded.
+    /// Issue #3813: `profile usage` alone reads them, with the stored token
+    /// only, through [`RowReader::stored_only`].
     pub(super) excluded: Option<Vec<ProfileName>>,
     pub(super) now: i64,
     pub(super) keep_raw: bool,
@@ -1735,7 +1741,7 @@ impl RowReader {
 
     /// With `--raw`, a row read without `claude` gets an empty `raw`, which
     /// the table shows as one fixed line.
-    fn finish(&self, mut p: Probe) -> Probe {
+    pub(super) fn finish(&self, mut p: Probe) -> Probe {
         if self.keep_raw
             && p.raw.is_none()
             && matches!(p.source, Some(Source::Passive | Source::Direct))
@@ -2701,8 +2707,8 @@ pub(super) fn render_table(rows: &[Row]) -> String {
                 sanitize_display(&r.profile, false),
                 sanitize_display(&marks(r), false),
                 state_label(r).to_string(),
-                if r.is_excluded() {
-                    EXCLUDED_CELL.to_string()
+                if let Some(cell) = super::usage_excluded::cell(r) {
+                    cell
                 } else if r.api_key {
                     API_KEY_CELL.to_string()
                 } else if no_session_limit(displayed) {
@@ -2876,6 +2882,11 @@ struct JsonRow<'a> {
     week_models: &'a [UsageWindow],
     stale: bool,
     error: Option<String>,
+    /// Issue #3813: why an excluded row's stored token was not used
+    /// (`token expired`, `no oauth token`, `no credentials file`). Only on
+    /// such a row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    not_refreshed: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     retry_until_ms: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2976,6 +2987,7 @@ fn json_rows(rows: &[Row]) -> Vec<JsonRow<'_>> {
                 .error
                 .and_then(ErrorReason::json_error)
                 .map(|e| e.into_owned()),
+            not_refreshed: super::usage_excluded::not_refreshed(r),
             retry_until_ms: r.retry_until_ms,
             failure_label: r.displayed_failure_label(),
             cached: r.cached.as_ref().map(|(report, age)| JsonCachedUsage {

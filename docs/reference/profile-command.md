@@ -146,7 +146,7 @@ Every row records which step gave it as its [source](#reading-source):
 
 | Profile | Steps |
 |---------|-------|
-| In the auto-switch `exclude` list | None. It is not probed, read or refreshed. See [Excluded profiles](#excluded-profiles). This wins over every row below. |
+| In the auto-switch `exclude` list | Direct only, with the access token stored for the login: at most one usage request, no refresh, no identity request, no passive reading and no fallback, in every probe mode. An expired or missing token sends nothing. Only `profile usage` reads it; the rotator and every other reader do not. See [Excluded profiles](#excluded-profiles). This wins over every row below. |
 | [API-key profile](#api-key-usage) | None. It is not probed, as before. |
 | Marked as [overflow](#rotate-overflow) | Fallback only, as `/usage` text. The spend limit is visible only in `/usage`, so the [spend-limit block](#overflow-spend-limit-block) keeps working. Source `fallback`. Under `AMPLIHACK_PROFILE_USAGE_PROBE=direct` the row is not probed and reads `error`; see [Probe method](#probe-method). |
 | A direct answer shows usage credits turned on (`extra_usage` is not absent, `null` or `{"is_enabled": false}`) | The windows and state come from the direct answer. Source `direct`. Spend `not_probed`, unless `--spend` asks for one `/usage` text probe, under the normal per-probe timeout (`--timeout-secs`, 120 s by default), that reads only the spend status; see [Usage credits on](#usage-credits-on). If neither window in the answer is usable, the direct read fails with `usage credits on` and the profile goes to the fallback. |
@@ -663,8 +663,8 @@ for:
 - `~/.claude`, for the live profile;
 - a profile whose login is [lent](#leases) to another directory, or whose
   directory [hosts](#leases) another profile's login;
-- a profile in the auto-switch `exclude` list. Such a profile is never
-  probed, so it never reaches this step; see
+- a profile in the auto-switch `exclude` list. `profile usage` reads such
+  a profile with its stored token only, so it never reaches this step; see
   [Excluded profiles](#excluded-profiles). The same holds for the login in
   `~/.claude` when local files show that it belongs to an excluded profile;
   see [Local proof of an excluded live login](#local-proof-of-an-excluded-live-login).
@@ -744,7 +744,7 @@ waits on it. Remove it with `rmdir <dir>/.oauth_refresh.lock` when no
 | Source | Meaning |
 |--------|---------|
 | `passive` | A fresh stored reading. Nothing was asked. |
-| `direct` | The OAuth usage endpoint answered, or the direct read found [no login to use](#logins-with-no-token) and the row ended there. |
+| `direct` | The OAuth usage endpoint answered, or the direct read found [no login to use](#logins-with-no-token) and the row ended there. Also an [excluded](#excluded-profiles) row read with its stored token, or whose stored-token read failed. |
 | `fallback` | `claude` gave the row: the direct read failed (including `usage credits on` with no usable window), the profile is marked as overflow, or `AMPLIHACK_PROFILE_USAGE_PROBE` is `auto` or `text`. A [spend probe](#spend-probe) never makes a row `fallback`. |
 
 The table shows `(fallback)` among a fallback row's [marks](#marks). The
@@ -1850,11 +1850,11 @@ Known limitations:
 #### Excluded profiles
 
 A profile in the auto-switch [`exclude` list](#settings-file) is never
-probed or refreshed by `profile usage`. Such a login is often shared with
-another host. A token refresh from this host rotates the login's refresh
-token and signs the other host out, so the only safe action is none.
-Issue [#2218](https://github.com/rysweet/amplihack-rs/issues/2218) made
-this rule apply to every reader.
+refreshed by any command. Such a login is often shared with another host,
+or pinned to long-running sessions. A token refresh from this host rotates
+the login's refresh token and signs the other host out, so no command here
+refreshes it. Issue [#2218](https://github.com/rysweet/amplihack-rs/issues/2218)
+made this rule apply to every reader.
 
 The list is read once per command from `<root>/.auto-switch`, the file the
 rotator reads, whether auto-switch is on or off, together with the names in
@@ -1862,19 +1862,65 @@ the optional [shared exclude file](#shared-exclude-file) when one is named.
 A name in either list that is not a profile under the root is ignored, as
 before.
 
-For an excluded profile, `profile usage` makes no usage request, no token
-request and no identity request, does not open its `.credentials.json` or
-API-key file, starts no `claude`, and runs no [spend probe](#spend-probe),
-even under `--spend`.
+##### Reading an excluded login's usage
 
-`usage.json` is updated by loading it, changing the entries for the profiles
-read and saving it again, so an entry for the excluded profile written
-before it was excluded stays in the file. `profile usage` neither shows,
-updates nor deletes that entry. No reader counts it as room: the
+`profile usage` reads an excluded profile's usage with the access token
+stored for it, and nothing else
+([#3813](https://github.com/rysweet/amplihack-rs/issues/3813)). This holds
+with or without names, in every `AMPLIHACK_PROFILE_USAGE_PROBE` mode, and
+under `--spend` and `--sign-in-ends`:
+
+- one `GET /api/oauth/usage` with the stored access token, at most;
+- no token refresh: no request to the token URL, no write to
+  `.credentials.json` and no `.oauth_refresh.lock`;
+- no identity request;
+- no `claude`, and no [spend probe](#spend-probe);
+- no [passive reading](#passive-readings) and no cached figures.
+
+The token is the one in `~/.claude` when the profile is
+[live there](#logins-in-claude), and otherwise the one in the profile's own
+directory, which is checked as every profile directory is. A directory that
+fails the check gives `profile directory refused`, and nothing is sent.
+
+A server retry deadline saved for the login is honoured: nothing is sent
+until it has passed, and the row shows the HTTP 429 failure. A 429 answer
+saves its deadline as any other direct read does. The answer is never kept
+for the display cache.
+
+When the stored access token is at or past its `expiresAt`, with or without
+a refresh token, or there is none, nothing is requested. The row says why,
+as `token expired`, `no oauth token` or, on Linux in a directory that
+exists, `no credentials file`. It is not an error row: no warning is printed
+and the exit status does not change. On other systems, and where the
+directory does not exist, a missing credentials file leaves the row
+`excluded (not probed)`, since a Keychain may hold the login.
+
+When the request fails (HTTP 401, 403, 429, another status, a timeout, a
+transport error, an answer that does not parse, or usage credits on with no
+usable window), or the credentials file is refused or cannot be read, the
+row shows the [direct-read reason](#direct-read). There is no fallback, no
+refresh and no second request. No warning line is printed, because the
+reason is in the row, and the exit status does not change.
+
+The same rule applies to an excluded profile that is also an
+[API-key](#api-key-usage) or [overflow](#rotate-overflow) profile. An
+API-key profile has no OAuth token, so its row shows the not-refreshed
+state or an `unreadable credentials` failure, and nothing is sent. No
+Keychain lookup, `claude` or `/usage` runs for either kind.
+
+##### What exclusion still does
+
+`profile usage` records nothing for an excluded profile. `usage.json` is
+updated by loading it, changing the entries for the profiles read and saving
+it again, so an entry for the excluded profile written before it was
+excluded stays in the file. `profile usage` neither shows, updates nor
+deletes that entry. No reader counts it as room: the
 [capacity file](#capacity-writers) writers, auto-switch
 [candidate selection](#candidate-selection) and the rotator apply the same
 `exclude` list, and the [usage-limit wait](#usage-limit-wait) never counts an
-excluded profile as a login that could take over.
+excluded profile as a login that could take over. The rotator never reads an
+excluded profile, never swaps to it, and its cycles send no request with its
+token.
 
 The same holds for the [usage history](#usage-history). Lines written before
 the profile was excluded, or before
@@ -1882,64 +1928,59 @@ the profile was excluded, or before
 a reading for it. Those lines are neither removed nor filtered: the history
 is read as written. The figures leave the profile out instead. The
 [capacity summary](#capacity-summary) of `profile usage` is built from this
-run's rows, which never hold a reading for it, and the capacity line of
+run's rows and leaves excluded rows out, and the capacity line of
 [`rotate status`](#rotate-status) leaves the profiles in the current
 `exclude` list out of `usable now`, `login-weeks of N` and `unknown` when it
-builds its figures.
+builds its figures. An excluded row is not raised to the rotator's
+[highest reading in a window](#highest-reading-in-a-window), and its
+[sign-in end time](#sign-in-end-time) is not read.
 
-With no names, the excluded profile is still listed, so that the table
-shows every profile under the root:
+##### Excluded rows
 
-| Output | Excluded row |
-|--------|--------------|
-| Bar view | `excluded (not probed)` from `WEEK` to the end of `S-RESET`; `STATE` is `excluded`; no marks other than `(live)` after the name. |
-| `--table` | `STATE` is `excluded`, `SESSION` is `excluded (not probed)`, every other usage cell is `-`, `SPEND` is `n/a`. |
-| `--json` and `--summary-json` | `"state": "excluded"`. The keys `source`, `account`, `session`, `week_all` and `error` are present with the value `null`, `week_models` is `[]` and `spend` is `"n/a"`. No e-mail, account name or cached figure appears anywhere in the row. |
-| [Capacity summary](#capacity-summary) | Not counted at all: neither in `N` nor on the `unknown` line. |
-| [Usage history](#usage-history) and `usage.json` | No new reading is written for it. An older `usage.json` entry is left as it is, and is ignored as above. |
+Every excluded profile is listed, with `STATE` `excluded`:
 
-Excluded rows come after every other row; see [Ordering](#ordering). The
-command exits `0` when the only difference from a full run is the excluded
-rows.
+| Output | Read with the stored token | Not read |
+|--------|----------------------------|----------|
+| Bar view | The bars and resets, as for any other row; `STATE` is `excluded`. | One message from `WEEK` to the end of `S-RESET`: `excluded (<cause>; not refreshed)` for an expired or missing token, `excluded (direct read: <reason>)` for a failed read, `excluded (profile directory refused)`, or `excluded (not probed)`. |
+| `--table` | `STATE` is `excluded`; the usage cells as for any other row. | `STATE` is `excluded`; `SESSION` holds the same message, every other usage cell is `-`. |
+| `--json` and `--summary-json` | `"state": "excluded"`, `"source": "direct"`, `"account": null`, `"error": null`, and the figures in `session`, `week_all` and their resets. | `"state": "excluded"`, `"account": null`, `session` and `week_all` `null`, `week_models` `[]`. A not-refreshed row has `"not_refreshed": "<cause>"`, `"error": null` and `"source": null`. A failed read has `"error": "direct read: <reason>"`, `"source": "direct"`, and `retry_until_ms` and `failure_label` as for other direct rows. |
+| [Capacity summary](#capacity-summary) | Not counted at all: neither in `N` nor on the `unknown` line. | The same. |
+| [Usage history](#usage-history) and `usage.json` | No reading is written for it. An older `usage.json` entry is left as it is, and is ignored as above. | The same. |
 
-The login in `~/.claude` is not read either when local files show that it
-belongs to an excluded profile, by the rules under
-[Local proof of an excluded live login](#local-proof-of-an-excluded-live-login).
-That profile's row is the `excluded (not probed)` row, marked `(live)` in
-the bar view and `live in ~/.claude` in `--table`, and its `live_in` is
-`"~/.claude"`. No other row is marked live. A profile that is both live
-and excluded is always treated as excluded.
+`SPEND` is `n/a`, or `not_probed` when the answer shows usage credits on. No
+e-mail, account name or cached figure appears anywhere in the row.
 
-With names, each excluded name is refused on stderr, and the other names are
-probed, recorded and reported as usual:
+Excluded rows come after every other row, whatever their figures; see
+[Ordering](#ordering).
+
+When local files show that the login in `~/.claude` belongs to an excluded
+profile, by the rules under
+[Local proof of an excluded live login](#local-proof-of-an-excluded-live-login),
+no other profile is read against `~/.claude`. That profile's row is marked
+`(live)` in the bar view and `live in ~/.claude` in `--table`, and its
+`live_in` is `"~/.claude"`. No other row is marked live. A profile that is
+both live and excluded is always treated as excluded.
+
+Named excluded profiles are read in the same way:
 
 ```
 amplihack profile usage work shared
 ```
 
 ```
-shared: excluded (in auto-switch exclude list); not probed (amplihack profile auto-switch exclude)
 PROFILE  WEEK             W-RESET      SESSION           S-RESET     STATE
 work     ███░░░░░░░  30%  11-05 09:00  ██░░░░░░░░  20%   11-01 12:00 ok
-shared   excluded (not probed)                                       excluded
+shared   █████████░  92%  11-05 11:00  ██████░░░░  64%   11-01 14:00 excluded
 ...
 ```
 
-The refused name is also shown as an `excluded (not probed)` row, as with no
-names. The command exits `1` once every other name has been probed, recorded
-and printed, so `profile usage work shared` reads `work`, refuses `shared` and
-exits `1`. A script that wants only the readable profiles can name them, or
-run with no names. A name that is not a profile under the root is
-still refused as an unknown profile before anything is read, and that error
-takes precedence over the exclusion.
-
-A profile that is both excluded and an [API-key](#api-key-usage) or
-[overflow](#rotate-overflow) profile is shown as excluded. Neither kind is
-probed.
+A name that is not a profile under the root is still refused as an unknown
+profile before anything is read.
 
 When `<root>/.auto-switch` is a private file of yours that parses but is
 invalid for its other settings (an unknown kind, say), its exclude list
-still applies, and the command prints once on stderr:
+still applies, its excluded profiles are read with their stored tokens, and
+the command prints once on stderr:
 
 ```
 warning: auto-switch config invalid; exclude list applied, other settings ignored
@@ -1948,7 +1989,8 @@ warning: auto-switch config invalid; exclude list applied, other settings ignore
 When the file exists but cannot be read, does not parse, or is unsafe
 (owned by another user, or writable by group or others), the command
 cannot tell which profiles are excluded, so it treats every profile as
-excluded: none is probed or refreshed. It prints once on stderr:
+excluded: none is probed, read or refreshed, and every row is
+`excluded (not probed)`. It prints once on stderr:
 
 ```
 warning: auto-switch config unreadable or unsafe; every profile treated as excluded, none probed or refreshed
@@ -1964,7 +2006,7 @@ Every profile gets exactly one state:
 
 | State | Meaning |
 |-------|---------|
-| `excluded` | The profile is in the auto-switch `exclude` list and was not probed. See [Excluded profiles](#excluded-profiles). |
+| `excluded` | The profile is in the auto-switch `exclude` list. Its usage was read with its stored token only, or not at all. See [Excluded profiles](#excluded-profiles). |
 | `sign-in ended` | A known sign-in end has passed, a direct identity read conclusively reports an ended login, the login has no OAuth token, or the preserved login still matches its `needs_sign_in` marker. Human and JSON output use this same state even when usage still answers. Excluded and API-key rows retain their own states. This display state does not authorize recovery or prove ownership. |
 | `ok` | The session or the all-models week was read, from a passive reading, a direct read, an accepted usage request or a `/usage` line, and neither is at 100%. |
 | `session_exhausted` | The session is at 100% or more and a session limit applies. A reading with [no session limit](#no-session-limit) never has this state. |
@@ -2183,11 +2225,12 @@ end of `S-RESET` they show one message:
 | [API-key](#api-key-usage) (`api_key`) | `api-key (billed per token)` |
 | A direct read with [no login to use](#logins-with-no-token) | `not signed in (<reason>)`, for example `not signed in (no oauth token)` |
 | `not_logged_in`, `timeout`, `unparsed`, `error` | `no reading (<state>)`, for example `no reading (timeout)` |
-| [Excluded](#excluded-profiles) (`excluded`) | `excluded (not probed)` |
+| [Excluded](#excluded-profiles) (`excluded`) with no reading | `excluded (<cause>; not refreshed)`, `excluded (direct read: <reason>)`, `excluded (profile directory refused)` or `excluded (not probed)` |
 
 The `STATE` cell and the marks are still shown on these rows. Rows in state
 `ok`, `session_exhausted`, `weekly_exhausted` and `spend_limit` show their
-bars as read, so a window at its limit shows a full red bar.
+bars as read, so a window at its limit shows a full red bar. So does an
+excluded row read with its stored token.
 
 The `PROFILE` column is as wide as the longest label, up to 31 characters.
 A name longer than 24 characters is cut to its first 23 characters followed
@@ -2480,7 +2523,8 @@ overflow profile at 20% of its session and 30% of its week (headroom 70) is
 listed above a plan login at 50% of its week (headroom 50), although the
 rotator moves to the plan login first and uses the overflow profile only as
 described under [Overflow decision](#overflow-decision). An excluded
-profile is not probed, so it has no headroom and is listed last.
+profile is listed last whatever its figures, because the rotator never
+picks it.
 
 The headroom used for sorting also differs from the rotator's in one
 respect. A window whose reset time has already passed counts as 0% used
@@ -3245,7 +3289,7 @@ Each row has these keys:
 | `live_in` | string or `null` | `"~/.claude"` when this profile's login is [live in `~/.claude`](#logins-in-claude) and its numbers were read from there; otherwise `null`. The key is always present, and at most one row has a non-null value. The value is always the literal `~/.claude`, never the expanded home path. |
 | `overflow` | bool | Whether the profile is marked as [credit-backed overflow](#rotate-overflow). Always present. |
 | `overflow_blocked_until` | integer or `null` | Unix epoch seconds until which this profile is [blocked](#overflow-spend-limit-block) after a spend limit, whether by the rotator for an overflow profile or by a [step](#a-spend-limit-blocks-the-login-the-step-ran-under) for any login; `null` when it has no active block. Always present. |
-| `state` | string | One of the [states](#states). `"excluded"` for a profile in the auto-switch `exclude` list; such a row has `source`, `account`, `session`, `week_all` and `error` `null`. See [Excluded profiles](#excluded-profiles). |
+| `state` | string | One of the [states](#states). `"excluded"` for a profile in the auto-switch `exclude` list; such a row has `account` `null`, and its figures only when its stored token was read. See [Excluded profiles](#excluded-profiles). |
 | `source` | string or `null` | How the row was read: `"passive"`, `"direct"` or `"fallback"`; see [Reading source](#reading-source). A row that failed on every step has the source of its last attempt. `null` for a row that was never probed, such as an [API-key](#api-key-usage) row or a `profile directory refused` row. Always present, immediately after `state`. |
 | `spend` | string | The [spend status](#spend-status): `"n/a"`, `"ok"`, `"limit_reached"`, `"unknown"` or `"not_probed"`. Always present, immediately after `source`. `"unknown"` means a probe was asked for or needed and gave no reading; `"not_probed"` means usage credits are on and no spend probe was asked for (no `--spend`). Neither says anything about the spend limit. `"n/a"` does not mean that usage credits are off. Scripts should treat a value they do not know as `"unknown"`. |
 | `session` | window or `null` | The session: `five_hour` from a [passive reading](#passive-readings), the [direct read](#direct-read) or the [usage request](#probe-method), or the `Current session` line from `/usage`. Always `null` for `timeout` and `error`, and when `session_limit` is `false`. |
@@ -3253,7 +3297,8 @@ Each row has these keys:
 | `week_all` | window or `null` | The all-models week: `seven_day`, or the `Current week (all models)` line. Kept as reported when the session is exhausted. Always `null` for `timeout` and `error`. |
 | `week_models` | array of windows | Each usable `rate_limits.model_scoped` entry, or every other `Current week (<model>)` line, in the order given. Empty if none, and always empty for passive and direct rows. |
 | `stale` | bool | `true` only when a measured reading is below the rotator's [highest reading in a window](#highest-reading-in-a-window), judged before the displayed figures are raised. `false` for every other row, including exhausted, failed, `timeout`, `not_logged_in` and API-key rows, and for every row when the rotate ledger is missing or cannot be read. Always present, including in `--summary-json`'s `profiles` rows. |
-| `error` | string or `null` | The [reason](#states) for an `error` row; otherwise `null`, including a `not_logged_in` row whose direct read found [no login to use](#logins-with-no-token). |
+| `error` | string or `null` | The [reason](#states) for an `error` row, or for an [excluded](#excluded-profiles) row whose stored-token read failed; otherwise `null`, including a `not_logged_in` row whose direct read found [no login to use](#logins-with-no-token). |
+| `not_refreshed` | string | Present only on an [excluded](#excluded-profiles) row whose stored access token was expired or missing, so nothing was requested: `"token expired"`, `"no oauth token"` or `"no credentials file"`. Absent on every other row. |
 | `raw` | object | Only with `--raw`: `{"stdout": "...", "stderr": "..."}` from the attempt that gave the row, both empty for passive and direct rows; see [Raw output](#raw-output). The key is absent, not `null`, without `--raw`. |
 
 A window is `{label, used_percentage, resets_text, resets_at}`. `label` is
@@ -3478,7 +3523,7 @@ rows are not logins in
 the summary and are not listed as unknown. An overflow profile is a
 subscription profile and is counted. A profile in the auto-switch `exclude`
 list is left out entirely: it is not in `N`, not in any sum and not on the
-`unknown` line, because it was [not probed](#excluded-profiles).
+`unknown` line, even when its [stored token was read](#excluded-profiles).
 
 A row's reading is valid only when its weekly figure is known:
 
@@ -4131,8 +4176,8 @@ recorded or noted.
 
 | Status | When |
 |--------|------|
-| `0` | The probes ran, whatever states they produced, or there are no profiles. Rows in state `excluded`, listed when no names are given, do not change it. Codex rows never change the status, whatever their states. Recording failures, [usage history](#usage-history) failures and [weight](#capacity-weights) warnings do not change it. |
-| `1` | Setup failed: Docker is active, the profile root is invalid, or a name is invalid or does not exist. Printed as `error:`/`hint:` like other [errors](#errors). Nothing is probed. A `claude` that cannot be found is not a setup failure: only rows that need a fallback read `error` with `claude not found`. Also `1` when any name given on the command line is in the auto-switch `exclude` list: each is refused with `<name>: excluded (in auto-switch exclude list); not probed (amplihack profile auto-switch exclude)`, the other names are probed, recorded and printed first, and the status is then `1`. See [Excluded profiles](#excluded-profiles). |
+| `0` | The probes ran, whatever states they produced, or there are no profiles. Rows in state `excluded`, named or not, do not change it. Codex rows never change the status, whatever their states. Recording failures, [usage history](#usage-history) failures and [weight](#capacity-weights) warnings do not change it. |
+| `1` | Setup failed: Docker is active, the profile root is invalid, or a name is invalid or does not exist. Printed as `error:`/`hint:` like other [errors](#errors). Nothing is probed. A `claude` that cannot be found is not a setup failure: only rows that need a fallback read `error` with `claude not found`. A name in the auto-switch `exclude` list is not refused; see [Excluded profiles](#excluded-profiles). |
 | `2` | Command-line usage error, such as `--timeout-secs 0`, `--usable-session-pct 101`, `--summary-json` with `--json`, `--raw`, `--table` or `--utc`, or `--table` with `--json`. |
 
 With no profiles, the bar view and `--table` print
@@ -4149,9 +4194,12 @@ environment (`AMPLIHACK_USE_DOCKER`), before anything is read or spawned.
 
 #### Privacy
 
-- No request is ever made with an [excluded](#excluded-profiles) profile's
-  token. `profile usage` and [`profile verify`](#profile-verify) never open
-  its `.credentials.json`. The rotator reads that file locally, in memory,
+- No refresh or identity request is ever made with an
+  [excluded](#excluded-profiles) profile's token. The one request made with
+  it is `profile usage`'s usage request with the stored access token, which
+  reads `.credentials.json` in memory and never writes it.
+  [`profile verify`](#profile-verify) never opens that file. The rotator
+  makes no request with the token, and reads the file locally, in memory,
   only for the byte comparison of
   [rule 3](#local-proof-of-an-excluded-live-login), and writes it only for
   the [write-back](#write-back-into-an-excluded-folder) of a move off an
@@ -6437,9 +6485,10 @@ of them makes an extra network call or probe for it.
 All three use the auto-switch threshold and exclusion list, not the
 rotator's `--session-at` and `--week-at`, so they agree on the state. None of
 them probes or refreshes an excluded profile to write the file: the
-`statusline` writer reads only files, the `usage` writer gets no reading for
-one (see [Excluded profiles](#excluded-profiles)), and the `rotate` writer
-never counts an excluded live login as room (see
+`statusline` writer reads only files, the `usage` writer records no reading
+for one, even one read with its stored token (see
+[Excluded profiles](#excluded-profiles)), and the `rotate` writer never
+counts an excluded live login as room (see
 [Rotate excluded live profile](#rotate-excluded-live-profile)). None
 of them counts an [overflow](#rotate-overflow) profile as eligible: its
 capacity is credit capacity, used only by the rotator's overflow rule. While

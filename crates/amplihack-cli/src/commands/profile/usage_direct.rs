@@ -3,7 +3,9 @@
 //! `.oauth_refresh.lock`. Beside it, the server identity read (issue #1886,
 //! [`account`]): one `GET /api/oauth/profile` with the same token handling
 //! and no refresh of its own; the rotator renews an expired login first
-//! through [`refresh_expired_noted`] (issue #2378).
+//! through [`refresh_expired_noted`] (issue #2378). Issue #3813: the
+//! stored-token read ([`read_stored`]) for an excluded login sends the one
+//! `GET` with the stored token and has no refresh at all.
 //!
 //! The token is held in memory only, in [`Token`], which has no `Display`
 //! and a redacting `Debug`. It is sent only in the `Authorization` header
@@ -1121,6 +1123,65 @@ pub(super) fn read_on(
     ctx: &Ctx<'_>,
     location: Option<usage_retry::Location<'_>>,
 ) -> Result<Direct, Failure> {
+    read_loaded(ep, req, ctx, location, load(req.creds_dir), true)
+}
+
+/// Issue #3813: why [`read_stored`] gave no reading.
+#[derive(Debug)]
+pub(super) enum Stored {
+    /// The stored access token cannot be used as it is, so nothing was
+    /// sent: `token expired`, `no oauth token` or `no credentials file`.
+    NotRefreshed(&'static str),
+    /// The credentials could not be used, or the one request failed.
+    Failed(Failure),
+}
+
+/// Never set: [`read_stored`] has no refresh for a stop request to forbid.
+static NO_CANCEL: AtomicBool = AtomicBool::new(false);
+
+/// Issue #3813: the usage of the login in `creds_dir`, read with the access
+/// token stored there and nothing else. It takes no refresh flag, so it
+/// never refreshes, never writes the credentials file and never takes
+/// `.oauth_refresh.lock`. A token at or past its `expiresAt`, or no token at
+/// all, is [`Stored::NotRefreshed`], decided before any retry state is
+/// touched, and nothing is sent. Otherwise one `GET` is sent, under the
+/// saved retry deadline as other direct reads are, and its answer is kept
+/// out of the display cache.
+pub(super) fn read_stored(
+    ep: &Endpoints,
+    creds_dir: &Path,
+    timeout: Duration,
+    now_ms: i64,
+    location: usage_retry::Location<'_>,
+) -> Result<Direct, Stored> {
+    let creds = load(creds_dir).map_err(|why| match why {
+        reason::NO_FILE | reason::NO_TOKEN => Stored::NotRefreshed(why),
+        other => Stored::Failed(other.into()),
+    })?;
+    if expired_at(creds.expires_at_ms, now_ms) {
+        return Err(Stored::NotRefreshed(reason::EXPIRED));
+    }
+    let req = Request {
+        creds_dir,
+        journals: &[],
+        allow_refresh: false,
+        cancel: &NO_CANCEL,
+        timeout,
+        now_ms,
+    };
+    read_loaded(ep, &req, &Ctx::system(), Some(location), Ok(creds), false).map_err(Stored::Failed)
+}
+
+/// The body of [`read_on`], with the credentials already loaded. `cache`
+/// keeps a successful answer for the display cache.
+fn read_loaded(
+    ep: &Endpoints,
+    req: &Request<'_>,
+    ctx: &Ctx<'_>,
+    location: Option<usage_retry::Location<'_>>,
+    creds: Result<Creds, &'static str>,
+    cache: bool,
+) -> Result<Direct, Failure> {
     let started = ctx.clock.now();
     let wall_now = || {
         let elapsed = ctx.clock.now().saturating_duration_since(started);
@@ -1128,7 +1189,6 @@ pub(super) fn read_on(
             .saturating_add(i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
     };
     let deadline = ctx.deadline(req.timeout);
-    let creds = load(req.creds_dir);
     if !ep.usable() {
         // Preserve the account verdict when no refresh or network is possible.
         require_refresh_token(&creds?, req.now_ms)?;
@@ -1170,7 +1230,7 @@ pub(super) fn read_on(
             held,
             &wall_now,
         );
-        if let (Some(slot), Ok(direct)) = (slot.as_ref(), &result) {
+        if cache && let (Some(slot), Ok(direct)) = (slot.as_ref(), &result) {
             let access = usage_retry::Key::new(&ep.api, creds.access.as_str());
             let mut report = direct.report.clone();
             report.observed_at = Some(wall_now().div_euclid(1000));

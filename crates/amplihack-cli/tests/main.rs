@@ -464,6 +464,7 @@ mod issue_2190_recipe_steps_report_real_exit_status;
 mod issue_2211_live_freshness;
 #[path = "issue_2218_excluded.rs"]
 mod issue_2218_excluded;
+// #3813: `profile usage` reads an excluded login with its stored token only.
 #[path = "issue_2284_codex_recovery.rs"]
 mod issue_2284_codex_recovery;
 #[path = "issue_2284_codex_reset_recovery.rs"]
@@ -550,6 +551,8 @@ mod issue_3627_spend_limit_wait;
 mod issue_3763_rerun_notes;
 #[path = "issue_3768_model_wait.rs"]
 mod issue_3768_model_wait;
+#[path = "issue_3813_excluded_usage.rs"]
+mod issue_3813_excluded_usage;
 #[path = "issue_439_no_per_step_timeout.rs"]
 mod issue_439_no_per_step_timeout;
 #[path = "issue_507_routing_question_passthrough.rs"]

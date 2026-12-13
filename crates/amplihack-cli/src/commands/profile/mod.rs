@@ -57,6 +57,8 @@ mod usage_cmd;
 mod usage_codex;
 #[cfg(unix)]
 mod usage_direct;
+/// Issue #3813: an excluded login's usage, read with its stored token only.
+mod usage_excluded;
 mod usage_history;
 mod usage_parse;
 #[cfg(unix)]
