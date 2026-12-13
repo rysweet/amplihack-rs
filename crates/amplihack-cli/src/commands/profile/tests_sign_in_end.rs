@@ -16,7 +16,9 @@ use std::path::{Path, PathBuf};
 
 /// A token value the stand-in prints; it must never be shown or kept.
 pub(crate) const SENTINEL: &str = "SENTINEL-TOKEN-3750-never-shown";
-/// The end time the stand-in reports by default, and how it is shown.
+/// The end time the stand-in reports by default, and how it is shown. It
+/// lies far ahead of the clock: an end already past is shown with
+/// `(sign-in ended)` beside it, which the tests here do not expect.
 pub(crate) const END: &str = "2099-12-13T09:00:00Z";
 
 /// A shell stand-in for `claude` in its own temporary folder. For each
