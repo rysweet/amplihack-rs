@@ -42,17 +42,26 @@
 //! to a call the stop cut short, `Cancelled` or any other, is dropped: no
 //! line, no block and no new decision. The decision is returned as it
 //! stands, and the stop check that follows in `run_cycle` ends the cycle.
+//!
+//! Issue #3818: on a host whose `--models` setting names a model, the same
+//! loop makes the model entry call (`model_entry`) before a move onto a
+//! login whose reading has no week for it, plan logins included. On a
+//! credit login with no accepted call this cycle, that one call names the
+//! model and is also this check: its answer, folded, is handled here as
+//! above, and a limit answer also writes a credit record of a limit on that
+//! model. The check under the lock stays for either need ([`hold`]).
 
 use super::super::cycle::Ctx;
 use super::super::decide::Decision;
-use super::super::fresh::{self, Reread};
-use super::super::log::Sink;
+use super::super::log::{Sink, msg};
 use super::super::measure::timeout_quiet;
-use super::super::observe::{Measurement, Snap, decide_with};
+use super::super::observe::{Measurement, Snap};
 use super::super::step_block::handoff;
+use super::model_entry;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
-use crate::commands::profile::usage_cmd::CallAnswer;
+use crate::commands::profile::usage_cmd::{CallAnswer, CallReply};
+use amplihack_utils::limit_model::LimitModel;
 
 /// The credit login `m` moves to, when it has no accepted call this cycle.
 /// A credit login is an entry of `snap`'s decision order whose tier is not
@@ -62,8 +71,13 @@ fn unchecked<'a>(snap: &Snap, m: &'a Measurement) -> Option<&'a ProfileName> {
 }
 
 /// The decision `m`, after the accepted-call check on each credit login it
-/// would move to, with one line in `out` for each call not accepted.
-/// Unchanged for a read-only cycle and without a check installed.
+/// would move to, with one line in `out` for each call not accepted, and,
+/// issue #3818, after the entry call naming the host's model on each login
+/// it would move to whose reading has no week for it (`model_entry`). One
+/// loop runs both checks until neither is needed, so a target the second
+/// decision of either reaches is checked by both, and each login gets at
+/// most one call. Unchanged for a read-only cycle and without a check
+/// installed.
 pub(in crate::commands::profile::rotate) fn check(
     ctx: &Ctx,
     snap: &Snap,
@@ -71,55 +85,96 @@ pub(in crate::commands::profile::rotate) fn check(
     out: &mut Sink,
 ) -> Result<Measurement, ProfileError> {
     let mut m = super::model_avoid::check(ctx, snap, m)?; // Issue #3768.
-    let Some(call) = ctx.call_check.filter(|_| !ctx.read_only) else {
+    if ctx.read_only {
         return Ok(m);
-    };
-    while let Some(to) = unchecked(snap, &m).cloned() {
-        if ctx.stopping() {
+    }
+    loop {
+        let credit = ctx.call_check.zip(unchecked(snap, &m).cloned());
+        let need = model_entry::needed(ctx, snap, &m);
+        if ctx.stopping() || (credit.is_none() && need.is_none()) {
             break;
         }
-        let answer = call(ctx, &to, false, timeout_quiet());
-        if ctx.stopping() {
-            break;
-        }
-        let t = (ctx.now)();
-        if answer == CallAnswer::Accepted {
-            m.seen.extra.accepted.insert(to, t);
-            break;
-        }
-        out.emit(t, &not_entered(&to, answer));
-        if let CallAnswer::SpendLimit { reset } = answer {
-            handoff::entry_block(&ctx.rs, &to, t, reset);
-        }
-        let Some((probe, probes)) = m.probed.clone() else {
-            m.decision = Decision::Stay;
-            break;
+        m = match (credit, need, ctx.entry_check) {
+            // Issue #3818: a model entry call is needed, and when the login
+            // is also a credit login with no accepted call, the one call
+            // naming the model is its accepted-call check too.
+            (credit, Some((to, model)), Some(call)) => {
+                let reply = call(ctx, &to, false, model, timeout_quiet());
+                if ctx.stopping() {
+                    break;
+                }
+                if credit.is_none() {
+                    model_entry::answer(ctx, snap, m, (to, model), reply, out)?
+                } else {
+                    entered(ctx, snap, m, to, reply.into(), Some((model, reply)), out)?
+                }
+            }
+            (Some((call, to)), _, _) => {
+                let answer = call(ctx, &to, false, timeout_quiet());
+                if ctx.stopping() {
+                    break;
+                }
+                entered(ctx, snap, m, to, answer, None, out)?
+            }
+            _ => break,
         };
-        let mut extra = m.seen.extra.clone();
-        extra.declined.insert(to);
-        // Issue #3768: a login passed over for its model record is passed
-        // over only while another usable credit login has none. The decline
-        // may have removed the last such login, so the set is dropped and
-        // `model_avoid::check` decides it again with the declines counted.
-        extra.model_avoided.clear();
-        let lines = std::mem::take(&mut m.fresh_lines);
-        let again = decide_with(ctx, snap, probe, probes, m.measured_at, &extra)?;
-        let again = fresh::gate(ctx, snap, again, Reread::Allowed)?;
-        m = super::model_avoid::check(ctx, snap, again)?;
-        m.fresh_lines.splice(0..0, lines);
     }
     Ok(m)
 }
 
+/// The `answer` to the accepted-call check on the credit login `to`: an
+/// accepted call allows the move; any other keeps the login out, with its
+/// line and, for a spend limit, its block, and the decision is taken again.
+/// Issue #3818: when the call was the entry call naming `model`, its reply
+/// is given too, and a limit answer also writes a credit record for that
+/// model, with its own line.
+fn entered(
+    ctx: &Ctx,
+    snap: &Snap,
+    mut m: Measurement,
+    to: ProfileName,
+    answer: CallAnswer,
+    model: Option<(LimitModel, CallReply)>,
+    out: &mut Sink,
+) -> Result<Measurement, ProfileError> {
+    let t = (ctx.now)();
+    if answer == CallAnswer::Accepted {
+        if model.is_some() {
+            m.seen.extra.model_entry.allowed.insert(to.clone());
+        }
+        m.seen.extra.accepted.insert(to, t);
+        return Ok(m);
+    }
+    out.emit(t, &not_entered(&to, answer));
+    if let CallAnswer::SpendLimit { reset } = answer {
+        handoff::entry_block(&ctx.rs, &to, t, reset);
+    }
+    if let Some((model, CallReply::Limit { reset, .. })) = model {
+        let record = model_entry::record(ctx, &to, model, reset, true, t);
+        out.emit(t, &msg::model_entry_recorded(&to, model, record));
+    }
+    // Issue #3768: a login passed over for its model record is passed over
+    // only while another usable credit login has none. The decline may have
+    // removed the last such login, so `again` drops the set and
+    // `model_avoid::check` decides it again with the declines counted.
+    model_entry::again(ctx, snap, m, |extra| {
+        extra.declined.insert(to);
+    })
+}
+
 /// The decision `m` reached under the lock on the snapshot `snap`, with a
-/// move to a credit login that has no accepted call this cycle turned into
-/// a stay. Unchanged for a read-only cycle and without a check installed.
+/// move to a credit login that has no accepted call this cycle, or, issue
+/// #3818, to a login that needs a model entry call and had none, turned
+/// into a stay. Unchanged for a read-only cycle and without a check
+/// installed.
 pub(in crate::commands::profile::rotate) fn hold(
     ctx: &Ctx,
     snap: &Snap,
     mut m: Box<Measurement>,
 ) -> Box<Measurement> {
-    if ctx.call_check.is_some() && !ctx.read_only && unchecked(snap, &m).is_some() {
+    let credit = ctx.call_check.is_some() && !ctx.read_only && unchecked(snap, &m).is_some();
+    // Issue #3818: no call under the lock either for a model entry.
+    if credit || model_entry::needed(ctx, snap, &m).is_some() {
         m.decision = Decision::Stay;
         m.tag = None;
     }

@@ -82,6 +82,9 @@ pub struct TuneFlags {
     /// Write an ALERT when a login's sign-in end time comes within N days; 0 turns this ALERT off (default 3)
     #[arg(long, value_name = "N")]
     pub sign_in_end_alert_days: Option<String>,
+    /// Models this host's sessions use (Fable, Opus, Sonnet), comma-separated: a call naming the model checks a login whose reading shows no week for it before a move onto it, and a login's record of a limit on another model does not keep it out (default: none)
+    #[arg(long, value_name = "MODEL[,MODEL]")]
+    pub models: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, clap::Args)]

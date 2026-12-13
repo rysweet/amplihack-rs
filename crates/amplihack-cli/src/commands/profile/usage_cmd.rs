@@ -2232,7 +2232,8 @@ const CALL_CHECK_PROMPT: &str = "Reply with the single word ok.";
 /// A missing `claude`, a refused profile directory, a start or read failure,
 /// the deadline and a cancelled probe are [`CallAnswer::Unanswered`], with
 /// the cause ([`CallFault`]): no answer came from the login, so the caller
-/// names the cause rather than the login. Never retried.
+/// names the cause rather than the login. Never retried. The fold of
+/// [`call_reply`].
 pub(super) fn call_accepted(
     store: &ProfileStore,
     name: &ProfileName,
@@ -2240,8 +2241,20 @@ pub(super) fn call_accepted(
     model: Option<&str>,
     timeout: Duration,
 ) -> CallAnswer {
+    call_reply(store, name, live, model, timeout).into()
+}
+
+/// Issue #3818: the run of [`call_accepted`], with any limit message told
+/// apart from a failed exit or an empty answer ([`CallReply`]).
+pub(super) fn call_reply(
+    store: &ProfileStore,
+    name: &ProfileName,
+    live: bool,
+    model: Option<&str>,
+    timeout: Duration,
+) -> CallReply {
     let Ok(binary) = run::resolve_claude_binary() else {
-        return CallAnswer::Unanswered(CallFault::NoClaude);
+        return CallReply::Unanswered(CallFault::NoClaude);
     };
     let build = if live {
         run::build_default_dir_command
@@ -2262,14 +2275,14 @@ pub(super) fn call_accepted(
         args.extend(["--model".to_string(), model.to_string()]);
     }
     let Ok(cmd) = build(&binary, store, name, &args) else {
-        return CallAnswer::Unanswered(CallFault::ProfileRefused);
+        return CallReply::Unanswered(CallFault::ProfileRefused);
     };
     let home = home_dir().unwrap_or_default();
     let (cmd, fallback) = probe_sandbox::wrap(cmd, probe_sandbox::detected(), &home);
     if let Some(f) = fallback {
         probe_sandbox::NOTICE.note(f);
     }
-    accepted(&attempt(cmd, None, Instant::now() + timeout), now_secs())
+    reply(&attempt(cmd, None, Instant::now() + timeout), now_secs())
 }
 
 /// Issue #3750: why [`run_for_stdout`] gave no stdout.
@@ -2321,6 +2334,36 @@ pub(crate) enum CallAnswer {
     /// No answer came from the login, for the cause given. Only an accepted
     /// call counts, so this is not one either.
     Unanswered(CallFault),
+}
+
+/// Issue #3818: what one run of the accepted-call check showed, with any
+/// limit message told apart from a failed exit or an empty answer. The
+/// entry call before a move onto a login whose reading has no week for the
+/// host's model reads it ([`call_reply`]); every other caller reads its
+/// fold, [`CallAnswer`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CallReply {
+    /// The call was accepted.
+    Accepted,
+    /// The output holds a limit message (`limit_patterns::limit_message`):
+    /// `spend` when it is a spend limit, with the reset it states.
+    Limit { spend: bool, reset: Option<i64> },
+    /// The run exited without being accepted and without a limit message:
+    /// a failed exit or an empty answer.
+    Failed,
+    /// No answer came from the login, for the cause given.
+    Unanswered(CallFault),
+}
+
+impl From<CallReply> for CallAnswer {
+    fn from(r: CallReply) -> Self {
+        match r {
+            CallReply::Accepted => Self::Accepted,
+            CallReply::Limit { spend: true, reset } => Self::SpendLimit { reset },
+            CallReply::Limit { spend: false, .. } | CallReply::Failed => Self::Declined,
+            CallReply::Unanswered(fault) => Self::Unanswered(fault),
+        }
+    }
 }
 
 /// Issue #3627: why the accepted-call check got no answer from the login.
@@ -2381,19 +2424,30 @@ impl CallFault {
 /// run that exited, with any status, whose output holds a spend-limit
 /// message is [`CallAnswer::SpendLimit`]. A run that did not exit, or whose
 /// output was not read, is [`CallAnswer::Unanswered`] with its cause.
-/// Anything else is declined.
+/// Anything else is declined. The fold of [`reply`].
+#[cfg(test)]
 fn accepted(a: &Attempt, now: i64) -> CallAnswer {
+    reply(a, now).into()
+}
+
+/// Issue #3818: [`accepted`] with any limit message kept apart
+/// ([`CallReply::Limit`]) from a failed exit or an empty answer
+/// ([`CallReply::Failed`]).
+fn reply(a: &Attempt, now: i64) -> CallReply {
     use crate::commands::recipe::run::limit_patterns::{LimitKind, limit_message};
     if let Some(fault) = CallFault::of(&a.ended) {
-        return CallAnswer::Unanswered(fault);
+        return CallReply::Unanswered(fault);
     }
     let Some(o) = a.output.as_ref() else {
-        return CallAnswer::Unanswered(CallFault::ReadFailed);
+        return CallReply::Unanswered(CallFault::ReadFailed);
     };
     match limit_message(o.stderr.as_bytes(), o.stdout.as_bytes(), now) {
-        Some(m) if m.kind == LimitKind::Spend => CallAnswer::SpendLimit { reset: m.reset },
-        None if a.success && !o.stdout.trim().is_empty() => CallAnswer::Accepted,
-        _ => CallAnswer::Declined,
+        Some(m) => CallReply::Limit {
+            spend: m.kind == LimitKind::Spend,
+            reset: m.reset,
+        },
+        None if a.success && !o.stdout.trim().is_empty() => CallReply::Accepted,
+        None => CallReply::Failed,
     }
 }
 

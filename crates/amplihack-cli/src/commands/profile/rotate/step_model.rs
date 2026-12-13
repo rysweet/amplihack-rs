@@ -99,7 +99,7 @@ fn note(
         }
         // A record already held for the login and model is kept as it is,
         // so a run of steps on that model writes one line, not one each.
-        Ok(Stored::Kept { stands }) => stands,
+        Ok(Stored::Kept { stands, .. }) => stands,
         Ok(Stored::NoLedger) => false,
         Err(BUSY) if handoff::hand_on_model(&rs, login, model, rec) => {
             eprintln!("{}", msg::step_model_limit_handed_on(login, model));
@@ -147,13 +147,50 @@ pub(super) fn end(at: i64, until: Option<i64>, credit: bool) -> Result<ModelLimi
     }
 }
 
+/// Issue #3818: the record for a limit answer to the rotator's own entry
+/// call naming `model` on `login`, at `at`, with the reset the answer
+/// stated. Written as a step's is ([`end`], [`store`]: the span, the lock,
+/// the prune, the record already held and the cap), and handed on
+/// (`handoff::hand_on_model`) when the lock is busy or before the first
+/// ledger exists, so the next cycle writes it under its lock. No line is
+/// written here: the cycle gives its own. `Ok` holds the end of the record
+/// that stands or will stand for the login and model; `Err` one of the
+/// fixed reasons nothing was written.
+pub(in super::super) fn entry_record(
+    rs: &RotateState,
+    login: &ProfileName,
+    at: i64,
+    reset: Option<i64>,
+    model: LimitModel,
+    credit: bool,
+) -> Result<i64, &'static str> {
+    let rec = end(at, reset, credit)?;
+    let hand_on = || {
+        if handoff::hand_on_model(rs, login, model, rec) {
+            Ok(rec.until)
+        } else {
+            Err(NOT_WRITTEN)
+        }
+    };
+    if !exists(&rs.ledger) {
+        return hand_on();
+    }
+    match store(rs, login, model, rec) {
+        Ok(Stored::Written) => Ok(rec.until),
+        Ok(Stored::Kept { until, .. }) => Ok(until),
+        Ok(Stored::NoLedger) | Err(BUSY) => hand_on(),
+        Err(why) => Err(why),
+    }
+}
+
 /// What [`store`] found under the lock.
 enum Stored {
     /// The record was inserted and the ledger saved.
     Written,
     /// A record was already held for the login and model and was kept;
-    /// `stands` says whether it stood at the new record's `at`.
-    Kept { stands: bool },
+    /// `stands` says whether it stood at the new record's `at`, and `until`
+    /// is when it ends.
+    Kept { stands: bool, until: i64 },
     /// The ledger was gone by the time the lock was held.
     NoLedger,
 }
@@ -187,11 +224,10 @@ fn store(
         }
     };
     if !model_limit::insert(&mut l, login, model, rec, rec.at)? {
-        let stands = l
-            .model_limits
-            .get(login.as_str(), model)
-            .is_some_and(|r| r.stands(model, rec.at, &[]));
-        return Ok(Stored::Kept { stands });
+        let held = l.model_limits.get(login.as_str(), model);
+        let stands = held.is_some_and(|r| r.stands(model, rec.at, &[]));
+        let until = held.map_or(rec.until, |r| r.until);
+        return Ok(Stored::Kept { stands, until });
     }
     rs.save_ledger(&l).map_err(|e| {
         eprintln!("amplihack: could not write the rotate ledger: {e}");

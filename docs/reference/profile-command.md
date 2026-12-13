@@ -43,7 +43,7 @@ amplihack profile auto-switch install
 amplihack profile auto-switch repair
 amplihack profile overflow add|remove|clear <name>
 amplihack profile overflow list
-amplihack profile rotate [--dry-run] [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N]
+amplihack profile rotate [--dry-run] [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--models MODEL[,MODEL]]
 amplihack profile rotate start|watch [<tuning flags>] [--interval SECS]
 amplihack profile rotate watch [<tuning flags>] [--interval SECS] --supervised[=UNIT]
 amplihack profile rotate stop|status
@@ -6715,9 +6715,9 @@ that moves old session logs out of `~/.claude/projects`.
 ### Rotate commands
 
 ```
-amplihack profile rotate [--dry-run] [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N]
-amplihack profile rotate start  [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--interval SECS]
-amplihack profile rotate watch  [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--interval SECS] [--supervised[=UNIT]]
+amplihack profile rotate [--dry-run] [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--models MODEL[,MODEL]]
+amplihack profile rotate start  [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--models MODEL[,MODEL]] [--interval SECS]
+amplihack profile rotate watch  [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--models MODEL[,MODEL]] [--interval SECS] [--supervised[=UNIT]]
 amplihack profile rotate stop
 amplihack profile rotate status
 amplihack profile rotate autostart [on|off]
@@ -6878,6 +6878,7 @@ lines on failure. Output holds profile names, times and fixed text only.
 | `--overflow-ignores-model-week MODEL[,MODEL]` | `AMPLIHACK_ROTATE_OVERFLOW_IGNORES_MODEL_WEEK` | none | model labels, comma-separated; a spent week of a named model alone does not send the host to pay-per-token while a plan login has session and all-models room; unset, every per-model week counts; see [Rotate overflow](#rotate-overflow) |
 | `--sign-in-end-margin DURATION` | `AMPLIHACK_ROTATE_SIGN_IN_END_MARGIN` | `2h` | `0` to `30d`: a whole number with `s`, `m`, `h` or `d`, or a bare number of seconds; `0` turns it off; see [Rotate sign-in end](#rotate-sign-in-end) |
 | `--sign-in-end-alert-days N` | `AMPLIHACK_ROTATE_SIGN_IN_END_ALERT_DAYS` | `3` | `0`-`365` (days); `0` turns off only the ALERT it sets; see [Rotate sign-in end](#rotate-sign-in-end) |
+| `--models MODEL[,MODEL]` | `AMPLIHACK_ROTATE_MODELS` | none | `Fable`, `Opus` or `Sonnet`, comma-separated, in any case: the models this host's sessions use. A move onto a login whose reading has no week for a named model waits on one call naming it, and a record of a limit on a model the setting does not name does not keep a login out. Any other label is refused. Unset, both are as before; see [A model this host uses](#a-model-this-host-uses) |
 | `--interval SECS` | `AMPLIHACK_ROTATE_INTERVAL` | `600` | `1`-`86400` (seconds); `start` and `watch` only |
 
 `--interval` is the longest the rotator waits between cycles. A
@@ -6996,7 +6997,11 @@ Every non-dry-run cycle runs these steps in order:
    target chosen by its reading is then [confirmed](#rotate-confirmation) by
    a fresh reading and passes the
    [freshness gate](#rotate-reading-freshness-and-swap-back-damping), which
-   may read it again and decide again. No lock is held.
+   may read it again and decide again. A move onto a credit login then
+   waits on a [call on that login](#entering-a-credit-login), and, on a host
+   whose `--models` setting names a model, a move onto a login whose reading
+   has no week for it waits on one call naming that model, in the same loop;
+   see [A model this host uses](#a-model-this-host-uses). No lock is held.
 6. **Revalidate and swap.** `watch` first checks for a pending signal and,
    if there is one, ends the cycle and exits without taking the lock (see
    [Signals](#rotate-signals)). Take the lock again, identify the live
@@ -10576,6 +10581,19 @@ stands:
   measured reading in the stored usage, `profile usage` or the high-water
   marks.
 
+On a host whose `--models` setting names models (issue #3818), only a record
+for a named model is shown as a week at 100%: a record keeps its login from
+that model only. A login with a Fable record is no target on a host whose
+setting names Fable while the record stands, and on a host whose setting
+names only Opus the record does not count, so the login serves that host as
+any other. A host with no setting counts every record, as before. This holds
+for plan and credit records alike. What a record is otherwise does not
+change: when it ends, the lines that end it, `no_room_models` in the swap
+record, the [model check](#a-limit-on-one-model-on-a-credit-login) and the
+passing over of a credit login with a record, `rotate status` and the wake
+times all read every record. The [entry call](#a-model-this-host-uses)
+before a move writes records by the same rules.
+
 The cycle removes ended records under its lock, before any swap. A record
 ended by a reading gives one line in the rotate log:
 
@@ -10781,6 +10799,84 @@ accepted call in the same cycle, the cycle stays, and the next cycle decides
 again. Which logins are credit logins is read from the cycle's own snapshot
 of the `overflow=` order, the one the decision used, so a settings file that
 becomes unreadable while the cycle measures cannot let a move skip its call.
+
+On a host whose `--models` setting names a model the credit login's reading
+has no week for, the one call names that model, as described in
+[A model this host uses](#a-model-this-host-uses). Its answer decides entry
+as above. A limit answer to it also writes a record of a limit on that model
+for the login, with `credit` set, and one more line.
+
+#### A model this host uses
+
+A login with no allowance for a model reports no week for it, and every call
+on that model meets the organisation's spend limit (issue #3818). On a host
+whose `--models` setting names a model, a cycle that decides to move onto a
+login checks first that the login can serve it. The cycle makes one call on
+the login, as for [a credit login](#entering-a-credit-login), with
+`--model <model>` added, the model's noun in lower case, when all of these
+hold:
+
+- The move is onto a login that is not the API-key profile.
+- The login has no outcome of this call yet in the cycle.
+- For a model the setting names, the login's reading carries no week, no
+  [record of a limit](#a-limit-on-one-model) on it stands, and no call naming
+  it was accepted on the login in the cycle. A week read from the stored
+  usage counts as read; a week a record added does not. A login that could
+  not be read has no week.
+
+When the setting names several models that the login lacks, the call names
+the first in the order Fable, Opus, Sonnet, so each login gets one call: a
+second missing model is not checked before the move.
+
+The call is made in the loop that makes the credit login's call, before the
+lock is taken, so a target that either call's next decision reaches gets
+both checks, in one call:
+
+- An accepted call: the move goes ahead.
+- A limit answer, a spend limit or any other limit message: the cycle writes
+  a record of a limit on that model for the login, with the reset the answer
+  stated, by the rules a step's record follows (on a credit login, with
+  `credit` set). The login counts as without room for the rest of the cycle,
+  and the cycle decides again on the same readings. One line:
+
+  ```
+  2026-12-13T07:25:01Z model entry: login login-b not entered this cycle; a call naming Fable met a limit; no room for Fable until 2026-12-20T07:25:01Z
+  ```
+
+- A failed exit, an empty answer, or no answer (`claude` not found, the
+  profile directory refused, a start, read or wait failure, or the probe
+  deadline): nothing is written and the move goes ahead as it would have,
+  with one line that names the cause. A fault on this host must not stop a
+  move. This differs from a credit login's call, which keeps the login out.
+
+  ```
+  2026-12-13T07:25:01Z model entry: move onto login login-b goes ahead without a Fable check; no answer to a call naming Fable: no claude was found
+  ```
+
+- A credit login with no accepted call in the cycle: the one call naming the
+  model is its [entry call](#entering-a-credit-login) too, and that section's
+  rules decide entry. A limit answer also writes the credit record, with a
+  line that gives its end.
+
+When the record cannot be written, the line says why, with the reasons a
+step's record gives; when the rotator's lock is busy or no ledger exists yet,
+the record is handed on and the next cycle writes it under its lock. A stop
+requested while the call runs drops its answer: no line, no record and no
+new decision. No call is made by a [`--dry-run`](#one-shot-and-dry-run)
+cycle, by a cycle that does not reach a move, or after a stop is requested.
+When the check under the lock moves the target onto a login that needs the
+call and had none in the cycle, the cycle stays, and the next cycle decides
+again. A host with no setting makes no such call.
+
+Each call is `claude -p` with a one-word prompt, one turn and no tools. It
+still loads the login's CLAUDE.md files, MCP servers and hooks, so it costs
+the input tokens of that start-up. Each move onto a login that shows no week
+for the host's model costs one call, and the first cycle after an
+organisation meets its spend limit may call each such login once.
+
+Measured per-model weeks are read as before: a week a login's reading shows
+for a model the setting does not name still counts in every rule that reads
+model weeks. The setting narrows only where a record becomes a week.
 
 #### Stopping credit use
 
@@ -12912,6 +13008,9 @@ run and prints their `reread:` lines; see
 | `overflow: off <name>; back on plan profile <name>` | Written after an `overflow-out` swap. |
 | `ALERT: overflow profile <name> hit its spend limit; blocked until <time>` | A [spend block](#overflow-spend-limit-block) was recorded. Written once per block. |
 | `ALERT: overflow profile <name> hit its spend limit; not blocked (too many blocks\|no end time)` | A spend-limit reading that could not be stored as a block: the ledger already holds 256 active blocks, or the cycle's time is outside the range for which the next month can be computed. The profile is still not used in that cycle; the ledger is left as it was, so it still loads. |
+| `model entry: login <name> not entered this cycle; a call naming <model> met a limit; no room for <model> until <time>` | On a host whose `--models` setting names `<model>`, the [entry call](#a-model-this-host-uses) on target `<name>` met a limit. A record of a limit on that model was written, or handed on, until `<time>`; when none could be, the end reads `<model> limit not recorded (<reason>)`. The cycle decides again without `<name>`. |
+| `model entry: credit login <name>; a call naming <model> met a limit; no room for <model> until <time>` | The entry call on credit login `<name>` named `<model>` and met a limit. Written after the `overflow: credit login <name> not entered this cycle` line: the credit record of that limit, or `<model> limit not recorded (<reason>)`. |
+| `model entry: move onto login <name> goes ahead without a <model> check; <cause>` | The entry call naming `<model>` on target `<name>` failed or gave an empty answer, or got no answer, for the cause given. Nothing is recorded and the move goes ahead. |
 | `stay: live probe failed (<k>/3)` | The live probe failed for the `k`th cycle in a row; no swap yet. |
 | `reread: <name> reading stale s=<n>% w=<n>%; fresh s=<n>% w=<n>%` | The chosen swap target received its required confirmation by the [probe method](#probe-method), with passive readings off. The first figures are those the decision used, the second those of the new read, formatted as in the `swap` line (`w=?` when no weekly window was read). The decision was then made again on the new figures. |
 | `stale live reading; re-read` | The live login's reading was [frozen, old or lagging](#stale-live-reading) and was read again by the configured probe method, with passive readings off. A direct read uses the supplied home's live credentials and never refreshes them. Written at most once per cycle, before the decision. The line holds no name or figures. |

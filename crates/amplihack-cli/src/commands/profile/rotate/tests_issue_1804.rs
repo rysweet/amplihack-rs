@@ -56,6 +56,7 @@ fn settings(session_at: u8) -> Settings {
         overflow_ignores_model_week: Default::default(),
         sign_in_end_margin: 7200,
         sign_in_end_alert_days: 3,
+        models: Default::default(),
     }
 }
 
