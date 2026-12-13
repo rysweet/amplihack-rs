@@ -904,11 +904,18 @@ fn attempts(
             let refused = ledger_root
                 .as_ref()
                 .and_then(|_| waiter.refused_profile(profile.as_ref()));
+            // Issue #3817: the model this step runs on, read from its own
+            // `--model` only when a spend limit naming no model asks for it.
+            let step_model = || waiter.step_model();
             // Issue #3706: a limit on one model says so too, naming the model.
+            // Issue #3817: so does a spend limit naming no model, met by a
+            // step on one model.
             if let Some((kind, _)) = lim.block
                 && ledger_root.is_none()
             {
-                let line = match lim.model {
+                let model =
+                    rotate::step_block::spend::model(lim.model, kind, lim.window, step_model);
+                let line = match model {
                     Some(model) => rotate::step_block::no_store_model_line(model),
                     None => rotate::step_block::no_store_line(kind),
                 };
@@ -940,16 +947,28 @@ fn attempts(
                     (Some(Ok(login)), Some(model)) => {
                         sb::note_model_limit(root, login, at, until, model);
                     }
+                    // Issue #3817: on a plan login, a spend limit naming no
+                    // model, met by a step on one model, is recorded as a
+                    // limit on that model and writes no block. Otherwise
+                    // the block is written as before.
                     (Some(Ok(login)), None) => {
-                        sb::note_window_block(root, login, at, until, kind, lim.window);
+                        let stop = (kind, lim.window);
+                        sb::spend::note_on_login(root, login, at, until, stop, step_model);
                     }
                     (Some(Err(began)), Some(model)) => {
                         sb::note_unattributed_model(root, began, at, model);
                     }
-                    (Some(Err(began)), None) => sb::note_unattributed(root, began, at, kind),
+                    (Some(Err(began)), None) => {
+                        let stop = (kind, lim.window);
+                        sb::spend::note_unattributed(root, began, at, stop, step_model);
+                    }
                     (None, Some(model)) => sb::note_model_no_login(model),
-                    // Issue #3755: no login could be told; say so.
-                    (None, None) => sb::note_no_login(kind),
+                    // Issue #3755: no login could be told; say so. Issue
+                    // #3817: naming the step's model for a spend limit.
+                    (None, None) => match sb::spend::model(None, kind, lim.window, step_model) {
+                        Some(model) => sb::note_model_no_login(model),
+                        None => sb::note_no_login(kind),
+                    },
                 }
             }
             // Issue #3755: a limit whose kind was not read stores no block,

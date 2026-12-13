@@ -35,6 +35,11 @@ use crate::commands::profile::name::ProfileName;
 use crate::commands::recipe::run::limit_patterns::LimitModel;
 use std::path::Path;
 
+/// Issue #3817: a spend limit naming no model, met by a step on one model
+/// on a plan login, is recorded here for the step's own model.
+#[path = "step_spend_model.rs"]
+pub mod spend;
+
 /// Records a limit on `model` that a step met on `login` at `at` (the real
 /// clock), until `until`, the reset the message stated moved onto the same
 /// clock, or `None` when it stated none. One line on stderr and in the

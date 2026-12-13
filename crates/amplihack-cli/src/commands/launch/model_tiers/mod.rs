@@ -322,6 +322,30 @@ fn reasoning_effort(
     }
 }
 
+/// Issue #3817: the model id a supervised Claude step's own `--model` gives
+/// the launch, read by its supervisor, which sees the tail before the launch
+/// resolves it.
+///
+/// `None` when the tail has no `--model` before `--`: no ambient default is
+/// read in its place. Otherwise the last `--model` value, the one Claude
+/// Code takes, is resolved as `run_launch` resolves it for `claude`
+/// ([`resolve_for_launch`]: the tier table, `model.force`), so a concrete id
+/// passes through and a tier word becomes its table model. A tier with no
+/// entry is removed and gives `None`, and so does a launch through the
+/// gateway, which routes on a model name of its own. Prints nothing and
+/// writes no record.
+pub(crate) fn step_model_id(args: &[String]) -> Option<String> {
+    let last = argv_scan::find_model_options(args, false).pop()?;
+    if amplihack_utils::litellm_proxy::proxy_requested() {
+        return None;
+    }
+    let tail = ["--model".to_string(), last.value];
+    let resolved = resolve_for_launch("claude", &tail, true, recipe_agent_step());
+    argv_scan::find_model_options(&resolved.argv, false)
+        .pop()
+        .map(|o| o.value)
+}
+
 /// Resolve every tier on one launch's passthrough tail.
 ///
 /// Reads the instance mapping, `model.force`, `AMPLIHACK_DEFAULT_MODEL` (not on
