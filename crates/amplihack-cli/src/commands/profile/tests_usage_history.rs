@@ -80,6 +80,7 @@ fn row(name: &str, rep: UsageReport) -> Row {
         model_login: None,
         sign_in_ends: None,
         sign_in_end_cause: None,
+        sign_in_ended: false,
     }
 }
 

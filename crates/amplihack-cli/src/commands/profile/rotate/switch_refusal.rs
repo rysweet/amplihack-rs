@@ -78,7 +78,7 @@ pub(in crate::commands::profile::rotate) fn skip_refusal(
             || "its sign-in ends within --sign-in-end-margin".to_string(),
             |e| {
                 format!(
-                    "its sign-in ends at {}, within --sign-in-end-margin; sign in to it again",
+                    "its sign-in ends at {}; the end has elapsed or is within --sign-in-end-margin; sign in to it again",
                     crate::commands::profile::sign_in_end::utc(Some(*e))
                 )
             },

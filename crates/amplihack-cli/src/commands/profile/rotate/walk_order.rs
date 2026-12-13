@@ -70,13 +70,22 @@ pub(super) fn order(
         .into_iter()
         .map(|(n, _)| n.clone());
     let ranked: Vec<ProfileName> = ranked.collect();
-    reset
+    let mut plan: Vec<ProfileName> = reset
         .into_iter()
         .chain(ranked)
         .chain(unknown)
         .chain(without)
-        .chain(credit)
-        .collect()
+        .collect();
+    // A watch can stop at its first qualifying target. Read the known
+    // longest-lived logins first even before it has kept usage readings.
+    // Equal lifetimes keep the established traversal and capacity order.
+    plan.sort_by_key(|n| {
+        std::cmp::Reverse(crate::commands::profile::rotate::target_lifetime::end(
+            snap, n, at,
+        ))
+    });
+    plan.extend(credit);
+    plan
 }
 
 /// Whether the kept reading `p` states a session, all-models or per-model

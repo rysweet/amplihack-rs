@@ -242,6 +242,7 @@ fn snap_with(skip: Skip, sees_sessions: bool) -> Snap {
         trusted_live: None,
         identity_refusal: None,
         identity_cause: None,
+        ended_owner: None,
         candidate_refusals: Vec::new(),
         candidates: Vec::new(),
         skips: vec![(n("work"), Skip::Live), (n("spare"), skip)],

@@ -69,6 +69,72 @@ fn a_session_rewrite_during_a_read_does_not_invalidate_the_login() {
     assert!(!format!("{bound:?}").contains("u-work"));
 }
 
+#[test]
+fn issue_3808_failed_identity_for_a_replaced_login_is_discarded() {
+    use crate::commands::profile::usage_direct::reason;
+    for cause in [
+        reason::SIGN_IN_ENDED,
+        reason::NO_TOKEN,
+        reason::HTTP_401,
+        reason::TIMEOUT,
+        reason::TRANSPORT,
+    ] {
+        let e = env();
+        let budget = Budget::new();
+        let read = |dir: &std::path::Path| -> Result<super::Account, &'static str> {
+            fs::rename(e.live(), e.home.join("preserved-fixture")).unwrap();
+            private(
+                &dir.join(".credentials.json"),
+                r#"{"claudeAiOauth":{"accessToken":"fake-replacement"}}"#,
+            );
+            Err(cause)
+        };
+        let reader = Reader {
+            read: &read,
+            budget: &budget,
+        };
+        assert_eq!(
+            reader.oauth(&e.home.join(".claude")),
+            Err(super::LOGIN_CHANGED)
+        );
+    }
+}
+
+#[test]
+fn issue_3808_only_positive_token_absence_is_conclusive() {
+    use crate::commands::profile::usage_direct::reason;
+    let cases = [
+        ("{}", reason::NO_TOKEN),
+        (r#"{"claudeAiOauth":{}}"#, reason::NO_TOKEN),
+        (
+            r#"{"claudeAiOauth":{"accessToken":null}}"#,
+            reason::NO_TOKEN,
+        ),
+        (r#"{"claudeAiOauth":{"accessToken":""}}"#, reason::NO_TOKEN),
+        (r#"{"renamedOAuth":{}}"#, reason::UNREADABLE_CREDS),
+        (r#"{"primaryApiKey":"fake-key"}"#, reason::UNREADABLE_CREDS),
+        (r#"{"claudeAiOauth":null}"#, reason::UNREADABLE_CREDS),
+        (
+            r#"{"claudeAiOauth":{"accessToken":42}}"#,
+            reason::UNREADABLE_CREDS,
+        ),
+        ("{", super::LOGIN_UNTRUSTED),
+    ];
+    let e = env();
+    let budget = Budget::new();
+    let read = |_: &std::path::Path| -> Result<super::Account, &'static str> {
+        panic!("token absence and malformed credentials make no identity request")
+    };
+    let reader = Reader {
+        read: &read,
+        budget: &budget,
+    };
+    for (body, cause) in cases {
+        private(&e.live(), body);
+        assert_eq!(reader.oauth(&e.home.join(".claude")), Err(cause), "{body}");
+    }
+}
+
 /// Issue #1962 (D1): group write is accepted only for the directory's group, so
 /// changing the group after a reading invalidates that reading.
 #[test]

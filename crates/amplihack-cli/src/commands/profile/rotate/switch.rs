@@ -136,6 +136,11 @@ pub(super) fn switch_in(
         Prelude::Guided => return Err(ProfileError::RotateRefused(GUIDED.into())),
     };
     let source = match &first.live {
+        LiveId::Known(live) if live == name && first.ended_owner.is_some() => {
+            return Err(refused(&format!(
+                "profile {name} sign-in ended; choose an eligible target"
+            )));
+        }
         LiveId::Known(live) if live == name => None,
         LiveId::Known(live) => Some(Source::Profile(live.clone())),
         LiveId::Adopt => Some(Source::Adopt),
@@ -322,3 +327,7 @@ fn record_switch(rs: &RotateState) -> Result<(), ProfileError> {
 #[cfg(all(test, unix))]
 #[path = "tests_issue_3771_switch.rs"]
 mod tests_issue_3771_switch;
+
+#[cfg(all(test, unix))]
+#[path = "tests_issue_3808_switch.rs"]
+mod tests_issue_3808_switch;

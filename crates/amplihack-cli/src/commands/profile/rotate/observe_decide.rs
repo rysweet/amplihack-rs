@@ -135,10 +135,13 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let blocked = |n: &ProfileName| active_block(n).is_some();
     let on_overflow =
         super::live_name(&snap.live).is_some_and(|n| snap.overflow.iter().any(|e| &e.name == n));
-    // Issue #2218: an excluded live login is decided on as if no profile
-    // owned it, so neither the hold, damping nor the home key keeps it, and
-    // no synthetic reading of it is taken for a measured one.
-    let raw = live_name.map_or_else(|| probe.clone(), |n| floor(n, probe.clone()));
+    // Issues #2218, #3808: excluded and ownership-proven ended logins
+    // have no room. Keep the actual probe for reporting.
+    let raw = if snap.ended_owner.is_some() {
+        Probed::excluded()
+    } else {
+        live_name.map_or_else(|| probe.clone(), |n| floor(n, probe.clone()))
+    };
     let overflow = snap.decision_overflow();
     let is_overflow = |n: &ProfileName| overflow.iter().any(|e| &e.name == n);
     let plan_live = live_name.is_some_and(|n| !is_overflow(n) && !blocked(n));
@@ -159,12 +162,9 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     };
     let need = Need::of(on_overflow, !on_overflow && needs_swap(s, &live_reading));
     let room = target::live_room(&decided.reading, live_blocked);
-    // The crossing test. A relief move may cross organisations when the live
-    // login has no room now, or its week use is at or above `--week-at` (issue
-    // #3368: its week does not reset within hours). A live login past
-    // `--session-at` alone, with room, does not cross. A failed live probe may
-    // cross only by the failed-probe swap, which `damp` holds until three
-    // failures in a row and the outlook never makes sooner. An upgrade never crosses.
+    // Relief crosses only with no room, week use at --week-at (#3368),
+    // or a failed probe after damping. Session pressure alone and upgrades
+    // never cross. The outlook cannot hasten a failed-probe crossing.
     let may_cross = match need {
         Need::LeaveOverflow => true,
         Need::Relief => {
@@ -188,8 +188,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
             !spent && !blocked(&c.name) && !extra.keeps_out(&c.name)
         })
         .collect();
-    // An unreadable ledger ends the cycle here, before any move onto credits:
-    // its spend blocks are unknown. Only a missing ledger means no blocks.
+    // An unreadable ledger already failed closed; only a missing ledger has no blocks.
     let swapped_at = ledger.as_ref().and_then(|l| l.swapped_at);
     let platform_block = ledger.as_ref().and_then(|l| l.platform_block.clone());
     let mut blocks = ledger
@@ -269,7 +268,9 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let (decision, note) = keep_for_home_key(decision, note, home_key, &live_reading);
     let stay = |_: &String| verdict.credit_available && decision == Decision::Stay;
     let declined = verdict.model_declined.or(removed.filter(stay)); // #3689, #3799.
-    let note = note.or_else(|| declined.map(|m| msg::model_declined(live_name, &m)));
+    let note = note
+        .or_else(|| declined.map(|m| msg::model_declined(live_name, &m)))
+        .or_else(|| sign_in_end::no_target(snap, s, t, &decision));
     // D15: a relief move onto a login past a threshold is a plan-room swap.
     let decision = match decision {
         Decision::Swap {
@@ -291,8 +292,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     };
     let mut seen = target_seen::build(snap, extra, &probes, &blocks, s.target_week_max, t);
     seen.extra.full.retain(|n, _| full.contains(n));
-    // Issue #3538: the plan logins at or above `--session-at` that a move
-    // onto credits, or a stay on them, passed over, for their lines.
+    // Issue #3538: plan logins passed over at --session-at, for their lines.
     if Tag::on_overflow(tag) {
         let live = live_name.filter(|_| !live_over && !live_blocked);
         let live = live.map(|n| Measured::new(n.clone(), &decided));

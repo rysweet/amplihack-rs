@@ -33,7 +33,10 @@ impl Snap {
     /// (`expected::lookup`) before any move, so where a record exists it
     /// agrees with what auto-switch reads; see `organisation.rs`.
     pub fn source_org(&self) -> Option<&str> {
-        self.trusted_live.as_ref().and_then(Account::org)
+        self.trusted_live
+            .as_ref()
+            .or(self.ended_owner.as_ref())
+            .and_then(Account::org)
     }
 
     /// `name`'s organisation, from the same trusted reads.
@@ -111,7 +114,7 @@ pub(in super::super) fn decide(
         }
     }
     let allowed: Vec<ProfileName> = pool.into_iter().map(|i| measured[i].name.clone()).collect();
-    let mut verdict = decide_restricted(input, Some(&allowed));
+    let mut verdict = super::super::target_lifetime::decide(snap, input, &allowed);
     // An upgrade is a preference and never makes a confirmed crossing.
     if let Decision::Swap {
         to,

@@ -77,6 +77,7 @@ impl Blocked {
 }
 
 /// Whether another validated profile claims this account.
+#[derive(Clone)]
 pub enum Claim {
     /// At least one trusted login or expected record claims the account.
     Claimed,
@@ -85,6 +86,7 @@ pub enum Claim {
 }
 
 /// The result and every observation needed to retain its validity.
+#[derive(Clone)]
 pub struct Claims {
     names: Vec<String>,
     records: Vec<(ProfileName, Option<Record>)>,
@@ -135,6 +137,7 @@ pub fn scan_for_seed(
 }
 
 /// Scan every other profile's record and trusted login identity.
+#[cfg(test)]
 pub fn scan(
     store: &ProfileStore,
     state: &State,

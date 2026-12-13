@@ -145,12 +145,22 @@ pub fn locked_prelude(
     // Issue #2218: not on local evidence alone, which may be stale.
     if hand_change
         && !ctx.home_local_only()
-        && handfix::step(ctx, &state, &mut out, now())? == handfix::Step::Guided
+        && handfix::step(ctx, &state, &mut out, (ctx.now)())? == handfix::Step::Guided
     {
         super::login_files::settle(ctx, &mut out);
         return Ok((out, Prelude::Guided));
     }
+    let live_dir = ctx.home.join(".claude");
+    let before = super::needs_sign_in::Login::at(&live_dir);
+    let parked = super::needs_sign_in::parked_files(&ctx.store)?;
     let first = snapshot(ctx, &state)?;
+    super::needs_sign_in::record_ended(&ctx.rs, &live_dir, before, first.identity_cause)?;
+    super::needs_sign_in::record_parked_ended(
+        &ctx.rs,
+        &ctx.store,
+        parked,
+        &first.candidate_refusals,
+    )?;
     log_skips(ctx, &mut out, &first);
     super::token_reports::report(ctx, &mut out, &first);
     for (name, cause) in first
