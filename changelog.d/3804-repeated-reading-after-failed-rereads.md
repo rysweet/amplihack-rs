@@ -6,9 +6,11 @@
   reading of the live login is decided on as before and, when it changes
   the figures, added to the series. Later readings that repeat the last
   accepted session and all-models week figures, in the same session window,
-  no longer count as fresh while the series rises. They are not added to
-  the series, and the cycle decides on the larger of the session use
-  projected to its clock and the one-interval projection. It swaps with
+  no longer count as fresh while the login rises. They are still added to
+  the series as before, and the cycle decides on the larger of the
+  one-interval projection on that series and the session use projected to
+  its clock from the first reading after the failures, so a repeat is never
+  decided below what the series alone gives. It swaps with
   `reason=projected` when that reaches `--session-at`. The projection to
   the clock runs at the rise across the failures, from the last accepted
   reading before them to the first after them over whatever span lies

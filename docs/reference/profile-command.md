@@ -8825,7 +8825,7 @@ line, one line says which source answered, its figures and its observation
 time (epoch seconds, or `none` when the reading carried none):
 
 ```
-2026-11-09T14:12:05Z reread: work live direct re-read s=72% w=15% observed 1762697160
+2026-11-09T14:12:05Z reread: work live direct re-read s=72% w=15% observed 1794233160
 ```
 
 The source is `stored direct reading` when the stored direct reading was
@@ -8932,24 +8932,27 @@ session limit. Each repeat was accepted as fresh, the rise left the series,
 and the projection above saw none.
 
 After a failed live re-read, the first accepted reading of the live login is
-decided on as before. When it changes the figures it is added to the series,
-since it carries the rise across the failures. From then on, an accepted
-reading that repeats the session figure and the all-models week figure of
-the last accepted reading, in the same session window, is not fresh evidence
-while the series rises. It is not added to the series and is not held. A
-first reading that already repeats the figures from before the failures is
-such a repeat.
+decided on as before. When it changes the figures it carries the rise across
+the failures. From then on, an accepted reading that repeats the session
+figure and the all-models week figure of the last accepted reading, in the
+same session window, is not fresh evidence while the login rises. A first
+reading that already repeats the figures from before the failures is such a
+repeat. A repeat is still added to the series and held exactly as it would
+be without this rule, so the series, its one-interval projection and the
+re-reads of later cycles are the ones the rotator has without it.
 
 For a repeat, the decision uses the larger of two projections: the
-one-interval projection above, and the session use projected to the cycle's
-clock:
+one-interval projection above, on the series with the repeat added, and the
+session use projected to the cycle's clock:
 
 ```
-projected = last + rate * (now - time of last)
+projected = first + rate * (now - time of first)
 ```
 
-where `last` is the last point's session figure and `rate` is the larger
-of two rates:
+where `first` is the session figure of the first accepted reading after the
+failures when that reading changed the figures, or of the last accepted
+reading before the failures when it repeated them. `rate` is the larger of
+two rates, both fixed when that first reading is taken:
 
 - the rise across the gap: from the last accepted reading before the failed
   re-reads to the first accepted reading after them, over whatever span
@@ -8960,8 +8963,13 @@ of two rates:
   rise, 10 points in about seven minutes, with no rate. A short span gives a
   steeper rate, which swaps sooner, never later;
 - the series rate of the one-interval projection above, over points at
-  least one interval apart, counting the first reading after the failures.
-  It covers a rise before the failures.
+  least one interval apart, as it stands when the first reading after the
+  failures is taken, counting that reading when it changed the figures. It
+  covers a rise before the failures. The repeats added later can only
+  flatten the series, and do not lower this rate.
+
+Since the one-interval projection is always one of the two, a repeat is
+never decided below the figure the series gives without this rule.
 
 When the larger projection reaches `--session-at`, the decision runs again
 on it as for any projection, and a threshold swap it gives is logged with
@@ -8977,13 +8985,13 @@ and readings are decided as before, as soon as:
 - the series refuses the first reading, as it refuses a lower figure in the
   same session window;
 - a reading's session window resets, by a reset time more than one hour
-  later than the last point's;
-- the last point's session window can no longer be open; or
+  later than that of the reading the projection to the clock runs from;
+- that reading's session window can no longer be open; or
 - neither rate shows a rise, as for an idle login.
 
 A later failed re-read starts the rule again. One that fails while repeats
-are held does not end it, and the rise across the gap stays in force, since
-the repeats were not accepted readings.
+are held does not end it: the projection to the clock still runs from the
+same reading at the same rate.
 
 The rule cannot tell a usage source that repeats an old figure from a login
 that has really stopped. A login that rose before or across the failures
@@ -9000,12 +9008,23 @@ For example, at the default `--interval` of 600 seconds, with
 `--session-at 95` and a cycle a minute, the login reads 62%. For the next
 six cycles its cached reading stays at 62% and five re-reads fail. Seven
 minutes after the 62% reading it reads 72%, and re-reads then answer 72%
-with new observation times. The 72% reading is added, and the rise across
-the gap is 10 points in 420 seconds. The two readings are less than one
-interval apart, so the series rate and the one-interval projection have
-none, and the projection to the clock at the rise across the gap decides:
-from 72% it reaches 95% 966 seconds after the 72% reading, and the cycle 17
-minutes after that reading swaps with `reason=projected`.
+with new observation times. The rise across the gap is 10 points in 420
+seconds. The two readings are less than one interval apart, so the series
+rate has none when 72% is read. The repeats are added to the series, and its
+one-interval projection reaches 82% at most, in the cycle where they stretch
+the series from 62% to one interval; after that the series holds only 72%.
+The projection to the clock at the rise across the gap decides: from 72% it
+reaches 95% 966 seconds after the 72% reading, and the cycle 17 minutes
+after that reading swaps with `reason=projected`.
+
+Near the line the series' own projection can decide first. With the same
+settings, the login reads 75%, five re-reads fail, and seven minutes later
+it reads 85%; re-reads then answer 85%. In the cycle three minutes after
+the 85% reading the repeats have stretched the series from 75% to one
+interval, the one-interval projection is 95%, and that cycle swaps with
+`reason=projected`, as it does without the rule. The projection to the
+clock is then about 89.3%, and reaches 95% only seven minutes after the 85%
+reading.
 
 When both readings come before the failures, six minutes apart, the first
 reading after the failures repeats 72%, so there is no rise across the gap

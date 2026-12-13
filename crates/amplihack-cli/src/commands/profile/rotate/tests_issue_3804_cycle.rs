@@ -15,11 +15,14 @@
 //!
 //! The tests run at the default `--interval` of 600 seconds, as the
 //! incident did (it passed no `--interval`). The good points are six or
-//! seven minutes apart, less than one interval, so the series rate and the
-//! one-interval projection have none: the logged order swaps on the rise
-//! across the failures alone. With both good points before the failures
+//! seven minutes apart, less than one interval, so the series rate has none
+//! when the first reading after the failures is taken. The repeats are added
+//! to the series as before, and once they stretch it to one interval its
+//! one-interval projection reaches 82% at most: the logged order swaps on the
+//! rise across the failures. With both good points before the failures
 //! there is no rise across them, so that order swaps on the series rate at
-//! `--interval 300` and keeps the login at the default.
+//! `--interval 300` and keeps the login at the default. Near the line, the
+//! series' own projection decides first (`a_repeat_near_the_line_...`).
 
 use super::super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use super::super::decide::{Probed, Reading};
@@ -63,6 +66,7 @@ lane!(flat);
 lane!(changed);
 lane!(changed_high);
 lane!(ahead);
+lane!(near_line);
 
 fn setup(
     e: &Env,
@@ -154,18 +158,14 @@ macro_rules! run {
     }};
 }
 
-/// The cycle after the last point at 72% whose decision first reaches
-/// `--session-at`: the larger of the projection to the clock at the rate of
-/// `rise` points in `span` seconds, and the projection one `interval`
-/// ahead, which has a rate only over a span of at least one interval.
-fn first_reaching(rise: f64, span: i64, interval: i64) -> i64 {
+/// The cycle after the last point at 72% whose projection to the clock, at
+/// the rate of `rise` points in `span` seconds, first reaches
+/// `--session-at`. In the runs that use it the series' own one-interval
+/// projection stays well below the line, so this projection decides.
+fn first_reaching(rise: f64, span: i64) -> i64 {
     let rate = rise / span as f64;
-    let ahead = (span >= interval).then_some(72.0 + rate * interval as f64);
     (1..=CYCLES)
-        .find(|k| {
-            let to_clock = 72.0 + rate * (k * CYCLE) as f64;
-            ahead.map_or(to_clock, |a| to_clock.max(a)) >= f64::from(SESSION_AT)
-        })
+        .find(|k| 72.0 + rate * (k * CYCLE) as f64 >= f64::from(SESSION_AT))
         .unwrap()
 }
 
@@ -173,27 +173,31 @@ fn first_reaching(rise: f64, span: i64, interval: i64) -> i64 {
 /// direct; cycles whose cached reading stays at 62% and whose re-reads fail
 /// [`FAILED`] times; then 72% direct, seven minutes after 62%; then up to
 /// [`CYCLES`] cycles a minute apart whose cached reading stays at 72% and
-/// whose re-reads answer `answers` stamped with the clock. Returns the
-/// environment, the seconds from 62% to 72%, and the cycle after 72% that
-/// swapped, if any.
+/// whose re-reads answer `answers` stamped with the clock. `$before` and
+/// `$after` replace 62% and 72% when given. Returns the environment, the
+/// seconds from the first reading to the second, and the cycle after the
+/// second that swapped, if any.
 macro_rules! logged {
-    ($lane:ident, $answers:expr) => {{
+    ($lane:ident, $answers:expr) => {
+        logged!($lane, 62.0, 72.0, $answers)
+    };
+    ($lane:ident, $before:expr, $after:expr, $answers:expr) => {{
         let (e, mut c) = start!($lane, after_failures($answers), $lane::confirm);
         let t0 = now();
-        let got = cycle!($lane, c, t0, Live::Direct(62.0, WEEK));
+        let got = cycle!($lane, c, t0, Live::Direct($before, WEEK));
         assert_ne!(got, CycleOutcome::Swapped, "{}", log_of(&e));
         // The cached reading is frozen from the second of these cycles.
         for k in 1..=FAILED as i64 + 1 {
-            let live = Live::Passive(62.0, WEEK, k * CYCLE);
+            let live = Live::Passive($before, WEEK, k * CYCLE);
             let got = cycle!($lane, c, t0 + k * CYCLE, live);
             assert_ne!(got, CycleOutcome::Swapped, "{}", log_of(&e));
         }
         assert_eq!($lane::live_calls(), FAILED, "{}", log_of(&e));
         let t72 = t0 + (FAILED as i64 + 2) * CYCLE;
-        let got = cycle!($lane, c, t72, Live::Direct(72.0, WEEK));
+        let got = cycle!($lane, c, t72, Live::Direct($after, WEEK));
         assert_ne!(got, CycleOutcome::Swapped, "{}", log_of(&e));
         let swapped = (1..=CYCLES).find(|k| {
-            let live = Live::Passive(72.0, WEEK, k * CYCLE);
+            let live = Live::Passive($after, WEEK, k * CYCLE);
             cycle!($lane, c, t72 + k * CYCLE, live) == CycleOutcome::Swapped
         });
         (e, t72 - t0, swapped)
@@ -203,23 +207,23 @@ macro_rules! logged {
 /// The incident in the order the issue logged it, at the default
 /// `--interval`: 62%, five failed re-reads, 72% seven minutes after 62%,
 /// then re-reads that answer 72% with new observation times. The first
-/// reading after the failures carries the rise and is noted; its repeats are
-/// not, and the cycle swaps by the one whose projection from 72% at the rise
-/// across the failures reaches `--session-at`. The two points are less than
-/// one interval apart, so only that rise gives a rate. Without the rule each
-/// repeat is a fresh point, 62% leaves the series and no cycle swaps.
+/// reading after the failures carries the rise; its repeats are noted as
+/// before but are not fresh evidence, and the cycle swaps by the one whose
+/// projection from the first 72% at the rise across the failures reaches
+/// `--session-at`. The two points are less than one interval apart, so only
+/// that rise gives the rate. Without the rule each repeat is a fresh point,
+/// 62% leaves the series and no cycle swaps.
 #[test]
 fn the_logged_incident_swaps_when_the_projection_reaches_the_line() {
     let (e, span, swapped) = logged!(logged, &[rd(72.0, WEEK, None)]);
     let log = log_of(&e);
     assert!(logged::live_calls() > FAILED, "no re-read answered: {log}");
-    assert_eq!(swapped, Some(first_reaching(10.0, span, INTERVAL)), "{log}");
+    assert_eq!(swapped, Some(first_reaching(10.0, span)), "{log}");
 }
 
 /// A live re-read that fails again while the repeats are held does not end
-/// the rule. The repeats were not accepted readings, so the rise across the
-/// failures still runs from 62% to 72%, and the cycle swaps when the logged
-/// order does.
+/// the rule. The projection still runs from the first 72% reading at the
+/// rise from 62%, and the cycle swaps when the logged order does.
 #[test]
 fn a_failed_reread_among_the_repeats_keeps_the_rise() {
     let mut answers = vec![rd(72.0, WEEK, None); 2];
@@ -228,7 +232,7 @@ fn a_failed_reread_among_the_repeats_keeps_the_rise() {
     let log = log_of(&e);
     let failed = fresh_msg::answered(&work(), Source::Direct, &Probed::failed());
     assert_eq!(log.matches(&failed).count(), FAILED + 1, "{log}");
-    assert_eq!(swapped, Some(first_reaching(10.0, span, INTERVAL)), "{log}");
+    assert_eq!(swapped, Some(first_reaching(10.0, span)), "{log}");
 }
 
 /// Both good points before the failures: 62% then 72% `GAP` apart, five
@@ -248,7 +252,7 @@ fn repeats_after_failed_rereads_swap_when_the_projection_reaches_the_line() {
         incident::live_calls() > FAILED,
         "no re-read answered: {log}"
     );
-    let first = first_reaching(10.0, GAP, 300);
+    let first = first_reaching(10.0, GAP);
     assert_eq!(swapped, Some(first), "{log}");
     // The re-read lines name the source and what it returned.
     let swap_at = t1 + first * CYCLE;
@@ -334,5 +338,23 @@ fn a_repeat_takes_the_larger_projection() {
     let log = log_of(&e);
     assert_eq!(ahead::live_calls(), 2, "{log}");
     assert_eq!(got, CycleOutcome::Swapped, "{log}");
+    assert!(log.contains("reason=projected"), "{log}");
+}
+
+/// Near the line, a repeat is never decided below the decision the series
+/// gives without the rule. At the default `--interval`: 75%, five failed
+/// re-reads, 85% seven minutes later, then repeats of 85%. The repeats are
+/// added to the series as before, so in the cycle 180 s after the 85%
+/// reading the series runs from 75% to the third 85% over one interval, and
+/// the projection one interval ahead is 95%: that cycle swaps, as it does
+/// without the rule. The projection to the clock is then about 89.3%.
+/// Were the repeats left out of the series, the one-interval projection
+/// would have no rate and the swap would come 420 s after the 85% reading.
+#[test]
+fn a_repeat_near_the_line_swaps_no_later_than_without_the_rule() {
+    let (e, span, swapped) = logged!(near_line, 75.0, 85.0, &[rd(85.0, WEEK, None)]);
+    let log = log_of(&e);
+    assert_eq!(span, 420, "{log}");
+    assert_eq!(swapped, Some(180 / CYCLE), "{log}");
     assert!(log.contains("reason=projected"), "{log}");
 }
