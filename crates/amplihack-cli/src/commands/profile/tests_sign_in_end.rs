@@ -16,8 +16,10 @@ use std::path::{Path, PathBuf};
 
 /// A token value the stand-in prints; it must never be shown or kept.
 pub(crate) const SENTINEL: &str = "SENTINEL-TOKEN-3750-never-shown";
-/// The end time the stand-in reports by default, and how it is shown.
-pub(crate) const END: &str = "2026-12-13T09:00:00Z";
+/// The end time the stand-in reports by default, and how it is shown. It
+/// lies far ahead of the clock: an end already past is shown with
+/// `(sign-in ended)` beside it, which the tests here do not expect.
+pub(crate) const END: &str = "2099-12-13T09:00:00Z";
 
 /// A shell stand-in for `claude` in its own temporary folder. For each
 /// login it counts its runs and records its arguments, by the folder name
@@ -206,7 +208,7 @@ fn the_end_time_is_read_in_each_form_and_only_from_login_expires_at() {
         parse_end(&format!(r#"{{"loginExpiresAt":"{END}"}}"#)),
         Some(at)
     );
-    let offset = r#"{"loginExpiresAt":"2026-12-13T10:00:00+01:00"}"#;
+    let offset = r#"{"loginExpiresAt":"2099-12-13T10:00:00+01:00"}"#;
     assert_eq!(parse_end(offset), Some(at));
     assert_eq!(
         parse_end(&format!(r#"{{"loginExpiresAt":{at}}}"#)),
