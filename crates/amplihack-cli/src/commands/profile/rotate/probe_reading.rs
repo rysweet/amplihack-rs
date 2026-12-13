@@ -286,9 +286,12 @@ pub fn label_for(
             | ErrorReason::WaitFailed
             | ErrorReason::NoClaude,
         ) => Some(ProbeLabel::ProbeError),
-        Some(ErrorReason::NotSignedIn(_) | ErrorReason::Excluded | ErrorReason::ProfileRefused) => {
-            None
-        }
+        Some(
+            ErrorReason::NotSignedIn(_)
+            | ErrorReason::Excluded
+            | ErrorReason::NotRefreshed(_)
+            | ErrorReason::ProfileRefused,
+        ) => None,
         None if state == UsageState::Timeout => Some(ProbeLabel::Timeout),
         None => None,
     }

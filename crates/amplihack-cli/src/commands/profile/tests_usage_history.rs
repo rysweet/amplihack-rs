@@ -81,6 +81,7 @@ fn row(name: &str, rep: UsageReport) -> Row {
         sign_in_ends: None,
         sign_in_end_cause: None,
         sign_in_ended: false,
+        excluded: false,
     }
 }
 
@@ -1871,31 +1872,5 @@ mod excluded {
         let (recent, _) = read_recent(&r.root, T, 6 * HOUR);
         assert_eq!(recent, vec![old_line(T - 2 * HOUR), old_line(T - HOUR)]);
         assert_eq!(r.bytes(), before, "the file keeps the old lines as written");
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Issue #2218 (D5): the refusal text for a named excluded profile
-// ---------------------------------------------------------------------------
-
-mod excluded_refusal {
-    use super::super::usage_cmd::excluded_refusal;
-    use super::name;
-
-    #[test]
-    fn the_refusal_names_the_profile_and_the_command_that_set_the_exclusion() {
-        assert_eq!(
-            excluded_refusal(&name("shared")),
-            "shared: excluded (in auto-switch exclude list); not probed \
-             (amplihack profile auto-switch exclude)"
-        );
-    }
-
-    #[test]
-    fn the_refusal_holds_no_path_or_account() {
-        let line = excluded_refusal(&name("shared"));
-        for word in ["/", "@", ".credentials", "uuid"] {
-            assert!(!line.contains(word), "{word}: {line}");
-        }
     }
 }

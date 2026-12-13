@@ -2524,7 +2524,7 @@ take. Work through these:
   With it off the step keeps its own login and has no `login capacity`
   exit.
 - **The other profiles are in the exclude list.** The same command lists
-  them. An excluded profile is never read and never counts.
+  them. The wait never reads an excluded profile and never counts it.
 - **The step chose its own login.** A step launched with an explicit
   `CLAUDE_CONFIG_DIR` is left where it was put. A step on `~/.claude` ends
   on `rotator capacity` or `login changed` instead.
