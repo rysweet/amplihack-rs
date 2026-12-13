@@ -117,6 +117,15 @@ fn a_credit_entry_limit_is_model_only_without_recurring_calls_and_allows_opus() 
             assert_eq!(l.overflow_blocked.get("spare"), Some(&block));
             assert!(!l.overflow_blocked.contains_key("credit"));
 
+            // A due move still cannot call or enter credit on Fable while
+            // its record stands, even though it is the first credit candidate.
+            std::fs::write(dir.join("calls"), "").unwrap();
+            cycle(ctx, live_out(), &table, Mode::Watch);
+            assert!(!f.live_is("credit"), "{}", f.log());
+            let due = calls(dir);
+            assert!(due.iter().all(|(who, _)| who != "credit"), "{due:?}");
+            assert_eq!(record(f, "credit", Fable), Some(rec));
+
             // The same newly written Fable record cannot prevent Opus entry.
             ctx.settings.models = HostModels::of(&[Opus]);
             answers(dir, "credit", "accept");
