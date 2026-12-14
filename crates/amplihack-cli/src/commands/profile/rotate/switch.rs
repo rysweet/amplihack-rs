@@ -372,10 +372,8 @@ fn platform_blocked(
 /// session stopped on a limit before now is woken, one stopped later is not.
 /// Held cycles leave this record in place (`cycle.rs`).
 ///
-/// Issue #3733: the switch has just written the default pointer, so it is the
-/// person's now. The rotator's `credit_pointed` marker is cleared, or a
-/// pointer naming the same credit login would be taken for the rotator's:
-/// recipe steps would take it and the next swap would clear it.
+/// Issue #3733: the switch wrote the pointer, so it is the person's now; the
+/// `credit_pointed` marker is cleared so the rotator never takes it for its own.
 fn record_switch(rs: &RotateState) -> Result<(), ProfileError> {
     let mut l = rs.load_ledger()?.unwrap_or_default();
     let t = now();
