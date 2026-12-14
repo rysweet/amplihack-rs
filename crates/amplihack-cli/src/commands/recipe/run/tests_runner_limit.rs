@@ -169,15 +169,18 @@ fn zero_and_empty_set_no_limit() {
     }
 }
 
-/// A value that is not a whole number of seconds is refused before the
-/// runner starts: whoever set the variable wanted a limit, so running with
-/// none would hide the typo until the run had gone on too long.
+/// A value that is not a whole number of seconds is refused before the run
+/// exists: whoever set the variable wanted a limit, so running with none
+/// would hide the typo until the run had gone on too long. The refusal comes
+/// before the run folder and the recovery record, so the work root stays
+/// empty and the runner never starts.
 #[test]
 fn an_invalid_value_refuses_to_start_the_run() {
+    use std::os::unix::ffi::OsStrExt;
     let _guard = crate::test_support::home_env_lock()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let (mut env, _work_root) = fixture_env();
+    let (mut env, work_root) = fixture_env();
     let temp = tempfile::tempdir().expect("failed to create temp dir");
     let runner = temp.path().join("recipe-runner-rs");
     let started = temp.path().join("started");
@@ -190,33 +193,74 @@ fn an_invalid_value_refuses_to_start_the_run() {
         ),
     );
     let recipe = temp.path().join("recipe.yaml");
-    std::fs::write(&recipe, "name: invalid-limit-probe\nsteps: []\n")
-        .expect("failed to write recipe");
+    std::fs::write(
+        &recipe,
+        "name: invalid-limit-probe\nsteps:\n  - id: echo\n    type: bash\n    command: echo hi\n",
+    )
+    .expect("failed to write recipe");
     env.assign("RECIPE_RUNNER_RS_PATH", &runner);
 
-    for value in ["abc", "-5", "1.5", "6h"] {
+    let not_unicode = std::ffi::OsStr::from_bytes(b"6\xffh");
+    let values: [&std::ffi::OsStr; 5] = [
+        "abc".as_ref(),
+        "-5".as_ref(),
+        "1.5".as_ref(),
+        "6h".as_ref(),
+        not_unicode,
+    ];
+    for value in values {
         env.assign(TIMEOUT_ENV, value);
+        let shown = value.to_string_lossy();
         let error = recipe_runner_timeout().expect_err("an invalid value is an error");
         let message = format!("{error:#}");
         assert!(message.contains(TIMEOUT_ENV), "{message}");
-        assert!(message.contains(value), "{message}");
+        assert!(message.contains(&*shown), "{message}");
 
-        let error = super::execute_recipe_via_rust_for_test(
-            &recipe,
-            &BTreeMap::new(),
-            false,
-            true,
-            temp.path(),
+        let mut out = Vec::new();
+        let error = super::run_recipe_with(
+            &recipe.display().to_string(),
             &[],
+            false,
+            false,
+            "table",
+            Some(&temp.path().display().to_string()),
             None,
+            &super::RootSandboxPreflight {
+                agent_binary: claude,
+                decision: || amplihack_utils::root_sandbox::SkipPermissionsEnv::NotRoot,
+                governor: None,
+            },
+            &mut out,
         )
         .expect_err("an invalid value stops the run before it starts");
-        let message = format!("{error:#}");
-        assert!(message.contains(TIMEOUT_ENV), "{value}: {message}");
         assert!(
             !started.exists(),
-            "{value}: the runner started despite an invalid limit"
+            "{shown}: the runner started despite an invalid limit"
         );
+        let left: Vec<_> = std::fs::read_dir(work_root.path())
+            .map(|entries| {
+                entries
+                    .map(|entry| entry.expect("read work root").path())
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(
+            left.is_empty(),
+            "{shown}: the refused run left a run folder or recovery record: {left:?}"
+        );
+        let message = format!("{error:#}");
+        let out = String::from_utf8_lossy(&out);
+        assert!(message.contains(TIMEOUT_ENV), "{shown}: {message}\n{out}");
+    }
+}
+
+fn claude(_: &Path) -> amplihack_utils::agent_binary::Resolution {
+    amplihack_utils::agent_binary::Resolution {
+        binary: "claude".to_string(),
+        source: amplihack_utils::agent_binary::ResolutionSource::Env,
+        context_file: None,
+        unusable_contexts: Vec::new(),
+        session_marker: None,
     }
 }
 

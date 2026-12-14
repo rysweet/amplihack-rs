@@ -737,40 +737,103 @@ mod tests {
 
     // ── #2022: no wall-clock limit on an agent turn ───────────────────────────
 
+    /// A FIFO the test holds open for reading and writing, so neither the
+    /// test's open nor the stand-in's open blocks. A stand-in that reads a
+    /// line from it waits until the test calls [`Hold::release`]; nothing
+    /// else ends that wait.
+    #[cfg(unix)]
+    struct Hold {
+        path: std::path::PathBuf,
+        file: std::fs::File,
+        _dir: tempfile::TempDir,
+    }
+
+    #[cfg(unix)]
+    impl Hold {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().expect("temp dir");
+            let path = dir.path().join("hold");
+            let status = Command::new("mkfifo")
+                .arg(&path)
+                .status()
+                .expect("run mkfifo");
+            assert!(status.success(), "mkfifo {}", path.display());
+            let file = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&path)
+                .expect("open the FIFO");
+            Self {
+                path,
+                file,
+                _dir: dir,
+            }
+        }
+
+        /// A `sh` stand-in that waits on this FIFO, then runs `then`.
+        fn stand_in(&self, then: &str) -> Command {
+            let mut cmd = Command::new("sh");
+            cmd.arg("-c")
+                .arg(format!("read _hold < \"$1\"; {then}"))
+                .arg("sh")
+                .arg(&self.path);
+            cmd
+        }
+
+        fn release(&mut self) {
+            self.file.write_all(b"go\n").expect("release the FIFO");
+        }
+    }
+
+    /// With no limit, the wait returns only when the child exits, and the
+    /// child exits only when the test releases it.
     #[cfg(unix)]
     #[test]
     fn wait_for_child_exit_with_no_limit_waits_for_the_exit() {
-        let mut child = Command::new("sh")
-            .args(["-c", "sleep 0.3; exit 3"])
-            .spawn()
-            .expect("spawn sh");
-        let status = wait_for_child_exit(&mut child, None)
+        let mut hold = Hold::new();
+        let mut child = hold.stand_in("exit 3").spawn().expect("spawn sh");
+        let waiter = thread::spawn(move || wait_for_child_exit(&mut child, None));
+        assert!(
+            !waiter.is_finished(),
+            "the wait returned while the child was held"
+        );
+        hold.release();
+        let status = waiter
+            .join()
+            .expect("waiter thread")
             .expect("wait")
             .expect("no limit returns only on exit");
         assert_eq!(status.code(), Some(3));
     }
 
-    /// A stand-in agent reads its prompt from stdin after a delay. A limit
-    /// shorter than the delay stops it; `run_output_stdin`, which auto mode
-    /// uses for each turn, has no limit and returns its output.
+    /// A stand-in agent waits on a FIFO, then echoes its prompt from stdin.
+    /// Under a limit it never exits unaided, so the limit stops it.
+    /// `run_output_stdin`, which auto mode uses for each turn, has no limit:
+    /// it returns the output once the test releases the agent.
     #[cfg(unix)]
     #[test]
     fn run_output_stdin_has_no_limit_where_a_timeout_would_stop_the_agent() {
-        let agent = || {
-            let mut cmd = Command::new("sh");
-            cmd.args(["-c", "sleep 0.5; cat"]);
-            cmd
-        };
+        let never_released = Hold::new();
         let limited = run_output_with_timeout_stdin(
-            agent(),
+            never_released.stand_in("cat"),
             Duration::from_millis(100),
             Some(b"prompt".to_vec()),
         )
-        .expect_err("a 100 ms limit stops the stand-in agent");
+        .expect_err("a limit stops a stand-in agent that never exits unaided");
         assert!(format!("{limited:#}").contains("timed out"), "{limited:#}");
 
-        let output =
-            run_output_stdin(agent(), Some(b"prompt".to_vec())).expect("no limit: runs to exit");
+        let mut hold = Hold::new();
+        let agent = hold.stand_in("cat");
+        let turn = thread::spawn(move || run_output_stdin(agent, Some(b"prompt".to_vec())));
+        assert!(
+            !turn.is_finished(),
+            "the turn returned while the agent was held"
+        );
+        hold.release();
+        let output = turn
+            .join()
+            .expect("turn thread")
+            .expect("no limit: runs to exit");
         assert!(output.status.success());
         assert_eq!(output.stdout, b"prompt");
     }

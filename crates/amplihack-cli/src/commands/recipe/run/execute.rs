@@ -725,6 +725,9 @@ pub(super) fn execute_recipe_via_rust(
     step_timeout: Option<u64>,
     agent_binary: amplihack_utils::agent_binary::Resolution,
 ) -> Result<RecipeRunResult> {
+    // Issue #2022: read first, as `run_recipe_with_options` does, so a
+    // malformed value stops the run before anything exists.
+    let runner_timeout = recipe_runner_timeout()?;
     execute_recipe_via_rust_fresh(
         recipe_path,
         context,
@@ -737,6 +740,7 @@ pub(super) fn execute_recipe_via_rust(
         agent_binary,
         false,
         super::super::resolve::select_bundle_root(working_dir)?.as_deref(),
+        runner_timeout,
     )
 }
 
@@ -753,6 +757,9 @@ pub(super) fn execute_recipe_via_rust_fresh(
     agent_binary: amplihack_utils::agent_binary::Resolution,
     fresh: bool,
     bundle_root: Option<&Path>,
+    // Issue #2022: the runner's wall-clock limit, read by the caller with
+    // `recipe_runner_timeout` before the run folder or recovery record exists.
+    timeout: Option<Duration>,
 ) -> Result<RecipeRunResult> {
     use crate::commands::orch::autodrive::{authorization::InvocationAuthorization, trusted};
     let invocation_name = recipe_name_for_correlation(recipe_path);
@@ -1323,7 +1330,6 @@ pub(super) fn execute_recipe_via_rust_fresh(
     // with its classification attached. Whether continuing is *worthwhile* is
     // not decided in this file; see `retry.rs` and `loop-health-evaluator.yaml`.
     let limits = TransientRetryLimits::from_env();
-    let timeout = recipe_runner_timeout()?;
     let last_verdict: RefCell<Option<FailureVerdict>> = RefCell::new(None);
 
     let (result, summary) = run_with_transient_retry(
@@ -2385,14 +2391,20 @@ pub(super) fn meaningful_stderr_tail_with_prior_drops(
 /// variable asked for a limit, and a typo such as `6h` must not quietly give
 /// them none.
 pub(crate) fn recipe_runner_timeout() -> Result<Option<Duration>> {
-    let raw = std::env::var(RECIPE_RUNNER_TIMEOUT_ENV).ok();
-    parse_runner_timeout(raw.as_deref()).map_err(|()| {
-        anyhow::anyhow!(
-            "{RECIPE_RUNNER_TIMEOUT_ENV}={:?} is not a whole number of seconds; \
-             set a positive whole number for a limit, or unset it (or set 0) for no limit",
-            raw.as_deref().unwrap_or_default()
-        )
-    })
+    // `var_os`: a value that is not valid Unicode is malformed, not unset.
+    let raw = std::env::var_os(RECIPE_RUNNER_TIMEOUT_ENV);
+    let text = raw.as_deref().map(|value| value.to_str().ok_or(()));
+    text.transpose()
+        .and_then(parse_runner_timeout)
+        .map_err(|()| {
+            anyhow::anyhow!(
+                "{RECIPE_RUNNER_TIMEOUT_ENV}={:?} is not a whole number of seconds; \
+                 set a positive whole number for a limit, or unset it (or set 0) for no limit",
+                raw.as_deref()
+                    .map(|value| value.to_string_lossy())
+                    .unwrap_or_default()
+            )
+        })
 }
 
 /// Parses a raw `AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS` value. `Ok(None)` is no
