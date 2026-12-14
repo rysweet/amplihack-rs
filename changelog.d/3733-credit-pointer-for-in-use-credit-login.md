@@ -31,3 +31,8 @@
   the pointer ends that wait `credit pointer` and runs again on the credit
   login. A step whose attempt already ran on the pointer and met a limit
   there is not sent back to it by the same pointer.
+- A limit a step meets on the credit login it was launched on through this
+  pointer is booked on that credit login, and its wait's `account=` names
+  it. Before, the block went on the spent login in `~/.claude`, so a spend
+  block on the credit login was never written and the rotator kept pointing
+  new launches at a credit login that no longer answered.

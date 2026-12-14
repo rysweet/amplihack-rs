@@ -2996,6 +2996,12 @@ there is not answered by sending it back to the same login, so its wait goes
 on until another event ends it (see
 [What ends a wait with no deadline](../reference/usage-limit-waits.md#what-ends-a-wait-with-no-deadline)).
 
+A limit that a launch on the pointer meets is the credit login's: the step
+books its block on the credit login, and its wait's `account=` names it,
+not the spent login in `~/.claude`. A spend block written that way is what
+makes the rotator see that the credit login no longer answers and clear the
+pointer (below).
+
 "Full" here means the live login has no room at all: a reading at 100%, a
 spend block, or no fresh reading. A live login past `--session-at` or
 `--week-at` but read fresh below 100% still has room; its ALERT is advisory

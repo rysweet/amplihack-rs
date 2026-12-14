@@ -11,6 +11,9 @@
 //! - a pointer a person set is still skipped, as #3406 wants;
 //! - its usage-limit wait follows `~/.claude`, so the rotator's next move
 //!   ends it and the retry runs on `~/.claude`, not on the old pointer;
+//! - a limit the step meets there is booked on the credit login, not on the
+//!   spent login in `~/.claude`, so the rotator sees when the credit login
+//!   stops answering;
 //! - the step's Claude is not pinned to the credit login
 //!   (`AMPLIHACK_CLAUDE_PROFILE` stays unset), and a launch nested in it
 //!   goes back to `~/.claude` once the rotator has cleared the pointer.
@@ -20,7 +23,7 @@
 
 #![cfg(unix)]
 
-use crate::issue_1618_fixture::{Fixture, WAIT_PREFIX, describe, private_file};
+use crate::issue_1618_fixture::{Fixture, SPEND_TEXT, WAIT_PREFIX, describe, private_file};
 use crate::issue_1618_wait_profiles::with_profiles;
 use crate::issue_1801_capacity_wait::{real_now, write_cycle};
 use crate::support::profile_default::set_default;
@@ -95,6 +98,45 @@ fn login_file(dir: &Path) -> (u64, Vec<u8>) {
 
 fn config_dir_of(f: &Fixture, attempt: u32) -> String {
     f.call("0", attempt)["CLAUDE_CONFIG_DIR"].clone()
+}
+
+/// The logins the rotate ledger holds a block for.
+fn blocked_logins(f: &Fixture) -> Vec<String> {
+    let text = fs::read_to_string(rotate_dir(f).join("ledger.json")).unwrap();
+    let l: serde_json::Value = serde_json::from_str(&text).unwrap();
+    l["overflow_blocked"]
+        .as_object()
+        .map(|m| m.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
+/// What the step left before the rotator's next move: the attempts made,
+/// and the logins the rotate ledger then held a block for.
+#[derive(Debug, Default, PartialEq)]
+struct BeforeMove {
+    attempts: Vec<u32>,
+    blocked: Vec<String>,
+}
+
+/// Runs the step until its first wait, then makes the rotator's next move:
+/// a swap onto `Z`, a login with room, which clears its pointer and marker
+/// and rewrites the ledger. The ledger's blocks are read just before that.
+fn run_until_the_rotators_next_move(
+    f: &Fixture,
+    cmd: &mut Command,
+) -> (std::process::Output, BeforeMove) {
+    let progress = format!("{WAIT_PREFIX}progress ");
+    let mut before = BeforeMove::default();
+    let out = f.run_watching(cmd, |line| {
+        if line.starts_with(&progress) && before.attempts.is_empty() {
+            before.attempts.push(f.count("0"));
+            before.blocked = blocked_logins(f);
+            copy_login_to_host(f, "Z");
+            fs::remove_file(f.profiles.join(".default")).unwrap();
+            write_cycle(&f.profiles, "Z", real_now());
+        }
+    });
+    (out, before)
 }
 
 #[test]
@@ -208,26 +250,43 @@ fn recipe_step_wait_on_the_credit_pointer_ends_at_the_rotators_next_move() {
         "You've hit your session limit · resets 11am (America/Los_Angeles)",
     );
 
-    let progress = format!("{WAIT_PREFIX}progress ");
-    let mut attempts_before_move = Vec::new();
-    let out = f.run_watching(&mut cmd, |line| {
-        if line.starts_with(&progress) && attempts_before_move.is_empty() {
-            attempts_before_move.push(f.count("0"));
-            // The rotator's next move: a swap onto a login with room, which
-            // clears its pointer and its marker.
-            copy_login_to_host(&f, "Z");
-            fs::remove_file(f.profiles.join(".default")).unwrap();
-            write_cycle(&f.profiles, "Z", real_now());
-        }
-    });
+    let (out, before) = run_until_the_rotators_next_move(&f, &mut cmd);
 
     assert!(out.status.success(), "{}", describe(&out));
-    assert_eq!(attempts_before_move, [1], "{}", describe(&out));
+    assert_eq!(before.attempts, [1], "{}", describe(&out));
+    // Attempt 1 ran on Y, so its limit is Y's, not the spent X's.
+    assert_eq!(before.blocked, ["Y"], "{}", describe(&out));
     assert_eq!(f.count("0"), 2);
     assert_eq!(
         config_dir_of(&f, 1),
         f.profiles.join("Y").display().to_string()
     );
     assert_eq!(config_dir_of(&f, 2), "<unset>");
+    assert_eq!(login_file(&f.profiles.join("Y")), credit);
+}
+
+/// The case the rotator's arrangement must see end: the credit login meets
+/// its spend limit. The step books the block on that login, where the
+/// rotator reads it (`credit_pointer::usable_in_use`), not on the spent
+/// plan login in `~/.claude`.
+#[test]
+fn a_spend_limit_on_the_credit_pointer_blocks_the_credit_login() {
+    let f = fixture();
+    let out = f.run(&mut f.cmd(&["profile", "overflow", "add", "Y"]));
+    assert!(out.status.success(), "overflow add Y: {}", describe(&out));
+    rotator_pointed_at_credit(&f);
+    let credit = login_file(&f.profiles.join("Y"));
+    let mut cmd = recipe_step(&f);
+    cmd.env("LIMIT_MESSAGE", SPEND_TEXT);
+
+    let (out, before) = run_until_the_rotators_next_move(&f, &mut cmd);
+
+    assert!(out.status.success(), "{}", describe(&out));
+    assert_eq!(before.attempts, [1], "{}", describe(&out));
+    assert_eq!(
+        config_dir_of(&f, 1),
+        f.profiles.join("Y").display().to_string()
+    );
+    assert_eq!(before.blocked, ["Y"], "{}", describe(&out));
     assert_eq!(login_file(&f.profiles.join("Y")), credit);
 }
