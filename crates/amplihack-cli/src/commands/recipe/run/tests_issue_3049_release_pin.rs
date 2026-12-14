@@ -57,7 +57,7 @@ struct Fixture {
 /// invocation moves the link to N+1 before printing, as an upgrade would.
 fn fixture(swap: bool) -> Fixture {
     let work_root = crate::test_support::IsolatedWorkRoot::new();
-    let mut env = crate::test_support::EnvGuard::capture(&[]);
+    let mut env = crate::test_support::clear_recipe_run_env();
     let tmp = tempfile::tempdir_in(
         std::env::var_os("TMPDIR").map_or_else(std::env::temp_dir, PathBuf::from),
     )
@@ -100,9 +100,6 @@ fn fixture(swap: bool) -> Fixture {
     .unwrap();
 
     env.assign("AMPLIHACK_AGENT_BINARY", "claude");
-    for key in crate::test_support::OUTER_RUN_IDENTITY_VARS {
-        env.clear(key);
-    }
     env.assign("HOME", tmp.path());
     env.assign("RECIPE_RUNNER_RS_PATH", &runner);
     env.assign("AMPLIHACK_HOME", &home);

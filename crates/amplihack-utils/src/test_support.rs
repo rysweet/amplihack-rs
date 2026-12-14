@@ -13,6 +13,9 @@ pub(crate) mod claude_profile_isolation;
 #[path = "../../../tests/support/bundle_root_decoy.rs"]
 pub(crate) mod bundle_root_decoy;
 
+#[path = "../../../tests/support/recipe_run_env.rs"]
+pub(crate) mod recipe_run_env;
+
 /// The shared stub writer: a short-lived `sh` writes each executable, so no
 /// fork of this process can inherit a write descriptor to it and make a
 /// concurrent exec fail with `ETXTBSY` (issues #1973 and #3699).

@@ -15,7 +15,7 @@ use crate::support::amplihack_bin::amplihack_bin;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 /// Linux `MAX_ARG_STRLEN`.
 const MAX_ARG_STRLEN: usize = 131_072;
@@ -330,7 +330,14 @@ fn runner_backed_step_receives_context_from_file_value() {
     let required = std::env::var_os("RECIPE_RUNNER_QA_BINARY").is_some()
         || std::env::var_os("AMPLIHACK_1570_REQUIRE_RECIPE_RUNNER").is_some();
     let runner = match installed_runner() {
-        Some(r) if Command::new(&r).arg("--version").output().is_ok() => r,
+        Some(r)
+            if crate::isolated_amplihack::recipe_run_env::command(&r)
+                .arg("--version")
+                .output()
+                .is_ok() =>
+        {
+            r
+        }
         _ if required => panic!("recipe-runner-rs is required for the runner-backed scenario"),
         _ => {
             eprintln!("recipe-runner-rs unavailable; skipping runner-backed scenario");
@@ -366,7 +373,14 @@ fn runner_backed_context_over_128_kib_in_total_reaches_the_step() {
     let required = std::env::var_os("RECIPE_RUNNER_QA_BINARY").is_some()
         || std::env::var_os("AMPLIHACK_1570_REQUIRE_RECIPE_RUNNER").is_some();
     let runner = match installed_runner() {
-        Some(r) if Command::new(&r).arg("--version").output().is_ok() => r,
+        Some(r)
+            if crate::isolated_amplihack::recipe_run_env::command(&r)
+                .arg("--version")
+                .output()
+                .is_ok() =>
+        {
+            r
+        }
         _ if required => panic!("recipe-runner-rs is required for the runner-backed scenario"),
         _ => {
             eprintln!("recipe-runner-rs unavailable; skipping runner-backed scenario");
@@ -468,7 +482,7 @@ fn runner_reports_unknown_fields(runner: &Path, dir: &Path) -> bool {
         "name: probe\ndescription: probe\nversion: 1.0.0\ncontext: {}\nsteps:\n  - id: s\n    type: bash\n    probe_field_1570: 1\n    command: \"true\"\n",
     )
     .unwrap();
-    let out = Command::new(runner)
+    let out = crate::isolated_amplihack::recipe_run_env::command(runner)
         .arg(&probe)
         .arg("--validate-only")
         .output()
@@ -508,7 +522,7 @@ fn recipe_runner_delivers_200k_value_to_bash_step() {
     assert!(value.len() > MAX_ARG_STRLEN);
     let source = f.write("payload.txt", &value);
 
-    let out = Command::new(&runner)
+    let out = crate::isolated_amplihack::recipe_run_env::command(&runner)
         .arg(&f.recipe)
         .arg("-C")
         .arg(&f.root)

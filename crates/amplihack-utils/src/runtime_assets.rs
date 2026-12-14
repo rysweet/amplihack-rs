@@ -337,7 +337,7 @@ mod tests {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let guard =
-            crate::test_support::EnvGuard::unset([crate::bundle_selection::BUNDLE_ROOT_ENV]);
+            crate::test_support::EnvGuard::unset(crate::test_support::recipe_run_env::RUN_ENV_VARS);
         (guard, lock)
     }
 
@@ -379,6 +379,7 @@ mod tests {
 
     #[test]
     fn iter_runtime_roots_returns_at_least_cwd() {
+        let _bundle = without_selected_bundle();
         let roots = iter_runtime_roots();
         // At minimum, cwd should be present
         assert!(!roots.is_empty(), "should find at least cwd");
@@ -573,6 +574,7 @@ mod tests {
         crate::test_support::bundle_root_decoy::assert_tests_pass_with_decoy_bundle(
             Some(crate::test_support::env_lock()),
             &[
+                "runtime_assets::tests::iter_runtime_roots_returns_at_least_cwd",
                 "runtime_assets::tests::resolve_asset_missing_file_fails",
                 "runtime_assets::tests::source_checkout_containing_the_executable_outranks_installed_home",
             ],

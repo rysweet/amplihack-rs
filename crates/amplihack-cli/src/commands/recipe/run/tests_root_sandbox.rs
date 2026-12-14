@@ -232,7 +232,7 @@ fn run_as_root_outside_a_sandbox(
     // workflow, the test would inherit that workflow's depth, the guard would
     // refuse, and the runner stub would never start, whatever the pre-flight
     // had decided.
-    let _orchestration_env = crate::test_support::clear_outer_run_env();
+    let _orchestration_env = crate::test_support::clear_recipe_run_env();
     let stub_dir = tempfile::tempdir().unwrap();
     let handed = stub_dir.path().join("handed");
     let runner = stub_dir.path().join("recipe-runner-rs");

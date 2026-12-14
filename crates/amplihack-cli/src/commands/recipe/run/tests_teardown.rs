@@ -1200,14 +1200,10 @@ fn fixture_environment() -> FixtureEnvironment {
         .tempdir()
         .expect("create the recipe fixture HOME");
     let work_root = crate::test_support::IsolatedWorkRoot::new();
-    let mut env = EnvGuard::capture(&[]);
+    let mut env = crate::test_support::clear_recipe_run_env();
     env.assign("HOME", home.path());
     // These assertions exercise generic runner/Claude staging, without a Codex stub.
     env.assign("AMPLIHACK_AGENT_BINARY", "claude");
-    // A fixture starts its own run even inside an active recipe session (#1984).
-    for key in crate::test_support::OUTER_RUN_IDENTITY_VARS {
-        env.clear(key);
-    }
     FixtureEnvironment {
         _env: env,
         _work_root: work_root,

@@ -182,15 +182,14 @@ fn fixture_environment() -> (
     crate::test_support::EnvGuard,
     crate::test_support::IsolatedWorkRoot,
 ) {
-    let mut keys = vec!["AMPLIHACK_AGENT_BINARY", "HOME"];
-    keys.extend(crate::test_support::OUTER_RUN_IDENTITY_VARS);
-    let saved = crate::test_support::EnvGuard::capture(&keys);
-    // These assertions exercise generic runner/Claude staging, without a Codex stub.
-    unsafe { std::env::set_var("AMPLIHACK_AGENT_BINARY", "claude") };
-    // Issue #1984: clear the outer run's identity, as the other recipe::run
-    // fixtures do, so the runner starts its own top-level run.
-    for key in crate::test_support::OUTER_RUN_IDENTITY_VARS {
-        unsafe { std::env::remove_var(key) };
+    let mut saved = crate::test_support::EnvGuard::capture(&["HOME"]);
+    for key in crate::test_support::recipe_run_env::RUN_ENV_VARS
+        .into_iter()
+        .chain(crate::test_support::OUTER_RUN_IDENTITY_VARS)
+    {
+        saved.clear(key);
     }
+    // These assertions exercise generic runner/Claude staging, without a Codex stub.
+    saved.assign("AMPLIHACK_AGENT_BINARY", "claude");
     (saved, crate::test_support::IsolatedWorkRoot::new())
 }

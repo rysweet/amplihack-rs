@@ -256,7 +256,11 @@ fn recipe_runner_exports_context_and_executes_shipped_report_step() {
     let runner = explicit_runner
         .clone()
         .unwrap_or_else(|| PathBuf::from("recipe-runner-rs"));
-    if Command::new(&runner).arg("--version").output().is_err() {
+    if crate::isolated_amplihack::recipe_run_env::command(&runner)
+        .arg("--version")
+        .output()
+        .is_err()
+    {
         if explicit_runner.is_some()
             || std::env::var_os("AMPLIHACK_1552_REQUIRE_RECIPE_RUNNER").is_some()
         {
@@ -282,7 +286,7 @@ fn recipe_runner_exports_context_and_executes_shipped_report_step() {
     );
     let recipe_path = tmp.path().join("regression.yaml");
     std::fs::write(&recipe_path, recipe).unwrap();
-    let output = Command::new(&runner)
+    let output = crate::isolated_amplihack::recipe_run_env::command(&runner)
         .arg(&recipe_path)
         .arg("--working-dir")
         .arg(tmp.path())
