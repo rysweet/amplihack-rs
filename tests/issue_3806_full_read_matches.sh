@@ -41,16 +41,16 @@ echo "=== issue #3806: full-read line matches under pipefail ==="
   allow="${TMP}/allow.txt"
   {
     printf '@target-user\nFixes #3806\n'
-    for i in $(seq 100000 112000); do
+    for i in $(seq 100000 125000); do
       printf '@filler-%s Fixes #%s\n' "$i" "$i"
     done
   } >"${allow}"
   mentions="$(tr '`' ' ' <"${allow}" | _build_mentions)"
   keys="$(tr '`' ' ' <"${allow}" | _build_closing_keys "${BUILD_REPO_NAME}")"
-  if [ "${#mentions}" -gt 65536 ] && [ "${#keys}" -gt 65536 ]; then
-    pass "1-fixture-size" "mention list ${#mentions} bytes, closing list ${#keys} bytes, both over 64 KiB"
+  if [ "${#mentions}" -gt 131072 ] && [ "${#keys}" -gt 131072 ]; then
+    pass "1-fixture-size" "mention list ${#mentions} bytes, closing list ${#keys} bytes, both over 128 KiB"
   else
-    fail "1-fixture-size" "mention list ${#mentions} bytes, closing list ${#keys} bytes, want both over 64 KiB"
+    fail "1-fixture-size" "mention list ${#mentions} bytes, closing list ${#keys} bytes, want both over 128 KiB"
   fi
 
   printf 'Thanks @target-user.\n\nFixes #3806\n' >"${TMP}/present.txt"

@@ -288,7 +288,10 @@ _amplihack_default_branch() {
 # _amplihack_delete_run_branch <repo> <branch> <intended>
 # Delete a single run-created branch from the shared remote and locally, while
 # never touching the intended PR branch, a protected base branch, the resolved
-# default branch, or a branch still checked out in some worktree. Fail-soft.
+# default branch, or a branch still checked out in some worktree. Fail-soft:
+# returns 0, or 2 when the worktrees cannot be listed, and then deletes
+# nothing. The listing is captured whole before the match, so grep's early
+# exit cannot make a held branch read as free under pipefail (#3839).
 _amplihack_delete_run_branch() {
   local repo="$1"
   local branch="$2"
@@ -301,9 +304,14 @@ _amplihack_delete_run_branch() {
   local default_branch
   default_branch="$(_amplihack_default_branch "$repo")"
   [ -z "$default_branch" ] || [ "$branch" != "$default_branch" ] || return 0
-  if git -C "$repo" worktree list --porcelain 2>/dev/null | grep -qxF "branch refs/heads/$branch"; then
-    return 0
-  fi
+  local wl
+  wl="$(git -C "$repo" worktree list --porcelain 2>/dev/null)" || {
+    echo "WARNING: cannot list worktrees in $repo; keeping run branch $branch" >&2
+    return 2
+  }
+  # Matched inside the shell: no temporary file or child process can fail and
+  # turn a held branch into "not held" before the remote delete below.
+  case $'\n'"$wl"$'\n' in *$'\n'"branch refs/heads/$branch"$'\n'*) return 0 ;; esac
   # Remote first (shared-remote clutter is the primary leak), then local.
   git -C "$repo" push origin --delete "$branch" >/dev/null 2>&1 || true
   git -C "$repo" branch -D "$branch" >/dev/null 2>&1 || true
@@ -339,7 +347,9 @@ _amplihack_list_nested_worktree_branches() {
 # cleanup_run_created_branches <repo> [intended_branch]
 # Delete every tracked run-created branch from the shared remote and locally,
 # preserving the intended PR branch, any branch currently checked out, and the
-# protected base branches. Idempotent; fail-soft.
+# protected base branches. Idempotent; fail-soft. A branch kept because the
+# worktrees could not be listed stays in the manifest for a later finalization;
+# the manifest is removed only when no such branch remains.
 cleanup_run_created_branches() {
   local repo="${1:-.}"
   local intended="${2:-}"
@@ -349,12 +359,18 @@ cleanup_run_created_branches() {
   [ -n "$manifest" ] || return 0
   [ -f "$manifest" ] || return 0
   [ -n "$intended" ] || intended="$(git -C "$repo" branch --show-current 2>/dev/null || true)"
-  local branch
+  local branch rc kept=""
   while IFS= read -r branch; do
-    _amplihack_delete_run_branch "$repo" "$branch" "$intended"
+    rc=0
+    _amplihack_delete_run_branch "$repo" "$branch" "$intended" || rc=$?
+    [ "$rc" -ne 2 ] || kept="${kept}${branch}"$'\n'
   done < "$manifest"
-  # Idempotent: the manifest is consumed once finalization has processed it.
-  rm -f -- "$manifest" 2>/dev/null || true
+  if [ -n "$kept" ]; then
+    printf '%s' "$kept" > "$manifest" 2>/dev/null || true
+  else
+    # Idempotent: the manifest is consumed once every branch in it is handled.
+    rm -f -- "$manifest" 2>/dev/null || true
+  fi
   return 0
 }
 
@@ -403,7 +419,7 @@ finalize_workflow_runtime_artifacts() {
   local b
   while IFS= read -r b; do
     [ -n "$b" ] || continue
-    _amplihack_delete_run_branch "$repo" "$b" "$intended"
+    _amplihack_delete_run_branch "$repo" "$b" "$intended" || true
   done <<RUNBRANCHES
 $nested_branches
 RUNBRANCHES

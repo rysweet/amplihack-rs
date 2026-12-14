@@ -239,7 +239,7 @@ assert_runtime_preflight_keeps_main_checkout_worktrees() {
     source "${RUNTIME_ARTIFACT_HELPER}"
 
     local case_dir="${WORK}/runtime-artifacts-1528"
-    local repo stderr_file real_git shim_dir
+    local repo stderr_file real_git shim_dir wl
     mkdir -p "${case_dir}"
     git init -b main "${case_dir}/main" >/dev/null
     repo="$(cd "${case_dir}/main" && pwd -P)"
@@ -257,7 +257,9 @@ assert_runtime_preflight_keeps_main_checkout_worktrees() {
         || fail "issue #1528: a kept worktrees/ must not fail the preflight: $(cat "${stderr_file}")"
     [[ -f "${repo}/worktrees/feat/other/wip.txt" ]] \
         || fail "issue #1528: preflight must never delete a main checkout's worktrees/ while it holds a registered worktree"
-    git -C "${repo}" worktree list --porcelain | grep -qxF "worktree ${repo}/worktrees/feat/other" \
+    wl="$(git -C "${repo}" worktree list --porcelain)" \
+        || fail "issue #1528: cannot list worktrees"
+    grep -qxF "worktree ${repo}/worktrees/feat/other" <<<"${wl}" \
         || fail "issue #1528: the run worktree must stay registered"
     grep -qxF "INFO: leaving ${repo}/worktrees in place: on the main checkout it holds other runs' worktrees (#1494)" "${stderr_file}" \
         || fail "issue #1528: preflight must say why it kept worktrees/ (got: $(cat "${stderr_file}"))"

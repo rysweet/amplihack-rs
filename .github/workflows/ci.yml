@@ -211,6 +211,9 @@ jobs:
       - name: Tools — line matches read their whole input under pipefail (issue #3806)
         shell: bash
         run: bash tests/issue_3806_full_read_matches.sh
+      - name: Tools — worktree listings are read whole under pipefail (issue #3839)
+        shell: bash
+        run: bash tests/issue_3839_worktree_list_full_read.sh
       - name: Recipe runner pin — ancestry check and its workflow (issue #1593)
         shell: bash
         run: bash tests/recipe_runner_pin_ancestry_test.sh

@@ -412,7 +412,8 @@ OTHER="$WORK/t8/other"
 git init -q -b feat/x "$OTHER" && git -C "$OTHER" commit -q --allow-empty -m other || harness_error "other repo failed"
 WT_ADMIN="$(git -C "$WT" rev-parse --absolute-git-dir)"
 printf '%s/.git\n' "$OTHER" > "$WT_ADMIN/gitdir"
-if git -C "$MAIN" worktree list --porcelain | grep -qx "worktree $OTHER"; then
+wl="$(git -C "$MAIN" worktree list --porcelain)" || harness_error "T8: git worktree list failed"
+if grep -qx "worktree $OTHER" <<<"$wl"; then
   (cd "$WORK" && bash "$TOOL" --pr 7 --branch feat/x --repo "$MAIN" >"$WORK/tool.out" 2>"$WORK/tool.err"); TRC=$?
   check_eq T8-rc "a foreign repository's directory is never the PR worktree (exit 3)" 3 "$TRC"
   if grep -q "$OTHER" "$WORK/tool.out"; then fail T8-out "the tool emitted the foreign path"; else pass T8-out "the foreign path is not emitted"; fi

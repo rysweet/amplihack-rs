@@ -122,11 +122,14 @@ branch_worktree_path() {
   '
 }
 
-# branch_is_checked_out_anywhere <branch> -> 0 if any worktree owns it.
+# branch_is_checked_out_anywhere <branch> -> 0 if any worktree owns it, 1 if
+# none does, and 2 when git cannot list the worktrees. The listing is captured
+# whole before the match, so grep's early exit cannot make a held branch read
+# as free under pipefail (#3839).
 branch_is_checked_out_anywhere() {
-  local branch="$1"
-  git worktree list --porcelain 2>/dev/null \
-    | grep -qxF "branch refs/heads/${branch}"
+  local branch="$1" wl
+  wl="$(git worktree list --porcelain 2>/dev/null)" || return 2
+  grep -qxF "branch refs/heads/${branch}" <<<"$wl"
 }
 
 # name_is_free <branch> -> 0 when the name has no local ref, no remote ref, and
@@ -140,9 +143,11 @@ name_is_free() {
   if git show-ref --verify --quiet "refs/remotes/origin/${branch}"; then
     return 1
   fi
-  if branch_is_checked_out_anywhere "$branch"; then
-    return 1
-  fi
+  # A worktree holds it (0) or the worktrees cannot be listed (2): not free.
+  local held=0
+  branch_is_checked_out_anywhere "$branch" || held=$?
+  [ "$held" -ne 2 ] || log "cannot list worktrees; treating ${branch} as taken"
+  [ "$held" -eq 1 ] || return 1
   local on_origin=0
   origin_has_branch "$branch" || on_origin=$?
   [ "$on_origin" -ne 0 ]
@@ -401,4 +406,6 @@ main() {
   esac
 }
 
-main "$@"
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  main "$@"
+fi
