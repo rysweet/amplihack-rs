@@ -11,8 +11,11 @@
 //!   process's `cmdline`, `environ`, `cwd`, `fd`, `stat`, ...).
 //!
 //! `/proc/self/*`, `/proc/<own pid>/*` and system files such as
-//! `/proc/loadavg` are allowed. Each test also checks that the command read
-//! its fake tree, so a trace that saw nothing cannot pass.
+//! `/proc/loadavg` are allowed. So is an `O_PATH` open of `/proc`: that
+//! handle cannot list the directory, so it is not a scan. `bwrap`, which
+//! runs the `claude auth status` probe of `profile switch` (issue #3812),
+//! opens `/proc` this way. Each test also checks that the command read its
+//! fake tree, so a trace that saw nothing cannot pass.
 //!
 //! This catches a host read wherever it is written, including in a file no
 //! source guard lists.
@@ -94,7 +97,8 @@ fn host_proc_reads(trace: &str, allowed: &BTreeSet<u32>) -> Vec<String> {
         };
         let path = path.trim_end_matches('/');
         let host = if path == "/proc" {
-            true
+            // The flags follow the path; an `O_PATH` handle cannot list.
+            !line.split('"').nth(2).is_some_and(|f| f.contains("O_PATH"))
         } else if let Some(rest) = path.strip_prefix("/proc/") {
             let first = rest.split('/').next().unwrap_or("");
             !first.is_empty()
@@ -156,6 +160,7 @@ fn the_trace_parser_flags_host_reads_and_nothing_else() {
 101 openat(AT_FDCWD, \"/proc/100/environ\", O_RDONLY|O_CLOEXEC) = 3
 100 openat(AT_FDCWD, \"/tmp/x/amplihack-fake-proc-1/7/environ\", O_RDONLY) = 3
 100 openat(AT_FDCWD, \"/proc\", O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY) = 4
+102 openat(AT_FDCWD, \"/proc\", O_RDONLY|O_PATH) = 3
 100 openat(AT_FDCWD, \"/proc/\", O_RDONLY|O_DIRECTORY) = 4
 100 openat(AT_FDCWD, \"/proc/4242/cmdline\", O_RDONLY|O_CLOEXEC) = 5
 101 readlink(\"/proc/4243/cwd\", \"/\", 4096) = 1
