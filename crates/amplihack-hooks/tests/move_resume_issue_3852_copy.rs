@@ -2,8 +2,10 @@
 //! `Copy to <account> and continue`, the session runs under a new
 //! conversation id, and the records the hooks keep for it follow that id.
 //!
-//! The hook is driven against recorded screen text (the menu with only
-//! Exit, Change login and Copy, then the confirmation screen) with a real
+//! The hook is driven against screen text built from the strings in the
+//! Claude Code release binaries, not captured from a live session (the
+//! menu with only Exit, Change login and Copy, then the confirmation
+//! screen), with a real
 //! on-disk record store in a private folder. Panes, keys and events are
 //! stand-ins: no tmux and no waiting.
 //!
@@ -15,7 +17,12 @@
 //!   record moves;
 //! - a prompt under another id in another pane takes nothing;
 //! - a copy in a pane the hook's environment does not name still sends the
-//!   keys, and logs that the records could not be tied to the new id.
+//!   keys, and logs that the records could not be tied to the new id;
+//! - an unrelated session started later in the same pane, under another
+//!   Claude Code process, takes nothing, and the copy is still there for
+//!   the copied session's own next prompt;
+//! - the prompt hook waits on the commit lock for at most
+//!   `PROMPT_LOCK_TIMEOUT`, and only for its own process's copy.
 
 use amplihack_hooks::limit_resume::decide::session_key;
 use amplihack_hooks::limit_resume::guard::{FsGuard, GuardStore};
@@ -25,7 +32,9 @@ use amplihack_hooks::limit_resume::keys::{
 use amplihack_hooks::limit_resume::log::{LogEntry, LogWriteFailure};
 use amplihack_hooks::limit_resume::move_resume::{COPY_UNLINKED, DEFERRAL_DROPPED, run_with_io};
 use amplihack_hooks::limit_resume::move_screen::{MoveScreen, classify};
-use amplihack_hooks::limit_resume::{Deps, Event, Outcome, record_prompt_in_pane_at};
+use amplihack_hooks::limit_resume::{
+    Deps, Event, Outcome, PROMPT_LOCK_TIMEOUT, record_prompt_in_pane_at,
+};
 use amplihack_utils::rotator_status::CycleStatus;
 use amplihack_utils::rotator_status::swap_record::{SwapReading, SwapRecord};
 use std::collections::VecDeque;
@@ -37,8 +46,17 @@ const OLD_ID: &str = "8f0d7c1e-before-copy";
 const NEW_ID: &str = "8f0d7c1e-after-copy";
 const TMUX: &str = "/tmp/tmux-1000/default,4242,0";
 const HOLDER: u32 = 31_337;
+/// The hook's ancestors, nearest first: the shell Claude Code ran the hook
+/// through, then Claude Code itself, which holds the pane (`HOLDER`), with
+/// their start times. A copy keeps the process, so the new id's hooks have
+/// the same list.
+const LINEAGE: &[[u64; 2]] = &[[31_400, 9_100], [HOLDER as u64, 9_000]];
+/// The ancestors of an unrelated `claude` started later in the same pane:
+/// another process, and so another start time, even should its id be the
+/// same as the old one's.
+const OTHER_LINEAGE: &[[u64; 2]] = &[[31_500, 12_100], [HOLDER as u64, 12_000]];
 
-// ── Recorded screens ────────────────────────────────────────────────────────
+// ── Screens (built from the release binaries' strings) ──────────────────────
 
 /// The account menu with `don't ask again` offered when `dont_ask` is set,
 /// and the cursor on option `cursor` (0 is `Exit Claude Code`).
@@ -83,10 +101,12 @@ fn confirmation(copy: bool, on_continue: bool) -> String {
     )
 }
 
-/// The walk through the menu with only Exit, Change login and Copy.
+/// The walk through the menu with only Exit, Change login and Copy: one
+/// draw per key.
 fn copy_walk() -> Vec<String> {
     vec![
         account_menu(0, false),
+        account_menu(1, false),
         account_menu(2, false),
         confirmation(true, false),
         confirmation(true, true),
@@ -97,6 +117,8 @@ fn copy_walk() -> Vec<String> {
 fn dont_ask_walk() -> Vec<String> {
     vec![
         account_menu(0, true),
+        account_menu(1, true),
+        account_menu(2, true),
         account_menu(3, true),
         confirmation(false, false),
         confirmation(false, true),
@@ -118,6 +140,8 @@ struct Fake {
     keys: Vec<Key>,
     lines: Vec<(Outcome, Option<String>)>,
     watching: bool,
+    /// What `lineage` gives: the hook's ancestors.
+    lineage: Vec<[u64; 2]>,
 }
 
 impl Fake {
@@ -137,6 +161,7 @@ impl Fake {
             keys: Vec::new(),
             lines: Vec::new(),
             watching: false,
+            lineage: LINEAGE.to_vec(),
         }
     }
 }
@@ -211,6 +236,9 @@ impl Deps for Fake {
     fn copy_link(&mut self, _: Option<&Pane>) -> Option<String> {
         self.link.clone()
     }
+    fn lineage(&mut self) -> Vec<[u64; 2]> {
+        self.lineage.clone()
+    }
 }
 
 fn link(pane: &str) -> Option<String> {
@@ -269,7 +297,13 @@ fn run(d: &mut Fake, session_id: &str) {
 fn root() -> tempfile::TempDir {
     let r = tempfile::tempdir().unwrap();
     FsGuard::new(r.path()).prepare(START - 400).unwrap();
-    record_prompt_in_pane_at(r.path(), Some(OLD_ID), link("%7").as_deref(), START - 300);
+    record_prompt_in_pane_at(
+        r.path(),
+        Some(OLD_ID),
+        link("%7").as_deref(),
+        LINEAGE,
+        START - 300,
+    );
     r
 }
 
@@ -296,7 +330,13 @@ fn a_copy_hands_the_sessions_records_to_the_new_conversation_id() {
     let resumed = store(&r).last_resume(&old).unwrap();
     assert!(resumed.is_some());
 
-    record_prompt_in_pane_at(r.path(), Some(NEW_ID), link("%7").as_deref(), d.now + 5);
+    record_prompt_in_pane_at(
+        r.path(),
+        Some(NEW_ID),
+        link("%7").as_deref(),
+        LINEAGE,
+        d.now + 5,
+    );
 
     let mut g = store(&r);
     assert_eq!(g.last_resume(&new).unwrap(), resumed);
@@ -354,7 +394,13 @@ fn going_on_without_a_copy_moves_no_record() {
     let resumed = store(&r).last_resume(&old).unwrap();
     assert!(resumed.is_some());
 
-    record_prompt_in_pane_at(r.path(), Some(NEW_ID), link("%7").as_deref(), d.now + 5);
+    record_prompt_in_pane_at(
+        r.path(),
+        Some(NEW_ID),
+        link("%7").as_deref(),
+        LINEAGE,
+        d.now + 5,
+    );
 
     let mut g = store(&r);
     assert_eq!(g.last_resume(&old).unwrap(), resumed);
@@ -375,6 +421,7 @@ fn a_copy_is_followed_only_in_its_own_pane() {
         r.path(),
         Some("other-session"),
         link("%9").as_deref(),
+        LINEAGE,
         d.now,
     );
     assert_eq!(store(&r).last_resume(&old).unwrap(), resumed);
@@ -385,7 +432,13 @@ fn a_copy_is_followed_only_in_its_own_pane() {
         None
     );
 
-    record_prompt_in_pane_at(r.path(), Some(NEW_ID), link("%7").as_deref(), d.now + 5);
+    record_prompt_in_pane_at(
+        r.path(),
+        Some(NEW_ID),
+        link("%7").as_deref(),
+        LINEAGE,
+        d.now + 5,
+    );
     assert_eq!(
         store(&r).last_resume(&session_key(NEW_ID)).unwrap(),
         resumed
@@ -410,7 +463,13 @@ fn a_copy_with_no_pane_link_is_confirmed_and_logged() {
     );
     assert_eq!(d.lines.last().map(|l| l.0), Some(Outcome::ResumedKeys));
 
-    record_prompt_in_pane_at(r.path(), Some(NEW_ID), link("%7").as_deref(), d.now + 5);
+    record_prompt_in_pane_at(
+        r.path(),
+        Some(NEW_ID),
+        link("%7").as_deref(),
+        LINEAGE,
+        d.now + 5,
+    );
     assert_eq!(store(&r).last_resume(&session_key(NEW_ID)).unwrap(), None);
 }
 
@@ -431,4 +490,109 @@ fn the_pane_link_names_the_pane_on_its_server() {
     );
     assert_eq!(copy_link(None, Some("%7")), None);
     assert_eq!(copy_link(Some(TMUX), Some("7")), None);
+}
+
+/// An unrelated `claude` started in the same pane after the copied session
+/// ended is another process: its prompt takes none of the old session's
+/// records, and takes no lock to find that out. The copied session's own
+/// next prompt still takes them.
+#[test]
+fn an_unrelated_session_in_the_same_pane_takes_nothing() {
+    let r = root();
+    let mut d = Fake::new(r.path(), Some(moved(4, 120)), copy_walk());
+    run(&mut d, OLD_ID);
+    let old = session_key(OLD_ID);
+    let resumed = store(&r).last_resume(&old).unwrap();
+    assert!(resumed.is_some());
+
+    record_prompt_in_pane_at(
+        r.path(),
+        Some("unrelated-session"),
+        link("%7").as_deref(),
+        OTHER_LINEAGE,
+        d.now + 5,
+    );
+    let unrelated = session_key("unrelated-session");
+    assert_eq!(store(&r).last_resume(&unrelated).unwrap(), None);
+    assert_eq!(store(&r).last_resume(&old).unwrap(), resumed);
+
+    // The unrelated session's move-resume hook takes nothing either.
+    let mut other = Fake::new(r.path(), None, Vec::new());
+    other.lineage = OTHER_LINEAGE.to_vec();
+    other.now = d.now + 10;
+    run(&mut other, "unrelated-session");
+    assert_eq!(store(&r).last_resume(&unrelated).unwrap(), None);
+
+    record_prompt_in_pane_at(
+        r.path(),
+        Some(NEW_ID),
+        link("%7").as_deref(),
+        LINEAGE,
+        d.now + 20,
+    );
+    assert_eq!(
+        store(&r).last_resume(&session_key(NEW_ID)).unwrap(),
+        resumed
+    );
+}
+
+/// With the commit lock held elsewhere, the copied session's prompt waits
+/// for it at most `PROMPT_LOCK_TIMEOUT`, then still records the prompt; a
+/// prompt from any other process does not wait at all.
+#[test]
+fn the_prompt_hook_waits_on_the_lock_no_longer_than_its_bound() {
+    use std::os::fd::AsRawFd;
+    let r = root();
+    let mut d = Fake::new(r.path(), Some(moved(4, 120)), copy_walk());
+    run(&mut d, OLD_ID);
+
+    let lock = std::fs::File::open(store(&r).resume_dir().join("lock")).unwrap();
+    // SAFETY: flock on an open descriptor; it reads no memory.
+    assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) }, 0);
+
+    let t = std::time::Instant::now();
+    record_prompt_in_pane_at(
+        r.path(),
+        Some("unrelated-session"),
+        link("%7").as_deref(),
+        OTHER_LINEAGE,
+        d.now + 5,
+    );
+    assert!(
+        t.elapsed() < PROMPT_LOCK_TIMEOUT,
+        "no wait for another process"
+    );
+
+    let t = std::time::Instant::now();
+    record_prompt_in_pane_at(
+        r.path(),
+        Some(NEW_ID),
+        link("%7").as_deref(),
+        LINEAGE,
+        d.now + 6,
+    );
+    let waited = t.elapsed();
+    assert!(waited >= PROMPT_LOCK_TIMEOUT, "waited {waited:?}");
+    assert!(
+        waited < PROMPT_LOCK_TIMEOUT * 8,
+        "waited {waited:?}, past the bound"
+    );
+    let new = session_key(NEW_ID);
+    assert_eq!(store(&r).prompted_at(&new).unwrap(), Some(d.now + 6));
+    assert_eq!(
+        store(&r).last_resume(&new).unwrap(),
+        None,
+        "the copy is not followed without the lock"
+    );
+    drop(lock);
+
+    // Once the lock is free, the session's next prompt follows the copy.
+    record_prompt_in_pane_at(
+        r.path(),
+        Some(NEW_ID),
+        link("%7").as_deref(),
+        LINEAGE,
+        d.now + 7,
+    );
+    assert!(store(&r).last_resume(&new).unwrap().is_some());
 }

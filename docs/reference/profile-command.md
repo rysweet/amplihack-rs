@@ -14753,7 +14753,7 @@ matched by its own text, lowercased; nothing from it is logged.
 | Screen | Recognised by | What the hook does |
 |---|---|---|
 | Refusal | The line `This session belongs to another account, so nothing was sent.` with no conversation turn below it | Sends the resume keys |
-| Account menu | An option line `Exit Claude Code` and one starting `Continue, and don't ask again` or reading `Copy to <account> and continue`; the selected option is the one menu line with the cursor (`>` or `❯`) | Moves the cursor with Down or Up to `Continue, and don't ask again` when it is offered, else to `Copy to <account> and continue`, then sends Enter; no keys when the cursor cannot be proved on a menu line (`selection-unproven`) |
+| Account menu | An option line `Exit Claude Code` and one starting `Continue, and don't ask again` or reading `Copy to <account> and continue`; the selected option is the one menu line with the cursor (`>` or `❯`) | Moves the cursor one Down or Up at a time to `Continue, and don't ask again` when it is offered, else to `Copy to <account> and continue`, then sends Enter; no keys when the cursor cannot be proved on a menu line (`selection-unproven`) |
 | Confirmation screen | A title starting `Copy this session to` or `Continue this session as`, or text starting `Continuing this conversation in a new account` or `From then on, this conversation's loops and scheduled tasks can run`, above the options `Continue` and `Go Back` | Up from `Go Back`, then Enter on `Continue`; nothing while the options are drawn dim (still disabled) |
 | None of these, readable | | No keys; the move is deferred (`not-resumed`, `move-deferred`) |
 | Unreadable | | No keys (`screen-unreadable`) |
@@ -14770,25 +14770,53 @@ shows.
 
 Each screen after the first is read after the pane has drawn again. The
 hook asks tmux to copy the pane's output into a named pipe in the private
-`resume/` folder (`pipe-pane -O -o`, which tmux runs as `exec cat > '<the
+`resume/` folder (`pipe-pane -O`, which tmux runs as `exec cat > '<the
 pipe>'`); its one `poll(2)` wait wakes when bytes arrive, reads them away
 unseen and captures the pane again, with `-e`, so dim options are seen as
-such. No timer, interval or retry is used. The watch is refused when the
-pane already has a pipe, and it is closed, and the named pipe removed,
-when the hook ends. A tmux activity hook was tried first with stand-in
+such. No timer, interval or retry is used.
+
+The pipe is opened by one `if-shell -F '#{pane_pipe}'` run, which tmux
+carries out as one command: when the pane already has a pipe it prints
+`busy` and changes nothing, so the watch is refused and the other
+program's pipe is kept. (`pipe-pane -o` is not used: on a pane that has a
+pipe it closes that pipe and still exits 0.) The run also sets the pane
+option `@amplihack-pane-watch` to the hook's process id. When the hook
+ends, a second `if-shell` run closes the pane's pipe only while the pane
+has one and that option still names the hook, and the named pipe is
+removed. A program that replaces the pane's pipe while the hook watches
+(a `pipe-pane` without `-o`) is not seen, and its pipe is closed when the
+hook ends. A pane that already logs through `pipe-pane`, such as one
+under the tmux-logging plugin, is never watched: its screens after the
+first are left for a person, logged as below.
+
+A capture can be taken before the hook's last key took effect, or while
+Claude Code is partway through drawing a screen. So the hook sends one key
+per step (the resume keys go as one unit) and reads the next screen
+against what that key should make it show. A capture that still shows the
+state before the key, or a frame the hook does not recognise, waits for
+the next draw and gets no key; a menu cursor where the hook's keys did not
+put it ends the walk with no keys (`selection-unproven`). With one key on
+its way at a time, the cursor cannot be moved past the chosen option,
+whether or not the menu wraps. After Enter on the menu only the
+confirmation screen goes on: the menu still on screen, or any other frame,
+waits, and nothing but Enter on `Continue` ends the walk as
+`resumed-keys`. One walk reads at most 32 draws while it waits, then
+leaves the screen for a person (`selection-unproven` or
+`confirm-unproven`). A tmux activity hook was tried first with stand-in
 output in a private tmux server (`scripts/probe-tmux-activity-hook.sh`,
 tmux 3.7b) and does not give one event per screen: `alert-activity` is
 raised per window, at most once for a window in a detached session until a
 client selects it.
 
-When the pane cannot be watched, the hook takes only the steps that need no
-later screen (the resume keys, and Enter on the menu's chosen option) and
-ends; any other screen waits for a person (`selection-unproven` or
-`confirm-unproven`). After keys that end in Enter, a screen that is none of
-those above is the session going on, and the hook ends with
-`resumed-keys`; after other keys, it ends with `screen-unrecognised`
-(`screen-unknown`) and types nothing more. A walk takes at most eight key
-steps for one move.
+When the pane cannot be watched, the hook takes only the steps it took
+before the walk (the resume keys, and Enter on the menu's chosen option)
+and ends: `resumed-keys` after the resume keys, and `screen-unrecognised`
+with `confirm-unproven` after the menu's Enter, as the confirmation screen
+it brings up cannot be read. Any other screen waits for a person
+(`selection-unproven` or `confirm-unproven`). After the resume keys, a
+screen that is none of those above is the session going on, and the hook
+ends with `resumed-keys`. A walk takes at most eight key steps for one
+move.
 
 The move is claimed under the resume lock with its own event key, in a
 domain apart from the limit events', before the first keys; first keys that
@@ -14801,8 +14829,11 @@ records the move under `resume/deferred/` for the session, logs
 `not-resumed` with `move-deferred`, and goes on waiting. When the
 session's next prompt is written, it watches the pane and walks the first
 move screen that shows, so an account menu that comes up at that prompt
-is answered even though no turn has ended; it then takes the record. If it
-cannot watch the pane, or ends first, the hook that starts when the next
+is answered even though no turn has ended; it then takes the record. That
+watch reads at most 32 draws: a turn that runs draws all the time, so
+when none of them shows a move screen the watch ends (`moved-on`,
+`draws-spent`), and a second prompt also ends it (`moved-on`), leaving the
+record in place. If it cannot watch the pane, or ends first, the hook that starts when the next
 turn ends takes the record, so the move counts as inside its turn and a
 refusal on screen is answered. This holds however many rotator cycles have
 run since the move, because the swap record, not the last cycle, says the
@@ -14830,13 +14861,23 @@ pruned with the prompt markers.
 After `Copy to <account> and continue`, the session goes on under a new
 conversation id, and the hooks' records for it move to that id. When the
 hook answers the confirmation screen after a copy, it writes, under
-`resume/copied/`, the old session's hash and the time, named by a hash of
-the tmux server (`$TMUX` without its client session index) and the pane
-id (`$TMUX_PANE`). The next hook in that pane under another session id,
-the `UserPromptSubmit` hook at the next prompt or the `move-resume` hook
-when the next turn ends, then moves the old session's resume record,
-prompt marker, deferred move and waiter name to its own id, under the
-resume lock, and removes the copy record. A record already kept under the
+`resume/copied/`, the old session's hash, the time, and the process id and
+start time of the Claude Code process that holds the pane, named by a hash
+of the tmux server (`$TMUX` without its client session index) and the pane
+id (`$TMUX_PANE`). The next hook in that pane under another session id
+whose own ancestors include that same process (the copy goes on in the
+same process), the `UserPromptSubmit` hook at the next prompt or the
+`move-resume` hook when the next turn ends, then moves the old session's
+resume record, prompt marker, deferred move and waiter name to its own id,
+under the resume lock, and removes the copy record. A `claude` started
+later in the same pane is another process: it takes nothing and takes no
+lock, and the record stays for the copied session. The
+`UserPromptSubmit` hook waits for the lock at most 250 ms; when it does
+not get it, the prompt is still recorded and the session's next
+`move-resume` hook moves the records. A copy record written when the
+confirmation's Enter was sent but no copy followed names a process whose
+session id did not change, so no hook takes it, and it is pruned with
+the prompt markers. A record already kept under the
 new id stays, and a resume record gains the old times. A copy older than
 the prompt markers' retention is removed without moving anything, and an
 untaken one is pruned with them. When the hook's environment does not
@@ -14849,7 +14890,8 @@ Its log lines use the outcomes of the limit-resume hook. `resumed-keys`
 is the hook's last line and carries the `detail` of its last step:
 `confirm-answered` for Enter on the confirmation screen, `menu-answered`
 for Enter on the menu, `menu-moved` or `confirm-moved` for cursor moves,
-and none for the refusal. `screen-unrecognised` exits `0` here and carries
+and none for the refusal. Only the refusal's keys and `confirm-answered`
+end a walk as `resumed-keys`. `screen-unrecognised` exits `0` here and carries
 one of `selection-unproven`, `confirm-unproven`, `screen-unknown` or
 `screen-unreadable`.
 

@@ -433,6 +433,48 @@ pub fn foreground_now(pid: u32) -> bool {
         .is_ok_and(|stat| parse_stat(&stat).is_some_and(|s| s.foreground()))
 }
 
+/// The process's start time, in clock ticks after boot: field 22 of
+/// `/proc/<pid>/stat`, read after the last `)` as [`parse_stat`] reads.
+/// With the process id it names one process for as long as the host runs,
+/// as a reused id has a later start. `None` for anything else.
+pub fn parse_start_time(text: &str) -> Option<u64> {
+    let close = text.rfind(')')?;
+    // Fields 3 (state) to 22 (starttime) follow the command name.
+    text[close + 1..]
+        .split_ascii_whitespace()
+        .nth(19)?
+        .parse()
+        .ok()
+}
+
+/// Issue #3852: `[process id, start time]` of this process's parent and
+/// each process above it, nearest first, up to [`MAX_ANCESTRY`] of them.
+/// The Claude Code process holding the pane is among them for every hook
+/// it runs ([`check_pane_owned`] finds it on this same chain), and keeps
+/// the same pair across a copy to a new conversation id; another `claude`
+/// started later in the pane does not. A `/proc` entry that cannot be read
+/// ends the list.
+pub fn lineage() -> Vec<[u64; 2]> {
+    let mut out = Vec::new();
+    let mut pid = std::os::unix::process::parent_id();
+    while pid > 1 && out.len() < MAX_ANCESTRY {
+        let Ok(stat) =
+            std::fs::read_to_string(Path::new("/proc").join(pid.to_string()).join("stat"))
+        else {
+            break;
+        };
+        let (Some(s), Some(born)) = (parse_stat(&stat), parse_start_time(&stat)) else {
+            break;
+        };
+        out.push([u64::from(pid), born]);
+        match u32::try_from(s.ppid) {
+            Ok(p) => pid = p,
+            Err(_) => break,
+        }
+    }
+    out
+}
+
 /// The hook's own ancestry is walked no further than this (issue #2695).
 /// A session's launcher sits one or two processes above Claude Code; a
 /// chain longer than this is malformed, not a session.

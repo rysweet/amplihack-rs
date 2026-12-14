@@ -30,8 +30,8 @@ use amplihack_hooks::limit_resume::keys::{
 };
 use amplihack_hooks::limit_resume::log::{LogEntry, LogWriteFailure};
 use amplihack_hooks::limit_resume::move_resume::{
-    CONFIRM_ANSWERED, DEFERRAL_DROPPED, INOTIFY_LOW, INOTIFY_RESERVE, INOTIFY_UNKNOWN,
-    MOVE_DEFERRED, NOT_INTERACTIVE, SUPERSEDED, qualifies, run_with_io,
+    CONFIRM_ANSWERED, DEFERRAL_DROPPED, DRAWS_SPENT, INOTIFY_LOW, INOTIFY_RESERVE, INOTIFY_UNKNOWN,
+    MAX_DRAWS, MOVE_DEFERRED, NOT_INTERACTIVE, SUPERSEDED, qualifies, run_with_io,
 };
 use amplihack_hooks::limit_resume::move_screen::{
     CONFIRM_UNPROVEN, Choice, MoveScreen, SELECTION_UNPROVEN, classify,
@@ -48,7 +48,7 @@ const SESSION_ID: &str = "8f0d7c1e-move";
 const TMUX: &str = "/tmp/tmux-1000/default,4242,0";
 const HOLDER: u32 = 31_337;
 
-// ── Captured screens ────────────────────────────────────────────────────────
+// ── Screens (written by hand, not captured from a live session) ────────────
 
 const NOTHING_SENT: &str = "\
 > refactor the parser
@@ -209,6 +209,9 @@ struct Fake {
     /// When set, the next `Prompted` event comes with a prompt marker
     /// written at this time.
     next_prompt: Option<i64>,
+    /// When set, the `Prompted` event after that comes with a marker
+    /// written at this time.
+    second_prompt: Option<i64>,
 }
 
 impl Fake {
@@ -246,6 +249,7 @@ impl Fake {
             can_watch: true,
             unwatched: 0,
             next_prompt: None,
+            second_prompt: None,
         }
     }
     fn screens(mut self, s: &[&str]) -> Self {
@@ -326,6 +330,7 @@ impl Deps for Fake {
             && let Some(t) = self.next_prompt.take()
         {
             self.guard.prompted = Some(t);
+            self.next_prompt = self.second_prompt.take();
         }
         if e == Event::Swap
             && let Some(r) = self.swaps.pop_front()
@@ -374,6 +379,9 @@ impl Deps for Fake {
     }
     fn copy_link(&mut self, _: Option<&Pane>) -> Option<String> {
         copy_link(Some(TMUX), Some("%7"))
+    }
+    fn lineage(&mut self) -> Vec<[u64; 2]> {
+        vec![[u64::from(HOLDER), 1]]
     }
 }
 
@@ -519,10 +527,22 @@ fn exit_claude_code_selected_never_gets_enter() {
         )]
     );
 
+    // The second capture still shows the cursor on Exit: the Up is on its
+    // way. No second Up is added to it, and no Enter follows; the pane
+    // then draws nothing the hook reads, and the walk ends after
+    // MAX_DRAWS draws with the menu left for a person.
     let mut on_exit = Fake::new(Some(moved(4, 120))).screens(&[&menu(2), &menu(2)]);
     run(&mut on_exit);
     assert!(!on_exit.keys.contains(&Key::Enter));
-    assert_eq!(on_exit.keys, vec![Key::Up, Key::Up]);
+    assert_eq!(on_exit.keys, vec![Key::Up]);
+    assert_eq!(
+        on_exit.lines,
+        vec![(
+            Outcome::ScreenUnrecognised,
+            Some(SELECTION_UNPROVEN.to_string())
+        )]
+    );
+    assert_eq!(on_exit.captures as usize, 1 + MAX_DRAWS);
 
     let mut moved_up = Fake::new(Some(moved(4, 120))).screens(&[&menu(2), &menu(1), CONFIRM]);
     run(&mut moved_up);
@@ -537,9 +557,11 @@ fn the_confirm_screen_gets_enter_only_on_continue() {
     let back = CONFIRM
         .replace("❯ Continue", "  Continue")
         .replace("  Go back", "❯ Go back");
+    // The second `back` is a capture taken before the Up landed: it gets
+    // no second Up.
     let mut d = Fake::new(Some(moved(4, 120))).screens(&[&back, &back, CONFIRM]);
     run(&mut d);
-    assert_eq!(d.keys, vec![Key::Up, Key::Up, Key::Enter]);
+    assert_eq!(d.keys, vec![Key::Up, Key::Enter]);
     assert_eq!(
         d.lines,
         vec![(Outcome::ResumedKeys, Some(CONFIRM_ANSWERED.to_string()))]
@@ -1112,10 +1134,12 @@ fn a_hand_switch_onto_a_credit_login_or_an_api_key_move_gets_no_keys() {
     }
 }
 
-// ── Issues #3850 and #3852: the recorded menu and confirmation forms ───────
+// ── Issues #3850 and #3852: the menu and confirmation forms ─────────────────
 //
-// The screens below are the forms recorded in the pull request, read from
-// the Claude Code releases: the account menu's options carry no numbers,
+// The screens below are built from the strings in the Claude Code release
+// binaries, as the pull request describes; none was captured from a live
+// session, since no run has reached a refused turn. The account menu's
+// options carry no numbers,
 // come in a fixed order, and the cursor starts on `Exit Claude Code`. The
 // confirmation screen's cursor starts on `Go Back`, and its options are
 // drawn dim while they are still disabled.
@@ -1170,7 +1194,7 @@ fn confirmation(copy: bool, on_continue: bool, dim: bool) -> String {
 }
 
 #[test]
-fn every_recorded_menu_form_names_its_target_and_the_proved_cursor() {
+fn every_menu_form_names_its_target_and_the_proved_cursor() {
     assert_eq!(
         classify(account_menu(0, true).as_bytes()),
         MoveScreen::Menu {
@@ -1197,7 +1221,7 @@ fn every_recorded_menu_form_names_its_target_and_the_proved_cursor() {
 }
 
 #[test]
-fn every_recorded_confirmation_form_is_recognised_and_dim_options_are_not_answered() {
+fn every_confirmation_form_is_recognised_and_dim_options_are_not_answered() {
     for copy in [true, false] {
         assert_eq!(
             classify(confirmation(copy, false, false).as_bytes()),
@@ -1228,6 +1252,8 @@ fn the_hook_goes_past_the_menu_and_the_confirmation_screen() {
     let screens = [
         NOTHING_SENT.to_string(),
         account_menu(0, true),
+        account_menu(1, true),
+        account_menu(2, true),
         account_menu(3, true),
         confirmation(false, false, true),
         confirmation(false, false, false),
@@ -1260,6 +1286,7 @@ fn the_hook_goes_past_the_menu_and_the_confirmation_screen() {
 fn a_menu_offering_only_copy_is_answered_with_copy() {
     let screens = [
         account_menu(0, false),
+        account_menu(1, false),
         account_menu(2, false),
         confirmation(true, false, false),
         confirmation(true, true, false),
@@ -1274,18 +1301,20 @@ fn a_menu_offering_only_copy_is_answered_with_copy() {
     assert_eq!(d.outcomes(), vec![Outcome::ResumedKeys]);
 }
 
-/// A screen the hook does not know, after its keys, gets no more keys.
+/// A screen the hook does not know, after its keys, gets no more keys: it
+/// may be a frame caught part-drawn, so the walk waits for a later draw,
+/// and when none shows the menu it ends with the menu left for a person.
 #[test]
 fn an_unknown_screen_in_the_walk_gets_no_keys() {
     let menu = account_menu(0, true);
     let mut d = Fake::new(Some(moved(4, 120))).screens(&[&menu, "$ ls\nREADME.md\n"]);
     run(&mut d);
-    assert_eq!(d.keys, vec![Key::Down, Key::Down, Key::Down]);
+    assert_eq!(d.keys, vec![Key::Down]);
     assert_eq!(
         d.lines,
         vec![(
             Outcome::ScreenUnrecognised,
-            Some(SCREEN_UNKNOWN.to_string())
+            Some(SELECTION_UNPROVEN.to_string())
         )]
     );
 }
@@ -1298,6 +1327,8 @@ fn a_deferred_move_is_answered_when_the_menu_shows_at_the_next_turn() {
     let screens = [
         IDLE.to_string(),
         account_menu(0, true),
+        account_menu(1, true),
+        account_menu(2, true),
         account_menu(3, true),
         confirmation(false, true, false),
     ];
@@ -1325,4 +1356,208 @@ fn a_deferred_move_is_answered_when_the_menu_shows_at_the_next_turn() {
         ]
     );
     assert_eq!(d.guard.deferred, None, "the answered deferral is taken");
+}
+
+// ── Keys on their way, part-drawn frames, and the draw budget ──────────────
+// Crusty review of PR #3870: a capture may be taken before the hook's last
+// key took effect, or while Claude Code is partway through drawing a
+// screen. The walk sends one key per step and acts only on a capture that
+// shows what the keys already sent should have made it show.
+
+/// Concern 1: after Enter on the menu, a frame caught part-drawn is not the
+/// session going on. The walk waits for the confirmation screen and answers
+/// it; nothing but Enter on `Continue` ends it as `resumed-keys`.
+#[test]
+fn a_part_drawn_frame_after_the_menus_enter_waits_for_the_confirmation() {
+    let part = "Copy this session to work@\n";
+    let screens = [
+        account_menu(3, true),
+        part.to_string(),
+        String::new(),
+        confirmation(false, false, false),
+        confirmation(false, true, false),
+    ];
+    let screens: Vec<&str> = screens.iter().map(String::as_str).collect();
+    let mut d = Fake::new(Some(moved(4, 120))).screens(&screens);
+    run(&mut d);
+    assert_eq!(d.keys, vec![Key::Enter, Key::Up, Key::Enter]);
+    assert_eq!(
+        d.lines,
+        vec![(Outcome::ResumedKeys, Some(CONFIRM_ANSWERED.to_string()))]
+    );
+}
+
+/// Concern 1: when no confirmation screen shows after the menu's Enter,
+/// the walk never logs `resumed-keys`; after MAX_DRAWS draws it ends with
+/// the confirmation left for a person.
+#[test]
+fn no_confirmation_after_the_menus_enter_is_never_logged_as_resumed() {
+    let mut d = Fake::new(Some(moved(4, 120))).screens(&[&account_menu(3, true), RUNNING]);
+    run(&mut d);
+    assert_eq!(d.keys, vec![Key::Enter]);
+    assert_eq!(
+        d.lines,
+        vec![(
+            Outcome::ScreenUnrecognised,
+            Some(CONFIRM_UNPROVEN.to_string())
+        )]
+    );
+    assert_eq!(d.captures as usize, 1 + MAX_DRAWS);
+}
+
+/// Concern 1: the menu still on screen after its Enter is the Enter on its
+/// way. It gets no second Enter, which would otherwise land on the
+/// confirmation screen's `Go Back`.
+#[test]
+fn the_menu_redrawn_after_its_enter_gets_no_second_enter() {
+    let screens = [
+        account_menu(3, true),
+        account_menu(3, true),
+        confirmation(false, false, false),
+        confirmation(false, true, false),
+    ];
+    let screens: Vec<&str> = screens.iter().map(String::as_str).collect();
+    let mut d = Fake::new(Some(moved(4, 120))).screens(&screens);
+    run(&mut d);
+    assert_eq!(d.keys, vec![Key::Enter, Key::Up, Key::Enter]);
+    assert_eq!(d.outcomes(), vec![Outcome::ResumedKeys]);
+}
+
+/// Concern 1: without a pane watch, Enter on the menu is still sent (the
+/// step the hook took before the walk), but the confirmation it brings up
+/// cannot be read, so the log says it was left, not that the session went
+/// on.
+#[test]
+fn the_menus_enter_without_a_watch_is_not_logged_as_resumed() {
+    let mut d = Fake::new(Some(moved(4, 120))).screens(&[&account_menu(3, true)]);
+    d.can_watch = false;
+    run(&mut d);
+    assert_eq!(d.keys, vec![Key::Enter]);
+    assert_eq!(
+        d.lines,
+        vec![(
+            Outcome::ScreenUnrecognised,
+            Some(CONFIRM_UNPROVEN.to_string())
+        )]
+    );
+}
+
+/// Concern 2: a capture taken after the first Down but before the second
+/// landed shows the cursor one line short. Exactly one key is ever on its
+/// way, so the hook waits instead of adding Downs to it, and the cursor
+/// cannot overshoot the target (the last option) and wrap to `Exit`.
+#[test]
+fn a_capture_that_misses_a_key_on_its_way_adds_no_keys() {
+    let screens = [
+        account_menu(0, true),
+        account_menu(0, true),
+        account_menu(1, true),
+        account_menu(1, true),
+        account_menu(2, true),
+        account_menu(3, true),
+        confirmation(false, false, false),
+        confirmation(false, true, false),
+    ];
+    let screens: Vec<&str> = screens.iter().map(String::as_str).collect();
+    let mut d = Fake::new(Some(moved(4, 120))).screens(&screens);
+    run(&mut d);
+    assert_eq!(
+        d.keys,
+        vec![
+            Key::Down,
+            Key::Down,
+            Key::Down,
+            Key::Enter,
+            Key::Up,
+            Key::Enter
+        ]
+    );
+    assert_eq!(d.outcomes(), vec![Outcome::ResumedKeys]);
+}
+
+/// Concern 2: a cursor that lands where no key of the hook's put it (a
+/// wrapped or extra move, or a person's key) is not walked from: no Enter,
+/// and the menu is left for a person.
+#[test]
+fn a_cursor_where_the_hooks_keys_did_not_put_it_gets_no_enter() {
+    for wrong in [2, 3] {
+        let screens = [account_menu(0, true), account_menu(wrong, true)];
+        let screens: Vec<&str> = screens.iter().map(String::as_str).collect();
+        let mut d = Fake::new(Some(moved(4, 120))).screens(&screens);
+        run(&mut d);
+        assert_eq!(d.keys, vec![Key::Down]);
+        assert!(!d.keys.contains(&Key::Enter));
+        assert_eq!(
+            d.lines,
+            vec![(
+                Outcome::ScreenUnrecognised,
+                Some(SELECTION_UNPROVEN.to_string())
+            )]
+        );
+    }
+}
+
+/// Concern 3: after a deferred move, the hook reads at most MAX_DRAWS
+/// draws of the session's next turn. A turn that runs without a move
+/// screen ends the watch (`moved-on`, `draws-spent`), and the deferral is
+/// left for the session's next hook.
+#[test]
+fn a_deferred_moves_watch_reads_a_bounded_number_of_draws() {
+    let mut screens = vec![IDLE.to_string()];
+    screens.extend(std::iter::repeat_n(RUNNING.to_string(), 4 * MAX_DRAWS));
+    let screens: Vec<&str> = screens.iter().map(String::as_str).collect();
+    let mut d = Fake::new(None)
+        .screens(&screens)
+        .events(&[Event::Swap, Event::Prompted]);
+    d.cycle = Some(cycle("swapped", "work"));
+    d.swaps.push_back(SwapRecord {
+        swapped_at: START + 30,
+        ..moved(5, 0)
+    });
+    d.next_prompt = Some(START + 480);
+    run(&mut d);
+    assert!(d.keys.is_empty());
+    assert_eq!(
+        d.lines,
+        vec![
+            (Outcome::NotResumed, Some(MOVE_DEFERRED.to_string())),
+            (Outcome::MovedOn, Some(DRAWS_SPENT.to_string())),
+        ]
+    );
+    // The idle capture, the one at the prompt, and MAX_DRAWS draws.
+    assert_eq!(d.captures as usize, 2 + MAX_DRAWS);
+    assert_eq!(d.guard.deferred, Some(START + 30), "left for the next hook");
+    assert_eq!(d.unwatched, 1, "the pane watch ends with the hook");
+}
+
+/// Concern 3: a second prompt while the deferred move's watch runs means
+/// the first was taken, so no menu held the session: the watch ends at
+/// once, and the deferral is left for the session's next hook.
+#[test]
+fn a_second_prompt_ends_a_deferred_moves_watch() {
+    let screens = [IDLE, RUNNING, RUNNING];
+    let mut d = Fake::new(None).screens(&screens).events(&[
+        Event::Swap,
+        Event::Prompted,
+        Event::Redrawn,
+        Event::Prompted,
+    ]);
+    d.cycle = Some(cycle("swapped", "work"));
+    d.swaps.push_back(SwapRecord {
+        swapped_at: START + 30,
+        ..moved(5, 0)
+    });
+    d.next_prompt = Some(START + 480);
+    d.second_prompt = Some(START + 900);
+    run(&mut d);
+    assert!(d.keys.is_empty());
+    assert_eq!(
+        d.lines,
+        vec![
+            (Outcome::NotResumed, Some(MOVE_DEFERRED.to_string())),
+            (Outcome::MovedOn, None),
+        ]
+    );
+    assert_eq!(d.captures, 3, "the idle capture, the prompt's, one draw");
+    assert_eq!(d.guard.deferred, Some(START + 30));
 }

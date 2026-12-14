@@ -1339,20 +1339,24 @@ The hook acts only on the rotator's own move between plan logins, or to
 or from a credit login, made inside the session's turn, or made while the
 session was idle and deferred by the hook of the turn before. It proves
 its pane as `limit-resume` does and walks the screens the move brings up,
-one step per screen: the resume keys at `nothing was sent`; Down or Up to
-`Continue, and don't ask again` when the account menu offers it, else to
-`Copy to <account> and continue`, then Enter; Up from `Go Back` and Enter
-on `Continue` in the confirmation screen. Each screen after the first is
-read after the pane draws again, which the hook learns from tmux's
-`pipe-pane` copy of the pane's output, with no timer or retry. `Exit
-Claude Code` and `Change login` are never chosen, Enter is sent only with
-the cursor proved on the chosen option, and an unknown screen gets no
-keys. A deferring hook goes on waiting and walks the menu when it comes up
-at the session's next prompt (see
+one key per step: the resume keys at `nothing was sent`; one Down or Up
+at a time to `Continue, and don't ask again` when the account menu offers
+it, else to `Copy to <account> and continue`, then Enter; Up from `Go
+Back` and Enter on `Continue` in the confirmation screen. Each screen
+after the first is read after the pane draws again, which the hook learns
+from tmux's `pipe-pane` copy of the pane's output, with no timer or retry,
+and is acted on only when it shows what the keys already sent should have
+made it show; a capture from before the last key landed, or a part-drawn
+frame, waits for the next draw. `Exit Claude Code` and `Change login` are
+never chosen, Enter is sent only with the cursor proved on the chosen
+option after every earlier key landed, only Enter on `Continue` ends the
+walk as resumed, and one walk reads at most 32 draws. A deferring hook
+goes on waiting and, for at most 32 draws after the session's next
+prompt, walks the menu if it comes up (see
 [Login-move resume](profile-command.md#login-move-resume)).
 After a copy to a new conversation id, the next hook in the same tmux
-pane under the new id moves the old session's records to it (see the same
-section).
+pane under the new id, run by the same Claude Code process, moves the old
+session's records to it (see the same section).
 
 Cost: because it is registered on `Stop`, every Claude Code session in
 which auto-switch is on keeps one waiting `amplihack-hooks` process, with

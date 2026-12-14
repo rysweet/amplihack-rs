@@ -9,9 +9,26 @@
 //! as before. No timer, interval or retry is involved: a pane that draws
 //! nothing wakes nothing.
 //!
-//! The watch is refused when the pane already has a pipe (tmux allows one
-//! per pane), so the hook never replaces another program's. Ending the
-//! watch closes the pane's pipe and removes the named pipe. The hook holds
+//! tmux allows one pipe per pane, and `pipe-pane -o` is a toggle: on a
+//! pane that already has a pipe it closes that pipe and still exits 0. So
+//! the watch never uses `-o` and never checks first in a separate run.
+//! One `if-shell -F '#{pane_pipe}'` run ([`start_argv`]), which tmux
+//! carries out as one command, prints `busy` and does nothing when the pane
+//! has a pipe; otherwise it opens the hook's pipe and tags the pane with
+//! the pane option [`TAG_OPTION`] set to the hook's process id. A pane
+//! with a pipe of its own (the tmux-logging plugin, for one) is therefore
+//! never watched: its move screens after the first are left for a person
+//! and logged as such (`selection-unproven` or `confirm-unproven`).
+//!
+//! Ending the watch ([`close_argv`]) closes the pane's pipe only while the
+//! pane still has one and still carries this hook's tag, again in one tmux
+//! run, and removes the named pipe. What that cannot see: a program that
+//! replaces the pane's pipe (a `pipe-pane` without `-o`) while the hook
+//! watches leaves the tag in place, so that program's pipe is closed when
+//! the hook ends. Under a tmux without per-pane options (before 3.0) the
+//! tag cannot be set: should the run still report success, the hook never
+//! closes that pipe, and it closes itself at the pane's next output once
+//! the hook has gone, as `cat` then finds no reader. The hook holds
 //! the pipe's write end as well as its read end, so a pipe that tmux
 //! closes never reports a hang-up that would wake every later wait.
 
@@ -25,36 +42,52 @@ use std::path::{Path, PathBuf};
 /// The named pipe's name in the private resume folder, with the hook's
 /// process id after it.
 pub const PIPE_PREFIX: &str = "pane-draws-";
+/// The pane option that names the hook whose pipe the pane has.
+pub const TAG_OPTION: &str = "@amplihack-pane-watch";
+/// What [`start_argv`]'s run prints when the pane already has a pipe.
+pub const BUSY: &str = "busy";
 
-/// The `tmux` argv that prints whether `pane` already has a pipe (`1`).
-pub fn piped_argv(pane: &Pane) -> Vec<String> {
-    ["display-message", "-p", "-t", pane.id(), "#{pane_pipe}"]
-        .into_iter()
-        .map(str::to_string)
-        .collect()
+/// Whether `path` can be put in tmux's command text and the shell command
+/// tmux runs without quoting: a plain absolute path of letters, digits and
+/// `/._+,:=@-`.
+fn plain_path(path: &str) -> bool {
+    path.starts_with('/')
+        && path
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/._+,:=@-".contains(&b))
 }
 
-/// The `tmux` argv that copies `pane`'s output into `fifo`, opening a pipe
-/// only when the pane has none (`-o`). `None` when the path cannot be
-/// quoted for the shell tmux runs the command with.
-pub fn pipe_argv(pane: &Pane, fifo: &Path) -> Option<Vec<String>> {
-    let path = fifo.to_str().filter(|p| !p.contains('\''))?;
+/// The one `tmux` run that, when `pane` has no pipe, copies its output into
+/// `fifo` and tags the pane with `tag`, and otherwise prints [`BUSY`] and
+/// changes nothing. `None` when the path is not [`plain_path`].
+pub fn start_argv(pane: &Pane, fifo: &Path, tag: u32) -> Option<Vec<String>> {
+    let path = fifo.to_str().filter(|p| plain_path(p))?;
+    let id = pane.id();
     Some(vec![
-        "pipe-pane".to_string(),
-        "-O".to_string(),
-        "-o".to_string(),
+        "if-shell".to_string(),
+        "-F".to_string(),
         "-t".to_string(),
-        pane.id().to_string(),
-        format!("exec cat > '{path}'"),
+        id.to_string(),
+        "#{pane_pipe}".to_string(),
+        format!("display-message -p {BUSY}"),
+        format!(
+            "pipe-pane -O -t {id} \"exec cat > '{path}'\" ; set-option -p -t {id} {TAG_OPTION} {tag}"
+        ),
     ])
 }
 
-/// The `tmux` argv that closes `pane`'s pipe.
-pub fn close_argv(pane: &Pane) -> Vec<String> {
-    ["pipe-pane", "-t", pane.id()]
-        .into_iter()
-        .map(str::to_string)
-        .collect()
+/// The one `tmux` run that closes `pane`'s pipe and clears the tag, only
+/// while the pane has a pipe and carries `tag`.
+pub fn close_argv(pane: &Pane, tag: u32) -> Vec<String> {
+    let id = pane.id();
+    vec![
+        "if-shell".to_string(),
+        "-F".to_string(),
+        "-t".to_string(),
+        id.to_string(),
+        format!("#{{&&:#{{pane_pipe}},#{{==:#{{{TAG_OPTION}}},{tag}}}}}"),
+        format!("pipe-pane -t {id} ; set-option -pu -t {id} {TAG_OPTION}"),
+    ]
 }
 
 fn open(path: &CString, flags: libc::c_int) -> io::Result<OwnedFd> {
@@ -72,6 +105,7 @@ fn open(path: &CString, flags: libc::c_int) -> io::Result<OwnedFd> {
 #[derive(Debug)]
 pub struct PaneWatch {
     pane: Pane,
+    tag: u32,
     fifo: PathBuf,
     read: OwnedFd,
     _write: OwnedFd,
@@ -85,12 +119,7 @@ impl PaneWatch {
         if !valid_pane_id(pane.id()) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "bad pane id"));
         }
-        if tmux(&piped_argv(pane))?.trim_ascii() != b"0" {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                "the pane already has a pipe",
-            ));
-        }
+        let tag = std::process::id();
         let fifo = dir.join(format!("{PIPE_PREFIX}{}", std::process::id()));
         match std::fs::remove_file(&fifo) {
             Ok(()) => {}
@@ -105,18 +134,26 @@ impl PaneWatch {
         }
         let opened =
             open(&path, libc::O_RDONLY).and_then(|read| Ok((read, open(&path, libc::O_WRONLY)?)));
-        let argv = pipe_argv(pane, &fifo);
+        let argv = start_argv(pane, &fifo, tag);
         let started = match (opened, argv) {
-            (Ok((read, write)), Some(argv)) => tmux(&argv).map(|_| (read, write)),
+            (Ok((read, write)), Some(argv)) => match tmux(&argv) {
+                Ok(out) if out.trim_ascii().is_empty() => Ok((read, write)),
+                Ok(_) => Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "the pane already has a pipe",
+                )),
+                Err(e) => Err(e),
+            },
             (Err(e), _) => Err(e),
             (_, None) => Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "the folder cannot be quoted",
+                "the folder is not a plain path",
             )),
         };
         match started {
             Ok((read, write)) => Ok(Self {
                 pane: pane.clone(),
+                tag,
                 fifo,
                 read,
                 _write: write,
@@ -136,7 +173,7 @@ impl PaneWatch {
 
 impl Drop for PaneWatch {
     fn drop(&mut self) {
-        let _ = tmux(&close_argv(&self.pane));
+        let _ = tmux(&close_argv(&self.pane, self.tag));
         let _ = std::fs::remove_file(&self.fifo);
     }
 }

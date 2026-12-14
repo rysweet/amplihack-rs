@@ -23,14 +23,17 @@
 //!                       naming the session's newest move-resume hook; an
 //!                       older hook that sees it replaced ends (issue
 //!                       #3777); kept as long as prompt markers
-//! copied/<sha256 hex>   two lines, a session key and epoch seconds,
-//!                       written when a move-resume hook confirmed
-//!                       `Copy to <account> and continue` in the session's
-//!                       tmux pane (issue #3852); named by the pane's link
+//! copied/<sha256 hex>   three lines, a session key, epoch seconds, and
+//!                       the process id and start time of the Claude Code
+//!                       process holding the pane, written when a
+//!                       move-resume hook confirmed `Copy to <account> and
+//!                       continue` in the session's tmux pane (issue
+//!                       #3852); named by the pane's link
 //!                       ([`super::keys::copy_link`]) and taken by the next
-//!                       hook in that pane under another session id, which
-//!                       moves the records above to its own id; kept as
-//!                       long as prompt markers
+//!                       hook in that pane under another session id that
+//!                       runs under that same process, which moves the
+//!                       records above to its own id; kept as long as
+//!                       prompt markers
 //! resume.log            see log.rs
 //! ```
 //!
@@ -61,8 +64,9 @@ pub const PROMPTED_RETENTION_SECS: i64 = MAX_WAIT.as_secs() as i64 + 3600;
 const DAY_SECS: i64 = 86_400;
 const MAX_SESSION_BYTES: u64 = 4096;
 const MAX_PROMPTED_BYTES: u64 = 64;
-/// Longest copy marker read: a 64-digit key, a time and two newlines.
-const MAX_COPY_BYTES: u64 = 128;
+/// Longest copy marker read: a 64-digit key, a time, a process id and
+/// start time, and three newlines.
+const MAX_COPY_BYTES: u64 = 192;
 /// The records [`GuardStore::follow_copy`] moves to the new id, by folder.
 const FOLLOWED: [&str; 4] = ["sessions", "prompted", "deferred", "waiting"];
 
@@ -153,20 +157,42 @@ pub trait GuardStore {
     /// record that cannot be parsed, is an error and is left in place.
     fn release(&mut self, event: &str, session: &str, now: i64) -> io::Result<()>;
     /// Issue #3852: remembers that `session`, in the tmux pane named by
-    /// `link`, was copied to a new conversation id at `now`, so the pane's
-    /// next hook under another id takes over its records. Replaces any
-    /// earlier copy for the pane. The default, for stores that keep no
-    /// records across ids, remembers nothing.
-    fn mark_copy(&mut self, _link: &str, _session: &str, _now: i64) -> io::Result<()> {
+    /// `link` and run by the Claude Code process `holder` (`[process id,
+    /// start time]`, see [`super::keys::lineage`]), was copied to a new
+    /// conversation id at `now`, so that process's next hook under another
+    /// id takes over its records. Replaces any earlier copy for the pane.
+    /// The default, for stores that keep no records across ids, remembers
+    /// nothing.
+    fn mark_copy(
+        &mut self,
+        _link: &str,
+        _session: &str,
+        _holder: [u64; 2],
+        _now: i64,
+    ) -> io::Result<()> {
         Ok(())
     }
     /// Issue #3852: when the pane named by `link` has a copy marked from
-    /// another session no older than the prompt markers' retention, moves
-    /// that session's resume record, prompt marker, deferred move and
-    /// waiter name to `session` and removes the copy, under the commit
-    /// lock. Returns whether records were moved. A copy marked from
-    /// `session` itself is left in place. The default moves nothing.
-    fn follow_copy(&mut self, _link: &str, _session: &str, _now: i64) -> io::Result<bool> {
+    /// another session no older than the prompt markers' retention, and the
+    /// process that copy names is in `lineage` (the calling hook's own
+    /// ancestors, [`super::keys::lineage`]), moves that session's resume
+    /// record, prompt marker, deferred move and waiter name to `session`
+    /// and removes the copy, under the commit lock. Returns whether records
+    /// were moved.
+    ///
+    /// A copy marked from `session` itself, or naming a process that is not
+    /// an ancestor of the caller, is left in place and nothing is locked:
+    /// an unrelated `claude` started later in the same pane is another
+    /// process, so it never takes the old session's records, and only the
+    /// copied session's own hooks ever wait on the lock here. The default
+    /// moves nothing.
+    fn follow_copy(
+        &mut self,
+        _link: &str,
+        _session: &str,
+        _lineage: &[[u64; 2]],
+        _now: i64,
+    ) -> io::Result<bool> {
         Ok(false)
     }
 }
@@ -660,25 +686,44 @@ impl GuardStore for FsGuard {
         write_private_atomic(&sessions, session, record.as_bytes())
     }
 
-    fn mark_copy(&mut self, link: &str, session: &str, now: i64) -> io::Result<()> {
+    fn mark_copy(
+        &mut self,
+        link: &str,
+        session: &str,
+        holder: [u64; 2],
+        now: i64,
+    ) -> io::Result<()> {
         check_key(link)?;
         check_key(session)?;
         let copied = self.ensure_resume_dir()?.join("copied");
         ensure_private_dir(&copied)?;
-        write_private_atomic(&copied, link, format!("{session}\n{now}\n").as_bytes())
+        let [pid, born] = holder;
+        write_private_atomic(
+            &copied,
+            link,
+            format!("{session}\n{now}\n{pid} {born}\n").as_bytes(),
+        )
     }
 
-    fn follow_copy(&mut self, link: &str, session: &str, now: i64) -> io::Result<bool> {
+    fn follow_copy(
+        &mut self,
+        link: &str,
+        session: &str,
+        lineage: &[[u64; 2]],
+        now: i64,
+    ) -> io::Result<bool> {
         check_key(link)?;
         check_key(session)?;
         let Some(copied) = self.existing_subdir("copied")? else {
             return Ok(false);
         };
         let marker = copied.join(link);
-        let Some((old, at)) = read_copy_marker(&marker)? else {
+        let Some((old, at, holder)) = read_copy_marker(&marker)? else {
             return Ok(false);
         };
-        if old == session {
+        // Checked before the lock: another session in the pane, or this
+        // one before the copy, never waits on it.
+        if old == session || !lineage.contains(&holder) {
             return Ok(false);
         }
         let dir = self.resume_dir();
@@ -689,7 +734,7 @@ impl GuardStore for FsGuard {
         )?;
         // Read again under the lock: another hook in the pane may have
         // taken the copy first.
-        if read_copy_marker(&marker)? != Some((old.clone(), at)) {
+        if read_copy_marker(&marker)? != Some((old.clone(), at, holder)) {
             return Ok(false);
         }
         if now - at <= PROMPTED_RETENTION_SECS {
@@ -753,9 +798,10 @@ impl FsGuard {
     }
 }
 
-/// Reads a copy marker: a session key, then epoch seconds. `Ok(None)` when
-/// it is missing; an error when it is not private or not in that form.
-fn read_copy_marker(file: &Path) -> io::Result<Option<(String, i64)>> {
+/// Reads a copy marker: a session key, epoch seconds, then a process id and
+/// start time on one line. `Ok(None)` when it is missing; an error when it
+/// is not private or not in that form.
+fn read_copy_marker(file: &Path) -> io::Result<Option<(String, i64, [u64; 2])>> {
     let Some((raw, meta)) = read_bounded_nofollow(file, MAX_COPY_BYTES)? else {
         return Ok(None);
     };
@@ -766,11 +812,24 @@ fn read_copy_marker(file: &Path) -> io::Result<Option<(String, i64)>> {
         ));
     }
     let text = std::str::from_utf8(&raw).ok();
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     let parsed = text
         .and_then(|t| t.strip_suffix('\n'))
-        .and_then(|t| t.split_once('\n'))
-        .filter(|(key, at)| is_key(key) && !at.is_empty() && at.bytes().all(|b| b.is_ascii_digit()))
-        .and_then(|(key, at)| Some((key.to_string(), at.parse::<i64>().ok()?)));
+        .and_then(|t| {
+            let mut lines = t.split('\n');
+            let (key, at, holder) = (lines.next()?, lines.next()?, lines.next()?);
+            let (pid, born) = holder.split_once(' ')?;
+            let ok =
+                lines.next().is_none() && is_key(key) && digits(at) && digits(pid) && digits(born);
+            ok.then_some((key, at, pid, born))
+        })
+        .and_then(|(key, at, pid, born)| {
+            Some((
+                key.to_string(),
+                at.parse::<i64>().ok()?,
+                [pid.parse::<u64>().ok()?, born.parse::<u64>().ok()?],
+            ))
+        });
     match parsed {
         Some(p) => Ok(Some(p)),
         None => Err(io::Error::new(

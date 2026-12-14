@@ -391,6 +391,14 @@ pub trait Deps {
     fn copy_link(&mut self, _pane: Option<&Pane>) -> Option<String> {
         None
     }
+    /// Issue #3852: `[process id, start time]` of each process above the
+    /// hook ([`keys::lineage`]). A copy is marked with the pane's holder
+    /// from this list and followed only by a hook whose list holds it. The
+    /// default, for stand-ins that model no processes, is empty, so no copy
+    /// is marked or followed.
+    fn lineage(&mut self) -> Vec<[u64; 2]> {
+        Vec::new()
+    }
 }
 
 /// Why [`send_resume`] stopped.
@@ -1319,6 +1327,10 @@ impl Deps for SystemDeps {
         self.copy_link.clone()
     }
 
+    fn lineage(&mut self) -> Vec<[u64; 2]> {
+        keys::lineage()
+    }
+
     fn send_keys(&mut self, pane: &Pane, key: Key) -> io::Result<()> {
         keys::tmux_send(pane, key)
     }
@@ -1340,35 +1352,53 @@ impl Deps for SystemDeps {
 /// Notes a user prompt in `session_id` for a waiting `limit-resume` hook.
 /// Called by the `UserPromptSubmit` hook with the resolved profile root;
 /// silent and never fails. It takes the commit lock only to follow a copy
-/// marked for its own tmux pane (issue #3852), and writes nothing unless
-/// `<root>/.auto-switch.d/resume/` already exists and is private.
+/// marked for its own tmux pane by its own Claude Code process (issue
+/// #3852), and then waits for it at most [`PROMPT_LOCK_TIMEOUT`]. It writes
+/// nothing unless `<root>/.auto-switch.d/resume/` already exists and is
+/// private.
 pub fn record_prompt(root: &Path, session_id: Option<&str>) {
     let var = |k: &str| std::env::var(k).ok();
     let link = keys::copy_link(var("TMUX").as_deref(), var("TMUX_PANE").as_deref());
-    record_prompt_in_pane_at(root, session_id, link.as_deref(), epoch_now());
+    let lineage = if link.is_some() {
+        keys::lineage()
+    } else {
+        Vec::new()
+    };
+    record_prompt_in_pane_at(root, session_id, link.as_deref(), &lineage, epoch_now());
 }
 
 /// [`record_prompt`] for a given profile root and time.
 pub fn record_prompt_at(root: &Path, session_id: Option<&str>, now: i64) {
-    record_prompt_in_pane_at(root, session_id, None, now);
+    record_prompt_in_pane_at(root, session_id, None, &[], now);
 }
 
+/// Longest the `UserPromptSubmit` hook waits for the commit lock to follow
+/// a copy (issue #3852). Only the copied session's own prompt ever asks
+/// for it ([`GuardStore::follow_copy`] checks the marker's process before
+/// it locks), and the lock is otherwise held only for a commit's few file
+/// writes. When it is not had in time, the prompt is still recorded and
+/// the session's next `move-resume` hook, which follows the copy at its
+/// start, moves the records instead.
+pub const PROMPT_LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(250);
+
 /// [`record_prompt_at`] in the tmux pane named by `link`
-/// ([`keys::copy_link`]). Issue #3852: when a move-resume hook copied
-/// another session to a new conversation id in that pane, the records of
-/// that session first move to this one
+/// ([`keys::copy_link`]), from a hook whose ancestors are `lineage`
+/// ([`keys::lineage`]). Issue #3852: when a move-resume hook copied a
+/// session run by one of those processes to a new conversation id in that
+/// pane, the records of that session first move to this one
 /// ([`GuardStore::follow_copy`]), so the prompt is weighed against them.
 pub fn record_prompt_in_pane_at(
     root: &Path,
     session_id: Option<&str>,
     link: Option<&str>,
+    lineage: &[[u64; 2]],
     now: i64,
 ) {
     if let Some(id) = session_id.filter(|id| session_id_ok(Some(id))) {
-        let mut guard = FsGuard::new(root);
+        let mut guard = FsGuard::with_lock_timeout(root, PROMPT_LOCK_TIMEOUT);
         let session = session_key(id);
         if let Some(link) = link {
-            let _ = guard.follow_copy(link, &session, now);
+            let _ = guard.follow_copy(link, &session, lineage, now);
         }
         let _ = guard.record_prompt(&session, now);
     }
@@ -1413,16 +1443,33 @@ fn system_deps(name: &str) -> Option<SystemDeps> {
         );
         return None;
     };
-    let var = |k: &str| std::env::var(k).ok();
-    Some(SystemDeps {
-        guard: FsGuard::new(&root),
-        root,
-        parent: std::os::unix::process::parent_id(),
-        pane: Pane::parse(var("TMUX").as_deref(), var("TMUX_PANE").as_deref()),
-        copy_link: keys::copy_link(var("TMUX").as_deref(), var("TMUX_PANE").as_deref()),
-        waiter: None,
-        watches: Vec::new(),
-        pane_watch: None,
-        entrypoint: std::env::var_os("CLAUDE_CODE_ENTRYPOINT"),
-    })
+    Some(SystemDeps::at(&root))
+}
+
+/// The real environment for the profile root `root`: the one the hook
+/// subcommands run with, built from this process's `$TMUX`, `$TMUX_PANE`
+/// and `$CLAUDE_CODE_ENTRYPOINT`, with this process's parent as the
+/// session. Public so a test can drive the real pane watch
+/// ([`Deps::watch_pane`], [`Deps::wait_event`], [`Deps::unwatch_pane`])
+/// against a stand-in `tmux` in a child process with its own environment.
+pub fn system_deps_at(root: &Path) -> impl Deps + use<> {
+    SystemDeps::at(root)
+}
+
+impl SystemDeps {
+    /// See [`system_deps_at`].
+    fn at(root: &Path) -> Self {
+        let var = |k: &str| std::env::var(k).ok();
+        Self {
+            guard: FsGuard::new(root),
+            root: root.to_path_buf(),
+            parent: std::os::unix::process::parent_id(),
+            pane: Pane::parse(var("TMUX").as_deref(), var("TMUX_PANE").as_deref()),
+            copy_link: keys::copy_link(var("TMUX").as_deref(), var("TMUX_PANE").as_deref()),
+            waiter: None,
+            watches: Vec::new(),
+            pane_watch: None,
+            entrypoint: std::env::var_os("CLAUDE_CODE_ENTRYPOINT"),
+        }
+    }
 }
