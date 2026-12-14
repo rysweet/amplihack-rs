@@ -71,8 +71,10 @@ pub struct SwapReading {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OverflowTarget {
     /// Its tier in `overflow=`: 1 to 9 for a credit profile, 10 for the
-    /// API-key profile. Written so the record is self-describing; no reader
-    /// decides on it.
+    /// API-key profile, and 0 for the rotator's credit fallback taken for
+    /// want of plan room (issue #3867), whose `spend_block` is an active
+    /// spend-limit or credit-limit block. Written so the record is
+    /// self-describing; no reader decides on it.
     pub tier: u8,
     /// A spend block stood on it when the record was written: its own, or
     /// the API-key block for the API-key profile.

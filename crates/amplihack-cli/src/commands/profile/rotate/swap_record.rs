@@ -27,6 +27,7 @@ use super::ledger::{RotateLedger, RotateState};
 use super::log::Sink;
 use super::plan_room::no_room;
 use super::platform_block;
+use super::settings::credit_fallback_hook::credit_room;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
@@ -98,6 +99,11 @@ fn plan_figures(reading: &Reading, windows: Option<&Windows>) -> (u8, u8) {
     let week = finite(windows.and_then(|w| w.week).map(|w| w.used)).map_or(100, percent);
     (session, week)
 }
+
+/// Issue #3867: the tier [`after_swap`] is given for a move onto the credit
+/// fallback for want of plan room, written as the record's overflow tier.
+/// No marked overflow profile has it (they are 1 to 9, or 10 for the API key).
+pub(super) const FALLBACK_TIER: u8 = 0;
 
 /// Whether a spend block stands on the marked overflow profile `to`, at
 /// `tier`, at `now`: its own block in `overflow_blocked`, or the API-key
@@ -261,9 +267,15 @@ pub(super) fn after_swap(
         );
         return;
     };
+    // Issue #3867: the credit fallback, taken for want of plan room, is on
+    // credits: only a spend-limit or credit-limit block takes its room.
     let overflow = tier.map(|tier| OverflowTarget {
         tier,
-        spend_block: spend_blocked(&l, to, tier, swapped_at),
+        spend_block: if tier == FALLBACK_TIER {
+            !credit_room(&l, to, swapped_at)
+        } else {
+            spend_blocked(&l, to, tier, swapped_at)
+        },
     });
     let reading = others
         .iter()

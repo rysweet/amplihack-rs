@@ -23,10 +23,10 @@ use std::time::{Duration, Instant};
 /// The ledger-derived `status` fields, split out for the line budget.
 #[path = "status_fields.rs"]
 mod status_fields;
+#[cfg(test)]
+pub(super) use status_fields::{Fallback, credit_fallback_line, credit_fallback_with};
 use status_fields::{api_key_line, overflow_line};
 pub(crate) use status_fields::{blocked_logins_line, credit_fallback, model_limit_lines};
-#[cfg(test)]
-pub(super) use status_fields::{credit_fallback_line, credit_fallback_with};
 
 const STOP_WAIT: Duration = Duration::from_secs(10);
 /// How long `profile overflow clear` waits for the rotate state lock, and
@@ -154,7 +154,7 @@ pub fn status(store: &ProfileStore, home: Option<&Path>, source: RootSource) {
         "overflow: {overflow}\napi key: {api_key}\nblocked logins: {blocked_logins}\non overflow: {on_overflow}"
     );
     let live_name = ledger.as_ref().and_then(|l| l.live.as_deref()); // Issue #3867.
-    let fallback = status_fields::credit_fallback_line(fallback.as_ref(), live_name);
+    let fallback = status_fields::credit_fallback_line(&fallback, live_name);
     println!("credit fallback: {fallback}");
     // Issue #3768: the standing records of a limit on one model.
     for line in model_limit_lines(ledger.as_ref(), at) {

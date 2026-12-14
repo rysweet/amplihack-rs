@@ -148,6 +148,11 @@ pub fn dry_run(ctx: &mut Ctx) -> Result<CycleOutcome, ProfileError> {
         ..
     } = m;
     let t = now();
+    // Issue #3867: the credit fallback's line, for every decision.
+    seen.credit_fallback
+        .line
+        .iter()
+        .for_each(|line| out.emit(0, line));
     // The end the cycle's writer would store.
     for n in &new_blocks {
         let until = timestamp(spend_reset(t));

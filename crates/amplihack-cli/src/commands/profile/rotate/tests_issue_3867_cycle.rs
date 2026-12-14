@@ -5,10 +5,12 @@
 //! key stay marked overflow, and `--overflow-wait` is a week, so the
 //! overflow gate holds and an all-spent cycle on main ends in an ALERT. The
 //! usage source is a stand-in (`Ctx.measure`) that hands the test's readings
-//! to the real decision and keeps the decision and its note.
+//! to the real decision and keeps the decision and the fallback's line.
 //!
 //! The tests assert decisions, targets, reasons, outcomes and the swap
-//! record, and that a note names the fallback. None checks wording.
+//! record, and that the fallback's line, naming the profile, was written to
+//! the rotate log. None checks wording. The tests of the maintainer's
+//! rulings on review round 1 are in `tests_issue_3867_rulings.rs`.
 
 use super::super::cycle::{Ctx, CycleOutcome, MeasureFn, Mode, run_cycle};
 use super::super::decide::{Decision, Probed, Reading, Reason};
@@ -28,25 +30,28 @@ use std::sync::Mutex;
 
 const KEY: &str = "api-key";
 /// A plan login.
-const SPARE: &str = "spare";
+pub(super) const SPARE: &str = "spare";
 /// A plan login, named as the credit fallback where a test says so.
-const RESERVE: &str = "reserve";
+pub(super) const RESERVE: &str = "reserve";
 
 /// The readings the stand-in hands to the decision, by login.
 static READINGS: Mutex<Vec<(String, Probed)>> = Mutex::new(Vec::new());
-/// The last decision and its note.
-static DECIDED: Mutex<Option<(Decision, Option<String>)>> = Mutex::new(None);
+/// The last decision, the fallback's line and whether the host is on the
+/// fallback for want of plan room.
+static DECIDED: Mutex<Option<Decided>> = Mutex::new(None);
 
-fn spent() -> Probed {
+pub(super) type Decided = (Decision, Option<String>, bool);
+
+pub(super) fn spent() -> Probed {
     probed(Reading::EXHAUSTED, 100.0, 100.0)
 }
 
-fn room(session: f64, week: f64) -> Probed {
+pub(super) fn room(session: f64, week: f64) -> Probed {
     probed(Reading::Measured { session, week }, session, week)
 }
 
 /// A login whose session window ran out and whose week has room.
-fn session_spent() -> Probed {
+pub(super) fn session_spent() -> Probed {
     probed(Reading::EXHAUSTED, 100.0, 40.0)
 }
 
@@ -62,7 +67,7 @@ fn regained() -> Probed {
 
 /// `p` in session and week windows that end later than the spent ones, so
 /// the spent windows' high-water marks no longer apply (#3181).
-fn new_window(mut p: Probed) -> Probed {
+pub(super) fn new_window(mut p: Probed) -> Probed {
     if let Some(w) = p.windows.session.as_mut() {
         w.resets_at = Some(now() + RESET_IN + 5 * 3600);
     }
@@ -72,7 +77,7 @@ fn new_window(mut p: Probed) -> Probed {
     p
 }
 
-fn readings(list: &[(&str, Probed)]) {
+pub(super) fn readings(list: &[(&str, Probed)]) {
     let mut all: Vec<(String, Probed)> = vec![
         (CREDITS.into(), room(10.0, 10.0)),
         (KEY.into(), Probed::platform()),
@@ -81,7 +86,7 @@ fn readings(list: &[(&str, Probed)]) {
     *READINGS.lock().unwrap() = all;
 }
 
-fn reading_of(who: &str) -> Probed {
+pub(super) fn reading_of(who: &str) -> Probed {
     READINGS
         .lock()
         .unwrap()
@@ -99,17 +104,23 @@ fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
         .map(|c| (c.clone(), reading_of(c.as_str())))
         .collect();
     let m = decide_measured(ctx, snap, reading_of(live.as_str()), others, now())?;
-    *DECIDED.lock().unwrap() = Some((m.decision.clone(), m.note.clone()));
+    keep(&m);
     Ok(m)
 }
 
-fn decided() -> (Decision, Option<String>) {
+/// Keeps what `m` decided for [`decided`].
+pub(super) fn keep(m: &Measurement) {
+    let fb = &m.seen.credit_fallback;
+    *DECIDED.lock().unwrap() = Some((m.decision.clone(), fb.line.clone(), fb.on_credit));
+}
+
+pub(super) fn decided() -> Decided {
     DECIDED.lock().unwrap().take().expect("a decision")
 }
 
 /// The fixture with `spare` and `reserve` added and the overflow gate
 /// holding; `fallback` names the credit fallback, if any.
-fn start(fallback: Option<&'static str>) -> (Fx, Ctx) {
+pub(super) fn start(fallback: Option<&'static str>) -> (Fx, Ctx) {
     let f = fx_credits();
     for (who, uuid) in [(SPARE, "u-spare"), (RESERVE, "u-reserve")] {
         f.store.add(&n(who)).unwrap();
@@ -126,7 +137,7 @@ fn start(fallback: Option<&'static str>) -> (Fx, Ctx) {
     (f, c)
 }
 
-fn private_env(f: &Fx, c: &Ctx) -> EnvGuard {
+pub(super) fn private_env(f: &Fx, c: &Ctx) -> EnvGuard {
     let mut g = EnvGuard::set([
         ("HOME", c.home.to_str().unwrap()),
         ("AMPLIHACK_CLAUDE_PROFILE_ROOT", f.root.to_str().unwrap()),
@@ -140,16 +151,24 @@ fn private_env(f: &Fx, c: &Ctx) -> EnvGuard {
     g
 }
 
-fn swapped_to(f: &Fx) -> Option<String> {
+pub(super) fn swapped_to(f: &Fx) -> Option<String> {
     read_swap(&f.root, now()).map(|r| r.live_login)
 }
 
-fn all_spent() {
+/// The login the ledger records live after the last cycle.
+pub(super) fn live_after(f: &Fx) -> Option<String> {
+    f.rs.load_ledger().unwrap().and_then(|l| l.live)
+}
+
+pub(super) fn all_spent() {
     readings(&[(WORK, spent()), (SPARE, spent()), (RESERVE, spent())]);
 }
 
-fn names_fallback(note: &Option<String>) -> bool {
-    note.as_deref().is_some_and(|l| l.contains(RESERVE))
+/// Review round 1 of #3873, finding 3: the fallback's line names the
+/// profile and was written to the rotate log. Its wording is not checked.
+pub(super) fn logged(f: &Fx, line: &Option<String>) -> bool {
+    line.as_deref()
+        .is_some_and(|l| l.contains(RESERVE) && f.logged().iter().any(|g| g.contains(l)))
 }
 
 #[cfg(target_os = "linux")]
@@ -160,13 +179,14 @@ fn every_plan_login_spent_moves_onto_the_full_credit_fallback() {
     let _env = private_env(&f, &c);
     all_spent();
     let got = run_cycle(&mut c, Mode::Watch).unwrap();
-    let (decision, note) = decided();
+    let (decision, line, on_credit) = decided();
     let want = Decision::Swap {
         to: n(RESERVE),
         reason: Reason::CreditFallback,
     };
     assert_eq!(decision, want, "{:?}", f.logged());
-    assert!(names_fallback(&note), "{note:?}");
+    assert!(logged(&f, &line), "{line:?} {:?}", f.logged());
+    assert!(on_credit);
     assert_eq!(got, CycleOutcome::Swapped, "{:?}", f.logged());
     assert_eq!(swapped_to(&f).as_deref(), Some(RESERVE));
 }
@@ -212,11 +232,12 @@ fn on_the_fallback_a_plan_login_with_room_takes_the_host_back() {
     );
     assert_eq!(swapped_to(&f).as_deref(), Some(RESERVE));
     swapped_earlier(&f);
-    // Still nothing with room: the host stays on the fallback.
+    // Still nothing with room: the host stays on the fallback, on credits.
     let again = run_cycle(&mut c, Mode::Watch).unwrap();
-    let (decision, note) = decided();
-    assert!(!matches!(decision, Decision::Swap { .. }), "{again:?}");
-    assert!(names_fallback(&note), "{note:?}");
+    let (decision, line, on_credit) = decided();
+    assert_eq!(decision, Decision::Stay, "{again:?}");
+    assert_eq!(again, CycleOutcome::Stayed, "{:?}", f.logged());
+    assert!(on_credit && logged(&f, &line), "{line:?}");
     assert_eq!(swapped_to(&f).as_deref(), Some(RESERVE));
     // One plan login regains room: the next cycle moves to it, once a read
     // again confirms the drop from full, as for any plan login.
@@ -227,7 +248,7 @@ fn on_the_fallback_a_plan_login_with_room_takes_the_host_back() {
     });
     readings(&[(WORK, spent()), (SPARE, regained()), (RESERVE, spent())]);
     let got = run_cycle(&mut c, Mode::Watch).unwrap();
-    let (decision, _) = decided();
+    let (decision, ..) = decided();
     assert!(
         matches!(&decision, Decision::Swap { to, reason } if to == &n(SPARE) && *reason != Reason::CreditFallback),
         "{decision:?} {:?}",
@@ -243,14 +264,19 @@ fn a_fallback_with_a_standing_spend_limit_block_is_not_taken() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, mut c) = start(Some(RESERVE));
     let _env = private_env(&f, &c);
-    note_limit_block(&f.root, &n(RESERVE), now() - 60, None, LimitKind::Spend);
+    // Review round 1 of #3873, finding 6 (b): a stated end, so the block
+    // does not end at a month boundary the test may run across.
+    let until = Some(now() + RESET_IN);
+    note_limit_block(&f.root, &n(RESERVE), now() - 60, until, LimitKind::Spend);
+    assert!(listed(&f, RESERVE).is_some(), "the spend block stands");
     all_spent();
     let got = run_cycle(&mut c, Mode::Watch).unwrap();
-    let (decision, note) = decided();
+    let (decision, line, on_credit) = decided();
     assert_eq!(decision, Decision::Alert);
-    assert!(names_fallback(&note), "{note:?}");
+    assert!(logged(&f, &line) && !on_credit, "{line:?} {:?}", f.logged());
     assert_eq!(got, CycleOutcome::Alerted);
     assert_ne!(swapped_to(&f).as_deref(), Some(RESERVE));
+    assert_eq!(live_after(&f).as_deref(), Some(WORK));
 }
 
 #[cfg(target_os = "linux")]
@@ -261,25 +287,18 @@ fn with_no_fallback_named_every_plan_login_spent_is_an_alert() {
     let _env = private_env(&f, &c);
     all_spent();
     let got = run_cycle(&mut c, Mode::Watch).unwrap();
-    let (decision, note) = decided();
+    let (decision, line, on_credit) = decided();
     assert_eq!(decision, Decision::Alert);
-    assert!(!names_fallback(&note), "{note:?}");
+    assert_eq!((line, on_credit), (None, false));
     assert_eq!(got, CycleOutcome::Alerted);
     assert_eq!(swapped_to(&f), None);
 }
 
-/// `--session-at 80`, `--margin 5` and a one-hour hold, for the tests
-/// below in which the live login still has room.
+/// `--session-at 80` and `--margin 5`, for the test below in which the
+/// live login still has room.
 fn above_threshold(c: &mut Ctx) {
     c.settings.session_at = 80;
     c.settings.margin = 5;
-    c.settings.hold = 3600;
-}
-
-fn swapped_a_minute_ago(f: &Fx) {
-    let mut l = f.rs.load_ledger().unwrap().unwrap();
-    l.swapped_at = Some(now() - 60);
-    f.rs.save_ledger(&l).unwrap();
 }
 
 /// Each cycle's (outcome, decision, live login after it) for `cycles`
@@ -287,16 +306,12 @@ fn swapped_a_minute_ago(f: &Fx) {
 fn with_and_without(
     list: &[(&str, Probed)],
     cycles: usize,
-    held: bool,
 ) -> Vec<Vec<(CycleOutcome, Decision, Option<String>)>> {
     let mut runs = Vec::new();
     for fallback in [None, Some(RESERVE)] {
         let (f, mut c) = start(fallback);
         let _env = private_env(&f, &c);
         above_threshold(&mut c);
-        if held {
-            swapped_a_minute_ago(&f);
-        }
         readings(list);
         let mut run = Vec::new();
         for _ in 0..cycles {
@@ -328,30 +343,8 @@ fn a_live_login_with_room_below_the_relief_floor_keeps_the_fallback_out() {
         (SPARE, spent()),
         (RESERVE, spent()),
     ];
-    let runs = with_and_without(&list, 2, false);
+    let runs = with_and_without(&list, 2);
     assert_eq!(runs[0][0].1, Decision::Alert, "the case is an ALERT");
-    assert!(!moved_to_fallback(&runs[1]), "{:?}", runs[1]);
-    assert_eq!(runs[0], runs[1], "naming a fallback changes nothing here");
-}
-
-/// Review of #3873, problem 1: `--hold` stops a move to a ranked plan login
-/// past `--session-at`. The ALERT it gives is not "no plan room", so the
-/// fallback is not taken, and the hold is not bypassed through credits.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_move_stopped_by_the_hold_does_not_go_to_the_fallback() {
-    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
-    let list = [
-        (WORK, room(85.0, 40.0)),
-        (SPARE, room(80.0, 10.0)),
-        (RESERVE, spent()),
-    ];
-    let runs = with_and_without(&list, 2, true);
-    assert!(
-        !matches!(runs[0][0].1, Decision::Swap { .. }),
-        "the hold stops the move: {:?}",
-        runs[0]
-    );
     assert!(!moved_to_fallback(&runs[1]), "{:?}", runs[1]);
     assert_eq!(runs[0], runs[1], "naming a fallback changes nothing here");
 }
@@ -370,13 +363,14 @@ fn a_fallback_with_a_session_block_is_still_taken() {
     assert!(listed(&f, RESERVE).is_some(), "the session block stands");
     all_spent();
     let got = run_cycle(&mut c, Mode::Watch).unwrap();
-    let (decision, note) = decided();
+    let (decision, line, on_credit) = decided();
     let want = Decision::Swap {
         to: n(RESERVE),
         reason: Reason::CreditFallback,
     };
     assert_eq!(decision, want, "{:?}", f.logged());
-    assert!(names_fallback(&note), "{note:?}");
+    assert!(logged(&f, &line), "{line:?} {:?}", f.logged());
+    assert!(on_credit);
     assert_eq!(got, CycleOutcome::Swapped, "{:?}", f.logged());
     assert_eq!(swapped_to(&f).as_deref(), Some(RESERVE));
 }
@@ -395,7 +389,7 @@ fn a_fallback_whose_probe_failed_is_still_taken() {
         (RESERVE, Probed::failed()),
     ]);
     let got = run_cycle(&mut c, Mode::Watch).unwrap();
-    let (decision, _) = decided();
+    let (decision, ..) = decided();
     let want = Decision::Swap {
         to: n(RESERVE),
         reason: Reason::CreditFallback,
@@ -418,22 +412,24 @@ fn a_plan_login_with_unknown_room_keeps_the_fallback_out() {
         (RESERVE, spent()),
     ]);
     run_cycle(&mut c, Mode::Watch).unwrap();
-    let (decision, _) = decided();
+    let (decision, line, _) = decided();
     assert!(
         !matches!(&decision, Decision::Swap { to, .. } if to == &n(RESERVE)),
         "{decision:?} {:?}",
         f.logged()
     );
     assert_ne!(swapped_to(&f).as_deref(), Some(RESERVE));
+    // Finding 4: an ALERT with a fallback set says why it was not taken.
+    assert!(logged(&f, &line), "{line:?} {:?}", f.logged());
 }
 
 /// Review of #3873 (turn 3): the fallback is also an ordinary plan login,
 /// so it can be live because it ranked best with room while another plan
-/// login has room too. The cycle's note must not then claim the host is on
-/// the fallback for want of plan room.
+/// login has room too. The host is then on it as a plan login, not on
+/// credits, though its line is still written.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_live_fallback_with_room_while_plan_room_exists_is_not_noted_as_the_fallback() {
+fn a_live_fallback_with_room_while_plan_room_exists_is_not_on_credits() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, mut c) = start(Some(RESERVE));
     let _env = private_env(&f, &c);
@@ -450,10 +446,11 @@ fn a_live_fallback_with_room_while_plan_room_exists_is_not_noted_as_the_fallback
         (RESERVE, new_window(room(5.0, 10.0))),
     ]);
     run_cycle(&mut c, Mode::Watch).unwrap();
-    let (decision, note) = decided();
+    let (decision, line, on_credit) = decided();
     assert_eq!(decision, Decision::Stay, "{:?}", f.logged());
     assert_eq!(swapped_to(&f).as_deref(), Some(RESERVE));
-    assert!(!names_fallback(&note), "{note:?}");
+    assert!(!on_credit, "{line:?}");
+    assert!(logged(&f, &line), "{line:?} {:?}", f.logged());
 }
 
 /// A fallback that is also marked overflow stays under the overflow rules:
@@ -467,8 +464,16 @@ fn an_overflow_marked_fallback_is_left_to_the_overflow_rules() {
     let _env = private_env(&f, &c);
     all_spent();
     let got = run_cycle(&mut c, Mode::Watch).unwrap();
-    let (decision, _) = decided();
+    let (decision, line, _) = decided();
     assert_eq!(decision, Decision::Alert, "{:?}", f.logged());
     assert_eq!(got, CycleOutcome::Alerted);
     assert_eq!(swapped_to(&f), None);
+    // Finding 4: the line names the profile (`team-credits` here).
+    let named = line.as_deref().is_some_and(|l| l.contains(CREDITS));
+    assert!(
+        named
+            && f.logged()
+                .iter()
+                .any(|g| g.contains(line.as_deref().unwrap()))
+    );
 }

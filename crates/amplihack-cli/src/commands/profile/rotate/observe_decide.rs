@@ -4,14 +4,17 @@
 //! target rule, and with what the cycle saw of each login kept in
 //! [`Measurement::seen`] for its lines. Each pass loads the rotate ledger.
 //! The cycle shares one snapshot of persisted model usage across passes.
-//! History is read once a cycle at the edge (`Extra::for_cycle`).
+//! History is read once a cycle at the edge (`Extra::for_cycle`). The
+//! entry point for tests, `decide_measured`, is in `observe.rs` (issue #3867,
+//! for the line budget).
 
 use super::super::cycle::Ctx;
 use super::super::damp::hold_end::{self, Facts};
 use super::super::damp::{damp, high_use, is_failed_probe_swap, keep_for_home_key, next_failed};
 use super::super::decide::target::{self, LiveRoom, NoMove};
 use super::super::decide::target_seen::{self, Extra, reading_used, stored_full};
-use super::super::decide::{Decision, Measured, Probed, Reading, Reason, needs_swap, session_room};
+use super::super::decide::{Decision, Measured, Probed, Reading, Reason, needs_swap};
+use super::super::decide::{relief_reason, session_room};
 use super::super::log::msg;
 use super::super::overflow::{OverflowInput, Tag};
 use super::super::spend_blocks::call_check::lift_accepted;
@@ -19,27 +22,12 @@ use super::super::spend_blocks::window_reset::{
     credit_logins, lift, lift_contradicted, lift_plan, readings,
 };
 use super::super::spend_blocks::{OverflowBlock, kind_label};
-use super::super::{key_check, settings::credit_fallback as fallback, sign_in_end};
+use super::super::{key_check, settings::credit_fallback_hook as fallback, sign_in_end};
 use super::{Measurement, Snap, affinity, live_model_week as week};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::PLATFORM_TIER;
 use amplihack_utils::organisation_affinity::{Affinity, Need};
-
-/// Step 5 of a cycle: the overflow-aware decision on this cycle's probes,
-/// the live profile's and each candidate's, measured from `measured_at`,
-/// with nothing substituted. Tests that stub probing call this, so they run
-/// the real decision.
-#[cfg(test)]
-pub(in crate::commands::profile::rotate) fn decide_measured(
-    ctx: &Ctx,
-    snap: &Snap,
-    probe: Probed,
-    probes: Vec<(ProfileName, Probed)>,
-    measured_at: i64,
-) -> Result<Measurement, ProfileError> {
-    decide_with(ctx, snap, probe, probes, measured_at, &Extra::default())
-}
 
 /// The reading of a login with an active recorded block: no room (issue
 /// #2890, `overflow_blocked::no_room`).
@@ -223,10 +211,11 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         now: t,
     };
     let verdict = affinity::decide(snap, &input, &measured, &eligible, may_cross);
-    // Issue #2211: this cycle's outlook, for this live plan login only. A projected or
-    // substituted figure never makes a confirmed crossing (`affinity::with_outlook`), and
-    // `live::with_outlook` takes from it only a threshold swap or the ALERT. The rules for
-    // leaving an overflow profile do not read the live session figure, so an outlook there
+    // Issue #2211: this cycle's outlook, for this live plan login only. A
+    // projected or substituted figure never makes a confirmed crossing
+    // (`affinity::with_outlook`), and `live::with_outlook` takes from it only
+    // a threshold swap or the ALERT. The rules for leaving an overflow
+    // profile do not read the live session figure, so an outlook there
     // changes nothing.
     let outlook = ctx
         .live_outlook
@@ -241,9 +230,20 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let source = snap.source_org(); // #3867: the credit fallback, on an ALERT with no plan room.
     let far = |c: &Measured| Affinity::between(source, snap.org_of(&c.name)) == Affinity::Crossing;
     let out = |c: &Measured| extra.keeps_out(&c.name) || (!may_cross && far(c));
-    let live = (live_name, on_overflow || live_over, room);
-    let rules = (is_overflow, active_block, out);
-    let fb = fallback::apply(&mut verdict.decision, s, live, &measured, rules);
+    let read_now = |n: &ProfileName| probes.iter().any(|(m, p)| m == n && fallback::read_now(p));
+    let cy = fallback::Cycle {
+        live: live_name,
+        live_marked: on_overflow || live_over,
+        live_room: room,
+        live_spend_limit: probe.spend_limit,
+        measured: &measured,
+        overflow: &is_overflow,
+        block: &active_block,
+        kept_out: &out,
+        read_now: &read_now,
+        now: t,
+    };
+    let fb = fallback::apply(&mut verdict.decision, s, &cy);
     // A spend limit on a live overflow profile is handled by its block, so
     // it does not count towards the failed live probes.
     let failed = if live_over && probe.spend_limit {
@@ -273,24 +273,11 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let (decision, note) = keep_for_home_key(decision, note, home_key, &live_reading);
     let stay = |_: &String| verdict.credit_available && decision == Decision::Stay;
     let declined = verdict.model_declined.or(removed.filter(stay)); // #3689, #3799.
-    let other = declined
-        .map(|m| msg::model_declined(live_name, &m))
+    let note = note
+        .or_else(|| declined.map(|m| msg::model_declined(live_name, &m)))
         .or_else(|| sign_in_end::no_target(snap, s, t, &decision));
-    let note = note.or(fallback::joined(other, fb));
     // D15: a relief move onto a login past a threshold is a plan-room swap.
-    let decision = match decision {
-        Decision::Swap {
-            to,
-            reason: Reason::Threshold,
-        } => {
-            let reason = measured
-                .iter()
-                .find(|c| c.name == to)
-                .map_or(Reason::Threshold, |c| target::swap_reason(s, &c.reading));
-            Decision::Swap { to, reason }
-        }
-        d => d,
-    };
+    let decision = relief_reason(s, decision, &measured);
     // A damped move off credits is a stay on them.
     let tag = match (&decision, verdict.tag) {
         (Decision::Stay, Some(Tag::Out)) => Some(Tag::On),
@@ -330,7 +317,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     seen.live_blocked = live_name
         .filter(|_| !on_overflow && live_blocked)
         .and_then(active_block);
-    seen.may_cross = may_cross;
+    (seen.may_cross, seen.credit_fallback) = (may_cross, fb); // Issue #3867.
     // Issues #3663, #3728: what ended the hold for a swap inside it.
     let facts = Facts {
         ledger: ledger.as_ref(),
@@ -347,7 +334,9 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     (seen.credit_available, seen.model_way) = (verdict.credit_available, verdict.model_way.clone());
     (seen.serve_way, seen.live_judged) = (verdict.serve_way.clone(), plan_live); // #3758, #3799.
     if decision == Decision::Alert {
-        // Why no move: on the logins it may move to (by organisation), and the live figures.
+        // Why no move: on the logins the rotator may move to (plan logins it
+        // may reach by organisation, a blocked one with no room), and on the
+        // live figures the ALERT came from.
         let movable: Vec<Measured> = measured
             .iter()
             .filter(|c| !is_overflow(&c.name))

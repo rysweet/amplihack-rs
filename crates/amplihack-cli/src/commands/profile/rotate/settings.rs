@@ -14,6 +14,8 @@ pub use host_models::HostModels;
 /// Issue #3867: the profile taken when no plan login has room.
 #[path = "credit_fallback.rs"]
 pub(super) mod credit_fallback;
+#[path = "credit_fallback_hook.rs"]
+pub(super) mod credit_fallback_hook;
 pub use credit_fallback::CreditFallback;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,6 +184,19 @@ impl Spec {
             None => Ok(self.default),
         }
     }
+}
+
+/// [`resolve`] for a rotator or one-shot cycle on `store`: an error, too,
+/// when `--credit-fallback` names no profile in it (issue #3867).
+pub fn resolve_for(
+    store: &crate::commands::profile::store::ProfileStore,
+    tune: &TuneFlags,
+    interval: Option<&str>,
+    env: &dyn Fn(&str) -> Option<OsString>,
+) -> Result<Settings, ProfileError> {
+    let s = resolve(tune, interval, env)?;
+    s.credit_fallback.check(store)?;
+    Ok(s)
 }
 
 /// The settings for this run. `interval` is the `--interval` flag of `start`
