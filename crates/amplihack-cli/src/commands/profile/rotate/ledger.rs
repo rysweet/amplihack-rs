@@ -176,6 +176,9 @@ pub struct RotateLedger {
     /// Last switch time, until a later cycle rereads the live login (#3774).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub switch_reread: Option<i64>,
+    /// Issue #3733: the credit login this rotator put in the default pointer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credit_pointed: Option<String>,
 }
 
 #[path = "ledger_default.rs"]

@@ -35,6 +35,7 @@ impl Default for RotateLedger {
             sign_in_end_alerts: BTreeMap::new(),
             login_files: BTreeMap::new(),
             switch_reread: None,
+            credit_pointed: None,
         }
     }
 }

@@ -21,6 +21,8 @@ mod control;
 #[cfg(unix)]
 pub(super) mod cred_identity;
 #[cfg(unix)]
+mod credit_pointer;
+#[cfg(unix)]
 mod cycle;
 #[cfg(unix)]
 pub(super) mod daemon;

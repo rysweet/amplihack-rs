@@ -350,22 +350,22 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
                 out.emit(t, line);
             }
             note_live(&mut l, &first, t);
-            // Issue #1907: capacity only on a fresh reading below 100%.
-            room.stay(&mut l)
+            room.stay(&mut l) // Issue #1907: capacity only on a fresh reading below 100%.
         }
         Decision::Alert => {
             if unproven.is_none() {
                 note_live(&mut l, &first, t);
             }
+            let (s, held) = (&ctx.settings, (&key_held[..], &overflow_held[..]));
             let reason = || platform_block_reason(ctx);
-            let s = &ctx.settings;
-            let held = (&key_held[..], &overflow_held[..]);
             let line = target_msg::alert_line(&first, tag, &live, held, &saw, s, reason);
+            let line = super::credit_pointer::point(ctx, &first, (&live, &saw), &mut l, line)?;
             let key = alert_key(line.key_kind, live_name(&first.live));
             room.alert(&mut out, &mut l, line.kind, &key, t, &line.text)
         }
     };
     super::sign_in_end::alerts(ctx, &mut out, &mut l, &first)?; // Issue #3750.
+    super::credit_pointer::end(ctx, &mut l, outcome)?; // Issue #3733: at the next move.
     let used = saw.used(&others, probed.as_ref().map(|(_, p)| &p[..])); // #3728: swap record.
     let others = saw.recorded(&others); // #2820: a target taken on no fresh reading reads unread.
     record::record(
