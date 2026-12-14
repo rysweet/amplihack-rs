@@ -1,0 +1,64 @@
+//! Issue #3812: the target's sign-in end, read by `profile switch` before
+//! it takes the rotate state lock, and the log line for an end not read.
+
+use super::super::cycle::Ctx;
+use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::sign_in_end::{self as end_read, Cause, Claude, Place, Reader};
+
+/// Issue #3812: `name`'s sign-in end, read before the lock through the
+/// rotator's reader and cache. A cache hit runs nothing. Nothing is read
+/// in a cache-only or read-only context. The login is read where it is:
+/// in `~/.claude` when the ledger names it live, as the rotator reads the
+/// live login, and in its profile folder otherwise. The ledger is read
+/// without the lock, so it only picks the file and decides nothing. The
+/// lines are for the switch's log: a read that gave no end (with its
+/// cause, so "not checked" is told apart from "checked, not passed") and
+/// the cache's save failure.
+pub(super) fn read_end(ctx: &Ctx, name: &ProfileName) -> (Option<i64>, Vec<String>) {
+    if ctx.sign_in_claude == Claude::CacheOnly || ctx.read_only {
+        return (None, Vec::new());
+    }
+    let place = place_of(ctx, name);
+    // With no login file `claude` never runs, so the line says that and
+    // not that `claude` answered without an end.
+    if !end_read::login_file(&ctx.store, &ctx.home, name, place).is_file() {
+        return (None, vec![unread_line(name, Some(NO_LOGIN_FILE))]);
+    }
+    let claude = ctx.sign_in_claude.clone();
+    let mut reader = Reader::new(&ctx.store, &ctx.home, claude, end_read::timeout());
+    let read = reader.end(name, place);
+    let mut lines = Vec::new();
+    if read.end.is_none() {
+        lines.push(unread_line(name, read.cause.map(Cause::text)));
+    }
+    lines.extend(reader.save().err());
+    (read.end, lines)
+}
+
+/// Where `name`'s login file is: [`Place::Live`] when the ledger names it
+/// the live login, [`Place::Parked`] otherwise (an unreadable ledger too).
+fn place_of(ctx: &Ctx, name: &ProfileName) -> Place {
+    let live = ctx.rs.load_ledger().ok().flatten().and_then(|l| l.live);
+    if live.as_deref() == Some(name.as_str()) {
+        Place::Live
+    } else {
+        Place::Parked
+    }
+}
+
+/// The cause shown when the target has no login file to read.
+pub(in crate::commands::profile::rotate) const NO_LOGIN_FILE: &str = "no login file";
+
+/// The line for a sign-in end the switch could not read: the switch goes
+/// on without the end check, and says so. With no cause (a kept result
+/// that recorded none, or a login file removed while it was read) the line
+/// claims no answer from `claude`.
+pub(in crate::commands::profile::rotate) fn unread_line(
+    name: &ProfileName,
+    cause: Option<&str>,
+) -> String {
+    format!(
+        "switch {name}: sign-in end not read: {}; the end was not checked",
+        cause.unwrap_or("no end and no cause known")
+    )
+}

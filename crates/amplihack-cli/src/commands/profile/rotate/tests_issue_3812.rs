@@ -5,12 +5,12 @@
 
 use super::cycle::Ctx;
 use super::settings;
-use super::switch::{switch_in, unread_line};
+use super::switch::{NO_LOGIN_FILE, switch_in, unread_line};
 use super::tests_swap::{env, n};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::FakeExchange;
 use crate::commands::profile::pointer;
-use crate::commands::profile::sign_in_end::{Cause, utc};
+use crate::commands::profile::sign_in_end::{Cause, Claude, utc};
 use crate::commands::profile::tests_sign_in_end::StandIn;
 use std::fs;
 
@@ -62,7 +62,6 @@ fn switch_logs_the_cause_when_the_end_read_fails() {
     let mut ctx = Ctx::new(e.store.clone(), e.home.clone(), settings);
     ctx.sign_in_claude = s.claude();
     ctx.exchange = FakeExchange::working();
-
     let result = switch_in(ctx, &n("spare"));
     assert!(
         !matches!(&result, Err(ProfileError::RotateRefused(r)) if r.contains("end has passed")),
@@ -71,5 +70,47 @@ fn switch_logs_the_cause_when_the_end_read_fails() {
     assert_eq!(s.count("spare"), 1, "the reader ran once for the target");
     let log = fs::read_to_string(&e.rs.log).unwrap_or_default();
     let line = unread_line(&n("spare"), Some(Cause::Exited.text()));
+    assert!(log.contains(&line), "{line:?} not in the log:\n{log}");
+}
+
+fn ctx_with(e: &super::tests_swap::Env, claude: Claude) -> Ctx {
+    let settings = settings::resolve(&super::TuneFlags::default(), None, &|_| None).unwrap();
+    let mut ctx = Ctx::new(e.store.clone(), e.home.clone(), settings);
+    ctx.sign_in_claude = claude;
+    ctx.exchange = FakeExchange::working();
+    ctx
+}
+
+/// The ledger's live login is in `~/.claude`, not in its profile folder,
+/// so a switch to it reads the live place, as the rotator does.
+#[test]
+fn switch_to_the_live_login_reads_its_end_in_the_live_place() {
+    let (e, s) = (env(), StandIn::new());
+    assert_eq!(
+        e.rs.load_ledger().unwrap().and_then(|l| l.live).as_deref(),
+        Some("work")
+    );
+    let end = chrono::Utc::now().timestamp() + 30 * 86_400;
+    s.answer("live", &utc(Some(end)));
+
+    let result = switch_in(ctx_with(&e, s.claude()), &n("work"));
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(s.count("live"), 1, "the reader ran once in ~/.claude");
+    assert_eq!(s.count("work"), 0, "the parked folder was not read");
+    let log = fs::read_to_string(&e.rs.log).unwrap_or_default();
+    assert!(!log.contains("sign-in end not read"), "{log}");
+}
+
+/// A target with no login file runs no `claude`, and the line says so
+/// rather than that `claude` reported no end.
+#[test]
+fn switch_names_a_missing_login_file_as_the_cause() {
+    let (e, s) = (env(), StandIn::new());
+    fs::remove_file(e.slot("spare")).unwrap();
+
+    let _ = switch_in(ctx_with(&e, s.claude()), &n("spare"));
+    assert_eq!(s.count("spare"), 0, "no claude ran for a missing file");
+    let log = fs::read_to_string(&e.rs.log).unwrap_or_default();
+    let line = unread_line(&n("spare"), Some(NO_LOGIN_FILE));
     assert!(log.contains(&line), "{line:?} not in the log:\n{log}");
 }

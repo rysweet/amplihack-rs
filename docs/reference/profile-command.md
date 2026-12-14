@@ -12582,9 +12582,12 @@ makes `<name>` the default for new launches. No rotator needs to be running.
 When the sign-in end cache has no end for `<name>`, the switch runs
 `claude auth status` once for its login before it takes the lock, so a login
 whose sign-in end has passed is refused whether or not its end was cached.
+The login is read where it is: in `~/.claude` when the rotate ledger names
+`<name>` as the live login, and in its profile folder otherwise.
 That read can take up to the sign-in end read timeout; it holds no lock while
 it waits. When it gives no end (`claude` missing, timed out, exited non-zero,
-or printed no `loginExpiresAt`), the switch goes on without the end check and
+or printed no `loginExpiresAt`) or there is no login file to read (cause
+`no login file`; no `claude` runs then), the switch goes on without the end check and
 says so in one line on stderr and in the rotate log, naming the cause:
 `switch <name>: sign-in end not read: <cause>; the end was not checked`.
 
