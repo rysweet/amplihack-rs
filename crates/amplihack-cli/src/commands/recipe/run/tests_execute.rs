@@ -1705,7 +1705,7 @@ fn test_execute_recipe_via_rust_verbose_survives_non_utf8_stderr() {
     );
 }
 
-// Exercise cleanup with the real six-hour default still in force. A test
+// Exercise cleanup with no runner time limit in force (issue #2022). A test
 // ceiling (or any intervening assertion panic) must kill the runner group
 // and join its worker before environment restoration and tempdir removal.
 #[test]
