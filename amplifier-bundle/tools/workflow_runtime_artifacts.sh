@@ -309,9 +309,9 @@ _amplihack_delete_run_branch() {
     echo "WARNING: cannot list worktrees in $repo; keeping run branch $branch" >&2
     return 2
   }
-  if grep -qxF "branch refs/heads/$branch" <<<"$wl"; then
-    return 0
-  fi
+  # Matched inside the shell: no temporary file or child process can fail and
+  # turn a held branch into "not held" before the remote delete below.
+  case $'\n'"$wl"$'\n' in *$'\n'"branch refs/heads/$branch"$'\n'*) return 0 ;; esac
   # Remote first (shared-remote clutter is the primary leak), then local.
   git -C "$repo" push origin --delete "$branch" >/dev/null 2>&1 || true
   git -C "$repo" branch -D "$branch" >/dev/null 2>&1 || true
@@ -347,7 +347,9 @@ _amplihack_list_nested_worktree_branches() {
 # cleanup_run_created_branches <repo> [intended_branch]
 # Delete every tracked run-created branch from the shared remote and locally,
 # preserving the intended PR branch, any branch currently checked out, and the
-# protected base branches. Idempotent; fail-soft.
+# protected base branches. Idempotent; fail-soft. A branch kept because the
+# worktrees could not be listed stays in the manifest for a later finalization;
+# the manifest is removed only when no such branch remains.
 cleanup_run_created_branches() {
   local repo="${1:-.}"
   local intended="${2:-}"
@@ -357,12 +359,18 @@ cleanup_run_created_branches() {
   [ -n "$manifest" ] || return 0
   [ -f "$manifest" ] || return 0
   [ -n "$intended" ] || intended="$(git -C "$repo" branch --show-current 2>/dev/null || true)"
-  local branch
+  local branch rc kept=""
   while IFS= read -r branch; do
-    _amplihack_delete_run_branch "$repo" "$branch" "$intended" || true
+    rc=0
+    _amplihack_delete_run_branch "$repo" "$branch" "$intended" || rc=$?
+    [ "$rc" -ne 2 ] || kept="${kept}${branch}"$'\n'
   done < "$manifest"
-  # Idempotent: the manifest is consumed once finalization has processed it.
-  rm -f -- "$manifest" 2>/dev/null || true
+  if [ -n "$kept" ]; then
+    printf '%s' "$kept" > "$manifest" 2>/dev/null || true
+  else
+    # Idempotent: the manifest is consumed once every branch in it is handled.
+    rm -f -- "$manifest" 2>/dev/null || true
+  fi
   return 0
 }
 

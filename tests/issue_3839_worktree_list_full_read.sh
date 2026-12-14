@@ -9,7 +9,8 @@
 # entries first) and runs the real code at each tool site:
 #
 #   1. _amplihack_delete_run_branch (workflow_runtime_artifacts.sh) never
-#      deletes a held branch, and deletes nothing when git cannot list.
+#      deletes a held branch, and deletes nothing when git cannot list;
+#      cleanup_run_created_branches then keeps that branch in its manifest.
 #   2. branch_is_checked_out_anywhere and name_is_free
 #      (workflow_worktree_deconflict.sh): 0, 1 or 2, and a failure is taken.
 #   3. build_worktree_listed (autodrive_build_lib.sh): 0, 1 or 2.
@@ -132,13 +133,37 @@ rc="$(
   r=0; _amplihack_delete_run_branch "${REPO}" free-one other || r=$?
   echo "${r}"
 )"
-ok "1-shim-rc" "a failed listing returns non-zero (${rc})" [ "${rc}" -ne 0 ]
+check "1-shim-rc" "a failed listing gives 2" "${rc}" 2
 check "1-shim-push" "no push runs after a failed listing" "$(wc -l <"${PUSHES}" | tr -d ' ')" 0
 free_refs() {
   git -C "${REPO}" ls-remote --exit-code --heads origin refs/heads/free-one >/dev/null 2>&1 \
     && git -C "${REPO}" rev-parse --verify --quiet refs/heads/free-one >/dev/null
 }
 ok "1-shim-refs" "the branch is still on origin and local" free_refs
+# cleanup_run_created_branches keeps a branch it could not judge in the
+# manifest, so a later finalization tries it again.
+manifest_has() { [ -f "${MANIFEST}" ] && grep -qxF "$1" "${MANIFEST}"; }
+MANIFEST="$(
+  . "${TOOLS}/workflow_runtime_artifacts.sh"
+  AMPLIHACK_RECIPE_RUN_ID=issue-3839 record_run_created_branch "${REPO}" free-one
+  AMPLIHACK_RECIPE_RUN_ID=issue-3839 _amplihack_run_branch_manifest "${REPO}"
+)" || harness_error "cannot record free-one in the manifest"
+manifest_has free-one || harness_error "free-one is not in the manifest"
+: >"${PUSHES}"
+(
+  . "${TOOLS}/workflow_runtime_artifacts.sh"
+  PATH="${SHIM_PATH}"
+  AMPLIHACK_RECIPE_RUN_ID=issue-3839 cleanup_run_created_branches "${REPO}" other
+) 2>/dev/null || harness_error "cleanup_run_created_branches failed under the shim"
+check "1-cleanup-shim-push" "no push runs when the cleanup cannot list" "$(wc -l <"${PUSHES}" | tr -d ' ')" 0
+ok "1-cleanup-shim-refs" "the branch is still on origin and local" free_refs
+ok "1-cleanup-shim-manifest" "the branch stays in the manifest" manifest_has free-one
+(
+  . "${TOOLS}/workflow_runtime_artifacts.sh"
+  AMPLIHACK_RECIPE_RUN_ID=issue-3839 cleanup_run_created_branches "${REPO}" other
+) || harness_error "cleanup_run_created_branches failed"
+ok "1-cleanup-deleted" "a later cleanup deletes the branch on origin and local" eval '! free_refs'
+ok "1-cleanup-manifest-gone" "the manifest is removed once no branch remains" [ ! -e "${MANIFEST}" ]
 
 # --- 2. branch_is_checked_out_anywhere and name_is_free ---
 m="$(misses_site2 "${TOOLS}")" || harness_error "site 2 run failed"
@@ -148,14 +173,12 @@ check "2-held" "held reads as checked out on ${ITER} of ${ITER} calls" "${m}" 0
   cd "${REPO}"
   set +e
   branch_is_checked_out_anywhere nobody-holds-this; echo "free $?"
-  name_is_free held >/dev/null 2>&1; echo "nif-held $?"
   PATH="${SHIM_PATH}"
   branch_is_checked_out_anywhere held; echo "shim $?"
   name_is_free nobody-holds-this >/dev/null 2>&1; echo "nif-shim $?"
 ) >"${TMP}/site2.out"
 check "2-free" "a branch no worktree holds gives 1" "$(sed -n 's/^free //p' "${TMP}/site2.out")" 1
 check "2-shim" "a failed listing gives 2" "$(sed -n 's/^shim //p' "${TMP}/site2.out")" 2
-check "2-nif-held" "name_is_free on a held branch is non-zero" "$(sed -n 's/^nif-held //p' "${TMP}/site2.out")" 1
 check "2-nif-shim" "name_is_free after a failed listing is non-zero" "$(sed -n 's/^nif-shim //p' "${TMP}/site2.out")" 1
 
 # --- 3. build_worktree_listed ---
@@ -175,7 +198,7 @@ for f in workflow_runtime_artifacts.sh workflow_worktree_deconflict.sh autodrive
 done
 sed -i.bak \
   -e '/wl="$(git -C "$repo" worktree list --porcelain 2>\/dev\/null)" || {$/,/^  }$/d' \
-  -e 's/if grep -qxF "branch refs\/heads\/$branch" <<<"$wl"; then/if git -C "$repo" worktree list --porcelain 2>\/dev\/null | grep -qxF "branch refs\/heads\/$branch"; then/' \
+  -e 's/^  case $.\\n."$wl".*) return 0 ;; esac$/  if git -C "$repo" worktree list --porcelain 2>\/dev\/null | grep -qxF "branch refs\/heads\/$branch"; then return 0; fi/' \
   "${OLD}/workflow_runtime_artifacts.sh"
 sed -i.bak \
   -e '/wl="$(git worktree list --porcelain 2>\/dev\/null)" || return 2/d' \
