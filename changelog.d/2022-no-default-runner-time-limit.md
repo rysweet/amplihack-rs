@@ -16,7 +16,8 @@
 - Auto mode (`amplihack <cli> --auto`) no longer kills an agent turn after a
   fixed 30 minutes. A turn ends when the agent exits; `--max-turns` bounds
   the session and a signal stops it.
-- Other agent-call limits were checked and stay: the usage-limit wait is
-  bounded by how long a usage limit can last, not by a fixed default, and
-  the Copilot `DEFAULT_CLI_TIMEOUT` is an idle window (no output for 300
-  seconds), not total elapsed time.
+- Other agent-call limits were checked and stay. The wait for a login with
+  room after a usage limit (relaunch and limit resume) keeps its fixed
+  seven-day bound (`rotator_status::MAX_WAIT`), which has no setting; it
+  covers an idle wait, not active work. The Copilot `DEFAULT_CLI_TIMEOUT` is
+  an idle window (no output for 300 seconds), not total elapsed time.
