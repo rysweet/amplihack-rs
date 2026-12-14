@@ -55,6 +55,7 @@ if [ -f "$D/lock" ]; then
   elif flock -w 5 -x "$(cat "$D/lock")" true; then echo free >> "$D/lock.$p"; else echo held >> "$D/lock.$p"; fi
 fi
 if [ -f "$D/replace.$p" ]; then mv "$D/replacement.$p" "$(cat "$D/replace.$p")"; fi
+if [ -f "$D/remove.$p" ]; then rm -f "$(cat "$D/remove.$p")"; fi
 [ -f "$D/diagnostic.$p" ] && cat "$D/diagnostic.$p" >&2
 [ -f "$D/answer.$p" ] && cat "$D/answer.$p"
 [ -f "$D/exit.$p" ] && exit "$(cat "$D/exit.$p")"
@@ -102,6 +103,16 @@ exit 0
         private(&self.dir.join(format!("replacement.{who}")), &login_body());
         fs::write(
             self.dir.join(format!("replace.{who}")),
+            file.as_os_str().as_encoded_bytes(),
+        )
+        .unwrap();
+    }
+
+    /// Remove a login file while auth status runs, after its marker was
+    /// taken, so the locked snapshot no longer finds it.
+    pub(crate) fn remove_login(&self, who: &str, file: &Path) {
+        fs::write(
+            self.dir.join(format!("remove.{who}")),
             file.as_os_str().as_encoded_bytes(),
         )
         .unwrap();

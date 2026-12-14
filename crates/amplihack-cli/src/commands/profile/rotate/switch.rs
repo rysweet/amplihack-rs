@@ -168,9 +168,11 @@ pub(super) fn switch_in(
     };
     // Issue #3812: the read's lines and end apply only when the locked
     // snapshot finds the target parked; a switch to the live login moves
-    // nothing, so its end decides nothing and no line is written.
+    // nothing, so its end decides nothing and no unread-end line is
+    // written. A cache save failure is written either way: the read ran.
+    let mut lines: Vec<String> = read.save_failure.iter().cloned().collect();
     if !matches!(&first.live, LiveId::Known(live) if live == name) {
-        let mut lines = read.lines.clone();
+        lines.extend(read.lines.iter().cloned());
         // An end the cache lacked is merged into the snapshot, so the
         // candidate check below refuses a passed end. A cached end wins. The
         // read is used only while the login file is the one that was read,
@@ -191,11 +193,11 @@ pub(super) fn switch_in(
                 Err(line) => lines.push(line),
             }
         }
-        for line in &lines {
-            // The person running the switch sees these too, not only the log.
-            eprintln!("warning: {line}");
-            out.emit(now(), line);
-        }
+    }
+    for line in &lines {
+        // The person running the switch sees these too, not only the log.
+        eprintln!("warning: {line}");
+        out.emit(now(), line);
     }
     let source = match &first.live {
         LiveId::Known(live) if live == name && first.ended_owner.is_some() => {

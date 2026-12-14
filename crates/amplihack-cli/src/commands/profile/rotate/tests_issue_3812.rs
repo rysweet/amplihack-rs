@@ -246,3 +246,34 @@ fn no_unread_line_when_the_locked_snapshot_finds_the_target_live() {
     let log = fs::read_to_string(&e.rs.log).unwrap_or_default();
     assert!(!log.contains(NOT_READ), "{log}");
 }
+
+/// A read that ran and then could not save the cache is logged even when
+/// the locked snapshot finds the target live and drops the unread-end
+/// lines. Here `work`'s login file is removed while `claude` reads it, so
+/// under the lock the profile is found live through its recorded account.
+#[test]
+fn a_cache_save_failure_is_logged_when_the_target_is_found_live() {
+    use crate::commands::profile::auto_switch::kit::State;
+    let (e, s) = (env(), StandIn::new());
+    fs::remove_file(&e.rs.ledger).unwrap();
+    let work_file = e.slot("work");
+    fs::copy(e.slot("spare"), &work_file).unwrap();
+    s.remove_login("work", &work_file);
+    s.fail("work");
+    fs::create_dir_all(cache_path(&e.root)).unwrap();
+    let state = State::new(&e.root).unwrap();
+    let a = super::tests::tests_fixture_identity::read(&e.home.join(".claude")).unwrap();
+    crate::commands::profile::expected::record(&state, &n("work"), &a).unwrap();
+
+    let result = switch_in(ctx_with(&e, s.claude()), &n("work"));
+    assert!(
+        matches!(&result, Ok(Ok(super::switch::Switched::AlreadyLive(w))) if w.as_str() == "work"),
+        "{result:?}"
+    );
+    assert_eq!(s.count("work"), 1, "the read ran");
+    let log = fs::read_to_string(&e.rs.log).unwrap_or_default();
+    assert!(!log.contains(NOT_READ), "{log}");
+    // The save failure names the cache file.
+    let saved = cache_path(&e.root).display().to_string();
+    assert!(log.contains(&saved), "{saved:?} not in the log:\n{log}");
+}

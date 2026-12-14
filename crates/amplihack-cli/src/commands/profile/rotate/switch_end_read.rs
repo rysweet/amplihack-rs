@@ -11,16 +11,23 @@ use crate::commands::profile::usage_cmd;
 use std::path::PathBuf;
 
 /// What the read before the lock gave: the end with the marker of the login
-/// file taken before the read, and the lines for the switch's log.
+/// file taken before the read, the lines for an end not read, and the
+/// cache's save failure. The save failure is kept apart: the read ran and
+/// the cache was not written whatever the locked snapshot finds, so it is
+/// logged even when the unread-end lines are dropped for a live target.
 #[derive(Default)]
 pub(super) struct EndRead {
     end: Option<(i64, Marker, PathBuf)>,
     pub(super) lines: Vec<String>,
+    pub(super) save_failure: Option<String>,
 }
 
 impl EndRead {
     fn lines(lines: Vec<String>) -> Self {
-        Self { end: None, lines }
+        Self {
+            lines,
+            ..Self::default()
+        }
     }
 
     /// The end read, when the login file is still the one that was read.
@@ -90,10 +97,10 @@ pub(super) fn read_end(ctx: &Ctx, name: &ProfileName) -> EndRead {
         // The result is kept, so a later switch does not read it again.
         lines.push(kept_line(name, read.cause.map(Cause::text)));
     }
-    lines.extend(reader.save().err());
     EndRead {
         end: read.end.map(|end| (end, marker, path)),
         lines,
+        save_failure: reader.save().err(),
     }
 }
 
