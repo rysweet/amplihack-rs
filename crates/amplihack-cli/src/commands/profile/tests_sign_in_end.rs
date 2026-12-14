@@ -699,3 +699,46 @@ fn a_store_that_cannot_be_listed_keeps_every_cache_entry() {
     assert!(ends.iter().all(|e| e.end == Some(epoch(END))));
     assert_eq!((s.count("alpha"), s.count("beta")), (2, 1));
 }
+
+/// Issue #3854: a `claude` started for a login whose refresh token is past
+/// its recorded time limit tries a refresh of its own and can empty the
+/// login file. No `auth status` runs for such a login, parked or live, and
+/// nothing is kept for it; a time limit still ahead runs it as before.
+#[test]
+fn no_auth_status_runs_for_a_login_whose_refresh_token_has_ended() {
+    let (f, s) = (fixture(), StandIn::new());
+    s.answer("alpha", END);
+    s.answer("live", END);
+    let login = |ends: i64| {
+        serde_json::json!({"claudeAiOauth": {
+            "accessToken": SENTINEL,
+            "refreshToken": SENTINEL,
+            "expiresAt": 1,
+            "refreshTokenExpiresAt": ends
+        }})
+        .to_string()
+    };
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let parked = f.store.root().join("alpha/.credentials.json");
+    let live = f.home.join(".claude/.credentials.json");
+    private(&parked, &login(now_ms - 86_400_000));
+    private(&live, &login(now_ms - 86_400_000));
+    let before = (fs::read(&parked).unwrap(), fs::read(&live).unwrap());
+
+    let mut r = Reader::new(&f.store, &f.home, s.claude(), timeout());
+    for (name, place) in [("alpha", Place::Parked), ("gamma", Place::Live)] {
+        let known = r.end(&n(name), place);
+        assert!(known.end.is_none() && known.cause.is_none(), "{name}");
+    }
+    r.save().unwrap();
+    assert_eq!((s.count("alpha"), s.count("live")), (0, 0), "nothing ran");
+    assert_eq!(
+        (fs::read(&parked).unwrap(), fs::read(&live).unwrap()),
+        before
+    );
+    assert!(!cache_path(f.store.root()).exists(), "nothing was kept");
+
+    private(&parked, &login(now_ms + 86_400_000));
+    assert_eq!(end_of(&f, &s, "alpha", Place::Parked), Some(epoch(END)));
+    assert_eq!(s.count("alpha"), 1, "a later time limit runs it");
+}

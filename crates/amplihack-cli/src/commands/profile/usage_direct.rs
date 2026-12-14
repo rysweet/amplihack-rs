@@ -129,6 +129,9 @@ pub(super) mod reason {
         NO_TOKEN = NoToken: "no oauth token";
         /// Issue #3808: the identity endpoint's specific nonrenewable login
         /// time-limit refusal. Generic HTTP/authentication errors are not this.
+        /// Issue #3854: also a direct read's verdict on an expired access
+        /// token whose login records a refresh token past its time limit
+        /// (`refreshTokenExpiresAt`); nothing is sent for it.
         SIGN_IN_ENDED = SignInEnded: "sign-in ended";
         EXPIRED = Expired: "token expired";
         TIMEOUT = Timeout: "timeout";
@@ -448,6 +451,9 @@ pub(super) struct Creds {
     /// `None`, yet the login is not known to have no refresh token.
     refresh_rejected: bool,
     expires_at_ms: Option<i64>,
+    /// Issue #3854: `refreshTokenExpiresAt` in epoch milliseconds, when the
+    /// login records a usable one. Never shown or logged.
+    refresh_ends_at_ms: Option<i64>,
     whole: Value,
 }
 
@@ -503,6 +509,7 @@ impl Creds {
         };
         let refresh = field(oauth, "refreshToken");
         let expires_at_ms = oauth.get("expiresAt").and_then(Value::as_i64);
+        let refresh_ends_at_ms = oauth.get(REFRESH_ENDS_AT).and_then(epoch_ms);
         let (refresh, refresh_rejected) = match refresh {
             Field::Absent => (None, false),
             Field::Rejected => (None, true),
@@ -513,9 +520,41 @@ impl Creds {
             refresh,
             refresh_rejected,
             expires_at_ms,
+            refresh_ends_at_ms,
             whole,
         })
     }
+
+    /// Issue #3854: the login records that its refresh token's time limit
+    /// is at or before `now_ms`, so no refresh can renew it.
+    fn refresh_ended(&self, now_ms: i64) -> bool {
+        expired_at(self.refresh_ends_at_ms, now_ms)
+    }
+}
+
+/// The login field that records when its refresh token stops working.
+const REFRESH_ENDS_AT: &str = "refreshTokenExpiresAt";
+/// An integer below this is epoch seconds; at or above it, milliseconds.
+const MS_FROM: i64 = 100_000_000_000;
+
+/// Issue #3854: a positive JSON integer read as epoch milliseconds, a value
+/// below [`MS_FROM`] being seconds. Anything else is `None`.
+fn epoch_ms(v: &Value) -> Option<i64> {
+    let n = v.as_i64().filter(|n| *n > 0)?;
+    if n < MS_FROM {
+        n.checked_mul(1000)
+    } else {
+        Some(n)
+    }
+}
+
+/// Issue #3854: whether the login in `creds_dir` records a refresh token
+/// whose time limit is at or before `now_ms`. Such a login can only be
+/// renewed by a fresh sign-in, and a `claude` started for it would try a
+/// refresh of its own. Reads the file as every direct read does; sends
+/// nothing and writes nothing. A file that cannot be read is `false`.
+pub(super) fn sign_in_ended(creds_dir: &Path, now_ms: i64) -> bool {
+    load(creds_dir).is_ok_and(|c| c.refresh_ended(now_ms))
 }
 
 /// A token field of `claudeAiOauth`: absent (missing, `null` or `""`), a
@@ -1272,12 +1311,18 @@ fn require_refresh_token(creds: &Creds, now_ms: i64) -> Result<(), &'static str>
     // never counts as expired here.
     // Only an absent refresh token is a verdict; one that is there but
     // rejected is `unreadable credentials` and falls back to `claude`.
-    if creds.refresh.is_none() && expired_at(creds.expires_at_ms, now_ms) {
+    let expired = expired_at(creds.expires_at_ms, now_ms);
+    if creds.refresh.is_none() && expired {
         return Err(if creds.refresh_rejected {
             reason::UNREADABLE_CREDS
         } else {
             reason::NO_REFRESH_TOKEN
         });
+    }
+    // Issue #3854: an expired access token whose refresh token has passed
+    // its recorded time limit cannot be renewed. Nothing is sent for it.
+    if expired && creds.refresh_ended(now_ms) {
+        return Err(reason::SIGN_IN_ENDED);
     }
     Ok(())
 }
@@ -1769,6 +1814,13 @@ fn refresh(
         .get("expires_in")
         .and_then(expires_in)
         .ok_or(reason::REFRESH_NOT_SAVED)?;
+    // Issue #3854: the new refresh token's time limit, when the answer gives
+    // one; otherwise the recorded field is left as it is.
+    let refresh_lifetime = answer
+        .get("refresh_token_expires_in")
+        .filter(|v| v.is_i64() || v.is_u64())
+        .and_then(Value::as_i64)
+        .filter(|s| *s > 0);
     let next_refresh = match answer.get("refresh_token") {
         None | Some(Value::Null) => None,
         Some(v) => Some(
@@ -1795,6 +1847,12 @@ fn refresh(
     };
     oauth.insert("accessToken".into(), Value::from(fresh.as_str()));
     oauth.insert("expiresAt".into(), Value::from(expires_at));
+    if let Some(ends_at) = refresh_lifetime
+        .and_then(|s| s.checked_mul(1000))
+        .and_then(|ms| now_ms.checked_add(ms))
+    {
+        oauth.insert(REFRESH_ENDS_AT.into(), Value::from(ends_at));
+    }
     if let Some(r) = &next_refresh {
         oauth.insert("refreshToken".into(), Value::from(r.as_str()));
     }

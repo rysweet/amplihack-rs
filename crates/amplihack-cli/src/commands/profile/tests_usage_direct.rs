@@ -2655,3 +2655,170 @@ fn a_refused_file_is_refused_before_its_refresh_token_is_looked_at() {
     assert_eq!(run(&fake, &l, true), Err(reason::REFUSED));
     assert!(fake.seen().is_empty());
 }
+
+// ---------------------------------------------------------------------------
+// Issue #3854: a login whose refresh token is past its recorded time limit
+// ---------------------------------------------------------------------------
+
+use super::usage_direct::sign_in_ended;
+
+/// `login_expiring_in(ms)` with `refreshTokenExpiresAt` set to `ends`
+/// (written as given), or removed when `ends` is `None`.
+fn login_ending(ms: i64, ends: Option<Value>) -> Login {
+    let l = login_expiring_in(ms);
+    let mut doc = l.doc();
+    let oauth = doc["claudeAiOauth"].as_object_mut().unwrap();
+    match ends {
+        Some(v) => {
+            oauth.insert("refreshTokenExpiresAt".into(), v);
+        }
+        None => {
+            oauth.remove("refreshTokenExpiresAt");
+        }
+    }
+    fs::write(l.path(), serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+    fs::set_permissions(l.path(), fs::Permissions::from_mode(0o600)).unwrap();
+    l
+}
+
+const DAY_MS: i64 = 86_400_000;
+
+/// A value below 1e11 is epoch seconds, anything else milliseconds; a value
+/// that is not a positive integer is not read at all.
+#[test]
+fn refresh_token_expires_at_is_read_in_seconds_or_milliseconds() {
+    let now = now_ms();
+    let cases = [
+        (json!(now - DAY_MS), true),
+        (json!(now + DAY_MS), false),
+        (json!((now - DAY_MS) / 1000), true),
+        // Read as milliseconds this would be in 1970 and end every login.
+        (json!((now + DAY_MS) / 1000), false),
+        (json!(now), true),
+    ];
+    for (value, ended) in cases {
+        let l = login_ending(-1000, Some(value.clone()));
+        assert_eq!(sign_in_ended(&l.dir, now), ended, "{value}");
+    }
+    for value in [
+        Value::Null,
+        json!(0),
+        json!(-5),
+        json!(1.5e12),
+        json!("1700000000000"),
+        json!(true),
+        json!({}),
+    ] {
+        let l = login_ending(-1000, Some(value.clone()));
+        assert!(!sign_in_ended(&l.dir, now), "{value}");
+    }
+    let l = login_ending(-1000, None);
+    assert!(!sign_in_ended(&l.dir, now));
+    fs::remove_file(l.path()).unwrap();
+    assert!(!sign_in_ended(&l.dir, now), "no file");
+}
+
+#[test]
+fn an_expired_login_whose_refresh_token_has_ended_sends_nothing_and_writes_nothing() {
+    let _serial = crate::test_support::refresh_count_lock();
+    for allow in [true, false] {
+        let fake = answering_everything();
+        let l = login_ending(-1000, Some(json!(now_ms() - DAY_MS)));
+        let before = fs::read(l.path()).unwrap();
+        assert_eq!(run(&fake, &l, allow), Err(reason::SIGN_IN_ENDED), "{allow}");
+        assert!(fake.seen().is_empty(), "nothing sent: {:?}", fake.seen());
+        assert_eq!(fs::read(l.path()).unwrap(), before, "the file is untouched");
+        assert_eq!(l.entries(), [CREDS], "no lock or temp file is left");
+        assert_eq!(run_unusable(&l, allow), Err(reason::SIGN_IN_ENDED));
+        assert_eq!(fs::read(l.path()).unwrap(), before);
+    }
+}
+
+/// The existing verdicts keep their precedence over an ended refresh token.
+#[test]
+fn no_refresh_token_and_unreadable_credentials_keep_their_precedence() {
+    let ended = json!(now_ms() - DAY_MS);
+    let fake = answering_everything();
+    let l = login_ending(-1000, Some(ended.clone()));
+    let mut doc = l.doc();
+    doc["claudeAiOauth"]
+        .as_object_mut()
+        .unwrap()
+        .remove("refreshToken");
+    fs::write(l.path(), serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+    assert_eq!(run(&fake, &l, true), Err(reason::NO_REFRESH_TOKEN));
+    doc["claudeAiOauth"]["refreshToken"] = json!("with space");
+    fs::write(l.path(), serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+    assert_eq!(run(&fake, &l, true), Err(reason::UNREADABLE_CREDS));
+    assert!(fake.seen().is_empty(), "{:?}", fake.seen());
+}
+
+/// An ended refresh token says nothing while the access token still works,
+/// and a time limit still ahead changes nothing.
+#[test]
+fn a_usable_access_token_or_a_later_time_limit_reads_as_before() {
+    let fake = FakeHttp::start(|_, _| Reply::json(200, &body_100_55()));
+    let l = login_ending(3_600_000, Some(json!(now_ms() - DAY_MS)));
+    assert!(run(&fake, &l, true).is_ok());
+    assert_eq!(gets(&fake).len(), 1);
+
+    let fake = refreshing(Reply::json(200, &token_answer()));
+    let l = login_ending(-1000, Some(json!(now_ms() + DAY_MS)));
+    run_with(&fake, &l, true).expect("read after a refresh");
+    assert_eq!(posts(&fake), 1);
+    assert_eq!(l.doc()["claudeAiOauth"]["accessToken"], NEW_ACCESS);
+}
+
+/// A successful refresh records the new refresh token's time limit when the
+/// answer gives a valid one, and otherwise leaves the field as it was.
+#[test]
+fn a_refresh_records_the_refresh_token_time_limit_only_when_given() {
+    let later = now_ms() + DAY_MS;
+    for (given, kept) in [
+        (None, Some(json!(later))),
+        (Some(json!("86400")), Some(json!(later))),
+        (Some(json!(-1)), Some(json!(later))),
+        (Some(json!(1.5)), Some(json!(later))),
+        (Some(Value::Null), None),
+    ] {
+        let mut answer = token_answer();
+        if let Some(v) = &given {
+            answer["refresh_token_expires_in"] = v.clone();
+        }
+        let fake = refreshing(Reply::json(200, &answer));
+        let l = login_ending(-1000, kept.clone());
+        run_with(&fake, &l, true).expect("read");
+        assert_eq!(
+            l.doc()["claudeAiOauth"]
+                .get("refreshTokenExpiresAt")
+                .cloned(),
+            kept,
+            "{given:?}"
+        );
+    }
+    let mut answer = token_answer();
+    answer["refresh_token_expires_in"] = json!(86_400);
+    let fake = refreshing(Reply::json(200, &answer));
+    let l = login_ending(-1000, Some(json!(now_ms() + 3_600_000)));
+    let before = now_ms();
+    run_with(&fake, &l, true).expect("read");
+    let after = now_ms();
+    let ends = l.doc()["claudeAiOauth"]["refreshTokenExpiresAt"]
+        .as_i64()
+        .expect("written as an integer");
+    assert!((before + DAY_MS..=after + DAY_MS).contains(&ends), "{ends}");
+}
+
+/// A refresh the token server rejects writes nothing.
+#[test]
+fn a_rejected_refresh_leaves_the_login_byte_for_byte() {
+    for code in [400, 401] {
+        let fake = refreshing(Reply::json(code, &json!({"error": "invalid_grant"})));
+        let l = login_ending(-1000, None);
+        let before = fs::read(l.path()).unwrap();
+        let why = run_with(&fake, &l, true).unwrap_err();
+        assert!(reason::refresh_rejected(why), "{why}");
+        assert_eq!(fs::read(l.path()).unwrap(), before, "{code}");
+        assert_eq!(l.entries(), [CREDS], "{code}");
+    }
+}

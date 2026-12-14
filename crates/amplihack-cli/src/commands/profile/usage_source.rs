@@ -13,7 +13,11 @@
 //!
 //! Issue #2271: in `unset` and `direct`, a direct read that finds no login
 //! to use is final ([`not_signed_in`]): `no oauth token`, `no refresh token`,
-//! and on Linux `no credentials file`. The row is `not_logged_in` from the
+//! and on Linux `no credentials file`. Issue #3854: so are `sign-in ended`
+//! (an expired token whose refresh token is past its recorded
+//! `refreshTokenExpiresAt`) and a refresh the token server rejected with 400
+//! or 401. In every mode, no fallback runs for a login whose refresh token
+//! is past that time: the row is `not signed in (sign-in ended)`. The row is `not_logged_in` from the
 //! direct read, shown as `not signed in (<reason>)`, and no `claude` is
 //! looked up or started; `claude` would find the same empty login. An HTTP 429
 //! skips `/usage`. Without a usable server deadline the ordered mode can
@@ -207,6 +211,13 @@ pub(super) fn read_from(
     fallback: impl FnOnce(ProbeMode) -> Probe,
 ) -> Probe {
     let fall = |mode: ProbeMode, failure: Option<&'static str>| {
+        // Issue #3854: a `claude` started for a login whose refresh token
+        // has passed its time limit tries a refresh of its own, fails and
+        // empties the login file. Such a login is not signed in, and no
+        // `claude` is looked up or started for it.
+        if sign_in_ended(env, plan) {
+            return Probe::not_signed_in(ended_reason());
+        }
         let mut p = fallback(mode);
         p.source = Some(Source::Fallback);
         p.direct_failure = failure;
@@ -299,6 +310,28 @@ pub(super) fn declined(_: &SourceEnv, _: &Plan, _: &Path, _: &Path) -> Option<Pr
     None
 }
 
+/// Issue #3854: whether the login read for `plan` records a refresh token
+/// past its time limit, by the usage clock.
+#[cfg(unix)]
+fn sign_in_ended(env: &SourceEnv, plan: &Plan) -> bool {
+    usage_direct::sign_in_ended(&plan.creds_dir, env.endpoints.usage_now_ms())
+}
+
+#[cfg(not(unix))]
+fn sign_in_ended(_env: &SourceEnv, _plan: &Plan) -> bool {
+    false
+}
+
+#[cfg(unix)]
+fn ended_reason() -> &'static str {
+    usage_direct::reason::SIGN_IN_ENDED
+}
+
+#[cfg(not(unix))]
+fn ended_reason() -> &'static str {
+    "sign-in ended"
+}
+
 #[cfg(unix)]
 fn retry_state_failed(why: &str) -> bool {
     use usage_direct::reason::{RETRY_BUSY, RETRY_NOT_SAVED, RETRY_STATE};
@@ -344,7 +377,12 @@ fn credits_on(_why: &str) -> bool {
 
 /// Issue #2271: a direct-read failure that `claude` could not do better on,
 /// because the login has nothing to use: no token (`no oauth token`), or an
-/// expired token and no refresh token (`no refresh token`). On Linux a
+/// expired token and no refresh token (`no refresh token`). Issue #3854:
+/// every reason [`usage_direct::reason::needs_sign_in`] names counts too: a
+/// refresh token past its recorded time limit (`sign-in ended`) and a
+/// refresh the token server rejected with 400 or 401. A `claude` started
+/// for such a login would try the same refresh, fail and empty the login
+/// file. On Linux a
 /// missing credentials file (`no credentials file`) counts too, but only in
 /// a directory that exists as one (not a symlink, and not the stand-in path
 /// for a missing `$HOME`); elsewhere a keychain may hold the login, so it
@@ -356,7 +394,7 @@ fn credits_on(_why: &str) -> bool {
 fn not_signed_in(why: &'static str, plan: &Plan) -> bool {
     use usage_direct::reason;
     match why {
-        reason::NO_TOKEN | reason::NO_REFRESH_TOKEN => true,
+        _ if reason::needs_sign_in(why) => true,
         #[cfg(target_os = "linux")]
         reason::NO_FILE => std::fs::symlink_metadata(&plan.creds_dir).is_ok_and(|m| m.is_dir()),
         _ => false,

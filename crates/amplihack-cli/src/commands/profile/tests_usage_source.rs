@@ -1869,3 +1869,145 @@ fn a_not_signed_in_row_never_holds_a_token() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Issue #3854: no fallback for a login whose sign-in has ended
+//
+// - A login whose `refreshTokenExpiresAt` has passed gives
+//   `not_signed_in(sign-in ended)` in every mode, and `claude` is never
+//   started for it.
+// - A refresh the token server rejects (400 or 401) is final.
+// - A time limit still ahead, or none, changes nothing.
+// ---------------------------------------------------------------------------
+
+const DAY_MS_3854: i64 = 86_400_000;
+
+/// An access token an hour past its expiry, with its refresh token and
+/// `refreshTokenExpiresAt` at `ends`, or without that field.
+fn ended_login(s: &Setup, ends: Option<i64>) {
+    let mut oauth = json!({
+        "accessToken": ACCESS,
+        "refreshToken": REFRESH,
+        "expiresAt": chrono::Utc::now().timestamp_millis() - 3_600_000
+    });
+    if let Some(at) = ends {
+        oauth["refreshTokenExpiresAt"] = json!(at);
+    }
+    write_creds(s, &json!({"claudeAiOauth": oauth}).to_string());
+}
+
+fn assert_ended_row(p: &Probe, why: &'static str) {
+    assert_eq!(p.report.state, UsageState::NotLoggedIn, "{p:?}");
+    assert_eq!(p.error, Some(ErrorReason::NotSignedIn(why)), "{p:?}");
+    assert_eq!(p.source, Some(Source::Direct), "{p:?}");
+    assert!(reason::needs_sign_in(why));
+}
+
+/// Answers a refresh with `code` and a usage request with 200.
+fn refresh_answering(code: u16) -> FakeHttp {
+    FakeHttp::start(move |s, _| {
+        if s.path == "/v1/oauth/token" {
+            if code == 200 {
+                Reply::json(
+                    200,
+                    &json!({"access_token": "FAKE-NEW-3854", "expires_in": 3600}),
+                )
+            } else {
+                Reply::json(code, &json!({"error": "invalid_grant"}))
+            }
+        } else {
+            Reply::json(200, &body(10.0, 20.0, false))
+        }
+    })
+}
+
+#[test]
+fn an_ended_login_starts_no_fallback_in_any_mode() {
+    let modes = [
+        ProbeMode::Ordered,
+        ProbeMode::Direct,
+        ProbeMode::Auto,
+        ProbeMode::Text,
+        ProbeMode::ControlOnly,
+    ];
+    for mode in modes {
+        for overflow in [false, true] {
+            if mode == ProbeMode::Direct && overflow {
+                continue; // an error row before any read, as before
+            }
+            let s = setup();
+            ended_login(&s, Some(now() * 1000 - DAY_MS_3854));
+            let before = fs::read(s.dir().join(".credentials.json")).unwrap();
+            let fake = refresh_answering(200);
+            let fb = Fallback::new();
+            let plan = Plan {
+                overflow,
+                ..s.plan()
+            };
+            let p = read(&env_for(&fake, mode), &plan, &s.root, now(), |m| fb.run(m));
+            assert!(
+                fb.calls().is_empty(),
+                "{mode:?} {overflow}: {:?}",
+                fb.calls()
+            );
+            assert_ended_row(&p, reason::SIGN_IN_ENDED);
+            assert!(fake.seen().is_empty(), "{mode:?} {overflow}");
+            assert_eq!(fs::read(s.dir().join(".credentials.json")).unwrap(), before);
+        }
+    }
+}
+
+#[test]
+fn a_refresh_the_token_server_rejects_is_final() {
+    let _serial = crate::test_support::refresh_count_lock();
+    for (code, why) in [
+        (400, reason::REFRESH_REJECTED),
+        (401, reason::REFRESH_UNAUTHORIZED),
+    ] {
+        for mode in [ProbeMode::Ordered, ProbeMode::Direct] {
+            let s = setup();
+            ended_login(&s, None);
+            let fake = refresh_answering(code);
+            let fb = Fallback::new();
+            let p = read(&env_for(&fake, mode), &s.plan(), &s.root, now(), |m| {
+                fb.run(m)
+            });
+            assert!(fb.calls().is_empty(), "{code} {mode:?}: {:?}", fb.calls());
+            assert_ended_row(&p, why);
+        }
+    }
+}
+
+#[test]
+fn a_later_or_absent_time_limit_reads_as_before() {
+    let _serial = crate::test_support::refresh_count_lock();
+    for ends in [Some(now() * 1000 + DAY_MS_3854), None] {
+        let s = setup();
+        ended_login(&s, ends);
+        let fake = refresh_answering(200);
+        let fb = Fallback::new();
+        let p = read(
+            &env_for(&fake, ProbeMode::Ordered),
+            &s.plan(),
+            &s.root,
+            now(),
+            |m| fb.run(m),
+        );
+        assert!(fb.calls().is_empty(), "{ends:?}");
+        assert_eq!(p.source, Some(Source::Direct), "{ends:?}: {p:?}");
+        assert_eq!(session(&p), Some(10.0), "{ends:?}");
+
+        let s = setup();
+        ended_login(&s, ends);
+        let fb = Fallback::new();
+        let p = read(
+            &env_for(&fake, ProbeMode::Auto),
+            &s.plan(),
+            &s.root,
+            now(),
+            |m| fb.run(m),
+        );
+        assert_eq!(fb.calls(), [ProbeMode::Auto], "{ends:?}");
+        assert_eq!(p.source, Some(Source::Fallback));
+    }
+}

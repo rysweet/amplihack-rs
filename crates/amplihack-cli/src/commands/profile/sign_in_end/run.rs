@@ -6,6 +6,7 @@ use super::super::name::ProfileName;
 use super::super::run;
 use super::super::store::ProfileStore;
 use super::super::usage_cmd::{ENV_CREDENTIAL_VARS, RunFault, run_for_stdout};
+use super::super::usage_direct::{self, Endpoints};
 use super::{ARGS, Claude, Marker, Place, SignInEnd, login_file, parse_end};
 use crate::binary_finder::BinaryInfo;
 use serde::{Deserialize, Serialize};
@@ -140,6 +141,12 @@ impl Read {
     }
 }
 
+/// The usage read's clock, so the ended-login check here and in the usage
+/// read agree.
+fn usage_now_ms() -> i64 {
+    Endpoints::from_env().0.usage_now_ms()
+}
+
 pub(super) fn read_with(
     claude: &Claude,
     store: &ProfileStore,
@@ -150,9 +157,20 @@ pub(super) fn read_with(
 ) -> Read {
     // The file may change while `claude` runs; the result is kept against
     // the marker taken before, so a change runs it again.
-    let Some(marker) = Marker::of(&login_file(store, home, name, place)) else {
+    let file = login_file(store, home, name, place);
+    let Some(marker) = Marker::of(&file) else {
         return Read::NOTHING;
     };
+    // Issue #3854: a `claude` started for a login whose refresh token is
+    // past its recorded time limit tries a refresh of its own, fails and
+    // empties the login file. Nothing runs for it and nothing is kept: its
+    // end stays unknown, and the usage read reports it as ended.
+    if file
+        .parent()
+        .is_some_and(|dir| usage_direct::sign_in_ended(dir, usage_now_ms()))
+    {
+        return Read::NOTHING;
+    }
     let binary = match claude {
         Claude::CacheOnly => return Read::NOTHING,
         Claude::Host => match run::resolve_claude_binary() {
