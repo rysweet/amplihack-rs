@@ -9,9 +9,11 @@
   #3725 then took the target on the stored figure the decision had ranked
   on. The confirming read was made. Its failure was overridden
   ([#3848](https://github.com/rysweet/amplihack-rs/issues/3848)).
-- A swap target is now taken only on a successful confirming read made
-  for it in the cycle that makes the swap. A successful probe of the cycle
-  ranks a candidate but does not confirm it. A target whose read in the
+- A swap target is now taken only on a successful read made in the cycle
+  that makes the swap. In a one-shot `rotate` that is a confirming read
+  made for the target. In a watch cycle, a successful read by the cycle's
+  walk confirms the target, as before (#3728). A stored reading never
+  confirms a target. A target whose read in the
   cycle failed is rejected without a read, and that rejection leaves the
   decision's one confirming read for the next candidate selected. A target
   whose confirming read answers 429 or fails is rejected, and the rotator

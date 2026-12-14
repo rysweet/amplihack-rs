@@ -7858,9 +7858,12 @@ does not start another candidate's probe.
 | Superseded or still-stale confirmation | Reject the target. |
 | Selection proposes another target after the confirmation | Swap to it only when it is already confirmed by a read made in this cycle. Otherwise stay. |
 
-A swap target's usage figure always comes from a confirming read made in
-the cycle that makes the swap. A successful probe of the cycle ranks a
-candidate but does not confirm it. When the target's read in the cycle
+A swap target's usage figure always comes from a successful read made in
+the cycle that makes the swap. In a one-shot `rotate`, a successful probe of
+the cycle ranks a candidate but does not confirm it, and the target gets a
+confirming read. In a watch cycle, a target the cycle's walk read
+successfully is confirmed by that read and is not read again (issue #3728).
+A stored reading never confirms a target. When the target's read in the cycle
 failed, the target is rejected without a read and the next candidate
 selected gets the confirming read. When a confirming read says nothing, the
 rotator moves to another candidate already confirmed by a read in the
