@@ -160,6 +160,10 @@ fn claude(_: &std::path::Path) -> amplihack_utils::agent_binary::Resolution {
 
 #[test]
 fn recipe_run_stops_before_the_runner_when_claude_would_refuse() {
+    let _lock = crate::test_support::env_lock()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let _env = crate::test_support::clear_recipe_run_env();
     let dir = tempfile::tempdir().unwrap();
     let recipe_path = agent_recipe_file(dir.path());
     for decision in [
@@ -232,7 +236,7 @@ fn run_as_root_outside_a_sandbox(
     // workflow, the test would inherit that workflow's depth, the guard would
     // refuse, and the runner stub would never start, whatever the pre-flight
     // had decided.
-    let _orchestration_env = crate::test_support::clear_outer_run_env();
+    let _orchestration_env = crate::test_support::clear_recipe_run_env();
     let stub_dir = tempfile::tempdir().unwrap();
     let handed = stub_dir.path().join("handed");
     let runner = stub_dir.path().join("recipe-runner-rs");

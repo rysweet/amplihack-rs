@@ -228,7 +228,7 @@ mod tests {
     /// caller holds `env_lock()` and declares this guard after it, so the
     /// variable is restored before the lock is released.
     fn clear_selected_bundle() -> crate::test_support::EnvGuard {
-        crate::test_support::EnvGuard::unset([crate::bundle_selection::BUNDLE_ROOT_ENV])
+        crate::test_support::EnvGuard::unset(crate::test_support::recipe_run_env::RUN_ENV_VARS)
     }
 
     /// `relative` under the canonical `base`, as `safe_join` returns it. A

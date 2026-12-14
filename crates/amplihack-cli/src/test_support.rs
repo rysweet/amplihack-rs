@@ -126,6 +126,9 @@ pub(crate) mod claude_profile_isolation;
 #[path = "../../../tests/support/bundle_root_decoy.rs"]
 pub(crate) mod bundle_root_decoy;
 
+#[path = "../../../tests/support/recipe_run_env.rs"]
+pub(crate) mod recipe_run_env;
+
 #[path = "../tests/support/scratch_base.rs"]
 #[allow(dead_code)]
 mod scratch_base;
@@ -352,6 +355,16 @@ pub(crate) const OUTER_RUN_IDENTITY_VARS: [&str; 7] = [
 /// caller must hold `env_lock()` (or `home_env_lock()`), as for any `EnvGuard`.
 pub(crate) fn clear_outer_run_env() -> EnvGuard {
     EnvGuard::unset(OUTER_RUN_IDENTITY_VARS)
+}
+
+/// Clear the enclosing run before a fixture chooses its own values.
+/// The caller must hold `env_lock()` until this guard drops.
+pub(crate) fn clear_recipe_run_env() -> EnvGuard {
+    let mut guard = EnvGuard::unset(recipe_run_env::RUN_ENV_VARS);
+    for name in OUTER_RUN_IDENTITY_VARS {
+        guard.clear(name);
+    }
+    guard
 }
 
 /// Set or clear several path-valued variables until the guard drops: `Some`

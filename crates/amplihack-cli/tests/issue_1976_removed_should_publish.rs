@@ -141,7 +141,7 @@ steps:
     command: "true"
 "#;
 
-struct Fx {
+pub(crate) struct Fx {
     _tmp: tempfile::TempDir,
     root: PathBuf,
     home: PathBuf,
@@ -151,7 +151,7 @@ struct Fx {
 }
 
 impl Fx {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().canonicalize().unwrap();
         let fx = Self {
@@ -194,6 +194,11 @@ impl Fx {
     }
 
     fn run(&self, args: &[&str]) -> Output {
+        self.run_with_env(args, &[])
+    }
+
+    /// Runs like `run`, with `env` set on top of the hermetic environment.
+    pub(crate) fn run_with_env(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
         let mut c = crate::isolated_amplihack::isolated(amplihack_bin());
         c.args(["recipe", "run"])
             .args(args)
@@ -218,11 +223,12 @@ impl Fx {
             .env("AMPLIHACK_SKIP_AUTO_INSTALL", "1")
             .env("AMPLIHACK_SKIP_POWER_STEERING", "1")
             .env("AMPLIHACK_SKIP_REFLECTION", "1")
+            .envs(env.iter().copied())
             .stdin(Stdio::null());
         output_within("amplihack recipe run to exit", &mut c)
     }
 
-    fn dirs(&self) -> BTreeSet<PathBuf> {
+    pub(crate) fn dirs(&self) -> BTreeSet<PathBuf> {
         let mut out = BTreeSet::new();
         for top in [&self.home, &self.project] {
             walk_dirs(top, &mut out);
@@ -230,7 +236,7 @@ impl Fx {
         out
     }
 
-    fn log(&self, name: &str) -> String {
+    pub(crate) fn log(&self, name: &str) -> String {
         fs::read_to_string(self.logs.join(format!("{name}.log"))).unwrap_or_default()
     }
 

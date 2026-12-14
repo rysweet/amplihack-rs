@@ -266,7 +266,8 @@ impl<E: PromptExecutor> AgentSession for AutoModeRunner<E> {
 Key rules:
 
 - **`run_prompt` is called verbatim.** No shell, no `sh -c`, no string
-  interpolation — the same arg-vector exec path (and `QUERY_TIMEOUT`) as before.
+  interpolation — the same arg-vector exec path as before. A turn has no wall-clock limit: it
+  ends when the agent subprocess exits (issue #2022).
 - **A ran-but-non-zero subprocess is `Ok`, NOT an error.** A non-zero exit code
   means the subprocess ran; it is carried back via `with_exit_code`. Only a
   failure to spawn / capture (the executor's own `Err`) becomes

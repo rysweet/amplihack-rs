@@ -1705,7 +1705,7 @@ fn test_execute_recipe_via_rust_verbose_survives_non_utf8_stderr() {
     );
 }
 
-// Exercise cleanup with the real six-hour default still in force. A test
+// Exercise cleanup with no runner time limit in force (issue #2022). A test
 // ceiling (or any intervening assertion panic) must kill the runner group
 // and join its worker before environment restoration and tempdir removal.
 #[test]
@@ -2203,6 +2203,10 @@ fn test_execute_recipe_via_rust_dash_r_position_in_argv() {
 
 #[test]
 fn test_build_search_dirs_recipe_parent_first() {
+    let _lock = crate::test_support::env_lock()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let _env = crate::test_support::clear_recipe_run_env();
     let temp = tempfile::tempdir().expect("failed to create temp dir");
     let recipe = temp.path().join("co-located").join("recipe.yaml");
     std::fs::create_dir_all(recipe.parent().unwrap()).unwrap();
@@ -2221,6 +2225,10 @@ fn test_build_search_dirs_recipe_parent_first() {
 
 #[test]
 fn test_build_search_dirs_dedups_paths() {
+    let _lock = crate::test_support::env_lock()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let _env = crate::test_support::clear_recipe_run_env();
     let temp = tempfile::tempdir().expect("failed to create temp dir");
     let recipes_dir = temp.path().join("amplifier-bundle").join("recipes");
     std::fs::create_dir_all(&recipes_dir).unwrap();
@@ -2239,6 +2247,10 @@ fn test_build_search_dirs_dedups_paths() {
 
 #[test]
 fn test_build_search_dirs_handles_no_parent_gracefully() {
+    let _lock = crate::test_support::env_lock()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let _env = crate::test_support::clear_recipe_run_env();
     let temp = tempfile::tempdir().expect("failed to create temp dir");
     let recipe = PathBuf::from("/");
 
@@ -3134,13 +3146,9 @@ fn fixture_environment() -> FixtureEnvironment {
     // The work root guard owns AMPLIHACK_WORK_ROOT, AMPLIHACK_WORK_ROOT_EXPLICIT
     // and AMPLIHACK_CLEANUP_ON_EXIT; the EnvGuard must not also capture them.
     let work_root = crate::test_support::IsolatedWorkRoot::new();
-    let mut env = crate::test_support::EnvGuard::capture(&[]);
+    let mut env = crate::test_support::clear_recipe_run_env();
     // These assertions exercise generic runner/Claude staging, without a Codex stub.
     env.assign("AMPLIHACK_AGENT_BINARY", "claude");
-    // A fixture starts its own run even inside an active recipe session (#1984).
-    for key in crate::test_support::OUTER_RUN_IDENTITY_VARS {
-        env.clear(key);
-    }
     FixtureEnvironment { env, work_root }
 }
 
@@ -4233,7 +4241,6 @@ fn test_2582_authorization_keys_are_written_after_the_context_and_carried_by_the
     let _fixture_environment = fixture_environment();
     // A recipe run exports a bundle selection, which would replace the
     // trusted copy under the fixture AMPLIHACK_HOME.
-    let _bundle = crate::test_support::EnvGuard::unset(["AMPLIHACK_BUNDLE_ROOT"]);
     let temp = tempfile::tempdir().expect("failed to create temp dir");
     let root = temp.path().canonicalize().unwrap();
     let records = root.join("records");
