@@ -217,6 +217,15 @@ impl Held {
         })?;
         write_private_atomic_nosync(&self.dir, &self.name("usage"), &bytes)
     }
+
+    /// Issue #3726: drop the slot's kept reading, so no later caller is
+    /// served it. A record that is already gone is not an error.
+    pub(super) fn forget_reading(&self) -> io::Result<()> {
+        match fs::remove_file(self.dir.join(self.name("usage"))) {
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            other => other,
+        }
+    }
 }
 
 /// The cached reading of the login whose token digest is `access`, and

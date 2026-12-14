@@ -185,7 +185,15 @@ login uses it in place of a request when all of these hold:
 - no [retry time](#direct-read) from a 429 is still running for the login.
   If one is, the row reports it, as for a passive reading.
 
-A failed request keeps nothing, so a failure is never served. With the
+A failed request keeps nothing, so a failure is never served. A failure
+that is a verdict on the login also drops the reading already kept for it:
+the usage endpoint refusing the token (HTTP 401 or 403, whatever a refresh
+then does), an expired token that may not be refreshed, or any reason that
+needs a new sign-in (`no oauth token`, `no refresh token`, `sign-in ended`,
+`refresh rejected`). So once a re-read finds a login signed out, no later
+caller is given its earlier windows. Any other failure (a timeout, a
+transport error, a 5xx, a 429, `refresh failed`) leaves the earlier reading
+in place, to be served within the limit as before. With the
 limit at `0` this step is skipped and a request is always sent. The
 rotator's confirming re-read and live re-read ([Re-reads](#re-reads))
 always use `0`, so they always send a request, and their answer is the one

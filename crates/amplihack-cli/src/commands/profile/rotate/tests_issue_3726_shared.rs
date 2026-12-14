@@ -4,8 +4,8 @@
 //! (`passive_max_age`) is served it in place of a request. A reader with a
 //! bound of 0, as both rotator re-reads use, always sends its request, and
 //! its answer becomes the shared reading. A failed read, a new sign-in and a
-//! reading past the bound are never served, and a served reading is not
-//! recorded again.
+//! reading past the bound are never served, a read the endpoint refuses drops
+//! the kept reading, and a served reading is not recorded again.
 //!
 //! Every test uses a private profile root and home in a temporary folder and
 //! a loopback stand-in for the usage endpoint with a fake token. No process
@@ -283,7 +283,8 @@ fn issue_3726_a_failed_read_is_never_served() {
     assert_eq!(session(&next), Some(2.0));
     assert_eq!(requests(&s), 2);
 
-    // A fresh read that fails leaves the last good reading in place.
+    // A fresh read that fails for a reason that says nothing about the
+    // login (here a 5xx) leaves the last good reading in place.
     s.status.store(500, Ordering::SeqCst);
     let failed = read(&usage_command_reader(&s, 0));
     assert!(failed.error.is_some());
@@ -293,6 +294,71 @@ fn issue_3726_a_failed_read_is_never_served() {
     assert!(served.error.is_none(), "{:?}", served.error);
     assert_eq!(session(&served), Some(2.0));
     assert_eq!(requests(&s), 3);
+}
+
+/// A fresh read that the usage endpoint refuses (`401` or `403`) is a
+/// verdict on the login, so the reading kept for it is dropped: the next
+/// caller within the bound sends its own request and gets the failure, never
+/// the earlier good windows as an error-free `cached` row.
+#[test]
+fn issue_3726_a_refused_fresh_read_drops_the_kept_reading() {
+    for refused in [401, 403] {
+        let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+        let _env = EnvGuard::unset(ENV_CREDENTIAL_VARS);
+        let s = setup();
+        read(&usage_command_reader(&s, 300));
+        let kept = read(&usage_command_reader(&s, 300));
+        assert_eq!(kept.source, Some(Source::Cached));
+        assert_eq!(requests(&s), 1);
+        record(&s);
+
+        s.status.store(refused, Ordering::SeqCst);
+        let failed = read(&usage_command_reader(&s, 0));
+        assert!(failed.error.is_some(), "{refused}");
+        let sent = requests(&s);
+        assert!(sent >= 2, "{refused}: {sent}");
+        let left: Vec<_> = fs::read_dir(s.ctx.home.join(".usage-retry"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|x| x == "usage"))
+            .collect();
+        assert!(left.is_empty(), "{refused}: {left:?}");
+
+        let next = read(&usage_command_reader(&s, 300));
+        assert_ne!(next.source, Some(Source::Cached), "{refused}");
+        assert!(next.error.is_some(), "{refused}");
+        assert!(requests(&s) > sent, "{refused}");
+    }
+}
+
+/// The verdicts that drop a kept reading, and the failures that keep it.
+#[test]
+fn issue_3726_only_a_verdict_on_the_login_drops_the_kept_reading() {
+    use crate::commands::profile::usage_direct::{evicts_reading, reason};
+    for why in [
+        reason::HTTP_401,
+        reason::HTTP_403,
+        reason::EXPIRED,
+        reason::NO_TOKEN,
+        reason::NO_REFRESH_TOKEN,
+        reason::SIGN_IN_ENDED,
+        reason::REFRESH_REJECTED,
+        reason::REFRESH_UNAUTHORIZED,
+    ] {
+        assert!(evicts_reading(why), "{why}");
+    }
+    for why in [
+        reason::HTTP_429,
+        reason::HTTP_5XX,
+        reason::TIMEOUT,
+        reason::TRANSPORT,
+        reason::UNPARSEABLE,
+        reason::REFRESH_FAILED,
+        reason::REFRESH_BUSY,
+        reason::RETRY_BUSY,
+    ] {
+        assert!(!evicts_reading(why), "{why}");
+    }
 }
 
 #[test]
