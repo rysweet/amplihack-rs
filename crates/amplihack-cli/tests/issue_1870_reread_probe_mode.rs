@@ -15,8 +15,9 @@
 //! furthest a loaded ledger keeps is 300 s. Its re-read is therefore read
 //! (and logged) but still not strictly later than the damping time, so it
 //! is rejected. The live login is over its session threshold, so the swap
-//! is due, and `extra` is taken on its reading of this cycle without a
-//! second read, as the swap line says (issues #3691 and #3707).
+//! is due. `extra` was read once in this cycle but not confirmed, and the
+//! one confirmation per decision is spent, so the rotator stays on `work`
+//! (issue #3848: a swap target is taken only on a read made for the swap).
 
 #![cfg(target_os = "linux")]
 
@@ -32,8 +33,7 @@ fn unix_now() -> i64 {
 
 /// A fixture with a rotate ledger in which `spare` was swapped away from
 /// 200 s from now, and `spare` 10/20 and `extra` 50/30 as candidates for
-/// the live `work` at 90/40. `extra` shows no more use than `work` on
-/// either window, so it can be taken unconfirmed (issue #3724).
+/// the live `work` at 90/40.
 fn damped_spare() -> Fixture {
     let f = Fixture::new();
     // A first cycle with no room anywhere writes the ledger and swaps
@@ -86,20 +86,15 @@ fn assert_reread_through_claude(probe: Option<&str>) {
         "{probe:?}: spare is read by the cycle and again by the gate, both through claude:\n{log}"
     );
     // Only the selected target gets confirmation. The alternative is
-    // measured once. `work` is over its session threshold, so the swap is
-    // due, and the alternative, read in this cycle with room and no
-    // per-model week, is taken on that reading (issues #3691 and #3707).
+    // measured once and is not confirmed, so it is not taken, and the
+    // rotator stays on `work` (issue #3848).
     assert_eq!(
         f.usage_probes("extra") - extra_before,
         1,
         "{probe:?}: the alternative is not read a second time:\n{log}"
     );
-    assert!(
-        log.contains(" unconfirmed (confirmation limit 1, reading "),
-        "{probe:?}: {log}"
-    );
-    assert_eq!(f.home_account(), "uuid-extra", "{probe:?}: {log}");
-    assert_eq!(f.ledger().unwrap()["live"], "extra", "{probe:?}: {log}");
+    assert_eq!(f.home_account(), "uuid-work", "{probe:?}: {log}");
+    assert_eq!(f.ledger().unwrap()["live"], "work", "{probe:?}: {log}");
     f.assert_each_login_once();
 }
 
