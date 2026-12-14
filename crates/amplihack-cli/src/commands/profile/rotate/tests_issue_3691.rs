@@ -3,12 +3,9 @@
 //!
 //! A swap is due when the live login has a standing recorded block, or the
 //! decision moves it at its threshold (`Reason::Threshold`) or on its
-//! projection (`Reason::Projected`). When such a swap's target reads unknown
-//! (HTTP 429, or a read still running), the gate takes the reading the
-//! decision used, within issue #2820's bounds (recent, a known per-model
-//! week, none at `--week-at`), and the swap line says it was not confirmed
-//! and how old that reading was. A swap that is not due is unchanged: an
-//! unknown target is rejected and the cycle stays.
+//! projection (`Reason::Projected`). Issue #3848 withdraws the acceptance
+//! this issue gave such a swap: a target that reads unknown (HTTP 429) is
+//! rejected and the cycle stays, as for a swap that is not due.
 //!
 //! A target whose read is still running in this cycle is joined, not
 //! rejected unread: the gate waits for that read's own result (no timer)
@@ -56,27 +53,17 @@ fn assert_stays(label: &str, f: &Fleet, out: CycleOutcome) -> String {
 // --- (a) and (b): a due swap whose target rereads unknown -------------------------
 
 /// (a) The live login is at its threshold with no recorded block, so the
-/// swap is due. Both targets reread HTTP 429. The gate swaps to the best one
-/// on the reading the decision used, and the swap line names the label and
-/// that reading's age.
+/// swap is due. Both targets read HTTP 429 in the cycle. Issue #3848: the
+/// reading the decision used is never the figure a swap is made on, so the
+/// gate rejects the target and the cycle stays.
 #[test]
-fn a_due_swap_whose_target_rereads_429_moves_on_the_last_reading_with_room() {
+fn a_due_swap_whose_target_reads_429_stays() {
     for (label, s) in BOTH {
         let f = fleet(&["aa", "bb"], &[]);
         two_known(&f, 1800);
         let table = [("aa", unread()), ("bb", unread())];
         let out = run(&f, s(), exh(100.0, 75.0), &table, LABELS);
-        let log = f.log();
-        assert_eq!(out, CycleOutcome::Swapped, "{label}: {log}");
-        assert!(f.live_is("aa"), "{label}: {log}");
-        assert!(
-            log.contains(" unconfirmed (HTTP 429, reading 1800s old)"),
-            "{label}: {log}"
-        );
-        assert!(
-            !log.contains("stay: no candidate confirmed by a fresh reading"),
-            "{label}: {log}"
-        );
+        assert_stays(label, &f, out);
     }
 }
 

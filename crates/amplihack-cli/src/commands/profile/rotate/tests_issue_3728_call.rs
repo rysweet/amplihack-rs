@@ -171,10 +171,11 @@ fn naming_call(f: &Fleet) -> Vec<String> {
 }
 
 /// Through the watch cycle: the test call on `alder` leaves its process
-/// running into step 6. With the probe marker the cycle takes `alder`, and
-/// no line names the process. Without it, the process is a session on
-/// `alder`: the cycle does not take it, and the next cycle names `alder`
-/// `session running` with the process that holds it.
+/// running into step 6. `alder`'s read answered HTTP 429, so issue #3848
+/// keeps the cycle off it either way. With the probe marker no line names
+/// the process. Without it, the process is a session on `alder`, and the
+/// next cycle names `alder` `session running` with the process that holds
+/// it.
 #[test]
 fn the_cycle_takes_the_candidate_its_own_test_call_is_running_on() {
     for marked in [true, false] {
@@ -213,14 +214,12 @@ fn the_cycle_takes_the_candidate_its_own_test_call_is_running_on() {
         set_clock(t0);
         let first = run_cycle(&mut ctx, Mode::Watch).unwrap();
         assert_eq!(CALLS.with(|c| c.take()), ["alder"], "{what}");
+        assert_ne!(first, CycleOutcome::Swapped, "{what}: {}", f.log());
+        assert!(f.live_is("work"), "{what}");
         if marked {
-            assert_eq!(first, CycleOutcome::Swapped, "{what}: {}", f.log());
-            assert!(f.live_is("alder"), "{what}");
             assert!(naming_call(&f).is_empty(), "{what}: {}", f.log());
             continue;
         }
-        assert_ne!(first, CycleOutcome::Swapped, "{what}: {}", f.log());
-        assert!(f.live_is("work"), "{what}");
         set_clock(t0 + 60);
         run_cycle(&mut ctx, Mode::Watch).unwrap();
         assert!(f.live_is("work"), "{what}");

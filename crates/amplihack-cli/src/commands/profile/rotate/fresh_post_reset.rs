@@ -23,23 +23,12 @@
 //! or above `--week-at` ([`below`]). The watch's walk of the candidates (`walk_read`)
 //! stops at such a login as it stops at one read with room.
 //!
-//! [`with_call`]: one call on the target by the accepted-call check
+//! [`test_call`]: one call on the login by the accepted-call check
 //! (`Ctx::call_check`, the call the rotator already makes on credit logins,
-//! issue #3568), at most once per login per cycle. No call is made in a
-//! read-only cycle, with no check installed, when nothing is left of the
-//! gate's time limit, after a stop request, or when the answer could not
-//! change the step. The
-//! answer is kept in `Extra::tested`, so a later pass of the gate and the
-//! revalidation do not call again. An accepted call stands in for a due
-//! swap in `target_confirm::Facts`, so the target is taken on the reading
-//! the decision used only under the issue #3725 guards: that reading is
-//! recent and later than the login's last departure or damping, its
-//! per-model weeks are known with none at or above `--week-at`, and it shows
-//! no more use than a live login that can still run. A live credit login at
-//! a threshold can still run (#3736); a blocked one cannot (`Seen::live_spent`).
-//! Any other answer leaves the target to the step it had, and the gate
-//! passes it over with its `reject:` line. A due swap is taken as before,
-//! with no call.
+//! issue #3568), at most once per login per cycle, kept in `Extra::tested`.
+//! Issue #3848: an accepted call no longer lets the freshness gate take a
+//! target on the reading the decision used. A target is swapped to only on
+//! a successful read made for the swap.
 
 use super::super::cycle::Ctx;
 use super::super::decide::last_good::LAST_GOOD_MAX_AGE_SECS;

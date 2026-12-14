@@ -211,7 +211,10 @@ fn the_walks_test_call_is_given_the_time_left_before_the_deadline() {
         let mut c = watch(&f);
         c.settings.interval = 5;
         second_event(&f, &mut c, t);
-        assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Swapped);
+        // Issue #3848: the call is still made and timed, but `alder`'s 429
+        // read means the cycle does not move onto it.
+        assert_ne!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Swapped);
+        assert!(f.live_is("work"));
         assert_eq!(calls(), ["alder"], "one test call");
         let given = GIVEN.with(|g| g.borrow().clone());
         let quiet = crate::commands::profile::rotate::measure::timeout_quiet();

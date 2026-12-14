@@ -102,9 +102,10 @@ const CASE_AGES: [i64; 4] = [33, 86, 165, RECENT];
 
 /// T1: the live login is spend-blocked, every reading answers 429, and the
 /// candidate's last good reading has room and is as old as in each cycle of
-/// the case. The first cycle after the block swaps to the candidate.
+/// the case. Issue #3848: that reading is never the figure a swap is made
+/// on, so the cycle stays on the blocked live login.
 #[test]
-fn a_spend_blocked_live_login_swaps_on_a_recent_reading_when_every_reading_answers_429() {
+fn a_spend_blocked_live_login_stays_when_every_reading_answers_429() {
     for (label, s) in BOTH {
         for age in CASE_AGES {
             let f = fleet(&["aa"], &[]);
@@ -112,8 +113,8 @@ fn a_spend_blocked_live_login_swaps_on_a_recent_reading_when_every_reading_answe
             last_good(&f, age);
             let out = cycle(&f, s(), rd(94.0, 75.0, None), age);
             let log = f.log();
-            assert_eq!(out, CycleOutcome::Swapped, "{label} {age}s: {log}");
-            assert!(f.live_is("aa"), "{label} {age}s: {log}");
+            assert_ne!(out, CycleOutcome::Swapped, "{label} {age}s: {log}");
+            assert!(f.live_is("work"), "{label} {age}s: {log}");
         }
     }
 }
@@ -270,15 +271,16 @@ fn an_unconfirmed_swap_does_not_take_a_candidate_with_more_use_than_the_live_log
 }
 
 /// The same, with the live login's week at 10%: the candidate shows less
-/// use on both windows, so the swap goes ahead unconfirmed.
+/// use on both windows. Issue #3848: with no read of it in the cycle, the
+/// cycle still stays.
 #[test]
-fn an_unconfirmed_swap_takes_a_candidate_with_less_use_than_the_live_login() {
+fn a_swap_with_no_read_of_a_candidate_with_less_use_than_the_live_login_stays() {
     for (label, s) in BOTH {
         let f = fleet(&["aa"], &[]);
         let out = cycle_unblocked(&f, s(), rd(96.0, 10.0, None), 32, 73, 8);
         let log = f.log();
-        assert_eq!(out, CycleOutcome::Swapped, "{label}: {log}");
-        assert!(f.live_is("aa"), "{label}: {log}");
+        assert_ne!(out, CycleOutcome::Swapped, "{label}: {log}");
+        assert!(f.live_is("work"), "{label}: {log}");
     }
 }
 
@@ -332,15 +334,15 @@ fn every_read_429_does_not_take_a_candidate_with_more_use_than_the_live_logins_l
 }
 
 /// The same, with the live login's last good reading at week 10%: the
-/// candidate shows less use on both windows, so the due swap goes ahead
-/// unconfirmed.
+/// candidate shows less use on both windows. Issue #3848: with every read
+/// at 429 the cycle still stays.
 #[test]
-fn every_read_429_takes_a_candidate_with_less_use_than_the_live_logins_last_reading() {
+fn every_read_429_stays_even_for_a_candidate_with_less_use_than_the_live_logins_last_reading() {
     for (label, s) in BOTH {
         let f = fleet(&["aa"], &[]);
         let out = cycle_all_429(&f, s(), 10, 8);
         let log = f.log();
-        assert_eq!(out, CycleOutcome::Swapped, "{label}: {log}");
-        assert!(f.live_is("aa"), "{label}: {log}");
+        assert_ne!(out, CycleOutcome::Swapped, "{label}: {log}");
+        assert!(f.live_is("work"), "{label}: {log}");
     }
 }

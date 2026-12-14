@@ -129,12 +129,12 @@ fn characterisation_a_probe_with_a_week_and_no_session_window_already_leaves_ove
 }
 
 #[test]
-fn a_last_good_point_with_no_session_figure_is_chosen_off_a_full_plan_login() {
+fn a_last_good_point_with_no_session_figure_is_ranked_but_not_swapped_on() {
     // `work` is a plan login at 100% of its session; `spare`'s probe read
     // nothing and its last good point has a week and no session figure.
-    // The swap is due and `lg`'s per-model week is known, so the gate
-    // takes it on its last good reading (#2820, #3691). Before #3755 that
-    // reading was refused and `lg` was no target at all.
+    // The decision ranks `lg` on that point (#3755), but its read in the
+    // cycle answered 429, so the gate rejects it (#3848, which withdraws the
+    // #2820 and #3691 move on a last good reading) and the rotator stays.
     let f = fleet(&["lg"], &[]);
     history_no_session(&f, "lg", 1800, 40);
     f.model_week("lg", 10.0);
@@ -145,8 +145,8 @@ fn a_last_good_point_with_no_session_figure_is_chosen_off_a_full_plan_login() {
         &[("lg", unread())],
         &[("lg", ProbeLabel::Http429)],
     );
-    assert_eq!(out, CycleOutcome::Swapped, "{}", f.log());
-    assert!(f.live_is("lg"), "{}", f.log());
+    assert_ne!(out, CycleOutcome::Swapped, "{}", f.log());
+    assert!(f.live_is("work"), "{}", f.log());
 }
 
 #[test]

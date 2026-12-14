@@ -142,20 +142,16 @@ fn reread_unknown_no_room(_: &Ctx, who: &ProfileName, _: Duration) -> (Probed, O
     (unread(), Some(ProbeLabel::Http429))
 }
 
-/// Issues #3691 and #3707: the live login is full, so the swap is due. A
-/// kept target whose re-read says nothing is taken on its kept reading,
-/// which has room and no per-model week. The login was read once, and the
-/// swap line says it was not confirmed and how old the kept reading is.
+/// Issue #3848 (which withdraws #3691 and #3707 here): the live login is
+/// full, so the swap is due. A kept target whose re-read says nothing is
+/// rejected: its kept reading is never the figure a swap is made on. The
+/// login was read once, and the live login stays.
 #[test]
-fn a_kept_target_whose_reread_says_nothing_is_taken_unconfirmed_when_the_live_login_is_full() {
+fn a_kept_target_whose_reread_says_nothing_is_rejected_when_the_live_login_is_full() {
     let (out, moved, log) = run_on_kept(exh(100.0, 40.0), reread_unknown_no_room);
-    assert_eq!(out, CycleOutcome::Swapped, "{log}");
-    assert!(moved, "{log}");
+    assert_ne!(out, CycleOutcome::Swapped, "{log}");
+    assert!(!moved, "{log}");
     assert_eq!(calls(&READ_UNKNOWN_NO_ROOM), ["top"]);
-    assert!(
-        log.contains(" unconfirmed (HTTP 429, reading 60s old)"),
-        "{log}"
-    );
 }
 
 static READ_UNKNOWN_ROOM: Calls = Mutex::new(Vec::new());
