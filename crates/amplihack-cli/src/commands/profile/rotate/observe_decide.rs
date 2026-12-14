@@ -118,7 +118,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
                 reading: reading_used(&extra, name, p),
                 ..p.clone()
             };
-            Measured::new(name.clone(), &floor(name, used))
+            Measured::new(name.clone(), &floor(name, used)).elsewhere(&extra.live_elsewhere)
         })
         .collect();
     // The standing recorded block on a login (issue #3105's one test): its

@@ -189,8 +189,7 @@ fn record_root(rs: &RotateState, home: &Path, root: &Path) -> Vec<ProfileError> 
 /// What starts the background process: [`spawn`], or a fake in tests.
 pub(super) type Spawner = dyn Fn(&RotateState, &Settings, &Path) -> Result<u32, ProfileError>;
 
-/// The argv after the executable that [`spawn`] gives the daemon:
-/// `profile rotate watch <flags> --spawned`.
+/// The argv [`spawn`] gives after the executable: `profile rotate watch <flags> --spawned`.
 ///
 /// `scripts/check-leaked-rotators.sh` finds leaked daemons by the exact
 /// entries `profile`, `rotate`, `watch` and `--spawned`;
@@ -199,6 +198,7 @@ pub(super) type Spawner = dyn Fn(&RotateState, &Settings, &Path) -> Result<u32, 
 pub(super) fn spawned_args(s: &Settings) -> Vec<String> {
     let mut args: Vec<String> = ["profile", "rotate", "watch"].map(String::from).into();
     args.extend(s.to_args(true));
+    args.extend(super::prelude::shared_live::spawn_args()); // Issue #3157.
     args.push("--spawned".into());
     args
 }

@@ -182,6 +182,7 @@ impl Case {
             windows: p.windows.clone(),
             spend_limit: p.spend_limit,
             unknown: p.unknown,
+            live_elsewhere: false,
         });
         self
     }

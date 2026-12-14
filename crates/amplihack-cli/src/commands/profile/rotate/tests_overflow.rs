@@ -172,6 +172,7 @@ fn cand(name: &str, p: &Probed) -> Measured {
         windows: p.windows.clone(),
         spend_limit: p.spend_limit,
         unknown: p.unknown,
+        live_elsewhere: false,
     }
 }
 

@@ -1581,6 +1581,31 @@ damaged and exclude every profile, so upgrade every binary that uses the
 root first, or use the variable. The full rules are in
 [Shared exclude file](../reference/profile-command.md#shared-exclude-file).
 
+### Share each rotator's live login
+
+Rotators on several hosts can serve the same logins. Two hosts on one login
+spend it about twice as fast. Give every rotator the same shared directory,
+and each one ranks a login that another rotator is live on after any
+otherwise equal candidate:
+
+```sh
+amplihack profile rotate start --shared-live-dir /srv/rotate-live
+```
+
+`AMPLIHACK_ROTATE_SHARED_LIVE_DIR` sets the same directory when the flag is
+not given; an empty value counts as unset. `start` passes the directory to
+the background `watch` as a flag. The path must be absolute.
+
+After each cycle a rotator writes its live login to one file of its own in
+the directory, named by a hash of its profile root and its host, as
+`{"version":1,"live":"<profile>","at":<epoch>}`. Once a cycle, before it
+decides, it reads the other files. The record only breaks ties: a login live
+elsewhere is still chosen when it is the only candidate or the best one. A
+missing directory, an unreadable file or malformed content counts as not
+live elsewhere, and a failed write is logged and never stops rotation.
+Records do not expire. `--dry-run` writes nothing. Without the setting,
+nothing is read or written and the ranking is unchanged.
+
 ## Read the log
 
 The cycle's `w=` figure is the same weekly maximum used for the decision.

@@ -64,6 +64,7 @@ fn c(n: &str, reading: Reading) -> Measured {
         windows: Windows::default(),
         spend_limit: false,
         unknown: false,
+        live_elsewhere: false,
     }
 }
 

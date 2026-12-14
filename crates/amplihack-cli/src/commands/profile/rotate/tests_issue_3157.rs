@@ -1,0 +1,397 @@
+//! Issue #3157: a shared record of each rotator's live login. Wired from
+//! `prelude.rs`.
+//!
+//! Each test runs two rotators, A and B, each with its own temporary HOME
+//! and profile root (`tests_issue_2910_fixture::fleet`: `work` live, `spare`
+//! and the test's logins stored), over one temporary shared directory. A
+//! cycle is the real `run_cycle` of a watch with the real
+//! `measure_and_decide_by`, and a stand-in reader answers every read from
+//! the test's table, so no login is read, no `claude` starts and no request
+//! is made. The decision clock is synthetic.
+//!
+//! The assertions are on cycle outcomes, the live login and the records in
+//! the shared directory, never on log text.
+
+use crate::commands::profile::ProfileError;
+use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::rotate::cycle::event_read::measure_and_decide_by;
+use crate::commands::profile::rotate::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
+use crate::commands::profile::rotate::decide::Probed;
+use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
+    Fleet, clock, fleet, reporter, set_clock,
+};
+use crate::commands::profile::rotate::measure::{Gathered, Live, ProbeLabel};
+use crate::commands::profile::rotate::observe::{Measurement, Snap};
+use crate::commands::profile::rotate::tests_issue_1870::rd;
+use crate::commands::profile::rotate::tests_revalidate_cause::{ctx_with, log_of};
+use crate::commands::profile::usage_cmd::ENV_CREDENTIAL_VARS;
+use crate::test_support::{EnvGuard, env_lock};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use super::shared_live;
+
+thread_local! {
+    /// What each login gives when it is read.
+    static TABLE: RefCell<BTreeMap<String, Probed>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+fn set(who: &str, p: Probed) {
+    TABLE.with(|t| t.borrow_mut().insert(who.into(), p));
+}
+
+fn answer(who: &str) -> Probed {
+    TABLE
+        .with(|t| t.borrow().get(who).cloned())
+        .unwrap_or_else(|| panic!("no reading for {who}"))
+}
+
+/// The stand-in for `measure::measure_ordered`.
+fn read(
+    _: &Ctx,
+    _: &Snap,
+    live: Live<'_>,
+    (candidates, _): (&[ProfileName], &[ProfileName]),
+    _: i64,
+    _: Instant,
+) -> Gathered {
+    let live = match live {
+        Live::Profile(who) => answer(who.as_str()),
+        Live::Done => Probed::platform(),
+        _ => panic!("the live login is a profile in these tests"),
+    };
+    let others = candidates
+        .iter()
+        .map(|who| (who.clone(), answer(who.as_str())))
+        .collect();
+    (live, None, others, Vec::new())
+}
+
+/// The confirming read of a swap target.
+fn reread(_: &Ctx, who: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel>) {
+    (answer(who.as_str()), None)
+}
+
+fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    measure_and_decide_by(ctx, snap, read)
+}
+
+/// One watch cycle of the rotator `f`, with the shared directory `shared`
+/// (`None`: the setting is off), in the rotator's private environment.
+fn cycle(f: &Fleet, shared: Option<&Path>) -> CycleOutcome {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let mut g = EnvGuard::set([
+        ("HOME", f.e.home.to_str().unwrap()),
+        ("AMPLIHACK_CLAUDE_PROFILE_ROOT", f.e.root.to_str().unwrap()),
+    ]);
+    for var in [
+        "CLAUDE_CONFIG_DIR",
+        "AMPLIHACK_HOME",
+        "CODEX_HOME",
+        shared_live::VAR,
+    ] {
+        g.clear(var);
+    }
+    for var in ENV_CREDENTIAL_VARS {
+        g.clear(var);
+    }
+    let mut c = ctx_with(&f.e, measure);
+    c.settings = reporter();
+    c.now = clock;
+    c.reread = Some(reread);
+    c.shared_live = shared.map(Path::to_path_buf);
+    set_clock(clock() + 60);
+    run_cycle(&mut c, Mode::Watch).expect("the cycle runs")
+}
+
+/// The live login at its session threshold, so a swap is due.
+fn at_threshold() -> Probed {
+    rd(99.0, 50.0, None)
+}
+
+/// The live login with room, so no swap is due.
+fn with_room() -> Probed {
+    rd(10.0, 20.0, None)
+}
+
+/// Readings for one test: `aa` and `bb` equal, `spare` with less room, and
+/// the live login `work` as given.
+fn table(work: Probed) {
+    TABLE.with(|t| t.borrow_mut().clear());
+    set("work", work);
+    set("aa", rd(10.0, 20.0, None));
+    set("bb", rd(10.0, 20.0, None));
+    set("spare", rd(60.0, 60.0, None));
+}
+
+/// Two rotators over the same logins.
+fn pair() -> (Fleet, Fleet) {
+    (fleet(&["aa", "bb"], &[]), fleet(&["aa", "bb"], &[]))
+}
+
+fn shared() -> tempfile::TempDir {
+    tempfile::tempdir().unwrap()
+}
+
+/// The `live` of every record in `dir`, by file name.
+fn records(dir: &Path) -> BTreeMap<String, serde_json::Value> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .map(|p| {
+            let v = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+            (p.file_name().unwrap().to_string_lossy().into_owned(), v)
+        })
+        .collect()
+}
+
+/// The name of the record the rotator `f` writes.
+fn own(f: &Fleet) -> String {
+    shared_live::own_file(f.e.store.root(), &shared_live::host_name())
+}
+
+/// B swaps onto `aa` and records it as live.
+fn b_goes_live_on_aa(b: &Fleet, dir: &Path) {
+    table(at_threshold());
+    assert_eq!(
+        cycle(b, Some(dir)),
+        CycleOutcome::Swapped,
+        "{}",
+        log_of(&b.e)
+    );
+    assert!(b.live_is("aa"), "{}", log_of(&b.e));
+}
+
+// --- The record ---------------------------------------------------------------------
+
+#[test]
+fn each_rotator_records_its_live_login_in_its_own_file() {
+    let (a, b) = pair();
+    let dir = shared();
+    table(with_room());
+    assert_eq!(cycle(&a, Some(dir.path())), CycleOutcome::Stayed);
+    b_goes_live_on_aa(&b, dir.path());
+
+    let recs = records(dir.path());
+    assert_eq!(recs.len(), 2, "{recs:?}");
+    assert_ne!(own(&a), own(&b), "two rotators never share a file");
+    let of = |f: &Fleet| recs.get(&own(f)).unwrap_or_else(|| panic!("{recs:?}"));
+    for (f, live) in [(&a, "work"), (&b, "aa")] {
+        let r = of(f);
+        assert_eq!(r["version"], 1, "{r}");
+        assert_eq!(r["live"], live, "{r}");
+        assert!(r["at"].as_i64().is_some(), "{r}");
+    }
+    // Each rotator reads the other's login and not its own.
+    let names = |own: &str| -> Vec<String> {
+        shared_live::read_dir(dir.path(), own)
+            .into_iter()
+            .map(|n| n.as_str().to_string())
+            .collect()
+    };
+    assert_eq!(names(&own(&a)), ["aa"]);
+    assert_eq!(names(&own(&b)), ["work"]);
+}
+
+// --- The ranking --------------------------------------------------------------------
+
+/// `aa` and `bb` are equal and `aa` comes first by name, so without the
+/// record A would take `aa`. B is live on `aa`, so A takes `bb`.
+#[test]
+fn of_two_equal_candidates_the_one_live_elsewhere_ranks_second() {
+    let (a, b) = pair();
+    let dir = shared();
+    b_goes_live_on_aa(&b, dir.path());
+    assert_eq!(
+        cycle(&a, Some(dir.path())),
+        CycleOutcome::Swapped,
+        "{}",
+        log_of(&a.e)
+    );
+    assert!(a.live_is("bb"), "{}", log_of(&a.e));
+}
+
+#[test]
+fn a_login_live_elsewhere_is_chosen_when_it_is_the_only_candidate() {
+    let a = fleet(&["aa"], &[]);
+    let b = fleet(&["aa"], &[]);
+    let dir = shared();
+    b_goes_live_on_aa(&b, dir.path());
+    // `spare` has no room left, so `aa` is the only candidate.
+    set("spare", rd(100.0, 100.0, None));
+    assert_eq!(
+        cycle(&a, Some(dir.path())),
+        CycleOutcome::Swapped,
+        "{}",
+        log_of(&a.e)
+    );
+    assert!(a.live_is("aa"), "{}", log_of(&a.e));
+}
+
+#[test]
+fn a_login_live_elsewhere_is_chosen_when_it_is_the_best_candidate() {
+    let (a, b) = pair();
+    let dir = shared();
+    b_goes_live_on_aa(&b, dir.path());
+    // `bb` now has less room than `aa`.
+    set("bb", rd(50.0, 20.0, None));
+    assert_eq!(
+        cycle(&a, Some(dir.path())),
+        CycleOutcome::Swapped,
+        "{}",
+        log_of(&a.e)
+    );
+    assert!(a.live_is("aa"), "{}", log_of(&a.e));
+}
+
+#[test]
+fn a_rotators_own_record_does_not_demote_its_own_choice() {
+    let (a, _) = pair();
+    let dir = shared();
+    shared_live::write(dir.path(), &own(&a), Some("aa"), clock()).unwrap();
+    table(at_threshold());
+    assert_eq!(
+        cycle(&a, Some(dir.path())),
+        CycleOutcome::Swapped,
+        "{}",
+        log_of(&a.e)
+    );
+    assert!(a.live_is("aa"), "{}", log_of(&a.e));
+}
+
+// --- Records that cannot be read ----------------------------------------------------
+
+/// A runs at its threshold with `dir` as its shared directory and takes
+/// `aa`, the first of two equal candidates: nothing there counts as live
+/// elsewhere.
+fn a_takes_aa_with(dir: &Path) {
+    let (a, _) = pair();
+    table(at_threshold());
+    assert_eq!(
+        cycle(&a, Some(dir)),
+        CycleOutcome::Swapped,
+        "{}",
+        log_of(&a.e)
+    );
+    assert!(a.live_is("aa"), "{}", log_of(&a.e));
+}
+
+#[test]
+fn a_missing_shared_directory_counts_as_not_live_elsewhere() {
+    let dir = shared();
+    a_takes_aa_with(&dir.path().join("absent"));
+    assert!(
+        !dir.path().join("absent").exists(),
+        "a missing directory is not made"
+    );
+}
+
+#[test]
+fn an_unreadable_record_counts_as_not_live_elsewhere() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = shared();
+    let path = dir.path().join("other.json");
+    shared_live::write(dir.path(), "other.json", Some("aa"), clock()).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::File::open(&path).is_ok() {
+        // A privileged user reads any file; the case cannot be made here.
+        return;
+    }
+    a_takes_aa_with(dir.path());
+}
+
+#[test]
+fn an_unreadable_shared_directory_counts_as_not_live_elsewhere() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = shared();
+    shared_live::write(dir.path(), "other.json", Some("aa"), clock()).unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o000)).unwrap();
+    let readable = std::fs::read_dir(dir.path()).is_ok();
+    if !readable {
+        a_takes_aa_with(dir.path());
+    }
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+#[test]
+fn a_malformed_record_counts_as_not_live_elsewhere() {
+    let padded = format!(
+        r#"{{"version":1,"live":"aa","at":1,"pad":"{}"}}"#,
+        "x".repeat(5000)
+    );
+    let bodies = [
+        "{not json".to_string(),
+        r#"{"version":2,"live":"aa","at":1}"#.to_string(),
+        r#"{"live":"aa","at":1}"#.to_string(),
+        r#"{"version":1,"live":7,"at":1}"#.to_string(),
+        r#"{"version":1,"live":"../aa","at":1}"#.to_string(),
+        padded,
+    ];
+    for body in bodies {
+        let dir = shared();
+        std::fs::write(dir.path().join("other.json"), &body).unwrap();
+        a_takes_aa_with(dir.path());
+    }
+}
+
+// --- The setting off ----------------------------------------------------------------
+
+/// With the setting off a rotator neither writes nor reads the shared
+/// directory: B leaves no record, and A takes `aa` though a record there
+/// names it.
+#[test]
+fn with_the_setting_off_nothing_is_written_or_read() {
+    let (a, b) = pair();
+    let dir = shared();
+    table(at_threshold());
+    assert_eq!(cycle(&b, None), CycleOutcome::Swapped, "{}", log_of(&b.e));
+    assert!(records(dir.path()).is_empty());
+    shared_live::write(dir.path(), "other.json", Some("aa"), clock()).unwrap();
+    assert_eq!(cycle(&a, None), CycleOutcome::Swapped, "{}", log_of(&a.e));
+    assert!(a.live_is("aa"), "{}", log_of(&a.e));
+    assert_eq!(records(dir.path()).len(), 1, "only the test's own record");
+}
+
+// --- The setting --------------------------------------------------------------------
+
+fn env_of(v: Option<&'static str>) -> impl Fn(&str) -> Option<OsString> {
+    move |k: &str| {
+        (k == shared_live::VAR)
+            .then_some(v)
+            .flatten()
+            .map(OsString::from)
+    }
+}
+
+#[test]
+fn the_flag_comes_before_the_variable_and_an_empty_variable_is_unset() {
+    let r = |flag, var| shared_live::resolve(flag, &env_of(var));
+    assert_eq!(r(None, None).unwrap(), None);
+    assert_eq!(r(None, Some("")).unwrap(), None);
+    assert_eq!(r(None, Some("/v")).unwrap(), Some(PathBuf::from("/v")));
+    assert_eq!(
+        r(Some("/f"), Some("/v")).unwrap(),
+        Some(PathBuf::from("/f"))
+    );
+}
+
+#[test]
+fn an_empty_or_relative_setting_is_a_config_error() {
+    let r = |flag, var| shared_live::resolve(flag, &env_of(var));
+    for (flag, var) in [(Some(""), None), (Some("rel"), None), (None, Some("rel"))] {
+        assert!(
+            matches!(r(flag, var), Err(ProfileError::RotateConfig(_))),
+            "{flag:?} {var:?}"
+        );
+    }
+}
+
+#[test]
+fn the_background_watch_gets_the_directory_as_an_explicit_flag() {
+    assert!(shared_live::args(None).is_empty());
+    let got = shared_live::args(Some(Path::new("/s")));
+    assert_eq!(got, [shared_live::FLAG.to_string(), "/s".to_string()]);
+}

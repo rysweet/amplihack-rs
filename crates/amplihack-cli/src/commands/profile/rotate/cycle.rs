@@ -57,6 +57,7 @@ pub(super) fn save(
     live_room: Option<bool>,
 ) -> Result<(), ProfileError> {
     overflow_record::record(&ctx.rs, l, o.as_str(), t, measured_at, tag, live_room)
+        .inspect(|()| super::prelude::shared_live::record(ctx, l.live.as_deref(), t)) // #3157
 }
 
 pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> {

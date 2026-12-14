@@ -54,6 +54,7 @@ fn c(name: &str, reading: Reading) -> Measured {
         windows: Windows::default(),
         spend_limit: false,
         unknown: false,
+        live_elsewhere: false,
     }
 }
 
@@ -653,6 +654,7 @@ fn probed(name: &str, text: &str) -> Measured {
         windows: Windows::from_report(&rep),
         spend_limit: false,
         unknown: false,
+        live_elsewhere: false,
     }
 }
 

@@ -229,11 +229,11 @@ fn week_of(m: &Measured) -> f64 {
     }
 }
 
-/// The ranking of two eligible logins with room now `ra` and `rb` (F3):
-/// room in every per-model week first (issue #3689: no model week at or
-/// above `--week-at`), then session below `--session-at`, then more room,
-/// then the lower week, then the name in ascending byte order. A login
-/// without model room stays ranked, behind every login with it.
+/// The ranking of two eligible logins with room now `ra` and `rb` (F3): room in
+/// every per-model week first (#3689: no model week at or above `--week-at`),
+/// then session below `--session-at`, then more room, then the lower week, then
+/// one no other rotator records as live (#3157), then the name in byte order. A
+/// login without model room stays ranked, behind every login with it.
 pub fn order(s: &Settings, a: (&Measured, u8), b: (&Measured, u8)) -> Ordering {
     let model_full = |m: &Measured| m.windows.model_week_reached(s.week_at);
     let tier = |m: &Measured| past_at(m, s.session_at);
@@ -242,6 +242,7 @@ pub fn order(s: &Settings, a: (&Measured, u8), b: (&Measured, u8)) -> Ordering {
         .then_with(|| tier(a.0).cmp(&tier(b.0)))
         .then_with(|| b.1.cmp(&a.1))
         .then_with(|| week_of(a.0).total_cmp(&week_of(b.0)))
+        .then_with(|| a.0.live_elsewhere.cmp(&b.0.live_elsewhere))
         .then_with(|| {
             a.0.name
                 .as_str()

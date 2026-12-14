@@ -274,6 +274,7 @@ pub fn run(store: &ProfileStore, source: RootSource, args: RotateArgs) -> anyhow
     {
         let env = |k: &str| std::env::var_os(k);
         let home = settings::home_dir();
+        prelude::shared_live::from_args(&args, &env)?; // Issue #3157.
         match args.action {
             None => {
                 let s = settings::resolve(&args.tune, None, &env)?;

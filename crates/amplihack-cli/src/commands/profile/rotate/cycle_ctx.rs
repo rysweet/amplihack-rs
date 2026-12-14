@@ -135,6 +135,9 @@ pub struct Ctx {
     /// Issue #3778: why each login's last probe failed, noted by the reads
     /// and written to the rotate log for a credit login.
     pub(in crate::commands::profile::rotate) probe_whys: ProbeWhys,
+    /// Issue #3157: the shared directory of each rotator's live login
+    /// (`shared_live`); `None` reads and writes nothing.
+    pub(in crate::commands::profile::rotate) shared_live: Option<PathBuf>,
 }
 
 impl Ctx {
@@ -197,6 +200,7 @@ impl Ctx {
             entry_check: None,
             sign_in_claude: crate::commands::profile::sign_in_end::Claude::CacheOnly,
             probe_whys: ProbeWhys::default(),
+            shared_live: super::super::prelude::shared_live::configured(),
         }
     }
 

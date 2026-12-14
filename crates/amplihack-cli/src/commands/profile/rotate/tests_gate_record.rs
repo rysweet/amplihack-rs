@@ -389,6 +389,7 @@ fn measured(name: &str, p: &Probed) -> Measured {
         windows: p.windows.clone(),
         spend_limit: false,
         unknown: false,
+        live_elsewhere: false,
     }
 }
 

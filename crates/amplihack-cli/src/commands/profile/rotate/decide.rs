@@ -246,6 +246,8 @@ pub struct Measured {
     pub spend_limit: bool,
     /// As [`Probed::unknown`].
     pub unknown: bool,
+    /// Issue #3157: another rotator records it as live (`shared_live`).
+    pub live_elsewhere: bool,
 }
 
 impl Measured {
@@ -256,6 +258,7 @@ impl Measured {
             windows: p.windows.clone(),
             spend_limit: p.spend_limit,
             unknown: p.unknown,
+            live_elsewhere: false,
         }
     }
 }
