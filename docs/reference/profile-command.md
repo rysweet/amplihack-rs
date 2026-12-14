@@ -8172,6 +8172,18 @@ is not probed, so its swap is not a failed-probe swap and none of these
 rules applies to it. `k` is the number of
 consecutive cycles, including this one, whose live probe failed.
 
+Issue [#3879](https://github.com/rysweet/amplihack-rs/issues/3879): a live
+usage read that answers HTTP 429 is not a reading and says nothing about the
+login's room. This includes a read declined under the retry deadline an
+earlier 429 set. Such a read is not counted in `k`: it leaves `k` unchanged,
+neither raised nor reset, and it never causes the failed-probe swap, whatever
+`k` is. The live login keeps its place for the cycle, and the log says
+`stay: live read answered HTTP 429, not counted as a failed probe`. Evidence
+still moves the host: a standing recorded block, including a step's limit
+stop, and a spend-limit report each move it as before. Every other failed
+live probe counts, including a timeout, a transport failure, no output, a
+sign-in error and a busy local retry lock.
+
 | Condition | Outcome | Log line |
 |-----------|---------|----------|
 | The live login has a standing recorded block in the ledger | None of these rules applies, including the home-key stay below: a failed live probe is read as the recorded block, which is evidence of no room, so it does not hold the move off. A target that could not be read fresh is taken [unconfirmed](#rotate-confirmation) on its recent reading. A session or weekly block that a step wrote on the live plan login therefore moves the rotator on the first cycle after the block is written, inside the post-swap hold or not. A limit on one model writes no block, and the rules below apply. | as the swap line. Inside the post-swap hold, a session or weekly step block adds `; hold ended: a step hit the <kind> on <from>, blocked until <time>, not a reading`, where `<kind>` is `session limit` or `weekly limit` |

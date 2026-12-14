@@ -19,9 +19,15 @@
 //! The cycle gives it only a key that
 //! [`reachable`](super::key_check::reachable) accepts: a stay on a dead login
 //! costs more than a useless hourly swap, so a doubtful key does not stop one.
+//!
+//! Issue #3879: a live usage read that answers HTTP 429 is not a reading and
+//! says nothing about the login's room. It is not counted ([`counted`]) and
+//! never causes the failed-probe swap ([`keep_on_429`]). Evidence still moves
+//! the host: a standing block makes the live reading no room, not failed.
 
 use super::decide::{Decision, Reading, Reason, held};
 use super::log::msg;
+use super::measure::ProbeLabel;
 use super::settings::Settings;
 use high_use::Evidence;
 
@@ -52,6 +58,51 @@ pub fn next_failed(prev: u32, live: &Reading) -> u32 {
     match live {
         Reading::Failed => prev.saturating_add(1),
         _ => 0,
+    }
+}
+
+/// Issue #3879: true when the live read answered HTTP 429, or was declined
+/// under the retry deadline an earlier 429 set (`RetryHeld`, `RetryNotSaved`).
+/// A busy local retry lock (`RetryBusy`) is not a server refusal and counts.
+pub fn is_429(label: Option<ProbeLabel>) -> bool {
+    matches!(
+        label,
+        Some(ProbeLabel::Http429 | ProbeLabel::RetryNotSaved | ProbeLabel::RetryHeld)
+    )
+}
+
+/// Issue #3879: [`next_failed`], except that a failed live read labelled
+/// `label` that [`is_429`] leaves the count at `prev`: no increase, no reset.
+pub fn counted(prev: u32, live: &Reading, label: Option<ProbeLabel>) -> u32 {
+    if *live == Reading::Failed && is_429(label) {
+        prev
+    } else {
+        next_failed(prev, live)
+    }
+}
+
+/// Issue #3879: `d` and `note` from [`damp`] on a cycle whose live read was
+/// labelled `label`, with `live` the live reading the decision used. When the
+/// read answered HTTP 429 and `live` is failed, the failed-probe swap becomes
+/// a stay, whatever the count, and a stay `damp` made (the only stay it
+/// notes) says the read was not counted. A standing block makes `live` no
+/// room, so a 429 never keeps a blocked login. Other decisions pass unchanged.
+pub fn keep_on_429(
+    d: Decision,
+    note: Option<String>,
+    live: &Reading,
+    label: Option<ProbeLabel>,
+) -> (Decision, Option<String>) {
+    if *live != Reading::Failed || !is_429(label) {
+        return (d, note);
+    }
+    match d {
+        Decision::Swap {
+            reason: Reason::FailedProbe,
+            ..
+        } => (Decision::Stay, Some(msg::stay_live_429())),
+        Decision::Stay if note.is_some() => (Decision::Stay, Some(msg::stay_live_429())),
+        d => (d, note),
     }
 }
 

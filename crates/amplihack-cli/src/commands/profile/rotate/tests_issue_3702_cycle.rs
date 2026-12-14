@@ -38,16 +38,24 @@ fn in_window(p: Probed, _resets: i64) -> Probed {
 }
 
 /// The measurement a lane gives, with a failed live probe labelled
-/// `HTTP 429`, as the rotator's own measurement labels a 429.
-fn with_429(m: Result<Measurement, ProfileError>) -> Result<Measurement, ProfileError> {
-    let mut m = m?;
-    if m.probed
-        .as_ref()
-        .is_some_and(|(p, _)| p.reading == Probed::failed().reading)
-    {
-        m.seen.extra.live_label = Some(ProbeLabel::Http429);
+/// `HTTP 429`, as the rotator's own measurement labels a 429: the label is
+/// in the cycle's `Extra` when the decision is made (issue #3879), so the
+/// lane's measurement is decided again with it.
+fn with_429(
+    c: &Ctx,
+    s: &Snap,
+    m: Result<Measurement, ProfileError>,
+) -> Result<Measurement, ProfileError> {
+    let m = m?;
+    let Some((probe, probes)) = m.probed.clone() else {
+        return Ok(m);
+    };
+    if probe.reading != Probed::failed().reading {
+        return Ok(m);
     }
-    Ok(m)
+    let mut extra = m.seen.extra.clone();
+    extra.live_label = Some(ProbeLabel::Http429);
+    observe::decide_with(c, s, probe, probes, m.measured_at, &extra)
 }
 
 /// Removes the API key the test home holds. The key would fail the probe of
@@ -96,15 +104,15 @@ lane!(below);
 lane!(dec11);
 
 fn near_measure(c: &Ctx, s: &Snap) -> Result<Measurement, ProfileError> {
-    with_429(near::measure(c, s))
+    with_429(c, s, near::measure(c, s))
 }
 
 fn below_measure(c: &Ctx, s: &Snap) -> Result<Measurement, ProfileError> {
-    with_429(below::measure(c, s))
+    with_429(c, s, below::measure(c, s))
 }
 
 fn dec11_measure(c: &Ctx, s: &Snap) -> Result<Measurement, ProfileError> {
-    with_429(dec11::measure(c, s))
+    with_429(c, s, dec11::measure(c, s))
 }
 
 /// `spare` at 70% of its session: 25 points more headroom than `work` at
@@ -184,7 +192,8 @@ fn the_11_december_sequence_never_lands_on_a_login_at_94_percent() {
         let got = step(&mut c, &dec11::CLOCK, &dec11::LIVE, Live::Failed);
         let log = log_of(&e);
         assert_ne!(got, CycleOutcome::Swapped, "429 number {k}: {log}");
-        assert_eq!(c.failed_live, k, "{log}");
+        // Issue #3879: a 429 is not a failed live probe, so it is not counted.
+        assert_eq!(c.failed_live, 0, "{log}");
         assert_eq!(ino_at(&e.live()), Some(e.l), "work stays live: {log}");
     }
     *dec11::OTHERS.lock().unwrap() = vec![("spare", unread())];
@@ -348,7 +357,7 @@ fn the_live_re_read_still_reads_when_the_stored_reading_is_not_direct() {
 lane!(restart);
 
 fn restart_measure(c: &Ctx, s: &Snap) -> Result<Measurement, ProfileError> {
-    with_429(restart::measure(c, s))
+    with_429(c, s, restart::measure(c, s))
 }
 
 /// A rotator restarted while its live login answers 429. The first rotator
@@ -390,7 +399,7 @@ fn after_a_restart_the_stored_reading_makes_the_swap_due() {
 lane!(reset);
 
 fn reset_measure(c: &Ctx, s: &Snap) -> Result<Measurement, ProfileError> {
-    with_429(reset::measure(c, s))
+    with_429(c, s, reset::measure(c, s))
 }
 
 /// Crusty, PR #3761: the restart above, but `work`'s stored reading in

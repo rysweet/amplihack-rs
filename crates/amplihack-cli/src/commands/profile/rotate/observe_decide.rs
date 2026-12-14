@@ -8,7 +8,8 @@
 
 use super::super::cycle::Ctx;
 use super::super::damp::hold_end::{self, Facts};
-use super::super::damp::{damp, high_use, is_failed_probe_swap, keep_for_home_key, next_failed};
+use super::super::damp::{counted, damp, high_use, is_failed_probe_swap};
+use super::super::damp::{keep_for_home_key, keep_on_429};
 use super::super::decide::target::{self, LiveRoom, NoMove};
 use super::super::decide::target_seen::{self, Extra, reading_used, stored_full};
 use super::super::decide::{Decision, Measured, Probed, Reading, Reason, needs_swap, session_room};
@@ -240,16 +241,15 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         Some(o) => affinity::with_outlook(snap, &input, verdict, o, &measured, &eligible),
     };
     // A spend limit on a live overflow profile is handled by its block, so
-    // it does not count towards the failed live probes.
+    // it does not count towards the failed live probes; nor does a 429 (#3879).
     let failed = if live_over && probe.spend_limit {
         ctx.failed_live
     } else {
-        next_failed(ctx.failed_live, &probe.reading)
+        counted(ctx.failed_live, &probe.reading, extra.live_label)
     };
     // Issue #2820: the failed-probe rules read the live reading the decision
     // used. A blocked live login's is no room (E11), which is evidence, so a
-    // failed live probe neither damps the move off it nor keeps it for the
-    // home key; `next_failed` above still counts the raw probe.
+    // failed live probe neither damps the move off it nor keeps it for the home key.
     let (decision, note, evidence) = damp(
         verdict.decision,
         &live_reading,
@@ -259,6 +259,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         s,
         |swapped_at| high_use::known_high(&ctx.live_series, high?, live_name?, swapped_at, t, s),
     );
+    let (decision, note) = keep_on_429(decision, note, &live_reading, extra.live_label); // #3879
     // Only here is the file read: a swap on this ground is rare. The strict
     // reader, not `key_check::home_key`: a key Claude may not read must not
     // keep a dead login live, and the swap it would have stopped is harmless.
@@ -378,8 +379,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         seen.why = Some(session_room::stay(s, live, &movable, t, why));
     }
     let others = probes.iter().map(|(n, p)| (n.clone(), p.reading)).collect();
-    // `probed` is always `Some` here: `Room::of` treats `None` (test stubs
-    // only) as clean.
+    // `probed` is always `Some` here: `Room::of` treats `None` (test stubs only) as clean.
     Ok(Measurement {
         live: probe.reading,
         others,

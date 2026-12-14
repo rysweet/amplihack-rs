@@ -17,11 +17,12 @@
 
 use super::super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use super::super::decide::Probed;
+use super::super::decide::target_seen::Extra;
 use super::super::decide::target_seen::tests_issue_2910_fixture::{
     Fleet, clock, fleet, reporter, set_clock,
 };
 use super::super::measure::ProbeLabel;
-use super::super::observe::{Measurement, Snap, decide_measured};
+use super::super::observe::{Measurement, Snap, decide_with};
 use super::super::settings::Settings;
 use super::super::tests_revalidate_cause::{ctx_with, probes_for};
 use crate::commands::profile::ProfileError;
@@ -44,11 +45,13 @@ thread_local! {
 
 fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     let (live, table, http429) = SCENE.with(|s| s.borrow().clone().unwrap());
-    let mut m = decide_measured(ctx, snap, live, probes_for(snap, &table), clock())?;
-    if http429 {
-        m.seen.extra.live_label = Some(ProbeLabel::Http429);
-    }
-    Ok(m)
+    // Issue #3879: the label is in the cycle's `Extra` when the decision is
+    // made, as the rotator's own measurement sets it.
+    let extra = Extra {
+        live_label: http429.then_some(ProbeLabel::Http429),
+        ..Extra::default()
+    };
+    decide_with(ctx, snap, live, probes_for(snap, &table), clock(), &extra)
 }
 
 fn confirm(_: &Ctx, target: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel>) {
