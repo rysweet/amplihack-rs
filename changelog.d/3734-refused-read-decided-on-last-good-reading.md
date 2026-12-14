@@ -44,4 +44,4 @@
   session or week figure. A login not marked as overflow is never read this
   way, so a plan reading that lost its usage lines stays `unparsed`. The
   spend-section form has not been checked against a captured credit login's
-  output, so #3847 stays open until one is (refs #3847).
+  output; #3865 holds that check (fixes #3847, follow-up #3865).

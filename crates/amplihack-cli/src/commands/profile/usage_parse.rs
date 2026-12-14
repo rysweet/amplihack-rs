@@ -293,9 +293,10 @@ pub fn parse_usage(stdout: &str, stderr: &str, now: i64) -> UsageReport {
 /// panel, so a cut-short plan reading is never taken for room.
 ///
 /// The spend-section form is unverified: no `/usage` text of a credit login
-/// has been captured (issue #3847 stays open on that). The headings and
-/// figures follow the wording of Claude Code's extra-usage panel. Text in
-/// any other form stays `Unparsed`, as before this reader existed.
+/// has been captured. Issue #3865 holds that check: capture a real credit
+/// login's `/usage` text and confirm or correct this reader. The headings
+/// and figures follow the wording of Claude Code's extra-usage panel. Text
+/// in any other form stays `Unparsed`, as before this reader existed.
 pub fn parse_credit_usage(stdout: &str, stderr: &str, now: i64) -> UsageReport {
     let mut report = parse_usage(stdout, stderr, now);
     let any_line =

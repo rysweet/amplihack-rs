@@ -2034,7 +2034,8 @@ This form has not been checked against a real credit login: no `/usage`
 text of one has been captured, and the headings and figures follow the
 wording of Claude Code's extra-usage panel. If a credit login still reads
 `unparsed`, run `amplihack profile usage --raw <name>` and attach the
-output to issue #3847.
+output to issue #3865, which holds the check of this form against a real
+credit login.
 
 After the excluded, API-key and `sign-in ended` row rules, the first applicable
 usage state in this order wins: `error`, `timeout`,
