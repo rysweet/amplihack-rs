@@ -20,13 +20,16 @@
 //!
 //! The hook starts this command and does not wait for it, so the command
 //! records its own outcome. With no rotate ledger it writes nothing to any
-//! rotate log (issue #3663) and says so on stderr only. Otherwise every
-//! outcome leaves one line in the rotate log, beside the rotator's own
-//! lines: a stop text with no limit message, an input it cannot read and a
-//! login that is not a profile name each give one fixed line, and a
-//! recognised limit gives the writer's own line, including those the step
-//! path gives on stderr only ([`every_outcome_logged`]). The exit status
-//! says which case it met ([`amplihack_utils::rotator_status::note_limit`]).
+//! rotate log (issue #3663) and says so on stderr only. Otherwise the
+//! outcome is logged in the rotate log, beside the rotator's own lines: a
+//! stop text with no limit message, an input it cannot read and a login
+//! that is not a profile name each give one fixed line, and a recognised
+//! limit gives the line its writer gives, including those the step path
+//! gives on stderr only ([`every_outcome_logged`]). The model writer gives
+//! no line in two cases, as on the step path: a record that already stands
+//! for the login and model is kept as it is, and a ledger removed between
+//! the first check and the write records nothing. The exit status says
+//! which case it met ([`amplihack_utils::rotator_status::note_limit`]).
 //!
 //! [`note_limit_block`]: super::rotate::step_block::note_limit_block
 //! [`note_model_limit`]: super::rotate::step_block::note_model_limit

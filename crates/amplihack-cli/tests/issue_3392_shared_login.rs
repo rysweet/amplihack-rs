@@ -244,10 +244,13 @@ fn issue_3392_a_stop_on_one_models_limit_writes_no_block() {
     assert_eq!(blocks(&f), before, "no block is written for the login");
     assert!(blocks(&f).get("work").is_none());
     let ledger = f.ledger().expect("the rotate ledger");
+    let models = &ledger["model_limits"];
     assert!(
-        !ledger["model_limits"].is_null(),
+        models["work"]["Opus"].is_object(),
         "the limit is recorded for the login and model: {ledger}"
     );
+    assert_eq!(models.as_object().map(|m| m.len()), Some(1), "{ledger}");
+    assert_eq!(models["work"].as_object().map(|m| m.len()), Some(1));
 }
 
 #[test]
