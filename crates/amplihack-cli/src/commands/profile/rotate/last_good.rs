@@ -18,6 +18,14 @@
 //!   when its session is missing, the login did not show "no session limit"
 //!   and its week is at 100% (issue #3755).
 //! - L5: a missing `w_reset` is accepted.
+//! - L8 (issue #3734): the history keeps no session reset time, so a
+//!   candidate's point takes one from its stored reading in `usage.json`
+//!   ([`session_reset`]). A point whose session window has reset by `now`
+//!   is not a last good reading ([`drop_reset`]): its session figure was
+//!   read before that reset, so it is no evidence of "no session room". The
+//!   candidate is then unknown for the cycle, as a 429 with no last good
+//!   reading is, and the next cycle reads it. Without a stored session
+//!   reset, the five-hour bound of L1 alone closes the window.
 //! - L6: a missing session reads as session 0 when the login showed "no
 //!   session limit", or (issue #3755) when its week is below 100%: a direct
 //!   probe reads such a login the same way (`Reading::from_report`). A
@@ -33,11 +41,15 @@
 use super::Reading;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_history::{self, Point};
+use crate::commands::profile::usage_passive;
 use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The oldest a last good reading may be: one session window.
 pub const LAST_GOOD_MAX_AGE_SECS: i64 = 18_000;
+
+/// One session window, in seconds.
+const SESSION_WINDOW_SECS: i64 = LAST_GOOD_MAX_AGE_SECS;
 
 /// A login's last good reading, with its batch and observation times.
 #[derive(Debug, Clone, PartialEq)]
@@ -99,6 +111,46 @@ pub fn last_good(root: &Path, names: &[ProfileName], now: i64) -> BTreeMap<Profi
             ))
         })
         .collect()
+}
+
+/// Issue #3734 (L8): `last_good` without the readings whose session window
+/// has reset by `now` ([`session_reset`]), dated by their observation time
+/// when they have one, never later than the batch time. `Extra::for_cycle`
+/// applies it after taking the newest reading times, so a dropped point
+/// still supersedes an older reading.
+pub fn drop_reset(
+    root: &Path,
+    mut last_good: BTreeMap<ProfileName, LastGood>,
+    now: i64,
+) -> BTreeMap<ProfileName, LastGood> {
+    last_good.retain(|n, lg| {
+        let at = lg.observed_at.map_or(lg.at, |o| o.min(lg.at));
+        session_reset(root, n, at, now).is_none_or(|r| r > now)
+    });
+    last_good
+}
+
+/// The latest time the session window that a reading taken at `at` was in
+/// can reset, from the stored reading of `name` in `usage.json`, observed
+/// by `t`: its session window resets at `r`, and was open from
+/// `r - SESSION_WINDOW_SECS`.
+///
+/// - `at` inside that window: the window resets at `r`.
+/// - `at` before it: the reading's window ended by the time the stored
+///   window opened, so at `r - SESSION_WINDOW_SECS` at the latest.
+/// - `at` at or after `r`: the stored reading is of an earlier window and
+///   says nothing of this one, so `None`.
+///
+/// A stored reading that can matter was observed in a window that resets
+/// after `at`, so less than two windows before `t` (`at` is at most one
+/// window before `t` for an open point); older ones are not read. `None`
+/// with no stored reading, no session window, or no reset time.
+pub fn session_reset(root: &Path, name: &ProfileName, at: i64, t: i64) -> Option<i64> {
+    let max_age = u64::try_from(2 * SESSION_WINDOW_SECS).ok()?;
+    let report = usage_passive::fresh(root, name, max_age, t)?;
+    let r = report.session.as_ref()?.resets_at?;
+    let opened = r.saturating_sub(SESSION_WINDOW_SECS);
+    (at < r).then_some(if at >= opened { r } else { opened })
 }
 
 /// Issue #3724: the live login `name`'s last good reading at `now`, for the

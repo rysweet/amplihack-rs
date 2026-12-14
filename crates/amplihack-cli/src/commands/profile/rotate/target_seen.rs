@@ -140,7 +140,7 @@ impl Extra {
         }
         Self {
             labels,
-            last_good,
+            last_good: last_good.map(|lg| super::last_good::drop_reset(root, lg, now)),
             newest,
             ..Self::default()
         }

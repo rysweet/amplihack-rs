@@ -19,6 +19,13 @@
   still made is the live step's re-read of a stale live reading, since the
   live login is never decided on a last good reading; whether a 429 should
   stop it too is left open on #3734.
+- A last good reading taken before the login's session window reset, by
+  the reset time in the login's stored reading, no longer stands for the
+  login. Before, a candidate whose read answered HTTP 429 was judged on such
+  a reading, at 96% or 100% of a session that had already reset, and the
+  rotator reported `no target has session room` and stayed on a login at
+  100% of its week. Such a candidate is now unknown for the cycle and is
+  read in the next one.
 - The swap line of a target taken on its last good reading names when that
   reading was taken, as a UTC minute.
 - The `/usage` text of a login marked as overflow, when it has an `Extra

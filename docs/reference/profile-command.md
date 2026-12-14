@@ -7788,6 +7788,21 @@ used when all of these hold:
 - the week reset recorded with it, when there is one, has not passed;
 - it has a session figure, or it records that the login has no session
   limit, which counts as `0`.
+- its session window has not reset since it was taken (issue #3734). The
+  history keeps no session reset time, so the rotator takes one from the
+  login's stored reading in `usage.json`: when that shows the session window
+  the point was taken in resetting at or before the cycle's clock, the point
+  was read before the reset and is no evidence that the login has no session
+  room. With no stored reset time, the 18,000-second limit alone closes the
+  window.
+
+A candidate whose point fails the last rule is unknown for the cycle, as a
+candidate with no last good reading is: it is never a target on that point,
+and it does not count as a login without session room, so the cycle does
+not say `no target has session room` on it. The next cycle reads it. A
+[kept reading](#rotate-wake) whose session or week reset has passed does
+not stand for a login either, so the walk reads such a login rather than
+judging it full.
 
 A point written in place of a [stale passive reading](#stale-readings) can
 still inform candidate selection, which uses the batch time. The recorded

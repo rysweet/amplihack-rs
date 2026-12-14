@@ -313,3 +313,65 @@ fn after_a_429_a_plan_login_whose_reset_passed_is_not_read() {
         "an unread login is not taken on a passed reset: {log}"
     );
 }
+
+// --- (g): a last good reading from before the session reset ------------------------------
+//
+// From the maintainer, 14 December: a rotator stayed on a login at 100% of
+// its week because its one candidate was judged on a reading two hours old
+// at 100% of the session, while that session had already reset. A reading
+// taken before the login's session reset is no evidence of "no session
+// room" (`last_good`, L8).
+
+/// Writes `who`'s stored reading in `usage.json`: `session` percent of a
+/// session window that resets at `resets`, observed at `observed`.
+fn store_session(f: &Fleet, who: &str, session: f64, observed: i64, resets: i64) {
+    let dir = f.e.root.join(".auto-switch.d");
+    std::fs::create_dir_all(&dir).unwrap();
+    crate::commands::profile::rotate::tests_swap::private(
+        &dir.join("usage.json"),
+        &serde_json::json!({"version":1,"accounts":{who:{
+            "five_hour":{"used_percentage":session,"resets_at":resets},
+            "seven_day":{"used_percentage":20,"resets_at":clock() + 3 * DAY},
+            "observed_at":observed,"source":"statusline"
+        }}})
+        .to_string(),
+    );
+}
+
+/// (g) `p6`'s read answers HTTP 429. Its last good reading, two hours old,
+/// shows its session at 100%, and its stored reading shows that session
+/// window resetting ten minutes ago. The cycle does not say no target has
+/// session room on that reading: `p6` is unknown for the cycle. With the
+/// same session window still open, the reading stands and the line is said.
+#[test]
+fn a_last_good_reading_from_before_the_session_reset_is_not_no_session_room() {
+    const NO_ROOM: &str = "no target has session room";
+    for (label, s) in BOTH {
+        let run = |resets: i64| {
+            let f = fleet(&["p6"], &[]);
+            let taken = clock() - 2 * HOUR;
+            f.history("p6", 2 * HOUR, 94, 20);
+            f.model_week("p6", 10.0);
+            store_session(&f, "p6", 94.0, taken, resets);
+            let (out, reads) = cycle(
+                &f,
+                s(),
+                rd(40.0, 100.0, None),
+                &[("p6", unread())],
+                &[("p6", ProbeLabel::Http429)],
+                counted_429,
+            );
+            (out, reads, f.log())
+        };
+        let (_, _, log) = run(clock() + 600);
+        assert!(log.contains(NO_ROOM), "{label}: control: {log}");
+        let (out, reads, log) = run(clock() - 600);
+        assert!(!log.contains(NO_ROOM), "{label}: {log}");
+        assert_ne!(
+            out,
+            CycleOutcome::Swapped,
+            "{label}: not taken unread: {log}"
+        );
+        assert_eq!(reads, 0, "{label}: a refused read is not read again");
+    }
+}
