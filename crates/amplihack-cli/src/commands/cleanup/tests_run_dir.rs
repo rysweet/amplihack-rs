@@ -1398,6 +1398,66 @@ mod build_output_at_run_end {
         assert!(claimed.join("debug/blob").is_file());
     }
 
+    // ---- issue #3871: hook targets the run created ----------------------
+
+    const NAME_CREATED: &str = "amplihack-precommit-target-0123456789ab";
+    const NAME_REUSED: &str = "amplihack-precommit-target-ba9876543210";
+
+    /// A run whose `owned-paths` records one hook target it created and one
+    /// it reused, both under `<work root>/targets`.
+    fn run_with_hook_targets() -> (tempfile::TempDir, RunWorkspace, PathBuf, PathBuf) {
+        let base = tempfile::tempdir().unwrap();
+        let ws = scoped_workspace(base.path());
+        let targets = base.path().join("work/targets");
+        std::fs::create_dir_all(&targets).unwrap();
+        std::fs::set_permissions(&targets, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let created = cargo_target(&targets.join(NAME_CREATED));
+        let reused = cargo_target(&targets.join(NAME_REUSED));
+        let checkout = base.path().join("checkout");
+        std::fs::write(
+            ws.run_dir().unwrap().join("owned-paths"),
+            format!(
+                "target\t{}\t\tcreated\t{}\ntarget\t{}\t\treused\t{}\n",
+                created.display(),
+                checkout.display(),
+                reused.display(),
+                checkout.display()
+            ),
+        )
+        .unwrap();
+        (base, ws, created, reused)
+    }
+
+    fn finish_with_hook_targets(outcome: Outcome) {
+        let _lock = env_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let _env = EnvGuard::unset([
+            FLAG,
+            "AMPLIHACK_RUN_ID",
+            "CARGO_TARGET_DIR",
+            "AMPLIHACK_BUILD_TARGET_ROOT",
+        ]);
+        let (_base, ws, created, reused) = run_with_hook_targets();
+        ws.finish_checked(outcome, Vec::new(), None, false)
+            .expect("removing build output never fails the run");
+        assert!(!created.exists(), "{outcome:?}");
+        assert!(reused.join("debug/blob").is_file(), "{outcome:?}");
+    }
+
+    #[test]
+    fn success_removes_the_created_hook_target_and_keeps_the_reused_one() {
+        finish_with_hook_targets(Outcome::Success);
+    }
+
+    #[test]
+    fn failure_removes_the_created_hook_target_and_keeps_the_reused_one() {
+        finish_with_hook_targets(Outcome::Failure);
+    }
+
+    #[test]
+    fn interruption_removes_the_created_hook_target_and_keeps_the_reused_one() {
+        finish_with_hook_targets(Outcome::Interrupted);
+    }
+
     #[test]
     fn steps_never_see_the_flag_in_either_mode() {
         let base = tempfile::tempdir().unwrap();
