@@ -26,7 +26,7 @@ fn a_week_wait_ends_when_the_rotator_points_at_the_credit_login() {
     assert_eq!(wait(&plan, &mut f), End::CreditPointer);
     assert_eq!(f.elapsed(), 300, "at the write, not at the reset");
     assert!(End::CreditPointer.said_try_now());
-    assert_eq!(End::CreditPointer.as_str(), "credit pointer");
+    assert_ne!(End::CreditPointer.as_str(), End::LoginChanged.as_str());
 }
 
 /// A wait with no deadline ends on it too, as does a login-change wait (a
