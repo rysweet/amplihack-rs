@@ -202,8 +202,10 @@ later callers are given.
 
 The live login's row skips this step in every reader, `profile usage` and
 the rotator alike (issue #3392). Another host may be using the same login,
-so a kept answer can miss its use, and the live row is always read from the
-usage endpoint.
+so a kept answer can miss its use. Only this step is skipped. The
+rotator's live row is read from the endpoint in every cycle, as the table
+above says. The live row of `profile usage` keeps its passive step, so it
+can still show a stored reading within the age bound.
 
 A cached row has source `cached` and the reading time of the original
 request. It is not recorded again in `usage.json` or the
