@@ -711,21 +711,15 @@ fn a_rejected_target_is_not_chosen_again_on_its_stale_reading() {
     assert!(got.seen.extra.confirmed.is_empty());
 }
 
-/// Issue #2820: a target an earlier gate of the cycle accepted without a
-/// fresh reading is accepted again only while the swap is due and a
-/// per-model week of the target is known (issues #3347 and #3691). Here the
-/// live login is at its threshold with no block, so the swap is due, but no
-/// per-model week of `spare` is known: the gate rejects `spare`, and the
-/// decision does not come back to it.
+/// Issue #3848: under the lock, a target on a stored reading is never taken,
+/// though the live login is at its threshold and the swap is due.
 #[test]
-fn an_earlier_unconfirmed_target_without_known_model_weeks_is_not_taken_again() {
-    use crate::commands::profile::rotate::decide::target_confirm::Unconfirmed;
-    use crate::commands::profile::rotate::measure::ProbeLabel;
+fn under_the_lock_a_due_swap_is_not_taken_on_a_stored_reading() {
     let e = env();
     let c = gate_ctx(&e, None);
     let s = snap(&c);
     let at = now();
-    let mut m = decide_measured(
+    let m = decide_measured(
         &c,
         &s,
         rd(86.0, 65.0, None),
@@ -739,13 +733,6 @@ fn an_earlier_unconfirmed_target_without_known_model_weeks_is_not_taken_again() 
         m.decision
     );
     assert_eq!(m.seen.live_blocked, None, "the live login has no block");
-    m.seen.extra.unconfirmed.insert(
-        n("spare"),
-        Unconfirmed::Unknown {
-            label: ProbeLabel::Http429,
-            age: 600,
-        },
-    );
     let got = fresh::settle(
         &c,
         &s,
@@ -760,7 +747,6 @@ fn an_earlier_unconfirmed_target_without_known_model_weeks_is_not_taken_again() 
         "{:?}",
         got.decision
     );
-    assert_eq!(got.seen.unconfirmed, None, "{:?}", got.fresh_lines);
     assert_eq!(got.decision, Decision::Stay);
     assert!(got.seen.extra.confirmed.is_empty());
 }

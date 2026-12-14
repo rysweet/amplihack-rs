@@ -6,8 +6,8 @@
 //! stored reset has passed ([`passed`]).
 
 use super::super::cycle::Ctx;
-use super::super::decide::last_good::{LAST_GOOD_MAX_AGE_SECS, LastGood};
-use super::super::decide::target_confirm::{self, Facts, Step, Unconfirmed, Why};
+use super::super::decide::last_good::LastGood;
+use super::super::decide::target_confirm::Why;
 use super::super::decide::target_msg::reject;
 use super::super::decide::target_seen::Extra;
 use super::super::decide::{Probed, Reading};
@@ -28,9 +28,6 @@ use std::time::Duration;
 
 #[path = "target_due.rs"]
 mod due;
-#[path = "fresh_weeks.rs"]
-mod weeks;
-pub(super) use weeks::model_weeks;
 #[path = "fresh_join.rs"]
 pub(super) mod join;
 pub(in crate::commands::profile::rotate) use due::due;
@@ -241,59 +238,6 @@ pub(in crate::commands::profile::rotate) fn taken_at(
     Some(p.observed_at.unwrap_or(measured_at))
 }
 
-/// Issue #2820: whether a reading taken at `at` may stand for a move off a
-/// live login with no room, `t` now: it has a time, is at most
-/// [`LAST_GOOD_MAX_AGE_SECS`] old and not in the future, and is later than
-/// `left_or_damped`, when the target was last left or damped, so the
-/// rotator never swaps straight back onto a login on a reading from before
-/// it left it.
-pub(in crate::commands::profile::rotate) fn recent(
-    at: Option<i64>,
-    left_or_damped: Option<i64>,
-    t: i64,
-) -> bool {
-    at.is_some_and(|at| {
-        t.saturating_sub(LAST_GOOD_MAX_AGE_SECS) <= at
-            && at <= t
-            && left_or_damped.is_none_or(|d| at > d)
-    })
-}
-
-/// [`model_weeks`] for the target `to` of the gate, with
-/// [`above_live`](weeks::ModelWeeks::above_live) set from the live probe
-/// the measurement `m` kept and the reading the decision used: `sub` for a
-/// failed probe `p`, else `p`.
-pub(super) fn unread_weeks(
-    ctx: &Ctx,
-    m: &Measurement,
-    to: &ProfileName,
-    p: &Probed,
-    used_at: Option<i64>,
-    now: i64,
-    sub: Option<&LastGood>,
-) -> weeks::ModelWeeks {
-    let above = m
-        .probed
-        .as_ref()
-        .is_some_and(|(live, _)| weeks::above_live(m, live, sub, p));
-    weeks::ModelWeeks {
-        above_live: above,
-        ..model_weeks(ctx, m, to, p, used_at, now)
-    }
-}
-
-/// Issue #2820: records `to` as accepted by the gate without a fresh
-/// reading, for `why`, so a later gate of the cycle accepts it again while
-/// the live login is still blocked; returns the cycle's `Seen::unconfirmed`.
-pub(super) fn accept(
-    extra: &mut Extra,
-    to: ProfileName,
-    why: Unconfirmed,
-) -> (ProfileName, Unconfirmed) {
-    extra.unconfirmed.insert(to.clone(), why);
-    (to, why)
-}
-
 /// A probe's per-model week reaches `--week-at`.
 pub(super) fn probe_full(ctx: &Ctx, p: &Probed) -> bool {
     p.windows.model_week_reached(ctx.settings.week_at)
@@ -313,30 +257,6 @@ pub(super) fn model_rejects(ctx: &Ctx, m: &Measurement, to: &ProfileName, p: &Pr
     let taken = m.seen.model_way.as_ref().is_some_and(|(n, _)| n == to);
     let judged = taken || matches!(m.tag, Some(Tag::On | Tag::Out));
     probe_full(ctx, p) && !(ignored.is_some() && judged)
-}
-
-/// [`target_confirm::after_unknown`] for a confirming read of `to` that came
-/// back unknown with `label`. That read, `p`, has no windows, so the stored
-/// reading, read again now, tells the model weeks; so does the reading the
-/// decision used, taken at `used_at`, whose answer `facts` holds (issue
-/// #3707), and the watch's kept reading (issue #3724).
-pub(super) fn after_unknown(
-    ctx: &Ctx,
-    m: &Measurement,
-    to: &ProfileName,
-    p: &Probed,
-    used_at: Option<i64>,
-    label: ProbeLabel,
-    facts: Facts,
-) -> Step {
-    let known = facts.model_known || model_weeks(ctx, m, to, p, used_at, (ctx.now)()).known;
-    target_confirm::after_unknown(
-        label,
-        &Facts {
-            model_known: known,
-            ..facts
-        },
-    )
 }
 
 /// A target without confirmation leaves the existing stay explanation visible.

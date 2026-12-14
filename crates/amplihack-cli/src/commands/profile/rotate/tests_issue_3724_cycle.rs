@@ -14,7 +14,6 @@ use crate::commands::profile::auto_switch::kit::State;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::cycle::{Ctx, CycleOutcome, Mode};
 use crate::commands::profile::rotate::decide::last_good::LAST_GOOD_MAX_AGE_SECS;
-use crate::commands::profile::rotate::decide::target_confirm::Unconfirmed;
 use crate::commands::profile::rotate::decide::target_seen::Extra;
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
     BOTH, Fleet, clock, fleet, name, run_tuned, stub, unread,
@@ -150,28 +149,18 @@ fn a_live_login_with_room_stays_when_every_reading_answers_429() {
     }
 }
 
-/// The gate of T1's cycle, settled directly: the swap is accepted without a
-/// fresh reading, on the 429 label, with the reading's age of 120 seconds.
+/// The gate of T1's cycle, settled directly. Issue #3848: a confirming read
+/// that answers 429 is never replaced by the kept reading, so no swap.
 #[test]
-fn the_accepted_swap_is_unconfirmed_on_the_429_with_the_readings_age() {
+fn a_429_confirming_read_is_never_replaced_by_the_kept_reading() {
     let f = fleet(&["aa"], &[]);
     block_live(&f);
     last_good(&f, RECENT);
     let m = gate(&f, RECENT);
     assert!(
-        matches!(&m.decision, Decision::Swap { to, .. } if to == &name("aa")),
+        !matches!(&m.decision, Decision::Swap { .. }),
         "{:?}",
         m.decision
-    );
-    assert_eq!(
-        m.seen.unconfirmed,
-        Some((
-            name("aa"),
-            Unconfirmed::Unknown {
-                label: ProbeLabel::Http429,
-                age: RECENT as u64,
-            }
-        ))
     );
 }
 

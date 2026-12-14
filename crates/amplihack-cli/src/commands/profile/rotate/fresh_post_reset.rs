@@ -43,7 +43,6 @@
 
 use super::super::cycle::Ctx;
 use super::super::decide::last_good::LAST_GOOD_MAX_AGE_SECS;
-use super::super::decide::target_confirm::Facts;
 use super::super::decide::{Measured, Probed, Reading, target};
 use super::super::measure::timeout_quiet;
 use super::super::settings::Settings;
@@ -109,26 +108,4 @@ pub(in crate::commands::profile::rotate) fn test_call(
     let accepted = call(ctx, name, false, timeout) == CallAnswer::Accepted;
     tested.insert(name.clone(), accepted);
     accepted
-}
-
-/// `facts` for the target `to`, with `swap_due` set when a test call on it
-/// is accepted. The call is made only when the swap is not due, the reading
-/// the decision used for `to` followed its windows' resets (`post`), and
-/// the other guards would let the target be taken.
-pub(super) fn with_call(
-    ctx: &Ctx,
-    to: &ProfileName,
-    facts: Facts,
-    post: bool,
-    tested: &mut BTreeMap<ProfileName, bool>,
-    left: Duration,
-) -> Facts {
-    let guarded = facts.recent && facts.model_known && !facts.model_full && !facts.above_live;
-    if facts.swap_due || !post || !guarded {
-        return facts;
-    }
-    Facts {
-        swap_due: test_call(ctx, to, tested, left),
-        ..facts
-    }
 }

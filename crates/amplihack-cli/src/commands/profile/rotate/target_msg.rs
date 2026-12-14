@@ -21,7 +21,6 @@ use super::super::overflow::{Hold, Tag};
 use super::super::settings::Settings;
 use super::Reading;
 use super::target::{NoMove, Unfit};
-use super::target_confirm::Unconfirmed;
 use super::target_seen::{Basis, Seen};
 use crate::commands::profile::name::ProfileName;
 
@@ -32,7 +31,7 @@ mod tally;
 pub(in crate::commands::profile::rotate) use tally::tally;
 #[path = "target_msg_reject.rs"]
 mod reject;
-pub use reject::{blocked, reject, unconfirmed};
+pub use reject::{blocked, reject};
 
 /// The ALERT key kind of the no-target line when no login has capacity.
 pub const KEY_NO_CAPACITY: &str = NO_CAPACITY;
@@ -302,9 +301,7 @@ pub fn annotate(seen: &Seen, name: &ProfileName, shown: &mut Shown) {
 /// prefixes it with `would `, so the two cannot drift apart. A swap is made
 /// on a fresh reading (issue #3105). A failed-probe swap during the hold, and
 /// a swap after a failed live re-read (issue #3489), also log the high-use
-/// evidence. Issue #2820: a move off a live login with a standing block onto
-/// a target accepted unread ends with the [`unconfirmed`] suffix and which
-/// block the live login has and until when. Issue #3601: a fallback onto a
+/// evidence. Issue #3601: a fallback onto a
 /// plan login at or above `--session-at` adds [`credit::fallback`]. Issue
 /// #3689: a target taken ahead of overflow adds `msg::model_way`.
 pub fn swap_line(
@@ -325,27 +322,11 @@ pub fn swap_line(
         line.push_str(&format!("; {evidence}"));
     }
     line.push_str(&hold_end::suffix(seen.hold_ended.as_ref(), from));
-    if let Some((_, why)) = seen.unconfirmed.as_ref().filter(|(n, _)| n == to) {
-        line.push_str(&unconfirmed(*why));
-        if let Some((until, kind)) = seen.live_blocked {
-            let until = utc_minute(until);
-            line.push_str(&format!("; live {from} has no room: {kind} until {until}"));
-        }
-    }
     line
 }
 
-/// Issue #3702, fault 4: the target reading a `swap` line shows for `to`,
-/// whose probe is `p`. The swap record of a target taken without a fresh
-/// reading is written from it ([`Seen::used`]), so a line that shows finite
-/// figures is never followed by "no finite measured reading".
-pub fn line_reading(seen: &Seen, to: &ProfileName, p: &super::Probed) -> Reading {
-    swap_target(seen, to, Shown::of(p)).reading
-}
-
 /// The target figures of a `swap` line: a target chosen on its last good
-/// reading shows that reading and its age; one accepted unread at a limit
-/// (#2820) shows its figures and how old they are; any other shows its
+/// reading shows that reading and its age; any other shows its
 /// figures as read, with no `cycle`-line reason. Only [`swap_line`] builds
 /// the line.
 fn swap_target(seen: &Seen, to: &ProfileName, shown: Shown) -> Shown {
@@ -354,26 +335,14 @@ fn swap_target(seen: &Seen, to: &ProfileName, shown: Shown) -> Shown {
             note: Some(format!("last {}m ago", minutes(*age))),
             ..Shown::from_reading(*reading)
         },
-        _ => {
-            let note = match &seen.unconfirmed {
-                Some((n, Unconfirmed::NotTried { age, .. })) if n == to => {
-                    Some(format!("read {}m ago", minutes(*age)))
-                }
-                _ => None,
-            };
-            Shown {
-                label: None,
-                note,
-                ..shown
-            }
-        }
+        _ => Shown {
+            label: None,
+            note: None,
+            ..shown
+        },
     }
 }
 
 #[cfg(test)]
 #[path = "tests_issue_2910_lines.rs"]
 mod tests_issue_2910_lines;
-
-#[cfg(test)]
-#[path = "tests_issue_3702_record.rs"]
-mod tests_issue_3702_record;

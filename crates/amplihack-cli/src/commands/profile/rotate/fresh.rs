@@ -17,9 +17,7 @@
 
 use super::cycle::Ctx;
 use super::decide::target::{NoMove, Unfit, fit};
-use super::decide::target_confirm::{
-    Facts, Limit, Step, Unconfirmed, Why, confirmation_spent, next,
-};
+use super::decide::target_confirm::{Facts, Limit, Step, Why, confirmation_spent, next};
 use super::decide::target_msg::{blocked, reject};
 use super::decide::target_seen::Extra;
 use super::decide::{Decision, Measured, Probed, Reading};
@@ -47,7 +45,7 @@ pub use time::{gated_target, live_time, read_at, stale};
 #[path = "fresh_reread.rs"]
 mod reread;
 #[cfg(test)]
-pub(super) use reread::{configured_env, recent, reread_env};
+pub(super) use reread::{configured_env, reread_env};
 // Issue #3505: when a reading was taken, for `spend_blocks::window_reset`.
 pub(super) use reread::taken_at;
 pub use reread::{reread_as_configured, reread_live_as_configured};
@@ -170,7 +168,7 @@ pub(super) fn settle_timed(
     let mut extra = m.seen.extra.clone();
     let mut done: Vec<ProfileName> = Vec::new();
     let mut not_tried = BTreeSet::new();
-    let (mut attempts, mut rejected_unknown, mut unconfirmed) = (0, false, None);
+    let (mut attempts, mut rejected_unknown) = (0, false);
     let max_handled = 2 * probes.len();
     let mut handled = 0;
     while let Some(to) = gated(&m, &credit).cloned() {
@@ -190,38 +188,18 @@ pub(super) fn settle_timed(
             return Err(ProfileError::GateUnsettled);
         }
         handled += 1;
-        // Reuse #2820 acceptance only while recovery is still eligible: due,
-        // recent and with model weeks that allow it, as `Facts` requires.
-        let sub = extra.substitute(&to, &probes[i].1);
-        let at = reread::taken_at(&probes[i].1, m.measured_at, sub);
-        let weeks = reread::unread_weeks(ctx, &m, &to, &probes[i].1, at, t, sub);
-        let recent = reread::recent(at, left_or_damped, t);
-        // Issue #3728: a test call accepted this cycle on a target whose last
-        // good reading followed its windows' resets stands in for a due swap.
-        let post = post::post_reset(ctx, &to, t).is_some();
-        let due = reread::due(&m) || (post && extra.tested.get(&to) == Some(&true));
-        if (attempts > 0 || mode == Reread::Never || ctx.reread.is_none())
-            && (!due || !recent || !weeks.allow_unread() || done.contains(&to))
-        {
+        // Issue #3848: after one attempt, under the lock or with no reader,
+        // a target not already confirmed by a read in this cycle is a stay.
+        if attempts > 0 || mode == Reread::Never || ctx.reread.is_none() {
             reread::stay_unconfirmed(ctx, &mut m);
             break;
         }
-        let known = extra.unconfirmed.get(&to).copied();
-        if let Some(why) = known
-            && due
-            && weeks.allow_unread()
-        {
-            unconfirmed = Some((to, why));
-            break;
-        }
-        let known_label = known.and_then(|u| u.label());
         // #3691: a read still running is joined or read again, not failed.
         let p_now = &probes[i].1;
-        let failed_now = known_label.is_some()
-            || (p_now.reading == Reading::Failed && !p_now.carried && !p_now.still_running);
+        let failed_now = p_now.reading == Reading::Failed && !p_now.carried && !p_now.still_running;
         let mut read = None;
-        if !failed_now && (done.contains(&to) || mode == Reread::Never || ctx.reread.is_none()) {
-            // No hook or locked revalidation: never make another read.
+        if !failed_now && done.contains(&to) {
+            // Never read a target twice in a cycle.
             probes[i].1 = Probed::failed();
         } else {
             if !failed_now && ctx.stopping() {
@@ -231,22 +209,11 @@ pub(super) fn settle_timed(
                 break;
             }
             let remaining = budget.saturating_sub(spent());
-            let age = at.map_or(0, |at| u64::try_from(t - at).unwrap_or(0));
             let facts = Facts {
                 failed_now,
                 attempts,
                 can_read: !remaining.is_zero(),
-                swap_due: due,
-                model_full: weeks.full,
-                model_known: weeks.known,
-                label: known_label.or_else(|| extra.labels.get(&to).copied()),
-                recent,
-                above_live: weeks.above_live,
-            };
-            let facts = if failed_now {
-                post::with_call(ctx, &to, facts, post, &mut extra.tested, remaining)
-            } else {
-                facts
+                label: extra.labels.get(&to).copied(),
             };
             let step = if attempts > 0 && !failed_now {
                 confirmation_spent(&facts)
@@ -254,17 +221,6 @@ pub(super) fn settle_timed(
                 next(&facts)
             };
             match step {
-                // Issue #2820: no read, no line of its own, probe unchanged.
-                Step::AcceptUnconfirmed(label) => {
-                    let why = Unconfirmed::Unknown { label, age };
-                    unconfirmed = Some(reread::accept(&mut extra, to, why));
-                    break;
-                }
-                Step::AcceptStale(limit) => {
-                    let why = Unconfirmed::NotTried { limit, age };
-                    unconfirmed = Some(reread::accept(&mut extra, to, why));
-                    break;
-                }
                 Step::Reject(why) => {
                     attempts += 1;
                     rejected_unknown |= matches!(why, Why::Unknown(_));
@@ -314,16 +270,9 @@ pub(super) fn settle_timed(
                     } else if p == Probed::failed() || older.is_some() || !fresh {
                         let why = match (older, label) {
                             (Some(n), _) => Why::Older(n),
+                            // Issue #3848: a 429 or a failed read is never
+                            // replaced by the stored figure the decision used.
                             (None, Some(l)) => {
-                                let left = budget.saturating_sub(spent());
-                                let tested = &mut extra.tested;
-                                let facts = post::with_call(ctx, &to, facts, post, tested, left);
-                                let step = reread::after_unknown(ctx, &m, &to, &p, at, l, facts);
-                                if let Step::AcceptUnconfirmed(label) = step {
-                                    let why = Unconfirmed::Unknown { label, age };
-                                    unconfirmed = Some(reread::accept(&mut extra, to, why));
-                                    break;
-                                }
                                 extra.labels.insert(to.clone(), l);
                                 Why::Unknown(l)
                             }
@@ -378,7 +327,6 @@ pub(super) fn settle_timed(
     }
     m.seen.extra = extra;
     m.seen.not_tried = not_tried;
-    m.seen.unconfirmed = unconfirmed;
     m.fresh_lines = lines;
     Ok(m)
 }

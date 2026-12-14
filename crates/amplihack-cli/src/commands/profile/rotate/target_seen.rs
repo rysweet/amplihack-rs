@@ -21,7 +21,6 @@ use super::super::observe::Snap;
 use super::super::{ledger::OverflowBlock, overflow::ServeWay};
 use super::last_good::{LastGood, last_good};
 use super::target::{Block, NoMove, Unfit, fit_blocked, standing_block};
-use super::target_confirm::Unconfirmed;
 use super::{Measured, Probed, Reading, Windows};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::OverflowEntry;
@@ -53,12 +52,6 @@ pub struct Extra {
     /// Candidates rejected at confirmation for an unknown reading: their
     /// last good reading is no longer used in this cycle.
     pub rejected: BTreeSet<ProfileName>,
-    /// Issue #2820: candidates the gate accepted without a fresh reading
-    /// off a blocked live login, with why (the label of their unknown
-    /// reading, or the limit that left them unread), so a later gate of the
-    /// same cycle (under the lock, in revalidation) accepts them again
-    /// rather than reading while the live login is still blocked.
-    pub unconfirmed: BTreeMap<ProfileName, Unconfirmed>,
     /// Last good readings of the labelled candidates; `None` when the history
     /// was not read, so nothing is substituted.
     pub last_good: Option<BTreeMap<ProfileName, LastGood>>,
@@ -197,8 +190,6 @@ pub struct Seen {
     pub may_cross: bool,
     /// Why an ALERT decision did not move.
     pub why: Option<NoMove>,
-    /// Issue #2820: the swap target accepted without a fresh reading, and why.
-    pub unconfirmed: Option<(ProfileName, Unconfirmed)>,
     /// Issue #2820: the live plan login's standing recorded block (its own, or
     /// the API key's), set by the caller. Only then may a target be accepted
     /// unread; the swap line of such a move says which block and until when.
@@ -238,46 +229,6 @@ impl Seen {
     /// Issue #3736: the live credit login is blocked or a move off it is due.
     pub fn leave_due(&self) -> bool {
         self.live_spent || self.move_due
-    }
-
-    /// The readings the cycle records: the capacity file, the no-room marks
-    /// and `live_room`. A swap target accepted without a fresh reading (issue
-    /// #2820) has no measured figures, whether its probe failed or the stale
-    /// reading it was chosen on stood, so it is recorded as read nothing: no
-    /// room claimed for the login now live, so a waiting step is not woken
-    /// onto it until a cycle reads it with room. The swap record is written
-    /// from the reading the decision used ([`Self::used`], issue #3728).
-    pub fn recorded(&self, others: &[(ProfileName, Reading)]) -> Vec<(ProfileName, Reading)> {
-        let unconfirmed = self.unconfirmed.as_ref().map(|(n, _)| n);
-        others
-            .iter()
-            .map(|(n, r)| {
-                let unread = unconfirmed == Some(n);
-                (n.clone(), if unread { Reading::Failed } else { *r })
-            })
-            .collect()
-    }
-
-    /// Issue #3728, point 11: the readings the swap record is written from:
-    /// `others`, with the reading the swap line shows for a target taken
-    /// without a fresh reading (issue #3702, `target_msg::line_reading`), so
-    /// the record and the line agree. The probes are the cycle's
-    /// (`Measurement::probed`); without them `others` stand.
-    pub fn used(
-        &self,
-        others: &[(ProfileName, Reading)],
-        probes: Option<&[(ProfileName, Probed)]>,
-    ) -> Vec<(ProfileName, Reading)> {
-        let unconfirmed = self.unconfirmed.as_ref().map(|(n, _)| n);
-        let probe = |n: &ProfileName| probes?.iter().find(|(p, _)| p == n).map(|(_, p)| p);
-        let used = |n: &ProfileName, r: Reading| match probe(n) {
-            Some(p) if unconfirmed == Some(n) => super::target_msg::line_reading(self, n, p),
-            _ => r,
-        };
-        others
-            .iter()
-            .map(|(n, r)| (n.clone(), used(n, *r)))
-            .collect()
     }
 }
 
