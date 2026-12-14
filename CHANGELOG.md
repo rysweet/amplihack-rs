@@ -8,6 +8,79 @@ release tag `vX` points at.
 
 ---
 
+## [1.2.374] - 2026-12-14
+
+### No default time limit on the recipe runner or an auto-mode turn
+
+#### Changed
+
+- `amplihack recipe run` no longer stops the recipe runner after six hours
+  by default. With `AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS` unset, the run
+  ends when the runner exits, on `amplihack recipe stop` or on a signal
+  ([#2022](https://github.com/rysweet/amplihack-rs/issues/2022)).
+- A positive whole number of seconds in
+  `AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS` still sets a limit, and a run that
+  reaches it fails with the same `recipe-runner-rs timed out after` message
+  as before.
+- `0` or an empty value sets no limit. A value that is not a whole number of
+  seconds (for example `6h` or `1.5`) is an error naming the variable, and
+  the run does not start.
+- Auto mode (`amplihack <cli> --auto`) no longer kills an agent turn after a
+  fixed 30 minutes. A turn ends when the agent exits; `--max-turns` bounds
+  the session and a signal stops it.
+- Other agent-call limits were checked and stay. The wait for a login with
+  room after a usage limit (relaunch and limit resume) keeps its fixed
+  seven-day bound (`rotator_status::MAX_WAIT`), which has no setting; it
+  covers an idle wait, not active work. The Copilot `DEFAULT_CLI_TIMEOUT` is
+  an idle window (no output for 300 seconds), not total elapsed time.
+
+### Recipe steps read Git's whole output and stop when Git fails
+
+#### Fixed
+
+- The existing-branch worktree lookup in `workflow-worktree.yaml` and
+  `consensus-issue-worktree.yaml`, and the changed and untracked file check in
+  `smart-execute-routing.yaml`, no longer close Git's output early. In a
+  repository with many worktrees or files, Git was cut off and the step ended
+  with status 141 under `pipefail`. Each step now captures Git's whole output
+  before reading it, and stops with an error message when Git fails, whatever
+  shell options the step runs under. Before, a Git failure in the consensus
+  block or the file check read as "no worktree" or "no changed files".
+  `amplifier-bundle/recipes/tests/test-issue-3829-drain-git-output.sh` runs
+  the steps as the recipe runner does, and the Lint & Format job runs it.
+  ([#3829](https://github.com/rysweet/amplihack-rs/issues/3829))
+
+### Worktree listings are read whole before a match under pipefail
+
+#### Fixed
+
+- Three tools and four recipe suites piped `git worktree list --porcelain`
+  into `grep -q` under `set -o pipefail`. When grep exits at its first match,
+  git can get SIGPIPE and the pipeline returns 141, so a worktree or a branch
+  that is listed read as missing. The review saw this from about 7 KB of
+  listing. Each site now captures the listing first and then matches it
+  ([#3839](https://github.com/rysweet/amplihack-rs/issues/3839)).
+- `_amplihack_delete_run_branch` in `workflow_runtime_artifacts.sh` returns 2
+  when the worktrees cannot be listed, and then deletes nothing, on origin or
+  locally. It matches the listing inside the shell, with no temporary file or
+  child process. Its callers keep finalization fail-soft, and
+  `cleanup_run_created_branches` keeps such a branch in its manifest so a
+  later finalization tries it again.
+- `branch_is_checked_out_anywhere` in `workflow_worktree_deconflict.sh`
+  returns 2 when git fails, and `name_is_free` treats that name as taken.
+  The helper runs `main` only when it is executed, so a test can source it.
+- The fresh-branch check in `autodrive_build_goal.sh` uses the new
+  `build_worktree_listed` helper in `autodrive_build_lib.sh`. A git failure
+  still ends the action as failed.
+- In `test-issue-1494-1560-worktree-safety.sh`,
+  `test-issue-1543-pr-head-worktree.sh` and `test-issue-2061-sweep-no-push.sh`,
+  a git failure while listing worktrees is a harness error, never "not
+  registered". In `test-default-workflow-reliability.sh` it fails the test.
+- New `tests/issue_3839_worktree_list_full_read.sh` runs each tool site
+  against more than 20 KB of listing, and shows that the old pipe, put back
+  in scratch copies, misses. CI runs it. `tests/issue_3806_full_read_matches.sh`
+  now builds a closing-reference list of about 175 KB.
+
 ## [0.6.1] — 2026-03-16 — Test stability fixes
 
 ### Fixed
