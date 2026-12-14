@@ -694,10 +694,16 @@ The guard above reads source text, so it misses a path built some other way.
 `crates/amplihack-cli/tests/issue_2042_host_proc_strace.rs` checks what the
 kernel sees instead. It runs real fixture commands (`profile auto-switch
 status`, `profile rotate status`, `profile switch`, `profile rotate
---dry-run`, `sessions archive`, `cleanup` and `recipe stop <run_id>`) under `strace -f -e
-trace=%file`, and fails when any traced process opens `/proc` itself or names
-`/proc/<pid>/...` for a pid outside the traced tree. Each test also checks
-that the command read its fake tree, so an empty trace cannot pass.
+--dry-run`, `sessions archive`, `cleanup` and `recipe stop <run_id>`) under `strace -f -y -e
+trace=%file,fchdir`, and fails when any traced process opens `/proc` itself or names
+`/proc/<pid>/...` for a pid outside the traced tree. `-y` prints the path
+behind each file descriptor, so a name relative to a `/proc` handle
+(`openat(3</proc>, "4242/environ")`), a reopened handle (`/proc/self/fd/3`)
+and `fchdir` into `/proc` are checked as well. The one allowance is an
+`O_PATH` open of `/proc` by a process running `bwrap`, which the `claude
+auth status` probe of `profile switch` runs (issue #3812); what `bwrap` then
+names through that handle is still checked. Each test also checks that the
+command read its fake tree, so an empty trace cannot pass.
 
 Without `strace` the tests print a skip line and pass. CI installs `strace`
 and sets `AMPLIHACK_TEST_REQUIRE_STRACE=1`, so there a missing `strace` fails

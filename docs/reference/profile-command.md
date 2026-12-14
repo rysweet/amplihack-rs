@@ -12582,6 +12582,11 @@ makes `<name>` the default for new launches. No rotator needs to be running.
 When the sign-in end cache has no end for `<name>`, the switch runs
 `claude auth status` once for its login before it takes the lock, so a login
 whose sign-in end has passed is refused whether or not its end was cached.
+That read can take up to the sign-in end read timeout; it holds no lock while
+it waits. When it gives no end (`claude` missing, timed out, exited non-zero,
+or printed no `loginExpiresAt`), the switch goes on without the end check and
+says so in one line on stderr and in the rotate log, naming the cause:
+`switch <name>: sign-in end not read: <cause>; the end was not checked`.
 
 A credit login (marked `overflow=`, not an API-key profile) with a running
 session is not refused (issue #3769). Moving its login would log that session

@@ -2,20 +2,28 @@
 //! than by reading source: commands whose tests use a fake process table
 //! must not touch the host's.
 //!
-//! Each test runs one real fixture command under `strace -f`, so every
-//! file-path syscall of `amplihack` and of everything it starts is logged.
-//! The log fails the test when any traced process
+//! Each test runs one real fixture command under `strace -f -y`, so every
+//! file-path syscall of `amplihack` and of everything it starts is logged,
+//! with the path behind each file descriptor. The log fails the test when
+//! any traced process
 //!
-//! - opens `/proc` itself (a whole-table scan), or
+//! - opens `/proc` itself (a whole-table scan), by name, through a handle
+//!   (`openat(3</proc>, ".")`) or by reopening one (`/proc/self/fd/3`), or
+//!   makes a `/proc` handle its working directory (`fchdir`), or
 //! - names `/proc/<pid>/...` for a pid outside the traced tree (another
-//!   process's `cmdline`, `environ`, `cwd`, `fd`, `stat`, ...).
+//!   process's `cmdline`, `environ`, `cwd`, `fd`, `stat`, ...), whether by
+//!   absolute path or relative to a `/proc` handle
+//!   (`openat(3</proc>, "4242/environ")`).
 //!
 //! `/proc/self/*`, `/proc/<own pid>/*` and system files such as
-//! `/proc/loadavg` are allowed. So is an `O_PATH` open of `/proc`: that
-//! handle cannot list the directory, so it is not a scan. `bwrap`, which
-//! runs the `claude auth status` probe of `profile switch` (issue #3812),
-//! opens `/proc` this way. Each test also checks that the command read its
-//! fake tree, so a trace that saw nothing cannot pass.
+//! `/proc/loadavg` are allowed. One `/proc` open is allowed, and only to a
+//! process running `bwrap`: an `O_PATH` open of `/proc` itself. `bwrap`,
+//! which runs the `claude auth status` probe of `profile switch` (issue
+//! #3812), opens `/proc` this way to write its sandbox child's id maps. An
+//! `O_PATH` handle cannot list the directory, and every name read through
+//! it is still checked, so a foreign pid named through it is flagged. Each
+//! test also checks that the command read its fake tree, so a trace that
+//! saw nothing cannot pass.
 //!
 //! This catches a host read wherever it is written, including in a file no
 //! source guard lists.
@@ -63,12 +71,23 @@ fn strace() -> Option<PathBuf> {
 /// untraced.
 fn traced(strace: &Path, cmd: &Command, log: &Path) -> Command {
     let mut c = Command::new(strace);
-    c.args(["-f", "-qq", "-s", "4096", "-e", "trace=%file", "-o"])
-        .arg(log)
-        .arg("--")
-        .arg(cmd.get_program())
-        .args(cmd.get_args())
-        .stdin(Stdio::null());
+    // `-y` prints the path behind each descriptor, so a read relative to a
+    // `/proc` handle resolves; `fchdir` is traced for the same reason.
+    c.args([
+        "-f",
+        "-qq",
+        "-y",
+        "-s",
+        "4096",
+        "-e",
+        "trace=%file,fchdir",
+        "-o",
+    ])
+    .arg(log)
+    .arg("--")
+    .arg(cmd.get_program())
+    .args(cmd.get_args())
+    .stdin(Stdio::null());
     if let Some(dir) = cmd.get_current_dir() {
         c.current_dir(dir);
     }
@@ -85,35 +104,139 @@ fn traced(strace: &Path, cmd: &Command, log: &Path) -> Command {
 
 /// The traced lines that read the host process table: `/proc` itself, or
 /// `/proc/<pid>/...` for a pid that is neither in the traced tree nor in
-/// `allowed`. `trace` is `strace -f -o` output: each line starts with the pid
-/// that made the call.
+/// `allowed`. `trace` is `strace -f -y -o` output: each line starts with the
+/// pid that made the call, and descriptors carry their path (`3</proc>`).
 fn host_proc_reads(trace: &str, allowed: &BTreeSet<u32>) -> Vec<String> {
-    let pid_of = |line: &str| -> Option<u32> { line.split_whitespace().next()?.parse().ok() };
     let traced: BTreeSet<u32> = trace.lines().filter_map(pid_of).collect();
+    let foreign = |pid: u32| !traced.contains(&pid) && !allowed.contains(&pid);
+    let mut programs = Programs::default();
     let mut bad = Vec::new();
     for line in trace.lines() {
-        let Some(path) = line.split('"').nth(1) else {
+        let Some(pid) = pid_of(line) else {
             continue;
         };
-        let path = path.trim_end_matches('/');
-        let host = if path == "/proc" {
-            // The flags follow the path; an `O_PATH` handle cannot list.
-            !line.split('"').nth(2).is_some_and(|f| f.contains("O_PATH"))
-        } else if let Some(rest) = path.strip_prefix("/proc/") {
-            let first = rest.split('/').next().unwrap_or("");
-            !first.is_empty()
-                && first.bytes().all(|b| b.is_ascii_digit())
-                && first
-                    .parse::<u32>()
-                    .is_ok_and(|pid| !traced.contains(&pid) && !allowed.contains(&pid))
-        } else {
-            false
-        };
+        programs.see(pid, line);
+        // The flags follow the path; only `bwrap` may hold an `O_PATH`
+        // handle on `/proc` itself.
+        let flags = line.split('"').nth(2).unwrap_or("");
+        let o_path_ok = flags.contains("O_PATH") && programs.is_bwrap(pid);
+        let named = named_path(line);
+        // What an open returned: reopening a `/proc` handle through
+        // `/proc/self/fd/N` names no table, but returns one.
+        let returned = returned_path(line).filter(|p| normal(p) == "/proc");
+        let host = named
+            .into_iter()
+            .chain(returned)
+            .any(|p| is_host(&normal(&p), o_path_ok, &foreign));
         if host {
             bad.push(line.to_string());
         }
     }
     bad
+}
+
+fn pid_of(line: &str) -> Option<u32> {
+    line.split_whitespace().next()?.parse().ok()
+}
+
+/// Whether the absolute, normalised `path` reads the host table.
+fn is_host(path: &str, o_path_ok: bool, foreign: &dyn Fn(u32) -> bool) -> bool {
+    if path == "/proc" {
+        return !o_path_ok;
+    }
+    let Some(rest) = path.strip_prefix("/proc/") else {
+        return false;
+    };
+    let first = rest.split('/').next().unwrap_or("");
+    !first.is_empty()
+        && first.bytes().all(|b| b.is_ascii_digit())
+        && first.parse::<u32>().is_ok_and(foreign)
+}
+
+/// The path a line names: its first quoted string, joined to the path of
+/// the descriptor before it when it is relative (`openat(3</proc>, "x")`).
+/// `fchdir(3</proc>)` names its descriptor's path. `None` when the line
+/// names no path, or a relative one with no descriptor to resolve it. An
+/// empty path (`AT_EMPTY_PATH`) names nothing new: it is the descriptor
+/// itself, whose open was checked when it was made.
+fn named_path(line: &str) -> Option<String> {
+    let mut parts = line.splitn(3, '"');
+    let head = parts.next()?;
+    let Some(path) = parts.next() else {
+        return head
+            .contains(" fchdir(")
+            .then(|| decoration(head))
+            .flatten();
+    };
+    if path.starts_with('/') {
+        return Some(path.to_string());
+    }
+    if path.is_empty() {
+        return None;
+    }
+    decoration(head).map(|dir| format!("{dir}/{path}"))
+}
+
+/// The path of the descriptor an open returned (`= 4</proc/1/stat>`).
+fn returned_path(line: &str) -> Option<String> {
+    decoration(line.rsplit_once(") = ")?.1)
+}
+
+/// The last `<path>` in `text`.
+fn decoration(text: &str) -> Option<String> {
+    let (_, rest) = text.rsplit_once('<')?;
+    let (path, _) = rest.split_once('>')?;
+    path.starts_with('/').then(|| path.to_string())
+}
+
+/// `path` with `.`, `..`, repeated and trailing slashes resolved.
+fn normal(path: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            p => parts.push(p),
+        }
+    }
+    format!("/{}", parts.join("/"))
+}
+
+/// The program each traced pid runs, from its successful `execve` lines,
+/// read in trace order. `strace -f` may split an `execve` into an
+/// `<unfinished ...>` line and a `<... execve resumed>` line.
+#[derive(Default)]
+struct Programs {
+    running: std::collections::BTreeMap<u32, String>,
+    pending: std::collections::BTreeMap<u32, String>,
+}
+
+impl Programs {
+    fn see(&mut self, pid: u32, line: &str) {
+        if line.contains("<... execve resumed>") {
+            if let Some(program) = self.pending.remove(&pid)
+                && line.contains(") = 0")
+            {
+                self.running.insert(pid, program);
+            }
+        } else if line.contains(" execve(")
+            && let Some(program) = line.split('"').nth(1)
+        {
+            if line.ends_with("<unfinished ...>") {
+                self.pending.insert(pid, program.to_string());
+            } else if line.contains(") = 0") {
+                self.running.insert(pid, program.to_string());
+            }
+        }
+    }
+
+    fn is_bwrap(&self, pid: u32) -> bool {
+        self.running
+            .get(&pid)
+            .is_some_and(|p| p.rsplit('/').next() == Some("bwrap"))
+    }
 }
 
 /// Runs `cmd` under strace and asserts that it read `fake` and never the
@@ -133,7 +256,7 @@ fn check(name: &str, cmd: &Command, fake: &Path) -> Option<Output> {
         !stderr.contains("AMPLIHACK_TEST_PROC_ROOT ignored"),
         "{name}: the child refused its fake tree: {stderr}"
     );
-    let bad = host_proc_reads(&trace, &BTreeSet::new());
+    let bad = host_proc_reads(&trace, &linked_pids(fake));
     assert!(
         bad.is_empty(),
         "{name} read the host process table (see \
@@ -148,37 +271,71 @@ fn check(name: &str, cmd: &Command, fake: &Path) -> Option<Output> {
     Some(out)
 }
 
+/// The pids the fake tree `fake` links to the real `/proc` (`link_own`):
+/// processes the test itself started. `-y` resolves a descriptor opened
+/// through such a link to `/proc/<pid>/...`, which names the test's own
+/// child, not the host table.
+fn linked_pids(fake: &Path) -> BTreeSet<u32> {
+    let Ok(entries) = std::fs::read_dir(fake) else {
+        return BTreeSet::new();
+    };
+    entries
+        .filter_map(|e| std::fs::read_link(e.ok()?.path()).ok())
+        .filter_map(|target| target.to_str()?.strip_prefix("/proc/")?.parse::<u32>().ok())
+        .collect()
+}
+
 // --- the parser ---------------------------------------------------------------
 
 #[test]
 fn the_trace_parser_flags_host_reads_and_nothing_else() {
     let trace = "\
 100 execve(\"/bin/amplihack\", [\"amplihack\"], 0x0 /* 3 vars */) = 0
-100 openat(AT_FDCWD, \"/proc/self/cgroup\", O_RDONLY|O_CLOEXEC) = 3
-100 openat(AT_FDCWD, \"/proc/loadavg\", O_RDONLY|O_CLOEXEC) = 3
-100 openat(AT_FDCWD, \"/proc/100/stat\", O_RDONLY|O_CLOEXEC) = 3
-101 openat(AT_FDCWD, \"/proc/100/environ\", O_RDONLY|O_CLOEXEC) = 3
-100 openat(AT_FDCWD, \"/tmp/x/amplihack-fake-proc-1/7/environ\", O_RDONLY) = 3
-100 openat(AT_FDCWD, \"/proc\", O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY) = 4
-102 openat(AT_FDCWD, \"/proc\", O_RDONLY|O_PATH) = 3
-100 openat(AT_FDCWD, \"/proc/\", O_RDONLY|O_DIRECTORY) = 4
-100 openat(AT_FDCWD, \"/proc/4242/cmdline\", O_RDONLY|O_CLOEXEC) = 5
+100 openat(AT_FDCWD</tmp>, \"/proc/self/cgroup\", O_RDONLY|O_CLOEXEC) = 3</proc/100/cgroup>
+100 openat(AT_FDCWD</tmp>, \"/proc/loadavg\", O_RDONLY|O_CLOEXEC) = 3</proc/loadavg>
+100 openat(AT_FDCWD</tmp>, \"/proc/100/stat\", O_RDONLY|O_CLOEXEC) = 3</proc/100/stat>
+101 openat(AT_FDCWD</tmp>, \"/proc/100/environ\", O_RDONLY|O_CLOEXEC) = 3</proc/100/environ>
+100 openat(AT_FDCWD</tmp>, \"/tmp/x/amplihack-fake-proc-1/7/environ\", O_RDONLY) = 3</tmp/x/amplihack-fake-proc-1/7/environ>
+100 openat(AT_FDCWD</tmp>, \"/proc\", O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY) = 4</proc>
+102 execve(\"/usr/bin/bwrap\", [\"bwrap\"], 0x0 /* 3 vars */ <unfinished ...>
+102 <... execve resumed>) = 0
+102 openat(AT_FDCWD</>, \"/proc\", O_RDONLY|O_PATH) = 3</proc>
+102 openat(3</proc>, \"101/uid_map\", O_RDONLY|O_PATH) = 4</proc/101/uid_map>
+102 openat(3</proc>, \"4244/environ\", O_RDONLY) = 5</proc/4244/environ>
+100 openat(AT_FDCWD</tmp>, \"/proc\", O_RDONLY|O_CLOEXEC|O_PATH) = 3</proc>
+100 openat(3</proc>, \"4242/environ\", O_RDONLY|O_CLOEXEC) = 4</proc/4242/environ>
+100 openat(3</proc>, \".\", O_RDONLY|O_DIRECTORY) = 4</proc>
+100 openat(AT_FDCWD</tmp>, \"/proc/self/fd/3\", O_RDONLY|O_DIRECTORY) = 5</proc>
+100 fchdir(3</proc>) = 0
+100 statx(3</proc>, \"\", AT_STATX_SYNC_AS_STAT|AT_EMPTY_PATH, STATX_ALL, {}) = 0
+100 openat(AT_FDCWD</tmp>, \"/proc/\", O_RDONLY|O_DIRECTORY) = 4</proc>
+100 openat(AT_FDCWD</tmp>, \"/proc/4242/cmdline\", O_RDONLY|O_CLOEXEC) = 5</proc/4242/cmdline>
 101 readlink(\"/proc/4243/cwd\", \"/\", 4096) = 1
-100 openat(AT_FDCWD, \"/proc/sys/kernel/pid_max\", O_RDONLY) = 3
+100 openat(AT_FDCWD</tmp>, \"/proc/sys/kernel/pid_max\", O_RDONLY) = 3</proc/sys/kernel/pid_max>
 ";
     let bad = host_proc_reads(trace, &BTreeSet::new());
-    assert_eq!(bad.len(), 4, "{bad:#?}");
-    assert!(bad[0].contains("\"/proc\","));
-    assert!(bad[1].contains("\"/proc/\","));
-    assert!(bad[2].contains("/proc/4242/cmdline"));
-    assert!(bad[3].contains("/proc/4243/cwd"));
+    let expect = [
+        "\"/proc\", O_RDONLY|O_NONBLOCK",
+        "102 openat(3</proc>, \"4244/environ\"",
+        "100 openat(AT_FDCWD</tmp>, \"/proc\", O_RDONLY|O_CLOEXEC|O_PATH)",
+        "100 openat(3</proc>, \"4242/environ\"",
+        "100 openat(3</proc>, \".\"",
+        "\"/proc/self/fd/3\"",
+        "fchdir(3</proc>)",
+        "\"/proc/\",",
+        "/proc/4242/cmdline",
+        "/proc/4243/cwd",
+    ];
+    assert_eq!(bad.len(), expect.len(), "{bad:#?}");
+    for (line, want) in bad.iter().zip(expect) {
+        assert!(line.contains(want), "{want:?} not in {line:?}");
+    }
 
-    // Allowed pids may be named; `/proc` itself never may.
+    // Allowed pids may be named, by path or through a handle; `/proc`
+    // itself never may.
     let bad = host_proc_reads(trace, &BTreeSet::from([4242]));
-    assert_eq!(bad.len(), 3, "{bad:#?}");
-    assert!(bad[0].contains("\"/proc\","));
-    assert!(bad[1].contains("\"/proc/\","));
-    assert!(bad[2].contains("/proc/4243/cwd"));
+    assert_eq!(bad.len(), expect.len() - 2, "{bad:#?}");
+    assert!(bad.iter().all(|l| !l.contains("4242/")), "{bad:#?}");
 }
 
 // --- the commands -------------------------------------------------------------

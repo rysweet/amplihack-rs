@@ -5,12 +5,12 @@
 
 use super::cycle::Ctx;
 use super::settings;
-use super::switch::switch_in;
+use super::switch::{switch_in, unread_line};
 use super::tests_swap::{env, n};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::FakeExchange;
 use crate::commands::profile::pointer;
-use crate::commands::profile::sign_in_end::utc;
+use crate::commands::profile::sign_in_end::{Cause, utc};
 use crate::commands::profile::tests_sign_in_end::StandIn;
 use std::fs;
 
@@ -50,4 +50,26 @@ fn switch_reads_an_uncached_passed_end_and_refuses() {
     assert_eq!(after, before);
     assert_ne!(after.0.as_deref(), Some("spare"));
     assert_eq!(pointer::read(&e.root).unwrap(), pointer_before);
+}
+
+/// A read that gives no end is not a gate (the switch goes on), but the
+/// log names its cause, so "not checked" is told apart from "not passed".
+#[test]
+fn switch_logs_the_cause_when_the_end_read_fails() {
+    let (e, s) = (env(), StandIn::new());
+    s.fail("spare");
+    let settings = settings::resolve(&super::TuneFlags::default(), None, &|_| None).unwrap();
+    let mut ctx = Ctx::new(e.store.clone(), e.home.clone(), settings);
+    ctx.sign_in_claude = s.claude();
+    ctx.exchange = FakeExchange::working();
+
+    let result = switch_in(ctx, &n("spare"));
+    assert!(
+        !matches!(&result, Err(ProfileError::RotateRefused(r)) if r.contains("end has passed")),
+        "a failed read must not refuse as a passed end: {result:?}"
+    );
+    assert_eq!(s.count("spare"), 1, "the reader ran once for the target");
+    let log = fs::read_to_string(&e.rs.log).unwrap_or_default();
+    let line = unread_line(&n("spare"), Some(Cause::Exited.text()));
+    assert!(log.contains(&line), "{line:?} not in the log:\n{log}");
 }

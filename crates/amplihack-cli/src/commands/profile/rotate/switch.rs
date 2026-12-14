@@ -10,11 +10,12 @@
 //! (issue #3769) moves nothing and writes no pin: only `.default` and the
 //! switch record, so launches through the pointer use its folder directly.
 //! `release` removes the pin and the default together, under the same lock,
-//! for `profile switch --none`. Prints nothing and never starts the
-//! rotator. Issue #3812: when the cache holds no sign-in end for NAME, the
+//! for `profile switch --none`. Prints nothing to stdout and never starts
+//! the rotator. Issue #3812: when the cache holds no sign-in end for NAME, the
 //! switch runs `claude auth status` once for NAME's parked login, through
 //! the rotator's reader and before it takes the lock, so a passed end is
-//! refused whether or not it was cached; see "Rotate switch" in
+//! refused whether or not it was cached. A read that gives no end is
+//! reported on stderr and in the log with its cause; see "Rotate switch" in
 //! docs/reference/profile-command.md.
 
 use super::TuneFlags;
@@ -38,7 +39,7 @@ use crate::commands::profile::kind::{self, Kind};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::pointer;
 use crate::commands::profile::shared_dirs;
-use crate::commands::profile::sign_in_end::{self as end_read, Claude, Place, Reader};
+use crate::commands::profile::sign_in_end::{self as end_read, Cause, Claude, Place, Reader};
 use crate::commands::profile::store::ProfileStore;
 use std::path::Path;
 
@@ -122,16 +123,31 @@ pub(crate) fn switch_live(
 
 /// Issue #3812: `name`'s sign-in end, read before the lock through the
 /// rotator's reader and cache. A cache hit runs nothing. Nothing is read
-/// in a cache-only or read-only context. The second value is the cache's
-/// save failure, for the switch's log.
-fn read_end(ctx: &Ctx, name: &ProfileName) -> (Option<i64>, Option<String>) {
+/// in a cache-only or read-only context. The lines are for the switch's
+/// log: a read that gave no end (with its cause, so "not checked" is told
+/// apart from "checked, not passed") and the cache's save failure.
+fn read_end(ctx: &Ctx, name: &ProfileName) -> (Option<i64>, Vec<String>) {
     if ctx.sign_in_claude == Claude::CacheOnly || ctx.read_only {
-        return (None, None);
+        return (None, Vec::new());
     }
     let claude = ctx.sign_in_claude.clone();
     let mut reader = Reader::new(&ctx.store, &ctx.home, claude, end_read::timeout());
-    let end = reader.end(name, Place::Parked).end;
-    (end, reader.save().err())
+    let read = reader.end(name, Place::Parked);
+    let mut lines = Vec::new();
+    if read.end.is_none() {
+        lines.push(unread_line(name, read.cause.map(Cause::text)));
+    }
+    lines.extend(reader.save().err());
+    (read.end, lines)
+}
+
+/// The line for a sign-in end the switch could not read: the switch goes
+/// on without the end check, and says so.
+pub(super) fn unread_line(name: &ProfileName, cause: Option<&str>) -> String {
+    format!(
+        "switch {name}: sign-in end not read: {}; the end was not checked",
+        cause.unwrap_or("no end reported")
+    )
 }
 
 /// [`switch_live`] on a context the caller built; tests set `ctx.scan`.
@@ -142,10 +158,12 @@ pub(super) fn switch_in(
     let store = &ctx.store.clone();
     let home = &ctx.home.clone();
     // No `claude` runs under the lock, so the end is read first.
-    let (end, unsaved) = read_end(&ctx, name);
+    let (end, read_lines) = read_end(&ctx, name);
     let (mut out, prelude) = locked_prelude(&mut ctx, false, false)?;
-    if let Some(line) = unsaved {
-        out.emit(now(), &line);
+    for line in &read_lines {
+        // The person running the switch sees these too, not only the log.
+        eprintln!("warning: {line}");
+        out.emit(now(), line);
     }
     // Issue #1700: a pinned API key that cannot work would hold the login
     // there, and `.default` would launch it directly, so a blocked key
