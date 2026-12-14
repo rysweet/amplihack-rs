@@ -57,6 +57,7 @@ fn passive(state: &State, now: i64) -> crate::commands::profile::usage_cmd::Prob
     let env = SourceEnv {
         mode: ProbeMode::Ordered,
         passive_max_age: 86400,
+        spend_probe: false,
         endpoints: Endpoints::resolve(None, None).0,
         timeout: Duration::from_secs(5),
     };

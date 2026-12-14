@@ -208,6 +208,7 @@ fn cache_reader(store: super::store::ProfileStore) -> super::usage_cmd::RowReade
         env: SourceEnv {
             mode: ProbeMode::Direct,
             passive_max_age: 0,
+            spend_probe: false,
             endpoints,
             timeout: std::time::Duration::from_secs(5),
         },
@@ -3514,4 +3515,24 @@ fn a_rejected_refresh_is_a_failed_probe_and_other_failures_are_not() {
         .map(|o| (o.profile, o.report.state))
         .collect();
     assert_eq!(got, [("rejected".to_string(), UsageState::NotLoggedIn)]);
+}
+
+/// Issue #3726: a cached credits-on row keeps no shape, so its note says so
+/// in place of the shape line; a cached credits-off row gets no note.
+#[test]
+fn notes_for_a_cached_credits_on_row_say_no_shape_is_kept() {
+    let mut on = sourced(
+        ok("aa", Some((1.0, None)), Some((2.0, None))),
+        Some(Source::Cached),
+    );
+    on.spend = Spend::NotProbed;
+    let mut off = sourced(
+        ok("bb", Some((1.0, None)), Some((2.0, None))),
+        Some(Source::Cached),
+    );
+    off.spend = Spend::NotApplicable;
+    assert_eq!(
+        source_notes(&[on, off]),
+        ["note: profile \"aa\": kept reading gave usage credits on; windows cached, spend not probed; no extra_usage shape is kept".to_string()]
+    );
 }
