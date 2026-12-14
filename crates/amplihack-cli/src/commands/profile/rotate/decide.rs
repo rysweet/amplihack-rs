@@ -158,15 +158,12 @@ pub struct Probed {
     /// earlier cycle took, which an event cycle decides on in place of a read
     /// (`cycle::event_read`); the freshness gate reads it again before a swap.
     pub carried: bool,
-    /// Issue #1970: a stored figure, not one read by this cycle: what Claude's
-    /// status line stored (`usage_passive`) or, issue #3726, a login's kept
-    /// endpoint reading served from the cache (`Source::Cached`). Both are
-    /// treated alike, on the cautious side: a frozen figure of the live login
+    /// Issue #1970: a stored figure, not one read by this cycle: Claude's
+    /// status line (`usage_passive`) or, issue #3726, a kept endpoint reading
+    /// (`Source::Cached`). Both are treated cautiously: a frozen live figure
     /// is read again, and a target's missing per-model week is not taken as
-    /// none spent (the #3707 rule is for readings this cycle made). Set in
-    /// [`Probed::from_report`] from the report's `observed_at`, which only
-    /// these two readers fill; a #1870 re-read is a direct read that sets
-    /// `observed_at` on the `Probed` later and leaves this false.
+    /// none spent (#3707). Set in [`Probed::from_report`]; a #1870 re-read
+    /// sets `observed_at` on the `Probed` later and leaves this false.
     pub passive: bool,
 }
 
@@ -182,8 +179,7 @@ impl Probed {
             still_running: false,
             observed_at: r.observed_at,
             carried: false,
-            // `UsageReport::observed_at` is set only for a stored reading:
-            // the passive reader or a cache hit (issue #3726).
+            // Set only for a stored reading: passive or cached (#3726).
             passive: r.observed_at.is_some(),
         }
     }
