@@ -8,10 +8,12 @@ use crate::commands::profile::sign_in_end::{self as end_read, Cause, Claude, Pla
 
 /// Issue #3812: `name`'s sign-in end, read before the lock through the
 /// rotator's reader and cache. A cache hit runs nothing. Nothing is read
-/// in a cache-only or read-only context, nor for an API-key profile. The login is read where it is:
-/// in `~/.claude` when the ledger names it live, as the rotator reads the
-/// live login, and in its profile folder otherwise. The ledger is read
-/// without the lock, so it only picks the file and decides nothing. The
+/// in a cache-only or read-only context, nor for an API-key profile, nor
+/// when the ledger names `name` as the live login: a switch to the live
+/// login moves nothing and refuses only an ended login the prelude found,
+/// so its end would decide nothing. The ledger is read without the lock,
+/// so it only skips a read and decides nothing. Otherwise the login in the
+/// profile folder is read. The
 /// lines are for the switch's log: a read that gave no end (with its
 /// cause, so "not checked" is told apart from "checked, not passed") and
 /// the cache's save failure.
@@ -27,7 +29,10 @@ pub(super) fn read_end(ctx: &Ctx, name: &ProfileName) -> (Option<i64>, Vec<Strin
     if kind::kind_of(&ctx.store, name, &ctx.home) == Kind::Platform {
         return (None, Vec::new());
     }
-    let place = place_of(ctx, name);
+    if is_live(ctx, name) {
+        return (None, Vec::new());
+    }
+    let place = Place::Parked;
     // With no login file `claude` never runs, so the line says that and
     // not that `claude` answered without an end.
     if !end_read::login_file(&ctx.store, &ctx.home, name, place).is_file() {
@@ -44,15 +49,11 @@ pub(super) fn read_end(ctx: &Ctx, name: &ProfileName) -> (Option<i64>, Vec<Strin
     (read.end, lines)
 }
 
-/// Where `name`'s login file is: [`Place::Live`] when the ledger names it
-/// the live login, [`Place::Parked`] otherwise (an unreadable ledger too).
-fn place_of(ctx: &Ctx, name: &ProfileName) -> Place {
+/// Whether the ledger names `name` as the live login. An unreadable
+/// ledger names none, so the parked login is read.
+fn is_live(ctx: &Ctx, name: &ProfileName) -> bool {
     let live = ctx.rs.load_ledger().ok().flatten().and_then(|l| l.live);
-    if live.as_deref() == Some(name.as_str()) {
-        Place::Live
-    } else {
-        Place::Parked
-    }
+    live.as_deref() == Some(name.as_str())
 }
 
 /// The cause shown when the target has no login file to read.

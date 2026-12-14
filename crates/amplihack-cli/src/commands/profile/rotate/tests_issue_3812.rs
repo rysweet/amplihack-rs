@@ -81,10 +81,10 @@ fn ctx_with(e: &super::tests_swap::Env, claude: Claude) -> Ctx {
     ctx
 }
 
-/// The ledger's live login is in `~/.claude`, not in its profile folder,
-/// so a switch to it reads the live place, as the rotator does.
+/// A switch to the ledger's live login moves nothing, so its end would
+/// decide nothing: no `claude` runs, in `~/.claude` or in the folder.
 #[test]
-fn switch_to_the_live_login_reads_its_end_in_the_live_place() {
+fn switch_to_the_live_login_reads_no_end() {
     let (e, s) = (env(), StandIn::new());
     assert_eq!(
         e.rs.load_ledger().unwrap().and_then(|l| l.live).as_deref(),
@@ -95,7 +95,7 @@ fn switch_to_the_live_login_reads_its_end_in_the_live_place() {
 
     let result = switch_in(ctx_with(&e, s.claude()), &n("work"));
     assert!(result.is_ok(), "{result:?}");
-    assert_eq!(s.count("live"), 1, "the reader ran once in ~/.claude");
+    assert_eq!(s.count("live"), 0, "~/.claude was not read");
     assert_eq!(s.count("work"), 0, "the parked folder was not read");
     let log = fs::read_to_string(&e.rs.log).unwrap_or_default();
     assert!(!log.contains("sign-in end not read"), "{log}");

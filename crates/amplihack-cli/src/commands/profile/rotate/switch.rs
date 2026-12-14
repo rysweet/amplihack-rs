@@ -12,11 +12,12 @@
 //! `release` removes the pin and the default together, under the same lock,
 //! for `profile switch --none`. Prints nothing to stdout and never starts
 //! the rotator. Issue #3812: when the cache holds no sign-in end for NAME, the
-//! switch runs `claude auth status` once for NAME's login, through the
-//! rotator's reader and before it takes the lock: in `~/.claude` when the
-//! ledger names NAME as the live login, and in its profile folder
-//! otherwise. A target with no login file runs nothing. A passed end is
-//! refused whether or not it was cached. A read that gives no end is
+//! switch runs `claude auth status` once for NAME's login in its profile
+//! folder, through the rotator's reader and before it takes the lock. It
+//! reads nothing when the ledger names NAME as the live login, since that
+//! switch moves nothing. A target with no login file runs nothing. A passed
+//! end of a parked target is refused whether or not it was cached. A read
+//! that gives no end is
 //! reported on stderr and in the log with its cause; see "Rotate switch" in
 //! docs/reference/profile-command.md.
 

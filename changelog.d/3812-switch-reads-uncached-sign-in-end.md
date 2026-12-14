@@ -6,8 +6,8 @@
   when that end was already in the cache. When the cache has no end for
   `<name>`, the switch now runs `claude auth status` once for its login,
   before it takes the lock, and refuses a passed end as the rotator would.
-  The live login is read in `~/.claude` and any other login in its profile
-  folder, as the rotator reads them. An API-key profile has no sign-in end,
+  The login is read in its profile folder. A switch to the live login
+  moves nothing, so no end is read for it. An API-key profile has no sign-in end,
   so it is not read and no line is logged for it, whether or not it has a
   login file. A subscription login with no login file runs no `claude` and
   is reported with the cause `no login file`.

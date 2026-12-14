@@ -12580,10 +12580,10 @@ exactly what a rotate swap to `<name>` would leave. Switching moves that profile
 `--profile <name>`, so those sessions lose their login while the pin stands. Then it pins rotation to `<name>` (see [Rotate pin](#rotate-pin)) and
 makes `<name>` the default for new launches. No rotator needs to be running.
 When the sign-in end cache has no end for `<name>`, the switch runs
-`claude auth status` once for its login before it takes the lock, so a login
-whose sign-in end has passed is refused whether or not its end was cached.
-The login is read where it is: in `~/.claude` when the rotate ledger names
-`<name>` as the live login, and in its profile folder otherwise.
+`claude auth status` once for the login in its profile folder before it
+takes the lock, so a login whose sign-in end has passed is refused whether or
+not its end was cached. When the rotate ledger names `<name>` as the live
+login, nothing moves and nothing is read.
 That read can take up to the sign-in end read timeout; it holds no lock while
 it waits. When it gives no end (`claude` missing, timed out, exited non-zero,
 or printed no `loginExpiresAt`) or there is no login file to read (cause
