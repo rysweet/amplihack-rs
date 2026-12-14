@@ -137,8 +137,9 @@ pub struct UsageReport {
     /// session limit applies; its `session` and `week_all` are both `None`.
     pub session_limit: bool,
     /// Issue #1797: when the reading was taken, epoch seconds, if that was
-    /// before the read. Set only for a passive reading (issue #1844), which
-    /// may be up to `AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS` old;
+    /// before the read. Set only for a passive reading (issue #1844) or a
+    /// kept endpoint reading served from the cache (issue #3726), either of
+    /// which may be up to `AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS` old;
     /// `None` for a reading taken by the read itself.
     pub observed_at: Option<i64>,
 }

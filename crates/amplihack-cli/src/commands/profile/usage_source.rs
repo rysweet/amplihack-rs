@@ -1,5 +1,6 @@
 //! The order in which one row is read (issue #1844): a fresh passive
-//! reading, then the direct read, then the `claude` fallback, as
+//! reading, then the login's cached reading (issue #3726), then the direct
+//! read, then the `claude` fallback, as
 //! `AMPLIHACK_PROFILE_USAGE_PROBE` and the overflow marks decide. Shared by
 //! `profile usage` and the rotator.
 //!
@@ -64,6 +65,9 @@ pub(super) enum Source {
     Direct,
     /// `claude`, by the `get_usage` request or `/usage`.
     Fallback,
+    /// Issue #3726: the login's last reading from the usage endpoint, kept
+    /// with the time of its request and still within the age bound.
+    Cached,
 }
 
 impl Source {
@@ -72,6 +76,7 @@ impl Source {
             Self::Passive => "passive",
             Self::Direct => "direct",
             Self::Fallback => "fallback",
+            Self::Cached => "cached",
         }
     }
 }
@@ -130,6 +135,11 @@ impl Spend {
 pub(super) struct SourceEnv {
     pub(super) mode: ProbeMode,
     pub(super) passive_max_age: u64,
+    /// Issue #3726: a spend probe follows the readings (`profile usage
+    /// --spend` in the default order). A kept reading of a credits-on login
+    /// is then not served: it holds no `extra_usage` shape, and the spend
+    /// probe runs only for a direct row that has one.
+    pub(super) spend_probe: bool,
     #[cfg(unix)]
     pub(super) endpoints: Endpoints,
     /// The per-request and per-probe deadline.
@@ -155,6 +165,7 @@ impl SourceEnv {
         Self {
             mode,
             passive_max_age,
+            spend_probe: false,
             #[cfg(unix)]
             endpoints,
             timeout,
@@ -368,8 +379,8 @@ fn not_signed_in(_why: &'static str, _plan: &Plan) -> bool {
     false
 }
 
-/// The passive step, then the direct read; the direct read's reason when
-/// neither gives a row.
+/// The passive step, then the cached reading, then the direct read; the
+/// direct read's reason when none gives a row.
 #[cfg(unix)]
 fn read_without_claude(
     env: &SourceEnv,
@@ -386,6 +397,16 @@ fn read_without_claude(
         }
         return Ok(Probe::read(report, Source::Passive));
     }
+    let location = super::usage_retry::Location {
+        parent: retry_parent,
+        slot: &plan.retry_slot(root),
+    };
+    if let Some(hit) = cached(env, plan, location) {
+        if let Some(declined) = declined(env, plan, root, retry_parent) {
+            return Ok(declined);
+        }
+        return Ok(hit);
+    }
     let journals = journals(root);
     let req = usage_direct::Request {
         creds_dir: &plan.creds_dir,
@@ -395,13 +416,56 @@ fn read_without_claude(
         timeout: env.timeout,
         now_ms: env.endpoints.usage_now_ms(),
     };
-    let location = super::usage_retry::Location {
-        parent: retry_parent,
-        slot: &plan.retry_slot(root),
-    };
     usage_direct::read(&env.endpoints, &req, location)
         .map(Probe::direct)
         .map_err(|failure| (failure.why, failure.retry_until_ms, failure.held))
+}
+
+/// Issue #3726: the login's last reading from the usage endpoint, when one
+/// is kept for its current token, its request was at most
+/// `env.passive_max_age` seconds ago, and none of its windows has reset since.
+/// A `passive_max_age` of 0 asks for a fresh read, so nothing is served. The
+/// report keeps the time of the request in `observed_at`.
+///
+/// The record keeps only whether usage credits were on, not the redacted
+/// `extra_usage` shape, which is never written to disk. So a credits-on
+/// reading is not served when `env.spend_probe` is set: the direct read
+/// gives the shape, and `--spend` probes that row as it asked to. Without a
+/// spend probe the served row's spend is `not_probed`, as a direct row's is.
+#[cfg(unix)]
+fn cached(
+    env: &SourceEnv,
+    plan: &Plan,
+    location: super::usage_retry::Location<'_>,
+) -> Option<Probe> {
+    if env.passive_max_age == 0 {
+        return None;
+    }
+    let (report, credits) =
+        usage_direct::cached_reading(&env.endpoints, &plan.creds_dir, location)?;
+    if credits && env.spend_probe {
+        return None;
+    }
+    let now_s = env.endpoints.usage_now_ms().div_euclid(1000);
+    let age = now_s.checked_sub(report.observed_at?)?;
+    let max_age = i64::try_from(env.passive_max_age).unwrap_or(i64::MAX);
+    if !(0..=max_age).contains(&age) {
+        return None;
+    }
+    let reset = [&report.session, &report.week_all]
+        .into_iter()
+        .flatten()
+        .chain(&report.week_models)
+        .filter_map(|w| w.resets_at)
+        .any(|at| at <= now_s);
+    if reset {
+        return None;
+    }
+    let mut p = Probe::read(report, Source::Cached);
+    if credits {
+        p.spend = Spend::NotProbed;
+    }
+    Some(p)
 }
 
 /// No direct read off Unix: the credentials checks it needs are Unix-only.
