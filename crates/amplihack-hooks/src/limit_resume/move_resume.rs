@@ -101,7 +101,7 @@ use super::decide::{move_event_key, session_id_ok, session_key};
 use super::keys::SCREEN_UNKNOWN;
 use super::keys::{Key, Pane, PaneCheck, RESUME_KEYS};
 use super::log::LogEntry;
-use super::move_screen::{CONFIRM_UNPROVEN, MoveScreen, SELECTION_UNPROVEN};
+use super::move_screen::{CONFIRM_UNPROVEN, Choice, MoveScreen, SELECTION_UNPROVEN};
 use super::{Deps, Event, LOG_KEY_CHARS, LogFailed, NO_PANE, Outcome, gate_line, record};
 use amplihack_types::HookInput;
 use amplihack_utils::rotator_status::swap_record::{API_KEY_TIER, SwapRecord};
@@ -121,6 +121,10 @@ pub const CONFIRM_ANSWERED: &str = "confirm-answered";
 /// `detail` for Up from `Go Back` to `Continue` in the confirmation
 /// screen, when the walk ended before Enter.
 pub const CONFIRM_MOVED: &str = "confirm-moved";
+/// `detail` of `guard-failed` for a copy confirmed in a pane that the
+/// hook's environment does not name, so no link ties the session's records
+/// to the new conversation id (issue #3852). The keys were still sent.
+pub const COPY_UNLINKED: &str = "copy-unlinked";
 /// The resume keys' step, which logs no `detail`.
 const RESUMED: &str = "";
 /// Most key steps one move takes: the resume keys, the menu's moves and
@@ -356,6 +360,13 @@ fn decide<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogFailed)
         return end(deps, start, Outcome::RotatorDown);
     }
     if deps.guard().prepare(start).is_err() {
+        return end(deps, start, Outcome::GuardFailed);
+    }
+    // Issue #3852: a session copied to a new conversation id in this pane
+    // hands its records to this one before they are read.
+    if let Some(link) = deps.copy_link(None)
+        && deps.guard().follow_copy(&link, &session, start).is_err()
+    {
         return end(deps, start, Outcome::GuardFailed);
     }
     let (Ok(last_resume), Ok(prompted), Ok(deferred)) = (
@@ -610,6 +621,9 @@ fn decide<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogFailed)
     let mut last_detail: Option<&'static str> = None;
     let mut submitted = false;
     let mut steps = 0usize;
+    // Whether Enter went to the menu's copy option, so the session goes on
+    // under a new conversation id once the confirmation is answered.
+    let mut copied = false;
     loop {
         let walked = committed_at.is_some();
         let (keys, detail, last) = match step(screen, walked) {
@@ -737,6 +751,39 @@ fn decide<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogFailed)
             }
             last_detail = (detail != RESUMED).then_some(detail);
             submitted = keys.last() == Some(&Key::Enter);
+            if detail == MENU_ANSWERED {
+                copied = matches!(
+                    screen,
+                    MoveScreen::Menu {
+                        choice: Choice::Copy,
+                        ..
+                    }
+                );
+            }
+            // Issue #3852: after a copy the session's next hook in this pane
+            // carries a new id; the mark lets it take over the records.
+            if detail == CONFIRM_ANSWERED && copied {
+                let now = deps.now();
+                let unmarked = match deps.copy_link(Some(&pane)) {
+                    Some(link) => deps
+                        .guard()
+                        .mark_copy(&link, &session, now)
+                        .err()
+                        .map(|_| None),
+                    None => Some(Some(COPY_UNLINKED)),
+                };
+                if let Some(detail) = unmarked {
+                    line(
+                        deps,
+                        now,
+                        Outcome::GuardFailed,
+                        r,
+                        Some(&pane),
+                        None,
+                        detail,
+                    );
+                }
+            }
             if last {
                 let now = deps.now();
                 return line(

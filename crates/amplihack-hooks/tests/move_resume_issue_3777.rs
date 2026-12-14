@@ -25,7 +25,8 @@
 use amplihack_hooks::limit_resume::decide::{event_key, move_event_key, session_key};
 use amplihack_hooks::limit_resume::guard::{CommitError, GuardStore, Resumes};
 use amplihack_hooks::limit_resume::keys::{
-    Key, Pane, PaneCheck, PromptScreen, RESUME_KEYS, SCREEN_UNKNOWN, SCREEN_UNREADABLE, ScreenCheck,
+    Key, Pane, PaneCheck, PromptScreen, RESUME_KEYS, SCREEN_UNKNOWN, SCREEN_UNREADABLE,
+    ScreenCheck, copy_link,
 };
 use amplihack_hooks::limit_resume::log::{LogEntry, LogWriteFailure};
 use amplihack_hooks::limit_resume::move_resume::{
@@ -370,6 +371,9 @@ impl Deps for Fake {
     fn unwatch_pane(&mut self) {
         self.unwatched += 1;
         self.watching = false;
+    }
+    fn copy_link(&mut self, _: Option<&Pane>) -> Option<String> {
+        copy_link(Some(TMUX), Some("%7"))
     }
 }
 

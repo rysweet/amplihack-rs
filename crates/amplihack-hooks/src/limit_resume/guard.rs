@@ -23,6 +23,14 @@
 //!                       naming the session's newest move-resume hook; an
 //!                       older hook that sees it replaced ends (issue
 //!                       #3777); kept as long as prompt markers
+//! copied/<sha256 hex>   two lines, a session key and epoch seconds,
+//!                       written when a move-resume hook confirmed
+//!                       `Copy to <account> and continue` in the session's
+//!                       tmux pane (issue #3852); named by the pane's link
+//!                       ([`super::keys::copy_link`]) and taken by the next
+//!                       hook in that pane under another session id, which
+//!                       moves the records above to its own id; kept as
+//!                       long as prompt markers
 //! resume.log            see log.rs
 //! ```
 //!
@@ -53,6 +61,10 @@ pub const PROMPTED_RETENTION_SECS: i64 = MAX_WAIT.as_secs() as i64 + 3600;
 const DAY_SECS: i64 = 86_400;
 const MAX_SESSION_BYTES: u64 = 4096;
 const MAX_PROMPTED_BYTES: u64 = 64;
+/// Longest copy marker read: a 64-digit key, a time and two newlines.
+const MAX_COPY_BYTES: u64 = 128;
+/// The records [`GuardStore::follow_copy`] moves to the new id, by folder.
+const FOLLOWED: [&str; 4] = ["sessions", "prompted", "deferred", "waiting"];
 
 /// Why a commit did not record a resume. There is no count among these:
 /// the per-event marker and the since-start rule are the only duplicate
@@ -140,6 +152,23 @@ pub trait GuardStore {
     /// restored. A marker that is not a regular file of this user, or a
     /// record that cannot be parsed, is an error and is left in place.
     fn release(&mut self, event: &str, session: &str, now: i64) -> io::Result<()>;
+    /// Issue #3852: remembers that `session`, in the tmux pane named by
+    /// `link`, was copied to a new conversation id at `now`, so the pane's
+    /// next hook under another id takes over its records. Replaces any
+    /// earlier copy for the pane. The default, for stores that keep no
+    /// records across ids, remembers nothing.
+    fn mark_copy(&mut self, _link: &str, _session: &str, _now: i64) -> io::Result<()> {
+        Ok(())
+    }
+    /// Issue #3852: when the pane named by `link` has a copy marked from
+    /// another session no older than the prompt markers' retention, moves
+    /// that session's resume record, prompt marker, deferred move and
+    /// waiter name to `session` and removes the copy, under the commit
+    /// lock. Returns whether records were moved. A copy marked from
+    /// `session` itself is left in place. The default moves nothing.
+    fn follow_copy(&mut self, _link: &str, _session: &str, _now: i64) -> io::Result<bool> {
+        Ok(false)
+    }
 }
 
 /// The on-disk guard for a profile root. Creating one touches nothing.
@@ -441,6 +470,10 @@ impl GuardStore for FsGuard {
         if let Some(waiting) = self.existing_subdir("waiting")? {
             self.prune(&waiting, now, PROMPTED_RETENTION_SECS);
         }
+        // A copy no hook in its pane followed is pruned the same way.
+        if let Some(copied) = self.existing_subdir("copied")? {
+            self.prune(&copied, now, PROMPTED_RETENTION_SECS);
+        }
         Ok(())
     }
 
@@ -625,5 +658,124 @@ impl GuardStore for FsGuard {
         times.remove(at);
         let record: String = times.iter().map(|t| format!("{t}\n")).collect();
         write_private_atomic(&sessions, session, record.as_bytes())
+    }
+
+    fn mark_copy(&mut self, link: &str, session: &str, now: i64) -> io::Result<()> {
+        check_key(link)?;
+        check_key(session)?;
+        let copied = self.ensure_resume_dir()?.join("copied");
+        ensure_private_dir(&copied)?;
+        write_private_atomic(&copied, link, format!("{session}\n{now}\n").as_bytes())
+    }
+
+    fn follow_copy(&mut self, link: &str, session: &str, now: i64) -> io::Result<bool> {
+        check_key(link)?;
+        check_key(session)?;
+        let Some(copied) = self.existing_subdir("copied")? else {
+            return Ok(false);
+        };
+        let marker = copied.join(link);
+        let Some((old, at)) = read_copy_marker(&marker)? else {
+            return Ok(false);
+        };
+        if old == session {
+            return Ok(false);
+        }
+        let dir = self.resume_dir();
+        let _lock = lock_exclusive_timeout_with(
+            open_private_nofollow(&dir.join("lock"))?,
+            self.lock_timeout,
+            &*self.clock,
+        )?;
+        // Read again under the lock: another hook in the pane may have
+        // taken the copy first.
+        if read_copy_marker(&marker)? != Some((old.clone(), at)) {
+            return Ok(false);
+        }
+        if now - at <= PROMPTED_RETENTION_SECS {
+            for sub in FOLLOWED {
+                if let Some(d) = self.existing_subdir(sub)? {
+                    self.follow_record(&d, sub, &old, session)?;
+                }
+            }
+        }
+        // `remove_file` unlinks the name and never follows it; the marker
+        // was proved a private file of this user by the read.
+        match fs::remove_file(&marker) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        fsync_dir(&copied)?;
+        Ok(now - at <= PROMPTED_RETENTION_SECS)
+    }
+}
+
+impl FsGuard {
+    /// Moves `<dir>/<old>` to `<dir>/<new>`. A resume record already kept
+    /// under the new id keeps its times and gains the old ones; any other
+    /// record already there is the newer and stays, and the old one goes.
+    fn follow_record(&self, dir: &Path, sub: &str, old: &str, new: &str) -> io::Result<()> {
+        let (from, to) = (dir.join(old), dir.join(new));
+        let m = match fs::symlink_metadata(&from) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+            Ok(m) => m,
+        };
+        if !m.is_file() || !private_record(&m) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "record is not a private file of the current user",
+            ));
+        }
+        let kept = match fs::symlink_metadata(&to) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+            Err(e) => return Err(e),
+            Ok(_) => true,
+        };
+        if !kept {
+            fs::rename(&from, &to)?;
+        } else if sub == "sessions" {
+            let mut times = match (self.read_session(&from)?, self.read_session(&to)?) {
+                (Some(Some(a)), Some(Some(b))) => [a, b].concat(),
+                (Some(Some(a)), _) => a,
+                (_, Some(Some(b))) => b,
+                _ => Vec::new(),
+            };
+            times.sort_unstable();
+            times.dedup();
+            let record: String = times.iter().map(|t| format!("{t}\n")).collect();
+            write_private_atomic(dir, new, record.as_bytes())?;
+            fs::remove_file(&from)?;
+        } else {
+            fs::remove_file(&from)?;
+        }
+        fsync_dir(dir)
+    }
+}
+
+/// Reads a copy marker: a session key, then epoch seconds. `Ok(None)` when
+/// it is missing; an error when it is not private or not in that form.
+fn read_copy_marker(file: &Path) -> io::Result<Option<(String, i64)>> {
+    let Some((raw, meta)) = read_bounded_nofollow(file, MAX_COPY_BYTES)? else {
+        return Ok(None);
+    };
+    if !private_record(&meta) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "copy marker is not private",
+        ));
+    }
+    let text = std::str::from_utf8(&raw).ok();
+    let parsed = text
+        .and_then(|t| t.strip_suffix('\n'))
+        .and_then(|t| t.split_once('\n'))
+        .filter(|(key, at)| is_key(key) && !at.is_empty() && at.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|(key, at)| Some((key.to_string(), at.parse::<i64>().ok()?)));
+    match parsed {
+        Some(p) => Ok(Some(p)),
+        None => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "copy marker is malformed",
+        )),
     }
 }

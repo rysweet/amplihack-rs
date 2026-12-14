@@ -14827,6 +14827,24 @@ prompt between them, the newer hook judges moves from the same time as the
 older one, so a move the older would have answered is not lost. A name is
 pruned with the prompt markers.
 
+After `Copy to <account> and continue`, the session goes on under a new
+conversation id, and the hooks' records for it move to that id. When the
+hook answers the confirmation screen after a copy, it writes, under
+`resume/copied/`, the old session's hash and the time, named by a hash of
+the tmux server (`$TMUX` without its client session index) and the pane
+id (`$TMUX_PANE`). The next hook in that pane under another session id,
+the `UserPromptSubmit` hook at the next prompt or the `move-resume` hook
+when the next turn ends, then moves the old session's resume record,
+prompt marker, deferred move and waiter name to its own id, under the
+resume lock, and removes the copy record. A record already kept under the
+new id stays, and a resume record gains the old times. A copy older than
+the prompt markers' retention is removed without moving anything, and an
+untaken one is pruned with them. When the hook's environment does not
+name the pane it typed into, it still confirms the copy and logs
+`guard-failed` with `copy-unlinked`, since nothing ties the records to the
+new id. A copy record that is not a private file of this user, or not in
+its form, is an error: the `move-resume` hook ends as `guard-failed`.
+
 Its log lines use the outcomes of the limit-resume hook. `resumed-keys`
 is the hook's last line and carries the `detail` of its last step:
 `confirm-answered` for Enter on the confirmation screen, `menu-answered`

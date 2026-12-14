@@ -143,6 +143,24 @@ impl Pane {
     }
 }
 
+/// Issue #3852: the key that names a session's tmux pane across a copy to
+/// a new conversation id, from the hook's own `$TMUX` and `$TMUX_PANE`:
+/// SHA-256 of the server part of `$TMUX` (its socket and process id, not
+/// the client's session index) and the pane id, as 64 lowercase hex
+/// digits. `None` when [`Pane::parse`] finds no pane in them. Same pane on
+/// the same server, same key; the id itself is never written.
+pub fn copy_link(tmux: Option<&str>, tmux_pane: Option<&str>) -> Option<String> {
+    let pane = Pane::parse(tmux, tmux_pane)?;
+    let tmux = tmux.unwrap_or_default();
+    let server = tmux.rsplit_once(',').map_or(tmux, |(server, _)| server);
+    let mut h = Sha256::new();
+    h.update(b"amplihack-limit-resume-copy-v1\0");
+    h.update(server.as_bytes());
+    h.update(b"\0");
+    h.update(pane.0.as_bytes());
+    Some(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
 impl std::fmt::Debug for Pane {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("Pane").field(&self.log_tag()).finish()

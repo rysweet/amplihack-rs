@@ -1350,6 +1350,9 @@ the cursor proved on the chosen option, and an unknown screen gets no
 keys. A deferring hook goes on waiting and walks the menu when it comes up
 at the session's next prompt (see
 [Login-move resume](profile-command.md#login-move-resume)).
+After a copy to a new conversation id, the next hook in the same tmux
+pane under the new id moves the old session's records to it (see the same
+section).
 
 Cost: because it is registered on `Stop`, every Claude Code session in
 which auto-switch is on keeps one waiting `amplihack-hooks` process, with

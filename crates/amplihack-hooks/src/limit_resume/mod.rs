@@ -384,6 +384,13 @@ pub trait Deps {
     }
     /// Ends a watch [`Deps::watch_pane`] started; nothing when none runs.
     fn unwatch_pane(&mut self) {}
+    /// Issue #3852: the link ([`keys::copy_link`]) of the pane the hook's
+    /// environment names, and only when `pane` is `None` or that same
+    /// pane. A copy is marked and followed under it. The default, for
+    /// stand-ins that model no pane, has none.
+    fn copy_link(&mut self, _pane: Option<&Pane>) -> Option<String> {
+        None
+    }
 }
 
 /// Why [`send_resume`] stopped.
@@ -1151,6 +1158,8 @@ struct SystemDeps {
     /// session's terminal instead; either pane is proved to be this
     /// session's terminal before anything is typed.
     pane: Option<Pane>,
+    /// [`keys::copy_link`] of `$TMUX` and `$TMUX_PANE` when the hook started.
+    copy_link: Option<String>,
     /// Set by [`Deps::arm`].
     waiter: Option<Waiter>,
     /// The watches [`Deps::arm`] set, kept so [`Deps::watch_pane`] can
@@ -1303,6 +1312,13 @@ impl Deps for SystemDeps {
         self.pane_watch = None;
     }
 
+    fn copy_link(&mut self, pane: Option<&Pane>) -> Option<String> {
+        if pane.is_some() && pane != self.pane.as_ref() {
+            return None;
+        }
+        self.copy_link.clone()
+    }
+
     fn send_keys(&mut self, pane: &Pane, key: Key) -> io::Result<()> {
         keys::tmux_send(pane, key)
     }
@@ -1323,16 +1339,38 @@ impl Deps for SystemDeps {
 
 /// Notes a user prompt in `session_id` for a waiting `limit-resume` hook.
 /// Called by the `UserPromptSubmit` hook with the resolved profile root;
-/// silent, never fails, takes no lock, and writes nothing unless
+/// silent and never fails. It takes the commit lock only to follow a copy
+/// marked for its own tmux pane (issue #3852), and writes nothing unless
 /// `<root>/.auto-switch.d/resume/` already exists and is private.
 pub fn record_prompt(root: &Path, session_id: Option<&str>) {
-    record_prompt_at(root, session_id, epoch_now());
+    let var = |k: &str| std::env::var(k).ok();
+    let link = keys::copy_link(var("TMUX").as_deref(), var("TMUX_PANE").as_deref());
+    record_prompt_in_pane_at(root, session_id, link.as_deref(), epoch_now());
 }
 
 /// [`record_prompt`] for a given profile root and time.
 pub fn record_prompt_at(root: &Path, session_id: Option<&str>, now: i64) {
+    record_prompt_in_pane_at(root, session_id, None, now);
+}
+
+/// [`record_prompt_at`] in the tmux pane named by `link`
+/// ([`keys::copy_link`]). Issue #3852: when a move-resume hook copied
+/// another session to a new conversation id in that pane, the records of
+/// that session first move to this one
+/// ([`GuardStore::follow_copy`]), so the prompt is weighed against them.
+pub fn record_prompt_in_pane_at(
+    root: &Path,
+    session_id: Option<&str>,
+    link: Option<&str>,
+    now: i64,
+) {
     if let Some(id) = session_id.filter(|id| session_id_ok(Some(id))) {
-        let _ = FsGuard::new(root).record_prompt(&session_key(id), now);
+        let mut guard = FsGuard::new(root);
+        let session = session_key(id);
+        if let Some(link) = link {
+            let _ = guard.follow_copy(link, &session, now);
+        }
+        let _ = guard.record_prompt(&session, now);
     }
 }
 
@@ -1381,6 +1419,7 @@ fn system_deps(name: &str) -> Option<SystemDeps> {
         root,
         parent: std::os::unix::process::parent_id(),
         pane: Pane::parse(var("TMUX").as_deref(), var("TMUX_PANE").as_deref()),
+        copy_link: keys::copy_link(var("TMUX").as_deref(), var("TMUX_PANE").as_deref()),
         waiter: None,
         watches: Vec::new(),
         pane_watch: None,
