@@ -157,14 +157,20 @@ finish_case 'lookup keeps the first match and handles no match'
 
 # #3844: the consensus block stops when its listing reader fails. This awk
 # fails only for that reader; every other awk call is the real one.
+# The branch is held by no worktree and is not the caller's HEAD, so without
+# the reader guard the empty result falls through to a `git worktree add` that
+# succeeds. Only the reader guard can stop this case; the add guard cannot.
 begin_case
+git branch reader-free
 mkdir -p "$ROOT/fake-awk"
 REAL_AWK="$(command -v awk)"
 printf '#!/usr/bin/env bash\ncase "$*" in *refs/heads/*) exit 2 ;; esac\nexec "%s" "$@"\n' "$REAL_AWK" > "$ROOT/fake-awk/awk"
 chmod +x "$ROOT/fake-awk/awk"
-PATH="$ROOT/fake-awk:$PATH" run_body "$ROOT/consensus.sh"
-[[ "$rc" != 0 ]] || fail 'consensus reader failure exit: expected non-zero, got 0'
+EXISTING_BRANCH=reader-free PATH="$ROOT/fake-awk:$PATH" run_body "$ROOT/consensus.sh"
+expect "$rc" 1 'consensus reader failure exit'
 if grep -q setup_complete "$ROOT/stdout"; then fail 'consensus reader failure reported setup_complete'; fi
+expect_stderr 'cannot read the worktree listing' 'consensus reader failure'
+[[ ! -e "$WORKTREE_DIR/reader-free" ]] || fail 'consensus reader failure still added a worktree'
 finish_case 'consensus block stops when the listing reader fails'
 
 # #3844: the consensus block stops when `git worktree add` fails, for a local
