@@ -146,7 +146,14 @@ fn end_of_run_with(end: &RunEnd, launch: &Launch, out: &mut dyn Write) {
         let procs = ProcScan::take();
         for target in created {
             if !in_hook_root(&target, &roots) {
-                // Not where or what the hook makes: never this run's to remove.
+                // Not where or what the hook makes: never this run's to
+                // remove. Say so once, so the folder is not left without a
+                // trace (the temporary-folder fallback, or a build target
+                // root that is no longer usable).
+                if fs::symlink_metadata(&target).is_ok() && seen.insert(target.clone()) {
+                    let reason = "it is not in a pre-commit hook build folder";
+                    let _ = out.write_all(warning_line(&target, reason).as_bytes());
+                }
                 continue;
             }
             let keep = sweep::recorded_by_another_live_run(&work_root, &target, run_id)

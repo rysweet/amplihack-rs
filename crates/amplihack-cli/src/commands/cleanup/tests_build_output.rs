@@ -807,7 +807,7 @@ mod hook_targets {
     }
 
     #[test]
-    fn a_created_entry_outside_the_hook_roots_or_with_another_name_is_kept_silently() {
+    fn a_created_entry_outside_the_hook_roots_or_with_another_name_is_kept_and_reported() {
         let _env = quiet_env();
         let fx = Fx::new();
         let outside = cargo_target(&fx.root.join("elsewhere").join(NAME_A), 64);
@@ -819,6 +819,28 @@ mod hook_targets {
 
         assert!(outside.join("debug/blob").is_file(), "{out}");
         assert!(misnamed.join("debug/blob").is_file(), "{out}");
+        let l = lines(&out);
+        assert_eq!(l.len(), 2, "{out}");
+        assert!(
+            l.iter()
+                .any(|line| line.contains(outside.to_str().unwrap())),
+            "{out}"
+        );
+        assert!(
+            l.iter()
+                .any(|line| line.contains(misnamed.to_str().unwrap())),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn a_created_entry_outside_the_hook_roots_that_is_gone_is_silent() {
+        let _env = quiet_env();
+        let fx = Fx::new();
+        record_target(&fx, &fx.root.join("elsewhere").join(NAME_A), "created");
+
+        let (_, out) = end_in_kept_worktree(&fx);
+
         assert!(out.is_empty(), "{out}");
     }
 

@@ -770,7 +770,9 @@ It removes:
   `AMPLIHACK_BUILD_TARGET_ROOT`, and its name is
   `amplihack-precommit-target-<hash>`. It stays when another active run
   records it, or when a running process has its working folder, an open
-  file or its temporary folder in it; that is one warning line. A `reused`
+  file or its temporary folder in it; that is one warning line. A `created`
+  target elsewhere, such as in the temporary folder the hook falls back to,
+  or with another name, is kept with one warning line. A `reused`
   target, and a target line with no origin, are never removed here. The next
   commit in the same checkout builds again, from the compile cache when one
   is set.
