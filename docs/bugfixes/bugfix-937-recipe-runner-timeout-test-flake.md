@@ -2,6 +2,11 @@
 
 > **Issue:** [#937](https://github.com/rysweet/amplihack-rs/issues/937)
 
+> **Note:** [#3869](https://github.com/rysweet/amplihack-rs/issues/3869)
+> removed the recipe-runner time limit and the timeout tests this page
+> describes. `AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS` now has no effect. The
+> page is kept as history.
+
 ---
 
 ## Summary

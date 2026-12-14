@@ -46,7 +46,6 @@ use std::path::PathBuf;
 /// Environment-variable name the deterministic-teardown feature must honour to
 /// configure the SIGTERM -> SIGKILL grace window (in whole seconds).
 const TEARDOWN_GRACE_ENV: &str = "AMPLIHACK_TEARDOWN_GRACE_SECS";
-const RUNNER_TIMEOUT_ENV: &str = "AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS";
 const RUNNER_PATH_ENV: &str = "RECIPE_RUNNER_RS_PATH";
 /// Issue #1326: the session-tree store is durable now ($HOME/.amplihack). Tests
 /// must redirect it or they write into the developer's real home directory.
@@ -234,7 +233,6 @@ fn test_orphan_probe_readiness_failure_cleans_up_runner_and_worker() {
         let mut env = EnvGuard::capture(&[]);
         env.assign(RUNNER_PATH_ENV, &probe.runner);
         env.assign(SESSION_TREE_DIR_ENV, temp.path().join("trees"));
-        env.clear(RUNNER_TIMEOUT_ENV);
         let mut observed = None;
         let failure = catch_unwind(AssertUnwindSafe(|| {
             let _execution = probe.execute(temp.path());
@@ -274,7 +272,7 @@ fn test_orphan_probe_readiness_failure_cleans_up_runner_and_worker() {
 }
 
 // -------------------------------------------------------------------------
-// Test 1 — teardown fires on the FAILURE (non-timeout) path.
+// Test 1 — teardown fires on the FAILURE path.
 //
 // A runner that spawns a detached descendant and then exits NON-ZERO must have
 // that descendant reaped. The descendant writes a marker after a short delay;
@@ -296,7 +294,6 @@ fn test_failure_path_reaps_orphaned_descendants() {
     env.assign(RUNNER_PATH_ENV, &probe.runner);
     env.assign(SESSION_TREE_DIR_ENV, temp.path().join("trees"));
     // Ensure a fast failure is not misread as a timeout.
-    env.clear(RUNNER_TIMEOUT_ENV);
 
     let mut execution = probe.execute(temp.path());
     let orphan = KillOnDrop(probe.orphan());
@@ -315,102 +312,6 @@ fn test_failure_path_reaps_orphaned_descendants() {
         "failure-path teardown must reap orphaned recipe-runner descendants \
          (issue #964): descendant survived and wrote {}",
         probe.marker.display()
-    );
-}
-
-// -------------------------------------------------------------------------
-// Test 2 — teardown is GRACEFUL: SIGTERM is delivered before SIGKILL.
-//
-// The runner traps SIGTERM, records that it received it, and exits cleanly.
-// The reaper sends SIGTERM first, so the trap runs and writes the marker. A
-// teardown that sent SIGKILL first would leave no marker.
-//
-// Uses the timeout path so the ONLY thing under test is SIGTERM-before-SIGKILL,
-// isolating it from Test 1.
-// -------------------------------------------------------------------------
-#[test]
-fn test_timeout_teardown_sends_sigterm_before_sigkill() {
-    use std::io::Read;
-    use std::os::unix::fs::OpenOptionsExt;
-
-    let _guard = crate::test_support::home_env_lock()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let _fixture_environment = fixture_environment();
-    let temp = tempfile::tempdir().expect("failed to create temp dir");
-    let runner = temp.path().join("recipe-runner-rs");
-    let marker = temp.path().join("graceful-marker");
-    let ready = temp.path().join("trap-ready");
-    let completed = temp.path().join("trap-completed");
-    mkfifo(&completed);
-    let mut completion = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK)
-        .open(&completed)
-        .expect("open TERM completion event reader");
-
-    // The runner blocks on a builtin FIFO read. The supervisor releases it
-    // only during drop, so passing still requires the timeout teardown.
-    let hold = temp.path().join("hold");
-    mkfifo(&hold);
-    write_stub(
-        &runner,
-        &format!(
-            "#!/bin/sh\ncase \"$1\" in --capabilities) printf '%b\\n' '\\173\"schema_version\":1,\"version\":\"fixture\",\"capabilities\":[\"codex_exec\",\"durable_recovery_v1\"]\\175'; exit 0 ;; esac\ntrap 'echo graceful > \"{}\"; printf x > \"{}\"; exit 0' TERM\necho ready > \"{}\"\nread _hold < \"{}\"\n",
-            marker.display(),
-            completed.display(),
-            ready.display(),
-            hold.display()
-        ),
-    );
-
-    let recipe = temp.path().join("recipe.yaml");
-    std::fs::write(&recipe, "name: graceful-probe\nsteps: []\n").expect("failed to write recipe");
-
-    let mut env = EnvGuard::capture(&[]);
-    env.assign(RUNNER_PATH_ENV, &runner);
-    env.assign(SESSION_TREE_DIR_ENV, temp.path().join("trees"));
-    env.assign(RUNNER_TIMEOUT_ENV, "1");
-    // Grace stays frozen in virtual time until the child exits. Scheduling
-    // delays cannot exhaust it; grace expiration is covered by the policy
-    // test below, while CEILING only fails a missing completion event.
-    env.assign(TEARDOWN_GRACE_ENV, "1");
-
-    let dir = temp.path().to_path_buf();
-    let mut worker = super::test_runner::RunnerWorker::spawn(Some((&hold, 1)), true, move || {
-        execute::execute_recipe_via_rust(&recipe, &BTreeMap::new(), false, true, &dir, &[], None)
-            .is_err()
-    });
-    worker.time_out_after_ready("the runner to install its TERM trap", || ready.exists());
-    crate::test_support::wait::wait_until("the TERM handler completion event", || {
-        let event = completion.read(&mut [0; 1]);
-        match event {
-            Ok(1) => true,
-            Ok(0) => false,
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
-                ) =>
-            {
-                false
-            }
-            other => panic!("read TERM handler completion event: {other:?}"),
-        }
-    });
-    assert!(worker.wait(), "hung recipe-runner must time out");
-
-    // The teardown reaps the runner before it returns, and the runner writes
-    // the marker in its SIGTERM trap before it exits: no wait is needed.
-    assert!(
-        marker.exists(),
-        "graceful teardown must deliver SIGTERM before SIGKILL so the runner \
-         can shut down cleanly (issue #964): no SIGTERM handler ran"
-    );
-    let contents = std::fs::read_to_string(&marker).unwrap_or_default();
-    assert!(
-        contents.contains("graceful"),
-        "SIGTERM handler must have executed; marker contents: {contents:?}"
     );
 }
 
@@ -667,7 +568,6 @@ fn test_teardown_is_scoped_to_runner_process_group() {
     let mut env = EnvGuard::capture(&[]);
     env.assign(RUNNER_PATH_ENV, &probe.runner);
     env.assign(SESSION_TREE_DIR_ENV, temp.path().join("trees"));
-    env.clear(RUNNER_TIMEOUT_ENV);
 
     let mut execution = probe.execute(temp.path());
     let orphan = KillOnDrop(probe.orphan());
@@ -764,7 +664,6 @@ fn depth_guard_spawned(session_depth: &str, max_depth: Option<&str>) -> bool {
     let mut env = EnvGuard::capture(&[]);
     env.assign(RUNNER_PATH_ENV, &runner);
     env.assign(SESSION_TREE_DIR_ENV, temp.path().join("trees"));
-    env.clear(RUNNER_TIMEOUT_ENV);
     // Issue #1326: a genuine nested run names a tree that has sealed a ceiling.
     // Pin both so the probe does not depend on the ambient process ancestry of
     // whoever runs the suite (a developer inside an `amplihack` session has an
@@ -990,7 +889,6 @@ fn test_named_checkout_git_state_restored_after_terminal_failure() {
     let mut env = EnvGuard::capture(&[]);
     env.assign(RUNNER_PATH_ENV, &runner);
     env.assign(SESSION_TREE_DIR_ENV, temp.path().join("trees"));
-    env.clear(RUNNER_TIMEOUT_ENV);
 
     let result =
         execute::execute_recipe_via_rust(&recipe, &BTreeMap::new(), false, true, &repo, &[], None);
@@ -1052,7 +950,6 @@ fn test_named_checkout_git_state_restored_after_structured_failure_result() {
     let mut env = EnvGuard::capture(&[]);
     env.assign(RUNNER_PATH_ENV, &runner);
     env.assign(SESSION_TREE_DIR_ENV, temp.path().join("trees"));
-    env.clear(RUNNER_TIMEOUT_ENV);
 
     let result =
         execute::execute_recipe_via_rust(&recipe, &BTreeMap::new(), false, true, &repo, &[], None);
@@ -1119,7 +1016,6 @@ fn test_failure_preserves_durable_child_artifact() {
     let mut env = EnvGuard::capture(&[]);
     env.assign(RUNNER_PATH_ENV, &runner);
     env.assign(SESSION_TREE_DIR_ENV, temp.path().join("trees"));
-    env.clear(RUNNER_TIMEOUT_ENV);
 
     let result =
         execute::execute_recipe_via_rust(&recipe, &BTreeMap::new(), false, true, &repo, &[], None);

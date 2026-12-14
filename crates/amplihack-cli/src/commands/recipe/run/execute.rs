@@ -51,7 +51,9 @@ const RECIPE_RUNNER_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const RECIPE_RUNNER_PIPE_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 #[cfg(windows)]
 const RECIPE_RUNNER_TERMINATE_TIMEOUT: Duration = Duration::from_secs(5);
-const RECIPE_RUNNER_TIMEOUT_ENV: &str = "AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS";
+/// Issue #3869: this variable has no effect. Its name stays only for the
+/// start warning and so the runner's environment never carries it.
+pub(crate) const RECIPE_RUNNER_TIMEOUT_ENV: &str = "AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS";
 /// Env var controlling the SIGTERM -> SIGKILL grace window (whole seconds) used
 /// when deterministically tearing down the recipe-runner process tree (#964).
 /// `0` escalates to SIGKILL immediately (no graceful window).
@@ -725,9 +727,6 @@ pub(super) fn execute_recipe_via_rust(
     step_timeout: Option<u64>,
     agent_binary: amplihack_utils::agent_binary::Resolution,
 ) -> Result<RecipeRunResult> {
-    // Issue #2022: read first, as `run_recipe_with_options` does, so a
-    // malformed value stops the run before anything exists.
-    let runner_timeout = recipe_runner_timeout()?;
     execute_recipe_via_rust_fresh(
         recipe_path,
         context,
@@ -740,7 +739,6 @@ pub(super) fn execute_recipe_via_rust(
         agent_binary,
         false,
         super::super::resolve::select_bundle_root(working_dir)?.as_deref(),
-        runner_timeout,
     )
 }
 
@@ -757,9 +755,6 @@ pub(super) fn execute_recipe_via_rust_fresh(
     agent_binary: amplihack_utils::agent_binary::Resolution,
     fresh: bool,
     bundle_root: Option<&Path>,
-    // Issue #2022: the runner's wall-clock limit, read by the caller with
-    // `recipe_runner_timeout` before the run folder or recovery record exists.
-    timeout: Option<Duration>,
 ) -> Result<RecipeRunResult> {
     use crate::commands::orch::autodrive::{authorization::InvocationAuthorization, trusted};
     let invocation_name = recipe_name_for_correlation(recipe_path);
@@ -1316,6 +1311,9 @@ pub(super) fn execute_recipe_via_rust_fresh(
         // level reads the variable from its own environment, so removing it
         // on the child does not affect this run.
         command.env_remove(super::orphan_record::AUTODRIVE_STATE_DIR_ENV);
+        // Issue #3869: the runner limit variable has no effect. This run has
+        // warned once; a nested `recipe run` in a step must not warn again.
+        command.env_remove(RECIPE_RUNNER_TIMEOUT_ENV);
         // Apply repository selection last so inherited environment builders
         // cannot reintroduce caller routing or configuration injection.
         scrub_runner_git_environment(&mut command);
@@ -1403,7 +1401,6 @@ pub(super) fn execute_recipe_via_rust_fresh(
                 correlation,
                 recipe_path,
                 run_dir.as_deref(),
-                timeout,
                 &guard.tree_id,
                 &mut stderr_tail,
             );
@@ -1751,7 +1748,6 @@ fn spawn_with_streaming_stderr(
     correlation: RecipeRunCorrelation,
     recipe_path: &Path,
     run_dir: Option<&Path>,
-    timeout: Option<Duration>,
     tree_id: &str,
     stderr_sink: &mut String,
 ) -> Result<RecipeRunResult> {
@@ -1833,11 +1829,11 @@ fn spawn_with_streaming_stderr(
         let _ = stdout_tx.send(result);
     });
 
-    // One clock for this attempt's timeout and every teardown grace below:
+    // One clock for this attempt's polling and every teardown grace below:
     // `terminate_recipe_runner`, `sweep_runner_tree` and
     // `reap_recipe_runner_group` all wait on it.
     let runner = RunnerClock::current();
-    let waited = wait_for_recipe_runner(&mut child, timeout, &runner);
+    let waited = wait_for_recipe_runner(&mut child, &runner);
     let status = match waited
         .context("failed to wait for recipe-runner-rs")
         .map_err(|error| {
@@ -1881,7 +1877,7 @@ fn spawn_with_streaming_stderr(
             status
         }
         RunnerWait::Stopped(signal) => {
-            // Issue #1606: the same teardown as a timeout, for a signal, plus
+            // Issue #1606: the same teardown as a cancel, for a signal, plus
             // every descendant that left the runner's group (an agent that
             // setsid'd again): the whole tree is found before anything is
             // signalled, and swept after the group teardown.
@@ -1916,12 +1912,10 @@ fn spawn_with_streaming_stderr(
                 )),
             });
         }
-        RunnerWait::TimedOut => {
+        RunnerWait::Cancelled => {
             let pid = child.id();
-            // Issue #1304: emit the terminal record BEFORE terminating. The
-            // `?` on terminate_recipe_runner used to be able to return first,
-            // so a timeout whose cleanup also failed produced no record at all
-            // -- the worst case reported as an opaque exit 1.
+            // Issue #1304: emit the terminal record BEFORE terminating, so a
+            // cancel whose cleanup also failed still leaves a record.
             let summary = correlation.emit_final(
                 RecipeRunFinalStatus::Failure,
                 child_pid,
@@ -1932,34 +1926,23 @@ fn spawn_with_streaming_stderr(
             let run_id = summary.run_id.clone();
             let teardown = terminate_recipe_runner(&mut child, &runner);
             teardown.with_context(|| {
-                format!("recipe run {run_id} timed out and could not be terminated: {detail}")
+                format!("recipe run {run_id} was cancelled and could not be terminated: {detail}")
             })?;
-            match timeout {
-                Some(limit) => anyhow::bail!(
-                    "recipe-runner-rs timed out after {:?} (pid {}, recipe {}, working dir {}); recipe run {} ended: {}",
-                    limit,
-                    pid,
-                    recipe_path.display(),
-                    correlation.cwd(),
-                    run_id,
-                    detail
-                ),
-                // Issue #2022: with no limit set, only a test's cancel reaches
-                // this arm. Production never does.
-                None => anyhow::bail!(
-                    "recipe-runner-rs was cancelled (pid {}, recipe {}, working dir {}); recipe run {} ended: {}",
-                    pid,
-                    recipe_path.display(),
-                    correlation.cwd(),
-                    run_id,
-                    detail
-                ),
-            }
+            // Issue #3869: no clock ends a run, so only a test's cancel
+            // reaches this arm. Production never does.
+            anyhow::bail!(
+                "recipe-runner-rs was cancelled (pid {}, recipe {}, working dir {}); recipe run {} ended: {}",
+                pid,
+                recipe_path.display(),
+                correlation.cwd(),
+                run_id,
+                detail
+            )
         }
     };
 
     // Issue #964: the session leader has exited (and been reaped by
-    // `wait_for_recipe_runner`), but on any NON-timeout early-exit path
+    // `wait_for_recipe_runner`), but on any early-exit path other than a cancel
     // (success OR failure) it may leave orphaned descendants behind in its
     // process group. Deterministically reap that tree BEFORE draining pipes so
     // a failed/early-exiting runner cannot leak a recursive subprocess tree and
@@ -2382,54 +2365,29 @@ pub(super) fn meaningful_stderr_tail_with_prior_drops(
     tail
 }
 
-/// The whole-run wall-clock limit for the recipe runner (issue #2022).
-///
-/// There is no default limit. `AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS` set to a
-/// positive whole number of seconds sets one. Unset, empty or `0` means no
-/// limit: the run ends when the runner exits or on a stop signal. Any other
-/// value is an error and the run does not start: a caller who set the
-/// variable asked for a limit, and a typo such as `6h` must not quietly give
-/// them none.
-pub(crate) fn recipe_runner_timeout() -> Result<Option<Duration>> {
-    // `var_os`: a value that is not valid Unicode is malformed, not unset.
-    let raw = std::env::var_os(RECIPE_RUNNER_TIMEOUT_ENV);
-    let text = raw.as_deref().map(|value| value.to_str().ok_or(()));
-    text.transpose()
-        .and_then(parse_runner_timeout)
-        .map_err(|()| {
-            anyhow::anyhow!(
-                "{RECIPE_RUNNER_TIMEOUT_ENV}={:?} is not a whole number of seconds; \
-                 set a positive whole number for a limit, or unset it (or set 0) for no limit",
-                raw.as_deref()
-                    .map(|value| value.to_string_lossy())
-                    .unwrap_or_default()
-            )
-        })
-}
-
-/// Parses a raw `AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS` value. `Ok(None)` is no
-/// limit (unset, empty, whitespace or `0`); `Ok(Some(_))` is a positive limit;
-/// `Err(())` is a value that is not a whole number of seconds.
-pub(super) fn parse_runner_timeout(raw: Option<&str>) -> Result<Option<Duration>, ()> {
-    let Some(value) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
-        return Ok(None);
-    };
-    match value.parse::<u64>() {
-        Ok(0) => Ok(None),
-        Ok(seconds) => Ok(Some(Duration::from_secs(seconds))),
-        Err(_) => Err(()),
+/// Issue #3869: `AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS` has no effect. When
+/// it is present (any value, empty or not UTF-8 included), writes one line to
+/// `out` that names it and says so. The run goes on with no limit.
+pub(crate) fn warn_if_runner_limit_set(out: &mut dyn std::io::Write) {
+    if std::env::var_os(RECIPE_RUNNER_TIMEOUT_ENV).is_some() {
+        let _ = writeln!(
+            out,
+            "amplihack: warning: {RECIPE_RUNNER_TIMEOUT_ENV} has no effect and is ignored; \
+             recipe runs have no time limit (issue #3869)"
+        );
     }
 }
 
 /// How waiting for the runner ended.
 enum RunnerWait {
     Exited(ExitStatus),
-    TimedOut,
+    /// Only a test's cancel produces this (issue #3869): no clock ends a run.
+    Cancelled,
     /// Issue #1606: `recipe run` received this stop signal.
     Stopped(i32),
 }
 
-/// The clock a runner attempt's timeout and teardown grace are measured on,
+/// The clock a runner attempt's polling and teardown grace are measured on,
 /// and whether the attempt has been cancelled. Production reads the system
 /// clock and is never cancelled. A lib test that runs the executor under
 /// `test_runner::RunnerWorker` gets that worker's control instead: its
@@ -2468,21 +2426,17 @@ impl RunnerClock {
     }
 }
 
-/// Polls the runner until it exits, a stop signal arrives, or `timeout`
-/// passes on `runner`'s clock. With no `timeout` (the default, issue #2022)
-/// no clock ends the wait: only the runner's exit or a stop signal does.
+/// Polls the runner until it exits or a stop signal arrives. No clock ends
+/// the wait (issue #3869): `runner`'s clock only paces the polls.
 ///
 /// Each poll asks `try_wait` first, so a runner that has exited is reported
 /// as `Exited` even when the run was cancelled in the meantime. A cancelled
 /// run whose runner `try_wait` has just found still running has its process
-/// group killed and is reported as a timeout, so the usual teardown ends it.
-fn wait_for_recipe_runner(
-    child: &mut Child,
-    timeout: Option<Duration>,
-    runner: &RunnerClock,
-) -> std::io::Result<RunnerWait> {
+/// group killed and is reported as `Cancelled`, so the usual teardown ends it.
+fn wait_for_recipe_runner(child: &mut Child, runner: &RunnerClock) -> std::io::Result<RunnerWait> {
     let clock = runner.clock();
-    let started = clock.now();
+    // Read once so a test can tell the executor has reached its wait.
+    let _ = clock.now();
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(RunnerWait::Exited(status));
@@ -2496,23 +2450,12 @@ fn wait_for_recipe_runner(
             unsafe {
                 libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL)
             };
-            return Ok(RunnerWait::TimedOut);
+            return Ok(RunnerWait::Cancelled);
         }
         if let Some(signal) = super::stop_signal::pending() {
             return Ok(RunnerWait::Stopped(signal));
         }
-        // Single clock read per poll: derive the remaining budget once and reuse
-        // it for both the deadline check and the sleep cap. A zero (or elapsed)
-        // remaining is the timeout.
-        let Some(limit) = timeout else {
-            clock.sleep(RECIPE_RUNNER_POLL_INTERVAL);
-            continue;
-        };
-        let remaining = match limit.checked_sub(clock.now().saturating_duration_since(started)) {
-            Some(remaining) if !remaining.is_zero() => remaining,
-            _ => return Ok(RunnerWait::TimedOut),
-        };
-        clock.sleep(RECIPE_RUNNER_POLL_INTERVAL.min(remaining));
+        clock.sleep(RECIPE_RUNNER_POLL_INTERVAL);
     }
 }
 

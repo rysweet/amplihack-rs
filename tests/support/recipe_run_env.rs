@@ -9,7 +9,7 @@
 use std::ffi::OsStr;
 use std::process::Command;
 
-pub const RUN_ENV_VARS: [&str; 12] = [
+pub const RUN_ENV_VARS: [&str; 13] = [
     "AMPLIHACK_RECOVERY_ATTACHMENT",
     "AMPLIHACK_RECOVERY_DESCRIPTOR",
     "AMPLIHACK_GOVERNOR_PARENT",
@@ -22,6 +22,8 @@ pub const RUN_ENV_VARS: [&str; 12] = [
     "AMPLIHACK_BUNDLE_ROOT",
     "AMPLIHACK_RECIPE_RUN_ID",
     "AMPLIHACK_STEP_RECOVERY_ACTIVE",
+    // Issue #3869: no effect, and a set value prints a start warning.
+    "AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS",
 ];
 
 /// Start a child without the enclosing recipe run's selection or attachments.

@@ -376,7 +376,7 @@ fn session_exists(session: &str) -> bool {
 /// (issue #1976, D8): it must not watch the launching run as its parent, nor
 /// write into another drive's state directory. The governor markers are
 /// issue #1811's.
-pub(crate) const PANE_ENV_REMOVED: [&str; 9] = [
+pub(crate) const PANE_ENV_REMOVED: [&str; 10] = [
     "AMPLIHACK_RECOVERY_ATTACHMENT",
     "AMPLIHACK_RECOVERY_DESCRIPTOR",
     crate::commands::governor::GOVERNOR_PARENT_ENV,
@@ -389,6 +389,9 @@ pub(crate) const PANE_ENV_REMOVED: [&str; 9] = [
     // Issue #2886: a pane root is an outermost run, so it owns the build
     // output it makes and the launcher's claim still applies to it.
     "AMPLIHACK_RUN_ID",
+    // Issue #3869: the variable has no effect and the launcher has already
+    // warned about it once; the pane's run must not warn again.
+    super::run::execute::RECIPE_RUNNER_TIMEOUT_ENV,
 ];
 
 /// Where a detached run's steps append their usage-limit wait lines (issue

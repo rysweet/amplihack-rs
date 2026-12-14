@@ -1020,15 +1020,11 @@ Tests that also need the executor's clock use `test_runner::RunnerWorker`.
 It runs the work on a `FifoWorker`, so the FIFO release and the join are the
 same code, and installs a test-only control for the executor's wait: a
 cancel flag that drop sets before the FIFO is released, and, when asked for,
-virtual time. `time_out_after_ready(what, ready)` waits for the executor's
-first clock read and for `ready`, then moves virtual time on by the timeout
-the executor reads (`recipe_runner_timeout()`). The test sets
-`AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS` to a positive number of seconds once,
-and the advance follows it. There is no default limit (issue #2022), so a
-test that calls it without setting the variable fails with a message that
-says so. A test that shows a run is not stopped by a clock advances virtual
-time by hand and then calls `wait_for_polls_after(what, n)`, which waits
-until the executor has polled the runner `n` more times.
+virtual time. No clock ends a run (issue #3869), so the only way a test
+ends a runner that does not exit is the cancel. A test that shows a run is
+not stopped by a clock advances virtual time by hand and then calls
+`wait_for_polls_after(what, n)`, which waits until the executor has polled
+the runner `n` more times.
 
 The executor reads that control through one value, `RunnerClock` in
 `run/execute.rs`, taken once per attempt. The runner is spawned as a plain

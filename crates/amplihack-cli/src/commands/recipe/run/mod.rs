@@ -39,7 +39,7 @@ pub(crate) mod stop_signal;
 mod termination;
 
 pub use context_sources::resolve_context_args;
-pub(crate) use execute::recipe_runner_timeout;
+pub(crate) use execute::warn_if_runner_limit_set;
 /// Issue #1569: the auto-switch rerun supervisor uses the same classifier, so
 /// it and the runner never disagree about what a usage limit is.
 pub(crate) use failure_class::{FailureClass, classify_failure_text};
@@ -251,9 +251,6 @@ fn run_recipe_with_options(
     // Issue #1976: also checked in the CLI before --detach; this copy covers
     // the detached pane's child and every caller inside the crate.
     reject_removed_context_keys(context_args, &mut io::stderr())?;
-    // Issue #2022: a malformed runner limit stops the run here, before the
-    // governor is asked and before the run folder or recovery record exists.
-    let runner_timeout = execute::recipe_runner_timeout()?;
     let format = OutputFormat::parse(format)?;
     let (context, errors) = parse_context_args(context_args);
     if !errors.is_empty() {
@@ -375,7 +372,6 @@ fn run_recipe_with_options(
         agent_binary,
         fresh,
         bundle_root.as_deref(),
-        runner_timeout,
     ) {
         Ok(result) => result,
         Err(error) => {
