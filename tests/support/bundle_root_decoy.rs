@@ -1,5 +1,7 @@
 //! Re-run named tests of the running test binary with `AMPLIHACK_BUNDLE_ROOT`
-//! set to a decoy bundle, and require each one to pass.
+//! set to a decoy bundle or a missing bundle, and require each one to pass.
+//! The missing selection also carries an exited parent and unusable recovery
+//! attachment, reproducing the environment of an earlier recipe run (#3826).
 //!
 //! A recipe run exports `AMPLIHACK_BUNDLE_ROOT`, and that selection outranks
 //! every root a resolution test builds. A test that asserts bundle, recipe or
@@ -79,7 +81,8 @@ pub fn write_decoy_bundle(root: &Path) {
 
 /// Re-run each test in `tests` (full paths, as `--exact` takes them) alone
 /// in a fresh process of this binary, with `AMPLIHACK_BUNDLE_ROOT` naming a
-/// canonical decoy bundle, and require exactly one pass from each.
+/// canonical decoy bundle, then a missing bundle with an exited parent and
+/// unusable recovery attachment. Require exactly one pass from each run.
 ///
 /// A child copies the parent's environment and working directory when it is
 /// spawned and keeps them for its whole life. In a lib test binary, sibling
@@ -101,33 +104,58 @@ pub fn assert_tests_pass_with_decoy_bundle(env_lock: Option<&Mutex<()>>, tests: 
         .expect("canonicalize decoy bundle root");
     write_decoy_bundle(&root);
     let exe = std::env::current_exe().expect("resolve the running test binary");
-    for test in tests {
-        let child = {
-            let _settled = env_lock.map(|lock| lock.lock().unwrap_or_else(|p| p.into_inner()));
-            Command::new(&exe)
-                .args(["--exact", test, "--test-threads=1", "--nocapture"])
-                .env(BUNDLE_ROOT_ENV, &root)
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap_or_else(|e| panic!("cannot re-run {test} in {}: {e}", exe.display()))
-        };
-        let output = child
-            .wait_with_output()
-            .unwrap_or_else(|e| panic!("cannot collect the re-run of {test}: {e}"));
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            output.status.success(),
-            "{test} failed with {BUNDLE_ROOT_ENV} set to a decoy bundle ({}):\n\
+    let mut parent = Command::new("/bin/sh")
+        .args(["-c", "exit 0"])
+        .env_clear()
+        .spawn()
+        .expect("start the parent fixture");
+    let exited_pid = parent.id().to_string();
+    assert!(parent.wait().expect("reap the parent fixture").success());
+    let missing_root = root.join("removed-bundle");
+    for selection in [&root, &missing_root] {
+        for test in tests {
+            let child = {
+                let _settled = env_lock.map(|lock| lock.lock().unwrap_or_else(|p| p.into_inner()));
+                let mut command = Command::new(&exe);
+                if selection == &missing_root {
+                    command
+                        .env("AMPLIHACK_PARENT_RECIPE_PID", &exited_pid)
+                        .env("AMPLIHACK_PARENT_RECIPE_STARTTIME", "1")
+                        .env(
+                            "AMPLIHACK_RECOVERY_ATTACHMENT",
+                            root.join("missing-attachment"),
+                        )
+                        .env(
+                            "AMPLIHACK_RECOVERY_DESCRIPTOR",
+                            root.join("missing-descriptor"),
+                        );
+                }
+                command
+                    .args(["--exact", test, "--test-threads=1", "--nocapture"])
+                    .env(BUNDLE_ROOT_ENV, selection)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .unwrap_or_else(|e| panic!("cannot re-run {test} in {}: {e}", exe.display()))
+            };
+            let output = child
+                .wait_with_output()
+                .unwrap_or_else(|e| panic!("cannot collect the re-run of {test}: {e}"));
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                output.status.success(),
+                "{test} failed with inherited run environment and bundle {} ({}):\n\
              --- stdout\n{stdout}\n--- stderr\n{stderr}",
-            output.status
-        );
-        // `--exact` with a wrong name exits 0 having run nothing.
-        assert!(
-            stdout.contains("test result: ok. 1 passed"),
-            "re-running {test} ran no test; is the name right?\n{stdout}"
-        );
+                selection.display(),
+                output.status
+            );
+            // `--exact` with a wrong name exits 0 having run nothing.
+            assert!(
+                stdout.contains("test result: ok. 1 passed"),
+                "re-running {test} ran no test; is the name right?\n{stdout}"
+            );
+        }
     }
 }

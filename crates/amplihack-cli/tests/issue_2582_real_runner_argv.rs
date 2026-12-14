@@ -205,7 +205,7 @@ fn repo_root() -> PathBuf {
 /// `--set` path and this test would assert nothing.
 fn pinned_runner_with_the_capability() -> PathBuf {
     let runner = crate::pinned_runner::pinned_runner(&repo_root());
-    let report = Command::new(&runner)
+    let report = crate::isolated_amplihack::recipe_run_env::command(&runner)
         .arg("--capabilities")
         .stdin(Stdio::null())
         .output()

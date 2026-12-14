@@ -16,6 +16,8 @@ fn resolution_tests_pass_with_a_decoy_bundle_selected() {
             "issue_817_runtime_artifact_resolution::checkpoint_resolves_runtime_helper_from_amplihack_home_when_repo_has_no_bundle",
             "issue_817_runtime_artifact_resolution::checkpoint_prefers_amplihack_home_over_installed_fallback",
             "issue_817_runtime_artifact_resolution::checkpoint_prefers_copilot_bundle_over_amplihack_bundle",
+            "issue_1552_investigation_report_written::recipe_runner_exports_context_and_executes_shipped_report_step",
+            "issue_1570_recipe_context_file::recipe_runner_delivers_200k_value_to_bash_step",
         ],
     );
 }

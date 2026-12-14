@@ -27,7 +27,7 @@ use recipe_runner_rs::models::StepType;
 use recipe_runner_rs::parser::RecipeParser;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -70,7 +70,7 @@ fn pinned_runner_validates_every_bundle_recipe() {
     let home = tempfile::tempdir().expect("a scratch HOME is created");
     let mut failed = Vec::new();
     for path in &recipes {
-        let output = Command::new(&runner)
+        let output = crate::isolated_amplihack::recipe_run_env::command(&runner)
             .arg(path)
             .arg("--validate-only")
             .arg("--no-update-check")

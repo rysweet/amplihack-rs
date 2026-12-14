@@ -64,6 +64,9 @@
 
 #![allow(dead_code)]
 
+#[path = "recipe_run_env.rs"]
+pub mod recipe_run_env;
+
 use std::ffi::OsStr;
 use std::fs::DirBuilder;
 use std::os::unix::fs::DirBuilderExt;
