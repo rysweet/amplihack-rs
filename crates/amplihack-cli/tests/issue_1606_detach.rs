@@ -721,6 +721,44 @@ fn a_stop_also_ends_a_descendant_that_left_the_group() {
     result.unwrap();
 }
 
+/// Traps TERM: the trap records that it ran, then the runner exits.
+const TERM_TRAP_RUNNER: &str = r#"#!/bin/sh
+case "$*" in --capabilities) printf '%b\n' '\173"schema_version":1,"version":"fixture","capabilities":["codex_exec","durable_recovery_v1"]\175'; exit 0 ;; esac
+trap 'echo graceful > "$RECORD_DIR/graceful.tmp" && mv "$RECORD_DIR/graceful.tmp" "$RECORD_DIR/graceful.txt"; exit 0' TERM
+echo $$ > "$RECORD_DIR/runner.tmp" && mv "$RECORD_DIR/runner.tmp" "$RECORD_DIR/runner.pid"
+sleep 300 &
+echo $! > "$RECORD_DIR/child.tmp" && mv "$RECORD_DIR/child.tmp" "$RECORD_DIR/child.pid"
+wait
+"#;
+
+/// Issue #3869 moved this check off the removed time limit: a stopped run
+/// sends the runner TERM before KILL, so the runner's own TERM handler runs.
+/// A teardown that sent KILL first would leave no marker.
+#[test]
+fn a_stop_sends_the_runner_term_before_kill() {
+    let fx = Fx::with_runner(TERM_TRAP_RUNNER);
+    let args = fx.recipe_run_args();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut amp = fx
+        .cmd(&args, &[])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let runner = fx.pid("runner.pid");
+    let child = fx.pid("child.pid");
+    // SAFETY: signalling a child this test started.
+    unsafe { libc::kill(amp.id() as i32, libc::SIGHUP) };
+    let status = wait_bounded(&mut amp);
+    assert_eq!(status.code(), Some(129), "{status:?}");
+    assert_gone(&[runner, child]);
+    assert_eq!(
+        fs::read_to_string(fx.records.join("graceful.txt")).ok().as_deref(),
+        Some("graceful\n"),
+        "the runner's TERM handler did not run before teardown ended it"
+    );
+}
+
 /// Reports success, then signals its parent (`recipe run`) and exits at once:
 /// the signal and the exit race.
 const SIGNAL_AT_EXIT_RUNNER: &str = r#"#!/bin/sh
