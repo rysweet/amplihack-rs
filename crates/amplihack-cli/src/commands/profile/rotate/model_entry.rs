@@ -18,7 +18,8 @@
 //! readings ([`refuse`]). The #3768
 //! model check (`model_check`) does not call for these ordinary records,
 //! including on credit logins. Their end is bounded to seven days, with
-//! unusable resets treated as missing here (issue #3824). A failed exit,
+//! unusable resets treated as missing by `step_model::entry_record`
+//! (issue #3824). A failed exit,
 //! an empty answer or no answer writes nothing and the move goes ahead as it would
 //! have, with one line naming the cause: a fault on this side must not stop
 //! a move ([`unchecked`]). A move onto a credit login still waits on its own
@@ -237,13 +238,7 @@ pub(in crate::commands::profile::rotate) fn record(
     reset: Option<i64>,
     t: i64,
 ) -> Result<i64, &'static str> {
-    // Normalize only entry-created records. Step producers keep their own
-    // reset validation and credit-record lifetime. An unusable reset must
-    // still leave model evidence here, with the ordinary seven-day fallback.
-    let reset = reset.filter(|&reset| {
-        reset > t && super::valid_span(&super::OverflowBlock::spend_limit_until(t, reset))
-    });
-    entry_record(&ctx.rs, to, t, reset, model, false)
+    entry_record(&ctx.rs, to, t, reset, model)
 }
 
 /// A limit answer to an entry call naming `model` on `to`: the record, one

@@ -154,8 +154,11 @@ pub(super) fn end(at: i64, until: Option<i64>, credit: bool) -> Result<ModelLimi
 
 /// Issue #3818: the record for a limit answer to the rotator's own entry
 /// call naming `model` on `login`, at `at`, with the reset the answer
-/// stated. Written as a step's is ([`end`], [`store`]: the span, the lock,
-/// the prune, the record already held and the cap), and handed on
+/// stated. It is never a credit record (issue #3824). A stated reset that
+/// has already passed or is out of range is treated as unstated, so the
+/// record ends seven days after `at` (issue #3828). Written as a step's is
+/// ([`end`], [`store`]: the span, the lock, the prune, the record already
+/// held and the cap), and handed on
 /// (`handoff::hand_on_model`) when the lock is busy or before the first
 /// ledger exists, so the next cycle writes it under its lock. No line is
 /// written here: the cycle gives its own. `Ok` holds the end of the record
@@ -167,9 +170,11 @@ pub(in super::super) fn entry_record(
     at: i64,
     reset: Option<i64>,
     model: LimitModel,
-    credit: bool,
 ) -> Result<i64, &'static str> {
-    let rec = end(at, reset, credit)?;
+    let rec = match end(at, reset, false) {
+        Err(ALREADY_PASSED | OUT_OF_RANGE) => end(at, None, false),
+        r => r,
+    }?;
     let hand_on = || {
         if handoff::hand_on_model(rs, login, model, rec) {
             Ok(rec.until)

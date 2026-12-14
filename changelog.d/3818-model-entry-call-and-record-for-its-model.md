@@ -33,8 +33,7 @@
   such call in a cycle, and none is made by a dry run or after a stop
   request.
 - Credit records and spend blocks written by the #3820 entry path are left
-  to end; a block can be cleared with `profile overflow clear`. No host has
-  set `--models` yet, so none are expected.
+  to end; a block can be cleared with `profile overflow clear`.
 - On a host whose setting names models, a record of a limit on one model
   counts only when the setting names that model. A login with a Fable record
   is a target on a host whose sessions use Opus, and not on one whose
