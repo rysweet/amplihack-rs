@@ -330,6 +330,15 @@ branch_checked_out_anywhere() {
     grep -qxF "branch refs/heads/$2" <<<"${wl}"
 }
 
+# no_worktree_owns <repo> <branch> -> 0 only when branch_checked_out_anywhere
+# returns 1. Status 2 means git could not list the worktrees, which is not
+# proof that the branch is free. B8 and B8b both use this decision.
+no_worktree_owns() {
+    local rc=0
+    branch_checked_out_anywhere "$1" "$2" || rc=$?
+    [ "${rc}" -eq 1 ]
+}
+
 if [[ ! -f "${HELPER}" ]]; then
     echo ""
     echo "--- Scenario checks SKIPPED: helper not yet implemented (TDD red) ---"
@@ -425,10 +434,7 @@ else
         free=yes
         git -C "${REPO}" show-ref --verify --quiet "refs/heads/${NEW_BRANCH}" && free=no
         git -C "${REPO}" show-ref --verify --quiet "refs/remotes/origin/${NEW_BRANCH}" && free=no
-        # Only status 1 (no worktree owns it) counts as free; status 2 means
-        # git could not list the worktrees, which is not proof of freedom.
-        rc=0; branch_checked_out_anywhere "${REPO}" "${NEW_BRANCH}" || rc=$?
-        [ "${rc}" -eq 1 ] || free=no
+        no_worktree_owns "${REPO}" "${NEW_BRANCH}" || free=no
         if [[ "${free}" == "yes" ]]; then
             pass "B8-provably-free" "deconflicted name has no local ref, no remote ref, no worktree"
         else
@@ -454,12 +460,15 @@ else
     else
         fail "B8b-present-absent" "worktree check returned ${rc_present} (present) and ${rc_absent} (absent), expected 0 and 1"
     fi
-    free=yes
-    [ "${rc}" -eq 1 ] || free=no
-    if [ "${free}" == "no" ]; then
-        pass "B8b-not-free-on-failure" "the B8 decision treats status 2 as not free"
+    if GIT_CEILING_DIRECTORIES="${TEST_TMP}" no_worktree_owns "${NOT_A_REPO}" "feat/anything" 2>/dev/null; then
+        fail "B8b-not-free-on-failure" "the B8 decision treated a git failure as free"
     else
-        fail "B8b-not-free-on-failure" "the B8 decision treated status ${rc} as free"
+        pass "B8b-not-free-on-failure" "the B8 decision treats a git failure as not free"
+    fi
+    if no_worktree_owns "${REPO}" "feat/never-created-3806"; then
+        pass "B8b-free-when-absent" "the B8 decision treats an absent branch as free"
+    else
+        fail "B8b-free-when-absent" "the B8 decision treated an absent branch as not free"
     fi
 
     # --- B9: CONVERGENCE — the recipe's normal create path works on the new
