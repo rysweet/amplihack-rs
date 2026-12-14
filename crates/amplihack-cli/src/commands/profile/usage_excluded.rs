@@ -1,7 +1,8 @@
 //! Issue #3813: `profile usage` reads an excluded login's usage with the
 //! access token stored for it and nothing else. It makes no token refresh,
 //! no identity request and no spend probe, and starts no `claude`. The row
-//! stays `excluded`.
+//! is `excluded`, unless (issue #3849) its stored sign-in is expired or
+//! absent.
 //!
 //! Only `usage_cmd::run` calls [`RowReader::stored_only`], and only when the
 //! exclude list could be read. The rotator, the capacity writers and
@@ -12,7 +13,8 @@
 //! |---|---|---|
 //! | usable | one `GET /api/oauth/usage` | the figures, source `direct` (`excluded`) |
 //! | expired | nothing | `sign-in expired (not refreshed)` (`sign-in expired`) |
-//! | absent | nothing | `not signed in (<cause>)` (`not_logged_in`) |
+//! | no OAuth token | nothing | `not signed in (no oauth token)` (`sign-in ended`) |
+//! | no credentials file | nothing | `not signed in (no credentials file)` (`not_logged_in`) |
 //! | refused or unreadable file | nothing | `excluded (direct read: <reason>)` (`excluded`) |
 //! | request failed | the one `GET` | `excluded (direct read: <reason>)` (`excluded`) |
 //!
@@ -22,7 +24,9 @@
 //! `profile verify` uses the same. The row is still never recorded, counted
 //! or floored, and still sorts last ([`Row::is_excluded`]). A login that is
 //! not excluded, whose direct read stopped on an expired token it could not
-//! refresh and that no fallback then read, gets the same `STATE` and cell.
+//! refresh and that no fallback then read, gets the same `STATE` and cell,
+//! unless its sign-in has ended: `sign-in ended` takes precedence, since an
+//! ended sign-in cannot be refreshed.
 
 use super::name::ProfileName;
 use super::usage_cmd::{EXCLUDED_CELL, ErrorReason, Probe, Row, RowReader};
@@ -32,6 +36,9 @@ use super::usage_source::Spend;
 /// Issue #3849: the `STATE` of a login whose stored access token has expired
 /// and was not refreshed, whether or not the login is on the exclude list.
 pub(super) const SIGN_IN_EXPIRED: &str = "sign-in expired";
+
+/// The `STATE` of a login whose sign-in has ended (issue #3808).
+pub(super) const SIGN_IN_ENDED: &str = "sign-in ended";
 
 /// Whether `cause` is the direct read's expired-token cause. Off Unix no
 /// stored token is read, so there is no such cause.
@@ -45,13 +52,27 @@ fn expired(cause: &str) -> bool {
     }
 }
 
+/// Whether `cause` shows a login that has ended, as an unlisted login's
+/// direct read decides it (`no oauth token`).
+fn ended(cause: &str) -> bool {
+    #[cfg(unix)]
+    return super::usage_direct::reason::ended_login(cause);
+    #[cfg(not(unix))]
+    {
+        let _ = cause;
+        false
+    }
+}
+
 /// Issue #3849: the `STATE` for a stored sign-in that cannot be used as it
-/// is, by its `cause`: [`SIGN_IN_EXPIRED`] for an expired token, else (no
-/// credentials file, no token) `not_logged_in`, the state of any login with
-/// no sign-in.
+/// is, by its `cause`, the state an unlisted login with the same file gets:
+/// [`SIGN_IN_EXPIRED`] for an expired token, `sign-in ended` for no OAuth
+/// token, else (no credentials file) `not_logged_in`.
 pub(super) fn sign_in_state(cause: &str) -> &'static str {
     if expired(cause) {
         SIGN_IN_EXPIRED
+    } else if ended(cause) {
+        SIGN_IN_ENDED
     } else {
         UsageState::NotLoggedIn.as_str()
     }
@@ -70,9 +91,13 @@ pub(super) fn sign_in_cell(cause: &'static str) -> String {
 /// Issue #3849: why a row's stored sign-in could not be used, when that is
 /// what the row shows: an excluded login whose stored token was expired or
 /// absent, or a login that is not excluded whose direct read stopped on an
-/// expired token that it could not refresh and that no fallback then read.
-/// `None` on every other row.
+/// expired token that it could not refresh and that no fallback then read,
+/// and whose sign-in has not ended. `None` on every other row: on a row
+/// that is not excluded, an ended sign-in takes precedence.
 fn unusable_sign_in(r: &Row) -> Option<&'static str> {
+    if r.sign_in_ended && !r.is_excluded() {
+        return None;
+    }
     match r.error? {
         ErrorReason::NotRefreshed(cause) => Some(cause),
         ErrorReason::Direct(why) if expired(why) => Some(why),

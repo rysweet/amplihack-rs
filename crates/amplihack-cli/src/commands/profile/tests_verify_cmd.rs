@@ -737,8 +737,8 @@ mod issue_3849 {
     use super::*;
     use crate::commands::profile::auto_switch::config::{self, ReadMode};
     use crate::commands::profile::usage_cmd::EXCLUDED_CELL;
-    use crate::commands::profile::usage_direct::reason::{EXPIRED, NO_FILE};
-    use crate::commands::profile::usage_excluded::sign_in_cell;
+    use crate::commands::profile::usage_direct::reason::EXPIRED;
+    use crate::commands::profile::usage_excluded::{SIGN_IN_EXPIRED, sign_in_cell};
 
     fn exclude(f: &Fx, names: &[&str]) {
         config::update(&f.root, ReadMode::Editable, |c| {
@@ -750,15 +750,20 @@ mod issue_3849 {
         .unwrap();
     }
 
-    /// Gives `p` a login file whose access token expired an hour ago.
-    fn holds_expired(f: &Fx, p: &str) {
-        let at = chrono::Utc::now().timestamp_millis() - 3_600_000;
+    /// Gives `p` a login file whose access token expires at `at_ms`.
+    fn holds_until(f: &Fx, p: &str, at_ms: i64) {
         private(
             &f.place(p).join(CREDS),
             &serde_json::json!({"claudeAiOauth": {"accessToken": format!("fake-at-{p}"),
-                "refreshToken": format!("fake-rt-{p}"), "expiresAt": at}})
+                "refreshToken": format!("fake-rt-{p}"), "expiresAt": at_ms}})
             .to_string(),
         );
+    }
+
+    /// Gives `p` a login file whose access token expired at `T`, the time
+    /// `run_with` is given.
+    fn holds_expired(f: &Fx, p: &str) {
+        holds_until(f, p, T * 1000);
     }
 
     /// The text after the profile's name on its line.
@@ -772,8 +777,18 @@ mod issue_3849 {
             .unwrap_or_else(|| panic!("no line for {p}: {lines:?}"))
     }
 
+    /// The `STATE` word of an expired sign-in is in the line, and the
+    /// list is not.
+    fn names_expired(line: &str) {
+        assert!(line.contains(SIGN_IN_EXPIRED), "{line}");
+        assert!(!line.contains("excluded"), "{line}");
+    }
+
     fn fixture() -> Fx {
-        let f = fx(&["alpha", "bravo", "charlie", "delta"], Some("bravo"));
+        let f = fx(
+            &["alpha", "bravo", "charlie", "delta", "echo"],
+            Some("bravo"),
+        );
         f.holds("~/.claude", "u-bravo");
         // alpha: listed, usable token.
         f.holds("alpha", "u-alpha");
@@ -785,6 +800,7 @@ mod issue_3849 {
         f.answers
             .borrow_mut()
             .insert(f.place("delta"), Err(EXPIRED));
+        // echo: no login file.
         exclude(&f, &["alpha", "charlie"]);
         f
     }
@@ -794,20 +810,62 @@ mod issue_3849 {
         let f = fixture();
         let (r, lines) = f.run(false);
         assert!(r.is_ok(), "{r:?}");
-        let expired = sign_in_cell(EXPIRED);
         assert_eq!(status(&lines, "alpha"), EXCLUDED_CELL);
-        assert_eq!(status(&lines, "charlie"), expired);
-        assert_eq!(status(&lines, "delta"), expired);
-        assert_ne!(status(&lines, "alpha"), status(&lines, "charlie"));
+        names_expired(status(&lines, "charlie"));
+        names_expired(status(&lines, "delta"));
+        assert_eq!(status(&lines, "charlie"), sign_in_cell(EXPIRED));
+        assert_eq!(status(&lines, "delta"), sign_in_cell(EXPIRED));
     }
 
+    /// A token that expires one millisecond after `T` is still usable at
+    /// `T`; one that expires at `T` is not.
+    #[test]
+    fn the_expiry_is_judged_at_the_time_run_with_is_given() {
+        let f = fixture();
+        holds_until(&f, "alpha", T * 1000 + 1);
+        let (_, lines) = f.run(false);
+        assert_eq!(status(&lines, "alpha"), EXCLUDED_CELL);
+        names_expired(status(&lines, "charlie"));
+    }
+
+    /// On Linux the file is the login, so a listed folder with no login
+    /// file has no sign-in.
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_listed_folder_with_no_login_file_names_the_absent_sign_in() {
+        use crate::commands::profile::usage_direct::reason::NO_FILE;
         let f = fixture();
+        exclude(&f, &["echo"]);
+        let (_, lines) = f.run(false);
+        assert_eq!(status(&lines, "echo"), sign_in_cell(NO_FILE));
+        assert!(!status(&lines, "echo").contains("excluded"), "{lines:?}");
+    }
+
+    /// Off Linux a Keychain may hold the login, so a listed folder with no
+    /// login file stays a hand exclusion.
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn off_linux_a_listed_folder_with_no_login_file_stays_excluded() {
+        let f = fixture();
+        exclude(&f, &["echo"]);
+        let (_, lines) = f.run(false);
+        assert_eq!(status(&lines, "echo"), EXCLUDED_CELL);
+    }
+
+    /// The live profile's login is in `~/.claude`, and its own folder is
+    /// empty, as it normally is after a swap. That is no sign-in fault.
+    #[test]
+    fn a_listed_live_profile_with_an_empty_folder_shows_no_sign_in_fault() {
+        let f = fixture();
+        assert!(!f.place("bravo").join(CREDS).exists());
         exclude(&f, &["bravo"]);
         let (_, lines) = f.run(false);
-        assert_eq!(status(&lines, "bravo"), sign_in_cell(NO_FILE));
-        assert_ne!(status(&lines, "bravo"), EXCLUDED_CELL);
+        assert_eq!(status(&lines, "bravo"), EXCLUDED_CELL);
+        let home = lines
+            .iter()
+            .find(|l| l.starts_with("~/.claude"))
+            .unwrap_or_else(|| panic!("no ~/.claude line: {lines:?}"));
+        assert!(!home.contains(SIGN_IN_EXPIRED), "{home}");
     }
 
     #[test]

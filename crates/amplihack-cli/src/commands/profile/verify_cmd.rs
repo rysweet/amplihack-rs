@@ -16,15 +16,17 @@
 //! `profile switch` changes it. See "profile verify" in
 //! docs/reference/profile-command.md.
 //!
-//! Issue #2218: a profile in the auto-switch `exclude` list is not read at
-//! all, so no identity request is made with its token; nor is `~/.claude`
+//! Issue #2218: a profile in the auto-switch `exclude` list gets no identity
+//! read, so no request is made with its token; nor is `~/.claude`
 //! when the rotator's local proof names an excluded profile's login there. `--fix` never
 //! moves a login out of or into an excluded profile's folder.
 //!
 //! Issue #3849: an excluded folder's stored login file is looked at, with no
 //! request, so that an expired or absent sign-in is named as the sign-in, in
-//! the words `profile usage` gives it, and not as the list. A login that is
-//! not excluded and whose stored token has expired gets the same words.
+//! the words `profile usage` gives it, and not as the list. The live
+//! profile's own folder is not looked at: its login is in `~/.claude`, and
+//! that line names it. A login that is not excluded and whose stored token
+//! has expired gets the same words.
 
 use super::ProfileError;
 use super::auto_switch::kit::{CREDS, MoveError, State, exists, move_login};
@@ -124,9 +126,17 @@ fn held_in(dir: &Path, read: Read<'_>) -> Held {
 
 /// Reads `~/.claude` and then every profile folder in name order. A folder
 /// that fails the spawn-time directory check is reported as unread. An
-/// excluded profile (issue #2218) is decided before its folder is checked
-/// or read, and so is `~/.claude` when the local proof names one there.
-pub fn survey(store: &ProfileStore, home: &Path, read: Read<'_>) -> Result<Vec<Row>, ProfileError> {
+/// excluded profile (issue #2218) gets no identity read, and neither does
+/// `~/.claude` when the local proof names one there. Issue #3849: for those,
+/// only the login file is looked at, at time `t` (seconds), to name an
+/// expired or absent sign-in. The live profile's own folder is not looked
+/// at, since its login is in `~/.claude` and that line reports it.
+pub fn survey(
+    store: &ProfileStore,
+    home: &Path,
+    read: Read<'_>,
+    t: i64,
+) -> Result<Vec<Row>, ProfileError> {
     let excluded = exclude_list(store.root(), |w| eprintln!("{w}"))?;
     let rs = RotateState::new(store.root());
     let ledger_live = rs
@@ -137,7 +147,7 @@ pub fn survey(store: &ProfileStore, home: &Path, read: Read<'_>) -> Result<Vec<R
         .and_then(|s| ProfileName::parse(&s).ok());
     // Issue #2218: the rotator's local proof decides whether `~/.claude`
     // holds an excluded login, so it is never read when it does.
-    let now_ms = chrono::Utc::now().timestamp_millis();
+    let now_ms = t.saturating_mul(1000);
     let (live, home_held) = match live_excluded_offline(store, &rs, home)? {
         Some((name, _)) => (
             Some(name),
@@ -148,12 +158,18 @@ pub fn survey(store: &ProfileStore, home: &Path, read: Read<'_>) -> Result<Vec<R
     let mut rows = vec![Row {
         record: live.as_ref().and_then(|l| record_of(store, l)),
         held: home_held,
-        place: Place::Home { live },
+        place: Place::Home { live: live.clone() },
     }];
     for name in sorted_names(store)? {
         let held = if excluded.contains(&name) {
-            let dir = store.verify_profile_dir(&name).ok();
-            Held::Excluded(dir.and_then(|d| stored_cause(&d, now_ms)))
+            if live.as_ref() == Some(&name) {
+                // Its login is in `~/.claude`; its own folder is normally
+                // empty, which is no sign-in fault.
+                Held::Excluded(None)
+            } else {
+                let dir = store.verify_profile_dir(&name).ok();
+                Held::Excluded(dir.and_then(|d| stored_cause(&d, now_ms)))
+            }
         } else {
             match store.verify_profile_dir(&name) {
                 Ok(dir) => held_in(&dir, read),
@@ -448,7 +464,7 @@ pub fn run_with(
     } else {
         None
     };
-    let rows = survey(store, home, read)?;
+    let rows = survey(store, home, read, t)?;
     for l in render(&rows) {
         out(&l);
     }

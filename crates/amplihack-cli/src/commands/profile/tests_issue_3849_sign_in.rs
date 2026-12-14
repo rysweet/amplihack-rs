@@ -10,13 +10,14 @@
 //! - an unlisted login whose direct read stopped on an expired token it may
 //!   not refresh, with no fallback (`Probe::direct_error`).
 //!
-//! The tests check state values and compare cells with the text the code
-//! gives each condition; they pin no wording.
+//! The tests check state values, that a cell holds its row's `STATE` word
+//! and not the list's, and compare cells with the text the code gives each
+//! condition; they pin no wording.
 
 use super::tests_usage_cmd::row;
 use super::usage_cmd::{EXCLUDED_CELL, Probe, Row, render_json, render_table, state_label};
 use super::usage_direct::reason::{EXPIRED, NO_FILE, NO_TOKEN};
-use super::usage_excluded::{SIGN_IN_EXPIRED, sign_in_cell};
+use super::usage_excluded::{SIGN_IN_ENDED, SIGN_IN_EXPIRED, cell, sign_in_cell};
 use super::usage_parse::{UsageReport, UsageState, UsageWindow};
 use super::usage_view::{TimeView, render_bars};
 
@@ -105,12 +106,32 @@ fn listed_usable_listed_expired_and_unlisted_expired_each_give_their_own_state()
     assert_ne!(SIGN_IN_EXPIRED, UsageState::Error.as_str());
 }
 
+/// The same state an unlisted login with the same file gets: no OAuth
+/// token ends the login, no credentials file is not signed in.
 #[test]
-fn a_listed_login_with_no_stored_sign_in_is_not_logged_in_not_excluded() {
-    for cause in [NO_TOKEN, NO_FILE] {
-        let r = listed_unusable("bravo", cause);
-        assert_eq!(state_label(&r), UsageState::NotLoggedIn.as_str(), "{cause}");
-    }
+fn a_listed_login_with_no_stored_sign_in_gets_the_unlisted_state() {
+    assert_eq!(
+        state_label(&listed_unusable("bravo", NO_TOKEN)),
+        SIGN_IN_ENDED
+    );
+    assert_eq!(
+        state_label(&listed_unusable("bravo", NO_FILE)),
+        UsageState::NotLoggedIn.as_str()
+    );
+}
+
+/// An ended sign-in cannot be refreshed, so it takes precedence over an
+/// expired token, in `STATE` and in the cell.
+#[test]
+fn an_ended_sign_in_takes_precedence_over_an_expired_token() {
+    let mut r = unlisted_expired("charlie");
+    r.sign_in_ended = true;
+    assert_eq!(state_label(&r), SIGN_IN_ENDED);
+    assert!(
+        cell(&r).is_none_or(|c| !c.contains(SIGN_IN_EXPIRED)),
+        "{:?}",
+        cell(&r)
+    );
 }
 
 #[test]
@@ -138,7 +159,7 @@ fn the_json_state_values_follow_the_same_rule() {
     assert_eq!(state("alpha"), "excluded");
     assert_eq!(state("bravo"), SIGN_IN_EXPIRED);
     assert_eq!(state("charlie"), SIGN_IN_EXPIRED);
-    assert_eq!(state("echo"), UsageState::NotLoggedIn.as_str());
+    assert_eq!(state("echo"), SIGN_IN_ENDED);
     assert_eq!(state("delta"), "excluded");
 }
 
@@ -154,10 +175,10 @@ fn the_session_cell_and_the_bar_span_name_the_sign_in_listed_or_not() {
         render_table(&rows),
         render_bars(&rows, &TimeView::Utc, false),
     ] {
-        for name in ["bravo", "charlie"] {
+        for (name, r) in [("bravo", &rows[0]), ("charlie", &rows[1])] {
             let l = line_of(&out, name);
-            assert!(l.contains(&expired), "{name}: {l}");
-            assert!(!l.contains(EXCLUDED_CELL), "{name}: {l}");
+            assert!(l.contains(state_label(r)), "{name}: {l}");
+            assert!(!l.contains("excluded"), "{name}: {l}");
             assert_eq!(l.matches(&expired).count(), 1, "once: {l}");
         }
         assert!(line_of(&out, "delta").contains(EXCLUDED_CELL), "{out}");
