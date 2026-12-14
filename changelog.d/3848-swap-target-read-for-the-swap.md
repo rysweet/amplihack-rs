@@ -21,6 +21,13 @@
 - The swap line no longer carries the ` unconfirmed (...)` suffix. A last
   good reading still ranks candidates whose probe failed (#2910, #3734), and
   a credit login's entry call still decides a move onto it (#3627, #3778).
+- The watch cycle no longer confirms a plan login whose read in the cycle
+  failed on the reading it kept after the login's windows' resets, and no
+  longer makes a test call on such a login when it is the move target
+  (#3728, points 5 and 6). The confirmation rejects that target without a
+  read, so the call's answer could not change the swap, and an accepted
+  call used to end the cycle's reads early. The `overflow:` and `per-token`
+  lines no longer append `test call accepted` or `test call not accepted`.
 - Reversed behaviour: after a 429, an accepted test call (#3728) no longer
   lets the rotator leave an overflow login on a last good reading, and after
   the confirming read rejects the preferred target the rotator stays rather

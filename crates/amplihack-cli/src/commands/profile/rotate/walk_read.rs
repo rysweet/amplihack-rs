@@ -16,10 +16,6 @@
 //! - its read in the cycle shows a plan login eligible as a target (within
 //!   `--target-week-max`) and below `--session-at`, with no per-model week
 //!   at or above `--week-at` (`fresh::post::below`); or
-//! - its read in the cycle said nothing (an unknown read, such as HTTP 429),
-//!   and the reading the watch kept of it shows that room and was taken after
-//!   its windows' stated resets (`fresh::post::room`, issue #3728 point 5);
-//!   or
 //! - it is a credit login, read in the cycle, that takes the work below
 //!   `--session-at` (`overflow::credit::{takes, below}`, point 12).
 //!
@@ -60,14 +56,15 @@
 //! every credit login ahead of the one it takes, and the API key only
 //! after all of them. A walk that ends early is the exception below.
 //!
-//! When the decision moves to a plan login whose read failed, the swap is
-//! not due, no test call was made on it in the cycle, and the reading the
-//! watch kept of it after its windows' resets shows room, the walk makes
-//! one test call on it (`fresh::post::test_call`, point 6), the condition
-//! under which the freshness gate counts the answer. An accepted call
-//! settles the decision, and the gate takes the target on its last good
-//! reading. Any other answer leaves the candidate out as a target for the
-//! rest of the cycle, and the cycle decides again.
+//! Issue #3848: a plan login whose read in the cycle failed is never
+//! confirmed, whatever the reading the watch kept of it shows, and the walk
+//! makes no test call on it. The freshness gate rejects such a target
+//! without a read, so neither could let the cycle swap to it. Before, the
+//! walk stopped at such a login when its kept reading was taken after its
+//! windows' resets (issue #3728, point 5), and made one test call on it as
+//! a move target (point 6): a call on a login that had just failed its read,
+//! whose answer the gate no longer used, and an accepted call ended the walk
+//! while a refused one let it go on.
 //!
 //! The walk reads no further candidate once a request answers HTTP 429 (the
 //! endpoint is refusing reads, and one more read adds to its load), once the
@@ -121,7 +118,7 @@
 //! read. No delay, interval, timer, poll or retry is added. The one-shot
 //! `rotate` and `--dry-run` read every login.
 
-use super::super::super::decide::{Decision, Measured, Probed, Reading, Reason};
+use super::super::super::decide::{Decision, Measured, Probed, Reason};
 use super::super::super::fresh::{self, read_at};
 use super::super::super::log::wake_msg::Unread;
 use super::super::super::measure::{Gathered, Live, cycle_deadline};
@@ -139,8 +136,6 @@ use std::time::{Duration, Instant};
 enum Settle {
     /// The decision stands.
     Done,
-    /// A test call was not accepted: decide again without the candidate.
-    Again,
     /// The decision still needs a target: read the next candidate.
     ReadOn,
 }
@@ -206,7 +201,7 @@ pub(super) fn measure(
                 said.extend(unread.into_iter().map(|n| (n, label)));
             }
             let g = (probe.clone(), live_label, probes, said);
-            let mut m = decide::on(ctx, snap, c, g, stored, Some(&walked))?;
+            let m = decide::on(ctx, snap, c, g, stored, Some(&walked))?;
             let credit_left = queue.iter().any(is_credit);
             due |= due::is_due(ctx, &m);
             bound = due.then(|| due::bound(ctx, snap, &m)).flatten();
@@ -214,17 +209,14 @@ pub(super) fn measure(
             let step = if read_on || credit_left && waits_for_credit(snap, &m, confirmed) {
                 Settle::ReadOn
             } else {
-                settle(ctx, &m, &mut walked, deadline)
+                settle(&m)
             };
-            // The gate sees the answer of a call made after this decision.
-            m.seen.extra.tested.extend(walked.tested.clone());
             let finish = |mut m| {
                 due::finish(ctx, snap, &mut m, (due, &plan, &got, kept_no_room));
                 Ok(m)
             };
             match step {
                 Settle::Done => return finish(m),
-                Settle::Again => continue,
                 Settle::ReadOn if ended => return finish(m),
                 Settle::ReadOn => {}
             }
@@ -269,9 +261,9 @@ fn rest(
 }
 
 /// Whether the candidate `name`, just read, is confirmed: a plan login whose
-/// read shows room below the lines, or whose read said nothing while its
-/// kept reading, taken after its windows' stated resets, shows that room; or
-/// a credit login whose read shows it takes the work below `--session-at`.
+/// read shows room below the lines, or a credit login whose read shows it
+/// takes the work below `--session-at`. A read that said nothing confirms
+/// nothing (issue #3848).
 fn confirms(
     ctx: &Ctx,
     snap: &Snap,
@@ -287,10 +279,7 @@ fn confirms(
         let m = Measured::new(name.clone(), p);
         return read_at(p, at).is_some() && credit::takes(s, &m) && credit::below(s, &m);
     }
-    if read_at(p, at).is_some() {
-        return fresh::post::below(s, name, p);
-    }
-    p.unknown && fresh::post::room(ctx, name, at)
+    read_at(p, at).is_some() && fresh::post::below(s, name, p)
 }
 
 /// Whether the decision `m` turns on the credit logins the walk has not
@@ -308,9 +297,10 @@ fn waits_for_credit(snap: &Snap, m: &Measurement, confirmed: bool) -> bool {
     }
 }
 
-/// What the walk does after the decision `m`, with `deadline` the cycle's
-/// one deadline.
-fn settle(ctx: &Ctx, m: &Measurement, walked: &mut Walked, deadline: Instant) -> Settle {
+/// What the walk does after the decision `m`. A move to a plan login
+/// settles it: the freshness gate decides on the target, and rejects one
+/// whose read in the cycle failed without a read (issue #3848).
+fn settle(m: &Measurement) -> Settle {
     match &m.decision {
         Decision::Swap {
             reason: Reason::OverflowIn,
@@ -322,8 +312,7 @@ fn settle(ctx: &Ctx, m: &Measurement, walked: &mut Walked, deadline: Instant) ->
         }
         | Decision::Alert => Settle::ReadOn,
         Decision::Stay if m.tag == Some(Tag::On) && m.seen.leave_due() => Settle::ReadOn,
-        Decision::Stay => Settle::Done,
-        Decision::Swap { to, .. } => test_call(ctx, m, to, walked, deadline),
+        Decision::Stay | Decision::Swap { .. } => Settle::Done,
     }
 }
 
@@ -336,50 +325,6 @@ fn probe_of<'a>(m: &'a Measurement, to: &ProfileName) -> Option<&'a Probed> {
 /// Whether `to` was read in the cycle of `m`.
 fn read_now(m: &Measurement, to: &ProfileName) -> bool {
     probe_of(m, to).is_some_and(|p| read_at(p, m.measured_at).is_some())
-}
-
-/// Issue #3728, point 6: one test call on the target `to` of the decision
-/// `m` when its read failed in the cycle, the swap is not due, and the
-/// reading the watch kept of it after its windows' resets shows room
-/// (`fresh::post::room`): the condition under which the gate counts an
-/// accepted call. Without that reading a call could not change the gate's
-/// step, so none is made. No call is started after a stop request or once
-/// the cycle's `deadline` has passed ([`call_time`]): the decision then
-/// stands, and the freshness gate decides on the target within its own
-/// time limit, as for any target. A call that is started is given what is
-/// left before the deadline (`CallCheckFn`'s timeout), so it ends by then.
-fn test_call(
-    ctx: &Ctx,
-    m: &Measurement,
-    to: &ProfileName,
-    walked: &mut Walked,
-    deadline: Instant,
-) -> Settle {
-    let failed = probe_of(m, to).is_some_and(|p| p.reading == Reading::Failed && p.unknown);
-    let post = fresh::post::room(ctx, to, m.measured_at);
-    if !failed || !post || fresh::due(m) || walked.tested.contains_key(to) {
-        return Settle::Done;
-    }
-    let Some(left) = call_time(ctx, deadline, Instant::now()) else {
-        return Settle::Done;
-    };
-    if fresh::post::test_call(ctx, to, &mut walked.tested, left) {
-        return Settle::Done;
-    }
-    if walked.tested.contains_key(to) {
-        walked.rejected.insert(to.clone());
-        return Settle::Again;
-    }
-    Settle::Done
-}
-
-/// The time the walk may give a test call at `now`: what is left before the
-/// cycle's `deadline`, the probe timeout at most; `None` after a stop
-/// request or once the deadline has passed.
-fn call_time(ctx: &Ctx, deadline: Instant, now: Instant) -> Option<Duration> {
-    let left = deadline.saturating_duration_since(now);
-    let quiet = super::super::super::measure::timeout_quiet();
-    (!ctx.stopping() && !left.is_zero()).then(|| left.min(quiet))
 }
 
 /// Issue #1906: a walk whose swap was due. Issue #3728: why a walk ends.

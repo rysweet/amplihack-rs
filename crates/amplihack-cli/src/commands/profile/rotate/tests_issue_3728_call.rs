@@ -9,13 +9,14 @@
 //! starts that call with the probe marker in its environment
 //! (`usage_cmd::attempt`); a call made by hand has none.
 //!
-//! The first test runs the real watch cycle (`run_cycle`): its measure step
-//! is the real `measure_and_decide_by` with a stand-in reader. The live
+//! The second test runs the real watch cycle (`run_cycle`): its measure
+//! step is the real `measure_and_decide_by` with a stand-in reader. The live
 //! login `work` is a credit login whose week is spent, and every plan login
 //! answers HTTP 429. `alder` has a reading the watch kept after its windows'
-//! resets, so the walk makes one test call on it (point 6). The stand-in for
-//! that call writes the process to the table and leaves it running into
-//! step 6, where the cycle scans the table again under the lock. HOME and
+//! resets. Issue #3728 (point 6) had the walk make one test call on it; issue
+//! #3848 removed that call, since the freshness gate rejects a target whose
+//! read failed in the cycle whatever a call answers. The test checks that no
+//! call is made, so no process of the rotator's is left on `alder`. HOME and
 //! the profile root are the test's folders; no login is read, no `claude`
 //! starts and no request is made.
 
@@ -170,71 +171,58 @@ fn naming_call(f: &Fleet) -> Vec<String> {
     lines.map(String::from).collect()
 }
 
-/// Through the watch cycle: the test call on `alder` leaves its process
-/// running into step 6. `alder`'s read answered HTTP 429, so issue #3848
-/// keeps the cycle off it either way. With the probe marker no line names
-/// the process. Without it, the process is a session on `alder`, and the
-/// next cycle names `alder` `session running` with the process that holds
-/// it.
+/// Through the watch cycle, issue #3848: `alder`'s read answered HTTP 429,
+/// so the gate rejects it as a target without a read, and the walk makes no
+/// test call on it: a call whose answer cannot change the swap is not made.
+/// The cycle stays on `work`, no line names a process of a call, and the
+/// stay line names `alder` with its read's label and no call. A second cycle
+/// makes no call either.
 #[test]
-fn the_cycle_takes_the_candidate_its_own_test_call_is_running_on() {
-    for marked in [true, false] {
-        let f = fleet(&["alder"], &[]);
-        let t = Table::new();
-        let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
-        let mut g = EnvGuard::set([
-            ("HOME", f.e.home.to_str().unwrap()),
-            ("AMPLIHACK_CLAUDE_PROFILE_ROOT", f.e.root.to_str().unwrap()),
-        ]);
-        for var in ["CLAUDE_CONFIG_DIR", "AMPLIHACK_HOME", "CODEX_HOME"] {
-            g.clear(var);
-        }
-        for var in ENV_CREDENTIAL_VARS {
-            g.clear(var);
-        }
-        let _proc = override_proc_root(&t.root);
-        CALLED.with(|c| *c.borrow_mut() = Some((t.root.clone(), f.e.root.clone(), marked)));
-        CALLS.with(|c| c.borrow_mut().clear());
-        let mut ctx = ctx_with(&f.e, measure);
-        ctx.scan = scan_system;
-        ctx.settings = reporter();
-        ctx.now = clock;
-        ctx.reread = Some(reread);
-        ctx.call_check = Some(call);
-        let t0 = clock();
-        f.mark_overflow("work");
-        f.history("alder", 240, 0, 13);
-        let kept = (unread(), vec![(name("alder"), rd(t0 - 240, 0.0, 13.0))]);
-        ctx.stored.keep_cycle(&snap_of(&ctx), Some(&kept), t0 - 240);
-        let what = if marked {
-            "the rotator's call"
-        } else {
-            "a call by hand"
-        };
-        set_clock(t0);
-        let first = run_cycle(&mut ctx, Mode::Watch).unwrap();
-        assert_eq!(CALLS.with(|c| c.take()), ["alder"], "{what}");
-        assert_ne!(first, CycleOutcome::Swapped, "{what}: {}", f.log());
-        assert!(f.live_is("work"), "{what}");
-        if marked {
-            assert!(naming_call(&f).is_empty(), "{what}: {}", f.log());
-            continue;
-        }
-        set_clock(t0 + 60);
-        run_cycle(&mut ctx, Mode::Watch).unwrap();
-        assert!(f.live_is("work"), "{what}");
-        let named = naming_call(&f);
-        let running = Skip::SessionRunning.as_str();
-        assert!(
-            named
-                .iter()
-                .any(|l| l.contains("alder") && l.contains(running)),
-            "{what}: {}",
-            f.log()
-        );
-        let stay = named
-            .iter()
-            .filter(|l| l.contains("overflow: staying on work"));
-        assert!(stay.count() >= 1, "{what}: {}", f.log());
+fn the_cycle_makes_no_test_call_on_a_candidate_whose_read_failed() {
+    let f = fleet(&["alder"], &[]);
+    let t = Table::new();
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let mut g = EnvGuard::set([
+        ("HOME", f.e.home.to_str().unwrap()),
+        ("AMPLIHACK_CLAUDE_PROFILE_ROOT", f.e.root.to_str().unwrap()),
+    ]);
+    for var in ["CLAUDE_CONFIG_DIR", "AMPLIHACK_HOME", "CODEX_HOME"] {
+        g.clear(var);
+    }
+    for var in ENV_CREDENTIAL_VARS {
+        g.clear(var);
+    }
+    let _proc = override_proc_root(&t.root);
+    CALLED.with(|c| *c.borrow_mut() = Some((t.root.clone(), f.e.root.clone(), true)));
+    CALLS.with(|c| c.borrow_mut().clear());
+    let mut ctx = ctx_with(&f.e, measure);
+    ctx.scan = scan_system;
+    ctx.settings = reporter();
+    ctx.now = clock;
+    ctx.reread = Some(reread);
+    ctx.call_check = Some(call);
+    let t0 = clock();
+    f.mark_overflow("work");
+    f.history("alder", 240, 0, 13);
+    let kept = (unread(), vec![(name("alder"), rd(t0 - 240, 0.0, 13.0))]);
+    ctx.stored.keep_cycle(&snap_of(&ctx), Some(&kept), t0 - 240);
+    for at in [t0, t0 + 60] {
+        set_clock(at);
+        let outcome = run_cycle(&mut ctx, Mode::Watch).unwrap();
+        assert_ne!(outcome, CycleOutcome::Swapped, "{}", f.log());
+        assert!(f.live_is("work"));
+    }
+    assert!(CALLS.with(|c| c.take()).is_empty(), "{}", f.log());
+    assert!(naming_call(&f).is_empty(), "{}", f.log());
+    let log = f.log();
+    let stay: Vec<&str> = log
+        .lines()
+        .filter(|l| l.contains("overflow: staying on work"))
+        .collect();
+    assert!(!stay.is_empty(), "{log}");
+    for line in stay {
+        assert!(line.contains("alder"), "{line}");
+        assert!(line.contains(ProbeLabel::Http429.as_str()), "{line}");
+        assert!(!line.contains("test call"), "{line}");
     }
 }

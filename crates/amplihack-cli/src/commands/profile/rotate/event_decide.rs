@@ -47,11 +47,6 @@ pub(super) struct Cycle<'a> {
 /// Issue #3728: what a watch cycle's walk of the candidates adds.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Walked {
-    /// The candidates the walk made a test call on, and whether it was
-    /// accepted.
-    pub tested: BTreeMap<ProfileName, bool>,
-    /// The candidates whose test call was not accepted: no target this cycle.
-    pub rejected: BTreeSet<ProfileName>,
     /// The candidates left unread with no kept reading that could stand.
     pub unread: usize,
     /// Why the walk read no further while candidates were left; `None` when
@@ -132,10 +127,6 @@ pub(super) fn on(
     extra.accepted = c.calls.accepted.clone();
     extra.model_accepted = c.calls.models.clone();
     extra.confirmed.extend(read_now);
-    if let Some(w) = walked {
-        extra.tested = w.tested.clone();
-        extra.rejected.extend(w.rejected.iter().cloned());
-    }
     let mut m = decide_with(ctx, snap, probe, probes, c.at, &extra)?;
     // Written after the cycle line, before the freshness gate's lines.
     m.fresh_lines.extend(line);

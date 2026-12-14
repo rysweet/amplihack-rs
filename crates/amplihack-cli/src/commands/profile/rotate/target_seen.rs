@@ -93,9 +93,6 @@ pub struct Extra {
     /// as [`declined`](Self::declined) is (`Extra::kept_out`).
     pub(in crate::commands::profile::rotate) model_entry:
         super::super::spend_blocks::model_entry::Entries,
-    /// Issue #3728: the plan logins a test call was made on this cycle, and
-    /// whether it was accepted (`fresh::post::test_call`).
-    pub tested: BTreeMap<ProfileName, bool>,
     /// Issue #3717: the candidates this cycle took from a kept reading that
     /// shows a week spent until a stated reset (`spent_read.rs`), with when
     /// no spending window of it is left and the week it then holds. The

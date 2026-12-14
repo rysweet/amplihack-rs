@@ -1496,10 +1496,11 @@ until a stated reset is not read before that reset, as for a
 A plan login is confirmed when its read in the cycle shows it eligible under
 the [target rule](#rotate-target-choice), with its session below
 `--session-at` and no per-model week at or above `--week-at`. A plan login
-whose read in the cycle fails, for example with HTTP 429, is confirmed when
-the reading the rotator kept of it shows that room and was taken after its
-windows' stated resets: every session and all-models window it reports
-resets later than the cycle's clock, and it is at most five hours old. A
+whose read in the cycle fails, for example with HTTP 429, is never
+confirmed, whatever the reading the rotator kept of it shows, and the cycle
+makes no test call on it: the confirmation rejects such a target without a
+read, so neither could lead to a swap onto it
+([#3848](https://github.com/rysweet/amplihack-rs/issues/3848)). A
 credit login is confirmed when its read in the cycle shows it takes the work
 below `--session-at` ([overflow](#rotate-overflow)).
 
@@ -1576,12 +1577,7 @@ The `no-capacity/unconfirmed` stay note is for a target the confirmation
 rejected, and here no target was chosen. When the cycle stopped because
 its decision was settled (a confirmed candidate, or a decision that needed
 no credit login), such a candidate is left out of the decision, which did
-not need it. A test call is not started after a stop request, and the cycle
-starts none of its own once its deadline has passed; the confirmation then
-decides on the target within its own time limit. A test call the cycle
-starts is given what is left before that deadline and ends there; one the
-confirmation starts is given what is left of its own time limit. Neither
-runs longer than the probe timeout. A target read in the cycle
+not need it. A target read in the cycle
 is not read again before the swap, so no login is read twice in one cycle.
 The cycle has no delay, timer, poll or retry of its own.
 
@@ -13074,7 +13070,7 @@ run and prints their `reread:` lines; see
 | `key_check_refused <name>: <reason>` | The [API-key login check](#api-key-login-check) failed for the target `<name>`; no swap was made. |
 | `ALERT: home_key (<detail>): <effect>` | A key is in `~/.claude.json` or `~/.claude/settings.json` while a plan login is live, so sessions bill per token. Written once, and again if the setting changes; see [API-key login check](#api-key-login-check). The cycle carries on. |
 | `auto-switch: profile <name> was passed over: it has no login file and the macOS Keychain could not be read (<cause>)` | macOS only. This cycle's [capacity file](#capacity-writers) write left overflow profile `<name>` out because its [Keychain could not be read](#keychain-unreadable). Written once while that lasts, and again when the Keychain is unreadable again after a cycle in which it answered, or after the rotator restarts. An excluded profile gets no line. The cycle goes on. |
-| `overflow: on <name>; no measured plan login below 100%, next plan reset <time\|unknown>` | Written after an `overflow-in` swap. When eligible plan logins at or above `--session-at` were passed over, it reads `no measured plan login below --session-at (<names> at or above it)` in place of `no measured plan login below 100%`, and so does the `overflow: staying on` line. When plan logins were counted as not measured, both lines end with `; <N> not measured (<name> (<why>), ...)` (issue #3689). `<why>` is the candidate skip, such as `session running by process <pid> (<exe>)`, `leased`, `hosting`, `parked`, `no account` or `directory refused`; `reset passed, not read again`; or the label of a failed read, such as `HTTP 429`, with `test call accepted` or `test call not accepted` when the cycle made one (issue #3728). The `per-token` line names them in the same way. |
+| `overflow: on <name>; no measured plan login below 100%, next plan reset <time\|unknown>` | Written after an `overflow-in` swap. When eligible plan logins at or above `--session-at` were passed over, it reads `no measured plan login below --session-at (<names> at or above it)` in place of `no measured plan login below 100%`, and so does the `overflow: staying on` line. When plan logins were counted as not measured, both lines end with `; <N> not measured (<name> (<why>), ...)` (issue #3689). `<why>` is the candidate skip, such as `session running by process <pid> (<exe>)`, `leased`, `hosting`, `parked`, `no account` or `directory refused`; `reset passed, not read again`; or the label of a failed read, such as `HTTP 429`. The cycle makes no test call on such a login, so no call's answer is named (issue #3848). The `per-token` line names them in the same way. |
 | `overflow: staying on <name>; <why>; no measured plan login below 100%, next plan reset <time\|unknown>` | Written in every cycle that stays on overflow profile `<name>`. `<why>` is `below its thresholds`, or `at a threshold, no login with room` when the login's session or a week is at a threshold or its projected session reaches `--session-at` and no login can take its place. After `overflow-in` the `overflow: on` line is written instead (issue #3728). |
 | `overflow: not entered for <name>; only its <model> week is at or above --week-at, its all-models week and session have room` | The live plan login's week for `<model>`, a model `--overflow-ignores-model-week` names, alone would have moved it onto a marked overflow profile, and the rule declined it: its session and all-models week leave it room. Written in each such cycle, which stays on the plan login (issue #3689). See [Rotate overflow](#rotate-overflow). |
 | `overflow: off <name>; back on plan profile <name>` | Written after an `overflow-out` swap. |

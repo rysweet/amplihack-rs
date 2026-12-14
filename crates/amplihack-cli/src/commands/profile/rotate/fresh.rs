@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 mod credit;
 #[path = "live_fresh.rs"]
 pub(in crate::commands::profile) mod live;
-/// Issue #3728: a failed target's last good reading after its resets.
+/// The room a walk candidate's reading shows (`post::below`).
 #[path = "fresh_post_reset.rs"]
 pub(super) mod post;
 #[path = "fresh_time.rs"]
