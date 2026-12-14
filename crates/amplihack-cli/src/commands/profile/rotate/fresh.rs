@@ -81,12 +81,11 @@ pub enum Reread {
 }
 
 /// Confirms the chosen target once, including a fresh passive target, using
-/// the configured direct reader. Issue #2820 permits a recent reading when
-/// the swap is due (#3691, `reread::due`) and confirmation is unavailable.
-/// A stored model week at or above `week_at`, no known per-model week (issue
-/// #3347), or more use than the live login's reading (issue #3724) excludes
-/// that exception. Locked revalidation reuses confirmation or the due-swap
-/// acceptance; it never reads another target. The existing budget and stop
+/// the configured direct reader. Issue #3848: a target is taken only on a
+/// read made for this swap; a stored reading never stands in for one, due
+/// or not. A 429 or a failed read rejects the target, and the decision moves
+/// to the next candidate or stays. Locked revalidation reuses a read made in
+/// this cycle; it never reads another target. The existing budget and stop
 /// handling apply. Ledger read failures remain errors; standing blocks add no
 /// probe and the failed live count is unchanged.
 pub fn gate(

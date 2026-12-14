@@ -191,8 +191,8 @@ pub struct Seen {
     /// Why an ALERT decision did not move.
     pub why: Option<NoMove>,
     /// Issue #2820: the live plan login's standing recorded block (its own, or
-    /// the API key's), set by the caller. Only then may a target be accepted
-    /// unread; the swap line of such a move says which block and until when.
+    /// the API key's), set by the caller. It makes a swap due (`fresh::due`);
+    /// a target is still taken only on a read made for the swap (#3848).
     pub live_blocked: Option<Block>,
     /// Candidates left untried at the re-read limit.
     pub not_tried: BTreeSet<ProfileName>,

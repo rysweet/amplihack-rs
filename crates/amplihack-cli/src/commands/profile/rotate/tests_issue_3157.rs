@@ -374,29 +374,31 @@ fn a_missing_shared_directory_counts_as_not_live_elsewhere() {
 
 #[test]
 fn an_unreadable_record_counts_as_not_live_elsewhere() {
-    use std::os::unix::fs::PermissionsExt;
+    // A record whose read fails for any user: it names `aa`, but a byte
+    // that is not UTF-8 makes reading it as text fail. Were the bad byte
+    // replaced rather than the read failed, `aa` would count as live
+    // elsewhere and A would take `bb`.
     let dir = shared();
-    let path = dir.path().join("other.json");
-    shared_live::write(dir.path(), "other.json", Some("aa"), clock()).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
-    if std::fs::File::open(&path).is_ok() {
-        // A privileged user reads any file; the case cannot be made here.
-        return;
-    }
+    let mut body = br#"{"version":1,"live":"aa","at":1,"pad":""#.to_vec();
+    body.extend_from_slice(&[0xff, b'"', b'}']);
+    std::fs::write(dir.path().join("other.json"), &body).unwrap();
+    assert!(std::fs::read_to_string(dir.path().join("other.json")).is_err());
     a_takes_aa_with(dir.path());
 }
 
 #[test]
 fn an_unreadable_shared_directory_counts_as_not_live_elsewhere() {
-    use std::os::unix::fs::PermissionsExt;
+    // A shared location that cannot be listed for any user: it is a file.
     let dir = shared();
-    shared_live::write(dir.path(), "other.json", Some("aa"), clock()).unwrap();
-    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o000)).unwrap();
-    let readable = std::fs::read_dir(dir.path()).is_ok();
-    if !readable {
-        a_takes_aa_with(dir.path());
-    }
-    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let path = dir.path().join("not-a-directory");
+    std::fs::write(&path, b"kept").unwrap();
+    assert!(std::fs::read_dir(&path).is_err());
+    a_takes_aa_with(&path);
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        b"kept",
+        "the file is left alone"
+    );
 }
 
 #[test]

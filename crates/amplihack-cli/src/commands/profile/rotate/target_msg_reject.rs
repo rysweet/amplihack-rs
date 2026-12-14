@@ -1,7 +1,6 @@
 //! The `reject:` lines of target choice (issue #2910, D11; issue #3105: also
-//! one for each plan login with a standing block) and the suffix of a swap
-//! made without a fresh reading of its target (issue #2820). Re-exported
-//! from `target_msg`.
+//! one for each plan login with a standing block). Re-exported from
+//! `target_msg`.
 
 use super::super::Decision;
 use super::super::target::Unfit;

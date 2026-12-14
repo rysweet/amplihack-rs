@@ -4,9 +4,9 @@
 //! projected session use (`Reason::Projected`). An upgrade, a plan-room
 //! move, a failed-probe move and an overflow move are not due.
 //!
-//! The freshness gate (`fresh::settle_timed`) lets a due swap take a target
-//! whose confirming read is unknown on the reading the decision used, under
-//! issue #2820's bounds (`target_confirm::Facts::swap_due`).
+//! The watch walk (`walk_due`) uses this to decide whether to read
+//! candidates. It does not let the freshness gate take a target without a
+//! read made for the swap (issue #3848).
 
 use crate::commands::profile::rotate::decide::{Decision, Reason};
 use crate::commands::profile::rotate::observe::Measurement;
