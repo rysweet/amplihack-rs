@@ -146,6 +146,7 @@ name_is_free() {
   # A worktree holds it (0) or the worktrees cannot be listed (2): not free.
   local held=0
   branch_is_checked_out_anywhere "$branch" || held=$?
+  [ "$held" -ne 2 ] || log "cannot list worktrees; treating ${branch} as taken"
   [ "$held" -eq 1 ] || return 1
   local on_origin=0
   origin_has_branch "$branch" || on_origin=$?

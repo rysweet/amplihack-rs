@@ -305,7 +305,10 @@ _amplihack_delete_run_branch() {
   default_branch="$(_amplihack_default_branch "$repo")"
   [ -z "$default_branch" ] || [ "$branch" != "$default_branch" ] || return 0
   local wl
-  wl="$(git -C "$repo" worktree list --porcelain 2>/dev/null)" || return 2
+  wl="$(git -C "$repo" worktree list --porcelain 2>/dev/null)" || {
+    echo "WARNING: cannot list worktrees in $repo; keeping run branch $branch" >&2
+    return 2
+  }
   if grep -qxF "branch refs/heads/$branch" <<<"$wl"; then
     return 0
   fi
