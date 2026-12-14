@@ -111,7 +111,7 @@ worktree_base() {
 decide() {
   local ref="$1" repo="$2" main="$3" holder holder_real repo_real intended wl
   # #3843: capture the whole listing; a git that cannot list is not "no holder".
-  wl="$(git -C "$repo" worktree list --porcelain 2>/dev/null)" || {
+  wl="$(git -C "$repo" worktree list --porcelain)" || {
     echo "ERROR: cannot list the worktrees of '$repo'." >&2
     exit 2
   }

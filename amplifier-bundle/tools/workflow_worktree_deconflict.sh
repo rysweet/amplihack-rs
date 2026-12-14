@@ -119,7 +119,7 @@ normalize_path() {
 # match; return 2 when git cannot list the worktrees (#3843).
 branch_worktree_path() {
   local branch="$1" listing
-  listing="$(git worktree list --porcelain 2>/dev/null)" || return 2
+  listing="$(git worktree list --porcelain)" || return 2
   awk -v b="refs/heads/${branch}" '
     $1 == "worktree" { wt = substr($0, 10) }
     $1 == "branch" && $2 == b && !found { first = wt; found = 1 }
