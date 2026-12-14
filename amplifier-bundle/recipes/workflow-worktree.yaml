@@ -182,10 +182,8 @@ steps:
         # Resolve worktree path: (a) reuse a worktree already on the branch; (b) Gates B/C,
         # the caller checkout: an alias (#1762); (c) else MAIN_REPO_PATH/worktrees/<branch> (#1134).
         WORKTREE_PATH=""; LOCAL_BRANCH=""; CALLER_ON_BRANCH=false
-        EXISTING_WT="$(git worktree list --porcelain | awk -v b="refs/heads/$BRANCH_NAME" '
-          $1=="worktree" { wt=$2 }
-          $1=="branch" && $2==b && !found { first=wt; found=1 } END { if (found) print first }
-        ')"
+        WT_LIST="$(git worktree list --porcelain)" || { echo "ERROR: git worktree list failed" >&2; exit 1; }
+        EXISTING_WT="$(awk -v b="refs/heads/$BRANCH_NAME" '$1=="worktree" { wt=$2 } $1=="branch" && $2==b && !found { first=wt; found=1 } END { if (found) print first }' <<<"$WT_LIST")"
         # #858: the caller checkout is never the task worktree (it may hold another recipe's work).
         REPO_REAL="$(cd "$REPO_PATH" && pwd -P)"
         if [ -n "$EXISTING_WT" ]; then

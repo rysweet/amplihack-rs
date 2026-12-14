@@ -155,10 +155,9 @@ steps:
         # Fetch only this branch into origin/<branch>; failures are reported and cached refs kept.
         bash "$TOOLS_DIR/workflow_pr_branch.sh" fetch "$BRANCH_NAME" >/dev/null || exit 1
         WORKTREE_PATH="$WORKTREE_DIR/$BRANCH_NAME"
-        EXISTING_WT="$(git worktree list --porcelain | awk -v b="refs/heads/$BRANCH_NAME" '
-          $1=="worktree" { wt=$2 }
-          $1=="branch" && $2==b && !found { first=wt; found=1 } END { if (found) print first }
-        ')"
+        # #3829: capture the whole listing first so Git is never cut off and a Git failure stops the step.
+        WT_LIST="$(git worktree list --porcelain)" || { echo "ERROR: git worktree list failed" >&2; exit 1; }
+        EXISTING_WT="$(awk -v b="refs/heads/$BRANCH_NAME" '$1=="worktree" { wt=$2 } $1=="branch" && $2==b && !found { first=wt; found=1 } END { if (found) print first }' <<<"$WT_LIST")"
         if [ -n "$EXISTING_WT" ]; then
           # #858: never reuse the caller checkout itself as a task worktree — it
           # may carry unrelated local commits or uncommitted files.

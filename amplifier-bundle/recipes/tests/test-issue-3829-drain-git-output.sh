@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run the shipped recipe steps against real Git output larger than a pipe buffer.
 # RECIPE_DIR may point at scratch recipe copies for old-reader regression checks.
+# Each step body runs as the recipe runner starts it: plain `bash <file>`, with
+# only the shell options the step sets itself.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -12,10 +14,13 @@ if [[ "${1:-}" != --isolated ]]; then
     command -v "$tool" >/dev/null || { echo "Required tool missing: $tool" >&2; exit 2; }
   done
   umask 022
-  scratch="$(mktemp -d "${TMPDIR:-/tmp}/issue-3829.XXXXXX")"
+  base="${TMPDIR:-/tmp}"
+  scratch="$(mktemp -d "${base%/}/issue-3829.XXXXXX")"
   trap 'rm -rf -- "${scratch:?}"' EXIT
+  # Git and the steps print resolved paths, so compare against the resolved scratch path.
+  scratch="$(cd "$scratch" && pwd -P)"
   mkdir -p "$scratch/home"
-  env -i PATH="$PATH" HOME="$scratch/home" TMPDIR="$scratch" \
+  env -i PATH="$PATH" HOME="$scratch/home" TMPDIR="$scratch" ISSUE_3829_SCRATCH="$scratch" \
     GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
     GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com \
     GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.com \
@@ -23,13 +28,19 @@ if [[ "${1:-}" != --isolated ]]; then
   exit $?
 fi
 
+# The inner half writes fixtures only into the scratch folder the outer half made and removes.
+if [[ -z "${ISSUE_3829_SCRATCH:-}" || "${TMPDIR:-}" != "$ISSUE_3829_SCRATCH" || ! -d "$ISSUE_3829_SCRATCH/home" ]]; then
+  echo "--isolated is internal: run this file without arguments" >&2
+  exit 2
+fi
 ROOT="$TMPDIR"
 export REPO_PATH="$ROOT/repo" EXISTING_BRANCH=reuse
 export WORKTREE_DIR="$ROOT/worktrees" AMPLIHACK_BUNDLE_ROOT="$ROOT/bundle"
 mkdir -p "$REPO_PATH" "$ROOT/bundle/amplifier-bundle/tools" "$ROOT/bin"
 cp "$TOOLS/workflow_pr_branch.sh" "$ROOT/bundle/amplifier-bundle/tools/"
 cd "$REPO_PATH"
-export REAL_GIT="$(command -v git)" FAIL_GIT=""
+REAL_GIT="$(command -v git)"
+export REAL_GIT FAIL_GIT=""
 git init -q -b main
 git commit -q --allow-empty -m initial
 TARGET="$ROOT/a-target"
@@ -54,7 +65,7 @@ cat > "$ROOT/bin/git" <<'WRAPPER'
 #!/usr/bin/env bash
 "$REAL_GIT" "$@"
 rc=$?
-if [[ "$*" == "$FAIL_GIT" ]]; then exit 42; fi
+if [[ "$*" == "$FAIL_GIT" ]]; then echo "fatal: injected failure for issue 3829" >&2; exit 42; fi
 exit "$rc"
 WRAPPER
 chmod +x "$ROOT/bin/git"
@@ -77,10 +88,18 @@ done
 
 failures=0
 cases=0
-fail() { echo "  FAIL: $*" >&2; failures=$((failures + 1)); }
+fail() {
+  echo "  FAIL: $*" >&2
+  if [[ -s "$ROOT/stderr" ]]; then
+    echo "  step stderr (last 20 lines):" >&2
+    tail -n 20 "$ROOT/stderr" | sed 's/^/    /' >&2
+  fi
+  failures=$((failures + 1))
+}
 expect() { [[ "$1" == "$2" ]] || fail "$3: expected '$2', got '$1'"; }
+expect_stderr() { grep -qF -- "$1" "$ROOT/stderr" || fail "$2: stderr does not contain '$1'"; }
 run_body() {
-  if bash -euo pipefail "$1" > "$ROOT/stdout" 2> "$ROOT/stderr"; then
+  if bash "$1" > "$ROOT/stdout" 2> "$ROOT/stderr"; then
     rc=0
   else
     rc=$?
@@ -104,8 +123,9 @@ before=$failures
 export FAIL_GIT='worktree list --porcelain'
 for step in default consensus; do
   run_body "$ROOT/$step.sh"
-  expect "$rc" 42 "$step producer failure"
+  expect "$rc" 1 "$step producer failure exit"
   expect "$(cat "$ROOT/stdout")" '' "$step stops before output"
+  expect_stderr 'git worktree list failed' "$step names the failed Git command"
 done
 export FAIL_GIT=''
 finish_case 'Git failure after the match stops the step'
@@ -113,9 +133,12 @@ finish_case 'Git failure after the match stops the step'
 before=$failures
 git worktree add -q --force "$ROOT/b-target" reuse
 for step in default consensus; do
-  awk '/EXISTING_WT="\$\(git worktree list/ { body=1 }
+  # Keep the step's own shell options: only the default step sets any.
+  grep -x 'set -euo pipefail' "$ROOT/$step.sh" > "$ROOT/lookup.sh" || true
+  awk '/WT_LIST="\$\(git worktree list/ { body=1 }
        body { print }
-       body && /\x27\)"$/ { exit }' "$ROOT/$step.sh" > "$ROOT/lookup.sh"
+       body && /<<<"\$WT_LIST"\)"$/ { exit }' "$ROOT/$step.sh" >> "$ROOT/lookup.sh"
+  grep -q 'EXISTING_WT=' "$ROOT/lookup.sh" || fail "$step lookup not found in the step"
   printf '\nprintf "%%s" "$EXISTING_WT"\n' >> "$ROOT/lookup.sh"
   export BRANCH_NAME=reuse
   run_body "$ROOT/lookup.sh"
@@ -147,8 +170,12 @@ expect "$(cat "$ROOT/stdout")" true 'changed files detected'
 for command in 'diff --name-only' 'ls-files --others --exclude-standard'; do
   export FAIL_GIT="$command"
   run_body "$ROOT/operations.sh"
-  expect "$rc" 42 "$command producer failure"
+  expect "$rc" 1 "$command producer failure exit"
+  expect "$(cat "$ROOT/stdout")" '' "$command stops before output"
+  expect_stderr "git $command failed" "$command names the failed Git command"
+  expect_stderr 'fatal: injected failure' "$command keeps Git's own message"
 done
+export FAIL_GIT=''
 finish_case 'changed and untracked checks drain writers and preserve errors'
 echo "issue 3829: $cases cases, $failures failed assertions"
 [[ "$failures" == 0 ]]
