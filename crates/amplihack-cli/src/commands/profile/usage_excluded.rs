@@ -20,7 +20,9 @@
 //! that is expired or absent is named as the sign-in, with the words an
 //! unlisted login's would get; [`state`] and [`sign_in_cell`] give them, and
 //! `profile verify` uses the same. The row is still never recorded, counted
-//! or floored, and still sorts last ([`Row::is_excluded`]).
+//! or floored, and still sorts last ([`Row::is_excluded`]). A login that is
+//! not excluded, whose direct read stopped on an expired token it could not
+//! refresh and that no fallback then read, gets the same `STATE` and cell.
 
 use super::name::ProfileName;
 use super::usage_cmd::{EXCLUDED_CELL, ErrorReason, Probe, Row, RowReader};
@@ -65,10 +67,23 @@ pub(super) fn sign_in_cell(cause: &'static str) -> String {
     }
 }
 
+/// Issue #3849: why a row's stored sign-in could not be used, when that is
+/// what the row shows: an excluded login whose stored token was expired or
+/// absent, or a login that is not excluded whose direct read stopped on an
+/// expired token that it could not refresh and that no fallback then read.
+/// `None` on every other row.
+fn unusable_sign_in(r: &Row) -> Option<&'static str> {
+    match r.error? {
+        ErrorReason::NotRefreshed(cause) => Some(cause),
+        ErrorReason::Direct(why) if expired(why) => Some(why),
+        _ => None,
+    }
+}
+
 /// Issue #3849: the `STATE` of a row whose stored sign-in was found expired
-/// or absent; `None` on every other row.
+/// or absent, listed or not; `None` on every other row.
 pub(super) fn state(r: &Row) -> Option<&'static str> {
-    not_refreshed(r).map(sign_in_state)
+    unusable_sign_in(r).map(sign_in_state)
 }
 
 impl Probe {
@@ -162,14 +177,17 @@ fn real_dir(dir: &std::path::Path) -> bool {
 /// `SESSION` cell and the bar view's span. `None` for a row that is not
 /// excluded, or whose usage was read and is shown as any other row's.
 /// Issue #3849: a stored sign-in that is expired or absent is named as the
-/// sign-in ([`sign_in_cell`]), not as the list.
+/// sign-in ([`sign_in_cell`]), not as the list, and an expired one is named
+/// the same way on a row that is not excluded.
 pub(super) fn cell(r: &Row) -> Option<String> {
+    if let Some(cause) = unusable_sign_in(r) {
+        return Some(sign_in_cell(cause));
+    }
     if !r.is_excluded() {
         return None;
     }
     match r.error? {
         ErrorReason::Excluded => Some(EXCLUDED_CELL.to_string()),
-        ErrorReason::NotRefreshed(cause) => Some(sign_in_cell(cause)),
         e => Some(format!("excluded ({e})")),
     }
 }

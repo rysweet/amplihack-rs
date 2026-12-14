@@ -403,7 +403,9 @@ fn an_excluded_login_with_an_expired_token_is_not_refreshed_and_nothing_is_sent(
     let rows: serde_json::Value =
         serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", describe(&out)));
     let r = row(&rows, X);
-    assert_eq!(r["state"], "excluded", "{r}");
+    // Issue #3849: an expired stored sign-in is named as the sign-in, not
+    // as the exclude list.
+    assert_eq!(r["state"], "sign-in expired", "{r}");
     assert!(r["not_refreshed"].is_string(), "{r}");
     for key in ["session", "week_all", "error"] {
         assert!(r[key].is_null(), "{key}: {r}");

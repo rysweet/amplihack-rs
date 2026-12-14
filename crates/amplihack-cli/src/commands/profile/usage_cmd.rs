@@ -2862,8 +2862,8 @@ pub(super) fn no_session_limit(report: &UsageReport) -> bool {
 
 /// The `STATE` of a row: `excluded` for a profile in the auto-switch
 /// `exclude` list (issue #2218), `api_key` for an API-key profile. Issue
-/// #3849: a listed login whose stored sign-in is expired or absent is named
-/// by its sign-in, not by the list.
+/// #3849: a login whose stored sign-in is expired or absent is named by its
+/// sign-in, not by the list, whether or not it is listed.
 pub(super) fn state_label(r: &Row) -> &'static str {
     if let Some(state) = super::usage_excluded::state(r) {
         state

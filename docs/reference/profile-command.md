@@ -1891,7 +1891,10 @@ When the stored access token is at or past its `expiresAt`, with or without
 a refresh token, or there is none, nothing is requested. The row says why,
 as `token expired`, `no oauth token` or, on Linux in a directory that
 exists, `no credentials file`. It is not an error row: no warning is printed
-and the exit status does not change. On other systems, and where the
+and the exit status does not change. The row is named by its sign-in, not by
+the list: an expired token gives `STATE` `sign-in expired`, and a missing
+token or credentials file gives `not_logged_in`. See
+[Expired or missing sign-ins](#expired-or-missing-sign-ins). On other systems, and where the
 directory does not exist, a missing credentials file leaves the row
 `excluded (not probed)`, since a Keychain may hold the login.
 
@@ -1937,13 +1940,15 @@ builds its figures. An excluded row is not raised to the rotator's
 
 ##### Excluded rows
 
-Every excluded profile is listed, with `STATE` `excluded`:
+Every excluded profile is listed. Its `STATE` is `excluded`, except when its
+stored sign-in is expired or missing (see
+[Expired or missing sign-ins](#expired-or-missing-sign-ins)):
 
 | Output | Read with the stored token | Not read |
 |--------|----------------------------|----------|
-| Bar view | The bars and resets, as for any other row; `STATE` is `excluded`. | One message from `WEEK` to the end of `S-RESET`: `excluded (<cause>; not refreshed)` for an expired or missing token, `excluded (direct read: <reason>)` for a failed read, `excluded (profile directory refused)`, or `excluded (not probed)`. |
-| `--table` | `STATE` is `excluded`; the usage cells as for any other row. | `STATE` is `excluded`; `SESSION` holds the same message, every other usage cell is `-`. |
-| `--json` and `--summary-json` | `"state": "excluded"`, `"source": "direct"`, `"account": null`, `"error": null`, and the figures in `session`, `week_all` and their resets. | `"state": "excluded"`, `"account": null`, `session` and `week_all` `null`, `week_models` `[]`. A not-refreshed row has `"not_refreshed": "<cause>"`, `"error": null` and `"source": null`. A failed read has `"error": "direct read: <reason>"`, `"source": "direct"`, and `retry_until_ms` and `failure_label` as for other direct rows. |
+| Bar view | The bars and resets, as for any other row; `STATE` is `excluded`. | One message from `WEEK` to the end of `S-RESET`: `sign-in expired (not refreshed)` for an expired token, `not signed in (<cause>)` for a missing one, `excluded (direct read: <reason>)` for a failed read, `excluded (profile directory refused)`, or `excluded (not probed)`. |
+| `--table` | `STATE` is `excluded`; the usage cells as for any other row. | `STATE` is `excluded`, `sign-in expired` or `not_logged_in`; `SESSION` holds the same message, every other usage cell is `-`. |
+| `--json` and `--summary-json` | `"state": "excluded"`, `"source": "direct"`, `"account": null`, `"error": null`, and the figures in `session`, `week_all` and their resets. | `"state"` as in the table (`"excluded"`, `"sign-in expired"` or `"not_logged_in"`), `"account": null`, `session` and `week_all` `null`, `week_models` `[]`. A not-refreshed row has `"not_refreshed": "<cause>"`, `"error": null` and `"source": null`. A failed read has `"error": "direct read: <reason>"`, `"source": "direct"`, and `retry_until_ms` and `failure_label` as for other direct rows. |
 | [Capacity summary](#capacity-summary) | Not counted at all: neither in `N` nor on the `unknown` line. | The same. |
 | [Usage history](#usage-history) and `usage.json` | No reading is written for it. An older `usage.json` entry is left as it is, and is ignored as above. | The same. |
 
@@ -1952,6 +1957,25 @@ e-mail, account name or cached figure appears anywhere in the row.
 
 Excluded rows come after every other row, whatever their figures; see
 [Ordering](#ordering).
+
+##### Expired or missing sign-ins
+
+`excluded` names the hand-made `exclude` list only. A login whose stored
+sign-in cannot be used as it is gets a state that names the sign-in,
+whether or not it is on the list:
+
+| Login | `STATE` | Message from `WEEK` to `S-RESET`, and `SESSION` in `--table` |
+|-------|---------|-----------------------------------------------------------|
+| Listed, stored token usable | `excluded` | The figures, or `excluded (not probed)` and the other excluded messages above |
+| Listed, stored token expired | `sign-in expired` | `sign-in expired (not refreshed)` |
+| Listed, no stored token or credentials file | `not_logged_in` | `not signed in (<cause>)` |
+| Not listed, the direct read stopped at an expired token that amplihack may not [refresh](#token-refresh) in that directory, and no fallback read the login | `sign-in expired` | `sign-in expired (not refreshed)` |
+
+The fix for `sign-in expired` is a refresh or a new sign-in
+(`amplihack profile login <name>`), not an edit of the list. A listed row
+keeps everything else that exclusion does: it is not recorded, counted or
+raised to a floor, and it still sorts after every other row. A row that is
+not listed keeps its `error` value in `--json`.
 
 When local files show that the login in `~/.claude` belongs to an excluded
 profile, by the rules under
@@ -2007,6 +2031,7 @@ Every profile gets exactly one state:
 | State | Meaning |
 |-------|---------|
 | `excluded` | The profile is in the auto-switch `exclude` list. Its usage was read with its stored token only, or not at all. See [Excluded profiles](#excluded-profiles). |
+| `sign-in expired` | The stored access token is at or past its `expiresAt`, was not refreshed, and nothing was sent with it: an excluded profile, or a profile whose direct read stopped there and no fallback read it. See [Expired or missing sign-ins](#expired-or-missing-sign-ins). |
 | `sign-in ended` | A known sign-in end has passed, a direct identity read conclusively reports an ended login, the login has no OAuth token, or the preserved login still matches its `needs_sign_in` marker. Human and JSON output use this same state even when usage still answers. Excluded and API-key rows retain their own states. This display state does not authorize recovery or prove ownership. |
 | `ok` | The session or the all-models week was read, from a passive reading, a direct read, an accepted usage request or a `/usage` line, and neither is at 100%. |
 | `session_exhausted` | The session is at 100% or more and a session limit applies. A reading with [no session limit](#no-session-limit) never has this state. |
@@ -2225,7 +2250,8 @@ end of `S-RESET` they show one message:
 | [API-key](#api-key-usage) (`api_key`) | `api-key (billed per token)` |
 | A direct read with [no login to use](#logins-with-no-token) | `not signed in (<reason>)`, for example `not signed in (no oauth token)` |
 | `not_logged_in`, `timeout`, `unparsed`, `error` | `no reading (<state>)`, for example `no reading (timeout)` |
-| [Excluded](#excluded-profiles) (`excluded`) with no reading | `excluded (<cause>; not refreshed)`, `excluded (direct read: <reason>)`, `excluded (profile directory refused)` or `excluded (not probed)` |
+| [Excluded](#excluded-profiles) (`excluded`) with no reading | `excluded (direct read: <reason>)`, `excluded (profile directory refused)` or `excluded (not probed)` |
+| An [expired or missing sign-in](#expired-or-missing-sign-ins) (`sign-in expired`, or `not_logged_in` when excluded) | `sign-in expired (not refreshed)` or `not signed in (<cause>)` |
 
 The `STATE` cell and the marks are still shown on these rows. Rows in state
 `ok`, `session_exhausted`, `weekly_exhausted` and `spend_limit` show their
@@ -12211,12 +12237,14 @@ ledger names as live. The statuses are:
 | `no live profile, recorded for <names>` | `~/.claude` when the ledger names no live profile. |
 | `no login` | No `.credentials.json`; for the live profile this is normal after a swap. |
 | `not an OAuth login` | An API-key file, or a file that is not private or cannot be parsed. |
-| `not read (<reason>)` | The server did not answer for the token: one of the fixed [direct-read](#direct-read) reasons, such as `token expired` or `http 401`, or `folder refused` for a folder that fails the directory check. |
-| `excluded (not probed)` | The profile is in the auto-switch `exclude` list. Its folder and login are not read and no request is made. Having no e-mail, the line is `<P>: excluded (not probed)`. |
+| `not read (<reason>)` | The server did not answer for the token: one of the fixed [direct-read](#direct-read) reasons, such as `http 401`, or `folder refused` for a folder that fails the directory check. |
+| `sign-in expired (not refreshed)` | The stored token is at or past its `expiresAt`, so it was not sent. The same words as in [`profile usage`](#expired-or-missing-sign-ins). |
+| `excluded (not probed)` | The profile is in the auto-switch `exclude` list. No identity request is made for it. Having no e-mail, the line is `<P>: excluded (not probed)`. When its stored sign-in is expired or missing, the line names the sign-in instead, in the words of [`profile usage`](#expired-or-missing-sign-ins): `<P>: sign-in expired (not refreshed)` or `<P>: not signed in (<cause>)`. Only the login file is looked at for that; nothing is sent, refreshed or written. |
 
-Excluded profiles are not read at all. `verify` has no swap to protect, so
+Excluded profiles get no identity read. `verify` has no swap to protect, so
 it makes no request for them, writes nothing to their credentials and never
-refreshes their logins. The `~/.claude` line is not read either when local
+refreshes their logins; it looks at the login file only to tell an expired or
+missing sign-in from a hand exclusion. The `~/.claude` line is not read either when local
 files show that the live login belongs to an excluded profile, by the rules
 under [Local proof of an excluded live login](#local-proof-of-an-excluded-live-login).
 That line is then `~/.claude: excluded (not probed), live profile <P>`.
