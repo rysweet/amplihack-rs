@@ -61,8 +61,9 @@ pub fn next_failed(prev: u32, live: &Reading) -> u32 {
     }
 }
 
-/// Issue #3879: true when the live read answered HTTP 429, or was declined
-/// under the retry deadline an earlier 429 set (`RetryHeld`, `RetryNotSaved`).
+/// Issue #3879: true when the live read answered HTTP 429 (`Http429`, or
+/// `RetryNotSaved` when its retry deadline could not be saved), or was
+/// declined under the retry deadline an earlier 429 set (`RetryHeld`).
 /// A busy local retry lock (`RetryBusy`) is not a server refusal and counts.
 pub fn is_429(label: Option<ProbeLabel>) -> bool {
     matches!(
