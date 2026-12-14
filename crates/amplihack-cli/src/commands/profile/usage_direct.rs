@@ -1085,10 +1085,21 @@ pub(super) fn cached(
     creds_dir: &Path,
     location: usage_retry::Location<'_>,
 ) -> Option<UsageReport> {
+    cached_reading(ep, creds_dir, location).map(|(report, _)| report)
+}
+
+/// Issue #3726: the last reading of the login in `creds_dir` that a request
+/// gave, matched on its current access token, and whether usage credits
+/// were on in it. A new sign-in has a new token and finds nothing.
+pub(super) fn cached_reading(
+    ep: &Endpoints,
+    creds_dir: &Path,
+    location: usage_retry::Location<'_>,
+) -> Option<(UsageReport, bool)> {
     let creds = load(creds_dir).ok()?;
     let slot = usage_retry::Key::slot(&ep.api, location.slot);
     let access = usage_retry::Key::new(&ep.api, creds.access.as_str());
-    usage_retry::cached(location.parent, &slot, &access)
+    usage_retry::cached_reading(location.parent, &slot, &access)
 }
 
 /// The usage of the login in `req.creds_dir`. At most two GETs and one
@@ -1204,9 +1215,58 @@ fn read_loaded(
     } else {
         None
     };
+    let result = read_with_slot(
+        ep,
+        req,
+        ctx,
+        location,
+        slot.as_ref(),
+        creds,
+        cache,
+        deadline,
+        &wall_now,
+    );
+    // Issue #3726: a read that ends in a verdict on the login drops the
+    // reading kept for it. Otherwise a fresh re-read that finds the login
+    // signed out would leave its last good windows to be served as
+    // `cached`, error-free, to the next caller within the age bound. A
+    // failure that says nothing about the login (a timeout, a 5xx, a 429)
+    // keeps it: the reading is still the login's last known usage.
+    if let (Some(slot), Err(failure)) = (slot.as_ref(), &result)
+        && evicts_reading(failure.why)
+    {
+        let _ = slot.forget_reading();
+    }
+    result
+}
+
+/// Issue #3726: whether a direct read that failed with `why` drops the
+/// login's kept reading. These are the server's or the credentials file's
+/// verdict on the login: the usage endpoint refused its token (`http 401`
+/// or `http 403`, whatever a refresh then did), the token is past its
+/// expiry with no refresh allowed, or only a fresh sign-in can renew it
+/// ([`reason::needs_sign_in`]).
+pub(super) fn evicts_reading(why: &str) -> bool {
+    matches!(why, reason::HTTP_401 | reason::HTTP_403 | reason::EXPIRED)
+        || reason::needs_sign_in(why)
+}
+
+/// The rest of [`read_loaded`], once the slot's retry state is held.
+#[allow(clippy::too_many_arguments)]
+fn read_with_slot(
+    ep: &Endpoints,
+    req: &Request<'_>,
+    ctx: &Ctx<'_>,
+    location: Option<usage_retry::Location<'_>>,
+    slot: Option<&usage_retry::Held>,
+    creds: Result<Creds, &'static str>,
+    cache: bool,
+    deadline: Deadline<'_>,
+    wall_now: &impl Fn() -> i64,
+) -> Result<Direct, Failure> {
     let creds = creds?;
     let take_retry = |key: &usage_retry::Key| -> Result<Option<usage_retry::Held>, Failure> {
-        let Some((location, slot)) = location.zip(slot.as_ref()) else {
+        let Some((location, slot)) = location.zip(slot) else {
             return Ok(None);
         };
         let held = retry_lock(location.parent, key)?;
@@ -1230,11 +1290,21 @@ fn read_loaded(
             held,
             &wall_now,
         );
-        if cache && let (Some(slot), Ok(direct)) = (slot.as_ref(), &result) {
-            let access = usage_retry::Key::new(&ep.api, creds.access.as_str());
-            let mut report = direct.report.clone();
-            report.observed_at = Some(wall_now().div_euclid(1000));
-            let _ = slot.cache(&access, report);
+        if let Some(slot) = slot {
+            match &result {
+                Ok(direct) if cache => {
+                    let access = usage_retry::Key::new(&ep.api, creds.access.as_str());
+                    let mut report = direct.report.clone();
+                    report.observed_at = Some(wall_now().div_euclid(1000));
+                    let _ = slot.cache_reading(&access, report, direct.credits_on.is_some());
+                }
+                // The endpoint refused this token, so its kept reading goes
+                // now, whatever a refresh that follows does.
+                Err(failure) if evicts_reading(failure.why) => {
+                    let _ = slot.forget_reading();
+                }
+                _ => {}
+            }
         }
         result
     };
