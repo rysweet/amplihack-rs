@@ -228,11 +228,11 @@ pub(super) fn read_from(
 ) -> Probe {
     let fall = |mode: ProbeMode, failure: Option<&'static str>| {
         // Issue #3854: a `claude` started for a login whose refresh token
-        // has passed its time limit, and whose access token is expired or
-        // about to expire, tries a refresh of its own, fails and empties the
-        // login file. Such a login is not signed in, and no `claude` is
-        // looked up or started for it. With longer left on the access token,
-        // `claude` reads it without a refresh and runs as before.
+        // has passed its time limit, and whose access token has expired,
+        // tries a refresh of its own, fails and empties the login file. Such
+        // a login is not signed in, and no `claude` is looked up or started
+        // for it. While the access token still works, the login is read as
+        // before.
         if sign_in_ended(env, plan) {
             return Probe::not_signed_in(ended_reason());
         }

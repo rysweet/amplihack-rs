@@ -12,6 +12,11 @@
 //!
 //! On a build that falls back to `claude` for such a login the wrapper is
 //! started for `spare`'s folder and the file changes, and these tests fail.
+//!
+//! The later tests check what is not ended: an access token that still
+//! works is read whatever its refresh limit, a rejected refresh is no verdict
+//! when another writer rotated the login during the POST, and a refresh that
+//! replaces the refresh token without a limit drops the old limit.
 
 #![cfg(target_os = "linux")]
 
@@ -35,6 +40,10 @@ const NEEDS_SIGN_IN: &str = "needs sign-in";
 const SIGN_IN_ENDED: &str = "sign-in ended";
 /// The `profile usage` state of a login with nothing usable.
 const NOT_LOGGED_IN: &str = "not_logged_in";
+/// The `profile usage` state of a login read in full.
+const OK: &str = "ok";
+/// The login field that records when the refresh token stops working.
+const REFRESH_ENDS_AT: &str = "refreshTokenExpiresAt";
 const DAY_MS: i64 = 86_400_000;
 
 fn now_ms() -> i64 {
@@ -45,16 +54,53 @@ fn now_ms() -> i64 {
 /// `ended_at` is set, `refreshTokenExpiresAt` at that time. The fixture's
 /// tokens and every other field are kept.
 fn end_login(f: &Fixture, ended_at: Option<i64>) {
+    set_login(f, now_ms() - 3_600_000, ended_at);
+}
+
+/// Gives `X`'s login an access token that expires at `expires_at` and, when
+/// `ended_at` is set, `refreshTokenExpiresAt` at that time.
+fn set_login(f: &Fixture, expires_at: i64, ended_at: Option<i64>) {
+    let mut login = read_login(f);
+    let oauth = login["claudeAiOauth"].as_object_mut().unwrap();
+    oauth.insert("expiresAt".into(), expires_at.into());
+    if let Some(at) = ended_at {
+        oauth.insert(REFRESH_ENDS_AT.into(), at.into());
+    }
+    write_login(f, &serde_json::to_vec(&login).unwrap());
+}
+
+fn read_login(f: &Fixture) -> serde_json::Value {
+    serde_json::from_slice(&fs::read(f.slot(X)).unwrap()).unwrap()
+}
+
+fn write_login(f: &Fixture, bytes: &[u8]) {
     let path = f.slot(X);
     assert!(path.starts_with(f.tmp.path()));
-    let mut login: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    let oauth = login["claudeAiOauth"].as_object_mut().unwrap();
-    oauth.insert("expiresAt".into(), (now_ms() - 3_600_000).into());
-    if let Some(at) = ended_at {
-        oauth.insert("refreshTokenExpiresAt".into(), at.into());
-    }
-    fs::write(&path, serde_json::to_vec(&login).unwrap()).unwrap();
+    fs::write(&path, bytes).unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+/// A different access token for `X`'s account that the fixture's usage
+/// endpoint still reads as `X`: the account block its token encodes, with
+/// one more field.
+fn another_access_token(f: &Fixture) -> String {
+    const PREFIX: &str = "fake-rotation1753-";
+    let login = read_login(f);
+    let token = login["claudeAiOauth"]["accessToken"].as_str().unwrap();
+    let hex = token.strip_prefix(PREFIX).unwrap();
+    let bytes: Vec<u8> = hex
+        .as_bytes()
+        .chunks_exact(2)
+        .map(|b| u8::from_str_radix(std::str::from_utf8(b).unwrap(), 16).unwrap())
+        .collect();
+    let mut block: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    block["rotated"] = true.into();
+    let hex: String = serde_json::to_vec(&block)
+        .unwrap()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    format!("{PREFIX}{hex}")
 }
 
 /// The fixture with `X`'s login ended as [`end_login`] makes it, the rotate
@@ -63,6 +109,13 @@ fn fixture(ended_at: Option<i64>) -> Fixture {
     let f = Fixture::new();
     f.assert_isolated();
     end_login(&f, ended_at);
+    wrap(&f);
+    f
+}
+
+/// The rotate ledger naming `work` live, and the recording wrapper in place
+/// of `claude`.
+fn wrap(f: &Fixture) {
     let state = f.root.join(".auto-switch.d");
     for dir in [state.clone(), state.join("rotate")] {
         fs::create_dir_all(&dir).unwrap();
@@ -94,7 +147,6 @@ fn fixture(ended_at: Option<i64>) -> Fixture {
         ),
         0o755,
     );
-    f
 }
 
 /// The length and sha256 of `X`'s login file.
@@ -217,7 +269,107 @@ fn a_refresh_the_token_server_rejects_with_400_leaves_the_login_as_it_was() {
     assert!(server.posts() > 0, "the refresh reached the token URL");
 }
 
-// --- a token URL that rejects every refresh with 400 ------------------------
+/// A login whose refresh token is past its limit, with an access token that
+/// still works (inside the refresh margin, or an hour from expiry), is read
+/// with that token: not reported as signed out or ended, nothing refreshed,
+/// the file unchanged and no `claude` started for it.
+#[test]
+fn profile_usage_reads_a_working_access_token_whatever_its_refresh_limit() {
+    for access_ms in [30_000, 3_600_000] {
+        let f = Fixture::new();
+        f.assert_isolated();
+        set_login(&f, now_ms() + access_ms, Some(now_ms() - DAY_MS));
+        wrap(&f);
+        f.usage_direct(X, 40, 20);
+        let server = Rejecting::new();
+        let row = usage_keeps_the_login(&f, Some(&server.url()));
+        assert_eq!(row["state"], OK, "{access_ms}: {row}");
+        assert!(row["error"].is_null(), "{access_ms}: {row}");
+        assert_eq!(server.posts(), 0, "{access_ms}: no refresh is sent");
+        assert!(f.direct_usage_requests(X) > 0, "{access_ms}");
+    }
+}
+
+/// A refresh the token server rejects with 400 or 401 while another writer
+/// put a new access token in the login file is no verdict on the login: the
+/// file is read again and the usage read with the newer token. The file
+/// keeps the other writer's bytes and no `claude` starts for it.
+#[test]
+fn a_rejected_refresh_reads_with_a_token_another_writer_put_there_meanwhile() {
+    for code in [400, 401] {
+        let f = fixture(None);
+        f.usage_direct(X, 40, 20);
+        let mut rotated = read_login(&f);
+        let oauth = rotated["claudeAiOauth"].as_object_mut().unwrap();
+        oauth.insert("accessToken".into(), another_access_token(&f).into());
+        oauth.insert("expiresAt".into(), (now_ms() + 3_600_000).into());
+        let rotated = serde_json::to_vec(&rotated).unwrap();
+        let server = Rejecting::rotating(code, f.slot(X), rotated.clone());
+        let out = run(&f, &["profile", "usage", "--json"], Some(&server.url()));
+        let row = usage_row(&f, &out);
+        assert_eq!(server.posts(), 1, "{code}: {}", describe(&f, &out));
+        assert_eq!(fs::read(f.slot(X)).unwrap(), rotated, "{code}");
+        assert_eq!(starts_for_x(&f), Vec::<String>::new(), "{code}");
+        assert_eq!(row["state"], OK, "{code}: {row}");
+        assert_eq!(row["source"], "direct", "{code}: {row}");
+    }
+}
+
+/// A refresh whose answer replaces the refresh token and gives no
+/// `refresh_token_expires_in` removes the old `refreshTokenExpiresAt`, which
+/// belonged to the replaced token. An answer that gives one records it.
+#[test]
+fn a_refresh_that_replaces_the_refresh_token_replaces_its_limit() {
+    for lifetime in [None, Some(86_400_i64)] {
+        let f = fixture(Some(now_ms() + DAY_MS / 2));
+        f.usage_direct(X, 40, 20);
+        let mut answer = serde_json::json!({
+            "access_token": another_access_token(&f),
+            "refresh_token": "SENTINEL-TOKEN-replaced",
+            "expires_in": 3600,
+            "token_type": "Bearer"
+        });
+        if let Some(secs) = lifetime {
+            answer["refresh_token_expires_in"] = secs.into();
+        }
+        let server = Rejecting::granting(answer.to_string());
+        let before = now_ms();
+        let out = run(&f, &["profile", "usage", "--json"], Some(&server.url()));
+        let row = usage_row(&f, &out);
+        assert_eq!(server.posts(), 1, "{lifetime:?}: {}", describe(&f, &out));
+        assert_eq!(row["state"], OK, "{lifetime:?}: {row}");
+        assert_eq!(starts_for_x(&f), Vec::<String>::new(), "{lifetime:?}");
+        let login = read_login(&f);
+        let oauth = &login["claudeAiOauth"];
+        assert_eq!(oauth["refreshToken"], "SENTINEL-TOKEN-replaced");
+        match lifetime {
+            None => assert!(oauth.get(REFRESH_ENDS_AT).is_none(), "{oauth}"),
+            Some(secs) => {
+                let ends = oauth[REFRESH_ENDS_AT].as_i64().unwrap();
+                assert!(ends >= before + secs * 1000, "{ends}");
+                assert!(ends <= now_ms() + secs * 1000, "{ends}");
+            }
+        }
+    }
+}
+
+// --- a loopback token URL ---------------------------------------------------
+
+/// What the loopback token URL does with a refresh.
+#[derive(Clone)]
+enum Answer {
+    /// Rejects it with 400.
+    Reject400,
+    /// Writes `bytes` to `path`, as another writer would during the POST,
+    /// then rejects it with `code`.
+    Rotate {
+        code: u16,
+        path: std::path::PathBuf,
+        bytes: Vec<u8>,
+    },
+    /// Grants it with this JSON body.
+    Grant(String),
+}
 
 struct Rejecting {
     addr: SocketAddr,
@@ -228,6 +380,18 @@ struct Rejecting {
 
 impl Rejecting {
     fn new() -> Self {
+        Self::answering(Answer::Reject400)
+    }
+
+    fn rotating(code: u16, path: std::path::PathBuf, bytes: Vec<u8>) -> Self {
+        Self::answering(Answer::Rotate { code, path, bytes })
+    }
+
+    fn granting(body: String) -> Self {
+        Self::answering(Answer::Grant(body))
+    }
+
+    fn answering(answer: Answer) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let stop = Arc::new(AtomicBool::new(false));
@@ -239,7 +403,7 @@ impl Rejecting {
                     break;
                 }
                 if let Ok(s) = stream {
-                    answer_400(s, &counting);
+                    answer_refresh(s, &counting, &answer);
                 }
             }
         });
@@ -260,7 +424,7 @@ impl Rejecting {
     }
 }
 
-fn answer_400(mut stream: TcpStream, posts: &AtomicUsize) {
+fn answer_refresh(mut stream: TcpStream, posts: &AtomicUsize, answer: &Answer) {
     let mut reader = BufReader::new(stream.try_clone().unwrap());
     let mut first = String::new();
     if reader.read_line(&mut first).unwrap_or(0) == 0 {
@@ -282,13 +446,28 @@ fn answer_400(mut stream: TcpStream, posts: &AtomicUsize) {
         let mut body = vec![0; length];
         let _ = reader.read_exact(&mut body);
     }
-    if first.starts_with("POST ") {
+    let post = first.starts_with("POST ");
+    if post {
         posts.fetch_add(1, Ordering::SeqCst);
     }
-    let body = r#"{"error":"invalid_grant"}"#;
+    let rejected = r#"{"error":"invalid_grant"}"#;
+    let (status, body) = match answer {
+        Answer::Reject400 => ("400 Bad Request", rejected),
+        Answer::Rotate { code, path, bytes } => {
+            if post {
+                fs::write(path, bytes).unwrap();
+            }
+            if *code == 401 {
+                ("401 Unauthorized", rejected)
+            } else {
+                ("400 Bad Request", rejected)
+            }
+        }
+        Answer::Grant(body) => ("200 OK", body.as_str()),
+    };
     let _ = write!(
         stream,
-        "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
          Connection: close\r\n\r\n{body}",
         body.len()
     );

@@ -2095,11 +2095,11 @@ fn a_usable_access_token_reads_as_before_whatever_its_refresh_limit() {
 }
 
 /// An access token within `REFRESH_MARGIN_SECS` of expiry, whose refresh
-/// token is past its limit, is the window in which `claude` would refresh:
-/// no `claude` starts for it in any mode that would start one. The direct
-/// read still uses the stored token, with no refresh sent.
+/// token is past its limit, still works: no mode reports the login as not
+/// signed in, the modes that start `claude` start it as before, and the
+/// direct read uses the stored token with no refresh sent.
 #[test]
-fn an_access_token_in_its_refresh_margin_starts_no_fallback() {
+fn an_access_token_in_its_refresh_margin_is_not_reported_signed_out() {
     let _serial = crate::test_support::refresh_count_lock();
     let ended = Some(now() * 1000 - DAY_MS_3854);
     let in_margin = reason_margin_ms() / 2;
@@ -2111,8 +2111,9 @@ fn an_access_token_in_its_refresh_margin_starts_no_fallback() {
         let p = read(&env_for(&fake, mode), &s.plan(), &s.root, now(), |m| {
             fb.run(m)
         });
-        assert!(fb.calls().is_empty(), "{mode:?}: {:?}", fb.calls());
-        assert_ended_row(&p, reason::SIGN_IN_ENDED);
+        assert_eq!(fb.calls(), [mode], "{mode:?}");
+        assert_eq!(p.source, Some(Source::Fallback), "{mode:?}");
+        assert_ne!(p.report.state, UsageState::NotLoggedIn, "{p:?}");
     }
     let s = setup();
     login_expiring(&s, in_margin, ended);

@@ -132,7 +132,7 @@ pub(super) mod reason {
         /// Issue #3854: also a direct read's verdict on an expired access
         /// token whose login records a refresh token past its time limit
         /// (`refreshTokenExpiresAt`); nothing is sent for it. An access
-        /// token that has not expired is read with, and never refreshed.
+        /// token that has not expired is read with, and is not refreshed.
         SIGN_IN_ENDED = SignInEnded: "sign-in ended";
         EXPIRED = Expired: "token expired";
         TIMEOUT = Timeout: "timeout";
@@ -533,16 +533,11 @@ impl Creds {
     }
 
     /// Issue #3854: the refresh token is past its recorded time limit and
-    /// the access token is expired or within [`REFRESH_MARGIN_SECS`] of its
-    /// expiry, the window in which a reader refreshes before using it. An
-    /// access token with longer to run, or with no `expiresAt`, still reads
-    /// usage, and nothing needs a refresh for it yet.
+    /// the access token is at or past its `expiresAt`. An access token that
+    /// still works, even inside [`REFRESH_MARGIN_SECS`], or one with no
+    /// `expiresAt`, still reads usage, so the login is not ended yet.
     fn sign_in_ended(&self, now_ms: i64) -> bool {
-        self.refresh_ended(now_ms)
-            && expired_at(
-                self.expires_at_ms,
-                now_ms.saturating_add(REFRESH_MARGIN_SECS * 1000),
-            )
+        self.refresh_ended(now_ms) && expired_at(self.expires_at_ms, now_ms)
     }
 }
 
@@ -563,12 +558,12 @@ fn epoch_ms(v: &Value) -> Option<i64> {
 }
 
 /// Issue #3854: whether the login in `creds_dir` records a refresh token
-/// whose time limit is at or before `now_ms`, for an access token that is
-/// expired or within [`REFRESH_MARGIN_SECS`] of its expiry. Such a login can
-/// only be renewed by a fresh sign-in, and a `claude` started for it would
-/// try a refresh of its own. A login whose access token has longer to run
-/// is `false`: it still reads usage, by the direct read or by `claude`, and
-/// neither refreshes it. Reads the file as every direct read does; sends
+/// whose time limit is at or before `now_ms`, for an access token at or past
+/// its expiry: the same test the direct read makes before it sends anything.
+/// Such a login can only be renewed by a fresh sign-in, and a `claude`
+/// started for it would try a refresh of its own. A login whose access token
+/// still works is `false`: it still reads usage and is never reported as not
+/// signed in. Reads the file as every direct read does; sends
 /// nothing and writes nothing. A file that cannot be read is `false`.
 pub(super) fn sign_in_ended(creds_dir: &Path, now_ms: i64) -> bool {
     load(creds_dir).is_ok_and(|c| c.sign_in_ended(now_ms))
@@ -1411,7 +1406,7 @@ fn require_refresh_token(creds: &Creds, now_ms: i64) -> Result<(), &'static str>
     }
     // Issue #3854: an expired access token whose refresh token has passed
     // its recorded time limit cannot be renewed. Nothing is sent for it.
-    if expired && creds.refresh_ended(now_ms) {
+    if creds.sign_in_ended(now_ms) {
         return Err(reason::SIGN_IN_ENDED);
     }
     Ok(())

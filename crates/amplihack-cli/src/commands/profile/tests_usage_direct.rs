@@ -2841,33 +2841,29 @@ fn a_refresh_records_the_refresh_token_time_limit_only_when_given() {
 }
 
 /// The ended-login check keys on the access token too: a refresh token past
-/// its limit ends the login only when the access token is expired or within
-/// `REFRESH_MARGIN_SECS` of expiry, the window in which a reader would
-/// refresh it. An access token with longer to run, or no `expiresAt`, is
-/// not ended.
+/// its limit ends the login only when the access token is at or past its
+/// expiry. An access token that still works, even inside
+/// `REFRESH_MARGIN_SECS`, or one with no `expiresAt`, is not ended.
 #[test]
-fn an_ended_refresh_token_ends_the_login_only_near_access_expiry() {
+fn an_ended_refresh_token_ends_the_login_only_once_the_access_token_expires() {
     let now = now_ms();
     let ended = Some(json!(now - DAY_MS));
     let margin_ms = REFRESH_MARGIN_SECS * 1000;
     for (access_ms, want) in [
         (-1000, true),
-        (0, true),
-        (margin_ms / 2, true),
-        (margin_ms, true),
+        (margin_ms / 2, false),
+        (margin_ms, false),
         (margin_ms + 60_000, false),
         (3_600_000, false),
     ] {
         let l = login_ending(access_ms, ended.clone());
-        // `login_ending` reads its own clock; allow it to run ahead of
-        // `now` by up to a second at the margin's edge.
-        let at = if access_ms == margin_ms {
-            now + 1000
-        } else {
-            now
-        };
-        assert_eq!(sign_in_ended(&l.dir, at), want, "{access_ms}");
+        assert_eq!(sign_in_ended(&l.dir, now), want, "{access_ms}");
     }
+    // At the exact expiry the access token no longer works.
+    let l = login_ending(1000, ended.clone());
+    let at = l.doc()["claudeAiOauth"]["expiresAt"].as_i64().unwrap();
+    assert!(sign_in_ended(&l.dir, at), "at expiresAt");
+    assert!(!sign_in_ended(&l.dir, at - 1), "just before expiresAt");
     let l = login_ending(-1000, ended);
     let mut doc = l.doc();
     doc["claudeAiOauth"]
