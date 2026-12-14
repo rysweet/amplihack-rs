@@ -63,16 +63,21 @@ pub const ABORT_ENV: &str = "AMPLIHACK_AUTO_SWITCH_TEST_ABORT_AFTER";
 pub const PROFILES: [&str; 3] = ["work", "spare", "extra"];
 const BANNER: &str = "You are currently using your subscription to power your Claude Code usage";
 
-// Issue #3750: `auth status`, the sign-in end read, exits 1 at once
-// (`unknown`) and is not recorded as a start.
+// Issue #3750: `auth status`, the sign-in end read, prints
+// `<email>.auth` when it exists (see [`Fixture::sign_in_end`]) and otherwise
+// exits 1 at once (`unknown`). Neither is recorded as a start.
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
-case "$1 $2" in "auth status") exit 1 ;; esac
 case "$1" in
   --version) echo '2.1.319 (Claude Code)'; exit 0 ;;
 esac
 if [ -n "${CLAUDE_CONFIG_DIR+x}" ]; then cj="$CLAUDE_CONFIG_DIR/.claude.json"; else cj="$HOME/.claude.json"; fi
 email=$(sed -n 's/.*"emailAddress" *: *"\([^"]*\)".*/\1/p' "$cj" 2>/dev/null | head -n 1)
 [ -n "$email" ] || email=none
+case "$1 $2" in "auth status")
+  [ -f "$CANNED/$email.auth" ] || exit 1
+  cat "$CANNED/$email.auth"
+  exit 0 ;;
+esac
 case " $* " in
   *" --input-format "*)
     [ -f "$CANNED/$email.json" ] || exit 1
@@ -413,6 +418,17 @@ impl Fixture {
     /// all-models week line.
     pub fn usage_weekly_only(&self, p: &str, week: u32) {
         self.canned_usage(p, &format!("Current week (all models): {week}% used\n"));
+    }
+
+    /// Issue #3812: `auth status` for `p` reports the sign-in end `end`
+    /// (RFC 3339), as `claude` prints it.
+    pub fn sign_in_end(&self, p: &str, end: &str) {
+        let body = serde_json::json!({"loggedIn": true, "loginExpiresAt": end});
+        fs::write(
+            self.canned.join(format!("{}.auth", email(p))),
+            body.to_string(),
+        )
+        .unwrap();
     }
 
     pub fn canned_usage(&self, p: &str, lines: &str) {
@@ -802,7 +818,8 @@ pub fn assert_text_has_no_secrets(s: &str) {
 /// time; `--dry-run` lines do not. `switch <from>-><to>` is the line a
 /// `profile switch` swap writes (issue #1691). Issue #3812 adds `switch
 /// <name>: sign-in end not read: <cause>; the end was not checked`, written
-/// when the switch could not read the target's sign-in end. `reread:` lines (#1962) appear
+/// when the switch could not read the target's sign-in end, with a hint that
+/// names `profile usage --sign-in-ends` for a read the cache keeps. `reread:` lines (#1962) appear
 /// when a reading goes stale, as on a loaded host (#2042); issue #3804 adds
 /// the one that says what a live re-read returned. `affinity:` lines
 /// (#2136) follow a swap that is not within one organisation; a profile with
@@ -828,7 +845,7 @@ pub fn assert_log_grammar(line: &str, timed: bool) {
         line.to_string()
     };
     let kinds = regex::Regex::new(
-        r"^(cycle live=\S+( \S+:(s=\d+%,w=(\d+%|\?)(,cached=\d+s)?|failed|per-token|unknown, still running))?( \S+:(s=\d+%,w=(\d+%|\?)(,cached=\d+s)?( above ceiling \d+%| blocked until \S+ \((spend limit|session limit|week limit|credit limit|API key exhausted|API key revoked|API key rate limited|a recorded limit)\))?|failed|per-token|unknown, (HTTP 429|HTTP 429 \(usage retry deadline not passed\)|not read after HTTP 429|not read by the cycle's deadline|not read after a stop request|transport|identity unavailable|timeout|still running|probe error)(, last s=\d+%,w=\d+% \d+m ago)?))*|swap \S+->\S+ live (s=\d+% w=(\d+%|\?)( cached=\d+s)?|failed|unknown, still running) target s=\d+% w=(\d+%|\?)( last \d+m ago)? reason=(threshold|projected|upgrade|plan-room|failed-probe|overflow-in|overflow-out)( unconfirmed \((HTTP 429|transport|identity unavailable|timeout|still running|probe error)\))?|stay: .+|reject: \S+ .+|stale live reading; re-read|switch \S+->\S+|switch \S+: sign-in end not read: .+; the end was not checked|ALERT: .+|recovery: (rolled back|finished) an interrupted swap \S+->\S+|skip: .+|change: \S+ \S+ -> \S+ by pid=\d+ ppid=\d+ parent=\x22[^\x22]*\x22( recipe_run=\S+)?( invocation=\S+)?|stop: signal received; cycle abandoned|idle: auto-switch is off|sessions archive: .+|reread: \S+ (reading stale .+; fresh .+|live (stored direct reading|direct re-read) ((exhausted )?s=\d+% w=(\d+%|\?)(\([^)]+\))?|failed|unknown, still running) observed (\d+|none)|(failed|limit reached|time limit reached); treated as unknown)|affinity: (crossing|unresolved) \S+->\S+: .+|wake: .+|would .+)$",
+        r"^(cycle live=\S+( \S+:(s=\d+%,w=(\d+%|\?)(,cached=\d+s)?|failed|per-token|unknown, still running))?( \S+:(s=\d+%,w=(\d+%|\?)(,cached=\d+s)?( above ceiling \d+%| blocked until \S+ \((spend limit|session limit|week limit|credit limit|API key exhausted|API key revoked|API key rate limited|a recorded limit)\))?|failed|per-token|unknown, (HTTP 429|HTTP 429 \(usage retry deadline not passed\)|not read after HTTP 429|not read by the cycle's deadline|not read after a stop request|transport|identity unavailable|timeout|still running|probe error)(, last s=\d+%,w=\d+% \d+m ago)?))*|swap \S+->\S+ live (s=\d+% w=(\d+%|\?)( cached=\d+s)?|failed|unknown, still running) target s=\d+% w=(\d+%|\?)( last \d+m ago)? reason=(threshold|projected|upgrade|plan-room|failed-probe|overflow-in|overflow-out)( unconfirmed \((HTTP 429|transport|identity unavailable|timeout|still running|probe error)\))?|stay: .+|reject: \S+ .+|stale live reading; re-read|switch \S+->\S+|switch \S+: sign-in end not read: .+; the end was not checked(; `amplihack profile usage --sign-in-ends` reads it again)?|ALERT: .+|recovery: (rolled back|finished) an interrupted swap \S+->\S+|skip: .+|change: \S+ \S+ -> \S+ by pid=\d+ ppid=\d+ parent=\x22[^\x22]*\x22( recipe_run=\S+)?( invocation=\S+)?|stop: signal received; cycle abandoned|idle: auto-switch is off|sessions archive: .+|reread: \S+ (reading stale .+; fresh .+|live (stored direct reading|direct re-read) ((exhausted )?s=\d+% w=(\d+%|\?)(\([^)]+\))?|failed|unknown, still running) observed (\d+|none)|(failed|limit reached|time limit reached); treated as unknown)|affinity: (crossing|unresolved) \S+->\S+: .+|wake: .+|would .+)$",
     )
     .unwrap();
     assert!(kinds.is_match(&msg), "line outside the grammar: {line:?}");

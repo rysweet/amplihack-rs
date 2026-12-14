@@ -12579,17 +12579,29 @@ so it refuses every profile the rotator would refuse, and the result is
 exactly what a rotate swap to `<name>` would leave. Switching moves that profile's login file away from sessions started with
 `--profile <name>`, so those sessions lose their login while the pin stands. Then it pins rotation to `<name>` (see [Rotate pin](#rotate-pin)) and
 makes `<name>` the default for new launches. No rotator needs to be running.
-When the sign-in end cache has no end for `<name>`, the switch runs
-`claude auth status` once for the login in its profile folder before it
-takes the lock, so a login whose sign-in end has passed is refused whether or
-not its end was cached. When the rotate ledger names `<name>` as the live
-login, nothing moves and nothing is read.
-That read can take up to the sign-in end read timeout; it holds no lock while
-it waits. When it gives no end (`claude` missing, timed out, exited non-zero,
-or printed no `loginExpiresAt`) or there is no login file to read (cause
-`no login file`; no `claude` runs then), the switch goes on without the end check and
-says so in one line on stderr and in the rotate log, naming the cause:
-`switch <name>: sign-in end not read: <cause>; the end was not checked`.
+When the sign-in end cache holds neither an end nor a kept failed read for
+`<name>`'s login file, the switch runs `claude auth status` once for the
+login in its profile folder before it takes the lock, so a login whose
+sign-in end has passed is refused whether or not its end was cached. A kept
+failed read is not run again by the switch until the login file changes;
+`amplihack profile usage --sign-in-ends` reads it again. When the rotate
+ledger names `<name>` as the live login, nothing moves and nothing is read.
+Nothing is read for a login in the auto-switch exclude list, or for any
+login when that list cannot be read, as for every other command; the switch
+to an excluded login is then refused as `excluded`.
+That read can take up to the probe timeout, `AMPLIHACK_PROFILE_USAGE_TIMEOUT_SECS`
+(default 120 seconds); it holds no lock while it waits. The end it gives is
+used only when the login file is still the one that was read once the lock
+is held. When it gives no end (`claude` missing, timed out, exited non-zero,
+or printed no `loginExpiresAt`), when there is no login file to read (cause
+`no login file`; no `claude` runs then), or when the login file changed
+after it was read (cause `the login file changed after it was read`), the
+switch goes on without the end check and says so in one line on stderr and
+in the rotate log, naming the cause:
+`switch <name>: sign-in end not read: <cause>; the end was not checked`. For
+a read the cache keeps, the line adds
+``; `amplihack profile usage --sign-in-ends` reads it again``. No such line
+is written when the locked snapshot finds `<name>` live, since nothing moves.
 
 A credit login (marked `overflow=`, not an API-key profile) with a running
 session is not refused (issue #3769). Moving its login would log that session
@@ -12623,6 +12635,13 @@ if a later step refuses. When no recovery ran, a refusal changes nothing.
    `RotateUnsupported`. There is no live login to move and no rotation
    there, so the switch cannot succeed; like every other refusal it writes
    nothing, `.default` included.
+   Then, with no lock held, read `<name>`'s sign-in end as described above:
+   from the cache, or by running `claude auth status` once when the cache
+   holds neither an end nor a kept failure for its login file. Nothing is
+   read for an API-key profile, a login in the exclude list (or any login
+   when that list cannot be read), or the login the ledger names as live.
+   The read may write the sign-in end cache. Its end and its line are used
+   in step 6.
 3. Run the [prototype check](#rotate-prototype-coexistence) and check that
    the profile root is private.
 4. Take `<root>/.auto-switch.d/lock`, waiting up to 2 seconds. A busy lock is
@@ -12637,10 +12656,15 @@ if a later step refuses. When no recovery ran, a refusal changes nothing.
 
    | Live login | Action |
    |------------|--------|
-   | `<name>` | Nothing moves. Step 7 is skipped. |
+   | `<name>` | Nothing moves. Step 7 is skipped. The step 2 read's line is not written. |
    | Another profile | Swap from that profile to `<name>`. |
    | No profile owns it | Adopt it as `default-original` (or the next free name), then swap, as the rotator does. |
    | `no-login`, `hand-change`, `home-unreadable` or `ambiguous` | Refused with the matching ALERT text, without the `ALERT: ` prefix. No ALERT is written to the ledger. |
+
+   When `<name>` is not live, the end read in step 2 is added to the list
+   built under the lock if that list has no end for `<name>` and the login
+   file is unchanged, so step 7 refuses a passed end, and the step 2 line,
+   if any, is written.
 
    Then, whether or not `<name>` is already live: when `<name>` is an
    [overflow profile](#rotate-overflow) with an active
@@ -12673,6 +12697,7 @@ if a later step refuses. When no recovery ran, a refusal changes nothing.
    | `hosting` | `its directory holds another account's login for auto-switch` |
    | `parked` | `auto-switch has parked its own login` |
    | `no account` | Its login has no usable trusted identity for the required ownership check. The message includes the [cause](#identity-read-causes). |
+   | `sign-in ends within margin` | `its sign-in ended at <time>; the end has passed; sign in to it again` when the end has passed, or `its sign-in ends at <time>, within --sign-in-end-margin; sign in to it again` when it is within the margin. `<time>` is UTC. A credit login with a running session takes the pointer-only path instead and is not checked. |
 
    `excluded` and `parked` refuse too. The exclude list keeps a profile out
    of rotation, and a switch is a rotation done by hand; to switch to an
@@ -13191,6 +13216,7 @@ run and prints their `reread:` lines; see
 | `sessions archive: <error>` | The daily session archive did not run, or stopped; `<error>` is one of the [`sessions` messages](./sessions-command.md#messages) or the lock line. |
 | `switch <from>-><to>` | A swap made by [`profile switch`](#rotate-switch). It has no usage readings, because `switch` measures no usage, and it does not start with `swap `, so a search for rotator swaps does not match it. |
 | `skip: <name> is already the live login; nothing moved` | `profile switch` found `<name>` already live. |
+| `switch <name>: sign-in end not read: <cause>; the end was not checked` | `profile switch` could not read `<name>`'s sign-in end and went on without the end check (issue #3812); see [Rotate switch](#rotate-switch). For a read the cache keeps, the line ends with ``; `amplihack profile usage --sign-in-ends` reads it again``. |
 | `would refresh: expired login in ~/.claude` / `would seed: record for live profile <L> from a fresh reading` / `would note: no record for live profile <L>: <reason>; nothing moved; run: amplihack profile seed-record <L>` / `would swap ...` / `would block <name> (spend limit) until <time>` / `would adopt ~/.claude as <name>` / `would stay` / `would stay (live probe failed (1/3))` / `would stay (held by switch to <name>)` / `would stay (pin unreadable)` / `would alert: ...` / `would recover an interrupted swap (phase <phase>)` / `would alert: rotate recovery is inconsistent` / `would alert: the rotate journal is damaged` / `would recover: <recovered line>` / `would_refuse <name>: <reason>` | `--dry-run` only. `would_refuse` is printed in place of `would swap` when the target is an API-key profile that fails its [login check](#api-key-login-check). |
 
 Identity refusals write an ALERT on every affected rotation cycle;

@@ -16,14 +16,16 @@
 //!   (`openat(3</proc>, "4242/environ")`).
 //!
 //! `/proc/self/*`, `/proc/<own pid>/*` and system files such as
-//! `/proc/loadavg` are allowed. One `/proc` open is allowed, and only to a
-//! process running `bwrap`: an `O_PATH` open of `/proc` itself. `bwrap`,
-//! which runs the `claude auth status` probe of `profile switch` (issue
-//! #3812), opens `/proc` this way to write its sandbox child's id maps. An
-//! `O_PATH` handle cannot list the directory, and every name read through
-//! it is still checked, so a foreign pid named through it is flagged. Each
-//! test also checks that the command read its fake tree, so a trace that
-//! saw nothing cannot pass.
+//! `/proc/loadavg` are allowed. One `/proc` open is allowed, only in the
+//! `profile switch` check and only to a process running `bwrap`: an
+//! `O_PATH` open of `/proc` itself. `bwrap`, which runs the `claude auth
+//! status` probe of `profile switch` (issue #3812), opens `/proc` this way
+//! to write its sandbox child's id maps. An `O_PATH` handle cannot list the
+//! directory, and every name read through it is still checked, so a
+//! foreign pid named through it is flagged. When `strace` splits that open
+//! into an `<unfinished ...>` line and a `<... openat resumed>` line, the
+//! flags of the first apply to the second. Each test also checks that the
+//! command read its fake tree, so a trace that saw nothing cannot pass.
 //!
 //! This catches a host read wherever it is written, including in a file no
 //! source guard lists.
@@ -106,20 +108,32 @@ fn traced(strace: &Path, cmd: &Command, log: &Path) -> Command {
 /// `/proc/<pid>/...` for a pid that is neither in the traced tree nor in
 /// `allowed`. `trace` is `strace -f -y -o` output: each line starts with the
 /// pid that made the call, and descriptors carry their path (`3</proc>`).
-fn host_proc_reads(trace: &str, allowed: &BTreeSet<u32>) -> Vec<String> {
+/// With `bwrap_o_path`, a `bwrap` process may hold an `O_PATH` handle on
+/// `/proc` itself; only the `profile switch` check passes it.
+fn host_proc_reads(trace: &str, allowed: &BTreeSet<u32>, bwrap_o_path: bool) -> Vec<String> {
     let traced: BTreeSet<u32> = trace.lines().filter_map(pid_of).collect();
     let foreign = |pid: u32| !traced.contains(&pid) && !allowed.contains(&pid);
     let mut programs = Programs::default();
+    // The flags of each process's unfinished `openat`, for its resumed line.
+    let mut open_flags = std::collections::BTreeMap::<u32, String>::new();
     let mut bad = Vec::new();
     for line in trace.lines() {
         let Some(pid) = pid_of(line) else {
             continue;
         };
         programs.see(pid, line);
-        // The flags follow the path; only `bwrap` may hold an `O_PATH`
-        // handle on `/proc` itself.
-        let flags = line.split('"').nth(2).unwrap_or("");
-        let o_path_ok = flags.contains("O_PATH") && programs.is_bwrap(pid);
+        // The flags follow the path. A resumed open carries none: they are
+        // on its unfinished line.
+        let flags = if line.contains("<... openat resumed>") {
+            open_flags.remove(&pid).unwrap_or_default()
+        } else {
+            let flags = line.split('"').nth(2).unwrap_or("").to_string();
+            if line.contains(" openat(") && line.ends_with("<unfinished ...>") {
+                open_flags.insert(pid, flags.clone());
+            }
+            flags
+        };
+        let o_path_ok = bwrap_o_path && flags.contains("O_PATH") && programs.is_bwrap(pid);
         let named = named_path(line);
         // What an open returned: reopening a `/proc` handle through
         // `/proc/self/fd/N` names no table, but returns one.
@@ -240,8 +254,10 @@ impl Programs {
 }
 
 /// Runs `cmd` under strace and asserts that it read `fake` and never the
-/// host table. Returns the command's output; `None` when the check is skipped.
-fn check(name: &str, cmd: &Command, fake: &Path) -> Option<Output> {
+/// host table. `bwrap_o_path` allows `bwrap`'s `O_PATH` open of `/proc`
+/// (see [`host_proc_reads`]). Returns the command's output; `None` when the
+/// check is skipped.
+fn check(name: &str, cmd: &Command, fake: &Path, bwrap_o_path: bool) -> Option<Output> {
     let strace = strace()?;
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("trace");
@@ -256,7 +272,7 @@ fn check(name: &str, cmd: &Command, fake: &Path) -> Option<Output> {
         !stderr.contains("AMPLIHACK_TEST_PROC_ROOT ignored"),
         "{name}: the child refused its fake tree: {stderr}"
     );
-    let bad = host_proc_reads(&trace, &linked_pids(fake));
+    let bad = host_proc_reads(&trace, &linked_pids(fake), bwrap_o_path);
     assert!(
         bad.is_empty(),
         "{name} read the host process table (see \
@@ -302,6 +318,12 @@ fn the_trace_parser_flags_host_reads_and_nothing_else() {
 102 openat(AT_FDCWD</>, \"/proc\", O_RDONLY|O_PATH) = 3</proc>
 102 openat(3</proc>, \"101/uid_map\", O_RDONLY|O_PATH) = 4</proc/101/uid_map>
 102 openat(3</proc>, \"4244/environ\", O_RDONLY) = 5</proc/4244/environ>
+102 openat(AT_FDCWD</>, \"/proc\", O_RDONLY|O_PATH <unfinished ...>
+101 openat(AT_FDCWD</tmp>, \"/proc/self/stat\", O_RDONLY) = 6</proc/101/stat>
+102 <... openat resumed>) = 6</proc>
+102 openat(3</proc>, \".\", O_RDONLY|O_DIRECTORY) = 7</proc>
+102 openat(AT_FDCWD</>, \"/proc\", O_RDONLY|O_DIRECTORY <unfinished ...>
+102 <... openat resumed>) = 8</proc>
 100 openat(AT_FDCWD</tmp>, \"/proc\", O_RDONLY|O_CLOEXEC|O_PATH) = 3</proc>
 100 openat(3</proc>, \"4242/environ\", O_RDONLY|O_CLOEXEC) = 4</proc/4242/environ>
 100 openat(3</proc>, \".\", O_RDONLY|O_DIRECTORY) = 4</proc>
@@ -313,10 +335,15 @@ fn the_trace_parser_flags_host_reads_and_nothing_else() {
 101 readlink(\"/proc/4243/cwd\", \"/\", 4096) = 1
 100 openat(AT_FDCWD</tmp>, \"/proc/sys/kernel/pid_max\", O_RDONLY) = 3</proc/sys/kernel/pid_max>
 ";
-    let bad = host_proc_reads(trace, &BTreeSet::new());
+    let bad = host_proc_reads(trace, &BTreeSet::new(), true);
     let expect = [
         "\"/proc\", O_RDONLY|O_NONBLOCK",
         "102 openat(3</proc>, \"4244/environ\"",
+        // `bwrap` reopening `/proc` for listing, through its handle and by
+        // path in the split form, both lines of which name `/proc`.
+        "102 openat(3</proc>, \".\"",
+        "102 openat(AT_FDCWD</>, \"/proc\", O_RDONLY|O_DIRECTORY <unfinished",
+        "102 <... openat resumed>) = 8</proc>",
         "100 openat(AT_FDCWD</tmp>, \"/proc\", O_RDONLY|O_CLOEXEC|O_PATH)",
         "100 openat(3</proc>, \"4242/environ\"",
         "100 openat(3</proc>, \".\"",
@@ -333,9 +360,22 @@ fn the_trace_parser_flags_host_reads_and_nothing_else() {
 
     // Allowed pids may be named, by path or through a handle; `/proc`
     // itself never may.
-    let bad = host_proc_reads(trace, &BTreeSet::from([4242]));
+    let bad = host_proc_reads(trace, &BTreeSet::from([4242]), true);
     assert_eq!(bad.len(), expect.len() - 2, "{bad:#?}");
     assert!(bad.iter().all(|l| !l.contains("4242/")), "{bad:#?}");
+
+    // Outside the `profile switch` check, `bwrap`'s `O_PATH` opens of `/proc`
+    // are flagged too: by path, and both lines of the split form.
+    let bad = host_proc_reads(trace, &BTreeSet::new(), false);
+    let o_path = [
+        "102 openat(AT_FDCWD</>, \"/proc\", O_RDONLY|O_PATH) = 3</proc>",
+        "102 openat(AT_FDCWD</>, \"/proc\", O_RDONLY|O_PATH <unfinished ...>",
+        "102 <... openat resumed>) = 6</proc>",
+    ];
+    assert_eq!(bad.len(), expect.len() + o_path.len(), "{bad:#?}");
+    for want in o_path {
+        assert!(bad.iter().any(|l| l == want), "{want:?} not in {bad:#?}");
+    }
 }
 
 // --- the commands -------------------------------------------------------------
@@ -357,7 +397,9 @@ fn profile_commands_never_read_the_host_process_table() {
         &["profile", "switch", "spare"],
         &["profile", "rotate", "--dry-run"],
     ] {
-        check(&args.join(" "), &f.cmd(args), fake.path());
+        // Only the switch runs the probe under `bwrap` (issue #3812).
+        let bwrap_o_path = args == ["profile", "switch", "spare"];
+        check(&args.join(" "), &f.cmd(args), fake.path(), bwrap_o_path);
     }
 }
 
@@ -378,7 +420,7 @@ fn sessions_archive_never_reads_the_host_process_table() {
     let dest = fx.dest.to_str().unwrap().to_string();
     let mut c = fx.cmd(&["sessions", "archive", "--dest", &dest]);
     c.env(PROC_ROOT_ENV, fake.path());
-    check("sessions archive", &c, fake.path());
+    check("sessions archive", &c, fake.path(), false);
 }
 
 #[test]
@@ -396,7 +438,7 @@ fn cleanup_never_reads_the_host_process_table() {
     }
     let mut c = fx.amplihack();
     c.args(["cleanup", "--format", "json", "--only", "tmp-leftover"]);
-    let Some(out) = check("cleanup", &c, fx.proc.path()) else {
+    let Some(out) = check("cleanup", &c, fx.proc.path(), false) else {
         return;
     };
     assert!(
@@ -477,7 +519,7 @@ fn recipe_stop_by_run_id_reads_no_host_process_table() {
         .into_iter()
         .chain(ancestry.iter().copied())
         .collect();
-    let bad = host_proc_reads(&trace, &allowed);
+    let bad = host_proc_reads(&trace, &allowed, false);
     assert!(
         bad.is_empty(),
         "recipe stop <run_id> read the host process table (issue #2175):\n{}",

@@ -5,12 +5,12 @@
 
 use super::cycle::Ctx;
 use super::settings;
-use super::switch::{NO_LOGIN_FILE, switch_in, unread_line};
+use super::switch::{NO_LOGIN_FILE, NOT_READ, REPLACED, kept_line, switch_in, unread_line};
 use super::tests_swap::{env, n};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::FakeExchange;
 use crate::commands::profile::pointer;
-use crate::commands::profile::sign_in_end::{Cause, Claude, utc};
+use crate::commands::profile::sign_in_end::{Cause, Claude, cache_path, utc};
 use crate::commands::profile::tests_sign_in_end::StandIn;
 use std::fs;
 
@@ -68,7 +68,7 @@ fn switch_logs_the_cause_when_the_end_read_fails() {
     assert_eq!(live.as_deref(), Some("spare"), "the switch moved");
     assert_eq!(s.count("spare"), 1, "the reader ran once for the target");
     let log = fs::read_to_string(&e.rs.log).unwrap_or_default();
-    let line = unread_line(&n("spare"), Some(Cause::Exited.text()));
+    let line = kept_line(&n("spare"), Some(Cause::Exited.text()));
     assert!(log.contains(&line), "{line:?} not in the log:\n{log}");
 }
 
@@ -97,7 +97,7 @@ fn switch_to_the_live_login_reads_no_end() {
     assert_eq!(s.count("live"), 0, "~/.claude was not read");
     assert_eq!(s.count("work"), 0, "the parked folder was not read");
     let log = fs::read_to_string(&e.rs.log).unwrap_or_default();
-    assert!(!log.contains("sign-in end not read"), "{log}");
+    assert!(!log.contains(NOT_READ), "{log}");
 }
 
 /// A subscription target with no login file runs no `claude`, and the
@@ -132,7 +132,7 @@ fn switch_to_an_api_key_profile_reads_no_end() {
     let _ = switch_in(ctx_with(&e, s.claude()), &n("spare"));
     assert_eq!(s.count("spare"), 0, "no claude ran for an API-key profile");
     let log = fs::read_to_string(&e.rs.log).unwrap_or_default();
-    assert!(!log.contains("sign-in end not read"), "{log}");
+    assert!(!log.contains(NOT_READ), "{log}");
 }
 
 /// The common API-key cases: no login file at all, with an `api-key`
@@ -157,9 +157,92 @@ fn switch_to_an_api_key_profile_without_a_login_file_reads_no_end() {
         let _ = switch_in(ctx_with(&e, s.claude()), &n("spare"));
         assert_eq!(s.count("spare"), 0, "no claude ran for an API-key profile");
         let log = fs::read_to_string(&e.rs.log).unwrap_or_default();
-        assert!(
-            !log.contains("sign-in end not read"),
-            "override={with_override}: {log}"
-        );
+        assert!(!log.contains(NOT_READ), "override={with_override}: {log}");
     }
+}
+
+/// A login in the auto-switch exclude list is never read by any command,
+/// since a renewal here could sign out another machine that shares it; nor
+/// is any login read when that list cannot be read. The switch to it is
+/// refused later, so the read would decide nothing.
+#[test]
+fn switch_to_an_excluded_login_reads_no_end() {
+    use std::os::unix::fs::PermissionsExt;
+    // An excluded `spare`, then an exclude file open to other users, which
+    // cannot be trusted and so excludes every profile.
+    for (body, mode) in [
+        ("enabled=off\nthreshold=95\nexclude=spare\n", 0o600),
+        ("enabled=off\nthreshold=95\nexclude=\n", 0o666),
+    ] {
+        let (e, s) = (env(), StandIn::new());
+        let end = chrono::Utc::now().timestamp() - 3 * 3600;
+        s.answer("spare", &utc(Some(end)));
+        let toggle = e.root.join(".auto-switch");
+        fs::write(&toggle, body).unwrap();
+        fs::set_permissions(&toggle, fs::Permissions::from_mode(mode)).unwrap();
+
+        let result = switch_in(ctx_with(&e, s.claude()), &n("spare"));
+        assert!(result.is_err(), "mode {mode:o}: {result:?}");
+        assert_eq!(s.count("spare"), 0, "mode {mode:o}: no claude ran");
+        assert_eq!(s.count("live"), 0, "mode {mode:o}: no claude ran");
+        let log = fs::read_to_string(&e.rs.log).unwrap_or_default();
+        assert!(!log.contains(NOT_READ), "mode {mode:o}: {log}");
+    }
+}
+
+/// With a cache that cannot be written, the locked snapshot cannot read the
+/// end back, so the end read before the lock is merged into it. The merge
+/// takes place only while the login file is the one that was read.
+#[test]
+fn an_unsaved_end_is_used_only_for_the_login_file_that_was_read() {
+    for replaced in [false, true] {
+        let (e, s) = (env(), StandIn::new());
+        let end = chrono::Utc::now().timestamp() - 3 * 3600;
+        s.answer("spare", &utc(Some(end)));
+        let spare_file = e.root.join("spare").join(".credentials.json");
+        if replaced {
+            // A new sign-in replaces the file while `claude` reads the old one.
+            s.replace_login("spare", &spare_file);
+        }
+        fs::create_dir_all(cache_path(&e.root)).unwrap();
+
+        let result = switch_in(ctx_with(&e, s.claude()), &n("spare"));
+        assert_eq!(s.count("spare"), 1, "replaced={replaced}: one read");
+        let log = fs::read_to_string(&e.rs.log).unwrap_or_default();
+        let dropped = unread_line(&n("spare"), Some(REPLACED));
+        let named_end = |r: &Result<_, ProfileError>| matches!(r, Err(ProfileError::RotateRefused(why)) if why.contains(&utc(Some(end))));
+        if replaced {
+            assert!(
+                !named_end(&result),
+                "the old file's end decided: {result:?}"
+            );
+            assert!(log.contains(&dropped), "{dropped:?} not in the log:\n{log}");
+        } else {
+            assert!(named_end(&result), "expected the end refusal: {result:?}");
+            assert!(!log.contains(&dropped), "{log}");
+        }
+    }
+}
+
+/// When the locked snapshot finds the target live, though the ledger did
+/// not name it (a login-less profile whose recorded account is the one in
+/// `~/.claude`), the switch moves nothing, so no unread-end line is written.
+#[test]
+fn no_unread_line_when_the_locked_snapshot_finds_the_target_live() {
+    use crate::commands::profile::auto_switch::kit::State;
+    let (e, s) = (env(), StandIn::new());
+    // No ledger: the read runs for `work`'s folder, which has no login file.
+    fs::remove_file(&e.rs.ledger).unwrap();
+    assert!(!e.slot("work").exists());
+    let state = State::new(&e.root).unwrap();
+    let a = super::tests::tests_fixture_identity::read(&e.home.join(".claude")).unwrap();
+    crate::commands::profile::expected::record(&state, &n("work"), &a).unwrap();
+
+    let result = switch_in(ctx_with(&e, s.claude()), &n("work"));
+    assert!(
+        matches!(&result, Ok(Ok(super::switch::Switched::AlreadyLive(w))) if w.as_str() == "work"),
+        "{result:?}"
+    );
+    let log = fs::read_to_string(&e.rs.log).unwrap_or_default();
+    assert!(!log.contains(NOT_READ), "{log}");
 }

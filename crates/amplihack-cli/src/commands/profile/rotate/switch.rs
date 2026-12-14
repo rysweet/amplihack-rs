@@ -11,14 +11,20 @@
 //! switch record, so launches through the pointer use its folder directly.
 //! `release` removes the pin and the default together, under the same lock,
 //! for `profile switch --none`. Prints nothing to stdout and never starts
-//! the rotator. Issue #3812: when the cache holds no sign-in end for NAME, the
-//! switch runs `claude auth status` once for NAME's login in its profile
-//! folder, through the rotator's reader and before it takes the lock. It
+//! the rotator. Issue #3812: when the cache holds no sign-in end and no kept
+//! failed read for NAME's login file, the switch runs `claude auth status`
+//! once for NAME's login in its profile folder, through the rotator's reader
+//! and before it takes the lock. A kept failure is not read again until the
+//! login file changes; `profile usage --sign-in-ends` reads it again. It
 //! reads nothing when the ledger names NAME as the live login, since that
-//! switch moves nothing. A target with no login file runs nothing. A passed
-//! end of a parked target is refused whether or not it was cached. A read
-//! that gives no end is
-//! reported on stderr and in the log with its cause; see "Rotate switch" in
+//! switch moves nothing, nor for a login in the auto-switch exclude list or
+//! when that list cannot be read. A target with no login file runs nothing.
+//! The end read is used only when the login file is unchanged under the
+//! lock. A passed end of a parked target is refused whether or not it was
+//! cached, except on the pointer-only path of a credit login with a running
+//! session, which moves no login and checks no end. A read that gives no end
+//! is reported on stderr and in the log with its cause, unless the locked
+//! snapshot finds NAME live; see "Rotate switch" in
 //! docs/reference/profile-command.md.
 
 use super::TuneFlags;
@@ -54,7 +60,7 @@ pub use switch_release::release;
 mod end_read_before_lock;
 use end_read_before_lock::read_end;
 #[cfg(test)]
-pub(super) use end_read_before_lock::{NO_LOGIN_FILE, unread_line};
+pub(super) use end_read_before_lock::{NO_LOGIN_FILE, NOT_READ, REPLACED, kept_line, unread_line};
 
 #[path = "switch_refusal.rs"]
 mod refusal;
@@ -138,13 +144,8 @@ pub(super) fn switch_in(
     let store = &ctx.store.clone();
     let home = &ctx.home.clone();
     // No `claude` runs under the lock, so the end is read first.
-    let (end, read_lines) = read_end(&ctx, name);
+    let read = read_end(&ctx, name);
     let (mut out, prelude) = locked_prelude(&mut ctx, false, false)?;
-    for line in &read_lines {
-        // The person running the switch sees these too, not only the log.
-        eprintln!("warning: {line}");
-        out.emit(now(), line);
-    }
     // Issue #1700: a pinned API key that cannot work would hold the login
     // there, and `.default` would launch it directly, so a blocked key
     // refuses the whole switch and writes nothing.
@@ -165,19 +166,36 @@ pub(super) fn switch_in(
         // reached; a hand change arrives as `LiveUnusable` (issue #1693).
         Prelude::Guided => return Err(ProfileError::RotateRefused(GUIDED.into())),
     };
-    // Issue #3812: an end the cache lacked is merged into the snapshot, so
-    // the candidate check below refuses a passed end. A cached end wins.
-    if let Some(end) = end
-        && !first.sign_in_ends.contains_key(name.as_str())
-    {
-        first.sign_in_ends.insert(name.to_string(), end);
-        let Snap {
-            sign_in_ends,
-            candidates,
-            skips,
-            ..
-        } = &mut first;
-        leave_out(&ctx.settings, sign_in_ends, now(), candidates, skips);
+    // Issue #3812: the read's lines and end apply only when the locked
+    // snapshot finds the target parked; a switch to the live login moves
+    // nothing, so its end decides nothing and no line is written.
+    if !matches!(&first.live, LiveId::Known(live) if live == name) {
+        let mut lines = read.lines.clone();
+        // An end the cache lacked is merged into the snapshot, so the
+        // candidate check below refuses a passed end. A cached end wins. The
+        // read is used only while the login file is the one that was read,
+        // as the rotator's own rule for an end read without the lock.
+        if !first.sign_in_ends.contains_key(name.as_str()) {
+            match read.current(name) {
+                Ok(Some(end)) => {
+                    first.sign_in_ends.insert(name.to_string(), end);
+                    let Snap {
+                        sign_in_ends,
+                        candidates,
+                        skips,
+                        ..
+                    } = &mut first;
+                    leave_out(&ctx.settings, sign_in_ends, now(), candidates, skips);
+                }
+                Ok(None) => {}
+                Err(line) => lines.push(line),
+            }
+        }
+        for line in &lines {
+            // The person running the switch sees these too, not only the log.
+            eprintln!("warning: {line}");
+            out.emit(now(), line);
+        }
     }
     let source = match &first.live {
         LiveId::Known(live) if live == name && first.ended_owner.is_some() => {

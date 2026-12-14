@@ -11,11 +11,18 @@
   so it is not read and no line is logged for it, whether or not it has a
   login file. A subscription login with no login file runs no `claude` and
   is reported with the cause `no login file`.
+  A login in the auto-switch exclude list is not read, nor is any login
+  when that list cannot be read. A kept failed read is not run again by the
+  switch until the login file changes; `profile usage --sign-in-ends` reads
+  it again. The end is used only when the login file is unchanged once the
+  lock is held.
   A read that gives no end does not refuse: the switch goes on and says in
   one line on stderr and in the rotate log that the end was not checked,
-  naming the cause.
+  naming the cause. No such line is written when the target turns out to be
+  the live login.
 - The host process table strace check now runs `strace -y`, so a name read
   relative to a `/proc` handle, a reopened `/proc` handle and `fchdir` into
-  `/proc` are checked. Only a process running `bwrap` may open `/proc` with
-  `O_PATH`.
+  `/proc` are checked. Only in the `profile switch` check may a process
+  running `bwrap` open `/proc` with `O_PATH`, including when `strace`
+  splits that open into two lines.
   ([#3812](https://github.com/rysweet/amplihack-rs/issues/3812))

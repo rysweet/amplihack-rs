@@ -75,6 +75,24 @@ fn assert_refused_cleanly(f: &Fixture, args: &[&str], want: &str) {
 
 // --- AC1/AC2: the live login moves -----------------------------------------
 
+/// Issue #3812: with no cached sign-in end, the switch runs `claude auth
+/// status` for the target; an end that has passed refuses the switch, and
+/// nothing moves.
+#[test]
+fn switch_refuses_a_target_whose_uncached_sign_in_end_has_passed() {
+    let f = Fixture::new();
+    let end = (chrono::Utc::now() - chrono::Duration::hours(3))
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
+    f.sign_in_end("spare", &end);
+    assert_refused_cleanly(&f, &["profile", "switch", "spare"], &end);
+    assert_eq!(
+        ino(&f.slot("spare")),
+        Some(f.spare_ino),
+        "spare stayed parked"
+    );
+}
+
 #[test]
 fn switch_moves_the_live_login_and_says_so_in_three_lines() {
     let f = Fixture::new();
