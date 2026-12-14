@@ -11,13 +11,14 @@
 //! any other turn; if it raises neither `Stop` nor `StopFailure`, only a
 //! hook already waiting from the turn before sees the move.
 //!
-//! The hook acts only on the rotator's own move between plan logins
-//! ([`qualifies`]), never on a hand `profile switch`, an overflow or
-//! API-key move, or a move from before the session's last prompt that no
-//! earlier hook saw. Who made the move, and between which logins, is read
-//! from the swap record's `rotator_plan_move`, which the rotator writes
-//! with the move, so a move stays qualified while later quiet cycles
-//! overwrite the ledger's last cycle.
+//! The hook acts only on the rotator's own moves ([`qualifies`]): between
+//! plan logins, and (issue #3851) to or from a credit login. It never acts
+//! on a hand `profile switch`, an API-key move, or a move from before the
+//! session's last prompt that no earlier hook saw. Who made the move, and
+//! between which logins, is read from the swap record's `rotator_plan_move`
+//! or `rotator_credit_move`, which the rotator writes with the move, so a
+//! move stays qualified while later quiet cycles overwrite the ledger's
+//! last cycle.
 //!
 //! Order: auto-switch on, a `Stop` payload with a usable session id, no
 //! `stop_hook_active`, an interactive session ([`Deps::session_interactive`],
@@ -90,7 +91,7 @@ use super::log::LogEntry;
 use super::move_screen::{CONFIRM_UNPROVEN, MoveScreen, SELECTION_UNPROVEN};
 use super::{Deps, Event, LOG_KEY_CHARS, LogFailed, NO_PANE, Outcome, gate_line, record};
 use amplihack_types::HookInput;
-use amplihack_utils::rotator_status::swap_record::SwapRecord;
+use amplihack_utils::rotator_status::swap_record::{API_KEY_TIER, SwapRecord};
 use amplihack_utils::rotator_status::{CycleStatus, MAX_WAIT};
 use amplihack_utils::secure_files::read_bounded;
 use std::cell::Cell;
@@ -132,15 +133,16 @@ pub const NOT_INTERACTIVE: &str = "not-interactive";
 pub const INOTIFY_RESERVE: u64 = 32;
 
 /// Whether `r`, with the ledger's last cycle `cycle` read at the same
-/// moment, is the rotator's own move between plan logins inside this
-/// session's turn: a real move the rotator's cycle recorded as between
-/// plan logins (`rotator_plan_move`, never written by a hand
-/// `profile switch` or for an overflow or API-key login on either side),
-/// whose login the ledger still shows live, not on overflow and not as an
-/// API-key login, made
-/// at or after `since` (the session's last prompt, the hook's start, or a
-/// deferred move's time), after the session's last resume, and not in the
-/// future.
+/// moment, is the rotator's own move inside this session's turn: a real
+/// move the rotator's cycle recorded either as between plan logins
+/// (`rotator_plan_move`, with no overflow login on either side) or, issue
+/// #3851, as to or from a credit login (`rotator_credit_move`, onto a plan
+/// login or a credit login, never the API-key tier). Neither field is
+/// written by a hand `profile switch` or for an API-key login on either
+/// side. The ledger must still show the record's login live and not as an
+/// API-key login, and the move must be made at or after `since` (the
+/// session's last prompt, the hook's start, or a deferred move's time),
+/// after the session's last resume, and not in the future.
 ///
 /// The record decides who moved and between which logins, not the last
 /// cycle's outcome: the rotator rewrites the last cycle every interval, so
@@ -157,11 +159,11 @@ pub fn qualifies(
     let Some(c) = cycle else {
         return false;
     };
-    r.rotator_plan_move
+    let plan = r.rotator_plan_move && r.overflow.is_none() && !c.on_overflow();
+    let credit = r.rotator_credit_move && r.overflow.is_none_or(|o| o.tier < API_KEY_TIER);
+    (plan || credit)
         && r.from_login != r.live_login
-        && r.overflow.is_none()
         && c.live.as_deref() == Some(r.live_login.as_str())
-        && !c.on_overflow()
         && !c.platform_live
         && r.swapped_at >= since
         && last_resume.is_none_or(|t| r.swapped_at > t)

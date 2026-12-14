@@ -167,11 +167,31 @@ pub(super) fn record(
             (d.first.source_org(), d.first.org_of(to)),
             tier.map(|e| e.tier),
             (target.map(|(_, p)| &p.windows), ctx.settings.week_at),
-            // Issue #3777: the move-resume hook acts only on this.
-            super::super::swap::account_moves::plan_move(d.first, from, to),
+            // Issues #3777 and #3851: the move-resume hook acts only on these.
+            rotator_move(d.first, from, to, tier.is_some()),
         );
     }
     Ok(())
+}
+
+/// Which rotator move the cycle's swap from `from` to `to`, seen in `snap`,
+/// is for the swap record. A plan move onto a target the snapshot marks for
+/// overflow cannot happen (`plan_move` says neither side is marked), so
+/// `onto_marked` only guards the plan field as the record always has.
+fn rotator_move(
+    snap: &Snap,
+    from: &ProfileName,
+    to: &ProfileName,
+    onto_marked: bool,
+) -> swap_record::RotatorMove {
+    use super::super::swap::account_moves::{credit_move, plan_move};
+    if plan_move(snap, from, to) && !onto_marked {
+        swap_record::RotatorMove::Plan
+    } else if credit_move(snap, from, to) {
+        swap_record::RotatorMove::Credit
+    } else {
+        swap_record::RotatorMove::None
+    }
 }
 
 #[cfg(test)]

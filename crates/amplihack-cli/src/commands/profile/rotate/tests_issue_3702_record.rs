@@ -11,7 +11,7 @@
 
 use super::super::super::ledger::{RotateLedger, RotateState};
 use super::super::super::log::Sink;
-use super::super::super::swap_record::after_swap;
+use super::super::super::swap_record::{RotatorMove, after_swap};
 use super::super::target_confirm::{Limit, Unconfirmed};
 use super::super::target_seen::Seen;
 use super::super::{Probed, Reading};
@@ -75,7 +75,7 @@ fn record(to: &ProfileName, used: &[(ProfileName, Reading)]) -> Option<SwapRecor
         (None, None),
         None,
         (None, 90),
-        false,
+        RotatorMove::None,
     );
     let raw = fs::read(rs.dir.join(SWAP_FILE)).ok()?;
     Some(serde_json::from_slice(&raw).unwrap())

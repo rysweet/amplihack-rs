@@ -54,7 +54,7 @@ fn reread(_: &Ctx, who: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel
 }
 
 /// The fixture's private environment, with the approval write turned on.
-fn private_env(f: &Fx, c: &Ctx) -> EnvGuard {
+pub(super) fn private_env(f: &Fx, c: &Ctx) -> EnvGuard {
     let mut g = private_env_without_opt_in(f, c);
     g.assign(OPT_IN_VAR, "1");
     g
@@ -108,7 +108,7 @@ fn approved(c: &Ctx) -> Vec<String> {
 }
 
 /// `first` live by a hand swap from `work`, with `overflow` as the marks.
-fn fleet(overflow: &str) -> (Fx, Ctx) {
+pub(super) fn fleet(overflow: &str) -> (Fx, Ctx) {
     let f = fx_credits();
     f.store.add(&n(FIRST)).unwrap();
     stored(&f, FIRST);
@@ -130,7 +130,12 @@ fn fleet(overflow: &str) -> (Fx, Ctx) {
     (f, c)
 }
 
-fn cycle(f: &Fx, c: &mut Ctx, live: Probed, others: Vec<(ProfileName, Probed)>) -> CycleOutcome {
+pub(super) fn cycle(
+    f: &Fx,
+    c: &mut Ctx,
+    live: Probed,
+    others: Vec<(ProfileName, Probed)>,
+) -> CycleOutcome {
     *DECIDED.lock().unwrap() = None;
     *LIVE.lock().unwrap() = Some(live);
     *OTHERS.lock().unwrap() = others;
@@ -143,11 +148,11 @@ fn cycle(f: &Fx, c: &mut Ctx, live: Probed, others: Vec<(ProfileName, Probed)>) 
     run_cycle(c, Mode::Watch).unwrap()
 }
 
-fn at(session: f64, week: f64) -> Probed {
+pub(super) fn at(session: f64, week: f64) -> Probed {
     probed(Reading::Measured { session, week }, session, week)
 }
 
-fn full() -> Probed {
+pub(super) fn full() -> Probed {
     probed(Reading::EXHAUSTED, 100.0, 10.0)
 }
 
@@ -220,7 +225,7 @@ fn a_rotator_move_onto_an_overflow_login_holds_no_choice() {
 }
 
 /// The swap record the cycle wrote, for the `move-resume` hook.
-fn swap_record(f: &Fx) -> amplihack_utils::rotator_status::swap_record::SwapRecord {
+pub(super) fn swap_record(f: &Fx) -> amplihack_utils::rotator_status::swap_record::SwapRecord {
     let raw = std::fs::read(f.rs.dir.join("swap.json")).expect("the cycle wrote a swap record");
     serde_json::from_slice(&raw).unwrap()
 }

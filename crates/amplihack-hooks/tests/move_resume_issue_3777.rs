@@ -367,6 +367,7 @@ fn moved(seq: u64, ago: i64) -> SwapRecord {
         overflow: None,
         no_room_models: Vec::new(),
         rotator_plan_move: true,
+        rotator_credit_move: false,
     }
 }
 
@@ -965,4 +966,72 @@ fn an_interactive_stop_claims_arms_and_waits_as_before() {
             .iter()
             .any(|(_, detail)| detail.as_deref() == Some(NOT_INTERACTIVE))
     );
+}
+
+// ── Issue #3851: moves to or from a credit login ────────────────────────────
+
+/// A rotator move from `from` to `to` that the rotator recorded as to or
+/// from a credit login; `onto_tier` is the tier of the login made live when
+/// it is marked for overflow.
+fn credit_moved(from: &str, to: &str, onto_tier: Option<u8>) -> SwapRecord {
+    SwapRecord {
+        live_login: to.into(),
+        from_login: from.into(),
+        overflow: onto_tier.map(|tier| OverflowTarget {
+            tier,
+            spend_block: false,
+        }),
+        rotator_plan_move: false,
+        rotator_credit_move: true,
+        ..moved(4, 120)
+    }
+}
+
+/// A stand-in session stopped by `r`, with the ledger showing `r`'s login
+/// live (on overflow when `on_overflow`), at `nothing was sent`.
+fn stopped_by(r: SwapRecord, on_overflow: bool) -> Fake {
+    let live = r.live_login.clone();
+    let mut d = Fake::new(Some(r)).screens(&[NOTHING_SENT]);
+    d.cycle = Some(cycle("stayed", &live));
+    if on_overflow {
+        d.cycle.as_mut().unwrap().overflow = Some("on".into());
+    }
+    d
+}
+
+#[test]
+fn a_rotator_move_from_a_plan_login_onto_a_credit_login_continues_the_session() {
+    let mut d = stopped_by(credit_moved("work", "credits", Some(1)), true);
+    run(&mut d);
+    assert_eq!(d.keys, RESUME_KEYS.to_vec());
+    assert_eq!(d.outcomes(), vec![Outcome::ResumedKeys]);
+}
+
+#[test]
+fn a_rotator_move_from_a_credit_login_back_to_a_plan_login_continues_the_session() {
+    let mut d = stopped_by(credit_moved("credits", "work", None), false);
+    run(&mut d);
+    assert_eq!(d.keys, RESUME_KEYS.to_vec());
+    assert_eq!(d.outcomes(), vec![Outcome::ResumedKeys]);
+}
+
+#[test]
+fn a_hand_switch_onto_a_credit_login_or_an_api_key_move_gets_no_keys() {
+    let hand = SwapRecord {
+        rotator_credit_move: false,
+        ..credit_moved("work", "credits", Some(1))
+    };
+    let onto_api_key = credit_moved("work", "api", Some(10));
+    let mut api_key_live = stopped_by(credit_moved("work", "credits", Some(1)), true);
+    api_key_live.cycle.as_mut().unwrap().platform_live = true;
+    let mut cases = [
+        stopped_by(hand, true),
+        stopped_by(onto_api_key, true),
+        api_key_live,
+    ];
+    for d in &mut cases {
+        run(d);
+        assert!(d.keys.is_empty(), "{:?}", d.lines);
+        assert_eq!(d.captures, 0, "{:?}", d.lines);
+    }
 }

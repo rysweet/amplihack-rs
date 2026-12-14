@@ -72,7 +72,7 @@ fn below(session: f64) -> Probed {
 }
 
 /// Every plan login at 100% of its session window.
-fn plan_out() -> Probed {
+pub(super) fn plan_out() -> Probed {
     probed(Reading::EXHAUSTED, 100.0, 100.0)
 }
 
@@ -105,12 +105,12 @@ fn tier1_below(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
 }
 
 /// Tier 1 full; tier 2 with room.
-fn tier1_full(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+pub(super) fn tier1_full(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     decide_on(ctx, snap, full(), below(10.0))
 }
 
 /// Tier 1 full; `team-credits`, then a plan login, out of room.
-fn tier1_full_alone(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+pub(super) fn tier1_full_alone(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     decide_on(ctx, snap, full(), plan_out())
 }
 
@@ -150,7 +150,7 @@ pub(super) fn tier1_live(overflow: &str) -> (Fx, Ctx) {
     (f, c)
 }
 
-fn run(f: &Fx, c: &mut Ctx, measure: MeasureFn) -> (CycleOutcome, Vec<String>) {
+pub(super) fn run(f: &Fx, c: &mut Ctx, measure: MeasureFn) -> (CycleOutcome, Vec<String>) {
     c.measure = Some(measure);
     c.settings.overflow_wait = 300;
     let got = run_cycle(c, Mode::Watch).unwrap();
@@ -244,7 +244,7 @@ fn a_credit_login_below_a_full_session_window_and_not_declined_stays() {
 /// A spend block on `who` as a step's writer stored one before issue #3537:
 /// stating its kind, from now until the month's end.
 #[cfg(target_os = "linux")]
-fn seed_step_block(f: &Fx, who: &str) {
+pub(super) fn seed_step_block(f: &Fx, who: &str) {
     use super::super::ledger::OverflowBlock;
     let mut l = f.rs.load_ledger().unwrap().unwrap();
     let block = OverflowBlock {

@@ -35,12 +35,14 @@
 //! ```
 //!
 //! Issue #3777 adds `"rotator_plan_move":true` when the rotator's own
-//! cycle made the move between two plan logins.
+//! cycle made the move between two plan logins. Issue #3851 adds
+//! `"rotator_credit_move":true` when the rotator's own cycle made the move
+//! to or from a credit login, with no API-key login on either side.
 //!
 //! Unknown fields are ignored, but every field above must be present and
-//! well typed. `overflow`, `no_room_models` and `rotator_plan_move` may be
-//! left out; when `overflow` is there, both of its fields must be. Nothing
-//! here creates, changes or locks a file.
+//! well typed. `overflow`, `no_room_models`, `rotator_plan_move` and
+//! `rotator_credit_move` may be left out; when `overflow` is there, both of
+//! its fields must be. Nothing here creates, changes or locks a file.
 
 use super::ledger::MAX_SKEW_SECS;
 use super::valid_live_name;
@@ -63,6 +65,10 @@ pub struct SwapReading {
     /// When the measurement started, epoch seconds.
     pub measured_at: i64,
 }
+
+/// [`OverflowTarget::tier`] of the API-key profile; tiers 1 to 9 are credit
+/// profiles.
+pub const API_KEY_TIER: u8 = 10;
 
 /// The login made live is a marked overflow profile (issue #3484). It is
 /// billed per token, so its plan figures say nothing about whether it can
@@ -120,6 +126,14 @@ pub struct SwapRecord {
     /// ledger's last cycle, which the next quiet cycle overwrites.
     #[serde(default, skip_serializing_if = "is_false")]
     pub rotator_plan_move: bool,
+    /// Issue #3851: the rotator's own cycle made this move, and one side or
+    /// both is a credit login (marked for overflow below the API-key tier),
+    /// with no API-key login on either side. Left out, and read as `false`,
+    /// for a `profile switch`, a move between plan logins (that is
+    /// `rotator_plan_move`), an API-key move and a record from an older
+    /// rotator. The two fields are never both `true`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub rotator_credit_move: bool,
 }
 
 fn is_false(b: &bool) -> bool {
