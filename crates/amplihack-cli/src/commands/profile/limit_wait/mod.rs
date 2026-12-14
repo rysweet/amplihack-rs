@@ -1400,7 +1400,11 @@ pub(crate) fn supervise_unprofiled(
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
     };
-    let (home, config_dir) = (path("HOME"), path("CLAUDE_CONFIG_DIR"));
+    // Issue #3733: a folder inherited from a launch on the rotator's credit
+    // pointer is not the step's choice; the wait follows `~/.claude`.
+    let config_dir =
+        path("CLAUDE_CONFIG_DIR").filter(|_| !super::inherited_config_dir_from_credit_pointer());
+    let home = path("HOME");
     let watch = Watch::new(store, default, config_dir.as_deref(), home.as_deref());
     // Only `$HOME/.claude` can get another login: an explicit directory or a
     // `.default` profile is the login the launch chose (#1801).

@@ -2986,10 +2986,33 @@ although they skip a pointer a person set: a step's usage-limit wait still
 watches `~/.claude`, so the rotator's next move ends the wait and the retry
 starts on whatever login the host has then.
 
+A launch on the rotator's pointer is not pinned to the credit login for what
+it starts: `AMPLIHACK_CLAUDE_PROFILE` is not set on its Claude, which instead
+gets `AMPLIHACK_CREDIT_POINTER_DIR` naming the folder. A nested
+`amplihack claude` or sub-recipe resolves its profile again. While the
+pointer is in place it runs on the credit login too; once the rotator has
+cleared it, the nested launch drops the inherited `CLAUDE_CONFIG_DIR` and runs
+on `~/.claude`. A `CLAUDE_CONFIG_DIR` set any other way is kept as before.
+
 The arrangement ends at the rotator's next move: a swap, or a cycle that
 stays on a live login with room. The rotator then clears the pointer if it
 still names that credit login, and clears its record either way. It acts only
 when no pointer exists, and never changes or clears a pointer a person set.
+A `profile switch` makes the pointer the person's: it writes the pointer and
+clears the rotator's record, even when it names the same credit login, so
+from then on recipe steps skip it and the rotator leaves it alone.
+
+Nothing else ends it. While no cycle makes a move, the pointer stays and new
+launches keep spending credit:
+
+- the rotator is not running (`profile rotate watch` stopped, or no daemon);
+- cycles are held by a rotation pin the rotator cannot read (`pin unreadable`);
+- cycles stay without a fresh reading of the live login (`stayed-unread`).
+
+A pin set by `profile switch` does not leave it in place, since the switch
+itself ended the arrangement. `amplihack profile rotate status` shows the
+pointer, and `amplihack profile switch --none` clears it by hand. A running
+rotator writes it again at its next alerting cycle if the case still holds.
 
 It also ends, in the same cycle, when the credit login stops being usable
 while the rotator is still alerting: a spend block, an auto-switch hold, or

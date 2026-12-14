@@ -1028,19 +1028,53 @@ fn uses_default_launch_profile() -> bool {
     !std::env::var_os("AMPLIHACK_RECIPE_RUN_ID").is_some_and(|id| !id.is_empty())
 }
 
-/// Issue #3733: a recipe launch still takes the default pointer while the
-/// rotator wrote it, naming a credit login a running session keeps from a
-/// swap. The run's usage-limit wait keeps watching `~/.claude`
-/// (`supervise_gate::default_profile`), so the rotator's next move ends it
-/// and the retry resolves the launch again.
+/// Issue #3733: the default pointer's profile while the rotator wrote it,
+/// naming a credit login a running session keeps from a swap. A recipe launch
+/// takes it, though it skips a pointer a person set. The run's usage-limit
+/// wait keeps watching `~/.claude` (`supervise_gate::default_profile`), so the
+/// rotator's next move ends it and the retry resolves the launch again.
+///
+/// The pointer is read once, here: the launch resolves this name and never
+/// reads the pointer a second time, so a pointer a person writes in between
+/// is not taken for the rotator's.
 #[cfg(unix)]
-fn rotator_credit_pointer() -> bool {
-    ProfileStore::from_env().is_ok_and(|s| rotate::credit_pointer::rotator_pointed(s.root()))
+fn rotator_credit_pointer() -> Option<ProfileName> {
+    ProfileStore::from_env()
+        .ok()
+        .and_then(|s| rotate::credit_pointer::rotator_pointed(s.root()))
 }
 
 #[cfg(not(unix))]
-fn rotator_credit_pointer() -> bool {
-    false
+fn rotator_credit_pointer() -> Option<ProfileName> {
+    None
+}
+
+/// Issue #3733: set on a launch whose `CLAUDE_CONFIG_DIR` is the folder of
+/// the rotator's credit pointer, to that folder. Such a launch is not pinned
+/// for its descendants (`AMPLIHACK_CLAUDE_PROFILE` is not set), since the
+/// pointer is temporary (#3406). A descendant launch that inherits a
+/// `CLAUDE_CONFIG_DIR` equal to this value resolves its profile again and
+/// drops the inherited folder when it resolves none, so once the rotator
+/// clears the pointer, nested launches go back to `~/.claude`.
+pub const CREDIT_POINTER_DIR_ENV: &str = "AMPLIHACK_CREDIT_POINTER_DIR";
+
+/// Set when this process's launch profile came from the rotator's credit
+/// pointer. Read by the launch command builder, which then does not pin it.
+static LAUNCH_FROM_CREDIT_POINTER: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Whether this process's launch profile came from the rotator's credit
+/// pointer (issue #3733).
+pub(crate) fn launch_from_credit_pointer() -> bool {
+    LAUNCH_FROM_CREDIT_POINTER.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether the inherited `CLAUDE_CONFIG_DIR` was set by a launch on the
+/// rotator's credit pointer ([`CREDIT_POINTER_DIR_ENV`]), not by a person or
+/// a pinned profile.
+pub(crate) fn inherited_config_dir_from_credit_pointer() -> bool {
+    let dir = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty());
+    dir.is_some() && dir == std::env::var_os(CREDIT_POINTER_DIR_ENV)
 }
 
 /// Profile directory for `launch`/`claude`: `--profile`, then an inherited
@@ -1049,30 +1083,36 @@ fn rotator_credit_pointer() -> bool {
 /// Docker and auto launches refuse a non-empty inherited value and skip the
 /// pointer.
 pub fn launch_profile_dir(flag: Option<&str>, docker: bool, auto: bool) -> Result<Option<PathBuf>> {
+    LAUNCH_FROM_CREDIT_POINTER.store(false, std::sync::atomic::Ordering::Relaxed);
     let inherited = std::env::var_os(PROFILE_ENV).filter(|v| !v.is_empty());
-    if flag.is_none()
-        && inherited.is_none()
-        && !uses_default_launch_profile()
-        && !rotator_credit_pointer()
-    {
+    let credit = (flag.is_none() && inherited.is_none())
+        .then(rotator_credit_pointer)
+        .flatten();
+    if flag.is_none() && inherited.is_none() && credit.is_none() && !uses_default_launch_profile() {
         return Ok(None);
     }
+    let from_credit = credit.is_some();
     let docker_env = !docker && docker_env_active();
-    launch_profile_dir_with(
+    let dir = launch_profile_dir_from(
         flag,
         inherited.as_deref(),
-        docker,
-        docker_env,
-        auto,
+        (docker, docker_env, auto),
         usage_cmd::home_dir().as_deref(),
         ProfileStore::from_env,
+        credit,
     )
-    .map_err(with_hint)
+    .map_err(with_hint)?;
+    LAUNCH_FROM_CREDIT_POINTER.store(
+        from_credit && dir.is_some(),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    Ok(dir)
 }
 
 /// `launch_profile_dir` with the environment passed in, so tests do not depend
 /// on the caller's environment. `open_store` is only called when a profile may
 /// be applied. `home` is `$HOME`, for finding the rotator's live profile.
+#[cfg(test)]
 fn launch_profile_dir_with(
     flag: Option<&str>,
     inherited: Option<&OsStr>,
@@ -1081,6 +1121,27 @@ fn launch_profile_dir_with(
     auto: bool,
     home: Option<&std::path::Path>,
     open_store: impl FnOnce() -> Result<ProfileStore, ProfileError>,
+) -> Result<Option<PathBuf>, ProfileError> {
+    launch_profile_dir_from(
+        flag,
+        inherited,
+        (docker, docker_env, auto),
+        home,
+        open_store,
+        None,
+    )
+}
+
+/// [`launch_profile_dir_with`], given the rotator's credit pointer when the
+/// caller already read it ([`rotator_credit_pointer`]). With `credit` set,
+/// that name is the pointer and the pointer is not read again.
+fn launch_profile_dir_from(
+    flag: Option<&str>,
+    inherited: Option<&OsStr>,
+    (docker, docker_env, auto): (bool, bool, bool),
+    home: Option<&std::path::Path>,
+    open_store: impl FnOnce() -> Result<ProfileStore, ProfileError>,
+    credit: Option<ProfileName>,
 ) -> Result<Option<PathBuf>, ProfileError> {
     validate_launch_flags(flag, docker, docker_env, auto)?;
     // An explicit flag never reads the inherited value.
@@ -1105,7 +1166,13 @@ fn launch_profile_dir_with(
         })
         .transpose()?;
     let store = open_store()?;
-    let resolved = resolve_launch_profile(&store, flag, inherited)?;
+    let resolved = match credit.filter(|_| flag.is_none() && inherited.is_none()) {
+        Some(name) => {
+            let dir = store.resolve(&name)?;
+            Some((name, dir))
+        }
+        None => resolve_launch_profile(&store, flag, inherited)?,
+    };
     if docker_env && let Some((name, _)) = &resolved {
         eprintln!("warning: default profile '{name}' is not applied in Docker (env-activated)");
         return Ok(None);

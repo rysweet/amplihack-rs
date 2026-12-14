@@ -259,3 +259,30 @@ fn t7_a_spend_block_on_the_pointed_credit_login_ends_the_pointer() {
     assert_eq!(login_file(&f, "credit-a"), before, "{log}");
     assert!(f.live_is("work"), "{log}");
 }
+
+/// A person who runs `profile switch` onto the credit login the rotator
+/// pointed at owns the pointer from then on: the switch clears the marker,
+/// so recipe steps skip that pointer (#3406) and the next swap leaves it.
+#[cfg(target_os = "linux")]
+mod hand_switch {
+    use crate::commands::profile::pointer;
+    use crate::commands::profile::rotate::credit_pointer::rotator_pointed;
+    use crate::commands::profile::rotate::tests_swap::{env, n};
+    use crate::commands::profile::rotate::tests_switch::switch;
+
+    #[test]
+    fn t8_a_hand_switch_onto_the_pointed_login_makes_the_pointer_the_persons() {
+        let e = env();
+        let mut l = e.rs.load_ledger().unwrap().unwrap_or_default();
+        l.credit_pointed = Some("spare".into());
+        e.rs.save_ledger(&l).unwrap();
+        pointer::write(&e.root, &n("spare")).unwrap();
+        assert_eq!(rotator_pointed(&e.root), Some(n("spare")));
+
+        switch(&e, "spare").unwrap();
+
+        assert_eq!(pointer::read(&e.root).unwrap(), Some(n("spare")));
+        assert_eq!(e.rs.load_ledger().unwrap().unwrap().credit_pointed, None);
+        assert_eq!(rotator_pointed(&e.root), None);
+    }
+}

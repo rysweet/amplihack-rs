@@ -14,3 +14,9 @@
 - The rotator clears the pointer at its next move (a swap, or a stay on a
   live login with room), and also in any alerting cycle in which that credit
   login stops being usable, for example when it gets a spend block.
+- A launch on the rotator's pointer does not pin the credit login for what it
+  starts. A nested launch resolves its profile again, and once the rotator
+  has cleared the pointer it runs on `~/.claude`.
+- `profile switch` clears the rotator's record of the pointer, so a pointer
+  a person writes is never taken for the rotator's, even when it names the
+  same credit login.

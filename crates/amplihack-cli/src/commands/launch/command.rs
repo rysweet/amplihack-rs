@@ -170,9 +170,22 @@ pub(super) fn build_command_for_launch(
     }
 
     // Login profile: child-only, and only for tools that read Claude's config dir.
+    // Issue #3733: a profile from the rotator's credit pointer is temporary,
+    // so it is not pinned for descendants (#3406); the folder is marked so a
+    // nested launch resolves its profile again, and drops the folder once the
+    // rotator has cleared the pointer.
     if let (true, Some(dir)) = (is_claude_compatible, claude_config_dir) {
         cmd.env("CLAUDE_CONFIG_DIR", dir);
-        pin_profile_for_descendants(&mut cmd, dir);
+        if crate::commands::profile::launch_from_credit_pointer() {
+            cmd.env(crate::commands::profile::CREDIT_POINTER_DIR_ENV, dir)
+                .env_remove(crate::commands::profile::PROFILE_ENV);
+        } else {
+            cmd.env_remove(crate::commands::profile::CREDIT_POINTER_DIR_ENV);
+            pin_profile_for_descendants(&mut cmd, dir);
+        }
+    } else if crate::commands::profile::inherited_config_dir_from_credit_pointer() {
+        cmd.env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove(crate::commands::profile::CREDIT_POINTER_DIR_ENV);
     }
 
     // Issue #1619: by here every model tier on `extra_args` has already been

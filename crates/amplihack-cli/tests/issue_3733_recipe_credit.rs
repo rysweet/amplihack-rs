@@ -10,7 +10,10 @@
 //! - it runs on the credit login's folder, and no login file moves;
 //! - a pointer a person set is still skipped, as #3406 wants;
 //! - its usage-limit wait follows `~/.claude`, so the rotator's next move
-//!   ends it and the retry runs on `~/.claude`, not on the old pointer.
+//!   ends it and the retry runs on `~/.claude`, not on the old pointer;
+//! - the step's Claude is not pinned to the credit login
+//!   (`AMPLIHACK_CLAUDE_PROFILE` stays unset), and a launch nested in it
+//!   goes back to `~/.claude` once the rotator has cleared the pointer.
 //!
 //! Profile `X` is the spent live login, `Y` the credit login in use and
 //! `Z` a login that later has room.
@@ -111,6 +114,69 @@ fn recipe_step_runs_on_the_rotators_credit_pointer_and_moves_no_login_file() {
     );
     assert_eq!(login_file(&f.profiles.join("Y")), credit);
     assert_eq!(login_file(&f.home.join(".claude")), host);
+    // The temporary pointer is not passed on to the step's descendants.
+    assert_eq!(f.call("0", 1)["PROFILE"], "<unset>", "{}", describe(&out));
+}
+
+/// A launch inside the step's Claude: it inherits that Claude's
+/// `CLAUDE_CONFIG_DIR` and the mark that the folder came from the
+/// rotator's credit pointer.
+fn nested_in_credit_step(f: &Fixture) -> Command {
+    let credit_dir = f.profiles.join("Y");
+    let mut cmd = recipe_step(f);
+    cmd.env("LIMIT_CALLS", "0")
+        .env("CLAUDE_CONFIG_DIR", &credit_dir)
+        .env("AMPLIHACK_CREDIT_POINTER_DIR", &credit_dir);
+    cmd
+}
+
+#[test]
+fn a_nested_launch_stays_on_the_credit_pointer_while_the_rotator_keeps_it() {
+    let f = fixture();
+    rotator_pointed_at_credit(&f);
+
+    let out = f.run(&mut nested_in_credit_step(&f));
+
+    assert!(out.status.success(), "{}", describe(&out));
+    assert_eq!(
+        config_dir_of(&f, 1),
+        f.profiles.join("Y").display().to_string(),
+        "{}",
+        describe(&out)
+    );
+    assert_eq!(f.call("0", 1)["PROFILE"], "<unset>");
+}
+
+#[test]
+fn a_nested_launch_returns_to_the_host_login_once_the_rotator_cleared_the_pointer() {
+    let f = fixture();
+    let credit = login_file(&f.profiles.join("Y"));
+
+    let out = f.run(&mut nested_in_credit_step(&f));
+
+    assert!(out.status.success(), "{}", describe(&out));
+    assert_eq!(config_dir_of(&f, 1), "<unset>", "{}", describe(&out));
+    assert_eq!(f.call("0", 1)["PROFILE"], "<unset>");
+    assert_eq!(login_file(&f.profiles.join("Y")), credit);
+}
+
+#[test]
+fn a_config_dir_a_person_set_is_kept_when_no_profile_resolves() {
+    let f = fixture();
+    let credit_dir = f.profiles.join("Y");
+    let mut cmd = recipe_step(&f);
+    cmd.env("LIMIT_CALLS", "0")
+        .env("CLAUDE_CONFIG_DIR", &credit_dir);
+
+    let out = f.run(&mut cmd);
+
+    assert!(out.status.success(), "{}", describe(&out));
+    assert_eq!(
+        config_dir_of(&f, 1),
+        credit_dir.display().to_string(),
+        "{}",
+        describe(&out)
+    );
 }
 
 #[test]

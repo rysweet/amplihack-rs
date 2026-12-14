@@ -6,11 +6,20 @@
 //!
 //! The rotator acts only when no pointer exists, and names the login it
 //! pointed at in the ledger (`credit_pointed`). It never changes a pointer a
-//! person set. The arrangement ends at the rotator's next move: a swap, or a
+//! person set: `profile switch` writes the pointer and clears the marker
+//! (`switch::record_switch`), so a pointer a person wrote is never taken
+//! for the rotator's, even when it names the same login. The arrangement ends at the rotator's next move: a swap, or a
 //! stay on a live login with room. Then the pointer is cleared if it still
 //! names that login, and the marker is cleared either way. It also ends in
 //! any alerting cycle in which that login stops being the one usable in-use
 //! credit login, for example when it gets a spend block.
+//!
+//! Nothing else ends it. A cycle held by an unreadable pin, a stay without
+//! a fresh reading (`StayedUnread`) or a rotator that is not running leaves
+//! the pointer in place; `profile rotate status` shows it, and
+//! `profile switch --none` clears it by hand. A launch on it does not pin
+//! the credit login for its descendants (`launch::command`), so nothing
+//! outlives the pointer.
 
 use super::alert::NO_CAPACITY;
 use super::cycle::{Ctx, CycleOutcome};
@@ -151,14 +160,13 @@ pub(super) fn end(
     Ok(())
 }
 
-/// Whether the default pointer is the one this rotator wrote for an in-use
-/// credit login. A recipe launch takes such a pointer, though it skips one a
-/// person set (#3406): the rotator clears it at its next move, so it is
-/// never a default the run's wait stays on.
-pub(in crate::commands::profile) fn rotator_pointed(root: &Path) -> bool {
-    RotateState::new(root)
-        .load_ledger()
-        .ok()
-        .flatten()
-        .is_some_and(|l| ours(root, &l).is_some())
+/// The default pointer's profile when it is the one this rotator wrote for
+/// an in-use credit login, from a single read of the pointer, so the name
+/// returned is the name that matched the marker. A recipe launch takes such
+/// a pointer, though it skips one a person set (#3406): the rotator clears it
+/// at its next move, so it is never a default the run's wait stays on. A
+/// launch on it uses this name rather than reading the pointer again.
+pub(in crate::commands::profile) fn rotator_pointed(root: &Path) -> Option<ProfileName> {
+    let l = RotateState::new(root).load_ledger().ok().flatten()?;
+    ours(root, &l)
 }
