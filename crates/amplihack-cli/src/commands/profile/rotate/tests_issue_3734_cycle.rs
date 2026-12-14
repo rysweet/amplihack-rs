@@ -19,6 +19,7 @@ use crate::commands::profile::rotate::decide::{Probed, Reading, Win, Windows};
 use crate::commands::profile::rotate::measure::ProbeLabel;
 use crate::commands::profile::rotate::settings::Settings;
 use crate::commands::profile::rotate::tests_issue_1870::rd;
+use crate::commands::profile::usage_cmd::CallAnswer;
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
@@ -26,6 +27,21 @@ thread_local! {
     static READS: Cell<usize> = const { Cell::new(0) };
     /// Every login [`named`] was asked to read, in order.
     static NAMED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// Every login [`call`] was asked to test, in order.
+    static CALLS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// Whether [`call`] accepts.
+    static ACCEPT: Cell<bool> = const { Cell::new(true) };
+}
+
+/// The accepted-call check, a stand-in: it records the login and answers
+/// as [`ACCEPT`] says.
+fn call(_: &Ctx, who: &ProfileName, _: bool, _: Duration) -> CallAnswer {
+    CALLS.with(|c| c.borrow_mut().push(who.to_string()));
+    if ACCEPT.with(Cell::get) {
+        CallAnswer::Accepted
+    } else {
+        CallAnswer::Declined
+    }
 }
 
 /// The gate's usage read, a stand-in for the endpoint: it counts each
@@ -60,6 +76,28 @@ fn cycle(
     (out, READS.with(Cell::get))
 }
 
+/// [`cycle`] with the accepted-call check installed, answering `accept`.
+/// Returns the outcome, the gate's usage reads and the logins called.
+fn cycle_called(
+    f: &Fleet,
+    s: Settings,
+    live: Probed,
+    table: &[(&str, Probed)],
+    labels: &[(&str, ProbeLabel)],
+    read: crate::commands::profile::rotate::fresh::RereadFn,
+    accept: bool,
+) -> (CycleOutcome, usize, Vec<String>) {
+    READS.with(|n| n.set(0));
+    CALLS.with(|c| c.borrow_mut().clear());
+    ACCEPT.with(|a| a.set(accept));
+    let out = run_tuned(f, s, live, table, labels, Mode::Watch, &|ctx| {
+        ctx.reread = Some(read);
+        ctx.call_check = Some(call);
+    });
+    let calls = CALLS.with(|c| c.borrow().clone());
+    (out, READS.with(Cell::get), calls)
+}
+
 /// `t` as `YYYY-MM-DDTHH:MMZ`.
 fn utc(t: i64) -> String {
     chrono::DateTime::from_timestamp(t, 0)
@@ -70,30 +108,85 @@ fn utc(t: i64) -> String {
 
 /// (a) The live login has room, so a move would be an upgrade, which is not
 /// due. The candidate's read answers HTTP 429, and its last good reading,
-/// two minutes old with a known per-model week, shows room. The cycle swaps
-/// to it on that reading, makes no read of it, and the log names when that
-/// reading was taken.
+/// two minutes old with a known per-model week, shows room. The gate makes
+/// one test call on it (issue #3728) and no read. With the call accepted the
+/// cycle swaps to it on that reading, and the log names when that reading
+/// was taken. With the call not accepted, or with no call check to make
+/// one, the cycle stays.
 #[test]
 fn a_not_due_move_takes_a_429_candidate_on_its_last_good_reading() {
     for (label, s) in BOTH {
         let f = fleet(&["aa"], &[]);
         f.history("aa", 120, 0, 0);
         f.model_week("aa", 10.0);
-        let (out, reads) = cycle(
+        let (out, reads, calls) = cycle_called(
             &f,
             s(),
             rd(60.0, 40.0, None),
             &[("aa", unread())],
             &[("aa", ProbeLabel::Http429)],
             counted_429,
+            true,
         );
         let log = f.log();
         assert_eq!(out, CycleOutcome::Swapped, "{label}: {log}");
         assert!(f.live_is("aa"), "{label}: {log}");
         assert_eq!(reads, 0, "{label}: a refused read is not read again");
+        assert_eq!(calls, ["aa"], "{label}: one test call before the move");
         let taken = utc(clock() - 120);
         let swap: Vec<&str> = log.lines().filter(|l| l.contains(" swap ")).collect();
         assert!(swap.iter().any(|l| l.contains(&taken)), "{label}: {log}");
+    }
+    for (label, s) in BOTH {
+        for check in [Some(false), None] {
+            let f = fleet(&["aa"], &[]);
+            f.history("aa", 120, 0, 0);
+            f.model_week("aa", 10.0);
+            let table = [("aa", unread())];
+            let refused = [("aa", ProbeLabel::Http429)];
+            let live = rd(60.0, 40.0, None);
+            let (out, reads, calls) = match check {
+                Some(accept) => cycle_called(&f, s(), live, &table, &refused, counted_429, accept),
+                None => {
+                    let (out, reads) = cycle(&f, s(), live, &table, &refused, counted_429);
+                    (out, reads, Vec::new())
+                }
+            };
+            let log = f.log();
+            assert_ne!(out, CycleOutcome::Swapped, "{label} {check:?}: {log}");
+            assert!(f.live_is("work"), "{label} {check:?}: {log}");
+            assert_eq!(reads, 0, "{label} {check:?}: {log}");
+            let expected: &[&str] = if check.is_some() { &["aa"] } else { &[] };
+            assert_eq!(calls, expected, "{label} {check:?}");
+        }
+    }
+}
+
+/// Review of #3734: the confirming re-read of a target answers HTTP 429 in
+/// a cycle with no earlier 429, and the swap is not due. The gate makes one
+/// test call on it. Accepted, the cycle moves to it on the reading it held,
+/// with no further read. Not accepted, the target is passed over and the
+/// cycle stays on the live login.
+#[test]
+fn a_reread_that_answers_429_is_taken_only_after_an_accepted_call() {
+    for (label, s) in BOTH {
+        for accept in [true, false] {
+            let f = fleet(&["top"], &[]);
+            f.model_week("top", 10.0);
+            let table = [("top", rd(0.0, 0.0, Some(clock() - 60)))];
+            let live = rd(60.0, 40.0, None);
+            let (out, reads, calls) = cycle_called(&f, s(), live, &table, &[], counted_429, accept);
+            let log = f.log();
+            assert_eq!(reads, 1, "{label} {accept}: {log}");
+            assert_eq!(calls, ["top"], "{label} {accept}: {log}");
+            if accept {
+                assert_eq!(out, CycleOutcome::Swapped, "{label}: {log}");
+                assert!(f.live_is("top"), "{label}: {log}");
+            } else {
+                assert_ne!(out, CycleOutcome::Swapped, "{label}: {log}");
+                assert!(f.live_is("work"), "{label}: {log}");
+            }
+        }
     }
 }
 

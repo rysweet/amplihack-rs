@@ -10,8 +10,8 @@
 //!   429 no such read is made, and the call before the move decides.
 //! - The second event in the walk's own order: a login whose stated reset
 //!   has passed is read first and answers HTTP 429, so the login with the
-//!   most room is carried. Issue #3734: the move to it rests on the reading
-//!   the cycle holds, with no further read or test call.
+//!   most room is carried, and the move to it rests on the freshness gate's
+//!   one test call. Issue #3734: after the 429 the gate does not read it.
 //!
 //! The tests assert on read and call counts, the outcome, the swap reason,
 //! which login is live and the login or reason a log line names. None
@@ -111,11 +111,11 @@ fn a_credit_login_read_below_the_line_by_the_gate_is_moved_onto() {
 /// answers HTTP 429, which ends the walk. `alder` and `birch` are carried on
 /// their kept readings, taken after their windows' resets. The cycle
 /// decides to leave overflow for `alder`. Issue #3734: after the 429 the
-/// gate reads nothing and makes no test call; it takes `alder` on the
-/// reading the cycle holds, so the cycle moves to `alder` with reason
-/// `overflow-out`. The `wake:` line names the HTTP 429 that ended the walk.
+/// gate does not read `alder`; its one test call on it is accepted, so the
+/// cycle moves to `alder` with reason `overflow-out`. The `wake:` line names
+/// the HTTP 429 that ended the walk.
 #[test]
-fn a_refused_first_read_leaves_overflow_on_the_kept_reading_with_no_read() {
+fn a_refused_first_read_leaves_overflow_on_the_gate_test_call() {
     let f = fleet(&["alder", "aspen", "birch"], &[]);
     private_run(&f, |t| {
         let mut c = watch(&f);
@@ -125,7 +125,7 @@ fn a_refused_first_read_leaves_overflow_on_the_kept_reading_with_no_read() {
         assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Swapped);
         assert!(f.live_is("alder"));
         assert_eq!(swaps().last(), Some(&Reason::OverflowOut));
-        assert!(calls().is_empty(), "{:?}", calls());
+        assert_eq!(calls(), ["alder"], "the gate's one test call");
         assert_eq!((reads("work"), reads("aspen"), reads("alder")), (1, 1, 0));
         assert_eq!((reads("birch"), reads("spare")), (0, 0));
         let log = f.log();

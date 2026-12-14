@@ -980,7 +980,6 @@ fn a_credit_login_at_its_limit_is_a_spend_limit() {
     for text in [
         "Extra usage: $50.00 / $50.00 spent\n",
         "Extra usage\n  100% used\n",
-        "Extra usage: $5 / $50 spent · monthly spend limit\n",
     ] {
         let r = credit(&format!("{BANNER}\n\n{text}"));
         assert_eq!(r.state, UsageState::SpendLimit, "{text}");

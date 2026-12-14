@@ -2,20 +2,24 @@
 
 #### Fixed
 
-- A candidate whose usage read answered HTTP 429 is taken as a swap target on
-  the reading the decision used, its last good reading, whether or not the
-  swap is due. The data checks of the due-swap rule still apply: the reading
-  is at most five hours old and later than the login's last departure, its
-  per-model weeks are known with none at or above `--week-at`, and it shows
-  no more use than the live login. Before, a swap that was not due rejected
+- A candidate whose usage read answered HTTP 429 is judged as a swap target
+  on the reading the decision used, its last good reading. The data checks
+  of the due-swap rule still apply: the reading is at most five hours old
+  and later than the login's last departure, its per-model weeks are known
+  with none at or above `--week-at`, and it shows no more use than the live
+  login. On a due swap it is taken on that reading. On a swap that is not
+  due, one test call is made on it first, and it is taken only when that
+  call is accepted; otherwise the cycle stays or moves to the next
+  candidate. The same holds for a read held under the login's saved retry
+  deadline after an earlier 429. Before, a swap that was not due rejected
   such a target with `reading unknown (HTTP 429)` and work stayed on overflow
   logins while plan logins had room. The live login is never decided on a
   last good reading.
 - Once a usage read of a cycle answers HTTP 429, the cycle makes no further
   usage read: no target confirmation, no read of a credit login before a move
   onto it, and no read of a plan login whose stored reset has passed. A target
-  it would have read is taken on the reading it holds under the same checks,
-  or is unknown for the cycle. The next cycle reads as usual. The one read
+  it would have read is taken on the reading it holds under the same checks
+  and the same test call, or is unknown for the cycle. The next cycle reads as usual. The one read
   still made is the live step's re-read of a stale live reading, since the
   live login is never decided on a last good reading; whether a 429 should
   stop it too is left open on #3734.
@@ -44,4 +48,5 @@
   session or week figure. A login not marked as overflow is never read this
   way, so a plan reading that lost its usage lines stays `unparsed`. The
   spend-section form has not been checked against a captured credit login's
-  output; #3865 holds that check (fixes #3847, follow-up #3865).
+  output; #3865 holds that check, and #3847 stays open until it is done
+  (refs #3847, follow-up #3865).

@@ -349,10 +349,11 @@ pub(super) fn after_unknown(
     )
 }
 
-/// Issue #3734: whether the target `to`, with probe `p`, may be taken on the
-/// reading the decision used because a read was refused, whatever a due
-/// swap says: it was accepted so earlier in the cycle, or its probe failed
-/// this cycle with a refusal label, or, with a probe that did not fail, a
+/// Issue #3734: whether the target `to`, with probe `p`, has no reading
+/// because of a 429, so that an accepted test call on it stands in for a
+/// due swap (`fresh_post_reset::with_call`): it was accepted so earlier in
+/// the cycle, or its probe failed this cycle with a 429 label
+/// (`target_confirm::answered_429`), or, with a probe that did not fail, a
 /// read of the cycle was refused so it will not be read. Never after a test
 /// call on it this cycle was not accepted (issue #3728).
 pub(super) fn by_refusal(extra: &Extra, to: &ProfileName, p: &Probed) -> bool {
@@ -365,7 +366,7 @@ pub(super) fn by_refusal(extra: &Extra, to: &ProfileName, p: &Probed) -> bool {
         None if failed => extra
             .labels
             .get(to)
-            .is_some_and(|l| target_confirm::refused_read(*l)),
+            .is_some_and(|l| target_confirm::answered_429(*l)),
         None => extra.refused(),
     }
 }

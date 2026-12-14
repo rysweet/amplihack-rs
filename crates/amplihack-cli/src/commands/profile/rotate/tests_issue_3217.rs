@@ -23,7 +23,7 @@ use super::tests_issue_1870::{exh, rd};
 use super::tests_revalidate_cause::ctx_with;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
-use crate::commands::profile::usage_cmd::ENV_CREDENTIAL_VARS;
+use crate::commands::profile::usage_cmd::{CallAnswer, ENV_CREDENTIAL_VARS};
 use crate::test_support::{EnvGuard, env_lock};
 use std::cell::RefCell;
 use std::time::Duration;
@@ -217,6 +217,11 @@ fn fail(
     )
 }
 
+/// The accepted-call check, a stand-in that accepts every call.
+fn accept_call(_: &Ctx, _: &ProfileName, _: bool, _: Duration) -> CallAnswer {
+    CallAnswer::Accepted
+}
+
 #[test]
 fn rising_use_swaps_on_the_third_counted_failure_after_cached_cycles() {
     for label in [
@@ -226,6 +231,9 @@ fn rising_use_swaps_on_the_third_counted_failure_after_cached_cycles() {
     ] {
         after_swap(|f, ctx, t| {
             rising_then_cached(f, ctx, t, 7200);
+            // Issue #3734: after the live read's 429 the gate does not read
+            // `reserve`; the move rests on its one accepted test call.
+            ctx.call_check = Some(accept_call);
             for (i, offset) in [1528, 1578, 1627].into_iter().enumerate() {
                 let at = t + offset;
                 let (outcome, calls) = fail(

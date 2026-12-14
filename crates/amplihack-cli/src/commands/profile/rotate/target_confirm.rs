@@ -23,8 +23,9 @@
 //! rotator never saw cannot be swapped onto. Issue #3691 replaces the #3105
 //! stay of a full live login with no block (issue #3130): that swap is due
 //! too. A swap that is not due (an upgrade, a plan-room move, a failed-probe
-//! or overflow move) gets no such acceptance, except for a refused read
-//! (issue #3734, below).
+//! or overflow move) gets no such acceptance unless one test call on the
+//! target in the cycle is accepted (issue #3728, widened by issue #3734,
+//! below).
 //!
 //! The exception is not this module's invention. The 23 November report on
 //! #2820 asks for it ("when the live login is spend-blocked, staying on it
@@ -36,8 +37,8 @@
 //! | The stale target | Step |
 //! |------------------|------|
 //! | its probe failed this cycle, swap due, its reading recent | [`Step::AcceptUnconfirmed`] |
-//! | its probe was refused this cycle, its reading on record | [`Step::AcceptUnconfirmed`] |
-//! | a read of the cycle was refused, its reading on record | [`Step::AcceptStale`] ([`Limit::Refused`]) |
+//! | its probe was refused this cycle, swap due or its test call accepted, its reading on record | [`Step::AcceptUnconfirmed`] |
+//! | a read of the cycle was refused, swap due or its test call accepted, its reading on record | [`Step::AcceptStale`] ([`Limit::Refused`]) |
 //! | a read of the cycle was refused | [`Step::NotTried`] ([`Limit::Refused`]) |
 //! | this cycle's re-reads are used up, swap due, its reading recent | [`Step::AcceptStale`] ([`Limit::Count`]) |
 //! | this cycle's re-reads are used up | [`Step::NotTried`] ([`Limit::Count`]) |
@@ -47,18 +48,23 @@
 //! | it can be read | [`Step::ReadAgain`] |
 //!
 //! Issue #3734: a refused read is not a reading. When the target's read
-//! answered HTTP 429 ([`refused_read`]: `HTTP 429`, a 429 whose retry
-//! deadline was not saved, or a candidate a watch walk left unread after a
-//! 429), the target is taken on the reading the decision used, its last good
-//! reading, whether or not the swap is due, under the same data guards:
-//! that reading is recent, a per-model week is known, none reaches
-//! `--week-at`, and it shows no more use than the live login's
-//! ([`Facts::on_record`]). Once any usage read of the cycle was refused
-//! ([`Facts::refused`]), the gate reads no target again in that cycle: a
-//! target it would have read is taken on the reading it holds under the
-//! same guards ([`Step::AcceptStale`] with [`Limit::Refused`]), or is
-//! unknown for the cycle ([`Step::NotTried`] with [`Limit::Refused`]). The
-//! live login is never decided here: it is never a target.
+//! answered HTTP 429 ([`answered_429`]: the labels of [`refused_read`], or a
+//! read held under the login's own saved retry deadline), the target is
+//! judged on the reading the decision used, its last good reading, under
+//! the same data guards: that reading is recent, a per-model week is known,
+//! none reaches `--week-at`, and it shows no more use than the live login's
+//! ([`Facts::on_record`]). On a due swap it is taken on that reading. On a
+//! swap that is not due, the gate first makes one test call on it
+//! (`fresh_post_reset::with_call`), and only an accepted call lets it be
+//! taken ([`Facts::swap_due`]); a call that is not accepted, or that cannot
+//! be made, leaves it unknown, so the decision stays or moves to the next
+//! candidate, as for any target whose read failed. Once any usage read of
+//! the cycle was refused ([`Facts::refused`]), the gate reads no target
+//! again in that cycle: a target it would have read is taken on the reading
+//! it holds under the same guards and the same call
+//! ([`Step::AcceptStale`] with [`Limit::Refused`]), or is unknown for the
+//! cycle ([`Step::NotTried`] with [`Limit::Refused`]). The live login is
+//! never decided here: it is never a target.
 //!
 //! Which target is chosen is the decision's, unchanged (issue #3105): a
 //! login with a standing block is never eligible, and a reading older than
@@ -93,6 +99,8 @@ pub struct Facts {
     /// Issue #3691 (#2820): the swap is due (`fresh::due`): the live login
     /// has a standing recorded block (`target::standing_block`, or the API
     /// key's block), or the decision is a threshold or projected swap.
+    /// Issues #3728 and #3734: or one test call on the target in this cycle
+    /// was accepted (`fresh_post_reset::with_call`).
     pub swap_due: bool,
     /// A model week in the target's probe or stored reading reaches
     /// `--week-at`. Such a target cannot use the due-swap recovery
@@ -125,9 +133,6 @@ pub struct Facts {
     /// refused by the endpoint ([`refused_read`]). The gate then makes no
     /// further read in the cycle.
     pub refused: bool,
-    /// Issue #3734: a test call on the target this cycle was not accepted
-    /// (issue #3728), so a refused read does not let its reading stand in.
-    pub declined: bool,
 }
 
 /// Issue #3734: whether `label` says the usage endpoint refused the read:
@@ -142,6 +147,16 @@ pub fn refused_read(label: ProbeLabel) -> bool {
     )
 }
 
+/// Issue #3734: whether `label` says the target has no reading because of a
+/// 429: a [`refused_read`], or a read held under the login's own saved retry
+/// deadline ([`ProbeLabel::RetryHeld`]), which follows an earlier 429. The
+/// held read sent no request, so it does not mark the cycle as refused
+/// (`Extra::refused`), but the target is judged on its last good reading as
+/// a refused one is.
+pub fn answered_429(label: ProbeLabel) -> bool {
+    refused_read(label) || label == ProbeLabel::RetryHeld
+}
+
 impl Facts {
     /// Issue #3734: the reading the decision used may stand for the target
     /// without a fresh one: it is recent, a per-model week is known with none
@@ -153,7 +168,8 @@ impl Facts {
     }
 
     /// Issue #2820: the target may be taken on the reading the decision
-    /// used, without a fresh one: the swap is due (issue #3691), that
+    /// used, without a fresh one: the swap is due (issue #3691) or a test
+    /// call on it was accepted (issues #3728 and #3734), that
     /// reading is recent, a per-model week is known with none at
     /// `--week-at` (issue #3347), and that reading shows no more use than
     /// the live login's (issue #3724).
@@ -161,18 +177,12 @@ impl Facts {
         self.swap_due && self.on_record()
     }
 
-    /// Issue #3734: an unknown reading with `label` may be taken on the
-    /// reading the decision used: on a due swap, or when the read was
-    /// refused, under the data guards of [`on_record`](Self::on_record).
-    fn may_take_unknown(&self, label: ProbeLabel) -> bool {
-        self.may_take_unread() || (refused_read(label) && self.on_record() && !self.declined)
-    }
-
     /// Issue #3734: the step for a target the gate would read after a read
-    /// of the cycle was refused: none is made.
+    /// of the cycle was refused: no read is made, and the target is taken
+    /// only as [`may_take_unread`](Self::may_take_unread) allows.
     fn after_refusal(&self) -> Option<Step> {
         (self.refused && !self.failed_now).then(|| {
-            if self.on_record() && !self.declined {
+            if self.may_take_unread() {
                 Step::AcceptStale(Limit::Refused)
             } else {
                 Step::NotTried(Limit::Refused)
@@ -245,7 +255,7 @@ impl Unconfirmed {
     /// due.
     pub fn refusal(&self) -> bool {
         match self {
-            Self::Unknown { label, .. } => refused_read(*label),
+            Self::Unknown { label, .. } => answered_429(*label),
             Self::NotTried { limit, .. } => *limit == Limit::Refused,
         }
     }
@@ -282,8 +292,8 @@ pub fn next(f: &Facts) -> Step {
     // Issue #2820, before the cap: this acceptance reads nothing, so there
     // is nothing for the cap to bound.
     if f.failed_now
+        && f.may_take_unread()
         && let Some(label) = f.label
-        && f.may_take_unknown(label)
     {
         return Step::AcceptUnconfirmed(label);
     }
@@ -327,12 +337,12 @@ fn stopped_short(f: &Facts, limit: Limit) -> Step {
 
 /// The step for a target whose confirming re-read came back unknown with
 /// `label`: accepted on the reading the decision used when the swap is due
-/// and that reading is recent (issues #2820 and #3691), or when the read was
-/// refused and that reading is on record (issue #3734), else rejected
+/// and that reading is recent (issues #2820 and #3691), or a test call on
+/// the target was accepted (issues #3728 and #3734), else rejected
 /// (issue #3105). A re-read older than one already held is always rejected
 /// by the gate before this is asked.
 pub fn after_unknown(label: ProbeLabel, f: &Facts) -> Step {
-    if f.may_take_unknown(label) {
+    if f.may_take_unread() {
         Step::AcceptUnconfirmed(label)
     } else {
         Step::Reject(Why::Unknown(label))

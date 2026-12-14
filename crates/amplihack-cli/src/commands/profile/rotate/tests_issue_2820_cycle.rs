@@ -711,7 +711,6 @@ fn facts() -> Facts {
         recent: false,
         above_live: false,
         refused: false,
-        declined: false,
     }
 }
 
@@ -764,14 +763,15 @@ fn a_recent_reading_is_accepted_at_a_limit_only_when_the_live_login_is_blocked()
         Step::NotTried(Limit::Count),
         "issue #3105: a full live login with no block never takes it"
     );
-    // Issue #3734: a refused read is taken on its reading on record, due
-    // or not.
+    // Issue #3734: a refused read on a swap that is not due is taken only
+    // after an accepted test call, which the gate sets as `swap_due`; with
+    // none, it is not taken.
     assert_eq!(
         next(&Facts {
             swap_due: false,
             ..failed
         }),
-        Step::AcceptUnconfirmed(ProbeLabel::Http429)
+        Step::NotTried(Limit::Count)
     );
     assert_eq!(
         after_unknown(ProbeLabel::Transport, &failed),

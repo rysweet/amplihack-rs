@@ -40,11 +40,21 @@
 //! Any other answer leaves the target to the step it had, and the gate
 //! passes it over with its `reject:` line. A due swap is taken as before,
 //! with no call.
+//!
+//! Issue #3734: the same one call is made, under the same guards, before a
+//! swap that is not due takes a target whose read answered HTTP 429
+//! (`target_confirm::answered_429`) on its last good reading, or a target
+//! the gate does not read again because a read of the cycle was refused.
+//! Such a target needs no reading after its resets: a 429 is not a reading,
+//! and the call is what confirms the login still works. The walk
+//! (`walk_read`) leaves such a target to the gate, which makes the call.
 
 use super::super::cycle::Ctx;
 use super::super::decide::last_good::LAST_GOOD_MAX_AGE_SECS;
-use super::super::decide::target_confirm::{Facts, refused_read};
+use super::super::decide::target_confirm::{Facts, answered_429, refused_read};
+use super::super::decide::target_seen::Extra;
 use super::super::decide::{Measured, Probed, Reading, target};
+use super::super::measure::ProbeLabel;
 use super::super::measure::timeout_quiet;
 use super::super::settings::Settings;
 use crate::commands::profile::name::ProfileName;
@@ -112,10 +122,11 @@ pub(in crate::commands::profile::rotate) fn test_call(
 }
 
 /// `facts` for the target `to`, with `swap_due` set when a test call on it
-/// is accepted. The call is made only when the swap is not due, the reading
-/// the decision used for `to` followed its windows' resets (`post`), and
-/// the other guards would let the target be taken. Issue #3734: no call is
-/// made for a refused read, which those guards alone let be taken.
+/// is accepted. The call is made only when the swap is not due, the other
+/// guards would let the target be taken, and either the reading the
+/// decision used for `to` followed its windows' resets (`post`) or, issue
+/// #3734, the target has no reading because of a 429: its own read answered
+/// 429, or a read of the cycle was refused so it is not read again.
 pub(super) fn with_call(
     ctx: &Ctx,
     to: &ProfileName,
@@ -124,13 +135,31 @@ pub(super) fn with_call(
     tested: &mut BTreeMap<ProfileName, bool>,
     left: Duration,
 ) -> Facts {
-    let guarded = facts.on_record();
-    let refused = facts.label.is_some_and(refused_read);
-    if facts.swap_due || !post || !guarded || refused {
+    let refused = facts.label.is_some_and(answered_429) || (facts.refused && !facts.failed_now);
+    if facts.swap_due || !(post || refused) || !facts.on_record() {
         return facts;
     }
     Facts {
         swap_due: test_call(ctx, to, tested, left),
+        ..facts
+    }
+}
+
+/// Issue #3734: `facts` for a confirming re-read of `to` that came back
+/// unknown with `label`. A refused re-read is written to the cycle's labels
+/// before anything is taken, so no later read of the cycle follows it, and
+/// the target's one test call (`fresh_post_reset::with_call`) sees the label.
+pub(super) fn marked(
+    extra: &mut Extra,
+    to: &ProfileName,
+    label: ProbeLabel,
+    facts: Facts,
+) -> Facts {
+    if refused_read(label) {
+        extra.labels.insert(to.clone(), label);
+    }
+    Facts {
+        label: Some(label),
         ..facts
     }
 }

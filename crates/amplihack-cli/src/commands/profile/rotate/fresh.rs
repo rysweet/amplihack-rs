@@ -199,20 +199,22 @@ pub(super) fn settle_timed(
         let recent = reread::recent(at, left_or_damped, t);
         // Issue #3728: a test call accepted this cycle on a target whose last
         // good reading followed its windows' resets stands in for a due swap.
+        // Issue #3734: so does one on a target with no reading after a 429.
         let post = post::post_reset(ctx, &to, t).is_some();
-        let due = reread::due(&m) || (post && extra.tested.get(&to) == Some(&true));
+        let by_refusal = reread::by_refusal(&extra, &to, &probes[i].1);
+        let called = extra.tested.get(&to) == Some(&true);
+        let due = reread::due(&m) || ((post || by_refusal) && called);
         let known = extra.unconfirmed.get(&to).copied();
         // Issue #3734: no read follows a refusal in the cycle.
         let refused = extra.refused();
-        let by_refusal = reread::by_refusal(&extra, &to, &probes[i].1);
         if (attempts > 0 || mode == Reread::Never || ctx.reread.is_none())
-            && (!(due || by_refusal) || !recent || !weeks.allow_unread() || done.contains(&to))
+            && (!due || !recent || !weeks.allow_unread() || done.contains(&to))
         {
             reread::stay_unconfirmed(ctx, &mut m);
             break;
         }
         if let Some(why) = known
-            && (due || by_refusal)
+            && due
             && weeks.allow_unread()
         {
             unconfirmed = Some((to, why));
@@ -248,9 +250,8 @@ pub(super) fn settle_timed(
                 recent,
                 above_live: weeks.above_live,
                 refused,
-                declined: extra.tested.get(&to) == Some(&false),
             };
-            let facts = if failed_now {
+            let facts = if failed_now || refused {
                 post::with_call(ctx, &to, facts, post, &mut extra.tested, remaining)
             } else {
                 facts
@@ -301,7 +302,6 @@ pub(super) fn settle_timed(
                     // Issue #3734: no read after a refusal; unknown for the cycle.
                     lines.push(fresh_msg::refused(&to));
                     extra.labels.insert(to.clone(), ProbeLabel::NotReadRefused);
-                    not_tried.insert(to.clone());
                     extra.rejected.insert(to.clone());
                     probes[i].1 = Probed::failed();
                 }
@@ -330,6 +330,7 @@ pub(super) fn settle_timed(
                         let why = match (older, label) {
                             (Some(n), _) => Why::Older(n),
                             (None, Some(l)) => {
+                                let facts = post::marked(&mut extra, &to, l, facts);
                                 let left = budget.saturating_sub(spent());
                                 let tested = &mut extra.tested;
                                 let facts = post::with_call(ctx, &to, facts, post, tested, left);

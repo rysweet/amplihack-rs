@@ -75,7 +75,6 @@ fn facts() -> Facts {
         recent: false,
         above_live: false,
         refused: false,
-        declined: false,
     }
 }
 
@@ -182,7 +181,6 @@ fn at_the_cap_a_failed_target_is_not_tried_and_never_accepted() {
                     recent: false,
                     above_live: false,
                     refused: false,
-                    declined: false,
                 };
                 assert_eq!(next(&f), Step::NotTried(Limit::Count), "{f:?}");
             }

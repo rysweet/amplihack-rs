@@ -136,18 +136,17 @@ fn a_spend_blocked_live_login_stays_when_the_candidates_reading_is_too_old() {
 }
 
 /// T3: the live login has room and no block, and every reading answers
-/// 429. A move would be an upgrade, which is not due. Issue #3734: a
-/// refused read is not a reading, so the candidate is taken on its recent
-/// reading as in T1.
+/// 429. A move would be an upgrade, which is not due, so it still needs a
+/// fresh reading: the cycle stays on the live login.
 #[test]
-fn a_live_login_with_room_moves_when_every_reading_answers_429() {
+fn a_live_login_with_room_stays_when_every_reading_answers_429() {
     for (label, s) in BOTH {
         let f = fleet(&["aa"], &[]);
         last_good(&f, RECENT);
         let out = cycle(&f, s(), rd(60.0, 40.0, None), RECENT);
         let log = f.log();
-        assert_eq!(out, CycleOutcome::Swapped, "{label}: {log}");
-        assert!(f.live_is("aa"), "{label}: {log}");
+        assert_ne!(out, CycleOutcome::Swapped, "{label}: {log}");
+        assert!(f.live_is("work"), "{label}: {log}");
     }
 }
 

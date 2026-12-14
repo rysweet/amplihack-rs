@@ -520,10 +520,11 @@ fn a_failed_read_and_an_accepted_test_call_leave_overflow_on_the_last_good_readi
 }
 
 /// Point 6: a test call that is not accepted passes the candidate over for
-/// the cycle. Each candidate is called at most once, and the cycle does not
-/// move to a plan login whose call was not accepted. Issue #3734: every read
-/// here answered HTTP 429, which is not a reading, so the next candidate,
-/// `birch`, is taken on the reading the cycle holds, with no read or call.
+/// the cycle. Each candidate is called at most once, the cycle does not move
+/// to a plan login it could not confirm, and the stay line names `alder`
+/// with the call that was not accepted. Issue #3734: every read here
+/// answered HTTP 429, and a 429 is not a reading, so no login is taken
+/// without its call.
 #[test]
 fn a_test_call_that_is_not_accepted_passes_the_candidate_over() {
     let f = fleet(&["alder", "birch"], &[]);
@@ -532,13 +533,25 @@ fn a_test_call_that_is_not_accepted_passes_the_candidate_over() {
         second_event(&f, &mut c, t);
         ACCEPT.with(|a| *a.borrow_mut() = false);
         let outcome = cycle(&mut c, t, Mode::Watch);
-        let log = f.log();
-        assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
-        assert!(f.live_is("birch"), "{log}");
+        assert!(
+            matches!(outcome, CycleOutcome::Stayed | CycleOutcome::StayedUnread),
+            "{outcome:?}"
+        );
+        assert!(f.live_is("work"));
         let made = calls();
-        assert_eq!(made, ["alder"], "{made:?} {log}");
+        assert_eq!(made.first().map(String::as_str), Some("alder"), "{made:?}");
+        let mut unique = made.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(made.len(), unique.len(), "at most one call per login");
         assert!(["work", "alder", "birch"].iter().all(|w| reads(w) <= 1));
-        assert!(log.contains(" unconfirmed ("), "{log}");
+        let log = f.log();
+        let stay = lines_with(&log, "overflow: staying on work");
+        assert!(
+            stay.iter()
+                .any(|l| l.contains("alder") && l.contains("not accepted")),
+            "{log}"
+        );
     });
 }
 
