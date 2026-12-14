@@ -7396,8 +7396,9 @@ plan login above `--target-week-max` rather than stay on a live login that
 cannot run. All of these must hold:
 
 - the live login is a plan login, not a credit login or the API key;
-- it has no room: a window at 100%, a `spend_limit` reading or an active
-  recorded block;
+- it has no room as measured: a window at 100%, a `spend_limit` reading or
+  an active recorded block. A projected or substituted session figure does
+  not count, even at 100%;
 - no eligible plan login is at or below the ceiling, even one that
   [session room](#session-room) or the [hold](#rotate-hold) keeps out;
 - the [overflow rules](#overflow-decision) chose neither a credit login
@@ -7417,9 +7418,13 @@ taken. The order of preference is:
 2. a credit login, then the API key, as the overflow rules choose them;
 3. a login above the ceiling, with the most room.
 
-A live login that still has room, such as one whose week is above the
-ceiling but below 100%, is not affected. The swap is confirmed, damped and
-recorded as any other, a dry run reports the same target, and its one
+A live login that still has room as measured is not affected. That
+includes one whose week is above the ceiling but below 100%, and one whose
+session is [projected](#rotate-live-reading-freshness) to reach 100% within
+an interval: the decision on the projected figure never takes this pass, so
+the cycle gives the `no-capacity` ALERT as before. The swap is confirmed,
+damped and recorded as any other, a dry run reports the same target, and its
+one
 `swap` line ends with a note that the target is above the week ceiling and
 was taken because no other target was usable. No timer, retry or setting is
 involved: the next cycle decides again on its own readings.

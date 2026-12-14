@@ -8,7 +8,9 @@
 //! substituted live figure, is decided here too ([`with_outlook`]): it never
 //! makes a confirmed crossing, nor makes one sooner. Issue #3860: the
 //! last-resort move onto a login above `--target-week-max`
-//! ([`above_ceiling::last_resort`]) runs on the final verdict of [`decide`].
+//! ([`above_ceiling::last_resort`]) runs on the final verdict of [`decide`],
+//! on the live reading as measured. The outlook's decision ([`outlook`])
+//! leaves it out, so a projected or substituted figure never makes that move.
 //!
 //! Warnings: the swap record (`swap.json`) carries `from_org`, `to_org` and
 //! `affinity`; `limit-resume` reads that record and adds the warning to the
@@ -66,7 +68,8 @@ impl Snap {
 ///
 /// Issue #3860: after every other pass, [`above_ceiling::last_resort`] may
 /// turn the ALERT off a spent live plan login into a move onto the login
-/// above `--target-week-max` with the most room.
+/// above `--target-week-max` with the most room. `input.live` must be the
+/// live reading as measured: [`outlook`] calls [`restricted`] instead.
 pub(in super::super) fn decide(
     snap: &Snap,
     input: &OverflowInput<'_>,
@@ -190,7 +193,7 @@ pub(in super::super) fn with_outlook(
         swapped_at: None,
         ..*input
     };
-    let (on_outlook, passed, ceiling) = outlook(snap, &figured, measured, eligible);
+    let (on_outlook, passed) = outlook(snap, &figured, measured, eligible);
     // A failed reading's ALERT is the failed-probe rules' own; the outlook
     // lists no logins to read again for it.
     let passed = if *real == Reading::Failed {
@@ -198,11 +201,7 @@ pub(in super::super) fn with_outlook(
     } else {
         passed
     };
-    let mut v = live::with_outlook(verdict, on_outlook, o.basis, s, real);
-    // Issue #3860: a swap the outlook took from the last resort says so.
-    if matches!(&v.decision, Decision::Swap { to, .. } if ceiling.as_ref() == Some(to)) {
-        v.above_ceiling = ceiling;
-    }
+    let v = live::with_outlook(verdict, on_outlook, o.basis, s, real);
     if v.decision == Decision::Alert && !alert_before {
         return Verdict { passed, ..v };
     }
@@ -231,14 +230,22 @@ pub(in super::super) fn with_outlook(
 ///
 /// With the ALERT it returns the plan logins whose stored reset has passed,
 /// as the decision on the outlook's figures lists them (issue #3601); with
-/// a swap or a stay, none. With a swap the last resort of issue #3860 chose,
-/// it also returns that login ([`Verdict::above_ceiling`]).
+/// a swap or a stay, none.
+///
+/// Issue #3860: the decision here is [`restricted`], without the last resort
+/// above `--target-week-max`. That move is for a live login spent as
+/// measured. A projected session is clamped to 100% (`live::projected`) and a
+/// substituted one may be 100%, which reads as no room, so the last resort on
+/// these figures would move work off a live login that still has room onto a
+/// login near the end of its week. A live login spent as measured already
+/// took the last resort in the measured verdict, which `live::with_outlook`
+/// keeps.
 fn outlook(
     snap: &Snap,
     input: &OverflowInput<'_>,
     measured: &[Measured],
     eligible: &[bool],
-) -> (Decision, Vec<ProfileName>, Option<ProfileName>) {
+) -> (Decision, Vec<ProfileName>) {
     let threshold = |d: &Decision| {
         matches!(
             d,
@@ -248,13 +255,13 @@ fn outlook(
             }
         )
     };
-    let v = decide(snap, input, measured, eligible, false);
+    let v = restricted(snap, input, measured, eligible, false);
     if threshold(&v.decision) {
-        (v.decision, Vec::new(), v.above_ceiling)
+        (v.decision, Vec::new())
     } else if threshold(&decide_restricted(input, None).decision) {
-        (Decision::Stay, Vec::new(), None)
+        (Decision::Stay, Vec::new())
     } else {
-        (Decision::Alert, v.passed, None)
+        (Decision::Alert, v.passed)
     }
 }
 

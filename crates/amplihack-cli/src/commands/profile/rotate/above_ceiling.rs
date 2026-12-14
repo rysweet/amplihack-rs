@@ -1,9 +1,12 @@
 //! Issue #3860: the last-resort move onto a login above `--target-week-max`.
 //!
 //! [`last_resort`] runs once at the end of `affinity::decide`, on its final
-//! verdict, so every decision made through `observe_decide::decide_with` sees
-//! it: the cycle, a dry run, the freshness gate's decision made again, the
-//! revalidation and the outlook. It changes a verdict only when all of these
+//! verdict, so every decision made through `observe_decide::decide_with` on
+//! the live reading as measured sees it: the cycle, a dry run, the freshness
+//! gate's decision made again and the revalidation. The decision on the
+//! issue #2211 outlook (`affinity::outlook`) does not: a projected session is
+//! clamped to 100%, which would read here as a spent live login while the
+//! measured one still has room. It changes a verdict only when all of these
 //! hold:
 //!
 //! - the verdict is the ALERT, so no plan move and no move onto a credit
@@ -13,9 +16,9 @@
 //!   plan login, keeps the decision as it is, so a usable credit login always
 //!   comes first;
 //! - the live login is a plan login, not an overflow login;
-//! - the live login has no room: a standing block, a window at 100% (or an
-//!   exhausted, excluded or ended-owner reading), or a spend limit on a
-//!   known reading;
+//! - the live login has no room as measured: a standing block, a window at
+//!   100% (or an exhausted, excluded or ended-owner reading), or a spend
+//!   limit on a known reading;
 //! - no eligible, unblocked plan login is under the ceiling ([`fit`]).
 //!
 //! It then takes the plan login above the ceiling with the most room: one the

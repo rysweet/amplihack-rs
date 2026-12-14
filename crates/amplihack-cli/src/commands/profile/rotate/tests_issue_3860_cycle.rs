@@ -14,16 +14,22 @@
 //! test pins the wording of a message.
 
 use crate::commands::profile::ProfileError;
+use crate::commands::profile::auto_switch::kit::State;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::cycle::{Ctx, CycleOutcome, Mode};
 use crate::commands::profile::rotate::decide::target_msg::ceiling;
+use crate::commands::profile::rotate::decide::target_seen::Extra;
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
     Fleet, clock, fleet, name, reporter, run_full, stub, unread,
 };
 use crate::commands::profile::rotate::decide::{Decision, Probed};
-use crate::commands::profile::rotate::observe::{Measurement, Snap};
+use crate::commands::profile::rotate::fresh::live::{Basis, Outlook, projected};
+use crate::commands::profile::rotate::observe::{Measurement, Snap, decide_with, snapshot};
 use crate::commands::profile::rotate::settings::Settings;
 use crate::commands::profile::rotate::tests_issue_1870::{exh, rd};
+use crate::commands::profile::rotate::tests_revalidate_cause::ctx_with;
+use crate::commands::profile::usage_cmd::ENV_CREDENTIAL_VARS;
+use crate::test_support::{EnvGuard, env_lock};
 use std::cell::RefCell;
 
 thread_local! {
@@ -285,4 +291,60 @@ fn a_login_under_the_ceiling_beats_one_above_it_with_more_room() {
     assert_eq!(out, CycleOutcome::Swapped, "{log}");
     assert!(f.live_is("spare"), "{log}");
     assert_eq!(decided().1, None);
+}
+
+/// The decision on `live` and `table` with the live login's outlook set to a
+/// projected session of 100% and a week of 30%, made by the real
+/// `decide_with` under the fleet's guarded HOME and profile root.
+fn decide_on_projection(f: &Fleet, live: Probed, table: &[(&str, Probed)]) -> Measurement {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let mut g = EnvGuard::set([
+        ("HOME", f.e.home.to_str().unwrap()),
+        ("AMPLIHACK_CLAUDE_PROFILE_ROOT", f.e.root.to_str().unwrap()),
+    ]);
+    g.clear("CLAUDE_CONFIG_DIR");
+    g.clear("AMPLIHACK_HOME");
+    g.clear("CODEX_HOME");
+    for var in ENV_CREDENTIAL_VARS {
+        g.clear(var);
+    }
+    let mut ctx = ctx_with(&f.e, stub);
+    ctx.settings = reporter();
+    ctx.now = clock;
+    let snap = snapshot(&ctx, &State::new(ctx.store.root()).unwrap()).unwrap();
+    ctx.live_outlook = Some(Outlook {
+        name: name("work"),
+        session: projected(82.0, 1.0, 60),
+        week: 30.0,
+        basis: Basis::Projected,
+        evidence: None,
+    });
+    let probes = table.iter().map(|(n, p)| (name(n), p.clone())).collect();
+    decide_with(&ctx, &snap, live, probes, clock(), &Extra::default()).unwrap()
+}
+
+/// Crusty round 2 on PR #3864: a projected session clamped to 100% is not a
+/// spent live login. `work` is measured at 82% session and 30% week, rising
+/// fast, and the only other plan login is at 97% of its week. The outlook
+/// gives the no-capacity ALERT as before #3860, and never a move onto the
+/// login above the ceiling while `work` still has room.
+#[test]
+fn a_projected_session_at_100_on_a_live_login_with_room_never_takes_the_last_resort() {
+    let f = fleet(&[], &[]);
+    assert_eq!(projected(82.0, 1.0, 60), 100.0, "the projection is clamped");
+    let m = decide_on_projection(&f, rd(82.0, 30.0, None), &[("spare", rd(10.0, 97.0, None))]);
+    assert_eq!(m.decision, Decision::Alert);
+    assert_eq!(m.seen.above_ceiling, None);
+    assert!(f.live_is("work"));
+}
+
+/// The control for the case above: the same outlook over a live login that
+/// is spent as measured still takes the last resort, so the outlook keeps
+/// the move the real reading makes and does not hide it.
+#[test]
+fn the_same_outlook_over_a_spent_live_login_keeps_the_last_resort() {
+    let f = fleet(&[], &[]);
+    let m = decide_on_projection(&f, exh(100.0, 30.0), &[("spare", rd(10.0, 97.0, None))]);
+    assert_eq!(target(&m.decision), Some("spare"));
+    assert_eq!(m.seen.above_ceiling, Some(name("spare")));
 }
