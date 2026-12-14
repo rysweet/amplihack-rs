@@ -97,9 +97,10 @@ fn stand_in(_: &Ctx, who: &ProfileName, _: Duration) -> (Probed, Option<ProbeLab
 }
 
 /// The labels a cycle's probes of `who` earned, for the fixture.
-fn cycle_table(
-    who: &[&'static str],
-) -> (Vec<(&'static str, Probed)>, Vec<(&'static str, ProbeLabel)>) {
+/// A cycle's probes and the labels they earned, as the fixture takes them.
+type Table = (Vec<(&'static str, Probed)>, Vec<(&'static str, ProbeLabel)>);
+
+fn cycle_table(who: &[&'static str]) -> Table {
     let mut table = Vec::new();
     let mut labels = Vec::new();
     for w in who {
