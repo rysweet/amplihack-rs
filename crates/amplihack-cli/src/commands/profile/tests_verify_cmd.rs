@@ -868,6 +868,23 @@ mod issue_3849 {
         assert!(!home.contains(SIGN_IN_EXPIRED), "{home}");
     }
 
+    /// The live profile is listed and the login in `~/.claude` has
+    /// expired. The `~/.claude` line names the expired sign-in, and the
+    /// profile's own line stays not probed.
+    #[test]
+    fn a_listed_live_profile_with_an_expired_home_login_names_it_on_the_home_line() {
+        let f = fixture();
+        holds_expired(&f, "~/.claude");
+        exclude(&f, &["bravo"]);
+        let (_, lines) = f.run(false);
+        assert_eq!(status(&lines, "bravo"), EXCLUDED_CELL);
+        let home = lines
+            .iter()
+            .find(|l| l.starts_with("~/.claude"))
+            .unwrap_or_else(|| panic!("no ~/.claude line: {lines:?}"));
+        names_expired(home);
+    }
+
     #[test]
     fn the_listed_expired_folder_gets_no_identity_read_and_is_not_written() {
         let f = fixture();
