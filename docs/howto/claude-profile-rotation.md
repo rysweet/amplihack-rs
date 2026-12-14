@@ -2973,13 +2973,30 @@ grep -E 'reason=overflow|^\S+ per-token |overflow: (on|off|staying)|spend limit|
 
 A credit login whose folder a running session uses (`CLAUDE_CONFIG_DIR` set
 to it) is never swapped into `~/.claude`: the swap would move its login file
-out from under that session. When the live login is full or blocked, no plan
-login has room, and that credit login is the only usable one (credit tier, no
-spend block, no auto-switch hold), the rotator points new launches at it
-instead. It writes the default pointer naming the credit login, records in
-its ledger that it wrote it, and logs one ALERT line in place of the
-`staying on` line. No login file moves, and the live login stays in
-`~/.claude`.
+out from under that session. The rotator points new launches at it instead
+when the cycle's facts say so: the live login has no room, the overflow rule
+found no credit login it may take, and exactly one credit login is kept out
+only by its running session. That last fact is the overflow rule itself, run
+again with that login treated as free: the pointer is written only when the
+rule would then move onto it. So the overflow wait (`--overflow-wait`) and
+every other overflow rule apply to the pointer exactly as they apply to a
+move onto a free credit login. A credit login counts as usable when it has
+no block, no auto-switch hold, and a sign-in that has not ended and does not
+end inside `--sign-in-end-margin`.
+
+The rotator then writes the default pointer naming the credit login, records
+that it wrote it in a file beside the pointer (`.default.rotator` in the
+profile root, which only the rotator writes), and logs one ALERT line in
+place of its usual one. No login file moves, and the live login stays in
+`~/.claude`. The record is not kept in the shared rotate ledger, so an older
+release that saves that ledger cannot turn the rotator's pointer into a
+person's.
+
+With two or more usable credit logins all in use, no pointer is written and
+the host stays on the spent login
+([#3880](https://github.com/rysweet/amplihack-rs/issues/3880)). With a free
+credit login, the rotator swaps onto it as before; that is the overflow rule,
+and no pointer is written.
 
 New launches then use the credit login's folder. Recipe steps do too,
 although they skip a pointer a person set. The usage-limit wait of any
@@ -2998,15 +3015,18 @@ on until another event ends it (see
 
 A limit that a launch on the pointer meets is the credit login's: the step
 books its block on the credit login, and its wait's `account=` names it,
-not the spent login in `~/.claude`. A spend block written that way is what
-makes the rotator see that the credit login no longer answers and clear the
-pointer (below).
+not the spent login in `~/.claude`. A session, weekly or spend limit met
+there writes that block, as it does on a live credit login, and the block is
+what makes the rotator see that the credit login no longer answers and clear
+the pointer (below).
 
-"Full" here means the live login has no room at all: a reading at 100%, a
-spend block, or no fresh reading. A live login past `--session-at` or
-`--week-at` but read fresh below 100% still has room; its ALERT is advisory
-and the cycle counts as a stay, so the rotator writes no pointer for it and
-clears one it wrote before.
+"No room" here means the live login has no fresh reading below 100%: a
+reading at 100%, or a block. A live login past `--session-at` or `--week-at`
+but read fresh below 100% still has room; its ALERT is advisory and the cycle
+counts as a stay, so the rotator writes no pointer for it and clears one it
+wrote before. A live login whose probe read nothing gets no pointer, as it
+gets no move onto a credit login: the overflow rule does not leave a live
+login it could not read.
 
 A launch on the rotator's pointer is not pinned to the credit login for what
 it starts: `AMPLIHACK_CLAUDE_PROFILE` is not set on its Claude, which instead
@@ -3014,7 +3034,10 @@ gets `AMPLIHACK_CREDIT_POINTER_DIR` naming the folder. A nested
 `amplihack claude` or sub-recipe resolves its profile again. While the
 pointer is in place it runs on the credit login too; once the rotator has
 cleared it, the nested launch drops the inherited `CLAUDE_CONFIG_DIR` and runs
-on `~/.claude`. A `CLAUDE_CONFIG_DIR` set any other way is kept as before.
+on `~/.claude`. A `CLAUDE_CONFIG_DIR` set any other way is kept as before: a
+launch that inherits one, set by a person or by a pinned launch, does not
+take the rotator's pointer at all, and its usage-limit wait watches that
+folder.
 
 The arrangement ends at the rotator's next move: a swap, or a cycle that
 stays on a live login with room. The rotator then clears the pointer if it
@@ -3033,8 +3056,9 @@ launches keep spending credit:
 
 A pin set by `profile switch` does not leave it in place, since the switch
 itself ended the arrangement. `amplihack profile rotate status` shows the
-pointer, and `amplihack profile switch --none` clears it by hand, together
-with the rotator's record of it. `--none` does not stop the rotator: if the
+pointer and, on a `credit pointer:` line, that the rotator wrote it, so a
+pointer that ends by itself can be told from a person's. `amplihack profile
+switch --none` clears it by hand, together with the rotator's record of it. `--none` does not stop the rotator: if the
 case still holds, a running rotator finds no pointer at its next alerting
 cycle and writes it again, since a host is not left on a spent login while a
 credit login answers. To keep new launches off the credit login, run
@@ -3042,8 +3066,9 @@ credit login answers. To keep new launches off the credit login, run
 person set) or stop the rotator.
 
 It also ends, in the same cycle, when the credit login stops being usable
-while the rotator is still alerting: a spend block, an auto-switch hold, or
-its session ending. New launches then go back to `~/.claude`, and the logged
+while the rotator is still alerting: a block (a session, weekly or spend
+limit a step met there), an auto-switch hold, its sign-in ending, or its
+session ending. New launches then go back to `~/.claude`, and the logged
 ALERT is the ordinary one again.
 
 The original run ending does not, on its own, end the arrangement. Every

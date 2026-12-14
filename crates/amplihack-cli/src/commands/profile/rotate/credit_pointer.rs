@@ -4,30 +4,42 @@
 //! Instead the cycle points new launches at the credit login through the
 //! default pointer, which moves no login file, and logs that in one line.
 //!
-//! The rotator acts only when no pointer exists, and names the login it
-//! pointed at in the ledger (`credit_pointed`). It never changes a pointer a
-//! person set: `profile switch` writes the pointer and clears the marker
-//! (`switch::record_switch`), so a pointer a person wrote is never taken
-//! for the rotator's, even when it names the same login. The arrangement ends at the rotator's next move: a swap, or a
-//! stay on a live login with room. Then the pointer is cleared if it still
-//! names that login, and the marker is cleared either way. It also ends in
-//! any alerting cycle in which that login stops being the one usable in-use
-//! credit login, for example when it gets a spend block.
+//! The decision is taken from the cycle's facts ([`pointable`]): the live
+//! login has no room, the overflow rule found no credit login it may take,
+//! and exactly one credit login is kept out only by its running session.
+//! That last fact is the overflow rule itself, run again with that login
+//! treated as free: the pointer is written only when the rule would then
+//! move onto it. So every overflow rule, the overflow wait included, applies
+//! to the pointer exactly as it applies to a move onto a free credit login.
+//! A credit login with a standing block, an auto-switch hold, or a sign-in
+//! that has ended or ends inside `--sign-in-end-margin` is not usable.
 //!
-//! Nothing else ends it. A cycle held by an unreadable pin, a stay without
-//! a fresh reading (`StayedUnread`) or a rotator that is not running leaves
-//! the pointer in place; `profile rotate status` shows it. A launch on it
-//! does not pin the credit login for its descendants (`launch::command`),
-//! so nothing outlives the pointer.
+//! The rotator acts only when no pointer exists, and records that it wrote
+//! the pointer in a file beside it (`pointer::rotator`), never in the shared
+//! rotate ledger, so a process of an earlier release that saves the ledger
+//! cannot turn the rotator's pointer into a person's. The pointer is the
+//! rotator's only while both files name the same login. `profile switch`
+//! clears the record (`switch::record_switch`), so a pointer a person wrote
+//! is never taken for the rotator's, even when it names the same login.
 //!
-//! `profile switch --none` removes the pointer and the marker together
-//! (`switch_release::release`). It does not stop the rotator: while the live
-//! login is still spent and the credit login is still the one usable in-use
-//! credit login, the next alerting cycle finds no pointer and writes it
-//! again, since a host is never to be left on a spent login while a credit
-//! login answers. To keep new launches off the credit login, point them at
-//! another profile with `profile switch <name>` (a pointer a person set is
-//! never changed) or stop the rotator.
+//! The arrangement ends at the rotator's next move: a swap, or a stay on a
+//! live login with room. Then the pointer is cleared if it still names that
+//! login, and the record is cleared either way. It also ends in any alerting
+//! cycle in which that login stops being pointable, for example when it gets
+//! a block: a recipe step that meets a session, weekly or spend limit on the
+//! pointed login writes that block (`step_block`).
+//!
+//! Nothing else ends it. A cycle held by an unreadable pin, a stay without a
+//! fresh reading (`StayedUnread`) or a rotator that is not running leaves the
+//! pointer in place; `profile rotate status` shows it and who wrote it. A
+//! launch on it does not pin the credit login for its descendants
+//! (`launch::command`), so nothing outlives the pointer.
+//!
+//! `profile switch --none` removes the pointer and the record together
+//! (`switch_release::release`). It does not stop the rotator: while the case
+//! still holds, the next alerting cycle finds no pointer and writes it again.
+//! To keep new launches off the credit login, point them at another profile
+//! with `profile switch <name>` or stop the rotator.
 //!
 //! A usage-limit wait on `~/.claude` that began before the pointer was
 //! written ends when it appears (`limit_wait::fingerprint::Watch::credit_pointer`),
@@ -37,104 +49,131 @@
 use super::alert::NO_CAPACITY;
 use super::capacity::Room;
 use super::cycle::{Ctx, CycleOutcome};
-use super::decide::Reading;
-use super::decide::target_msg::{KEY_CREDIT_SESSION, Line};
+use super::decide::target::standing_block;
+use super::decide::target_msg::Line;
 use super::decide::target_seen::Seen;
-use super::ledger::{RotateLedger, RotateState, active_blocks};
-use super::observe::{Snap, live_name};
-use super::swap_back::full;
-use super::switch::spend_blocked;
+use super::decide::{Decision, Measured, Probed};
+use super::ledger::{RotateLedger, active_blocks};
+use super::observe::{Snap, affinity, live_name};
+use super::overflow::OverflowInput;
+use super::settings::Settings;
+use super::sign_in_end::within_margin;
 use super::switch_credit::{auto_switch_held, credit_session};
+use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
-use crate::commands::profile::{ProfileError, pointer};
+use crate::commands::profile::pointer::{self, rotator as writer};
 use std::path::Path;
 
-/// The ALERT key kind of the line that replaces the `session running` ALERT
-/// while new launches use the credit login.
+/// The ALERT key kind of the line that replaces the cycle's ALERT while new
+/// launches use the credit login.
 pub const KEY_CREDIT_POINTED: &str = "no-capacity/credit-pointed";
 
-/// The pointer's name when it is the one this rotator wrote.
-fn ours(root: &Path, l: &RotateLedger) -> Option<ProfileName> {
-    let marked = l.credit_pointed.as_deref()?;
-    pointer::read(root)
-        .ok()
-        .flatten()
-        .filter(|p| p.as_str() == marked)
+/// The pointer's name when this rotator wrote it: the writer record and the
+/// pointer name the same login. The pointer is read only when a record
+/// exists, so a host the rotator never pointed reads one file.
+fn ours(root: &Path) -> Result<Option<ProfileName>, ProfileError> {
+    let Some(marked) = writer::read(root)? else {
+        return Ok(None);
+    };
+    Ok(pointer::read(root)?.filter(|p| *p == marked))
 }
 
-/// The credit logins a running session keeps from being a swap target that
-/// have no active spend block and no auto-switch hold. Blocks are read from
-/// the cycle's ledger `l` as well as the stored one, so a block this cycle
-/// recorded (a credit login's spent reading or refused call) already counts.
-fn usable_in_use(
-    ctx: &Ctx,
-    snap: &Snap,
-    l: &RotateLedger,
-) -> Result<Vec<ProfileName>, ProfileError> {
-    let blocked = active_blocks(l, (ctx.now)());
-    let mut usable = Vec::new();
-    for e in &snap.overflow {
-        if credit_session(snap, &e.name)
-            && !blocked.contains_key(e.name.as_str())
-            && spend_blocked(&ctx.rs, snap, &e.name)?.is_none()
-            && auto_switch_held(&ctx.store, snap, &e.name)?.is_none()
-            && !usable.contains(&e.name)
-        {
-            usable.push(e.name.clone());
-        }
-    }
-    Ok(usable)
+/// [`ours`], with a record or pointer that cannot be read taken as not the
+/// rotator's and said in one line on stderr, never silently.
+fn ours_or_warn(root: &Path) -> Option<ProfileName> {
+    ours(root).unwrap_or_else(|e| {
+        eprintln!(
+            "warning: the rotator's credit pointer record could not be read ({e}); \
+             the default pointer is taken as a person's"
+        );
+        None
+    })
 }
 
-/// The one credit login new launches should use this cycle: `line` is the
-/// `session running` ALERT, no credit login is otherwise available, the live
-/// login is full or blocked and has no room by [`Room`]'s rule, and exactly
-/// one credit login is usable but in use. `None` when any of that fails.
-///
-/// A live login past `--session-at` or `--week-at` but read fresh below 100%
-/// has room ([`Room::Fresh`]): its ALERT is advisory and the cycle is a stay,
-/// which [`end`] treats as the next move. Pointing there would write the
-/// pointer and clear it in the same cycle, so no pointer is written for it.
-fn wanted(
+/// Whether `name`'s sign-in has ended or ends inside the margin, by the end
+/// time the snapshot read for it (a login a session runs in has one too).
+fn sign_in_ending(s: &Settings, snap: &Snap, name: &ProfileName, now: i64) -> bool {
+    snap.sign_in_ends
+        .get(name.as_str())
+        .is_some_and(|&end| end <= now || within_margin(s, end, now))
+}
+
+/// The one credit login new launches should use, decided on the cycle's own
+/// facts in the decision step, for an ALERT decision only: exactly one
+/// credit login is kept out only by its running session (no standing block,
+/// no auto-switch hold, its sign-in not ending), and the overflow rule, run
+/// again with that login as a candidate that read nothing, moves onto it.
+/// `None` otherwise, so two or more such logins give no pointer.
+pub(super) fn pointable(
     ctx: &Ctx,
     snap: &Snap,
-    (live, seen, room): (&Reading, &Seen, Room),
-    l: &RotateLedger,
-    line: &Line,
+    (input, measured, eligible): (&OverflowInput<'_>, &[Measured], &[bool]),
+    may_cross: bool,
+    decision: &Decision,
 ) -> Result<Option<ProfileName>, ProfileError> {
-    let spent = full(live, &ctx.settings) || seen.live_blocked.is_some();
-    let spent = spent && room != Room::Fresh;
-    if line.key_kind != KEY_CREDIT_SESSION || seen.credit_available || !spent {
+    if *decision != Decision::Alert {
         return Ok(None);
     }
-    Ok(match &usable_in_use(ctx, snap, l)?[..] {
-        [to] => Some(to.clone()),
-        _ => None,
-    })
+    let mut usable = Vec::new();
+    for e in &snap.overflow {
+        let n = &e.name;
+        if credit_session(snap, n)
+            && standing_block(input.blocks, n, input.now).is_none()
+            && !sign_in_ending(input.settings, snap, n, input.now)
+            && auto_switch_held(&ctx.store, snap, n)?.is_none()
+            && !usable.contains(n)
+        {
+            usable.push(n.clone());
+        }
+    }
+    let [to] = &usable[..] else {
+        return Ok(None);
+    };
+    let mut with: Vec<Measured> = measured.to_vec();
+    with.push(Measured::new(to.clone(), &Probed::failed()));
+    let mut ok = eligible.to_vec();
+    ok.push(true);
+    let free = OverflowInput {
+        candidates: &with,
+        ..*input
+    };
+    let v = affinity::decide(snap, &free, &with, &ok, may_cross);
+    Ok(matches!(&v.decision, Decision::Swap { to: t, .. } if t == to).then(|| to.clone()))
+}
+
+/// The login [`pointable`] named, while the live login has no room by
+/// [`Room`]'s rule and the cycle's ledger `l` (which holds the blocks this
+/// cycle recorded) has no standing block on it.
+///
+/// A live login read fresh below 100% has room ([`Room::Fresh`]): its ALERT
+/// is advisory and the cycle is a stay, which [`end`] treats as the next
+/// move, so no pointer is written for it.
+fn wanted(ctx: &Ctx, (seen, room): (&Seen, Room), l: &RotateLedger) -> Option<ProfileName> {
+    let to = seen.credit_pointable.as_ref()?;
+    let blocked = active_blocks(l, (ctx.now)()).contains_key(to.as_str());
+    (room != Room::Fresh && !blocked).then(|| to.clone())
 }
 
 /// The ALERT-branch line of a real cycle. When [`wanted`] names a login and
 /// the pointer is absent (or already this rotator's, naming that login), the
 /// pointer names that login and the line says so. Otherwise `line` as given.
 ///
-/// A pointer this rotator wrote whose login is no longer the wanted one (it
-/// got a spend block or an auto-switch hold, its session ended, or the live
-/// login stopped being spent) is cleared with its marker in the same cycle,
-/// so new launches never stay routed to a credit login that no longer
-/// answers while the cycle keeps alerting.
+/// A pointer this rotator wrote whose login is no longer the wanted one is
+/// cleared with its record in the same cycle, so new launches never stay
+/// routed to a credit login that no longer answers while the cycle alerts.
 pub(super) fn point(
     ctx: &Ctx,
     snap: &Snap,
-    seen: (&Reading, &Seen, Room),
-    l: &mut RotateLedger,
+    seen: (&Seen, Room),
+    l: &RotateLedger,
     line: Line,
 ) -> Result<Line, ProfileError> {
     let root = ctx.store.root();
-    let wanted = wanted(ctx, snap, seen, l, &line)?;
-    let mut held = ours(root, l);
+    let wanted = wanted(ctx, seen, l);
+    let mut held = ours_or_warn(root);
     if held.is_some() && held != wanted {
         pointer::clear(root)?;
-        l.credit_pointed = None;
+        writer::clear(root)?;
         held = None;
     }
     let Some(to) = wanted else {
@@ -144,9 +183,8 @@ pub(super) fn point(
         if pointer::exists(root) {
             return Ok(line);
         }
-        // The marker first: a pointer is never left that no ledger owns.
-        l.credit_pointed = Some(to.to_string());
-        ctx.rs.save_ledger(l)?;
+        // The record first: a pointer is never left that no record owns.
+        writer::write(root, &to)?;
         pointer::write(root, &to)?;
     }
     let name = live_name(&snap.live).map_or("-", ProfileName::as_str);
@@ -163,31 +201,34 @@ pub(super) fn point(
 
 /// Ends the arrangement at the rotator's next move: a swap, or a stay on a
 /// live login with room. An advisory ALERT is such a stay ([`Room::alert`]);
-/// [`wanted`] never points in a cycle that ends in one. Clears the pointer only while it still names the
-/// marked login, then the marker.
-pub(super) fn end(
-    ctx: &Ctx,
-    l: &mut RotateLedger,
-    outcome: CycleOutcome,
-) -> Result<(), ProfileError> {
+/// [`wanted`] never points in a cycle that ends in one. Clears the pointer
+/// only while it still names the recorded login, then the record.
+pub(super) fn end(ctx: &Ctx, outcome: CycleOutcome) -> Result<(), ProfileError> {
     if !matches!(outcome, CycleOutcome::Swapped | CycleOutcome::Stayed) {
         return Ok(());
     }
     let root = ctx.store.root();
-    if ours(root, l).is_some() {
+    if ours_or_warn(root).is_some() {
         pointer::clear(root)?;
     }
-    l.credit_pointed = None;
-    Ok(())
+    writer::clear(root)
 }
 
 /// The default pointer's profile when it is the one this rotator wrote for
 /// an in-use credit login, from a single read of the pointer, so the name
-/// returned is the name that matched the marker. A recipe launch takes such
+/// returned is the name that matched the record. A recipe launch takes such
 /// a pointer, though it skips one a person set (#3406): the rotator clears it
 /// at its next move, so it is never a default the run's wait stays on. A
-/// launch on it uses this name rather than reading the pointer again.
+/// launch on it uses this name rather than reading the pointer again. A
+/// record or pointer that cannot be read is said on stderr.
 pub(in crate::commands::profile) fn rotator_pointed(root: &Path) -> Option<ProfileName> {
-    let l = RotateState::new(root).load_ledger().ok().flatten()?;
-    ours(root, &l)
+    ours_or_warn(root)
+}
+
+/// The login the writer record names, for `profile rotate status`: whether
+/// the pointer it shows is the rotator's, which ends by itself.
+pub(in crate::commands::profile) fn recorded(
+    root: &Path,
+) -> Result<Option<ProfileName>, ProfileError> {
+    writer::read(root)
 }

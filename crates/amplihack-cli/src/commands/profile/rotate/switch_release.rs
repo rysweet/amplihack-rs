@@ -1,6 +1,5 @@
 //! `profile switch --none` (`release`): a child of `switch.rs` in its own
-//! file, so both stay within the line budget. Issue #3774 adds the re-read
-//! marker; issue #3733 clears the credit-pointer marker here too.
+//! file, so both stay within the line budget. Issue #3774 adds the marker.
 
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{State, now};
@@ -29,12 +28,12 @@ pub fn release(store: &ProfileStore) -> Result<Released, ProfileError> {
     // The pin first: when it cannot be removed, `.default` stays too.
     let pin = pin::clear(&rs).map_err(held)?;
     let default = pointer::exists(store.root());
-    let cleared = pointer::clear(store.root());
-    // #3774 and #3733: the re-read marker, and the credit-pointer marker
-    // cleared with the pointer, so `profile switch --none` leaves no marker
-    // that would take a pointer written later for the rotator's. Advisory,
-    // so never a bar to release.
-    rs.note_release(now(), cleared.is_ok());
+    // Issue #3733: the rotator's record goes with the pointer, so a pointer
+    // written later is never taken for the rotator's. A pointer that could
+    // not be removed keeps its record, so it is never left looking like a
+    // person's pointer that the rotator would not clear.
+    let cleared = pointer::clear(store.root()).and_then(|()| pointer::rotator::clear(store.root()));
+    rs.note_switch_reread(now()); // #3774: advisory, so never a bar to release.
     cleared.map_err(|e| ProfileError::RotateReleasePartial(e.to_string()))?;
     Ok(Released { pin, default })
 }

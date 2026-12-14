@@ -544,8 +544,9 @@ amplihack: nothing records when this limit lifts, so this step waits with no dea
 | A stop signal | `signal` | the step ends |
 | The process that started the step exits | `session ended` | the step ends |
 
-A login-change wait takes only `login changed`, the last five and
-`credit pointer`: no capacity reading ends it
+A login-change wait takes only `login changed`, `block lifted`,
+`block ended`, `credit pointer`, `login full`, `signal` and
+`session ended`: no capacity reading ends it
 ([Login-change wait](./profile-command.md#login-change-wait)). Of those,
 `block lifted` and `block ended` end only a credit login's spend-limit wait.
 A login change in the same write as the block's end names the end

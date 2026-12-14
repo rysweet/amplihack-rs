@@ -359,13 +359,13 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
             let (s, held) = (&ctx.settings, (&key_held[..], &overflow_held[..]));
             let reason = || platform_block_reason(ctx);
             let line = target_msg::alert_line(&first, tag, &live, held, &saw, s, reason);
-            let line = credit_pointer::point(ctx, &first, (&live, &saw, room), &mut l, line)?;
+            let line = credit_pointer::point(ctx, &first, (&saw, room), &l, line)?;
             let key = alert_key(line.key_kind, live_name(&first.live));
             room.alert(&mut out, &mut l, line.kind, &key, t, &line.text)
         }
     };
     super::sign_in_end::alerts(ctx, &mut out, &mut l, &first)?; // Issue #3750.
-    credit_pointer::end(ctx, &mut l, outcome)?; // Issue #3733: at the next move.
+    credit_pointer::end(ctx, outcome)?; // Issue #3733: at the next move.
     let used = saw.used(&others, probed.as_ref().map(|(_, p)| &p[..])); // #3728: swap record.
     let others = saw.recorded(&others); // #2820: a target taken on no fresh reading reads unread.
     record::record(

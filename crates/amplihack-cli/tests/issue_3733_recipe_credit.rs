@@ -2,8 +2,8 @@
 //!
 //! The live login is spent and the only credit login has a session running
 //! from its own folder, so the rotator refuses to swap it in and instead
-//! writes the default pointer naming it, recording that in its ledger
-//! (`credit_pointed`). The unit tests in `rotate/tests_issue_3733_cycle.rs`
+//! writes the default pointer naming it, recording that it wrote it in a
+//! file beside the pointer (`.default.rotator`). The unit tests in `rotate/tests_issue_3733_cycle.rs`
 //! drive that cycle. Here the profile root holds the state that cycle
 //! leaves, and a recipe step (`AMPLIHACK_RECIPE_RUN_ID` set) is launched:
 //!
@@ -11,9 +11,10 @@
 //! - a pointer a person set is still skipped, as #3406 wants;
 //! - its usage-limit wait follows `~/.claude`, so the rotator's next move
 //!   ends it and the retry runs on `~/.claude`, not on the old pointer;
-//! - a limit the step meets there is booked on the credit login, not on the
-//!   spent login in `~/.claude`, so the rotator sees when the credit login
-//!   stops answering;
+//! - a session, weekly or spend limit the step meets there is booked on the
+//!   credit login, not on the spent login in `~/.claude`, so the rotator
+//!   sees when the credit login stops answering;
+//! - a step that inherits a `CLAUDE_CONFIG_DIR` set by hand keeps it;
 //! - the step's Claude is not pinned to the credit login
 //!   (`AMPLIHACK_CLAUDE_PROFILE` stays unset), and a launch nested in it
 //!   goes back to `~/.claude` once the rotator has cleared the pointer.
@@ -60,24 +61,23 @@ fn copy_login_to_host(f: &Fixture, profile: &str) {
 }
 
 /// The ledger a pointing cycle leaves, cut to the fields a launch reads.
-const ROTATOR_LEDGER: &str = include_str!("fixtures/issue_3733_rotator_ledger.json");
+const ROTATOR_LEDGER: &str = r#"{"version":1,"live":"X","alert":null}"#;
 
 fn rotate_dir(f: &Fixture) -> PathBuf {
     f.profiles.join(".auto-switch.d").join("rotate")
 }
 
 /// The state the cycle leaves: `X` live, the pointer naming `Y`, and the
-/// ledger recording that the rotator wrote it.
+/// record beside it that the rotator wrote it. The unit test
+/// `t12_a_real_cycle_then_a_launch_runs_on_the_credit_login` runs a real
+/// cycle into the same files and resolves a launch from them.
 fn rotator_pointed_at_credit(f: &Fixture) {
     for dir in [f.profiles.join(".auto-switch.d"), rotate_dir(f)] {
         fs::create_dir_all(&dir).unwrap();
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
     }
-    // The same bytes `rotate/tests_issue_3733_cycle.rs` checks against the
-    // ledger a real pointing cycle writes, field by field, and reads back
-    // through the reader a launch uses, so a change to the rotator's ledger
-    // format fails there rather than passing here.
     private_file(&rotate_dir(f).join("ledger.json"), ROTATOR_LEDGER);
+    private_file(&f.profiles.join(".default.rotator"), "Y\n");
     set_default(&f.profiles, "Y");
 }
 
@@ -119,8 +119,8 @@ struct BeforeMove {
 }
 
 /// Runs the step until its first wait, then makes the rotator's next move:
-/// a swap onto `Z`, a login with room, which clears its pointer and marker
-/// and rewrites the ledger. The ledger's blocks are read just before that.
+/// a swap onto `Z`, a login with room, which clears its pointer and its
+/// record and rewrites the ledger. The ledger's blocks are read just before that.
 fn run_until_the_rotators_next_move(
     f: &Fixture,
     cmd: &mut Command,
@@ -133,6 +133,7 @@ fn run_until_the_rotators_next_move(
             before.blocked = blocked_logins(f);
             copy_login_to_host(f, "Z");
             fs::remove_file(f.profiles.join(".default")).unwrap();
+            fs::remove_file(f.profiles.join(".default.rotator")).unwrap();
             write_cycle(&f.profiles, "Z", real_now());
         }
     });
@@ -225,6 +226,28 @@ fn a_config_dir_a_person_set_is_kept_when_no_profile_resolves() {
     );
 }
 
+/// Finding 3 of the review at 559dcf1e: with the rotator's pointer in
+/// place, a step that inherits a `CLAUDE_CONFIG_DIR` naming another
+/// profile's folder, set by hand, runs on that folder, as its wait watches.
+#[test]
+fn a_config_dir_a_person_set_is_kept_over_the_rotators_pointer() {
+    let f = fixture();
+    rotator_pointed_at_credit(&f);
+    let own = f.profiles.join("Z");
+    let mut cmd = recipe_step(&f);
+    cmd.env("LIMIT_CALLS", "0").env("CLAUDE_CONFIG_DIR", &own);
+
+    let out = f.run(&mut cmd);
+
+    assert!(out.status.success(), "{}", describe(&out));
+    assert_eq!(
+        config_dir_of(&f, 1),
+        own.display().to_string(),
+        "{}",
+        describe(&out)
+    );
+}
+
 #[test]
 fn recipe_step_still_skips_a_pointer_a_person_set() {
     let f = fixture();
@@ -238,9 +261,14 @@ fn recipe_step_still_skips_a_pointer_a_person_set() {
     assert_eq!(config_dir_of(&f, 1), "<unset>");
 }
 
+/// The credit login is marked as overflow, as every login the rotator
+/// points at is. A session limit met there writes its block on that login,
+/// which ends the pointer at the rotator's next alerting cycle.
 #[test]
 fn recipe_step_wait_on_the_credit_pointer_ends_at_the_rotators_next_move() {
     let f = fixture();
+    let out = f.run(&mut f.cmd(&["profile", "overflow", "add", "Y"]));
+    assert!(out.status.success(), "overflow add Y: {}", describe(&out));
     rotator_pointed_at_credit(&f);
     let credit = login_file(&f.profiles.join("Y"));
     let mut cmd = recipe_step(&f);
@@ -267,8 +295,8 @@ fn recipe_step_wait_on_the_credit_pointer_ends_at_the_rotators_next_move() {
 
 /// The case the rotator's arrangement must see end: the credit login meets
 /// its spend limit. The step books the block on that login, where the
-/// rotator reads it (`credit_pointer::usable_in_use`), not on the spent
-/// plan login in `~/.claude`.
+/// rotator reads it (`credit_pointer::pointable`), not on the spent plan
+/// login in `~/.claude`.
 #[test]
 fn a_spend_limit_on_the_credit_pointer_blocks_the_credit_login() {
     let f = fixture();

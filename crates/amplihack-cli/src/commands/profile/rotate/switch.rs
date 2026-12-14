@@ -285,7 +285,9 @@ pub(super) fn switch_in(
     if pinned && let Err(err) = pin::write(&ctx.rs, name) {
         return after("rotation hold", err);
     }
-    if let Err(err) = pointer::write(store.root(), name) {
+    // Issue #3733: the person's pointer; the rotator's record of its own goes first.
+    let cleared = pointer::rotator::clear(store.root());
+    if let Err(err) = cleared.and_then(|()| pointer::write(store.root(), name)) {
         return after("default pointer", err);
     }
     if let Err(err) = record_switch(&ctx.rs) {
@@ -371,14 +373,10 @@ fn platform_blocked(
 /// the limit-resume hook treats it as capacity measured at the switch: a
 /// session stopped on a limit before now is woken, one stopped later is not.
 /// Held cycles leave this record in place (`cycle.rs`).
-///
-/// Issue #3733: the switch wrote the pointer, so it is the person's now; the
-/// `credit_pointed` marker is cleared so the rotator never takes it for its own.
 fn record_switch(rs: &RotateState) -> Result<(), ProfileError> {
     let mut l = rs.load_ledger()?.unwrap_or_default();
     let t = now();
     clear_alert(&mut l);
-    l.credit_pointed = None;
     l.last_cycle = Some(LastCycle {
         at: t,
         measured_at: Some(t),

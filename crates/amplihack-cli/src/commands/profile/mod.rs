@@ -1037,11 +1037,26 @@ fn uses_default_launch_profile() -> bool {
 /// The pointer is read once, here: the launch resolves this name and never
 /// reads the pointer a second time, so a pointer a person writes in between
 /// is not taken for the rotator's.
+///
+/// A launch that inherits a `CLAUDE_CONFIG_DIR` a person or a pinned launch
+/// set keeps that folder: the pointer is taken only with no such folder, or
+/// with one a launch on the pointer set ([`CREDIT_POINTER_DIR_ENV`]). A
+/// profile store that cannot be opened is said in one line on stderr.
 #[cfg(unix)]
 fn rotator_credit_pointer() -> Option<ProfileName> {
-    ProfileStore::from_env()
-        .ok()
-        .and_then(|s| rotate::credit_pointer::rotator_pointed(s.root()))
+    let own_dir = std::env::var_os("CLAUDE_CONFIG_DIR").is_some_and(|v| !v.is_empty());
+    if own_dir && !inherited_config_dir_from_credit_pointer() {
+        return None;
+    }
+    match ProfileStore::from_env() {
+        Ok(s) => rotate::credit_pointer::rotator_pointed(s.root()),
+        Err(e) => {
+            eprintln!(
+                "warning: the profile store could not be opened to read the credit pointer ({e})"
+            );
+            None
+        }
+    }
 }
 
 #[cfg(not(unix))]

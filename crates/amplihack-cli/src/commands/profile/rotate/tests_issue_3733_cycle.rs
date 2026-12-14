@@ -8,7 +8,7 @@
 //! `tests_issue_2910_fixture`. Nothing starts, and no real HOME is touched.
 
 use super::*;
-use crate::commands::profile::rotate::cycle::{CycleOutcome, Mode};
+use crate::commands::profile::rotate::cycle::{Ctx, CycleOutcome, Mode};
 use crate::commands::profile::rotate::decide::target_msg::KEY_CREDIT_SESSION;
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::alerts;
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
@@ -25,8 +25,13 @@ fn reading(full: bool) -> Probed {
 
 /// A session reading at `session`%: exhausted at 100%, measured below it.
 fn reading_at(session: f64) -> Probed {
+    reading_until(session, clock() + 86_400)
+}
+
+/// [`reading_at`], with both windows resetting at `reset`.
+fn reading_until(session: f64, reset: i64) -> Probed {
     let full = session >= 100.0;
-    let reset = Some(clock() + 86_400);
+    let reset = Some(reset);
     Probed {
         reading: if full {
             Reading::Exhausted {
@@ -62,11 +67,24 @@ fn cycle(f: &Fleet, mode: Mode, live_room: bool, spare_room: bool) -> CycleOutco
 
 /// [`cycle`] with the live login's reading given.
 fn cycle_live(f: &Fleet, mode: Mode, live: Probed, spare_room: bool) -> CycleOutcome {
+    cycle_read(f, mode, live, reading(!spare_room), &|_| {})
+}
+
+/// One cycle with the live login's and `spare`'s readings given, and `tune`
+/// applied to the context after the real process scan is set.
+fn cycle_read(
+    f: &Fleet,
+    mode: Mode,
+    live: Probed,
+    spare: Probed,
+    tune: &dyn Fn(&mut Ctx),
+) -> CycleOutcome {
     let credit = [("credit-a", reading(false)), ("credit-b", reading(false))];
-    let mut table = vec![("spare", reading(!spare_room))];
+    let mut table = vec![("spare", spare)];
     table.extend(credit);
     run_tuned(f, reporter(), live, &table, &[], mode, &|ctx| {
-        ctx.scan = scan_system
+        ctx.scan = scan_system;
+        tune(ctx);
     })
 }
 
@@ -109,14 +127,87 @@ fn t1_new_launches_use_the_in_use_credit_login_and_its_file_stays() {
     assert!(f.live_is("work"), "{log}");
 }
 
+/// Finding 1 of the review at 559dcf1e: the other plan login read at 97% of
+/// its session, below 100% but with no session room by the margin. The
+/// overflow rule would move onto a free credit login here, so the cycle
+/// points new launches at the one in use.
+#[test]
+fn t1_a_plan_login_at_97_percent_of_its_session_still_gets_the_pointer() {
+    let (f, t) = host(&[]);
+    let _proc = override_proc_root(&t.root);
+    let before = login_file(&f, "credit-a");
+    let outcome = cycle_read(&f, Mode::Watch, reading(true), reading_at(97.0), &|_| {});
+    let log = f.log();
+    assert_eq!(outcome, CycleOutcome::Alerted, "{log}");
+    assert_eq!(pointed(&f), Some(name("credit-a")), "{log}");
+    assert_eq!(marker(&f).as_deref(), Some("credit-a"), "{log}");
+    assert_eq!(login_file(&f, "credit-a"), before, "{log}");
+    assert!(f.live_is("work"), "{log}");
+}
+
+/// The overflow wait applies to the pointer as it does to a move onto a
+/// free credit login: with the plan logins' windows resetting inside it,
+/// neither the free second credit login is taken nor the pointer written.
+#[test]
+fn t1_the_overflow_wait_holds_the_pointer_as_it_holds_a_move() {
+    for extra in [&[][..], &["credit-b"][..]] {
+        let (f, t) = host(extra);
+        let _proc = override_proc_root(&t.root);
+        let soon = clock() + 60;
+        let outcome = cycle_read(
+            &f,
+            Mode::Watch,
+            reading_until(100.0, soon),
+            reading_until(100.0, soon),
+            &|_| {},
+        );
+        let log = f.log();
+        assert_eq!(outcome, CycleOutcome::Alerted, "{log}");
+        assert_eq!(pointed(&f), None, "{log}");
+        assert_eq!(marker(&f), None, "{log}");
+        assert!(f.live_is("work"), "{log}");
+    }
+}
+
+/// Finding 5: a credit login whose sign-in has ended, or ends inside
+/// `--sign-in-end-margin`, is not usable, so no pointer names it.
+#[test]
+fn t1_a_credit_login_whose_sign_in_ends_gets_no_pointer() {
+    use crate::commands::profile::sign_in_end::utc;
+    use crate::commands::profile::tests_sign_in_end::StandIn;
+    // An end time is read only as a date of this era.
+    set_clock(chrono::Utc::now().timestamp());
+    // The last end is far ahead: that login is usable and gets the pointer.
+    for (end, points) in [(-60, false), (60, false), (30 * 86_400, true)] {
+        let end = clock() + end;
+        let (f, t) = host(&[]);
+        let _proc = override_proc_root(&t.root);
+        let stand_in = StandIn::new();
+        stand_in.answer("credit-a", &utc(Some(end)));
+        let claude = stand_in.claude();
+        let outcome = cycle_read(&f, Mode::Watch, reading(true), reading(true), &|ctx| {
+            ctx.sign_in_claude = claude.clone();
+        });
+        let log = f.log();
+        let want = points.then(|| name("credit-a"));
+        assert_eq!(outcome, CycleOutcome::Alerted, "{log}");
+        assert_eq!(pointed(&f), want, "{log}");
+        assert_eq!(marker(&f), want.map(|n| n.to_string()), "{log}");
+        assert!(f.live_is("work"), "{log}");
+    }
+}
+
 /// Past every window the first cycle read, so its full readings of `spare`
 /// no longer count against a new one with room.
 fn next_window() {
     set_clock(clock() + 2 * 86_400);
 }
 
+/// The login the rotator's record beside the pointer names.
 fn marker(f: &Fleet) -> Option<String> {
-    f.e.rs.load_ledger().unwrap().unwrap().credit_pointed
+    pointer::rotator::read(&f.e.root)
+        .unwrap()
+        .map(|n| n.to_string())
 }
 
 /// T1, then a cycle in which `spare` has room: the swap is the rotator's
@@ -180,6 +271,8 @@ fn t3_room_on_the_live_or_a_plan_login_writes_no_pointer() {
 }
 
 /// T3: a second, free credit login is swapped onto as before; no pointer.
+/// This is the intended outcome of the case in the issue's body: the
+/// overflow rule takes a free credit login before any pointer is written.
 #[test]
 fn t3_a_free_second_credit_login_is_swapped_onto_and_no_pointer_is_written() {
     let (f, t) = host(&["credit-b"]);
@@ -385,47 +478,69 @@ fn t11_after_switch_none_an_alerting_cycle_points_again() {
     assert!(f.live_is("work"), "{log}");
 }
 
-/// What a pointing cycle writes is what every reader takes: the launch's
-/// reader (`rotator_pointed`) and the usage-limit wait's (`Watch`), which
-/// also blocks on the pointer file. The recipe behaviour test
-/// (`tests/issue_3733_recipe_credit.rs`) writes a trimmed ledger from
-/// `tests/fixtures/issue_3733_rotator_ledger.json`; every field it holds is
-/// checked against the ledger this cycle saved, and the fixture is read back
-/// through the same reader, so a change to the ledger's format fails here.
+/// A real cycle, then a launch: what the pointing cycle writes is what the
+/// launch's reader (`rotator_pointed`) takes, and the launch resolves the
+/// credit login's folder from it. The usage-limit wait's reader (`Watch`)
+/// takes the same login and watches the pointer file.
 #[test]
-fn t12_the_rotators_own_ledger_feeds_the_launch_and_the_wait() {
+fn t12_a_real_cycle_then_a_launch_runs_on_the_credit_login() {
+    use crate::commands::profile::launch_profile_dir_from;
     use crate::commands::profile::limit_wait::fingerprint::Watch;
     use crate::commands::profile::rotate::credit_pointer::rotator_pointed;
-    const FIXTURE: &str = include_str!("../../../../tests/fixtures/issue_3733_rotator_ledger.json");
     let (f, t) = host(&[]);
     let _proc = override_proc_root(&t.root);
     cycle(&f, Mode::Watch, false, false);
+    let credit = rotator_pointed(&f.e.root);
+    assert_eq!(credit, Some(name("credit-a")), "{}", f.log());
+    let store = f.e.store.clone();
+    let dir = launch_profile_dir_from(
+        None,
+        None,
+        (false, false, false),
+        Some(&f.e.home),
+        || Ok(store),
+        credit,
+    )
+    .unwrap();
     assert_eq!(
-        rotator_pointed(&f.e.root),
-        Some(name("credit-a")),
-        "{}",
-        f.log()
+        dir.map(|d| fs::canonicalize(d).unwrap()),
+        Some(fs::canonicalize(f.e.root.join("credit-a")).unwrap())
     );
     let watch = Watch::new(Some(&f.e.store), None, None, Some(&f.e.home));
     assert_eq!(watch.credit_pointer(), Some(name("credit-a")));
     assert!(watch.files().contains(&(f.e.root.clone(), ".default")));
+}
 
-    let saved: serde_json::Value =
-        serde_json::from_slice(&fs::read(f.e.rs.dir.join("ledger.json")).unwrap()).unwrap();
-    let fixture: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
-    for key in fixture.as_object().unwrap().keys() {
-        assert!(
-            saved.get(key).is_some(),
-            "the rotator's ledger has no `{key}`"
-        );
-    }
-    assert_eq!(saved["credit_pointed"], "credit-a");
-    assert_eq!(saved["version"], fixture["version"]);
-
-    f.e.rs.write("ledger.json", FIXTURE.as_bytes()).unwrap();
-    fs::create_dir_all(f.e.root.join("Y")).unwrap();
-    pointer::write(&f.e.root, &name("Y")).unwrap();
-    assert_eq!(rotator_pointed(&f.e.root), Some(name("Y")));
+/// Finding 6: the record is not in the shared rotate ledger, so an earlier
+/// release that loads and saves that ledger leaves the pointer the rotator's.
+#[test]
+fn t12_saving_the_ledger_keeps_the_rotators_pointer_its_own() {
+    use crate::commands::profile::rotate::credit_pointer::rotator_pointed;
+    let (f, t) = host(&[]);
+    let _proc = override_proc_root(&t.root);
+    cycle(&f, Mode::Watch, false, false);
+    let ledger = f.e.rs.dir.join("ledger.json");
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(&ledger).unwrap()).unwrap();
+    let mut older = saved.as_object().unwrap().clone();
+    // The fields an earlier release knows: it saves these and drops the rest.
+    let known = ["version", "live", "alert", "account", "login_identity"];
+    let known = [&known[..], &["live_credentials", "overflow_blocked"]].concat();
+    older.retain(|k, _| known.contains(&k.as_str()));
+    f.e.rs
+        .write(
+            "ledger.json",
+            serde_json::to_string(&older).unwrap().as_bytes(),
+        )
+        .unwrap();
+    assert_eq!(rotator_pointed(&f.e.root), Some(name("credit-a")));
+    next_window();
+    assert_eq!(
+        cycle(&f, Mode::Watch, false, true),
+        CycleOutcome::Swapped,
+        "{}",
+        f.log()
+    );
+    assert_eq!((pointed(&f), marker(&f)), (None, None), "{}", f.log());
 }
 
 /// A person who runs `profile switch` onto the credit login the rotator
@@ -441,16 +556,14 @@ mod hand_switch {
     #[test]
     fn t8_a_hand_switch_onto_the_pointed_login_makes_the_pointer_the_persons() {
         let e = env();
-        let mut l = e.rs.load_ledger().unwrap().unwrap_or_default();
-        l.credit_pointed = Some("spare".into());
-        e.rs.save_ledger(&l).unwrap();
+        pointer::rotator::write(&e.root, &n("spare")).unwrap();
         pointer::write(&e.root, &n("spare")).unwrap();
         assert_eq!(rotator_pointed(&e.root), Some(n("spare")));
 
         switch(&e, "spare").unwrap();
 
         assert_eq!(pointer::read(&e.root).unwrap(), Some(n("spare")));
-        assert_eq!(e.rs.load_ledger().unwrap().unwrap().credit_pointed, None);
+        assert_eq!(pointer::rotator::read(&e.root).unwrap(), None);
         assert_eq!(rotator_pointed(&e.root), None);
     }
 
@@ -463,9 +576,7 @@ mod hand_switch {
         let e = env();
         pointer::write(&e.root, &n("spare")).unwrap();
         assert_eq!(default_profile_with(&e.store, None, true), Some(n("spare")));
-        let mut l = e.rs.load_ledger().unwrap().unwrap_or_default();
-        l.credit_pointed = Some("spare".into());
-        e.rs.save_ledger(&l).unwrap();
+        pointer::rotator::write(&e.root, &n("spare")).unwrap();
         assert_eq!(default_profile_with(&e.store, None, true), None);
     }
 }

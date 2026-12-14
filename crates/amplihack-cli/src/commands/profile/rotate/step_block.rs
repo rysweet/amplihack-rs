@@ -336,7 +336,7 @@ fn store(
         }
     };
     // Issue #3568: the rotator may have left the credit login meanwhile.
-    if credit && !credit::is_live(&l, login.as_str()) {
+    if credit && !credit::is_live(rs, &l, login.as_str()) {
         return Err(NOT_LIVE);
     }
     // 5. and 6., shared with the rotator's hand-off path.

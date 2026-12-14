@@ -2,22 +2,32 @@
 
 #### Fixed
 
-- When the live login is full or blocked (no room: at 100%, spend-blocked or
-  unread; a fresh reading past the threshold but below 100% does not count),
-  no plan login has room, and the
-  only usable credit login has a session running from its own folder,
+- When the live login has no room (a reading at 100% or a block), the
+  overflow rule finds no credit login it may take, and exactly one usable
+  credit login is kept out only by a session running from its own folder,
   `profile rotate` now writes the default pointer naming that credit login
-  and logs one ALERT line. Before, it stayed on the spent login and every new
-  launch stopped. No login file moves, and the running session keeps its
-  login ([#3733](https://github.com/rysweet/amplihack-rs/issues/3733)).
-- Recipe steps take this pointer, but only while the rotator's ledger says
-  the rotator wrote it. A pointer a person set is still skipped by recipe
+  and logs one ALERT line. The pointer is written only when the overflow
+  rule would move onto that login were it free, so the overflow wait and
+  the other overflow rules apply to it as to a free credit login. A credit
+  login with a block, an auto-switch hold, or a sign-in that has ended or
+  ends inside the margin is not usable. Before, the rotator stayed on the
+  spent login and every new launch stopped. No login file moves, and the
+  running session keeps its login
+  ([#3733](https://github.com/rysweet/amplihack-rs/issues/3733)). With two
+  or more such credit logins no pointer is written
+  ([#3880](https://github.com/rysweet/amplihack-rs/issues/3880)).
+- Recipe steps take this pointer, but only while the rotator's record beside
+  the pointer (a file only the rotator writes, not the shared ledger) says
+  the rotator wrote it, and only when they inherit no `CLAUDE_CONFIG_DIR`
+  set by a person or a pinned launch. A pointer a person set is still skipped by recipe
   steps (#3406), and is never changed or cleared by the rotator. The
   usage-limit wait of any launch on this pointer, interactive or recipe,
   watches `~/.claude`, not the credit login.
 - The rotator clears the pointer at its next move (a swap, or a stay on a
   live login with room), and also in any alerting cycle in which that credit
-  login stops being usable, for example when it gets a spend block.
+  login stops being usable, for example when it gets a block.
+  `profile rotate status` prints a `credit pointer:` line naming the login
+  while the rotator's record is in place.
 - A launch on the rotator's pointer does not pin the credit login for what it
   starts. A nested launch resolves its profile again, and once the rotator
   has cleared the pointer it runs on `~/.claude`.
@@ -31,8 +41,11 @@
   the pointer ends that wait `credit pointer` and runs again on the credit
   login. A step whose attempt already ran on the pointer and met a limit
   there is not sent back to it by the same pointer.
-- A limit a step meets on the credit login it was launched on through this
-  pointer is booked on that credit login, and its wait's `account=` names
-  it. Before, the block went on the spent login in `~/.claude`, so a spend
-  block on the credit login was never written and the rotator kept pointing
-  new launches at a credit login that no longer answered.
+- A session, weekly or spend limit a step meets on the credit login it was
+  launched on through this pointer is booked on that credit login as a
+  block, and its wait's `account=` names it. The block ends the pointer at
+  the rotator's next alerting cycle. Before, the block went on the spent
+  login in `~/.claude`, so the rotator kept pointing new launches at a
+  credit login that no longer answered.
+- A read of the pointer or of the rotator's record that fails is said in one
+  line on standard error, and the pointer is then taken as a person's.
