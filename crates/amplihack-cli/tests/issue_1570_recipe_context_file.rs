@@ -485,6 +485,7 @@ fn runner_reports_unknown_fields(runner: &Path, dir: &Path) -> bool {
     let out = crate::isolated_amplihack::recipe_run_env::command(runner)
         .arg(&probe)
         .arg("--validate-only")
+        .arg("--no-update-check")
         .output()
         .expect("failed to run recipe-runner-rs");
     String::from_utf8_lossy(&out.stdout).contains("probe_field_1570")
@@ -524,6 +525,7 @@ fn recipe_runner_delivers_200k_value_to_bash_step() {
 
     let out = crate::isolated_amplihack::recipe_run_env::command(&runner)
         .arg(&f.recipe)
+        .arg("--no-update-check")
         .arg("-C")
         .arg(&f.root)
         .arg("--set")

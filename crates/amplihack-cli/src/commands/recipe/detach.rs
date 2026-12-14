@@ -758,6 +758,15 @@ pub(crate) fn pane_args(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn recipe_fixtures_clear_every_detached_pane_run_variable() {
+        assert!(
+            super::PANE_ENV_REMOVED
+                .iter()
+                .all(|name| { crate::test_support::recipe_run_env::RUN_ENV_VARS.contains(name) })
+        );
+    }
+
     use super::*;
 
     #[test]

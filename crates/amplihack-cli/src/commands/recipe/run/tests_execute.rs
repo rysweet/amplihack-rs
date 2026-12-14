@@ -2203,6 +2203,10 @@ fn test_execute_recipe_via_rust_dash_r_position_in_argv() {
 
 #[test]
 fn test_build_search_dirs_recipe_parent_first() {
+    let _lock = crate::test_support::env_lock()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let _env = crate::test_support::clear_recipe_run_env();
     let temp = tempfile::tempdir().expect("failed to create temp dir");
     let recipe = temp.path().join("co-located").join("recipe.yaml");
     std::fs::create_dir_all(recipe.parent().unwrap()).unwrap();
@@ -2221,6 +2225,10 @@ fn test_build_search_dirs_recipe_parent_first() {
 
 #[test]
 fn test_build_search_dirs_dedups_paths() {
+    let _lock = crate::test_support::env_lock()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let _env = crate::test_support::clear_recipe_run_env();
     let temp = tempfile::tempdir().expect("failed to create temp dir");
     let recipes_dir = temp.path().join("amplifier-bundle").join("recipes");
     std::fs::create_dir_all(&recipes_dir).unwrap();
@@ -2239,6 +2247,10 @@ fn test_build_search_dirs_dedups_paths() {
 
 #[test]
 fn test_build_search_dirs_handles_no_parent_gracefully() {
+    let _lock = crate::test_support::env_lock()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let _env = crate::test_support::clear_recipe_run_env();
     let temp = tempfile::tempdir().expect("failed to create temp dir");
     let recipe = PathBuf::from("/");
 

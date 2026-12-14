@@ -270,6 +270,7 @@ fn recipe_runner_exports_context_and_executes_shipped_report_step() {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().expect("a scratch HOME is created");
     let dir = tmp.path().join("runner out");
     let marker = tmp.path().join("runner-pwned");
     let synthesis = format!(
@@ -291,6 +292,8 @@ fn recipe_runner_exports_context_and_executes_shipped_report_step() {
         .arg("--working-dir")
         .arg(tmp.path())
         .arg("--no-auto-stage")
+        .arg("--no-update-check")
+        .env("HOME", home.path())
         .arg("--set")
         .arg(format!("output_dir={}", dir.display()))
         .arg("--set")
