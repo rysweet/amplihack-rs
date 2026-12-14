@@ -203,6 +203,9 @@ Algorithm:
 3. If meaningful unmerged work cannot be archived, **skip the prune** and
    log a `WARN:` — the branch/worktree is preserved so no work is lost.
 
+It exits `0`, or `2` when git cannot list the worktrees. In that case it logs
+a `WARN:` and archives or removes nothing (#3843).
+
 ### Safety invariant (data-loss gate)
 
 > A worktree or branch with **unmerged meaningful commits is never destroyed.**
