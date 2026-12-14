@@ -1,0 +1,326 @@
+//! Issue #3848: a rotator swapped onto a login on a stored reading after
+//! another host had spent that login. The swap target's usage figure now
+//! comes from a read made for that swap. A 429 or a failed read moves the
+//! rotator to a candidate already confirmed by a read in the cycle, or
+//! keeps it on its current login. Wired from `prelude.rs`.
+//!
+//! The fixture is `tests_issue_2910_fixture`: the real cycle, swap, ledger
+//! and log under a temporary HOME and profile root, a stubbed measurement
+//! and a synthetic decision clock. Every usage figure comes from a stand-in
+//! reader shared by the rotators of a test, which counts its calls. Nothing
+//! reads a login, starts `claude` or uses the network. The assertions are on
+//! decisions, probes, call counts and the live login, never on log text.
+
+use crate::commands::profile::auto_switch::kit::State;
+use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::rotate::cycle::{Ctx, CycleOutcome, Mode};
+use crate::commands::profile::rotate::decide::target_seen::Extra;
+use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
+    BOTH, Fleet, clock, fleet, name, run_tuned, stub, unread,
+};
+use crate::commands::profile::rotate::decide::{Decision, Probed};
+use crate::commands::profile::rotate::fresh::{self, Reread};
+use crate::commands::profile::rotate::measure::ProbeLabel;
+use crate::commands::profile::rotate::observe::{Measurement, decide_with, snapshot};
+use crate::commands::profile::rotate::tests_issue_1870::rd;
+use crate::commands::profile::rotate::tests_revalidate_cause::ctx_with;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+// --- The stand-in reader ------------------------------------------------------------
+
+/// What the stand-in reader answers for one login.
+#[derive(Debug, Clone, PartialEq)]
+enum Answer {
+    /// A successful read with these figures.
+    Read(Probed),
+    /// The usage endpoint answered HTTP 429.
+    Http429,
+    /// The read failed in transport.
+    Failed,
+}
+
+impl Answer {
+    fn probe(&self) -> (Probed, Option<ProbeLabel>) {
+        match self {
+            Answer::Read(p) => (p.clone(), None),
+            Answer::Http429 => (unread(), Some(ProbeLabel::Http429)),
+            Answer::Failed => (unread(), Some(ProbeLabel::Transport)),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Reader {
+    answers: BTreeMap<String, Answer>,
+    calls: BTreeMap<String, usize>,
+}
+
+thread_local! {
+    static READER: RefCell<Reader> = RefCell::new(Reader::default());
+}
+
+fn reset_reader() {
+    READER.with(|r| *r.borrow_mut() = Reader::default());
+}
+
+fn answer(who: &str, a: Answer) {
+    READER.with(|r| r.borrow_mut().answers.insert(who.to_string(), a));
+}
+
+/// Confirming reads the stand-in served for `who`.
+fn calls(who: &str) -> usize {
+    READER.with(|r| r.borrow().calls.get(who).copied().unwrap_or(0))
+}
+
+/// The stand-in's answer for `who`, without counting a call: what the
+/// cycle's own probe of `who` gives.
+fn cycle_probe(who: &str) -> (Probed, Option<ProbeLabel>) {
+    READER.with(|r| {
+        r.borrow()
+            .answers
+            .get(who)
+            .map_or((unread(), None), Answer::probe)
+    })
+}
+
+/// The confirming read: the stand-in's answer for `who`, counted.
+fn stand_in(_: &Ctx, who: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel>) {
+    READER.with(|r| {
+        let mut r = r.borrow_mut();
+        *r.calls.entry(who.as_str().to_string()).or_default() += 1;
+        r.answers
+            .get(who.as_str())
+            .map_or((unread(), None), Answer::probe)
+    })
+}
+
+/// The labels a cycle's probes of `who` earned, for the fixture.
+fn cycle_table(
+    who: &[&'static str],
+) -> (Vec<(&'static str, Probed)>, Vec<(&'static str, ProbeLabel)>) {
+    let mut table = Vec::new();
+    let mut labels = Vec::new();
+    for w in who {
+        let (p, l) = cycle_probe(w);
+        table.push((*w, p));
+        if let Some(l) = l {
+            labels.push((*w, l));
+        }
+    }
+    (table, labels)
+}
+
+/// One watch cycle of the rotator `f`, its live login at `live`, every
+/// figure from the stand-in.
+fn cycle(
+    f: &Fleet,
+    s: fn() -> crate::commands::profile::rotate::settings::Settings,
+    live: Probed,
+    who: &[&'static str],
+) -> CycleOutcome {
+    let (table, labels) = cycle_table(who);
+    run_tuned(f, s(), live, &table, &labels, Mode::Watch, &|ctx| {
+        ctx.reread = Some(stand_in);
+    })
+}
+
+/// A stored low reading of `who`, taken `age` seconds before the decision,
+/// with a known per-model week below `--week-at`: what rotator A held on
+/// 14 December.
+fn stored_low(f: &Fleet, who: &str, age: i64) {
+    f.history(who, age, 21, 30);
+    f.model_week(who, 10.0);
+}
+
+/// The live login at its session threshold under both settings.
+fn at_threshold() -> Probed {
+    rd(99.0, 50.0, None)
+}
+
+// --- The 14 December reproduction ---------------------------------------------------
+
+/// Two rotators over the same logins. Rotator B reads `rr` with room and
+/// swaps onto it. B's use spends `rr`: the stand-in now answers 429 for a
+/// read of it, and shows it spent if read. Rotator A holds a low stored
+/// reading of `rr` from ten minutes before, and its live login is at its
+/// threshold. A must not swap onto `rr`.
+#[test]
+fn a_rotator_does_not_swap_onto_a_login_another_rotator_spent() {
+    for (label, s) in BOTH {
+        reset_reader();
+        let b = fleet(&["rr"], &[]);
+        answer("rr", Answer::Read(rd(21.0, 30.0, None)));
+        let out = cycle(&b, s, at_threshold(), &["rr"]);
+        assert_eq!(out, CycleOutcome::Swapped, "{label}: {}", b.log());
+        assert!(b.live_is("rr"), "{label}: {}", b.log());
+        assert_eq!(calls("rr"), 1, "{label}: B confirmed rr once");
+
+        // B's use spends rr, and the endpoint answers 429 for it.
+        answer("rr", Answer::Http429);
+        let a = fleet(&["rr"], &[]);
+        stored_low(&a, "rr", 600);
+        let out = cycle(&a, s, at_threshold(), &["rr"]);
+        assert_ne!(out, CycleOutcome::Swapped, "{label}: {}", a.log());
+        assert!(a.live_is("work"), "{label}: {}", a.log());
+
+        // Read successfully, rr shows spent: A still does not swap onto it.
+        answer("rr", Answer::Read(rd(100.0, 100.0, None)));
+        let out = cycle(&a, s, at_threshold(), &["rr"]);
+        assert_ne!(out, CycleOutcome::Swapped, "{label}: {}", a.log());
+        assert!(a.live_is("work"), "{label}: {}", a.log());
+    }
+}
+
+// --- A confirming read that answers 429 or fails ------------------------------------
+
+/// The decision and the freshness gate of one cycle of rotator `f`, whose
+/// live login is at its threshold. `rr` was read in the cycle with the
+/// most room and is chosen; `bb` was read in the cycle with less. When
+/// `bb_confirmed`, `bb` is already confirmed by a read made in the cycle.
+fn gate(f: &Fleet, bb_confirmed: bool) -> Measurement {
+    let mut ctx = ctx_with(&f.e, stub);
+    ctx.now = clock;
+    ctx.reread = Some(stand_in);
+    let snap = snapshot(&ctx, &State::new(ctx.store.root()).unwrap()).unwrap();
+    let at = clock();
+    let mut extra = Extra::for_cycle(
+        ctx.store.root(),
+        Vec::new(),
+        ctx.stored.times(at),
+        &snap.decision_overflow(),
+        snap.measured_live(),
+        at,
+    );
+    if bb_confirmed {
+        extra.confirmed.insert(name("bb"));
+    }
+    let probes = vec![
+        (name("rr"), rd(10.0, 10.0, None)),
+        (name("bb"), rd(30.0, 30.0, None)),
+    ];
+    let m = decide_with(&ctx, &snap, at_threshold(), probes, at, &extra).unwrap();
+    assert!(
+        matches!(&m.decision, Decision::Swap { to, .. } if to == &name("rr")),
+        "the decision chooses rr first: {:?}",
+        m.decision
+    );
+    fresh::settle_timed(
+        &ctx,
+        &snap,
+        m,
+        Reread::Allowed,
+        Duration::from_secs(60),
+        || Duration::ZERO,
+        |live, probes, extra, at| decide_with(&ctx, &snap, live, probes, at, extra),
+    )
+    .unwrap()
+}
+
+fn swap_target(m: &Measurement) -> Option<&ProfileName> {
+    match &m.decision {
+        Decision::Swap { to, .. } => Some(to),
+        _ => None,
+    }
+}
+
+/// With `bb` already confirmed, a confirming read of `rr` that gives
+/// `bad` moves the rotator to `bb`, and `bb` is not read again.
+fn moves_to_the_confirmed_candidate(bad: Answer) {
+    reset_reader();
+    let f = fleet(&["rr", "bb"], &[]);
+    answer("rr", bad.clone());
+    answer("bb", Answer::Read(rd(30.0, 30.0, None)));
+    let m = gate(&f, true);
+    assert_eq!(
+        swap_target(&m),
+        Some(&name("bb")),
+        "{bad:?}: {:?}",
+        m.decision
+    );
+    assert_eq!(calls("rr"), 1, "{bad:?}: rr is read once for the swap");
+    assert_eq!(calls("bb"), 0, "{bad:?}: bb was already confirmed");
+}
+
+/// With no other candidate confirmed, a confirming read of `rr` that gives
+/// `bad` keeps the rotator on its live login, in the gate and in a cycle.
+fn stays_with_none_confirmed(bad: Answer) {
+    reset_reader();
+    let f = fleet(&["rr", "bb"], &[]);
+    answer("rr", bad.clone());
+    answer("bb", Answer::Read(rd(30.0, 30.0, None)));
+    let m = gate(&f, false);
+    assert_eq!(swap_target(&m), None, "{bad:?}: {:?}", m.decision);
+    assert_eq!(calls("rr"), 1, "{bad:?}");
+    assert_eq!(calls("bb"), 0, "{bad:?}: one confirmation per decision");
+
+    for (label, s) in BOTH {
+        reset_reader();
+        let f = fleet(&["rr", "bb"], &[]);
+        answer("rr", Answer::Read(rd(10.0, 10.0, None)));
+        answer("bb", Answer::Read(rd(30.0, 30.0, None)));
+        let (table, labels) = cycle_table(&["rr", "bb"]);
+        answer("rr", bad.clone());
+        let out = run_tuned(
+            &f,
+            s(),
+            at_threshold(),
+            &table,
+            &labels,
+            Mode::Watch,
+            &|ctx| {
+                ctx.reread = Some(stand_in);
+            },
+        );
+        assert_ne!(out, CycleOutcome::Swapped, "{label} {bad:?}: {}", f.log());
+        assert!(f.live_is("work"), "{label} {bad:?}: {}", f.log());
+        assert_eq!(calls("rr"), 1, "{label} {bad:?}");
+    }
+}
+
+#[test]
+fn a_429_confirming_read_moves_to_a_candidate_already_confirmed() {
+    moves_to_the_confirmed_candidate(Answer::Http429);
+}
+
+#[test]
+fn a_429_confirming_read_with_no_candidate_confirmed_stays() {
+    stays_with_none_confirmed(Answer::Http429);
+}
+
+#[test]
+fn a_failed_confirming_read_moves_to_a_candidate_already_confirmed() {
+    moves_to_the_confirmed_candidate(Answer::Failed);
+}
+
+#[test]
+fn a_failed_confirming_read_with_no_candidate_confirmed_stays() {
+    stays_with_none_confirmed(Answer::Failed);
+}
+
+// --- The approving figure -----------------------------------------------------------
+
+/// A swap that goes ahead is approved on the stand-in's read made for it,
+/// not on the figure the decision ranked on (10% and 10%, read now 15% and
+/// 20%, still ahead of `bb`): the reader is called for the
+/// target, and the target's probe the decision ends on is that read.
+#[test]
+fn the_swap_is_approved_on_the_read_made_for_it() {
+    reset_reader();
+    let f = fleet(&["rr", "bb"], &[]);
+    let read = rd(15.0, 20.0, None);
+    answer("rr", Answer::Read(read.clone()));
+    answer("bb", Answer::Read(rd(30.0, 30.0, None)));
+    let m = gate(&f, false);
+    assert_eq!(swap_target(&m), Some(&name("rr")), "{:?}", m.decision);
+    assert_eq!(calls("rr"), 1);
+    let (_, probes) = m.probed.as_ref().expect("the gate keeps the probes");
+    let (_, swapped_to) = probes
+        .iter()
+        .find(|(n, _)| n == &name("rr"))
+        .expect("rr's probe");
+    assert_eq!(swapped_to.reading, read.reading);
+    assert_eq!(swapped_to.windows, read.windows);
+    assert!(m.seen.extra.confirmed.contains(&name("rr")));
+}
