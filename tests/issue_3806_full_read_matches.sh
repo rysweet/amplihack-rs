@@ -41,7 +41,7 @@ echo "=== issue #3806: full-read line matches under pipefail ==="
   allow="${TMP}/allow.txt"
   {
     printf '@target-user\nFixes #3806\n'
-    for i in $(seq 100000 112000); do
+    for i in $(seq 100000 125000); do
       printf '@filler-%s Fixes #%s\n' "$i" "$i"
     done
   } >"${allow}"

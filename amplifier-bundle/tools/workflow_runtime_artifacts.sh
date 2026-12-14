@@ -288,7 +288,10 @@ _amplihack_default_branch() {
 # _amplihack_delete_run_branch <repo> <branch> <intended>
 # Delete a single run-created branch from the shared remote and locally, while
 # never touching the intended PR branch, a protected base branch, the resolved
-# default branch, or a branch still checked out in some worktree. Fail-soft.
+# default branch, or a branch still checked out in some worktree. Fail-soft:
+# returns 0, or 2 when the worktrees cannot be listed, and then deletes
+# nothing. The listing is captured whole before the match, so grep's early
+# exit cannot make a held branch read as free under pipefail (#3839).
 _amplihack_delete_run_branch() {
   local repo="$1"
   local branch="$2"
@@ -301,7 +304,9 @@ _amplihack_delete_run_branch() {
   local default_branch
   default_branch="$(_amplihack_default_branch "$repo")"
   [ -z "$default_branch" ] || [ "$branch" != "$default_branch" ] || return 0
-  if git -C "$repo" worktree list --porcelain 2>/dev/null | grep -qxF "branch refs/heads/$branch"; then
+  local wl
+  wl="$(git -C "$repo" worktree list --porcelain 2>/dev/null)" || return 2
+  if grep -qxF "branch refs/heads/$branch" <<<"$wl"; then
     return 0
   fi
   # Remote first (shared-remote clutter is the primary leak), then local.
@@ -351,7 +356,7 @@ cleanup_run_created_branches() {
   [ -n "$intended" ] || intended="$(git -C "$repo" branch --show-current 2>/dev/null || true)"
   local branch
   while IFS= read -r branch; do
-    _amplihack_delete_run_branch "$repo" "$branch" "$intended"
+    _amplihack_delete_run_branch "$repo" "$branch" "$intended" || true
   done < "$manifest"
   # Idempotent: the manifest is consumed once finalization has processed it.
   rm -f -- "$manifest" 2>/dev/null || true
@@ -403,7 +408,7 @@ finalize_workflow_runtime_artifacts() {
   local b
   while IFS= read -r b; do
     [ -n "$b" ] || continue
-    _amplihack_delete_run_branch "$repo" "$b" "$intended"
+    _amplihack_delete_run_branch "$repo" "$b" "$intended" || true
   done <<RUNBRANCHES
 $nested_branches
 RUNBRANCHES

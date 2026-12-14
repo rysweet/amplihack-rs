@@ -338,7 +338,7 @@ fresh_branch() {
     result failed "a fresh branch needs the run's worktree, and ${wt:-none} is not present; choose prepare-worktree without fresh to restore it first"; return 0
   fi
   real="$(cd "$wt" && pwd -P)" || { result failed "the run's worktree cannot be entered"; return 0; }
-  if [ "$real" = "$LAUNCH" ] || ! git -C "$LAUNCH" worktree list --porcelain 2>/dev/null | grep -Fxq "worktree ${real}"; then
+  if [ "$real" = "$LAUNCH" ] || ! build_worktree_listed "$LAUNCH" "$real"; then
     result failed "a fresh branch is made only in the run's own linked worktree; ${real} is not one of the launch checkout's"; return 0
   fi
   base="${RECIPE_VAR_base_branch:-}"; build_valid_branch "$base" || base="$ID_BASE"

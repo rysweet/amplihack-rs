@@ -80,7 +80,13 @@ file_has() { grep -qF -- "$2" "$1"; }
 file_lacks() { ! grep -qF -- "$2" "$1"; }
 ref_sha() { git -C "$1" rev-parse --verify --quiet "$2" 2>/dev/null || true; }
 reflog_count() { git -C "$1" reflog show --format=%H "$2" 2>/dev/null | wc -l | tr -d ' '; }
-registered() { git -C "$1" worktree list --porcelain | grep -qxF "worktree $2"; }
+# The listing is captured whole before the match (#3839). A git failure is a
+# harness error, never "not registered".
+registered() {
+  local wl
+  wl="$(git -C "$1" worktree list --porcelain)" || harness_error "git worktree list failed in $1"
+  grep -qxF "worktree $2" <<<"$wl"
+}
 branch_exists() { git -C "$1" rev-parse --verify --quiet "refs/heads/$2" >/dev/null; }
 
 # Globals set by make_fixture.

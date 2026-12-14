@@ -69,7 +69,13 @@ new_repo() {
     fi
 }
 
-registered() { git -C "$1" worktree list --porcelain | grep -qx "worktree $2"; }
+# The listing is captured whole before the match (#3839). A git failure is a
+# harness error, never "not registered".
+registered() {
+  local wl
+  wl="$(git -C "$1" worktree list --porcelain)" || { echo "HARNESS-ERROR: git worktree list failed in $1" >&2; exit 2; }
+  grep -qx "worktree $2" <<<"$wl"
+}
 branch_exists() { git -C "$1" rev-parse --verify --quiet "refs/heads/$2" >/dev/null; }
 remote_branch_exists() { [[ -n "$(git -C "$1" ls-remote --heads origin "$2")" ]]; }
 status_clean() { [[ -z "$(git -C "$1" status --porcelain)" ]]; }

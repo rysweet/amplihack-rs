@@ -4,7 +4,7 @@
 
 - Under `set -o pipefail`, a check that pipes a writer into `grep -q` could
   report a line that is present as missing: grep exits at its first match,
-  the writer gets SIGPIPE and the pipeline returns 141. The remaining sites
+  the writer gets SIGPIPE and the pipeline returns 141. The sites named in #3806
   now let grep read the whole text. The `printf` and `echo` forms in
   `amplifier-bundle/tools/*.sh` and `tests/*.sh` that run under pipefail
   pass the text as a here-string. The `git worktree list`,

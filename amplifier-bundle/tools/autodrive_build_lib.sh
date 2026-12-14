@@ -29,6 +29,10 @@
 #   build_worktree_lookup <launch> <branch>
 #                                 the linked worktree on <branch>, from
 #                                 `git worktree list --porcelain`
+#   build_worktree_listed <launch> <path>
+#                                 0 when `worktree <path>` is in the launch
+#                                 checkout's listing, 1 when it is not, 2 when
+#                                 git cannot list the worktrees
 #   build_worktree_check <path> <branch> <launch>
 #                                 0 when <path> is that worktree and is not the
 #                                 launch checkout; BUILD_WT_WHY otherwise
@@ -372,6 +376,17 @@ build_worktree_lookup() {
     esac
   done < <(git -C "$launch" worktree list --porcelain 2>/dev/null)
   [ -z "$fallback" ] || printf '%s\n' "$fallback"
+}
+
+# build_worktree_listed <launch> <path>: 0 when `worktree <path>` is a line of
+# the launch checkout's `git worktree list --porcelain`, 1 when it is not, and
+# 2 when git cannot list the worktrees. The listing is captured whole before
+# the match, so grep's early exit cannot make a listed worktree read as
+# missing under pipefail (#3839).
+build_worktree_listed() {
+  local launch="$1" path="$2" wl
+  wl="$(git -C "$launch" worktree list --porcelain 2>/dev/null)" || return 2
+  grep -Fxq "worktree ${path}" <<<"$wl"
 }
 
 # build_worktree_candidates <launch> <branch>: every Git-listed worktree on the
