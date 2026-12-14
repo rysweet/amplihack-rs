@@ -7,8 +7,10 @@
   `<name>`, the switch now runs `claude auth status` once for its login,
   before it takes the lock, and refuses a passed end as the rotator would.
   The live login is read in `~/.claude` and any other login in its profile
-  folder, as the rotator reads them. A login with no login file runs no
-  `claude` and is reported with the cause `no login file`.
+  folder, as the rotator reads them. An API-key profile has no sign-in end,
+  so it is not read and no line is logged for it, whether or not it has a
+  login file. A subscription login with no login file runs no `claude` and
+  is reported with the cause `no login file`.
   A read that gives no end does not refuse: the switch goes on and says in
   one line on stderr and in the rotate log that the end was not checked,
   naming the cause.

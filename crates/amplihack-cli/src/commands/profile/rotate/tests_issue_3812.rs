@@ -101,12 +101,19 @@ fn switch_to_the_live_login_reads_its_end_in_the_live_place() {
     assert!(!log.contains("sign-in end not read"), "{log}");
 }
 
-/// A target with no login file runs no `claude`, and the line says so
-/// rather than that `claude` reported no end.
+/// A subscription target with no login file runs no `claude`, and the
+/// line says so rather than that `claude` reported no end. The fixture's
+/// `spare` carries an API-key setting, which with no login file makes it
+/// an API-key profile (no end, no line), so it is dropped here.
 #[test]
 fn switch_names_a_missing_login_file_as_the_cause() {
     let (e, s) = (env(), StandIn::new());
     fs::remove_file(e.slot("spare")).unwrap();
+    fs::write(e.root.join("spare/.claude.json"), "{}").unwrap();
+    assert_eq!(
+        crate::commands::profile::kind::kind_of(&e.store, &n("spare"), &e.home),
+        crate::commands::profile::kind::Kind::Subscription
+    );
 
     let _ = switch_in(ctx_with(&e, s.claude()), &n("spare"));
     assert_eq!(s.count("spare"), 0, "no claude ran for a missing file");
@@ -127,4 +134,33 @@ fn switch_to_an_api_key_profile_reads_no_end() {
     assert_eq!(s.count("spare"), 0, "no claude ran for an API-key profile");
     let log = fs::read_to_string(&e.rs.log).unwrap_or_default();
     assert!(!log.contains("sign-in end not read"), "{log}");
+}
+
+/// The common API-key cases: no login file at all, with an `api-key`
+/// override or with an API-key setting. The kind is checked before the
+/// file, so the switch logs no "no login file" line for a profile that has
+/// no sign-in end.
+#[test]
+fn switch_to_an_api_key_profile_without_a_login_file_reads_no_end() {
+    use crate::commands::profile::kind::{Kind, kind_of};
+    use std::os::unix::fs::PermissionsExt;
+    for with_override in [true, false] {
+        let (e, s) = (env(), StandIn::new());
+        fs::remove_file(e.slot("spare")).unwrap();
+        if with_override {
+            fs::write(e.root.join("spare/.claude.json"), "{}").unwrap();
+            let toggle = e.root.join(".auto-switch");
+            fs::write(&toggle, "enabled=off\nkind=spare:api-key\n").unwrap();
+            fs::set_permissions(&toggle, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        assert_eq!(kind_of(&e.store, &n("spare"), &e.home), Kind::Platform);
+
+        let _ = switch_in(ctx_with(&e, s.claude()), &n("spare"));
+        assert_eq!(s.count("spare"), 0, "no claude ran for an API-key profile");
+        let log = fs::read_to_string(&e.rs.log).unwrap_or_default();
+        assert!(
+            !log.contains("sign-in end not read"),
+            "override={with_override}: {log}"
+        );
+    }
 }

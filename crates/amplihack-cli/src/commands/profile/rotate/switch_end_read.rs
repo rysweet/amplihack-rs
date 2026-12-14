@@ -19,16 +19,19 @@ pub(super) fn read_end(ctx: &Ctx, name: &ProfileName) -> (Option<i64>, Vec<Strin
     if ctx.sign_in_claude == Claude::CacheOnly || ctx.read_only {
         return (None, Vec::new());
     }
+    // An API-key profile has no sign-in end; the rotator never reads one
+    // (issue #3750), so neither does the switch, and it logs nothing. This
+    // comes before the login-file check: an API-key profile often has no
+    // login file at all (an `api-key` override or an API-key setting), and
+    // "end not checked" would be a false warning for it.
+    if kind::kind_of(&ctx.store, name, &ctx.home) == Kind::Platform {
+        return (None, Vec::new());
+    }
     let place = place_of(ctx, name);
     // With no login file `claude` never runs, so the line says that and
     // not that `claude` answered without an end.
     if !end_read::login_file(&ctx.store, &ctx.home, name, place).is_file() {
         return (None, vec![unread_line(name, Some(NO_LOGIN_FILE))]);
-    }
-    // An API-key profile has no sign-in end; the rotator never reads one
-    // (issue #3750), so neither does the switch.
-    if kind::kind_of(&ctx.store, name, &ctx.home) == Kind::Platform {
-        return (None, Vec::new());
     }
     let claude = ctx.sign_in_claude.clone();
     let mut reader = Reader::new(&ctx.store, &ctx.home, claude, end_read::timeout());
