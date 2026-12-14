@@ -17,8 +17,10 @@ use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::cycle::{Ctx, CycleOutcome, Mode};
 use crate::commands::profile::rotate::decide::Probed;
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
-    Fleet, fleet, name, reporter, run_full, stub,
+    BOTH, Fleet, fleet, name, reporter, run_full, stub, unread,
 };
+use crate::commands::profile::rotate::fresh;
+use crate::commands::profile::rotate::measure::ProbeLabel;
 use crate::commands::profile::rotate::observe::{Measurement, Snap};
 use crate::commands::profile::rotate::settings::Settings;
 use crate::commands::profile::rotate::tests_issue_1870::{exh, rd};
@@ -28,12 +30,21 @@ use std::cell::RefCell;
 thread_local! {
     /// The login the cycle's measurement recorded as taken above the ceiling.
     static ABOVE: RefCell<Option<ProfileName>> = const { RefCell::new(None) };
+    /// Whether the cycle's first decision was a due swap (`fresh::due`).
+    static DUE: RefCell<Option<bool>> = const { RefCell::new(None) };
 }
 
 fn recording(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     let m = stub(ctx, snap)?;
     ABOVE.with(|a| *a.borrow_mut() = m.seen.above_ceiling.clone());
+    DUE.with(|d| {
+        d.borrow_mut().get_or_insert(fresh::due(&m));
+    });
     Ok(m)
+}
+
+fn due() -> Option<bool> {
+    DUE.with(|d| *d.borrow())
 }
 
 fn above() -> Option<ProfileName> {
@@ -41,8 +52,19 @@ fn above() -> Option<ProfileName> {
 }
 
 fn run_with(f: &Fleet, s: Settings, live: Probed, table: &[(&str, Probed)]) -> CycleOutcome {
+    run_labelled(f, s, live, table, &[])
+}
+
+fn run_labelled(
+    f: &Fleet,
+    s: Settings,
+    live: Probed,
+    table: &[(&str, Probed)],
+    labels: &[(&str, ProbeLabel)],
+) -> CycleOutcome {
     ABOVE.with(|a| *a.borrow_mut() = None);
-    run_full(f, s, live, table, &[], Mode::Watch, None, recording)
+    DUE.with(|d| *d.borrow_mut() = None);
+    run_full(f, s, live, table, labels, Mode::Watch, None, recording)
 }
 
 /// The reporter's settings with an unknown plan reset counted as far, so a
@@ -215,4 +237,90 @@ fn once_spent_the_login_above_the_ceiling_elsewhere_is_taken() {
     assert_eq!(out, CycleOutcome::Swapped, "{log}");
     assert!(f.live_is("spare"), "{log}");
     assert_eq!(above(), Some(name("spare")), "{log}");
+}
+
+/// Fable review at b013a4527, major finding 1: in the band the move is made
+/// only when the overflow gate would have moved onto credits but for the
+/// login above the ceiling. With the reporter's settings an unknown plan
+/// reset is not far (`--overflow-unknown-reset` off), so the gate makes no
+/// credit move, and the live login at 86% keeps its 14 points as before.
+#[test]
+fn in_the_band_a_credit_move_the_wait_gate_holds_keeps_the_live_login() {
+    let f = fleet(&["credits"], &[]);
+    f.mark_overflow("credits");
+    let out = run_with(
+        &f,
+        reporter(),
+        rd(86.0, 50.0, None),
+        &[
+            ("spare", rd(10.0, 99.5, None)),
+            ("credits", rd(10.0, 10.0, None)),
+        ],
+    );
+    let log = f.log();
+    assert_ne!(out, CycleOutcome::Swapped, "{log}");
+    assert!(f.live_is("work"), "{log}");
+    assert_eq!(above(), None, "{log}");
+}
+
+/// The same fleet once the live login is spent: the wait gate does not
+/// matter, and the login above the ceiling is taken.
+#[test]
+fn a_spent_live_login_takes_the_login_above_the_ceiling_whatever_the_wait_gate() {
+    let f = fleet(&["credits"], &[]);
+    f.mark_overflow("credits");
+    let out = run_with(
+        &f,
+        reporter(),
+        exh(100.0, 50.0),
+        &[
+            ("spare", rd(10.0, 99.5, None)),
+            ("credits", rd(10.0, 10.0, None)),
+        ],
+    );
+    let log = f.log();
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert!(f.live_is("spare"), "{log}");
+    assert_eq!(above(), Some(name("spare")), "{log}");
+}
+
+/// Fable review at b013a4527, major finding 2: the move off a spent live
+/// login onto a login above the ceiling is a due swap (issue #3691), as a
+/// move onto a login under the ceiling is.
+#[test]
+fn the_move_off_a_spent_live_login_above_the_ceiling_is_due() {
+    let f = fleet(&[], &[]);
+    let out = run_with(
+        &f,
+        reporter(),
+        exh(100.0, 50.0),
+        &[("spare", rd(10.0, 97.0, None))],
+    );
+    let log = f.log();
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert_eq!(above(), Some(name("spare")), "{log}");
+    assert_eq!(due(), Some(true), "{log}");
+}
+
+/// Major finding 2: the target above the ceiling is known only from a
+/// recent stored reading and its confirming read is HTTP 429. The swap is
+/// due, so the gate takes it on that reading (issue #3691) and does not
+/// leave the spent live login in place.
+#[test]
+fn a_due_move_above_the_ceiling_whose_confirming_read_fails_still_moves() {
+    for (label, s) in BOTH {
+        let f = fleet(&["aa"], &[]);
+        f.history("aa", 1800, 30, 97);
+        f.model_week("aa", 10.0);
+        let out = run_labelled(
+            &f,
+            s(),
+            exh(100.0, 75.0),
+            &[("aa", unread())],
+            &[("aa", ProbeLabel::Http429)],
+        );
+        let log = f.log();
+        assert_eq!(out, CycleOutcome::Swapped, "{label}: {log}");
+        assert!(f.live_is("aa"), "{label}: {log}");
+    }
 }
