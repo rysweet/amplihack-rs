@@ -1,4 +1,5 @@
-//! Issue #3860 in a real cycle: off a spent live plan login, with no plan
+//! Issue #3860 in a real cycle: off a spent live plan login, or one past
+//! `--session-at` that is not itself room for the overflow rule, with no plan
 //! login under `--target-week-max` that can take the work, the cycle takes
 //! the login above the ceiling with session room and the most room, before
 //! a credit login. Off a credit login it leaves for such a login, and a live
@@ -257,6 +258,79 @@ fn a_live_plan_login_above_the_ceiling_with_room_is_not_moved_onto_credits() {
     assert_ne!(out, CycleOutcome::Swapped, "{log}");
     assert!(f.live_is("work"), "{log}");
     assert_eq!(target(&decided().0), None, "{log}");
+}
+
+/// Crusty round 4 on PR #3864: the live plan login is under the ceiling and
+/// between `--session-at` and 100% (86%), so it is due to move but not
+/// spent. The only plan capacity is a login above the ceiling with session
+/// room, and a credit login is usable. The gate holds the credit move for
+/// that login, so the cycle takes it this cycle, before the work meets a
+/// limit, and does not end in the ALERT (issue #3765).
+#[test]
+fn a_live_login_past_session_at_takes_the_above_ceiling_login_before_credits() {
+    let f = fleet(&["credits"], &[]);
+    f.mark_overflow("credits");
+    let out = run_with(
+        &f,
+        credit_settings(),
+        rd(86.0, 50.0, None),
+        &[
+            ("spare", rd(10.0, 97.0, None)),
+            ("credits", rd(10.0, 10.0, None)),
+        ],
+        Mode::Watch,
+    );
+    let log = f.log();
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert!(f.live_is("spare"), "{log}");
+    assert_eq!(decided().1, Some(name("spare")), "{log}");
+    assert_eq!(suffixes(&f, "spare"), 1, "{log}");
+}
+
+/// The same band with no plan login above the ceiling that has session room
+/// (84% is above 85 minus 3): nothing holds the credit move, and the cycle
+/// takes the credit login at the threshold, as before #3860.
+#[test]
+fn a_live_login_past_session_at_takes_credits_with_no_session_room_above_the_ceiling() {
+    let f = fleet(&["credits"], &[]);
+    f.mark_overflow("credits");
+    let out = run_with(
+        &f,
+        credit_settings(),
+        rd(86.0, 50.0, None),
+        &[
+            ("spare", rd(84.0, 97.0, None)),
+            ("credits", rd(10.0, 10.0, None)),
+        ],
+        Mode::Watch,
+    );
+    let log = f.log();
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert!(f.live_is("credits"), "{log}");
+    assert_eq!(decided().1, None, "{log}");
+}
+
+/// A live plan login above the ceiling and past `--session-at` is not room
+/// for the overflow rule either: with a login above the ceiling that has
+/// session room, the cycle takes it rather than credits.
+#[test]
+fn a_live_login_above_the_ceiling_past_session_at_takes_the_login_with_room() {
+    let f = fleet(&["credits"], &[]);
+    f.mark_overflow("credits");
+    let out = run_with(
+        &f,
+        credit_settings(),
+        rd(90.0, 96.0, None),
+        &[
+            ("spare", rd(10.0, 97.0, None)),
+            ("credits", rd(10.0, 10.0, None)),
+        ],
+        Mode::Watch,
+    );
+    let log = f.log();
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert!(f.live_is("spare"), "{log}");
+    assert_eq!(decided().1, Some(name("spare")), "{log}");
 }
 
 /// Off a working credit login the cycle leaves for a plan login above the

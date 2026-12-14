@@ -97,6 +97,16 @@ pub(super) fn rooms(s: &Settings, live: &Measured, plan: &[Measured]) -> Rooms {
     }
 }
 
+/// Issue #3860: whether the live plan login `live` is itself room for the
+/// overflow rule ([`below_thresholds`], or above the ceiling with room, the
+/// live half of `Rooms::above`), so it holds every per-token tier on its own
+/// account. When it is not and the gate still holds a tier through
+/// `Rooms::above`, a plan login above the ceiling holds it, and the decision
+/// takes that login (`affinity::above_ceiling`).
+pub(in crate::commands::profile::rotate) fn live_is_room(s: &Settings, live: &Measured) -> bool {
+    below_thresholds(s, live) || above::live(s, live)
+}
+
 pub(super) fn fits(s: &Settings, c: &Measured) -> bool {
     !c.windows.model_week_reached(s.week_at) && target::fit(c, s.target_week_max).is_ok()
 }

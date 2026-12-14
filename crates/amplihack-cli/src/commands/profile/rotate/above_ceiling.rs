@@ -1,4 +1,4 @@
-//! Issue #3860: the move off a spent live plan login onto a plan login above
+//! Issue #3860: the move off a live plan login onto a plan login above
 //! `--target-week-max`.
 //!
 //! The maintainer's order, first to last: a plan login under the ceiling
@@ -23,9 +23,16 @@
 //!   room (rule 1 of issue #1906), which comes after one above the ceiling
 //!   with session room;
 //! - the live login is a plan login, not an overflow login;
-//! - the live login has no room as measured: a standing block, a window at
-//!   100% (or an exhausted, excluded or ended-owner reading), or a spend
-//!   limit on a known reading;
+//! - the live login is due to move and does not hold the per-token tiers on
+//!   its own account: it has no room as measured (a standing block, a window
+//!   at 100%, or an exhausted, excluded or ended-owner reading, or a spend
+//!   limit on a known reading), or it has a reading and is not room for the
+//!   overflow rule (`overflow_near::live_is_room`), as when its session is at or
+//!   above `--session-at`. This is the band in which the overflow gate holds
+//!   a credit move only because a plan login above the ceiling has room, so
+//!   the gate and this move agree (issue #3765). A live login that is itself
+//!   room (below `--session-at` and eligible, or above the ceiling with room)
+//!   stays, as the gate keeps it;
 //! - no eligible, unblocked plan login is under the ceiling ([`fit`]) with
 //!   session room: such a login comes first, even when the hold keeps it out.
 //!
@@ -39,7 +46,8 @@
 //! so (`target_msg::ceiling`).
 
 use super::super::super::decide::target::{self, LiveRoom, Unfit, fit, order};
-use super::super::super::decide::{Decision, Measured, Reason, session_room};
+use super::super::super::decide::{Decision, Measured, Reading, Reason, session_room};
+use super::super::super::overflow::near::live_is_room;
 use super::super::super::overflow::{OverflowInput, Verdict};
 use super::super::Snap;
 use super::affinity_pool;
@@ -47,8 +55,9 @@ use crate::commands::profile::name::ProfileName;
 use amplihack_utils::organisation_affinity::Candidate;
 
 /// The verdict with the move onto a login above the ceiling, when the live
-/// login is spent and no login under the ceiling with session room can take
-/// the work; `verdict` unchanged otherwise. `eligible` and `may_cross` are
+/// login is spent or due to move without being room itself, and no login
+/// under the ceiling with session room can take the work; `verdict`
+/// unchanged otherwise. `eligible` and `may_cross` are
 /// the decision's own.
 pub(in crate::commands::profile::rotate) fn last_resort(
     snap: &Snap,
@@ -71,7 +80,7 @@ pub(in crate::commands::profile::rotate) fn last_resort(
         Decision::Swap { to, .. } => short(to),
         Decision::Stay => false,
     };
-    if !open || !live_spent(input) {
+    if !open || !(live_spent(input) || live_moving(input)) {
         return verdict;
     }
     let blocked = |n: &ProfileName| target::standing_block(input.blocks, n, input.now).is_some();
@@ -140,6 +149,21 @@ fn live_spent(input: &OverflowInput<'_>) -> bool {
     target::standing_block(input.blocks, live, input.now).is_some()
         || target::live_room(&input.live.reading, false) == LiveRoom::NoRoom
         || (input.live.spend_limit && !input.live.unknown)
+}
+
+/// Whether the live login is a plan login with a reading that is not room
+/// for the overflow rule ([`live_is_room`]): past `--session-at`, or past
+/// `--week-at` or above the ceiling without the room that keeps it. Reached
+/// only on the ALERT or a short move, so the decision already moves off it.
+/// A failed probe is not read as one: the gate keeps its verdict as made.
+fn live_moving(input: &OverflowInput<'_>) -> bool {
+    let Some(live) = input.live_name else {
+        return false;
+    };
+    if input.overflow.iter().any(|e| &e.name == live) || input.live.reading == Reading::Failed {
+        return false;
+    }
+    !live_is_room(input.settings, &Measured::new(live.clone(), input.live))
 }
 
 #[cfg(test)]

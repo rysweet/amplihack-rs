@@ -79,7 +79,7 @@ mod capacity;
 #[path = "overflow_credit.rs"]
 pub(super) mod credit;
 #[path = "overflow_near.rs"]
-mod near;
+pub(in crate::commands::profile::rotate) mod near;
 #[path = "overflow_verdict.rs"]
 mod verdict;
 use blocked_room::{active, no_room, unblocked};

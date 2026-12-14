@@ -126,8 +126,8 @@ pub struct Verdict {
     /// otherwise, a move onto a login with session room included.
     pub serve_way: Option<ServeWay>,
     /// Issue #3860: the plan login above `--target-week-max` a move took as
-    /// weekly room (`overflow_near::above_room`): off a spent live plan login
-    /// (`affinity::above_ceiling`) or off overflow (`overflow_near::way_off`),
+    /// weekly room (`overflow_near::above_room`): off a live plan login that
+    /// is spent or due to move (`affinity::above_ceiling`) or off overflow (`overflow_near::way_off`),
     /// for its swap line; `None` otherwise.
     pub above_ceiling: Option<ProfileName>,
 }

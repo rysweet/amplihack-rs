@@ -1,7 +1,8 @@
 //! Issue #3860: the swap line's suffix for a move onto a login above
 //! `--target-week-max`, which the rotator takes only when no plan login under
-//! the ceiling with session room can take the work: off a spent live login
-//! (`affinity::above_ceiling`) or off overflow (`overflow_near::way_off`).
+//! the ceiling with session room can take the work: off a live plan login
+//! that is spent or due to move (`affinity::above_ceiling`) or off overflow
+//! (`overflow_near::way_off`).
 //! The text is fixed apart from the profile name.
 
 use crate::commands::profile::name::ProfileName;

@@ -7,9 +7,9 @@
 //! organisation is not one. The issue #2211 outlook, a projected or
 //! substituted live figure, is decided here too ([`with_outlook`]): it never
 //! makes a confirmed crossing, nor makes one sooner. Issue #3860: the move
-//! off a spent live plan login onto a login above `--target-week-max`
-//! ([`above_ceiling::last_resort`]) runs on the final verdict of [`decide`],
-//! on the live reading as measured. The outlook's decision ([`outlook`])
+//! off a live plan login, spent or due to move, onto a login above
+//! `--target-week-max` ([`above_ceiling::last_resort`]) runs on the final
+//! verdict of [`decide`], on the live reading as measured. The outlook's decision ([`outlook`])
 //! leaves it out, so a projected or substituted figure never makes that move.
 //!
 //! Warnings: the swap record (`swap.json`) carries `from_org`, `to_org` and
@@ -30,7 +30,7 @@ use std::path::Path;
 // Issue #2910: the one organisation pool of the target rule.
 #[path = "affinity_pool.rs"]
 pub(in crate::commands::profile::rotate) mod affinity_pool;
-// Issue #3860: weekly room above the ceiling off a spent live login.
+// Issue #3860: weekly room above the ceiling off a live plan login.
 #[path = "above_ceiling.rs"]
 pub(in crate::commands::profile::rotate) mod above_ceiling;
 
@@ -67,8 +67,9 @@ impl Snap {
 /// failed-probe swap that `damp` holds).
 ///
 /// Issue #3860: after every other pass, [`above_ceiling::last_resort`] may
-/// turn the ALERT off a spent live plan login, or a move onto a login without
-/// session room, into a move onto the login above `--target-week-max` with
+/// turn the ALERT off a live plan login that is spent, or due to move and not
+/// itself room for the overflow rule, or a move onto a login without session
+/// room, into a move onto the login above `--target-week-max` with
 /// session room and the most room. `input.live` must be the
 /// live reading as measured: [`outlook`] calls [`restricted`] instead.
 pub(in super::super) fn decide(
@@ -234,12 +235,12 @@ pub(in super::super) fn with_outlook(
 /// a swap or a stay, none.
 ///
 /// Issue #3860: the decision here is [`restricted`], without the last resort
-/// above `--target-week-max`. That move is for a live login spent as
-/// measured. A projected session is clamped to 100% (`live::projected`) and a
+/// above `--target-week-max`. That move is for a live login spent or past a
+/// threshold as measured. A projected session is clamped to 100% (`live::projected`) and a
 /// substituted one may be 100%, which reads as no room, so the last resort on
 /// these figures would move work off a live login that still has room onto a
-/// login near the end of its week. A live login spent as measured already
-/// took the last resort in the measured verdict, which `live::with_outlook`
+/// login near the end of its week. A live login spent or past a threshold as
+/// measured already took the last resort in the measured verdict, which `live::with_outlook`
 /// keeps.
 fn outlook(
     snap: &Snap,

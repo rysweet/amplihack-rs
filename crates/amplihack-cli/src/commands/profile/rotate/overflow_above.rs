@@ -15,9 +15,13 @@
 //!   ([`way_off`]), and only when no plan login under the ceiling is room in
 //!   any organisation, so a login under the ceiling elsewhere still comes
 //!   first.
-//! - Off a spent live plan login the decision takes it after every other
-//!   pass (`affinity::above_ceiling`), so the login that holds the move onto
-//!   overflow is one the decision can take (issue #3765).
+//! - Off a live plan login the decision takes it after every other pass
+//!   (`affinity::above_ceiling`) whenever this hold is what keeps the work
+//!   off overflow: the live login is spent, or it is past `--session-at` or
+//!   `--week-at` and is not itself room (`live_is_room`). So the login that
+//!   holds the move onto overflow is one the decision can take this cycle
+//!   (issue #3765). A live login that is itself room holds the tiers on its
+//!   own account and stays.
 
 use super::super::super::decide::{Decision, Measured, Reason, session_room, target};
 use super::super::super::settings::Settings;
@@ -43,8 +47,9 @@ fn above_ceiling(s: &Settings, c: &Measured) -> bool {
 /// Issue #3860: whether the plan login `c` is weekly room above the
 /// ceiling: [`plan_room`] with the ceiling set aside, both windows below
 /// 100%, and the session room a swap target needs. Such a login holds the
-/// move onto overflow, and the decision can take it: off a spent live plan
-/// login (`affinity::above_ceiling`) or off overflow ([`way_off`]).
+/// move onto overflow, and the decision can take it: off a live plan login
+/// that is spent or past a threshold and not itself room
+/// (`affinity::above_ceiling`), or off overflow ([`way_off`]).
 pub(in crate::commands::profile::rotate) fn above_room(s: &Settings, c: &Measured) -> bool {
     above_ceiling(s, c) && session_room::has_session_room(s, c)
 }

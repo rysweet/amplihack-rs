@@ -7464,8 +7464,11 @@ Off a live plan login, the cycle takes a login of kind 2 when all of these
 hold:
 
 - the live login is a plan login, not a credit login or the API key;
-- it has no room as measured: a window at 100%, a `spend_limit` reading or
-  an active recorded block. A projected or substituted session figure does
+- it is due to move as measured and does not hold the credit move on its
+  own account: it has no room (a window at 100%, a `spend_limit` reading or
+  an active recorded block), or its session is at or above `--session-at`
+  (or a week is past `--week-at`) and it is not itself room for the
+  [overflow decision](#overflow-decision) as described below. A projected or substituted session figure does
   not count, even at 100%;
 - no eligible plan login at or below the ceiling has session room, even one
   the [hold](#rotate-hold) keeps out;
@@ -7489,11 +7492,21 @@ room and model rules made no move. So does a live plan login above the
 ceiling whose windows are below 100%, whose session is below `--session-at`
 and which has no model week at or above `--week-at`: the rotator stays on it
 and does not move it onto credits, then takes a login of kind 2 once it is
-spent. A login with a model week at or above `--week-at` holds nothing.
+spent or its session reaches `--session-at`. A login with a model week at
+or above `--week-at` holds nothing.
 
-A live login that still has room as measured does not move to a login
-above the ceiling. That includes one whose week is above the ceiling but
-below 100%, and one whose session is
+So whenever a login of kind 2 is what holds the move onto credits, the same
+cycle takes it: the hold never leaves the host in the ALERT. For example,
+with `--session-at 85`, a live plan login under the ceiling at 86% session,
+a login above the ceiling at 10% session and 97% week, and a usable credit
+login, the cycle moves to the login above the ceiling, before the live
+login reaches 100%. With no login of kind 2 it moves to the credit login,
+as before.
+
+A live login that is itself room does not move to a login above the
+ceiling: one under the ceiling with its session below `--session-at`, or
+one above the ceiling with its session below `--session-at` and both
+windows below 100%. Nor does one whose session is only
 [projected](#rotate-live-reading-freshness) to reach 100% within an
 interval: the decision on the projected figure never makes this move. The
 swap is confirmed, damped and recorded as any other, and a dry run reports
@@ -10141,7 +10154,7 @@ does it consider overflow:
 |-----------|---------|
 | Live probe failed | As without overflow. A failed live probe never moves work onto credits. |
 | A plan login, the live one included, has room below 100% on both windows and its session below `--session-at` | No overflow. The [plan-room swap](#rotate-plan-room-swap) moves to the first-ranked target, or the cycle stays with a stay note or the [no-target line](#rotate-no-target) when no login qualifies or the only candidates are above `--target-week-max`. Neither credits nor the API key are used while such a login exists. |
-| No plan login has that room, and a plan login above `--target-week-max` has session room and both windows below 100%, or the live plan login is above it with both windows below 100%, its session below `--session-at` and no model week at or above `--week-at` (issue #3860) | No overflow. The cycle takes the login above the ceiling with the most room off a spent live login, or stays. See [Weekly room above the ceiling](#weekly-room-above-the-ceiling). |
+| No plan login has that room, and a plan login above `--target-week-max` has session room and both windows below 100%, or the live plan login is above it with both windows below 100%, its session below `--session-at` and no model week at or above `--week-at` (issue #3860) | No overflow. The cycle takes the login above the ceiling with the most room off a live plan login that is spent or at or above `--session-at`, or stays on a live login that is itself room. See [Weekly room above the ceiling](#weekly-room-above-the-ceiling). |
 | Every plan login with room, the live one included, is at or above `--session-at` | A credit profile is used by the rows below, as when no plan login has room. The API key is not. When no credit move can be made, the plan-room or threshold swap onto the first-ranked login stands, or the cycle stays as above. See [Plan logins near their session limit](#plan-logins-near-their-session-limit). |
 | A plan candidate's probe in this cycle was [unknown](#rotate-unknown-readings) (rate-limited, failed in transport, identity unavailable, timed out, still running, or `claude` could not be started, written to, read or waited for, or the profile directory was refused just before the spawn), whatever its last good reading shows | As without overflow: the ALERT, or the swap onto the plan candidate that qualifies. That login might have capacity, so such a probe never moves work onto credits or the API key, with or without a last good reading. It is probed again on the next cycle. The [plan-room swap](#rotate-plan-room-swap) is not held when the live login has no room: it costs nothing. |
 | A plan candidate's probe was unknown, and its last good reading shows room | The same as the row above, with a second reason: the login counts as a plan login with room. The [plan-room swap](#rotate-plan-room-swap) can rank it, but swaps to it only after a fresh reading confirms it. |
