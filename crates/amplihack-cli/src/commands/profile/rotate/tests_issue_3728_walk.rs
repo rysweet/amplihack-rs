@@ -498,8 +498,11 @@ fn second_event(f: &Fleet, c: &mut Ctx, t: i64) {
 
 /// Scenario (e), reversed by issue #3848: `alder`'s read answered HTTP 429,
 /// so its last good reading is never the figure a swap is made on, even
-/// after an accepted test call. The cycle stays on the overflow login and
-/// writes no swap record. It reads the live login and `alder` once each.
+/// after an accepted test call. The gate rejects `alder` without a read, so
+/// the decision's one confirming read goes to `birch`, the next candidate;
+/// that read answers 429 as well. The cycle stays on the overflow login and
+/// writes no swap record. It reads the live login, `alder` and `birch` once
+/// each.
 #[test]
 fn a_failed_read_and_an_accepted_test_call_do_not_leave_overflow_on_the_last_good_reading() {
     let f = fleet(&["alder", "birch"], &[]);
@@ -508,10 +511,11 @@ fn a_failed_read_and_an_accepted_test_call_do_not_leave_overflow_on_the_last_goo
         second_event(&f, &mut c, t);
         assert_ne!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Swapped);
         assert!(f.live_is("work"));
-        // The decision chose `alder`; the gate rejected it.
+        // The decision chose `alder`; the gate rejected it without a read
+        // and confirmed `birch` once, which answered 429 (issue #3848).
         assert_eq!(swaps().last(), Some(&Reason::OverflowOut));
         assert_eq!((reads("work"), reads("alder")), (1, 1));
-        assert_eq!((reads("birch"), reads("spare")), (0, 0));
+        assert_eq!((reads("birch"), reads("spare")), (1, 0));
         assert!(!f.e.rs.dir.join("swap.json").exists(), "no swap record");
     });
 }

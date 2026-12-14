@@ -15,9 +15,12 @@
 //! furthest a loaded ledger keeps is 300 s. Its re-read is therefore read
 //! (and logged) but still not strictly later than the damping time, so it
 //! is rejected. The live login is over its session threshold, so the swap
-//! is due. `extra` was read once in this cycle but not confirmed, and the
-//! one confirmation per decision is spent, so the rotator stays on `work`
-//! (issue #3848: a swap target is taken only on a read made for the swap).
+//! is due. The gate's re-read of `spare` was the decision's one confirming
+//! read: a read was made, so the confirmation is used, even though the read
+//! was rejected. `extra` was read once in this cycle but never confirmed, so
+//! the rotator stays on `work` (issue #3848: a swap target is taken only on
+//! a confirming read made for the swap). A target rejected without a read
+//! would not have used the confirmation (`tests_issue_3848.rs`).
 
 #![cfg(target_os = "linux")]
 
@@ -85,9 +88,9 @@ fn assert_reread_through_claude(probe: Option<&str>) {
         2,
         "{probe:?}: spare is read by the cycle and again by the gate, both through claude:\n{log}"
     );
-    // Only the selected target gets confirmation. The alternative is
-    // measured once and is not confirmed, so it is not taken, and the
-    // rotator stays on `work` (issue #3848).
+    // Only the selected target gets confirmation. `spare`'s re-read used
+    // it, so the alternative is measured once and is not confirmed: it is
+    // not taken, and the rotator stays on `work` (issue #3848).
     assert_eq!(
         f.usage_probes("extra") - extra_before,
         1,

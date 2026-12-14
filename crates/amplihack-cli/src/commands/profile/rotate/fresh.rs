@@ -169,6 +169,11 @@ pub(super) fn settle_timed(
     let mut done: Vec<ProfileName> = Vec::new();
     let mut not_tried = BTreeSet::new();
     let (mut attempts, mut rejected_unknown) = (0, false);
+    // Issue #3848: the decision's one confirming read. Only a read made
+    // spends it. A target rejected without a read (its probe failed in this
+    // cycle) counts against the cycle's cap through `attempts`, but leaves
+    // the confirmation to the next candidate.
+    let mut confirmed_read = false;
     let max_handled = 2 * probes.len();
     let mut handled = 0;
     while let Some(to) = gated(&m, &credit).cloned() {
@@ -188,9 +193,11 @@ pub(super) fn settle_timed(
             return Err(ProfileError::GateUnsettled);
         }
         handled += 1;
-        // Issue #3848: after one attempt, under the lock or with no reader,
-        // a target not already confirmed by a read in this cycle is a stay.
-        if attempts > 0 || mode == Reread::Never || ctx.reread.is_none() {
+        // Issue #3848: under the lock or with no reader, a target not
+        // already confirmed by a read in this cycle is a stay. So is a
+        // target handled once already in this cycle and chosen again: it is
+        // never read twice in a cycle, nor rejected twice.
+        if mode == Reread::Never || ctx.reread.is_none() || done.contains(&to) {
             reread::stay_unconfirmed(ctx, &mut m);
             break;
         }
@@ -198,102 +205,99 @@ pub(super) fn settle_timed(
         let p_now = &probes[i].1;
         let failed_now = p_now.reading == Reading::Failed && !p_now.carried && !p_now.still_running;
         let mut read = None;
-        if !failed_now && done.contains(&to) {
-            // Never read a target twice in a cycle.
-            probes[i].1 = Probed::failed();
+        if !failed_now && ctx.stopping() {
+            // `rotate stop`: make no read, which may take a probe
+            // timeout, and no swap. The cycle sees the stop next.
+            m.decision = Decision::Stay;
+            break;
+        }
+        let remaining = budget.saturating_sub(spent());
+        let facts = Facts {
+            failed_now,
+            attempts,
+            can_read: !remaining.is_zero(),
+            label: extra.labels.get(&to).copied(),
+        };
+        // After the one confirming read, a target that would need a
+        // read is a stay; one whose probe failed is still rejected
+        // without a read, so a candidate confirmed in the cycle is reached.
+        let step = if confirmed_read && !failed_now {
+            confirmation_spent(&facts)
         } else {
-            if !failed_now && ctx.stopping() {
-                // `rotate stop`: make no read, which may take a probe
-                // timeout, and no swap. The cycle sees the stop next.
-                m.decision = Decision::Stay;
+            next(&facts)
+        };
+        match step {
+            Step::Reject(why) => {
+                attempts += 1;
+                rejected_unknown |= matches!(why, Why::Unknown(_));
+                lines.push(reject(&to, &why, week_max));
+                extra.rejected.insert(to.clone());
+                // Unknown for the rest of the cycle, as the arms below make it.
+                probes[i].1 = Probed::failed();
+            }
+            Step::NotTried(Limit::Confirmation) => {
+                reread::stay_unconfirmed(ctx, &mut m);
                 break;
             }
-            let remaining = budget.saturating_sub(spent());
-            let facts = Facts {
-                failed_now,
-                attempts,
-                can_read: !remaining.is_zero(),
-                label: extra.labels.get(&to).copied(),
-            };
-            let step = if attempts > 0 && !failed_now {
-                confirmation_spent(&facts)
-            } else {
-                next(&facts)
-            };
-            match step {
-                Step::Reject(why) => {
-                    attempts += 1;
-                    rejected_unknown |= matches!(why, Why::Unknown(_));
-                    lines.push(reject(&to, &why, week_max));
+            Step::NotTried(Limit::Count) => {
+                lines.push(fresh_msg::limit(&to));
+                not_tried.insert(to.clone());
+                extra.rejected.insert(to.clone());
+                probes[i].1 = Probed::failed();
+            }
+            Step::NotTried(Limit::Time) => {
+                // The gate's time budget is spent: unknown for this cycle.
+                lines.push(fresh_msg::time_limit(&to));
+                extra.labels.insert(to.clone(), ProbeLabel::Timeout);
+                extra.rejected.insert(to.clone());
+                probes[i].1 = Probed::failed();
+            }
+            Step::ReadAgain => {
+                attempts += 1;
+                confirmed_read = true;
+                let (p, label) = reread::join::read(ctx, &to, &probes[i].1, remaining);
+                let mut p = reread::fresh_probe(
+                    ctx,
+                    &to,
+                    &probes[i].1,
+                    p,
+                    &m,
+                    damped_at.is_some(),
+                    &mut lines,
+                );
+                // Issue #3105: a read that says nothing, or is older than
+                // one held, is never swapped on; one with no label failed
+                // for a reason about the login (S2). #2820: see `after_unknown`.
+                let older = p.observed_at.and_then(|at| extra.older_by(&to, at));
+                let model_full = reread::model_rejects(ctx, &m, &to, &p);
+                let fresh = !stale(read_at(&p, m.measured_at), live_at, after, (ctx.now)());
+                if model_full {
+                    lines.push(reject(&to, &Why::ModelWeek(ctx.settings.week_at), week_max));
                     extra.rejected.insert(to.clone());
-                    // Unknown for the rest of the cycle, as the arms below make it.
-                    probes[i].1 = Probed::failed();
-                }
-                Step::NotTried(Limit::Confirmation) => {
-                    reread::stay_unconfirmed(ctx, &mut m);
-                    break;
-                }
-                Step::NotTried(Limit::Count) => {
-                    lines.push(fresh_msg::limit(&to));
-                    not_tried.insert(to.clone());
+                } else if p == Probed::failed() || older.is_some() || !fresh {
+                    let why = match (older, label) {
+                        (Some(n), _) => Why::Older(n),
+                        // Issue #3848: a 429 or a failed read is never
+                        // replaced by the stored figure the decision used.
+                        (None, Some(l)) => {
+                            extra.labels.insert(to.clone(), l);
+                            Why::Unknown(l)
+                        }
+                        (None, None) => Why::Unfit(Unfit::NoReading),
+                    };
+                    rejected_unknown |= matches!(why, Why::Unknown(_) | Why::Older(_));
+                    let named = fresh_msg::named(&why, &limits, &probes[i]); // #3714
+                    lines.push(reject(&to, &why, week_max) + &named);
                     extra.rejected.insert(to.clone());
-                    probes[i].1 = Probed::failed();
+                    p = Probed::failed();
+                } else {
+                    extra.confirmed.insert(to.clone());
+                    read = Some(p.clone());
                 }
-                Step::NotTried(Limit::Time) => {
-                    // The gate's time budget is spent: unknown for this cycle.
-                    lines.push(fresh_msg::time_limit(&to));
-                    extra.labels.insert(to.clone(), ProbeLabel::Timeout);
-                    extra.rejected.insert(to.clone());
-                    probes[i].1 = Probed::failed();
-                }
-                Step::ReadAgain => {
-                    attempts += 1;
-                    let (p, label) = reread::join::read(ctx, &to, &probes[i].1, remaining);
-                    let mut p = reread::fresh_probe(
-                        ctx,
-                        &to,
-                        &probes[i].1,
-                        p,
-                        &m,
-                        damped_at.is_some(),
-                        &mut lines,
-                    );
-                    // Issue #3105: a read that says nothing, or is older than
-                    // one held, is never swapped on; one with no label failed
-                    // for a reason about the login (S2). #2820: see `after_unknown`.
-                    let older = p.observed_at.and_then(|at| extra.older_by(&to, at));
-                    let model_full = reread::model_rejects(ctx, &m, &to, &p);
-                    let fresh = !stale(read_at(&p, m.measured_at), live_at, after, (ctx.now)());
-                    if model_full {
-                        lines.push(reject(&to, &Why::ModelWeek(ctx.settings.week_at), week_max));
-                        extra.rejected.insert(to.clone());
-                    } else if p == Probed::failed() || older.is_some() || !fresh {
-                        let why = match (older, label) {
-                            (Some(n), _) => Why::Older(n),
-                            // Issue #3848: a 429 or a failed read is never
-                            // replaced by the stored figure the decision used.
-                            (None, Some(l)) => {
-                                extra.labels.insert(to.clone(), l);
-                                Why::Unknown(l)
-                            }
-                            (None, None) => Why::Unfit(Unfit::NoReading),
-                        };
-                        rejected_unknown |= matches!(why, Why::Unknown(_) | Why::Older(_));
-                        let named = fresh_msg::named(&why, &limits, &probes[i]); // #3714
-                        lines.push(reject(&to, &why, week_max) + &named);
-                        extra.rejected.insert(to.clone());
-                        p = Probed::failed();
-                    } else {
-                        extra.confirmed.insert(to.clone());
-                        read = Some(p.clone());
-                    }
-                    probes[i].1 = p;
-                }
+                probes[i].1 = p;
             }
         }
-        if !done.contains(&to) {
-            done.push(to.clone());
-        }
+        done.push(to.clone());
         let again = decide(live.clone(), probes.clone(), &extra, m.measured_at)?;
         debug_assert_eq!(
             again.failed, m.failed,

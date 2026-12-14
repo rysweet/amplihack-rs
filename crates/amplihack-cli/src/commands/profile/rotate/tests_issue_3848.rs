@@ -1,8 +1,11 @@
 //! Issue #3848: a rotator swapped onto a login on a stored reading after
 //! another host had spent that login. The swap target's usage figure now
-//! comes from a read made for that swap. A 429 or a failed read moves the
-//! rotator to a candidate already confirmed by a read in the cycle, or
-//! keeps it on its current login. Wired from `prelude.rs`.
+//! comes from a confirming read made for that swap. A 429 or a failed
+//! confirming read moves the rotator to a candidate already confirmed by a
+//! read in the cycle, or keeps it on its current login. A target whose
+//! probe failed in the cycle is rejected without a read, which leaves the
+//! decision's one confirming read for the next candidate. Wired from
+//! `prelude.rs`.
 //!
 //! The fixture is `tests_issue_2910_fixture`: the real cycle, swap, ledger
 //! and log under a temporary HOME and profile root, a stubbed measurement
@@ -181,6 +184,21 @@ fn a_rotator_does_not_swap_onto_a_login_another_rotator_spent() {
 /// most room and is chosen; `bb` was read in the cycle with less. When
 /// `bb_confirmed`, `bb` is already confirmed by a read made in the cycle.
 fn gate(f: &Fleet, bb_confirmed: bool) -> Measurement {
+    let probes = vec![
+        (name("rr"), rd(10.0, 10.0, None)),
+        (name("bb"), rd(30.0, 30.0, None)),
+    ];
+    gate_with(f, bb_confirmed, probes, Vec::new())
+}
+
+/// [`gate`] with the cycle's probes and the labels their errors earned
+/// given by the test. The decision must still choose `rr` first.
+fn gate_with(
+    f: &Fleet,
+    bb_confirmed: bool,
+    probes: Vec<(ProfileName, Probed)>,
+    labels: Vec<(ProfileName, ProbeLabel)>,
+) -> Measurement {
     let mut ctx = ctx_with(&f.e, stub);
     ctx.now = clock;
     ctx.reread = Some(stand_in);
@@ -188,7 +206,7 @@ fn gate(f: &Fleet, bb_confirmed: bool) -> Measurement {
     let at = clock();
     let mut extra = Extra::for_cycle(
         ctx.store.root(),
-        Vec::new(),
+        labels,
         ctx.stored.times(at),
         &snap.decision_overflow(),
         snap.measured_live(),
@@ -197,10 +215,6 @@ fn gate(f: &Fleet, bb_confirmed: bool) -> Measurement {
     if bb_confirmed {
         extra.confirmed.insert(name("bb"));
     }
-    let probes = vec![
-        (name("rr"), rd(10.0, 10.0, None)),
-        (name("bb"), rd(30.0, 30.0, None)),
-    ];
     let m = decide_with(&ctx, &snap, at_threshold(), probes, at, &extra).unwrap();
     assert!(
         matches!(&m.decision, Decision::Swap { to, .. } if to == &name("rr")),
@@ -298,6 +312,66 @@ fn a_failed_confirming_read_moves_to_a_candidate_already_confirmed() {
 #[test]
 fn a_failed_confirming_read_with_no_candidate_confirmed_stays() {
     stays_with_none_confirmed(Answer::Failed);
+}
+
+// --- A candidate rejected without a read ------------------------------------------
+
+/// `rr`'s probe answered `bad` in this cycle, and its recent low stored
+/// reading ranks it first. Rejecting it makes no read, so the decision's one
+/// confirming read is left for `bb`, read in the cycle with less room but enough: `bb` is
+/// read once to confirm it and the rotator swaps onto it.
+fn a_failed_probe_leaves_the_confirmation_to_the_next(bad: Answer) {
+    reset_reader();
+    let f = fleet(&["rr", "bb"], &[]);
+    stored_low(&f, "rr", 60);
+    answer("rr", bad.clone());
+    answer("bb", Answer::Read(rd(60.0, 70.0, None)));
+    let (rr_probe, rr_label) = bad.probe();
+    let probes = vec![(name("rr"), rr_probe), (name("bb"), rd(60.0, 70.0, None))];
+    let labels = rr_label.map(|l| (name("rr"), l)).into_iter().collect();
+    let m = gate_with(&f, false, probes, labels);
+    assert!(
+        m.seen.extra.rejected.contains(&name("rr")),
+        "{bad:?}: rr is rejected"
+    );
+    assert_eq!(
+        calls("rr"),
+        0,
+        "{bad:?}: rr's failed probe is not read again"
+    );
+    assert_eq!(calls("bb"), 1, "{bad:?}: bb gets the one confirming read");
+    assert_eq!(
+        swap_target(&m),
+        Some(&name("bb")),
+        "{bad:?}: {:?}",
+        m.decision
+    );
+    assert!(m.seen.extra.confirmed.contains(&name("bb")));
+}
+
+#[test]
+fn a_429_cycle_probe_leaves_the_confirmation_to_the_next_candidate() {
+    a_failed_probe_leaves_the_confirmation_to_the_next(Answer::Http429);
+}
+
+#[test]
+fn a_failed_cycle_probe_leaves_the_confirmation_to_the_next_candidate() {
+    a_failed_probe_leaves_the_confirmation_to_the_next(Answer::Failed);
+}
+
+/// The same, but `bb`'s confirming read answers 429: the rotator stays.
+#[test]
+fn a_failed_probe_then_a_429_confirming_read_stays() {
+    reset_reader();
+    let f = fleet(&["rr", "bb"], &[]);
+    stored_low(&f, "rr", 60);
+    answer("rr", Answer::Http429);
+    answer("bb", Answer::Http429);
+    let probes = vec![(name("rr"), unread()), (name("bb"), rd(60.0, 70.0, None))];
+    let m = gate_with(&f, false, probes, vec![(name("rr"), ProbeLabel::Http429)]);
+    assert_eq!(swap_target(&m), None, "{:?}", m.decision);
+    assert_eq!(calls("rr"), 0);
+    assert_eq!(calls("bb"), 1, "one confirming read per decision");
 }
 
 // --- The approving figure -----------------------------------------------------------

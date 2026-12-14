@@ -7856,17 +7856,20 @@ does not start another candidate's probe.
 | A model week is at or above `--week-at`, including equality | Reject the target and reconsider selection using the updated readings. |
 | Session or all-models limits make the target ineligible, or its standing block prevents a move | Reject the target under the existing eligibility rules and reconsider selection. |
 | Failed or unknown confirmation, including HTTP 429, on any swap | Reject the target and reconsider selection. The reading the decision ranked on never stands in for the confirming read (issue #3848). |
-| The target's read in this cycle failed or answered HTTP 429 | Reject the target without a read and reconsider selection. |
+| The target's read in this cycle failed or answered HTTP 429 | Reject the target without a read and reconsider selection. A rejection made without a read does not use the decision's one confirmation, so the next candidate selected can still be confirmed by a read (issue #3848). |
 | The cycle's re-reads or its time are used up, or the decision has used its one confirmation | The target is unknown for this cycle. |
 | The target's measurement read is still running | Not a failed read. When that read is still in flight, the gate waits for it to end, with no timer of its own, and confirms on its result in the same cycle. When nothing is in flight for it, the gate reads the target again. Either is the target's one confirmation. |
 | Superseded or still-stale confirmation | Reject the target. |
 | Selection proposes another target after the confirmation | Swap to it only when it is already confirmed by a read made in this cycle. Otherwise stay. |
 
-A swap target's usage figure always comes from a read made in the cycle
-that makes the swap. When the target's read or its confirming read says
-nothing, the rotator moves to another candidate already confirmed by a
-read in the cycle, or stays on its current login. No further candidate is
-read, so the one confirmation per decision holds. A stay for this reason
+A swap target's usage figure always comes from a confirming read made in
+the cycle that makes the swap. A successful probe of the cycle ranks a
+candidate but does not confirm it. When the target's read in the cycle
+failed, the target is rejected without a read and the next candidate
+selected gets the confirming read. When a confirming read says nothing, the
+rotator moves to another candidate already confirmed by a read in the
+cycle, or stays on its current login. No further candidate is read after a
+confirming read, so the one confirmation per decision holds. A stay for this reason
 is the `stay: no candidate confirmed by a fresh reading` line, keyed
 `no-capacity/unconfirmed`.
 

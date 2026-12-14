@@ -4,8 +4,10 @@
 //! once. Pure: the freshness gate (`fresh::settle`) gathers the facts, makes
 //! any read and writes the lines.
 //!
-//! A target is swapped to only on a successful read made in this cycle
-//! (issue #3105, which withdraws #2910's D7; issue #3848). A target whose
+//! A target is swapped to only on a successful confirming read made for it
+//! in this cycle, or when it is already confirmed by such a read (issue
+//! #3105, which withdraws #2910's D7; issue #3848). A probe of the cycle
+//! that succeeded ranks the login but does not confirm it. A target whose
 //! probe failed in this cycle, or whose confirming read answers HTTP 429,
 //! fails, comes back unknown or is older than a reading already held, is
 //! rejected. A target the gate stops short of reading (the cycle's re-reads
@@ -31,7 +33,10 @@
 //! A probe that failed this cycle is never read again in it: there is
 //! nothing to read, only to decide. A rejection made without a read counts
 //! against the cap of [`MAX_REREADS_PER_CYCLE`], so a cycle writes at most
-//! three such `reject:` lines (E5). No retry loop, backoff or timer is
+//! three such `reject:` lines (E5). It does not use the decision's one
+//! confirmation: only a read made does, so the next candidate can still be
+//! confirmed by a read (issue #3848). [`confirmation_spent`] applies once a
+//! read has been made. No retry loop, backoff or timer is
 //! added: the gate's existing cap and shared time budget bound the step.
 
 use super::super::fresh::MAX_REREADS_PER_CYCLE;
