@@ -718,3 +718,231 @@ fn another_runs_tagged_target_is_never_touched_at_run_end() {
     run_end(&fx, &fx.main, &launch(None, false, false));
     assert!(other.join("CACHEDIR.TAG").is_file());
 }
+
+// ---- issue #3871: hook targets this run created ----------------------------
+//
+// The pre-commit hook records each build folder in `owned-paths` as
+// `target<TAB>path<TAB><TAB>created|reused<TAB>checkout`. At run end the run
+// removes the folders it created, under the hook's own roots and with the
+// hook's own names, unless another active run records them or a live
+// process uses them. A reused folder is never a candidate.
+
+mod hook_targets {
+    use super::*;
+    use crate::commands::cleanup::run_dir::pid_start_ticks;
+    use crate::test_support::proc::fake_proc_scope;
+    use std::process::{Child, Command, Stdio};
+
+    const SETTING: &str = "AMPLIHACK_BUILD_TARGET_ROOT";
+    const NAME_A: &str = "amplihack-precommit-target-0123456789ab";
+    const NAME_B: &str = "amplihack-precommit-target-ba9876543210";
+
+    fn record(run_dir: &Path, line: &str) {
+        let owned = run_dir.join("owned-paths");
+        let mut text = fs::read_to_string(&owned).unwrap_or_default();
+        text.push_str(line);
+        fs::write(owned, text).unwrap();
+    }
+
+    fn record_target(fx: &Fx, path: &Path, origin: &str) {
+        record(
+            &fx.run_dir,
+            &format!(
+                "target\t{}\t\t{origin}\t{}\n",
+                path.display(),
+                fx.main.display()
+            ),
+        );
+    }
+
+    fn hook_targets(fx: &Fx) -> PathBuf {
+        let dir = fx.work_root.join("targets");
+        fs::create_dir_all(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        dir
+    }
+
+    /// Run end with no launch claim, from a linked worktree the run keeps.
+    fn end_in_kept_worktree(fx: &Fx) -> (PathBuf, String) {
+        let worktree = fx.worktree("feat-kept");
+        fx.own(&worktree);
+        let out = run_end(fx, &worktree, &launch(None, false, false));
+        assert!(worktree.join(".git").is_file(), "the worktree is kept");
+        (worktree, out)
+    }
+
+    /// The environment lock, with the setting unset unless a test sets it.
+    fn quiet_env() -> (std::sync::MutexGuard<'static, ()>, EnvGuard) {
+        let lock = env_lock().lock().unwrap_or_else(|e| e.into_inner());
+        (lock, EnvGuard::unset([SETTING]))
+    }
+
+    #[test]
+    fn a_created_target_is_removed_and_a_reused_one_is_kept() {
+        let _env = quiet_env();
+        let fx = Fx::new();
+        let targets = hook_targets(&fx);
+        let created = cargo_target(&targets.join(NAME_A), 256);
+        let reused = cargo_target(&targets.join(NAME_B), 256);
+        record_target(&fx, &created, "created");
+        record_target(&fx, &reused, "reused");
+
+        let (_, out) = end_in_kept_worktree(&fx);
+
+        assert!(!created.exists(), "{out}");
+        assert!(reused.join("debug/blob").is_file(), "{out}");
+        assert!(reused.join("CACHEDIR.TAG").is_file(), "{out}");
+    }
+
+    #[test]
+    fn a_legacy_target_line_with_no_origin_is_kept() {
+        let _env = quiet_env();
+        let fx = Fx::new();
+        let legacy = cargo_target(&hook_targets(&fx).join(NAME_A), 64);
+        record(&fx.run_dir, &format!("target\t{}\t\n", legacy.display()));
+
+        let (_, out) = end_in_kept_worktree(&fx);
+
+        assert!(legacy.join("debug/blob").is_file(), "{out}");
+    }
+
+    #[test]
+    fn a_created_entry_outside_the_hook_roots_or_with_another_name_is_kept_silently() {
+        let _env = quiet_env();
+        let fx = Fx::new();
+        let outside = cargo_target(&fx.root.join("elsewhere").join(NAME_A), 64);
+        let misnamed = cargo_target(&hook_targets(&fx).join("not-a-hook-target"), 64);
+        record_target(&fx, &outside, "created");
+        record_target(&fx, &misnamed, "created");
+
+        let (_, out) = end_in_kept_worktree(&fx);
+
+        assert!(outside.join("debug/blob").is_file(), "{out}");
+        assert!(misnamed.join("debug/blob").is_file(), "{out}");
+        assert!(out.is_empty(), "{out}");
+    }
+
+    #[test]
+    fn a_created_entry_that_is_a_link_is_kept_with_its_destination() {
+        let _env = quiet_env();
+        let fx = Fx::new();
+        let destination = cargo_target(&fx.root.join("destination"), 64);
+        let link = hook_targets(&fx).join(NAME_A);
+        std::os::unix::fs::symlink(&destination, &link).unwrap();
+        record_target(&fx, &link, "created");
+
+        let (_, out) = end_in_kept_worktree(&fx);
+
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "{out}"
+        );
+        assert!(destination.join("debug/blob").is_file(), "{out}");
+    }
+
+    #[test]
+    fn a_created_target_another_active_run_records_is_kept() {
+        let _env = quiet_env();
+        let fx = Fx::new();
+        let created = cargo_target(&hook_targets(&fx).join(NAME_A), 64);
+        record_target(&fx, &created, "created");
+        let other = fx
+            .work_root
+            .join("runs/0000aaaa-bbbb-cccc-dddd-eeeeffff0001");
+        fs::create_dir_all(&other).unwrap();
+        let pid = std::process::id();
+        let report = serde_json::json!({
+            "schema_version": 1,
+            "run_id": "0000aaaa-bbbb-cccc-dddd-eeeeffff0001",
+            "pid": pid,
+            "pid_start_ticks": pid_start_ticks(pid),
+        });
+        fs::write(other.join("run.json"), report.to_string()).unwrap();
+        record(
+            &other,
+            &format!(
+                "target\t{}\t\treused\t{}\n",
+                created.display(),
+                fx.main.display()
+            ),
+        );
+
+        let (_, out) = end_in_kept_worktree(&fx);
+
+        assert!(created.join("debug/blob").is_file(), "{out}");
+    }
+
+    /// A child that holds its working folder until it is dropped.
+    struct Holder(Child);
+
+    impl Drop for Holder {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    #[test]
+    fn a_created_target_a_live_process_uses_is_kept() {
+        let _env = quiet_env();
+        let fx = Fx::new();
+        let created = cargo_target(&hook_targets(&fx).join(NAME_A), 64);
+        record_target(&fx, &created, "created");
+        let procs = fake_proc_scope();
+        let mut holder = Holder(
+            Command::new("cat")
+                .current_dir(&created)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        procs.fake.link_own(holder.0.id());
+
+        let (_, out) = end_in_kept_worktree(&fx);
+
+        assert!(created.join("debug/blob").is_file(), "{out}");
+        drop(holder.0.stdin.take());
+        holder.0.wait().unwrap();
+    }
+
+    #[test]
+    fn a_created_target_under_a_usable_build_target_root_is_removed() {
+        let _lock = env_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let fx = Fx::new();
+        let builds = fx.root.join("builds");
+        fs::create_dir(&builds).unwrap();
+        fs::set_permissions(&builds, fs::Permissions::from_mode(0o700)).unwrap();
+        let _env = EnvGuard::set([(SETTING, builds.to_str().unwrap())]);
+        let created = cargo_target(&builds.join(NAME_A), 64);
+        let reused = cargo_target(&builds.join(NAME_B), 64);
+        record_target(&fx, &created, "created");
+        record_target(&fx, &reused, "reused");
+
+        let (_, out) = end_in_kept_worktree(&fx);
+
+        assert!(!created.exists(), "{out}");
+        assert!(reused.join("debug/blob").is_file(), "{out}");
+        assert!(builds.is_dir(), "the setting's folder stays");
+    }
+
+    #[test]
+    fn a_created_target_under_an_unusable_build_target_root_is_kept() {
+        let _lock = env_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let fx = Fx::new();
+        let builds = fx.root.join("shared-builds");
+        fs::create_dir(&builds).unwrap();
+        fs::set_permissions(&builds, fs::Permissions::from_mode(0o770)).unwrap();
+        let _env = EnvGuard::set([(SETTING, builds.to_str().unwrap())]);
+        let created = cargo_target(&builds.join(NAME_A), 64);
+        record_target(&fx, &created, "created");
+
+        let (_, out) = end_in_kept_worktree(&fx);
+
+        assert!(created.join("debug/blob").is_file(), "{out}");
+    }
+}
