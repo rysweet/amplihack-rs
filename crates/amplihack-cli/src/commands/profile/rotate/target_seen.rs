@@ -219,7 +219,7 @@ pub struct Seen {
     /// Issue #3758: why a move off a login that cannot serve took a plan login
     /// without session room (`overflow::Verdict::serve_way`), for its swap line.
     pub serve_way: Option<ServeWay>,
-    /// Issue #3860: the login above the ceiling the last-resort pass took
+    /// Issue #3860: the login above the ceiling a move took as weekly room
     /// (`overflow::Verdict::above_ceiling`), for its swap line.
     pub above_ceiling: Option<ProfileName>,
     /// `--target-week-max`, for the lines.

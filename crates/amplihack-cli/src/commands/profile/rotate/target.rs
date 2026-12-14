@@ -14,7 +14,7 @@
 //!   `target_seen::build` to record why for the cycle's lines.
 //! - Eligible ([`fit`]): no spend limit, a usable reading, both windows below
 //!   100%, and a week at or below `--target-week-max`; above it only as the
-//!   last resort of issue #3860 (`affinity::above_ceiling`). Issue #3538: for
+//!   weekly room of issue #3860 (`overflow_near::above_room`). Issue #3538: for
 //!   the overflow rule a login is room only below `--session-at` as well
 //!   ([`room_below_at`]).
 //! - Qualifying ([`relief_floor`], [`upgrade_floor`]): a live login with no

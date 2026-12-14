@@ -17,6 +17,7 @@
 //!   more than `overflow_wait` away (unknown only with `--overflow-unknown-reset
 //!   1`). A move `decide` makes onto a login at or above `--session-at` gives
 //!   way to a credit tier. Auto-switch decides in this order, with its own room.
+//!   #3860: weekly room above the ceiling holds every tier (`overflow_above`).
 //! - Issue #3558: a plan login whose stored reset has passed is unknown, not
 //!   capacity within the wait. Its reset is left out of the earliest plan
 //!   reset. Before an alert or an above-threshold fallback, the cycle reads
@@ -67,7 +68,7 @@
 //!   `Failed` is also dropped, after this function, by
 //!   `damp::keep_for_home_key`. A normal live reading follows every rule.
 
-use super::decide::{Decision, Measured, Reading, Reason, session_room, target};
+use super::decide::{Decision, Measured, Reading, Reason, session_room};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::{OverflowEntry, PLATFORM_TIER};
 
@@ -319,7 +320,8 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         // `not_logged_in`, `unparsed`, `spend_limit`, or `ok` with no week
         // figure does not. Issue #3558: nor is a login whose stored reset has
         // passed known, the live one included; the cycle reads the others again.
-        let held = plan.iter().any(|c| c.unknown)
+        let held = rooms.above
+            || plan.iter().any(|c| c.unknown)
             || !declined.is_empty()
             || !passed.is_empty()
             || capacity::reset_passed(s, &live.reading, &live.windows, i.now);
@@ -332,20 +334,18 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         {
             return verdict(swap(to, Reason::OverflowIn), Some(Tag::In), earliest);
         }
-        if rooms.near {
-            return reread(verdict(d, None, None)); // It holds the API key.
+        if rooms.near || rooms.above {
+            return reread(verdict(d, None, None)); // The API key; #3860: every tier.
         }
         return reread(no_move(d, earliest));
     }
 
-    // On overflow: leave for the best plan login that is room (issue #2910:
-    // the one ranking; #3538: below `--session-at`; #1906 rule 1, for every
-    // way off below: session room). It costs nothing.
+    // On overflow: leave for the best plan login that is room (#2910: the
+    // one ranking; #3538: below `--session-at`; #1906 rule 1: session room;
+    // #3860: then one above the ceiling, `near::way_off`). It costs nothing.
     let ways = session_room::with_room(s, &targets);
-    let room = near::room(s, &ways);
-    if let Some((to, _)) = target::ranked(s, &room, 0).first() {
-        let to = (*to).clone();
-        return verdict(swap(to, Reason::OverflowOut), Some(Tag::Out), None);
+    if let Some((d, above)) = near::way_off(s, &near::room(s, &ways), &plan) {
+        return verdict(d, Some(Tag::Out), None).above(above);
     }
     // Past here no plan login is room. #3758: off a login that cannot serve,
     // `near::serve_way`; its tier hold (`held`) reads all `targets`, so a plan

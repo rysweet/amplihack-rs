@@ -125,8 +125,9 @@ pub struct Verdict {
     /// took a plan login without session room by the margin; `None`
     /// otherwise, a move onto a login with session room included.
     pub serve_way: Option<ServeWay>,
-    /// Issue #3860: the plan login above `--target-week-max` that the
-    /// last-resort pass took off a spent live login (`affinity::above_ceiling`),
+    /// Issue #3860: the plan login above `--target-week-max` a move took as
+    /// weekly room (`overflow_near::above_room`): off a spent live plan login
+    /// (`affinity::above_ceiling`) or off overflow (`overflow_near::way_off`),
     /// for its swap line; `None` otherwise.
     pub above_ceiling: Option<ProfileName>,
 }
@@ -135,6 +136,14 @@ impl Verdict {
     /// This verdict with [`Self::serve_way`] set to `way` (issue #3758).
     pub(super) fn serving(self, serve_way: Option<ServeWay>) -> Self {
         Self { serve_way, ..self }
+    }
+
+    /// This verdict with [`Self::above_ceiling`] set (issue #3860).
+    pub(super) fn above(self, above_ceiling: Option<ProfileName>) -> Self {
+        Self {
+            above_ceiling,
+            ..self
+        }
     }
 }
 

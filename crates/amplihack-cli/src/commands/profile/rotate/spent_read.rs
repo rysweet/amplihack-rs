@@ -2,8 +2,8 @@
 //! it took of the login shows a week spent whose stated reset is still to
 //! come. Within one window a login's use only rises until the window resets,
 //! so until then a read of such a login says nothing the stored reading does
-//! not. Above the ceiling the login is a target only as the last resort off
-//! a spent live login (issue #3860), decided on the stored reading, which the
+//! not. Above the ceiling the login is a target only as weekly room with
+//! session room (issue #3860), decided on the stored reading, which the
 //! confirmation reads again before a swap.
 //!
 //! In every watch cycle, interval and event alike, a candidate is not read

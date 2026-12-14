@@ -1,4 +1,14 @@
-//! Issue #3860: the last-resort move onto a login above `--target-week-max`.
+//! Issue #3860: the move off a spent live plan login onto a plan login above
+//! `--target-week-max`.
+//!
+//! The maintainer's order, first to last: a plan login under the ceiling
+//! with session room; a plan login above the ceiling with session room and
+//! both windows below 100%, the one with the most room; a credit login or
+//! the API key, as the overflow rules choose them. Credits are the fallback
+//! only when all weekly plan capacity is used. The overflow rule holds every
+//! per-token tier for such a login (`overflow_near::above_room`), so the
+//! decision before this pass ends in the ALERT where it would have moved
+//! onto credits.
 //!
 //! [`last_resort`] runs once at the end of `affinity::decide`, on its final
 //! verdict, so every decision made through `observe_decide::decide_with` on
@@ -9,29 +19,24 @@
 //! measured one still has room. It changes a verdict only when all of these
 //! hold:
 //!
-//! - the verdict is the ALERT, so no plan move and no move onto a credit
-//!   login or the API key was chosen;
-//! - no credit login is usable (`Verdict::credit_available` is false): a
-//!   credit login the overflow rules defer, for the reset wait or an unknown
-//!   plan login, keeps the decision as it is, so a usable credit login always
-//!   comes first;
+//! - the verdict is the ALERT, or a move onto a plan login without session
+//!   room (rule 1 of issue #1906), which comes after one above the ceiling
+//!   with session room;
 //! - the live login is a plan login, not an overflow login;
 //! - the live login has no room as measured: a standing block, a window at
 //!   100% (or an exhausted, excluded or ended-owner reading), or a spend
 //!   limit on a known reading;
-//! - no eligible, unblocked plan login is under the ceiling ([`fit`]).
+//! - no eligible, unblocked plan login is under the ceiling ([`fit`]) with
+//!   session room: such a login comes first, even when the hold keeps it out.
 //!
 //! It then takes the plan login above the ceiling with the most room: one the
 //! decision found eligible, with no standing block, that `fit` rules out only
 //! for the ceiling, below 100% of both windows, and with session room by the
-//! margin (rule 1 of issue #1906). The organisation pool applies as for any
-//! move, and the ranking is [`order`] on the room now. The live login is
-//! never a candidate. With no such login the verdict is unchanged.
-//!
-//! Order of preference: a login under the ceiling by every existing pass,
-//! then a credit login or the API key by the existing overflow rules, then a
-//! login above the ceiling. The ceiling still applies to every other pass.
-//! The swap line of a move this pass chose says so (`target_msg::ceiling`).
+//! margin. The organisation pool applies as for any move, and the ranking is
+//! [`order`] on the room now. The live login is never a candidate. With no
+//! such login the verdict is unchanged. The ceiling still applies to every
+//! other pass. The swap line of a move onto a login above the ceiling says
+//! so (`target_msg::ceiling`).
 
 use super::super::super::decide::target::{self, LiveRoom, Unfit, fit, order};
 use super::super::super::decide::{Decision, Measured, Reason, session_room};
@@ -41,9 +46,10 @@ use super::affinity_pool;
 use crate::commands::profile::name::ProfileName;
 use amplihack_utils::organisation_affinity::Candidate;
 
-/// The verdict with the last-resort move onto a login above the ceiling, when
-/// the live login is spent and nothing else is usable; `verdict` unchanged
-/// otherwise. `eligible` and `may_cross` are the decision's own.
+/// The verdict with the move onto a login above the ceiling, when the live
+/// login is spent and no login under the ceiling with session room can take
+/// the work; `verdict` unchanged otherwise. `eligible` and `may_cross` are
+/// the decision's own.
 pub(in crate::commands::profile::rotate) fn last_resort(
     snap: &Snap,
     input: &OverflowInput<'_>,
@@ -52,11 +58,22 @@ pub(in crate::commands::profile::rotate) fn last_resort(
     may_cross: bool,
     verdict: Verdict,
 ) -> Verdict {
-    if verdict.decision != Decision::Alert || verdict.credit_available || !live_spent(input) {
-        return verdict;
-    }
     let s = input.settings;
     let is_overflow = |n: &ProfileName| input.overflow.iter().any(|e| &e.name == n);
+    let short = |to: &ProfileName| {
+        !is_overflow(to)
+            && measured
+                .iter()
+                .any(|c| &c.name == to && !session_room::has_session_room(s, c))
+    };
+    let open = match &verdict.decision {
+        Decision::Alert => true,
+        Decision::Swap { to, .. } => short(to),
+        Decision::Stay => false,
+    };
+    if !open || !live_spent(input) {
+        return verdict;
+    }
     let blocked = |n: &ProfileName| target::standing_block(input.blocks, n, input.now).is_some();
     let plan: Vec<&Measured> = measured
         .iter()
@@ -65,9 +82,13 @@ pub(in crate::commands::profile::rotate) fn last_resort(
         .filter(|(c, _)| input.live_name != Some(&c.name))
         .map(|(c, _)| c)
         .collect();
-    // Any eligible login under the ceiling, even one that rule 1 or the hold
-    // keeps out, leaves the decision as the other passes made it.
-    if plan.iter().any(|c| fit(c, s.target_week_max).is_ok()) {
+    // Any eligible login under the ceiling with session room, even one the
+    // hold keeps out, leaves the decision as the other passes made it.
+    let first = |c: &Measured| session_room::has_session_room(s, c);
+    if plan
+        .iter()
+        .any(|c| first(c) && fit(c, s.target_week_max).is_ok())
+    {
         return verdict;
     }
     let above: Vec<(&Measured, u8)> = plan

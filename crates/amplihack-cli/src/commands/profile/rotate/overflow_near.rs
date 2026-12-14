@@ -36,6 +36,11 @@
 //!   regain time the ALERT stays. On these two ways a plan login rule 1
 //!   holds back still holds the API key, as before #1906.
 //!
+//! - Issue #3860: a plan login above `--target-week-max` with session room
+//!   is weekly room ([`above_room`]): it holds every per-token tier after
+//!   the plan room and model rules, and is a way off overflow after every
+//!   login under the ceiling ([`way_off`]). See `overflow_above.rs`.
+//!
 //! - Issue #3689: the models `--overflow-ignores-model-week` names. Unset,
 //!   overflow is entered and left as before, with every per-model week
 //!   counted. When every spent model week of a login is a named model
@@ -57,6 +62,11 @@ use super::super::settings::Settings;
 use super::verdict::{Fallback, ServeWay, Unserving};
 use crate::commands::profile::name::ProfileName;
 
+#[path = "overflow_above.rs"]
+mod above;
+pub(in crate::commands::profile::rotate) use above::above_room;
+pub(super) use above::{way_off, weekly_room};
+
 /// Whether any plan login, the live one included, is room for the overflow
 /// rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,6 +79,11 @@ pub(super) struct Rooms {
     pub below_at: bool,
     /// None is room, and one is eligible: it holds the API-key tier only.
     pub near: bool,
+    /// Issue #3860: a plan login is weekly room above the ceiling
+    /// ([`above_room`]), or the live login is above the ceiling and below
+    /// `--session-at` with both windows below 100%. It holds every per-token
+    /// tier once the plan room and model rules made no move.
+    pub above: bool,
 }
 
 /// [`Rooms`] for the live login `live` and the plan candidates `plan`.
@@ -78,6 +93,7 @@ pub(super) fn rooms(s: &Settings, live: &Measured, plan: &[Measured]) -> Rooms {
     Rooms {
         below_at,
         near: eligible && !below_at,
+        above: above::live(s, live) || plan.iter().any(|c| above_room(s, c)),
     }
 }
 
@@ -103,7 +119,8 @@ pub(in crate::commands::profile::rotate) fn plan_room(s: &Settings, c: &Measured
     fits(s, c) && session_room::has_session_room(s, c)
 }
 
-/// The plan targets that are a way off overflow: those [`plan_room`].
+/// The plan targets that are a way off overflow: those [`weekly_room`]
+/// (issue #3860: above the ceiling too; [`way_off`] ranks them last).
 /// Issue #3689: a target whose every spent model week is a named model
 /// (`Windows::ignored_model`) is judged on its [`aggregate`] reading,
 /// eligible and with session room ([`plan_room`] without the per-model
@@ -117,7 +134,7 @@ pub(super) fn room(s: &Settings, targets: &[Measured]) -> Vec<Measured> {
             Some(_) => Some(aggregate(c)).filter(|a| {
                 target::fit(a, s.target_week_max).is_ok() && session_room::has_session_room(s, a)
             }),
-            None => plan_room(s, c).then(|| c.clone()),
+            None => weekly_room(s, c).then(|| c.clone()),
         })
         .collect()
 }
