@@ -148,6 +148,7 @@ NEW_BRANCH="$(bash workflow_worktree_deconflict.sh resolve \
 | ---- | ---------------------------------------------------------------------------------- |
 | `0`  | A usable branch name was resolved and printed to stdout.                            |
 | `1`  | Bad arguments (including `--base` with a missing or empty value), or all bounded retries (`≤ 5`) were exhausted without a free name. |
+| `2`  | `resolve`: git cannot list the worktrees, so the helper cannot tell whether another worktree holds the branch (#3843). |
 
 ## The `--base` flag
 

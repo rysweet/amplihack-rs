@@ -40,6 +40,7 @@ pub(super) fn env(mode: ProbeMode) -> SourceEnv {
     SourceEnv {
         mode,
         passive_max_age: 300,
+        spend_probe: false,
         endpoints: Endpoints::resolve(None, None).0,
         timeout: Duration::from_secs(5),
     }

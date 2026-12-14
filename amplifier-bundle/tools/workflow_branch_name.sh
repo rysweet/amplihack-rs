@@ -20,8 +20,9 @@
 #   0   a branch is named and already exists (local or origin) — REUSE it
 #   10  a branch is named and does not exist yet            — CREATE it
 #   1   no branch is named                                  — derive one
-#   2   usage error (unknown flag, missing or non-directory path), or the
-#       worktree base cannot be worked out (the helper's reason is on stderr)
+#   2   usage error (unknown flag, missing or non-directory path), the
+#       worktree base cannot be worked out (the helper's reason is on stderr),
+#       or git cannot list the worktrees (#3843)
 #   3   the named branch is checked out in a worktree that is neither REPO nor
 #       <base>/<branch>: another session owns it; refuse, never share it
 #
@@ -108,10 +109,16 @@ worktree_base() {
 
 # decide REF REPO MAIN — print REF and exit with the code documented above.
 decide() {
-  local ref="$1" repo="$2" main="$3" holder holder_real repo_real intended
-  holder="$(git -C "$repo" worktree list --porcelain 2>/dev/null | awk -v b="refs/heads/$ref" '
+  local ref="$1" repo="$2" main="$3" holder holder_real repo_real intended wl
+  # #3843: capture the whole listing; a git that cannot list is not "no holder".
+  wl="$(git -C "$repo" worktree list --porcelain)" || {
+    echo "ERROR: cannot list the worktrees of '$repo'." >&2
+    exit 2
+  }
+  holder="$(awk -v b="refs/heads/$ref" '
     $1=="worktree" { wt=substr($0, 10) }
-    $1=="branch" && $2==b { print wt; exit }')"
+    $1=="branch" && $2==b && !found { first=wt; found=1 }
+    END { if (found) print first }' <<<"$wl")"
   if [ -n "$holder" ]; then
     holder_real="$(real_dir "$holder" || printf '%s' "$holder")"
     repo_real="$(real_dir "$repo")"

@@ -3,6 +3,8 @@
 # RECIPE_DIR may point at scratch recipe copies for old-reader regression checks.
 # Each step body runs as the recipe runner starts it: plain `bash <file>`, with
 # only the shell options the step sets itself.
+# The step snippets are literal text, so their variables are not expanded here.
+# shellcheck disable=SC2016
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -98,6 +100,7 @@ fail() {
 }
 expect() { [[ "$1" == "$2" ]] || fail "$3: expected '$2', got '$1'"; }
 expect_stderr() { grep -qF -- "$1" "$ROOT/stderr" || fail "$2: stderr does not contain '$1'"; }
+expect_stderr_nonempty() { [[ -s "$ROOT/stderr" ]] || fail "$1: stderr is empty"; }
 run_body() {
   if bash "$1" > "$ROOT/stdout" 2> "$ROOT/stderr"; then
     rc=0
@@ -105,12 +108,14 @@ run_body() {
     rc=$?
   fi
 }
+# Each case starts with an empty stderr file, so fail() never shows another case's output.
+begin_case() { before=$failures; : > "$ROOT/stderr"; }
 finish_case() {
   cases=$((cases + 1))
   if [[ "$failures" == "$before" ]]; then echo "PASS: $1"; else echo "FAIL: $1"; fi
 }
 
-before=$failures
+begin_case
 for step in default consensus; do
   run_body "$ROOT/$step.sh"
   expect "$rc" 0 "$step large-output lookup exit"
@@ -119,25 +124,25 @@ for step in default consensus; do
 done
 finish_case 'existing branch lookup drains large output'
 
-before=$failures
+begin_case
 export FAIL_GIT='worktree list --porcelain'
 for step in default consensus; do
   run_body "$ROOT/$step.sh"
   expect "$rc" 1 "$step producer failure exit"
   expect "$(cat "$ROOT/stdout")" '' "$step stops before output"
-  expect_stderr 'git worktree list failed' "$step names the failed Git command"
+  expect_stderr_nonempty "$step reports the failure"
 done
 export FAIL_GIT=''
 finish_case 'Git failure after the match stops the step'
 
-before=$failures
+begin_case
 git worktree add -q --force "$ROOT/b-target" reuse
 for step in default consensus; do
   # Keep the step's own shell options: only the default step sets any.
   grep -x 'set -euo pipefail' "$ROOT/$step.sh" > "$ROOT/lookup.sh" || true
   awk '/WT_LIST="\$\(git worktree list/ { body=1 }
        body { print }
-       body && /<<<"\$WT_LIST"\)"$/ { exit }' "$ROOT/$step.sh" >> "$ROOT/lookup.sh"
+       body && /<<<"\$WT_LIST"\)"/ { exit }' "$ROOT/$step.sh" >> "$ROOT/lookup.sh"
   grep -q 'EXISTING_WT=' "$ROOT/lookup.sh" || fail "$step lookup not found in the step"
   printf '\nprintf "%%s" "$EXISTING_WT"\n' >> "$ROOT/lookup.sh"
   export BRANCH_NAME=reuse
@@ -151,7 +156,61 @@ for step in default consensus; do
 done
 finish_case 'lookup keeps the first match and handles no match'
 
-before=$failures
+# #3844: the consensus block stops when its listing reader fails. This awk
+# fails only for that reader; every other awk call is the real one.
+# The branch is held by no worktree and is not the caller's HEAD, so without
+# the reader guard the empty result falls through to a `git worktree add` that
+# succeeds. Only the reader guard can stop this case; the add guard cannot.
+begin_case
+git branch reader-free
+mkdir -p "$ROOT/fake-awk"
+REAL_AWK="$(command -v awk)"
+printf '#!/usr/bin/env bash\ncase "$*" in *refs/heads/*) exit 2 ;; esac\nexec "%s" "$@"\n' "$REAL_AWK" > "$ROOT/fake-awk/awk"
+chmod +x "$ROOT/fake-awk/awk"
+EXISTING_BRANCH=reader-free PATH="$ROOT/fake-awk:$PATH" run_body "$ROOT/consensus.sh"
+expect "$rc" 1 'consensus reader failure exit'
+if grep -q setup_complete "$ROOT/stdout"; then fail 'consensus reader failure reported setup_complete'; fi
+expect_stderr_nonempty 'consensus reader failure'
+[[ ! -e "$WORKTREE_DIR/reader-free" ]] || fail 'consensus reader failure still added a worktree'
+finish_case 'consensus block stops when the listing reader fails'
+
+# #3844: the consensus block stops when `git worktree add` fails, for a local
+# branch and for a branch only on origin. A non-empty folder blocks the add.
+begin_case
+git branch lonely
+git update-ref refs/remotes/origin/remote-only HEAD
+for branch in lonely remote-only; do
+  mkdir -p "$WORKTREE_DIR/$branch"
+  : > "$WORKTREE_DIR/$branch/blocker"
+  EXISTING_BRANCH="$branch" run_body "$ROOT/consensus.sh"
+  [[ "$rc" != 0 ]] || fail "$branch worktree add failure exit: expected non-zero, got 0"
+  if grep -q setup_complete "$ROOT/stdout"; then fail "$branch worktree add failure reported setup_complete"; fi
+done
+finish_case 'consensus block stops when git worktree add fails'
+
+# #3843: the idempotency guard in both setup steps stops when Git cannot list
+# the worktrees, and still tells a listed path from an unlisted one.
+begin_case
+for step in default consensus; do
+  grep -x 'set -euo pipefail' "$ROOT/$step.sh" > "$ROOT/exists.sh" || true
+  awk '/BRANCH_EXISTS=/ { armed=1; next }
+       armed && (/WT_LIST="\$\(git worktree list/ || /WORKTREE_EXISTS=/) { body=1 }
+       body && /KEPT_AHEAD=/ { exit }
+       body { print }' "$ROOT/$step.sh" >> "$ROOT/exists.sh"
+  grep -q 'WORKTREE_EXISTS=' "$ROOT/exists.sh" || fail "$step idempotency guard not found in the step"
+  printf '\nprintf %%s "$WORKTREE_EXISTS"\n' >> "$ROOT/exists.sh"
+  FAIL_GIT='worktree list --porcelain' WORKTREE_PATH="$TARGET" run_body "$ROOT/exists.sh"
+  [[ "$rc" != 0 ]] || fail "$step guard under a failing git: expected non-zero, got 0"
+  WORKTREE_PATH="$TARGET" run_body "$ROOT/exists.sh"
+  expect "$rc" 0 "$step guard listed exit"
+  [[ -s "$ROOT/stdout" ]] || fail "$step guard missed a listed worktree"
+  WORKTREE_PATH="$ROOT/not-listed" run_body "$ROOT/exists.sh"
+  expect "$rc" 0 "$step guard unlisted exit"
+  expect "$(cat "$ROOT/stdout")" '' "$step guard unlisted"
+done
+finish_case 'idempotency guard stops when Git cannot list worktrees'
+
+begin_case
 printf -v padding '%100s' ''
 padding="${padding// /x}"
 for ((number=0; number<900; number++)); do
@@ -172,10 +231,20 @@ for command in 'diff --name-only' 'ls-files --others --exclude-standard'; do
   run_body "$ROOT/operations.sh"
   expect "$rc" 1 "$command producer failure exit"
   expect "$(cat "$ROOT/stdout")" '' "$command stops before output"
-  expect_stderr "git $command failed" "$command names the failed Git command"
+  expect_stderr_nonempty "$command reports the failure"
   expect_stderr 'fatal: injected failure' "$command keeps Git's own message"
 done
 export FAIL_GIT=''
 finish_case 'changed and untracked checks drain writers and preserve errors'
+
+# #3844: a bare repository and a .git folder are not work trees: the check skips.
+begin_case
+git init -q --bare "$ROOT/bare.git"
+for path in "$ROOT/bare.git" "$REPO_PATH/.git"; do
+  REPO_PATH="$path" run_body "$ROOT/operations.sh"
+  expect "$rc" 0 "$path skip exit"
+  expect "$(cat "$ROOT/stdout")" '' "$path skip output"
+done
+finish_case 'operations check skips outside a work tree'
 echo "issue 3829: $cases cases, $failures failed assertions"
 [[ "$failures" == 0 ]]

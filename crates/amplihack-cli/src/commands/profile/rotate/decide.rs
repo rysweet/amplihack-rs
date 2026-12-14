@@ -147,20 +147,23 @@ pub struct Probed {
     /// for it. Read only by the log (`log::Shown`); always with `unknown`.
     pub still_running: bool,
     /// Issue #1797: when a passive reading was taken, if before the read
-    /// (`UsageReport::observed_at`), when the #1870 re-read finished
-    /// (`fresh::fresh_probe`), or, issue #2909, when an earlier cycle took a
-    /// stored reading (`cycle::event_read::Stored::usable`); `None` for every
-    /// other probe.
+    /// (`UsageReport::observed_at`; issue #3726: for a kept endpoint reading
+    /// served as `Source::Cached`, the time of its original request), when
+    /// the #1870 re-read finished (`fresh::fresh_probe`), or, issue #2909,
+    /// when an earlier cycle took a stored reading
+    /// (`cycle::event_read::Stored::usable`); `None` for every other probe.
     pub observed_at: Option<i64>,
     /// Issue #1870: the result of a read started in an earlier cycle, so it
     /// has no reading time (`fresh::read_at`). Issue #2909: also a reading an
     /// earlier cycle took, which an event cycle decides on in place of a read
     /// (`cycle::event_read`); the freshness gate reads it again before a swap.
     pub carried: bool,
-    /// Issue #1970: the figure Claude's status line stored (a passive
-    /// reading, `usage_passive`), not one read by this cycle. Set from the
-    /// source in [`Probed::from_report`]; `observed_at` cannot stand in for
-    /// it, because a #1870 re-read is a direct read that also carries one.
+    /// Issue #1970: a stored figure, not one read by this cycle: Claude's
+    /// status line (`usage_passive`) or, issue #3726, a kept endpoint reading
+    /// (`Source::Cached`). Both are treated cautiously: a frozen live figure
+    /// is read again, and a target's missing per-model week is not taken as
+    /// none spent (#3707). Set in [`Probed::from_report`]; a #1870 re-read
+    /// sets `observed_at` on the `Probed` later and leaves this false.
     pub passive: bool,
 }
 
@@ -176,7 +179,7 @@ impl Probed {
             still_running: false,
             observed_at: r.observed_at,
             carried: false,
-            // `UsageReport::observed_at` is set only by the passive reader.
+            // Set only for a stored reading: passive or cached (#3726).
             passive: r.observed_at.is_some(),
         }
     }

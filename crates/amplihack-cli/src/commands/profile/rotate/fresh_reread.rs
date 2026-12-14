@@ -34,8 +34,11 @@ pub(in crate::commands::profile::rotate) use due::due;
 
 /// The settings of a re-read: the user's probe method `mode`
 /// (`AMPLIHACK_PROFILE_USAGE_PROBE`), with passive readings off and the
-/// deadline `left`. So the re-read reads the target the way the cycle's own
-/// measurement does, minus the stored reading that made it stale:
+/// deadline `left`. A `passive_max_age` of 0 also bypasses the login's
+/// cached reading (issue #3726), so the re-read always sends its request,
+/// and its answer becomes the reading later callers are served. So the
+/// re-read reads the target the way the cycle's own measurement does, minus
+/// the stored reading that made it stale:
 ///
 /// | `mode` | Re-read |
 /// |---|---|

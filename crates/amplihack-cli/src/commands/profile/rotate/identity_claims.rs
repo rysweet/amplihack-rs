@@ -1,6 +1,9 @@
 //! Rotation-scoped ownership claims. A failed read is never an unclaimed
 //! login: swap authorization refuses on one. A seed may let a usable record
 //! stand in for a read that says nothing against the folder (issue #1962, S4).
+//! A login with no oauth token, or whose sign-in ended, is not a failed read
+//! here: it can claim no account, so the scan goes on and keeps watching its
+//! file. Its record still claims (issue #3856).
 //! The complete profile list, records, and file bindings are retained until
 //! the last authorization check.
 
@@ -18,7 +21,8 @@ use crate::commands::profile::usage_direct::reason;
 /// each caller says which it wants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Unread {
-    /// Swap authorization: any failed read refuses.
+    /// Swap authorization: any failed read refuses. A login with no oauth
+    /// token or an ended sign-in is not a failed read ([`Reader::claim_bound`]).
     Refuse,
     /// A seed: a usable record stands in for a read that failed for a cause
     /// that says nothing against the folder ([`record_stands_in`]).
@@ -224,7 +228,7 @@ fn walk(
                 Ok(false) => {
                     // A positively identified API-key login cannot own an OAuth account.
                     let platform = login_kind(&dir.join(CREDS)) == LoginKind::NoOAuth;
-                    match reader.bound(&dir, platform) {
+                    match reader.claim_bound(&dir, platform) {
                         Ok(bound) => {
                             claimed |= bound.account().is_some_and(|a| a.same(account));
                             claims.bindings.push(bound);
