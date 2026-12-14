@@ -12579,6 +12579,9 @@ so it refuses every profile the rotator would refuse, and the result is
 exactly what a rotate swap to `<name>` would leave. Switching moves that profile's login file away from sessions started with
 `--profile <name>`, so those sessions lose their login while the pin stands. Then it pins rotation to `<name>` (see [Rotate pin](#rotate-pin)) and
 makes `<name>` the default for new launches. No rotator needs to be running.
+When the sign-in end cache has no end for `<name>`, the switch runs
+`claude auth status` once for its login before it takes the lock, so a login
+whose sign-in end has passed is refused whether or not its end was cached.
 
 A credit login (marked `overflow=`, not an API-key profile) with a running
 session is not refused (issue #3769). Moving its login would log that session

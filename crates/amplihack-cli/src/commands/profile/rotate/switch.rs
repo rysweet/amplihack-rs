@@ -10,9 +10,12 @@
 //! (issue #3769) moves nothing and writes no pin: only `.default` and the
 //! switch record, so launches through the pointer use its folder directly.
 //! `release` removes the pin and the default together, under the same lock,
-//! for `profile switch --none`. Prints nothing,
-//! never looks for `claude` and never starts the rotator; see "Rotate
-//! switch" in docs/reference/profile-command.md.
+//! for `profile switch --none`. Prints nothing and never starts the
+//! rotator. Issue #3812: when the cache holds no sign-in end for NAME, the
+//! switch runs `claude auth status` once for NAME's parked login, through
+//! the rotator's reader and before it takes the lock, so a passed end is
+//! refused whether or not it was cached; see "Rotate switch" in
+//! docs/reference/profile-command.md.
 
 use super::TuneFlags;
 use super::alert::clear_alert;
@@ -25,6 +28,7 @@ use super::pin;
 use super::platform_block;
 use super::prelude::{Prelude, locked_prelude};
 use super::settings;
+use super::sign_in_end::leave_out;
 use super::swap::{self, Source};
 use super::swap_record;
 use super::switch_credit::{auto_switch_held, credit_session};
@@ -34,6 +38,7 @@ use crate::commands::profile::kind::{self, Kind};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::pointer;
 use crate::commands::profile::shared_dirs;
+use crate::commands::profile::sign_in_end::{self as end_read, Claude, Place, Reader};
 use crate::commands::profile::store::ProfileStore;
 use std::path::Path;
 
@@ -104,7 +109,23 @@ pub fn switch_live(
     // Defaults only: a switch decides nothing, so no tuning applies.
     let s = settings::resolve(&TuneFlags::default(), None, &|_| None)?;
     // No re-read hook: the freshness gate (#1870) applies only to decisions.
-    switch_in(Ctx::new(store.clone(), home.to_path_buf(), s), name)
+    let mut ctx = Ctx::new(store.clone(), home.to_path_buf(), s);
+    ctx.sign_in_claude = Claude::Host; // Issue #3812.
+    switch_in(ctx, name)
+}
+
+/// Issue #3812: `name`'s sign-in end, read before the lock through the
+/// rotator's reader and cache. A cache hit runs nothing. Nothing is read
+/// in a cache-only or read-only context. The second value is the cache's
+/// save failure, for the switch's log.
+fn read_end(ctx: &Ctx, name: &ProfileName) -> (Option<i64>, Option<String>) {
+    if ctx.sign_in_claude == Claude::CacheOnly || ctx.read_only {
+        return (None, None);
+    }
+    let claude = ctx.sign_in_claude.clone();
+    let mut reader = Reader::new(&ctx.store, &ctx.home, claude, end_read::timeout());
+    let end = reader.end(name, Place::Parked).end;
+    (end, reader.save().err())
 }
 
 /// [`switch_live`] on a context the caller built; tests set `ctx.scan`.
@@ -114,7 +135,12 @@ pub(super) fn switch_in(
 ) -> Result<Result<Switched, AfterSwapFailure>, ProfileError> {
     let store = &ctx.store.clone();
     let home = &ctx.home.clone();
+    // No `claude` runs under the lock, so the end is read first.
+    let (end, unsaved) = read_end(&ctx, name);
     let (mut out, prelude) = locked_prelude(&mut ctx, false, false)?;
+    if let Some(line) = unsaved {
+        out.emit(now(), &line);
+    }
     // Issue #1700: a pinned API key that cannot work would hold the login
     // there, and `.default` would launch it directly, so a blocked key
     // refuses the whole switch and writes nothing.
@@ -124,7 +150,7 @@ pub(super) fn switch_in(
     ) {
         platform_blocked(&ctx.rs, store, home, name)?;
     }
-    let (lock, first) = match prelude {
+    let (lock, mut first) = match prelude {
         Prelude::Ready { lock, first, .. } => (lock, *first),
         Prelude::LockBusy => return Err(lock_busy()),
         Prelude::AutoSwitchInconsistent => return Err(refused(msg::AUTO_SWITCH_INCONSISTENT)),
@@ -135,6 +161,20 @@ pub(super) fn switch_in(
         // reached; a hand change arrives as `LiveUnusable` (issue #1693).
         Prelude::Guided => return Err(ProfileError::RotateRefused(GUIDED.into())),
     };
+    // Issue #3812: an end the cache lacked is merged into the snapshot, so
+    // the candidate check below refuses a passed end. A cached end wins.
+    if let Some(end) = end
+        && !first.sign_in_ends.contains_key(name.as_str())
+    {
+        first.sign_in_ends.insert(name.to_string(), end);
+        let Snap {
+            sign_in_ends,
+            candidates,
+            skips,
+            ..
+        } = &mut first;
+        leave_out(&ctx.settings, sign_in_ends, now(), candidates, skips);
+    }
     let source = match &first.live {
         LiveId::Known(live) if live == name && first.ended_owner.is_some() => {
             return Err(refused(&format!(
