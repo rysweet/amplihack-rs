@@ -119,7 +119,7 @@ pub fn run_with_timeout(mut cmd: Command, timeout: Duration) -> Result<ExitStatu
     let pid = child.id();
 
     if let Some(status) =
-        wait_for_child_exit(&mut child, timeout).context("failed to wait for subprocess")?
+        wait_for_child_exit(&mut child, Some(timeout)).context("failed to wait for subprocess")?
     {
         return Ok(status);
     }
@@ -145,7 +145,7 @@ pub fn run_with_timeout_described(
     let pid = child.id();
 
     if let Some(status) =
-        wait_for_child_exit(&mut child, timeout).context("failed to wait for subprocess")?
+        wait_for_child_exit(&mut child, Some(timeout)).context("failed to wait for subprocess")?
     {
         return Ok(status);
     }
@@ -161,7 +161,7 @@ pub fn run_with_timeout_described(
 
 /// Run a pre-built `Command` with stdout/stderr capture and a hard timeout.
 pub fn run_output_with_timeout(mut cmd: Command, timeout: Duration) -> Result<Output> {
-    run_output_with_timeout_inner(&mut cmd, timeout, None, None)
+    run_output_with_timeout_inner(&mut cmd, Some(timeout), None, None)
 }
 
 /// [`run_output_with_timeout`] that also owns the child's stdin (issue #1570).
@@ -184,7 +184,22 @@ pub fn run_output_with_timeout_stdin(
     } else {
         Stdio::null()
     });
-    run_output_with_timeout_inner(&mut cmd, timeout, None, stdin_payload)
+    run_output_with_timeout_inner(&mut cmd, Some(timeout), None, stdin_payload)
+}
+
+/// [`run_output_with_timeout_stdin`] with no wall-clock limit (issue #2022).
+///
+/// The call returns when the child exits; nothing here ends it on a clock.
+/// Stdin handling is the same: `Some(payload)` is written by a separate
+/// thread, `None` gives the child `Stdio::null()`. For an agent turn, whose
+/// length depends on the task and is not known in advance.
+pub fn run_output_stdin(mut cmd: Command, stdin_payload: Option<Vec<u8>>) -> Result<Output> {
+    cmd.stdin(if stdin_payload.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    });
+    run_output_with_timeout_inner(&mut cmd, None, None, stdin_payload)
 }
 
 /// Run a pre-built `Command` with stdout/stderr capture capped per stream.
@@ -196,16 +211,17 @@ pub fn run_output_with_timeout_limited(
     timeout: Duration,
     max_bytes_per_stream: usize,
 ) -> Result<Output> {
-    run_output_with_timeout_inner(&mut cmd, timeout, Some(max_bytes_per_stream), None)
+    run_output_with_timeout_inner(&mut cmd, Some(timeout), Some(max_bytes_per_stream), None)
 }
 
 /// How long a finished subprocess's stdin writer may take to end before it is
 /// detached.
 const STDIN_WRITER_GRACE: Duration = Duration::from_secs(2);
 
+/// `timeout` of `None` waits for the child's exit with no wall-clock limit.
 fn run_output_with_timeout_inner(
     cmd: &mut Command,
-    timeout: Duration,
+    timeout: Option<Duration>,
     max_bytes_per_stream: Option<usize>,
     stdin_payload: Option<Vec<u8>>,
 ) -> Result<Output> {
@@ -264,7 +280,7 @@ fn run_output_with_timeout_inner(
     bail!(
         "subprocess `{}` timed out after {:?} (pid {})",
         cmd.get_program().to_string_lossy(),
-        timeout,
+        timeout.unwrap_or_default(),
         pid
     )
 }
@@ -358,18 +374,27 @@ fn spawn_subprocess(cmd: &mut Command) -> io::Result<Child> {
     }
 }
 
-fn wait_for_child_exit(child: &mut Child, timeout: Duration) -> io::Result<Option<ExitStatus>> {
+/// Polls `child` until it exits (`Some(status)`) or `timeout` passes (`None`).
+/// With `timeout` of `None` it polls until the child exits.
+fn wait_for_child_exit(
+    child: &mut Child,
+    timeout: Option<Duration>,
+) -> io::Result<Option<ExitStatus>> {
     let started = Instant::now();
     let mut poll_interval = CHILD_WAIT_INITIAL_POLL_INTERVAL;
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(Some(status));
         }
-        let elapsed = started.elapsed();
-        if elapsed >= timeout {
-            return Ok(None);
+        let mut sleep_for = poll_interval;
+        if let Some(timeout) = timeout {
+            let elapsed = started.elapsed();
+            if elapsed >= timeout {
+                return Ok(None);
+            }
+            sleep_for = sleep_for.min(timeout.saturating_sub(elapsed));
         }
-        thread::sleep(poll_interval.min(timeout.saturating_sub(elapsed)));
+        thread::sleep(sleep_for);
         poll_interval = (poll_interval + poll_interval).min(CHILD_WAIT_MAX_POLL_INTERVAL);
     }
 }
@@ -709,6 +734,46 @@ pub fn read_user_input_with_timeout(prompt: &str, timeout: Duration) -> Result<O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ── #2022: no wall-clock limit on an agent turn ───────────────────────────
+
+    #[cfg(unix)]
+    #[test]
+    fn wait_for_child_exit_with_no_limit_waits_for_the_exit() {
+        let mut child = Command::new("sh")
+            .args(["-c", "sleep 0.3; exit 3"])
+            .spawn()
+            .expect("spawn sh");
+        let status = wait_for_child_exit(&mut child, None)
+            .expect("wait")
+            .expect("no limit returns only on exit");
+        assert_eq!(status.code(), Some(3));
+    }
+
+    /// A stand-in agent reads its prompt from stdin after a delay. A limit
+    /// shorter than the delay stops it; `run_output_stdin`, which auto mode
+    /// uses for each turn, has no limit and returns its output.
+    #[cfg(unix)]
+    #[test]
+    fn run_output_stdin_has_no_limit_where_a_timeout_would_stop_the_agent() {
+        let agent = || {
+            let mut cmd = Command::new("sh");
+            cmd.args(["-c", "sleep 0.5; cat"]);
+            cmd
+        };
+        let limited = run_output_with_timeout_stdin(
+            agent(),
+            Duration::from_millis(100),
+            Some(b"prompt".to_vec()),
+        )
+        .expect_err("a 100 ms limit stops the stand-in agent");
+        assert!(format!("{limited:#}").contains("timed out"), "{limited:#}");
+
+        let output =
+            run_output_stdin(agent(), Some(b"prompt".to_vec())).expect("no limit: runs to exit");
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"prompt");
+    }
 
     // ── #1570: stdin writer outcome ───────────────────────────────────────────
 

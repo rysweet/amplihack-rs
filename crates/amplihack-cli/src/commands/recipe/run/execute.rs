@@ -1323,7 +1323,7 @@ pub(super) fn execute_recipe_via_rust_fresh(
     // with its classification attached. Whether continuing is *worthwhile* is
     // not decided in this file; see `retry.rs` and `loop-health-evaluator.yaml`.
     let limits = TransientRetryLimits::from_env();
-    let timeout = recipe_runner_timeout();
+    let timeout = recipe_runner_timeout()?;
     let last_verdict: RefCell<Option<FailureVerdict>> = RefCell::new(None);
 
     let (result, summary) = run_with_transient_retry(
@@ -2380,23 +2380,19 @@ pub(super) fn meaningful_stderr_tail_with_prior_drops(
 ///
 /// There is no default limit. `AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS` set to a
 /// positive whole number of seconds sets one. Unset, empty or `0` means no
-/// limit: the run ends when the runner exits or on a stop signal. A value
-/// that is not a whole number gives one warning per process and no limit.
-pub(super) fn recipe_runner_timeout() -> Option<Duration> {
+/// limit: the run ends when the runner exits or on a stop signal. Any other
+/// value is an error and the run does not start: a caller who set the
+/// variable asked for a limit, and a typo such as `6h` must not quietly give
+/// them none.
+pub(super) fn recipe_runner_timeout() -> Result<Option<Duration>> {
     let raw = std::env::var(RECIPE_RUNNER_TIMEOUT_ENV).ok();
-    match parse_runner_timeout(raw.as_deref()) {
-        Ok(limit) => limit,
-        Err(()) => {
-            static WARNED: std::sync::Once = std::sync::Once::new();
-            WARNED.call_once(|| {
-                eprintln!(
-                    "warning: {RECIPE_RUNNER_TIMEOUT_ENV}={} is not a whole number of seconds; no limit applies",
-                    raw.as_deref().unwrap_or_default()
-                );
-            });
-            None
-        }
-    }
+    parse_runner_timeout(raw.as_deref()).map_err(|()| {
+        anyhow::anyhow!(
+            "{RECIPE_RUNNER_TIMEOUT_ENV}={:?} is not a whole number of seconds; \
+             set a positive whole number for a limit, or unset it (or set 0) for no limit",
+            raw.as_deref().unwrap_or_default()
+        )
+    })
 }
 
 /// Parses a raw `AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS` value. `Ok(None)` is no

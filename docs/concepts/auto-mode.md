@@ -77,8 +77,8 @@ Provides:
 ## Session Limits
 
 Auto mode is governed by a single, explicit, operator-configured policy —
-the **turn budget** — plus two narrowly-scoped, non-negotiable safety bounds
-(a subprocess network timeout and an injected-content security bound). There
+the **turn budget** — plus one narrowly-scoped, non-negotiable safety bound
+(an injected-content security bound). A turn has no time limit. There
 are **no arbitrary wall-clock, API-call, or output-byte caps**: those limits
 are neither enforced nor configurable, because open-ended agentic work should
 be bounded by explicit operator policy, not by hidden magic numbers.
@@ -86,7 +86,6 @@ be bounded by explicit operator policy, not by hidden magic numbers.
 | Control                   | Default | Where configured                                          | Kind                          |
 | ------------------------- | ------- | --------------------------------------------------------- | ----------------------------- |
 | Max turns                 | 10      | `--max-turns` flag **or** `AMPLIHACK_AUTO_MAX_TURNS` env  | Operator policy               |
-| Subprocess network timeout| 1800 s  | fixed (`QUERY_TIMEOUT`)                                    | I/O liveness backstop         |
 | Injected-content size     | 50 KiB  | fixed (`MAX_INJECTED_CONTENT_SIZE`)                       | Security bound (untrusted in) |
 
 ### Max turns (the turn budget)
@@ -124,13 +123,13 @@ When the turn budget is reached without a verified-complete objective, auto
 mode stops and logs the reason explicitly (`Reached max turns without verified
 completion`). It never stops silently.
 
-### Subprocess network timeout (kept)
+### No turn time limit
 
-Each turn waits on the agent subprocess with a fixed `QUERY_TIMEOUT` of 1800
-seconds (30 minutes). This is an **I/O liveness backstop** on a single
-receive — it bounds how long auto mode waits for the subprocess to respond,
-not the total wall-clock duration of a turn or session. It is intentionally
-not configurable and is not an arbitrary resource cap.
+Each turn waits for the agent subprocess to exit, however long that takes.
+Auto mode used to kill a turn after a fixed `QUERY_TIMEOUT` of 1800 seconds
+(30 minutes) of wall-clock time, which cut off long agent work; that limit is
+removed ([#2022](https://github.com/rysweet/amplihack-rs/issues/2022)). The
+turn budget bounds the session, and a signal stops it.
 
 ### Injected-content size (security bound, kept)
 

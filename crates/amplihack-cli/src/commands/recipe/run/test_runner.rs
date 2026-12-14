@@ -91,9 +91,11 @@ impl<T: Send + 'static> RunnerWorker<T> {
         // The first clock read has happened, so advancing cannot precede
         // the executor's deadline origin. Readiness itself consumes no budget.
         self.advance(
-            super::execute::recipe_runner_timeout().expect(
-                "a test that times the runner out sets AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS",
-            ),
+            super::execute::recipe_runner_timeout()
+                .expect("AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS is a whole number")
+                .expect(
+                    "a test that times the runner out sets AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS",
+                ),
         );
     }
 

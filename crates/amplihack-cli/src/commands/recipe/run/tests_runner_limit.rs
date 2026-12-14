@@ -1,8 +1,9 @@
 //! Issue #2022: the recipe runner has no default wall-clock limit.
 //!
-//! With `AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS` unset, `0` or not a whole
-//! number, no clock ends the run: only the runner's exit or a stop signal
-//! does. A positive value still sets a limit, with the same message as before.
+//! With `AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS` unset, empty or `0`, no clock
+//! ends the run: only the runner's exit or a stop signal does. A positive
+//! value still sets a limit, with the same message as before. Any other value
+//! is an error and the runner is never started.
 //! Each run test uses a stand-in runner that blocks on a FIFO and the
 //! executor's virtual clock, so no test waits for real time to pass.
 #![cfg(target_os = "linux")]
@@ -75,7 +76,11 @@ fn run_is_not_stopped_by_a_clock(value: Option<&str>) {
         Some(value) => env.assign(TIMEOUT_ENV, value),
         None => env.clear(TIMEOUT_ENV),
     }
-    assert_eq!(recipe_runner_timeout(), None, "{value:?} sets no limit");
+    assert_eq!(
+        recipe_runner_timeout().expect("a valid value"),
+        None,
+        "{value:?} sets no limit"
+    );
 
     let temp = tempfile::tempdir().expect("failed to create temp dir");
     let runner = temp.path().join("recipe-runner-rs");
@@ -164,10 +169,54 @@ fn zero_and_empty_set_no_limit() {
     }
 }
 
+/// A value that is not a whole number of seconds is refused before the
+/// runner starts: whoever set the variable wanted a limit, so running with
+/// none would hide the typo until the run had gone on too long.
 #[test]
-fn an_invalid_value_sets_no_limit() {
-    for value in ["abc", "-5", "1.5"] {
-        run_is_not_stopped_by_a_clock(Some(value));
+fn an_invalid_value_refuses_to_start_the_run() {
+    let _guard = crate::test_support::home_env_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (mut env, _work_root) = fixture_env();
+    let temp = tempfile::tempdir().expect("failed to create temp dir");
+    let runner = temp.path().join("recipe-runner-rs");
+    let started = temp.path().join("started");
+    crate::test_support::write_executable(
+        &runner,
+        &format!(
+            "#!/bin/sh\n{CAPABILITIES}echo started > '{started}'\n\
+             echo '{{\"recipe_name\":\"invalid-limit-probe\",\"success\":true,\"step_results\":[],\"context\":{{}}}}'\n",
+            started = started.display(),
+        ),
+    );
+    let recipe = temp.path().join("recipe.yaml");
+    std::fs::write(&recipe, "name: invalid-limit-probe\nsteps: []\n")
+        .expect("failed to write recipe");
+    env.assign("RECIPE_RUNNER_RS_PATH", &runner);
+
+    for value in ["abc", "-5", "1.5", "6h"] {
+        env.assign(TIMEOUT_ENV, value);
+        let error = recipe_runner_timeout().expect_err("an invalid value is an error");
+        let message = format!("{error:#}");
+        assert!(message.contains(TIMEOUT_ENV), "{message}");
+        assert!(message.contains(value), "{message}");
+
+        let error = super::execute_recipe_via_rust_for_test(
+            &recipe,
+            &BTreeMap::new(),
+            false,
+            true,
+            temp.path(),
+            &[],
+            None,
+        )
+        .expect_err("an invalid value stops the run before it starts");
+        let message = format!("{error:#}");
+        assert!(message.contains(TIMEOUT_ENV), "{value}: {message}");
+        assert!(
+            !started.exists(),
+            "{value}: the runner started despite an invalid limit"
+        );
     }
 }
 
@@ -178,7 +227,10 @@ fn a_positive_value_stops_the_run_with_the_same_message() {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let (mut env, _work_root) = fixture_env();
     env.assign(TIMEOUT_ENV, "1");
-    assert_eq!(recipe_runner_timeout(), Some(Duration::from_secs(1)));
+    assert_eq!(
+        recipe_runner_timeout().expect("a valid value"),
+        Some(Duration::from_secs(1))
+    );
 
     let temp = tempfile::tempdir().expect("failed to create temp dir");
     let runner = temp.path().join("recipe-runner-rs");
