@@ -162,9 +162,11 @@ pub(super) fn read_with(
         return Read::NOTHING;
     };
     // Issue #3854: a `claude` started for a login whose refresh token is
-    // past its recorded time limit tries a refresh of its own, fails and
-    // empties the login file. Nothing runs for it and nothing is kept: its
-    // end stays unknown, and the usage read reports it as ended.
+    // past its recorded time limit, and whose access token is expired or
+    // within `REFRESH_MARGIN_SECS` of expiry, tries a refresh of its own,
+    // fails and empties the login file. Nothing runs for it and nothing is
+    // kept: its end stays unknown, and the usage read reports it as ended.
+    // An access token with longer to run is read as before.
     if file
         .parent()
         .is_some_and(|dir| usage_direct::sign_in_ended(dir, usage_now_ms()))

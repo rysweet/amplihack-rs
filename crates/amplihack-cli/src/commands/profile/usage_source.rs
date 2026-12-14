@@ -17,8 +17,13 @@
 //! and on Linux `no credentials file`. Issue #3854: so are `sign-in ended`
 //! (an expired token whose refresh token is past its recorded
 //! `refreshTokenExpiresAt`) and a refresh the token server rejected with 400
-//! or 401. In every mode, no fallback runs for a login whose refresh token
-//! is past that time: the row is `not signed in (sign-in ended)`. The row is `not_logged_in` from the
+//! or 401, unless the login file holds a different access token by then. In
+//! every mode, no fallback runs for a login whose refresh token is past that
+//! time while its access token is expired or within `REFRESH_MARGIN_SECS` of
+//! expiry (the window in which `claude` would refresh it): the row is
+//! `not signed in (sign-in ended)`. An access token with longer to run reads
+//! as before in every mode, through the direct read or `claude`, since
+//! neither refreshes it. The row is `not_logged_in` from the
 //! direct read, shown as `not signed in (<reason>)`, and no `claude` is
 //! looked up or started; `claude` would find the same empty login. An HTTP 429
 //! skips `/usage`. Without a usable server deadline the ordered mode can
@@ -223,9 +228,11 @@ pub(super) fn read_from(
 ) -> Probe {
     let fall = |mode: ProbeMode, failure: Option<&'static str>| {
         // Issue #3854: a `claude` started for a login whose refresh token
-        // has passed its time limit tries a refresh of its own, fails and
-        // empties the login file. Such a login is not signed in, and no
-        // `claude` is looked up or started for it.
+        // has passed its time limit, and whose access token is expired or
+        // about to expire, tries a refresh of its own, fails and empties the
+        // login file. Such a login is not signed in, and no `claude` is
+        // looked up or started for it. With longer left on the access token,
+        // `claude` reads it without a refresh and runs as before.
         if sign_in_ended(env, plan) {
             return Probe::not_signed_in(ended_reason());
         }
@@ -322,7 +329,8 @@ pub(super) fn declined(_: &SourceEnv, _: &Plan, _: &Path, _: &Path) -> Option<Pr
 }
 
 /// Issue #3854: whether the login read for `plan` records a refresh token
-/// past its time limit, by the usage clock.
+/// past its time limit for an access token that is expired or within
+/// `REFRESH_MARGIN_SECS` of expiry, by the usage clock.
 #[cfg(unix)]
 fn sign_in_ended(env: &SourceEnv, plan: &Plan) -> bool {
     usage_direct::sign_in_ended(&plan.creds_dir, env.endpoints.usage_now_ms())

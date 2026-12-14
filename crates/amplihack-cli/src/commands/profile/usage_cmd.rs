@@ -3199,16 +3199,21 @@ fn recorded_report(
 
 /// Issue #3645: the probe failed on authentication. It found no login it
 /// can use (`not_logged_in`, from the direct read or from `claude`), or the
-/// token server rejected the login's refresh grant (`refresh rejected (http
-/// 400)` or `refresh rejected (http 401)`, matched by
-/// `usage_direct::reason::refresh_rejected`) and no fallback read the
-/// login. The recorder keeps such a login out of auto-switch until a later
-/// probe reads it.
+/// row carries a refresh grant the token server rejected (`refresh rejected
+/// (http 400)` or `refresh rejected (http 401)`, matched by
+/// `usage_direct::reason::refresh_rejected`) as an error. The recorder keeps
+/// such a login out of auto-switch until a later probe reads it.
+///
+/// Issue #3854: the usage read no longer starts a `claude` fallback after a
+/// rejected grant. It gives the row as `not_logged_in` from the direct read
+/// (`usage_source::not_signed_in`), which the first test already counts.
+/// The second test remains for a row that carries the rejection as a plain
+/// direct error.
 ///
 /// Nothing else counts: not `refresh failed` (a `429`, a redirect, or a
 /// request that never reached the server, such as a failed DNS lookup or
-/// connection), not a rate limit or a timeout of the read itself, and not a
-/// rejected grant whose `claude` fallback then timed out, since a timeout
+/// connection), not a rate limit, and not a row whose read timed out
+/// (`timeout` state), whatever direct failure it carries, since a timeout
 /// says nothing about the login. Each of those can pass, and a mark would
 /// keep an idle login out until it was probed again.
 pub(super) fn auth_failed(

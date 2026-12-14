@@ -709,15 +709,16 @@ fn no_auth_status_runs_for_a_login_whose_refresh_token_has_ended() {
     let (f, s) = (fixture(), StandIn::new());
     s.answer("alpha", END);
     s.answer("live", END);
-    let login = |ends: i64| {
+    let login_until = |expires: i64, ends: i64| {
         serde_json::json!({"claudeAiOauth": {
             "accessToken": SENTINEL,
             "refreshToken": SENTINEL,
-            "expiresAt": 1,
+            "expiresAt": expires,
             "refreshTokenExpiresAt": ends
         }})
         .to_string()
     };
+    let login = |ends: i64| login_until(1, ends);
     let now_ms = chrono::Utc::now().timestamp_millis();
     let parked = f.store.root().join("alpha/.credentials.json");
     let live = f.home.join(".claude/.credentials.json");
@@ -741,4 +742,10 @@ fn no_auth_status_runs_for_a_login_whose_refresh_token_has_ended() {
     private(&parked, &login(now_ms + 86_400_000));
     assert_eq!(end_of(&f, &s, "alpha", Place::Parked), Some(epoch(END)));
     assert_eq!(s.count("alpha"), 1, "a later time limit runs it");
+
+    // An access token with an hour to run is read without a refresh, so an
+    // ended refresh token does not stop `auth status` for it.
+    private(&live, &login_until(now_ms + 3_600_000, now_ms - 86_400_000));
+    assert_eq!(end_of(&f, &s, "gamma", Place::Live), Some(epoch(END)));
+    assert_eq!(s.count("live"), 1, "a usable access token runs it");
 }

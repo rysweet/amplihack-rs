@@ -1889,10 +1889,15 @@ const DAY_MS_3854: i64 = 86_400_000;
 /// An access token an hour past its expiry, with its refresh token and
 /// `refreshTokenExpiresAt` at `ends`, or without that field.
 fn ended_login(s: &Setup, ends: Option<i64>) {
+    login_expiring(s, -3_600_000, ends);
+}
+
+/// As [`ended_login`], with the access token expiring `access_ms` from now.
+fn login_expiring(s: &Setup, access_ms: i64, ends: Option<i64>) {
     let mut oauth = json!({
         "accessToken": ACCESS,
         "refreshToken": REFRESH,
-        "expiresAt": chrono::Utc::now().timestamp_millis() - 3_600_000
+        "expiresAt": chrono::Utc::now().timestamp_millis() + access_ms
     });
     if let Some(at) = ends {
         oauth["refreshTokenExpiresAt"] = json!(at);
@@ -2014,4 +2019,121 @@ fn a_later_or_absent_time_limit_reads_as_before() {
         assert_eq!(fb.calls(), [ProbeMode::Auto], "{ends:?}");
         assert_eq!(p.source, Some(Source::Fallback));
     }
+}
+
+/// A refresh token past its limit says nothing while the access token has
+/// longer than `REFRESH_MARGIN_SECS` to run: neither the direct read nor
+/// `claude` refreshes it. Every mode reads it as it would any working login,
+/// and a direct read that fails on the network or a 5xx falls back to
+/// `claude` as before, with no `not signed in` row.
+#[test]
+fn a_usable_access_token_reads_as_before_whatever_its_refresh_limit() {
+    let ended = Some(now() * 1000 - DAY_MS_3854);
+    for mode in [ProbeMode::Auto, ProbeMode::Text, ProbeMode::ControlOnly] {
+        for overflow in [false, true] {
+            let s = setup();
+            login_expiring(&s, 3_600_000, ended);
+            let fake = ok_server();
+            let fb = Fallback::new();
+            let plan = Plan {
+                overflow,
+                ..s.plan()
+            };
+            let p = read(&env_for(&fake, mode), &plan, &s.root, now(), |m| fb.run(m));
+            assert_eq!(fb.calls(), [mode], "{mode:?} {overflow}");
+            assert_eq!(p.source, Some(Source::Fallback), "{mode:?} {overflow}");
+            assert_ne!(p.report.state, UsageState::NotLoggedIn, "{p:?}");
+        }
+    }
+    for overflow in [false, true] {
+        let s = setup();
+        login_expiring(&s, 3_600_000, ended);
+        let fake = ok_server();
+        let fb = Fallback::new();
+        let plan = Plan {
+            overflow,
+            ..s.plan()
+        };
+        let p = read(
+            &env_for(&fake, ProbeMode::Ordered),
+            &plan,
+            &s.root,
+            now(),
+            |m| fb.run(m),
+        );
+        let want: &[ProbeMode] = if overflow { &[ProbeMode::Text] } else { &[] };
+        assert_eq!(fb.calls(), want, "{overflow}");
+        assert_ne!(p.report.state, UsageState::NotLoggedIn, "{p:?}");
+    }
+    for mode in [ProbeMode::Ordered, ProbeMode::Direct] {
+        let s = setup();
+        login_expiring(&s, 3_600_000, ended);
+        let fake = ok_server();
+        let fb = Fallback::new();
+        let p = read(&env_for(&fake, mode), &s.plan(), &s.root, now(), |m| {
+            fb.run(m)
+        });
+        assert!(fb.calls().is_empty(), "{mode:?}");
+        assert_eq!(p.source, Some(Source::Direct), "{mode:?}: {p:?}");
+        assert_eq!(session(&p), Some(100.0), "{mode:?}");
+    }
+    let s = setup();
+    login_expiring(&s, 3_600_000, ended);
+    let fake = failing_server();
+    let fb = Fallback::new();
+    let p = read(
+        &env_for(&fake, ProbeMode::Ordered),
+        &s.plan(),
+        &s.root,
+        now(),
+        |m| fb.run(m),
+    );
+    assert_eq!(fb.calls(), [ProbeMode::Auto]);
+    assert_eq!(p.source, Some(Source::Fallback));
+    assert_eq!(p.direct_failure, Some("http 5xx"));
+    assert_eq!(session(&p), Some(33.0));
+}
+
+/// An access token within `REFRESH_MARGIN_SECS` of expiry, whose refresh
+/// token is past its limit, is the window in which `claude` would refresh:
+/// no `claude` starts for it in any mode that would start one. The direct
+/// read still uses the stored token, with no refresh sent.
+#[test]
+fn an_access_token_in_its_refresh_margin_starts_no_fallback() {
+    let _serial = crate::test_support::refresh_count_lock();
+    let ended = Some(now() * 1000 - DAY_MS_3854);
+    let in_margin = reason_margin_ms() / 2;
+    for mode in [ProbeMode::Auto, ProbeMode::Text, ProbeMode::ControlOnly] {
+        let s = setup();
+        login_expiring(&s, in_margin, ended);
+        let fake = ok_server();
+        let fb = Fallback::new();
+        let p = read(&env_for(&fake, mode), &s.plan(), &s.root, now(), |m| {
+            fb.run(m)
+        });
+        assert!(fb.calls().is_empty(), "{mode:?}: {:?}", fb.calls());
+        assert_ended_row(&p, reason::SIGN_IN_ENDED);
+    }
+    let s = setup();
+    login_expiring(&s, in_margin, ended);
+    let fake = ok_server();
+    let fb = Fallback::new();
+    let p = read(
+        &env_for(&fake, ProbeMode::Ordered),
+        &s.plan(),
+        &s.root,
+        now(),
+        |m| fb.run(m),
+    );
+    assert!(fb.calls().is_empty());
+    assert_eq!(p.source, Some(Source::Direct), "{p:?}");
+    assert_eq!(session(&p), Some(100.0));
+    assert!(
+        fake.seen().iter().all(|r| r.path != "/v1/oauth/token"),
+        "no refresh sent"
+    );
+}
+
+fn reason_margin_ms() -> i64 {
+    super::usage_direct::REFRESH_MARGIN_SECS * 1000
 }
