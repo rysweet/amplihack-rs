@@ -242,7 +242,7 @@ TASK_DESCRIPTION="$(cat task.txt)" \
 | 0 | A branch is named and already exists. Reuse it. |
 | 10 | A branch is named and does not exist yet. Create it. |
 | 1 | No branch is named. Derive one (rank 3). |
-| 2 | Usage error: an unknown flag, or a missing or non-directory path. |
+| 2 | Usage error: an unknown flag, or a missing or non-directory path. Also: the worktree base cannot be worked out, or git cannot list the worktrees (#3843). |
 | 3 | The named branch is checked out in another session's worktree. Refuse. |
 
 Step-04 aborts on any other exit code. If the helper is missing, step-04 prints a
