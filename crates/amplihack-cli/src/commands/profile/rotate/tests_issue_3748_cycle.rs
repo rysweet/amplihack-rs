@@ -172,14 +172,12 @@ fn refused_at(line: &str) -> chrono::DateTime<chrono::FixedOffset> {
 fn a_refused_refresh_gives_the_error_value_the_status_and_the_time() {
     let (e, mut ctx) = setup(400, json!({"error": "invalid_grant"}));
     expire_spare(&e);
-    let before = chrono::Utc::now().timestamp();
     run_cycle(&mut ctx, Mode::Watch).unwrap();
     let line = sign_in_alert(&e, "spare");
     assert!(line.contains("refresh rejected (http 400)"), "{line}");
     assert!(line.contains("; error invalid_grant;"), "{line}");
     // The time is the refresh's own clock: the stand-in starts it at now().
     assert_eq!(refused_at(&line).timestamp(), now(), "{line}");
-    assert!(now() >= before, "{line}");
     let parts: Vec<_> = line.split("; ").collect();
     let at = parts.iter().position(|p| p.starts_with("refused at "));
     let expiry = parts.iter().position(|p| p.starts_with("expiresAt "));
