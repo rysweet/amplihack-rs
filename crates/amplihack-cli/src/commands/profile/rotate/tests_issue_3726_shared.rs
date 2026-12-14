@@ -30,7 +30,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::time::Duration;
 
 const NAME: &str = "spare";
@@ -42,6 +42,8 @@ struct Setup {
     fake: FakeHttp,
     /// The HTTP status the stand-in gives next; 200 answers with a body.
     status: Arc<AtomicU16>,
+    /// Whether the stand-in's answer has usage credits on.
+    credits: Arc<AtomicBool>,
 }
 
 fn iso(t: i64) -> String {
@@ -53,12 +55,12 @@ fn iso(t: i64) -> String {
 
 /// A usage body whose session figure is the request's position (1, 2, ...),
 /// so a test can tell which request a reading came from.
-fn body(nth: usize) -> Value {
+fn body(nth: usize, credits: bool) -> Value {
     let now = chrono::Utc::now().timestamp();
     json!({
         "five_hour": {"utilization": nth as f64, "resets_at": iso(now + 3600)},
         "seven_day": {"utilization": 20.0, "resets_at": iso(now + 3 * 86_400)},
-        "extra_usage": {"is_enabled": false}
+        "extra_usage": {"is_enabled": credits}
     })
 }
 
@@ -84,10 +86,12 @@ fn setup() -> Setup {
     let ctx = Ctx::new(ProfileStore::new(root), home, settings);
     let status = Arc::new(AtomicU16::new(200));
     let next = Arc::clone(&status);
+    let credits = Arc::new(AtomicBool::new(false));
+    let on = Arc::clone(&credits);
     let fake = FakeHttp::start(move |seen, n| {
         if seen.method == "GET" && seen.path == USAGE_PATH {
             match next.load(Ordering::SeqCst) {
-                200 => Reply::json(200, &body(n + 1)),
+                200 => Reply::json(200, &body(n + 1, on.load(Ordering::SeqCst))),
                 code => Reply::json(code, &json!({})),
             }
         } else {
@@ -100,6 +104,7 @@ fn setup() -> Setup {
         state,
         fake,
         status,
+        credits,
     }
 }
 
@@ -109,6 +114,7 @@ fn env(fake: &FakeHttp, passive_max_age: u64) -> SourceEnv {
     SourceEnv {
         mode: ProbeMode::Direct,
         passive_max_age,
+        spend_probe: false,
         endpoints: super::super::tests_issue_1886::endpoints(fake),
         timeout: Duration::from_secs(5),
     }
@@ -322,5 +328,58 @@ fn issue_3726_a_served_reading_is_not_recorded_again() {
         "{:?}",
         usage.accounts.keys().collect::<Vec<_>>()
     );
+    assert_eq!(requests(&s), 1);
+}
+
+/// The kept record of a credits-on login holds no `extra_usage` shape, and
+/// `profile usage --spend` probes the spend only of a direct row with one.
+/// So with a spend probe to follow, the kept reading is not served and the
+/// login is read directly, giving the row the spend pass selects. Without
+/// one, the kept reading is served and its spend is `not_probed`, as a
+/// direct credits-on row's is without `--spend`.
+#[test]
+fn issue_3726_a_kept_credits_on_reading_is_read_again_when_spend_is_probed() {
+    use crate::commands::profile::usage_source::Spend;
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let _env = EnvGuard::unset(ENV_CREDENTIAL_VARS);
+    let s = setup();
+    s.credits.store(true, Ordering::SeqCst);
+    // A `profile usage` read records nothing in `usage.json`, so no
+    // passive reading comes first and the kept record is what is served.
+    let first = read(&usage_command_reader(&s, 300));
+    assert_eq!(first.source, Some(Source::Direct));
+    assert!(first.extra_shape.is_some());
+    assert_eq!(requests(&s), 1);
+
+    let served = read(&usage_command_reader(&s, 300));
+    assert_eq!(served.source, Some(Source::Cached));
+    assert_eq!(served.spend, Spend::NotProbed);
+    assert_eq!(requests(&s), 1);
+
+    let mut spend_run = usage_command_reader(&s, 300);
+    spend_run.env.spend_probe = true;
+    let probed = read(&spend_run);
+    assert_eq!(requests(&s), 2, "a --spend run sends its own request");
+    assert_eq!(probed.source, Some(Source::Direct));
+    assert!(
+        probed.extra_shape.is_some(),
+        "the spend pass selects a direct row with a shape"
+    );
+    assert_eq!(probed.spend, Spend::NotProbed);
+    assert_eq!(session(&probed), Some(2.0));
+}
+
+/// A credits-off reading has no spend to probe, so it is served even when a
+/// spend probe follows.
+#[test]
+fn issue_3726_a_kept_credits_off_reading_is_served_when_spend_is_probed() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let _env = EnvGuard::unset(ENV_CREDENTIAL_VARS);
+    let s = setup();
+    read(&usage_command_reader(&s, 300));
+    let mut spend_run = usage_command_reader(&s, 300);
+    spend_run.env.spend_probe = true;
+    let served = read(&spend_run);
+    assert_eq!(served.source, Some(Source::Cached));
     assert_eq!(requests(&s), 1);
 }

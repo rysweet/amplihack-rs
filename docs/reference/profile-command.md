@@ -196,6 +196,16 @@ request. It is not recorded again in `usage.json` or the
 [usage history](#usage-history). Its spend is `not_probed` when usage
 credits were on in the answer, and `n/a` otherwise.
 
+The kept answer records only whether usage credits were on, not the
+redacted `extra_usage` shape. So when `--spend` will run a
+[spend probe](#spend-probe), a reading with credits on is not used: the
+login is read directly, and its row is probed for its spend as the
+`--spend` flag describes. A reading with credits off is still used. Without
+`--spend`, a cached row with credits on has `not_probed`, as a direct row
+does, and `--raw` prints one note for it
+(`kept reading gave usage credits on; windows cached, spend not probed; no extra_usage shape is kept`)
+in place of the direct row's two.
+
 ##### Passive readings
 
 A passive reading is the entry in

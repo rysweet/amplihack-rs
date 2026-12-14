@@ -441,7 +441,10 @@ pub(super) fn run(store: &ProfileStore, names: &[String], opts: UsageOpts) -> Re
         eprintln!("{w}");
     }
     let now = now_secs();
-    let env = SourceEnv::from_env(mode, Duration::from_secs(secs));
+    let mut env = SourceEnv::from_env(mode, Duration::from_secs(secs));
+    // Issue #3726: the spend pass below runs only for direct rows, so a
+    // credits-on login is read directly rather than served its kept reading.
+    env.spend_probe = spend && mode == ProbeMode::Ordered;
     // Issue #1844: found only when a row falls back to `claude`.
     let reader = RowReader {
         store: store.clone(),
@@ -1612,6 +1615,9 @@ impl RowReader {
         #[cfg(unix)]
         let p = {
             let mut p = p;
+            // Issue #3726: a passive or cached row was not read here and is
+            // never recorded below, so it needs no login proof; a cached
+            // reading is tied to the login by its access-token match.
             if !p.report.week_models.is_empty()
                 && !matches!(p.source, Some(Source::Passive | Source::Cached))
             {
@@ -3096,6 +3102,14 @@ pub(super) fn source_notes(rows: &[Row]) -> Vec<String> {
                         "note: profile \"{name}\": direct read gave {why}; using claude"
                     ));
                 }
+            }
+            // Issue #3726: a kept reading notes only that credits were on;
+            // the shape is never written to disk, and with `--spend` such a
+            // reading is not served (see `usage_source::cached`).
+            (Some(Source::Cached), None) if r.spend == Spend::NotProbed => {
+                notes.push(format!(
+                    "note: profile \"{name}\": kept reading gave usage credits on; windows cached, spend not probed; no extra_usage shape is kept"
+                ));
             }
             (Some(Source::Direct), Some(shape)) => {
                 let ending = match r.spend {

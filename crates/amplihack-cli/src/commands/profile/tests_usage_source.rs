@@ -148,6 +148,7 @@ fn env_for(fake: &FakeHttp, mode: ProbeMode) -> SourceEnv {
     SourceEnv {
         mode,
         passive_max_age: 300,
+        spend_probe: false,
         endpoints,
         timeout: Duration::from_secs(5),
     }
@@ -1766,6 +1767,7 @@ fn env_unusable(mode: ProbeMode) -> SourceEnv {
     SourceEnv {
         mode,
         passive_max_age: 300,
+        spend_probe: false,
         endpoints,
         timeout: Duration::from_secs(5),
     }
