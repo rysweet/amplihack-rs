@@ -96,6 +96,7 @@ impl Fx {
             codex_sessions_dir: None,
             claude_projects_dir: None,
             hook_cache_base: Some(hook_base.clone()),
+            build_target_root: None,
         };
         Self {
             _tmp: tmp,
