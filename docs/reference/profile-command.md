@@ -11224,7 +11224,9 @@ which leaves every rule as it was.
   A session or week block does not keep it out: a step hitting its window
   is the usual way the fallback fills, and credits are what carry it on.
   Nor does a failed probe on the named profile, since it is taken whatever
-  its reading. Nothing moves when the live login is an overflow profile.
+  its reading. Nothing moves when the live login is an overflow profile,
+  and a named profile that is itself marked overflow is left to the
+  overflow rules and the overflow gate.
 - No rule is needed to leave it. Its full reading gives the live login no
   room, so the first cycle in which a plan login has room makes the
   ordinary relief move there. While the host is on the named profile, the

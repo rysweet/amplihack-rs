@@ -23,7 +23,8 @@
 //! fallback is taken whatever its reading. The rules that keep any login out
 //! this cycle (a declined call, a model it cannot serve, the organisation
 //! rule) still apply. It needs no rule to leave: once a plan login has room,
-//! the ordinary relief move takes the host there.
+//! the ordinary relief move takes the host there. A fallback that is also
+//! marked overflow is never taken by this hook: the overflow rules govern it.
 //!
 //! While the fallback is live, each cycle that does not move says so in one
 //! line, and why, but only while [`no_plan_room`] holds: the fallback can
@@ -200,8 +201,12 @@ where
     if *decision != Decision::Alert || marked || !no_plan_room(fallback, live, measured, &rules) {
         return None;
     }
-    let (_, block, kept_out) = &rules;
-    let c = measured.iter().find(|c| fallback.is(&c.name))?;
+    let (overflow, block, kept_out) = &rules;
+    // A fallback that is also marked overflow is left to the overflow rules,
+    // so its mark and the overflow gate keep their meaning.
+    let c = measured
+        .iter()
+        .find(|c| fallback.is(&c.name) && !overflow(&c.name))?;
     let refused = if block(&c.name).map(|b| b.1) == Some(kind_label(SPEND_LIMIT)) {
         Some(Refused::SpendBlock)
     } else if c.spend_limit {

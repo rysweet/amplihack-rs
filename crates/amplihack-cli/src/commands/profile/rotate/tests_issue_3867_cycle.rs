@@ -455,3 +455,20 @@ fn a_live_fallback_with_room_while_plan_room_exists_is_not_noted_as_the_fallback
     assert_eq!(swapped_to(&f).as_deref(), Some(RESERVE));
     assert!(!names_fallback(&note), "{note:?}");
 }
+
+/// A fallback that is also marked overflow stays under the overflow rules:
+/// the overflow gate's ALERT is not turned into a move onto it (#3867
+/// review).
+#[cfg(target_os = "linux")]
+#[test]
+fn an_overflow_marked_fallback_is_left_to_the_overflow_rules() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = start(Some(CREDITS));
+    let _env = private_env(&f, &c);
+    all_spent();
+    let got = run_cycle(&mut c, Mode::Watch).unwrap();
+    let (decision, _) = decided();
+    assert_eq!(decision, Decision::Alert, "{:?}", f.logged());
+    assert_eq!(got, CycleOutcome::Alerted);
+    assert_eq!(swapped_to(&f), None);
+}
