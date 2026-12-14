@@ -336,6 +336,98 @@ fn t9_a_blocked_live_login_below_100_keeps_the_pointer() {
     assert_eq!(login_file(&f, "credit-a"), before, "{log}");
 }
 
+/// `profile switch --none` after T1 removes the pointer and the marker. A
+/// pointer a person then writes by hand naming the same credit login is the
+/// person's: a launch does not take it for the rotator's, and the next swap
+/// leaves it in place. Before the fix the marker survived the release, so
+/// that pointer was taken for the rotator's and cleared by the swap.
+#[test]
+fn t11_switch_none_clears_the_marker_so_a_later_hand_pointer_is_the_persons() {
+    use crate::commands::profile::rotate::credit_pointer::rotator_pointed;
+    use crate::commands::profile::rotate::switch::release;
+    let (f, t) = host(&[]);
+    let _proc = override_proc_root(&t.root);
+    let before = login_file(&f, "credit-a");
+    cycle(&f, Mode::Watch, false, false);
+    assert_eq!(marker(&f).as_deref(), Some("credit-a"), "{}", f.log());
+    let released = release(&f.e.store).unwrap();
+    assert!(released.default);
+    assert_eq!(pointed(&f), None);
+    assert_eq!(marker(&f), None);
+    pointer::write(&f.e.root, &name("credit-a")).unwrap();
+    assert_eq!(rotator_pointed(&f.e.root), None);
+    next_window();
+    let outcome = cycle(&f, Mode::Watch, false, true);
+    let log = f.log();
+    assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
+    assert_eq!(pointed(&f), Some(name("credit-a")), "{log}");
+    assert_eq!(login_file(&f, "credit-a"), before, "{log}");
+}
+
+/// `profile switch --none` does not stop the rotator. While the case still
+/// holds, the next alerting cycle finds no pointer and writes it again, with
+/// its marker, and still moves no login file. The how-to says so.
+#[test]
+fn t11_after_switch_none_an_alerting_cycle_points_again() {
+    use crate::commands::profile::rotate::switch::release;
+    let (f, t) = host(&[]);
+    let _proc = override_proc_root(&t.root);
+    let before = login_file(&f, "credit-a");
+    cycle(&f, Mode::Watch, false, false);
+    release(&f.e.store).unwrap();
+    assert_eq!((pointed(&f), marker(&f)), (None, None));
+    let outcome = cycle(&f, Mode::Watch, false, false);
+    let log = f.log();
+    assert_eq!(outcome, CycleOutcome::Alerted, "{log}");
+    assert_eq!(pointed(&f), Some(name("credit-a")), "{log}");
+    assert_eq!(marker(&f).as_deref(), Some("credit-a"), "{log}");
+    assert_eq!(login_file(&f, "credit-a"), before, "{log}");
+    assert!(f.live_is("work"), "{log}");
+}
+
+/// What a pointing cycle writes is what every reader takes: the launch's
+/// reader (`rotator_pointed`) and the usage-limit wait's (`Watch`), which
+/// also blocks on the pointer file. The recipe behaviour test
+/// (`tests/issue_3733_recipe_credit.rs`) writes a trimmed ledger from
+/// `tests/fixtures/issue_3733_rotator_ledger.json`; every field it holds is
+/// checked against the ledger this cycle saved, and the fixture is read back
+/// through the same reader, so a change to the ledger's format fails here.
+#[test]
+fn t12_the_rotators_own_ledger_feeds_the_launch_and_the_wait() {
+    use crate::commands::profile::limit_wait::fingerprint::Watch;
+    use crate::commands::profile::rotate::credit_pointer::rotator_pointed;
+    const FIXTURE: &str = include_str!("../../../../tests/fixtures/issue_3733_rotator_ledger.json");
+    let (f, t) = host(&[]);
+    let _proc = override_proc_root(&t.root);
+    cycle(&f, Mode::Watch, false, false);
+    assert_eq!(
+        rotator_pointed(&f.e.root),
+        Some(name("credit-a")),
+        "{}",
+        f.log()
+    );
+    let watch = Watch::new(Some(&f.e.store), None, None, Some(&f.e.home));
+    assert_eq!(watch.credit_pointer(), Some(name("credit-a")));
+    assert!(watch.files().contains(&(f.e.root.clone(), ".default")));
+
+    let saved: serde_json::Value =
+        serde_json::from_slice(&fs::read(f.e.rs.dir.join("ledger.json")).unwrap()).unwrap();
+    let fixture: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
+    for key in fixture.as_object().unwrap().keys() {
+        assert!(
+            saved.get(key).is_some(),
+            "the rotator's ledger has no `{key}`"
+        );
+    }
+    assert_eq!(saved["credit_pointed"], "credit-a");
+    assert_eq!(saved["version"], fixture["version"]);
+
+    f.e.rs.write("ledger.json", FIXTURE.as_bytes()).unwrap();
+    fs::create_dir_all(f.e.root.join("Y")).unwrap();
+    pointer::write(&f.e.root, &name("Y")).unwrap();
+    assert_eq!(rotator_pointed(&f.e.root), Some(name("Y")));
+}
+
 /// A person who runs `profile switch` onto the credit login the rotator
 /// pointed at owns the pointer from then on: the switch clears the marker,
 /// so recipe steps skip that pointer (#3406) and the next swap leaves it.

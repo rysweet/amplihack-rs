@@ -56,6 +56,9 @@ fn copy_login_to_host(f: &Fixture, profile: &str) {
     fs::copy(profile.join(".claude.json"), f.home.join(".claude.json")).unwrap();
 }
 
+/// The ledger a pointing cycle leaves, cut to the fields a launch reads.
+const ROTATOR_LEDGER: &str = include_str!("fixtures/issue_3733_rotator_ledger.json");
+
 fn rotate_dir(f: &Fixture) -> PathBuf {
     f.profiles.join(".auto-switch.d").join("rotate")
 }
@@ -67,10 +70,11 @@ fn rotator_pointed_at_credit(f: &Fixture) {
         fs::create_dir_all(&dir).unwrap();
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
     }
-    private_file(
-        &rotate_dir(f).join("ledger.json"),
-        r#"{"version":1,"live":"X","alert":null,"credit_pointed":"Y"}"#,
-    );
+    // The same bytes `rotate/tests_issue_3733_cycle.rs` checks against the
+    // ledger a real pointing cycle writes, field by field, and reads back
+    // through the reader a launch uses, so a change to the rotator's ledger
+    // format fails there rather than passing here.
+    private_file(&rotate_dir(f).join("ledger.json"), ROTATOR_LEDGER);
     set_default(&f.profiles, "Y");
 }
 

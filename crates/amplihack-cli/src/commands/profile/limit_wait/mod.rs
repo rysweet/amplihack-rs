@@ -137,6 +137,8 @@ mod tests_spend_reset;
 #[cfg(test)]
 mod tests_wait;
 #[cfg(test)]
+mod tests_wait_credit_pointer;
+#[cfg(test)]
 mod tests_wait_ends;
 #[cfg(test)]
 mod tests_wait_lift;
@@ -211,6 +213,9 @@ struct RealDeps<'a> {
     /// The login key read before the attempt was launched, the anchor for
     /// [`WaitDeps::login_changed`] (issue #2731).
     attempt_login: &'a Option<(Source, String)>,
+    /// Issue #3733: the rotator's credit pointer read before the attempt was
+    /// launched, the anchor for [`WaitDeps::credit_pointed`].
+    attempt_pointed: &'a Option<ProfileName>,
     /// The wait being made, for the room gate (issue #2857): a login-change
     /// wait is exempt, and [`change_may_end`] reads that from the plan.
     plan: &'a plan::Plan,
@@ -298,6 +303,13 @@ impl WaitDeps for RealDeps<'_> {
         self.model_record.as_mut().is_some_and(ModelRecord::ended)
     }
 
+    fn credit_pointed(&mut self) -> bool {
+        // Issue #3768: a one-model record that holds the wait holds this end
+        // too, as it holds the rotator's capacity.
+        pointed_since(self.attempt_pointed, self.watch.credit_pointer())
+            && !record_holds(self.watch, self.model_record.as_ref())
+    }
+
     fn log(&mut self, line: &str) {
         eprintln!("{line}");
     }
@@ -359,6 +371,13 @@ pub(crate) struct Waiter {
     /// limit is compared with this one only when both came from the same
     /// file (`changed`).
     attempt_login: Option<(Source, String)>,
+    /// Issue #3733: the rotator's credit pointer
+    /// ([`fingerprint::Watch::credit_pointer`]) read before the attempt now
+    /// running was launched, when the attempt's own launch resolved it too.
+    /// The wait ends `credit pointer` only on a pointer this does not name,
+    /// so an attempt that ran on the credit login and met its limit there is
+    /// not sent back to it.
+    attempt_pointed: Option<ProfileName>,
     /// Issue #3755: the same key read before the attempt started, under
     /// [`Waiter::ledger_root`], the root this step writes its limit block
     /// to. `None` when that is the store root, or when it has no readable
@@ -462,6 +481,7 @@ impl Waiter {
             settings,
             marks: Marks::new(),
             attempt_login: None,
+            attempt_pointed: None,
             block_login: None,
             attempt_started: None,
             attempt_name: None,
@@ -602,6 +622,7 @@ impl Waiter {
     pub(crate) fn note_attempt_login(&mut self, profile: Option<&ProfileName>) {
         let started_at = super::fsx::now();
         self.attempt_login = self.watch.login();
+        self.attempt_pointed = self.watch.credit_pointer();
         self.block_login = None;
         let mut start_root = self.store_root().map(std::path::Path::to_path_buf);
         if let Some(root) = self.split_ledger_root() {
@@ -1126,6 +1147,7 @@ impl Waiter {
                         parent: self.parent,
                         probe,
                         attempt_login: &self.attempt_login,
+                        attempt_pointed: &self.attempt_pointed,
                         plan: &p,
                         credit_block,
                         model_record: model_record.clone(),
@@ -1178,6 +1200,7 @@ impl Waiter {
                 | End::BlockLifted
                 | End::BlockEnded
                 | End::RecordEnded
+                | End::CreditPointer
                 | End::LoginFull => {
                     if let Some(finish) = self.prompt_for_the_retry(replay, p.reset) {
                         return finish;
@@ -1362,6 +1385,14 @@ fn changed(was: &Option<(Source, String)>, now: Option<(Source, String)>) -> boo
         (was, &now),
         (Some((sa, a)), Some((sb, b))) if sa == sb && a != b
     )
+}
+
+/// Issue #3733: whether the rotator's credit pointer `now` names a login,
+/// and not the one `was`, read before the attempt, named. Fails closed: no
+/// pointer now is no change, and a pointer the attempt already saw is the
+/// one its launch resolved, so a limit there is not a reason to retry there.
+fn pointed_since(was: &Option<ProfileName>, now: Option<ProfileName>) -> bool {
+    now.is_some_and(|n| was.as_ref() != Some(&n))
 }
 
 /// Writes `e` to the step's stderr and, for a wait's `start` and `end`, to

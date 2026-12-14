@@ -21,6 +21,13 @@
 - A launch on the rotator's pointer does not pin the credit login for what it
   starts. A nested launch resolves its profile again, and once the rotator
   has cleared the pointer it runs on `~/.claude`.
-- `profile switch` clears the rotator's record of the pointer, so a pointer
-  a person writes is never taken for the rotator's, even when it names the
-  same credit login.
+- `profile switch` and `profile switch --none` clear the rotator's record of
+  the pointer, so a pointer a person writes is never taken for the
+  rotator's, even when it names the same credit login. `--none` removes the
+  pointer but does not stop the rotator: while the case still holds, its
+  next alerting cycle writes the pointer again. To keep new launches off the
+  credit login, set the pointer to another profile or stop the rotator.
+- A step on `~/.claude` already in a usage-limit wait when the rotator writes
+  the pointer ends that wait `credit pointer` and runs again on the credit
+  login. A step whose attempt already ran on the pointer and met a limit
+  there is not sent back to it by the same pointer.

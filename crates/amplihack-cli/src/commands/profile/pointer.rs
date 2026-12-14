@@ -7,7 +7,9 @@ use std::fs;
 use std::io::Read;
 use std::path::Path;
 
-const FILE: &str = ".default";
+/// The pointer's file name under the profile root, also watched by a
+/// usage-limit wait (issue #3733).
+pub(crate) const FILE: &str = ".default";
 const MAX_BYTES: u64 = 256;
 
 pub fn read(root: &Path) -> Result<Option<ProfileName>, ProfileError> {

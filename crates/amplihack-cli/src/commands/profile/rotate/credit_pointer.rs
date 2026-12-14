@@ -16,10 +16,23 @@
 //!
 //! Nothing else ends it. A cycle held by an unreadable pin, a stay without
 //! a fresh reading (`StayedUnread`) or a rotator that is not running leaves
-//! the pointer in place; `profile rotate status` shows it, and
-//! `profile switch --none` clears it by hand. A launch on it does not pin
-//! the credit login for its descendants (`launch::command`), so nothing
-//! outlives the pointer.
+//! the pointer in place; `profile rotate status` shows it. A launch on it
+//! does not pin the credit login for its descendants (`launch::command`),
+//! so nothing outlives the pointer.
+//!
+//! `profile switch --none` removes the pointer and the marker together
+//! (`switch_release::release`). It does not stop the rotator: while the live
+//! login is still spent and the credit login is still the one usable in-use
+//! credit login, the next alerting cycle finds no pointer and writes it
+//! again, since a host is never to be left on a spent login while a credit
+//! login answers. To keep new launches off the credit login, point them at
+//! another profile with `profile switch <name>` (a pointer a person set is
+//! never changed) or stop the rotator.
+//!
+//! A usage-limit wait on `~/.claude` that began before the pointer was
+//! written ends when it appears (`limit_wait::fingerprint::Watch::credit_pointer`),
+//! and its retry resolves the launch again, so a step already waiting on
+//! the spent login moves to the credit login too.
 
 use super::alert::NO_CAPACITY;
 use super::capacity::Room;

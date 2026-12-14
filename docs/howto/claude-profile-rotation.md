@@ -2987,6 +2987,15 @@ launch on this pointer, recipe step or interactive `-p` launch, still watches
 `~/.claude` rather than the credit login, so the rotator's next move ends the
 wait and the retry starts on whatever login the host has then.
 
+A step on `~/.claude` that was already waiting on the spent login when the
+rotator wrote the pointer is moved too. Its wait ends `credit pointer` as
+soon as the pointer appears, and its retry resolves the launch again, so it
+runs on the credit login. A step whose attempt was launched while the
+pointer already named that login ran on the credit login itself; a limit met
+there is not answered by sending it back to the same login, so its wait goes
+on until another event ends it (see
+[What ends a wait with no deadline](../reference/usage-limit-waits.md#what-ends-a-wait-with-no-deadline)).
+
 "Full" here means the live login has no room at all: a reading at 100%, a
 spend block, or no fresh reading. A live login past `--session-at` or
 `--week-at` but read fresh below 100% still has room; its ALERT is advisory
@@ -3018,8 +3027,13 @@ launches keep spending credit:
 
 A pin set by `profile switch` does not leave it in place, since the switch
 itself ended the arrangement. `amplihack profile rotate status` shows the
-pointer, and `amplihack profile switch --none` clears it by hand. A running
-rotator writes it again at its next alerting cycle if the case still holds.
+pointer, and `amplihack profile switch --none` clears it by hand, together
+with the rotator's record of it. `--none` does not stop the rotator: if the
+case still holds, a running rotator finds no pointer at its next alerting
+cycle and writes it again, since a host is not left on a spent login while a
+credit login answers. To keep new launches off the credit login, run
+`amplihack profile switch <other>` (the rotator never changes a pointer a
+person set) or stop the rotator.
 
 It also ends, in the same cycle, when the credit login stops being usable
 while the rotator is still alerting: a spend block, an auto-switch hold, or
