@@ -63,10 +63,9 @@ fn switch_logs_the_cause_when_the_end_read_fails() {
     ctx.sign_in_claude = s.claude();
     ctx.exchange = FakeExchange::working();
     let result = switch_in(ctx, &n("spare"));
-    assert!(
-        !matches!(&result, Err(ProfileError::RotateRefused(r)) if r.contains("end has passed")),
-        "a failed read must not refuse as a passed end: {result:?}"
-    );
+    assert!(result.is_ok(), "a failed read is not a gate: {result:?}");
+    let live = e.rs.load_ledger().unwrap().and_then(|l| l.live);
+    assert_eq!(live.as_deref(), Some("spare"), "the switch moved");
     assert_eq!(s.count("spare"), 1, "the reader ran once for the target");
     let log = fs::read_to_string(&e.rs.log).unwrap_or_default();
     let line = unread_line(&n("spare"), Some(Cause::Exited.text()));
