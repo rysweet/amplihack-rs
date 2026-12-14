@@ -33,22 +33,28 @@
 //!   the gate and this move agree (issue #3765). A live login that is itself
 //!   room (below `--session-at` and eligible, or above the ceiling with room)
 //!   stays, as the gate keeps it;
-//! - no eligible, unblocked plan login is under the ceiling ([`fit`]) with
-//!   session room: such a login comes first, even when the hold keeps it out.
+//! - no eligible, unblocked plan login under the ceiling is room for the
+//!   overflow gate (`overflow_near::plan_room`, which the gate reads too):
+//!   such a login comes first, even when the hold keeps it out.
 //!
 //! It then takes the plan login above the ceiling with the most room: one the
 //! decision found eligible, with no standing block, that `fit` rules out only
 //! for the ceiling, below 100% of both windows, and with session room by the
-//! margin. The organisation pool applies as for any move, and the ranking is
-//! [`order`] on the room now. The live login is never a candidate. With no
-//! such login the verdict is unchanged. The ceiling still applies to every
+//! margin. Off a live login that is not spent, it must also hold a usable
+//! per-token tier (`Verdict::overflow_held`): with no credit login or API
+//! key the live login keeps its own room, as before. The organisation pool
+//! applies as for any move, and the ranking is [`order`] on the room now. A
+//! login in another organisation therefore holds the credit move off a live
+//! login that has room, as one under the ceiling there does, and is taken
+//! once the live login is spent and may cross. The live login is never a
+//! candidate. With no such login the verdict is unchanged. The ceiling still applies to every
 //! other pass. The swap line of a move onto a login above the ceiling says
 //! so (`target_msg::ceiling`).
 
 use super::super::super::decide::target::{self, LiveRoom, Unfit, fit, order};
 use super::super::super::decide::{Decision, Measured, Reading, Reason, session_room};
-use super::super::super::overflow::near::live_is_room;
-use super::super::super::overflow::{OverflowInput, Verdict};
+use super::super::super::overflow::near::{live_is_room, plan_room};
+use super::super::super::overflow::{Hold, OverflowInput, Verdict};
 use super::super::Snap;
 use super::affinity_pool;
 use crate::commands::profile::name::ProfileName;
@@ -80,9 +86,20 @@ pub(in crate::commands::profile::rotate) fn last_resort(
         Decision::Swap { to, .. } => short(to),
         Decision::Stay => false,
     };
-    if !open || !(live_spent(input) || live_moving(input)) {
+    let spent = live_spent(input);
+    if !open || !(spent || live_moving(input)) {
         return verdict;
     }
+    // Off a live login that still has room, only a login that holds a usable
+    // per-token tier (`Verdict::overflow_held`) is taken: with no credit
+    // login or API key to hold, the live login keeps its own room.
+    let holds = |n: &ProfileName| {
+        spent
+            || verdict
+                .overflow_held
+                .iter()
+                .any(|(h, why)| h == n && *why == Hold::Target)
+    };
     let blocked = |n: &ProfileName| target::standing_block(input.blocks, n, input.now).is_some();
     let plan: Vec<&Measured> = measured
         .iter()
@@ -91,19 +108,16 @@ pub(in crate::commands::profile::rotate) fn last_resort(
         .filter(|(c, _)| input.live_name != Some(&c.name))
         .map(|(c, _)| c)
         .collect();
-    // Any eligible login under the ceiling with session room, even one the
-    // hold keeps out, leaves the decision as the other passes made it.
-    let first = |c: &Measured| session_room::has_session_room(s, c);
-    if plan
-        .iter()
-        .any(|c| first(c) && fit(c, s.target_week_max).is_ok())
-    {
+    // Any eligible login under the ceiling that is room for the overflow
+    // gate (`plan_room`: session room, no model week at `--week-at`), even
+    // one the hold keeps out, leaves the decision as the other passes made it.
+    if plan.iter().any(|c| plan_room(s, c)) {
         return verdict;
     }
     let above: Vec<(&Measured, u8)> = plan
         .into_iter()
         .filter(|c| fit(c, s.target_week_max) == Err(Unfit::AboveCeiling))
-        .filter(|c| session_room::has_session_room(s, c))
+        .filter(|c| session_room::has_session_room(s, c) && holds(&c.name))
         .filter_map(|c| fit(c, 100).ok().map(|room| (c, room)))
         .collect();
     let candidates: Vec<Candidate<'_>> = above
@@ -169,3 +183,7 @@ fn live_moving(input: &OverflowInput<'_>) -> bool {
 #[cfg(test)]
 #[path = "tests_issue_3860_cycle.rs"]
 mod tests_issue_3860_cycle;
+
+#[cfg(test)]
+#[path = "tests_issue_3860_band.rs"]
+mod tests_issue_3860_band;

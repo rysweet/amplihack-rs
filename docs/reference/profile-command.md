@@ -7470,8 +7470,9 @@ hold:
   (or a week is past `--week-at`) and it is not itself room for the
   [overflow decision](#overflow-decision) as described below. A projected or substituted session figure does
   not count, even at 100%;
-- no eligible plan login at or below the ceiling has session room, even one
-  the [hold](#rotate-hold) keeps out;
+- no eligible plan login at or below the ceiling is room for the
+  [overflow decision](#overflow-decision) (session room and no model week at
+  or above `--week-at`), even one the [hold](#rotate-hold) keeps out;
 - every other pass ended in the ALERT, or in a move onto a plan login
   without session room.
 
@@ -7495,8 +7496,16 @@ and does not move it onto credits, then takes a login of kind 2 once it is
 spent or its session reaches `--session-at`. A login with a model week at
 or above `--week-at` holds nothing.
 
-So whenever a login of kind 2 is what holds the move onto credits, the same
-cycle takes it: the hold never leaves the host in the ALERT. For example,
+Off a live login that is not spent, a login of kind 2 is taken only when it
+holds a usable credit login or the API key. With neither, the live login
+keeps its own room until it is spent, as before.
+
+So whenever a login of kind 2 in the live login's organisation, or one whose
+organisation is not known, is what holds the move onto credits, the same
+cycle takes it. A login of kind 2 in another organisation holds the move
+onto credits as one under the ceiling there does: while the live login has
+room and may not cross, the cycle stays on it, and once the live login is
+spent the cycle crosses to that login. For example,
 with `--session-at 85`, a live plan login under the ceiling at 86% session,
 a login above the ceiling at 10% session and 97% week, and a usable credit
 login, the cycle moves to the login above the ceiling, before the live

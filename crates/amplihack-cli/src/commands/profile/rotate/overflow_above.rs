@@ -20,8 +20,10 @@
 //!   off overflow: the live login is spent, or it is past `--session-at` or
 //!   `--week-at` and is not itself room (`live_is_room`). So the login that
 //!   holds the move onto overflow is one the decision can take this cycle
-//!   (issue #3765). A live login that is itself room holds the tiers on its
-//!   own account and stays.
+//!   (issue #3765), within the organisation pool: one in another
+//!   organisation holds it as a login under the ceiling there does, and is
+//!   taken once the live login is spent. A live login that is itself room
+//!   holds the tiers on its own account and stays.
 
 use super::super::super::decide::{Decision, Measured, Reason, session_room, target};
 use super::super::super::settings::Settings;
