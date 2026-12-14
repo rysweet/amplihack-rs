@@ -379,7 +379,7 @@ hook_repair_refusal_check() {
   refs="$(printf '%s\n' "$changed" | grep -xE 'git-refs|git-stash' | paste -sd, - | sed 's/,/, /g')"
   if [ -n "$paths" ]; then
     printf 'hook-config-modified: %s' "$paths"
-  elif printf '%s\n' "$changed" | grep -qx HEAD; then
+  elif grep -qx HEAD <<<"$changed"; then
     printf 'agent-moved-head'
   else
     printf 'agent-changed-refs: %s' "$refs"

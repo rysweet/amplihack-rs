@@ -7,7 +7,7 @@ workflow_context_capture SELECTED_ALLOW_NO_OP allow_no_op
 
 # Fast-path opt-outs (issue #425 parity).
 _ORCH_SENTINEL='No files modified — orchestration task'
-if [ -n "$IMPL" ] && printf '%s' "$IMPL" | grep -qF -- "$_ORCH_SENTINEL"; then
+if [ -n "$IMPL" ] && grep -qF -- "$_ORCH_SENTINEL" <<<"$IMPL"; then
   echo "INFO: step-08c-enforce-verdict orchestration opt-out — sentinel matched (issue #425)." >&2
   echo "  Skipping work-verifier verdict for orchestration / docs-only task." >&2
   exit 0

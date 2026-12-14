@@ -277,7 +277,7 @@ fi
 
 # D2 (#858): the caller checkout must still never be reused as a task worktree.
 run_step "${MAIN2}" 1137 "existing branch task" EXISTING_BRANCH="main"
-if [[ "${RUN_RC}" -ne 0 ]] && printf '%s' "${RUN_ERR}" | grep -q 'refusing to use the caller checkout'; then
+if [[ "${RUN_RC}" -ne 0 ]] && grep -q 'refusing to use the caller checkout' <<<"${RUN_ERR}"; then
     pass "D2-858" "#858 caller-checkout refusal still fires"
 else
     fail "D2-858" "expected the #858 refusal; rc=${RUN_RC}; stderr:\n${RUN_ERR}"

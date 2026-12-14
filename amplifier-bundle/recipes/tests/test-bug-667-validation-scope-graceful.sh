@@ -96,8 +96,9 @@ while IFS= read -r -d '' recipe_file; do
     fi
     if grep -qE 'build_publish_validation_scope\.py' "${recipe_file}"; then
         # Check if it's wrapped in error handling
-        if grep -B2 -A2 'build_publish_validation_scope\.py' "${recipe_file}" \
-           | grep -qE 'if[[:space:]]*!|WARN|warn|continue||| true|2>/dev/null'; then
+        # The guard above proved a match, so this capture exits 0.
+        if ctx="$(grep -B2 -A2 'build_publish_validation_scope\.py' "${recipe_file}")" \
+           && grep -qE 'if[[:space:]]*!|WARN|warn|continue||| true|2>/dev/null' <<<"${ctx}"; then
             : # wrapped — ok
         else
             fail "3:${basename_file}" "bare invocation of build_publish_validation_scope.py"

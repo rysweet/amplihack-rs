@@ -72,7 +72,7 @@ for bad in $PLACEHOLDER_BRANCHES; do
   fi
 done
 
-if ! printf '%s' "$expected" | grep -qE '^[0-9a-f]{40}$'; then
+if ! grep -qE '^[0-9a-f]{40}$' <<<"$expected"; then
   echo "ERROR: expected-sha '$expected' is not a full 40-character SHA" >&2
   exit 2
 fi

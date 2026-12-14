@@ -208,6 +208,9 @@ jobs:
       - name: CI scripts — no early-exit pipeline stage (issue #1434)
         shell: bash
         run: bash tests/issue_1434_no_early_exit_pipelines.sh
+      - name: Tools — line matches read their whole input under pipefail (issue #3806)
+        shell: bash
+        run: bash tests/issue_3806_full_read_matches.sh
       - name: Recipe runner pin — ancestry check and its workflow (issue #1593)
         shell: bash
         run: bash tests/recipe_runner_pin_ancestry_test.sh

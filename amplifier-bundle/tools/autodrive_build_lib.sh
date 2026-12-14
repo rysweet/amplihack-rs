@@ -583,12 +583,12 @@ build_mentions_allowed() {
     printf '%s\n' "${RECIPE_VAR_closing_reference:-}" | LC_ALL=C grep -oE '#[0-9]+' | tr -d '#')"
   while IFS= read -r tok; do
     [ -n "$tok" ] || continue
-    printf '%s\n' "$keys" | grep -qxF -- "$tok" || { printf 'closing reference %s\n' "$tok"; return 1; }
+    grep -qxF -- "$tok" <<<"$keys" || { printf 'closing reference %s\n' "$tok"; return 1; }
   done < <(_build_strip_code < "$body" | _build_closing_keys "${BUILD_REPO_NAME:-}")
   keys="$(_build_keep_code < "$allow" | _build_mentions)"
   while IFS= read -r tok; do
     [ -n "$tok" ] || continue
-    printf '%s\n' "$keys" | grep -qxF -- "$tok" || { printf 'mention %s\n' "$tok"; return 1; }
+    grep -qxF -- "$tok" <<<"$keys" || { printf 'mention %s\n' "$tok"; return 1; }
   done < <(_build_strip_code < "$body" | _build_mentions)
   return 0
 }

@@ -1538,7 +1538,9 @@ check "EC-skill-copies-identical" "both auto-drive-to-merge SKILL.md copies are 
 # Under pipefail, a writer piped into grep -q fails with SIGPIPE when grep
 # exits at its first match before the writer is done, so a present line reads
 # as missing. A first line followed by more than 64 KiB of filler makes that
-# certain for a pipe. The helpers must read the text without a pipe.
+# race possible for a pipe, but not certain: the old pipe failed in 11 of 20
+# runs. The 20-iteration loop below is what makes the test reliable. The
+# helpers must read the text without a pipe.
 (
   filler="$(head -c 70000 /dev/zero | tr '\0' 'x')"
   OUT="$(printf 'blocker: first line\n%s\nlast line' "$filler")"

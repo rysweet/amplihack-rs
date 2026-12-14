@@ -44,7 +44,7 @@ amplihack_validate_git_identity() {
         echo "ERROR: unsafe Git $label: missing email" >&2
         return 1
     fi
-    if ! printf '%s' "$email" | grep -Eq '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'; then
+    if ! grep -Eq '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$' <<<"$email"; then
         echo "ERROR: unsafe Git $label: malformed email" >&2
         return 1
     fi

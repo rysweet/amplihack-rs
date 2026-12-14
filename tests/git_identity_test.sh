@@ -310,7 +310,7 @@ out="$(run_prepare_expect_failure "$repo" "$fake_bin" \
     AMPLIHACK_TEST_AZ_ACCOUNT_EMAIL="azureuser@buildvm.local" \
     2>&1)"
 rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "AMPLIHACK_GIT_AUTHOR_NAME" && printf '%s' "$out" | grep -q "AMPLIHACK_GIT_AUTHOR_EMAIL"; then
+if [ "$rc" -ne 0 ] && grep -q "AMPLIHACK_GIT_AUTHOR_NAME" <<<"$out" && grep -q "AMPLIHACK_GIT_AUTHOR_EMAIL" <<<"$out"; then
     record_pass "unsafe azureuser identity fails with explicit configuration guidance"
 else
     record_fail "unsafe azureuser identity fails with explicit configuration guidance" "rc=$rc output: $out"
@@ -324,7 +324,7 @@ out="$(run_prepare_expect_failure "$repo" "$fake_bin" \
     AMPLIHACK_GIT_COMMITTER_EMAIL="committer@example.com" \
     2>&1)"
 rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -Eq "AMPLIHACK_GIT|invalid|malformed|unsafe"; then
+if [ "$rc" -ne 0 ] && grep -Eq "AMPLIHACK_GIT|invalid|malformed|unsafe" <<<"$out"; then
     record_pass "malformed explicit identity fails closed"
 else
     record_fail "malformed explicit identity fails closed" "rc=$rc output: $out"
@@ -399,7 +399,7 @@ expect_no_commit() {
         record_fail "$desc" "commit exited 0"
     elif [ "$head_before" != "$head_after" ]; then
         record_fail "$desc" "a commit was made: $(git -C "$repo" log -1 --format='%an <%ae> / %cn <%ce>')"
-    elif printf '%s' "$authors" | grep -qF "$PROVIDER_EMAIL"; then
+    elif grep -qF "$PROVIDER_EMAIL" <<<"$authors"; then
         record_fail "$desc" "the provider identity was used"
     elif [ ! -s "$repo.err" ]; then
         record_fail "$desc" "no reason was written to stderr"

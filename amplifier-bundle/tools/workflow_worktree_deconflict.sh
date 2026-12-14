@@ -211,7 +211,7 @@ cmd_free() {
 resolve_max_retries() {
   local max="$DECONFLICT_HARD_CEILING"
   local override="${AMPLIHACK_DECONFLICT_MAX_RETRIES:-}"
-  if [ -n "$override" ] && printf '%s' "$override" | grep -qE '^[0-9]+$'; then
+  if [ -n "$override" ] && grep -qE '^[0-9]+$' <<<"$override"; then
     if [ "$override" -lt "$max" ]; then
       max="$override"
     fi
@@ -265,7 +265,7 @@ commits_ahead() {
     printf 'unknown'
     return 0
   fi
-  if printf '%s' "$count" | grep -qE '^[0-9]+$'; then
+  if grep -qE '^[0-9]+$' <<<"$count"; then
     printf '%s' "$count"
   else
     printf 'unknown'

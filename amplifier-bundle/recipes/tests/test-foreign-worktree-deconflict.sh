@@ -321,10 +321,22 @@ resolve() {
     bash "${HELPER}" resolve "$1" "$2" "$3" 2>/dev/null
 }
 
-# branch_checked_out_anywhere <repo> <branch> -> 0 if some worktree owns it.
+# branch_checked_out_anywhere <repo> <branch> -> 0 if some worktree owns it,
+# 1 if none does, 2 if git cannot list the worktrees. The listing is captured
+# before the match so that grep -q cannot stop the writer early (#3806).
 branch_checked_out_anywhere() {
-    git -C "$1" worktree list --porcelain \
-        | grep -qxF "branch refs/heads/$2"
+    local wl
+    wl="$(git -C "$1" worktree list --porcelain)" || return 2
+    grep -qxF "branch refs/heads/$2" <<<"${wl}"
+}
+
+# no_worktree_owns <repo> <branch> -> 0 only when branch_checked_out_anywhere
+# returns 1. Status 2 means git could not list the worktrees, which is not
+# proof that the branch is free. B8 and B8b both use this decision.
+no_worktree_owns() {
+    local rc=0
+    branch_checked_out_anywhere "$1" "$2" || rc=$?
+    [ "${rc}" -eq 1 ]
 }
 
 if [[ ! -f "${HELPER}" ]]; then
@@ -422,7 +434,7 @@ else
         free=yes
         git -C "${REPO}" show-ref --verify --quiet "refs/heads/${NEW_BRANCH}" && free=no
         git -C "${REPO}" show-ref --verify --quiet "refs/remotes/origin/${NEW_BRANCH}" && free=no
-        branch_checked_out_anywhere "${REPO}" "${NEW_BRANCH}" && free=no
+        no_worktree_owns "${REPO}" "${NEW_BRANCH}" || free=no
         if [[ "${free}" == "yes" ]]; then
             pass "B8-provably-free" "deconflicted name has no local ref, no remote ref, no worktree"
         else
@@ -430,6 +442,33 @@ else
         fi
     else
         fail "B8-provably-free" "no deconflicted name produced to verify freshness"
+    fi
+
+    # --- B8b (#3806): branch_checked_out_anywhere keeps "absent" (1) apart
+    #          from "git failed" (2), and the B8 decision reads 2 as not free. ---
+    NOT_A_REPO="$(mktemp -d "${TEST_TMP}/not-a-repo.XXXXXX")"
+    rc=0; GIT_CEILING_DIRECTORIES="${TEST_TMP}" branch_checked_out_anywhere "${NOT_A_REPO}" "feat/anything" 2>/dev/null || rc=$?
+    if [ "${rc}" -eq 2 ]; then
+        pass "B8b-git-failure" "worktree check on a non-repository returns 2"
+    else
+        fail "B8b-git-failure" "worktree check on a non-repository returned ${rc}, expected 2"
+    fi
+    rc_present=0; branch_checked_out_anywhere "${REPO}" "feat/issue-200-fix-bug" || rc_present=$?
+    rc_absent=0; branch_checked_out_anywhere "${REPO}" "feat/never-created-3806" || rc_absent=$?
+    if [ "${rc_present}" -eq 0 ] && [ "${rc_absent}" -eq 1 ]; then
+        pass "B8b-present-absent" "worktree check returns 0 for a checked-out branch and 1 for an absent one"
+    else
+        fail "B8b-present-absent" "worktree check returned ${rc_present} (present) and ${rc_absent} (absent), expected 0 and 1"
+    fi
+    if GIT_CEILING_DIRECTORIES="${TEST_TMP}" no_worktree_owns "${NOT_A_REPO}" "feat/anything" 2>/dev/null; then
+        fail "B8b-not-free-on-failure" "the B8 decision treated a git failure as free"
+    else
+        pass "B8b-not-free-on-failure" "the B8 decision treats a git failure as not free"
+    fi
+    if no_worktree_owns "${REPO}" "feat/never-created-3806"; then
+        pass "B8b-free-when-absent" "the B8 decision treats an absent branch as free"
+    else
+        fail "B8b-free-when-absent" "the B8 decision treated an absent branch as not free"
     fi
 
     # --- B9: CONVERGENCE — the recipe's normal create path works on the new

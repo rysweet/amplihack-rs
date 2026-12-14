@@ -250,8 +250,8 @@ else
     pass "B2-converge" "present-but-unregistered dir converges to exit 0 (no 128)"
 fi
 # B2b: after convergence the path is a real, registered worktree on the branch.
-if git -C "${REPO}" worktree list --porcelain \
-       | grep -qFx "worktree ${REPO}/worktrees/${TARGET_BRANCH}"; then
+if wl="$(git -C "${REPO}" worktree list --porcelain)" \
+       && grep -qFx "worktree ${REPO}/worktrees/${TARGET_BRANCH}" <<<"${wl}"; then
     pass "B2-registered" "converged worktree is registered on ${TARGET_BRANCH}"
 else
     fail "B2-registered" "converged path is not a registered worktree"

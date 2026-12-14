@@ -216,7 +216,7 @@ EOF
     else
         record_pass "guard fails on a drifted release.yml (no longer allowlisted)"
     fi
-    if printf '%s\n' "$drift_err" | grep -q 'must pin to @'; then
+    if grep -q 'must pin to @' <<<"$drift_err"; then
         record_pass "guard emits its drift diagnostic on empty-allowlist violation (no unbound-variable abort)"
     else
         record_fail "guard emits its drift diagnostic on empty-allowlist violation (no unbound-variable abort)" \
@@ -246,7 +246,7 @@ EOF
         record_fail "guard default scan is green (exit 0, CI-wireable)" \
             "unresolved toolchain-ref drift in .github/workflows"
     fi
-    if printf '%s\n' "$scan_out" | grep -qi 'allowlisted'; then
+    if grep -qi 'allowlisted' <<<"$scan_out"; then
         record_fail "guard default scan reports zero allowlisted drift" \
             "found an allowlisted (tracked follow-up) warning; allowlist should be empty"
     else

@@ -76,8 +76,8 @@ fi
 
 # Also verify at the YAML level that the key appears within a few lines of
 # the step ID (sanity check against wrong indentation or comments).
-if grep -A5 'step-06c-documentation-refinement' "${WORKFLOW_DESIGN}" \
-   | grep -qE 'continue_on_error:[[:space:]]*true'; then
+if ctx="$(grep -A5 'step-06c-documentation-refinement' "${WORKFLOW_DESIGN}")" \
+   && grep -qE 'continue_on_error:[[:space:]]*true' <<<"${ctx}"; then
     pass 1b "continue_on_error: true confirmed near step-06c ID in raw YAML"
 else
     fail 1b "continue_on_error: true NOT found near step-06c ID in raw YAML"

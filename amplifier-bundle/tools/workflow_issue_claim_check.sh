@@ -541,13 +541,13 @@ classify_failure() {
   if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
     unknown "api-call-timed-out-after-${TIMEOUT_S}s"
   fi
-  if printf '%s' "$errtext" | grep -Eiq 'rate limit|secondary rate|abuse detection|retry-after|x-ratelimit'; then
+  if grep -Eiq 'rate limit|secondary rate|abuse detection|retry-after|x-ratelimit' <<<"$errtext"; then
     unknown "rate-limited"
   fi
-  if printf '%s' "$errtext" | grep -Eiq 'no such host|dial tcp|connection (refused|reset)|timed? ?out|tls handshake|network is unreachable|temporary failure|EOF|HTTP 5[0-9][0-9]|(^|[^0-9])(500|502|503|504)([^0-9]|$)|proxy'; then
+  if grep -Eiq 'no such host|dial tcp|connection (refused|reset)|timed? ?out|tls handshake|network is unreachable|temporary failure|EOF|HTTP 5[0-9][0-9]|(^|[^0-9])(500|502|503|504)([^0-9]|$)|proxy' <<<"$errtext"; then
     unknown "network-or-server-error"
   fi
-  if printf '%s' "$errtext" | grep -Eiq 'not authoriz|unauthoriz|forbidden|denied|bad credentials|requires authentication|not logged in|could not resolve|(^|[^0-9])(401|403|404)([^0-9]|$)'; then
+  if grep -Eiq 'not authoriz|unauthoriz|forbidden|denied|bad credentials|requires authentication|not logged in|could not resolve|(^|[^0-9])(401|403|404)([^0-9]|$)' <<<"$errtext"; then
     unknown "not-authorised-to-list-pull-requests"
   fi
   unknown "unrecognised-api-error: ${errtext}"

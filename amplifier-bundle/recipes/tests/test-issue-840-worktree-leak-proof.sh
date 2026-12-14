@@ -206,6 +206,15 @@ run_sweep() { # run_sweep <repo> [extra-env-prefixed args via env]
     bash "${HELPER}" sweep "$1"
 }
 
+# worktree_listed <repo> <path> -> 0 if git lists a worktree at <path>, 1 if
+# it does not, 2 if git cannot list the worktrees. The listing is captured
+# before the match so that grep -q cannot stop the writer early (#3806).
+worktree_listed() {
+    local wl
+    wl="$(git -C "$1" worktree list --porcelain)" || return 2
+    grep -qF "worktree $2" <<<"${wl}"
+}
+
 if [[ ! -f "${HELPER}" ]]; then
     echo ""
     echo "--- Scenario checks SKIPPED: helper not yet implemented (TDD red) ---"
@@ -230,12 +239,23 @@ else
     git -C "${REPO}" worktree add -q "${REPO}/worktrees/feat/orphan-clean" \
         -b feat/orphan-clean origin/main
     AMPLIHACK_WORKTREE_STALE_SECS=0 run_sweep "${REPO}" >/dev/null 2>&1 || true
+    # Only status 1 (not listed) counts as pruned; 2 means git failed.
+    listed_rc=0; worktree_listed "${REPO}" "${REPO}/worktrees/feat/orphan-clean" || listed_rc=$?
     if [[ ! -e "${REPO}/worktrees/feat/orphan-clean" ]] \
-       && ! git -C "${REPO}" worktree list --porcelain | grep -qF "worktree ${REPO}/worktrees/feat/orphan-clean" \
+       && [[ "${listed_rc}" -eq 1 ]] \
        && [[ -z "$(git -C "${REPO}" branch --list feat/orphan-clean)" ]]; then
         pass "B2-stale-removed" "stale clean orphan worktree + branch pruned"
     else
         fail "B2-stale-removed" "stale clean orphan was not fully pruned"
+    fi
+    # B2c (#3806): the B2 registration check run where git cannot list the
+    # worktrees must not report the worktree as pruned.
+    NOT_A_REPO="$(mktemp -d "${TEST_TMP}/not-a-repo.XXXXXX")"
+    listed_rc=0; GIT_CEILING_DIRECTORIES="${TEST_TMP}" worktree_listed "${NOT_A_REPO}" "${NOT_A_REPO}/worktrees/feat/orphan-clean" 2>/dev/null || listed_rc=$?
+    if [[ "${listed_rc}" -eq 2 ]]; then
+        pass "B2c-git-failure-not-pruned" "registration check on a non-repository returns 2, not pruned"
+    else
+        fail "B2c-git-failure-not-pruned" "registration check on a non-repository returned ${listed_rc}, expected 2"
     fi
 
     # --- B3: FRESH orphan (default threshold) is PRESERVED. ---
@@ -267,8 +287,8 @@ else
         reachable=no
         if [[ -n "$(git -C "${REPO}" branch --list feat/unmerged)" ]]; then
             reachable=yes
-        elif git -C "${REPO}" for-each-ref --format='%(objectname)' refs/amplihack-archive/ 2>/dev/null \
-                | grep -qx "${UNMERGED_SHA}"; then
+        elif refs="$(git -C "${REPO}" for-each-ref --format='%(objectname)' refs/amplihack-archive/ 2>/dev/null)" \
+                && grep -qx "${UNMERGED_SHA}" <<<"${refs}"; then
             reachable=yes
         elif git -C "${REPO}" rev-parse --verify --quiet "refs/amplihack-archive/feat/unmerged" >/dev/null 2>&1; then
             reachable=yes
