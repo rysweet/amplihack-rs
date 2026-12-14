@@ -567,6 +567,20 @@ mod hand_switch {
         assert_eq!(rotator_pointed(&e.root), None);
     }
 
+    /// `profile rotate status` reports the rotator's pointer only when the
+    /// record and the pointer name the same login, as every other reader.
+    #[test]
+    fn t8_status_reports_the_record_only_with_its_pointer() {
+        use crate::commands::profile::rotate::credit_pointer::recorded;
+        let e = env();
+        pointer::rotator::write(&e.root, &n("spare")).unwrap();
+        assert_eq!(recorded(&e.root).unwrap(), None);
+        pointer::write(&e.root, &n("work")).unwrap();
+        assert_eq!(recorded(&e.root).unwrap(), None);
+        pointer::write(&e.root, &n("spare")).unwrap();
+        assert_eq!(recorded(&e.root).unwrap(), Some(n("spare")));
+    }
+
     /// An interactive launch's usage-limit wait follows a pointer a person
     /// set, but not the rotator's temporary credit pointer (#3406): it
     /// watches `~/.claude` instead.

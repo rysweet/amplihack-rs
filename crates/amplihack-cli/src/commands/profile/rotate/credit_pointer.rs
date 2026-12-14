@@ -225,10 +225,11 @@ pub(in crate::commands::profile) fn rotator_pointed(root: &Path) -> Option<Profi
     ours_or_warn(root)
 }
 
-/// The login the writer record names, for `profile rotate status`: whether
-/// the pointer it shows is the rotator's, which ends by itself.
+/// The pointer's login when the writer record names it, for `profile rotate
+/// status`: whether the pointer it shows is the rotator's, which ends by
+/// itself. A record with no pointer, or naming another, is not reported.
 pub(in crate::commands::profile) fn recorded(
     root: &Path,
 ) -> Result<Option<ProfileName>, ProfileError> {
-    writer::read(root)
+    ours(root)
 }
