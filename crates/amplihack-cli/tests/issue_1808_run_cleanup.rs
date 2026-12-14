@@ -10,6 +10,8 @@
 
 #![cfg(target_os = "linux")]
 
+#[path = "issue_1808_run_cleanup/build_target_root.rs"]
+mod build_target_root;
 #[path = "issue_1808_run_cleanup/command.rs"]
 mod command;
 #[path = "issue_1808_run_cleanup/fixture.rs"]
