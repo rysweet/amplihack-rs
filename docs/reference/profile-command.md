@@ -127,13 +127,16 @@ result decides the row:
    `usage.json` for the account in the profile's directory, if it is no
    older than `AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS` (300 seconds
    by default).
-2. **Direct read.** amplihack asks Anthropic's OAuth usage endpoint itself,
+2. **Cached reading.** The last answer the usage endpoint gave for the
+   login, if it is no older than the same limit and none of its windows has
+   reset since. See [Cached readings](#cached-readings).
+3. **Direct read.** amplihack asks Anthropic's OAuth usage endpoint itself,
    with the login stored in the profile's `.credentials.json`. No `claude`
    process is started. See [Direct read](#direct-read).
-3. **Fallback.** Only when the direct read fails for a reason other than
+4. **Fallback.** Only when the direct read fails for a reason other than
    a [missing login](#logins-with-no-token): the `claude` probe described
    below, which sends the `get_usage` request and then, if needed, runs
-   `claude -p /usage`. A profile with no login to use ends at step 2 as
+   `claude -p /usage`. A profile with no login to use ends at step 3 as
    `not_logged_in`, and no `claude` is started for it.
 
 An HTTP 429 skips `/usage`. With a future `Retry-After`, both Claude
@@ -142,7 +145,7 @@ mode can still send the `get_usage` control request once. If it supplies
 no reading, the row reports the direct failure.
 
 Every row records which step gave it as its [source](#reading-source):
-`passive`, `direct` or `fallback`. Some profiles skip steps:
+`passive`, `cached`, `direct` or `fallback`. Some profiles skip steps:
 
 | Profile | Steps |
 |---------|-------|
@@ -163,6 +166,53 @@ cannot be found then, only the rows that needed it for a reading read
 `error`, with the reason `claude not found`; a row that needed it only for
 a `--spend` probe keeps its windows and shows spend `unknown`. The other rows
 are unaffected.
+
+##### Cached readings
+
+Each successful usage request keeps its answer for the login, with the time
+of the request, in `.usage-retry/` under `$HOME` (one file per login,
+replaced by the next successful request). `profile usage`, the rotator's
+cycles and the confirming and live re-reads all read through this step, so
+callers in different processes share one reading. A later read of the same
+login uses it in place of a request when all of these hold:
+
+- the login's access token is the one the request was sent with, so a new
+  sign-in is never given the old reading;
+- the request was no more than
+  `AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS` seconds ago (300 by
+  default);
+- no session or weekly window in it has reset since;
+- no [retry time](#direct-read) from a 429 is still running for the login.
+  If one is, the row reports it, as for a passive reading.
+
+A failed request keeps nothing, so a failure is never served. A failure
+that is a verdict on the login also drops the reading already kept for it:
+the usage endpoint refusing the token (HTTP 401 or 403, whatever a refresh
+then does), an expired token that may not be refreshed, or any reason that
+needs a new sign-in (`no oauth token`, `no refresh token`, `sign-in ended`,
+`refresh rejected`). So once a re-read finds a login signed out, no later
+caller is given its earlier windows. Any other failure (a timeout, a
+transport error, a 5xx, a 429, `refresh failed`) leaves the earlier reading
+in place, to be served within the limit as before. With the
+limit at `0` this step is skipped and a request is always sent. The
+rotator's confirming re-read and live re-read ([Re-reads](#re-reads))
+always use `0`, so they always send a request, and their answer is the one
+later callers are given.
+
+A cached row has source `cached` and the reading time of the original
+request. It is not recorded again in `usage.json` or the
+[usage history](#usage-history). Its spend is `not_probed` when usage
+credits were on in the answer, and `n/a` otherwise.
+
+The kept answer records only whether usage credits were on, not the
+redacted `extra_usage` shape. So when `--spend` will run a
+[spend probe](#spend-probe), a reading with credits on is not used: the
+login is read directly, and its row is probed for its spend as the
+`--spend` flag describes. A reading with credits off is still used. Without
+`--spend`, a cached row with credits on has `not_probed`, as a direct row
+does, and `--raw` prints one note for it
+(`kept reading gave usage credits on; windows cached, spend not probed; no extra_usage shape is kept`)
+in place of the direct row's two.
 
 ##### Passive readings
 
@@ -744,6 +794,7 @@ waits on it. Remove it with `rmdir <dir>/.oauth_refresh.lock` when no
 | Source | Meaning |
 |--------|---------|
 | `passive` | A fresh stored reading. Nothing was asked. |
+| `cached` | The login's last usage-endpoint answer, still within the age limit. Nothing was asked. See [Cached readings](#cached-readings). |
 | `direct` | The OAuth usage endpoint answered, or the direct read found [no login to use](#logins-with-no-token) and the row ended there. Also an [excluded](#excluded-profiles) row read with its stored token, or whose stored-token read failed. |
 | `fallback` | `claude` gave the row: the direct read failed (including `usage credits on` with no usable window), the profile is marked as overflow, or `AMPLIHACK_PROFILE_USAGE_PROBE` is `auto` or `text`. A [spend probe](#spend-probe) never makes a row `fallback`. |
 
@@ -3291,7 +3342,7 @@ Each row has these keys:
 | `overflow` | bool | Whether the profile is marked as [credit-backed overflow](#rotate-overflow). Always present. |
 | `overflow_blocked_until` | integer or `null` | Unix epoch seconds until which this profile is [blocked](#overflow-spend-limit-block) after a spend limit, whether by the rotator for an overflow profile or by a [step](#a-spend-limit-blocks-the-login-the-step-ran-under) for any login; `null` when it has no active block. Always present. |
 | `state` | string | One of the [states](#states). `"excluded"` for a profile in the auto-switch `exclude` list; such a row has `account` `null`, and its figures only when its stored token was read. See [Excluded profiles](#excluded-profiles). |
-| `source` | string or `null` | How the row was read: `"passive"`, `"direct"` or `"fallback"`; see [Reading source](#reading-source). A row that failed on every step has the source of its last attempt. `null` for a row that was never probed, such as an [API-key](#api-key-usage) row or a `profile directory refused` row. Always present, immediately after `state`. |
+| `source` | string or `null` | How the row was read: `"passive"`, `"cached"`, `"direct"` or `"fallback"`; see [Reading source](#reading-source). A row that failed on every step has the source of its last attempt. `null` for a row that was never probed, such as an [API-key](#api-key-usage) row or a `profile directory refused` row. Always present, immediately after `state`. |
 | `spend` | string | The [spend status](#spend-status): `"n/a"`, `"ok"`, `"limit_reached"`, `"unknown"` or `"not_probed"`. Always present, immediately after `source`. `"unknown"` means a probe was asked for or needed and gave no reading; `"not_probed"` means usage credits are on and no spend probe was asked for (no `--spend`). Neither says anything about the spend limit. `"n/a"` does not mean that usage credits are off. Scripts should treat a value they do not know as `"unknown"`. |
 | `session` | window or `null` | The session: `five_hour` from a [passive reading](#passive-readings), the [direct read](#direct-read) or the [usage request](#probe-method), or the `Current session` line from `/usage`. Always `null` for `timeout` and `error`, and when `session_limit` is `false`. |
 | `session_limit` | bool | `false` only when a reading showed no session window; `true` otherwise, including rows that could not be read. See [No session limit](#no-session-limit). Always present, immediately after `session`. |
