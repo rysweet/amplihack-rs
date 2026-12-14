@@ -165,8 +165,10 @@ fn issue_3392_a_limit_stop_handed_over_moves_a_waiting_rotator_at_once() {
     f.usage_direct("spare", 10, 20);
     f.usage_direct("extra", 50, 50);
     let _proc = start_hourly(&f);
-    wait_until("the first cycle", || {
-        f.log().lines().any(|l| l.contains(" cycle live=work"))
+    // The cycle line is logged before the cycle saves the ledger, and the
+    // hand-off needs the ledger, so wait for both.
+    wait_until("the first cycle and its ledger", || {
+        f.log().lines().any(|l| l.contains(" cycle live=work")) && f.ledger().is_some()
     });
     // Another host spends the live login between cycles and a session here
     // stops on it. With an hourly interval nothing else starts a cycle, so
