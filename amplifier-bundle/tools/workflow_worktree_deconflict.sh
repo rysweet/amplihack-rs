@@ -42,6 +42,7 @@
 #              without finding a free name. A failed one-name lookup on
 #              origin is logged as a WARNING with the sanitised cause, and
 #              the candidate is judged from local state.
+#     exit 2 : git cannot list the worktrees (#3843).
 #
 #   workflow_worktree_deconflict.sh free <candidate_branch> [repo_path]
 #     stdout : exactly one line: the candidate when no local branch, no
@@ -112,14 +113,18 @@ normalize_path() {
 }
 
 # branch_worktree_path <branch>
-# Print the (raw) worktree path that has <branch> checked out, or nothing.
-# Parses the stable machine-readable porcelain form, never the human output.
+# Print the (raw) worktree path that has <branch> checked out and return 0, or
+# print nothing and return 1. Parses the stable machine-readable porcelain
+# form, never the human output. The listing is captured whole before the
+# match; return 2 when git cannot list the worktrees (#3843).
 branch_worktree_path() {
-  local branch="$1"
-  git worktree list --porcelain 2>/dev/null | awk -v b="refs/heads/${branch}" '
+  local branch="$1" listing
+  listing="$(git worktree list --porcelain 2>/dev/null)" || return 2
+  awk -v b="refs/heads/${branch}" '
     $1 == "worktree" { wt = substr($0, 10) }
-    $1 == "branch" && $2 == b { print wt; exit }
-  '
+    $1 == "branch" && $2 == b && !found { first = wt; found = 1 }
+    END { if (found) print first; exit !found }
+  ' <<<"$listing"
 }
 
 # branch_is_checked_out_anywhere <branch> -> 0 if any worktree owns it, 1 if
@@ -338,8 +343,12 @@ cmd_resolve() {
     return 0
   fi
 
-  local owner
-  owner="$(branch_worktree_path "$candidate" || true)"
+  local owner rc=0
+  owner="$(branch_worktree_path "$candidate")" || rc=$?
+  if [ "$rc" -eq 2 ]; then
+    log "ERROR: cannot list worktrees; cannot tell whether another worktree holds '${candidate}' (issue #3843)."
+    return 2
+  fi
 
   if [ -z "$owner" ]; then
     # Branch not checked out by any worktree: absent, or a leftover branch this

@@ -25,7 +25,8 @@
 #       Tear down THIS run's worktree+branch after a failed/aborted run, but
 #       only AFTER archiving any unique commits to the local ref
 #       refs/amplihack-archive/<branch>. Never destroys unmerged meaningful
-#       work. Takes no sweep lock.
+#       work. Takes no sweep lock. Exits 0, or 2 when git cannot list the
+#       worktrees, in which case nothing is archived or removed (#3843).
 #
 # The sweep never contacts a remote; archive refs are local to this clone
 # (#2061). It uses no credentials and never runs the repository's hooks for
@@ -427,9 +428,24 @@ _sweep_consider() {
     remove_worktree_and_branch "$repo" "$path" "$branch"
 }
 
+# branch_worktree_path <repo_path> <branch> — print the first worktree that
+# has <branch> checked out and return 0, or print nothing and return 1. The
+# listing is captured whole before the match, so no early-exit reader can cut
+# git off under pipefail; return 2 when git cannot list the worktrees (#3843).
+branch_worktree_path() {
+    local repo="$1" branch="$2" listing
+    listing="$(git -C "$repo" worktree list --porcelain 2>/dev/null)" || return 2
+    awk -v b="refs/heads/${branch}" '
+        $1=="worktree" { wt=substr($0, 10) }
+        $1=="branch" && $2==b && !found { first=wt; found=1 }
+        END { if (found) print first; exit !found }
+    ' <<<"$listing"
+}
+
 # cleanup_on_failure <repo_path> <branch> — archive then tear down this run's
-# worktree+branch. Always returns 0 (best-effort), but never destroys unique
-# commits without archiving them first.
+# worktree+branch. Returns 0 (best-effort), but never destroys unique commits
+# without archiving them first. Returns 2, having archived and removed
+# nothing, when git cannot list the worktrees (#3843).
 cleanup_on_failure() {
     local repo="${1:-}" branch="${2:-}"
     if [ -z "$repo" ] || [ ! -d "$repo" ]; then
@@ -449,11 +465,12 @@ cleanup_on_failure() {
 
     # Locate the worktree registered for this branch (porcelain), with a
     # conventional fallback to <repo>/worktrees/<branch>.
-    local path
-    path="$(git -C "$repo" worktree list --porcelain 2>/dev/null | awk -v b="refs/heads/${branch}" '
-        $1=="worktree" { wt=$2 }
-        $1=="branch" && $2==b { print wt; exit }
-    ')"
+    local path rc=0
+    path="$(branch_worktree_path "$repo" "$branch")" || rc=$?
+    if [ "$rc" -eq 2 ]; then
+        log_warn "cleanup_on_failure: cannot list the worktrees of '${repo}'; nothing is removed."
+        return 2
+    fi
     if [ -z "$path" ] && [ -d "${repo}/worktrees/${branch}" ]; then
         path="${repo}/worktrees/${branch}"
     fi

@@ -17,7 +17,14 @@
 #
 # Then it puts the old pipe back in scratch copies of the three tools and
 # shows that the same positive checks miss there and never miss on the
-# originals. It checks only exit statuses, refs and recorded pushes.
+# originals.
+#
+# Section 5 covers issue #3843 on the same fixture: branch_worktree_path and
+# cleanup_on_failure (workflow_worktree_sweep.sh), resolve
+# (workflow_worktree_deconflict.sh) and explicit (workflow_branch_name.sh)
+# find the holder on every call, and exit 2, removing nothing, when git
+# cannot list the worktrees. It checks only exit statuses, refs, folders,
+# printed names and recorded pushes.
 # The tools are sourced from a path chosen at run time, and the sed scripts
 # that put the old pipe back are literal shell text.
 # shellcheck disable=SC1091,SC2016
@@ -221,6 +228,43 @@ for s in 1 2 3; do
   ok "4-old-${s}" "the old pipe at site ${s} missed on ${old_m} of ${ITER} calls (want 1 or more)" [ "${old_m}" -ge 1 ]
   check "4-new-${s}" "the fixed site ${s} missed on 0 of ${ITER} calls" "${new_m}" 0
 done
+
+# --- 5. Issue #3843: sweep, deconflict and branch-name tools. ---
+WT0="wt-000-${PAD}"
+WT1="wt-001-${PAD}"
+m="$(
+  . "${TOOLS}/workflow_worktree_sweep.sh"
+  set -o pipefail
+  m=0
+  for _ in $(seq 1 "${ITER}"); do
+    r=0; p="$(branch_worktree_path "${REPO}" "${WT0}")" || r=$?
+    [ "${r}" -eq 0 ] && [ "${p}" = "${OWN}" ] || m=$((m + 1))
+  done
+  echo "${m}"
+)" || harness_error "sweep lookup run failed"
+check "5-sweep-found" "branch_worktree_path finds the holder on ${ITER} of ${ITER} calls" "${m}" 0
+rc=0; PATH="${SHIM_PATH}" bash "${TOOLS}/workflow_worktree_sweep.sh" cleanup_on_failure "${REPO}" "${WT1}" \
+  >/dev/null 2>&1 || rc=$?
+check "5-sweep-shim" "cleanup_on_failure after a failed listing gives 2" "${rc}" 2
+wt1_kept() { git -C "${REPO}" rev-parse --verify --quiet "refs/heads/${WT1}" >/dev/null && [ -d "${WTS}/w001-${PAD}" ]; }
+ok "5-sweep-kept" "the branch and its worktree folder are kept" wt1_kept
+
+rc=0; PATH="${SHIM_PATH}" bash "${TOOLS}/workflow_worktree_deconflict.sh" resolve "${WT0}" "${TMP}/elsewhere" "${REPO}" \
+  >/dev/null 2>&1 || rc=$?
+check "5-deconflict-shim" "resolve after a failed listing gives 2" "${rc}" 2
+m=0
+for _ in $(seq 1 "${ITER}"); do
+  r=0; out="$(bash "${TOOLS}/workflow_worktree_deconflict.sh" resolve "${WT0}" "${TMP}/elsewhere" "${REPO}" 2>/dev/null)" || r=$?
+  [ "${r}" -eq 0 ] && [ -n "${out}" ] && [ "${out}" != "${WT0}" ] || m=$((m + 1))
+done
+check "5-deconflict-found" "resolve renames past the foreign holder on ${ITER} of ${ITER} calls" "${m}" 0
+
+branch_name() { TASK_DESCRIPTION="Branch: ${WT0}" bash "${TOOLS}/workflow_branch_name.sh" explicit --repo-path "${REPO}" --main-repo "${REPO}" >/dev/null 2>&1; }
+m=0
+for _ in $(seq 1 "${ITER}"); do r=0; branch_name || r=$?; [ "${r}" -eq 3 ] || m=$((m + 1)); done
+check "5-branch-name-found" "explicit finds the holder (exit 3) on ${ITER} of ${ITER} calls" "${m}" 0
+rc=0; PATH="${SHIM_PATH}" branch_name || rc=$?
+check "5-branch-name-shim" "explicit after a failed listing gives 2" "${rc}" 2
 
 echo ""
 echo "Results: ${PASS_COUNT} passed, ${FAIL_COUNT} failed"

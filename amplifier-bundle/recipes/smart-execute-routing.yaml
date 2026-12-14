@@ -80,7 +80,8 @@ steps:
       export LESS=FRX
       if [ ! -d "$REPO_PATH" ]; then echo "[skip] repo_path '$REPO_PATH' does not exist; skipping operations git telemetry" >&2; echo ""; exit 0; fi
       cd "$REPO_PATH"
-      if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then echo "[skip] not a git repo; skipping operations git telemetry" >&2; echo ""; exit 0; fi
+      # #3844: a bare repository or a .git folder prints "false" and exits 0, so compare the printed value.
+      if [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" != true ]; then echo "[skip] not inside a git work tree; skipping operations git telemetry" >&2; echo ""; exit 0; fi
       # #3829: capture each whole listing so Git is never cut off; a Git failure stops the step with Git's own message.
       CHANGED="$(git diff --name-only)" || { echo "ERROR: git diff --name-only failed" >&2; exit 1; }
       UNTRACKED="$(git ls-files --others --exclude-standard)" || { echo "ERROR: git ls-files --others --exclude-standard failed" >&2; exit 1; }
