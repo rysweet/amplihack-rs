@@ -1640,8 +1640,9 @@ hold at the cycle's clock:
 
 A week at exactly `--target-week-max` is not spent. The
 [target rule](#rotate-target-choice) can still choose such a login, so it is
-read. A login above the ceiling or at 100% cannot be chosen, so no read of it
-can change the decision before a window resets. Nor can a read of a plan
+read. A login at 100% cannot be chosen, and one above the ceiling only as the
+[last resort above the ceiling](#last-resort-above-the-ceiling), on this
+reading, so no read of it can change the decision before a window resets. Nor can a read of a plan
 login whose session is at or above `--session-at`: its use only rises until
 the session resets. As with any kept reading,
 the [confirmation](#rotate-confirmation) reads the login again before a swap
@@ -6869,7 +6870,7 @@ lines on failure. Output holds profile names, times and fixed text only.
 |------|----------|---------|-------|
 | `--session-at N` | `AMPLIHACK_ROTATE_SESSION_AT` | `85` | `1`-`100` (%) |
 | `--week-at N` | `AMPLIHACK_ROTATE_WEEK_AT` | `90` | `1`-`100` (%) |
-| `--target-week-max N` | `AMPLIHACK_ROTATE_TARGET_WEEK_MAX` | `95` | `1`-`100` (%); a login whose week use is above N is never a move target; see [Rotate target choice](#rotate-target-choice) |
+| `--target-week-max N` | `AMPLIHACK_ROTATE_TARGET_WEEK_MAX` | `95` | `1`-`100` (%); a login whose week use is above N is a move target only as the [last resort above the ceiling](#last-resort-above-the-ceiling), off a spent live login when nothing else is usable; see [Rotate target choice](#rotate-target-choice) |
 | `--margin N` | `AMPLIHACK_ROTATE_MARGIN` | `5` | `0`-`100` (points) |
 | `--upgrade-margin N` | `AMPLIHACK_ROTATE_UPGRADE_MARGIN` | `30` | `0`-`100` (points) |
 | `--hold SECS` | `AMPLIHACK_ROTATE_HOLD` | `3600` | `0` or more (seconds); `0` disables the hold; see [Rotate hold](#rotate-hold) |
@@ -7279,7 +7280,9 @@ pass:
   infinite or negative: it has no usable reading.
 - A candidate that is exhausted, has a recorded block or is above
   `--target-week-max` is not chosen. It is counted as exhausted, blocked or
-  above the ceiling, as the [no-target line](#rotate-no-target) says.
+  above the ceiling, as the [no-target line](#rotate-no-target) says. The
+  one exception is the [last resort above the ceiling](#last-resort-above-the-ceiling),
+  which runs after every pass and only off a spent live login.
 - A probe that was rate-limited (HTTP 429), failed in transport, could not
   read the account identity, timed out, could not start `claude`, read its
   output or wait for it, or was still running is *unknown*, not exhausted:
@@ -7360,7 +7363,9 @@ A login is a move target only if all of these hold:
 3. Both windows are below 100%. A login with a window at 100% has no room.
 4. Its week use is at or below `--target-week-max` (95% unless configured).
    The test is on the figure as read: 95 is eligible, and 95.4 and 98 are
-   not. The ceiling applies in every pass, plan-room included.
+   not. The ceiling applies in every pass, plan-room included. Only the
+   [last resort above the ceiling](#last-resort-above-the-ceiling), after
+   every pass, sets it aside.
 5. It has no active recorded block of any kind (a spend limit, a session
    limit or a weekly limit, from the rotator or from a
    [limit event](#overflow-spend-limit-block)) and no `spend_limit` reading.
@@ -7383,6 +7388,41 @@ spend-limit probe carry no figures and never move the newest time forward.
 In particular a login at or above
 `--session-at` is eligible; whether the rotator moves to it is decided by the
 next part and by the [hold](#rotate-hold).
+
+##### Last resort above the ceiling
+
+Issue #3860. When every other pass ends in the ALERT, the cycle takes a
+plan login above `--target-week-max` rather than stay on a live login that
+cannot run. All of these must hold:
+
+- the live login is a plan login, not a credit login or the API key;
+- it has no room: a window at 100%, a `spend_limit` reading or an active
+  recorded block;
+- no eligible plan login is at or below the ceiling, even one that
+  [session room](#session-room) or the [hold](#rotate-hold) keeps out;
+- the [overflow rules](#overflow-decision) chose neither a credit login
+  nor the API key, and no credit login is usable. A credit login those
+  rules defer, for the reset wait or a plan login whose reading is unknown,
+  keeps the cycle as it was, so a usable credit login always comes first.
+
+The candidates are the plan logins that meet every part of the eligible
+rule except the ceiling: both windows below 100%, no recorded block, no
+`spend_limit` reading, and not kept out for a model's week. Each also needs
+[session room](#session-room) by rule 1. The
+[organisation pool](#rotate-target-choice) applies as for any move, and the
+login with the most room now in the [ranking](#rotate-target-choice) is
+taken. The order of preference is:
+
+1. a login at or below the ceiling, by every existing pass;
+2. a credit login, then the API key, as the overflow rules choose them;
+3. a login above the ceiling, with the most room.
+
+A live login that still has room, such as one whose week is above the
+ceiling but below 100%, is not affected. The swap is confirmed, damped and
+recorded as any other, a dry run reports the same target, and its one
+`swap` line ends with a note that the target is above the week ceiling and
+was taken because no other target was usable. No timer, retry or setting is
+involved: the next cycle decides again on its own readings.
 
 ##### Qualifying
 

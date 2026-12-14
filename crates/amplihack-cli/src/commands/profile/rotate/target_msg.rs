@@ -30,6 +30,8 @@ mod credit;
 #[path = "target_msg_tally.rs"]
 mod tally;
 pub(in crate::commands::profile::rotate) use tally::tally;
+#[path = "target_msg_ceiling.rs"]
+pub(in crate::commands::profile::rotate) mod ceiling;
 #[path = "target_msg_reject.rs"]
 mod reject;
 pub use reject::{blocked, reject, unconfirmed};
@@ -321,6 +323,7 @@ pub fn swap_line(
     line.push_str(&credit);
     line.push_str(&msg::model_way(seen.model_way.as_ref(), to));
     line.push_str(&msg::serve_way(seen.serve_way.as_ref(), to)); // #3758.
+    line.push_str(&ceiling::suffix(seen.above_ceiling.as_ref(), to)); // #3860.
     if let Some(evidence) = &seen.failed_probe_use {
         line.push_str(&format!("; {evidence}"));
     }

@@ -6,7 +6,9 @@
 //! live login has room and its week use is below `--week-at`; an unknown
 //! organisation is not one. The issue #2211 outlook, a projected or
 //! substituted live figure, is decided here too ([`with_outlook`]): it never
-//! makes a confirmed crossing, nor makes one sooner.
+//! makes a confirmed crossing, nor makes one sooner. Issue #3860: the
+//! last-resort move onto a login above `--target-week-max`
+//! ([`above_ceiling::last_resort`]) runs on the final verdict of [`decide`].
 //!
 //! Warnings: the swap record (`swap.json`) carries `from_org`, `to_org` and
 //! `affinity`; `limit-resume` reads that record and adds the warning to the
@@ -26,6 +28,9 @@ use std::path::Path;
 // Issue #2910: the one organisation pool of the target rule.
 #[path = "affinity_pool.rs"]
 pub(in crate::commands::profile::rotate) mod affinity_pool;
+// Issue #3860: the last resort off a spent live login.
+#[path = "above_ceiling.rs"]
+pub(in crate::commands::profile::rotate) mod above_ceiling;
 
 impl Snap {
     /// The live login's organisation, from its trusted identity read. The
@@ -58,7 +63,23 @@ impl Snap {
 /// live login is an overflow profile, has no room now, has its week use at or
 /// above `--week-at` (issue #3368), or its probe failed (then only by the
 /// failed-probe swap that `damp` holds).
+///
+/// Issue #3860: after every other pass, [`above_ceiling::last_resort`] may
+/// turn the ALERT off a spent live plan login into a move onto the login
+/// above `--target-week-max` with the most room.
 pub(in super::super) fn decide(
+    snap: &Snap,
+    input: &OverflowInput<'_>,
+    measured: &[Measured],
+    eligible: &[bool],
+    may_cross: bool,
+) -> Verdict {
+    let verdict = restricted(snap, input, measured, eligible, may_cross);
+    above_ceiling::last_resort(snap, input, measured, eligible, may_cross, verdict)
+}
+
+/// [`decide`] before the last resort of issue #3860.
+fn restricted(
     snap: &Snap,
     input: &OverflowInput<'_>,
     measured: &[Measured],
@@ -169,7 +190,7 @@ pub(in super::super) fn with_outlook(
         swapped_at: None,
         ..*input
     };
-    let (on_outlook, passed) = outlook(snap, &figured, measured, eligible);
+    let (on_outlook, passed, ceiling) = outlook(snap, &figured, measured, eligible);
     // A failed reading's ALERT is the failed-probe rules' own; the outlook
     // lists no logins to read again for it.
     let passed = if *real == Reading::Failed {
@@ -177,7 +198,11 @@ pub(in super::super) fn with_outlook(
     } else {
         passed
     };
-    let v = live::with_outlook(verdict, on_outlook, o.basis, s, real);
+    let mut v = live::with_outlook(verdict, on_outlook, o.basis, s, real);
+    // Issue #3860: a swap the outlook took from the last resort says so.
+    if matches!(&v.decision, Decision::Swap { to, .. } if ceiling.as_ref() == Some(to)) {
+        v.above_ceiling = ceiling;
+    }
     if v.decision == Decision::Alert && !alert_before {
         return Verdict { passed, ..v };
     }
@@ -206,13 +231,14 @@ pub(in super::super) fn with_outlook(
 ///
 /// With the ALERT it returns the plan logins whose stored reset has passed,
 /// as the decision on the outlook's figures lists them (issue #3601); with
-/// a swap or a stay, none.
+/// a swap or a stay, none. With a swap the last resort of issue #3860 chose,
+/// it also returns that login ([`Verdict::above_ceiling`]).
 fn outlook(
     snap: &Snap,
     input: &OverflowInput<'_>,
     measured: &[Measured],
     eligible: &[bool],
-) -> (Decision, Vec<ProfileName>) {
+) -> (Decision, Vec<ProfileName>, Option<ProfileName>) {
     let threshold = |d: &Decision| {
         matches!(
             d,
@@ -224,11 +250,11 @@ fn outlook(
     };
     let v = decide(snap, input, measured, eligible, false);
     if threshold(&v.decision) {
-        (v.decision, Vec::new())
+        (v.decision, Vec::new(), v.above_ceiling)
     } else if threshold(&decide_restricted(input, None).decision) {
-        (Decision::Stay, Vec::new())
+        (Decision::Stay, Vec::new(), None)
     } else {
-        (Decision::Alert, v.passed)
+        (Decision::Alert, v.passed, None)
     }
 }
 

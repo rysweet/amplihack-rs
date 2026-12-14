@@ -1,0 +1,288 @@
+//! Issue #3860 in a real cycle: off a spent live plan login, with no plan
+//! login under `--target-week-max` and no usable credit login, the cycle
+//! takes the login above the ceiling with the most room. Wired from
+//! `above_ceiling.rs`.
+//!
+//! The fleet is the issue #2910 cycle fixture (`tests_issue_2910_fixture`):
+//! the real swap, ledger and log under a temporary HOME and profile root, a
+//! stubbed probe, a synthetic decision clock, and no `claude`, network or
+//! inherited profile root. `work` is live. Settings are the reporter's:
+//! `--session-at 85 --week-at 90 --margin 3`, ceiling 95.
+//!
+//! Each test asserts the outcome, the decision and the live login. The swap
+//! line's suffix is counted by calling `target_msg::ceiling::suffix`, so no
+//! test pins the wording of a message.
+
+use crate::commands::profile::ProfileError;
+use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::rotate::cycle::{Ctx, CycleOutcome, Mode};
+use crate::commands::profile::rotate::decide::target_msg::ceiling;
+use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
+    Fleet, clock, fleet, name, reporter, run_full, stub, unread,
+};
+use crate::commands::profile::rotate::decide::{Decision, Probed};
+use crate::commands::profile::rotate::observe::{Measurement, Snap};
+use crate::commands::profile::rotate::settings::Settings;
+use crate::commands::profile::rotate::tests_issue_1870::{exh, rd};
+use std::cell::RefCell;
+
+thread_local! {
+    /// The decision of the cycle's measurement and the login it recorded as
+    /// taken above the ceiling.
+    static DECIDED: RefCell<Option<(Decision, Option<ProfileName>)>> =
+        const { RefCell::new(None) };
+}
+
+/// The fixture's stub measurement, recording what it decided.
+fn recording(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    let m = stub(ctx, snap)?;
+    let seen = (m.decision.clone(), m.seen.above_ceiling.clone());
+    DECIDED.with(|d| *d.borrow_mut() = Some(seen));
+    Ok(m)
+}
+
+fn decided() -> (Decision, Option<ProfileName>) {
+    DECIDED
+        .with(|d| d.borrow().clone())
+        .expect("the cycle measured")
+}
+
+/// One cycle in `mode` with the reporter's settings.
+fn cycle_in(f: &Fleet, live: Probed, table: &[(&str, Probed)], mode: Mode) -> CycleOutcome {
+    run_with(f, reporter(), live, table, mode)
+}
+
+fn run_with(
+    f: &Fleet,
+    s: Settings,
+    live: Probed,
+    table: &[(&str, Probed)],
+    mode: Mode,
+) -> CycleOutcome {
+    DECIDED.with(|d| *d.borrow_mut() = None);
+    run_full(f, s, live, table, &[], mode, None, recording)
+}
+
+fn cycle(f: &Fleet, live: Probed, table: &[(&str, Probed)]) -> CycleOutcome {
+    cycle_in(f, live, table, Mode::Watch)
+}
+
+/// The decision's target, if it is a swap.
+fn target(d: &Decision) -> Option<&str> {
+    match d {
+        Decision::Swap { to, .. } => Some(to.as_str()),
+        _ => None,
+    }
+}
+
+/// How many times the log carries the suffix for a move onto `to`.
+fn suffixes(f: &Fleet, to: &str) -> usize {
+    let s = ceiling::suffix(Some(&name(to)), &name(to));
+    assert!(!s.is_empty());
+    f.log().matches(&s).count()
+}
+
+/// A plan login with the spend limit reported.
+fn spend_limited(session: f64, week: f64) -> Probed {
+    Probed {
+        spend_limit: true,
+        ..rd(session, week, None)
+    }
+}
+
+/// Case A: both other plan logins are above the ceiling with some room. The
+/// cycle moves to the one with the most room, and its one swap line says so.
+#[test]
+fn a_spent_live_login_takes_the_above_ceiling_login_with_the_most_room() {
+    let f = fleet(&["third"], &[]);
+    let out = cycle(
+        &f,
+        exh(100.0, 50.0),
+        &[
+            ("spare", rd(10.0, 97.0, None)),
+            ("third", rd(10.0, 98.0, None)),
+        ],
+    );
+    let log = f.log();
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert!(f.live_is("spare"), "{log}");
+    let (d, recorded) = decided();
+    assert_eq!(target(&d), Some("spare"), "{log}");
+    assert_eq!(recorded, Some(name("spare")));
+    assert_eq!(suffixes(&f, "spare"), 1, "{log}");
+}
+
+/// A move onto a login under the ceiling is not the last resort: no suffix.
+#[test]
+fn a_move_under_the_ceiling_has_no_suffix() {
+    let f = fleet(&["third"], &[]);
+    let out = cycle(
+        &f,
+        exh(100.0, 50.0),
+        &[
+            ("spare", rd(10.0, 20.0, None)),
+            ("third", rd(10.0, 98.0, None)),
+        ],
+    );
+    let log = f.log();
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert!(f.live_is("spare"), "{log}");
+    assert_eq!(decided().1, None);
+    assert_eq!(suffixes(&f, "spare"), 0, "{log}");
+}
+
+/// A login above the ceiling with more room than `spare` is passed over when
+/// it is blocked, spend-limited, at 100% or without session room by the
+/// margin (rule 1 of #1906: 84% is above 85 minus 3).
+#[test]
+fn above_ceiling_logins_that_cannot_take_work_are_never_chosen() {
+    let cases: [(&str, Probed); 4] = [
+        ("blocked", rd(10.0, 96.0, None)),
+        ("spend limit", spend_limited(10.0, 96.0)),
+        ("at 100%", exh(100.0, 96.0)),
+        ("no session room", rd(84.0, 96.0, None)),
+    ];
+    for (what, third) in cases {
+        let f = fleet(&["third"], &[]);
+        if what == "blocked" {
+            f.block("third", "week_limit", clock() + 3600);
+        }
+        let out = cycle(
+            &f,
+            exh(100.0, 50.0),
+            &[("spare", rd(10.0, 98.0, None)), ("third", third)],
+        );
+        let log = f.log();
+        assert_eq!(out, CycleOutcome::Swapped, "{what}: {log}");
+        assert!(f.live_is("spare"), "{what}: {log}");
+        assert_eq!(target(&decided().0), Some("spare"), "{what}: {log}");
+    }
+}
+
+/// With nothing above the ceiling that can take work, the cycle stays.
+#[test]
+fn with_no_usable_login_above_the_ceiling_the_cycle_stays() {
+    let f = fleet(&[], &[]);
+    let out = cycle(&f, exh(100.0, 50.0), &[("spare", rd(84.0, 97.0, None))]);
+    let log = f.log();
+    assert_eq!(out, CycleOutcome::Alerted, "{log}");
+    assert!(f.live_is("work"), "{log}");
+    assert_eq!(decided(), (Decision::Alert, None));
+}
+
+/// A usable credit login that the overflow rules defer, here because a plan
+/// login's reading is unknown, still comes before a login above the ceiling:
+/// the cycle does as before and moves onto neither.
+#[test]
+fn a_deferred_credit_login_keeps_the_last_resort_out() {
+    let f = fleet(&["third", "credits"], &[]);
+    f.mark_overflow("credits");
+    let out = cycle(
+        &f,
+        exh(100.0, 50.0),
+        &[
+            ("spare", rd(10.0, 97.0, None)),
+            ("third", unread()),
+            ("credits", rd(10.0, 10.0, None)),
+        ],
+    );
+    let log = f.log();
+    assert!(f.live_is("work"), "{out:?}\n{log}");
+    assert_eq!(decided().1, None, "{log}");
+    assert_eq!(suffixes(&f, "spare"), 0, "{log}");
+}
+
+/// A standing block on the live login leaves it no room, whatever its probe
+/// reads, so the last resort applies.
+#[test]
+fn a_standing_block_on_the_live_login_triggers_the_last_resort() {
+    let f = fleet(&[], &[]);
+    f.block("work", "session_limit", clock() + 3600);
+    let out = cycle(&f, rd(40.0, 40.0, None), &[("spare", rd(10.0, 97.0, None))]);
+    let log = f.log();
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert!(f.live_is("spare"), "{log}");
+    assert_eq!(decided().1, Some(name("spare")));
+}
+
+/// A live login whose week is above the ceiling but that still has room is
+/// not spent: the cycle does as before and stays.
+#[test]
+fn a_live_login_with_room_keeps_the_existing_outcome() {
+    let f = fleet(&[], &[]);
+    let out = cycle(&f, rd(10.0, 96.0, None), &[("spare", rd(10.0, 97.0, None))]);
+    let log = f.log();
+    assert!(f.live_is("work"), "{out:?}\n{log}");
+    assert_ne!(out, CycleOutcome::Swapped, "{log}");
+    assert_eq!(decided().1, None);
+    assert_eq!(suffixes(&f, "spare"), 0, "{log}");
+}
+
+/// A dry run decides the same target and moves nothing.
+#[test]
+fn a_dry_run_reports_the_same_target_without_moving() {
+    let f = fleet(&["third"], &[]);
+    let before = f.log();
+    let out = cycle_in(
+        &f,
+        exh(100.0, 50.0),
+        &[
+            ("spare", rd(10.0, 97.0, None)),
+            ("third", rd(10.0, 98.0, None)),
+        ],
+        Mode::DryRun,
+    );
+    assert_eq!(out, CycleOutcome::Swapped);
+    assert!(f.live_is("work"), "nothing moved");
+    assert_eq!(f.log(), before, "a dry run writes no log");
+    let (d, recorded) = decided();
+    assert_eq!(target(&d), Some("spare"));
+    assert_eq!(recorded, Some(name("spare")));
+}
+
+/// The affinity guard: a login under the ceiling in another organisation
+/// beats one above the ceiling in the live login's organisation.
+#[test]
+fn a_login_under_the_ceiling_in_another_organisation_beats_one_above_it() {
+    let f = fleet(
+        &["third"],
+        &[("work", "org-a"), ("spare", "org-a"), ("third", "org-b")],
+    );
+    let out = cycle(
+        &f,
+        exh(100.0, 50.0),
+        &[
+            ("spare", rd(10.0, 97.0, None)),
+            ("third", rd(10.0, 20.0, None)),
+        ],
+    );
+    let log = f.log();
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert!(f.live_is("third"), "{log}");
+    assert_eq!(decided().1, None);
+}
+
+/// A lower ceiling: the login under it is taken although the one above it
+/// has more room.
+#[test]
+fn a_login_under_the_ceiling_beats_one_above_it_with_more_room() {
+    let f = fleet(&["third"], &[]);
+    let s = Settings {
+        target_week_max: 60,
+        ..reporter()
+    };
+    let out = run_with(
+        &f,
+        s,
+        exh(100.0, 50.0),
+        &[
+            ("spare", rd(75.0, 20.0, None)),
+            ("third", rd(10.0, 65.0, None)),
+        ],
+        Mode::Watch,
+    );
+    let log = f.log();
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert!(f.live_is("spare"), "{log}");
+    assert_eq!(decided().1, None);
+}

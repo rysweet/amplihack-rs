@@ -125,6 +125,10 @@ pub struct Verdict {
     /// took a plan login without session room by the margin; `None`
     /// otherwise, a move onto a login with session room included.
     pub serve_way: Option<ServeWay>,
+    /// Issue #3860: the plan login above `--target-week-max` that the
+    /// last-resort pass took off a spent live login (`affinity::above_ceiling`),
+    /// for its swap line; `None` otherwise.
+    pub above_ceiling: Option<ProfileName>,
 }
 
 impl Verdict {

@@ -246,6 +246,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         move_due,
         session_line: session_line.clone(),
         serve_way: None,
+        above_ceiling: None,
     };
     // Read passed resets before an alert or fallback, even without usable
     // credit. Only a fresh reading establishes whether capacity has returned.

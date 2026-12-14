@@ -340,6 +340,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     (seen.live_spent, seen.move_due) = (verdict.live_spent, verdict.move_due);
     (seen.credit_available, seen.model_way) = (verdict.credit_available, verdict.model_way.clone());
     (seen.serve_way, seen.live_judged) = (verdict.serve_way.clone(), plan_live); // #3758, #3799.
+    seen.above_ceiling = verdict.above_ceiling.clone(); // #3860.
     if decision == Decision::Alert {
         // Why no move: on the logins the rotator may move to (plan logins it
         // may reach by organisation, a blocked one with no room), and on the
@@ -378,8 +379,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         seen.why = Some(session_room::stay(s, live, &movable, t, why));
     }
     let others = probes.iter().map(|(n, p)| (n.clone(), p.reading)).collect();
-    // `probed` is always `Some` here: `Room::of` treats `None` (test stubs
-    // only) as clean.
+    // `probed` is always `Some` here: `Room::of` treats `None` (test stubs only) as clean.
     Ok(Measurement {
         live: probe.reading,
         others,
