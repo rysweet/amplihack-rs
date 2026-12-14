@@ -698,30 +698,37 @@ fn filter_tags_uses_and_logic() {
 /// they pass inside a recipe run that selects another bundle.
 #[test]
 fn resolution_tests_pass_with_a_decoy_bundle_selected() {
+    #[allow(unused_mut)]
+    let mut tests = vec![
+        "commands::recipe::recipe_tests::resolve_recipe_path_finds_named_recipe_in_project_local_dir",
+        "commands::recipe::recipe_tests::resolve_recipe_path_prefers_cwd_for_bare_yaml_filename_with_working_dir_override",
+        "commands::recipe::recipe_tests::resolve_recipe_path_uses_working_dir_for_relative_yaml_paths",
+        "commands::recipe::recipe_tests::resolve_recipe_path_relative_path_resolves_under_amplihack_home",
+        "commands::recipe::recipe_tests::resolve_recipe_path_relative_path_resolves_under_repo_root_walked_from_working_dir",
+        "commands::recipe::recipe_tests::resolve_recipe_path_relative_path_prefers_cwd_over_amplihack_home",
+        "commands::recipe::recipe_tests::resolve_recipe_path_relative_path_falls_through_to_working_dir_when_no_root_matches",
+        "commands::recipe::recipe_tests::resolve_recipe_path_searches_repo_root_from_nested_working_dir",
+        "commands::recipe::recipe_tests::resolve_recipe_path_searches_amplihack_home_bundle_dir",
+        "commands::recipe::recipe_tests::resolve_recipe_path_skips_stale_smart_orchestrator_when_compatible_fallback_exists",
+        "commands::recipe::recipe_tests::resolve_recipe_path_fails_loudly_when_all_smart_orchestrator_candidates_are_stale",
+        "commands::recipe::recipe_tests::resolve_recipe_path_fails_loudly_for_absolute_stale_smart_orchestrator",
+        "commands::recipe::run::tests_execute::test_2582_authorization_keys_are_written_after_the_context_and_carried_by_the_file",
+        "commands::recipe::run::tests_execute::test_build_search_dirs_recipe_parent_first",
+        "commands::recipe::run::tests_execute::test_build_search_dirs_dedups_paths",
+        "commands::recipe::run::tests_execute::test_build_search_dirs_handles_no_parent_gracefully",
+        "commands::recipe::run::tests_root_sandbox::recipe_run_stops_before_the_runner_when_claude_would_refuse",
+        "commands::recipe::run::tests_terminal_record::a_runner_that_dies_without_a_result_still_names_the_run",
+        "commands::recipe::run::tests_root_sandbox::preflight_ignores_a_launcher_context_only_the_cwd_can_see",
+        "commands::recipe::run::tests_issue_3049_release_pin::pin_names_the_start_release_after_a_swap",
+        "commands::recipe::run::tests_context::capacity_warning::low_capacity_warns_with_the_reset_and_still_runs",
+    ];
+    // This test exists only on Linux, and the harness fails a name that runs no test.
+    #[cfg(target_os = "linux")]
+    tests.push(
+        "commands::recipe::run::tests_teardown::test_failure_path_reaps_orphaned_descendants",
+    );
     crate::test_support::bundle_root_decoy::assert_tests_pass_with_decoy_bundle(
         Some(crate::test_support::env_lock()),
-        &[
-            "commands::recipe::recipe_tests::resolve_recipe_path_finds_named_recipe_in_project_local_dir",
-            "commands::recipe::recipe_tests::resolve_recipe_path_prefers_cwd_for_bare_yaml_filename_with_working_dir_override",
-            "commands::recipe::recipe_tests::resolve_recipe_path_uses_working_dir_for_relative_yaml_paths",
-            "commands::recipe::recipe_tests::resolve_recipe_path_relative_path_resolves_under_amplihack_home",
-            "commands::recipe::recipe_tests::resolve_recipe_path_relative_path_resolves_under_repo_root_walked_from_working_dir",
-            "commands::recipe::recipe_tests::resolve_recipe_path_relative_path_prefers_cwd_over_amplihack_home",
-            "commands::recipe::recipe_tests::resolve_recipe_path_relative_path_falls_through_to_working_dir_when_no_root_matches",
-            "commands::recipe::recipe_tests::resolve_recipe_path_searches_repo_root_from_nested_working_dir",
-            "commands::recipe::recipe_tests::resolve_recipe_path_searches_amplihack_home_bundle_dir",
-            "commands::recipe::recipe_tests::resolve_recipe_path_skips_stale_smart_orchestrator_when_compatible_fallback_exists",
-            "commands::recipe::recipe_tests::resolve_recipe_path_fails_loudly_when_all_smart_orchestrator_candidates_are_stale",
-            "commands::recipe::recipe_tests::resolve_recipe_path_fails_loudly_for_absolute_stale_smart_orchestrator",
-            "commands::recipe::run::tests_execute::test_2582_authorization_keys_are_written_after_the_context_and_carried_by_the_file",
-            "commands::recipe::run::tests_execute::test_build_search_dirs_recipe_parent_first",
-            "commands::recipe::run::tests_execute::test_build_search_dirs_dedups_paths",
-            "commands::recipe::run::tests_execute::test_build_search_dirs_handles_no_parent_gracefully",
-            "commands::recipe::run::tests_root_sandbox::recipe_run_stops_before_the_runner_when_claude_would_refuse",
-            "commands::recipe::run::tests_teardown::test_failure_path_reaps_orphaned_descendants",
-            "commands::recipe::run::tests_terminal_record::a_runner_that_dies_without_a_result_still_names_the_run",
-            "commands::recipe::run::tests_root_sandbox::preflight_ignores_a_launcher_context_only_the_cwd_can_see",
-            "commands::recipe::run::tests_issue_3049_release_pin::pin_names_the_start_release_after_a_swap",
-        ],
+        &tests,
     );
 }
