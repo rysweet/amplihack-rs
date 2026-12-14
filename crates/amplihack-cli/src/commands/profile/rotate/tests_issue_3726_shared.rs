@@ -511,7 +511,8 @@ fn issue_3726_a_live_retry_deadline_is_reported_in_place_of_a_kept_reading() {
 
 /// Issue #3392: another host may be using the live login, so its row is
 /// always read from the endpoint, by `profile usage` and by the rotator,
-/// even while a reading of the same token within the bound is kept.
+/// even while a reading of the same token within the bound is kept, whether
+/// a profile holds the login or not.
 #[test]
 fn issue_3392_the_live_row_is_never_served_the_kept_reading() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
@@ -536,4 +537,14 @@ fn issue_3392_the_live_row_is_never_served_the_kept_reading() {
     assert_eq!(rotator.source, Some(Source::Direct));
     assert_eq!(session(&rotator), Some(3.0));
     assert_eq!(requests(&s), 3);
+
+    // The same login read as one no profile holds (`RowReader::home`), as
+    // the rotator reads an unowned live login: each read within the bound
+    // still sends its own request.
+    for (n, figure) in [(4, 4.0), (5, 5.0)] {
+        let home = rotator_reader(&s, 300).home();
+        assert_eq!(home.source, Some(Source::Direct));
+        assert_eq!(session(&home), Some(figure));
+        assert_eq!(requests(&s), n);
+    }
 }

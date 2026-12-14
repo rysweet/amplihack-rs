@@ -8,7 +8,8 @@
 //! `src/limit_note.rs` and the real command in the CLI's
 //! `issue_3392_shared_login.rs`. A session on a
 //! profile directory, or one that stopped on the login the rotator has
-//! already left, hands nothing over. Uses the event-scripted fake.
+//! already left, or one whose stop time the transcript does not give, hands
+//! nothing over. Uses the event-scripted fake.
 use super::*;
 use amplihack_hooks::limit_resume::NOTE_NOT_STARTED;
 use amplihack_hooks::limit_resume::decide::{home_session, stop_text};
@@ -16,11 +17,13 @@ use std::ffi::OsStr;
 
 const STOP: &str = "You've hit your session limit · resets 5pm (UTC)";
 
-/// A session on `~/.claude` with a proved pane, whose rotator moves to a
-/// login with room only when the stop is handed to it.
+/// A session on `~/.claude` with a proved pane, which stopped a moment
+/// before the hook started, whose rotator moves to a login with room only
+/// when the stop is handed to it.
 fn home_with_rotator() -> Fake {
     Fake {
         home_session: true,
+        stop: Some(START - 5),
         swap_on_note: Some(fresh(2)),
         ..Fake::with_pane()
     }
@@ -72,6 +75,35 @@ fn a_stop_on_the_login_the_rotator_already_left_is_not_handed_over() {
     let out = run_with(&limit_input("s", STOP), &mut d);
     assert_eq!(out, Outcome::ResumedKeys);
     assert!(d.notes.is_empty(), "notes: {:?}", d.notes);
+}
+
+#[test]
+fn a_stop_with_no_stop_time_is_not_handed_over() {
+    // Without the transcript's stop time the hook cannot tell whether the
+    // session stopped on the live login or on one the rotator just left.
+    let mut d = Fake {
+        stop: None,
+        ..home_with_rotator()
+    };
+    let out = run_with(&limit_input("s", STOP), &mut d);
+    assert_eq!(out, Outcome::NoCapacityTimeout);
+    assert!(d.notes.is_empty(), "notes: {:?}", d.notes);
+    assert!(d.keys.is_empty());
+}
+
+#[test]
+fn only_the_last_message_is_handed_over_when_there_is_one() {
+    let mut d = home_with_rotator();
+    let stop = input(json!({
+        "hook_event_name": "StopFailure",
+        "session_id": "s",
+        "error": "rate_limit",
+        "error_details": "a detail line",
+        "last_assistant_message": STOP,
+    }));
+    run_with(&stop, &mut d);
+    assert_eq!(d.notes.len(), 1);
+    assert_eq!(d.notes[0].1, STOP);
 }
 
 #[test]

@@ -1612,22 +1612,9 @@ impl RowReader {
         };
         #[cfg(unix)]
         let login = identity();
-        // Issue #3392: stored readings off for the rotator's live row, as
-        // the freshness re-read turns them off (`fresh_reread::reread_env`).
-        // Every live row, the rotator's or `profile usage`'s, skips the
-        // login's kept endpoint reading (#3726): another host may be using
-        // the live login, so its figure is asked of the endpoint.
         let unstored;
         let env = if live {
-            unstored = SourceEnv {
-                passive_max_age: if self.live_unstored {
-                    0
-                } else {
-                    self.env.passive_max_age
-                },
-                kept: false,
-                ..self.env.clone()
-            };
+            unstored = self.live_env();
             &unstored
         } else {
             &self.env
@@ -1707,8 +1694,27 @@ impl RowReader {
         })
     }
 
+    /// Issue #3392: the settings for a read of the live login, whether a
+    /// profile holds it ([`Self::profile_with`]) or not ([`Self::home`]).
+    /// Stored readings are off for the rotator's live row, as the freshness
+    /// re-read turns them off (`fresh_reread::reread_env`). Every live row,
+    /// the rotator's or `profile usage`'s, skips the login's kept endpoint
+    /// reading (#3726): another host may be using the live login, so its
+    /// figure is asked of the endpoint.
+    fn live_env(&self) -> SourceEnv {
+        SourceEnv {
+            passive_max_age: if self.live_unstored {
+                0
+            } else {
+                self.env.passive_max_age
+            },
+            kept: false,
+            ..self.env.clone()
+        }
+    }
+
     /// The `~/.claude` row of a login no profile holds: no passive step and
-    /// no refresh.
+    /// no refresh, and the live row's settings ([`Self::live_env`]).
     pub(super) fn home(&self) -> Probe {
         let claude = |m: ProbeMode| {
             usage_source::fallback_with(&self.binary, |bin| {
@@ -1729,7 +1735,7 @@ impl RowReader {
             overflow: false,
         };
         self.finish(usage_source::read_from(
-            &self.env,
+            &self.live_env(),
             &plan,
             self.store.root(),
             home,

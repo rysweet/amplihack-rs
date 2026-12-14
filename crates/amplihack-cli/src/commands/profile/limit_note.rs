@@ -2,31 +2,42 @@
 //! `limit-resume` hook starts when an interactive session on `~/.claude`
 //! stops at a usage limit on the rotator's live login.
 //!
-//! The stop text comes on standard input. It is read up to
-//! [`MAX_TEXT_BYTES`], matched by [`limit_patterns::limit_message`] and
-//! dropped: it is never printed, logged or stored. A recognised limit is
-//! handed to [`note_limit_block`], the writer recipe and agent steps use,
-//! under [`ledger_root`], so every rule of that writer holds: no ledger
-//! writes nothing, a stop that states no reset writes no block, a busy
-//! rotator is handed the block, and a standing block is not extended. The
-//! rotator's watch wakes on the new block (issue #2909) and moves at once.
+//! The stop text comes on standard input: the session's last message, or
+//! the error details when it has none. It is read up to [`MAX_TEXT_BYTES`]
+//! and dropped: it is never printed, logged or stored. Only its last
+//! non-empty line is judged, as the step reader judges a model's output
+//! ([`limit_patterns::positioned`]), because a line earlier in a message
+//! may be the model quoting a limit. A recognised limit is recorded under
+//! [`ledger_root`] by the writers recipe and agent steps use, by the same
+//! rules: a limit on one model ([`limit_patterns::limit_model`]) writes no
+//! block and is recorded for the login and that model ([`note_model_limit`],
+//! or [`note_credit_model_limit`] on a credit login), as the step path does
+//! (issue #3537); any other limit goes to [`note_limit_block`], where no
+//! ledger writes nothing, a stop that states no reset writes no block, a
+//! busy rotator is handed the block, and a standing block is not extended.
+//! The rotator's watch wakes on the new block (issue #2909) and moves at
+//! once.
 //!
 //! The hook starts this command and does not wait for it, so the command
 //! records its own outcome. With no rotate ledger it writes nothing to any
-//! rotate log (issue #3663) and says so on stderr only. Otherwise a stop
-//! text with no limit message, an input it cannot read and a login that is
-//! not a profile name each give one fixed line in the rotate log, beside
-//! the rotator's own lines; a recognised limit gives the writer's own
-//! lines. The exit status says which case it met
-//! ([`amplihack_utils::rotator_status::note_limit`]).
+//! rotate log (issue #3663) and says so on stderr only. Otherwise every
+//! outcome leaves one line in the rotate log, beside the rotator's own
+//! lines: a stop text with no limit message, an input it cannot read and a
+//! login that is not a profile name each give one fixed line, and a
+//! recognised limit gives the writer's own line, including those the step
+//! path gives on stderr only ([`every_outcome_logged`]). The exit status
+//! says which case it met ([`amplihack_utils::rotator_status::note_limit`]).
 //!
 //! [`note_limit_block`]: super::rotate::step_block::note_limit_block
+//! [`note_model_limit`]: super::rotate::step_block::note_model_limit
+//! [`note_credit_model_limit`]: super::rotate::step_block::note_credit_model_limit
+//! [`every_outcome_logged`]: super::rotate::step_block::every_outcome_logged
 //! [`ledger_root`]: super::rotate::step_block::ledger_root
 
 use super::auto_switch::fsx::exists;
 use super::name::ProfileName;
 use super::rotate::ledger::RotateState;
-use super::rotate::step_block::{ledger_root, note_limit_block, report};
+use super::rotate::step_block::{self as sb, ledger_root, note_limit_block, report};
 use crate::commands::recipe::run::limit_patterns;
 use amplihack_utils::rotator_status::note_limit::{NOTE_LIMIT_NO_LEDGER, NOTE_LIMIT_UNRECOGNISED};
 use std::io::Read;
@@ -64,10 +75,18 @@ pub(super) fn run(root: &Path, login: &str, stdin: impl Read) -> anyhow::Result<
         .take(MAX_TEXT_BYTES)
         .read_to_end(&mut stop)
         .inspect_err(|_| report(&rs, now, UNREAD_LINE))?;
-    let Some(message) = limit_patterns::limit_message(&stop, b"", now) else {
+    // The model-output position: the last non-empty line only.
+    let Some(message) = limit_patterns::limit_message(b"", &stop, now) else {
         report(&rs, now, UNRECOGNISED_LINE);
         return Ok(NOTE_LIMIT_UNRECOGNISED);
     };
-    note_limit_block(&root, &login, now, message.reset, message.kind);
+    let (at, until) = (now, message.reset);
+    sb::every_outcome_logged(|| match limit_patterns::limit_model(b"", &stop) {
+        Some(model) if sb::started_on_credit_login(&root, &login) => {
+            sb::note_credit_model_limit(&root, &login, at, until, model);
+        }
+        Some(model) => sb::note_model_limit(&root, &login, at, until, model),
+        None => note_limit_block(&root, &login, at, until, message.kind),
+    });
     Ok(0)
 }

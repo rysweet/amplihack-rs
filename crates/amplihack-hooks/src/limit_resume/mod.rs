@@ -852,8 +852,12 @@ fn run_with_affinity<D: Deps + ?Sized>(
     // is handed to the rotator once, after the watches are armed so the
     // swap it brings is not missed, and before the first read. A session
     // that stopped on an outgoing login (#2235) is not: the rotator has
-    // already left it. A failure is logged and the wait goes on.
+    // already left it. Nor is one with no stop time: a swap just before the
+    // hook started could then be read as after the stop, and the block
+    // written for the login the rotator moved to. A failure is logged and
+    // the wait goes on.
     if facts.limit
+        && stop.is_some()
         && let Some(login) = live_at_start
         && key_login == Some(login)
         && deps.session_on_home()

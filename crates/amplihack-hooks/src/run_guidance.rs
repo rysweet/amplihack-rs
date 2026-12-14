@@ -29,7 +29,7 @@ const DIRS_ENV: &str = "AMPLIHACK_RUN_GUIDANCE_DIRS";
 /// The variable that tells `deliver` which hook event runs it (issue #3599).
 const HOOK_EVENT_ENV: &str = "AMPLIHACK_HOOK_EVENT";
 /// The override for the `amplihack` binary, as `BinaryFinder` reads it.
-const BINARY_OVERRIDE_ENV: &str = "AMPLIHACK_AMPLIHACK_BINARY_PATH";
+pub(crate) const BINARY_OVERRIDE_ENV: &str = "AMPLIHACK_AMPLIHACK_BINARY_PATH";
 /// The exit status with which `deliver` says it recorded its own failure.
 const DELIVER_RECORDED_FAILURE: i32 = 1;
 /// The most guidance folders read from [`DIRS_ENV`], as `amplihack` reads.

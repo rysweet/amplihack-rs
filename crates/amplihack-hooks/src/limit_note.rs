@@ -60,8 +60,10 @@ fn stop_file(stop: &str) -> std::io::Result<std::fs::File> {
 
 /// Reaps `child` on its own thread when it exits, so it does not stay a
 /// zombie while the hook waits for a swap. Nothing waits for that thread.
+/// A thread that cannot be created is no reaper: the command still runs,
+/// and an exited one stays a zombie only until the hook exits.
 fn reap(mut child: Child) {
-    std::thread::spawn(move || {
+    let _ = std::thread::Builder::new().spawn(move || {
         let _ = child.wait();
     });
 }
@@ -82,7 +84,6 @@ mod tests {
     use std::fs;
     use std::io::Read;
     use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
 
     fn mkfifo(path: &Path) {
@@ -106,8 +107,8 @@ mod tests {
              cat > \"$r/stdin\"\n\
              : > \"$r/done\"\n"
         );
-        fs::write(&bin, script).unwrap();
-        fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
+        // No write descriptor in this process, so no ETXTBSY (#3699).
+        crate::test_support::write_executable_with_mode(&bin, &script, 0o700);
         let root = tempfile::tempdir().unwrap();
         mkfifo(&root.path().join("gate"));
         mkfifo(&root.path().join("done"));
@@ -125,24 +126,48 @@ mod tests {
             child.try_wait().unwrap().is_none(),
             "the command ended early"
         );
-        // Release the gate: open it for writing and close it.
+        release_and_wait(r);
+        assert!(child.wait().unwrap().success());
+        let argv = fs::read_to_string(r.join("argv")).unwrap();
+        assert_eq!(argv, "profile\nnote-limit\n--\nwork\n");
+        let seen_root = fs::read_to_string(r.join("root")).unwrap();
+        assert_eq!(Path::new(&seen_root), r);
+        let stdin = fs::read_to_string(r.join("stdin")).unwrap();
+        assert_eq!(stdin, "the stop text");
+    }
+
+    /// Releases the stand-in's gate (opens it for writing and closes it)
+    /// and returns once the stand-in opens `done`, its last act.
+    fn release_and_wait(r: &Path) {
         drop(
             fs::OpenOptions::new()
                 .write(true)
                 .open(r.join("gate"))
                 .unwrap(),
         );
-        // Opening `done` for reading returns once the stand-in opens it.
         let mut done = String::new();
         fs::File::open(r.join("done"))
             .unwrap()
             .read_to_string(&mut done)
             .unwrap();
-        assert!(child.wait().unwrap().success());
+    }
+
+    #[test]
+    fn note_finds_the_binary_starts_it_and_returns_before_it_runs() {
+        let _lock = crate::test_support::env_lock()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (_dir, bin, root) = stand_in();
+        let r = root.path();
+        let _bin = crate::test_support::EnvVarGuard::set(
+            crate::run_guidance::BINARY_OVERRIDE_ENV,
+            bin.to_str().unwrap(),
+        );
+        assert_eq!(note(r, "work", "the stop text"), Ok(()));
+        assert!(!r.join("argv").exists(), "the hook waited for the command");
+        release_and_wait(r);
         let argv = fs::read_to_string(r.join("argv")).unwrap();
         assert_eq!(argv, "profile\nnote-limit\n--\nwork\n");
-        let seen_root = fs::read_to_string(r.join("root")).unwrap();
-        assert_eq!(Path::new(&seen_root), r);
         let stdin = fs::read_to_string(r.join("stdin")).unwrap();
         assert_eq!(stdin, "the stop text");
     }

@@ -56,7 +56,8 @@
 //! the root (step 0), a ledger gone before the load (step 4), a block that
 //! already stands (step 5), and, issue #3763, a limit with no login to name
 //! or no kind to read (`step_no_login.rs`), and a limit on one model with no
-//! login to name (`step_model.rs`).
+//! login to name (`step_model.rs`). Issue #3392: `note-limit` logs steps 4
+//! and 5, and a block handed on, in the rotate log too (`step_logged.rs`).
 //!
 //! The order is fixed, and each step exists for a reason:
 //!
@@ -137,10 +138,13 @@ pub(in crate::commands::profile) use super::spend_blocks::model_wait::hold as ho
 pub use model::{no_store_model_line, note_credit_model_limit, note_model_limit};
 pub use model::{note_model_no_login, note_unattributed_model, spend};
 
+#[path = "step_logged.rs"]
+mod logged;
 /// Issue #3755: the lines for a limit that stores no block and has no other.
-/// Issue #3763: on stderr only.
+/// Issue #3763: on stderr only. Issue #3392: logged for `note-limit`.
 #[path = "step_no_login.rs"]
 mod no_login;
+pub use logged::every_outcome_logged;
 #[cfg(test)]
 pub(super) use no_login::SAID;
 #[cfg(test)]
@@ -221,20 +225,16 @@ pub fn note_limit_block(
     };
     #[cfg(test)]
     test_hook::before_store(&rs);
+    let logged = |line: &str| logged::stderr_only(&rs, at, line, no_login::stderr_line);
     match store(&rs, login, at, until, kind, credit) {
         Ok(Some(until)) => report(&rs, at, &msg::alert_step_limit_block(login, kind, until)),
-        Ok(None) => {
-            no_login::stderr_line(&no_login::not_stored_line(login, kind, no_login::STANDS))
-        }
-        Err(no_login::GONE) => {
-            no_login::stderr_line(&no_login::not_stored_line(login, kind, no_login::GONE));
-        }
+        Ok(None) => logged(&no_login::not_stored_line(login, kind, no_login::STANDS)),
+        Err(no_login::GONE) => logged(&no_login::not_stored_line(login, kind, no_login::GONE)),
         Err(NOT_LIVE) => report(&rs, at, &msg::step_limit_on_credit_login(login, kind)),
-        // Issue #3515: the rotator held the lock. The block is handed to it
-        // and is not lost, so the rotate log gets no ALERT now; the rotator
-        // writes one line when it applies the block.
+        // Issue #3515: the rotator held the lock; the block is handed to it,
+        // not lost, and the rotator logs one line when it applies the block.
         Err(BUSY) if handoff::hand_on(&rs, login, at, until, kind) => {
-            eprintln!("{}", msg::step_limit_block_handed_on(login, kind));
+            logged(&msg::step_limit_block_handed_on(login, kind))
         }
         Err(why) => report(
             &rs,

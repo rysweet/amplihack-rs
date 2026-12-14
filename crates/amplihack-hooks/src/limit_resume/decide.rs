@@ -74,14 +74,10 @@ pub fn stop_model(message: Option<&str>, details: Option<&str>) -> Option<LimitM
 }
 
 /// Issue #3392: the stop text handed to the rotator: the last assistant
-/// message, then the error details, one per line. The rotator's parser
-/// reads only a line in a usage-limit message's shape.
+/// message, or the error details when there is none. The command judges
+/// only its last non-empty line, as a step's model output is judged.
 pub fn stop_text(message: Option<&str>, details: Option<&str>) -> String {
-    [message, details]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join("\n")
+    message.or(details).unwrap_or_default().to_string()
 }
 
 /// Issue #3392: whether a session whose `CLAUDE_CONFIG_DIR` is
