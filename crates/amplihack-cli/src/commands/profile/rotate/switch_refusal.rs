@@ -2,7 +2,7 @@
 //! (issue #1691): the candidate skip reason from the prelude's snapshot, as
 //! a refusal the person can act on.
 
-use crate::commands::profile::auto_switch::kit::{CREDS, exists};
+use crate::commands::profile::auto_switch::kit::{CREDS, exists, now};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::identify::Skip;
 use crate::commands::profile::rotate::observe::Snap;
@@ -77,10 +77,14 @@ pub(in crate::commands::profile::rotate) fn skip_refusal(
         Skip::SignInEnd => snap.sign_in_ends.get(name.as_str()).map_or_else(
             || "its sign-in ends within --sign-in-end-margin".to_string(),
             |e| {
-                format!(
-                    "its sign-in ends at {}; the end has elapsed or is within --sign-in-end-margin; sign in to it again",
-                    crate::commands::profile::sign_in_end::utc(Some(*e))
-                )
+                let at = crate::commands::profile::sign_in_end::utc(Some(*e));
+                if *e <= now() {
+                    format!("its sign-in ended at {at}; the end has passed; sign in to it again")
+                } else {
+                    format!(
+                        "its sign-in ends at {at}, within --sign-in-end-margin; sign in to it again"
+                    )
+                }
             },
         ),
         Skip::NeedsSignIn => snap

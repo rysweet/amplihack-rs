@@ -41,6 +41,7 @@ use super::tests_swap::{Env, NOW, env, ino_at, json, n};
 use super::{HOLD_NOT_RECORDED, hold_note_for};
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::pointer;
+use crate::commands::profile::sign_in_end::Claude;
 use amplihack_utils::rotator_status::parse_cycle;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -61,7 +62,7 @@ fn watch_ctx(e: &Env) -> Ctx {
 }
 
 fn switch_to(e: &Env, name: &str) {
-    match switch_live(&e.store, &e.home, &n(name)) {
+    match switch_live(&e.store, &e.home, &n(name), Claude::CacheOnly) {
         Ok(Ok(Switched::Moved { .. })) => {}
         other => panic!("switch {name} failed: {other:?}"),
     }

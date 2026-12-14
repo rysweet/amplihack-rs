@@ -40,6 +40,7 @@ use crate::commands::profile::auto_switch::config::{self, ReadMode};
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::{OverflowEntry, overflow_names};
+use crate::commands::profile::sign_in_end::Claude;
 use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -52,7 +53,7 @@ fn mark_overflow(e: &Env, name: &str) {
 }
 
 fn switch_to(e: &Env, name: &str) {
-    match switch_live(&e.store, &e.home, &n(name)) {
+    match switch_live(&e.store, &e.home, &n(name), Claude::CacheOnly) {
         Ok(Ok(Switched::Moved { .. })) => {}
         other => panic!("switch {name} failed: {other:?}"),
     }
@@ -292,7 +293,7 @@ fn a_pinned_credit_login_is_not_probed_for_its_spend_and_not_blocked() {
         .insert("spare".into(), OverflowBlock::spend_limit(now() - 60));
     e.rs.save_ledger(&l).unwrap();
     let default_before = fs::read(e.root.join(".default")).ok();
-    match switch_live(&e.store, &e.home, &n("spare")) {
+    match switch_live(&e.store, &e.home, &n("spare"), Claude::CacheOnly) {
         Err(ProfileError::RotateRefused(reason)) => {
             assert!(reason.contains("blocked for its spend limit"), "{reason}");
         }
@@ -316,7 +317,7 @@ fn switch_refuses_an_overflow_profile_with_an_active_spend_block() {
     e.rs.save_ledger(&l).unwrap();
     let before = ino_at(&e.live());
 
-    match switch_live(&e.store, &e.home, &n("spare")) {
+    match switch_live(&e.store, &e.home, &n("spare"), Claude::CacheOnly) {
         Err(ProfileError::RotateRefused(reason)) => {
             assert!(
                 reason.starts_with("overflow profile spare is blocked for its spend limit until "),

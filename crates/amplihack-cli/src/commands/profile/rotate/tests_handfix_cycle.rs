@@ -17,6 +17,7 @@ use super::tests_handfix::{C, CREDS, Fx, L, M, by_path, fx, moved_line};
 use super::tests_swap::{ino_at, n, private};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{Liveness, now};
+use crate::commands::profile::sign_in_end::Claude;
 use std::collections::BTreeSet;
 
 pub(super) fn ctx(f: &Fx, measure: super::cycle::MeasureFn) -> Ctx {
@@ -212,7 +213,9 @@ fn a_profile_switch_is_never_taken_for_a_hand_change() {
     f.rs.save_ledger(&l).unwrap();
 
     assert_eq!(
-        switch_live(&f.store, &f.home, &n(C)).unwrap().unwrap(),
+        switch_live(&f.store, &f.home, &n(C), Claude::CacheOnly)
+            .unwrap()
+            .unwrap(),
         Switched::Moved {
             from: n(M),
             to: n(C)
