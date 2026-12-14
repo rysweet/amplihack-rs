@@ -753,7 +753,9 @@ fn a_stop_sends_the_runner_term_before_kill() {
     assert_eq!(status.code(), Some(129), "{status:?}");
     assert_gone(&[runner, child]);
     assert_eq!(
-        fs::read_to_string(fx.records.join("graceful.txt")).ok().as_deref(),
+        fs::read_to_string(fx.records.join("graceful.txt"))
+            .ok()
+            .as_deref(),
         Some("graceful\n"),
         "the runner's TERM handler did not run before teardown ended it"
     );
