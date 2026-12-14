@@ -51,9 +51,10 @@ not protected either.
 - When a usage read or a token refresh is still running, the switch waits
   for the next cycle.
 - A stop requested before the switch ends the rotator instead.
-- When the switch itself fails, the rotator logs it once for that binary,
-  removes its follow claim from `rotator.json` and keeps running. Status
-  then tells you to restart it. A later install is tried again.
+- When the switch itself fails, the rotator logs it once, stops following
+  the installed binary, removes its follow claim from `rotator.json` and
+  keeps running. It does not try again, even after a later install. Status
+  then tells you to restart it, and the restarted rotator follows again.
 
 The rotator records the path it follows in its start-up record
 (`rotator.json`: capability `follows_install` and field `follows`). Older

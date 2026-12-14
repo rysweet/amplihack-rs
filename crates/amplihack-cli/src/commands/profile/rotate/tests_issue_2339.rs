@@ -6,7 +6,7 @@
 use super::super::inflight::InFlight;
 use super::super::ledger::RotateState;
 use super::super::self_record;
-use super::{Step, decide, holds_own_pid, installed_link, status_line, tracked_path};
+use super::{BinaryLine, Step, decide, holds_own_pid, installed_link, status_line, tracked_path};
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
@@ -121,7 +121,7 @@ impl Host {
         )
     }
 
-    pub(super) fn status(&self) -> String {
+    pub(super) fn status(&self) -> BinaryLine {
         status_line(&self.rs, Some(&self.home), &self.proc_root)
     }
 }
@@ -247,8 +247,10 @@ fn no_proc_tracks_nothing_and_never_re_executes() {
     let link = h.link();
     let step = decide(Some(&link), &gone, || true, &AtomicBool::new(false));
     assert_eq!(step, Step::Stay);
-    let status = status_line(&h.rs, Some(&h.home), &gone);
-    assert!(status.starts_with("binary: unknown;"), "{status}");
+    assert_eq!(
+        status_line(&h.rs, Some(&h.home), &gone),
+        BinaryLine::Unknown
+    );
 }
 
 #[test]
@@ -300,19 +302,11 @@ fn status_promises_a_switch_only_for_a_rotator_that_follows_the_link() {
     let h = Host::new();
     let link = h.link();
     self_record::write(&h.rs, PID, 5, Some(&link)).unwrap();
-    assert_eq!(h.status(), "binary: current");
+    assert_eq!(h.status(), BinaryLine::Current);
     h.install(0o755);
-    let status = h.status();
-    assert!(
-        status.contains("switches to the installed binary at its next cycle"),
-        "{status}"
-    );
+    assert_eq!(h.status(), BinaryLine::Switches(PID));
     self_record::stop_following(&h.rs, PID).unwrap();
-    let status = h.status();
-    assert!(
-        status.contains("does not switch by itself; restart it"),
-        "{status}"
-    );
+    assert_eq!(h.status(), BinaryLine::Restart(PID));
 }
 
 /// A rotator spawned from a development build: its watch records what
@@ -325,14 +319,9 @@ fn status_tells_a_rotator_started_from_another_build_to_restart() {
     executable(&dev, b"dev build");
     h.run_from(&dev);
     self_record::write(&h.rs, PID, 5, h.tracked().as_deref()).unwrap();
-    let status = h.status();
-    assert!(status.starts_with("binary: replaced;"), "{status}");
-    assert!(
-        status.contains("does not switch by itself; restart it"),
-        "{status}"
-    );
+    assert_eq!(h.status(), BinaryLine::Restart(PID));
     self_record::write(&h.rs, PID, 5, Some(&dev)).unwrap();
-    assert!(h.status().contains("restart it"), "{}", h.status());
+    assert_eq!(h.status(), BinaryLine::Restart(PID));
 }
 
 /// With the link missing or not executable, status compares with nothing
@@ -343,11 +332,11 @@ fn status_counts_a_missing_installed_binary_as_replaced() {
     let link = h.link();
     self_record::write(&h.rs, PID, 5, Some(&link)).unwrap();
     fs::remove_file(&link).unwrap();
-    let status = h.status();
-    let shown = format!("no executable installed binary at {}", link.display());
-    assert!(status.starts_with("binary: replaced;"), "{status}");
-    assert!(status.contains(&shown), "{status}");
-    assert!(!status.contains("switches"), "{status}");
+    let missing = BinaryLine::NoInstalled {
+        pid: PID,
+        link: Some(link.clone()),
+    };
+    assert_eq!(h.status(), missing);
     h.install(0o644);
-    assert!(h.status().contains(&shown), "{}", h.status());
+    assert_eq!(h.status(), missing);
 }

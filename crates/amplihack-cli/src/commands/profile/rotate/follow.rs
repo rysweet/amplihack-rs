@@ -20,8 +20,9 @@
 //!
 //! The rotator records the path it tracks in `rotator.json` (`follows`).
 //! `status` promises a switch only when that path is the link it compares
-//! with. A failed exec removes the claim from the record, so status stops
-//! promising a switch the rotator has given up on.
+//! with. A failed exec ends following for the life of the process and
+//! removes the claim from the record, so status stops promising a switch
+//! the rotator has given up on.
 //!
 //! Transitions: `Stay` (same image, nothing tracked, no `/proc`, or a stop
 //! requested); `Unusable` (the tracked path is missing or not an executable
@@ -47,9 +48,10 @@
 //!   A signal that lands between that check and the new image installing
 //!   its handlers takes the default action and ends the process, leaving
 //!   a stale pid file; that gap is a few microseconds.
-//! - I8: when the exec fails, the failure is logged once for that binary,
-//!   the follow claim is removed from `rotator.json`, and the rotator
-//!   continues on its old image.
+//! - I8: when the exec fails, the failure is logged once, the rotator stops
+//!   following (no retry, not even for a later install), the follow claim
+//!   is removed from `rotator.json`, and the rotator continues on its old
+//!   image. A restart starts following again.
 //! - I9: no read and no token refresh is in flight at the exec; otherwise
 //!   the exec waits for the next cycle.
 //! - I10: a watch that is not `--spawned` and finds its own pid in
@@ -173,7 +175,6 @@ pub(super) struct Follow {
     /// This process's pid, whose record a failed exec updates.
     pid: u32,
     noted: Option<Step>,
-    failed: Option<Id>,
 }
 
 impl Follow {
@@ -196,12 +197,12 @@ impl Follow {
             argv,
             pid,
             noted: None,
-            failed: None,
         }
     }
 
     /// The path this rotator re-executes when its binary is replaced, for
-    /// `rotator.json`; `None` when it never re-executes.
+    /// `rotator.json`; `None` when it never re-executes, including after a
+    /// failed exec (I8).
     pub(super) fn tracked(&self) -> Option<&Path> {
         self.tracked.as_deref()
     }
@@ -228,10 +229,6 @@ impl Follow {
             self.noted = (step != Step::Stay).then_some(step);
             return;
         };
-        let id = identity(&target);
-        if id.is_some() && id == self.failed {
-            return;
-        }
         let shown = target.display();
         log_line(
             rs,
@@ -241,7 +238,7 @@ impl Follow {
             return;
         }
         let e = exec(&target, &self.argv);
-        self.failed = id;
+        self.tracked = None;
         log_line(
             rs,
             &format!("follow: re-exec failed ({e}); this rotator keeps its binary"),
@@ -261,36 +258,73 @@ fn note(step: &Step) -> &'static str {
     }
 }
 
-/// The `binary:` line of `rotate status`. The installed binary is the
-/// published link, and only when it is executable; there is no fallback to
-/// the binary running `status`, so a missing link reads as `replaced`.
-pub(super) fn status_line(rs: &RotateState, home: Option<&Path>, proc_root: &Path) -> String {
-    let link = home.map(installed_link);
-    let installed = link.as_deref().filter(|p| usable(p).is_some());
-    match rotator_binary(&rs.pid, proc_root, installed) {
-        RotatorBinary::NotRunning => "binary: -".into(),
-        RotatorBinary::Current => "binary: current".into(),
-        RotatorBinary::Replaced(pid) => match installed {
-            None => {
-                let shown =
-                    link.map_or("~/.local/bin/amplihack".into(), |p| p.display().to_string());
-                format!(
+/// The `binary:` line of `rotate status`, as a state; [`std::fmt::Display`]
+/// gives the text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum BinaryLine {
+    NotRunning,
+    Current,
+    /// Replaced, and no executable binary is at the published link.
+    NoInstalled {
+        pid: u32,
+        link: Option<PathBuf>,
+    },
+    /// Replaced, and the rotator follows the link: it switches by itself.
+    Switches(u32),
+    /// Replaced, and the rotator does not follow the link: restart it.
+    Restart(u32),
+    /// No `/proc` to compare with (macOS).
+    Unknown,
+}
+
+impl std::fmt::Display for BinaryLine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotRunning => f.write_str("binary: -"),
+            Self::Current => f.write_str("binary: current"),
+            Self::NoInstalled { pid, link } => {
+                let shown = link
+                    .as_ref()
+                    .map_or("~/.local/bin/amplihack".into(), |p| p.display().to_string());
+                write!(
+                    f,
                     "binary: replaced; there is no executable installed binary at {shown}; \
                      the rotator (pid {pid}) keeps its binary"
                 )
             }
-            Some(p) if super::self_record::follows_install(rs, pid, p) => format!(
+            Self::Switches(pid) => write!(
+                f,
                 "binary: replaced; the rotator (pid {pid}) switches to the installed binary at its next cycle"
             ),
-            Some(_) => format!(
+            Self::Restart(pid) => write!(
+                f,
                 "binary: replaced; the rotator (pid {pid}) runs another binary and does not switch \
                  by itself; restart it: {RESTART}"
             ),
+            Self::Unknown => write!(
+                f,
+                "binary: unknown; this host has no /proc to compare the rotator's binary with; \
+                 after an install or update, restart it: {RESTART}"
+            ),
+        }
+    }
+}
+
+/// The `binary:` line of `rotate status`. The installed binary is the
+/// published link, and only when it is executable; there is no fallback to
+/// the binary running `status`, so a missing link reads as replaced.
+pub(super) fn status_line(rs: &RotateState, home: Option<&Path>, proc_root: &Path) -> BinaryLine {
+    let link = home.map(installed_link);
+    let installed = link.as_deref().filter(|p| usable(p).is_some());
+    match rotator_binary(&rs.pid, proc_root, installed) {
+        RotatorBinary::NotRunning => BinaryLine::NotRunning,
+        RotatorBinary::Current => BinaryLine::Current,
+        RotatorBinary::Replaced(pid) => match installed {
+            None => BinaryLine::NoInstalled { pid, link },
+            Some(p) if super::self_record::follows_install(rs, pid, p) => BinaryLine::Switches(pid),
+            Some(_) => BinaryLine::Restart(pid),
         },
-        RotatorBinary::Unknown => format!(
-            "binary: unknown; this host has no /proc to compare the rotator's binary with; \
-             after an install or update, restart it: {RESTART}"
-        ),
+        RotatorBinary::Unknown => BinaryLine::Unknown,
     }
 }
 

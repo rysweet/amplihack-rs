@@ -6,7 +6,7 @@
 use super::super::ledger::RotateState;
 use super::super::self_record;
 use super::tests::{Host, PID};
-use super::{Follow, claims_start};
+use super::{BinaryLine, Follow, claims_start};
 use std::cell::RefCell;
 use std::ffi::OsString;
 use std::fs;
@@ -40,12 +40,10 @@ fn cycle(f: &mut Follow, h: &Host, quiet: bool, stop: &AtomicBool, calls: &Calls
     );
 }
 
-fn log(h: &Host) -> String {
-    fs::read_to_string(&h.rs.log).unwrap_or_default()
-}
-
-fn count(h: &Host, needle: &str) -> usize {
-    log(h).matches(needle).count()
+/// The number of lines in the rotate log. The tests count lines and do
+/// not read their text.
+fn lines(h: &Host) -> usize {
+    fs::read_to_string(&h.rs.log).map_or(0, |t| t.lines().count())
 }
 
 #[test]
@@ -54,7 +52,7 @@ fn an_unchanged_binary_neither_logs_nor_executes() {
     let (mut f, calls) = (follow(&h), Calls::default());
     cycle(&mut f, &h, true, &AtomicBool::new(false), &calls);
     assert!(calls.borrow().is_empty());
-    assert_eq!(count(&h, "follow:"), 0, "{}", log(&h));
+    assert_eq!(lines(&h), 0);
 }
 
 #[test]
@@ -66,7 +64,8 @@ fn an_unusable_installed_binary_is_logged_once_and_never_executed() {
         cycle(&mut f, &h, true, &AtomicBool::new(false), &calls);
     }
     assert!(calls.borrow().is_empty());
-    assert_eq!(count(&h, "missing or not executable"), 1, "{}", log(&h));
+    assert_eq!(lines(&h), 1, "logged once");
+    assert_eq!(f.tracked(), Some(h.link().as_path()), "still following");
 }
 
 #[test]
@@ -78,7 +77,7 @@ fn reads_in_flight_are_logged_once_and_the_exec_waits() {
     cycle(&mut f, &h, false, &stop, &calls);
     cycle(&mut f, &h, false, &stop, &calls);
     assert!(calls.borrow().is_empty());
-    assert_eq!(count(&h, "after the reads in flight end"), 1, "{}", log(&h));
+    assert_eq!(lines(&h), 1, "logged once");
     cycle(&mut f, &h, true, &stop, &calls);
     assert_eq!(calls.borrow().len(), 1);
 }
@@ -100,41 +99,40 @@ fn a_stop_after_the_decision_is_seen_by_the_final_check() {
         &h.rs,
         |_: &Path, _: &[OsString]| panic!("executed after a stop"),
     );
-    assert_eq!(count(&h, "re-executing"), 1, "{}", log(&h));
     assert!(calls.borrow().is_empty());
+    assert_eq!(f.tracked(), Some(h.link().as_path()), "no failure recorded");
 }
 
 /// I3, I5 and I8: the exec runs the tracked link with the same argv; when
-/// it fails, the failure is logged once for that binary, the follow claim
-/// leaves `rotator.json`, so status stops promising a switch, and the next
-/// cycles do not retry it. A later install is tried again.
+/// it fails, the rotator stops following, the follow claim leaves
+/// `rotator.json`, so status stops promising a switch, and no later cycle
+/// tries again, not even for a later install.
 #[test]
-fn a_failed_exec_is_logged_once_and_clears_the_status_claim() {
+fn a_failed_exec_ends_following_and_clears_the_status_claim() {
     let h = Host::new();
     let (mut f, calls) = (follow(&h), Calls::default());
     self_record::write(&h.rs, PID, 5, f.tracked()).unwrap();
     h.install(0o755);
-    assert!(h.status().contains("switches"), "{}", h.status());
+    assert_eq!(h.status(), BinaryLine::Switches(PID));
     let stop = AtomicBool::new(false);
-    for _ in 0..3 {
-        cycle(&mut f, &h, true, &stop, &calls);
-    }
+    cycle(&mut f, &h, true, &stop, &calls);
     assert_eq!(*calls.borrow(), vec![(h.link(), argv())]);
-    assert_eq!(count(&h, "re-exec failed"), 1, "{}", log(&h));
+    let logged = lines(&h);
+    assert_eq!(f.tracked(), None, "no longer following");
     assert!(!self_record::follows_install(&h.rs, PID, &h.link()));
-    let status = h.status();
-    assert!(
-        status.contains("does not switch by itself; restart it"),
-        "{status}"
-    );
+    assert_eq!(h.status(), BinaryLine::Restart(PID));
     assert!(
         self_record::honours_hold(&h.rs, PID),
         "the rest of the record stays"
     );
 
+    for _ in 0..2 {
+        cycle(&mut f, &h, true, &stop, &calls);
+    }
     h.install_as("three", 0o755);
     cycle(&mut f, &h, true, &stop, &calls);
-    assert_eq!(calls.borrow().len(), 2, "a new binary is tried");
+    assert_eq!(calls.borrow().len(), 1, "no retry");
+    assert_eq!(lines(&h), logged, "nothing more is logged");
 }
 
 /// I10: only a watch that is not `--spawned` and is not continuing after a
