@@ -53,6 +53,7 @@ When `CARGO_TARGET_DIR` is not set, the wrapper exports one of these paths:
 
 | Condition | Path |
 |---|---|
+| `AMPLIHACK_BUILD_TARGET_ROOT` is usable | `$AMPLIHACK_BUILD_TARGET_ROOT/amplihack-precommit-target-<hash>` |
 | `AMPLIHACK_WORK_ROOT` is usable | `$AMPLIHACK_WORK_ROOT/targets/amplihack-precommit-target-<hash>` |
 | Otherwise | `${XDG_CACHE_HOME:-$HOME/.cache}/amplihack/amplihack-precommit-target-<hash>` |
 
@@ -60,6 +61,28 @@ The work root is usable when it already exists as a real folder (not a link)
 owned by you, is not group- or world-writable, and is neither `/` nor your
 home folder. The wrapper never creates the work root; it creates `targets/`
 with mode `0700`.
+
+`AMPLIHACK_BUILD_TARGET_ROOT` names the folder the build folders go in
+directly, with no `targets/` below it. Use it to keep build folders on a
+data disk without moving the whole work root. It must pass the same checks
+as the work root, and the wrapper never creates it. When it is set but not
+usable, the wrapper prints one line on stderr and uses the next row of the
+table. An empty value is the same as unset. For example:
+
+```sh
+mkdir -m 700 /data/builds
+export AMPLIHACK_BUILD_TARGET_ROOT=/data/builds
+```
+
+The reclaim sweep runs in whichever cache root is chosen, so with this
+setting it reads `$AMPLIHACK_BUILD_TARGET_ROOT` and only entries there whose
+names start with `amplihack-precommit-target-`.
+
+The run end and `amplihack cleanup` read `AMPLIHACK_BUILD_TARGET_ROOT` from
+their own environment, not from the hook's. Set it for the `amplihack recipe
+run` process and for cleanup too, not only where the hook runs. Where only the
+hook has it, each run end prints a warning line for the folders the run
+created there and keeps them.
 
 The name is the same inside and outside a recipe run. There is no run suffix:
 each checkout has exactly one target, and every run that commits in that
@@ -124,6 +147,7 @@ since the wrapper records nothing in that case.
 | `AMPLIHACK_PRECOMMIT_CACHE_TTL_DAYS` | `7` | A cache is stale when nothing near its root has been modified for more than this many days (see [Staleness](#staleness)). `0` disables the reclaim sweep. |
 | `AMPLIHACK_PRECOMMIT_CACHE_MIN_FREE_GIB` | `5` | After a failed command, free space below this many GiB on the cache's filesystem is reported as a disk problem. |
 | `CARGO_TARGET_DIR` | unset | When set, the wrapper uses it unchanged. See [Explicit CARGO_TARGET_DIR](#explicit-cargo_target_dir). |
+| `AMPLIHACK_BUILD_TARGET_ROOT` | unset | When usable, the cache root is this folder, ahead of the work root and the XDG path. When set but not usable, one line on stderr and the usual root. See [Location](#location). |
 | `AMPLIHACK_WORK_ROOT` | unset in the wrapper | When usable, the cache root is `<work root>/targets`. See [Location](#location). |
 | `AMPLIHACK_RUN_ID`, `AMPLIHACK_RUN_DIR` | set by `amplihack recipe run` | Decide whether and where the target is recorded. See [Recording the target for a run](#recording-the-target-for-a-run). They do not change the target's name. |
 
@@ -194,9 +218,11 @@ Example, for a worktree whose target this run built first:
 target	/home/you/.amplihack/work/targets/amplihack-precommit-target-5e6f7a8b9c0d		created	/home/you/.amplihack/work/worktrees/amplihack-rs-1a2b3c4d/feat/issue-2039
 ```
 
-The origin tells cleanup who made the target. A `reused` target belongs to a
-checkout someone else built in, often the main checkout, and is not removed
-at the end of this run. See
+The origin tells cleanup who made the target. A `created` target is removed
+when the run ends, whatever its outcome, unless another active run records
+it or a live process uses it. A `reused` target belongs to a checkout
+someone else built in, often the main checkout, and is not removed at the
+end of this run. See
 [When a target is removed](../howto/clean-up-after-recipe-runs.md#when-a-target-is-removed).
 
 The wrapper writes nothing when any of these holds:
@@ -504,6 +530,7 @@ All messages go to stderr with the `amplihack:` prefix. Paths are printed with
 | A removal failed | `amplihack: could not remove <path>` or `amplihack: could not fully remove <path>` |
 | Command failed with enough free space | `amplihack: build cache <path> -- <n> GiB free on <mount>.` |
 | Command failed with free space below the minimum | a framed `OUT OF DISK SPACE -- this is not a compile error.` report |
+| `AMPLIHACK_BUILD_TARGET_ROOT` is set but not usable | one line naming the value; the usual location is used |
 
 ## Fallback to TMPDIR
 
@@ -537,6 +564,13 @@ target name inside and outside a run, the `created` and `reused` records,
 the duplicate-record check, and paths that try to inject shell or `printf`
 syntax. `cleanup/tests_targets.rs` checks that the Rust hash matches
 `sha256sum` for an existing and a removed checkout.
+`crates/amplihack-cli/tests/issue_1808_run_cleanup/build_target_root.rs`
+covers `AMPLIHACK_BUILD_TARGET_ROOT`: a private folder wins over the work
+root and nothing is made under the other roots; a missing, relative,
+linked, group-writable or world-writable value falls back with exactly one
+more stderr line; an empty value is the same as unset.
+`cleanup/tests_build_output.rs` and `cleanup/tests_run_dir.rs` cover the
+removal of `created` targets at the end of a run.
 
 ## See also
 
