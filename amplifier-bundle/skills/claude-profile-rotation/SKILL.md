@@ -544,7 +544,7 @@ tail ~/.claude-profiles/.auto-switch.d/resume/resume.log
 | `panicked` | The hook panicked. It exited `0`; report it. |
 | `duplicate` | A key resume was already recorded for that limit event (same session, text and login), or another hook resumed the session during the wait. |
 | `session-record-reset` | The session's record of earlier resumes could not be parsed. It was treated as no earlier resumes; the next resume with keys rewrites it, and until then each run logs this line. The run goes on, and its own line follows. Nothing for the user to do unless it repeats after a `resumed-keys` line. |
-| `limit-note-failed` | The hook could not hand the limit stop to the rotator, so the rotator moves at its next reading instead of at once. The wait goes on, and its own line follows. If it repeats, check that the `amplihack` binary sits beside `amplihack-hooks` or is on `PATH`. |
+| `limit-note-failed` | The hook could not hand the limit stop to the rotator, so the rotator moves at its next reading instead of at once. The wait goes on, and its own line follows. `detail=note-unrecognised` means the stop text held no limit message `amplihack` recognises (a new wording, for example); `note-no-ledger` means the rotator has never run under that root. For `note-not-started` or `note-failed`, check that the `amplihack` binary sits beside `amplihack-hooks` or is on `PATH`. |
 | `stop-hook-active` | Claude Code reported a stop hook already running; nothing was done. |
 | `guard-failed` | The resume state under `<root>/.auto-switch.d/resume/` could not be used safely. Check its owner and mode (`0700`). It can appear alone before a wake line (the session is still woken) or before `resume-keys-failed` (the event stays used). |
 

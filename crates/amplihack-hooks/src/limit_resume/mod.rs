@@ -141,12 +141,29 @@ pub const STOP_LINE_ABSENT: &str = "stop-line-absent";
 pub const NOTE_NOT_STARTED: &str = "note-not-started";
 
 /// The `detail` logged with `limit-note-failed` when `amplihack profile
-/// note-limit` ran and did not exit 0 (issue #3392).
+/// note-limit` ran and exited with a status other than `0` and the two
+/// below (issue #3392).
 pub const NOTE_FAILED: &str = "note-failed";
+
+/// The `detail` logged with `limit-note-failed` when `amplihack profile
+/// note-limit` found no usage-limit message in the stop text and recorded
+/// nothing (issue #3392). The hook decides a limit stop from the error code
+/// alone and the command from the text, so a new stop wording lands here.
+pub const NOTE_UNRECOGNISED: &str = "note-unrecognised";
+
+/// The `detail` logged with `limit-note-failed` when `amplihack profile
+/// note-limit` found no rotate ledger under the profile root and recorded
+/// nothing (issue #3392).
+pub const NOTE_NO_LEDGER: &str = "note-no-ledger";
 
 /// Every `detail` a `limit-note-failed` line can carry. Fixed words: the
 /// stop text and the error are never logged.
-pub const LIMIT_NOTE_FAILURES: [&str; 2] = [NOTE_NOT_STARTED, NOTE_FAILED];
+pub const LIMIT_NOTE_FAILURES: [&str; 4] = [
+    NOTE_NOT_STARTED,
+    NOTE_FAILED,
+    NOTE_UNRECOGNISED,
+    NOTE_NO_LEDGER,
+];
 
 /// Every `detail` a `moved-on` line can carry (#3771): the two screen
 /// verdicts above, [`keys::SCREEN_UNREADABLE`], `no-tmux-pane` for no pane

@@ -826,7 +826,10 @@ fn handle(cmd: ProfileCommands) -> Result<()> {
         }
         #[cfg(unix)]
         ProfileCommands::NoteLimit { login } => {
-            limit_note::run(store.root(), &login, std::io::stdin().lock())?
+            let code = limit_note::run(store.root(), &login, std::io::stdin().lock())?;
+            if code != 0 {
+                return Err(crate::command_error::exit_error(code));
+            }
         }
         #[cfg(unix)]
         ProfileCommands::Kind { command } => {
