@@ -42,6 +42,26 @@ impl Reader<'_> {
         result
     }
 
+    /// A claim scan's read. A login with no oauth token, or whose sign-in
+    /// ended, can claim no account (issue #3856). It comes back with no
+    /// account and stays watched by [`Bound::current`]. Any other failure,
+    /// or a login that changed during the read, keeps its error.
+    pub fn claim_bound(&self, dir: &Path, platform: bool) -> Result<Bound, &'static str> {
+        let before = stamp(dir)?;
+        match self.bound(dir, platform) {
+            Err(cause)
+                if reason::ended_login(cause) && stamp(dir).is_ok_and(|now| now == before) =>
+            {
+                Ok(Bound {
+                    dir: dir.to_path_buf(),
+                    stamp: before,
+                    account: None,
+                })
+            }
+            result => result,
+        }
+    }
+
     /// Read an OAuth identity without accepting a platform login.
     pub fn oauth(&self, dir: &Path) -> Result<Account, &'static str> {
         self.bound(dir, false)?.account.ok_or(reason::NO_TOKEN)

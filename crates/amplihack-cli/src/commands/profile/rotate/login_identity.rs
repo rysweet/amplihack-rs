@@ -318,7 +318,8 @@ impl std::fmt::Debug for Bound {
     }
 }
 impl Bound {
-    /// The account returned for this login; absent only for platform logins.
+    /// The account returned for this login; absent for platform logins and,
+    /// in a claim scan, for a login with no oauth token or an ended sign-in.
     pub fn account(&self) -> Option<&Account> {
         self.account.as_ref()
     }
