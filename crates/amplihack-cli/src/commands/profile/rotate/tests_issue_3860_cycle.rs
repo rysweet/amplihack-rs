@@ -333,6 +333,86 @@ fn a_live_login_above_the_ceiling_past_session_at_takes_the_login_with_room() {
     assert_eq!(decided().1, Some(name("spare")), "{log}");
 }
 
+/// The plan logins of the maintainer's host case besides `spare`.
+const HOST: [&str; 9] = [
+    "alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india",
+];
+
+/// One cycle on the maintainer's host case: the live login at session 100%,
+/// ten plan logins with weeks from 95.1% to 99.5% (all above the 95%
+/// ceiling, none under it) read as `plan`, and a usable credit login.
+fn host_cycle(f: &Fleet, plan: [(&str, Probed); 10]) -> CycleOutcome {
+    f.mark_overflow("credits");
+    let mut table: Vec<(&str, Probed)> = plan.to_vec();
+    table.push(("credits", rd(10.0, 10.0, None)));
+    run_with(f, credit_settings(), exh(100.0, 50.0), &table, Mode::Watch)
+}
+
+fn host_fleet() -> Fleet {
+    let names: Vec<&str> = HOST.iter().copied().chain(["credits"]).collect();
+    fleet(&names, &[])
+}
+
+/// The maintainer's host case (issue comment 7713129220): steps waited
+/// while the ceiling kept the rotator off accounts that still had room.
+/// The live login is spent, about ten plan logins are above the ceiling,
+/// some with session room and some without, and a credit login is usable.
+/// The cycle takes the login above the ceiling with session room and the
+/// most room (`charlie`, 95.6%). It neither stays on the spent live login
+/// nor moves onto credits, and logins with more week room but no session
+/// room (84% and above, past 85 minus 3) are passed over.
+#[test]
+fn a_host_of_logins_above_the_ceiling_takes_the_one_with_session_room_and_most_room() {
+    let f = host_fleet();
+    let out = host_cycle(
+        &f,
+        [
+            ("spare", rd(84.0, 95.1, None)),
+            ("alpha", exh(100.0, 96.0)),
+            ("bravo", rd(90.0, 95.2, None)),
+            ("charlie", rd(30.0, 95.6, None)),
+            ("delta", rd(10.0, 96.5, None)),
+            ("echo", rd(50.0, 97.0, None)),
+            ("foxtrot", rd(20.0, 98.0, None)),
+            ("golf", rd(70.0, 99.0, None)),
+            ("hotel", rd(83.0, 96.0, None)),
+            ("india", rd(10.0, 99.5, None)),
+        ],
+    );
+    let log = f.log();
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert!(f.live_is("charlie"), "{log}");
+    assert!(!f.live_is("credits") && !f.live_is("work"), "{log}");
+    assert_eq!(decided().1, Some(name("charlie")), "{log}");
+    assert_eq!(suffixes(&f, "charlie"), 1, "{log}");
+}
+
+/// The same host with no login above the ceiling that has session room:
+/// all weekly plan capacity is used, so the credit login is taken.
+#[test]
+fn a_host_of_logins_above_the_ceiling_without_session_room_takes_credits() {
+    let f = host_fleet();
+    let out = host_cycle(
+        &f,
+        [
+            ("spare", rd(84.0, 95.1, None)),
+            ("alpha", exh(100.0, 96.0)),
+            ("bravo", rd(90.0, 95.2, None)),
+            ("charlie", rd(84.0, 95.6, None)),
+            ("delta", rd(86.0, 96.5, None)),
+            ("echo", rd(99.0, 97.0, None)),
+            ("foxtrot", rd(88.0, 98.0, None)),
+            ("golf", exh(100.0, 99.0)),
+            ("hotel", rd(83.0, 96.0, None)),
+            ("india", rd(95.0, 99.5, None)),
+        ],
+    );
+    let log = f.log();
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert!(f.live_is("credits"), "{log}");
+    assert_eq!(decided().1, None, "{log}");
+}
+
 /// Off a working credit login the cycle leaves for a plan login above the
 /// ceiling with session room, and its swap line says so.
 #[test]
