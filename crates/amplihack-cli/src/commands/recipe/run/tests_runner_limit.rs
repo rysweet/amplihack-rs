@@ -1,0 +1,221 @@
+//! Issue #2022: the recipe runner has no default wall-clock limit.
+//!
+//! With `AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS` unset, `0` or not a whole
+//! number, no clock ends the run: only the runner's exit or a stop signal
+//! does. A positive value still sets a limit, with the same message as before.
+//! Each run test uses a stand-in runner that blocks on a FIFO and the
+//! executor's virtual clock, so no test waits for real time to pass.
+#![cfg(target_os = "linux")]
+
+use super::execute::{parse_runner_timeout, recipe_runner_timeout};
+use super::failure_class::{FailureClass, classify_error};
+use super::test_runner::RunnerWorker;
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+const TIMEOUT_ENV: &str = "AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS";
+const CAPABILITIES: &str = "case \"$1\" in --capabilities) printf '%b\\n' '\\173\"schema_version\":1,\"version\":\"fixture\",\"capabilities\":[\"codex_exec\",\"durable_recovery_v1\"]\\175'; exit 0 ;; esac\n";
+
+#[test]
+fn parse_runner_timeout_reads_only_positive_whole_seconds_as_a_limit() {
+    assert_eq!(parse_runner_timeout(None), Ok(None));
+    assert_eq!(parse_runner_timeout(Some("")), Ok(None));
+    assert_eq!(parse_runner_timeout(Some("   ")), Ok(None));
+    assert_eq!(parse_runner_timeout(Some("0")), Ok(None));
+    assert_eq!(
+        parse_runner_timeout(Some("5")),
+        Ok(Some(Duration::from_secs(5)))
+    );
+    assert_eq!(
+        parse_runner_timeout(Some(" 7 ")),
+        Ok(Some(Duration::from_secs(7)))
+    );
+    for invalid in ["abc", "-5", "1.5", "99999999999999999999999"] {
+        assert_eq!(parse_runner_timeout(Some(invalid)), Err(()), "{invalid}");
+    }
+}
+
+fn fixture_env() -> (
+    crate::test_support::EnvGuard,
+    crate::test_support::IsolatedWorkRoot,
+) {
+    let work_root = crate::test_support::IsolatedWorkRoot::new();
+    let mut env = crate::test_support::EnvGuard::capture(&[]);
+    env.assign("AMPLIHACK_AGENT_BINARY", "claude");
+    for key in crate::test_support::OUTER_RUN_IDENTITY_VARS {
+        env.clear(key);
+    }
+    (env, work_root)
+}
+
+fn mkfifo(path: &Path) {
+    let status = std::process::Command::new("mkfifo")
+        .arg(path)
+        .status()
+        .expect("failed to run mkfifo");
+    assert!(status.success(), "mkfifo {} failed", path.display());
+}
+
+/// Runs a stand-in runner that writes `ready`, then waits for one line on a
+/// FIFO the test holds, then reports success. The executor waits on a
+/// virtual clock. Virtual time moves on by seven hours, longer than the old
+/// six-hour default, and the executor must still be polling the runner two
+/// polls later. Releasing the FIFO then lets the runner exit 0.
+fn run_is_not_stopped_by_a_clock(value: Option<&str>) {
+    let _guard = crate::test_support::home_env_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (mut env, _work_root) = fixture_env();
+    match value {
+        Some(value) => env.assign(TIMEOUT_ENV, value),
+        None => env.clear(TIMEOUT_ENV),
+    }
+    assert_eq!(recipe_runner_timeout(), None, "{value:?} sets no limit");
+
+    let temp = tempfile::tempdir().expect("failed to create temp dir");
+    let runner = temp.path().join("recipe-runner-rs");
+    let ready = temp.path().join("ready");
+    let hold = temp.path().join("hold");
+    mkfifo(&hold);
+    // The test holds both ends, so the runner's open does not block and its
+    // read waits for the line the test writes.
+    let _hold_reader = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(&hold)
+        .unwrap();
+    let mut hold_writer = std::fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(&hold)
+        .unwrap();
+    crate::test_support::write_executable(
+        &runner,
+        &format!(
+            "#!/bin/sh\n{CAPABILITIES}echo ready > '{ready}'\nread _go < '{hold}'\n\
+             echo '{{\"recipe_name\":\"no-limit-probe\",\"success\":true,\"step_results\":[],\"context\":{{}}}}'\n",
+            ready = ready.display(),
+            hold = hold.display(),
+        ),
+    );
+    let recipe = temp.path().join("recipe.yaml");
+    std::fs::write(&recipe, "name: no-limit-probe\nsteps: []\n").expect("failed to write recipe");
+    env.assign("RECIPE_RUNNER_RS_PATH", &runner);
+
+    let dir = temp.path().to_path_buf();
+    let finished = Arc::new(AtomicBool::new(false));
+    let done = finished.clone();
+    let mut worker = RunnerWorker::spawn(None, true, move || {
+        let result = super::execute_recipe_via_rust_for_test(
+            &recipe,
+            &BTreeMap::new(),
+            false,
+            true,
+            &dir,
+            &[],
+            None,
+        )
+        .map(|_| ())
+        .map_err(|err| format!("{err:#}"));
+        done.store(true, Ordering::SeqCst);
+        result
+    });
+    crate::test_support::wait::wait_until(
+        "the runner to start and the executor to read its clock",
+        || ready.exists() && worker.clock_read(),
+    );
+    worker.advance(Duration::from_secs(7 * 60 * 60));
+    worker.wait_for_polls_after("two polls after seven virtual hours", 2);
+    assert!(
+        !finished.load(Ordering::SeqCst),
+        "{value:?}: the run ended while the runner was still waiting"
+    );
+
+    hold_writer
+        .write_all(b"go\n")
+        .expect("release the stand-in runner");
+    let result = worker.wait();
+    if let Err(error) = &result {
+        assert!(
+            !error.contains("timed out"),
+            "{value:?}: a clock stopped the run: {error}"
+        );
+    }
+    assert!(
+        result.is_ok(),
+        "{value:?}: the run should succeed: {result:?}"
+    );
+}
+
+#[test]
+fn with_no_variable_the_run_is_not_stopped_by_a_clock() {
+    run_is_not_stopped_by_a_clock(None);
+}
+
+#[test]
+fn zero_and_empty_set_no_limit() {
+    for value in ["0", "", " "] {
+        run_is_not_stopped_by_a_clock(Some(value));
+    }
+}
+
+#[test]
+fn an_invalid_value_sets_no_limit() {
+    for value in ["abc", "-5", "1.5"] {
+        run_is_not_stopped_by_a_clock(Some(value));
+    }
+}
+
+#[test]
+fn a_positive_value_stops_the_run_with_the_same_message() {
+    let _guard = crate::test_support::home_env_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (mut env, _work_root) = fixture_env();
+    env.assign(TIMEOUT_ENV, "1");
+    assert_eq!(recipe_runner_timeout(), Some(Duration::from_secs(1)));
+
+    let temp = tempfile::tempdir().expect("failed to create temp dir");
+    let runner = temp.path().join("recipe-runner-rs");
+    let hold = temp.path().join("hold");
+    mkfifo(&hold);
+    crate::test_support::write_executable(
+        &runner,
+        &format!(
+            "#!/bin/sh\n{CAPABILITIES}read _hold < '{}'\n",
+            hold.display()
+        ),
+    );
+    let recipe = temp.path().join("recipe.yaml");
+    std::fs::write(&recipe, "name: limit-probe\nsteps: []\n").expect("failed to write recipe");
+    env.assign("RECIPE_RUNNER_RS_PATH", &runner);
+
+    let dir = temp.path().to_path_buf();
+    let mut worker = RunnerWorker::spawn(Some((&hold, 1)), true, move || {
+        super::execute_recipe_via_rust_for_test(
+            &recipe,
+            &BTreeMap::new(),
+            false,
+            true,
+            &dir,
+            &[],
+            None,
+        )
+        .map(|_| ())
+    });
+    worker.time_out_after_ready("the executor's first clock read", || true);
+    let error = worker
+        .wait()
+        .expect_err("a 1 s limit stops a runner that never ends");
+    let message = format!("{error:#}");
+    assert!(
+        message.starts_with("recipe-runner-rs timed out after 1s"),
+        "{message}"
+    );
+    assert_eq!(classify_error(&error).class, FailureClass::Indeterminate);
+}

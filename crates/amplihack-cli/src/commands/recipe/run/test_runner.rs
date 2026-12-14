@@ -5,7 +5,7 @@ use crate::test_support::unix_process::FifoWorker;
 use amplihack_utils::clock::{Clock, SystemClock};
 use std::cell::RefCell;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -20,6 +20,8 @@ pub(super) fn current() -> Option<Arc<Control>> {
 pub(super) struct Control {
     cancelled: AtomicBool,
     started: AtomicBool,
+    /// How many times the executor has slept between polls (issue #2022).
+    polls: AtomicUsize,
     time: Option<Mutex<Instant>>,
 }
 
@@ -43,6 +45,7 @@ impl Clock for Control {
         // Virtual time advances only on the test thread, after readiness.
         // A real bounded poll lets the child run and cancellation be observed.
         SystemClock.sleep(d.min(crate::test_support::wait::POLL));
+        self.polls.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -66,6 +69,7 @@ impl<T: Send + 'static> RunnerWorker<T> {
         let control = Arc::new(Control {
             cancelled: AtomicBool::new(false),
             started: AtomicBool::new(false),
+            polls: AtomicUsize::new(0),
             time: virtual_time.then(|| Mutex::new(Instant::now())),
         });
         let worker_control = control.clone();
@@ -78,14 +82,29 @@ impl<T: Send + 'static> RunnerWorker<T> {
 
     /// Waits until the executor has read its clock and `ready` holds, then
     /// moves virtual time on by the runner timeout the executor reads
-    /// (`recipe_runner_timeout`, from `AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS`
-    /// or its default). The executor's next poll therefore times out,
-    /// whatever timeout the test configured.
+    /// (`recipe_runner_timeout`, from `AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS`).
+    /// The executor's next poll therefore times out, whatever limit the test
+    /// configured. There is no default limit (issue #2022), so a test that
+    /// calls this must set the variable to a positive number of seconds.
     pub(super) fn time_out_after_ready(&self, what: &str, mut ready: impl FnMut() -> bool) {
         crate::test_support::wait::wait_until(what, || self.clock_read() && ready());
         // The first clock read has happened, so advancing cannot precede
         // the executor's deadline origin. Readiness itself consumes no budget.
-        self.advance(super::execute::recipe_runner_timeout());
+        self.advance(
+            super::execute::recipe_runner_timeout().expect(
+                "a test that times the runner out sets AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS",
+            ),
+        );
+    }
+
+    /// Waits until the executor has slept between polls `n` more times than
+    /// it had when this was called. A run still being polled after virtual
+    /// time has moved on was not stopped by that time.
+    pub(super) fn wait_for_polls_after(&self, what: &str, n: usize) {
+        let from = self.control.polls.load(Ordering::SeqCst);
+        crate::test_support::wait::wait_until(what, || {
+            self.control.polls.load(Ordering::SeqCst) >= from + n
+        });
     }
 
     /// Whether the work has read this worker's clock yet. Code that measures

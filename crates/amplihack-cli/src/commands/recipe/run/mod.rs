@@ -579,6 +579,8 @@ mod tests_parent_watch;
 mod tests_root_sandbox;
 #[cfg(test)]
 mod tests_runner_git_environment;
+#[cfg(all(test, target_os = "linux"))]
+mod tests_runner_limit;
 #[cfg(test)]
 mod tests_step_tiers;
 #[cfg(test)]
