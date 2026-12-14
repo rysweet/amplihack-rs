@@ -21,8 +21,9 @@
 //! - an unrelated session started later in the same pane, under another
 //!   Claude Code process, takes nothing, and the copy is still there for
 //!   the copied session's own next prompt;
-//! - the prompt hook waits on the commit lock for at most
-//!   `PROMPT_LOCK_TIMEOUT`, and only for its own process's copy.
+//! - the prompt hook never waits on the commit lock: it tries it once,
+//!   only for its own process's copy, and leaves the copy to the next
+//!   `move-resume` hook when the lock is held.
 
 use amplihack_hooks::limit_resume::decide::session_key;
 use amplihack_hooks::limit_resume::guard::{FsGuard, GuardStore};
@@ -536,12 +537,14 @@ fn an_unrelated_session_in_the_same_pane_takes_nothing() {
     );
 }
 
-/// With the commit lock held elsewhere, the copied session's prompt waits
-/// for it at most `PROMPT_LOCK_TIMEOUT`, then still records the prompt; a
-/// prompt from any other process does not wait at all.
+/// With the commit lock held elsewhere, the copied session's prompt tries
+/// it once and does not wait (`PROMPT_LOCK_TIMEOUT` is zero, so no sleep
+/// or retry is on the prompt path), then still records the prompt; a
+/// prompt from any other process does not try the lock at all.
 #[test]
-fn the_prompt_hook_waits_on_the_lock_no_longer_than_its_bound() {
+fn the_prompt_hook_never_waits_on_the_lock() {
     use std::os::fd::AsRawFd;
+    assert_eq!(PROMPT_LOCK_TIMEOUT, std::time::Duration::ZERO);
     let r = root();
     let mut d = Fake::new(r.path(), Some(moved(4, 120)), copy_walk());
     run(&mut d, OLD_ID);
@@ -550,6 +553,8 @@ fn the_prompt_hook_waits_on_the_lock_no_longer_than_its_bound() {
     // SAFETY: flock on an open descriptor; it reads no memory.
     assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) }, 0);
 
+    // The lock's retry interval is 100 ms; one try returns well before it.
+    let bound = std::time::Duration::from_millis(90);
     let t = std::time::Instant::now();
     record_prompt_in_pane_at(
         r.path(),
@@ -558,10 +563,7 @@ fn the_prompt_hook_waits_on_the_lock_no_longer_than_its_bound() {
         OTHER_LINEAGE,
         d.now + 5,
     );
-    assert!(
-        t.elapsed() < PROMPT_LOCK_TIMEOUT,
-        "no wait for another process"
-    );
+    assert!(t.elapsed() < bound, "no wait for another process");
 
     let t = std::time::Instant::now();
     record_prompt_in_pane_at(
@@ -572,11 +574,7 @@ fn the_prompt_hook_waits_on_the_lock_no_longer_than_its_bound() {
         d.now + 6,
     );
     let waited = t.elapsed();
-    assert!(waited >= PROMPT_LOCK_TIMEOUT, "waited {waited:?}");
-    assert!(
-        waited < PROMPT_LOCK_TIMEOUT * 8,
-        "waited {waited:?}, past the bound"
-    );
+    assert!(waited < bound, "waited {waited:?} for a held lock");
     let new = session_key(NEW_ID);
     assert_eq!(store(&r).prompted_at(&new).unwrap(), Some(d.now + 6));
     assert_eq!(

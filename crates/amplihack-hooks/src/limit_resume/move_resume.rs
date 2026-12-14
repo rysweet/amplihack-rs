@@ -101,6 +101,20 @@
 //! have run since: the record, not the ledger's last cycle, says the
 //! rotator made the move.
 //!
+//! When a move screen shows in that watch, which can be up to `MAX_WAIT`
+//! after the move, the hook takes the deferral (ending `moved-on` with
+//! [`SUPERSEDED`] when a newer hook took it first) and checks again,
+//! before any key, that auto-switch is on (else `disabled`) and that the
+//! swap record is still the same move and still [`qualifies`] (else
+//! `not-resumed` with [`DEFERRAL_DROPPED`]): a hand switch, or a move onto
+//! an API-key login, made while it watched gets no keys.
+//!
+//! A hook that took the deferral it walks, or whose commit claimed the
+//! move, owns the walk: a newer waiter for the session (the refused turn's
+//! own `Stop` names one just as the menu shows) does not end it, since the
+//! newer hook cannot take the move and the menu would be left half-walked.
+//! The newer hook goes on waiting for its own turn.
+//!
 //! A hook that takes a deferral and finds on its first read that the move
 //! no longer qualifies (its login is no longer live, or a newer record
 //! replaced it) logs `not-resumed` with [`DEFERRAL_DROPPED`] and waits as
@@ -659,6 +673,13 @@ fn decide<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogFailed)
     };
 
     let redeferred = deferred == Some(rec.swapped_at);
+    // A hook answering a deferred move took the deferral, so no newer hook
+    // can take the move: it owns the walk from its first screen, and every
+    // hook owns it once its commit claimed the move. An owner does not
+    // stand down to a newer waiter (the refused turn's own `Stop` names
+    // one just as the menu shows); the newer hook goes on waiting for its
+    // own turn, and a commit it makes for the same move is `Duplicate`.
+    let mut owns_walk = redeferred;
     let mut watching = false;
     let mut screen = deps.move_screen(&pane);
     if screen == MoveScreen::Unrecognised(SCREEN_UNKNOWN) {
@@ -762,10 +783,64 @@ fn decide<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogFailed)
                 break;
             }
         }
-        if deps.guard().take_deferred_move(&session).is_err() {
-            let now = deps.now();
-            return line(deps, now, Outcome::GuardFailed, r, Some(&pane), None, None);
+        // The deferral is this hook's to answer only while it is still
+        // recorded as this move: a newer hook that took it first is the one
+        // that answers the move, and a newer deferral is left for it.
+        let now = deps.now();
+        match deps.guard().take_deferred_move(&session) {
+            Ok(Some(t)) if t == rec.swapped_at => {}
+            Ok(taken) => {
+                if let Some(t) = taken
+                    && deps.guard().defer_move(&session, t).is_err()
+                {
+                    return line(deps, now, Outcome::GuardFailed, r, Some(&pane), None, None);
+                }
+                return line(
+                    deps,
+                    now,
+                    Outcome::MovedOn,
+                    r,
+                    Some(&pane),
+                    None,
+                    Some(SUPERSEDED),
+                );
+            }
+            Err(_) => {
+                return line(deps, now, Outcome::GuardFailed, r, Some(&pane), None, None);
+            }
         }
+        // The watch can last up to `MAX_WAIT`, and the record and the
+        // setting were read when it began. Before any key, both are read
+        // again: auto-switch must still be on, and the swap record must
+        // still be this move and still qualify, so a hand `profile switch`
+        // or a move onto an API-key login since then gets no keys (#3851).
+        if !deps.auto_switch_on() {
+            return line(deps, now, Outcome::Disabled, r, Some(&pane), None, None);
+        }
+        let Ok(last_resume) = deps.guard().last_resume(&session) else {
+            return line(deps, now, Outcome::GuardFailed, r, Some(&pane), None, None);
+        };
+        let current = deps.read_swap(now);
+        let cycle = deps.read_cycle(now);
+        let still = current.as_ref().is_some_and(|c| {
+            c.seq == rec.seq
+                && c.swapped_at == rec.swapped_at
+                && c.live_login == rec.live_login
+                && c.from_login == rec.from_login
+                && qualifies(c, cycle.as_ref(), rec.swapped_at, last_resume, now)
+        });
+        if !still {
+            return line(
+                deps,
+                now,
+                Outcome::NotResumed,
+                r,
+                Some(&pane),
+                None,
+                Some(DEFERRAL_DROPPED),
+            );
+        }
+        owns_walk = true;
     }
 
     // The walk: one step per screen, each screen after the first read
@@ -989,6 +1064,9 @@ fn decide<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogFailed)
             match deps.wait_event(deadline) {
                 Event::Redrawn => break deps.move_screen(&pane),
                 Event::Swap | Event::Prompted => continue,
+                // Left half-walked, the menu would wait for a person: the
+                // newer hook cannot take this move (see `owns_walk`).
+                Event::Superseded if owns_walk || committed_at.is_some() => continue,
                 Event::Superseded => {
                     let now = deps.now();
                     match gone(deps, now) {

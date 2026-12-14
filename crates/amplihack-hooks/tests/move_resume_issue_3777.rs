@@ -38,7 +38,9 @@ use amplihack_hooks::limit_resume::move_screen::{
 };
 use amplihack_hooks::limit_resume::{Deps, Event, Outcome};
 use amplihack_utils::rotator_status::CycleStatus;
-use amplihack_utils::rotator_status::swap_record::{OverflowTarget, SwapReading, SwapRecord};
+use amplihack_utils::rotator_status::swap_record::{
+    API_KEY_TIER, OverflowTarget, SwapReading, SwapRecord,
+};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
 use std::path::Path;
@@ -212,6 +214,13 @@ struct Fake {
     /// When set, the `Prompted` event after that comes with a marker
     /// written at this time.
     second_prompt: Option<i64>,
+    /// What `auto_switch_on` reports.
+    auto_switch: bool,
+    /// When set, auto-switch is turned off with the next `Prompted` event.
+    off_at_prompt: bool,
+    /// When set, a newer hook takes the deferred move with the next
+    /// `Prompted` event.
+    guard_take_at_prompt: bool,
 }
 
 impl Fake {
@@ -250,6 +259,9 @@ impl Fake {
             unwatched: 0,
             next_prompt: None,
             second_prompt: None,
+            auto_switch: true,
+            off_at_prompt: false,
+            guard_take_at_prompt: false,
         }
     }
     fn screens(mut self, s: &[&str]) -> Self {
@@ -267,7 +279,7 @@ impl Fake {
 
 impl Deps for Fake {
     fn auto_switch_on(&mut self) -> bool {
-        true
+        self.auto_switch
     }
     fn now(&mut self) -> i64 {
         self.now
@@ -325,6 +337,12 @@ impl Deps for Fake {
             run(&mut second);
             self.guard = std::mem::take(&mut second.guard);
             self.second_stop = Some(second.lines);
+        }
+        if e == Event::Prompted && std::mem::take(&mut self.off_at_prompt) {
+            self.auto_switch = false;
+        }
+        if e == Event::Prompted && std::mem::take(&mut self.guard_take_at_prompt) {
+            self.guard.deferred = None;
         }
         if e == Event::Prompted
             && let Some(t) = self.next_prompt.take()
@@ -1560,4 +1578,157 @@ fn a_second_prompt_ends_a_deferred_moves_watch() {
     );
     assert_eq!(d.captures, 3, "the idle capture, the prompt's, one draw");
     assert_eq!(d.guard.deferred, Some(START + 30));
+}
+
+// ── A deferred move's watch: walk ownership and a second check ─────────────
+// Crusty review of PR #3870, round 3.
+
+/// The deferred-move scenario: the hook defers a rotator move at START+30,
+/// then the session's next prompt (START+480) brings up the account menu.
+fn deferred_to_menu(menu_screens: &[String]) -> Fake {
+    let mut screens = vec![IDLE.to_string()];
+    screens.extend(menu_screens.iter().cloned());
+    let screens: Vec<&str> = screens.iter().map(String::as_str).collect();
+    let mut d = Fake::new(None)
+        .screens(&screens)
+        .events(&[Event::Swap, Event::Prompted]);
+    d.cycle = Some(cycle("swapped", "work"));
+    d.swaps.push_back(SwapRecord {
+        swapped_at: START + 30,
+        ..moved(5, 0)
+    });
+    d.next_prompt = Some(START + 480);
+    d
+}
+
+/// Concern 1: the refused turn's own `Stop` starts a newer hook just as the
+/// menu shows. The deferral is already taken, so the newer hook cannot take
+/// the move; the hook walking it does not stand down between two keys, and
+/// the menu is not left half-walked.
+#[test]
+fn a_newer_hook_between_two_keys_does_not_end_a_deferred_walk() {
+    let mut d = deferred_to_menu(&[
+        account_menu(0, true),
+        account_menu(1, true),
+        account_menu(2, true),
+        account_menu(3, true),
+        confirmation(false, true, false),
+    ]);
+    // After the first Down, the second hook claims the session.
+    d.events.push_back(Event::Superseded);
+    d.second_stop = Some(Vec::new());
+    let (code, err) = run(&mut d);
+    assert_eq!((code, err.as_str()), (0, ""));
+    let second = d.second_stop.take().unwrap();
+    assert_eq!(
+        second,
+        vec![(Outcome::NoCapacityTimeout, None)],
+        "the newer hook ran, found no move it could take, and waited"
+    );
+    let waiter = d.guard.waiters.get(&session_key(SESSION_ID)).copied();
+    assert_ne!(
+        waiter.map(|[_, start]| start),
+        Some(START),
+        "the waiter marker was replaced mid-walk"
+    );
+    assert_eq!(
+        d.keys,
+        vec![Key::Down, Key::Down, Key::Down, Key::Enter, Key::Enter],
+        "the walk went on to the confirmation"
+    );
+    assert_eq!(
+        d.lines,
+        vec![
+            (Outcome::NotResumed, Some(MOVE_DEFERRED.to_string())),
+            (Outcome::ResumedKeys, Some(CONFIRM_ANSWERED.to_string())),
+        ]
+    );
+}
+
+/// Concern 1, before the walk: a hook that has not taken the deferral or
+/// claimed the move still stands down to a newer waiter.
+#[test]
+fn a_newer_hook_before_any_move_still_supersedes() {
+    let mut d = Fake::new(None).events(&[Event::Superseded]);
+    d.second_stop = Some(Vec::new());
+    run(&mut d);
+    assert_eq!(
+        d.lines,
+        vec![(Outcome::MovedOn, Some(SUPERSEDED.to_string()))]
+    );
+}
+
+/// Concern 2: a hand switch made during the deferred move's watch replaces
+/// the swap record. When the menu shows, the move no longer qualifies, so
+/// the menu gets no keys.
+#[test]
+fn a_hand_switch_during_a_deferred_watch_gets_no_keys() {
+    let mut d = deferred_to_menu(&[account_menu(0, true)]);
+    d.events = [Event::Swap, Event::Swap, Event::Prompted].into();
+    d.swaps.push_back(SwapRecord {
+        swapped_at: START + 200,
+        rotator_plan_move: false,
+        from_login: "work".into(),
+        live_login: "spare".into(),
+        ..moved(6, 0)
+    });
+    let (code, err) = run(&mut d);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert!(d.keys.is_empty(), "keys: {:?}", d.keys);
+    assert_eq!(
+        d.lines,
+        vec![
+            (Outcome::NotResumed, Some(MOVE_DEFERRED.to_string())),
+            (Outcome::NotResumed, Some(DEFERRAL_DROPPED.to_string())),
+        ]
+    );
+    assert_eq!(d.guard.deferred, None, "the dropped deferral is taken");
+}
+
+/// Concern 2: a move onto the API-key tier is never answered, even when
+/// the menu shows for a deferral made before it.
+#[test]
+fn a_move_onto_an_api_key_login_during_a_deferred_watch_gets_no_keys() {
+    let mut d = deferred_to_menu(&[account_menu(0, true)]);
+    d.events = [Event::Swap, Event::Swap, Event::Prompted].into();
+    d.swaps
+        .push_back(credit_moved("work", "keyed", Some(API_KEY_TIER)));
+    run(&mut d);
+    assert!(d.keys.is_empty(), "keys: {:?}", d.keys);
+    assert_eq!(
+        d.lines.last(),
+        Some(&(Outcome::NotResumed, Some(DEFERRAL_DROPPED.to_string())))
+    );
+}
+
+/// Concern 2: auto-switch turned off during the deferred move's watch: the
+/// menu that shows at the next prompt gets no keys.
+#[test]
+fn auto_switch_turned_off_during_a_deferred_watch_gets_no_keys() {
+    let mut d = deferred_to_menu(&[account_menu(0, true)]);
+    d.off_at_prompt = true;
+    run(&mut d);
+    assert!(d.keys.is_empty(), "keys: {:?}", d.keys);
+    assert_eq!(
+        d.lines,
+        vec![
+            (Outcome::NotResumed, Some(MOVE_DEFERRED.to_string())),
+            (Outcome::Disabled, None),
+        ]
+    );
+}
+
+/// The deferral was taken by a newer hook before the menu showed: that
+/// hook answers the move, and this one ends without keys.
+#[test]
+fn a_deferral_taken_by_a_newer_hook_is_not_walked_twice() {
+    let mut d = deferred_to_menu(&[account_menu(0, true)]);
+    // The newer hook takes the record between the prompt and the capture.
+    d.guard_take_at_prompt = true;
+    run(&mut d);
+    assert!(d.keys.is_empty(), "keys: {:?}", d.keys);
+    assert_eq!(
+        d.lines.last(),
+        Some(&(Outcome::MovedOn, Some(SUPERSEDED.to_string())))
+    );
 }

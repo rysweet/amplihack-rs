@@ -1353,7 +1353,8 @@ impl Deps for SystemDeps {
 /// Called by the `UserPromptSubmit` hook with the resolved profile root;
 /// silent and never fails. It takes the commit lock only to follow a copy
 /// marked for its own tmux pane by its own Claude Code process (issue
-/// #3852), and then waits for it at most [`PROMPT_LOCK_TIMEOUT`]. It writes
+/// #3852), and then tries for it once, without waiting
+/// ([`PROMPT_LOCK_TIMEOUT`] is zero). It writes
 /// nothing unless `<root>/.auto-switch.d/resume/` already exists and is
 /// private.
 pub fn record_prompt(root: &Path, session_id: Option<&str>) {
@@ -1372,14 +1373,17 @@ pub fn record_prompt_at(root: &Path, session_id: Option<&str>, now: i64) {
     record_prompt_in_pane_at(root, session_id, None, &[], now);
 }
 
-/// Longest the `UserPromptSubmit` hook waits for the commit lock to follow
-/// a copy (issue #3852). Only the copied session's own prompt ever asks
-/// for it ([`GuardStore::follow_copy`] checks the marker's process before
-/// it locks), and the lock is otherwise held only for a commit's few file
-/// writes. When it is not had in time, the prompt is still recorded and
-/// the session's next `move-resume` hook, which follows the copy at its
-/// start, moves the records instead.
-pub const PROMPT_LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(250);
+/// How long the `UserPromptSubmit` hook waits for the commit lock to follow
+/// a copy (issue #3852): not at all. The lock is tried once with `LOCK_NB`
+/// (a zero timeout makes [`amplihack_utils::secure_files::lock_exclusive_timeout`]
+/// try once and never sleep), so the prompt path has no timer, retry or
+/// sleep. Only the copied session's own prompt ever asks for the lock
+/// ([`GuardStore::follow_copy`] checks the marker's process before it
+/// locks), and the lock is otherwise held only for a commit's few file
+/// writes. When it is held, the prompt is still recorded and the session's
+/// next `move-resume` hook, which follows the copy at its start, moves the
+/// records instead.
+pub const PROMPT_LOCK_TIMEOUT: std::time::Duration = std::time::Duration::ZERO;
 
 /// [`record_prompt_at`] in the tmux pane named by `link`
 /// ([`keys::copy_link`]), from a hook whose ancestors are `lineage`

@@ -14829,7 +14829,15 @@ records the move under `resume/deferred/` for the session, logs
 `not-resumed` with `move-deferred`, and goes on waiting. When the
 session's next prompt is written, it watches the pane and walks the first
 move screen that shows, so an account menu that comes up at that prompt
-is answered even though no turn has ended; it then takes the record. That
+is answered even though no turn has ended; it then takes the record.
+The watch can last as long as the hook may wait, so before any key the
+hook reads the setting and the swap record again: with auto-switch off it
+logs `disabled`, and when the record is no longer the same move or the
+move no longer qualifies (a hand `profile switch`, or a move onto an
+API-key login, since the deferral) it logs `not-resumed` with
+`deferral-dropped`. Either way it sends no keys. When a newer hook took
+the record first, this one ends as `moved-on` with `superseded` and the
+newer one answers the move. That
 watch reads at most 32 draws: a turn that runs draws all the time, so
 when none of them shows a move screen the watch ends (`moved-on`,
 `draws-spent`), and a second prompt also ends it (`moved-on`), leaving the
@@ -14855,7 +14863,12 @@ watch finds this in the one read it makes after arming. This bounds the
 waiters for turns that start without a typed prompt, such as a turn woken
 by the limit-resume hook's exit `2`, which write no prompt marker. With no
 prompt between them, the newer hook judges moves from the same time as the
-older one, so a move the older would have answered is not lost. A name is
+older one, so a move the older would have answered is not lost. A hook
+that is walking the move screens does not end when its name is replaced
+once it has taken the deferred record it walks or claimed the move: the
+refused turn's own `Stop` names a newer hook just as the menu shows, and
+that hook can no longer take the move, so standing down would leave the
+menu half-walked. The newer hook goes on waiting for its own turn. A name is
 pruned with the prompt markers.
 
 After `Copy to <account> and continue`, the session goes on under a new
@@ -14872,8 +14885,8 @@ resume record, prompt marker, deferred move and waiter name to its own id,
 under the resume lock, and removes the copy record. A `claude` started
 later in the same pane is another process: it takes nothing and takes no
 lock, and the record stays for the copied session. The
-`UserPromptSubmit` hook waits for the lock at most 250 ms; when it does
-not get it, the prompt is still recorded and the session's next
+`UserPromptSubmit` hook tries the lock once and never waits for it; when
+it does not get it, the prompt is still recorded and the session's next
 `move-resume` hook moves the records. A copy record written when the
 confirmation's Enter was sent but no copy followed names a process whose
 session id did not change, so no hook takes it, and it is pruned with
