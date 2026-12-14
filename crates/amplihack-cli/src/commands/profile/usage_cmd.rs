@@ -442,7 +442,10 @@ pub(super) fn run(store: &ProfileStore, names: &[String], opts: UsageOpts) -> Re
         eprintln!("{w}");
     }
     let now = now_secs();
-    let env = SourceEnv::from_env(mode, Duration::from_secs(secs));
+    let mut env = SourceEnv::from_env(mode, Duration::from_secs(secs));
+    // Issue #3726: the spend pass below runs only for direct rows, so a
+    // credits-on login is read directly rather than served its kept reading.
+    env.spend_probe = spend && mode == ProbeMode::Ordered;
     // Issue #1844: found only when a row falls back to `claude`.
     let reader = RowReader {
         store: store.clone(),
@@ -1613,7 +1616,12 @@ impl RowReader {
         #[cfg(unix)]
         let p = {
             let mut p = p;
-            if !p.report.week_models.is_empty() && p.source != Some(Source::Passive) {
+            // Issue #3726: a passive or cached row was not read here and is
+            // never recorded below, so it needs no login proof; a cached
+            // reading is tied to the login by its access-token match.
+            if !p.report.week_models.is_empty()
+                && !matches!(p.source, Some(Source::Passive | Source::Cached))
+            {
                 p.model_login = login.filter(|&before| identity() == Some(before));
             }
             p
@@ -1629,7 +1637,7 @@ impl RowReader {
             eprintln!("{}", swap_warning(name));
         }
         if let Some(account) = account.filter(|_| unchanged)
-            && p.source != Some(Source::Passive)
+            && !matches!(p.source, Some(Source::Passive | Source::Cached))
             && let Some(report) = recorded_report(&p.report, p.error, p.direct_failure)
         {
             let o = observation(name.as_str(), &account, &report);
@@ -1745,7 +1753,10 @@ impl RowReader {
     pub(super) fn finish(&self, mut p: Probe) -> Probe {
         if self.keep_raw
             && p.raw.is_none()
-            && matches!(p.source, Some(Source::Passive | Source::Direct))
+            && matches!(
+                p.source,
+                Some(Source::Passive | Source::Direct | Source::Cached)
+            )
             && !matches!(p.error, Some(ErrorReason::NotSignedIn(_)))
         {
             p.raw = Some(Raw {
@@ -2810,7 +2821,7 @@ pub(super) fn render_table(rows: &[Row]) -> String {
 pub(super) fn raw_lines(out: &mut String, row: &Row) {
     if let Some(raw) = &row.raw {
         match row.source {
-            Some(s @ (Source::Passive | Source::Direct)) => {
+            Some(s @ (Source::Passive | Source::Direct | Source::Cached)) => {
                 out.push_str(&format!("  ({}: no claude output)\n", s.as_str()));
             }
             _ => {
@@ -3097,6 +3108,14 @@ pub(super) fn source_notes(rows: &[Row]) -> Vec<String> {
                     ));
                 }
             }
+            // Issue #3726: a kept reading notes only that credits were on;
+            // the shape is never written to disk, and with `--spend` such a
+            // reading is not served (see `usage_source::cached`).
+            (Some(Source::Cached), None) if r.spend == Spend::NotProbed => {
+                notes.push(format!(
+                    "note: profile \"{name}\": kept reading gave usage credits on; windows cached, spend not probed; no extra_usage shape is kept"
+                ));
+            }
             (Some(Source::Direct), Some(shape)) => {
                 let ending = match r.spend {
                     Spend::Ok | Spend::LimitReached => "spend from claude",
@@ -3156,8 +3175,8 @@ pub(super) fn observations_at(rows: &[Row], at: i64) -> Vec<(Observation, Taken)
         // Issue #2218: an excluded row has no reading to record.
         .filter(|r| r.is_login())
         // Issue #1844: a passive row is a stored reading; recording it again
-        // would keep it fresh for ever.
-        .filter(|r| r.source != Some(Source::Passive))
+        // would keep it fresh for ever. Issue #3726: so is a cached row.
+        .filter(|r| !matches!(r.source, Some(Source::Passive | Source::Cached)))
         .filter_map(|r| {
             let report = recorded_report(&r.report, r.error, r.direct_failure)?;
             let o = observation(&r.profile, &r.account, &report);
