@@ -128,10 +128,13 @@ pub struct UsageReport {
     pub session: Option<UsageWindow>,
     pub week_all: Option<UsageWindow>,
     pub week_models: Vec<UsageWindow>,
-    /// `false` only when a reading showed no session window; `true`
-    /// otherwise, including rows that could not be read. When `false`,
-    /// `session` is `None`, `week_all` is `Some` and the state is `Ok` or
-    /// `WeeklyExhausted`.
+    /// `false` only when a plan reading showed no session window next to
+    /// its all-models week (issue #1818); `true` otherwise, including rows
+    /// that could not be read. When `false`, `session` is `None`, `week_all`
+    /// is `Some` and the state is `Ok` or `WeeklyExhausted`. Issue #3847: a
+    /// credit login's reading ([`parse_credit_usage`]) has no session or
+    /// week window at all and keeps `true`, since nothing showed that no
+    /// session limit applies; its `session` and `week_all` are both `None`.
     pub session_limit: bool,
     /// Issue #1797: when the reading was taken, epoch seconds, if that was
     /// before the read. Set only for a passive reading (issue #1844), which
@@ -218,10 +221,9 @@ static RESET: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Reads `/usage` output. Usage lines come from stdout only; the phrases are
-/// looked for in both streams. Issue #3847: output with no usage line but a
-/// credit login's spend section ([`credit_form`]) is `Ok`, or `SpendLimit`
-/// when its figure shows the limit reached, with no window. The exit status is deliberately not an input:
-/// output that parses counts even after a non-zero exit.
+/// looked for in both streams. The exit status is deliberately not an input:
+/// output that parses counts even after a non-zero exit. A credit login's
+/// spend section is not read here: see [`parse_credit_usage`].
 pub fn parse_usage(stdout: &str, stderr: &str, now: i64) -> UsageReport {
     let mut report = UsageReport::empty(UsageState::Unparsed);
     // Issue #1818: whether any session line showed a reset. Any line that
@@ -271,19 +273,43 @@ pub fn parse_usage(stdout: &str, stderr: &str, now: i64) -> UsageReport {
         UsageState::WeeklyExhausted
     } else if report.session.is_some() || report.week_all.is_some() {
         UsageState::Ok
-    } else if let Some(used_up) = credit_form(stdout).filter(|_| !any_line) {
-        // Issue #3847: a credit login shows no session or week line, only
-        // its spend against a limit. No window is kept.
-        if used_up {
-            UsageState::SpendLimit
-        } else {
-            UsageState::Ok
-        }
     } else if !any_line && says(NOT_LOGGED_IN) {
         UsageState::NotLoggedIn
     } else {
         UsageState::Unparsed
     };
+    report
+}
+
+/// Issue #3847: reads the `/usage` output of a login marked as overflow (a
+/// credit login), which may show no session or week line, only its spend
+/// against a limit. Output [`parse_usage`] reads as `Unparsed` with no usage
+/// line at all, but with a spend section ([`credit_form`]), is `Ok`, or
+/// `SpendLimit` when its figure shows the limit reached, with no window and
+/// `session_limit` left `true`. Everything else is [`parse_usage`]'s answer.
+///
+/// Only a login marked as overflow is read this way. A plan login's output
+/// that lost its usage lines stays `Unparsed` even with an `Extra usage`
+/// panel, so a cut-short plan reading is never taken for room.
+///
+/// The spend-section form is unverified: no `/usage` text of a credit login
+/// has been captured (issue #3847 stays open on that). The headings and
+/// figures follow the wording of Claude Code's extra-usage panel. Text in
+/// any other form stays `Unparsed`, as before this reader existed.
+pub fn parse_credit_usage(stdout: &str, stderr: &str, now: i64) -> UsageReport {
+    let mut report = parse_usage(stdout, stderr, now);
+    let any_line =
+        report.session.is_some() || report.week_all.is_some() || !report.week_models.is_empty();
+    if report.state != UsageState::Unparsed || any_line {
+        return report;
+    }
+    if let Some(used_up) = credit_form(stdout) {
+        report.state = if used_up {
+            UsageState::SpendLimit
+        } else {
+            UsageState::Ok
+        };
+    }
     report
 }
 

@@ -34,6 +34,7 @@ use std::time::{Duration, Instant};
 /// Issue #3728, point 12: an `overflow-in` target read in the cycle.
 #[path = "fresh_credit.rs"]
 mod credit;
+/// Issue #3734: its stale re-read still runs after a 429 (an open decision).
 #[path = "live_fresh.rs"]
 pub(in crate::commands::profile) mod live;
 /// Issue #3728: a failed target's last good reading after its resets.

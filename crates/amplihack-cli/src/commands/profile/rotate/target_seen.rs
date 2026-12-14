@@ -155,8 +155,8 @@ impl Extra {
 
     /// Issue #3734: whether a usage read of this cycle was refused by the
     /// endpoint (`target_confirm::refused_read`): the live login's or a
-    /// candidate's. No further usage read is made in the cycle. In memory
-    /// only: the next cycle reads as usual.
+    /// candidate's. No further candidate read is made in the cycle; the live
+    /// step's stale re-read (`live_fresh`) still runs. In memory only.
     pub fn refused(&self) -> bool {
         let refused = super::target_confirm::refused_read;
         self.live_label.is_some_and(refused) || self.labels.values().any(|l| refused(*l))

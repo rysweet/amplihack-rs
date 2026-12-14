@@ -1347,6 +1347,30 @@ fn a_credit_login_read_by_usage_reports_its_state_not_unparsed() {
     }
 }
 
+/// Issue #3847: only a login marked as overflow is read for a spend
+/// section. A plan login whose `/usage` text shows an `Extra usage` figure
+/// and no usage line stays `unparsed`, so text that lost its usage lines is
+/// never taken for room.
+#[test]
+fn a_plan_login_with_only_an_extra_usage_figure_stays_unparsed() {
+    let f = Fixture::new(false);
+    for body in [
+        "Extra usage: $12.40 / $50.00 spent\n",
+        "Extra usage: $50.00 / $50.00 spent\n",
+    ] {
+        f.canned("a", &format!("{BANNER}\n\n{body}"));
+        let out = f
+            .cmd(&["profile", "usage", "--json", "a"])
+            .env(PROBE_ENV, "text")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(rows[0]["overflow"], false, "{}", rows[0]);
+        assert_eq!(rows[0]["state"], "unparsed", "{body}: {}", rows[0]);
+    }
+}
+
 /// Issue #3847: text that does not parse stays `unparsed`, including text
 /// near the credit form that has no spend figure.
 #[test]

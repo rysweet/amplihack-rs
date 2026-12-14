@@ -15,11 +15,16 @@
   usage read: no target confirmation, no read of a credit login before a move
   onto it, and no read of a plan login whose stored reset has passed. A target
   it would have read is taken on the reading it holds under the same checks,
-  or is unknown for the cycle. The next cycle reads as usual.
+  or is unknown for the cycle. The next cycle reads as usual. The one read
+  still made is the live step's re-read of a stale live reading, since the
+  live login is never decided on a last good reading; whether a 429 should
+  stop it too is left open on #3734.
 - The swap line of a target taken on its last good reading names when that
   reading was taken, as a UTC minute.
-- A credit login's `/usage` text, which has an `Extra usage` spend section
-  and no session or week line, now reads as `ok`, or `spend_limit` when the
-  spend figure shows the limit reached, with no session or week figure.
-  Before, every fresh read of such a login gave `unparsed`. Text that does
-  not parse still gives `unparsed`.
+- The `/usage` text of a login marked as overflow, when it has an `Extra
+  usage` spend section and no session or week line, now reads as `ok`, or
+  `spend_limit` when the spend figure shows the limit reached, with no
+  session or week figure. A login not marked as overflow is never read this
+  way, so a plan reading that lost its usage lines stays `unparsed`. The
+  spend-section form has not been checked against a captured credit login's
+  output, so #3847 stays open until one is (refs #3847).

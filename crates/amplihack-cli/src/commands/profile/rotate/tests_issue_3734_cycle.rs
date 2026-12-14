@@ -10,20 +10,22 @@
 
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::cycle::{Ctx, CycleOutcome, Mode};
-use crate::commands::profile::rotate::decide::Probed;
 use crate::commands::profile::rotate::decide::last_good::LAST_GOOD_MAX_AGE_SECS;
 use crate::commands::profile::rotate::decide::target_seen::Extra;
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
-    BOTH, Fleet, clock, fleet, name, run_tuned, unread,
+    BOTH, Fleet, clock, fleet, name, reporter, run_full, run_tuned, stub, unread,
 };
+use crate::commands::profile::rotate::decide::{Probed, Reading, Win, Windows};
 use crate::commands::profile::rotate::measure::ProbeLabel;
 use crate::commands::profile::rotate::settings::Settings;
 use crate::commands::profile::rotate::tests_issue_1870::rd;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
 thread_local! {
     static READS: Cell<usize> = const { Cell::new(0) };
+    /// Every login [`named`] was asked to read, in order.
+    static NAMED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
 /// The gate's usage read, a stand-in for the endpoint: it counts each
@@ -168,4 +170,146 @@ fn a_429_candidate_without_a_usable_last_good_reading_is_not_taken() {
             assert!(f.live_is("work"), "{label} {age:?}: {log}");
         }
     }
+}
+
+// --- (e), (f): the credit read and the post-reset read ------------------------------------
+//
+// Test (b) counts the gate's confirming read. The cycle has two other usage
+// reads that a refusal now skips: the read of a credit login before an
+// `overflow-in` move (`fresh_credit.rs`) and the read of a plan login whose
+// stored reset has passed (`fresh_reread.rs`). Each is counted here by the
+// login it reads, against the same cycle with a transport failure in place
+// of the 429, which still makes the read.
+
+const HOUR: i64 = 3_600;
+const DAY: i64 = 86_400;
+
+/// A usage read that records the login it reads and answers with room.
+fn named(ctx: &Ctx, who: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel>) {
+    NAMED.with(|r| r.borrow_mut().push(who.to_string()));
+    let mut p = windowed((17.0, clock() + 5 * HOUR), (2.0, clock() + 6 * DAY));
+    p.observed_at = Some((ctx.now)());
+    (p, None)
+}
+
+fn reads_of(who: &str) -> usize {
+    NAMED.with(|r| r.borrow().iter().filter(|n| *n == who).count())
+}
+
+/// A reading of both windows, each `(percent used, reset)`; a window at
+/// 100% makes it exhausted, as a probe reports it.
+fn windowed(session: (f64, i64), week: (f64, i64)) -> Probed {
+    let win = |(used, reset): (f64, i64)| {
+        Some(Win {
+            used,
+            resets_at: Some(reset),
+        })
+    };
+    let reading = if session.0 >= 100.0 || week.0 >= 100.0 {
+        Reading::Exhausted {
+            session: Some(session.0),
+            week: Some(week.0),
+        }
+    } else {
+        Reading::Measured {
+            session: session.0,
+            week: week.0,
+        }
+    };
+    Probed {
+        reading,
+        windows: Windows {
+            session: win(session),
+            week: win(week),
+            week_models: Vec::new(),
+            model_account: None,
+            no_session_limit: false,
+        },
+        ..Probed::platform()
+    }
+}
+
+/// `--session-at 95 --week-at 98 --overflow-wait 0`, as issue #3558's.
+fn overflow_settings() -> Settings {
+    Settings {
+        session_at: 95,
+        week_at: 98,
+        overflow_wait: 0,
+        ..reporter()
+    }
+}
+
+/// One watch cycle with `work` live and its session full, the probes
+/// `table`, `lg` blocked and unread with `lg_label`, and [`named`] as the
+/// usage read.
+fn cycle_named(f: &Fleet, table: &[(&str, Probed)], lg_label: ProbeLabel) -> CycleOutcome {
+    NAMED.with(|r| r.borrow_mut().clear());
+    // `lg` is held by its own block, so its unknown reading is not room a
+    // move could wait for; only its refused read matters here.
+    f.block("lg", "session_limit", clock() + 3 * HOUR);
+    let mut table = table.to_vec();
+    table.push(("lg", unread()));
+    run_full(
+        f,
+        overflow_settings(),
+        windowed((100.0, clock() + 3 * HOUR), (63.0, clock() + 3 * DAY)),
+        &table,
+        &[("lg", lg_label)],
+        Mode::Watch,
+        Some(named),
+        stub,
+    )
+}
+
+/// The plan logins near their session limit, so none is a plan target.
+fn near_table() -> Vec<(&'static str, Probed)> {
+    let near = |s: f64, w: f64| windowed((s, clock() + 2 * HOUR), (w, clock() + 5 * DAY));
+    vec![("p2", near(97.0, 11.0)), ("p3", near(98.0, 13.0))]
+}
+
+/// (e) The overflow-in move is chosen on a credit login's kept reading, so
+/// the cycle would read the credit login before the move. After another
+/// login's read answered HTTP 429 it does not.
+#[test]
+fn after_a_429_the_credit_login_is_not_read_before_an_overflow_in_move() {
+    let kept = Probed {
+        carried: true,
+        observed_at: Some(clock() - 60),
+        ..windowed((0.0, clock() + 4 * HOUR), (41.0, clock() + 3 * DAY))
+    };
+    let run = |label: ProbeLabel| {
+        let f = fleet(&["p2", "p3", "credit", "lg"], &[]);
+        f.mark_overflow("credit");
+        let mut table = near_table();
+        table.push(("credit", kept.clone()));
+        let out = cycle_named(&f, &table, label);
+        (out, reads_of("credit"), f.log())
+    };
+    let (_, control, log) = run(ProbeLabel::Transport);
+    assert_eq!(control, 1, "without a 429 the credit login is read: {log}");
+    let (_, reads, log) = run(ProbeLabel::Http429);
+    assert_eq!(reads, 0, "{log}");
+}
+
+/// (f) `p6`'s stored reading shows its session full with a reset that has
+/// passed, so the cycle would read it again. After another login's read
+/// answered HTTP 429 it does not, and `p6` stays unknown for the cycle.
+#[test]
+fn after_a_429_a_plan_login_whose_reset_passed_is_not_read() {
+    let passed = windowed((100.0, clock() - 240), (2.0, clock() + 6 * DAY));
+    let run = |label: ProbeLabel| {
+        let f = fleet(&["p2", "p3", "p6", "lg"], &[]);
+        let mut table = near_table();
+        table.push(("p6", passed.clone()));
+        let out = cycle_named(&f, &table, label);
+        (out, reads_of("p6"), f.live_is("p6"), f.log())
+    };
+    let (_, control, _, log) = run(ProbeLabel::Transport);
+    assert_eq!(control, 1, "without a 429 the passed reset is read: {log}");
+    let (_, reads, moved, log) = run(ProbeLabel::Http429);
+    assert_eq!(reads, 0, "{log}");
+    assert!(
+        !moved,
+        "an unread login is not taken on a passed reset: {log}"
+    );
 }

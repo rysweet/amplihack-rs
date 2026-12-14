@@ -2017,14 +2017,24 @@ Every profile gets exactly one state:
 | `unparsed` | The `/usage` output had nothing recognisable. Run again with `--raw` to see what Claude said. |
 | `error` | The probe could not run. The reason goes to stderr in both modes, and the JSON also has it in `error`. |
 
-A login billed to usage credits shows no session or week line in `/usage`,
-only its spend section (issue #3847): a line that starts with `Extra usage`
+A login marked as overflow (`profile overflow add`) is billed to usage
+credits and may show no session or week line in `/usage`, only its spend
+section (issue #3847): a line that starts with `Extra usage`
 or `Usage credits`, with a spend figure on it or on one of the next three
 lines, either an amount against a limit (`$12.40 / $50.00 spent`,
 `$12.40 of $50.00`) or a percentage (`25% used`). With no usage line read,
 such a section gives `ok`, or `spend_limit` when the figure shows the limit
 reached, with no session or week figure. A heading with no figure, such as
-`Extra usage not enabled`, is not a reading and stays `unparsed`.
+`Extra usage not enabled`, is not a reading and stays `unparsed`. A login
+that is not marked as overflow is never read this way: its output with an
+`Extra usage` figure and no usage line stays `unparsed`, so a plan reading
+that lost its usage lines is not taken for room.
+
+This form has not been checked against a real credit login: no `/usage`
+text of one has been captured, and the headings and figures follow the
+wording of Claude Code's extra-usage panel. If a credit login still reads
+`unparsed`, run `amplihack profile usage --raw <name>` and attach the
+output to issue #3847.
 
 After the excluded, API-key and `sign-in ended` row rules, the first applicable
 usage state in this order wins: `error`, `timeout`,
@@ -7928,8 +7938,15 @@ an `overflow-in` move and the read of a plan login whose stored reset has
 passed are skipped the same way; the credit login is then left to its entry
 call, as a credit login whose read failed. The rule lasts for the cycle
 only, in memory; the next cycle reads as usual. The live login's own read is
-made first and is never decided on a last good reading. The live step's
-re-read of the live login is unchanged.
+made first and is never decided on a last good reading. The one exception
+to "no further usage read" is the live step's re-read of the live login
+(see "Rotate live reading freshness"): when the live reading is judged
+stale, the live login is still read again after a candidate's 429 in the
+same cycle. Skipping that read would leave the live login to the held
+reading the live step substitutes for a stale one, which is an earlier
+reading of the live login, and the live login is never decided on a last
+good reading. Whether a 429 should also stop that read is an open decision
+on issue #3734.
 
 The existing time budget can also leave a recent target unread. After the one
 confirmation probe is used, the next eligible recent target may be accepted
