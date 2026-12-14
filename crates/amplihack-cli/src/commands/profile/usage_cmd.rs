@@ -1492,8 +1492,9 @@ pub(super) struct RowReader {
     /// The usage command records its completed rows as one batch instead.
     pub(super) record_usage: bool,
     /// Issue #3392: the rotator's reads, dry runs included. Its live row is
-    /// never answered from a stored reading: another host on the same login
-    /// leaves no trace in this host's `usage.json`, so the live figure is
+    /// never answered from a stored reading: a stored reading is the
+    /// server's figure when it was taken, up to 300 s ago, and misses any use
+    /// since then by another host on the same login, so the live figure is
     /// read from the usage endpoint each cycle. A saved 429 deadline still
     /// declines the read locally. Candidates keep their stored readings.
     pub(super) live_unstored: bool,

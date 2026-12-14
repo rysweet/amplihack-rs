@@ -1143,8 +1143,9 @@ reset time to compare, is read again. See the
 [cache recovery contract](../reference/profile-command.md#stale-live-reading).
 
 Each cycle reads the live login itself with passive readings off as well
-(issue #3392), because another host on the same login leaves no trace in
-this host's stored readings. The live re-read uses the configured probe
+(issue #3392). A stored reading is the server's figure when it was taken,
+up to 300 seconds ago, so it misses any use since then by another host on
+the same login. The live re-read uses the configured probe
 method with passive readings off. A direct read uses the credentials in `~/.claude` (the rotator
 home's `.claude` directory), never the copy stored in
 `~/.claude-profiles/<name>`, which is stale or absent while the login is

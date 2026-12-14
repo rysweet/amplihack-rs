@@ -4,9 +4,10 @@
 
 - The rotator reads its live login from the usage endpoint in every cycle,
   in `profile rotate`, its `--dry-run` and every watch cycle, and never from
-  a stored reading. A login that another host also uses showed this host's
-  last figure until the stored reading aged out, so sessions on both hosts
-  stopped at the limit before either rotator moved. A saved 429 retry
+  a stored reading. A stored reading is the server's figure when it was
+  taken, up to 300 seconds earlier, so a login that another host also used
+  in that time looked further from its limit than it was. Sessions on both
+  hosts stopped at the limit before either rotator moved. A saved 429 retry
   deadline still declines the read with nothing sent. Candidates and
   `profile usage` keep their stored readings.
 - The `limit-resume` hook now hands a usage-limit stop on the live login of
