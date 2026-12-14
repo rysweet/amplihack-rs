@@ -174,7 +174,7 @@ for f in workflow_runtime_artifacts.sh workflow_worktree_deconflict.sh autodrive
   cp "${TOOLS}/${f}" "${OLD}/${f}"
 done
 sed -i.bak \
-  -e '/wl="$(git -C "$repo" worktree list --porcelain 2>\/dev\/null)" || return 2/d' \
+  -e '/wl="$(git -C "$repo" worktree list --porcelain 2>\/dev\/null)" || {$/,/^  }$/d' \
   -e 's/if grep -qxF "branch refs\/heads\/$branch" <<<"$wl"; then/if git -C "$repo" worktree list --porcelain 2>\/dev\/null | grep -qxF "branch refs\/heads\/$branch"; then/' \
   "${OLD}/workflow_runtime_artifacts.sh"
 sed -i.bak \
