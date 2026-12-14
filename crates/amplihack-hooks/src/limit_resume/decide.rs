@@ -87,11 +87,21 @@ pub fn stop_text(message: Option<&str>, details: Option<&str>) -> String {
 /// Issue #3392: whether a session whose `CLAUDE_CONFIG_DIR` is
 /// `config_dir` uses the login in `home/.claude`, the one the rotator
 /// moves: the variable unset or empty, or naming that directory. A profile
-/// directory holds its own login, which the rotator does not move.
+/// directory holds its own login, which the rotator does not move. A path
+/// that differs in spelling, such as one through a symlink, matches when
+/// both resolve to the same directory, as the status line's rule does.
 pub fn home_session(config_dir: Option<&std::ffi::OsStr>, home: Option<&std::path::Path>) -> bool {
     match config_dir.filter(|d| !d.is_empty()) {
         None => true,
-        Some(dir) => home.is_some_and(|h| std::path::Path::new(dir) == h.join(".claude")),
+        Some(dir) => home.is_some_and(|h| {
+            let dir = std::path::Path::new(dir);
+            let claude = h.join(".claude");
+            dir == claude
+                || matches!(
+                    (dir.canonicalize(), claude.canonicalize()),
+                    (Ok(a), Ok(b)) if a == b
+                )
+        }),
     }
 }
 

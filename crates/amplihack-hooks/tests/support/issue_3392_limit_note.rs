@@ -128,3 +128,17 @@ fn only_a_session_on_home_dot_claude_is_on_the_live_login() {
     ));
     assert!(!home_session(Some(OsStr::new("/home/u/.claude")), None));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_session_on_a_symlink_to_home_dot_claude_is_on_the_live_login() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::fs::create_dir_all(tmp.path().join("profile")).unwrap();
+    let link = tmp.path().join("link");
+    std::os::unix::fs::symlink(home.join(".claude"), &link).unwrap();
+    assert!(home_session(Some(link.as_os_str()), Some(&home)));
+    let other = tmp.path().join("profile");
+    assert!(!home_session(Some(other.as_os_str()), Some(&home)));
+}
