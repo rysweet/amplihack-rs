@@ -70,6 +70,7 @@ pub mod keys;
 pub mod log;
 pub mod move_resume;
 pub mod move_screen;
+pub mod pane_watch;
 pub mod print_mode;
 
 use amplihack_types::HookInput;
@@ -283,6 +284,9 @@ pub enum Event {
     WatchLost,
     /// The lifetime cap passed.
     Deadline,
+    /// The pane drew again (only after [`Deps::watch_pane`]): read its
+    /// screen once more (issue #3850).
+    Redrawn,
 }
 
 /// Everything `run_with` needs from the outside world.
@@ -370,6 +374,16 @@ pub trait Deps {
     fn move_screen(&mut self, _pane: &Pane) -> move_screen::MoveScreen {
         move_screen::MoveScreen::Unrecognised(keys::SCREEN_UNREADABLE)
     }
+    /// Issue #3850: from now on, [`Deps::wait_event`] also ends with
+    /// [`Event::Redrawn`] when the proved `pane` draws (see
+    /// [`pane_watch`]). Called after a successful [`Deps::arm_move`]; an
+    /// error means the pane's draws cannot be waited on. The default, for
+    /// stand-ins that model no pane, cannot watch.
+    fn watch_pane(&mut self, _pane: &Pane) -> io::Result<()> {
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+    /// Ends a watch [`Deps::watch_pane`] started; nothing when none runs.
+    fn unwatch_pane(&mut self) {}
 }
 
 /// Why [`send_resume`] stopped.
@@ -847,8 +861,9 @@ fn run_with_affinity<D: Deps + ?Sized>(
                 Ok(Some(why)) => return note(deps, now, Outcome::MovedOn, moved(why)),
                 Err(_) => return finish(deps, now, Outcome::GuardFailed),
             },
-            // Only `arm_move` watches the waiter markers.
-            Event::Superseded => {}
+            // Only `arm_move` watches the waiter markers, and only the move
+            // path watches the pane.
+            Event::Superseded | Event::Redrawn => {}
             Event::SessionGone => return finish(deps, now, Outcome::SessionGone),
             Event::WatchLost => return finish(deps, now, Outcome::WatchLost),
             Event::Deadline => return finish(deps, now, Outcome::NoCapacityTimeout),
@@ -1118,6 +1133,7 @@ impl SystemDeps {
             return Err(io::Error::other("the session has already exited"));
         }
         self.waiter = Some(waiter);
+        self.watches = watches;
         Ok(())
     }
 }
@@ -1137,6 +1153,11 @@ struct SystemDeps {
     pane: Option<Pane>,
     /// Set by [`Deps::arm`].
     waiter: Option<Waiter>,
+    /// The watches [`Deps::arm`] set, kept so [`Deps::watch_pane`] can
+    /// add the pane's draws to the same wait.
+    watches: Vec<Watch>,
+    /// Set by [`Deps::watch_pane`].
+    pane_watch: Option<pane_watch::PaneWatch>,
     /// The hook's own `$CLAUDE_CODE_ENTRYPOINT` when it started (#3791).
     /// Claude Code sets it at run time when its launcher did not, so it is
     /// in the hook's environment but not in the Claude process's
@@ -1227,6 +1248,12 @@ impl Deps for SystemDeps {
             // An overflow may have dropped a write of the record.
             Ok(Woke::File(_) | Woke::Overflow) => Event::Swap,
             Ok(Woke::ProcessGone) => Event::SessionGone,
+            // The pane's pipe is the waiter's interrupt descriptor, which
+            // ends a wait as a deadline does; before the deadline it is a
+            // draw.
+            Ok(Woke::Deadline) if self.pane_watch.is_some() && epoch_now() < deadline => {
+                Event::Redrawn
+            }
             Ok(Woke::Deadline) => Event::Deadline,
             Ok(Woke::Lost(_)) | Err(_) => Event::WatchLost,
         }
@@ -1253,6 +1280,27 @@ impl Deps for SystemDeps {
 
     fn move_screen(&mut self, pane: &Pane) -> move_screen::MoveScreen {
         keys::move_screen_of(pane)
+    }
+
+    fn watch_pane(&mut self, pane: &Pane) -> io::Result<()> {
+        if self.waiter.is_none() {
+            return Err(io::Error::other("nothing is armed"));
+        }
+        let dir = self.guard.ensure_resume_dir()?;
+        let watch = pane_watch::PaneWatch::start(pane, &dir)?;
+        let waiter = Waiter::with_interrupt(&self.watches, self.parent, watch.fd())?;
+        // S5, as in `arm_with`: the new pidfd names the session only while
+        // it is still the parent.
+        if std::os::unix::process::parent_id() != self.parent {
+            return Err(io::Error::other("the session has already exited"));
+        }
+        self.waiter = Some(waiter);
+        self.pane_watch = Some(watch);
+        Ok(())
+    }
+
+    fn unwatch_pane(&mut self) {
+        self.pane_watch = None;
     }
 
     fn send_keys(&mut self, pane: &Pane, key: Key) -> io::Result<()> {
@@ -1334,6 +1382,8 @@ fn system_deps(name: &str) -> Option<SystemDeps> {
         parent: std::os::unix::process::parent_id(),
         pane: Pane::parse(var("TMUX").as_deref(), var("TMUX_PANE").as_deref()),
         waiter: None,
+        watches: Vec::new(),
+        pane_watch: None,
         entrypoint: std::env::var_os("CLAUDE_CODE_ENTRYPOINT"),
     })
 }

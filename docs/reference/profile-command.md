@@ -14747,81 +14747,69 @@ waits for the next record, a prompt in the session (`moved-on`), a newer
 `move-resume` hook for the same session (`moved-on` with `superseded`),
 the session's exit or 7 days (`no-capacity-timeout`). On a qualifying move it
 re-checks auto-switch and the event marker, proves its pane by the
-[resume keys](#resume-keys) check, and takes one capture. Each screen is
+[resume keys](#resume-keys) check, and captures the pane. Each screen is
 matched by its own text, lowercased; nothing from it is logged.
 
 | Screen | Recognised by | What the hook does |
 |---|---|---|
 | Refusal | The line `This session belongs to another account, so nothing was sent.` with no conversation turn below it | Sends the resume keys |
-| Account-change menu | Option lines starting `Continue, and don't ask again` and `Exit Claude Code`; the selected option is the one menu line with the cursor (`>` or `❯`) | Sends Enter only when `Continue, and don't ask again` is selected; otherwise no keys (`selection-unproven`) |
-| Confirm screen | The text `From then on, this conversation's loops and scheduled tasks can run` | No keys (`confirm-unproven`) |
+| Account menu | An option line `Exit Claude Code` and one starting `Continue, and don't ask again` or reading `Copy to <account> and continue`; the selected option is the one menu line with the cursor (`>` or `❯`) | Moves the cursor with Down or Up to `Continue, and don't ask again` when it is offered, else to `Copy to <account> and continue`, then sends Enter; no keys when the cursor cannot be proved on a menu line (`selection-unproven`) |
+| Confirmation screen | A title starting `Copy this session to` or `Continue this session as`, or text starting `Continuing this conversation in a new account` or `From then on, this conversation's loops and scheduled tasks can run`, above the options `Continue` and `Go Back` | Up from `Go Back`, then Enter on `Continue`; nothing while the options are drawn dim (still disabled) |
 | None of these, readable | | No keys; the move is deferred (`not-resumed`, `move-deferred`) |
 | Unreadable | | No keys (`screen-unreadable`) |
 
-The hook takes at most one step per move and then ends. It does not wait
-for the screen that follows its keys, because no event between steps has
-been shown: that answering the menu raises `UserPromptSubmit` is not
-known, and a timer, retry or poll is not used.
+The account menu's options carry no numbers and come in this order, each
+only when it applies: `Exit Claude Code`, `Change login`, `Copy to
+<account> and continue`, `Continue, and don't ask again for <account> …
+<account>`. Its cursor starts on `Exit Claude Code`. The hook never
+chooses `Exit Claude Code` or `Change login`, never sends End, Page or a
+printable key to the menu, and sends Enter only when a capture shows the
+cursor on the option it chose. The confirmation screen's cursor starts on
+`Go Back`, and its options ignore keys, drawn dim, for a moment after it
+shows.
 
-The other event considered, a tmux hook on activity in the session's pane,
-was tried with stand-in output in a private tmux server
-(`scripts/probe-tmux-activity-hook.sh`, tmux 3.7b) and does not give one
-event per screen. tmux has no activity hook for a single pane:
-`alert-activity` is raised for a window with `monitor-activity` on, and
-not again for a window already flagged until a client selects it. Four
-bursts of output, one second apart, in each of two windows gave these
-runs of the hook:
+Each screen after the first is read after the pane has drawn again. The
+hook asks tmux to copy the pane's output into a named pipe in the private
+`resume/` folder (`pipe-pane -O -o`, which tmux runs as `exec cat > '<the
+pipe>'`); its one `poll(2)` wait wakes when bytes arrive, reads them away
+unseen and captures the pane again, with `-e`, so dim options are seen as
+such. No timer, interval or retry is used. The watch is refused when the
+pane already has a pipe, and it is closed, and the named pipe removed,
+when the hook ends. A tmux activity hook was tried first with stand-in
+output in a private tmux server (`scripts/probe-tmux-activity-hook.sh`,
+tmux 3.7b) and does not give one event per screen: `alert-activity` is
+raised per window, at most once for a window in a detached session until a
+client selects it.
 
-| Session | `activity-action` | Current window | Other window |
-|---|---|---|---|
-| Detached | `other` (default) | 0 | 1 |
-| Detached | `any` | 1 | 1 |
-| Attached | `other` (default) | 0 | 0 |
-| Attached | `any` | 4 | 0 |
+When the pane cannot be watched, the hook takes only the steps that need no
+later screen (the resume keys, and Enter on the menu's chosen option) and
+ends; any other screen waits for a person (`selection-unproven` or
+`confirm-unproven`). After keys that end in Enter, a screen that is none of
+those above is the session going on, and the hook ends with
+`resumed-keys`; after other keys, it ends with `screen-unrecognised`
+(`screen-unknown`) and types nothing more. A walk takes at most eight key
+steps for one move.
 
-Only a window a client is showing, with `activity-action any` (a session
-option that also changes what tmux shows the person), gets an event per
-screen. A session in a detached tmux session, as amplihack's own runs
-are, would get at most one event after the resume keys: enough to mark
-the menu, never the confirm screen after it, and with no way to tell
-which screen raised it. The steps after the first are therefore not
-taken, as the owner's ruling provides when they cannot be made
-event-driven. So:
-
-- after the resume keys are sent to the refusal, the account-change menu
-  that the resumed turn brings up waits for a person, unless Claude Code
-  honours the pair held in `approvedAccountMoves` and shows no menu, which
-  has not been shown. The keys end in Enter, which is what lets the session
-  go on and the menu appear; no `Stop` or swap event follows them while
-  the menu is open, so no hook captures it. On the refusal path the hook
-  therefore removes only the first wait, at `nothing was sent`. The menu
-  branch below runs only when a hook's one capture finds a menu already
-  on screen;
-- after the menu is answered, its confirm screen waits for a person;
-- a menu whose cursor is on `Continue this session as …` or any option
-  other than `Continue, and don't ask again` waits for a person. The hook
-  sends no arrow or number keys, because a moved cursor would have to be
-  proved by a second capture before Enter. If Claude Code selects another
-  option by default, every such menu ends as `selection-unproven`.
-
-Enter is never sent while `Exit Claude Code` or any other option is
-selected. The move is claimed under the resume lock with its own event key,
-in a domain apart from the limit events', before the keys; keys that fail
-release the claim. Every key is preceded by the same alive and foreground
-check as the limit-resume hook.
+The move is claimed under the resume lock with its own event key, in a
+domain apart from the limit events', before the first keys; first keys that
+fail release the claim. Every key is preceded by the same alive and
+foreground check as the limit-resume hook.
 
 A move made while the session is idle is seen by the hook waiting from the
 turn before, whose capture shows the idle prompt. That hook sends nothing,
-records the move under `resume/deferred/` for the session, and logs
-`not-resumed` with `move-deferred`. The next prompt is the first one the
-move can refuse; the hook that starts when that turn ends takes the record,
-so the move counts as inside its turn and a refusal on screen is answered.
-This holds however many rotator cycles have run since the move, because
-the swap record, not the last cycle, says the rotator made it. When the
-hook that takes the record finds on its first read that the move no
-longer qualifies (another login is live, or a newer swap record replaced
-it), it logs `not-resumed` with `deferral-dropped` and then waits as for
-any turn, so a deferral never ends without a line.
+records the move under `resume/deferred/` for the session, logs
+`not-resumed` with `move-deferred`, and goes on waiting. When the
+session's next prompt is written, it watches the pane and walks the first
+move screen that shows, so an account menu that comes up at that prompt
+is answered even though no turn has ended; it then takes the record. If it
+cannot watch the pane, or ends first, the hook that starts when the next
+turn ends takes the record, so the move counts as inside its turn and a
+refusal on screen is answered. This holds however many rotator cycles have
+run since the move, because the swap record, not the last cycle, says the
+rotator made it. When the hook that takes the record finds on its first
+read that the move no longer qualifies (another login is live, or a newer
+swap record replaced it), it logs `not-resumed` with `deferral-dropped`
+and then waits as for any turn, so a deferral never ends without a line.
 A move is deferred once: when the hook that took it finds none of the
 move screens either, it logs `screen-unrecognised` with `screen-unknown`
 and the move is not offered again. An untaken record is pruned with the
@@ -14840,10 +14828,12 @@ older one, so a move the older would have answered is not lost. A name is
 pruned with the prompt markers.
 
 Its log lines use the outcomes of the limit-resume hook. `resumed-keys`
-carries the `detail` `menu-answered` for the menu and none for the
-refusal; it is the hook's last line. `screen-unrecognised` exits `0` here
-and carries one of `selection-unproven`, `confirm-unproven`,
-`screen-unknown` or `screen-unreadable`.
+is the hook's last line and carries the `detail` of its last step:
+`confirm-answered` for Enter on the confirmation screen, `menu-answered`
+for Enter on the menu, `menu-moved` or `confirm-moved` for cursor moves,
+and none for the refusal. `screen-unrecognised` exits `0` here and carries
+one of `selection-unproven`, `confirm-unproven`, `screen-unknown` or
+`screen-unreadable`.
 
 Cost: every session in which auto-switch is on keeps one waiting hook
 process, with its watches and pidfd, from the end of each turn until the

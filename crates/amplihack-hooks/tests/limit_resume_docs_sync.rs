@@ -221,11 +221,15 @@ fn the_error_field_and_the_write_failure_marker_are_documented() {
 #[test]
 fn every_detail_the_move_path_logs_is_documented() {
     use amplihack_hooks::limit_resume::move_resume::{
-        INOTIFY_LOW, INOTIFY_UNKNOWN, MENU_ANSWERED, MOVE_DEFERRED, NOT_INTERACTIVE, SUPERSEDED,
+        CONFIRM_ANSWERED, CONFIRM_MOVED, INOTIFY_LOW, INOTIFY_UNKNOWN, MENU_ANSWERED, MENU_MOVED,
+        MOVE_DEFERRED, NOT_INTERACTIVE, SUPERSEDED,
     };
     use amplihack_hooks::limit_resume::move_screen::MOVE_REASONS;
     for word in MOVE_REASONS.iter().chain([
         &MENU_ANSWERED,
+        &MENU_MOVED,
+        &CONFIRM_ANSWERED,
+        &CONFIRM_MOVED,
         &MOVE_DEFERRED,
         &SUPERSEDED,
         &INOTIFY_LOW,

@@ -1,23 +1,32 @@
-//! What a proved pane shows after a login move (issue #3777): the screens
-//! `move-resume` answers, matched by their own text and never by position.
+//! What a proved pane shows after a login move (issues #3777, #3850 and
+//! #3852): the screens `move-resume` answers, matched by their own text and
+//! never by position on the screen.
 //!
 //! Claude Code refuses to send a turn for a session another account
-//! started. It prints [`NOTHING_SENT`] and, when the session goes on, asks
-//! through the account-change menu whether it may continue as the new
-//! account. The menu's option lines are read by text, with the one rule
-//! the limit path uses ([`keys::menu_line_text`]). The selected option is
-//! the one menu line that carries the cursor (`>` or `❯`). Enter is
-//! answered only when that line is [`DONT_ASK_AGAIN`]. The menu counts only
-//! with both [`DONT_ASK_AGAIN`] and [`EXIT_OPTION`] present as option
-//! lines, so Enter is never sent while `Exit Claude Code` is the selected
-//! line.
+//! started. It prints [`NOTHING_SENT`] and, when the session goes on, shows
+//! the account menu. The menu's options have no numbers and come in this
+//! order, each only when its condition holds: [`EXIT_OPTION`], `Change
+//! login`, `Copy to <account> and continue` ([`is_copy_option`]) and
+//! [`DONT_ASK_AGAIN`]. The menu counts only with [`EXIT_OPTION`] and at
+//! least one of the last two present as option lines. Its target is
+//! [`DONT_ASK_AGAIN`] when offered, else the copy option (#3852). `Exit
+//! Claude Code` and `Change login` are never the target.
 //!
-//! No key moves the cursor. Which option Claude Code selects when it shows
-//! the menu has not been observed; a menu whose cursor is on any other line
-//! is [`MoveScreen::MenuSelectionUnproven`] and waits for a person. Moving
-//! the cursor would need a second capture to prove the new selection
-//! before Enter, and no event has been shown to mark when that capture may
-//! be taken (see `move_resume`).
+//! The menu sets no starting focus, so its cursor starts on `Exit Claude
+//! Code`. The selected option is the one menu line that carries the cursor
+//! (`>` or `❯`); [`MoveScreen::Menu`] gives its place and the target's
+//! place among the menu's lines, and the hook moves the cursor by that
+//! difference. A menu whose cursor cannot be proved on one of its own lines
+//! is [`MoveScreen::MenuSelectionUnproven`].
+//!
+//! Either target leads to the confirmation screen (#3850): a title that
+//! starts `Copy this session to` or `Continue this session as`, text that
+//! starts [`CONFIRM_TEXT`] (or, in the copy form with loops,
+//! [`CONFIRM_MARKER`]), then the options `Continue` and `Go Back`, with the
+//! cursor on `Go Back`. For its first moments the options are disabled and
+//! drawn dim; a capture taken with tmux's `-e` shows that as the dim
+//! attribute (SGR 2) on the option lines, and such a screen is
+//! [`MoveScreen::ConfirmUnproven`] until a later draw shows them plain.
 //!
 //! Nothing read here is returned or logged: the verdict is one of
 //! [`MoveScreen`]'s values, and each refusal carries a fixed word.
@@ -26,21 +35,33 @@ use super::keys::{self, SCREEN_UNKNOWN, SCREEN_UNREADABLE, menu_line_text};
 
 /// The sentence Claude Code prints when a move stops a turn, lowercased.
 pub const NOTHING_SENT: &str = "this session belongs to another account, so nothing was sent.";
-/// The menu option the owner approved for rotator moves, lowercased. The
-/// menu may follow it with ` for <login>`, so an option line is matched by
-/// its start.
+/// The menu option that goes on as the new account without asking again,
+/// lowercased. The menu may follow it with ` for <login>`, so an option
+/// line is matched by its start.
 pub const DONT_ASK_AGAIN: &str = "continue, and don't ask again";
 /// The menu option that ends the session, lowercased.
 pub const EXIT_OPTION: &str = "exit claude code";
-/// The text that marks the confirm screen after the menu, lowercased.
+/// The menu option that changes the login, lowercased. Never chosen.
+pub const CHANGE_LOGIN: &str = "change login";
+/// How the copy option starts and ends, lowercased: `Copy to <account> and
+/// continue`.
+pub const COPY_OPTION: [&str; 2] = ["copy to ", " and continue"];
+/// The text that marks the confirmation screen after the copy option when
+/// the session has loops or scheduled tasks, lowercased.
 pub const CONFIRM_MARKER: &str =
     "from then on, this conversation's loops and scheduled tasks can run";
+/// How the confirmation screen's text starts in every form, lowercased.
+pub const CONFIRM_TEXT: &str = "continuing this conversation in a new account";
+/// How the confirmation screen's title starts, lowercased, after the copy
+/// option and after [`DONT_ASK_AGAIN`].
+pub const CONFIRM_TITLES: [&str; 2] = ["copy this session to ", "continue this session as "];
+/// The confirmation screen's options, lowercased, in their order.
+pub const CONFIRM_OPTIONS: [&str; 2] = ["continue", "go back"];
 
-/// `detail` for a menu whose selected line is not [`DONT_ASK_AGAIN`], or
-/// whose selection could not be proved.
+/// `detail` for a menu whose selection could not be proved.
 pub const SELECTION_UNPROVEN: &str = "selection-unproven";
-/// `detail` for the confirm screen that follows the menu. The hook takes
-/// one step per move and never answers it.
+/// `detail` for a confirmation screen whose options are still disabled, or
+/// whose cursor could not be proved, when no later draw can be waited on.
 pub const CONFIRM_UNPROVEN: &str = "confirm-unproven";
 
 /// Every `detail` word the move path adds to `screen-unrecognised`, beside
@@ -49,9 +70,19 @@ pub const MOVE_REASONS: [&str; 2] = [SELECTION_UNPROVEN, CONFIRM_UNPROVEN];
 
 /// Longest capture looked at, as for the limit path's screen check.
 const MAX_CAPTURE_BYTES: usize = 64 * 1024;
-/// Lines above the first matched menu option that may still hold the
-/// menu's own cursor (its other options can precede `don't ask again`).
+/// Lines above the first matched menu option that may still hold a cursor;
+/// a cursor there is outside the menu's known lines and proves nothing.
 const MENU_LINES_ABOVE: usize = 4;
+
+/// Which menu option the hook goes on with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    /// [`DONT_ASK_AGAIN`]: the session goes on under its own id.
+    DontAskAgain,
+    /// `Copy to <account> and continue`: the session goes on under a new
+    /// conversation id (#3852).
+    Copy,
+}
 
 /// The verdict on what the proved pane shows after a move.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,15 +90,116 @@ pub enum MoveScreen {
     /// [`NOTHING_SENT`] is on screen below any conversation turn, and no
     /// menu is.
     NothingSent,
-    /// The account-change menu, with [`DONT_ASK_AGAIN`] the selected line.
-    MenuDontAskSelected,
-    /// The account-change menu, with another line selected or no single
-    /// selected line.
+    /// The account menu, its cursor proved on the line at `cursor`, and
+    /// the option the hook goes on with at `target`; both count the menu's
+    /// non-blank lines from its first known option.
+    Menu {
+        cursor: usize,
+        target: usize,
+        choice: Choice,
+    },
+    /// The account menu, with no single cursor line among its own lines.
     MenuSelectionUnproven,
-    /// The confirm screen that follows the menu, whatever is selected.
-    Confirm,
+    /// The confirmation screen with its options drawn plain and the cursor
+    /// proved on `Continue` (`true`) or `Go Back` (`false`).
+    Confirm { on_continue: bool },
+    /// The confirmation screen with its options drawn dim (still
+    /// disabled), or with no single cursor on its two options.
+    ConfirmUnproven,
     /// None of these, or an unreadable screen; the reason is a fixed word.
     Unrecognised(&'static str),
+}
+
+/// One screen line, lowercased with its escape sequences removed, and
+/// whether its first visible character is drawn dim.
+struct Line {
+    text: String,
+    dim: bool,
+}
+
+/// Applies one SGR parameter list to `dim`. Colour forms (`38;5;n`,
+/// `38;2;r;g;b` and the same for 48 and 58) are skipped whole, so a colour
+/// value of 2 is not read as dim.
+fn apply_sgr(params: &str, dim: &mut bool) {
+    let list: Vec<&str> = params.split(';').collect();
+    if params.is_empty() {
+        *dim = false;
+        return;
+    }
+    let mut i = 0;
+    while i < list.len() {
+        let p = list[i].split(':').next().unwrap_or("");
+        match p {
+            "" | "0" | "22" => *dim = false,
+            "2" => *dim = true,
+            "38" | "48" | "58" if !list[i].contains(':') => {
+                i += match list.get(i + 1).copied() {
+                    Some("5") => 2,
+                    Some("2") => 4,
+                    _ => 0,
+                };
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+}
+
+/// The lines of a capture, with the dim attribute followed across them: a
+/// `capture-pane -e` run carries attributes from one line to the next.
+/// Text with no escape sequences gives every line `dim: false`.
+fn screen_lines(text: &str) -> Vec<Line> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut first_dim: Option<bool> = None;
+    let mut dim = false;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\u{1b}' => match chars.next() {
+                Some('[') => {
+                    let mut params = String::new();
+                    for p in chars.by_ref() {
+                        if ('\u{40}'..='\u{7e}').contains(&p) {
+                            if p == 'm' {
+                                apply_sgr(&params, &mut dim);
+                            }
+                            break;
+                        }
+                        params.push(p);
+                    }
+                }
+                Some(']') => {
+                    while let Some(p) = chars.next() {
+                        if p == '\u{7}' || (p == '\u{1b}' && chars.next_if_eq(&'\\').is_some()) {
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            },
+            '\n' => {
+                out.push(Line {
+                    text: std::mem::take(&mut cur).to_lowercase(),
+                    dim: first_dim.take().unwrap_or(false),
+                });
+            }
+            '\r' => {}
+            c => {
+                if first_dim.is_none() && !c.is_whitespace() && !matches!(c, '│' | '┃' | '|') {
+                    first_dim = Some(dim);
+                }
+                cur.push(c);
+            }
+        }
+    }
+    if !cur.is_empty() {
+        out.push(Line {
+            text: cur.to_lowercase(),
+            dim: first_dim.unwrap_or(false),
+        });
+    }
+    out
 }
 
 /// Whether a lowercased screen line carries the menu cursor.
@@ -76,46 +208,99 @@ fn has_cursor(line: &str) -> bool {
     line.trim_matches(box_side).starts_with(['>', '❯'])
 }
 
-/// Among `lines`, `Some(true)` when exactly one carries the cursor and its
-/// text is one `wanted` accepts, `Some(false)` when exactly one carries it
-/// and it is another, `None` when the selection cannot be proved.
-fn selection(lines: &[&str], wanted: impl Fn(&str) -> bool) -> Option<bool> {
-    let mut selected = lines.iter().filter(|l| has_cursor(l));
-    let line = selected.next()?;
-    if selected.next().is_some() {
-        return None;
-    }
-    Some(wanted(menu_line_text(line)))
+/// Whether the text of a menu line is the copy option.
+pub fn is_copy_option(t: &str) -> bool {
+    t.starts_with(COPY_OPTION[0]) && t.ends_with(COPY_OPTION[1])
 }
 
-/// The verdict on text tmux printed for a pane after a move: the one place
-/// these screens are matched. A selection is looked for only among the
-/// lines of the menu itself, so a `>` elsewhere, such as a submitted
-/// prompt, cannot prove one; two cursor lines there leave the selection
-/// unproven.
+/// The menu's verdict, when `lines` hold the account menu.
+fn menu(lines: &[Line]) -> Option<MoveScreen> {
+    let text = |i: usize| menu_line_text(&lines[i].text);
+    let exit = (0..lines.len()).rfind(|&i| text(i) == EXIT_OPTION)?;
+    let dont_ask = (0..lines.len()).find(|&i| text(i).starts_with(DONT_ASK_AGAIN));
+    let copy = (0..lines.len()).find(|&i| is_copy_option(text(i)));
+    let (target_line, choice) = match (dont_ask, copy) {
+        (Some(a), _) => (a, Choice::DontAskAgain),
+        (None, Some(c)) => (c, Choice::Copy),
+        (None, None) => return None,
+    };
+    let known = [Some(exit), dont_ask, copy]
+        .into_iter()
+        .flatten()
+        .chain((0..lines.len()).filter(|&i| text(i) == CHANGE_LOGIN));
+    let lo = known.clone().min().unwrap_or(exit);
+    let hi = known.max().unwrap_or(exit);
+    let around = lo.saturating_sub(MENU_LINES_ABOVE)..=hi;
+    let mut cursors = around.filter(|&i| has_cursor(&lines[i].text));
+    let (Some(at), None) = (cursors.next(), cursors.next()) else {
+        return Some(MoveScreen::MenuSelectionUnproven);
+    };
+    if at < lo {
+        return Some(MoveScreen::MenuSelectionUnproven);
+    }
+    let options: Vec<usize> = (lo..=hi)
+        .filter(|&i| !lines[i].text.trim().is_empty())
+        .collect();
+    let place = |line: usize| options.iter().position(|&i| i == line);
+    match (place(at), place(target_line)) {
+        (Some(cursor), Some(target)) => Some(MoveScreen::Menu {
+            cursor,
+            target,
+            choice,
+        }),
+        _ => Some(MoveScreen::MenuSelectionUnproven),
+    }
+}
+
+/// The confirmation screen's verdict, when `lines` hold it.
+fn confirm(lines: &[Line]) -> Option<MoveScreen> {
+    let text = |i: usize| menu_line_text(&lines[i].text);
+    let titled = lines.iter().any(|l| {
+        let t = menu_line_text(&l.text);
+        CONFIRM_TITLES.iter().any(|p| t.starts_with(p))
+            || l.text.contains(CONFIRM_TEXT)
+            || l.text.contains(CONFIRM_MARKER)
+    });
+    if !titled {
+        return None;
+    }
+    let go = (0..lines.len()).rfind(|&i| text(i) == CONFIRM_OPTIONS[1])?;
+    let cont = (0..go)
+        .rev()
+        .find(|&i| !lines[i].text.trim().is_empty())
+        .filter(|&i| text(i) == CONFIRM_OPTIONS[0])?;
+    let pair = [&lines[cont], &lines[go]];
+    if pair.iter().any(|l| l.dim) {
+        return Some(MoveScreen::ConfirmUnproven);
+    }
+    match pair.map(|l| has_cursor(&l.text)) {
+        [true, false] => Some(MoveScreen::Confirm { on_continue: true }),
+        [false, true] => Some(MoveScreen::Confirm { on_continue: false }),
+        _ => Some(MoveScreen::ConfirmUnproven),
+    }
+}
+
+/// The verdict on text tmux printed for a pane after a move, with or
+/// without its escape sequences: the one place these screens are matched.
+/// A selection is looked for only among the lines of the menu itself, so a
+/// `>` elsewhere, such as a submitted prompt, cannot prove one.
 pub fn classify(capture: &[u8]) -> MoveScreen {
     let head = &capture[..capture.len().min(MAX_CAPTURE_BYTES)];
-    if head.iter().all(u8::is_ascii_whitespace) {
+    let raw = String::from_utf8_lossy(head);
+    let lines = screen_lines(&raw);
+    if lines.iter().all(|l| l.text.trim().is_empty()) {
         return MoveScreen::Unrecognised(SCREEN_UNREADABLE);
     }
-    let text = String::from_utf8_lossy(head).to_lowercase();
-    let lines: Vec<&str> = text.lines().collect();
-    let dont_ask = |t: &str| t.starts_with(DONT_ASK_AGAIN);
-    let ask = lines.iter().position(|l| dont_ask(menu_line_text(l)));
-    let exit = lines.iter().rposition(|l| menu_line_text(l) == EXIT_OPTION);
-    if let (Some(a), Some(e)) = (ask, exit) {
-        let lo = a.min(e).saturating_sub(MENU_LINES_ABOVE);
-        return match selection(&lines[lo..=a.max(e)], dont_ask) {
-            Some(true) => MoveScreen::MenuDontAskSelected,
-            _ => MoveScreen::MenuSelectionUnproven,
-        };
+    if let Some(screen) = menu(&lines) {
+        return screen;
     }
-    if lines.iter().any(|l| l.contains(CONFIRM_MARKER)) {
-        return MoveScreen::Confirm;
+    if let Some(screen) = confirm(&lines) {
+        return screen;
     }
+    let plain: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
     let refusal = |l: &str| l.contains(NOTHING_SENT);
-    if let Some(i) = lines.iter().rposition(|l| refusal(l)) {
-        return match keys::last_turn(&lines, &refusal) {
+    if let Some(i) = plain.iter().rposition(|l| refusal(l)) {
+        return match keys::last_turn(&plain, &refusal) {
             Some(t) if t > i => MoveScreen::Unrecognised(SCREEN_UNKNOWN),
             _ => MoveScreen::NothingSent,
         };

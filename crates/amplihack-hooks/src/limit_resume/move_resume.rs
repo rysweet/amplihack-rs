@@ -43,32 +43,44 @@
 //! at most one hook per session waits, whether or not a typed prompt
 //! started the turn.
 //!
-//! On a qualifying move it proves its pane ([`Deps::pane_check`]), takes
-//! one capture ([`Deps::move_screen`]) and takes at most one step:
+//! On a qualifying move it proves its pane ([`Deps::pane_check`]), reads
+//! the screen ([`Deps::move_screen`]) and walks the screens a move brings
+//! up, one step per screen:
 //!
 //! * `nothing was sent`: the resume keys.
-//! * the account-change menu with `Continue, and don't ask again` the
-//!   selected line: Enter.
+//! * the account menu (#3852): Down or Up until the cursor is on
+//!   `Continue, and don't ask again` when it is offered, else on `Copy to
+//!   <account> and continue`, then Enter. `Exit Claude Code` and `Change
+//!   login` are never chosen, and Enter is sent only with the cursor proved
+//!   on the target.
+//! * the confirmation screen (#3850): Up from `Go Back`, then Enter on
+//!   `Continue`. While its options are drawn dim (disabled), nothing.
 //!
-//! Then it ends. No event between steps has been shown: that answering the
-//! menu raises `UserPromptSubmit` is not known, and a tmux `alert-activity`
-//! hook, tried with stand-in output (`scripts/probe-tmux-activity-hook.sh`),
-//! is raised per window, at most once for a window in a detached session
-//! until a client selects it, and per screen only for the window a client
-//! shows with `activity-action any`. So, as the owner's ruling
-//! requires, no later step is taken: the confirm screen that follows the
-//! menu, and a menu whose cursor is on another line, wait for a person.
-//! Enter is never sent to a menu whose selected line is another option,
-//! `Exit Claude Code` included, and no key moves the cursor.
+//! Each screen after the first is read after the pane has drawn again: the
+//! hook watches the pane's output through tmux ([`Deps::watch_pane`],
+//! [`super::pane_watch`]), and a draw ends its wait as [`Event::Redrawn`].
+//! No timer, interval or retry is involved. When the pane cannot be
+//! watched, the hook takes only the steps it took alone before the walk
+//! (the resume keys, and Enter on the menu's target) and ends. A screen
+//! that is none of these, after keys that ended in Enter, is the session
+//! going on (`resumed-keys`); after other keys it is `screen-unrecognised`,
+//! and nothing more is typed. At most [`MAX_STEPS`] key steps are taken for
+//! one move.
 //!
 //! A qualifying move whose capture shows none of the move screens, which
 //! is what a session idle at its prompt shows, is deferred for the
 //! session ([`defer_move`](super::guard::GuardStore::defer_move)) and
-//! logged `not-resumed` with [`MOVE_DEFERRED`]. The session's next hook, which starts when the turn
-//! after that prompt ends, takes the deferral and counts the move as inside
-//! its turn, so a move made while the session was idle is answered when
-//! the next prompt is refused, however many rotator cycles have run since:
-//! the record, not the ledger's last cycle, says the rotator made the move.
+//! logged `not-resumed` with [`MOVE_DEFERRED`]. The hook then goes on
+//! waiting. When the session's next prompt is written, it watches the
+//! pane and walks the first move screen that shows, so a menu that comes
+//! up at that prompt with no turn ending is answered (maintainer comment
+//! on #3850), and it takes the deferral. If it cannot watch the pane, or
+//! ends first, the session's next hook takes the deferral and counts the
+//! move as inside its turn, so a move made while the session was idle is
+//! answered when the next prompt is refused, however many rotator cycles
+//! have run since: the record, not the ledger's last cycle, says the
+//! rotator made the move.
+//!
 //! A hook that takes a deferral and finds on its first read that the move
 //! no longer qualifies (its login is no longer live, or a newer record
 //! replaced it) logs `not-resumed` with [`DEFERRAL_DROPPED`] and waits as
@@ -80,7 +92,8 @@
 //!
 //! The path claims the move with
 //! [`commit`](super::guard::GuardStore::commit) under its own key
-//! ([`move_event_key`]) before the keys and releases it when they fail. It writes no limit, ledger, no-room or model record, and it
+//! ([`move_event_key`]) before the first keys and releases it when the
+//! first step's keys fail. It writes no limit, ledger, no-room or model record, and it
 //! always exits 0: it never wakes the session with exit 2. Nothing from the
 //! pane, the payload or a login file is logged.
 
@@ -100,6 +113,20 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// `detail` for keys sent to the account-change menu.
 pub const MENU_ANSWERED: &str = "menu-answered";
+/// `detail` for Down or Up keys that moved the account menu's cursor
+/// toward its target, when the walk ended before Enter.
+pub const MENU_MOVED: &str = "menu-moved";
+/// `detail` for Enter on `Continue` in the confirmation screen (#3850).
+pub const CONFIRM_ANSWERED: &str = "confirm-answered";
+/// `detail` for Up from `Go Back` to `Continue` in the confirmation
+/// screen, when the walk ended before Enter.
+pub const CONFIRM_MOVED: &str = "confirm-moved";
+/// The resume keys' step, which logs no `detail`.
+const RESUMED: &str = "";
+/// Most key steps one move takes: the resume keys, the menu's moves and
+/// Enter, the confirmation's Up and Enter, with room for a menu redrawn
+/// between its moves. It bounds a walk whose screens keep changing.
+pub const MAX_STEPS: usize = 8;
 /// `detail` of `not-resumed` for a qualifying move whose capture showed none
 /// of the move screens: the move is deferred to the session's next hook.
 pub const MOVE_DEFERRED: &str = "move-deferred";
@@ -170,33 +197,82 @@ pub fn qualifies(
         && r.swapped_at <= now
 }
 
-/// What the one step sends, and the `detail` its line carries.
+/// What the hook does at one screen of the walk.
+#[derive(Debug, PartialEq, Eq)]
 enum Step {
-    Keys(&'static [Key], Option<&'static str>),
-    End(Outcome, Option<&'static str>),
-    /// None of the move screens: the session is not at a refusal now.
-    Defer,
+    /// Send these keys; the `detail` names the step. With `last`, no later
+    /// screen is read.
+    Keys(Vec<Key>, &'static str, bool),
+    /// Send nothing and read the pane again after its next draw.
+    Wait,
+    /// Send nothing and end with this outcome and `detail`.
+    End(Outcome, &'static str),
 }
 
-/// The step for `screen`; `redeferred` is whether the move was already
-/// deferred to this hook, which then does not defer it again.
-fn step(screen: MoveScreen, redeferred: bool) -> Step {
-    const ENTER: &[Key] = &[Key::Enter];
+/// The step for `screen`. `walked` is whether keys were already sent for
+/// this move, so the screen is one the hook's own keys brought up.
+///
+/// * `nothing was sent`, first: the resume keys. Seen again after them,
+///   it is the pane drawing the keys as they are typed: wait.
+/// * the account menu, its cursor proved on the target: Enter; on another
+///   line: Down or Up as many times as the two lines are apart, never End,
+///   Page or a printable key, and never Enter.
+/// * the confirmation screen, its cursor proved on `Continue`: Enter, and
+///   the walk ends; on `Go Back`: Up. Drawn dim (still disabled) or with
+///   no proved cursor: wait for the next draw.
+/// * a menu with no proved cursor, first: no keys (`selection-unproven`);
+///   after keys, wait for the next draw.
+/// * anything else: no keys. The caller decides what it means after keys.
+fn step(screen: MoveScreen, walked: bool) -> Step {
     match screen {
-        MoveScreen::NothingSent => Step::Keys(&RESUME_KEYS, None),
-        MoveScreen::MenuDontAskSelected => Step::Keys(ENTER, Some(MENU_ANSWERED)),
-        MoveScreen::MenuSelectionUnproven => {
-            Step::End(Outcome::ScreenUnrecognised, Some(SELECTION_UNPROVEN))
+        MoveScreen::NothingSent if !walked => Step::Keys(RESUME_KEYS.to_vec(), RESUMED, false),
+        MoveScreen::Menu { cursor, target, .. } if cursor == target => {
+            Step::Keys(vec![Key::Enter], MENU_ANSWERED, false)
         }
-        MoveScreen::Confirm => Step::End(Outcome::ScreenUnrecognised, Some(CONFIRM_UNPROVEN)),
-        MoveScreen::Unrecognised(SCREEN_UNKNOWN) if !redeferred => Step::Defer,
-        MoveScreen::Unrecognised(reason) => Step::End(Outcome::ScreenUnrecognised, Some(reason)),
+        MoveScreen::Menu { cursor, target, .. } => {
+            let key = if target > cursor { Key::Down } else { Key::Up };
+            Step::Keys(vec![key; cursor.abs_diff(target)], MENU_MOVED, false)
+        }
+        MoveScreen::Confirm { on_continue: true } => {
+            Step::Keys(vec![Key::Enter], CONFIRM_ANSWERED, true)
+        }
+        MoveScreen::Confirm { on_continue: false } => {
+            Step::Keys(vec![Key::Up], CONFIRM_MOVED, false)
+        }
+        MoveScreen::MenuSelectionUnproven if !walked => {
+            Step::End(Outcome::ScreenUnrecognised, SELECTION_UNPROVEN)
+        }
+        MoveScreen::NothingSent
+        | MoveScreen::MenuSelectionUnproven
+        | MoveScreen::ConfirmUnproven => Step::Wait,
+        MoveScreen::Unrecognised(reason) => Step::End(Outcome::ScreenUnrecognised, reason),
+    }
+}
+
+/// Whether `screen` is one of the screens a move brings up.
+fn is_move_screen(screen: MoveScreen) -> bool {
+    !matches!(screen, MoveScreen::Unrecognised(_))
+}
+
+/// The `detail` for a step that cannot go on because the pane's draws
+/// cannot be waited on: the screen is left for a person.
+fn unwatched(screen: MoveScreen) -> &'static str {
+    match screen {
+        MoveScreen::Confirm { .. } | MoveScreen::ConfirmUnproven => CONFIRM_UNPROVEN,
+        _ => SELECTION_UNPROVEN,
     }
 }
 
 /// Decides one `move-resume` invocation. The outcome is for the log and
-/// tests; the exit code is always 0.
+/// tests; the exit code is always 0. A pane watch the run started is
+/// stopped before it returns.
 pub fn run_with<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogFailed) -> Outcome {
+    let outcome = decide(input, deps, failed);
+    deps.unwatch_pane();
+    outcome
+}
+
+fn decide<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogFailed) -> Outcome {
     let enabled = deps.auto_switch_on();
     let (session_id, stop_hook_active) = match input {
         HookInput::Stop {
@@ -410,6 +486,8 @@ pub fn run_with<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogF
             Event::SessionGone => return end(deps, now, Outcome::SessionGone),
             Event::WatchLost => return end(deps, now, Outcome::WatchLost),
             Event::Deadline => return end(deps, now, Outcome::NoCapacityTimeout),
+            // No pane is watched before a move qualifies.
+            Event::Redrawn => {}
         }
         woke = deps.wait_event(deadline);
     };
@@ -443,83 +521,261 @@ pub fn run_with<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogF
         }
     };
 
-    let now = deps.now();
     let redeferred = deferred == Some(rec.swapped_at);
-    let (keys, detail) = match step(deps.move_screen(&pane), redeferred) {
-        Step::Keys(k, d) => (k, d),
-        Step::End(outcome, detail) => {
-            return line(deps, now, outcome, r, Some(&pane), None, detail);
-        }
-        Step::Defer => {
-            if deps.guard().defer_move(&session, rec.swapped_at).is_err() {
-                return line(deps, now, Outcome::GuardFailed, r, Some(&pane), None, None);
-            }
+    let mut watching = false;
+    let mut screen = deps.move_screen(&pane);
+    if screen == MoveScreen::Unrecognised(SCREEN_UNKNOWN) {
+        let now = deps.now();
+        if redeferred {
             return line(
                 deps,
                 now,
-                Outcome::NotResumed,
+                Outcome::ScreenUnrecognised,
                 r,
                 Some(&pane),
                 None,
-                Some(MOVE_DEFERRED),
+                Some(SCREEN_UNKNOWN),
             );
         }
-    };
-    let committed_at = match deps.guard().commit(&key, &session, start, now) {
-        Ok(()) => now,
-        Err(super::guard::CommitError::Duplicate) => {
-            return line(deps, now, Outcome::Duplicate, r, Some(&pane), None, None);
-        }
-        Err(super::guard::CommitError::Io) => {
+        if deps.guard().defer_move(&session, rec.swapped_at).is_err() {
             return line(deps, now, Outcome::GuardFailed, r, Some(&pane), None, None);
         }
-    };
-    let mut delivered = 0u8;
-    let mut failure: Option<String> = None;
-    for &k in keys {
-        if !deps.session_alive_now(holder) {
-            failure = Some(super::SESSION_GONE.to_string());
-            break;
-        }
-        if let Err(e) = deps.send_keys(&pane, k) {
-            failure = Some(format!("{:?}", e.kind()));
-            break;
-        }
-        delivered += 1;
-    }
-    if let Some(why) = failure {
-        if deps.guard().release(&key, &session, committed_at).is_err() {
-            let now = deps.now();
-            line(deps, now, Outcome::GuardFailed, r, Some(&pane), None, None);
-        }
-        let now = deps.now();
-        return line(
+        line(
             deps,
             now,
-            Outcome::ResumeKeysFailed,
+            Outcome::NotResumed,
             r,
             Some(&pane),
-            Some(delivered),
-            Some(&why),
+            None,
+            Some(MOVE_DEFERRED),
         );
+        // The session is idle. Its next prompt is the first the move can
+        // refuse, and the account menu may then show with no turn ending
+        // (maintainer comment on #3850): from that prompt on, each draw of
+        // the pane is read until a move screen shows. The deferral stays
+        // recorded until then, so the session's next hook still takes it
+        // when this one cannot watch the pane or ends first.
+        loop {
+            match deps.wait_event(deadline) {
+                Event::Prompted => match deps.guard().prompted_at(&session) {
+                    Ok(Some(t)) if t > start && !watching => {
+                        if deps.watch_pane(&pane).is_err() {
+                            let now = deps.now();
+                            return end(deps, now, Outcome::MovedOn);
+                        }
+                        watching = true;
+                        screen = deps.move_screen(&pane);
+                    }
+                    Ok(_) => continue,
+                    Err(_) => {
+                        let now = deps.now();
+                        return end(deps, now, Outcome::GuardFailed);
+                    }
+                },
+                Event::Redrawn if watching => screen = deps.move_screen(&pane),
+                Event::Swap | Event::Redrawn => continue,
+                Event::Superseded => {
+                    let now = deps.now();
+                    match gone(deps, now) {
+                        Some(outcome) => return outcome,
+                        None => continue,
+                    }
+                }
+                other => {
+                    let outcome = match other {
+                        Event::SessionGone => Outcome::SessionGone,
+                        Event::Deadline => Outcome::NoCapacityTimeout,
+                        _ => Outcome::WatchLost,
+                    };
+                    let now = deps.now();
+                    return end(deps, now, outcome);
+                }
+            }
+            if is_move_screen(screen) {
+                break;
+            }
+        }
+        if deps.guard().take_deferred_move(&session).is_err() {
+            let now = deps.now();
+            return line(deps, now, Outcome::GuardFailed, r, Some(&pane), None, None);
+        }
     }
-    // One step per move: no event has been shown to mark when a later
-    // capture may be taken, so the hook ends here. The resume keys end in
-    // Enter, which lets the session go on and brings up the account-change
-    // menu; no `Stop` or swap event follows while that menu is open, so it
-    // waits for a person unless Claude Code honours the held
-    // `approvedAccountMoves` pair. On this path only the first wait, at
-    // `nothing was sent`, is removed.
-    let now = deps.now();
-    line(
-        deps,
-        now,
-        Outcome::ResumedKeys,
-        r,
-        Some(&pane),
-        Some(delivered),
-        detail,
-    )
+
+    // The walk: one step per screen, each screen after the first read
+    // after the pane has drawn again ([`Deps::watch_pane`]), until the
+    // confirmation screen is answered or a screen shows that the hook does
+    // not answer.
+    let mut delivered = 0u8;
+    let mut committed_at: Option<i64> = None;
+    let mut last_detail: Option<&'static str> = None;
+    let mut submitted = false;
+    let mut steps = 0usize;
+    loop {
+        let walked = committed_at.is_some();
+        let (keys, detail, last) = match step(screen, walked) {
+            Step::Keys(keys, detail, last) => (keys, detail, last),
+            Step::End(outcome, detail) => {
+                let now = deps.now();
+                // After keys that ended in Enter, a screen that is none of
+                // the move screens is the session going on.
+                let (outcome, detail) = if walked && submitted {
+                    (Outcome::ResumedKeys, last_detail)
+                } else {
+                    (outcome, Some(detail))
+                };
+                let sent = walked.then_some(delivered);
+                return line(deps, now, outcome, r, Some(&pane), sent, detail);
+            }
+            Step::Wait if !watching => {
+                if deps.watch_pane(&pane).is_err() {
+                    let now = deps.now();
+                    let sent = walked.then_some(delivered);
+                    let detail = Some(unwatched(screen));
+                    return line(
+                        deps,
+                        now,
+                        Outcome::ScreenUnrecognised,
+                        r,
+                        Some(&pane),
+                        sent,
+                        detail,
+                    );
+                }
+                watching = true;
+                // A draw between the capture and the watch is not
+                // reported, so the pane is read once more now.
+                screen = deps.move_screen(&pane);
+                continue;
+            }
+            Step::Wait => (Vec::new(), "", false),
+        };
+        if !keys.is_empty() {
+            steps += 1;
+            // A step that leads to another screen needs the pane's next
+            // draw. Without a watch, only the steps the hook took alone
+            // before the walk (the resume keys, and Enter on the menu's
+            // target) are sent, and the hook ends after them.
+            let mut last = last;
+            if !last && !watching {
+                if deps.watch_pane(&pane).is_ok() {
+                    watching = true;
+                } else if keys.last() == Some(&Key::Enter) {
+                    last = true;
+                } else {
+                    let now = deps.now();
+                    let sent = walked.then_some(delivered);
+                    let detail = Some(unwatched(screen));
+                    return line(
+                        deps,
+                        now,
+                        Outcome::ScreenUnrecognised,
+                        r,
+                        Some(&pane),
+                        sent,
+                        detail,
+                    );
+                }
+            }
+            if steps > MAX_STEPS {
+                let now = deps.now();
+                let detail = Some(unwatched(screen));
+                return line(
+                    deps,
+                    now,
+                    Outcome::ScreenUnrecognised,
+                    r,
+                    Some(&pane),
+                    Some(delivered),
+                    detail,
+                );
+            }
+            if committed_at.is_none() {
+                let now = deps.now();
+                match deps.guard().commit(&key, &session, start, now) {
+                    Ok(()) => committed_at = Some(now),
+                    Err(super::guard::CommitError::Duplicate) => {
+                        return line(deps, now, Outcome::Duplicate, r, Some(&pane), None, None);
+                    }
+                    Err(super::guard::CommitError::Io) => {
+                        return line(deps, now, Outcome::GuardFailed, r, Some(&pane), None, None);
+                    }
+                }
+            }
+            let mut failure: Option<String> = None;
+            for &k in &keys {
+                if !deps.session_alive_now(holder) {
+                    failure = Some(super::SESSION_GONE.to_string());
+                    break;
+                }
+                if let Err(e) = deps.send_keys(&pane, k) {
+                    failure = Some(format!("{:?}", e.kind()));
+                    break;
+                }
+                delivered = delivered.saturating_add(1);
+            }
+            if let Some(why) = failure {
+                // A failure in the first step frees the move for another
+                // hook, as before the walk: the resume keys start with
+                // Escape and C-u, which clear a partial earlier run.
+                if steps == 1
+                    && let Some(at) = committed_at
+                    && deps.guard().release(&key, &session, at).is_err()
+                {
+                    let now = deps.now();
+                    line(deps, now, Outcome::GuardFailed, r, Some(&pane), None, None);
+                }
+                let now = deps.now();
+                return line(
+                    deps,
+                    now,
+                    Outcome::ResumeKeysFailed,
+                    r,
+                    Some(&pane),
+                    Some(delivered),
+                    Some(&why),
+                );
+            }
+            last_detail = (detail != RESUMED).then_some(detail);
+            submitted = keys.last() == Some(&Key::Enter);
+            if last {
+                let now = deps.now();
+                return line(
+                    deps,
+                    now,
+                    Outcome::ResumedKeys,
+                    r,
+                    Some(&pane),
+                    Some(delivered),
+                    last_detail,
+                );
+            }
+        }
+        // Wait for the pane's next draw. A prompt or a new swap record
+        // does not end the walk: the screen says where the session is.
+        screen = loop {
+            match deps.wait_event(deadline) {
+                Event::Redrawn => break deps.move_screen(&pane),
+                Event::Swap | Event::Prompted => continue,
+                Event::Superseded => {
+                    let now = deps.now();
+                    match gone(deps, now) {
+                        Some(outcome) => return outcome,
+                        None => continue,
+                    }
+                }
+                other => {
+                    let outcome = match other {
+                        Event::SessionGone => Outcome::SessionGone,
+                        Event::Deadline => Outcome::NoCapacityTimeout,
+                        _ => Outcome::WatchLost,
+                    };
+                    let now = deps.now();
+                    let sent = committed_at.is_some().then_some(delivered);
+                    return line(deps, now, outcome, r, Some(&pane), sent, last_detail);
+                }
+            }
+        };
+    }
 }
 
 /// Reads at most [`super::MAX_STDIN_BYTES`] of payload, decides, and

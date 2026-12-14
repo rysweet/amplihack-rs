@@ -62,6 +62,10 @@ pub enum Key {
     LiteralUnresolved,
     /// `Enter`: submits the line.
     Enter,
+    /// `Up`: moves a menu's cursor one option up (issue #3850).
+    Up,
+    /// `Down`: moves a menu's cursor one option down (issue #3852).
+    Down,
 }
 
 /// What a resume sends, in order.
@@ -98,7 +102,7 @@ pub struct Pane(String);
 /// admit an id by it, and [`check_pane_with`] and [`find_pane_with`] apply
 /// it again before any tmux call, so an id can never be an option such as
 /// `-t` or carry a separator. One rule, so the uses cannot drift apart.
-fn valid_pane_id(id: &str) -> bool {
+pub(crate) fn valid_pane_id(id: &str) -> bool {
     id.strip_prefix('%').is_some_and(|d| {
         !d.is_empty() && d.len() <= MAX_PANE_DIGITS && d.bytes().all(|b| b.is_ascii_digit())
     })
@@ -168,6 +172,8 @@ pub fn argv(pane: &Pane, key: Key) -> Vec<String> {
             ]);
         }
         Key::Enter => a.push("Enter".into()),
+        Key::Up => a.push("Up".into()),
+        Key::Down => a.push("Down".into()),
     }
     a
 }
@@ -210,6 +216,23 @@ pub fn send_with(program: &OsStr, pane: &Pane, key: Key) -> io::Result<()> {
             Some(code) => format!("tmux send-keys exited with status {code}"),
             None => "tmux send-keys was stopped by a signal".to_string(),
         }))
+    }
+}
+
+/// What `tmux`, found on `PATH`, prints for `argv`, run without a shell;
+/// an error when it cannot start or exits non-zero. The pane watch's runs
+/// (issue #3850) go through here, so every program the hook starts is
+/// started from this file.
+pub(crate) fn tmux_output(argv: &[String]) -> io::Result<Vec<u8>> {
+    let out = Command::new("tmux")
+        .args(argv)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()?;
+    if out.status.success() {
+        Ok(out.stdout)
+    } else {
+        Err(io::Error::other("tmux exited with a failure status"))
     }
 }
 
@@ -1122,11 +1145,17 @@ pub fn prompt_screen(capture: &[u8]) -> PromptScreen {
 /// cannot start or it exits non-zero. The one place the screen is read:
 /// once per call, with no retry, delay or poll.
 fn capture_once(pane: &Pane) -> Option<Vec<u8>> {
+    capture_with(pane, capture_argv(pane))
+}
+
+/// [`capture_once`] with `argv`, for a pane whose id passes the
+/// `valid_pane_id` rule.
+fn capture_with(pane: &Pane, argv: Vec<String>) -> Option<Vec<u8>> {
     if !valid_pane_id(pane.id()) {
         return None;
     }
     let out = Command::new("tmux")
-        .args(capture_argv(pane))
+        .args(argv)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -1159,8 +1188,14 @@ pub fn prompt_screen_of(pane: &Pane) -> PromptScreen {
 
 /// [`super::move_screen::classify`] for what `pane` shows after a login
 /// move (issue #3777): one capture, by the same rule as [`screen_of`].
+///
+/// The capture keeps the escape sequences (`-e`), so a confirmation
+/// screen whose options are drawn dim, and so still disabled, is told
+/// apart (#3850).
 pub fn move_screen_of(pane: &Pane) -> super::move_screen::MoveScreen {
-    match capture_once(pane) {
+    let mut argv = capture_argv(pane);
+    argv.insert(1, "-e".to_string());
+    match capture_with(pane, argv) {
         Some(out) => super::move_screen::classify(&out),
         None => super::move_screen::MoveScreen::Unrecognised(SCREEN_UNREADABLE),
     }

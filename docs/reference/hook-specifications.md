@@ -1335,23 +1335,21 @@ raises for it, if any, is not known. Registered only where `limit-resume`
 is, with the same timeout. Full rules:
 [Login-move resume](profile-command.md#login-move-resume).
 
-The hook acts only on the rotator's own move between plan logins made
-inside the session's turn, or made while the session was idle and
-deferred by the hook of the turn before. It proves its pane as
-`limit-resume` does, reads it once, and takes at most one step: the
-`nothing was sent` line gets the resume keys, and the account-change menu
-gets Enter only while `Continue, and don't ask again` is the selected line.
-It then ends. No later step is taken, because no event between steps has
-been shown: a tmux `alert-activity` hook, tried with stand-in output, runs
-at most once for a window in a detached session and per screen only for
-the window a client is showing (see
-[Login-move resume](profile-command.md#login-move-resume)). The account-change menu that the resume keys bring up, the
-confirm screen after the menu, and a menu whose cursor is on another option
-all wait for a person. On the refusal path the hook removes only the first
-wait, at `nothing was sent`, unless Claude Code honours an
-`approvedAccountMoves` pair and shows no menu, which has not been shown.
-The rotator writes such pairs only when
-`AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES` is `1`.
+The hook acts only on the rotator's own move between plan logins, or to
+or from a credit login, made inside the session's turn, or made while the
+session was idle and deferred by the hook of the turn before. It proves
+its pane as `limit-resume` does and walks the screens the move brings up,
+one step per screen: the resume keys at `nothing was sent`; Down or Up to
+`Continue, and don't ask again` when the account menu offers it, else to
+`Copy to <account> and continue`, then Enter; Up from `Go Back` and Enter
+on `Continue` in the confirmation screen. Each screen after the first is
+read after the pane draws again, which the hook learns from tmux's
+`pipe-pane` copy of the pane's output, with no timer or retry. `Exit
+Claude Code` and `Change login` are never chosen, Enter is sent only with
+the cursor proved on the chosen option, and an unknown screen gets no
+keys. A deferring hook goes on waiting and walks the menu when it comes up
+at the session's next prompt (see
+[Login-move resume](profile-command.md#login-move-resume)).
 
 Cost: because it is registered on `Stop`, every Claude Code session in
 which auto-switch is on keeps one waiting `amplihack-hooks` process, with
