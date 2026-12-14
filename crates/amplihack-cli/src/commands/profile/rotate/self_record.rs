@@ -22,6 +22,9 @@ const VERSION: u32 = 1;
 pub const FILE: &str = "rotator.json";
 /// The capability of a rotator that skips its cycles while a switch holds.
 pub const SWITCH_HOLD: &str = "switch_hold";
+/// Issue #2339: the capability of a rotator that re-executes itself when
+/// its installed binary is replaced. Older readers ignore it.
+pub const FOLLOWS_INSTALL: &str = "follows_install";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SelfRecord {
@@ -40,21 +43,27 @@ pub struct SelfRecord {
 }
 
 impl SelfRecord {
-    pub fn new(pid: u32, margin: u8) -> Self {
+    /// The record of rotator `pid` with `--margin margin`; `follows` adds
+    /// [`FOLLOWS_INSTALL`] (issue #2339).
+    pub fn new(pid: u32, margin: u8, follows: bool) -> Self {
+        let mut capabilities = vec![SWITCH_HOLD.to_string()];
+        if follows {
+            capabilities.push(FOLLOWS_INSTALL.to_string());
+        }
         Self {
             version: VERSION,
             pid,
             amplihack: crate::VERSION.to_string(),
-            capabilities: vec![SWITCH_HOLD.to_string()],
+            capabilities,
             margin: Some(margin),
         }
     }
 }
 
 /// Writes the record for the rotator `pid`, which is this process, running
-/// with `--margin margin`.
-pub fn write(rs: &RotateState, pid: u32, margin: u8) -> Result<(), ProfileError> {
-    let bytes = serde_json::to_vec_pretty(&SelfRecord::new(pid, margin))
+/// with `--margin margin`, and re-executing on an install when `follows`.
+pub fn write(rs: &RotateState, pid: u32, margin: u8, follows: bool) -> Result<(), ProfileError> {
+    let bytes = serde_json::to_vec_pretty(&SelfRecord::new(pid, margin, follows))
         .map_err(|e| ProfileError::RotateInconsistent(e.to_string()))?;
     rs.write(FILE, &bytes)
 }
@@ -77,4 +86,10 @@ pub fn load(rs: &RotateState) -> Result<Option<SelfRecord>, ProfileError> {
 /// missing, damaged or foreign record is false.
 pub fn honours_hold(rs: &RotateState, pid: u32) -> bool {
     matches!(load(rs), Ok(Some(r)) if r.pid == pid && r.capabilities.iter().any(|c| c == SWITCH_HOLD))
+}
+
+/// Issue #2339: true only when the record names `pid` and lists
+/// [`FOLLOWS_INSTALL`]. A missing, damaged or foreign record is false.
+pub fn follows_install(rs: &RotateState, pid: u32) -> bool {
+    matches!(load(rs), Ok(Some(r)) if r.pid == pid && r.capabilities.iter().any(|c| c == FOLLOWS_INSTALL))
 }

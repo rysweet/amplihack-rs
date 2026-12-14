@@ -14,8 +14,7 @@ use super::swap::{self, RecoverOutcome};
 /// The process table root (issue #2042), for the rotate readers.
 pub(super) use crate::commands::agent::procfs::proc_root;
 use crate::commands::profile::auto_switch::kit::{
-    State, check_root_private, now, read_bounded_nofollow, recover_auto_switch,
-    write_private_atomic,
+    State, check_root_private, now, recover_auto_switch, write_private_atomic,
 };
 use crate::commands::profile::root_config::{ROTATE_ROOT_FILE, config_dir, save};
 use crate::commands::profile::store::{ProfileStore, ROOT_ENV};
@@ -26,7 +25,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-const MAX_PID_FILE: usize = 32;
 #[path = "wake.rs"]
 pub(super) mod wake;
 pub use amplihack_utils::rotator_status::DaemonState;
@@ -261,7 +259,7 @@ pub fn watch(
     for sig in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT] {
         signal_hook::flag::register(sig, stop.clone())?;
     }
-    if !spawned {
+    if !spawned && !super::follow::holds_own_pid(&rs) {
         rs.ensure()?;
         // As in `start`: checked and written under the lock.
         let state = State::new(store.root())?;
@@ -295,7 +293,8 @@ pub fn watch(
         }
     }
     // Missing records make `profile switch` warn (#3677) and close overflow.
-    if let Err(e) = super::self_record::write(&rs, std::process::id(), s.margin) {
+    let mut follow = super::follow::Follow::start(&home);
+    if let Err(e) = super::self_record::write(&rs, std::process::id(), s.margin, follow.follows()) {
         let why = format!("skip: rotator record not written, profile switch will warn ({e})");
         log_line(&rs, &why);
     }
@@ -316,6 +315,7 @@ pub fn watch(
     let mut waker = wake::Waker::arm(&rs, &stop);
     let mut idle = false;
     while !stop.load(Ordering::SeqCst) {
+        follow.at_cycle_start(&ctx, &stop, &rs);
         if !paused(store.root()) {
             idle = false;
             match cycle::run_cycle(&mut ctx, Mode::Watch) {
@@ -391,8 +391,7 @@ fn record_idle(rs: &RotateState, store: &ProfileStore) {
 
 /// Removes the pid file only if it still holds this process's pid.
 fn remove_own_pid(rs: &RotateState) {
-    let own = format!("{}\n", std::process::id());
-    if matches!(read_bounded_nofollow(&rs.pid, MAX_PID_FILE as u64), Ok(Some((raw, _))) if raw == own.as_bytes())
+    if super::follow::holds_own_pid(rs)
         && let Err(e) = std::fs::remove_file(&rs.pid)
     {
         eprintln!("warning: could not remove {} ({e})", rs.pid.display());

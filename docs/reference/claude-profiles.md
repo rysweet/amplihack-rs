@@ -1,0 +1,83 @@
+# Claude profiles: the rotator after an install
+
+This page covers how the background login rotator
+(`amplihack profile rotate watch`) behaves when `amplihack install` or
+`amplihack update` replaces the amplihack binary (issue #2339). The full
+rotator reference is in [Profile Command Reference](profile-command.md).
+
+## Following an install
+
+`amplihack install` and `amplihack update` publish a new binary behind the
+same link, `~/.local/bin/amplihack`, and never rewrite the file a running
+process uses. A rotator that started before the install keeps running the
+old binary until it is restarted.
+
+On Linux the rotator follows the install itself. At the top of each watch
+cycle, before it reads anything, it compares its own running image with the
+path it tracks. When they differ, it replaces itself with the installed
+binary, with the same process id and the same arguments, and carries on
+from the next cycle. Nothing is restarted by install or update.
+
+The tracked path is chosen once, when the watch starts:
+
+1. the published link, `~/.local/bin/amplihack`;
+2. the rotator's own `argv[0]`, when it is an absolute path.
+
+The rotator tracks the first of these that is the binary it is running at
+that moment. A rotator started from another build, such as a development
+checkout, tracks nothing and never switches to the installed binary.
+
+## Rules
+
+- The switch happens only between cycles. No state lock is held and no swap
+  or journal write is in progress.
+- The process id stays the same, so `rotate.pid`, the rotation owner marker
+  and a systemd unit's main process stay valid, and no second rotator can
+  start.
+- The arguments stay the same, `--spawned` and `--supervised` included. The
+  environment and working directory are inherited, so the profile root the
+  rotator was started with stays.
+- The rotate ledger and swap records on disk are not touched. State kept
+  only in memory is lost, as in a manual restart.
+- The rotator runs the tracked path, never its own old image.
+- When the installed binary is missing or not executable, the rotator logs
+  one line, keeps running the binary it has, and `rotate status` reports it
+  as replaced. Nothing retries; the next cycle checks again.
+- When a usage read or a token refresh is still running, the switch waits
+  for the next cycle.
+- A stop requested before the switch ends the rotator instead.
+- When the switch itself fails, the rotator logs it once for that binary and
+  keeps running.
+
+The rotator records whether it follows installs in its start-up record
+(`rotator.json`, capability `follows_install`). Older readers ignore it.
+
+## Status
+
+`amplihack profile rotate status` prints a `binary:` line after `pid:`:
+
+| Value      | Meaning                                                                    |
+| ---------- | -------------------------------------------------------------------------- |
+| `-`        | No rotator runs.                                                           |
+| `current`  | The rotator runs the installed binary.                                     |
+| `replaced` | The rotator runs another binary. The line says whether it switches at its next cycle or needs a restart. |
+| `unknown`  | The host has no `/proc`, so nothing can be compared.                       |
+
+The installed binary status compares with is `~/.local/bin/amplihack` when
+it is executable, otherwise the binary that runs `status`.
+
+## macOS and other hosts without `/proc`
+
+The rotator cannot read its own image without `/proc`, so it tracks nothing
+and never switches. `rotate status` reports `binary: unknown` with the
+restart command. After an install or update, restart the rotator:
+
+```sh
+amplihack profile rotate stop && amplihack profile rotate start
+```
+
+## Rotators started before this change
+
+A rotator started from a binary built before issue #2339 does not follow
+installs. Restart it once with the command above; from then on it follows
+each install.

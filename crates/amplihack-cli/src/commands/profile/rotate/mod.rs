@@ -33,6 +33,8 @@ mod dry_run;
 #[cfg(unix)]
 mod exhausted;
 #[cfg(unix)]
+mod follow;
+#[cfg(unix)]
 pub(super) mod fresh;
 #[cfg(unix)]
 mod fresh_msg;

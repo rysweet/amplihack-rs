@@ -215,6 +215,15 @@ where
         got
     }
 
+    /// Issue #2339: whether no read is in flight, so the watch loop may
+    /// re-execute. Results that have arrived are kept for the next
+    /// [`Self::collect`]; never blocks. A read dropped by
+    /// [`Self::drop_stale`] no longer counts.
+    pub fn idle(&mut self) -> bool {
+        self.kept = self.collect();
+        self.running.is_empty()
+    }
+
     /// The first key in flight that `pick` accepts.
     pub fn running_key(&self, pick: impl Fn(&K) -> bool) -> Option<K> {
         self.running.keys().find(|k| pick(k)).cloned()
