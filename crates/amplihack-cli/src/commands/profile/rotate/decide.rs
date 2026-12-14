@@ -215,13 +215,8 @@ impl Probed {
                 session: None,
                 week: None,
             },
-            windows: Windows::default(),
-            spend_limit: false,
-            unknown: true,
-            still_running: false,
-            observed_at: None,
-            carried: false,
-            passive: false,
+            // Unknown, with no figures: as `failed` in every other field.
+            ..Self::failed()
         }
     }
 

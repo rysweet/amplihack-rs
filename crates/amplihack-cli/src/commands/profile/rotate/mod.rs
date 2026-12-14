@@ -232,15 +232,14 @@ use super::{name::ProfileName, root_config::RootSource, store::ProfileStore};
 pub(super) use self::{autostart::autostart_line, identify::excluded_offline::*};
 #[cfg(unix)]
 pub(super) use self::{identify::is_live, observe::Probes, platform_block::platform_live_line};
-#[cfg(unix)]
-pub(crate) use {autostart::autostart_on_launch, older_readers::warn_foreign_rotator};
-#[cfg(unix)]
-pub(super) use {control::clear_overflow_block, control::overflow_blocks, log::timestamp};
-
 #[cfg(all(test, unix))]
 pub(super) use gate_record::effective_at as overflow_gate_at;
 #[cfg(unix)]
 pub(super) use gate_record::{GateSource, effective as overflow_gate, line as overflow_gate_line};
+#[cfg(unix)]
+pub(crate) use {autostart::autostart_on_launch, older_readers::warn_foreign_rotator};
+#[cfg(unix)]
+pub(super) use {control::clear_overflow_block, control::overflow_blocks, log::timestamp};
 
 /// Warn when the running rotator has not recorded switch-hold support (#3677).
 #[cfg(unix)]
