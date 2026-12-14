@@ -276,13 +276,13 @@ pub enum Reason {
     /// Issue #2910 (D15): a relief move onto a plan login that has room but
     /// is at or above `--session-at` or `--week-at`; see `target::swap_reason`.
     PlanRoom,
-    /// Issue #2211: a threshold swap decided on the live login's projected
-    /// session use, or on a failed or stale reading near the threshold; see
-    /// `fresh::live` (`live_fresh.rs`).
+    /// Issue #2211: a threshold swap on the live login's projected session
+    /// use, or a failed or stale reading near it; see `fresh::live`.
     Projected,
-    /// Issue #3750: the live login's sign-in end time is within
-    /// `--sign-in-end-margin`; see `sign_in_end::live_due`.
+    /// Issue #3750: the live sign-in ends within `--sign-in-end-margin`.
     SignInEnd,
+    /// Issue #3867: no plan login has room; onto `--credit-fallback`.
+    CreditFallback,
 }
 
 impl Reason {
@@ -296,17 +296,17 @@ impl Reason {
             Self::PlanRoom => "plan-room",
             Self::Projected => "projected",
             Self::SignInEnd => "sign-in-end",
+            Self::CreditFallback => "credit-fallback",
         }
     }
-    /// Issue #3181: a swap the live login needs, because it is at or near
-    /// its limit or its reading near the threshold cannot be trusted. Such a
-    /// swap is not rejected for the identity read budget. Issue #3514: nor is
-    /// an overflow move: a blocked overflow login cannot spend, and staying on
-    /// credit when a plan login has room spends credit for nothing.
+    /// Issue #3181: a swap the live login needs (at or near its limit, or an
+    /// untrusted reading near the threshold), never rejected for the identity
+    /// read budget. Issue #3514: nor an overflow move, which a blocked overflow
+    /// login needs; #3867: nor a move onto the credit fallback.
     pub fn live_needs_it(self) -> bool {
         match self {
             Self::Threshold | Self::FailedProbe | Self::Projected | Self::SignInEnd => true,
-            Self::OverflowIn | Self::OverflowOut => true,
+            Self::OverflowIn | Self::OverflowOut | Self::CreditFallback => true,
             Self::Upgrade | Self::PlanRoom => false,
         }
     }

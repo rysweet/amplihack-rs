@@ -19,7 +19,7 @@ use super::super::spend_blocks::window_reset::{
     credit_logins, lift, lift_contradicted, lift_plan, readings,
 };
 use super::super::spend_blocks::{OverflowBlock, kind_label};
-use super::super::{key_check, sign_in_end};
+use super::super::{key_check, settings::credit_fallback as fallback, sign_in_end};
 use super::{Measurement, Snap, affinity, live_model_week as week};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
@@ -235,10 +235,15 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         .filter(|o| !snap.platform_live() && !live_over && live_name == Some(&o.name));
     let verdict = sign_in_end::live_due(snap, &input, verdict, &measured, &eligible); // #3750
     let alert_before = verdict.decision == Decision::Alert;
-    let verdict = match outlook {
+    let mut verdict = match outlook {
         None => verdict,
         Some(o) => affinity::with_outlook(snap, &input, verdict, o, &measured, &eligible),
     };
+    let source = snap.source_org(); // #3867: the credit fallback, only on an ALERT.
+    let far = |c: &Measured| Affinity::between(source, snap.org_of(&c.name)) == Affinity::Crossing;
+    let out = |c: &Measured| extra.keeps_out(&c.name) || (!may_cross && far(c));
+    let live = (live_name, on_overflow || live_over);
+    let fb = fallback::apply(&mut verdict.decision, s, live, &measured, (blocked, out));
     // A spend limit on a live overflow profile is handled by its block, so
     // it does not count towards the failed live probes.
     let failed = if live_over && probe.spend_limit {
@@ -269,6 +274,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let stay = |_: &String| verdict.credit_available && decision == Decision::Stay;
     let declined = verdict.model_declined.or(removed.filter(stay)); // #3689, #3799.
     let note = note
+        .or(fb)
         .or_else(|| declined.map(|m| msg::model_declined(live_name, &m)))
         .or_else(|| sign_in_end::no_target(snap, s, t, &decision));
     // D15: a relief move onto a login past a threshold is a plan-room swap.
@@ -341,17 +347,11 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     (seen.credit_available, seen.model_way) = (verdict.credit_available, verdict.model_way.clone());
     (seen.serve_way, seen.live_judged) = (verdict.serve_way.clone(), plan_live); // #3758, #3799.
     if decision == Decision::Alert {
-        // Why no move: on the logins the rotator may move to (plan logins it
-        // may reach by organisation, a blocked one with no room), and on the
-        // live figures the ALERT came from.
-        let source = snap.source_org();
-        let reachable = |c: &&Measured| {
-            may_cross || Affinity::between(source, snap.org_of(&c.name)) != Affinity::Crossing
-        };
+        // Why no move: on the logins it may move to (by organisation), and the live figures.
         let movable: Vec<Measured> = measured
             .iter()
             .filter(|c| !is_overflow(&c.name))
-            .filter(reachable)
+            .filter(|c| may_cross || !far(c))
             .map(|c| Measured {
                 reading: if blocked(&c.name) { NO_ROOM } else { c.reading },
                 ..c.clone()

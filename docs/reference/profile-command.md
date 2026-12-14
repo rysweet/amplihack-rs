@@ -43,7 +43,7 @@ amplihack profile auto-switch install
 amplihack profile auto-switch repair
 amplihack profile overflow add|remove|clear <name>
 amplihack profile overflow list
-amplihack profile rotate [--dry-run] [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--models MODEL[,MODEL]]
+amplihack profile rotate [--dry-run] [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--models MODEL[,MODEL]] [--credit-fallback PROFILE]
 amplihack profile rotate start|watch [<tuning flags>] [--interval SECS]
 amplihack profile rotate watch [<tuning flags>] [--interval SECS] --supervised[=UNIT]
 amplihack profile rotate stop|status
@@ -2602,6 +2602,7 @@ The [spend status](#spend-status) plays no part in the order.
 | `overflow` | The profile is marked as [credit-backed overflow](#rotate-overflow) in `<root>/.auto-switch`. |
 | `overflow, blocked until <time>` | As `overflow`, and the rotator has [blocked](#overflow-spend-limit-block) it after a spend limit until `<time>` (UTC, `YYYY-MM-DDTHH:MM:SSZ`). |
 | `blocked until <time>` | The profile is not marked as overflow, and a step has [blocked](#a-spend-limit-blocks-the-login-the-step-ran-under) it after a spend-limit failure until `<time>`, in the same format. |
+| `credit fallback` | The profile is the rotator's [credit fallback](#rotate-credit-fallback). |
 
 Several marks are separated by a space (`* live in ~/.claude`,
 `overflow (fallback)`); none prints `-`. This is the `MARKS` column of
@@ -3297,6 +3298,7 @@ With one profile:
     "live_in": null,
     "overflow": false,
     "overflow_blocked_until": null,
+    "credit_fallback": false,
     "state": "ok",
     "source": "direct",
     "spend": "n/a",
@@ -3340,6 +3342,7 @@ Each row has these keys:
 | `live_in` | string or `null` | `"~/.claude"` when this profile's login is [live in `~/.claude`](#logins-in-claude) and its numbers were read from there; otherwise `null`. The key is always present, and at most one row has a non-null value. The value is always the literal `~/.claude`, never the expanded home path. |
 | `overflow` | bool | Whether the profile is marked as [credit-backed overflow](#rotate-overflow). Always present. |
 | `overflow_blocked_until` | integer or `null` | Unix epoch seconds until which this profile is [blocked](#overflow-spend-limit-block) after a spend limit, whether by the rotator for an overflow profile or by a [step](#a-spend-limit-blocks-the-login-the-step-ran-under) for any login; `null` when it has no active block. Always present. |
+| `credit_fallback` | bool | Whether the profile is the rotator's [credit fallback](#rotate-credit-fallback). Always present. |
 | `state` | string | One of the [states](#states). `"excluded"` for a profile in the auto-switch `exclude` list; such a row has `account` `null`, and its figures only when its stored token was read. See [Excluded profiles](#excluded-profiles). |
 | `source` | string or `null` | How the row was read: `"passive"`, `"cached"`, `"direct"` or `"fallback"`; see [Reading source](#reading-source). A row that failed on every step has the source of its last attempt. `null` for a row that was never probed, such as an [API-key](#api-key-usage) row or a `profile directory refused` row. Always present, immediately after `state`. |
 | `spend` | string | The [spend status](#spend-status): `"n/a"`, `"ok"`, `"limit_reached"`, `"unknown"` or `"not_probed"`. Always present, immediately after `source`. `"unknown"` means a probe was asked for or needed and gave no reading; `"not_probed"` means usage credits are on and no spend probe was asked for (no `--spend`). Neither says anything about the spend limit. `"n/a"` does not mean that usage credits are off. Scripts should treat a value they do not know as `"unknown"`. |
@@ -3808,6 +3811,7 @@ shown and no Codex accounts:
       "live_in": null,
       "overflow": false,
       "overflow_blocked_until": null,
+      "credit_fallback": false,
       "state": "ok",
       "session": {
         "label": "session",
@@ -6766,9 +6770,9 @@ that moves old session logs out of `~/.claude/projects`.
 ### Rotate commands
 
 ```
-amplihack profile rotate [--dry-run] [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--models MODEL[,MODEL]]
-amplihack profile rotate start  [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--models MODEL[,MODEL]] [--interval SECS]
-amplihack profile rotate watch  [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--models MODEL[,MODEL]] [--interval SECS] [--supervised[=UNIT]]
+amplihack profile rotate [--dry-run] [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--models MODEL[,MODEL]] [--credit-fallback PROFILE]
+amplihack profile rotate start  [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--models MODEL[,MODEL]] [--credit-fallback PROFILE] [--interval SECS]
+amplihack profile rotate watch  [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--models MODEL[,MODEL]] [--credit-fallback PROFILE] [--interval SECS] [--supervised[=UNIT]]
 amplihack profile rotate stop
 amplihack profile rotate status
 amplihack profile rotate autostart [on|off]
@@ -6930,6 +6934,7 @@ lines on failure. Output holds profile names, times and fixed text only.
 | `--sign-in-end-margin DURATION` | `AMPLIHACK_ROTATE_SIGN_IN_END_MARGIN` | `2h` | `0` to `30d`: a whole number with `s`, `m`, `h` or `d`, or a bare number of seconds; `0` turns it off; see [Rotate sign-in end](#rotate-sign-in-end) |
 | `--sign-in-end-alert-days N` | `AMPLIHACK_ROTATE_SIGN_IN_END_ALERT_DAYS` | `3` | `0`-`365` (days); `0` turns off only the ALERT it sets; see [Rotate sign-in end](#rotate-sign-in-end) |
 | `--models MODEL[,MODEL]` | `AMPLIHACK_ROTATE_MODELS` | none | `Fable`, `Opus` or `Sonnet`, comma-separated, in any case: the models this host's sessions use. A move onto a login whose reading has no week for a named model waits on one call naming it, and a record of a limit on a model the setting does not name does not keep a login out. An unknown label produces an error identifying the supplied label and exits 1. Unset, both are as before; see [A model this host uses](#a-model-this-host-uses) |
+| `--credit-fallback PROFILE` | `AMPLIHACK_ROTATE_CREDIT_FALLBACK` | none | a profile name; the profile the host takes, even with its usage reading full, when no plan login has room. An empty variable counts as unset. A value that is not a valid profile name produces an error identifying the flag or variable and exits 1; a valid name that matches no profile is accepted and never matches a login. See [Rotate credit fallback](#rotate-credit-fallback) |
 | `--interval SECS` | `AMPLIHACK_ROTATE_INTERVAL` | `600` | `1`-`86400` (seconds); `start` and `watch` only |
 
 `--interval` is the longest the rotator waits between cycles. A
@@ -11176,6 +11181,41 @@ The acceptance dry run on host-a (#1962 item 5) is tracked in issue #1988.
 Host-a stays on 1.2.97 until that run names the live login with no identity
 alert.
 
+### Rotate credit fallback
+
+`--credit-fallback PROFILE` (or `AMPLIHACK_ROTATE_CREDIT_FALLBACK`) names
+one profile the rotator takes when no plan login has room. Unset by default,
+which leaves every rule as it was.
+
+- The named profile stays an ordinary plan candidate. It is ranked like any
+  other login, and naming it marks nothing as overflow. While any plan login
+  qualifies under the [decision rule](#rotate-decision-rule), the cycle
+  decides exactly as it would without the setting.
+- When a cycle ends in an ALERT because no plan login qualifies and no
+  [overflow](#rotate-overflow) move was chosen, the rotator moves onto the
+  named profile with reason `credit-fallback`, even when its usage reading
+  is full. The [freshness gate](#rotate-reading-freshness-and-swap-back-damping)
+  does not reject it for that reading. Every other swap check still applies:
+  the home key, ownership, account blocks, sign-in and identity.
+- It is not taken when it has a standing [spend block](#overflow-spend-limit-block),
+  when its probe reports the spend limit, when its probe failed, when
+  another rule keeps it out this cycle, or when the
+  [organisation rule](#rotate-decision-rule) would not let the move cross.
+  The ALERT stands and the cycle's note names the profile and the reason.
+  Nothing moves when the live login is an overflow profile.
+- No rule is needed to leave it. Its full reading gives the live login no
+  room, so the first cycle in which a plan login has room makes the
+  ordinary relief move there. While the host is on the named profile, the
+  cycle's note says so.
+- Overflow marks, `--overflow-wait` and auto-switch are unchanged. Because
+  the fallback acts only on an ALERT, an overflow move that would be made
+  without the setting is still made.
+
+`rotate status` prints the profile as `credit fallback:`, and `profile
+usage` marks its row `credit fallback`. Both take the name from the running
+rotator's record, or from `AMPLIHACK_ROTATE_CREDIT_FALLBACK` when no rotator
+runs or its record has none.
+
 ### Rotate live profile
 
 The live profile is the one whose login is in `~/.claude`. The ledger may
@@ -13551,6 +13591,7 @@ log: /home/you/.claude-profiles/.auto-switch.d/rotate/rotate.log
 | `model limit` | Zero or more, after `on overflow`: one line for each [record of a limit on one model](#a-limit-on-one-model) standing now, as `model limit: <login> <model> until <time>`, with ` (credit)` after the login for a [credit login's record](#a-limit-on-one-model-on-a-credit-login). Records that have ended are left out. Read from the same ledger read as `overflow`; none when it cannot be read. |
 | `api key` | The first API-key profile, followed by ` (blocked until <time>, <reason>)` while the ledger records an active API-key block; `-` when there is no API-key profile. Printed between `overflow` and `on overflow`. |
 | `on overflow` | `yes (<name>, held by switch)` when a [pin](#rotate-pin) names the live overflow profile: a `profile switch` onto it is a choice to spend, and the rotator does not move off it until `profile switch --none` (see [Pin and overflow](#pin-and-overflow)). Otherwise `yes (<name>)` when the profile identified as live in `~/.claude` by account is an overflow profile and the ledger's `last_cycle.overflow` is `in` or `on`, which means the rotator found no plan capacity in its last cycle. `no (<name> is overflow; plan capacity remains)` when the live profile is an overflow profile but the last cycle carries no such tag, for example after the login was put in `~/.claude` by hand. `no` when it is a plan profile, `-` when the live profile cannot be identified. `status` runs no probe; the ledger is its only evidence. |
+| `credit fallback` | Printed after `on overflow`: the [credit fallback](#rotate-credit-fallback) name, followed by ` (live)` when the ledger records it as the live profile; `-` when none is set. Taken from the running rotator's record (`rotator.json`), or from `AMPLIHACK_ROTATE_CREDIT_FALLBACK` when no rotator runs or its record names none. |
 | `no session window` | Printed only when the list is not empty: the profiles whose current auto-switch [reading](#readings) has `seven_day` and no `five_hour`, sorted by name and separated by `, `. These profiles are ranked on their week. The line does not say `no session limit`: a stored reading also loses its `five_hour` when a session window was not recorded (see the known limitations under [No session limit](#no-session-limit)). Only profiles that exist now are listed. The line comes after `on overflow` and after the `~/.claude is on API key profile ...` line when that is printed, and before `default` and `hold`. It is read from `usage.json` without a lock; if the file is missing, unreadable or unsafe, the line is left out and nothing is printed to stderr. |
 | `default` | Printed only when the [default pointer](#clearing-the-default) names an overflow profile: `<name> (overflow; launches use it directly)`. |
 | `log` | The log path. |

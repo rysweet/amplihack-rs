@@ -3,7 +3,8 @@
 //! split from `control.rs`, which starts and stops the rotator process, to
 //! keep each file within the rotate line budget.
 
-use super::super::ledger::{RotateLedger, active_blocks};
+use super::super::daemon::{DaemonState, current_state};
+use super::super::ledger::{RotateLedger, RotateState, active_blocks};
 use super::super::log::timestamp;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
@@ -11,6 +12,7 @@ use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::store::ProfileStore;
 use crate::commands::profile::usage_cmd::sanitize_display;
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::path::Path;
 
 /// The `overflow:` value: the marked profiles `names` in list order, each
@@ -129,4 +131,44 @@ pub(crate) fn model_limit_lines(ledger: Option<&RotateLedger>, now: i64) -> Vec<
             format!("model limit: {login}{kind} {m} until {until}")
         })
         .collect()
+}
+
+/// Issue #3867: the credit fallback, for `rotate status` and `profile
+/// usage`: the running rotator's record when it names one, else
+/// `AMPLIHACK_ROTATE_CREDIT_FALLBACK`. `None` when neither names a valid
+/// profile name.
+pub(crate) fn credit_fallback(root: &Path) -> Option<ProfileName> {
+    let state = current_state(&RotateState::new(root));
+    credit_fallback_with(root, state, &|k| std::env::var_os(k))
+}
+
+/// [`credit_fallback`] with the rotator's state and the environment given.
+pub(crate) fn credit_fallback_with(
+    root: &Path,
+    state: DaemonState,
+    env: &dyn Fn(&str) -> Option<OsString>,
+) -> Option<ProfileName> {
+    let recorded = match state {
+        DaemonState::Running(pid) => super::super::self_record::load(&RotateState::new(root))
+            .ok()
+            .flatten()
+            .filter(|r| r.pid == pid)
+            .and_then(|r| r.credit_fallback),
+        _ => None,
+    };
+    let var = || env(FALLBACK_VAR).map(|v| v.to_string_lossy().into_owned());
+    ProfileName::parse(&recorded.or_else(var)?).ok()
+}
+
+/// The variable [`credit_fallback`] reads when no running rotator names one.
+const FALLBACK_VAR: &str = "AMPLIHACK_ROTATE_CREDIT_FALLBACK";
+
+/// Issue #3867: the `credit fallback:` value: the name, with ` (live)` when
+/// it is the live profile, or `-`.
+pub(crate) fn credit_fallback_line(name: Option<&ProfileName>, live: Option<&str>) -> String {
+    match name {
+        Some(n) if live == Some(n.as_str()) => format!("{n} (live)"),
+        Some(n) => n.to_string(),
+        None => "-".into(),
+    }
 }

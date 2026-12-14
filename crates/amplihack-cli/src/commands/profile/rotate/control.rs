@@ -24,7 +24,9 @@ use std::time::{Duration, Instant};
 #[path = "status_fields.rs"]
 mod status_fields;
 use status_fields::{api_key_line, overflow_line};
-pub(super) use status_fields::{blocked_logins_line, model_limit_lines};
+pub(crate) use status_fields::{blocked_logins_line, credit_fallback, model_limit_lines};
+#[cfg(test)]
+pub(super) use status_fields::{credit_fallback_line, credit_fallback_with};
 
 const STOP_WAIT: Duration = Duration::from_secs(10);
 /// How long `profile overflow clear` waits for the rotate state lock, and
@@ -87,6 +89,8 @@ pub fn status(store: &ProfileStore, home: Option<&Path>, source: RootSource) {
         println!("{}", root_line(store.root(), source));
     }
     let rs = RotateState::new(store.root());
+    let fallback =
+        status_fields::credit_fallback_with(store.root(), state, &|k| std::env::var_os(k));
     let (word, pid) = match state {
         DaemonState::Running(pid) => ("running", pid.to_string()),
         DaemonState::Stopped => ("stopped", "-".into()),
@@ -149,6 +153,9 @@ pub fn status(store: &ProfileStore, home: Option<&Path>, source: RootSource) {
     println!(
         "overflow: {overflow}\napi key: {api_key}\nblocked logins: {blocked_logins}\non overflow: {on_overflow}"
     );
+    let live_name = ledger.as_ref().and_then(|l| l.live.as_deref()); // Issue #3867.
+    let fallback = status_fields::credit_fallback_line(fallback.as_ref(), live_name);
+    println!("credit fallback: {fallback}");
     // Issue #3768: the standing records of a limit on one model.
     for line in model_limit_lines(ledger.as_ref(), at) {
         println!("{line}");
@@ -193,7 +200,6 @@ pub fn status(store: &ProfileStore, home: Option<&Path>, source: RootSource) {
     // Issue #3750: each profile's sign-in end time, in UTC or `unknown`, as
     // the cache holds it. Status starts nothing: `profile usage` and the
     // rotator's cycles read the times.
-    let live_name = ledger.as_ref().and_then(|l| l.live.as_deref());
     let claude = crate::commands::profile::sign_in_end::Claude::CacheOnly;
     for line in super::sign_in_end::status_lines(&store, home, live_name, claude) {
         println!("{line}");

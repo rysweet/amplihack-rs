@@ -229,13 +229,13 @@ use super::{name::ProfileName, root_config::RootSource, store::ProfileStore};
 
 // Issue #1797: `Probes` is what the usage history records from a cycle.
 #[cfg(unix)]
-pub(super) use self::{autostart::autostart_line, identify::excluded_offline::*};
+pub(super) use self::{autostart::autostart_line, identify::excluded_offline::*, log::timestamp};
 #[cfg(unix)]
 pub(super) use self::{identify::is_live, observe::Probes, platform_block::platform_live_line};
 #[cfg(unix)]
-pub(crate) use {autostart::autostart_on_launch, older_readers::warn_foreign_rotator};
+pub(super) use control::{clear_overflow_block, credit_fallback, overflow_blocks};
 #[cfg(unix)]
-pub(super) use {control::clear_overflow_block, control::overflow_blocks, log::timestamp};
+pub(crate) use {autostart::autostart_on_launch, older_readers::warn_foreign_rotator};
 
 #[cfg(all(test, unix))]
 pub(super) use gate_record::effective_at as overflow_gate_at;
