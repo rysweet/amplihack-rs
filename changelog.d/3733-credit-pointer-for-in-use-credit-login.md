@@ -1,0 +1,16 @@
+### New launches use an in-use credit login when the live login is spent
+
+#### Fixed
+
+- When the live login is full or blocked, no plan login has room, and the
+  only usable credit login has a session running from its own folder,
+  `profile rotate` now writes the default pointer naming that credit login
+  and logs one ALERT line. Before, it stayed on the spent login and every new
+  launch stopped. No login file moves, and the running session keeps its
+  login ([#3733](https://github.com/rysweet/amplihack-rs/issues/3733)).
+- Recipe steps take this pointer, but only while the rotator's ledger says
+  the rotator wrote it. A pointer a person set is still skipped by recipe
+  steps (#3406), and is never changed or cleared by the rotator.
+- The rotator clears the pointer at its next move (a swap, or a stay on a
+  live login with room), and also in any alerting cycle in which that credit
+  login stops being usable, for example when it gets a spend block.

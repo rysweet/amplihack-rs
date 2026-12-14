@@ -238,3 +238,24 @@ fn t5_one_line_for_the_occurrence_and_none_on_an_identical_cycle() {
     assert_eq!(login_file(&f, "credit-a"), before, "{second}");
     assert!(f.live_is("work"), "{second}");
 }
+
+/// T1, then the credit login gets a spend block while the live login is
+/// still spent and no plan login has room. The cycle still alerts, but the
+/// pointer and the marker are cleared in that cycle, so new launches stop
+/// going to a credit login that no longer answers. Its file is not moved.
+#[test]
+fn t7_a_spend_block_on_the_pointed_credit_login_ends_the_pointer() {
+    let (f, t) = host(&[]);
+    let _proc = override_proc_root(&t.root);
+    let before = login_file(&f, "credit-a");
+    cycle(&f, Mode::Watch, false, false);
+    assert_eq!(pointed(&f), Some(name("credit-a")), "{}", f.log());
+    f.block("credit-a", "spend_limit", clock() + 86_400);
+    let outcome = cycle(&f, Mode::Watch, false, false);
+    let log = f.log();
+    assert_eq!(outcome, CycleOutcome::Alerted, "{log}");
+    assert_eq!(pointed(&f), None, "{log}");
+    assert_eq!(marker(&f), None, "{log}");
+    assert_eq!(login_file(&f, "credit-a"), before, "{log}");
+    assert!(f.live_is("work"), "{log}");
+}

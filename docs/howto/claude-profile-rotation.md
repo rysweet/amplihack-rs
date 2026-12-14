@@ -2991,6 +2991,19 @@ stays on a live login with room. The rotator then clears the pointer if it
 still names that credit login, and clears its record either way. It acts only
 when no pointer exists, and never changes or clears a pointer a person set.
 
+It also ends, in the same cycle, when the credit login stops being usable
+while the rotator is still alerting: a spend block, an auto-switch hold, or
+its session ending. New launches then go back to `~/.claude`, and the logged
+ALERT is the ordinary one again.
+
+The original run ending does not, on its own, end the arrangement. Every
+launch through the pointer runs with `CLAUDE_CONFIG_DIR` set to the credit
+login's folder, so while any of those launches lives the credit login still
+has a session running and is still kept from being swapped in. In practice the
+arrangement lasts until a plan login regains room, the live login resets, or
+the credit login becomes unusable. `amplihack profile rotate status` shows
+the pointer while it is in place.
+
 ### See whether you are running on credits
 
 ```bash
