@@ -445,6 +445,9 @@ See [Clearing the default profile](#clearing-the-default-profile) and
 
 Amplihack first checks the `--profile` flag, then an inherited
 `AMPLIHACK_CLAUDE_PROFILE`, then the default pointer outside recipe runs.
+Inside a recipe run it takes the pointer only while the rotator wrote it for
+a credit login in use (see
+[When the only credit login has a session running](claude-profile-rotation.md#when-the-only-credit-login-has-a-session-running)).
 An explicit `--profile` never reads the inherited value or the pointer, so it
 works even if the pointer is dangling or corrupt. With no profile, Claude
 uses the inherited `CLAUDE_CONFIG_DIR` if set, or the live login in

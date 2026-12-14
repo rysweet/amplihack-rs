@@ -15,7 +15,7 @@ use super::cycle::{Ctx, CycleOutcome};
 use super::decide::Reading;
 use super::decide::target_msg::{KEY_CREDIT_SESSION, Line};
 use super::decide::target_seen::Seen;
-use super::ledger::RotateLedger;
+use super::ledger::{RotateLedger, RotateState};
 use super::observe::{Snap, live_name};
 use super::swap_back::full;
 use super::switch::spend_blocked;
@@ -116,4 +116,16 @@ pub(super) fn end(
     }
     l.credit_pointed = None;
     Ok(())
+}
+
+/// Whether the default pointer is the one this rotator wrote for an in-use
+/// credit login. A recipe launch takes such a pointer, though it skips one a
+/// person set (#3406): the rotator clears it at its next move, so it is
+/// never a default the run's wait stays on.
+pub(in crate::commands::profile) fn rotator_pointed(root: &Path) -> bool {
+    RotateState::new(root)
+        .load_ledger()
+        .ok()
+        .flatten()
+        .is_some_and(|l| ours(root, &l).is_some())
 }

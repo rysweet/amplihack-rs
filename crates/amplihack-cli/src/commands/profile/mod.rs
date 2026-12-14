@@ -1028,13 +1028,33 @@ fn uses_default_launch_profile() -> bool {
     !std::env::var_os("AMPLIHACK_RECIPE_RUN_ID").is_some_and(|id| !id.is_empty())
 }
 
+/// Issue #3733: a recipe launch still takes the default pointer while the
+/// rotator wrote it, naming a credit login a running session keeps from a
+/// swap. The run's usage-limit wait keeps watching `~/.claude`
+/// (`supervise_gate::default_profile`), so the rotator's next move ends it
+/// and the retry resolves the launch again.
+#[cfg(unix)]
+fn rotator_credit_pointer() -> bool {
+    ProfileStore::from_env().is_ok_and(|s| rotate::credit_pointer::rotator_pointed(s.root()))
+}
+
+#[cfg(not(unix))]
+fn rotator_credit_pointer() -> bool {
+    false
+}
+
 /// Profile directory for `launch`/`claude`: `--profile`, then an inherited
-/// `AMPLIHACK_CLAUDE_PROFILE`, then the default pointer outside recipe runs.
+/// `AMPLIHACK_CLAUDE_PROFILE`, then the default pointer outside recipe runs
+/// (inside one, only the rotator's credit pointer, issue #3733).
 /// Docker and auto launches refuse a non-empty inherited value and skip the
 /// pointer.
 pub fn launch_profile_dir(flag: Option<&str>, docker: bool, auto: bool) -> Result<Option<PathBuf>> {
     let inherited = std::env::var_os(PROFILE_ENV).filter(|v| !v.is_empty());
-    if flag.is_none() && inherited.is_none() && !uses_default_launch_profile() {
+    if flag.is_none()
+        && inherited.is_none()
+        && !uses_default_launch_profile()
+        && !rotator_credit_pointer()
+    {
         return Ok(None);
     }
     let docker_env = !docker && docker_env_active();

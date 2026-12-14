@@ -2969,6 +2969,28 @@ To see only overflow moves:
 grep -E 'reason=overflow|^\S+ per-token |overflow: (on|off|staying)|spend limit|key_check_refused' ~/.claude-profiles/.auto-switch.d/rotate/rotate.log
 ```
 
+### When the only credit login has a session running
+
+A credit login whose folder a running session uses (`CLAUDE_CONFIG_DIR` set
+to it) is never swapped into `~/.claude`: the swap would move its login file
+out from under that session. When the live login is full or blocked, no plan
+login has room, and that credit login is the only usable one (credit tier, no
+spend block, no auto-switch hold), the rotator points new launches at it
+instead. It writes the default pointer naming the credit login, records in
+its ledger that it wrote it, and logs one ALERT line in place of the
+`staying on` line. No login file moves, and the live login stays in
+`~/.claude`.
+
+New launches then use the credit login's folder. Recipe steps do too,
+although they skip a pointer a person set: a step's usage-limit wait still
+watches `~/.claude`, so the rotator's next move ends the wait and the retry
+starts on whatever login the host has then.
+
+The arrangement ends at the rotator's next move: a swap, or a cycle that
+stays on a live login with room. The rotator then clears the pointer if it
+still names that credit login, and clears its record either way. It acts only
+when no pointer exists, and never changes or clears a pointer a person set.
+
 ### See whether you are running on credits
 
 ```bash
