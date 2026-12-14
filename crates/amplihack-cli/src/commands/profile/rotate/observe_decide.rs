@@ -223,11 +223,10 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         now: t,
     };
     let verdict = affinity::decide(snap, &input, &measured, &eligible, may_cross);
-    // Issue #2211: this cycle's outlook, for this live plan login only. A
-    // projected or substituted figure never makes a confirmed crossing
-    // (`affinity::with_outlook`), and `live::with_outlook` takes from it only
-    // a threshold swap or the ALERT. The rules for leaving an overflow
-    // profile do not read the live session figure, so an outlook there
+    // Issue #2211: this cycle's outlook, for this live plan login only. A projected or
+    // substituted figure never makes a confirmed crossing (`affinity::with_outlook`), and
+    // `live::with_outlook` takes from it only a threshold swap or the ALERT. The rules for
+    // leaving an overflow profile do not read the live session figure, so an outlook there
     // changes nothing.
     let outlook = ctx
         .live_outlook
@@ -239,11 +238,12 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         None => verdict,
         Some(o) => affinity::with_outlook(snap, &input, verdict, o, &measured, &eligible),
     };
-    let source = snap.source_org(); // #3867: the credit fallback, only on an ALERT.
+    let source = snap.source_org(); // #3867: the credit fallback, on an ALERT with no plan room.
     let far = |c: &Measured| Affinity::between(source, snap.org_of(&c.name)) == Affinity::Crossing;
     let out = |c: &Measured| extra.keeps_out(&c.name) || (!may_cross && far(c));
-    let live = (live_name, on_overflow || live_over);
-    let fb = fallback::apply(&mut verdict.decision, s, live, &measured, (blocked, out));
+    let live = (live_name, on_overflow || live_over, room);
+    let rules = (is_overflow, active_block, out);
+    let fb = fallback::apply(&mut verdict.decision, s, live, &measured, rules);
     // A spend limit on a live overflow profile is handled by its block, so
     // it does not count towards the failed live probes.
     let failed = if live_over && probe.spend_limit {

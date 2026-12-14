@@ -7,14 +7,28 @@
 //! that matches no profile is accepted and never matches a candidate.
 //!
 //! The named profile stays an ordinary plan candidate: it is ranked as any
-//! other, and naming it marks nothing as overflow. Only when the decision is
-//! an ALERT (no plan login qualifies and no overflow move was chosen) does
-//! [`apply`] move the host onto it, even with its usage reading full. A
-//! standing block or a spend-limit report keeps it out, as do the rules
-//! that keep any candidate out this cycle. It needs no rule to leave: once a
-//! plan login has room, the ordinary relief move takes the host there.
+//! other, and naming it marks nothing as overflow. [`apply`] moves the host
+//! onto it, even with its usage reading full, only when the cycle ends in an
+//! ALERT *and* no plan login has room ([`no_plan_room`]). An ALERT alone is
+//! not enough: the decision also ALERTs when the live login still has room
+//! but no candidate clears the relief floor, and when `--hold` stops a move
+//! to a ranked plan login. Taking credits there would spend them while plan
+//! room exists, and the next cycle, starting from the fallback's full
+//! reading, would move straight back (issue #3867 review).
+//!
+//! Only a standing *spend-limit* block, or a spend-limit report from its
+//! probe this cycle, keeps the fallback out, as the issue states; a session
+//! or week block does not, since a full window is the usual way the fallback
+//! fills and credits are what carry it on. Nor does a failed probe: the
+//! fallback is taken whatever its reading. The rules that keep any login out
+//! this cycle (a declined call, a model it cannot serve, the organisation
+//! rule) still apply. It needs no rule to leave: once a plan login has room,
+//! the ordinary relief move takes the host there.
 
-use super::super::decide::{Decision, Measured, Reading, Reason};
+use super::super::decide::target::{Block, LiveRoom, Unfit, fit};
+use super::super::decide::{Decision, Measured, Reason};
+use super::super::ledger::SPEND_LIMIT;
+use super::super::spend_blocks::kind_label;
 use super::{Settings, shown};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
@@ -66,15 +80,14 @@ impl CreditFallback {
     }
 }
 
-/// Why the named fallback was not taken on an ALERT.
+/// Why the named fallback was not taken on an ALERT with no plan room.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refused {
-    /// A standing recorded block.
-    Block,
-    /// Its probe reported the spend limit this cycle.
+    /// A standing spend-limit block: credits cannot carry it on.
+    SpendBlock,
+    /// Its probe reported the spend limit this cycle: the same limit, seen
+    /// before any block is recorded.
     SpendLimit,
-    /// Its probe failed: its room is unknown.
-    Unread,
     /// Another rule keeps it out this cycle (a declined call, a model it
     /// cannot serve, or the organisation rule).
     KeptOut,
@@ -83,45 +96,96 @@ pub enum Refused {
 impl Refused {
     fn as_str(self) -> &'static str {
         match self {
-            Self::Block => "it has a standing block",
+            Self::SpendBlock => "it has a standing spend-limit block",
             Self::SpendLimit => "its probe reported the spend limit",
-            Self::Unread => "its usage could not be read",
             Self::KeptOut => "it is kept out this cycle",
         }
     }
 }
 
-/// The order hook. `decision` is the cycle's verdict before damping, `live`
-/// the live login and whether it is overflow-marked, `measured` this
-/// cycle's candidates, `blocked` whether a login has a standing block and
-/// `kept_out` whether another rule (a declined call, a model it cannot
-/// serve, the organisation rule) keeps it out. On an ALERT with the
-/// fallback measured and free, the decision becomes a move onto it. The
-/// note names the fallback when it is taken, refused or live.
-pub fn apply(
+/// The live login, for [`apply`]: its name, whether it is overflow-marked,
+/// and its room now (no room when it has a standing block, E11).
+pub type Live<'a> = (Option<&'a ProfileName>, bool, LiveRoom);
+
+/// What [`apply`] asks of the cycle about a login, in order: whether it is
+/// overflow-marked, its standing block if any (`target::standing_block`), and whether
+/// another rule keeps it out this cycle.
+pub type Rules<O, B, K> = (O, B, K);
+
+/// Whether no plan login has room: the live login (unless it is the
+/// fallback) has no room now, and every other plan login that is not the
+/// fallback has a standing block, is kept out this cycle, or is shown by
+/// [`fit`] to have no room (a spend limit or a full window). A reading that
+/// cannot be used, on the live login or another, leaves its room unknown,
+/// which is not "no room": credits are not spent on a guess, and the
+/// failed-probe damping and the freshness gate decide those cases. A login
+/// above `--target-week-max` that still has room counts as room (issue
+/// #3860 orders such logins before the fallback), so `fit` is applied with
+/// no ceiling.
+pub fn no_plan_room<O, B, K>(
+    fallback: CreditFallback,
+    live: Live<'_>,
+    measured: &[Measured],
+    rules: &Rules<O, B, K>,
+) -> bool
+where
+    O: Fn(&ProfileName) -> bool,
+    B: Fn(&ProfileName) -> Option<Block>,
+    K: Fn(&Measured) -> bool,
+{
+    let (live_name, _, live_room) = live;
+    let (overflow, block, kept_out) = rules;
+    let live_is_fallback = live_name.is_some_and(|n| fallback.is(n));
+    if !live_is_fallback && live_room != LiveRoom::NoRoom {
+        return false;
+    }
+    measured
+        .iter()
+        .filter(|c| !fallback.is(&c.name) && Some(&c.name) != live_name)
+        .filter(|c| !overflow(&c.name))
+        .all(|c| block(&c.name).is_some() || kept_out(c) || known_full(c))
+}
+
+/// Whether `c`'s own reading shows it has no room: [`fit`] fails for a
+/// reason other than an unusable reading.
+fn known_full(c: &Measured) -> bool {
+    fit(c, 100).is_err_and(|why| why != Unfit::NoReading)
+}
+
+/// The order hook. `decision` is the cycle's verdict before damping,
+/// `live` the live login ([`Live`]), `measured` this cycle's candidates and
+/// `rules` what the cycle knows of each ([`Rules`]). On an ALERT with no
+/// plan room ([`no_plan_room`]) and the fallback measured and not refused,
+/// the decision becomes a move onto it. The note names the fallback when it
+/// is taken, refused or live.
+pub fn apply<O, B, K>(
     decision: &mut Decision,
     s: &Settings,
-    live: (Option<&ProfileName>, bool),
+    live: Live<'_>,
     measured: &[Measured],
-    (blocked, kept_out): (impl Fn(&ProfileName) -> bool, impl Fn(&Measured) -> bool),
-) -> Option<String> {
+    rules: Rules<O, B, K>,
+) -> Option<String>
+where
+    O: Fn(&ProfileName) -> bool,
+    B: Fn(&ProfileName) -> Option<Block>,
+    K: Fn(&Measured) -> bool,
+{
     let fallback = s.credit_fallback;
     let name = fallback.name()?;
-    let (live, marked) = live;
-    if live.is_some_and(|n| fallback.is(n)) {
+    let (live_name, marked, _) = live;
+    if live_name.is_some_and(|n| fallback.is(n)) {
         let on = !matches!(decision, Decision::Swap { .. });
         return on.then(|| format!("on credit fallback {name}: no plan login has room"));
     }
-    if *decision != Decision::Alert || marked {
+    if *decision != Decision::Alert || marked || !no_plan_room(fallback, live, measured, &rules) {
         return None;
     }
+    let (_, block, kept_out) = &rules;
     let c = measured.iter().find(|c| fallback.is(&c.name))?;
-    let refused = if blocked(&c.name) {
-        Some(Refused::Block)
+    let refused = if block(&c.name).map(|b| b.1) == Some(kind_label(SPEND_LIMIT)) {
+        Some(Refused::SpendBlock)
     } else if c.spend_limit {
         Some(Refused::SpendLimit)
-    } else if c.reading == Reading::Failed {
-        Some(Refused::Unread)
     } else if kept_out(c) {
         Some(Refused::KeptOut)
     } else {

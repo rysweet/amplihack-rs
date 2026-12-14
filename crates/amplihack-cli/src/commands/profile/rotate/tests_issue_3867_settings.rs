@@ -133,23 +133,33 @@ fn the_running_rotators_record_gives_the_fallback_before_the_variable() {
 }
 
 #[test]
-fn with_no_rotator_or_no_recorded_fallback_the_variable_gives_it() {
+fn with_no_rotator_running_the_variable_gives_it() {
     let t = root();
     let env = env_of(&[(VAR, "from-var")]);
-    let var = Some("from-var");
     let got = credit_fallback_with(t.path(), DaemonState::Stopped, &env);
-    assert_eq!(got.as_ref().map(|n| n.as_str()), var);
-    record(t.path(), PID, None);
-    let got = credit_fallback_with(t.path(), DaemonState::Running(PID), &env);
-    assert_eq!(got.as_ref().map(|n| n.as_str()), var);
-    // A record for another process is not the running rotator's.
-    record(t.path(), PID + 1, Some("from-record"));
-    let got = credit_fallback_with(t.path(), DaemonState::Running(PID), &env);
-    assert_eq!(got.as_ref().map(|n| n.as_str()), var);
+    assert_eq!(got.as_ref().map(|n| n.as_str()), Some("from-var"));
     let none = credit_fallback_with(t.path(), DaemonState::Stopped, &env_of(&[]));
     assert_eq!(none, None);
     let bad = credit_fallback_with(t.path(), DaemonState::Stopped, &env_of(&[(VAR, "a/b")]));
     assert_eq!(bad, None);
+}
+
+/// Review of #3873: a running rotator's record is final. One that records
+/// no fallback has none, whatever the reader's shell exports.
+#[test]
+fn a_running_rotator_with_no_recorded_fallback_shows_none_whatever_the_variable() {
+    let t = root();
+    let env = env_of(&[(VAR, "from-var")]);
+    // No record at all for the running process.
+    let got = credit_fallback_with(t.path(), DaemonState::Running(PID), &env);
+    assert_eq!(got, None);
+    record(t.path(), PID, None);
+    let got = credit_fallback_with(t.path(), DaemonState::Running(PID), &env);
+    assert_eq!(got, None);
+    // A record for another process is not the running rotator's.
+    record(t.path(), PID + 1, Some("from-record"));
+    let got = credit_fallback_with(t.path(), DaemonState::Running(PID), &env);
+    assert_eq!(got, None);
 }
 
 #[test]
@@ -163,6 +173,10 @@ fn an_older_record_without_the_field_still_loads() {
         .write(self_record::FILE, &bytes)
         .unwrap();
     assert!(self_record::load(&RotateState::new(t.path())).is_ok());
+    // An older running rotator writes no field, so it has no fallback.
+    let env = env_of(&[(VAR, "from-var")]);
+    let got = credit_fallback_with(t.path(), DaemonState::Running(PID), &env);
+    assert_eq!(got, None);
 }
 
 #[test]

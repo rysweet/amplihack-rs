@@ -134,9 +134,12 @@ pub(crate) fn model_limit_lines(ledger: Option<&RotateLedger>, now: i64) -> Vec<
 }
 
 /// Issue #3867: the credit fallback, for `rotate status` and `profile
-/// usage`: the running rotator's record when it names one, else
-/// `AMPLIHACK_ROTATE_CREDIT_FALLBACK`. `None` when neither names a valid
-/// profile name.
+/// usage`. While a rotator runs, its record (`rotator.json`) is final: the
+/// fallback it records, or none when it records none, its record predates
+/// the field, or no record for that process can be read. The reader's own
+/// `AMPLIHACK_ROTATE_CREDIT_FALLBACK` is not the daemon's setting, so it is
+/// read only when no rotator runs, as the setting a rotator started from
+/// that shell would take. `None` when neither names a valid profile name.
 pub(crate) fn credit_fallback(root: &Path) -> Option<ProfileName> {
     let state = current_state(&RotateState::new(root));
     credit_fallback_with(root, state, &|k| std::env::var_os(k))
@@ -148,19 +151,18 @@ pub(crate) fn credit_fallback_with(
     state: DaemonState,
     env: &dyn Fn(&str) -> Option<OsString>,
 ) -> Option<ProfileName> {
-    let recorded = match state {
+    let name = match state {
         DaemonState::Running(pid) => super::super::self_record::load(&RotateState::new(root))
             .ok()
             .flatten()
             .filter(|r| r.pid == pid)
-            .and_then(|r| r.credit_fallback),
-        _ => None,
+            .and_then(|r| r.credit_fallback)?,
+        _ => env(FALLBACK_VAR)?.to_string_lossy().into_owned(),
     };
-    let var = || env(FALLBACK_VAR).map(|v| v.to_string_lossy().into_owned());
-    ProfileName::parse(&recorded.or_else(var)?).ok()
+    ProfileName::parse(&name).ok()
 }
 
-/// The variable [`credit_fallback`] reads when no running rotator names one.
+/// The variable [`credit_fallback`] reads when no rotator runs.
 const FALLBACK_VAR: &str = "AMPLIHACK_ROTATE_CREDIT_FALLBACK";
 
 /// Issue #3867: the `credit fallback:` value: the name, with ` (live)` when

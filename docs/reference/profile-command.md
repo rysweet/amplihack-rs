@@ -11191,18 +11191,40 @@ which leaves every rule as it was.
   other login, and naming it marks nothing as overflow. While any plan login
   qualifies under the [decision rule](#rotate-decision-rule), the cycle
   decides exactly as it would without the setting.
-- When a cycle ends in an ALERT because no plan login qualifies and no
-  [overflow](#rotate-overflow) move was chosen, the rotator moves onto the
-  named profile with reason `credit-fallback`, even when its usage reading
-  is full. The [freshness gate](#rotate-reading-freshness-and-swap-back-damping)
-  does not reject it for that reading. Every other swap check still applies:
-  the home key, ownership, account blocks, sign-in and identity.
-- It is not taken when it has a standing [spend block](#overflow-spend-limit-block),
-  when its probe reports the spend limit, when its probe failed, when
-  another rule keeps it out this cycle, or when the
+- The rotator moves onto the named profile, with reason `credit-fallback`
+  and even when its usage reading is full, only when both of these hold:
+  - the cycle ends in an ALERT (no plan login qualifies and no
+    [overflow](#rotate-overflow) move was chosen), and
+  - no plan login has room. The live login has no room now (a full window,
+    or a standing block), and every other plan login either has a standing
+    block, is kept out this cycle, or has a spend limit or a full window by
+    its reading.
+
+  An ALERT alone is not enough. The decision also ends in an ALERT when the
+  live login is past a threshold but still has room and no login clears the
+  relief floor, and when `--hold` stops a move to a ranked plan login. In
+  neither case is the fallback taken: plan room exists, and a move onto
+  credits would be undone by the next cycle's relief move, so the host
+  would swap every interval and the hold would be bypassed. A plan login
+  whose probe failed has unknown room, which is not "no room", so it also
+  keeps the fallback out, as does a failed probe on the live login (the
+  [failed-probe damping](#rotate-reading-freshness-and-swap-back-damping)
+  decides that case). A plan login above `--target-week-max` that still has
+  room counts as room.
+- The [freshness gate](#rotate-reading-freshness-and-swap-back-damping)
+  does not reject the move for the fallback's reading. Every other swap
+  check still applies: the home key, ownership, account blocks, sign-in and
+  identity.
+- The named profile is not taken when it has a standing
+  [spend-limit block](#overflow-spend-limit-block), when its probe reports
+  the spend limit this cycle, when another rule keeps it out this cycle
+  (a declined call or a model it cannot serve), or when the
   [organisation rule](#rotate-decision-rule) would not let the move cross.
   The ALERT stands and the cycle's note names the profile and the reason.
-  Nothing moves when the live login is an overflow profile.
+  A session or week block does not keep it out: a step hitting its window
+  is the usual way the fallback fills, and credits are what carry it on.
+  Nor does a failed probe on the named profile, since it is taken whatever
+  its reading. Nothing moves when the live login is an overflow profile.
 - No rule is needed to leave it. Its full reading gives the live login no
   room, so the first cycle in which a plan login has room makes the
   ordinary relief move there. While the host is on the named profile, the
@@ -11212,9 +11234,12 @@ which leaves every rule as it was.
   without the setting is still made.
 
 `rotate status` prints the profile as `credit fallback:`, and `profile
-usage` marks its row `credit fallback`. Both take the name from the running
-rotator's record, or from `AMPLIHACK_ROTATE_CREDIT_FALLBACK` when no rotator
-runs or its record has none.
+usage` marks its row `credit fallback`. While a rotator runs, both take the
+name only from its record (`rotator.json`): a running rotator that records
+no fallback, including one that predates the field, shows `-`, whatever the
+reader's shell exports. When no rotator runs, both read
+`AMPLIHACK_ROTATE_CREDIT_FALLBACK`, the setting a rotator started from that
+shell would take.
 
 ### Rotate live profile
 
@@ -13591,7 +13616,7 @@ log: /home/you/.claude-profiles/.auto-switch.d/rotate/rotate.log
 | `model limit` | Zero or more, after `on overflow`: one line for each [record of a limit on one model](#a-limit-on-one-model) standing now, as `model limit: <login> <model> until <time>`, with ` (credit)` after the login for a [credit login's record](#a-limit-on-one-model-on-a-credit-login). Records that have ended are left out. Read from the same ledger read as `overflow`; none when it cannot be read. |
 | `api key` | The first API-key profile, followed by ` (blocked until <time>, <reason>)` while the ledger records an active API-key block; `-` when there is no API-key profile. Printed between `overflow` and `on overflow`. |
 | `on overflow` | `yes (<name>, held by switch)` when a [pin](#rotate-pin) names the live overflow profile: a `profile switch` onto it is a choice to spend, and the rotator does not move off it until `profile switch --none` (see [Pin and overflow](#pin-and-overflow)). Otherwise `yes (<name>)` when the profile identified as live in `~/.claude` by account is an overflow profile and the ledger's `last_cycle.overflow` is `in` or `on`, which means the rotator found no plan capacity in its last cycle. `no (<name> is overflow; plan capacity remains)` when the live profile is an overflow profile but the last cycle carries no such tag, for example after the login was put in `~/.claude` by hand. `no` when it is a plan profile, `-` when the live profile cannot be identified. `status` runs no probe; the ledger is its only evidence. |
-| `credit fallback` | Printed after `on overflow`: the [credit fallback](#rotate-credit-fallback) name, followed by ` (live)` when the ledger records it as the live profile; `-` when none is set. Taken from the running rotator's record (`rotator.json`), or from `AMPLIHACK_ROTATE_CREDIT_FALLBACK` when no rotator runs or its record names none. |
+| `credit fallback` | Printed after `on overflow`: the [credit fallback](#rotate-credit-fallback) name, followed by ` (live)` when the ledger records it as the live profile; `-` when none is set. While a rotator runs, taken only from its record (`rotator.json`), so a running rotator that records none shows `-`; when no rotator runs, taken from `AMPLIHACK_ROTATE_CREDIT_FALLBACK`. |
 | `no session window` | Printed only when the list is not empty: the profiles whose current auto-switch [reading](#readings) has `seven_day` and no `five_hour`, sorted by name and separated by `, `. These profiles are ranked on their week. The line does not say `no session limit`: a stored reading also loses its `five_hour` when a session window was not recorded (see the known limitations under [No session limit](#no-session-limit)). Only profiles that exist now are listed. The line comes after `on overflow` and after the `~/.claude is on API key profile ...` line when that is printed, and before `default` and `hold`. It is read from `usage.json` without a lock; if the file is missing, unreadable or unsafe, the line is left out and nothing is printed to stderr. |
 | `default` | Printed only when the [default pointer](#clearing-the-default) names an overflow profile: `<name> (overflow; launches use it directly)`. |
 | `log` | The log path. |

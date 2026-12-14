@@ -17,7 +17,7 @@ use super::super::settings::CreditFallback;
 use super::super::step_block::note_limit_block;
 use super::super::tests_issue_1804_cycle::{CREDITS, CREDS, Fx, WORK, fx_credits, n};
 use super::super::tests_swap::{login, private};
-use super::tests_issue_3504_cycle::{RESET_IN, probed, swapped_earlier};
+use super::tests_issue_3504_cycle::{RESET_IN, listed, probed, swapped_earlier};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::usage_cmd::ENV_CREDENTIAL_VARS;
@@ -254,4 +254,163 @@ fn with_no_fallback_named_every_plan_login_spent_is_an_alert() {
     assert!(!names_fallback(&note), "{note:?}");
     assert_eq!(got, CycleOutcome::Alerted);
     assert_eq!(swapped_to(&f), None);
+}
+
+/// `--session-at 80`, `--margin 5` and a one-hour hold, for the tests
+/// below in which the live login still has room.
+fn above_threshold(c: &mut Ctx) {
+    c.settings.session_at = 80;
+    c.settings.margin = 5;
+    c.settings.hold = 3600;
+}
+
+fn swapped_a_minute_ago(f: &Fx) {
+    let mut l = f.rs.load_ledger().unwrap().unwrap();
+    l.swapped_at = Some(now() - 60);
+    f.rs.save_ledger(&l).unwrap();
+}
+
+/// Each cycle's (outcome, decision, live login after it) for `cycles`
+/// cycles on the given readings, with and without the fallback named.
+fn with_and_without(
+    list: &[(&str, Probed)],
+    cycles: usize,
+    held: bool,
+) -> Vec<Vec<(CycleOutcome, Decision, Option<String>)>> {
+    let mut runs = Vec::new();
+    for fallback in [None, Some(RESERVE)] {
+        let (f, mut c) = start(fallback);
+        let _env = private_env(&f, &c);
+        above_threshold(&mut c);
+        if held {
+            swapped_a_minute_ago(&f);
+        }
+        readings(list);
+        let mut run = Vec::new();
+        for _ in 0..cycles {
+            let outcome = run_cycle(&mut c, Mode::Watch).unwrap();
+            run.push((outcome, decided().0, swapped_to(&f)));
+        }
+        runs.push(run);
+    }
+    runs
+}
+
+fn moved_to_fallback(run: &[(CycleOutcome, Decision, Option<String>)]) -> bool {
+    run.iter().any(|(_, d, live)| {
+        matches!(d, Decision::Swap { to, .. } if to == &n(RESERVE))
+            || live.as_deref() == Some(RESERVE)
+    })
+}
+
+/// Review of #3873, problem 1: the live login past `--session-at` still has
+/// room, and no candidate clears the relief floor. The cycle ALERTs, but a
+/// plan login has room, so the fallback is not taken; taking it would send
+/// the next cycle straight back and swap every interval.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_live_login_with_room_below_the_relief_floor_keeps_the_fallback_out() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let list = [
+        (WORK, room(85.0, 40.0)),
+        (SPARE, spent()),
+        (RESERVE, spent()),
+    ];
+    let runs = with_and_without(&list, 2, false);
+    assert_eq!(runs[0][0].1, Decision::Alert, "the case is an ALERT");
+    assert!(!moved_to_fallback(&runs[1]), "{:?}", runs[1]);
+    assert_eq!(runs[0], runs[1], "naming a fallback changes nothing here");
+}
+
+/// Review of #3873, problem 1: `--hold` stops a move to a ranked plan login
+/// past `--session-at`. The ALERT it gives is not "no plan room", so the
+/// fallback is not taken, and the hold is not bypassed through credits.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_move_stopped_by_the_hold_does_not_go_to_the_fallback() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let list = [
+        (WORK, room(85.0, 40.0)),
+        (SPARE, room(80.0, 10.0)),
+        (RESERVE, spent()),
+    ];
+    let runs = with_and_without(&list, 2, true);
+    assert!(
+        !matches!(runs[0][0].1, Decision::Swap { .. }),
+        "the hold stops the move: {:?}",
+        runs[0]
+    );
+    assert!(!moved_to_fallback(&runs[1]), "{:?}", runs[1]);
+    assert_eq!(runs[0], runs[1], "naming a fallback changes nothing here");
+}
+
+/// Review of #3873, problem 2: a session block, recorded when a step hit
+/// the fallback's session window, is the usual way the fallback fills. Only
+/// a spend-limit block keeps it out, so the cycle still moves onto it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_fallback_with_a_session_block_is_still_taken() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = start(Some(RESERVE));
+    let _env = private_env(&f, &c);
+    let until = Some(now() + RESET_IN);
+    note_limit_block(&f.root, &n(RESERVE), now() - 60, until, LimitKind::Session);
+    assert!(listed(&f, RESERVE).is_some(), "the session block stands");
+    all_spent();
+    let got = run_cycle(&mut c, Mode::Watch).unwrap();
+    let (decision, note) = decided();
+    let want = Decision::Swap {
+        to: n(RESERVE),
+        reason: Reason::CreditFallback,
+    };
+    assert_eq!(decision, want, "{:?}", f.logged());
+    assert!(names_fallback(&note), "{note:?}");
+    assert_eq!(got, CycleOutcome::Swapped, "{:?}", f.logged());
+    assert_eq!(swapped_to(&f).as_deref(), Some(RESERVE));
+}
+
+/// The fallback is taken whatever its reading, so a failed probe on it does
+/// not keep it out either.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_fallback_whose_probe_failed_is_still_taken() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = start(Some(RESERVE));
+    let _env = private_env(&f, &c);
+    readings(&[
+        (WORK, spent()),
+        (SPARE, spent()),
+        (RESERVE, Probed::failed()),
+    ]);
+    let got = run_cycle(&mut c, Mode::Watch).unwrap();
+    let (decision, _) = decided();
+    let want = Decision::Swap {
+        to: n(RESERVE),
+        reason: Reason::CreditFallback,
+    };
+    assert_eq!(decision, want, "{:?}", f.logged());
+    assert_eq!(got, CycleOutcome::Swapped, "{:?}", f.logged());
+}
+
+/// A plan login whose probe failed has unknown room, which is not "no
+/// room": the fallback is not taken on a guess.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_plan_login_with_unknown_room_keeps_the_fallback_out() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = start(Some(RESERVE));
+    let _env = private_env(&f, &c);
+    readings(&[
+        (WORK, spent()),
+        (SPARE, Probed::failed()),
+        (RESERVE, spent()),
+    ]);
+    run_cycle(&mut c, Mode::Watch).unwrap();
+    let (decision, _) = decided();
+    assert!(
+        !matches!(&decision, Decision::Swap { to, .. } if to == &n(RESERVE)),
+        "{decision:?} {:?}",
+        f.logged()
+    );
+    assert_ne!(swapped_to(&f).as_deref(), Some(RESERVE));
 }
