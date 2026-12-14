@@ -194,6 +194,8 @@ mod tests_issue_1886_cycle;
 #[cfg(all(test, unix))]
 mod tests_issue_3750_cycle;
 #[cfg(all(test, unix))]
+mod tests_issue_3856_swap;
+#[cfg(all(test, unix))]
 mod tests_key_check;
 #[cfg(all(test, unix))]
 mod tests_measure;
