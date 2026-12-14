@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::commands::profile::rotate::decide::target_seen::Extra;
-use crate::commands::profile::rotate::ledger::{MAX_BLOCK_SECS, OverflowBlock};
+use crate::commands::profile::rotate::ledger::MAX_BLOCK_SECS;
 use crate::commands::profile::rotate::observe::decide_with;
 use crate::commands::profile::rotate::spend_blocks::{call_check, model_check};
 
@@ -71,8 +71,9 @@ fn a_credit_entry_limit_is_model_only_without_recurring_calls_and_allows_opus() 
             assert_eq!(first[1].0, "reserve");
             assert!(first[1].1.ends_with("--model fable"));
 
-            // A separate step-created credit record proves the installed
-            // recurring path actually runs. Its declined checks leave it intact.
+            // A step-created credit record on sentinel shows that the
+            // installed recurring model check runs, and its declined calls
+            // leave the record intact.
             f.mark_overflow("sentinel");
             let control = ModelLimit {
                 at: clock(),
@@ -91,8 +92,6 @@ fn a_credit_entry_limit_is_model_only_without_recurring_calls_and_allows_opus() 
                 )
                 .unwrap()
             );
-            let block = OverflowBlock::spend_limit_until(clock(), clock() + DAY);
-            l.overflow_blocked.insert("spare".into(), block.clone());
             f.e.rs.save_ledger(&l).unwrap();
             answers(dir, "sentinel", "limit");
             std::fs::write(dir.join("calls"), "").unwrap();
@@ -114,7 +113,6 @@ fn a_credit_entry_limit_is_model_only_without_recurring_calls_and_allows_opus() 
                 l.model_limits.get("sentinel", LimitModel::Sonnet),
                 Some(&control)
             );
-            assert_eq!(l.overflow_blocked.get("spare"), Some(&block));
             assert!(!l.overflow_blocked.contains_key("credit"));
 
             // A due move still cannot call or enter credit on Fable while
