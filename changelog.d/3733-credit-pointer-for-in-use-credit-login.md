@@ -2,7 +2,9 @@
 
 #### Fixed
 
-- When the live login is full or blocked, no plan login has room, and the
+- When the live login is full or blocked (no room: at 100%, spend-blocked or
+  unread; a fresh reading past the threshold but below 100% does not count),
+  no plan login has room, and the
   only usable credit login has a session running from its own folder,
   `profile rotate` now writes the default pointer naming that credit login
   and logs one ALERT line. Before, it stayed on the spent login and every new
@@ -10,7 +12,9 @@
   login ([#3733](https://github.com/rysweet/amplihack-rs/issues/3733)).
 - Recipe steps take this pointer, but only while the rotator's ledger says
   the rotator wrote it. A pointer a person set is still skipped by recipe
-  steps (#3406), and is never changed or cleared by the rotator.
+  steps (#3406), and is never changed or cleared by the rotator. The
+  usage-limit wait of any launch on this pointer, interactive or recipe,
+  watches `~/.claude`, not the credit login.
 - The rotator clears the pointer at its next move (a swap, or a stay on a
   live login with room), and also in any alerting cycle in which that credit
   login stops being usable, for example when it gets a spend block.

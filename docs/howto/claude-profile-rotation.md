@@ -2982,9 +2982,16 @@ its ledger that it wrote it, and logs one ALERT line in place of the
 `~/.claude`.
 
 New launches then use the credit login's folder. Recipe steps do too,
-although they skip a pointer a person set: a step's usage-limit wait still
-watches `~/.claude`, so the rotator's next move ends the wait and the retry
-starts on whatever login the host has then.
+although they skip a pointer a person set. The usage-limit wait of any
+launch on this pointer, recipe step or interactive `-p` launch, still watches
+`~/.claude` rather than the credit login, so the rotator's next move ends the
+wait and the retry starts on whatever login the host has then.
+
+"Full" here means the live login has no room at all: a reading at 100%, a
+spend block, or no fresh reading. A live login past `--session-at` or
+`--week-at` but read fresh below 100% still has room; its ALERT is advisory
+and the cycle counts as a stay, so the rotator writes no pointer for it and
+clears one it wrote before.
 
 A launch on the rotator's pointer is not pinned to the credit login for what
 it starts: `AMPLIHACK_CLAUDE_PROFILE` is not set on its Claude, which instead

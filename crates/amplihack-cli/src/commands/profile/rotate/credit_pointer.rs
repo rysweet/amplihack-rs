@@ -22,6 +22,7 @@
 //! outlives the pointer.
 
 use super::alert::NO_CAPACITY;
+use super::capacity::Room;
 use super::cycle::{Ctx, CycleOutcome};
 use super::decide::Reading;
 use super::decide::target_msg::{KEY_CREDIT_SESSION, Line};
@@ -74,16 +75,22 @@ fn usable_in_use(
 
 /// The one credit login new launches should use this cycle: `line` is the
 /// `session running` ALERT, no credit login is otherwise available, the live
-/// login is full or blocked, and exactly one credit login is usable but in
-/// use. `None` when any of that fails.
+/// login is full or blocked and has no room by [`Room`]'s rule, and exactly
+/// one credit login is usable but in use. `None` when any of that fails.
+///
+/// A live login past `--session-at` or `--week-at` but read fresh below 100%
+/// has room ([`Room::Fresh`]): its ALERT is advisory and the cycle is a stay,
+/// which [`end`] treats as the next move. Pointing there would write the
+/// pointer and clear it in the same cycle, so no pointer is written for it.
 fn wanted(
     ctx: &Ctx,
     snap: &Snap,
-    (live, seen): (&Reading, &Seen),
+    (live, seen, room): (&Reading, &Seen, Room),
     l: &RotateLedger,
     line: &Line,
 ) -> Result<Option<ProfileName>, ProfileError> {
     let spent = full(live, &ctx.settings) || seen.live_blocked.is_some();
+    let spent = spent && room != Room::Fresh;
     if line.key_kind != KEY_CREDIT_SESSION || seen.credit_available || !spent {
         return Ok(None);
     }
@@ -105,7 +112,7 @@ fn wanted(
 pub(super) fn point(
     ctx: &Ctx,
     snap: &Snap,
-    seen: (&Reading, &Seen),
+    seen: (&Reading, &Seen, Room),
     l: &mut RotateLedger,
     line: Line,
 ) -> Result<Line, ProfileError> {
@@ -142,7 +149,8 @@ pub(super) fn point(
 }
 
 /// Ends the arrangement at the rotator's next move: a swap, or a stay on a
-/// live login with room. Clears the pointer only while it still names the
+/// live login with room. An advisory ALERT is such a stay ([`Room::alert`]);
+/// [`wanted`] never points in a cycle that ends in one. Clears the pointer only while it still names the
 /// marked login, then the marker.
 pub(super) fn end(
     ctx: &Ctx,

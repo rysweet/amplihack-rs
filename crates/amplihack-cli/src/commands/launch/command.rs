@@ -136,6 +136,7 @@ pub(super) fn build_command_for_dir(
         contract_file,
         hook_settings,
         false,
+        false,
     )
 }
 
@@ -144,6 +145,10 @@ pub(super) fn build_command_for_dir(
 /// `recipe_step` is whether the launch is a recipe agent step, read once
 /// where the launch begins ([`super::model_tiers::recipe_agent_step`]) and
 /// passed to [`model_args`] (issue #2804).
+///
+/// `from_credit_pointer` is [`crate::commands::profile::LaunchDir`]'s flag
+/// for `claude_config_dir`: the folder came from the rotator's credit
+/// pointer (issue #3733), so it is marked rather than pinned.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_command_for_launch(
     binary: &BinaryInfo,
@@ -157,6 +162,7 @@ pub(super) fn build_command_for_launch(
     contract_file: Option<&Path>,
     hook_settings: Option<&Path>,
     recipe_step: bool,
+    from_credit_pointer: bool,
 ) -> Result<Command> {
     let mut cmd = Command::new(&binary.path);
 
@@ -176,7 +182,7 @@ pub(super) fn build_command_for_launch(
     // rotator has cleared the pointer.
     if let (true, Some(dir)) = (is_claude_compatible, claude_config_dir) {
         cmd.env("CLAUDE_CONFIG_DIR", dir);
-        if crate::commands::profile::launch_from_credit_pointer() {
+        if from_credit_pointer {
             cmd.env(crate::commands::profile::CREDIT_POINTER_DIR_ENV, dir)
                 .env_remove(crate::commands::profile::PROFILE_ENV);
         } else {

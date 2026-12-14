@@ -9,6 +9,7 @@
 
 use super::*;
 use crate::commands::profile::rotate::cycle::{CycleOutcome, Mode};
+use crate::commands::profile::rotate::decide::target_msg::KEY_CREDIT_SESSION;
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::alerts;
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
     clock, reporter, run_tuned, set_clock,
@@ -19,7 +20,12 @@ use crate::commands::profile::{ProfileName, pointer};
 
 /// A reading at 100% (`full`) or with room.
 fn reading(full: bool) -> Probed {
-    let session = if full { 100.0 } else { 10.0 };
+    reading_at(if full { 100.0 } else { 10.0 })
+}
+
+/// A session reading at `session`%: exhausted at 100%, measured below it.
+fn reading_at(session: f64) -> Probed {
+    let full = session >= 100.0;
     let reset = Some(clock() + 86_400);
     Probed {
         reading: if full {
@@ -51,18 +57,17 @@ fn reading(full: bool) -> Probed {
 /// One cycle through the real process scan: `work` live, `spare` full
 /// unless `spare_room`, every credit login with room.
 fn cycle(f: &Fleet, mode: Mode, live_room: bool, spare_room: bool) -> CycleOutcome {
+    cycle_live(f, mode, reading(!live_room), spare_room)
+}
+
+/// [`cycle`] with the live login's reading given.
+fn cycle_live(f: &Fleet, mode: Mode, live: Probed, spare_room: bool) -> CycleOutcome {
     let credit = [("credit-a", reading(false)), ("credit-b", reading(false))];
     let mut table = vec![("spare", reading(!spare_room))];
     table.extend(credit);
-    run_tuned(
-        f,
-        reporter(),
-        reading(!live_room),
-        &table,
-        &[],
-        mode,
-        &|ctx| ctx.scan = scan_system,
-    )
+    run_tuned(f, reporter(), live, &table, &[], mode, &|ctx| {
+        ctx.scan = scan_system
+    })
 }
 
 /// The T1 host: `work` live, spent and blocked; `spare` full; `credit-a`
@@ -260,6 +265,77 @@ fn t7_a_spend_block_on_the_pointed_credit_login_ends_the_pointer() {
     assert!(f.live_is("work"), "{log}");
 }
 
+/// Lifts the live login's spend block that [`host`] sets.
+fn unblock_live(f: &Fleet) {
+    let mut l = f.e.rs.load_ledger().unwrap().unwrap();
+    l.overflow_blocked.remove("work");
+    f.e.rs.save_ledger(&l).unwrap();
+}
+
+/// The kind of the advisory ALERT the ledger records.
+fn advisory_kind(f: &Fleet) -> Option<String> {
+    let l = f.e.rs.load_ledger().unwrap().unwrap();
+    l.advisory_alert
+        .map(|k| k.split(':').next().unwrap().to_string())
+}
+
+/// The live login with no spend block, read fresh at 97%: past the default
+/// `--session-at` of 95%, so the cycle alerts, but below 100%, so the ALERT
+/// is advisory and the cycle is a stay with room. That stay is a move that
+/// ends the arrangement, so the cycle never points at the credit login: no
+/// pointer, no marker, and the ALERT it records is the `session running`
+/// one, not the credit-pointer one.
+#[test]
+fn t9_a_live_login_near_its_limit_but_below_100_gets_no_pointer() {
+    let (f, t) = host(&[]);
+    let _proc = override_proc_root(&t.root);
+    unblock_live(&f);
+    let before = login_file(&f, "credit-a");
+    let outcome = cycle_live(&f, Mode::Watch, reading_at(97.0), false);
+    let log = f.log();
+    assert_eq!(outcome, CycleOutcome::Stayed, "{log}");
+    assert_eq!(pointed(&f), None, "{log}");
+    assert_eq!(marker(&f), None, "{log}");
+    assert_eq!(
+        advisory_kind(&f).as_deref(),
+        Some(KEY_CREDIT_SESSION),
+        "{log}"
+    );
+    assert_eq!(login_file(&f, "credit-a"), before, "{log}");
+    assert!(f.live_is("work"), "{log}");
+}
+
+/// T1, then the live login's block is lifted and it reads 97%: it has room,
+/// so the pointer the rotator wrote ends in that cycle.
+#[test]
+fn t9_a_pointer_ends_when_the_live_login_reads_below_100_unblocked() {
+    let (f, t) = host(&[]);
+    let _proc = override_proc_root(&t.root);
+    cycle(&f, Mode::Watch, false, false);
+    assert_eq!(pointed(&f), Some(name("credit-a")), "{}", f.log());
+    unblock_live(&f);
+    let outcome = cycle_live(&f, Mode::Watch, reading_at(97.0), false);
+    let log = f.log();
+    assert_eq!(outcome, CycleOutcome::Stayed, "{log}");
+    assert_eq!(pointed(&f), None, "{log}");
+    assert_eq!(marker(&f), None, "{log}");
+}
+
+/// The live login at 97% with a spend block has no room: the pointer is
+/// written and survives the cycle, which is a hard ALERT, not a stay.
+#[test]
+fn t9_a_blocked_live_login_below_100_keeps_the_pointer() {
+    let (f, t) = host(&[]);
+    let _proc = override_proc_root(&t.root);
+    let before = login_file(&f, "credit-a");
+    let outcome = cycle_live(&f, Mode::Watch, reading_at(97.0), false);
+    let log = f.log();
+    assert_eq!(outcome, CycleOutcome::Alerted, "{log}");
+    assert_eq!(pointed(&f), Some(name("credit-a")), "{log}");
+    assert_eq!(marker(&f).as_deref(), Some("credit-a"), "{log}");
+    assert_eq!(login_file(&f, "credit-a"), before, "{log}");
+}
+
 /// A person who runs `profile switch` onto the credit login the rotator
 /// pointed at owns the pointer from then on: the switch clears the marker,
 /// so recipe steps skip that pointer (#3406) and the next swap leaves it.
@@ -284,5 +360,20 @@ mod hand_switch {
         assert_eq!(pointer::read(&e.root).unwrap(), Some(n("spare")));
         assert_eq!(e.rs.load_ledger().unwrap().unwrap().credit_pointed, None);
         assert_eq!(rotator_pointed(&e.root), None);
+    }
+
+    /// An interactive launch's usage-limit wait follows a pointer a person
+    /// set, but not the rotator's temporary credit pointer (#3406): it
+    /// watches `~/.claude` instead.
+    #[test]
+    fn t10_an_interactive_wait_skips_the_rotators_pointer() {
+        use crate::commands::profile::supervise_gate::default_profile_with;
+        let e = env();
+        pointer::write(&e.root, &n("spare")).unwrap();
+        assert_eq!(default_profile_with(&e.store, None, true), Some(n("spare")));
+        let mut l = e.rs.load_ledger().unwrap().unwrap_or_default();
+        l.credit_pointed = Some("spare".into());
+        e.rs.save_ledger(&l).unwrap();
+        assert_eq!(default_profile_with(&e.store, None, true), None);
     }
 }

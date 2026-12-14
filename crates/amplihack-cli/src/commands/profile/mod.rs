@@ -1058,15 +1058,26 @@ fn rotator_credit_pointer() -> Option<ProfileName> {
 /// clears the pointer, nested launches go back to `~/.claude`.
 pub const CREDIT_POINTER_DIR_ENV: &str = "AMPLIHACK_CREDIT_POINTER_DIR";
 
-/// Set when this process's launch profile came from the rotator's credit
-/// pointer. Read by the launch command builder, which then does not pin it.
-static LAUNCH_FROM_CREDIT_POINTER: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+/// The login folder a launch applies, from [`launch_profile_dir`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaunchDir {
+    /// Exported to the child as `CLAUDE_CONFIG_DIR`.
+    pub dir: PathBuf,
+    /// The folder came from the rotator's credit pointer (issue #3733). The
+    /// command builder then does not pin it for descendants, and marks it
+    /// with [`CREDIT_POINTER_DIR_ENV`] instead.
+    pub from_credit_pointer: bool,
+}
 
-/// Whether this process's launch profile came from the rotator's credit
-/// pointer (issue #3733).
-pub(crate) fn launch_from_credit_pointer() -> bool {
-    LAUNCH_FROM_CREDIT_POINTER.load(std::sync::atomic::Ordering::Relaxed)
+impl LaunchDir {
+    /// A folder the launch chose itself (`--profile`, an inherited profile,
+    /// a pointer a person set, or `profile run`): pinned for descendants.
+    pub fn pinned(dir: PathBuf) -> Self {
+        Self {
+            dir,
+            from_credit_pointer: false,
+        }
+    }
 }
 
 /// Whether the inherited `CLAUDE_CONFIG_DIR` was set by a launch on the
@@ -1082,8 +1093,11 @@ pub(crate) fn inherited_config_dir_from_credit_pointer() -> bool {
 /// (inside one, only the rotator's credit pointer, issue #3733).
 /// Docker and auto launches refuse a non-empty inherited value and skip the
 /// pointer.
-pub fn launch_profile_dir(flag: Option<&str>, docker: bool, auto: bool) -> Result<Option<PathBuf>> {
-    LAUNCH_FROM_CREDIT_POINTER.store(false, std::sync::atomic::Ordering::Relaxed);
+pub fn launch_profile_dir(
+    flag: Option<&str>,
+    docker: bool,
+    auto: bool,
+) -> Result<Option<LaunchDir>> {
     let inherited = std::env::var_os(PROFILE_ENV).filter(|v| !v.is_empty());
     let credit = (flag.is_none() && inherited.is_none())
         .then(rotator_credit_pointer)
@@ -1102,11 +1116,10 @@ pub fn launch_profile_dir(flag: Option<&str>, docker: bool, auto: bool) -> Resul
         credit,
     )
     .map_err(with_hint)?;
-    LAUNCH_FROM_CREDIT_POINTER.store(
-        from_credit && dir.is_some(),
-        std::sync::atomic::Ordering::Relaxed,
-    );
-    Ok(dir)
+    Ok(dir.map(|dir| LaunchDir {
+        dir,
+        from_credit_pointer: from_credit,
+    }))
 }
 
 /// `launch_profile_dir` with the environment passed in, so tests do not depend
