@@ -14,6 +14,13 @@
 //!    kept reading stands without room below the lines, in name order;
 //! 4. credit logins by tier.
 //!
+//! Issue #3157: within (1), (3) and the logins of (3) without room, "name
+//! order" puts a login another rotator records as live (`shared_live`)
+//! after every other login of that part, and (2) ranks it with that record,
+//! as the decision does. So a walk that stops at its first confirmed
+//! candidate, when the move is not due, reads an equal login live nowhere
+//! else first and takes it.
+//!
 //! A plan login whose kept reading shows its session at or above
 //! `--session-at`, or a week spent, until a stated reset is not read at all
 //! (`spent_read`): until that reset no read can show it below the lines.
@@ -32,14 +39,17 @@ use crate::commands::profile::rotate::cycle::Ctx;
 use crate::commands::profile::rotate::decide::{Measured, Probed, target};
 use crate::commands::profile::rotate::fresh;
 use crate::commands::profile::rotate::observe::Snap;
+use std::collections::BTreeSet;
 
 /// The candidate order of the module documentation, from the readings the
-/// watch kept at `at`.
+/// watch kept at `at`, with `elsewhere` the logins other rotators record as
+/// live (issue #3157).
 pub(super) fn order(
     ctx: &Ctx,
     snap: &Snap,
     to_read: Vec<ProfileName>,
     at: i64,
+    elsewhere: &BTreeSet<ProfileName>,
 ) -> Vec<ProfileName> {
     let overflow = snap.decision_overflow();
     let tier = |n: &ProfileName| overflow.iter().find(|e| &e.name == n).map(|e| e.tier);
@@ -61,7 +71,9 @@ pub(super) fn order(
         }
         let standing = kept.and_then(|_| ctx.stored.usable(&name, at, i64::MAX));
         match standing.filter(|p| models_belong(ctx, snap, &name, p)) {
-            Some(p) if fresh::post::below(s, &name, &p) => room.push(Measured::new(name, &p)),
+            Some(p) if fresh::post::below(s, &name, &p) => {
+                room.push(Measured::new(name, &p).elsewhere(elsewhere));
+            }
             Some(_) => without.push(name),
             None => unknown.push(name),
         }
@@ -70,6 +82,11 @@ pub(super) fn order(
         .into_iter()
         .map(|(n, _)| n.clone());
     let ranked: Vec<ProfileName> = ranked.collect();
+    let (reset, unknown, without) = (
+        last_elsewhere(reset, elsewhere),
+        last_elsewhere(unknown, elsewhere),
+        last_elsewhere(without, elsewhere),
+    );
     let mut plan: Vec<ProfileName> = reset
         .into_iter()
         .chain(ranked)
@@ -86,6 +103,12 @@ pub(super) fn order(
     });
     plan.extend(credit);
     plan
+}
+
+/// `names`, in their order, with those in `elsewhere` moved after the rest.
+fn last_elsewhere(names: Vec<ProfileName>, elsewhere: &BTreeSet<ProfileName>) -> Vec<ProfileName> {
+    let (later, first): (Vec<_>, Vec<_>) = names.into_iter().partition(|n| elsewhere.contains(n));
+    first.into_iter().chain(later).collect()
 }
 
 /// Whether the kept reading `p` states a session, all-models or per-model

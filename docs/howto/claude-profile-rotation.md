@@ -1603,7 +1603,11 @@ decides, it reads the other files. The record only breaks ties: a login live
 elsewhere is still chosen when it is the only candidate or the best one. A
 missing directory, an unreadable file or malformed content counts as not
 live elsewhere, and a failed write is logged and never stops rotation.
-Records do not expire. `--dry-run` writes nothing. Without the setting,
+Records do not expire: no rotator reads `at`, which is there for you. A
+rotator that crashes, or moves to another profile root, leaves its file,
+and that file keeps its login ranked after equal candidates on every other
+rotator until you delete it. Delete such a file by hand; issue #3858
+tracks an expiry. `--dry-run` writes nothing. Without the setting,
 nothing is read or written and the ranking is unchanged.
 
 ## Read the log

@@ -4,13 +4,23 @@
 //! Each test runs two rotators, A and B, each with its own temporary HOME
 //! and profile root (`tests_issue_2910_fixture::fleet`: `work` live, `spare`
 //! and the test's logins stored), over one temporary shared directory. A
-//! cycle is the real `run_cycle` of a watch with the real
+//! cycle is the real `run_cycle` in `Mode::Watch` with the real
 //! `measure_and_decide_by`, and a stand-in reader answers every read from
 //! the test's table, so no login is read, no `claude` starts and no request
 //! is made. The decision clock is synthetic.
 //!
+//! `Mode::Watch` alone does not make the cycle read as the background watch
+//! does: `measure_and_decide_by` takes the watch walk (`walk_read.rs`) only
+//! when `Ctx::watch` is set, which only the watch loop does. [`cycle`]
+//! leaves it unset, so those tests read every login at once, as the
+//! one-shot `rotate` does. [`watch_cycle`] sets it, so its tests run the
+//! walk a running `profile rotate start` runs: the read order of
+//! `walk_order.rs`, and a walk that stops at the first confirmed candidate
+//! when the move is not due.
+//!
 //! The assertions are on cycle outcomes, the live login and the records in
-//! the shared directory, never on log text.
+//! the shared directory, and on log text only for the due walk's reason,
+//! compared with `Won::words`.
 
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
@@ -20,6 +30,7 @@ use crate::commands::profile::rotate::decide::Probed;
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
     Fleet, clock, fleet, reporter, set_clock,
 };
+use crate::commands::profile::rotate::log::wake_msg::Won;
 use crate::commands::profile::rotate::measure::{Gathered, Live, ProbeLabel};
 use crate::commands::profile::rotate::observe::{Measurement, Snap};
 use crate::commands::profile::rotate::tests_issue_1870::rd;
@@ -82,6 +93,16 @@ fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
 /// One watch cycle of the rotator `f`, with the shared directory `shared`
 /// (`None`: the setting is off), in the rotator's private environment.
 fn cycle(f: &Fleet, shared: Option<&Path>) -> CycleOutcome {
+    cycle_in(f, shared, false)
+}
+
+/// [`cycle`] as the background watch runs it: `Ctx::watch` set, so the
+/// cycle reads through the walk (`walk_read.rs`).
+fn watch_cycle(f: &Fleet, shared: Option<&Path>) -> CycleOutcome {
+    cycle_in(f, shared, true)
+}
+
+fn cycle_in(f: &Fleet, shared: Option<&Path>, watch: bool) -> CycleOutcome {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let mut g = EnvGuard::set([
         ("HOME", f.e.home.to_str().unwrap()),
@@ -103,6 +124,7 @@ fn cycle(f: &Fleet, shared: Option<&Path>) -> CycleOutcome {
     c.now = clock;
     c.reread = Some(reread);
     c.shared_live = shared.map(Path::to_path_buf);
+    c.watch = watch;
     set_clock(clock() + 60);
     run_cycle(&mut c, Mode::Watch).expect("the cycle runs")
 }
@@ -212,6 +234,67 @@ fn of_two_equal_candidates_the_one_live_elsewhere_ranks_second() {
         log_of(&a.e)
     );
     assert!(a.live_is("bb"), "{}", log_of(&a.e));
+}
+
+/// The live login has room, so no swap is due, but `aa` and `bb` have
+/// enough more for an upgrade.
+fn upgradable() -> Probed {
+    rd(70.0, 20.0, None)
+}
+
+/// The background watch, not due: its walk stops at the first confirmed
+/// candidate, so the read order decides which of two equal logins it
+/// reads. B is live on `aa`, so A's walk reads `bb` first and upgrades to
+/// it.
+#[test]
+fn a_watch_walk_not_due_reads_the_login_live_elsewhere_after_an_equal_one() {
+    let (a, b) = pair();
+    let dir = shared();
+    b_goes_live_on_aa(&b, dir.path());
+    set("work", upgradable());
+    assert_eq!(
+        watch_cycle(&a, Some(dir.path())),
+        CycleOutcome::Swapped,
+        "{}",
+        log_of(&a.e)
+    );
+    assert!(a.live_is("bb"), "{}", log_of(&a.e));
+}
+
+/// The same walk without the record takes `aa`, first by name, so the test
+/// above turns on the record and not on the fixture.
+#[test]
+fn a_watch_walk_not_due_takes_the_first_by_name_without_the_record() {
+    let (a, _) = pair();
+    let dir = shared();
+    table(upgradable());
+    assert_eq!(
+        watch_cycle(&a, Some(dir.path())),
+        CycleOutcome::Swapped,
+        "{}",
+        log_of(&a.e)
+    );
+    assert!(a.live_is("aa"), "{}", log_of(&a.e));
+}
+
+/// The background watch, due: its walk reads every plan login and ranks
+/// them with the record.
+#[test]
+fn a_watch_walk_due_ranks_the_login_live_elsewhere_second() {
+    let (a, b) = pair();
+    let dir = shared();
+    b_goes_live_on_aa(&b, dir.path());
+    assert_eq!(
+        watch_cycle(&a, Some(dir.path())),
+        CycleOutcome::Swapped,
+        "{}",
+        log_of(&a.e)
+    );
+    let log = log_of(&a.e);
+    assert!(a.live_is("bb"), "{log}");
+    // The wake line names the record, not name order, as the reason.
+    assert!(log.contains(Won::NotLiveElsewhere.words()), "{log}");
+    assert!(!log.contains(Won::Name.words()), "{log}");
 }
 
 #[test]

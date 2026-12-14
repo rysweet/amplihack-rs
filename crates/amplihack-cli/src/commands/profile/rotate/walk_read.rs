@@ -159,8 +159,8 @@ pub(super) fn measure(
 ) -> Result<Measurement, ProfileError> {
     let (at, start) = (c.at, Instant::now());
     let deadline = cycle_deadline(start, Duration::from_secs(ctx.settings.interval));
-    let (queue, mut carried) =
-        order::event_split(ctx, snap, order::order(ctx, snap, to_read, at), at);
+    let walk = order::order(ctx, snap, to_read, at, &c.live_elsewhere); // #3157
+    let (queue, mut carried) = order::event_split(ctx, snap, walk, at);
     carried.extend(spent);
     let mut queue: VecDeque<ProfileName> = queue.into();
     let is_credit = |n: &ProfileName| snap.decision_overflow().iter().any(|e| &e.name == n);

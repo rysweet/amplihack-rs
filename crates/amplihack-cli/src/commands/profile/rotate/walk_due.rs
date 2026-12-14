@@ -162,7 +162,7 @@ fn line(
     let kept: Vec<Measured> = probes
         .iter()
         .filter(|(n, _)| plan.contains(n))
-        .map(|(n, p)| Measured::new(n.clone(), p))
+        .map(|(n, p)| Measured::new(n.clone(), p).elsewhere(&m.seen.extra.live_elsewhere))
         .filter(|c| session_room::has_room(s, bound, c))
         .collect();
     let floor = target::relief_floor(target::live_room(&m.live, not_run), s.margin);
@@ -215,6 +215,8 @@ fn ahead(s: &Settings, a: (&Measured, u8), b: (&Measured, u8)) -> Won {
         Won::Room
     } else if week_a != week_b {
         Won::Week
+    } else if a.0.live_elsewhere != b.0.live_elsewhere {
+        Won::NotLiveElsewhere
     } else {
         Won::Name
     }

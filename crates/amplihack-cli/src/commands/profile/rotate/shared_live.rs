@@ -198,7 +198,10 @@ pub fn read_dir(dir: &Path, own: &str) -> BTreeSet<ProfileName> {
         .collect()
 }
 
-/// The valid profile name a record at `path` holds as live, if any.
+/// The valid profile name a record at `path` holds as live, if any. The
+/// record's `at` is not read: a record stands until its file is removed, so
+/// a crashed or moved rotator's file keeps demoting its login in ties
+/// (documented in the how-to; expiry is issue #3858).
 fn live_of(path: &Path) -> Option<ProfileName> {
     let mut text = String::new();
     let f = std::fs::File::open(path).ok()?;
