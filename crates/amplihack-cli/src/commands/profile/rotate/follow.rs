@@ -7,17 +7,27 @@
 //! `rotate status` reports a rotator whose binary differs from the
 //! installed one (`binary:`).
 //!
-//! The tracked path is chosen once, at watch start: the published link,
-//! then `argv[0]` when it is absolute, and only one that is the rotator's
-//! own image at that moment. A rotator started from any other binary, or on
-//! a host without `/proc` (macOS), tracks nothing and never re-executes;
-//! status reports it as `unknown` there, with the restart command.
+//! The tracked path is chosen once, at watch start, and is only ever the
+//! published link: the rotator tracks it when the link is the rotator's own
+//! image at that moment, and tracks nothing otherwise. `argv[0]` is never
+//! tracked. `rotate start` spawns the watch with `current_exe()`, so a
+//! rotator started from a development checkout or a `~/.cargo/bin` build has
+//! that build's absolute path as `argv[0]`; tracking it would re-execute a
+//! file that cargo rewrites in place, with no atomic rename to protect it,
+//! and would make `status` (which compares with the published link) promise
+//! a switch that never comes. Such a rotator, and one on a host without
+//! `/proc` (macOS), never re-executes; status tells the user to restart it.
 //!
-//! Transitions: `Stay` (same image, nothing tracked, or no `/proc`);
-//! `Unusable` (the tracked path is missing or not an executable file: log
-//! once, keep running); `Defer` (replaced, but a read or token refresh is
-//! in flight: wait for the next natural cycle); `Reexec` (replaced and
-//! quiet: log, check the stop flag, exec).
+//! The rotator records the path it tracks in `rotator.json` (`follows`).
+//! `status` promises a switch only when that path is the link it compares
+//! with. A failed exec removes the claim from the record, so status stops
+//! promising a switch the rotator has given up on.
+//!
+//! Transitions: `Stay` (same image, nothing tracked, no `/proc`, or a stop
+//! requested); `Unusable` (the tracked path is missing or not an executable
+//! file: log once, keep running); `Defer` (replaced, but a read or token
+//! refresh is in flight: wait for the next natural cycle); `Reexec`
+//! (replaced and quiet: log, check the stop flag again, exec).
 //!
 //! Invariants:
 //! - I1: re-exec happens only at the top of the watch loop, with no state
@@ -37,22 +47,23 @@
 //!   A signal that lands between that check and the new image installing
 //!   its handlers takes the default action and ends the process, leaving
 //!   a stale pid file; that gap is a few microseconds.
-//! - I8: when the exec fails, the failure is logged once for that binary
-//!   and the rotator continues on its old image.
+//! - I8: when the exec fails, the failure is logged once for that binary,
+//!   the follow claim is removed from `rotator.json`, and the rotator
+//!   continues on its old image.
 //! - I9: no read and no token refresh is in flight at the exec; otherwise
 //!   the exec waits for the next cycle.
 //! - I10: a watch that is not `--spawned` and finds its own pid in
 //!   `rotate.pid` is continuing after a re-exec: it does not take the lock,
-//!   claim the pid file or rewrite the owner marker. A new process cannot
-//!   hold the pid of a running rotator, so only a pid file left by a dead
-//!   rotator whose pid was reused can match by chance.
+//!   claim the pid file or rewrite the owner marker ([`claims_start`]). A
+//!   new process cannot hold the pid of a running rotator, so only a pid
+//!   file left by a dead rotator whose pid was reused can match by chance.
 
 use super::cycle::Ctx;
 use super::daemon::{log_line, proc_root};
 use super::ledger::RotateState;
 use crate::commands::profile::auto_switch::kit::read_bounded_nofollow;
 use amplihack_utils::rotator_status::{RotatorBinary, rotator_binary};
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -79,20 +90,14 @@ pub(super) fn installed_link(home: &Path) -> PathBuf {
     crate::path_conflicts::preferred_user_bin(home).join("amplihack")
 }
 
-/// The path the rotator tracks: the first of the published link and an
-/// absolute `argv0` that is the image `<proc_root>/self/exe` names. `None`
-/// when neither is, or there is no `/proc`.
-pub(super) fn tracked_path(
-    home: &Path,
-    argv0: Option<&OsStr>,
-    proc_root: &Path,
-) -> Option<PathBuf> {
+/// The path the rotator tracks: the published link, when it is the image
+/// `<proc_root>/self/exe` names. `None` when it is not (a rotator started
+/// from another build), or there is no `/proc`. `argv[0]` is never tracked:
+/// see the module documentation.
+pub(super) fn tracked_path(home: &Path, proc_root: &Path) -> Option<PathBuf> {
     let own = identity(&proc_root.join("self").join("exe"))?;
-    let argv0 = argv0.map(Path::new).filter(|p| p.is_absolute());
-    [Some(installed_link(home)), argv0.map(Path::to_path_buf)]
-        .into_iter()
-        .flatten()
-        .find(|p| identity(p) == Some(own))
+    let link = installed_link(home);
+    (identity(&link) == Some(own)).then_some(link)
 }
 
 /// What the watch loop does at the top of a cycle.
@@ -121,8 +126,8 @@ pub(super) fn decide(
     match usable(tracked) {
         None => Step::Unusable,
         Some(id) if id == own => Step::Stay,
-        Some(_) if !quiet() => Step::Defer,
         Some(_) if stop.load(Ordering::SeqCst) => Step::Stay,
+        Some(_) if !quiet() => Step::Defer,
         Some(_) => Step::Reexec(tracked.to_path_buf()),
     }
 }
@@ -136,6 +141,13 @@ pub(super) fn exec(target: &Path, argv: &[OsString]) -> std::io::Error {
         cmd.arg0(first).args(rest);
     }
     cmd.exec()
+}
+
+/// Whether a `watch` takes the lock, claims `rotate.pid` and writes the
+/// owner marker: only when it is not `--spawned` and is not continuing
+/// after a re-exec (I10).
+pub(super) fn claims_start(spawned: bool, rs: &RotateState) -> bool {
+    !spawned && !holds_own_pid(rs)
 }
 
 /// Whether `rotate.pid` holds this process's pid (I10).
@@ -158,6 +170,8 @@ pub(super) struct Follow {
     tracked: Option<PathBuf>,
     proc_root: PathBuf,
     argv: Vec<OsString>,
+    /// This process's pid, whose record a failed exec updates.
+    pid: u32,
     noted: Option<Step>,
     failed: Option<Id>,
 }
@@ -165,30 +179,48 @@ pub(super) struct Follow {
 impl Follow {
     pub(super) fn start(home: &Path) -> Self {
         let proc_root = proc_root();
-        let argv: Vec<OsString> = std::env::args_os().collect();
-        let tracked = tracked_path(home, argv.first().map(OsString::as_os_str), &proc_root);
+        let tracked = tracked_path(home, &proc_root);
+        let argv = std::env::args_os().collect();
+        Self::new(tracked, proc_root, argv, std::process::id())
+    }
+
+    pub(super) fn new(
+        tracked: Option<PathBuf>,
+        proc_root: PathBuf,
+        argv: Vec<OsString>,
+        pid: u32,
+    ) -> Self {
         Self {
             tracked,
             proc_root,
             argv,
+            pid,
             noted: None,
             failed: None,
         }
     }
 
-    /// Whether this rotator re-executes when its binary is replaced.
-    pub(super) fn follows(&self) -> bool {
-        self.tracked.is_some()
+    /// The path this rotator re-executes when its binary is replaced, for
+    /// `rotator.json`; `None` when it never re-executes.
+    pub(super) fn tracked(&self) -> Option<&Path> {
+        self.tracked.as_deref()
     }
 
     /// The check at the top of each watch cycle, after the stop check.
     pub(super) fn at_cycle_start(&mut self, ctx: &Ctx, stop: &AtomicBool, rs: &RotateState) {
-        let step = decide(
-            self.tracked.as_deref(),
-            &self.proc_root,
-            || quiet(ctx),
-            stop,
-        );
+        self.cycle_start(|| quiet(ctx), stop, rs, exec);
+    }
+
+    /// [`Self::at_cycle_start`] with the in-flight check and the exec
+    /// injected. `exec` returns only when the exec failed.
+    pub(super) fn cycle_start(
+        &mut self,
+        quiet: impl FnOnce() -> bool,
+        stop: &AtomicBool,
+        rs: &RotateState,
+        exec: impl FnOnce(&Path, &[OsString]) -> std::io::Error,
+    ) {
+        let step = decide(self.tracked.as_deref(), &self.proc_root, quiet, stop);
         let Step::Reexec(target) = step else {
             if step != Step::Stay && self.noted.as_ref() != Some(&step) {
                 log_line(rs, note(&step));
@@ -214,6 +246,9 @@ impl Follow {
             rs,
             &format!("follow: re-exec failed ({e}); this rotator keeps its binary"),
         );
+        if let Err(e) = super::self_record::stop_following(rs, self.pid) {
+            log_line(rs, &format!("skip: rotator record not updated ({e})"));
+        }
     }
 }
 
@@ -226,30 +261,32 @@ fn note(step: &Step) -> &'static str {
     }
 }
 
-/// The installed binary `status` compares with: the published link when it
-/// is executable, otherwise this executable.
-fn installed(home: Option<&Path>) -> Option<PathBuf> {
-    home.map(installed_link)
-        .filter(|p| usable(p).is_some())
-        .or_else(|| std::env::current_exe().ok())
-}
-
-/// The `binary:` line of `rotate status`.
+/// The `binary:` line of `rotate status`. The installed binary is the
+/// published link, and only when it is executable; there is no fallback to
+/// the binary running `status`, so a missing link reads as `replaced`.
 pub(super) fn status_line(rs: &RotateState, home: Option<&Path>, proc_root: &Path) -> String {
-    let installed = installed(home);
-    match rotator_binary(&rs.pid, proc_root, installed.as_deref()) {
+    let link = home.map(installed_link);
+    let installed = link.as_deref().filter(|p| usable(p).is_some());
+    match rotator_binary(&rs.pid, proc_root, installed) {
         RotatorBinary::NotRunning => "binary: -".into(),
         RotatorBinary::Current => "binary: current".into(),
-        RotatorBinary::Replaced(pid) if super::self_record::follows_install(rs, pid) => {
-            format!(
+        RotatorBinary::Replaced(pid) => match installed {
+            None => {
+                let shown =
+                    link.map_or("~/.local/bin/amplihack".into(), |p| p.display().to_string());
+                format!(
+                    "binary: replaced; there is no executable installed binary at {shown}; \
+                     the rotator (pid {pid}) keeps its binary"
+                )
+            }
+            Some(p) if super::self_record::follows_install(rs, pid, p) => format!(
                 "binary: replaced; the rotator (pid {pid}) switches to the installed binary at its next cycle"
-            )
-        }
-        RotatorBinary::Replaced(pid) => {
-            format!(
-                "binary: replaced; the rotator (pid {pid}) runs an older binary; restart it: {RESTART}"
-            )
-        }
+            ),
+            Some(_) => format!(
+                "binary: replaced; the rotator (pid {pid}) runs another binary and does not switch \
+                 by itself; restart it: {RESTART}"
+            ),
+        },
         RotatorBinary::Unknown => format!(
             "binary: unknown; this host has no /proc to compare the rotator's binary with; \
              after an install or update, restart it: {RESTART}"
@@ -260,6 +297,9 @@ pub(super) fn status_line(rs: &RotateState, home: Option<&Path>, proc_root: &Pat
 #[cfg(test)]
 #[path = "tests_issue_2339.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "tests_issue_2339_cycle.rs"]
+mod tests_cycle;
 #[cfg(test)]
 #[path = "tests_issue_2339_exec.rs"]
 mod tests_exec;

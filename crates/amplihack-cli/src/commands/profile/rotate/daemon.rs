@@ -259,7 +259,7 @@ pub fn watch(
     for sig in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT] {
         signal_hook::flag::register(sig, stop.clone())?;
     }
-    if !spawned && !super::follow::holds_own_pid(&rs) {
+    if super::follow::claims_start(spawned, &rs) {
         rs.ensure()?;
         // As in `start`: checked and written under the lock.
         let state = State::new(store.root())?;
@@ -294,7 +294,7 @@ pub fn watch(
     }
     // Missing records make `profile switch` warn (#3677) and close overflow.
     let mut follow = super::follow::Follow::start(&home);
-    if let Err(e) = super::self_record::write(&rs, std::process::id(), s.margin, follow.follows()) {
+    if let Err(e) = super::self_record::write(&rs, std::process::id(), s.margin, follow.tracked()) {
         let why = format!("skip: rotator record not written, profile switch will warn ({e})");
         log_line(&rs, &why);
     }

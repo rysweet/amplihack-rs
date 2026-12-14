@@ -1,13 +1,12 @@
 //! Issue #2339: a running rotator follows the installed binary. A fake
-//! `/proc` (`self/exe` as a hard link, which keeps the inode that ran, as
-//! the real link does) and a fake installed binary in a temporary home.
-//! Asserts on decisions and records only.
+//! `/proc` (`self/exe` and `<pid>/exe` as hard links, which keep the inode
+//! that ran, as the real links do) and a fake installed binary in a
+//! temporary home. Asserts on decisions, records and the `binary:` line.
 
 use super::super::inflight::InFlight;
 use super::super::ledger::RotateState;
 use super::super::self_record;
-use super::{Step, decide, holds_own_pid, installed_link, tracked_path};
-use amplihack_utils::rotator_status::{RotatorBinary, rotator_binary};
+use super::{Step, decide, holds_own_pid, installed_link, status_line, tracked_path};
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
@@ -15,10 +14,12 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-const PID: u32 = 4242;
+/// The fake rotator's pid; never this test process's (a pid file naming
+/// the reader's own pid reads as stale).
+pub(super) const PID: u32 = 4242;
 const WATCH: &[u8] = b"amplihack\0profile\0rotate\0watch\0--spawned\0";
 
-fn executable(p: &Path, bytes: &[u8]) {
+pub(super) fn executable(p: &Path, bytes: &[u8]) {
     fs::create_dir_all(p.parent().unwrap()).unwrap();
     fs::write(p, bytes).unwrap();
     fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();
@@ -30,16 +31,18 @@ fn private_dir(p: &Path) {
 }
 
 /// A home whose published link points at a release binary, as install
-/// leaves it (issue #1954), and a `/proc` whose `self/exe` is that binary.
-struct Host {
-    _dir: tempfile::TempDir,
-    home: PathBuf,
-    release: PathBuf,
-    proc_root: PathBuf,
+/// leaves it (issue #1954), a `/proc` whose `self/exe` is that binary, and
+/// a rotate root whose pid file names [`PID`], running that binary too.
+pub(super) struct Host {
+    pub(super) dir: tempfile::TempDir,
+    pub(super) home: PathBuf,
+    pub(super) release: PathBuf,
+    pub(super) proc_root: PathBuf,
+    pub(super) rs: RotateState,
 }
 
 impl Host {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home");
         let release = dir.path().join("releases/one/bin/amplihack");
@@ -49,35 +52,63 @@ impl Host {
         let proc_root = dir.path().join("proc");
         fs::create_dir_all(proc_root.join("self")).unwrap();
         fs::hard_link(&release, proc_root.join("self/exe")).unwrap();
+        let root = dir.path().join("root");
+        private_dir(&root);
+        let rs = RotateState::new(&root);
+        rs.ensure().unwrap();
+        rs.write("rotate.pid", format!("{PID}\n").as_bytes())
+            .unwrap();
+        let pid_dir = proc_root.join(PID.to_string());
+        private_dir(&pid_dir);
+        fs::write(pid_dir.join("cmdline"), WATCH).unwrap();
+        fs::hard_link(&release, pid_dir.join("exe")).unwrap();
         Self {
+            dir,
             home,
             release,
             proc_root,
-            _dir: dir,
+            rs,
         }
     }
 
-    fn link(&self) -> PathBuf {
+    pub(super) fn link(&self) -> PathBuf {
         installed_link(&self.home)
     }
 
-    fn tracked(&self) -> Option<PathBuf> {
-        tracked_path(&self.home, Some(self.release.as_os_str()), &self.proc_root)
+    pub(super) fn tracked(&self) -> Option<PathBuf> {
+        tracked_path(&self.home, &self.proc_root)
     }
 
-    /// Install a new release and switch the link to it by rename.
-    fn install(&self, mode: u32) -> PathBuf {
+    /// Install release `name` and switch the link to it by rename.
+    pub(super) fn install_as(&self, name: &str, mode: u32) -> PathBuf {
         let next = self
-            .release
-            .parent()
-            .unwrap()
-            .join("../../two/bin/amplihack");
-        executable(&next, b"build two");
+            .dir
+            .path()
+            .join("releases")
+            .join(name)
+            .join("bin/amplihack");
+        executable(&next, name.as_bytes());
         fs::set_permissions(&next, fs::Permissions::from_mode(mode)).unwrap();
         let staged = self.link().with_extension("next");
         symlink(&next, &staged).unwrap();
         fs::rename(&staged, self.link()).unwrap();
         next
+    }
+
+    pub(super) fn install(&self, mode: u32) -> PathBuf {
+        self.install_as("two", mode)
+    }
+
+    /// Make both this process's and the rotator's image `other`.
+    fn run_from(&self, other: &Path) {
+        for exe in [self.proc_root.join("self/exe"), self.pid_exe()] {
+            fs::remove_file(&exe).unwrap();
+            fs::hard_link(other, &exe).unwrap();
+        }
+    }
+
+    fn pid_exe(&self) -> PathBuf {
+        self.proc_root.join(PID.to_string()).join("exe")
     }
 
     fn decide(&self, quiet: bool, stop: bool) -> Step {
@@ -89,31 +120,38 @@ impl Host {
             &AtomicBool::new(stop),
         )
     }
+
+    pub(super) fn status(&self) -> String {
+        status_line(&self.rs, Some(&self.home), &self.proc_root)
+    }
 }
 
 #[test]
-fn the_published_link_is_tracked_before_the_release_path() {
+fn the_published_link_is_tracked() {
     let h = Host::new();
     assert_eq!(h.tracked(), Some(h.link()));
 }
 
 #[test]
-fn an_absolute_argv0_is_tracked_when_no_link_is_published() {
+fn without_a_published_link_nothing_is_tracked() {
     let h = Host::new();
     fs::remove_file(h.link()).unwrap();
-    assert_eq!(h.tracked(), Some(h.release.clone()));
-    let relative = Path::new("amplihack").as_os_str();
-    assert_eq!(tracked_path(&h.home, Some(relative), &h.proc_root), None);
+    assert_eq!(h.tracked(), None);
 }
 
+/// `rotate start` spawns the watch with `current_exe()`, so a rotator
+/// started from a development build has that build's absolute path as
+/// `argv[0]`. It tracks nothing, so a rebuild never re-executes it.
 #[test]
-fn a_rotator_running_another_binary_tracks_nothing() {
+fn a_rotator_started_from_a_development_build_tracks_nothing() {
     let h = Host::new();
-    let other = h.proc_root.parent().unwrap().join("dev/amplihack");
-    executable(&other, b"dev build");
-    fs::remove_file(h.proc_root.join("self/exe")).unwrap();
-    fs::hard_link(&other, h.proc_root.join("self/exe")).unwrap();
+    let dev = h.dir.path().join("checkout/target/release/amplihack");
+    executable(&dev, b"dev build");
+    h.run_from(&dev);
     assert_eq!(h.tracked(), None);
+    executable(&dev.with_extension("new"), b"dev rebuild");
+    fs::rename(dev.with_extension("new"), &dev).unwrap();
+    assert_eq!(h.decide(true, false), Step::Stay);
     h.install(0o755);
     assert_eq!(h.decide(true, false), Step::Stay);
 }
@@ -145,7 +183,7 @@ fn a_plain_file_replaced_by_rename_re_executes() {
     fs::remove_file(h.link()).unwrap();
     let file = h.link();
     fs::hard_link(&h.release, &file).unwrap();
-    let tracked = tracked_path(&h.home, None, &h.proc_root);
+    let tracked = h.tracked();
     assert_eq!(tracked, Some(file.clone()));
     let staged = file.with_extension("new");
     executable(&staged, b"build two");
@@ -163,32 +201,25 @@ fn a_plain_file_replaced_by_rename_re_executes() {
 fn a_missing_or_unexecutable_installed_binary_does_not_re_execute() {
     let h = Host::new();
     let tracked = h.tracked();
-    let at = |stop| {
+    let at = || {
         decide(
             tracked.as_deref(),
             &h.proc_root,
             || true,
-            &AtomicBool::new(stop),
+            &AtomicBool::new(false),
         )
     };
     h.install(0o644);
-    assert_eq!(at(false), Step::Unusable);
+    assert_eq!(at(), Step::Unusable);
     fs::remove_file(h.link()).unwrap();
-    assert_eq!(at(false), Step::Unusable);
+    assert_eq!(at(), Step::Unusable);
 }
 
 #[test]
 fn a_set_stop_flag_does_not_re_execute() {
     let h = Host::new();
-    let tracked = h.tracked();
     h.install(0o755);
-    let step = decide(
-        tracked.as_deref(),
-        &h.proc_root,
-        || true,
-        &AtomicBool::new(true),
-    );
-    assert_eq!(step, Step::Stay);
+    assert_eq!(h.decide(true, true), Step::Stay);
 }
 
 #[test]
@@ -196,27 +227,28 @@ fn reads_in_flight_defer_the_re_exec() {
     let h = Host::new();
     let tracked = h.tracked();
     h.install(0o755);
-    let step = decide(
-        tracked.as_deref(),
-        &h.proc_root,
-        || false,
-        &AtomicBool::new(false),
+    assert_eq!(
+        decide(
+            tracked.as_deref(),
+            &h.proc_root,
+            || false,
+            &AtomicBool::new(false)
+        ),
+        Step::Defer
     );
-    assert_eq!(step, Step::Defer);
 }
 
 #[test]
 fn no_proc_tracks_nothing_and_never_re_executes() {
     let h = Host::new();
     let gone = h.proc_root.join("absent");
-    assert_eq!(
-        tracked_path(&h.home, Some(h.release.as_os_str()), &gone),
-        None
-    );
+    assert_eq!(tracked_path(&h.home, &gone), None);
     h.install(0o755);
     let link = h.link();
     let step = decide(Some(&link), &gone, || true, &AtomicBool::new(false));
     assert_eq!(step, Step::Stay);
+    let status = status_line(&h.rs, Some(&h.home), &gone);
+    assert!(status.starts_with("binary: unknown;"), "{status}");
 }
 
 #[test]
@@ -251,35 +283,71 @@ fn a_pid_file_holding_this_process_is_a_continuation() {
 }
 
 #[test]
-fn the_rotator_records_whether_it_follows_an_install() {
-    let root = tempfile::tempdir().unwrap();
-    let rs = RotateState::new(root.path());
-    rs.ensure().unwrap();
-    self_record::write(&rs, PID, 5, true).unwrap();
-    assert!(self_record::follows_install(&rs, PID));
-    assert!(!self_record::follows_install(&rs, PID + 1));
-    assert!(self_record::honours_hold(&rs, PID));
-    self_record::write(&rs, PID, 5, false).unwrap();
-    assert!(!self_record::follows_install(&rs, PID));
+fn the_rotator_records_the_path_it_follows() {
+    let h = Host::new();
+    let link = h.link();
+    self_record::write(&h.rs, PID, 5, Some(&link)).unwrap();
+    assert!(self_record::follows_install(&h.rs, PID, &link));
+    assert!(!self_record::follows_install(&h.rs, PID + 1, &link));
+    assert!(!self_record::follows_install(&h.rs, PID, &h.release));
+    assert!(self_record::honours_hold(&h.rs, PID));
+    self_record::write(&h.rs, PID, 5, None).unwrap();
+    assert!(!self_record::follows_install(&h.rs, PID, &link));
 }
 
 #[test]
+fn status_promises_a_switch_only_for_a_rotator_that_follows_the_link() {
+    let h = Host::new();
+    let link = h.link();
+    self_record::write(&h.rs, PID, 5, Some(&link)).unwrap();
+    assert_eq!(h.status(), "binary: current");
+    h.install(0o755);
+    let status = h.status();
+    assert!(
+        status.contains("switches to the installed binary at its next cycle"),
+        "{status}"
+    );
+    self_record::stop_following(&h.rs, PID).unwrap();
+    let status = h.status();
+    assert!(
+        status.contains("does not switch by itself; restart it"),
+        "{status}"
+    );
+}
+
+/// A rotator spawned from a development build: its watch records what
+/// `tracked_path` gives it, nothing, so status never promises a switch,
+/// even when a record from an older build names its `argv[0]` path.
+#[test]
+fn status_tells_a_rotator_started_from_another_build_to_restart() {
+    let h = Host::new();
+    let dev = h.dir.path().join("checkout/target/release/amplihack");
+    executable(&dev, b"dev build");
+    h.run_from(&dev);
+    self_record::write(&h.rs, PID, 5, h.tracked().as_deref()).unwrap();
+    let status = h.status();
+    assert!(status.starts_with("binary: replaced;"), "{status}");
+    assert!(
+        status.contains("does not switch by itself; restart it"),
+        "{status}"
+    );
+    self_record::write(&h.rs, PID, 5, Some(&dev)).unwrap();
+    assert!(h.status().contains("restart it"), "{}", h.status());
+}
+
+/// With the link missing or not executable, status compares with nothing
+/// and reports `replaced`, never `current` against its own binary.
+#[test]
 fn status_counts_a_missing_installed_binary_as_replaced() {
     let h = Host::new();
-    let root = tempfile::tempdir().unwrap();
-    let rs = RotateState::new(root.path());
-    rs.ensure().unwrap();
-    rs.write("rotate.pid", format!("{PID}\n").as_bytes())
-        .unwrap();
-    let pid_dir = h.proc_root.join(PID.to_string());
-    private_dir(&pid_dir);
-    fs::write(pid_dir.join("cmdline"), WATCH).unwrap();
-    fs::hard_link(&h.release, pid_dir.join("exe")).unwrap();
     let link = h.link();
-    let at = |p: &Path| rotator_binary(&rs.pid, &h.proc_root, Some(p));
-    assert_eq!(at(&link), RotatorBinary::Current);
-    h.install(0o755);
-    assert_eq!(at(&link), RotatorBinary::Replaced(PID));
+    self_record::write(&h.rs, PID, 5, Some(&link)).unwrap();
     fs::remove_file(&link).unwrap();
-    assert_eq!(at(&link), RotatorBinary::Replaced(PID));
+    let status = h.status();
+    let shown = format!("no executable installed binary at {}", link.display());
+    assert!(status.starts_with("binary: replaced;"), "{status}");
+    assert!(status.contains(&shown), "{status}");
+    assert!(!status.contains("switches"), "{status}");
+    h.install(0o644);
+    assert!(h.status().contains(&shown), "{}", h.status());
 }

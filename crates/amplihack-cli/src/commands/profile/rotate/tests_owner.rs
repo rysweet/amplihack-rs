@@ -1061,10 +1061,17 @@ fn the_exhausted_alert_is_logged_outside_the_idle_latch() {
 #[test]
 fn a_spawned_watch_never_writes_the_marker() {
     let body = fn_body(&source("daemon.rs"), "watch");
-    let unspawned = block_after(&body, "if !spawned");
+    // Issue #2339: the branch is guarded by `follow::claims_start`, which
+    // is `!spawned` and not continuing after a re-exec.
+    let unspawned = block_after(&body, "if super::follow::claims_start(spawned,");
     assert!(
         unspawned.contains("owner::write"),
         "the marker is written only in the !spawned branch"
+    );
+    let claims = fn_body(&source("follow.rs"), "claims_start");
+    assert!(
+        claims.contains("!spawned &&"),
+        "claims_start is false for a spawned watch: {claims}"
     );
     assert_eq!(
         body.matches("owner::write").count(),

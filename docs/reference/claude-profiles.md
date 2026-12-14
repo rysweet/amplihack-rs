@@ -18,14 +18,19 @@ path it tracks. When they differ, it replaces itself with the installed
 binary, with the same process id and the same arguments, and carries on
 from the next cycle. Nothing is restarted by install or update.
 
-The tracked path is chosen once, when the watch starts:
+The rotator tracks only the published link, `~/.local/bin/amplihack`, and
+only when, at the moment the watch starts, that link is the binary the
+rotator is running. It never tracks its own `argv[0]`.
 
-1. the published link, `~/.local/bin/amplihack`;
-2. the rotator's own `argv[0]`, when it is an absolute path.
-
-The rotator tracks the first of these that is the binary it is running at
-that moment. A rotator started from another build, such as a development
-checkout, tracks nothing and never switches to the installed binary.
+`rotate start` launches the watch through the path of the binary that ran
+it, so a rotator started from a development checkout or a `~/.cargo/bin`
+build has that build's path as `argv[0]`. Such a rotator tracks nothing: it
+does not re-execute when the build is rebuilt (cargo writes that file in
+place, with no atomic rename to protect a half-written binary), and it does
+not switch to the installed binary. `rotate status` tells you to restart it.
+If you point `~/.local/bin/amplihack` at a build directory yourself, the
+rotator follows that link like an installed one, and a rebuild in place is
+not protected either.
 
 ## Rules
 
@@ -46,11 +51,13 @@ checkout, tracks nothing and never switches to the installed binary.
 - When a usage read or a token refresh is still running, the switch waits
   for the next cycle.
 - A stop requested before the switch ends the rotator instead.
-- When the switch itself fails, the rotator logs it once for that binary and
-  keeps running.
+- When the switch itself fails, the rotator logs it once for that binary,
+  removes its follow claim from `rotator.json` and keeps running. Status
+  then tells you to restart it. A later install is tried again.
 
-The rotator records whether it follows installs in its start-up record
-(`rotator.json`, capability `follows_install`). Older readers ignore it.
+The rotator records the path it follows in its start-up record
+(`rotator.json`: capability `follows_install` and field `follows`). Older
+readers ignore both.
 
 ## Status
 
@@ -60,11 +67,16 @@ The rotator records whether it follows installs in its start-up record
 | ---------- | -------------------------------------------------------------------------- |
 | `-`        | No rotator runs.                                                           |
 | `current`  | The rotator runs the installed binary.                                     |
-| `replaced` | The rotator runs another binary. The line says whether it switches at its next cycle or needs a restart. |
+| `replaced` | The rotator runs another binary, or there is no executable installed binary. The line says which, and whether the rotator switches at its next cycle or needs a restart. |
 | `unknown`  | The host has no `/proc`, so nothing can be compared.                       |
 
-The installed binary status compares with is `~/.local/bin/amplihack` when
-it is executable, otherwise the binary that runs `status`.
+Status compares the rotator with `~/.local/bin/amplihack` only. When that
+link is missing or not executable, the line reads `replaced` and names the
+link; it never compares with the binary that runs `status`.
+
+The line says the rotator switches at its next cycle only when its
+`rotator.json` records that it follows that same link and no switch has
+failed. Otherwise it gives the restart command.
 
 ## macOS and other hosts without `/proc`
 

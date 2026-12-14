@@ -17,13 +17,14 @@
 use super::ledger::RotateState;
 use crate::commands::profile::ProfileError;
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 
 const VERSION: u32 = 1;
 pub const FILE: &str = "rotator.json";
 /// The capability of a rotator that skips its cycles while a switch holds.
 pub const SWITCH_HOLD: &str = "switch_hold";
 /// Issue #2339: the capability of a rotator that re-executes itself when
-/// its installed binary is replaced. Older readers ignore it.
+/// the path in [`SelfRecord::follows`] is replaced. Older readers ignore it.
 pub const FOLLOWS_INSTALL: &str = "follows_install";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,14 +41,18 @@ pub struct SelfRecord {
     /// `AMPLIHACK_ROTATE_MARGIN` or its default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub margin: Option<u8>,
+    /// Issue #2339: the path the rotator re-executes when it is replaced,
+    /// set with [`FOLLOWS_INSTALL`]. Removed after a failed exec.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follows: Option<PathBuf>,
 }
 
 impl SelfRecord {
-    /// The record of rotator `pid` with `--margin margin`; `follows` adds
-    /// [`FOLLOWS_INSTALL`] (issue #2339).
-    pub fn new(pid: u32, margin: u8, follows: bool) -> Self {
+    /// The record of rotator `pid` with `--margin margin`; a tracked path
+    /// in `follows` adds [`FOLLOWS_INSTALL`] (issue #2339).
+    pub fn new(pid: u32, margin: u8, follows: Option<&Path>) -> Self {
         let mut capabilities = vec![SWITCH_HOLD.to_string()];
-        if follows {
+        if follows.is_some() {
             capabilities.push(FOLLOWS_INSTALL.to_string());
         }
         Self {
@@ -56,14 +61,24 @@ impl SelfRecord {
             amplihack: crate::VERSION.to_string(),
             capabilities,
             margin: Some(margin),
+            follows: follows.map(Path::to_path_buf),
         }
     }
 }
 
 /// Writes the record for the rotator `pid`, which is this process, running
-/// with `--margin margin`, and re-executing on an install when `follows`.
-pub fn write(rs: &RotateState, pid: u32, margin: u8, follows: bool) -> Result<(), ProfileError> {
-    let bytes = serde_json::to_vec_pretty(&SelfRecord::new(pid, margin, follows))
+/// with `--margin margin`, and re-executing `follows` when it is replaced.
+pub fn write(
+    rs: &RotateState,
+    pid: u32,
+    margin: u8,
+    follows: Option<&Path>,
+) -> Result<(), ProfileError> {
+    store(rs, &SelfRecord::new(pid, margin, follows))
+}
+
+fn store(rs: &RotateState, r: &SelfRecord) -> Result<(), ProfileError> {
+    let bytes = serde_json::to_vec_pretty(r)
         .map_err(|e| ProfileError::RotateInconsistent(e.to_string()))?;
     rs.write(FILE, &bytes)
 }
@@ -88,8 +103,25 @@ pub fn honours_hold(rs: &RotateState, pid: u32) -> bool {
     matches!(load(rs), Ok(Some(r)) if r.pid == pid && r.capabilities.iter().any(|c| c == SWITCH_HOLD))
 }
 
-/// Issue #2339: true only when the record names `pid` and lists
-/// [`FOLLOWS_INSTALL`]. A missing, damaged or foreign record is false.
-pub fn follows_install(rs: &RotateState, pid: u32) -> bool {
-    matches!(load(rs), Ok(Some(r)) if r.pid == pid && r.capabilities.iter().any(|c| c == FOLLOWS_INSTALL))
+/// Issue #2339: true only when the record names `pid`, lists
+/// [`FOLLOWS_INSTALL`] and tracks `installed`, the path `status` compares
+/// with. A missing, damaged or foreign record is false.
+pub fn follows_install(rs: &RotateState, pid: u32, installed: &Path) -> bool {
+    matches!(load(rs), Ok(Some(r)) if r.pid == pid
+        && r.capabilities.iter().any(|c| c == FOLLOWS_INSTALL)
+        && r.follows.as_deref() == Some(installed))
+}
+
+/// Issue #2339: removes the follow claim from the record of `pid` after its
+/// re-exec failed. A missing record, or one for another pid, is left alone.
+pub fn stop_following(rs: &RotateState, pid: u32) -> Result<(), ProfileError> {
+    let Some(mut r) = load(rs)? else {
+        return Ok(());
+    };
+    if r.pid != pid {
+        return Ok(());
+    }
+    r.capabilities.retain(|c| c != FOLLOWS_INSTALL);
+    r.follows = None;
+    store(rs, &r)
 }
