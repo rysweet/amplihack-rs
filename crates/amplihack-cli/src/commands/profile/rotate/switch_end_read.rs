@@ -2,12 +2,13 @@
 //! it takes the rotate state lock, and the log line for an end not read.
 
 use super::super::cycle::Ctx;
+use crate::commands::profile::kind::{self, Kind};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::sign_in_end::{self as end_read, Cause, Claude, Place, Reader};
 
 /// Issue #3812: `name`'s sign-in end, read before the lock through the
 /// rotator's reader and cache. A cache hit runs nothing. Nothing is read
-/// in a cache-only or read-only context. The login is read where it is:
+/// in a cache-only or read-only context, nor for an API-key profile. The login is read where it is:
 /// in `~/.claude` when the ledger names it live, as the rotator reads the
 /// live login, and in its profile folder otherwise. The ledger is read
 /// without the lock, so it only picks the file and decides nothing. The
@@ -23,6 +24,11 @@ pub(super) fn read_end(ctx: &Ctx, name: &ProfileName) -> (Option<i64>, Vec<Strin
     // not that `claude` answered without an end.
     if !end_read::login_file(&ctx.store, &ctx.home, name, place).is_file() {
         return (None, vec![unread_line(name, Some(NO_LOGIN_FILE))]);
+    }
+    // An API-key profile has no sign-in end; the rotator never reads one
+    // (issue #3750), so neither does the switch.
+    if kind::kind_of(&ctx.store, name, &ctx.home) == Kind::Platform {
+        return (None, Vec::new());
     }
     let claude = ctx.sign_in_claude.clone();
     let mut reader = Reader::new(&ctx.store, &ctx.home, claude, end_read::timeout());

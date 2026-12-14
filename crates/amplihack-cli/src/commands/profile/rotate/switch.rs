@@ -112,9 +112,9 @@ fn lock_busy() -> ProfileError {
 /// rotate cycle: a hand-changed login is refused here as `LiveUnusable`.
 ///
 /// `claude` reads `name`'s sign-in end when none is cached (issue #3812).
-/// Only the command entry point passes [`Claude::Host`]; tests pass
-/// [`Claude::CacheOnly`] or a stand-in, so no test starts the host's
-/// `claude`.
+/// Only the command entry point passes [`Claude::Host`], which finds
+/// `claude` on `PATH`; unit tests pass [`Claude::CacheOnly`] or a stand-in,
+/// and tests that run the binary put a fake `claude` first on `PATH`.
 pub(crate) fn switch_live(
     store: &ProfileStore,
     home: &Path,

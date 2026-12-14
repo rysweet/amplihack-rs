@@ -114,3 +114,17 @@ fn switch_names_a_missing_login_file_as_the_cause() {
     let line = unread_line(&n("spare"), Some(NO_LOGIN_FILE));
     assert!(log.contains(&line), "{line:?} not in the log:\n{log}");
 }
+
+/// An API-key profile has no sign-in end. The rotator never reads one
+/// (issue #3750), so the switch runs no `claude` for it and logs no
+/// unread end.
+#[test]
+fn switch_to_an_api_key_profile_reads_no_end() {
+    let (e, s) = (env(), StandIn::new());
+    fs::write(e.slot("spare"), "{}").unwrap();
+
+    let _ = switch_in(ctx_with(&e, s.claude()), &n("spare"));
+    assert_eq!(s.count("spare"), 0, "no claude ran for an API-key profile");
+    let log = fs::read_to_string(&e.rs.log).unwrap_or_default();
+    assert!(!log.contains("sign-in end not read"), "{log}");
+}
