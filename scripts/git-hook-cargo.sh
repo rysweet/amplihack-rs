@@ -174,6 +174,13 @@ checkout_hash() {
 # AMPLIHACK_WORK_ROOT puts the caches under <work root>/targets instead, so a
 # run's build output lives with the rest of its files and `amplihack cleanup`
 # can find it. Any other value keeps the XDG path below.
+#
+# Issue #3871: AMPLIHACK_BUILD_TARGET_ROOT, when set, names the folder the
+# build folders go in directly, ahead of the work root and the XDG path, so a
+# host can keep them on another disk without moving the whole work root. It
+# must pass work_root_usable, and the hook never creates it. An unusable value
+# prints one line on stderr (stdout carries the path) and the order below
+# applies unchanged. An empty value is the same as unset.
 
 # owner_and_mode <path> — "<uid> <octal mode>" (GNU stat, then BSD stat).
 owner_and_mode() {
@@ -206,7 +213,15 @@ work_root_usable() {
 }
 
 cache_root() {
-    local base work="${AMPLIHACK_WORK_ROOT:-}"
+    local base work="${AMPLIHACK_WORK_ROOT:-}" builds="${AMPLIHACK_BUILD_TARGET_ROOT:-}"
+    if [ -n "$builds" ]; then
+        if work_root_usable "$builds"; then
+            printf '%s' "$builds"
+            return 0
+        fi
+        printf 'amplihack: AMPLIHACK_BUILD_TARGET_ROOT %q is not an existing private folder of this user; using the usual build folder location\n' \
+            "$builds" >&2
+    fi
     if [ -n "$work" ] && work_root_usable "$work" \
         && (umask 077 && mkdir -p "$work/targets") 2>/dev/null \
         && [ -d "$work/targets" ] && [ ! -L "$work/targets" ]; then

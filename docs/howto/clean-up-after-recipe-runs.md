@@ -764,6 +764,16 @@ It removes:
   link, stays on one device, and does not enter a tagged folder, a folder
   holding `.git` or the run's `runtime/`. The rest of the run folder, such as
   the build goal's identity files, turns and logs, stays.
+- each pre-commit target the run recorded in its `owned-paths` as `created`
+  (issue #3871), when it sits directly in `<work root>/targets`, in
+  `${XDG_CACHE_HOME:-$HOME/.cache}/amplihack` or in a usable
+  `AMPLIHACK_BUILD_TARGET_ROOT`, and its name is
+  `amplihack-precommit-target-<hash>`. It stays when another active run
+  records it, or when a running process has its working folder, an open
+  file or its temporary folder in it; that is one warning line. A `reused`
+  target, and a target line with no origin, are never removed here. The next
+  commit in the same checkout builds again, from the compile cache when one
+  is set.
 
 A main checkout is never touched, and only the `target` folder at a worktree
 root is considered, not those of nested crates.

@@ -77,6 +77,10 @@ pub(crate) struct Settings {
     pub codex_sessions_dir: Option<PathBuf>,
     pub claude_projects_dir: Option<PathBuf>,
     pub hook_cache_base: Option<PathBuf>,
+    /// A usable `AMPLIHACK_BUILD_TARGET_ROOT`, where the hook builds when it
+    /// is set (issue #3871). Prefix-named targets directly in it are managed
+    /// like those in the hook's cache folder.
+    pub build_target_root: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -918,6 +922,7 @@ struct ManagedRoots {
     runs: PathBuf,
     short_runtime: PathBuf,
     hook_base: Option<PathBuf>,
+    build_base: Option<PathBuf>,
     tmp: PathBuf,
 }
 
@@ -930,6 +935,7 @@ impl ManagedRoots {
             runs: canonical_or_self(&root.runs_dir()),
             short_runtime: canonical_or_self(&root.short_runtime_dir()),
             hook_base: s.hook_cache_base.as_deref().map(canonical_or_self),
+            build_base: s.build_target_root.as_deref().map(canonical_or_self),
             tmp: canonical_or_self(&std::env::temp_dir()),
         }
     }
@@ -951,7 +957,8 @@ fn is_contained(kind: OwnedKind, path: &Path, roots: &ManagedRoots, main: Option
             let parent = path.parent();
             parent == Some(roots.targets.as_path())
                 || (parent.is_some()
-                    && parent == roots.hook_base.as_deref()
+                    && (parent == roots.hook_base.as_deref()
+                        || parent == roots.build_base.as_deref())
                     && has_prefix(path, &[HOOK_TARGET_PREFIX]))
         }
         OwnedKind::Worktree => {
@@ -2095,9 +2102,16 @@ fn worktree_target_entries(
         return Vec::new();
     };
     let mut paths = vec![settings.work_root.targets_dir().join(&name)];
-    if let Some(base) = &settings.hook_cache_base {
+    for base in [&settings.hook_cache_base, &settings.build_target_root]
+        .into_iter()
+        .flatten()
+    {
         let path = base.join(&name);
-        if canonical_or_self(base) != canonical_or_self(&settings.work_root.targets_dir()) {
+        if canonical_or_self(base) != canonical_or_self(&settings.work_root.targets_dir())
+            && !paths
+                .iter()
+                .any(|known| canonical_or_self(known) == canonical_or_self(&path))
+        {
             paths.push(path);
         }
     }
@@ -2340,6 +2354,23 @@ pub(crate) fn run_sweep(settings: &Settings, locked: bool) -> Result<Vec<Entry>>
     Ok(entries)
 }
 
+/// Why `path` must be kept at the end of run `except` because another run
+/// records it and is active, or has a `run.json` that cannot be read (issue
+/// #3871). A runs folder that cannot be listed is a reason too: the other
+/// runs are then unknown. The same rule as the sweep's apply-time check.
+pub(super) fn recorded_by_another_live_run(
+    work_root: &WorkRoot,
+    path: &Path,
+    except: &str,
+) -> Option<String> {
+    let runs = match scan_runs(work_root) {
+        Ok(runs) => runs,
+        Err(error) => return Some(format!("cannot list runs: {error:#}")),
+    };
+    other_live_owner(&runs, &canonical_or_self(path), except)
+        .or_else(|| other_live_owner(&runs, path, except))
+}
+
 /// The best-effort end-of-run sweep (D5). Never returns an error and never
 /// waits for a held lock.
 pub(crate) fn end_of_run(work_root: &WorkRoot) {
@@ -2380,6 +2411,7 @@ fn end_of_run_inner(work_root: &WorkRoot) -> Result<()> {
         codex_sessions_dir: None,
         claude_projects_dir: None,
         hook_cache_base: super::hook_cache_base(),
+        build_target_root: super::build_target_root(),
     };
     let entries = run_sweep(&settings, true)?;
     for e in &entries {
