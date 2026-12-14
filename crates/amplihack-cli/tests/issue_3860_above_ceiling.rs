@@ -1,8 +1,9 @@
-//! Issue #3860: when the live login has no room, no plan login is under
-//! `--target-week-max` and no credit login is usable, the rotator takes the
-//! plan login above the ceiling with the most room instead of staying. A
-//! usable credit login still comes first, and a login under the ceiling is
-//! always preferred over one above it.
+//! Issue #3860: a plan login above `--target-week-max` that still has
+//! session room and a week below 100% is weekly capacity. Off a spent live
+//! login, when no plan login under the ceiling can take the work, the
+//! rotator takes the one with the most room, before a credit login. A credit
+//! login is the fallback only when no plan login has such room, and a login
+//! under the ceiling is always preferred over one above it.
 //!
 //! End to end against the rotate fixture: a private HOME and profile root,
 //! the stand-in `claude` and its canned `/usage` output, and one `profile
@@ -45,20 +46,45 @@ fn a_spent_live_login_moves_to_the_above_ceiling_login_with_the_most_room() {
     );
 }
 
-/// Case B: as case A, with a usable credit login. The credit login comes
-/// first. Every reading resets in three hours, so the plan logins are not
-/// about to regain capacity.
-#[test]
-fn a_usable_credit_login_still_comes_before_an_above_ceiling_login() {
-    let f = Fixture::new();
+/// A fleet with a usable credit login, the spent live login `work`, and
+/// `spare` and `extra` above the default ceiling of 95% at `session`% of
+/// their sessions. Every reading resets in three hours, so no plan login is
+/// about to regain capacity. Returns the credit login's inode.
+fn credit_fleet(f: &Fixture, session: u32) -> Option<u64> {
     f.add_logged_in("credits", 10, 10);
     f.ok(&["profile", "overflow", "add", "credits"]);
     let credits_ino = ino(&f.slot("credits"));
     assert!(credits_ino.is_some());
     f.usage_resetting("work", 100, 50, 3);
-    f.usage_resetting("spare", 10, 97, 3);
-    f.usage_resetting("extra", 10, 98, 3);
+    f.usage_resetting("spare", session, 97, 3);
+    f.usage_resetting("extra", session, 98, 3);
     f.usage_resetting("credits", 10, 10, 3);
+    credits_ino
+}
+
+/// Case B: as case A, with a usable credit login. The plan logins above the
+/// ceiling have session room, so they are weekly capacity and come first:
+/// the cycle takes the one with the most room.
+#[test]
+fn a_plan_login_above_the_ceiling_with_session_room_comes_before_credits() {
+    let f = Fixture::new();
+    credit_fleet(&f, 10);
+    cycle(&f, &[]);
+    assert_eq!(
+        ino(&f.home_login()),
+        Some(f.spare_ino),
+        "spare is live\n{}",
+        f.log()
+    );
+}
+
+/// Case B2: the same, with no plan login that has session room: both are at
+/// 84% of their sessions, short of the default `--session-at 85` less the
+/// default `--margin 5`. The cycle takes the credit login.
+#[test]
+fn with_no_plan_login_with_session_room_the_credit_login_is_taken() {
+    let f = Fixture::new();
+    let credits_ino = credit_fleet(&f, 84);
     cycle(&f, &[]);
     assert_eq!(
         ino(&f.home_login()),

@@ -1,6 +1,8 @@
 //! Issue #3860 in a real cycle: off a spent live plan login, with no plan
-//! login under `--target-week-max` and no usable credit login, the cycle
-//! takes the login above the ceiling with the most room. Wired from
+//! login under `--target-week-max` that can take the work, the cycle takes
+//! the login above the ceiling with session room and the most room, before
+//! a credit login. Off a credit login it leaves for such a login, and a live
+//! plan login of that kind is not moved onto credits. Wired from
 //! `above_ceiling.rs`.
 //!
 //! The fleet is the issue #2910 cycle fixture (`tests_issue_2910_fixture`):
@@ -20,7 +22,7 @@ use crate::commands::profile::rotate::cycle::{Ctx, CycleOutcome, Mode};
 use crate::commands::profile::rotate::decide::target_msg::ceiling;
 use crate::commands::profile::rotate::decide::target_seen::Extra;
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
-    Fleet, clock, fleet, name, reporter, run_full, stub, unread,
+    Fleet, clock, fleet, name, reporter, run_full, stub,
 };
 use crate::commands::profile::rotate::decide::{Decision, Probed};
 use crate::commands::profile::rotate::fresh::live::{Basis, Outlook, projected};
@@ -176,26 +178,148 @@ fn with_no_usable_login_above_the_ceiling_the_cycle_stays() {
     assert_eq!(decided(), (Decision::Alert, None));
 }
 
-/// A usable credit login that the overflow rules defer, here because a plan
-/// login's reading is unknown, still comes before a login above the ceiling:
-/// the cycle does as before and moves onto neither.
+/// The reporter's settings with an unknown plan reset counted as far, so a
+/// move onto credits is not held for the `--overflow-wait` gate.
+fn credit_settings() -> Settings {
+    Settings {
+        overflow_unknown_reset: true,
+        ..reporter()
+    }
+}
+
+/// The maintainer's order: a usable credit login waits while a plan login
+/// above the ceiling has session room. The cycle takes the plan login with
+/// the most room, and its swap line says it is above the ceiling.
 #[test]
-fn a_deferred_credit_login_keeps_the_last_resort_out() {
+fn a_usable_credit_login_waits_for_a_plan_login_above_the_ceiling() {
     let f = fleet(&["third", "credits"], &[]);
     f.mark_overflow("credits");
+    let out = run_with(
+        &f,
+        credit_settings(),
+        exh(100.0, 50.0),
+        &[
+            ("spare", rd(10.0, 97.0, None)),
+            ("third", rd(10.0, 98.0, None)),
+            ("credits", rd(10.0, 10.0, None)),
+        ],
+        Mode::Watch,
+    );
+    let log = f.log();
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert!(f.live_is("spare"), "{log}");
+    assert_eq!(decided().1, Some(name("spare")), "{log}");
+    assert_eq!(suffixes(&f, "spare"), 1, "{log}");
+}
+
+/// With no plan login above the ceiling that has session room (84% is
+/// above 85 minus 3), the credit login is taken, as before.
+#[test]
+fn with_no_session_room_above_the_ceiling_the_credit_login_is_taken() {
+    let f = fleet(&["third", "credits"], &[]);
+    f.mark_overflow("credits");
+    let out = run_with(
+        &f,
+        credit_settings(),
+        exh(100.0, 50.0),
+        &[
+            ("spare", rd(84.0, 97.0, None)),
+            ("third", rd(84.0, 98.0, None)),
+            ("credits", rd(10.0, 10.0, None)),
+        ],
+        Mode::Watch,
+    );
+    let log = f.log();
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert!(f.live_is("credits"), "{log}");
+    assert_eq!(decided().1, None, "{log}");
+}
+
+/// A live plan login above the ceiling with session room is weekly capacity
+/// too: its week past `--week-at` does not move it onto a usable credit
+/// login. Without this hold the cycle would leave it for credits and the
+/// next cycle would leave credits for it again.
+#[test]
+fn a_live_plan_login_above_the_ceiling_with_room_is_not_moved_onto_credits() {
+    let f = fleet(&["credits"], &[]);
+    f.mark_overflow("credits");
+    let out = run_with(
+        &f,
+        credit_settings(),
+        rd(10.0, 97.0, None),
+        &[
+            ("spare", rd(84.0, 97.0, None)),
+            ("credits", rd(10.0, 10.0, None)),
+        ],
+        Mode::Watch,
+    );
+    let log = f.log();
+    assert_ne!(out, CycleOutcome::Swapped, "{log}");
+    assert!(f.live_is("work"), "{log}");
+    assert_eq!(target(&decided().0), None, "{log}");
+}
+
+/// Off a working credit login the cycle leaves for a plan login above the
+/// ceiling with session room, and its swap line says so.
+#[test]
+fn off_a_credit_login_the_cycle_takes_a_plan_login_above_the_ceiling() {
+    let f = fleet(&["third"], &[]);
+    f.mark_overflow("work");
+    let out = cycle(
+        &f,
+        rd(10.0, 10.0, None),
+        &[
+            ("spare", rd(10.0, 97.0, None)),
+            ("third", rd(10.0, 98.0, None)),
+        ],
+    );
+    let log = f.log();
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert!(f.live_is("spare"), "{log}");
+    assert_eq!(decided().1, Some(name("spare")), "{log}");
+    assert_eq!(suffixes(&f, "spare"), 1, "{log}");
+}
+
+/// Off a credit login, a plan login under the ceiling in another
+/// organisation beats one above the ceiling in the live login's own.
+#[test]
+fn off_a_credit_login_a_login_under_the_ceiling_elsewhere_beats_one_above_it() {
+    let f = fleet(
+        &["third"],
+        &[("work", "org-a"), ("spare", "org-a"), ("third", "org-b")],
+    );
+    f.mark_overflow("work");
+    let out = cycle(
+        &f,
+        rd(10.0, 10.0, None),
+        &[
+            ("spare", rd(10.0, 97.0, None)),
+            ("third", rd(10.0, 20.0, None)),
+        ],
+    );
+    let log = f.log();
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert!(f.live_is("third"), "{log}");
+    assert_eq!(decided().1, None, "{log}");
+}
+
+/// A login under the ceiling without session room comes after a login
+/// above it with session room: the cycle takes the one above the ceiling.
+#[test]
+fn a_login_above_the_ceiling_with_session_room_beats_one_under_it_without() {
+    let f = fleet(&["third"], &[]);
     let out = cycle(
         &f,
         exh(100.0, 50.0),
         &[
-            ("spare", rd(10.0, 97.0, None)),
-            ("third", unread()),
-            ("credits", rd(10.0, 10.0, None)),
+            ("spare", rd(84.0, 20.0, None)),
+            ("third", rd(10.0, 97.0, None)),
         ],
     );
     let log = f.log();
-    assert!(f.live_is("work"), "{out:?}\n{log}");
-    assert_eq!(decided().1, None, "{log}");
-    assert_eq!(suffixes(&f, "spare"), 0, "{log}");
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert!(f.live_is("third"), "{log}");
+    assert_eq!(decided().1, Some(name("third")), "{log}");
 }
 
 /// A standing block on the live login leaves it no room, whatever its probe
