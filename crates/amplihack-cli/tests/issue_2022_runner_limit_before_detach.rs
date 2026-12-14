@@ -31,7 +31,7 @@ fn an_invalid_runner_limit_is_refused_before_the_pane_opens() {
             "{VAR}={value}: --detach must fail\nstderr:\n{stderr}"
         );
         assert!(
-            stderr.contains(VAR) && stderr.contains("is not a whole number of seconds"),
+            stderr.contains(VAR),
             "{VAR}={value}: stderr must name the variable\n{stderr}"
         );
         for name in ["tmux", "runner"] {

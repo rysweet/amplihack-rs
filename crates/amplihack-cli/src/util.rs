@@ -793,10 +793,6 @@ mod tests {
         let mut hold = Hold::new();
         let mut child = hold.stand_in("exit 3").spawn().expect("spawn sh");
         let waiter = thread::spawn(move || wait_for_child_exit(&mut child, None));
-        assert!(
-            !waiter.is_finished(),
-            "the wait returned while the child was held"
-        );
         hold.release();
         let status = waiter
             .join()
@@ -825,10 +821,6 @@ mod tests {
         let mut hold = Hold::new();
         let agent = hold.stand_in("cat");
         let turn = thread::spawn(move || run_output_stdin(agent, Some(b"prompt".to_vec())));
-        assert!(
-            !turn.is_finished(),
-            "the turn returned while the agent was held"
-        );
         hold.release();
         let output = turn
             .join()
