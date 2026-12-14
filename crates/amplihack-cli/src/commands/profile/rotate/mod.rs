@@ -282,11 +282,9 @@ pub fn run(store: &ProfileStore, source: RootSource, args: RotateArgs) -> anyhow
                 let mode = if args.dry_run {
                     cycle::Mode::DryRun
                 } else {
+                    warn_foreign_rotator(Some(store.root()));
                     cycle::Mode::OneShot
                 };
-                if mode == cycle::Mode::OneShot {
-                    warn_foreign_rotator(Some(store.root()));
-                }
                 let mut ctx = cycle::Ctx::new(store.clone(), home?, s).with_rereads();
                 hook_heal::after_cycle(cycle::run_cycle(&mut ctx, mode)?, &ctx);
             }
