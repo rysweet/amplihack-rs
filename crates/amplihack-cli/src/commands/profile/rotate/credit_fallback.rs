@@ -24,6 +24,12 @@
 //! this cycle (a declined call, a model it cannot serve, the organisation
 //! rule) still apply. It needs no rule to leave: once a plan login has room,
 //! the ordinary relief move takes the host there.
+//!
+//! While the fallback is live, each cycle that does not move says so in one
+//! line, and why, but only while [`no_plan_room`] holds: the fallback can
+//! also be live because it ranked best with room, and then the line would be
+//! false. The cycle joins that line to the model-declined and sign-in-end
+//! notes rather than putting it in their place.
 
 use super::super::decide::target::{Block, LiveRoom, Unfit, fit};
 use super::super::decide::{Decision, Measured, Reason};
@@ -152,12 +158,22 @@ fn known_full(c: &Measured) -> bool {
     fit(c, 100).is_err_and(|why| why != Unfit::NoReading)
 }
 
+/// The cycle's note from `other` (the model-declined or sign-in-end note)
+/// and `fb` (the note [`apply`] gave): both when both are given, so the
+/// fallback's note never takes the place of a failure note.
+pub fn joined(other: Option<String>, fb: Option<String>) -> Option<String> {
+    match (other, fb) {
+        (Some(o), Some(f)) => Some(format!("{o}; {f}")),
+        (o, f) => o.or(f),
+    }
+}
+
 /// The order hook. `decision` is the cycle's verdict before damping,
 /// `live` the live login ([`Live`]), `measured` this cycle's candidates and
 /// `rules` what the cycle knows of each ([`Rules`]). On an ALERT with no
 /// plan room ([`no_plan_room`]) and the fallback measured and not refused,
 /// the decision becomes a move onto it. The note names the fallback when it
-/// is taken, refused or live.
+/// is taken or refused, or when it is live and [`no_plan_room`] holds.
 pub fn apply<O, B, K>(
     decision: &mut Decision,
     s: &Settings,
@@ -174,7 +190,11 @@ where
     let name = fallback.name()?;
     let (live_name, marked, _) = live;
     if live_name.is_some_and(|n| fallback.is(n)) {
-        let on = !matches!(decision, Decision::Swap { .. });
+        // The fallback is also an ordinary plan login, so it can be live
+        // because it ranked best with room. The note states why the host is
+        // on it, so it is given only when that reason holds this cycle.
+        let on = !matches!(decision, Decision::Swap { .. })
+            && no_plan_room(fallback, live, measured, &rules);
         return on.then(|| format!("on credit fallback {name}: no plan login has room"));
     }
     if *decision != Decision::Alert || marked || !no_plan_room(fallback, live, measured, &rules) {

@@ -60,6 +60,18 @@ fn regained() -> Probed {
     p
 }
 
+/// `p` in session and week windows that end later than the spent ones, so
+/// the spent windows' high-water marks no longer apply (#3181).
+fn new_window(mut p: Probed) -> Probed {
+    if let Some(w) = p.windows.session.as_mut() {
+        w.resets_at = Some(now() + RESET_IN + 5 * 3600);
+    }
+    if let Some(w) = p.windows.week.as_mut() {
+        w.resets_at = Some(now() + RESET_IN + 8 * 86_400);
+    }
+    p
+}
+
 fn readings(list: &[(&str, Probed)]) {
     let mut all: Vec<(String, Probed)> = vec![
         (CREDITS.into(), room(10.0, 10.0)),
@@ -413,4 +425,33 @@ fn a_plan_login_with_unknown_room_keeps_the_fallback_out() {
         f.logged()
     );
     assert_ne!(swapped_to(&f).as_deref(), Some(RESERVE));
+}
+
+/// Review of #3873 (turn 3): the fallback is also an ordinary plan login,
+/// so it can be live because it ranked best with room while another plan
+/// login has room too. The cycle's note must not then claim the host is on
+/// the fallback for want of plan room.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_live_fallback_with_room_while_plan_room_exists_is_not_noted_as_the_fallback() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = start(Some(RESERVE));
+    let _env = private_env(&f, &c);
+    all_spent();
+    assert_eq!(
+        run_cycle(&mut c, Mode::Watch).unwrap(),
+        CycleOutcome::Swapped
+    );
+    assert_eq!(swapped_to(&f).as_deref(), Some(RESERVE));
+    swapped_earlier(&f);
+    readings(&[
+        (WORK, spent()),
+        (SPARE, new_window(room(30.0, 40.0))),
+        (RESERVE, new_window(room(5.0, 10.0))),
+    ]);
+    run_cycle(&mut c, Mode::Watch).unwrap();
+    let (decision, note) = decided();
+    assert_eq!(decision, Decision::Stay, "{:?}", f.logged());
+    assert_eq!(swapped_to(&f).as_deref(), Some(RESERVE));
+    assert!(!names_fallback(&note), "{note:?}");
 }

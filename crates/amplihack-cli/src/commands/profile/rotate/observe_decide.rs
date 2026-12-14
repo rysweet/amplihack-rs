@@ -273,10 +273,10 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let (decision, note) = keep_for_home_key(decision, note, home_key, &live_reading);
     let stay = |_: &String| verdict.credit_available && decision == Decision::Stay;
     let declined = verdict.model_declined.or(removed.filter(stay)); // #3689, #3799.
-    let note = note
-        .or(fb)
-        .or_else(|| declined.map(|m| msg::model_declined(live_name, &m)))
+    let other = declined
+        .map(|m| msg::model_declined(live_name, &m))
         .or_else(|| sign_in_end::no_target(snap, s, t, &decision));
+    let note = note.or(fallback::joined(other, fb));
     // D15: a relief move onto a login past a threshold is a plan-room swap.
     let decision = match decision {
         Decision::Swap {
