@@ -4,12 +4,11 @@
 
 - `profile usage` and the rotator's sign-in-end read no longer start a
   `claude` for a login whose refresh token is past its recorded
-  `refreshTokenExpiresAt` while its access token is expired or within
-  `REFRESH_MARGIN_SECS` of expiry. Such a `claude` tried a refresh of its
-  own, failed, and emptied the login file. The row is now
-  `not signed in (sign-in ended)`, and the login file is left as it was.
-  A login whose access token has longer to run reads as before in every
-  mode.
+  `refreshTokenExpiresAt` and whose access token has expired. Such a
+  `claude` tried a refresh of its own, failed, and emptied the login file.
+  The row is now `not signed in (sign-in ended)`, and the login file is
+  left as it was. A login whose access token still works reads as before
+  in every mode and is never reported as not signed in.
 - A refresh the token server rejects with 400 or 401 is final, with no
   `claude` fallback, unless the login file holds a different access token
   by then (another writer renewed it while the request was out). In that
