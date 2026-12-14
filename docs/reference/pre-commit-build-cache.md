@@ -78,6 +78,12 @@ The reclaim sweep runs in whichever cache root is chosen, so with this
 setting it reads `$AMPLIHACK_BUILD_TARGET_ROOT` and only entries there whose
 names start with `amplihack-precommit-target-`.
 
+The run end and `amplihack cleanup` read `AMPLIHACK_BUILD_TARGET_ROOT` from
+their own environment, not from the hook's. Set it for the `amplihack recipe
+run` process and for cleanup too, not only where the hook runs. Where only the
+hook has it, each run end prints a warning line for the folders the run
+created there and keeps them.
+
 The name is the same inside and outside a recipe run. There is no run suffix:
 each checkout has exactly one target, and every run that commits in that
 checkout reuses it. Cargo's own fingerprints keep the output of different

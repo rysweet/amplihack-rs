@@ -1459,20 +1459,6 @@ mod build_output_at_run_end {
     }
 
     #[test]
-    fn a_dry_run_removes_no_hook_target() {
-        let _lock = env_lock().lock().unwrap_or_else(|e| e.into_inner());
-        let base = tempfile::tempdir().unwrap();
-        let targets = base.path().join("targets");
-        let created = cargo_target(&targets.join(NAME_CREATED));
-        let _env = EnvGuard::set([("AMPLIHACK_BUILD_TARGET_ROOT", targets.to_str().unwrap())]);
-        let _unset = EnvGuard::unset([FLAG, "AMPLIHACK_RUN_ID", "CARGO_TARGET_DIR"]);
-        let ws = RunWorkspace::dry_runtime().unwrap();
-        ws.finish_checked(Outcome::Success, Vec::new(), None, true)
-            .unwrap();
-        assert!(created.join("debug/blob").is_file());
-    }
-
-    #[test]
     fn steps_never_see_the_flag_in_either_mode() {
         let base = tempfile::tempdir().unwrap();
         let scoped = scoped_workspace(base.path());

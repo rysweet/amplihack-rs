@@ -42,9 +42,12 @@
 # Issue #2039: the name is the checkout hash only, with no run suffix, so
 # every recipe run that commits in a checkout reuses that checkout's target
 # instead of building a new one each run. Inside a run the target is recorded
-# in the run's owned-paths as `created` or `reused` with the checkout path, and
-# `amplihack cleanup` removes it when the run's worktree is removed or the
-# checkout is gone -- never by age, and never from this script.
+# in the run's owned-paths as `created` or `reused` with the checkout path.
+# Issue #3871: the run removes each target it recorded as `created` when it
+# ends, also when its worktree is kept and when the checkout is a main
+# checkout, unless another active run records it or a live process uses it.
+# `amplihack cleanup` removes a target when the run's worktree is removed or
+# the checkout is gone. Never by age, and never from this script.
 #
 # 3. the disk those caches live on (issue #1440)
 #
@@ -219,7 +222,7 @@ cache_root() {
             printf '%s' "$builds"
             return 0
         fi
-        printf 'amplihack: AMPLIHACK_BUILD_TARGET_ROOT %q is not an existing private folder of this user; using the usual build folder location\n' \
+        printf 'amplihack: AMPLIHACK_BUILD_TARGET_ROOT %q is not used: it must be an existing folder that is not a link, is owned by this user, is not writable by group or others, and is neither the filesystem root nor the home folder; using the usual build folder location\n' \
             "$builds" >&2
     fi
     if [ -n "$work" ] && work_root_usable "$work" \
@@ -250,9 +253,11 @@ valid_run_id() {
 # Issue #2039: inside a run, record the target in the run's owned-paths as
 #   target<TAB><dir><TAB><TAB><origin><TAB><checkout>
 # where <origin> is `created` or `reused` (decided before cargo runs) and
-# <checkout> is the toplevel the target belongs to. Cleanup removes the target
-# only on an event (the run's worktree removed, the checkout gone, or an
-# explicit worktree teardown), never by age.
+# <checkout> is the toplevel the target belongs to. The run removes a
+# `created` target when it ends (issue #3871), also when its worktree is kept
+# and when the checkout is a main checkout. Cleanup removes a target on an
+# event (the run's worktree removed, the checkout gone, or an explicit
+# worktree teardown). Never by age.
 #
 # Only a run folder named after the validated run id is written to, and a
 # symlinked file is refused. Nothing is written when the checkout is unknown

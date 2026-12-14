@@ -1840,12 +1840,12 @@ impl Collector<'_> {
 /// reason and, for rule (a), the checkout that must be gone at apply time; or
 /// the reason the target is kept.
 ///
-/// This deliberately narrows issue #2039's first acceptance line ("after a
-/// run ends, its target is gone") to "gone when the run's worktree is
-/// removed": while a worktree is kept, such as an auto-drive PR worktree, its
-/// target is kept too (`worktree kept`), because the next commit there would
-/// otherwise rebuild it from nothing. See "When a target is removed" in
-/// `docs/howto/clean-up-after-recipe-runs.md`.
+/// This is the sweep's rule only. A run removes each target it recorded as
+/// `created` when it ends (issue #3871, `build_output::end_of_run_with`),
+/// also when its worktree is kept and when the checkout is a main checkout.
+/// The sweep removes a target when the run's worktree is removed; while a
+/// worktree is kept, the sweep keeps its target (`worktree kept`). See "When
+/// a target is removed" in `docs/howto/clean-up-after-recipe-runs.md`.
 ///
 /// `worktrees_selected` is false when the sweep does not include the
 /// `run-worktree` category (`--only run-target`): no worktree is removed then,
