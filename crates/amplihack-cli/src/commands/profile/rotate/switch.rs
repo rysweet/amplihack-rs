@@ -101,16 +101,22 @@ fn lock_busy() -> ProfileError {
 /// record or an ALERT; recovery of an interrupted swap may already have run
 /// and stays done. Hand-change recovery (issue #1693) is left to the next
 /// rotate cycle: a hand-changed login is refused here as `LiveUnusable`.
-pub fn switch_live(
+///
+/// `claude` reads `name`'s sign-in end when none is cached (issue #3812).
+/// Only the command entry point passes [`Claude::Host`]; tests pass
+/// [`Claude::CacheOnly`] or a stand-in, so no test starts the host's
+/// `claude`.
+pub(crate) fn switch_live(
     store: &ProfileStore,
     home: &Path,
     name: &ProfileName,
+    claude: Claude,
 ) -> Result<Result<Switched, AfterSwapFailure>, ProfileError> {
     // Defaults only: a switch decides nothing, so no tuning applies.
     let s = settings::resolve(&TuneFlags::default(), None, &|_| None)?;
     // No re-read hook: the freshness gate (#1870) applies only to decisions.
     let mut ctx = Ctx::new(store.clone(), home.to_path_buf(), s);
-    ctx.sign_in_claude = Claude::Host; // Issue #3812.
+    ctx.sign_in_claude = claude;
     switch_in(ctx, name)
 }
 

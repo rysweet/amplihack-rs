@@ -41,6 +41,7 @@ use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::config::{self, ReadMode};
 use crate::commands::profile::auto_switch::kit::{Liveness, now};
 use crate::commands::profile::overflow::OverflowEntry;
+use crate::commands::profile::sign_in_end::Claude;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::fs;
@@ -195,7 +196,7 @@ fn a_busy_target_with_no_other_candidate_skips() {
 fn switch_to_third(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     let at = now();
     let probes = probes_for(snap, &[("spare", ok(0.0, 10.0)), ("spare2", ok(0.0, 43.0))]);
-    match switch_live(&ctx.store, &ctx.home, &n("third")) {
+    match switch_live(&ctx.store, &ctx.home, &n("third"), Claude::CacheOnly) {
         Ok(Ok(Switched::Moved { .. })) => {}
         other => panic!("switch during measurement failed: {other:?}"),
     }
@@ -550,7 +551,7 @@ fn a_pinned_credit_login_is_held_unprobed_and_unblocked_while_an_unrelated_profi
         Ok(())
     })
     .unwrap();
-    match switch_live(&e.store, &e.home, &n("spare")) {
+    match switch_live(&e.store, &e.home, &n("spare"), Claude::CacheOnly) {
         Ok(Ok(Switched::Moved { .. })) => {}
         other => panic!("switch to spare failed: {other:?}"),
     }

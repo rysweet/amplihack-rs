@@ -17,10 +17,8 @@ use std::fs;
 #[test]
 fn switch_reads_an_uncached_passed_end_and_refuses() {
     let (e, s) = (env(), StandIn::new());
-    s.answer(
-        "spare",
-        &utc(Some(chrono::Utc::now().timestamp() - 3 * 3600)),
-    );
+    let end = chrono::Utc::now().timestamp() - 3 * 3600;
+    s.answer("spare", &utc(Some(end)));
     let settings = settings::resolve(&super::TuneFlags::default(), None, &|_| None).unwrap();
     let mut ctx = Ctx::new(e.store.clone(), e.home.clone(), settings);
     ctx.sign_in_claude = s.claude();
@@ -35,11 +33,14 @@ fn switch_reads_an_uncached_passed_end_and_refuses() {
     );
     let pointer_before = pointer::read(&e.root).unwrap();
 
-    let result = switch_in(ctx, &n("spare"));
-    assert!(
-        matches!(result, Err(ProfileError::RotateRefused(_))),
-        "{result:?}"
-    );
+    // The refusal names the end the reader returned, so a refusal for an
+    // unrelated reason does not pass.
+    match switch_in(ctx, &n("spare")) {
+        Err(ProfileError::RotateRefused(reason)) => {
+            assert!(reason.contains(&utc(Some(end))), "{reason}");
+        }
+        other => panic!("expected a refusal naming the end, got {other:?}"),
+    }
     assert_eq!(s.count("spare"), 1, "the reader ran once for the target");
     let after = (
         ledger(&e),

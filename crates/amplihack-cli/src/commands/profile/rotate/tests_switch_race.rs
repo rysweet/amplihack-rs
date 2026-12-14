@@ -19,6 +19,7 @@ use super::switch::{Switched, switch_live};
 use super::tests_swap::{Env, env, ino_at, json, n};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
+use crate::commands::profile::sign_in_end::Claude;
 use amplihack_utils::rotator_status::parse_cycle;
 use std::fs;
 
@@ -61,7 +62,7 @@ fn decided(measured_at: i64) -> Measurement {
 
 /// While the cycle measures: the person runs `profile switch spare`.
 fn a_switch(ctx: &Ctx) {
-    match switch_live(&ctx.store, &ctx.home, &n("spare")) {
+    match switch_live(&ctx.store, &ctx.home, &n("spare"), Claude::CacheOnly) {
         Ok(Ok(Switched::Moved { .. })) => {}
         other => panic!("switch during measurement failed: {other:?}"),
     }

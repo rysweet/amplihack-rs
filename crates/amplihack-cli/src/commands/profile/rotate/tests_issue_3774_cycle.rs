@@ -25,6 +25,7 @@ use crate::commands::profile::rotate::measure::ProbeLabel;
 use crate::commands::profile::rotate::pin;
 use crate::commands::profile::rotate::switch::{release, switch_live};
 use crate::commands::profile::rotate::tests_revalidate_cause::confirm_fixture;
+use crate::commands::profile::sign_in_end::Claude;
 use crate::commands::profile::usage_passive;
 use serde_json::json;
 use std::cell::RefCell;
@@ -331,7 +332,7 @@ fn first_cycle_reads_then_not(f: &Fleet) {
 fn the_first_cycle_after_profile_switch_reads_the_live_login() {
     let f = fleet(&["p2"], &[]);
     let work = ProfileName::parse("work").unwrap();
-    switch_live(&f.e.store, &f.e.home, &work)
+    switch_live(&f.e.store, &f.e.home, &work, Claude::CacheOnly)
         .expect("switch")
         .expect("records");
     // The hold set by the switch is released without touching the ledger.

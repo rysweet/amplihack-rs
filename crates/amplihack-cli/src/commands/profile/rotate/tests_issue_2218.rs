@@ -19,6 +19,7 @@ use crate::commands::profile::rotate::pin::{self, PinState};
 use crate::commands::profile::rotate::settings;
 use crate::commands::profile::rotate::switch::{Switched, switch_live};
 use crate::commands::profile::rotate::tests_swap::{Env, env, ino_at, n};
+use crate::commands::profile::sign_in_end::Claude;
 use std::fs;
 
 fn never_measured(_: &Ctx, _: &Snap) -> Result<Measurement, ProfileError> {
@@ -45,7 +46,7 @@ fn a_pinned_excluded_overflow_profile_is_held_without_a_spend_probe() {
         Ok(())
     })
     .unwrap();
-    match switch_live(&e.store, &e.home, &n("spare")) {
+    match switch_live(&e.store, &e.home, &n("spare"), Claude::CacheOnly) {
         Ok(Ok(Switched::Moved { .. })) => {}
         other => panic!("switch spare failed: {other:?}"),
     }
