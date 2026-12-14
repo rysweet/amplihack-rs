@@ -122,8 +122,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
             Measured::new(name.clone(), &floor(name, used))
         })
         .collect();
-    // The standing recorded block on a login (issue #3105's one test): its
-    // own, or the API key's.
+    // The standing recorded block on a login (issue #3105's one test): its own, or the API key's.
     let active_block = |n: &ProfileName| {
         let l = ledger.as_ref()?;
         target::standing_block(&l.overflow_blocked, n, t).or_else(|| {
@@ -250,8 +249,9 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     // Issue #2820: the failed-probe rules read the live reading the decision
     // used. A blocked live login's is no room (E11), which is evidence, so a
     // failed live probe neither damps the move off it nor keeps it for the home key.
+    let before = &verdict.decision; // #3879: what `damp` was given
     let (decision, note, evidence) = damp(
-        verdict.decision,
+        verdict.decision.clone(),
         &live_reading,
         failed,
         swapped_at,
@@ -259,7 +259,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         s,
         |swapped_at| high_use::known_high(&ctx.live_series, high?, live_name?, swapped_at, t, s),
     );
-    let (decision, note) = keep_on_429(decision, note, &live_reading, extra.live_label); // #3879
+    let (decision, note) = keep_on_429(before, decision, note, &live_reading, extra.live_label);
     // Only here is the file read: a swap on this ground is rare. The strict
     // reader, not `key_check::home_key`: a key Claude may not read must not
     // keep a dead login live, and the swap it would have stopped is harmless.

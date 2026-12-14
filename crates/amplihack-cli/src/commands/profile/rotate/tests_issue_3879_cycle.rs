@@ -228,18 +228,65 @@ fn other_failed_live_probes_count_and_a_reading_resets() {
 #[test]
 fn a_429_cycle_turns_the_failed_probe_swap_into_a_stay_only_on_a_failed_reading() {
     let label = Some(ProbeLabel::Http429);
-    let (d, note) = keep_on_429(failed_probe_swap(), None, &Reading::Failed, label);
+    let threshold = Decision::Swap {
+        to: name("aa"),
+        reason: Reason::Threshold,
+    };
+    let (d, note) = keep_on_429(
+        &threshold,
+        failed_probe_swap(),
+        None,
+        &Reading::Failed,
+        label,
+    );
     assert_eq!(d, Decision::Stay);
     assert!(note.is_some());
-    let (d, _) = keep_on_429(failed_probe_swap(), None, &NO_ROOM, label);
+    let (d, _) = keep_on_429(&threshold, failed_probe_swap(), None, &NO_ROOM, label);
     assert_eq!(d, failed_probe_swap());
     let timeout = Some(ProbeLabel::Timeout);
-    let (d, _) = keep_on_429(failed_probe_swap(), None, &Reading::Failed, timeout);
+    let (d, _) = keep_on_429(
+        &threshold,
+        failed_probe_swap(),
+        None,
+        &Reading::Failed,
+        timeout,
+    );
     assert_eq!(d, failed_probe_swap());
     let projected = Decision::Swap {
         to: name("aa"),
         reason: Reason::Projected,
     };
-    let (d, _) = keep_on_429(projected.clone(), None, &Reading::Failed, label);
+    let (d, _) = keep_on_429(&projected, projected.clone(), None, &Reading::Failed, label);
     assert_eq!(d, projected);
+}
+
+/// Only a stay `damp` made from a threshold swap gets the 429 note. A stay
+/// that came in with its own note keeps it.
+#[test]
+fn a_429_cycle_keeps_the_note_of_a_stay_damp_did_not_make() {
+    let label = Some(ProbeLabel::Http429);
+    let own = Some("stay: other reason".to_string());
+    let (d, note) = keep_on_429(
+        &Decision::Stay,
+        Decision::Stay,
+        own.clone(),
+        &Reading::Failed,
+        label,
+    );
+    assert_eq!(d, Decision::Stay);
+    assert_eq!(note, own);
+    let threshold = Decision::Swap {
+        to: name("aa"),
+        reason: Reason::Threshold,
+    };
+    let damped = Some("stay: live probe failed (1/3)".to_string());
+    let (d, note) = keep_on_429(
+        &threshold,
+        Decision::Stay,
+        damped.clone(),
+        &Reading::Failed,
+        label,
+    );
+    assert_eq!(d, Decision::Stay);
+    assert_ne!(note, damped);
 }

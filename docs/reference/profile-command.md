@@ -8180,9 +8180,11 @@ neither raised nor reset, and it never causes the failed-probe swap, whatever
 `k` is. The live login keeps its place for the cycle, and the log says
 `stay: live read answered HTTP 429, not counted as a failed probe`. Evidence
 still moves the host: a standing recorded block, including a step's limit
-stop, and a spend-limit report each move it as before. Every other failed
-live probe counts, including a timeout, a transport failure, no output, a
-sign-in error and a busy local retry lock.
+stop, and a spend-limit report each move it as before. So does the
+near-threshold swap below, with `reason=projected`, which is decided on the
+last known reading and not on the failed read. Every other failed live probe
+counts, including a timeout, a transport failure, no output, a sign-in error
+and a busy local retry lock.
 
 | Condition | Outcome | Log line |
 |-----------|---------|----------|

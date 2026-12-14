@@ -82,12 +82,14 @@ pub fn counted(prev: u32, live: &Reading, label: Option<ProbeLabel>) -> u32 {
 }
 
 /// Issue #3879: `d` and `note` from [`damp`] on a cycle whose live read was
-/// labelled `label`, with `live` the live reading the decision used. When the
-/// read answered HTTP 429 and `live` is failed, the failed-probe swap becomes
-/// a stay, whatever the count, and a stay `damp` made (the only stay it
-/// notes) says the read was not counted. A standing block makes `live` no
-/// room, so a 429 never keeps a blocked login. Other decisions pass unchanged.
+/// labelled `label`, with `before` the decision passed to `damp` and `live`
+/// the live reading the decision used. When the read answered HTTP 429 and
+/// `live` is failed, the failed-probe swap becomes a stay, whatever the
+/// count, and a stay `damp` made from a threshold swap says the read was not
+/// counted. A standing block makes `live` no room, so a 429 never keeps a
+/// blocked login. Other decisions and notes pass unchanged.
 pub fn keep_on_429(
+    before: &Decision,
     d: Decision,
     note: Option<String>,
     live: &Reading,
@@ -101,7 +103,17 @@ pub fn keep_on_429(
             reason: Reason::FailedProbe,
             ..
         } => (Decision::Stay, Some(msg::stay_live_429())),
-        Decision::Stay if note.is_some() => (Decision::Stay, Some(msg::stay_live_429())),
+        Decision::Stay
+            if matches!(
+                before,
+                Decision::Swap {
+                    reason: Reason::Threshold,
+                    ..
+                }
+            ) =>
+        {
+            (Decision::Stay, Some(msg::stay_live_429()))
+        }
         d => (d, note),
     }
 }
