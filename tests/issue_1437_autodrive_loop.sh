@@ -112,7 +112,7 @@ run() { # run <case> [loop-script] [extra loop args...]
   local k; for k in $STUB_KNOBS; do unset "$k"; done; STUB_KNOBS=""
 }
 calls() { local n; n="$(grep -cx "$1" "${CASE}/stub/calls" 2>/dev/null)" || true; printf '%s' "${n:-0}"; }
-has() { printf '%s' "$1" | grep -qF -- "$2"; }
+has() { grep -qF -- "$2" <<<"$1"; }
 lacks() { ! has "$@"; }
 # end_of / detail_of: the driver's own end record, which only it writes.
 end_of() { jq -r '.end // empty' "${CASE}/state/loop-end.json" 2>/dev/null; }

@@ -123,7 +123,7 @@ out=$(unset WORKTREE_SETUP_WORKTREE_PATH; bash -c 'set -euo pipefail; cd "${WORK
 rc=$?
 assert "fail-loud reproduction exits non-zero" "[ '$rc' != '0' ]"
 assert "fail-loud reproduction emits step-15 diagnostic on stderr" \
-    "echo \"\$out\" | grep -q 'step-15 requires worktree_setup.worktree_path'"
+    "grep -q 'step-15 requires worktree_setup.worktree_path' <<<\"\$out\""
 
 # --- Test 11: success path unchanged when var is set ------------------------
 tmpdir=$(mktemp -d)

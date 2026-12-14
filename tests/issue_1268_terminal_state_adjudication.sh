@@ -77,7 +77,8 @@ if [ -f "$dir/fail_auth" ]; then
     exit 1
 fi
 if [ "${1:-}" = "pr" ] && [ "${2:-}" = "list" ]; then
-    if printf '%s\n' "$@" | grep -qx -- "--head"; then
+    printf -v args '%s\n' "$@"
+    if grep -qx -- "--head" <<<"$args"; then
         cat "$dir/pr_list_head.json" 2>/dev/null || echo '[]'
     else
         cat "$dir/pr_list_open.json" 2>/dev/null || echo '[]'
@@ -238,19 +239,19 @@ jq -c '.[0]' "$fake/pr_list_head.json" > "$fake/pr_view.json"
 run_final_status "$repo" "$fake" WORKFLOW_STARTED_AT=2026-08-20T00:00:00Z
 out="$(cat "$RUN_OUT")"
 rc=$RUN_RC
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'terminal_verdict=SUCCESS'; then
+if [ "$rc" -eq 0 ] && grep -q 'terminal_verdict=SUCCESS' <<<"$out"; then
     record_pass "merged PR + open follow-ups is SUCCESS, not no_scoped_pr (exit 0)"
 else
     record_fail "merged PR + open follow-ups must be SUCCESS (rc=$rc)"
     printf '%s\n' "$out" | sed 's/^/    | /'
 fi
-if printf '%s' "$out" | grep -q 'outstanding_pr=#1132' && printf '%s' "$out" | grep -q 'outstanding_pr=#1133'; then
+if grep -q 'outstanding_pr=#1132' <<<"$out" && grep -q 'outstanding_pr=#1133' <<<"$out"; then
     record_pass "outstanding open PRs #1132 and #1133 are enumerated in the final status"
 else
     record_fail "outstanding open PRs must be enumerated whatever the verdict"
     printf '%s\n' "$out" | sed 's/^/    | /'
 fi
-if printf '%s' "$out" | grep -q 'Workflow final status failed'; then
+if grep -q 'Workflow final status failed' <<<"$out"; then
     record_fail "a succeeded run must not report 'Workflow final status failed'"
 else
     record_pass "no spurious 'terminal success was not proven' on a succeeded run"
@@ -267,7 +268,7 @@ echo '[]' > "$fake/pr_list_open.json"
 run_final_status "$repo" "$fake"
 out="$(cat "$RUN_OUT")"
 rc=$RUN_RC
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'terminal_verdict=SUCCESS'; then
+if [ "$rc" -eq 0 ] && grep -q 'terminal_verdict=SUCCESS' <<<"$out"; then
     record_pass "work already contained in the base branch is SUCCESS"
 else
     record_fail "work already in base must be SUCCESS (rc=$rc)"
@@ -286,7 +287,7 @@ echo '[]' > "$fake/pr_list_open.json"
 run_final_status "$repo" "$fake"
 out="$(cat "$RUN_OUT")"
 rc=$RUN_RC
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'Workflow final status failed'; then
+if [ "$rc" -ne 0 ] && grep -q 'Workflow final status failed' <<<"$out"; then
     record_pass "a genuinely failed run (no PR, work not in base) still fails"
 else
     record_fail "a genuinely failed run must still fail (rc=$rc)"
@@ -372,14 +373,14 @@ run_final_status "$repo" "$fake"
 out="$(cat "$RUN_OUT")"
 rc=$RUN_RC
 if [ "$rc" -eq 0 ] \
-   && printf '%s' "$out" | grep -q 'terminal_verdict=UNCERTAIN' \
-   && ! printf '%s' "$out" | grep -q 'All 23 workflow steps completed successfully'; then
+   && grep -q 'terminal_verdict=UNCERTAIN' <<<"$out" \
+   && ! grep -q 'All 23 workflow steps completed successfully' <<<"$out"; then
     record_pass "unreadable evidence is UNCERTAIN: exit 0, and success is NOT claimed"
 else
     record_fail "unreadable evidence must be UNCERTAIN without claiming success (rc=$rc)"
     printf '%s\n' "$out" | sed 's/^/    | /'
 fi
-if printf '%s' "$out" | grep -q 'still live and must be driven to a terminal state'; then
+if grep -q 'still live and must be driven to a terminal state' <<<"$out"; then
     record_pass "UNCERTAIN hands the outstanding artifacts back instead of orphaning them"
 else
     record_fail "UNCERTAIN must surface the outstanding artifacts"
@@ -389,7 +390,7 @@ fi
 # Unreadable evidence must stay UNCERTAIN even when SUCCESS is asserted.
 run_final_status "$repo" "$fake" RECIPE_VAR_terminal_adjudication__agent_verdict=SUCCESS
 out="$(cat "$RUN_OUT")"
-if printf '%s' "$out" | grep -q 'All 23 workflow steps completed successfully'; then
+if grep -q 'All 23 workflow steps completed successfully' <<<"$out"; then
     record_fail "RUBBER STAMP: unreadable evidence was stamped SUCCESS on assertion"
 else
     record_pass "unreadable evidence is not stamped SUCCESS by assertion"
@@ -495,7 +496,7 @@ run_final_status "$repo" "$fake" UNSET:RECIPE_VAR_pr_url \
     "STALE:PR_PUBLISH_RESULT_PR_URL=$STALE_URL" \
     "STALE:PR_PUBLISH_RESULT_PR_NUMBER=9999"  # deliberately stale (#1561)
 out="$(cat "$RUN_OUT")"
-if [ "$RUN_RC" -eq 0 ] && printf '%s' "$out" | grep -q 'terminal_verdict=SUCCESS' && stale_pr_unused "$fake"; then
+if [ "$RUN_RC" -eq 0 ] && grep -q 'terminal_verdict=SUCCESS' <<<"$out" && stale_pr_unused "$fake"; then
     record_pass "1561-stale-nested-pr: own pr_publish_result JSON (#1128) wins; stale #9999 never reaches gh"
 else
     record_fail "1561-stale-nested-pr: own pr_publish_result JSON (#1128) must win over stale #9999 (rc=$RUN_RC)"
@@ -510,7 +511,7 @@ run_final_status "$repo" "$fake" UNSET:RECIPE_VAR_pr_url RECIPE_VAR_pr_publish_r
     "STALE:RECIPE_VAR_pr_publish_result__pr_url=$STALE_URL" \
     "STALE:RECIPE_VAR_pr_publish_result__pr_number=9999"  # deliberately stale (#1561)
 out="$(cat "$RUN_OUT")"
-if [ "$RUN_RC" -eq 1 ] && printf '%s' "$out" | grep -qx 'terminal_state=FAILED_MISSING_TERMINAL_EVIDENCE' && stale_pr_unused "$fake"; then
+if [ "$RUN_RC" -eq 1 ] && grep -qx 'terminal_state=FAILED_MISSING_TERMINAL_EVIDENCE' <<<"$out" && stale_pr_unused "$fake"; then
     record_pass "1561-empty-base-stale-nested-pr: base \"\" + stale nested PR -> no PR, FAILED_MISSING_TERMINAL_EVIDENCE"
 else
     record_fail "1561-empty-base-stale-nested-pr: base \"\" + stale nested PR must read as no PR (rc=$RUN_RC)"

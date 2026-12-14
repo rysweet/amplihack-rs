@@ -30,7 +30,7 @@ if [ "$allow_no_op" = "true" ]; then
   emit_evidence "false" "true" "ALLOW_NO_OP" "allow_no_op was explicitly selected for a non-code-change path"
   exit 0
 fi
-if [ -n "$impl" ] && printf '%s' "$impl" | grep -qF -- "$orchestration_sentinel"; then
+if [ -n "$impl" ] && grep -qF -- "$orchestration_sentinel" <<<"$impl"; then
   emit_evidence "false" "true" "ALLOW_NO_OP" "implementation output contained the explicit orchestration no-op sentinel"
   exit 0
 fi

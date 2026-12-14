@@ -201,13 +201,13 @@ assert_true "index.md links to reference/merge-flow.md" \
     grep -Fq "reference/merge-flow.md" "$INDEX"
 INDEX_LINE="$(grep -F "reference/merge-flow.md" "$INDEX" | head -n1)"
 if grep -Fq "reference/merge-flow.md" "$INDEX"; then
-    if printf '%s' "$INDEX_LINE" | grep -Eiq "strict=false|disabl|turn(ing)? off"; then
+    if grep -Eiq "strict=false|disabl|turn(ing)? off" <<<"$INDEX_LINE"; then
         record_fail "index.md merge-flow summary has no strict-off language" \
             "line: $INDEX_LINE"
     else
         record_pass "index.md merge-flow summary has no strict-off language"
     fi
-    if printf '%s' "$INDEX_LINE" | grep -Eiq "stays on|up[ -]to[ -]date|serial|squash"; then
+    if grep -Eiq "stays on|up[ -]to[ -]date|serial|squash" <<<"$INDEX_LINE"; then
         record_pass "index.md merge-flow summary matches corrected content"
     else
         record_fail "index.md merge-flow summary matches corrected content" \

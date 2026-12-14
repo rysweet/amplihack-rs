@@ -11,7 +11,7 @@ set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 out="$(cargo test "$@" 2>&1)"
 line="$(printf '%s\n' "$out" | grep -E '^test result' | tail -1)"
-if printf '%s' "$line" | grep -qE 'ok\. [1-9][0-9]* passed'; then
+if grep -qE 'ok\. [1-9][0-9]* passed' <<<"$line"; then
   echo "PASS ($line)"
   exit 0
 fi

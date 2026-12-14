@@ -57,9 +57,9 @@ both() { has "$1" step-01 "$S01" "$2"; has "$1" step-03 "$S03" "$2"; }
 for pair in "step-01:build_preflight" "step-03:build_result"; do
   label="${pair%%:*}"; out="${pair#*:}"
   if [ "$label" = step-01 ]; then blk="$S01_BLOCK"; else blk="$S03_BLOCK"; fi
-  if printf '%s\n' "$blk" | grep -qE '^    type: "agent"$' \
-     && printf '%s\n' "$blk" | grep -qE "^    output: \"$out\"\$" \
-     && ! printf '%s\n' "$blk" | grep -qE '^    command: '; then
+  if grep -qE '^    type: "agent"$' <<<"$blk" \
+     && grep -qE "^    output: \"$out\"\$" <<<"$blk" \
+     && ! grep -qE '^    command: ' <<<"$blk"; then
     ok "$label is an agent step with output $out and no bash body"
   else
     bad "$label shape" "expected type: agent, output: $out, no command:"

@@ -292,18 +292,18 @@ fi
 
 # Rate limiting is checked FIRST because GitHub answers both "slow down" and
 # "you may not" with 403, and only the first of those must not stop a run.
-if printf '%s' "$ERRTEXT" | grep -Eiq 'rate limit|secondary rate|abuse detection|retry-after|x-ratelimit'; then
+if grep -Eiq 'rate limit|secondary rate|abuse detection|retry-after|x-ratelimit' <<<"$ERRTEXT"; then
   unknown "rate-limited"
 fi
 
 # Transport and server-side trouble: no verdict is available.
-if printf '%s' "$ERRTEXT" | grep -Eiq 'no such host|dial tcp|connection (refused|reset)|timed? ?out|tls handshake|network is unreachable|temporary failure|EOF|HTTP 5[0-9][0-9]|(^|[^0-9])(500|502|503|504)([^0-9]|$)|proxy'; then
+if grep -Eiq 'no such host|dial tcp|connection (refused|reset)|timed? ?out|tls handshake|network is unreachable|temporary failure|EOF|HTTP 5[0-9][0-9]|(^|[^0-9])(500|502|503|504)([^0-9]|$)|proxy' <<<"$ERRTEXT"; then
   unknown "network-or-server-error"
 fi
 
 # A readable refusal of THIS identity, in the generic vocabulary GitHub uses
 # for it. Note what is absent: no product name, no policy phrase, no EMU.
-if printf '%s' "$ERRTEXT" | grep -Eiq 'could not resolve to a repository|resource not accessible|not authoriz|unauthoriz|forbidden|denied|permission|bad credentials|requires authentication|not logged in|must be a member|single sign-?on|saml|(^|[^0-9])(401|403|404)([^0-9]|$)|cannot access'; then
+if grep -Eiq 'could not resolve to a repository|resource not accessible|not authoriz|unauthoriz|forbidden|denied|permission|bad credentials|requires authentication|not logged in|must be a member|single sign-?on|saml|(^|[^0-9])(401|403|404)([^0-9]|$)|cannot access' <<<"$ERRTEXT"; then
   deny "$LOGIN" "$HOST" "$REPO_SLUG" "$ORIGIN_SAFE" "$ERRTEXT"
 fi
 

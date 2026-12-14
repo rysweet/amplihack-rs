@@ -97,7 +97,7 @@ found="$(offenders_of "$samples/forms.md")"
 quoted_lines="$(printf '%s\n' "$found" | grep -c $'^quoted\t')"
 missing_lines="$(printf '%s\n' "$found" | grep -c $'^missing\t')"
 if [ "$quoted_lines" -eq 3 ] && [ "$missing_lines" -eq 1 ] \
-  && ! printf '%s\n' "$found" | grep -q -e ' -s ok ' -e ' -s "recipe-'; then
+  && ! grep -q -e ' -s ok ' -e ' -s "recipe-' <<<"$found"; then
   pass "the scan flags single-quoted, unquoted and missing hand-offs and passes double-quoted ones"
 else
   fail "the scan does not tell the hand-off forms apart (expected 3 quoted and 1 missing):

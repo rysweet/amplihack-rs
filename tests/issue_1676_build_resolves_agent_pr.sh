@@ -60,13 +60,13 @@ S03="$(step_prompt step-03-resolve-pr)"
 [ -n "$S03" ] || { echo "FAIL: step-03-resolve-pr has no prompt"; exit 1; }
 
 has()   { case "$S03" in *"$2"*) ok "$1" ;; *) bad "$1" "step-03 prompt lacks: $2" ;; esac; }
-field() { if printf '%s\n' "$S03_BLOCK" | grep -qE "^    $2\$"; then ok "$1"; else bad "$1" "step-03 lacks line: $2"; fi; }
+field() { if grep -qE "^    $2\$" <<<"$S03_BLOCK"; then ok "$1"; else bad "$1" "step-03 lacks line: $2"; fi; }
 
 # 1. Shape.
 field "step-03 is an agent step"                     'type: "agent"'
 field "step-03 parses JSON"                          'parse_json: true'
 field "step-03's output is build_result"             'output: "build_result"'
-if printf '%s\n' "$S03_BLOCK" | grep -qE '^    command: '; then
+if grep -qE '^    command: ' <<<"$S03_BLOCK"; then
   bad "step-03 has no bash body left" "a command: body is back; the prompt contract below no longer covers it"
 else
   ok "step-03 has no bash body left"
@@ -111,7 +111,7 @@ has "a dirty worktree is never replaced" \
 # 5. #1561: worktree_setup only from its JSON value.
 has "worktree_setup is read only from its JSON value (#1561)" \
   "take the worktree path and branch only from the worktree_setup JSON value above, never from stale nested or bare names left by a parent run (issue #1561)"
-if printf '%s\n' "$S03_BLOCK" | grep -qE 'worktree_setup__|WORKTREE_SETUP_'; then
+if grep -qE 'worktree_setup__|WORKTREE_SETUP_' <<<"$S03_BLOCK"; then
   bad "step-03 names no stale worktree_setup key (#1561)" "found worktree_setup__* or WORKTREE_SETUP_* in step-03"
 else
   ok "step-03 names no stale worktree_setup key (#1561)"

@@ -302,7 +302,7 @@ fi
 run_step_bare "${REPO_B0}" 1121 fix "reuse me"
 B1_BRANCH="$(json_field "${RUN_JSON}" branch_name)"
 if [[ "${RUN_RC}" -eq 0 && "${B1_BRANCH}" == "${B0_BRANCH}" ]] \
-   && printf '%s' "${RUN_JSON}" | grep -qE '"created":[[:space:]]*false'; then
+   && grep -qE '"created":[[:space:]]*false' <<<"${RUN_JSON}"; then
     pass "B1-idempotent" "a second run derives the same name and REUSES the worktree (created=false)"
 else
     fail "B1-idempotent" "rc=${RUN_RC} branch='${B1_BRANCH}' json=${RUN_JSON}\nstderr:\n${RUN_ERR}"
@@ -423,7 +423,7 @@ fi
 REPO_F="$(build_repo f)"
 git -C "${REPO_F}" worktree add -q -b fix/77-other-session "${TEST_TMP}/other-session" main 2>/dev/null
 run_step "${REPO_F}" 77 "Branch: fix/77-other-session"
-if [[ "${RUN_RC}" -ne 0 ]] && printf '%s' "${RUN_ERR}" | grep -q 'checked out in another worktree'; then
+if [[ "${RUN_RC}" -ne 0 ]] && grep -q 'checked out in another worktree' <<<"${RUN_ERR}"; then
     pass "C9-foreign-worktree-refused" "a task-named branch held by another worktree is refused loudly"
 else
     fail "C9-foreign-worktree-refused" "rc=${RUN_RC} json=${RUN_JSON}\nstderr:\n${RUN_ERR}"
@@ -502,7 +502,7 @@ fi
 # on a 100 KB task — green on bash 5.3 locally, red on the runner's 5.2.21. B6 covers
 # the behaviour; this covers the shape, deterministically, on every machine.
 DERIVATION="$(sed -n '/^      # BRANCH NAMING/,/^      BRANCH_NAME=/p' "${WORKTREE_YAML}" | grep -v '^ *#')"
-if printf '%s' "${DERIVATION}" | grep -qE '\|[[:space:]]*(head|tail)( |$)|grep -m'; then
+if grep -qE '\|[[:space:]]*(head|tail)( |$)|grep -m' <<<"${DERIVATION}"; then
     fail "D4-no-early-exit" "the branch-name derivation pipes into an early-exit stage (head/tail/grep -m); under pipefail that empties the name"
 else
     pass "D4-no-early-exit" "the derivation has no early-exit pipeline stage (pipefail-safe)"
@@ -535,7 +535,7 @@ fi
 REPO_E1="$(build_repo e1)"
 run_step_bare "${REPO_E1}" 'a/b' feat "add retry logic to the fetch path"
 E1_BRANCH="$(json_field "${RUN_JSON}" branch_name)"
-if [[ "${RUN_RC}" -eq 0 && -n "${E1_BRANCH}" ]] && ! printf '%s' "${RUN_ERR}" | grep -q '^sed:'; then
+if [[ "${RUN_RC}" -eq 0 && -n "${E1_BRANCH}" ]] && ! grep -q '^sed:' <<<"${RUN_ERR}"; then
     pass "E1-issue-number-metachar" "a non-numeric issue number does not break the derivation: ${E1_BRANCH}"
 else
     fail "E1-issue-number-metachar" "rc=${RUN_RC} branch='${E1_BRANCH}' — ISSUE_NUMBER reached sed unescaped\nstderr:\n${RUN_ERR}"
@@ -565,8 +565,8 @@ REPO_E2="$(build_repo e2)"
 git -C "${REPO_E2}" checkout -q -b "${PINNED_BRANCH}" main
 run_step "${REPO_E2}" 142 "${INCIDENT_TASK}"
 if [[ "${RUN_RC}" -ne 0 ]] \
-    && printf '%s' "${RUN_ERR}" | grep -qF 'issue #1762' \
-    && printf '%s' "${RUN_ERR}" | grep -qF "origin/${PINNED_BRANCH}"; then
+    && grep -qF 'issue #1762' <<<"${RUN_ERR}" \
+    && grep -qF "origin/${PINNED_BRANCH}" <<<"${RUN_ERR}"; then
     pass "E2-caller-checkout-refused" "the pinned branch checked out in the caller repo, never pushed, stops loudly and is never silently adopted (#858, #1762)"
 else
     fail "E2-caller-checkout-refused" "rc=${RUN_RC} json=${RUN_JSON}\nstderr:\n${RUN_ERR}"
