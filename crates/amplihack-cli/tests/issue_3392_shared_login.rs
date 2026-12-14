@@ -14,9 +14,11 @@
 //! 3. The command is run exactly as the hook runs it: the argv and the root
 //!    variable come from `amplihack_utils::rotator_status`, the contract the
 //!    hook's spawn is pinned to by its own tests (`limit_note.rs` in
-//!    `amplihack-hooks`). A stop text with no limit message, and a root with
-//!    no ledger, record nothing and say so by their exit statuses, which the
-//!    hook logs as `note-unrecognised` and `note-no-ledger`.
+//!    `amplihack-hooks`). The hook does not wait for the command, so the
+//!    command records its own outcome: a stop text with no limit message
+//!    records nothing and adds one line to the rotate log, and a root with
+//!    no ledger records nothing and writes no rotate log (issue #3663). Each
+//!    says so by its exit status too.
 //!
 //! Each case runs the real binary on the shared rotate fixture: a temporary
 //! HOME and profile root, fake logins and the loopback usage stand-in. No
@@ -159,6 +161,7 @@ fn issue_3392_a_stop_with_no_limit_message_records_nothing_and_says_so() {
     let out = f.cmd(&["profile", "rotate"]).output().unwrap();
     assert!(out.status.success(), "{}", text(&out.stderr));
     let before = f.ledger().expect("the rotate ledger");
+    let log_before = f.log().lines().count();
     let out = note_limit(&f, "work", "Something else went wrong");
     assert_eq!(
         out.status.code(),
@@ -170,6 +173,11 @@ fn issue_3392_a_stop_with_no_limit_message_records_nothing_and_says_so() {
     assert_eq!(
         before["overflow_blocked"], after["overflow_blocked"],
         "no block is written"
+    );
+    assert_eq!(
+        f.log().lines().count(),
+        log_before + 1,
+        "the command logs its own outcome in the rotate log"
     );
 }
 
@@ -185,4 +193,8 @@ fn issue_3392_a_root_with_no_ledger_records_nothing_and_says_so() {
         text(&out.stderr)
     );
     assert!(f.ledger().is_none(), "no ledger is created");
+    assert!(
+        !f.rotate_dir().join("rotate.log").exists(),
+        "no rotate log is created"
+    );
 }

@@ -140,36 +140,11 @@ pub const STOP_LINE_ABSENT: &str = "stop-line-absent";
 /// binary could not be found or started (issue #3392).
 pub const NOTE_NOT_STARTED: &str = "note-not-started";
 
-/// The `detail` logged with `limit-note-failed` when `amplihack profile
-/// note-limit` ran and exited with a status other than `0` and the two
-/// below (issue #3392).
-pub const NOTE_FAILED: &str = "note-failed";
-
-/// The `detail` logged with `limit-note-failed` when `amplihack profile
-/// note-limit` found no usage-limit message in the stop text and recorded
-/// nothing (issue #3392). The hook decides a limit stop from the error code
-/// alone and the command from the text, so a new stop wording lands here.
-pub const NOTE_UNRECOGNISED: &str = "note-unrecognised";
-
-/// The `detail` logged with `limit-note-failed` when `amplihack profile
-/// note-limit` found no rotate ledger under the profile root and recorded
-/// nothing (issue #3392).
-pub const NOTE_NO_LEDGER: &str = "note-no-ledger";
-
-/// The `detail` logged with `limit-note-failed` when `amplihack profile
-/// note-limit` was still running at the hook's time limit for it and was
-/// killed (issue #3392). Whether it recorded anything is not known.
-pub const NOTE_TIMED_OUT: &str = "note-timed-out";
-
-/// Every `detail` a `limit-note-failed` line can carry. Fixed words: the
-/// stop text and the error are never logged.
-pub const LIMIT_NOTE_FAILURES: [&str; 5] = [
-    NOTE_NOT_STARTED,
-    NOTE_FAILED,
-    NOTE_UNRECOGNISED,
-    NOTE_NO_LEDGER,
-    NOTE_TIMED_OUT,
-];
+/// Every `detail` a `limit-note-failed` line can carry. The hook does not
+/// wait for `amplihack profile note-limit`, so it knows only whether the
+/// command started; the command logs its own outcome in the rotate log.
+/// Fixed words: the stop text and the error are never logged.
+pub const LIMIT_NOTE_FAILURES: [&str; 1] = [NOTE_NOT_STARTED];
 
 /// Every `detail` a `moved-on` line can carry (#3771): the two screen
 /// verdicts above, [`keys::SCREEN_UNREADABLE`], `no-tmux-pane` for no pane
@@ -228,10 +203,10 @@ pub enum Outcome {
     /// commit rewrites it. The resume itself goes on and is logged under
     /// its own outcome.
     SessionRecordReset,
-    /// Logged only (issue #3392): the limit stop could not be handed to the
-    /// rotator, or `amplihack profile note-limit` said it recorded nothing
-    /// (`detail` is one of [`LIMIT_NOTE_FAILURES`]). The wait goes
-    /// on and the rotator's own reading still moves the login.
+    /// Logged only (issue #3392): `amplihack profile note-limit` could not
+    /// be started, so the limit stop was not handed to the rotator (`detail`
+    /// is one of [`LIMIT_NOTE_FAILURES`]). The wait goes on and the
+    /// rotator's own reading still moves the login.
     LimitNoteFailed,
     /// The payload had `stop_hook_active: true`.
     StopHookActive,
@@ -388,9 +363,10 @@ pub trait Deps {
         false
     }
     /// Issue #3392: hands the limit stop `stop` on the live login `login` to
-    /// the rotator, through `amplihack profile note-limit`, which records it
-    /// as a step's limit is recorded. `Err` carries one of
-    /// [`LIMIT_NOTE_FAILURES`]. The default records nothing.
+    /// the rotator, by starting `amplihack profile note-limit`, which records
+    /// it as a step's limit is recorded. It does not wait for the command.
+    /// `Err` carries one of [`LIMIT_NOTE_FAILURES`]. The default records
+    /// nothing.
     fn note_limit(&mut self, _login: &str, _stop: &str) -> Result<(), &'static str> {
         Ok(())
     }

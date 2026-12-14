@@ -388,7 +388,7 @@ fn apply(
 /// One line on stderr, where the step's own output goes, and one in the
 /// rotate log, beside the rotator's own spend-block lines. A log that cannot
 /// be written is a warning and nothing more.
-fn report(rs: &RotateState, at: i64, line: &str) {
+pub(in crate::commands::profile) fn report(rs: &RotateState, at: i64, line: &str) {
     eprintln!("{line}");
     let wrote = rs.ensure().map_err(|e| e.to_string()).and_then(|()| {
         let mut log = super::log::RotateLog::open(&rs.log, &rs.log1).map_err(|e| e.to_string())?;

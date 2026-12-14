@@ -4,14 +4,14 @@
 //! answers that hand-off with a swap onto a login with room, and the hook
 //! then types the resume keys into the session's pane: the whole chain from
 //! the limit stop to the move to the resumed session, with stand-ins for
-//! both the hand-off and the rotator: the real spawn is tested in
+//! both the hand-off and the rotator: the real start is tested in
 //! `src/limit_note.rs` and the real command in the CLI's
 //! `issue_3392_shared_login.rs`. A session on a
 //! profile directory, or one that stopped on the login the rotator has
 //! already left, hands nothing over. Uses the event-scripted fake.
 use super::*;
+use amplihack_hooks::limit_resume::NOTE_NOT_STARTED;
 use amplihack_hooks::limit_resume::decide::{home_session, stop_text};
-use amplihack_hooks::limit_resume::{NOTE_NOT_STARTED, NOTE_UNRECOGNISED};
 use std::ffi::OsStr;
 
 const STOP: &str = "You've hit your session limit · resets 5pm (UTC)";
@@ -88,25 +88,6 @@ fn a_failed_hand_off_is_logged_and_the_wait_goes_on() {
         [Outcome::LimitNoteFailed, Outcome::ResumedKeys]
     );
     assert_eq!(d.logs[0].detail.as_deref(), Some(NOTE_NOT_STARTED));
-}
-
-/// The hook decides a limit stop from the error code and the command from
-/// the text. When the command recognises no limit message it records
-/// nothing, and the hook logs that rather than pass it as success.
-#[test]
-fn a_hand_off_that_records_nothing_is_logged_and_the_wait_goes_on() {
-    let mut d = Fake {
-        note_fails: Some(NOTE_UNRECOGNISED),
-        ..home_with_rotator()
-    }
-    .then(Act::Swap(fresh(2)));
-    let out = run_with(&limit_input("s", STOP), &mut d);
-    assert_eq!(out, Outcome::ResumedKeys);
-    assert_eq!(
-        d.outcomes(),
-        [Outcome::LimitNoteFailed, Outcome::ResumedKeys]
-    );
-    assert_eq!(d.logs[0].detail.as_deref(), Some(NOTE_UNRECOGNISED));
 }
 
 #[test]
