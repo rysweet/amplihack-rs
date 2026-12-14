@@ -634,7 +634,8 @@ fn d7_when_every_rejection_was_unknown_and_the_live_login_has_room_it_is_a_stay_
 /// this test's expectation: before it, `u` was held by the hold after the
 /// last swap; now a live login that can still run never moves to a login
 /// without session room, so the note gives that stay, not that nothing was
-/// confirmed.
+/// confirmed. Issue #3734 changed its wording: `t`'s room is not known, so
+/// the note says no *known* target has session room and counts `t`.
 #[test]
 fn d7_a_rejection_as_unknown_does_not_replace_the_session_room_note() {
     let f = fleet(&["t", "u"], &[]);
@@ -655,7 +656,9 @@ fn d7_a_rejection_as_unknown_does_not_replace_the_session_room_note() {
         "{log}"
     );
     assert!(
-        log.contains("stay: no target has session room below --session-at 85%"),
+        log.contains(
+            "stay: no known target has session room below --session-at 85% by --margin 3, 1 unknown,"
+        ),
         "{log}"
     );
     assert!(!log.contains("no candidate confirmed"), "{log}");

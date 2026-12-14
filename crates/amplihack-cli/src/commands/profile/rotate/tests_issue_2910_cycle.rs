@@ -225,7 +225,11 @@ fn ac9_after_the_swap_the_rotator_stays_on_login_al() {
     assert_eq!(out, CycleOutcome::Stayed, "{log}");
     assert!(f.live_is("work"), "{log}");
     assert!(
-        log.contains("stay: no target has session room below --session-at 85%"),
+        // Issue #3734: login-af and login-ak are unread, so the note claims
+        // only the known logins and counts those two.
+        log.contains(
+            "stay: no known target has session room below --session-at 85% by --margin 3, 2 unknown,"
+        ),
         "{log}"
     );
     assert_no_stale_alert(&log);

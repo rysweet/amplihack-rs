@@ -317,10 +317,15 @@ fn after_a_429_a_plan_login_whose_reset_passed_is_not_read() {
 // --- (g): a last good reading from before the session reset ------------------------------
 //
 // From the maintainer, 14 December: a rotator stayed on a login at 100% of
-// its week because its one candidate was judged on a reading two hours old
-// at 100% of the session, while that session had already reset. A reading
-// taken before the login's session reset is no evidence of "no session
-// room" (`last_good`, L8).
+// its week because its candidates were judged on readings 52 minutes to two
+// hours old, two at 96% of the session and one at 100%, while a session had
+// already reset. A reading taken before the login's session reset is no
+// evidence of "no session room" (`last_good`, L8).
+//
+// The tests write the old reading at 94% of the session, not 100%: a login
+// at 100% is full (`target::fit`), and the line is said only when the guard
+// holds back a login the relief rule would take, so a control at 100% would
+// not say the line either and would prove nothing.
 
 /// Writes `who`'s stored reading in `usage.json`: `session` percent of a
 /// session window that resets at `resets`, observed at `observed`.
@@ -338,35 +343,79 @@ fn store_session(f: &Fleet, who: &str, session: f64, observed: i64, resets: i64)
     );
 }
 
-/// (g) `p6`'s read answers HTTP 429. Its last good reading, two hours old,
-/// shows its session at 100%, and its stored reading shows that session
-/// window resetting ten minutes ago. The cycle does not say no target has
-/// session room on that reading: `p6` is unknown for the cycle. With the
-/// same session window still open, the reading stands and the line is said.
+/// One cycle for (g): `p6`'s read answers HTTP 429, its last good reading,
+/// two hours old, shows 94% of its session, and its stored reading shows
+/// that session window resetting at `resets`. `others` are further
+/// candidates with fresh probes. Returns the outcome, the usage reads made
+/// and the log.
+fn pre_reset_cycle(
+    s: Settings,
+    others: &[(&'static str, Probed)],
+    resets: i64,
+) -> (CycleOutcome, usize, String) {
+    let mut names: Vec<&str> = others.iter().map(|(n, _)| *n).collect();
+    names.push("p6");
+    let f = fleet(&names, &[]);
+    let taken = clock() - 2 * HOUR;
+    f.history("p6", 2 * HOUR, 94, 20);
+    f.model_week("p6", 10.0);
+    store_session(&f, "p6", 94.0, taken, resets);
+    let mut table = others.to_vec();
+    table.push(("p6", unread()));
+    let (out, reads) = cycle(
+        &f,
+        s,
+        rd(40.0, 100.0, None),
+        &table,
+        &[("p6", ProbeLabel::Http429)],
+        counted_429,
+    );
+    (out, reads, f.log())
+}
+
+const NO_SESSION_ROOM: &str = "no target has session room";
+
+/// (g) `p6` alone: with its session window reset ten minutes ago, the cycle
+/// does not say no target has session room on its pre-reset reading: `p6`
+/// is unknown for the cycle. With the same session window still open, the
+/// reading stands and the line is said.
 #[test]
 fn a_last_good_reading_from_before_the_session_reset_is_not_no_session_room() {
-    const NO_ROOM: &str = "no target has session room";
     for (label, s) in BOTH {
-        let run = |resets: i64| {
-            let f = fleet(&["p6"], &[]);
-            let taken = clock() - 2 * HOUR;
-            f.history("p6", 2 * HOUR, 94, 20);
-            f.model_week("p6", 10.0);
-            store_session(&f, "p6", 94.0, taken, resets);
-            let (out, reads) = cycle(
-                &f,
-                s(),
-                rd(40.0, 100.0, None),
-                &[("p6", unread())],
-                &[("p6", ProbeLabel::Http429)],
-                counted_429,
-            );
-            (out, reads, f.log())
-        };
-        let (_, _, log) = run(clock() + 600);
-        assert!(log.contains(NO_ROOM), "{label}: control: {log}");
-        let (out, reads, log) = run(clock() - 600);
-        assert!(!log.contains(NO_ROOM), "{label}: {log}");
+        let (_, _, log) = pre_reset_cycle(s(), &[], clock() + 600);
+        assert!(log.contains(NO_SESSION_ROOM), "{label}: control: {log}");
+        let (out, reads, log) = pre_reset_cycle(s(), &[], clock() - 600);
+        assert!(!log.contains(NO_SESSION_ROOM), "{label}: {log}");
+        assert_ne!(
+            out,
+            CycleOutcome::Swapped,
+            "{label}: not taken unread: {log}"
+        );
+        assert_eq!(reads, 0, "{label}: a refused read is not read again");
+    }
+}
+
+/// (g) the maintainer's fleet: beside `p6`, `p2` is read fresh at 96% of its
+/// session, so it is known to have no session room. `p6`'s pre-reset
+/// reading is dropped and its room is unknown, so the cycle does not say no
+/// target has session room: it stays, unread `p6` not taken, and its note
+/// says no known target has room and counts `p6` as unknown.
+/// With `p6`'s session window still open, both are known to be held back
+/// and the line is said.
+#[test]
+fn a_pre_reset_candidate_beside_a_full_one_is_not_no_session_room() {
+    let p2 = windowed((96.0, clock() + 2 * HOUR), (11.0, clock() + 5 * DAY));
+    for (label, s) in BOTH {
+        let others = [("p2", p2.clone())];
+        let (_, _, log) = pre_reset_cycle(s(), &others, clock() + 600);
+        assert!(log.contains(NO_SESSION_ROOM), "{label}: control: {log}");
+        let (out, reads, log) = pre_reset_cycle(s(), &others, clock() - 600);
+        assert!(!log.contains(NO_SESSION_ROOM), "{label}: {log}");
+        let note = log
+            .lines()
+            .find(|l| l.contains("stay: no known target has session room"))
+            .unwrap_or_else(|| panic!("{label}: no session-room note: {log}"));
+        assert!(note.contains(", 1 unknown,"), "{label}: {note}");
         assert_ne!(
             out,
             CycleOutcome::Swapped,

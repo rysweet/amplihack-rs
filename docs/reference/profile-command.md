@@ -7496,7 +7496,19 @@ stay: no target has session room below --session-at <N>% by --margin <M>, next s
 
 `<time>` is the earliest session reset after the cycle's clock across the
 live login and the plan logins, in UTC to the minute, or the line ends
-`next session reset unknown`. The line goes through the
+`next session reset unknown`.
+
+When a plan login the rotator may move to has a room that is not known
+this cycle (its read failed or answered HTTP 429, and it has no last good
+reading that stands), that login may have room. The rotator still stays,
+since it never takes a login it has not read, but the line claims only the
+logins it knows and counts the others (issue #3734):
+
+```
+stay: no known target has session room below --session-at <N>% by --margin <M>, <K> unknown, next session reset <time>
+```
+
+The line goes through the
 ALERT de-duplication of [Rotate log](#rotate-log) under the key kind
 `no-capacity/session-room`, so later cycles of the same stay do not repeat
 it, and a swap or a change of key writes it afresh.
@@ -7799,7 +7811,9 @@ used when all of these hold:
 A candidate whose point fails the last rule is unknown for the cycle, as a
 candidate with no last good reading is: it is never a target on that point,
 and it does not count as a login without session room, so the cycle does
-not say `no target has session room` on it. The next cycle reads it. A
+not say `no target has session room` while it is a candidate, whatever the
+other candidates read: the stay line says `no known target has session
+room` and counts it as unknown. The next cycle reads it. A
 [kept reading](#rotate-wake) whose session or week reset has passed does
 not stand for a login either, so the walk reads such a login rather than
 judging it full.

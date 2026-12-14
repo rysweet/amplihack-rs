@@ -26,6 +26,12 @@
   rotator reported `no target has session room` and stayed on a login at
   100% of its week. Such a candidate is now unknown for the cycle and is
   read in the next one.
+- While any plan login the rotator may move to has a room that is not known
+  for the cycle, the session-room stay line reads `no known target has
+  session room ..., <K> unknown` in place of `no target has session room`,
+  whatever the other candidates read. Before, one candidate known at 96% of
+  its session was enough for the line to claim no target had room while
+  another went unread.
 - The swap line of a target taken on its last good reading names when that
   reading was taken, as a UTC minute.
 - The `/usage` text of a login marked as overflow, when it has an `Extra

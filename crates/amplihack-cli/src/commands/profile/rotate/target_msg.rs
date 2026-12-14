@@ -98,13 +98,22 @@ pub fn stay_note(m: &NoMove, s: &Settings) -> Option<String> {
             pct(*session)
         )),
         NoMove::Unconfirmed => Some("stay: no candidate confirmed by a fresh reading".to_string()),
-        NoMove::NoSessionRoom { next_reset } => {
+        NoMove::NoSessionRoom {
+            next_reset,
+            unknown,
+        } => {
             let next = next_reset.map_or_else(
                 || "next session reset unknown".to_string(),
                 |t| format!("next session reset {}", utc_minute(t)),
             );
+            // Issue #3734: a login whose room is not known may have room, so
+            // with one the note claims only the known logins.
+            let (who, unknown) = match unknown {
+                0 => ("no target", String::new()),
+                n => ("no known target", format!(", {n} unknown")),
+            };
             Some(format!(
-                "stay: no target has session room below --session-at {}% by --margin {}, {next}",
+                "stay: {who} has session room below --session-at {}% by --margin {}{unknown}, {next}",
                 s.session_at, s.margin
             ))
         }

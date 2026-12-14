@@ -380,7 +380,8 @@ fn the_no_room_stay_records_the_next_reset_and_is_written_once() {
         assert_eq!(
             why,
             NoMove::NoSessionRoom {
-                next_reset: Some(start + 120)
+                next_reset: Some(start + 120),
+                unknown: 0,
             }
         );
         assert_eq!(written(f, &why), 1);
@@ -401,7 +402,13 @@ fn the_no_room_stay_with_no_known_reset_records_none() {
         let outcome = cycle(ctx, start, reading(97.0, 12.0, None, week), &table);
         assert_ne!(outcome, CycleOutcome::Swapped);
         assert!(f.live_is("work"));
-        assert_eq!(last_why(), Some(NoMove::NoSessionRoom { next_reset: None }));
+        assert_eq!(
+            last_why(),
+            Some(NoMove::NoSessionRoom {
+                next_reset: None,
+                unknown: 0
+            })
+        );
     });
 }
 
