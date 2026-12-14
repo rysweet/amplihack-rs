@@ -130,12 +130,23 @@ pub struct Verdict {
     /// is spent or due to move (`affinity::above_ceiling`) or off overflow (`overflow_near::way_off`),
     /// for its swap line; `None` otherwise.
     pub above_ceiling: Option<ProfileName>,
+    /// Issue #3860: weekly room above the ceiling (`overflow_near::Rooms`)
+    /// alone held a per-token move off a live plan login that the wait gate
+    /// would make this cycle, with every plan login known. Only then does a
+    /// live login that is not spent move onto a login above the ceiling
+    /// (`affinity::above_ceiling`).
+    pub above_held: bool,
 }
 
 impl Verdict {
     /// This verdict with [`Self::serve_way`] set to `way` (issue #3758).
     pub(super) fn serving(self, serve_way: Option<ServeWay>) -> Self {
         Self { serve_way, ..self }
+    }
+
+    /// This verdict with [`Self::above_held`] set (issue #3860).
+    pub(super) fn held_above(self, above_held: bool) -> Self {
+        Self { above_held, ..self }
     }
 
     /// This verdict with [`Self::above_ceiling`] set (issue #3860).

@@ -248,6 +248,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         session_line: session_line.clone(),
         serve_way: None,
         above_ceiling: None,
+        above_held: false,
     };
     // Read passed resets before an alert or fallback, even without usable
     // credit. Only a fresh reading establishes whether capacity has returned.
@@ -320,22 +321,20 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         // `not_logged_in`, `unparsed`, `spend_limit`, or `ok` with no week
         // figure does not. Issue #3558: nor is a login whose stored reset has
         // passed known, the live one included; the cycle reads the others again.
-        let held = rooms.above
-            || plan.iter().any(|c| c.unknown)
+        let unknown = plan.iter().any(|c| c.unknown)
             || !declined.is_empty()
             || !passed.is_empty()
             || capacity::reset_passed(s, &live.reading, &live.windows, i.now);
         let pool = std::iter::once((&live.reading, &live.windows))
             .chain(plan.iter().map(|c| (&c.reading, &c.windows)));
         let earliest = earliest_plan_reset(s, pool, i.now);
-        if !held
-            && gate.far(earliest, i.now)
-            && let Some(to) = next_paid(rooms.near)
-        {
+        let paid = next_paid(rooms.near).filter(|_| !unknown && gate.far(earliest, i.now));
+        if let Some(to) = paid.clone().filter(|_| !rooms.above) {
             return verdict(swap(to, Reason::OverflowIn), Some(Tag::In), earliest);
         }
         if rooms.near || rooms.above {
-            return reread(verdict(d, None, None)); // The API key; #3860: every tier.
+            // The API key; #3860: every tier, `above_held` if the gate moves.
+            return reread(verdict(d, None, None).held_above(rooms.above && paid.is_some()));
         }
         return reread(no_move(d, earliest));
     }

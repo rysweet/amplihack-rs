@@ -271,12 +271,12 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let note = note
         .or_else(|| declined.map(|m| msg::model_declined(live_name, &m)))
         .or_else(|| sign_in_end::no_target(snap, s, t, &decision));
-    // D15: a relief move onto a login past a threshold is a plan-room swap.
+    // D15: a relief move onto a login past a threshold is plan-room; #3860: not above the ceiling.
     let decision = match decision {
         Decision::Swap {
             to,
             reason: Reason::Threshold,
-        } => {
+        } if verdict.above_ceiling.as_ref() != Some(&to) => {
             let reason = measured
                 .iter()
                 .find(|c| c.name == to)

@@ -21,9 +21,11 @@
 //!
 //! Only the newest of them counts, by when it was observed; at an equal
 //! time, any of them may. A window counts when its stated reset is later
-//! than `now` and it leaves the login no room for the overflow rule
-//! (`target::room_below_at`): the session at or above `--session-at`, or the
-//! all-models week at 100% or above `--target-week-max`. A model's own week
+//! than `now` and it leaves the login no room for the overflow rule: the
+//! session at or above `--session-at`, or the all-models week at 100%.
+//! Issue #3860: a week above `--target-week-max` and below 100% does not
+//! count, because such a login with session room is weekly room above the
+//! ceiling, which the decision takes before credits. A model's own week
 //! does not count: one model's limit leaves the login free for the others.
 //! No age limit applies, because the reset the reading states is what
 //! bounds it, and no clock is read but `now`.
@@ -34,8 +36,8 @@
 //! still enters the overflow gate (`--overflow-wait`), and it is no longer
 //! unknown. Nothing is written back to the history, the capacity file or the
 //! ledger. A login with no stored reading, one whose newest reading shows
-//! room (its session below `--session-at`, its week below 100% and at or
-//! below the ceiling), and one whose full window's reset has passed or is
+//! room (its session below `--session-at`, its week below 100%), and one
+//! whose full window's reset has passed or is
 //! not stated stay unknown and hold the move, as before.
 
 use super::super::super::settings::Settings;
@@ -59,15 +61,12 @@ struct Kept {
 impl Kept {
     /// A window whose stated reset is later than `now` and that leaves no
     /// room for a move: the session at or above `--session-at`, or the week
-    /// at 100% or above `--target-week-max`.
+    /// at 100% (issue #3860: not a week above `--target-week-max` alone).
     fn full(&self, s: &Settings, now: i64) -> bool {
         let open = |w: &Win| w.resets_at.is_some_and(|r| r > now);
-        let week_max = f64::from(s.target_week_max);
         self.session
             .is_some_and(|w| open(&w) && w.used >= f64::from(s.session_at))
-            || self
-                .week
-                .is_some_and(|w| open(&w) && (w.used >= 100.0 || w.used > week_max))
+            || self.week.is_some_and(|w| open(&w) && w.used >= 100.0)
     }
 }
 

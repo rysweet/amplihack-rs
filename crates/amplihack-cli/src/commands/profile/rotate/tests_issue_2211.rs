@@ -489,6 +489,7 @@ fn verdict(decision: Decision) -> Verdict {
         session_line: Vec::new(),
         serve_way: None,
         above_ceiling: None,
+        above_held: false,
     }
 }
 

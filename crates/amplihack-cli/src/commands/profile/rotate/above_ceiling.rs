@@ -40,9 +40,12 @@
 //! It then takes the plan login above the ceiling with the most room: one the
 //! decision found eligible, with no standing block, that `fit` rules out only
 //! for the ceiling, below 100% of both windows, and with session room by the
-//! margin. Off a live login that is not spent, it must also hold a usable
-//! per-token tier (`Verdict::overflow_held`): with no credit login or API
-//! key the live login keeps its own room, as before. The organisation pool
+//! margin. Off a live login that is not spent, the overflow rule must have
+//! made a per-token move this cycle but for weekly room above the ceiling
+//! (`Verdict::above_held`: a credit login or the API key, every plan login
+//! known, and the `--overflow-wait` gate passed), and the login must be that
+//! room (`overflow_near::above_room`). Otherwise the live login keeps its own
+//! room, as before. The organisation pool
 //! applies as for any move, and the ranking is [`order`] on the room now. A
 //! login in another organisation therefore holds the credit move off a live
 //! login that has room, as one under the ceiling there does, and is taken
@@ -53,8 +56,8 @@
 
 use super::super::super::decide::target::{self, LiveRoom, Unfit, fit, order};
 use super::super::super::decide::{Decision, Measured, Reading, Reason, session_room};
-use super::super::super::overflow::near::{live_is_room, plan_room};
-use super::super::super::overflow::{Hold, OverflowInput, Verdict};
+use super::super::super::overflow::near::{above_room, live_is_room, plan_room};
+use super::super::super::overflow::{OverflowInput, Verdict};
 use super::super::Snap;
 use super::affinity_pool;
 use crate::commands::profile::name::ProfileName;
@@ -90,16 +93,10 @@ pub(in crate::commands::profile::rotate) fn last_resort(
     if !open || !(spent || live_moving(input)) {
         return verdict;
     }
-    // Off a live login that still has room, only a login that holds a usable
-    // per-token tier (`Verdict::overflow_held`) is taken: with no credit
-    // login or API key to hold, the live login keeps its own room.
-    let holds = |n: &ProfileName| {
-        spent
-            || verdict
-                .overflow_held
-                .iter()
-                .any(|(h, why)| h == n && *why == Hold::Target)
-    };
+    // Off a live login that still has room, only when weekly room above the
+    // ceiling alone held a per-token move the wait gate makes this cycle
+    // (`Verdict::above_held`): else the live login keeps its own room.
+    let holds = |c: &Measured| spent || (verdict.above_held && above_room(s, c));
     let blocked = |n: &ProfileName| target::standing_block(input.blocks, n, input.now).is_some();
     let plan: Vec<&Measured> = measured
         .iter()
@@ -117,7 +114,7 @@ pub(in crate::commands::profile::rotate) fn last_resort(
     let above: Vec<(&Measured, u8)> = plan
         .into_iter()
         .filter(|c| fit(c, s.target_week_max) == Err(Unfit::AboveCeiling))
-        .filter(|c| session_room::has_session_room(s, c) && holds(&c.name))
+        .filter(|c| session_room::has_session_room(s, c) && holds(c))
         .filter_map(|c| fit(c, 100).ok().map(|room| (c, room)))
         .collect();
     let candidates: Vec<Candidate<'_>> = above
