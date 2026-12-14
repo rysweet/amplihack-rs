@@ -92,6 +92,7 @@ fn setup() -> Setup {
         if seen.method == "GET" && seen.path == USAGE_PATH {
             match next.load(Ordering::SeqCst) {
                 200 => Reply::json(200, &body(n + 1, on.load(Ordering::SeqCst))),
+                429 => Reply::json(429, &json!({})).header("Retry-After", "600"),
                 code => Reply::json(code, &json!({})),
             }
         } else {
@@ -382,4 +383,53 @@ fn issue_3726_a_kept_credits_off_reading_is_served_when_spend_is_probed() {
     let served = read(&spend_run);
     assert_eq!(served.source, Some(Source::Cached));
     assert_eq!(requests(&s), 1);
+}
+
+/// A kept reading whose session window has reset since its request is read
+/// again, even within the bound.
+#[test]
+fn issue_3726_a_reading_whose_window_has_reset_is_read_again() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let _env = EnvGuard::unset(ENV_CREDENTIAL_VARS);
+    let s = setup();
+    read(&usage_command_reader(&s, 300));
+    let path = record(&s);
+    let mut doc: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let past = chrono::Utc::now().timestamp() - 1;
+    doc["report"]["session"]["resets_at"] = json!(past);
+    let name = path.file_name().unwrap().to_str().unwrap();
+    amplihack_utils::secure_files::write_private_atomic(
+        path.parent().unwrap(),
+        name,
+        doc.to_string().as_bytes(),
+    )
+    .unwrap();
+
+    let again = read(&usage_command_reader(&s, 300));
+    assert_eq!(again.source, Some(Source::Direct));
+    assert_eq!(session(&again), Some(2.0));
+    assert_eq!(requests(&s), 2);
+}
+
+/// A live 429 retry deadline for the login is reported in place of a kept
+/// reading, as it is for a passive one, and nothing is sent.
+#[test]
+fn issue_3726_a_live_retry_deadline_is_reported_in_place_of_a_kept_reading() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let _env = EnvGuard::unset(ENV_CREDENTIAL_VARS);
+    let s = setup();
+    read(&usage_command_reader(&s, 300));
+    // A fresh read is refused with a retry deadline; the kept reading stays.
+    s.status.store(429, Ordering::SeqCst);
+    let refused = read(&usage_command_reader(&s, 0));
+    assert!(refused.error.is_some());
+    let until = refused.retry_until_ms.expect("a saved retry deadline");
+    assert_eq!(requests(&s), 2);
+
+    let held = read(&usage_command_reader(&s, 300));
+    assert_ne!(held.source, Some(Source::Cached));
+    assert!(held.error.is_some());
+    assert_eq!(held.retry_until_ms, Some(until));
+    assert!(held.retry_held);
+    assert_eq!(requests(&s), 2);
 }
