@@ -116,6 +116,7 @@ fn env(fake: &FakeHttp, passive_max_age: u64) -> SourceEnv {
         mode: ProbeMode::Direct,
         passive_max_age,
         spend_probe: false,
+        kept: true,
         endpoints: super::super::tests_issue_1886::endpoints(fake),
         timeout: Duration::from_secs(5),
     }
@@ -135,6 +136,7 @@ fn usage_command_reader(s: &Setup, passive_max_age: u64) -> RowReader {
         now: chrono::Utc::now().timestamp(),
         keep_raw: false,
         record_usage: false,
+        live_unstored: false,
     }
 }
 
@@ -149,6 +151,13 @@ fn rotator_reader(s: &Setup, passive_max_age: u64) -> RowReader {
 fn read(reader: &RowReader) -> Probe {
     let name = ProfileName::parse(NAME).unwrap();
     reader.profile_with(&name, false, |_| panic!("no claude in this test"))
+}
+
+/// Issue #3392: a read of the live login's row, whose token is in the home's
+/// `.claude` folder.
+fn read_live(reader: &RowReader) -> Probe {
+    let name = ProfileName::parse(NAME).unwrap();
+    reader.profile_with(&name, true, |_| panic!("no claude in this test"))
 }
 
 fn requests(s: &Setup) -> usize {
@@ -498,4 +507,33 @@ fn issue_3726_a_live_retry_deadline_is_reported_in_place_of_a_kept_reading() {
     assert_eq!(held.retry_until_ms, Some(until));
     assert!(held.retry_held);
     assert_eq!(requests(&s), 2);
+}
+
+/// Issue #3392: another host may be using the live login, so its row is
+/// always read from the endpoint, by `profile usage` and by the rotator,
+/// even while a reading of the same token within the bound is kept.
+#[test]
+fn issue_3392_the_live_row_is_never_served_the_kept_reading() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let _env = EnvGuard::unset(ENV_CREDENTIAL_VARS);
+    let s = setup();
+    let claude = s.ctx.home.join(".claude");
+    fs::create_dir_all(&claude).unwrap();
+    fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
+    write_token(&claude, &super::super::tests_issue_1886::fake_token());
+
+    let first = read_live(&usage_command_reader(&s, 300));
+    assert_eq!(first.source, Some(Source::Direct));
+    assert!(first.error.is_none(), "{:?}", first.error);
+    assert_eq!(requests(&s), 1);
+
+    let again = read_live(&usage_command_reader(&s, 300));
+    assert_eq!(again.source, Some(Source::Direct));
+    assert_eq!(session(&again), Some(2.0));
+    assert_eq!(requests(&s), 2);
+
+    let rotator = read_live(&rotator_reader(&s, 300));
+    assert_eq!(rotator.source, Some(Source::Direct));
+    assert_eq!(session(&rotator), Some(3.0));
+    assert_eq!(requests(&s), 3);
 }

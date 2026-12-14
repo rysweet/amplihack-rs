@@ -151,7 +151,7 @@ Every row records which step gave it as its [source](#reading-source):
 |---------|-------|
 | In the auto-switch `exclude` list | Direct only, with the access token stored for the login: at most one usage request, no refresh, no identity request, no passive reading and no fallback, in every probe mode. An expired or missing token sends nothing. Only `profile usage` reads it; the rotator and every other reader do not. See [Excluded profiles](#excluded-profiles). This wins over every row below. |
 | [API-key profile](#api-key-usage) | None. It is not probed, as before. |
-| The rotator's live login, in `profile rotate`, its `--dry-run` and every watch cycle | Direct, then the fallback; never passive (issue #3392). A stored reading is the server's figure when it was taken, up to 300 seconds ago, and misses any use since then by another host on the same login, so the live figure is read from the usage endpoint in every cycle. A saved 429 retry deadline still declines the read locally, with nothing sent. Candidates keep the passive step, and so does `profile usage`. |
+| The rotator's live login, in `profile rotate`, its `--dry-run` and every watch cycle | Direct, then the fallback; never passive (issue #3392). A stored reading is the server's figure when it was taken, up to 300 seconds ago, and misses any use since then by another host on the same login, so the live figure is read from the usage endpoint in every cycle. A saved 429 retry deadline still declines the read locally, with nothing sent. Candidates keep the passive step, and so does `profile usage`. No reader gives the live row a [cached reading](#cached-readings). |
 | Marked as [overflow](#rotate-overflow) | Fallback only, as `/usage` text. The spend limit is visible only in `/usage`, so the [spend-limit block](#overflow-spend-limit-block) keeps working. Source `fallback`. Under `AMPLIHACK_PROFILE_USAGE_PROBE=direct` the row is not probed and reads `error`; see [Probe method](#probe-method). |
 | A direct answer shows usage credits turned on (`extra_usage` is not absent, `null` or `{"is_enabled": false}`) | The windows and state come from the direct answer. Source `direct`. Spend `not_probed`, unless `--spend` asks for one `/usage` text probe, under the normal per-probe timeout (`--timeout-secs`, 120 s by default), that reads only the spend status; see [Usage credits on](#usage-credits-on). If neither window in the answer is usable, the direct read fails with `usage credits on` and the profile goes to the fallback. |
 | A direct read finds no login: `no oauth token` or `no refresh token` (Unix), or, on Linux only, `no credentials file` in a directory that exists | Passive, then direct. The row is `not_logged_in` with source `direct`, and no `claude` is started. See [Logins with no token](#logins-with-no-token). |
@@ -199,6 +199,11 @@ limit at `0` this step is skipped and a request is always sent. The
 rotator's confirming re-read and live re-read ([Re-reads](#re-reads))
 always use `0`, so they always send a request, and their answer is the one
 later callers are given.
+
+The live login's row skips this step in every reader, `profile usage` and
+the rotator alike (issue #3392). Another host may be using the same login,
+so a kept answer can miss its use, and the live row is always read from the
+usage endpoint.
 
 A cached row has source `cached` and the reading time of the original
 request. It is not recorded again in `usage.json` or the

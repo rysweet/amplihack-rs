@@ -83,6 +83,7 @@ fn env(fake: &FakeHttp, passive_max_age: u64) -> SourceEnv {
         mode: ProbeMode::Ordered,
         passive_max_age,
         spend_probe: false,
+        kept: true,
         endpoints: super::super::tests_issue_1886::endpoints(fake),
         timeout: Duration::from_secs(5),
     }

@@ -9,7 +9,9 @@
   in that time looked further from its limit than it was. Sessions on both
   hosts stopped at the limit before either rotator moved. A saved 429 retry
   deadline still declines the read with nothing sent. Candidates and
-  `profile usage` keep their stored readings.
+  `profile usage` keep their stored readings, except that no reader gives
+  the live row a login's kept usage-endpoint reading (#3726): the live row
+  of `profile usage` is read from the endpoint too.
 - The `limit-resume` hook now hands a usage-limit stop on the live login of
   a `~/.claude` session to the rotator, through the hidden
   `amplihack profile note-limit` command. The stop is recorded as a recipe

@@ -48,6 +48,7 @@ fn passive(state: &State, now: i64) -> crate::commands::profile::usage_cmd::Prob
         mode: ProbeMode::Ordered,
         passive_max_age: 86400,
         spend_probe: false,
+        kept: true,
         endpoints: Endpoints::resolve(None, None).0,
         timeout: Duration::from_secs(5),
     };

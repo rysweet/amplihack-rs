@@ -209,6 +209,7 @@ fn cache_reader(store: super::store::ProfileStore) -> super::usage_cmd::RowReade
             mode: ProbeMode::Direct,
             passive_max_age: 0,
             spend_probe: false,
+            kept: true,
             endpoints,
             timeout: std::time::Duration::from_secs(5),
         },
