@@ -14,7 +14,9 @@
   `amplihack profile note-limit` command. The stop is recorded as a recipe
   step's limit is, so the rotator moves at once instead of at its next
   reading, and the hook then continues the session in its pane. A failed
-  hand-off is logged as `limit-note-failed` and the wait goes on. A
+  hand-off is logged as `limit-note-failed` and the wait goes on. The hook
+  waits for the command at most 30 seconds and then kills it
+  (`detail=note-timed-out`). A
   hand-off that records nothing, because the command does not recognise
   the stop text (`detail=note-unrecognised`, exit 3) or finds no rotate
   ledger (`detail=note-no-ledger`, exit 4), is logged the same way rather

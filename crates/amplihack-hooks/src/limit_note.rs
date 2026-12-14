@@ -7,7 +7,9 @@
 //! The argv is fixed ([`NOTE_LIMIT_ARGS`], shared with the CLI), no shell
 //! runs, and the stop text goes on standard input only; the command's
 //! output is dropped. Its exit status says whether anything was recorded,
-//! and every status but `0` becomes a fixed `detail` the hook logs.
+//! and every status but `0` becomes a fixed `detail` the hook logs. The
+//! hook waits for it at most [`NOTE_TIMEOUT`], so a wedged binary cannot hold
+//! the resume back; a child still running then is killed.
 
 use crate::limit_resume;
 use amplihack_utils::rotator_status::note_limit::{
@@ -15,19 +17,35 @@ use amplihack_utils::rotator_status::note_limit::{
 };
 use std::io::Write;
 use std::path::Path;
+use std::time::{Duration, Instant};
+
+/// The longest the hook waits for `amplihack profile note-limit`. The
+/// command takes a lock and writes one ledger entry, which takes well under
+/// a second; past this the child is killed and the wait for a swap goes on.
+pub(crate) const NOTE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How often a running child is checked while the hook waits for it.
+const NOTE_CHECK_EVERY: Duration = Duration::from_millis(20);
 
 /// Issue #3392: runs `amplihack profile note-limit -- <login>` under `root`
-/// with `stop` on its standard input, and waits for it. Its output is
+/// with `stop` on its standard input, and waits for it, at most
+/// [`NOTE_TIMEOUT`]. Its output is
 /// dropped, so nothing reaches the session; `Err` is a fixed word, one of
 /// [`limit_resume::LIMIT_NOTE_FAILURES`].
 pub(crate) fn note(root: &Path, login: &str, stop: &str) -> Result<(), &'static str> {
     let binary =
         crate::run_guidance::amplihack_binary().map_err(|_| limit_resume::NOTE_NOT_STARTED)?;
-    note_with(&binary, root, login, stop)
+    note_with(&binary, root, login, stop, NOTE_TIMEOUT)
 }
 
-/// [`note`] with the `amplihack` binary given.
-fn note_with(binary: &Path, root: &Path, login: &str, stop: &str) -> Result<(), &'static str> {
+/// [`note`] with the `amplihack` binary and the time limit given.
+fn note_with(
+    binary: &Path,
+    root: &Path,
+    login: &str,
+    stop: &str,
+    timeout: Duration,
+) -> Result<(), &'static str> {
     use std::process::{Command, Stdio};
     let mut child = Command::new(binary)
         .args(NOTE_LIMIT_ARGS)
@@ -38,12 +56,30 @@ fn note_with(binary: &Path, root: &Path, login: &str, stop: &str) -> Result<(), 
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| limit_resume::NOTE_NOT_STARTED)?;
-    // A write that fails leaves the command with no text, which it reports
-    // as unrecognised; its exit status still says what happened.
+    // The text is written from its own thread, so a child that never reads
+    // its input cannot block the hook past the time limit. A write that
+    // fails leaves the command with no text, which it reports as
+    // unrecognised; its exit status still says what happened.
     if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(stop.as_bytes());
+        let text = stop.as_bytes().to_vec();
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(&text);
+        });
     }
-    match child.wait().map(|status| status.code()) {
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(limit_resume::NOTE_TIMED_OUT);
+            }
+            Ok(None) => std::thread::sleep(NOTE_CHECK_EVERY),
+            Err(e) => break Err(e),
+        }
+    };
+    match status.map(|status| status.code()) {
         Ok(Some(0)) => Ok(()),
         Ok(Some(NOTE_LIMIT_UNRECOGNISED)) => Err(limit_resume::NOTE_UNRECOGNISED),
         Ok(Some(NOTE_LIMIT_NO_LEDGER)) => Err(limit_resume::NOTE_NO_LEDGER),
@@ -74,6 +110,7 @@ mod tests {
             let root = format!("${}", amplihack_utils::rotator_status::ROOT_ENV);
             let script = format!(
                 "#!/bin/sh\n\
+                 [ -f \"{root}/hang\" ] && exec sleep 60\n\
                  printf '%s\\n' \"$@\" > \"{root}/argv\"\n\
                  cat > \"{root}/stdin\"\n\
                  exit \"$(cat \"{root}/code\")\"\n"
@@ -96,7 +133,10 @@ mod tests {
     fn the_hand_off_runs_the_shared_argv_with_the_root_and_the_stop_on_stdin() {
         let root = root_exiting(0);
         let r = root.path();
-        assert_eq!(note_with(stand_in(), r, "work", "the stop text"), Ok(()));
+        assert_eq!(
+            note_with(stand_in(), r, "work", "the stop text", NOTE_TIMEOUT),
+            Ok(())
+        );
         let argv = fs::read_to_string(r.join("argv")).unwrap();
         assert_eq!(argv, "profile\nnote-limit\n--\nwork\n");
         let stdin = fs::read_to_string(r.join("stdin")).unwrap();
@@ -112,7 +152,7 @@ mod tests {
             (2, limit_resume::NOTE_FAILED),
         ] {
             let root = root_exiting(code);
-            let got = note_with(stand_in(), root.path(), "work", "x");
+            let got = note_with(stand_in(), root.path(), "work", "x", NOTE_TIMEOUT);
             assert_eq!(got, Err(want), "exit {code}");
         }
     }
@@ -122,8 +162,24 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("no-such-amplihack");
         assert_eq!(
-            note_with(&missing, dir.path(), "work", "x"),
+            note_with(&missing, dir.path(), "work", "x", NOTE_TIMEOUT),
             Err(limit_resume::NOTE_NOT_STARTED)
         );
+    }
+
+    #[test]
+    fn a_child_that_hangs_is_killed_at_the_time_limit() {
+        let root = root_exiting(0);
+        fs::write(root.path().join("hang"), "").unwrap();
+        let started = Instant::now();
+        let got = note_with(
+            stand_in(),
+            root.path(),
+            "work",
+            "x",
+            Duration::from_millis(300),
+        );
+        assert_eq!(got, Err(limit_resume::NOTE_TIMED_OUT));
+        assert!(started.elapsed() < Duration::from_secs(20));
     }
 }

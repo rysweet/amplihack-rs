@@ -156,13 +156,19 @@ pub const NOTE_UNRECOGNISED: &str = "note-unrecognised";
 /// nothing (issue #3392).
 pub const NOTE_NO_LEDGER: &str = "note-no-ledger";
 
+/// The `detail` logged with `limit-note-failed` when `amplihack profile
+/// note-limit` was still running at the hook's time limit for it and was
+/// killed (issue #3392). Whether it recorded anything is not known.
+pub const NOTE_TIMED_OUT: &str = "note-timed-out";
+
 /// Every `detail` a `limit-note-failed` line can carry. Fixed words: the
 /// stop text and the error are never logged.
-pub const LIMIT_NOTE_FAILURES: [&str; 4] = [
+pub const LIMIT_NOTE_FAILURES: [&str; 5] = [
     NOTE_NOT_STARTED,
     NOTE_FAILED,
     NOTE_UNRECOGNISED,
     NOTE_NO_LEDGER,
+    NOTE_TIMED_OUT,
 ];
 
 /// Every `detail` a `moved-on` line can carry (#3771): the two screen
@@ -223,7 +229,8 @@ pub enum Outcome {
     /// its own outcome.
     SessionRecordReset,
     /// Logged only (issue #3392): the limit stop could not be handed to the
-    /// rotator (`detail` is one of [`LIMIT_NOTE_FAILURES`]). The wait goes
+    /// rotator, or `amplihack profile note-limit` said it recorded nothing
+    /// (`detail` is one of [`LIMIT_NOTE_FAILURES`]). The wait goes
     /// on and the rotator's own reading still moves the login.
     LimitNoteFailed,
     /// The payload had `stop_hook_active: true`.
