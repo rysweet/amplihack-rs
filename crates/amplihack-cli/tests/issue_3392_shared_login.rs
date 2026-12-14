@@ -132,8 +132,9 @@ fn issue_3392_a_limit_stop_handed_over_moves_a_waiting_rotator_at_once() {
     wait_until("the first cycle", || {
         f.log().lines().any(|l| l.contains(" cycle live=work"))
     });
-    // The login runs out between cycles, and a session stops on it.
-    f.usage_direct("work", 100, 40);
+    // A session stops on the live login between cycles. The usage
+    // stand-in still answers it with room, so only the recorded block
+    // can move the rotator before its hourly cycle.
     let out = note_limit(&f, "work", &session_stop());
     assert!(out.status.success(), "{}", text(&out.stderr));
     wait_until("a swap off work after the stop", || {
