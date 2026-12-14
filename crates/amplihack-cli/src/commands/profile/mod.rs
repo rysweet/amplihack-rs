@@ -25,6 +25,8 @@ mod keychain;
 #[cfg(unix)]
 mod kind;
 #[cfg(unix)]
+mod limit_note;
+#[cfg(unix)]
 pub(crate) mod limit_wait;
 #[cfg(unix)]
 mod organisation;
@@ -634,6 +636,11 @@ pub enum ProfileCommands {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Records a usage-limit stop on LOGIN for the rotator, from the stop
+    /// text on stdin (run by the `limit-resume` hook, issue #3392)
+    #[cfg(unix)]
+    #[command(name = "note-limit", hide = true)]
+    NoteLimit { login: String },
     /// Status-line wrapper run by Claude Code (installed by `auto-switch install`)
     #[command(hide = true)]
     Statusline {
@@ -816,6 +823,10 @@ fn handle(cmd: ProfileCommands) -> Result<()> {
                     s.mismatches - s.moved
                 );
             }
+        }
+        #[cfg(unix)]
+        ProfileCommands::NoteLimit { login } => {
+            limit_note::run(store.root(), &login, std::io::stdin().lock())?
         }
         #[cfg(unix)]
         ProfileCommands::Kind { command } => {

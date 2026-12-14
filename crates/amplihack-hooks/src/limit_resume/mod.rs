@@ -12,7 +12,8 @@
 //! `watch-lost` and [`move_resume::NOT_INTERACTIVE`], before any guard
 //! read. Then the hook takes a snapshot of the
 //! swap record (`rotate/swap.json`), arms its watches ([`Deps::arm`]),
-//! reads the record once, and blocks in [`Deps::wait_event`] until the
+//! hands a stop on the live login of a `~/.claude` session to the rotator
+//! ([`Deps::note_limit`], issue #3392), reads the record once, and blocks in [`Deps::wait_event`] until the
 //! rotator writes a new record, the user prompts in the session (see
 //! [`record_prompt`], called by the `UserPromptSubmit` hook), the session
 //! exits, a watch is lost or `MAX_WAIT` passes. It never polls and never
@@ -61,7 +62,9 @@
 //! never logged), and its own resume state; it never opens a login file. Of
 //! the transcript it reads only the last entry's `timestamp`, through
 //! [`swap_record::read_stop_time`] in `amplihack-utils`, to learn when the
-//! session stopped; nothing from it is logged, hashed or echoed.
+//! session stopped; nothing from it is logged, hashed or echoed. Besides
+//! `tmux` it starts one program, `amplihack profile note-limit`, from
+//! `crate::limit_note`, with the stop text on its standard input only.
 
 pub mod decide;
 pub mod guard;
@@ -133,6 +136,18 @@ pub const LIMIT_SCREEN_GONE: &str = "limit-screen-gone";
 /// the wait with this detail too.
 pub const STOP_LINE_ABSENT: &str = "stop-line-absent";
 
+/// The `detail` logged with `limit-note-failed` when the `amplihack`
+/// binary could not be found or started (issue #3392).
+pub const NOTE_NOT_STARTED: &str = "note-not-started";
+
+/// The `detail` logged with `limit-note-failed` when `amplihack profile
+/// note-limit` ran and did not exit 0 (issue #3392).
+pub const NOTE_FAILED: &str = "note-failed";
+
+/// Every `detail` a `limit-note-failed` line can carry. Fixed words: the
+/// stop text and the error are never logged.
+pub const LIMIT_NOTE_FAILURES: [&str; 2] = [NOTE_NOT_STARTED, NOTE_FAILED];
+
 /// Every `detail` a `moved-on` line can carry (#3771): the two screen
 /// verdicts above, [`keys::SCREEN_UNREADABLE`], `no-tmux-pane` for no pane
 /// to read, and any of [`keys::UNVERIFIED_REASONS`] for a pane that was not
@@ -190,6 +205,10 @@ pub enum Outcome {
     /// commit rewrites it. The resume itself goes on and is logged under
     /// its own outcome.
     SessionRecordReset,
+    /// Logged only (issue #3392): the limit stop could not be handed to the
+    /// rotator (`detail` is one of [`LIMIT_NOTE_FAILURES`]). The wait goes
+    /// on and the rotator's own reading still moves the login.
+    LimitNoteFailed,
     /// The payload had `stop_hook_active: true`.
     StopHookActive,
     /// The Claude Code session that started the hook has exited.
@@ -237,6 +256,7 @@ impl Outcome {
             Self::MovedOn => "moved-on",
             Self::Duplicate => "duplicate",
             Self::SessionRecordReset => "session-record-reset",
+            Self::LimitNoteFailed => "limit-note-failed",
             Self::StopHookActive => "stop-hook-active",
             Self::SessionGone => "session-gone",
             Self::RotatorDown => "rotator-down",
@@ -335,6 +355,20 @@ pub trait Deps {
     /// that model an interactive session, reports one.
     fn session_interactive(&mut self) -> bool {
         true
+    }
+    /// Issue #3392: whether the session's login is `~/.claude`, the one the
+    /// rotator moves: `CLAUDE_CONFIG_DIR` unset, empty or `$HOME/.claude`
+    /// ([`decide::home_session`]). The default, for stand-ins, is no, so
+    /// nothing is handed to the rotator.
+    fn session_on_home(&mut self) -> bool {
+        false
+    }
+    /// Issue #3392: hands the limit stop `stop` on the live login `login` to
+    /// the rotator, through `amplihack profile note-limit`, which records it
+    /// as a step's limit is recorded. `Err` carries one of
+    /// [`LIMIT_NOTE_FAILURES`]. The default records nothing.
+    fn note_limit(&mut self, _login: &str, _stop: &str) -> Result<(), &'static str> {
+        Ok(())
     }
     /// Blocks until an event or `deadline` (epoch seconds). Before a
     /// successful [`Deps::arm`] it returns [`Event::WatchLost`].
@@ -814,6 +848,19 @@ fn run_with_affinity<D: Deps + ?Sized>(
         };
         return note(deps, start, Outcome::WatchLost, n);
     }
+    // Issue #3392: a limit stop on the live login of a `~/.claude` session
+    // is handed to the rotator once, after the watches are armed so the
+    // swap it brings is not missed, and before the first read. A session
+    // that stopped on an outgoing login (#2235) is not: the rotator has
+    // already left it. A failure is logged and the wait goes on.
+    if facts.limit
+        && let Some(login) = live_at_start
+        && key_login == Some(login)
+        && deps.session_on_home()
+        && let Err(detail) = deps.note_limit(login, &decide::stop_text(message, details))
+    {
+        note(deps, start, Outcome::LimitNoteFailed, moved(detail));
+    }
     let deadline = start.saturating_add(MAX_WAIT.as_secs() as i64);
     // The last record logged as stale or full, so a rewrite of it is not
     // logged again.
@@ -1137,6 +1184,9 @@ struct SystemDeps {
     pane: Option<Pane>,
     /// Set by [`Deps::arm`].
     waiter: Option<Waiter>,
+    /// Issue #3392: the session's login is `~/.claude`
+    /// ([`decide::home_session`]), read when the hook started.
+    home_session: bool,
     /// The hook's own `$CLAUDE_CODE_ENTRYPOINT` when it started (#3791).
     /// Claude Code sets it at run time when its launcher did not, so it is
     /// in the hook's environment but not in the Claude process's
@@ -1205,6 +1255,14 @@ impl Deps for SystemDeps {
             amplihack_utils::secure_files::euid(),
             self.entrypoint.as_deref(),
         )
+    }
+
+    fn session_on_home(&mut self) -> bool {
+        self.home_session
+    }
+
+    fn note_limit(&mut self, login: &str, stop: &str) -> Result<(), &'static str> {
+        crate::limit_note::note(&self.root, login, stop)
     }
 
     fn wait_event(&mut self, deadline: i64) -> Event {
@@ -1334,6 +1392,10 @@ fn system_deps(name: &str) -> Option<SystemDeps> {
         parent: std::os::unix::process::parent_id(),
         pane: Pane::parse(var("TMUX").as_deref(), var("TMUX_PANE").as_deref()),
         waiter: None,
+        home_session: decide::home_session(
+            std::env::var_os("CLAUDE_CONFIG_DIR").as_deref(),
+            std::env::var_os("HOME").as_deref().map(Path::new),
+        ),
         entrypoint: std::env::var_os("CLAUDE_CODE_ENTRYPOINT"),
     })
 }

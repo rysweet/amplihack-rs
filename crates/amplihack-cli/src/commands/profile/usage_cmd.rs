@@ -455,6 +455,7 @@ pub(super) fn run(store: &ProfileStore, names: &[String], opts: UsageOpts) -> Re
         now,
         keep_raw: raw,
         record_usage: false, // The command records its rows together after output.
+        live_unstored: false,
     };
     let pool = match mode {
         ProbeMode::Auto | ProbeMode::Text | ProbeMode::ControlOnly => claude_bound,
@@ -1490,6 +1491,12 @@ pub(super) struct RowReader {
     /// Rotator reads record their observations before returning the result.
     /// The usage command records its completed rows as one batch instead.
     pub(super) record_usage: bool,
+    /// Issue #3392: the rotator's reads, dry runs included. Its live row is
+    /// never answered from a stored reading: another host on the same login
+    /// leaves no trace in this host's `usage.json`, so the live figure is
+    /// read from the usage endpoint each cycle. A saved 429 deadline still
+    /// declines the read locally. Candidates keep their stored readings.
+    pub(super) live_unstored: bool,
 }
 
 impl RowReader {
@@ -1601,8 +1608,20 @@ impl RowReader {
         };
         #[cfg(unix)]
         let login = identity();
+        // Issue #3392: stored readings off for the rotator's live row, as
+        // the freshness re-read turns them off (`fresh_reread::reread_env`).
+        let unstored;
+        let env = if live && self.live_unstored {
+            unstored = SourceEnv {
+                passive_max_age: 0,
+                ..self.env.clone()
+            };
+            &unstored
+        } else {
+            &self.env
+        };
         let p = self.finish(usage_source::read_from(
-            &self.env,
+            env,
             &plan,
             self.store.root(),
             self.home.as_deref().unwrap_or(self.store.root()),

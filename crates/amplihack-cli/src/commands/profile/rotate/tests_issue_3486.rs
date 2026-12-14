@@ -102,6 +102,7 @@ fn usage_command_reader(s: &Setup, passive_max_age: u64) -> RowReader {
         now: chrono::Utc::now().timestamp(),
         keep_raw: false,
         record_usage: false,
+        live_unstored: false,
     }
 }
 

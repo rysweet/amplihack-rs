@@ -46,7 +46,7 @@ fn in_named_step() -> bool {
 
 /// The `amplihack` binary: the override when set, else the one beside this
 /// hooks binary (same release), else the one `BinaryFinder` finds.
-fn amplihack_binary() -> anyhow::Result<PathBuf> {
+pub(crate) fn amplihack_binary() -> anyhow::Result<PathBuf> {
     if !set(BINARY_OVERRIDE_ENV)
         && let Ok(exe) = std::env::current_exe()
     {

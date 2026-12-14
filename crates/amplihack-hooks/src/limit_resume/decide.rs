@@ -73,6 +73,28 @@ pub fn stop_model(message: Option<&str>, details: Option<&str>) -> Option<LimitM
         .or_else(|| details.and_then(LimitModel::of))
 }
 
+/// Issue #3392: the stop text handed to the rotator: the last assistant
+/// message, then the error details, one per line. The rotator's parser
+/// reads only a line in a usage-limit message's shape.
+pub fn stop_text(message: Option<&str>, details: Option<&str>) -> String {
+    [message, details]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Issue #3392: whether a session whose `CLAUDE_CONFIG_DIR` is
+/// `config_dir` uses the login in `home/.claude`, the one the rotator
+/// moves: the variable unset or empty, or naming that directory. A profile
+/// directory holds its own login, which the rotator does not move.
+pub fn home_session(config_dir: Option<&std::ffi::OsStr>, home: Option<&std::path::Path>) -> bool {
+    match config_dir.filter(|d| !d.is_empty()) {
+        None => true,
+        Some(dir) => home.is_some_and(|h| std::path::Path::new(dir) == h.join(".claude")),
+    }
+}
+
 /// The limit event: SHA-256 (lowercase hex) of the session id, `error`,
 /// `error_details`, `last_assistant_message` and `live`, the login the
 /// session stopped on: the outgoing login (`from_login`) of a swap the hook

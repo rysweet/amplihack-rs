@@ -1,0 +1,17 @@
+### The rotator sees a shared login run out, and a limit stop moves it at once
+
+#### Fixed
+
+- The rotator reads its live login from the usage endpoint in every cycle,
+  in `profile rotate`, its `--dry-run` and every watch cycle, and never from
+  a stored reading. A login that another host also uses showed this host's
+  last figure until the stored reading aged out, so sessions on both hosts
+  stopped at the limit before either rotator moved. A saved 429 retry
+  deadline still declines the read with nothing sent. Candidates and
+  `profile usage` keep their stored readings.
+- The `limit-resume` hook now hands a usage-limit stop on the live login of
+  a `~/.claude` session to the rotator, through the hidden
+  `amplihack profile note-limit` command. The stop is recorded as a recipe
+  step's limit is, so the rotator moves at once instead of at its next
+  reading, and the hook then continues the session in its pane. A failed
+  hand-off is logged as `limit-note-failed` and the wait goes on.

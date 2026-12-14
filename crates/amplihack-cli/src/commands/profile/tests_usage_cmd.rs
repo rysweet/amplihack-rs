@@ -220,6 +220,7 @@ fn cache_reader(store: super::store::ProfileStore) -> super::usage_cmd::RowReade
         now: NOW,
         keep_raw: false,
         record_usage: false,
+        live_unstored: false,
     }
 }
 

@@ -1142,8 +1142,10 @@ with new times, so a lower cached figure in the same window, or with no
 reset time to compare, is read again. See the
 [cache recovery contract](../reference/profile-command.md#stale-live-reading).
 
-The live re-read uses the configured probe method with passive readings
-off. A direct read uses the credentials in `~/.claude` (the rotator
+Each cycle reads the live login itself with passive readings off as well
+(issue #3392), because another host on the same login leaves no trace in
+this host's stored readings. The live re-read uses the configured probe
+method with passive readings off. A direct read uses the credentials in `~/.claude` (the rotator
 home's `.claude` directory), never the copy stored in
 `~/.claude-profiles/<name>`, which is stale or absent while the login is
 live. It never refreshes the token and writes no file. Probe modes `auto`
@@ -1715,6 +1717,11 @@ account ID or an e-mail address. The full rules are in
 A swap only helps a session that sends another request. When a turn ends
 on a usage limit, amplihack's `limit-resume` hook waits for the rotator to
 swap `~/.claude` to a login with room, then continues the session.
+When the session runs on `~/.claude` and stopped on the rotator's live
+login, the hook first tells the rotator about the stop, so the rotator
+moves at once instead of at its next reading (issue #3392). This matters
+when another host uses the same login: this host's rotator cannot see that
+use until it reads the login again.
 
 For a session that runs in tmux, the hook answers the usage-limit menu
 itself. It runs inside the session's own process tree, and once the rotator
