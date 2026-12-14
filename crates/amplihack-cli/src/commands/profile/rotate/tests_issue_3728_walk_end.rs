@@ -6,11 +6,12 @@
 //!   on a read of that login in the cycle (`fresh_credit.rs`). Two routes
 //!   reach such a move: the walk returns it after a read answers HTTP 429,
 //!   and the live step decides it after the walk, on the live credit login's
-//!   projected session.
+//!   projected session. Issue #3734: after a read of the cycle answered HTTP
+//!   429 no such read is made, and the call before the move decides.
 //! - The second event in the walk's own order: a login whose stated reset
 //!   has passed is read first and answers HTTP 429, so the login with the
-//!   most room is carried, and the move to it rests on the freshness gate's
-//!   read and its one test call.
+//!   most room is carried. Issue #3734: the move to it rests on the reading
+//!   the cycle holds, with no further read or test call.
 //!
 //! The tests assert on read and call counts, the outcome, the swap reason,
 //! which login is live and the login or reason a log line names. None
@@ -35,10 +36,13 @@ fn credit_carried(c: &mut Ctx, t: i64, live_session: f64) {
 
 /// Point 12, the walk's route: `work` is at its session threshold, and the
 /// plan login `spare`, with no kept reading, answers HTTP 429, which ends the
-/// walk with an `overflow-in` move onto `damson`, which it did not read. The gate reads
-/// `damson` once, finds it above the line, and the cycle does not move.
+/// walk with an `overflow-in` move onto `damson`, which it did not read.
+/// Issue #3734: after the 429 the cycle makes no further usage read, so the
+/// gate does not read `damson`. It has no reading for the rest of the cycle,
+/// as a credit login whose read failed (issue #3778), and the call before
+/// the move decides: here it is accepted and the cycle moves.
 #[test]
-fn a_credit_login_the_walk_did_not_read_is_read_before_a_move_onto_it() {
+fn after_a_refused_read_a_carried_credit_login_is_not_read_and_its_call_decides() {
     let f = fleet(&["damson"], &[]);
     private_run(&f, |t| {
         let mut c = watch(&f);
@@ -46,11 +50,11 @@ fn a_credit_login_the_walk_did_not_read_is_read_before_a_move_onto_it() {
         credit_carried(&mut c, t, 90.0);
         refuse("spare");
         let outcome = cycle(&mut c, t, Mode::Watch);
-        assert_ne!(outcome, CycleOutcome::Swapped);
-        assert!(f.live_is("work"), "{outcome:?}");
+        assert_eq!(outcome, CycleOutcome::Swapped);
+        assert!(f.live_is("damson"), "{outcome:?}");
         assert_eq!(swaps(), [Reason::OverflowIn], "the walk's decision");
-        assert_eq!((reads("work"), reads("spare"), reads("damson")), (1, 1, 1));
-        assert!(calls().is_empty(), "no call before a move that is not made");
+        assert_eq!((reads("work"), reads("spare"), reads("damson")), (1, 1, 0));
+        assert_eq!(calls(), ["damson"], "the call before the move (#3627)");
         let log = f.log();
         assert!(!lines_with(&log, "reread: damson").is_empty(), "{log}");
     });
@@ -96,7 +100,8 @@ fn a_credit_login_read_below_the_line_by_the_gate_is_moved_onto() {
         refuse("spare");
         assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Swapped);
         assert!(f.live_is("damson"));
-        assert_eq!(reads("damson"), 1);
+        // Issue #3734: `spare`'s 429 ends the cycle's reads.
+        assert_eq!(reads("damson"), 0);
         assert_eq!(calls(), ["damson"], "the call before the move (#3627)");
     });
 }
@@ -105,12 +110,12 @@ fn a_credit_login_read_below_the_line_by_the_gate_is_moved_onto() {
 /// a session reset that has passed, so it is read first, and its read
 /// answers HTTP 429, which ends the walk. `alder` and `birch` are carried on
 /// their kept readings, taken after their windows' resets. The cycle
-/// decides to leave overflow for `alder`; the gate's read of `alder` answers
-/// HTTP 429, and the gate's one test call on it is accepted, so the cycle
-/// moves to `alder` with reason `overflow-out`. The `wake:` line names the
-/// HTTP 429 that ended the walk.
+/// decides to leave overflow for `alder`. Issue #3734: after the 429 the
+/// gate reads nothing and makes no test call; it takes `alder` on the
+/// reading the cycle holds, so the cycle moves to `alder` with reason
+/// `overflow-out`. The `wake:` line names the HTTP 429 that ended the walk.
 #[test]
-fn a_refused_first_read_leaves_overflow_on_the_gate_test_call() {
+fn a_refused_first_read_leaves_overflow_on_the_kept_reading_with_no_read() {
     let f = fleet(&["alder", "aspen", "birch"], &[]);
     private_run(&f, |t| {
         let mut c = watch(&f);
@@ -120,8 +125,8 @@ fn a_refused_first_read_leaves_overflow_on_the_gate_test_call() {
         assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Swapped);
         assert!(f.live_is("alder"));
         assert_eq!(swaps().last(), Some(&Reason::OverflowOut));
-        assert_eq!(calls(), ["alder"], "the gate's one test call");
-        assert_eq!((reads("work"), reads("aspen"), reads("alder")), (1, 1, 1));
+        assert!(calls().is_empty(), "{:?}", calls());
+        assert_eq!((reads("work"), reads("aspen"), reads("alder")), (1, 1, 0));
         assert_eq!((reads("birch"), reads("spare")), (0, 0));
         let log = f.log();
         let wake = lines_with(&log, "wake: read");

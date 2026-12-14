@@ -43,7 +43,7 @@
 
 use super::super::cycle::Ctx;
 use super::super::decide::last_good::LAST_GOOD_MAX_AGE_SECS;
-use super::super::decide::target_confirm::Facts;
+use super::super::decide::target_confirm::{Facts, refused_read};
 use super::super::decide::{Measured, Probed, Reading, target};
 use super::super::measure::timeout_quiet;
 use super::super::settings::Settings;
@@ -114,7 +114,8 @@ pub(in crate::commands::profile::rotate) fn test_call(
 /// `facts` for the target `to`, with `swap_due` set when a test call on it
 /// is accepted. The call is made only when the swap is not due, the reading
 /// the decision used for `to` followed its windows' resets (`post`), and
-/// the other guards would let the target be taken.
+/// the other guards would let the target be taken. Issue #3734: no call is
+/// made for a refused read, which those guards alone let be taken.
 pub(super) fn with_call(
     ctx: &Ctx,
     to: &ProfileName,
@@ -123,8 +124,9 @@ pub(super) fn with_call(
     tested: &mut BTreeMap<ProfileName, bool>,
     left: Duration,
 ) -> Facts {
-    let guarded = facts.recent && facts.model_known && !facts.model_full && !facts.above_live;
-    if facts.swap_due || !post || !guarded {
+    let guarded = facts.on_record();
+    let refused = facts.label.is_some_and(refused_read);
+    if facts.swap_due || !post || !guarded || refused {
         return facts;
     }
     Facts {

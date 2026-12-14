@@ -275,6 +275,7 @@ pub fn annotate(seen: &Seen, name: &ProfileName, shown: &mut Shown) {
             label,
             reading,
             age,
+            ..
         } => {
             shown.label = Some(label.as_str());
             shown.note = Some(format!(
@@ -344,14 +345,21 @@ pub fn line_reading(seen: &Seen, to: &ProfileName, p: &super::Probed) -> Reading
 }
 
 /// The target figures of a `swap` line: a target chosen on its last good
-/// reading shows that reading and its age; one accepted unread at a limit
+/// reading shows that reading, its age and, issue #3734, when it was taken
+/// (UTC); one accepted unread at a limit
 /// (#2820) shows its figures and how old they are; any other shows its
 /// figures as read, with no `cycle`-line reason. Only [`swap_line`] builds
 /// the line.
 fn swap_target(seen: &Seen, to: &ProfileName, shown: Shown) -> Shown {
     match seen.logins.get(to).map(|st| &st.basis) {
-        Some(Basis::LastGood { reading, age, .. }) => Shown {
-            note: Some(format!("last {}m ago", minutes(*age))),
+        Some(Basis::LastGood {
+            reading, age, at, ..
+        }) => Shown {
+            note: Some(format!(
+                "last {}m ago at {}",
+                minutes(*age),
+                utc_minute(*at)
+            )),
             ..Shown::from_reading(*reading)
         },
         _ => {

@@ -74,6 +74,8 @@ fn facts() -> Facts {
         label: None,
         recent: false,
         above_live: false,
+        refused: false,
+        declined: false,
     }
 }
 
@@ -179,6 +181,8 @@ fn at_the_cap_a_failed_target_is_not_tried_and_never_accepted() {
                     label,
                     recent: false,
                     above_live: false,
+                    refused: false,
+                    declined: false,
                 };
                 assert_eq!(next(&f), Step::NotTried(Limit::Count), "{f:?}");
             }
@@ -244,7 +248,8 @@ fn a_blocked_live_login_takes_a_target_on_its_recent_reading() {
 
 /// Issues #2820, #3105 and #3691 together: when the swap is not due (an
 /// upgrade or a plan-room move), or without a recent reading, nothing is
-/// taken without a fresh reading.
+/// taken without a fresh reading. Issue #3734: a refused read (HTTP 429) is
+/// the exception, covered below; these use a transport failure.
 #[test]
 fn without_a_due_swap_or_a_recent_reading_nothing_is_taken_unread() {
     for (swap_due, recent) in [(false, true), (true, false), (false, false)] {
@@ -255,10 +260,10 @@ fn without_a_due_swap_or_a_recent_reading_nothing_is_taken_unread() {
         };
         let f = Facts {
             failed_now: true,
-            label: Some(Http429),
+            label: Some(Transport),
             ..base
         };
-        assert_eq!(next(&f), Step::Reject(Why::Unknown(Http429)), "{f:?}");
+        assert_eq!(next(&f), Step::Reject(Why::Unknown(Transport)), "{f:?}");
         let f = Facts {
             attempts: MAX_REREADS_PER_CYCLE,
             ..base
@@ -345,7 +350,8 @@ fn ac5_a_rejected_target_leaves_the_alternatives_for_a_later_cycle() {
             ("second", rd(10.0, 50.0, stale_at())),
             ("direct", rd(20.0, 60.0, None)),
         ],
-        &[("lg", Http429)],
+        // Issue #3734: not a refusal, which would end this cycle's reads.
+        &[("lg", Transport)],
         Some(reread_ac5),
     );
     assert_eq!(out, CycleOutcome::Stayed, "{}", f.log());
@@ -374,7 +380,8 @@ fn ac5_after_one_rejected_confirmation_nothing_is_swapped() {
             ("c", rd(0.0, 30.0, stale_at())),
             ("lg", unread()),
         ],
-        &[("lg", Http429)],
+        // Issue #3734: not a refusal, which would end this cycle's reads.
+        &[("lg", Transport)],
         Some(reread),
     );
     assert_eq!(out, CycleOutcome::StayedUnread, "{}", f.log());

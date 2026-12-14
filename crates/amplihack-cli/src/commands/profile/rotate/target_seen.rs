@@ -153,6 +153,15 @@ impl Extra {
         (at < newest).then(|| newest.abs_diff(at))
     }
 
+    /// Issue #3734: whether a usage read of this cycle was refused by the
+    /// endpoint (`target_confirm::refused_read`): the live login's or a
+    /// candidate's. No further usage read is made in the cycle. In memory
+    /// only: the next cycle reads as usual.
+    pub fn refused(&self) -> bool {
+        let refused = super::target_confirm::refused_read;
+        self.live_label.is_some_and(refused) || self.labels.values().any(|l| refused(*l))
+    }
+
     /// The last good reading that stands in for `name`'s failed probe `p`:
     /// only for an unknown, labelled probe that read nothing, never for a
     /// login rejected at confirmation, and never when a newer reading of
@@ -319,6 +328,7 @@ pub fn build(
                 reading: lg.reading,
                 // A reading dated after `now` (a clock step back) is 0 old.
                 age: u64::try_from(now.saturating_sub(lg.at)).unwrap_or(0),
+                at: lg.at,
             },
             _ if p.reading != Reading::Failed || p.spend_limit => Basis::Probe,
             (_, Some(label)) => Basis::Unknown(label),

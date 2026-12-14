@@ -363,7 +363,7 @@ fn ac5_i_a_blocked_live_login_moves_on_the_last_good_readings_of_unread_candidat
         );
         let log = assert_moved(label, &f, out, "aa");
         assert!(
-            log.contains("target s=30% w=40% last 30m ago reason="),
+            log.contains("target s=30% w=40% last 30m ago at "),
             "{label}: {log}"
         );
         let tail = format!(
@@ -710,6 +710,8 @@ fn facts() -> Facts {
         label: None,
         recent: false,
         above_live: false,
+        refused: false,
+        declined: false,
     }
 }
 
@@ -756,10 +758,20 @@ fn a_recent_reading_is_accepted_at_a_limit_only_when_the_live_login_is_blocked()
     assert_eq!(
         next(&Facts {
             swap_due: false,
+            label: Some(ProbeLabel::Transport),
             ..failed
         }),
         Step::NotTried(Limit::Count),
         "issue #3105: a full live login with no block never takes it"
+    );
+    // Issue #3734: a refused read is taken on its reading on record, due
+    // or not.
+    assert_eq!(
+        next(&Facts {
+            swap_due: false,
+            ..failed
+        }),
+        Step::AcceptUnconfirmed(ProbeLabel::Http429)
     );
     assert_eq!(
         after_unknown(ProbeLabel::Transport, &failed),

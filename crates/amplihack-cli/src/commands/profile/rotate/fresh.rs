@@ -200,15 +200,18 @@ pub(super) fn settle_timed(
         // good reading followed its windows' resets stands in for a due swap.
         let post = post::post_reset(ctx, &to, t).is_some();
         let due = reread::due(&m) || (post && extra.tested.get(&to) == Some(&true));
+        let known = extra.unconfirmed.get(&to).copied();
+        // Issue #3734: no read follows a refusal in the cycle.
+        let refused = extra.refused();
+        let by_refusal = reread::by_refusal(&extra, &to, &probes[i].1);
         if (attempts > 0 || mode == Reread::Never || ctx.reread.is_none())
-            && (!due || !recent || !weeks.allow_unread() || done.contains(&to))
+            && (!(due || by_refusal) || !recent || !weeks.allow_unread() || done.contains(&to))
         {
             reread::stay_unconfirmed(ctx, &mut m);
             break;
         }
-        let known = extra.unconfirmed.get(&to).copied();
         if let Some(why) = known
-            && due
+            && (due || by_refusal)
             && weeks.allow_unread()
         {
             unconfirmed = Some((to, why));
@@ -220,7 +223,8 @@ pub(super) fn settle_timed(
         let failed_now = known_label.is_some()
             || (p_now.reading == Reading::Failed && !p_now.carried && !p_now.still_running);
         let mut read = None;
-        if !failed_now && (done.contains(&to) || mode == Reread::Never || ctx.reread.is_none()) {
+        let no_reader = mode == Reread::Never || ctx.reread.is_none();
+        if !failed_now && (done.contains(&to) || (no_reader && !refused)) {
             // No hook or locked revalidation: never make another read.
             probes[i].1 = Probed::failed();
         } else {
@@ -242,6 +246,8 @@ pub(super) fn settle_timed(
                 label: known_label.or_else(|| extra.labels.get(&to).copied()),
                 recent,
                 above_live: weeks.above_live,
+                refused,
+                declined: extra.tested.get(&to) == Some(&false),
             };
             let facts = if failed_now {
                 post::with_call(ctx, &to, facts, post, &mut extra.tested, remaining)
@@ -287,6 +293,14 @@ pub(super) fn settle_timed(
                     // The gate's time budget is spent: unknown for this cycle.
                     lines.push(fresh_msg::time_limit(&to));
                     extra.labels.insert(to.clone(), ProbeLabel::Timeout);
+                    extra.rejected.insert(to.clone());
+                    probes[i].1 = Probed::failed();
+                }
+                Step::NotTried(Limit::Refused) => {
+                    // Issue #3734: no read after a refusal; unknown for the cycle.
+                    lines.push(fresh_msg::refused(&to));
+                    extra.labels.insert(to.clone(), ProbeLabel::NotReadRefused);
+                    not_tried.insert(to.clone());
                     extra.rejected.insert(to.clone());
                     probes[i].1 = Probed::failed();
                 }

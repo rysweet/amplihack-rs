@@ -242,7 +242,13 @@ fn rising_use_swaps_on_the_third_counted_failure_after_cached_cycles() {
                     assert!(f.live_is("target"));
                 } else {
                     assert_eq!(outcome, CycleOutcome::Swapped);
-                    assert_eq!(calls, [name("reserve")]);
+                    // Issue #3734: after a live read that answered HTTP 429
+                    // the cycle reads no target again.
+                    let read: &[ProfileName] = match label {
+                        Some(ProbeLabel::Http429) => &[],
+                        _ => &[name("reserve")],
+                    };
+                    assert_eq!(calls, read);
                     assert!(f.live_is("reserve"));
                 }
             }

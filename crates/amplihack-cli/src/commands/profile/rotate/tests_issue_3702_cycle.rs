@@ -117,10 +117,11 @@ fn spare_at(session: f64) -> Vec<(&'static str, Probed)> {
 
 /// (a) The live login's last reading, 94%, is within `--margin` of
 /// `--session-at`, and its next reading answers 429. The swap is due at
-/// once, with no failed-probe damping, and goes to `spare` after the target
-/// gate reads it again.
+/// once, with no failed-probe damping, and goes to `spare`. Issue #3734:
+/// after the 429 the target gate reads nothing more in the cycle, so
+/// `spare` is taken on the reading the cycle made of it.
 #[test]
-fn a_live_login_unknown_near_the_line_swaps_at_once_to_a_confirmed_target() {
+fn a_live_login_unknown_near_the_line_swaps_at_once_on_the_targets_reading() {
     let e = env();
     take_key_from_home(&e);
     near::CLOCK.store(now(), Ordering::SeqCst);
@@ -134,8 +135,10 @@ fn a_live_login_unknown_near_the_line_swaps_at_once_to_a_confirmed_target() {
     let log = log_of(&e);
     assert_eq!(got, CycleOutcome::Swapped, "{log}");
     assert_eq!(ino_at(&e.live()), Some(e.t), "spare is live: {log}");
+    // Issue #3734: the live read answered HTTP 429, so the cycle reads no
+    // target again; `spare` is taken on the reading the cycle made of it.
     let confirmed = near::TARGET_CALLS.lock().unwrap().clone();
-    assert!(confirmed.iter().any(|n| n == "spare"), "{confirmed:?}");
+    assert!(confirmed.is_empty(), "{confirmed:?}");
 }
 
 /// (b) The same, with a last reading well below the line: no swap is due
@@ -383,8 +386,10 @@ fn after_a_restart_the_stored_reading_makes_the_swap_due() {
     let log = log_of(&e);
     assert_eq!(got, CycleOutcome::Swapped, "{log}");
     assert_eq!(ino_at(&e.live()), Some(e.t), "spare is live: {log}");
+    // Issue #3734: the live read answered HTTP 429, so the cycle reads no
+    // target again; `spare` is taken on the reading the cycle made of it.
     let confirmed = restart::TARGET_CALLS.lock().unwrap().clone();
-    assert!(confirmed.iter().any(|n| n == "spare"), "{confirmed:?}");
+    assert!(confirmed.is_empty(), "{confirmed:?}");
 }
 
 lane!(reset);

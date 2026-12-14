@@ -158,7 +158,8 @@ type Probes = Vec<(ProfileName, Probed)>;
 /// ([`Reread::Never`]) or with no reader. A read that fails leaves the login
 /// unknown, as a failed probe is, with the read's label; so does a fresh
 /// reading that still shows a passed reset. Neither is read again in the
-/// cycle. A good reading replaces the stored one in the probes the cycle
+/// cycle. Issue #3734: once a usage read of the cycle was refused (HTTP
+/// 429), no read is made and the login stays unknown. A good reading replaces the stored one in the probes the cycle
 /// keeps, and the login counts as confirmed, so the confirmation takes that
 /// reading if the login becomes the target. One with a model's week at
 /// `--week-at` is rejected as the confirmation rejects a target (#3347), so
@@ -193,6 +194,12 @@ pub(super) fn passed(
             // The time limit is spent: unknown for this cycle, with the line
             // a target the confirmation could not read for time is given.
             m.fresh_lines.push(fresh_msg::time_limit(&to));
+            continue;
+        }
+        if m.seen.extra.refused() {
+            // Issue #3734: a usage read of the cycle was refused; none
+            // follows, and the login stays unknown, as unread.
+            m.fresh_lines.push(fresh_msg::refused(&to));
             continue;
         }
         let mut lines = std::mem::take(&mut m.fresh_lines);
@@ -337,6 +344,27 @@ pub(super) fn after_unknown(
             ..facts
         },
     )
+}
+
+/// Issue #3734: whether the target `to`, with probe `p`, may be taken on the
+/// reading the decision used because a read was refused, whatever a due
+/// swap says: it was accepted so earlier in the cycle, or its probe failed
+/// this cycle with a refusal label, or, with a probe that did not fail, a
+/// read of the cycle was refused so it will not be read. Never after a test
+/// call on it this cycle was not accepted (issue #3728).
+pub(super) fn by_refusal(extra: &Extra, to: &ProfileName, p: &Probed) -> bool {
+    if extra.tested.get(to) == Some(&false) {
+        return false;
+    }
+    let failed = p.reading == Reading::Failed && !p.carried && !p.still_running;
+    match extra.unconfirmed.get(to) {
+        Some(why) => why.refusal(),
+        None if failed => extra
+            .labels
+            .get(to)
+            .is_some_and(|l| target_confirm::refused_read(*l)),
+        None => extra.refused(),
+    }
 }
 
 /// A target without confirmation leaves the existing stay explanation visible.

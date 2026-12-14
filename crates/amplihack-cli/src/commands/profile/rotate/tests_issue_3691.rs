@@ -115,9 +115,11 @@ fn a_due_swap_onto_a_full_model_week_stays() {
 // --- (c): a swap that is not due ---------------------------------------------------
 
 /// (c) The live login has room, so any move is an upgrade, not a due swap.
-/// A target that rereads HTTP 429 is rejected and the cycle stays, as before.
+/// Issue #3734: a target whose read answered HTTP 429 is taken on its last
+/// good reading all the same, and the swap line says so. A target whose
+/// read failed in transport is rejected and the cycle stays, as before.
 #[test]
-fn a_swap_that_is_not_due_stays_when_its_target_rereads_429() {
+fn a_swap_that_is_not_due_moves_on_a_429_and_stays_on_a_transport_failure() {
     for (label, s) in BOTH {
         let f = fleet(&["aa", "bb"], &[]);
         f.history("aa", 600, 0, 0);
@@ -126,6 +128,17 @@ fn a_swap_that_is_not_due_stays_when_its_target_rereads_429() {
         f.model_week("bb", 10.0);
         let table = [("aa", unread()), ("bb", unread())];
         let out = run(&f, s(), rd(60.0, 60.0, None), &table, LABELS);
+        let log = f.log();
+        assert_eq!(out, CycleOutcome::Swapped, "{label}: {log}");
+        assert!(f.live_is("aa"), "{label}: {log}");
+        assert!(log.contains("unconfirmed (HTTP 429"), "{label}: {log}");
+        let f = fleet(&["aa", "bb"], &[]);
+        f.history("aa", 600, 0, 0);
+        f.history("bb", 600, 0, 0);
+        f.model_week("aa", 10.0);
+        f.model_week("bb", 10.0);
+        let transport = [("aa", ProbeLabel::Transport), ("bb", ProbeLabel::Transport)];
+        let out = run(&f, s(), rd(60.0, 60.0, None), &table, &transport);
         assert_stays(label, &f, out);
     }
 }

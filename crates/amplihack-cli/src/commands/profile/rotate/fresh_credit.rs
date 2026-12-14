@@ -24,7 +24,9 @@
 //! chosen by reading, and again whenever a decision it makes again moves
 //! onto such a login. A read that says nothing, HTTP 429 included, leaves
 //! the login with no reading for the rest of the cycle (`reread: <name>
-//! failed; treated as unknown`). Issue #3778: it stays a target, as any
+//! failed; treated as unknown`). Issue #3734: once a usage read of the cycle
+//! was refused (HTTP 429), no read is made and the login has no reading
+//! (`reread: <name> not read after HTTP 429; treated as unknown`). Issue #3778: it stays a target, as any
 //! credit login whose read failed does, and the entry call decides. So does
 //! a login that cannot be read: under the lock (`Reread::Never`), with no
 //! reader, or with nothing left of the time limit (`reread: <name> time
@@ -50,6 +52,7 @@ use super::super::cycle::Ctx;
 use super::super::decide::target_seen::Extra;
 use super::super::decide::{Decision, Probed, Reading, Reason};
 use super::super::fresh_msg;
+use super::super::measure::ProbeLabel;
 use super::super::observe::{Measurement, Snap};
 use super::Reread;
 use super::reread::fresh_probe;
@@ -128,6 +131,12 @@ pub(super) fn read_into(
         return true;
     };
     probes[i].1 = match ctx.reread.filter(|_| mode == Reread::Allowed) {
+        // Issue #3734: a usage read of the cycle was refused; none follows.
+        Some(_) if extra.refused() => {
+            lines.push(fresh_msg::refused(to));
+            extra.labels.insert(to.clone(), ProbeLabel::NotReadRefused);
+            Probed::failed()
+        }
         Some(_) if left.is_zero() => {
             lines.push(fresh_msg::time_limit(to));
             Probed::failed()

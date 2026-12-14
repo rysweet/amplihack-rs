@@ -209,15 +209,20 @@ fn a_due_swap_onto_a_target_whose_only_reading_failed_with_nothing_stored_stays(
 }
 
 /// The live login has room, so the move is an upgrade and not due. The
-/// target is read in this cycle with no per-model week, its reread answers
-/// HTTP 429, and it is rejected as before: the cycle stays.
+/// target is read in this cycle with no per-model week and its reread
+/// answers HTTP 429. Issue #3734: a refused read is not a reading, so the
+/// target is taken on the reading the cycle made of it, which reported no
+/// per-model week, and the swap line says it was not confirmed.
 #[test]
-fn a_swap_that_is_not_due_stays_when_its_target_read_with_no_model_week_rereads_429() {
+fn a_swap_that_is_not_due_moves_when_its_target_read_with_no_model_week_rereads_429() {
     for (label, s) in BOTH {
         let f = fleet(&["aa"], &[]);
         let (out, rereads) = cycle(&f, s(), rd(60.0, 60.0, None), rd(0.0, 0.0, None), &[]);
         assert_eq!(rereads, 1, "{label}: the upgrade's target is read again");
-        assert_stays(label, &f, out);
+        let log = f.log();
+        assert_eq!(out, CycleOutcome::Swapped, "{label}: {log}");
+        assert!(f.live_is("aa"), "{label}: {log}");
+        assert!(log.contains("unconfirmed (HTTP 429"), "{label}: {log}");
     }
 }
 

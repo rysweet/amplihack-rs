@@ -91,6 +91,13 @@ pub fn time_limit(name: &ProfileName) -> String {
     format!("reread: {name} time limit reached; treated as unknown")
 }
 
+/// Issue #3734: `reread: <name> not read after HTTP 429; treated as
+/// unknown`: a usage read of the cycle was refused, so no further read is
+/// made in it.
+pub fn refused(name: &ProfileName) -> String {
+    format!("reread: {name} not read after HTTP 429; treated as unknown")
+}
+
 /// `damp: <name> swapped away exhausted; no later reading shows room`.
 pub fn still_damped(name: &ProfileName) -> String {
     format!("damp: {name} swapped away exhausted; no later reading shows room")

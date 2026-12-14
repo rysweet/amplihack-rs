@@ -162,22 +162,42 @@ static READ_UNKNOWN_ROOM: Calls = Mutex::new(Vec::new());
 
 fn reread_unknown_room(_: &Ctx, who: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel>) {
     record(&READ_UNKNOWN_ROOM, who);
-    (unread(), Some(ProbeLabel::Http429))
+    (unread(), Some(ProbeLabel::Transport))
 }
 
 #[test]
 fn a_kept_target_whose_reread_says_nothing_is_rejected_while_the_live_login_has_room() {
     // Below `--session-at 85`, so the move is an upgrade and not due (issue
-    // #3691): an unknown re-read is a rejection.
+    // #3691): an unknown re-read is a rejection. Issue #3734: one that
+    // answered HTTP 429 is not (below).
     let (out, moved, log) = run_on_kept(rd(75.0, 40.0, None), reread_unknown_room);
     assert_ne!(out, CycleOutcome::Swapped, "{log}");
     assert!(!moved, "{log}");
     assert_eq!(calls(&READ_UNKNOWN_ROOM), ["top"]);
     assert!(
-        log.contains("reject: top reading unknown (HTTP 429)"),
+        log.contains("reject: top reading unknown (transport)"),
         "{log}"
     );
     assert!(!log.contains("unconfirmed"), "{log}");
+}
+
+static READ_REFUSED_ROOM: Calls = Mutex::new(Vec::new());
+
+fn reread_refused_room(_: &Ctx, who: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel>) {
+    record(&READ_REFUSED_ROOM, who);
+    (unread(), Some(ProbeLabel::Http429))
+}
+
+/// Issue #3734: a refused re-read is not a reading. The upgrade is taken on
+/// the kept reading, the one the decision used, and the swap line says it
+/// was not confirmed.
+#[test]
+fn a_kept_target_whose_reread_answers_429_is_taken_on_its_kept_reading() {
+    let (out, moved, log) = run_on_kept(rd(75.0, 40.0, None), reread_refused_room);
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert!(moved, "{log}");
+    assert_eq!(calls(&READ_REFUSED_ROOM), ["top"]);
+    assert!(log.contains(" unconfirmed (HTTP 429"), "{log}");
 }
 
 #[test]

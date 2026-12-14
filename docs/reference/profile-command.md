@@ -2017,6 +2017,15 @@ Every profile gets exactly one state:
 | `unparsed` | The `/usage` output had nothing recognisable. Run again with `--raw` to see what Claude said. |
 | `error` | The probe could not run. The reason goes to stderr in both modes, and the JSON also has it in `error`. |
 
+A login billed to usage credits shows no session or week line in `/usage`,
+only its spend section (issue #3847): a line that starts with `Extra usage`
+or `Usage credits`, with a spend figure on it or on one of the next three
+lines, either an amount against a limit (`$12.40 / $50.00 spent`,
+`$12.40 of $50.00`) or a percentage (`25% used`). With no usage line read,
+such a section gives `ok`, or `spend_limit` when the figure shows the limit
+reached, with no session or week figure. A heading with no figure, such as
+`Extra usage not enabled`, is not a reading and stays `unparsed`.
+
 After the excluded, API-key and `sign-in ended` row rules, the first applicable
 usage state in this order wins: `error`, `timeout`,
 `spend_limit`, `session_exhausted`, `weekly_exhausted`, `ok`,
@@ -7857,6 +7866,7 @@ does not start another candidate's probe.
 | Failed or unknown confirmation, on a due swap, with a recent usable target reading, the target's per-model weeks known and none at or above `--week-at` | Accept the target on that recent reading under issue #2820's recovery rule. The per-model weeks are known when a per-model week of the target's current week is in its probe or stored reading, or when a reading the rotator made of the target reported none. When the target's read in this cycle failed, a `watch` rotator's kept reading of the target counts as such a reading if it was taken no earlier than the reading the decision used. Otherwise the target is unknown and rejected. |
 | Failed or unknown confirmation, on a due swap, while the live login has no recorded block, with the target's reading showing more session or week use than the live login's reading, or than its last good reading when the live read also failed | Reject the target and reconsider selection. When every target shows more use, stay. |
 | The target's read in this cycle failed or was unknown, on a swap that is not due (`overflow-out`, plan-room, upgrade), and the reading the rotator kept of the target was taken after its windows' stated resets | One test call on the target: the call of the [accepted-call check](#the-accepted-call-check), at most once per login per cycle, never in a read-only run and never with no check installed. When the call is accepted, the target is taken on the reading the decision used under the due-swap guards below: at most five hours old, later than its last departure or damping, its per-model weeks known with none at or above `--week-at`, and no more use than a live login that can still run. A live credit login at a threshold can still run; a blocked one cannot. The swap line marks the target `unconfirmed (<label>, reading <n>s old)`. Any other answer rejects the target for the cycle. |
+| The target's read in this cycle, or its confirming read, answered HTTP 429 (`HTTP 429`, `HTTP 429 (usage retry deadline not saved)`, or `not read after HTTP 429`), due swap or not | A refused read is not a reading (issue #3734). Accept the target on the reading the decision used, its last good reading for a failed probe, under the data guards of the due-swap rule: at most five hours old and later than its last departure or damping, its per-model weeks known with none at or above `--week-at`, and no more use than the live login. No test call is made. A target whose test call this cycle was not accepted, or which fails a guard, is rejected as before. `HTTP 429 (usage retry deadline not passed)` sent no request and is not a refusal. |
 | Failed or unknown confirmation on a swap that is not due, with no accepted test call | Reject the target. |
 | The target's measurement read is still running | Not a failed read. When that read is still in flight, the gate waits for it to end, with no timer of its own, and confirms on its result in the same cycle. When nothing is in flight for it, the gate reads the target again. Either is the target's one confirmation. |
 | Superseded or still-stale confirmation | Reject the target. |
@@ -7908,11 +7918,28 @@ can use its last good reading without a retry. A labelled confirming-read failur
 can use the reading selected before that read. A target's own block, an old
 reading or a superseded confirming read never qualifies.
 
+Once a usage read of the cycle has answered HTTP 429 (the live login's or a
+candidate's), the cycle makes no further usage read (issue #3734). The gate
+reads no target again: a target it would have read is accepted on the
+reading it holds under the guards above (`unconfirmed (not read after HTTP
+429, reading <n>s old)`), or is unknown for the cycle (`reread: <name> not
+read after HTTP 429; treated as unknown`). The read of a credit login before
+an `overflow-in` move and the read of a plan login whose stored reset has
+passed are skipped the same way; the credit login is then left to its entry
+call, as a credit login whose read failed. The rule lasts for the cycle
+only, in memory; the next cycle reads as usual. The live login's own read is
+made first and is never decided on a last good reading. The live step's
+re-read of the live login is unchanged.
+
 The existing time budget can also leave a recent target unread. After the one
 confirmation probe is used, the next eligible recent target may be accepted
 under the same recovery rule, without a second probe. Locked revalidation reuses
 that acceptance only while the swap is still due, the target's reading is
 still recent, and its model weeks are known and remain below `--week-at`.
+
+A target taken on its last good reading shows that reading's figures on the
+swap line followed by `last <N>m ago at <UTC minute>`, the time the reading
+was taken (issue #3734).
 
 The swap line reports ` unconfirmed (HTTP 429, reading <n>s old)`, or the
 corresponding probe label, ` unconfirmed (confirmation limit 1, reading <n>s old)`

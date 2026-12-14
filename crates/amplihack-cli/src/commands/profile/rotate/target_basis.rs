@@ -9,12 +9,13 @@ use super::super::Reading;
 pub enum Basis {
     /// The cycle's own probe or re-read.
     Probe,
-    /// The probe said nothing (`label`); its last good reading, `age`
-    /// seconds old, stands in.
+    /// The probe said nothing (`label`); its last good reading, taken at
+    /// `at` (epoch seconds) and `age` seconds old, stands in.
     LastGood {
         label: ProbeLabel,
         reading: Reading,
         age: u64,
+        at: i64,
     },
     /// The probe said nothing and there is no last good reading.
     Unknown(ProbeLabel),
