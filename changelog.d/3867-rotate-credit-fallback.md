@@ -13,9 +13,13 @@
   credit-limit block, a spend-limit report, or the cycle's keep-out and
   organisation rules keep the profile out. While the host is on it for want
   of plan room, the ledger and the swap record give it room as for a credit
-  login, so waiting steps and sessions resume. Each cycle writes one line
-  about the profile to the rotate log. A rotator whose setting names no
-  profile in the store does not start. `rotate status` and `profile usage`
+  login, so waiting steps and sessions resume, and the swap record marks
+  the move as one between plan logins, so the login-move resume hook
+  continues sessions that show the account-change menu. Each cycle writes
+  one line about the profile to the rotate log, for the decision the cycle
+  ends with; it names any plan login the cycle did not read. A rotator or
+  autostart launch whose setting names no profile in the store does not
+  start, and the error names the flag or variable. `rotate status` and `profile usage`
   show the profile; while a rotator runs, they take it only from that
   rotator's record, and `rotate status` shows `unknown` when it cannot be
   read.

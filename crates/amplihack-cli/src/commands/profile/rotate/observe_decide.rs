@@ -231,11 +231,15 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let far = |c: &Measured| Affinity::between(source, snap.org_of(&c.name)) == Affinity::Crossing;
     let out = |c: &Measured| extra.keeps_out(&c.name) || (!may_cross && far(c));
     let read_now = |n: &ProfileName| probes.iter().any(|(m, p)| m == n && fallback::read_now(p));
+    let unread: Vec<ProfileName> = unmeasured_plan.iter().chain(&refused).cloned().collect();
     let cy = fallback::Cycle {
         live: live_name,
         live_marked: on_overflow || live_over,
         live_room: room,
         live_spend_limit: probe.spend_limit,
+        live_ended: snap.ended_owner.is_some(),
+        unread: &unread,
+        skips: &snap.skips,
         measured: &measured,
         overflow: &is_overflow,
         block: &active_block,

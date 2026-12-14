@@ -218,3 +218,26 @@ fn a_fallback_that_is_not_a_profile_in_the_store_stops_the_start() {
     let none = resolve_for(&store, &TuneFlags::default(), None, &env_of(&[])).unwrap();
     assert_eq!(none.credit_fallback.name(), None);
 }
+
+/// Review round 2 of #3873, ruling 12: the start check's error names where
+/// the name came from, the flag or the variable.
+#[test]
+fn the_start_check_names_the_source_of_a_name_that_is_no_profile() {
+    let t = tempfile::tempdir().unwrap();
+    let store = ProfileStore::new(t.path().to_path_buf());
+    let by_var = err(resolve_for(
+        &store,
+        &TuneFlags::default(),
+        None,
+        &env_of(&[(VAR, "missing")]),
+    ));
+    assert!(
+        by_var.contains(VAR) && !by_var.contains("--credit-fallback"),
+        "{by_var}"
+    );
+    let by_flag = err(resolve_for(&store, &flag("missing"), None, &env_of(&[])));
+    assert!(
+        by_flag.contains("--credit-fallback") && !by_flag.contains(VAR),
+        "{by_flag}"
+    );
+}

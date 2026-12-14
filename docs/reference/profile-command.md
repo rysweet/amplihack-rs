@@ -11185,9 +11185,11 @@ alert.
 
 `--credit-fallback PROFILE` (or `AMPLIHACK_ROTATE_CREDIT_FALLBACK`) names
 one profile the rotator takes when no plan login has room. Unset by default,
-which leaves every rule as it was. A rotator, or a one-shot cycle, whose
-setting names no profile in the store does not start: the error names the
-flag and exits 1.
+which leaves every rule as it was. A rotator, a one-shot cycle or an
+autostart launch whose setting names no profile in the store does not
+start: the error names the flag or the variable the name came from, and a
+command exits 1. An autostart launch writes the error to `rotate.err` and
+starts no rotator.
 
 - The named profile stays an ordinary plan candidate. It is ranked like any
   other login, and naming it marks nothing as overflow. While any plan login
@@ -11215,7 +11217,13 @@ flag and exits 1.
   onto credits would be undone by the next cycle's relief move.
 
   A plan login is known to have no room only from a reading taken in this
-  cycle, or from a stored window whose own reset is still ahead. A plan
+  cycle, or from a stored window whose own reset is still ahead. A reading
+  taken in this cycle with no figures (signed out, not parsed, or no week
+  figure) is no room, as the overflow rules treat it. A plan login the
+  cycle did not read at all (a session using its directory, a lease, a
+  login that is hosting or parked, one with no account record, or one
+  whose directory could not be used) does not keep the profile out; the
+  line names it. A plan
   login whose probe failed has unknown room otherwise, even when its last
   good reading was full, and unknown room keeps the fallback out, as does a
   failed probe on the live login (the
@@ -11243,13 +11251,24 @@ flag and exits 1.
   `last_cycle.live_room` and the swap record (`overflow` with tier `0`) say
   it has room unless such a block stands. A stay there is `stayed`, not a
   no-capacity ALERT. So a step waiting on a usage limit runs again after the
-  move, and the limit-resume hook resumes the sessions it waits for.
+  move, and the limit-resume hook resumes the sessions it waits for. The
+  move is also a move between plan logins, as the swap's account-move
+  approval treats it: the swap record carries `rotator_plan_move`, so the
+  [login-move resume](#login-move-resume) hook continues sessions that show
+  the account-change menu after it.
+- A live named profile whose sign-in has ended is left to the cycle's own
+  decision: its ALERT stands.
 - No rule is needed to leave it. The first cycle in which a plan login has
   room makes the ordinary relief move there.
 - Every cycle with the setting writes one line about the named profile to
   the rotate log, whatever it decides: that it is taken, that it is not
   taken and why, or that the host is on it and why. On every ALERT the line
-  says why the profile was not taken.
+  says why the profile was not taken; when it is not a candidate this
+  cycle (for example, its login needs a sign-in), the line gives the reason
+  it was skipped. The line, and whether the host is on credits, follow the
+  decision the cycle ends with, after damping, the live re-read, the entry
+  calls and revalidation: a move onto the profile that ends as a stay is
+  logged and recorded as a stay on the live login.
 - Overflow marks, `--overflow-wait` and auto-switch are unchanged. Because
   the fallback acts only on an ALERT, an overflow move that would be made
   without the setting is still made.
@@ -13076,7 +13095,7 @@ fails to parse is left unchanged and reported as `RotateInconsistent`.
 | `rotate.log.1` | The previous log, after rotation. |
 | `rotate.err` | The background process's own stdout and stderr, and one line from each launch that [started](#rotate-autostart) a rotator or failed to. Not rotated. |
 | `autostart` | The [autostart](#rotate-autostart) setting: `on` or `off` and a newline. Missing means on. |
-| `swap.json` | The [swap record](#swap-record): `seq`, `live_login`, `from_login`, `swapped_at`, `reading` (`session`, `week`, `measured_at`), for a marked overflow profile or the credit fallback taken for want of plan room, `overflow` (`tier`, `spend_block`), when the new login has no room for a model, `no_room_models`, and, when the rotator's own cycle moved between two plan logins, `rotator_plan_move` (`true`; left out otherwise, and read by the [login-move resume](#login-move-resume) hook). Written atomically, mode `0600`, under the rotate lock, only after a successful swap in a rotate cycle or a `profile switch` that moved a login. Read by the [limit-resume hook](#rotate-session-resume). Not part of the ledger; deleting it is safe, and the next swap writes `seq` 1. |
+| `swap.json` | The [swap record](#swap-record): `seq`, `live_login`, `from_login`, `swapped_at`, `reading` (`session`, `week`, `measured_at`), for a marked overflow profile or the credit fallback taken for want of plan room, `overflow` (`tier`, `spend_block`), when the new login has no room for a model, `no_room_models`, and, when the rotator's own cycle moved between two plan logins (the credit fallback taken for want of plan room counts as a plan login), `rotator_plan_move` (`true`; left out otherwise, and read by the [login-move resume](#login-move-resume) hook). Written atomically, mode `0600`, under the rotate lock, only after a successful swap in a rotate cycle or a `profile switch` that moved a login. Read by the [limit-resume hook](#rotate-session-resume). Not part of the ledger; deleting it is safe, and the next swap writes `seq` 1. |
 | `pin` | The [rotation pin](#rotate-pin): one profile name and a newline. Written by `profile switch <name>`, removed by `profile switch --none`. Not part of the ledger. |
 | `sessions-archive.last` | When the [daily session archive](#rotate-daily-session-archive) last started: epoch seconds and a newline. Written atomically before each run; removed when a run stops early after archiving something, so the next pass carries on. |
 | `owner` | The [owner marker](#rotate-owner): `unit=`, `pid=` and `since=` lines. Written by a supervised `rotate watch`, removed only by `rotate owner clear`. Not part of the ledger. |
@@ -14811,10 +14830,13 @@ A move qualifies only when all of these hold, read together:
 - the record carries `rotator_plan_move`, which only the rotator's own
   cycle writes, and only for a move between plan logins: a `profile
   switch`, a move onto or off an overflow login and a move involving an
-  API-key login leave it out, so none of them qualifies;
-- the record has no overflow, and the ledger still shows the record's
-  `live_login` live, not on an overflow profile and not as an API-key
-  login.
+  API-key login leave it out, so none of them qualifies. A move onto the
+  [credit fallback](#rotate-credit-fallback) for want of plan room is a
+  move between plan logins, as the swap's account-move approval treats it,
+  and carries it;
+- the record has no overflow, or only the credit fallback's (tier `0`),
+  and the ledger still shows the record's `live_login` live, not on an
+  overflow profile and not as an API-key login.
 
   The ledger's last cycle is not asked whether it was a `swapped` cycle.
   The rotator rewrites the last cycle every interval (600 seconds by

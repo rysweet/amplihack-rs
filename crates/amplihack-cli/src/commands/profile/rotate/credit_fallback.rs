@@ -5,7 +5,8 @@
 //! none. The value must be a valid profile name; otherwise the error names
 //! the flag or variable and shows the value escaped and cut. A rotator that
 //! starts with a name that is not a profile in the store stops with an error
-//! ([`CreditFallback::check`]), as a one-shot cycle does.
+//! ([`CreditFallback::check`]), as a one-shot cycle and an autostart
+//! launch do; that error, too, names the flag or variable the name came from.
 //!
 //! The named profile stays an ordinary plan candidate: it is ranked as any
 //! other, and naming it marks nothing as overflow. What the cycle does with
@@ -20,10 +21,12 @@ use std::ffi::OsString;
 /// `--credit-fallback` and its variable.
 pub(super) const FLAG: (&str, &str) = ("--credit-fallback", "AMPLIHACK_ROTATE_CREDIT_FALLBACK");
 
-/// The profile named as the credit fallback, if any. The name is leaked
-/// once when the settings are resolved, so `Settings` stays `Copy`.
+/// The profile named as the credit fallback, if any, and where the name
+/// came from (the flag or the variable), for the start check's error. The
+/// name is leaked once when the settings are resolved, so `Settings` stays
+/// `Copy`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct CreditFallback(Option<&'static str>);
+pub struct CreditFallback(Option<&'static str>, &'static str);
 
 impl CreditFallback {
     /// The flag, then its variable, then none.
@@ -43,22 +46,21 @@ impl CreditFallback {
                 shown(&raw)
             )));
         }
-        Ok(Self(Some(Box::leak(raw.into_boxed_str()))))
+        Ok(Self(Some(Box::leak(raw.into_boxed_str())), name))
     }
 
     /// An error unless the named profile, if any, is a profile in `store`.
     /// Checked when a rotator or a one-shot cycle starts, so a name that
     /// matches nothing is never taken for a working setting.
     pub fn check(self, store: &ProfileStore) -> Result<(), ProfileError> {
-        let Some(name) = self.0 else {
+        let Self(Some(name), source) = self else {
             return Ok(());
         };
         if store.list()?.iter().any(|n| n == name) {
             return Ok(());
         }
         Err(ProfileError::RotateConfig(format!(
-            "invalid rotate setting {} {}: no such profile",
-            FLAG.0,
+            "invalid rotate setting {source} {}: no such profile",
             shown(name)
         )))
     }
@@ -76,6 +78,6 @@ impl CreditFallback {
     /// A setting naming `name`, for tests.
     #[cfg(test)]
     pub fn of(name: &'static str) -> Self {
-        Self(Some(name))
+        Self(Some(name), FLAG.0)
     }
 }

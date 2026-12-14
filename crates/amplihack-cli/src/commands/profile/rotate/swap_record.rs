@@ -103,7 +103,7 @@ fn plan_figures(reading: &Reading, windows: Option<&Windows>) -> (u8, u8) {
 /// Issue #3867: the tier [`after_swap`] is given for a move onto the credit
 /// fallback for want of plan room, written as the record's overflow tier.
 /// No marked overflow profile has it (they are 1 to 9, or 10 for the API key).
-pub(super) const FALLBACK_TIER: u8 = 0;
+pub(super) use amplihack_utils::rotator_status::swap_record::CREDIT_FALLBACK_TIER as FALLBACK_TIER;
 
 /// Whether a spend block stands on the marked overflow profile `to`, at
 /// `tier`, at `now`: its own block in `overflow_blocked`, or the API-key
@@ -238,7 +238,9 @@ fn record_with_affinity(
 ///
 /// Issue #3777: `plan_move` is whether both logins are plan logins
 /// (`account_moves::plan_move`), written as `rotator_plan_move`. Only this
-/// writer, the rotator's own cycle, ever writes it `true`.
+/// writer, the rotator's own cycle, ever writes it `true`. Issue #3867: it is
+/// written for a move onto the credit fallback too (tier [`FALLBACK_TIER`]),
+/// which the swap's account-move approval also treats as between plan logins.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn after_swap(
     rs: &RotateState,
@@ -296,7 +298,9 @@ pub(super) fn after_swap(
         true,
         overflow,
         no_room,
-        plan_move && overflow.is_none(),
+        // Issue #3867: the move onto the credit fallback is between plan
+        // logins, as `swap.rs` treats it, so the move-resume hook acts on it.
+        plan_move && overflow.is_none_or(|o| o.tier == FALLBACK_TIER),
     ) {
         out.emit(now(), &format!("{NOT_WRITTEN}: {e}"));
     }

@@ -132,6 +132,9 @@ mod tests_issue_3818_cycle;
 #[path = "tests_issue_3867_cycle.rs"]
 #[cfg(target_os = "linux")]
 mod tests_issue_3867_cycle;
+#[path = "tests_issue_3867_round2.rs"]
+#[cfg(target_os = "linux")]
+mod tests_issue_3867_round2;
 #[path = "tests_issue_3867_rulings.rs"]
 #[cfg(target_os = "linux")]
 mod tests_issue_3867_rulings;

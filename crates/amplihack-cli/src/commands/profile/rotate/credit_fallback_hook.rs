@@ -13,7 +13,10 @@
 //! room is not known keeps the fallback out: credits are not spent on a
 //! guess. Its room is known to be none only from a reading taken in this
 //! cycle, or from a stored window whose own reset is still ahead; a last
-//! good reading put in place of a failed probe is neither.
+//! good reading put in place of a failed probe is neither. A reading taken
+//! in this cycle with no figures (signed out, not parsed, no week figure) is
+//! no room, as the overflow rules treat it. A plan login the cycle did not
+//! read at all (skipped for the cycle) is named in the line.
 //!
 //! Only an active spend-limit or credit-limit block, or a spend-limit report
 //! from its probe this cycle, keeps the fallback out; a session or week block
@@ -29,16 +32,22 @@
 //! later cycle that stays there record its room as whether such a block is
 //! active, not its plan figures ([`Outcome::on_credit`]), and the stay is
 //! not a no-capacity ALERT. Every decision gives one line for the log
-//! ([`Outcome::line`]): taken, not taken and why, or live and why.
+//! ([`Outcome::line`]): taken, not taken and why, or live and why. Damping,
+//! the live re-read, the entry calls and revalidation may still change the
+//! decision, so the cycle takes the line and `on_credit` from the decision
+//! it ends with ([`Outcome::settle`]): a move that ends as a stay logs and
+//! records a stay. A live fallback whose sign-in has ended is left to the
+//! cycle's own decision.
 
 use super::super::capacity::Room;
 use super::super::decide::session_room::session_fits;
-use super::super::decide::target::{Block, LiveRoom, Unfit, fit, standing_block};
+use super::super::decide::target::{Block, LiveRoom, fit, standing_block};
 use super::super::decide::{Decision, Measured, Probed, Reading, Reason, Win};
 use super::super::ledger::{RotateLedger, SPEND_LIMIT};
 use super::super::spend_blocks::{CREDIT_LIMIT, kind_label};
 use super::Settings;
 use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::rotate::candidates::Skip;
 
 /// What the cycle knows, for [`apply`].
 pub struct Cycle<'a> {
@@ -50,6 +59,13 @@ pub struct Cycle<'a> {
     pub live_room: LiveRoom,
     /// The live login's probe reported the spend limit this cycle.
     pub live_spend_limit: bool,
+    /// The live login's sign-in has ended (`Snap::ended_owner`).
+    pub live_ended: bool,
+    /// The plan logins the cycle did not read: skipped for the cycle, or
+    /// whose directory could not be used.
+    pub unread: &'a [ProfileName],
+    /// Why each login that is not a candidate this cycle was skipped.
+    pub skips: &'a [(ProfileName, Skip)],
     /// This cycle's candidates, as decided on.
     pub measured: &'a [Measured],
     /// Whether a login is marked overflow.
@@ -65,7 +81,7 @@ pub struct Cycle<'a> {
 }
 
 /// What [`apply`] gives the cycle.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Outcome {
     /// The fallback's line, written to the log whatever the decision.
     /// `None` only when no fallback is set.
@@ -73,6 +89,40 @@ pub struct Outcome {
     /// The host is on the fallback for want of plan room once the cycle's
     /// move is made, or it stays there: its room is [`credit_room`].
     pub on_credit: bool,
+    /// The decision as [`apply`] left it, which the line and `on_credit`
+    /// describe; `None` when no fallback is set.
+    pub decided: Option<Decision>,
+}
+
+impl Outcome {
+    /// The outcome for the decision `now` the cycle ends with, after
+    /// damping, the live re-read, the entry calls and revalidation. Unchanged
+    /// when `now` is the decision [`apply`] left; otherwise the line says
+    /// what the cycle does instead, and the host is not on credits: a move
+    /// onto the fallback that ends as a stay is a stay on the live login.
+    pub fn settle(&self, s: &Settings, live: Option<&ProfileName>, now: &Decision) -> Outcome {
+        let (Some(name), Some(decided)) = (s.credit_fallback.name(), &self.decided) else {
+            return self.clone();
+        };
+        if decided == now {
+            return self.clone();
+        }
+        let why = match now {
+            Decision::Swap { to, .. } => format!("the cycle moves to {to}"),
+            Decision::Stay => "the cycle stays on the live login".to_string(),
+            Decision::Alert => "the cycle ends in an ALERT".to_string(),
+        };
+        let line = if live.is_some_and(|n| s.credit_fallback.is(n)) {
+            format!("on credit fallback {name}, not on credits: {why}")
+        } else {
+            format!("credit fallback {name} not taken: {why}")
+        };
+        Outcome {
+            line: Some(line),
+            on_credit: false,
+            decided: Some(now.clone()),
+        }
+    }
 }
 
 /// Whether `p` is a reading taken in this cycle: not a stored figure, not
@@ -118,10 +168,11 @@ fn plan_room(s: &Settings, cy: &Cycle<'_>, c: &Measured) -> Option<bool> {
     if !(cy.read_now)(&c.name) {
         return stored_none(s, c, cy.now).then_some(false);
     }
+    // Read in this cycle: a reading with no figures is no room, as the
+    // overflow rules treat it; the cycle can never move onto it.
     match (fit(c, 100), c.reading) {
         (Ok(_), Reading::Measured { session, .. }) => Some(session_fits(s, session)),
-        (Ok(_), _) | (Err(Unfit::NoReading), _) => None,
-        (Err(_), _) => Some(false),
+        _ => Some(false),
     }
 }
 
@@ -152,6 +203,19 @@ fn other_room<'a>(s: &Settings, cy: &Cycle<'a>) -> Option<Held<'a>> {
     unknown
 }
 
+/// The plan logins other than the fallback that the cycle did not read, as
+/// a suffix for the line; empty when it read them all.
+fn unread_note(s: &Settings, cy: &Cycle<'_>) -> String {
+    let names: Vec<&str> = (cy.unread.iter())
+        .filter(|n| !s.credit_fallback.is(n) && !(cy.overflow)(n))
+        .map(ProfileName::as_str)
+        .collect();
+    match names.is_empty() {
+        true => String::new(),
+        false => format!(" (not read this cycle: {})", names.join(", ")),
+    }
+}
+
 /// Why credits cannot carry the fallback `c` on, if they cannot.
 fn refused(cy: &Cycle<'_>, name: &ProfileName, spend_limit: bool) -> Option<String> {
     if let Some(kind) = credit_block((cy.block)(name)) {
@@ -168,14 +232,17 @@ pub fn apply(decision: &mut Decision, s: &Settings, cy: &Cycle<'_>) -> Outcome {
     let Some(name) = s.credit_fallback.name() else {
         return Outcome::default();
     };
-    let said = |line: String, on_credit| Outcome {
-        line: Some(line),
+    let unread = unread_note(s, cy);
+    let said = |line: String, on_credit, decision: &Decision| Outcome {
+        line: Some(line + &unread),
         on_credit,
+        decided: Some(decision.clone()),
     };
     if let Some(live) = cy.live.filter(|n| s.credit_fallback.is(n)) {
         let why = match (&*decision, cy.live_room, other_room(s, cy)) {
             (Decision::Swap { to, .. }, ..) => format!("the cycle moves to {to}"),
             _ if cy.live_marked => "it is marked overflow".to_string(),
+            _ if cy.live_ended => "its sign-in has ended".to_string(),
             (_, LiveRoom::Room(_), _) => "it has plan room of its own".to_string(),
             (_, _, Some(held)) => held.text(),
             _ => match refused(cy, live, cy.live_spend_limit) {
@@ -183,16 +250,18 @@ pub fn apply(decision: &mut Decision, s: &Settings, cy: &Cycle<'_>) -> Outcome {
                 None => {
                     *decision = Decision::Stay;
                     let line = format!("on credit fallback {name}: no other plan login has room");
-                    return said(line, true);
+                    return said(line, true, decision);
                 }
             },
         };
-        return said(
-            format!("on credit fallback {name}, not on credits: {why}"),
-            false,
-        );
+        let line = format!("on credit fallback {name}, not on credits: {why}");
+        return said(line, false, decision);
     }
-    let not_taken = |why: String| said(format!("credit fallback {name} not taken: {why}"), false);
+    let left = decision.clone();
+    let not_taken = |why: String| {
+        let line = format!("credit fallback {name} not taken: {why}");
+        said(line, false, &left)
+    };
     match &*decision {
         Decision::Swap { to, .. } => return not_taken(format!("the cycle moves to {to}")),
         Decision::Stay => return not_taken("the cycle stays on the live login".into()),
@@ -210,7 +279,11 @@ pub fn apply(decision: &mut Decision, s: &Settings, cy: &Cycle<'_>) -> Outcome {
         return not_taken(held.text());
     }
     let Some(c) = cy.measured.iter().find(|c| s.credit_fallback.is(&c.name)) else {
-        return not_taken("it is not a candidate this cycle".into());
+        let skip = cy.skips.iter().find(|(n, _)| s.credit_fallback.is(n));
+        return not_taken(match skip {
+            Some((_, why)) => format!("it is not a candidate this cycle: {}", why.as_str()),
+            None => "it is not a candidate this cycle".into(),
+        });
     };
     if (cy.overflow)(&c.name) {
         return not_taken("it is marked overflow".into());
@@ -225,10 +298,8 @@ pub fn apply(decision: &mut Decision, s: &Settings, cy: &Cycle<'_>) -> Outcome {
         to: c.name.clone(),
         reason: Reason::CreditFallback,
     };
-    said(
-        format!("moving onto credit fallback {name}: no other plan login has room"),
-        true,
-    )
+    let line = format!("moving onto credit fallback {name}: no other plan login has room");
+    said(line, true, decision)
 }
 
 /// The room of a stay on the credit fallback `live` for want of plan room:

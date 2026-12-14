@@ -225,7 +225,10 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
     let probes = probed.as_ref();
     let (mut l, lifted) = lift_locked(ctx, &mut out, &first, probes, &saw.extra, measured_at, t)?;
     let blocked = capacity::spend_blocked(&l, live_name(&first.live), &new_blocks, t);
-    let fb = &saw.credit_fallback; // Issue #3867: its line, for every decision.
+    // Issue #3867: the fallback's line and room, for the decision the cycle ends with.
+    let fb = saw
+        .credit_fallback
+        .settle(&ctx.settings, live_name(&first.live), &decision);
     fb.line.iter().for_each(|line| out.emit(t, line));
     let room = if first.ended_owner.is_some() {
         // Usage can still answer for an ended login. It cannot establish
@@ -375,7 +378,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
             tag,
             swapped: swapped.as_ref(),
             swapped_at,
-            on_credit: saw.credit_fallback.on_credit && outcome != CycleOutcome::Alerted,
+            on_credit: fb.on_credit && outcome != CycleOutcome::Alerted,
         },
     )?;
     // Issue #1634: link the session dirs of both profiles swapped, after the
