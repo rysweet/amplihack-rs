@@ -13,7 +13,7 @@ use crate::commands::profile::rotate::cycle::{Ctx, CycleOutcome, Mode};
 use crate::commands::profile::rotate::decide::last_good::LAST_GOOD_MAX_AGE_SECS;
 use crate::commands::profile::rotate::decide::target_seen::Extra;
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
-    BOTH, Fleet, clock, fleet, name, reporter, run_full, run_tuned, stub, unread,
+    BOTH, Fleet, clock, fleet, name, reporter, run_full, run_tuned, set_clock, stub, unread,
 };
 use crate::commands::profile::rotate::decide::{Probed, Reading, Win, Windows};
 use crate::commands::profile::rotate::measure::ProbeLabel;
@@ -422,5 +422,58 @@ fn a_pre_reset_candidate_beside_a_full_one_is_not_no_session_room() {
             "{label}: not taken unread: {log}"
         );
         assert_eq!(reads, 0, "{label}: a refused read is not read again");
+    }
+}
+
+/// (g) the same fleet and ledger over three cycles, as a rotator sees the
+/// maintainer's incident. First every candidate is known to be held back:
+/// `p2` read fresh at 96% of its session and `p6`, whose read answers HTTP
+/// 429, on its last good reading at 94% of a session that is still open. The
+/// cycle writes the unqualified line. Twenty minutes later `p6`'s session
+/// window has reset and its read still answers 429, so its room is unknown:
+/// the qualified line is written, not suppressed as a repeat of the first
+/// (its ALERT key kind is `no-capacity/session-room-unknown`). Then `p6` is
+/// read fresh at 97% and every candidate is known again: the unqualified line
+/// is written afresh, so the log does not keep a stale `1 unknown`.
+#[test]
+fn a_stay_that_turns_unknown_after_a_reset_writes_its_qualified_line() {
+    for (label, s) in BOTH {
+        let f = fleet(&["p2", "p6"], &[]);
+        let taken = clock() - 2 * HOUR;
+        f.history("p6", 2 * HOUR, 94, 20);
+        f.model_week("p6", 10.0);
+        store_session(&f, "p6", 94.0, taken, clock() + 600);
+        let p2 = || windowed((96.0, clock() + 2 * HOUR), (11.0, clock() + 5 * DAY));
+        let qualified = "stay: no known target has session room";
+        let run = |table: &[(&str, Probed)], labels: &[(&str, ProbeLabel)]| {
+            let (out, _) = cycle(&f, s(), rd(40.0, 100.0, None), table, labels, counted_429);
+            assert_ne!(out, CycleOutcome::Swapped, "{label}: {}", f.log());
+            f.log()
+        };
+
+        let p6_429 = [("p6", ProbeLabel::Http429)];
+        let log = run(&[("p2", p2()), ("p6", unread())], &p6_429);
+        assert_eq!(log.matches(NO_SESSION_ROOM).count(), 1, "{label}: {log}");
+        assert!(!log.contains(qualified), "{label}: {log}");
+
+        set_clock(clock() + 20 * 60);
+        let log = run(&[("p2", p2()), ("p6", unread())], &p6_429);
+        let notes: Vec<&str> = log.lines().filter(|l| l.contains(qualified)).collect();
+        assert_eq!(
+            notes.len(),
+            1,
+            "{label}: the qualified line is written: {log}"
+        );
+        assert!(notes[0].contains(", 1 unknown,"), "{label}: {}", notes[0]);
+        assert_eq!(log.matches(NO_SESSION_ROOM).count(), 1, "{label}: {log}");
+
+        let p6 = windowed((97.0, clock() + 4 * HOUR), (20.0, clock() + 3 * DAY));
+        let log = run(&[("p2", p2()), ("p6", p6)], &[]);
+        assert_eq!(
+            log.matches(NO_SESSION_ROOM).count(),
+            2,
+            "{label}: all known again, the unqualified line is written afresh: {log}"
+        );
+        assert_eq!(log.matches(qualified).count(), 1, "{label}: {log}");
     }
 }

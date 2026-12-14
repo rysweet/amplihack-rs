@@ -32,6 +32,10 @@
   whatever the other candidates read. Before, one candidate known at 96% of
   its session was enough for the line to claim no target had room while
   another went unread.
+  The qualified line has its own ALERT key kind,
+  `no-capacity/session-room-unknown`, so a stay that turns from every login
+  known to some unknown (a session reset on a login whose read answers 429),
+  or back, writes the new line rather than keeping the earlier one.
 - The swap line of a target taken on its last good reading names when that
   reading was taken, as a UTC minute.
 - The `/usage` text of a login marked as overflow, when it has an `Extra

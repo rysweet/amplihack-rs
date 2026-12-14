@@ -44,6 +44,9 @@ pub const KEY_HELD: &str = "no-capacity/held";
 pub const KEY_UNCONFIRMED: &str = "no-capacity/unconfirmed";
 /// Issue #1906: the stay when no target has session room by the margin.
 pub const KEY_SESSION_ROOM: &str = "no-capacity/session-room";
+/// #3734: that stay with a target's room unknown; its own kind, so a stay that
+/// turns from all known to some unknown (or back) writes its line afresh.
+pub const KEY_SESSION_ROOM_UNKNOWN: &str = "no-capacity/session-room-unknown";
 /// The key kind of the line for a marked overflow held by plan logins.
 pub const KEY_OVERFLOW_HELD: &str = "no-capacity/overflow-held";
 /// The key kind of the no-target line with a session on a credit login (#3601).
@@ -250,7 +253,8 @@ fn alert_body(
         let key_kind = match why {
             NoMove::Held { .. } => KEY_HELD,
             NoMove::Unconfirmed => KEY_UNCONFIRMED,
-            NoMove::NoSessionRoom { .. } => KEY_SESSION_ROOM,
+            NoMove::NoSessionRoom { unknown: 0, .. } => KEY_SESSION_ROOM,
+            NoMove::NoSessionRoom { .. } => KEY_SESSION_ROOM_UNKNOWN,
             NoMove::LessRoom { .. } | NoMove::NoTarget => KEY_STAY,
         };
         return Line {

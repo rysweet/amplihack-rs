@@ -7510,8 +7510,13 @@ stay: no known target has session room below --session-at <N>% by --margin <M>, 
 
 The line goes through the
 ALERT de-duplication of [Rotate log](#rotate-log) under the key kind
-`no-capacity/session-room`, so later cycles of the same stay do not repeat
-it, and a swap or a change of key writes it afresh.
+`no-capacity/session-room`, or `no-capacity/session-room-unknown` when the
+line counts unknown logins, so later cycles of the same stay do not repeat
+it, and a swap or a change of key writes it afresh. The two kinds keep a
+stay that turns from every login known to some unknown (a candidate's
+session resets and its read answers HTTP 429), or back, from being taken
+for a repeat: the new wording is written. A change in the unknown count
+alone is not a change of key.
 
 ##### Ranking
 
@@ -8109,8 +8114,8 @@ With nothing to count, `<counts>` is `none`. The line holds no profile
 names, and its ALERT key is `no-capacity` for the first wording and
 `no-capacity/known` for the second, so a change of wording writes a new
 line and a change in the counts does not. The stay notes use the keys
-`no-capacity/stay`, `no-capacity/held`, `no-capacity/unconfirmed` and
-`no-capacity/session-room`.
+`no-capacity/stay`, `no-capacity/held`, `no-capacity/unconfirmed`,
+`no-capacity/session-room` and `no-capacity/session-room-unknown`.
 `--dry-run` prints the line as `would alert: ...` without the `ALERT: `
 prefix.
 
@@ -13296,7 +13301,7 @@ Identity refusals write an ALERT on every affected rotation cycle;
 manual switches report the refusal on every attempt. Other ALERTs are
 written only when their key (`no-capacity`, `no-capacity/known`,
 `no-capacity/stay`, `no-capacity/held`, `no-capacity/unconfirmed`,
-`no-capacity/session-room`, `no-login`, `hand-change`, `home-unreadable`, `ambiguous`, `inconsistent`, `auto-switch` or `refused <reason>`
+`no-capacity/session-room`, `no-capacity/session-room-unknown`, `no-login`, `hand-change`, `home-unreadable`, `ambiguous`, `inconsistent`, `auto-switch` or `refused <reason>`
 for a swap refused under [Swap](#rotate-swap), plus the live
 profile) differs from the key
 stored in the ledger. A key is `<kind>:<live profile or ->`, so

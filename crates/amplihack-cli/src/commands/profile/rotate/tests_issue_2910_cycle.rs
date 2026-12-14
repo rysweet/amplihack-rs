@@ -234,9 +234,11 @@ fn ac9_after_the_swap_the_rotator_stays_on_login_al() {
     );
     assert_no_stale_alert(&log);
     let l = f.e.rs.load_ledger().unwrap().unwrap();
+    // Issue #3734: a stay with unknown logins has its own key kind, so it is
+    // not taken for a repeat of the stay on which every login is known.
     assert_eq!(
         l.advisory_alert.as_deref(),
-        Some("no-capacity/session-room:work")
+        Some("no-capacity/session-room-unknown:work")
     );
 }
 
