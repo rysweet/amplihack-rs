@@ -8,16 +8,68 @@
 //! candidate selection never read an excluded login: `RowReader::profile`
 //! still gives it `Probe::excluded`, and an excluded row is never recorded.
 //!
-//! | Stored token | Sent | Row |
+//! | Stored token | Sent | Row (`STATE`) |
 //! |---|---|---|
-//! | usable | one `GET /api/oauth/usage` | the figures, source `direct` |
-//! | expired or absent | nothing | `excluded (<cause>; not refreshed)` |
-//! | refused or unreadable file | nothing | `excluded (direct read: <reason>)` |
-//! | request failed | the one `GET` | `excluded (direct read: <reason>)` |
+//! | usable | one `GET /api/oauth/usage` | the figures, source `direct` (`excluded`) |
+//! | expired | nothing | `sign-in expired (not refreshed)` (`sign-in expired`) |
+//! | absent | nothing | `not signed in (<cause>)` (`not_logged_in`) |
+//! | refused or unreadable file | nothing | `excluded (direct read: <reason>)` (`excluded`) |
+//! | request failed | the one `GET` | `excluded (direct read: <reason>)` (`excluded`) |
+//!
+//! Issue #3849: `excluded` names the hand-made list only. A stored sign-in
+//! that is expired or absent is named as the sign-in, with the words an
+//! unlisted login's would get; [`state`] and [`sign_in_cell`] give them, and
+//! `profile verify` uses the same. The row is still never recorded, counted
+//! or floored, and still sorts last ([`Row::is_excluded`]).
 
 use super::name::ProfileName;
 use super::usage_cmd::{EXCLUDED_CELL, ErrorReason, Probe, Row, RowReader};
+use super::usage_parse::UsageState;
 use super::usage_source::Spend;
+
+/// Issue #3849: the `STATE` of a login whose stored access token has expired
+/// and was not refreshed, whether or not the login is on the exclude list.
+pub(super) const SIGN_IN_EXPIRED: &str = "sign-in expired";
+
+/// Whether `cause` is the direct read's expired-token cause. Off Unix no
+/// stored token is read, so there is no such cause.
+fn expired(cause: &str) -> bool {
+    #[cfg(unix)]
+    return cause == super::usage_direct::reason::EXPIRED;
+    #[cfg(not(unix))]
+    {
+        let _ = cause;
+        false
+    }
+}
+
+/// Issue #3849: the `STATE` for a stored sign-in that cannot be used as it
+/// is, by its `cause`: [`SIGN_IN_EXPIRED`] for an expired token, else (no
+/// credentials file, no token) `not_logged_in`, the state of any login with
+/// no sign-in.
+pub(super) fn sign_in_state(cause: &str) -> &'static str {
+    if expired(cause) {
+        SIGN_IN_EXPIRED
+    } else {
+        UsageState::NotLoggedIn.as_str()
+    }
+}
+
+/// Issue #3849: the `SESSION` cell, the bar view's span and the `profile
+/// verify` text for a stored sign-in that cannot be used as it is.
+pub(super) fn sign_in_cell(cause: &'static str) -> String {
+    if expired(cause) {
+        format!("{SIGN_IN_EXPIRED} (not refreshed)")
+    } else {
+        ErrorReason::NotSignedIn(cause).to_string()
+    }
+}
+
+/// Issue #3849: the `STATE` of a row whose stored sign-in was found expired
+/// or absent; `None` on every other row.
+pub(super) fn state(r: &Row) -> Option<&'static str> {
+    not_refreshed(r).map(sign_in_state)
+}
 
 impl Probe {
     /// An excluded login whose stored token is expired or absent (`cause`).
@@ -86,6 +138,19 @@ impl RowReader {
     }
 }
 
+/// Issue #3849: why the login stored in `dir` cannot be used as it is, read
+/// from the file only, as [`RowReader::stored_only`] decides it: `None` when
+/// it can be, when the file cannot be used for another reason, or when no
+/// file is in a directory that a Keychain may stand in for.
+#[cfg(unix)]
+pub(super) fn stored_cause(dir: &std::path::Path, now_ms: i64) -> Option<&'static str> {
+    use super::usage_direct::{reason, stored_cause};
+    match stored_cause(dir, now_ms) {
+        Some(reason::NO_FILE) if !real_dir(dir) => None,
+        cause => cause,
+    }
+}
+
 /// Whether `dir` is a directory itself, not a symlink, on Linux, where no
 /// Keychain can hold the login in place of `.credentials.json`.
 #[cfg(unix)]
@@ -96,12 +161,15 @@ fn real_dir(dir: &std::path::Path) -> bool {
 /// The text an excluded row shows in place of its figures: the table's
 /// `SESSION` cell and the bar view's span. `None` for a row that is not
 /// excluded, or whose usage was read and is shown as any other row's.
+/// Issue #3849: a stored sign-in that is expired or absent is named as the
+/// sign-in ([`sign_in_cell`]), not as the list.
 pub(super) fn cell(r: &Row) -> Option<String> {
     if !r.is_excluded() {
         return None;
     }
     match r.error? {
         ErrorReason::Excluded => Some(EXCLUDED_CELL.to_string()),
+        ErrorReason::NotRefreshed(cause) => Some(sign_in_cell(cause)),
         e => Some(format!("excluded ({e})")),
     }
 }

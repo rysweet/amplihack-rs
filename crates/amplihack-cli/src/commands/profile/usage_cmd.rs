@@ -327,7 +327,8 @@ impl Row {
 
     /// Issue #2218: the profile is in the auto-switch `exclude` list. Issue
     /// #3813: whether or not its stored token was read, it is never recorded,
-    /// counted or floored, and its `STATE` is `excluded`.
+    /// counted or floored. Its `STATE` is `excluded`, unless (issue #3849)
+    /// its stored sign-in is expired or absent; see [`state_label`].
     pub(super) fn is_excluded(&self) -> bool {
         self.excluded || self.error == Some(ErrorReason::Excluded)
     }
@@ -2860,9 +2861,13 @@ pub(super) fn no_session_limit(report: &UsageReport) -> bool {
 }
 
 /// The `STATE` of a row: `excluded` for a profile in the auto-switch
-/// `exclude` list (issue #2218), `api_key` for an API-key profile.
+/// `exclude` list (issue #2218), `api_key` for an API-key profile. Issue
+/// #3849: a listed login whose stored sign-in is expired or absent is named
+/// by its sign-in, not by the list.
 pub(super) fn state_label(r: &Row) -> &'static str {
-    if r.is_excluded() {
+    if let Some(state) = super::usage_excluded::state(r) {
+        state
+    } else if r.is_excluded() {
         "excluded"
     } else if r.api_key {
         "api_key"
