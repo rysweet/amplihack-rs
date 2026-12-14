@@ -18,5 +18,8 @@
   capture `git worktree list` whole before they match it, and exit 2 when Git
   cannot list the worktrees. Before, a Git failure read as "no worktree holds
   this branch". `cleanup_on_failure` then archives and removes nothing.
+  The old `cleanup_on_failure` ended with Git's own status when Git failed,
+  and with status 141 on a large listing even when Git worked, having removed
+  nothing. With a working Git it now exits 0 and removes the worktree.
   ([#3843](https://github.com/rysweet/amplihack-rs/issues/3843),
   [#3844](https://github.com/rysweet/amplihack-rs/issues/3844))

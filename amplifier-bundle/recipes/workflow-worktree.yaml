@@ -327,8 +327,8 @@ steps:
       # --- Idempotency: detect existing branch and/or worktree ---
       # FIX (issue #3023 / BL-002): Three-state guard makes re-runs safe. State 1:
       # branch + worktree both exist → reuse; State 2: branch only → add; State 3:
-      # neither → create. grep -Fx: literal exact match against git's absolute
-      # porcelain output (#1121); every add routes through wt_add_idempotent.
+      # neither → create. A shell `case` matches the whole porcelain line against
+      # git's absolute path (#1121); every add routes through wt_add_idempotent.
       # #1565: work (dirty, or ahead of BASE_REF) is never reset or deleted; the helper
       # moved this run off such a branch. If work still shows up here (helper missing,
       # or new work since), fail loud; never silently reuse stale state either (#200).
