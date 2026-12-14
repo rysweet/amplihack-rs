@@ -34,6 +34,10 @@ pub(super) struct Location<'a> {
 struct Cached {
     access: String,
     report: UsageReport,
+    /// Issue #3726: usage credits were on in the answer. Older records lack
+    /// it and read as off.
+    #[serde(default)]
+    credits: bool,
 }
 
 impl Drop for Held {
@@ -194,23 +198,41 @@ impl Held {
 
     /// The display cache is disposable. A failed save leaves the read itself
     /// valid, and an atomic replacement is enough for concurrent readers.
+    #[cfg(test)]
     pub(super) fn cache(&self, access: &Key, report: UsageReport) -> io::Result<()> {
+        self.cache_reading(access, report, false)
+    }
+
+    /// [`Held::cache`], noting whether usage credits were on (issue #3726).
+    pub(super) fn cache_reading(
+        &self,
+        access: &Key,
+        report: UsageReport,
+        credits: bool,
+    ) -> io::Result<()> {
         let bytes = serde_json::to_vec(&Cached {
             access: access.as_str().to_owned(),
             report,
+            credits,
         })?;
         write_private_atomic_nosync(&self.dir, &self.name("usage"), &bytes)
     }
 }
 
-pub(super) fn cached(parent: &Path, slot: &Key, access: &Key) -> Option<UsageReport> {
+/// The cached reading of the login whose token digest is `access`, and
+/// whether usage credits were on in it (issue #3726).
+pub(super) fn cached_reading(
+    parent: &Path,
+    slot: &Key,
+    access: &Key,
+) -> Option<(UsageReport, bool)> {
     let dir = parent.join(DIR);
     check_private_dir(&dir).ok()?;
     let path = dir.join(format!("{}.usage", slot.as_str()));
     let (raw, meta) = read_bounded_nofollow(&path, super::usage_direct::MAX_BODY).ok()??;
     check_private_file(&meta).ok()?;
     let cached: Cached = serde_json::from_slice(&raw).ok()?;
-    (cached.access == access.as_str()).then_some(cached.report)
+    (cached.access == access.as_str()).then_some((cached.report, cached.credits))
 }
 
 /// A server deadline in Unix milliseconds, strictly after receipt.

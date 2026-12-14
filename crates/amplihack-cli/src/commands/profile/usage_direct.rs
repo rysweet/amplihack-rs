@@ -1085,10 +1085,21 @@ pub(super) fn cached(
     creds_dir: &Path,
     location: usage_retry::Location<'_>,
 ) -> Option<UsageReport> {
+    cached_reading(ep, creds_dir, location).map(|(report, _)| report)
+}
+
+/// Issue #3726: the last reading of the login in `creds_dir` that a request
+/// gave, matched on its current access token, and whether usage credits
+/// were on in it. A new sign-in has a new token and finds nothing.
+pub(super) fn cached_reading(
+    ep: &Endpoints,
+    creds_dir: &Path,
+    location: usage_retry::Location<'_>,
+) -> Option<(UsageReport, bool)> {
     let creds = load(creds_dir).ok()?;
     let slot = usage_retry::Key::slot(&ep.api, location.slot);
     let access = usage_retry::Key::new(&ep.api, creds.access.as_str());
-    usage_retry::cached(location.parent, &slot, &access)
+    usage_retry::cached_reading(location.parent, &slot, &access)
 }
 
 /// The usage of the login in `req.creds_dir`. At most two GETs and one
@@ -1234,7 +1245,7 @@ fn read_loaded(
             let access = usage_retry::Key::new(&ep.api, creds.access.as_str());
             let mut report = direct.report.clone();
             report.observed_at = Some(wall_now().div_euclid(1000));
-            let _ = slot.cache(&access, report);
+            let _ = slot.cache_reading(&access, report, direct.credits_on.is_some());
         }
         result
     };

@@ -573,11 +573,13 @@ fn rows_read_without_claude_never_resolve_the_binary() {
     let s = setup();
     let fake = ok_server();
     let env = env_for(&fake, ProbeMode::Ordered);
-    for _ in 0..3 {
+    // Issue #3726: the first read asks the endpoint; the later ones are
+    // served its kept reading.
+    for want in [Source::Direct, Source::Cached, Source::Cached] {
         let p = read(&env, &s.plan(), &s.root, now(), |m| {
             fallback_with(&lazy, |_bin| Fallback::new().run(m))
         });
-        assert_eq!(p.source, Some(Source::Direct));
+        assert_eq!(p.source, Some(want));
     }
     assert_eq!(n.load(Ordering::SeqCst), 0);
 }
