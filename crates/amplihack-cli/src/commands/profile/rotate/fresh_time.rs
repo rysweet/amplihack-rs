@@ -15,6 +15,14 @@ pub fn read_at(p: &Probed, measured_at: i64) -> Option<i64> {
     Some(p.observed_at.unwrap_or(measured_at))
 }
 
+/// Whether `p` is a read made in this cycle: it has a reading time
+/// ([`read_at`]) and was not served a stored reading. A passive or cached
+/// reading (`Probed::passive`) is never one, however recent: only a read
+/// made confirms a swap target (issue #3848).
+pub fn made_read(p: &Probed, measured_at: i64) -> bool {
+    !p.passive && read_at(p, measured_at).is_some()
+}
+
 /// The live reading time the gate compares targets with: the live probe's
 /// reading time ([`read_at`]), but never later than `measured_at`, when the
 /// cycle started measuring. `None` when the live probe has no reading time.

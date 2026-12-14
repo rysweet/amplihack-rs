@@ -7914,7 +7914,10 @@ the cycle that makes the swap. In a one-shot `rotate`, a successful probe of
 the cycle ranks a candidate but does not confirm it, and the target gets a
 confirming read. In a watch cycle, a target the cycle's walk read
 successfully is confirmed by that read and is not read again (issue #3728).
-A stored reading never confirms a target. When the target's read in the cycle
+A stored reading never confirms a target. This includes a walk read that the
+usage source answered with a passive (status-line) reading or a cached
+endpoint reading (issue #3859): such a read ranks the target, but the gate
+still makes its one confirming read, with the cache turned off. When the target's read in the cycle
 failed, the target is rejected without a read and the next candidate
 selected gets the confirming read. When a confirming read says nothing, the
 rotator moves to another candidate already confirmed by a read in the

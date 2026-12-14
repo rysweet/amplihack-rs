@@ -41,7 +41,7 @@ pub(super) mod post;
 mod time;
 pub(super) use credit::{gated, logins as credit_logins};
 pub(super) use reread::due;
-pub use time::{gated_target, live_time, read_at, stale};
+pub use time::{gated_target, live_time, made_read, read_at, stale};
 #[path = "fresh_reread.rs"]
 mod reread;
 #[cfg(test)]

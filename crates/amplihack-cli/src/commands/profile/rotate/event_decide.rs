@@ -18,7 +18,7 @@
 
 use super::super::super::decide::Probed;
 use super::super::super::decide::target_seen::{Extra, stored_full};
-use super::super::super::fresh::read_at;
+use super::super::super::fresh::made_read;
 use super::super::super::log::wake_msg::{self, Unread};
 use super::super::super::measure::Gathered;
 use super::super::super::observe::{Measurement, Snap, decide_with};
@@ -67,8 +67,10 @@ pub(super) fn on(
 ) -> Result<Measurement, ProfileError> {
     let (probe, live_label, read_probes, labels) = g;
     // Issue #3728: a candidate the walk read is not read again by the gate.
+    // Issue #3848: only a read made counts; a walk read served a stored
+    // (passive or cached) reading leaves the target to the gate's read.
     let read_now: Vec<ProfileName> = (read_probes.iter())
-        .filter(|(_, p)| walked.is_some() && read_at(p, c.at).is_some())
+        .filter(|(_, p)| walked.is_some() && made_read(p, c.at))
         .map(|(n, _)| n.clone())
         .collect();
     let of = c.own + c.to_probe.len();

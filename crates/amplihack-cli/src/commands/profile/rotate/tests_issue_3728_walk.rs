@@ -58,6 +58,9 @@ mod shared_exclude;
 /// Issue #3782: a cycle cut by a stop request writes no decision.
 #[path = "tests_issue_3782_cycle.rs"]
 mod stopped_cycle;
+/// Issue #3848: a stored walk reading never confirms a swap target.
+#[path = "tests_issue_3848_stored.rs"]
+mod stored_walk;
 /// The logins the walk did not reach, a read declined under a saved retry
 /// deadline, the API key after credit logins, and what a walk may start.
 #[path = "tests_issue_3728_walk_unread.rs"]

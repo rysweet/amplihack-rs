@@ -13,7 +13,9 @@
   that makes the swap. In a one-shot `rotate` that is a confirming read
   made for the target. In a watch cycle, a successful read by the cycle's
   walk confirms the target, as before (#3728). A stored reading never
-  confirms a target. A target whose read in the
+  confirms a target, including a walk read that the usage source answered
+  with a passive or cached reading (#3859); the gate then makes the
+  confirming read with the cache turned off. A target whose read in the
   cycle failed is rejected without a read, and that rejection leaves the
   decision's one confirming read for the next candidate selected. A target
   whose confirming read answers 429 or fails is rejected, and the rotator

@@ -119,7 +119,7 @@
 //! `rotate` and `--dry-run` read every login.
 
 use super::super::super::decide::{Decision, Measured, Probed, Reason};
-use super::super::super::fresh::{self, read_at};
+use super::super::super::fresh::{self, made_read, read_at};
 use super::super::super::log::wake_msg::Unread;
 use super::super::super::measure::{Gathered, Live, cycle_deadline};
 use super::super::super::observe::{Measurement, Snap};
@@ -263,7 +263,8 @@ fn rest(
 /// Whether the candidate `name`, just read, is confirmed: a plan login whose
 /// read shows room below the lines, or a credit login whose read shows it
 /// takes the work below `--session-at`. A read that said nothing confirms
-/// nothing (issue #3848).
+/// nothing (issue #3848), and nor does a stored reading the read was served
+/// (passive or cached, [`made_read`]).
 fn confirms(
     ctx: &Ctx,
     snap: &Snap,
@@ -277,9 +278,9 @@ fn confirms(
     let s = &ctx.settings;
     if snap.decision_overflow().iter().any(|e| &e.name == name) {
         let m = Measured::new(name.clone(), p);
-        return read_at(p, at).is_some() && credit::takes(s, &m) && credit::below(s, &m);
+        return made_read(p, at) && credit::takes(s, &m) && credit::below(s, &m);
     }
-    read_at(p, at).is_some() && fresh::post::below(s, name, p)
+    made_read(p, at) && fresh::post::below(s, name, p)
 }
 
 /// Whether the decision `m` turns on the credit logins the walk has not
