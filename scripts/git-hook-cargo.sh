@@ -42,9 +42,12 @@
 # Issue #2039: the name is the checkout hash only, with no run suffix, so
 # every recipe run that commits in a checkout reuses that checkout's target
 # instead of building a new one each run. Inside a run the target is recorded
-# in the run's owned-paths as `created` or `reused` with the checkout path, and
-# `amplihack cleanup` removes it when the run's worktree is removed or the
-# checkout is gone -- never by age, and never from this script.
+# in the run's owned-paths as `created` or `reused` with the checkout path.
+# Issue #3871: the run removes each target it recorded as `created` when it
+# ends, also when its worktree is kept and when the checkout is a main
+# checkout, unless another active run records it or a live process uses it.
+# `amplihack cleanup` removes a target when the run's worktree is removed or
+# the checkout is gone. Never by age, and never from this script.
 #
 # 3. the disk those caches live on (issue #1440)
 #
@@ -174,6 +177,13 @@ checkout_hash() {
 # AMPLIHACK_WORK_ROOT puts the caches under <work root>/targets instead, so a
 # run's build output lives with the rest of its files and `amplihack cleanup`
 # can find it. Any other value keeps the XDG path below.
+#
+# Issue #3871: AMPLIHACK_BUILD_TARGET_ROOT, when set, names the folder the
+# build folders go in directly, ahead of the work root and the XDG path, so a
+# host can keep them on another disk without moving the whole work root. It
+# must pass work_root_usable, and the hook never creates it. An unusable value
+# prints one line on stderr (stdout carries the path) and the order below
+# applies unchanged. An empty value is the same as unset.
 
 # owner_and_mode <path> — "<uid> <octal mode>" (GNU stat, then BSD stat).
 owner_and_mode() {
@@ -206,7 +216,15 @@ work_root_usable() {
 }
 
 cache_root() {
-    local base work="${AMPLIHACK_WORK_ROOT:-}"
+    local base work="${AMPLIHACK_WORK_ROOT:-}" builds="${AMPLIHACK_BUILD_TARGET_ROOT:-}"
+    if [ -n "$builds" ]; then
+        if work_root_usable "$builds"; then
+            printf '%s' "$builds"
+            return 0
+        fi
+        printf 'amplihack: AMPLIHACK_BUILD_TARGET_ROOT %q is not used: it must be an existing folder that is not a link, is owned by this user, is not writable by group or others, and is neither the filesystem root nor the home folder; using the usual build folder location\n' \
+            "$builds" >&2
+    fi
     if [ -n "$work" ] && work_root_usable "$work" \
         && (umask 077 && mkdir -p "$work/targets") 2>/dev/null \
         && [ -d "$work/targets" ] && [ ! -L "$work/targets" ]; then
@@ -235,9 +253,11 @@ valid_run_id() {
 # Issue #2039: inside a run, record the target in the run's owned-paths as
 #   target<TAB><dir><TAB><TAB><origin><TAB><checkout>
 # where <origin> is `created` or `reused` (decided before cargo runs) and
-# <checkout> is the toplevel the target belongs to. Cleanup removes the target
-# only on an event (the run's worktree removed, the checkout gone, or an
-# explicit worktree teardown), never by age.
+# <checkout> is the toplevel the target belongs to. The run removes a
+# `created` target when it ends (issue #3871), also when its worktree is kept
+# and when the checkout is a main checkout. Cleanup removes a target on an
+# event (the run's worktree removed, the checkout gone, or an explicit
+# worktree teardown). Never by age.
 #
 # Only a run folder named after the validated run id is written to, and a
 # symlinked file is refused. Nothing is written when the checkout is unknown
