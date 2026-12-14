@@ -47,6 +47,7 @@ impl Fx {
             codex_sessions_dir: None,
             claude_projects_dir: None,
             hook_cache_base: Some(self.hook_base.clone()),
+            build_target_root: None,
         }
     }
 
@@ -483,6 +484,38 @@ fn checkout_gone_removes_created_and_reused_targets() {
         assert_eq!(e.reason, "checkout gone", "{e:?}");
         assert!(!t.exists());
     }
+}
+
+/// Issue #3871: a target in `AMPLIHACK_BUILD_TARGET_ROOT` goes on the same
+/// event as one in the hook's cache folder, and only while that root is set
+/// and usable; otherwise it is outside every managed root and stays.
+#[test]
+fn checkout_gone_removes_a_reused_target_under_the_build_target_root() {
+    let fx = Fx::new();
+    let builds = fx.root.join("builds");
+    fs::create_dir_all(&builds).unwrap();
+    let t = cargo_target(&builds.join(T1));
+    seed(
+        &fx,
+        RUN_A,
+        false,
+        &new_line(&t, "reused", &fx.root.join("gone")),
+    );
+
+    let without = far_keep(&fx);
+    run_sweep(&without, true).unwrap();
+    assert!(
+        t.join("debug/keep-me").exists(),
+        "kept with no build root set"
+    );
+
+    let mut with = far_keep(&fx);
+    with.build_target_root = Some(builds.clone());
+    let entries = run_sweep(&with, true).unwrap();
+    let e = entry(&entries, &t);
+    assert_eq!(e.action, Action::Removed, "{e:?}");
+    assert!(!t.exists());
+    assert!(builds.is_dir(), "the root itself stays");
 }
 
 /// D4: `reused` while the checkout exists is kept, never aged out.
