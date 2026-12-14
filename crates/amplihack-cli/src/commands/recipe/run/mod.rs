@@ -39,6 +39,7 @@ pub(crate) mod stop_signal;
 mod termination;
 
 pub use context_sources::resolve_context_args;
+pub(crate) use execute::recipe_runner_timeout;
 /// Issue #1569: the auto-switch rerun supervisor uses the same classifier, so
 /// it and the runner never disagree about what a usage limit is.
 pub(crate) use failure_class::{FailureClass, classify_failure_text};

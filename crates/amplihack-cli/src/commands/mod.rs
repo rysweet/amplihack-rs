@@ -778,6 +778,10 @@ fn dispatch_recipe(command: RecipeCommands) -> Result<()> {
                     && recipe::validate_path(working_dir.as_deref().unwrap_or("."), false)
                         .is_ok_and(|working| crate::user_config::recipe_detach(&working)));
             if detach && !dry_run {
+                // Issue #2022: an invalid runner limit is refused here, before
+                // the pane opens, so --detach never reports a start that the
+                // detached run then refuses.
+                recipe::recipe_runner_timeout()?;
                 let working = recipe::validate_path(working_dir.as_deref().unwrap_or("."), false)?;
                 let agent_binary = crate::env_builder::resolve_agent_binary_in(&working);
                 let mut args = recipe::detach::pane_args(

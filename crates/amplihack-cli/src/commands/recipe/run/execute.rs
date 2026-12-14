@@ -2384,7 +2384,7 @@ pub(super) fn meaningful_stderr_tail_with_prior_drops(
 /// value is an error and the run does not start: a caller who set the
 /// variable asked for a limit, and a typo such as `6h` must not quietly give
 /// them none.
-pub(super) fn recipe_runner_timeout() -> Result<Option<Duration>> {
+pub(crate) fn recipe_runner_timeout() -> Result<Option<Duration>> {
     let raw = std::env::var(RECIPE_RUNNER_TIMEOUT_ENV).ok();
     parse_runner_timeout(raw.as_deref()).map_err(|()| {
         anyhow::anyhow!(
