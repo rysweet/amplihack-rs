@@ -16,9 +16,10 @@
 
 use super::tests_usage_cmd::row;
 use super::usage_cmd::{EXCLUDED_CELL, Probe, Row, render_json, render_table, state_label};
-use super::usage_direct::reason::{EXPIRED, NO_FILE, NO_TOKEN};
+use super::usage_direct::reason::{EXPIRED, NO_TOKEN};
 use super::usage_excluded::{SIGN_IN_ENDED, SIGN_IN_EXPIRED, cell, sign_in_cell};
 use super::usage_parse::{UsageReport, UsageState, UsageWindow};
+use super::usage_source::Source;
 use super::usage_view::{TimeView, render_bars};
 
 fn window(label: &str, pct: f64) -> UsageWindow {
@@ -106,18 +107,26 @@ fn listed_usable_listed_expired_and_unlisted_expired_each_give_their_own_state()
     assert_ne!(SIGN_IN_EXPIRED, UsageState::Error.as_str());
 }
 
-/// The same state an unlisted login with the same file gets: no OAuth
-/// token ends the login, no credentials file is not signed in.
+/// The same state an unlisted login with the same file gets: a
+/// `claudeAiOauth` object with no token ends the login.
 #[test]
 fn a_listed_login_with_no_stored_sign_in_gets_the_unlisted_state() {
     assert_eq!(
         state_label(&listed_unusable("bravo", NO_TOKEN)),
         SIGN_IN_ENDED
     );
-    assert_eq!(
-        state_label(&listed_unusable("bravo", NO_FILE)),
-        UsageState::NotLoggedIn.as_str()
-    );
+}
+
+/// The unlisted rule applies only to a row whose source is `direct`. A row
+/// read through the `claude` fallback, whose output was not recognised
+/// after the direct read stopped on an expired token, keeps the state that
+/// read gave.
+#[test]
+fn an_unlisted_row_read_through_the_fallback_keeps_its_own_state() {
+    let mut r = unlisted_expired("charlie");
+    r.source = Some(Source::Fallback);
+    assert_eq!(state_label(&r), UsageState::Error.as_str());
+    assert_eq!(cell(&r), None);
 }
 
 /// An ended sign-in cannot be refreshed, so it takes precedence over an

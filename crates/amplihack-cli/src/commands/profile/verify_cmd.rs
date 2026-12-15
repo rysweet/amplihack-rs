@@ -39,7 +39,7 @@ use super::rotate::identify::{Account, LoginKind, login_kind};
 use super::rotate::ledger::RotateState;
 use super::rotate::live_excluded_offline;
 use super::store::ProfileStore;
-use super::usage_cmd::{EXCLUDED_CELL, exclude_list, sanitize_display};
+use super::usage_cmd::{EXCLUDED_CELL, exclude_list_read, sanitize_display};
 use super::usage_direct::reason;
 use super::usage_excluded::{sign_in_cell, stored_cause};
 use std::io::Write;
@@ -130,14 +130,20 @@ fn held_in(dir: &Path, read: Read<'_>) -> Held {
 /// `~/.claude` when the local proof names one there. Issue #3849: for those,
 /// only the login file is looked at, at time `t` (seconds), to name an
 /// expired or absent sign-in. The live profile's own folder is not looked
-/// at, since its login is in `~/.claude` and that line reports it.
+/// at, since its login is in `~/.claude` and that line reports it. When
+/// the exclude list cannot be read, every profile counts as listed and no
+/// login file of a listed one is looked at, as in `profile usage`.
 pub fn survey(
     store: &ProfileStore,
     home: &Path,
     read: Read<'_>,
     t: i64,
 ) -> Result<Vec<Row>, ProfileError> {
-    let excluded = exclude_list(store.root(), |w| eprintln!("{w}"))?;
+    let now_ms = t.saturating_mul(1000);
+    let (excluded, readable) = exclude_list_read(store.root(), |w| eprintln!("{w}"))?;
+    // The cause of a listed login's stored sign-in, read only when the list
+    // could be read.
+    let cause = |dir: &Path| readable.then(|| stored_cause(dir, now_ms)).flatten();
     let rs = RotateState::new(store.root());
     let ledger_live = rs
         .load_ledger()
@@ -147,12 +153,8 @@ pub fn survey(
         .and_then(|s| ProfileName::parse(&s).ok());
     // Issue #2218: the rotator's local proof decides whether `~/.claude`
     // holds an excluded login, so it is never read when it does.
-    let now_ms = t.saturating_mul(1000);
     let (live, home_held) = match live_excluded_offline(store, &rs, home)? {
-        Some((name, _)) => (
-            Some(name),
-            Held::Excluded(stored_cause(&home.join(".claude"), now_ms)),
-        ),
+        Some((name, _)) => (Some(name), Held::Excluded(cause(&home.join(".claude")))),
         None => (ledger_live, held_in(&home.join(".claude"), read)),
     };
     let mut rows = vec![Row {
@@ -168,7 +170,7 @@ pub fn survey(
                 Held::Excluded(None)
             } else {
                 let dir = store.verify_profile_dir(&name).ok();
-                Held::Excluded(dir.and_then(|d| stored_cause(&d, now_ms)))
+                Held::Excluded(dir.and_then(|d| cause(&d)))
             }
         } else {
             match store.verify_profile_dir(&name) {

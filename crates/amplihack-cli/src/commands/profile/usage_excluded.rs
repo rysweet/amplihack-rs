@@ -13,25 +13,28 @@
 //! |---|---|---|
 //! | usable | one `GET /api/oauth/usage` | the figures, source `direct` (`excluded`) |
 //! | expired | nothing | `sign-in expired (not refreshed)` (`sign-in expired`) |
-//! | no OAuth token | nothing | `not signed in (no oauth token)` (`sign-in ended`) |
-//! | no credentials file | nothing | `not signed in (no credentials file)` (`not_logged_in`) |
+//! | `claudeAiOauth` with no token | nothing | `not signed in (no oauth token)` (`sign-in ended`) |
+//! | no `claudeAiOauth` object (an API-key profile) | nothing | `excluded (not probed)` (`excluded`) |
+//! | no credentials file | nothing | `excluded (not probed)` (`excluded`) |
 //! | refused or unreadable file | nothing | `excluded (direct read: <reason>)` (`excluded`) |
 //! | request failed | the one `GET` | `excluded (direct read: <reason>)` (`excluded`) |
 //!
 //! Issue #3849: `excluded` names the hand-made list only. A stored sign-in
-//! that is expired or absent is named as the sign-in, with the words an
-//! unlisted login's would get; [`state`] and [`sign_in_cell`] give them, and
+//! that is expired or has no token, in a login file with a `claudeAiOauth`
+//! object, is named as the sign-in, with the words an unlisted login's would
+//! get; [`state`] and [`sign_in_cell`] give them, and
 //! `profile verify` uses the same. The row is still never recorded, counted
 //! or floored, and still sorts last ([`Row::is_excluded`]). A login that is
-//! not excluded, whose direct read stopped on an expired token it could not
-//! refresh and that no fallback then read, gets the same `STATE` and cell,
-//! unless its sign-in has ended: `sign-in ended` takes precedence, since an
-//! ended sign-in cannot be refreshed.
+//! not excluded, whose row has source `direct` because its direct read
+//! stopped on an expired token it could not refresh, gets the same `STATE`
+//! and cell. A row read through the `claude` fallback keeps the state that
+//! read gave. On a row that is not excluded, `sign-in ended` takes
+//! precedence, since an ended sign-in cannot be refreshed.
 
 use super::name::ProfileName;
 use super::usage_cmd::{EXCLUDED_CELL, ErrorReason, Probe, Row, RowReader};
 use super::usage_parse::UsageState;
-use super::usage_source::Spend;
+use super::usage_source::{Source, Spend};
 
 /// Issue #3849: the `STATE` of a login whose stored access token has expired
 /// and was not refreshed, whether or not the login is on the exclude list.
@@ -90,17 +93,18 @@ pub(super) fn sign_in_cell(cause: &'static str) -> String {
 
 /// Issue #3849: why a row's stored sign-in could not be used, when that is
 /// what the row shows: an excluded login whose stored token was expired or
-/// absent, or a login that is not excluded whose direct read stopped on an
-/// expired token that it could not refresh and that no fallback then read,
-/// and whose sign-in has not ended. `None` on every other row: on a row
-/// that is not excluded, an ended sign-in takes precedence.
+/// absent, or a login that is not excluded whose row has source `direct`
+/// because its direct read stopped on an expired token that it could not
+/// refresh, and whose sign-in has not ended. A row read through the
+/// `claude` fallback keeps the state that read gave. `None` on every other
+/// row: on a row that is not excluded, an ended sign-in takes precedence.
 fn unusable_sign_in(r: &Row) -> Option<&'static str> {
     if r.sign_in_ended && !r.is_excluded() {
         return None;
     }
     match r.error? {
         ErrorReason::NotRefreshed(cause) => Some(cause),
-        ErrorReason::Direct(why) if expired(why) => Some(why),
+        ErrorReason::Direct(why) if expired(why) && r.source == Some(Source::Direct) => Some(why),
         _ => None,
     }
 }
@@ -128,7 +132,7 @@ impl RowReader {
     /// part, and no display-cache entry is written.
     #[cfg(unix)]
     pub(super) fn stored_only(&self, name: &ProfileName, live: bool) -> Probe {
-        use super::usage_direct::{self, Stored, reason};
+        use super::usage_direct::{self, Stored};
         let root = self.store.root();
         let dir = if live {
             // With no home the live login cannot be found; the read then
@@ -156,10 +160,11 @@ impl RowReader {
             usage_direct::read_stored(ep, &dir, self.env.timeout, ep.usage_now_ms(), location);
         let p = match read {
             Ok(d) => Probe::direct(d),
-            // Off Linux, or where the directory is not a real one, a
-            // Keychain may hold the login, and reading it needs a child.
-            Err(Stored::NotRefreshed(reason::NO_FILE)) if !real_dir(&dir) => Probe::excluded(),
-            Err(Stored::NotRefreshed(cause)) => Probe::not_refreshed(cause),
+            Err(Stored::NotRefreshed(cause)) if oauth_login(&dir) => Probe::not_refreshed(cause),
+            // An API-key profile, a missing file (a Keychain may hold the
+            // login) or one that cannot count as evidence: the row keeps
+            // `excluded`.
+            Err(Stored::NotRefreshed(_)) => Probe::excluded(),
             Err(Stored::Failed(f)) => {
                 let mut p = Probe::direct_error(f.why);
                 p.retry_until_ms = f.retry_until_ms;
@@ -180,22 +185,23 @@ impl RowReader {
 
 /// Issue #3849: why the login stored in `dir` cannot be used as it is, read
 /// from the file only, as [`RowReader::stored_only`] decides it: `None` when
-/// it can be, when the file cannot be used for another reason, or when no
-/// file is in a directory that a Keychain may stand in for.
+/// it can be, when the file cannot be used for another reason, or when the
+/// file holds no `claudeAiOauth` object.
 #[cfg(unix)]
 pub(super) fn stored_cause(dir: &std::path::Path, now_ms: i64) -> Option<&'static str> {
-    use super::usage_direct::{reason, stored_cause};
-    match stored_cause(dir, now_ms) {
-        Some(reason::NO_FILE) if !real_dir(dir) => None,
-        cause => cause,
-    }
+    super::usage_direct::stored_cause(dir, now_ms).filter(|_| oauth_login(dir))
 }
 
-/// Whether `dir` is a directory itself, not a symlink, on Linux, where no
-/// Keychain can hold the login in place of `.credentials.json`.
+/// Whether the login file in `dir` holds a `claudeAiOauth` object, read
+/// from the file only and never from a Keychain. Only such a listed login
+/// is given a sign-in state: an API-key profile (`{}` or another object
+/// with no `claudeAiOauth` key) has no sign-in to renew, and with no file
+/// a Keychain may hold the login, so either keeps `excluded`.
 #[cfg(unix)]
-fn real_dir(dir: &std::path::Path) -> bool {
-    cfg!(target_os = "linux") && std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir())
+fn oauth_login(dir: &std::path::Path) -> bool {
+    use super::auto_switch::kit::CREDS;
+    use super::rotate::identify::{LoginKind, login_kind};
+    login_kind(&dir.join(CREDS)) == LoginKind::OAuth
 }
 
 /// The text an excluded row shows in place of its figures: the table's

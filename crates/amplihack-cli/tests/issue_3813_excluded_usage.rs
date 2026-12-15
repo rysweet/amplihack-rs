@@ -457,6 +457,55 @@ fn an_unlisted_login_with_an_expired_token_is_named_by_its_sign_in_in_direct_mod
     assert_eq!(claude_starts(&f), "", "no claude started");
 }
 
+/// Issue #3849: an API-key profile's login file is `{}`. It has no sign-in
+/// to renew, so when listed it stays `excluded`, and nothing is sent.
+#[test]
+fn an_excluded_api_key_profile_stays_excluded_and_nothing_is_sent() {
+    let (f, s) = fixture(&[("work", 30, 40), (X, 96, 98), ("extra", 50, 50)]);
+    private_file(&f.slot(X), "{}");
+    let out = run(&f, &s, &["profile", "usage", X, "--json"]);
+    assert!(out.status.success(), "{}", describe(&out));
+    let rows: serde_json::Value =
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", describe(&out)));
+    let r = row(&rows, X);
+    assert_eq!(r["state"], "excluded", "{r}");
+    assert!(r["not_refreshed"].is_null(), "{r}");
+    assert!(s.requests().is_empty(), "{:?}", s.requests());
+    assert_eq!(claude_starts(&f), "", "no claude started");
+}
+
+/// Issue #3849: in the default probe order an unlisted login whose direct
+/// read stopped on an expired token falls back to `claude`. When that
+/// fallback times out, the row keeps the state the fallback read gave: the
+/// unlisted rule applies only to a row whose source is `direct`.
+#[test]
+fn an_unlisted_expired_login_whose_fallback_times_out_keeps_the_fallback_state() {
+    let (f, s) = fixture(&[("work", 30, 40), (X, 96, 98), ("extra", 50, 50)]);
+    let an_hour_ago = chrono::Utc::now().timestamp_millis() - 3_600_000;
+    sentinel_login(&f.home_login(), "work", an_hour_ago);
+    // The version check is answered; every read hangs past the timeout.
+    write_executable(
+        &f.tools.join("claude"),
+        "#!/bin/sh\n\
+         [ \"$1\" = --version ] && exec \"$(dirname \"$0\")/claude.real\" \"$@\"\n\
+         printf '%s %s\\n' \"${CLAUDE_CONFIG_DIR-<unset>}\" \"$*\" >> \"$RECORD_DIR/claude-starts\"\n\
+         exec sleep 30\n",
+        0o755,
+    );
+    let out = run(
+        &f,
+        &s,
+        &["profile", "usage", "work", "--json", "--timeout-secs", "1"],
+    );
+    assert!(out.status.success(), "{}", describe(&out));
+    let rows: serde_json::Value =
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", describe(&out)));
+    let r = row(&rows, "work");
+    assert_eq!(r["source"], "fallback", "{r}");
+    assert_eq!(r["state"], "timeout", "{r}");
+    assert_ne!(claude_starts(&f), "", "the fallback started claude");
+}
+
 #[test]
 fn a_rotate_cycle_never_reads_or_chooses_the_excluded_login() {
     // X has the most room of all, so only its exclusion keeps it out.

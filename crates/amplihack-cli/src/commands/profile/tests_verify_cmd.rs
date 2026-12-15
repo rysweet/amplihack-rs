@@ -828,28 +828,40 @@ mod issue_3849 {
         names_expired(status(&lines, "charlie"));
     }
 
-    /// On Linux the file is the login, so a listed folder with no login
-    /// file has no sign-in.
-    #[cfg(target_os = "linux")]
+    /// Only a login file with a `claudeAiOauth` object is given a sign-in
+    /// state. With no file a Keychain may hold the login, so a listed
+    /// folder with no login file stays a hand exclusion.
     #[test]
-    fn a_listed_folder_with_no_login_file_names_the_absent_sign_in() {
-        use crate::commands::profile::usage_direct::reason::NO_FILE;
-        let f = fixture();
-        exclude(&f, &["echo"]);
-        let (_, lines) = f.run(false);
-        assert_eq!(status(&lines, "echo"), sign_in_cell(NO_FILE));
-        assert!(!status(&lines, "echo").contains("excluded"), "{lines:?}");
-    }
-
-    /// Off Linux a Keychain may hold the login, so a listed folder with no
-    /// login file stays a hand exclusion.
-    #[cfg(not(target_os = "linux"))]
-    #[test]
-    fn off_linux_a_listed_folder_with_no_login_file_stays_excluded() {
+    fn a_listed_folder_with_no_login_file_stays_excluded() {
         let f = fixture();
         exclude(&f, &["echo"]);
         let (_, lines) = f.run(false);
         assert_eq!(status(&lines, "echo"), EXCLUDED_CELL);
+    }
+
+    /// An API-key profile's login file is `{}`. It has no sign-in to
+    /// renew, so when listed it stays a hand exclusion.
+    #[test]
+    fn a_listed_api_key_profile_stays_excluded() {
+        let f = fixture();
+        private(&f.place("echo").join(CREDS), "{}");
+        exclude(&f, &["echo"]);
+        let (r, lines) = f.run(false);
+        assert!(r.is_ok(), "{r:?}");
+        assert_eq!(status(&lines, "echo"), EXCLUDED_CELL);
+    }
+
+    /// When the exclude list cannot be read every profile counts as
+    /// listed, and no login file is looked at, as in `profile usage`: the
+    /// listed expired folder and the unlisted one both stay excluded.
+    #[test]
+    fn an_unreadable_exclude_list_leaves_every_profile_excluded() {
+        let f = fixture();
+        private(&f.root.join(config::FILE), "not a list");
+        let (_, lines) = f.run(false);
+        for p in ["alpha", "charlie", "delta", "echo"] {
+            assert_eq!(status(&lines, p), EXCLUDED_CELL, "{p}: {lines:?}");
+        }
     }
 
     /// The live profile's login is in `~/.claude`, and its own folder is
