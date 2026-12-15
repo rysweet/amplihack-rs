@@ -35,6 +35,11 @@ pub struct OverflowInput<'a> {
     /// Issue #3728: the live login's session use projected one interval
     /// ahead (#2211), set only for a live credit login; `credit::trigger`.
     pub live_projected: Option<f64>,
+    /// Issue #3860: the plan login the cycle's confirming read kept as the
+    /// one that regains first (`fresh_regain::kept`). The move to the plan
+    /// login that regains first takes it while it is among that move's
+    /// targets with a known regain time ([`super::capacity::first_to_regain`]).
+    pub regains_first: Option<&'a ProfileName>,
     pub swapped_at: Option<i64>,
     pub now: i64,
 }

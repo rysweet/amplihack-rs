@@ -32,7 +32,7 @@
 //!   [`serve_way`]: a plan login with session room; else, rule 1 set aside,
 //!   the best eligible plan login below 100% of both windows
 //!   ([`last_way_off`]); else the plan login that regains capacity first
-//!   ([`first_to_regain`]), such as one whose session is full. With no known
+//!   (`capacity::first_to_regain`), such as one whose session is full. With no known
 //!   regain time the ALERT stays. On these two ways a plan login rule 1
 //!   holds back still holds the API key, as before #1906.
 //!
@@ -357,42 +357,29 @@ pub(super) fn last_way_off(s: &Settings, targets: &[Measured]) -> Option<Decisio
 /// (`session_room::with_room`). Else rule 1 is set aside, since the live
 /// login already declines every call: the best eligible login of the
 /// unguarded `targets` ([`Fallback::BelowFull`]), else the one of them that
-/// regains first ([`first_to_regain`], [`Fallback::RegainsFirst`]). The
-/// [`ServeWay`] is set only for a fallback, for the swap line. `None` when
-/// no way is known, and the ALERT stays.
+/// regains first (`capacity::first_to_regain`, [`Fallback::RegainsFirst`]),
+/// `kept` first while it is among them (issue #3860). The [`ServeWay`] is
+/// set only for a fallback, for the swap line. `None` when no way is known,
+/// and the ALERT stays.
 pub(super) fn serve_way(
     s: &Settings,
     (ways, targets): (&[Measured], &[Measured]),
-    live: Unserving,
+    (live, kept): (Unserving, Option<&ProfileName>),
 ) -> Option<(Decision, Option<ServeWay>)> {
     if let Some(d) = last_way_off(s, ways) {
         return Some((d, None));
     }
     let (d, fallback) = last_way_off(s, targets)
         .map(|d| (d, Fallback::BelowFull))
-        .or_else(|| first_to_regain(s, targets).map(|d| (d, Fallback::RegainsFirst)))?;
+        .or_else(|| {
+            let d = super::capacity::first_to_regain(s, targets, kept);
+            d.map(|d| (d, Fallback::RegainsFirst))
+        })?;
     let Decision::Swap { to, .. } = &d else {
         return Some((d, None));
     };
     let to = to.clone();
     Some((d, Some(ServeWay { to, live, fallback })))
-}
-
-/// Issue #3568: the way off a login that cannot serve when
-/// [`last_way_off`] finds no eligible plan login: the plan login of `targets`
-/// that regains capacity first (`capacity::regains`). Logins with no known
-/// regain time, a blocked one included, are left out, and a tie goes to the
-/// first in `targets`. `None` when no regain time is known. The confirming
-/// read of this move keeps the order (issue #3860, `fresh_regain.rs`).
-pub(super) fn first_to_regain(s: &Settings, targets: &[Measured]) -> Option<Decision> {
-    targets
-        .iter()
-        .filter_map(|c| super::capacity::regains(s, &c.reading, &c.windows).map(|t| (t, c)))
-        .min_by_key(|(t, _)| *t)
-        .map(|(_, c)| Decision::Swap {
-            to: c.name.clone(),
-            reason: Reason::OverflowOut,
-        })
 }
 
 #[cfg(test)]

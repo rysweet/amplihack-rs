@@ -17,7 +17,7 @@
 //! overflow when that reset is within `--overflow-wait`, and a passed
 //! session reset makes it unknown and read again.
 use super::super::decide::session_room;
-use super::super::decide::{Measured, Reading, Windows};
+use super::super::decide::{Decision, Measured, Reading, Reason, Windows};
 use super::super::settings::Settings;
 use super::{Hold, near};
 use crate::commands::profile::name::ProfileName;
@@ -78,6 +78,38 @@ pub fn passed(s: &Settings, plan: &[Measured], now: i64) -> Vec<ProfileName> {
         .filter(|c| reset_passed(s, &c.reading, &c.windows, now))
         .map(|c| c.name.clone())
         .collect()
+}
+
+/// Issue #3568: the way off a login that cannot serve when
+/// `near::last_way_off` finds no eligible plan login: the plan login of
+/// `targets` that regains capacity first ([`regains`]). Logins with no known
+/// regain time, a blocked one included, are left out, and a tie goes to the
+/// first in `targets`. `None` when no regain time is known.
+///
+/// Issue #3860: `kept` is the login the cycle's confirming read kept as the
+/// one that regains first (`fresh_regain::kept`). The cycle's first reads
+/// fixed that order, so it is taken while it is among `targets` with a known
+/// regain time, whatever a later read says of the others' reset times.
+/// `targets` is the organisation pool the decision built now (`affinity`),
+/// so a kept login outside that pool is not taken, and the order is made
+/// again from `targets`.
+pub(super) fn first_to_regain(
+    s: &Settings,
+    targets: &[Measured],
+    kept: Option<&ProfileName>,
+) -> Option<Decision> {
+    let known: Vec<(i64, &Measured)> = targets
+        .iter()
+        .filter_map(|c| regains(s, &c.reading, &c.windows).map(|t| (t, c)))
+        .collect();
+    let (_, c) = known
+        .iter()
+        .find(|(_, c)| kept == Some(&c.name))
+        .or_else(|| known.iter().min_by_key(|(t, _)| *t))?;
+    Some(Decision::Swap {
+        to: c.name.clone(),
+        reason: Reason::OverflowOut,
+    })
 }
 
 /// The earliest known time any of `pool` regains capacity after `now`.

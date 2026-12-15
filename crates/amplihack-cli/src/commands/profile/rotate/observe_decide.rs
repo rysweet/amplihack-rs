@@ -22,9 +22,7 @@ use super::super::spend_blocks::window_reset::{
     credit_logins, lift, lift_contradicted, lift_plan, readings,
 };
 use super::super::spend_blocks::{OverflowBlock, kind_label};
-use super::super::{
-    fresh::regain, key_check, settings::credit_fallback_hook as fallback, sign_in_end,
-};
+use super::super::{key_check, settings::credit_fallback_hook as fallback, sign_in_end};
 use super::{Measurement, Snap, affinity, live_model_week as week};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
@@ -209,11 +207,11 @@ pub(in crate::commands::profile::rotate) fn decide_with(
             let mine = live_over && live_name == Some(&o.name) && !snap.platform_live();
             (mine && o.basis == super::super::fresh::live::Basis::Projected).then_some(o.session)
         }),
+        regains_first: extra.regains_first.as_ref(), // #3860: `fresh_regain::kept`.
         swapped_at,
         now: t,
     };
     let verdict = affinity::decide(snap, &input, &measured, &eligible, may_cross);
-    let verdict = regain::fixed(s, snap, verdict, &extra, (&measured, &eligible)); // #3860
     // Issue #2211: this cycle's outlook, for this live plan login only. A
     // projected or substituted figure never makes a confirmed crossing
     // (`affinity::with_outlook`), and `live::with_outlook` takes from it only

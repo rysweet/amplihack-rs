@@ -268,6 +268,7 @@ impl<'a> Case<'a> {
             platform_block: None,
             unmeasured_plan: &self.unmeasured,
             live_projected: None,
+            regains_first: None,
             swapped_at: self.swapped_at,
             now: NOW,
         })
@@ -1575,6 +1576,7 @@ fn issue_2136_blocked_overflow_room_fallback_ranks_only_its_pool() {
                 platform_block: None,
                 unmeasured_plan: &[],
                 live_projected: None,
+                regains_first: None,
                 swapped_at: None,
                 now: NOW,
             },

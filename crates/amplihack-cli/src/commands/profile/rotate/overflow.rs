@@ -83,9 +83,7 @@ pub(in crate::commands::profile::rotate) mod near;
 #[path = "overflow_verdict.rs"]
 mod verdict;
 use blocked_room::{active, key_blocks, key_spent, no_room, unblocked};
-#[cfg(test)]
-pub use capacity::regains;
-pub use capacity::{earliest_plan_reset, gate, reset_passed};
+pub use capacity::{earliest_plan_reset, gate, regains, reset_passed};
 pub use verdict::{Fallback, Hold, OverflowInput, ServeWay, Tag, Unserving, Verdict};
 
 #[cfg(test)]
@@ -335,7 +333,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
     let near_out = near::last_way_off(s, &ways);
     let last = |d| near_out.clone().map_or(d, out);
     let held = near::last_way_off(s, &targets).is_some(); // `near_out` implies it.
-    let serve = |live| near::serve_way(s, (&ways, &targets), live);
+    let serve = |live| near::serve_way(s, (&ways, &targets), (live, i.regains_first));
     let off = |(d, way)| out(d).serving(way);
     let earliest = earliest_plan_reset(s, plan.iter().map(|c| (&c.reading, &c.windows)), i.now);
     if live_platform {
