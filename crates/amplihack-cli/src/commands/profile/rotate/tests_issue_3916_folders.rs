@@ -67,9 +67,11 @@ fn an_account_without_a_uuid_or_an_organization_is_in_no_pair() {
 }
 
 /// Operator guidance on #3916: the set is the union of the profiles' own
-/// records and the accounts any config already knows. A profile whose
-/// account no config lists in `knownAccounts` is still paired, and an
-/// account only a config lists is paired too.
+/// records and the accounts any config already knows. An account only a
+/// config lists in `knownAccounts` is paired with the profiles' accounts.
+/// Each fleet profile's own `.claude.json` names its account in
+/// `oauthAccount`, so this test does not show the record path alone;
+/// [`an_account_only_a_profile_record_names_is_paired_everywhere`] does.
 #[test]
 fn records_and_known_accounts_of_any_config_are_paired_together() {
     let _env = setting(None);
@@ -88,6 +90,40 @@ fn records_and_known_accounts_of_any_config_are_paired_together() {
     }
     let unlisted = key("acct-3", B);
     assert!(want.contains(&format!("{unlisted}>{}", key("acct-7", A))));
+}
+
+/// Operator guidance on #3916: a profile whose account no config names,
+/// in `oauthAccount` or `knownAccounts`, is still paired with every other
+/// account in every config folder. `p6` has a `.claude.json` that names no
+/// account; `p7` has none. Only their saved records name `acct-6` and
+/// `acct-7`, and `sync` is given no extra account.
+#[test]
+fn an_account_only_a_profile_record_names_is_paired_everywhere() {
+    let _env = setting(None);
+    let h = host();
+    let mut keys = fleet(&h);
+    h.record_only("p6", "acct-6", A, Some(r#"{"numStartups":3}"#));
+    h.record_only("p7", "acct-7", B, None);
+    sync(&RotateState::new(h.store.root()), &h.store, &h.home, &[]);
+    keys.push(key("acct-6", A));
+    keys.push(key("acct-7", B));
+    let want = pairs_of(&keys);
+    assert_eq!(want.len(), 6 * 5);
+    let dirs = h.folders();
+    assert_eq!(dirs.len(), 6, "$HOME, p1 to p4 and p6");
+    for dir in &dirs {
+        let got = h.moves(dir);
+        assert_eq!(got, want, "{}", dir.display());
+        for (only, other) in [("acct-6", A), ("acct-7", B)] {
+            let only = key(only, other);
+            for k in keys.iter().filter(|k| **k != only) {
+                assert!(got.contains(&format!("{only}>{k}")), "{}", dir.display());
+                assert!(got.contains(&format!("{k}>{only}")), "{}", dir.display());
+            }
+        }
+    }
+    assert_eq!(h.json(&h.dir("p6"))["numStartups"], serde_json::json!(3));
+    assert!(!h.dir("p7").join(".claude.json").exists());
 }
 
 #[test]

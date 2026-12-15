@@ -11,7 +11,7 @@ use super::super::super::hook_heal;
 #[cfg(target_os = "linux")]
 use super::super::super::switch::{Switched, switch_live};
 #[cfg(target_os = "linux")]
-use super::super::super::tests::tests_issue_3777_cycle::{approved, fleet, private_env};
+use super::super::super::tests::tests_issue_3777_cycle::{FIRST, approved, fleet, private_env};
 #[cfg(target_os = "linux")]
 use super::super::super::tests_issue_1804_cycle::{CREDITS, n as fx_n};
 use super::tests_issue_3916_fixture::{A, B, Host, host, key, n, pairs_of, private, setting};
@@ -152,8 +152,9 @@ fn a_new_account_signed_in_reaches_a_folder_whose_config_never_knew_it() {
     }
 }
 
-/// A hand `profile switch` that moves a login writes every folder, the
-/// incoming profile's among them. The #3777 fixture runs on Linux only.
+/// A hand `profile switch` that moves a login writes every folder: `$HOME`,
+/// the incoming profile's and the outgoing one's. The #3777 fixture runs on
+/// Linux only.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_hand_switch_writes_every_folder() {
@@ -165,7 +166,7 @@ fn a_hand_switch_writes_every_folder() {
             "organizationUuid": "org-1", "emailAddress": "person@example.com"})
     };
     let state = State::new(&f.root).unwrap();
-    for name in ["first", CREDITS] {
+    for name in [FIRST, CREDITS] {
         let a = Account::from_block(&block(name)).unwrap();
         expected::record(&state, &fx_n(name), &a).unwrap();
     }
@@ -180,4 +181,14 @@ fn a_hand_switch_writes_every_folder() {
         format!("login:u-{CREDITS}:org-1"),
     ]);
     assert_eq!(approved(&c), want);
+    for name in [FIRST, CREDITS] {
+        let raw = std::fs::read(f.root.join(name).join(".claude.json")).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        let mut got: Vec<String> = v[APPROVED_MOVES]
+            .as_object()
+            .map(|m| m.keys().cloned().collect())
+            .unwrap_or_default();
+        got.sort();
+        assert_eq!(got, want, "{name}");
+    }
 }

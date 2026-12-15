@@ -29,7 +29,7 @@ use crate::test_support::{EnvGuard, env_lock};
 use std::sync::Mutex;
 use std::time::Duration;
 
-pub(super) const FIRST: &str = "first";
+pub(in crate::commands::profile::rotate) const FIRST: &str = "first";
 pub(super) const ORG: &str = "org-1";
 
 static LIVE: Mutex<Option<Probed>> = Mutex::new(None);

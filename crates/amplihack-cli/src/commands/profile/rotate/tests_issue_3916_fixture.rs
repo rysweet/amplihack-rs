@@ -99,6 +99,22 @@ impl Host {
         a
     }
 
+    /// Adds profile `name` with a saved record for `account` in `org` and
+    /// no account in any config: its folder holds `config` as its
+    /// `.claude.json` (one without `oauthAccount`) or, given `None`, no
+    /// `.claude.json` at all. Only the record can name the account.
+    pub fn record_only(&self, name: &str, account: &str, org: &str, config: Option<&str>) {
+        self.store.add(&n(name)).unwrap();
+        if let Some(body) = config {
+            let v: serde_json::Value = serde_json::from_str(body).unwrap();
+            assert!(v.get("oauthAccount").is_none() && v.get("knownAccounts").is_none());
+            private(&self.dir(name).join(".claude.json"), body);
+        }
+        let a = Account::from_block(&block(Some(account), Some(org))).unwrap();
+        let state = State::new(self.store.root()).unwrap();
+        expected::record(&state, &n(name), &a).unwrap();
+    }
+
     /// Marks `name` for overflow: a credit login.
     pub fn credit(&self, names: &[&str]) {
         let list: Vec<String> = names.iter().map(|n| format!("{n}:1")).collect();
