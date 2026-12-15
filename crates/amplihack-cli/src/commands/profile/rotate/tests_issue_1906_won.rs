@@ -115,6 +115,18 @@ fn a_target_first_by_name_at_equal_room_and_week_won_by_name() {
     assert_eq!(why(&kept, "aspen"), Won::Name);
 }
 
+/// Issue #3157: `aspen` comes first by name, but another rotator records
+/// it as live, so `birch` won by that record and not by name.
+#[test]
+fn a_target_first_because_the_other_is_live_elsewhere_won_by_that_record() {
+    let elsewhere = [n("aspen")].into_iter().collect();
+    let kept = [
+        login("aspen", 30.0, 10.0, None).elsewhere(&elsewhere),
+        login("birch", 30.0, 10.0, None),
+    ];
+    assert_eq!(why(&kept, "birch"), Won::NotLiveElsewhere);
+}
+
 #[test]
 fn a_target_the_ranking_did_not_put_first_won_by_another_rule() {
     let kept = [
@@ -164,4 +176,17 @@ fn ahead_names_the_name_step_exactly_when_order_is_decided_by_name() {
 fn fit(m: &Measured) -> Result<u8, ()> {
     crate::commands::profile::rotate::decide::target::fit(m, reporter_deployed().target_week_max)
         .map_err(|_| ())
+}
+
+/// Issue #3157, ruling 12: `aspen` has more room, but another rotator
+/// records it as live, so `birch`, with less room, won by that record and
+/// not by room.
+#[test]
+fn a_target_with_less_room_first_because_the_other_is_live_elsewhere_won_by_that_record() {
+    let elsewhere = [n("aspen")].into_iter().collect();
+    let kept = [
+        login("aspen", 10.0, 10.0, None).elsewhere(&elsewhere),
+        login("birch", 30.0, 10.0, None),
+    ];
+    assert_eq!(why(&kept, "birch"), Won::NotLiveElsewhere);
 }

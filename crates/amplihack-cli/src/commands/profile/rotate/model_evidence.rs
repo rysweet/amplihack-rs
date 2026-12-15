@@ -282,11 +282,12 @@ fn evidence_again(
     update(probe, key, &stored, previous, now, now, stale);
 }
 
-/// Stored evidence for the failed-probe recovery rule, read again as in
-/// [`reread`]. A model window can expire between measurement and
-/// confirmation. Issue #3706: with a week at 100% for each record of a
-/// limit on one model standing for `name`, so a target that could not be
-/// read still meets the model rule.
+/// Stored evidence for the move kept for a live login that cannot run
+/// (issue #2820, `fresh_unconfirmed.rs`), read again as in [`reread`]. A
+/// model window can expire between measurement and confirmation. Issue
+/// #3706: with a week at 100% for each record of a limit on one model
+/// standing for `name`, so a target that could not be read still meets the
+/// model rule.
 pub(in crate::commands::profile::rotate) fn stored_for(
     ctx: &Ctx,
     m: &Measurement,

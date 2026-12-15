@@ -366,7 +366,8 @@ fn a_ledger_the_group_can_write_is_judged_as_the_checked_reader_judges_it() {
     }
 }
 
-/// Over 64 KiB is refused whole, however the record in it reads.
+/// A ledger over the reader's limit is refused whole, however the record in
+/// it reads.
 #[test]
 fn an_oversize_ledger_closes_the_gate() {
     let e = env();
@@ -379,7 +380,7 @@ fn an_oversize_ledger_closes_the_gate() {
         &ledger,
         &format!(
             r#"{{"version":1,"live":"b","pad":"{}","last_cycle":{{"at":1,"outcome":"swapped","live_room":true}}}}"#,
-            "x".repeat(70 * 1024)
+            "x".repeat(amplihack_utils::rotator_status::MAX_LEDGER_BYTES as usize + 1)
         ),
     );
     assert!(!change_may_end(&plan, &home));

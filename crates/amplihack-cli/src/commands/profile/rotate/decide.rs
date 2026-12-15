@@ -219,13 +219,8 @@ impl Probed {
                 session: None,
                 week: None,
             },
-            windows: Windows::default(),
-            spend_limit: false,
-            unknown: true,
-            still_running: false,
-            observed_at: None,
-            carried: false,
-            passive: false,
+            // Unknown, with no figures: as `failed` in every other field.
+            ..Self::failed()
         }
     }
 
@@ -253,6 +248,8 @@ pub struct Measured {
     pub spend_limit: bool,
     /// As [`Probed::unknown`].
     pub unknown: bool,
+    /// Issue #3157: another rotator records it as live (`shared_live`).
+    pub live_elsewhere: bool,
 }
 
 impl Measured {
@@ -263,7 +260,16 @@ impl Measured {
             windows: p.windows.clone(),
             spend_limit: p.spend_limit,
             unknown: p.unknown,
+            live_elsewhere: false,
         }
+    }
+
+    /// Whether this login has room in the ranking's one meaning (#3157): no
+    /// model week at or above `--week-at` (#3689) and a session below
+    /// `--session-at`. `target::order` and each rule that places a login
+    /// live in another rotator after the others use it.
+    pub fn with_room(&self, s: &Settings) -> bool {
+        !self.windows.model_week_reached(s.week_at) && !target::past_at(self, s.session_at)
     }
 }
 

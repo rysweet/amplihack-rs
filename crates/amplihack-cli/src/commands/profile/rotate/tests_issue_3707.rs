@@ -6,9 +6,9 @@
 //! swap is due at its threshold. The target was left hours earlier and is
 //! read in this cycle with room and with no per-model week at all, the usual
 //! case for a login that has not used a separately limited model this week.
-//! Its confirming reread answers HTTP 429. Such a reading tells that no
-//! per-model week is spent, so the gate takes the target on it and the swap
-//! line says it was not confirmed. A target whose per-model weeks cannot be
+//! Its confirming reread answers HTTP 429. Issue #3848 withdraws the
+//! acceptance this issue added: the gate rejects the target and the cycle
+//! stays. A target whose per-model weeks cannot be
 //! told, because its only reading failed and nothing is stored, stays
 //! rejected (issue #3347), as does one whose per-model week is spent or that
 //! a step recorded as limited on a model (issue #3706). A swap that is not
@@ -26,8 +26,7 @@
 //! recent cycle (issue #3709) in place of a read. A record that has ended
 //! no longer counts: one past its stated reset, one with no stated reset
 //! written seven days ago, and one whose stated reset is the cycle's own
-//! second. The target is then taken on its reading, made in the cycle or
-//! kept, as #3709 allows, and the swap line says it was not confirmed.
+//! second. The target is then taken on a confirming read with room.
 //!
 //! The fixture is `tests_issue_2910_fixture`: the real swap, ledger and log
 //! under a temporary HOME and profile root, a stubbed measurement and a
@@ -57,6 +56,13 @@ thread_local! {
 fn reread_429(_: &Ctx, _: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel>) {
     REREADS.with(|n| n.set(n.get() + 1));
     (unread(), Some(ProbeLabel::Http429))
+}
+
+/// The gate's confirming reread: counted, and a fresh reading with room
+/// and no per-model week.
+fn reread_room(ctx: &Ctx, _: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel>) {
+    REREADS.with(|n| n.set(n.get() + 1));
+    (rd(0.0, 68.0, Some((ctx.now)())), None)
 }
 
 /// `aa` was left 4 hours 41 minutes before this cycle, as the target was
@@ -332,17 +338,17 @@ fn stays_rejected_with_a_standing_record(target: fn() -> Probed) {
 }
 
 /// Issue #3714: the same due swap onto a target read in this cycle with no
-/// per-model week, whose Fable record has ended. The target is taken on its
-/// reading, unconfirmed, as with no record.
+/// per-model week, whose Fable record has ended. The record no longer
+/// counts, so a confirming read with room takes the target (issue #3848: on
+/// that read, not on the earlier one).
 #[test]
-fn a_due_swap_onto_a_target_whose_model_limit_record_ended_moves_when_its_reread_answers_429() {
+fn a_due_swap_onto_a_target_whose_model_limit_record_ended_moves_on_its_confirming_read() {
     moves_past_an_ended_record(measured_no_model_week);
 }
 
 /// Issue #3714: the same, on the target's reading kept from a recent cycle.
 #[test]
-fn a_due_swap_onto_a_kept_target_whose_model_limit_record_ended_moves_when_its_reread_answers_429()
-{
+fn a_due_swap_onto_a_kept_target_whose_model_limit_record_ended_moves_on_its_confirming_read() {
     moves_past_an_ended_record(kept_no_model_week);
 }
 
@@ -384,13 +390,22 @@ fn moves_past_an_ended_record(target: fn() -> Probed) {
             left_hours_ago(&f);
             let rec = ended(which);
             record_fable(&f, rec);
-            let (out, rereads) = cycle(&f, s(), exh(100.0, 66.0), target(), &[]);
+            REREADS.with(|n| n.set(0));
+            let table = [("aa", target())];
+            let out = run_tuned(
+                &f,
+                s(),
+                exh(100.0, 66.0),
+                &table,
+                &[],
+                Mode::Watch,
+                &|ctx| ctx.reread = Some(reread_room),
+            );
             let log = f.log();
             let case = format!("{label}, {rec:?}");
-            assert_eq!(rereads, 1, "{case}: the target is read again once: {log}");
+            assert_eq!(REREADS.with(Cell::get), 1, "{case}: read again once: {log}");
             assert_eq!(out, CycleOutcome::Swapped, "{case}: {log}");
             assert!(f.live_is("aa"), "{case}: {log}");
-            assert!(log.contains(" unconfirmed (HTTP 429"), "{case}: {log}");
         }
     }
 }

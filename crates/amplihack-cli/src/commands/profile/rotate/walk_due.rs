@@ -162,7 +162,7 @@ fn line(
     let kept: Vec<Measured> = probes
         .iter()
         .filter(|(n, _)| plan.contains(n))
-        .map(|(n, p)| Measured::new(n.clone(), p))
+        .map(|(n, p)| Measured::new(n.clone(), p).elsewhere(&m.seen.extra.live_elsewhere))
         .filter(|c| session_room::has_room(s, bound, c))
         .collect();
     let floor = target::relief_floor(target::live_room(&m.live, not_run), s.margin);
@@ -207,7 +207,12 @@ fn ahead(s: &Settings, a: (&Measured, u8), b: (&Measured, u8)) -> Won {
         Reading::Exhausted { .. } | Reading::Failed => (true, f64::INFINITY),
     };
     let ((past_a, week_a), (past_b, week_b)) = (figures(a.0), figures(b.0));
-    if model_full(a.0) != model_full(b.0) {
+    // Issue #3157: of two logins with room (`Measured::with_room`), one live
+    // elsewhere ranks second.
+    let elsewhere = a.0.live_elsewhere != b.0.live_elsewhere;
+    if elsewhere && a.0.with_room(s) && b.0.with_room(s) {
+        Won::NotLiveElsewhere
+    } else if model_full(a.0) != model_full(b.0) {
         Won::ModelRoom
     } else if past_a != past_b {
         Won::SessionBelow
@@ -215,6 +220,8 @@ fn ahead(s: &Settings, a: (&Measured, u8), b: (&Measured, u8)) -> Won {
         Won::Room
     } else if week_a != week_b {
         Won::Week
+    } else if elsewhere {
+        Won::NotLiveElsewhere
     } else {
         Won::Name
     }
