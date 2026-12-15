@@ -142,10 +142,8 @@ pub fn status(store: &ProfileStore, home: Option<&Path>, source: RootSource) {
     let auto = super::autostart_line(store.root());
     // Issue #1803: read only under a private root; never echoes the marker.
     let owner = super::owner::describe(store.root(), &proc_root(), exe_name().as_deref());
-    let binary = super::follow::status_line(&rs, home, &proc_root()); // Issue #2339.
-    println!(
-        "rotate: {word}\n{auto}\n{owner}\npid: {pid}\n{binary}\nlive: {live}\nlast cycle: {last}"
-    );
+    let b = super::follow::status_line(&rs, home, &proc_root()); // Issue #2339: `binary:`.
+    println!("rotate: {word}\n{auto}\n{owner}\npid: {pid}\n{b}\nlive: {live}\nlast cycle: {last}");
     super::observe::affinity::print_status(store.root());
     // Issue #1797: from the usage history only; no probe and no `claude`.
     let (capacity, warnings) = history::capacity(store.root(), now());
