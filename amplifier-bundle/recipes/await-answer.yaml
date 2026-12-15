@@ -1,0 +1,59 @@
+name: "await-answer"
+description: |
+  Pause the run until an event happens (#3931). The one step runs
+  `amplihack recipe await` once. When the event has already happened the step
+  succeeds and `await_result` holds what it found. Otherwise the step writes
+  the pause record `<run folder>/await.json` and exits 86: `recipe run` ends
+  the run as paused, no process stays behind, and no token or CPU is spent
+  until `amplihack recipe resume <run_id>` finds the event and starts the same
+  run again from its record. Nothing here sleeps, sets a timer or polls.
+
+  event_kind is `question`, `answer`, `pr-merge`, `check`, or the name of a
+  source the user configured under `[await.sources.<name>]`. event_params is
+  a JSON object. docs/reference/await-answer.md is the specification.
+version: "1.0.0"
+tags:
+  - "await-answer"
+  - "pause"
+context:
+  event_kind: "question"
+  event_params: "{}"
+  question: ""
+  owner: ""
+  target: ""
+  resume_step: ""
+  pr_number: ""
+  autodrive_state_dir: ""
+  await_result: ""
+steps:
+  - id: "await-event"
+    type: "bash"
+    command: |
+      set -uo pipefail
+      kind="${RECIPE_VAR_event_kind:-question}"
+      params="${RECIPE_VAR_event_params:-}"
+      [ -n "$params" ] || params='{}'
+      # With no target, a bare pr_number names the pull request of this
+      # checkout's GitHub origin.
+      target="${RECIPE_VAR_target:-}"
+      case "$target:${RECIPE_VAR_pr_number:-}" in
+        :[1-9]*)
+          case "${RECIPE_VAR_pr_number}" in *[!0-9]*) ;; *)
+            slug="$(git remote get-url origin 2>/dev/null | sed -nE 's#/$##; s#\.git$##; s#^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)$#\2#p')"
+            [ -z "$slug" ] || target="https://github.com/${slug}/pull/${RECIPE_VAR_pr_number}" ;;
+          esac ;;
+      esac
+      set -- amplihack recipe await --kind "$kind" --params "$params"
+      [ -z "${RECIPE_VAR_resume_step:-}" ] || set -- "$@" --step "$RECIPE_VAR_resume_step"
+      [ -z "${RECIPE_VAR_question:-}" ] || set -- "$@" --question "$RECIPE_VAR_question"
+      [ -z "${RECIPE_VAR_owner:-}" ] || set -- "$@" --owner "$RECIPE_VAR_owner"
+      [ -z "$target" ] || set -- "$@" --target "$target"
+      [ -z "${RECIPE_VAR_autodrive_state_dir:-}" ] || set -- "$@" --autodrive-state-dir "$RECIPE_VAR_autodrive_state_dir"
+      # Exit 0: the event has happened and stdout holds the result. Exit 86:
+      # the run is paused; recipe run passes 86 up and starts no other step.
+      exec "$@"
+    output: "await_result"
+output:
+  format: "markdown"
+  template: |
+    Await answer: {{await_result}}

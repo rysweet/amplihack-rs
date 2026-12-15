@@ -57,10 +57,11 @@ const AUTODRIVE_RECIPES: [&str; 10] = [
 
 // #3129: the goal loop's driver, turn tool and library, and the pull request
 // goal's tools, where the merge action and its trust checks now live.
-const AUTODRIVE_TOOLS: [&str; 40] = [
+const AUTODRIVE_TOOLS: [&str; 41] = [
     "autodrive_goal_loop.sh",
     "autodrive_goal_turn.sh",
     "autodrive_goal_lib.sh",
+    "autodrive_goal_pause.sh",
     "autodrive_pr_goal.sh",
     "autodrive_pr_reading.sh",
     "autodrive_round_word.sh",
@@ -569,8 +570,10 @@ fn forbidden_flags_never_appear_in_an_executable_position() {
 fn exit_79_is_terminal_and_never_retried_into() {
     // #3129: the goal loop's driver replaced autodrive_loop.sh. Exit 79 from
     // the goal's reading, the turn run or an action ends the run at once and
-    // is passed up unchanged.
-    let driver = read(&tool_path("autodrive_goal_loop.sh"));
+    // is passed up unchanged. #3931: `passed_up` lives in the pause helper
+    // the driver sources, beside the pause exit 86.
+    let driver = read(&tool_path("autodrive_goal_loop.sh"))
+        + &read(&tool_path("autodrive_goal_pause.sh"));
     assert!(
         driver.contains("79) end_run refused \"exit 79 from ${2}: a terminal policy refusal"),
         "the loop driver must name exit 79 as the terminal policy refusal"
@@ -2057,7 +2060,7 @@ fn a_round_log_that_quotes_the_refusal_is_not_a_refusal() {
     );
     assert!(
         code.iter().any(|line| line.contains(
-            "for lib in autodrive_goal_lib.sh autodrive_refusal.sh autodrive_state.sh; do"
+            "for lib in autodrive_goal_lib.sh autodrive_refusal.sh autodrive_state.sh autodrive_goal_pause.sh; do"
         )) && code
             .iter()
             .any(|line| line.contains(". \"$LOOP_HOME/$lib\"")),

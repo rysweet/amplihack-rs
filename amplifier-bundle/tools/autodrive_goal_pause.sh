@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+# autodrive_goal_pause.sh: issue #3931. Sourced by autodrive_goal_loop.sh and
+# autodrive_goal_turn.sh. It turns an end of the goal loop that leaves the pull
+# request open into a pause: `amplihack recipe await` writes the run's pause
+# record (await.json) and exits 86, and every layer above passes 86 up. No
+# process stays behind, so a paused run spends no tokens and no CPU, and
+# `amplihack recipe resume <run_id>` starts the same run again once its event
+# has happened. Nothing here sleeps, sets a timer or polls.
+#
+#   goal_pause_run_dir             prints the run folder when the run can be
+#                                  resumed: AMPLIHACK_RUN_DIR is a private
+#                                  folder whose run.json names the recipe and
+#                                  which holds resume-context.json (written by
+#                                  the drive's resume-context step). Else 1.
+#   goal_pause_await <kind> <params> <owner> <question> <target> <state> <mark> <out>
+#                                  runs `recipe await` once; its exit is the
+#                                  return (0 the event has happened, 86 paused,
+#                                  anything else an error). stdout goes to <out>.
+#   goal_pause_end <rc> <state> <td> <mark> <merge_allowed>
+#                                  (the loop's finish) prints the exit the
+#                                  driver ends with. An open-PR end becomes a
+#                                  `question` pause (86). 79 and 75 keep their
+#                                  code and leave a record. merged, closed,
+#                                  paused and a no-merge ready are left as they
+#                                  are.
+#   goal_pause_wait_owner <td> <owner> <question> <target> <mark>
+#                                  (the turn's wait-owner) pauses on a
+#                                  `question` instead of a blocking wait when
+#                                  the run can be resumed. Returns 86 when it
+#                                  paused, 0 when guidance has already come,
+#                                  and 1 when it cannot pause (the caller then
+#                                  waits as before).
+#   passed_up <rc> <who>           (the loop) 79, 75 and 86 end the run at
+#                                  once with their own code.
+# docs/reference/await-answer.md is the specification.
+
+GOAL_PAUSE_EXIT=86
+GOAL_PAUSE_OWNER="the operator who started this run"
+
+goal_pause_run_dir() {
+  local d="${AMPLIHACK_RUN_DIR:-}" recipe
+  case "$d" in /*) ;; *) return 1 ;; esac
+  d="${d%/}"
+  [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] || return 1
+  [ -f "$d/resume-context.json" ] && [ ! -L "$d/resume-context.json" ] && [ -O "$d/resume-context.json" ] || return 1
+  [ -f "$d/run.json" ] && [ ! -L "$d/run.json" ] || return 1
+  recipe="$(jq -r '.recipe // empty | strings' "$d/run.json" 2>/dev/null)"
+  [ -n "$recipe" ] || return 1
+  printf '%s\n' "$d"
+}
+
+goal_pause_await() {
+  local kind="$1" params="$2" owner="$3" question="$4" target="$5" state="$6" mark="$7" out="$8" d
+  d="$(goal_pause_run_dir)" || return 1
+  case "$target" in https://*) ;; *) target="" ;; esac
+  # The recipe, its working folder and its inputs come from the run folder.
+  "${AMPLIHACK_BIN:-amplihack}" recipe await --kind "$kind" --params "$params" --run-dir "$d" --step goal-loop \
+    ${state:+--autodrive-state-dir "$state"} ${target:+--target "$target"} ${owner:+--owner "$owner"} \
+    ${question:+--question "$question"} ${mark:+--guidance-mark "$mark"} > "$out" 2> "$out.err"
+}
+
+# The question of an end: the turn's own args when the agent gave them, else
+# the end's detail.
+goal_pause_question() { # <td> <detail> -> owner<TAB>question
+  local td="$1" detail="$2" owner="" question=""
+  if [ -n "$td" ] && [ -f "$td/decision.json" ] && [ ! -L "$td/decision.json" ]; then
+    owner="$(jq -r '.args.owner // empty | strings' "$td/decision.json" 2>/dev/null | tr -d '\t\n\r' | head -c 200)"
+    question="$(jq -r '(.args.decision // .args.question // empty) | strings' "$td/decision.json" 2>/dev/null | tr -d '\t\n\r' | head -c 1000)"
+  fi
+  [ -n "$question" ] || question="$(printf '%s' "$detail" | tr -d '\t\n\r' | head -c 1000)"
+  [ -n "$question" ] || question="whether the run should go on"
+  printf '%s\t%s\n' "${owner:-$GOAL_PAUSE_OWNER}" "$question"
+}
+
+# The pull request (or guidance target) of a turn: its reading's guidance
+# target, else the pull request URL it read. Only an https URL is kept.
+goal_pause_target() { # <td>
+  local td="$1" t=""
+  [ -n "$td" ] && [ -f "$td/reading.json" ] && [ ! -L "$td/reading.json" ] \
+    && t="$(jq -r '(.goal.guidance_target // .goal.pr.url // .goal.prs.own.url // empty) | strings' "$td/reading.json" 2>/dev/null | head -n 1)"
+  case "$t" in https://*) printf '%s\n' "$t" ;; *) printf '\n' ;; esac
+}
+
+# A `question` pause: the record, then 86. Any other exit of `recipe await`
+# is returned as it is.
+goal_pause_question_await() { # <owner> <question> <target> <state> <mark> <scratch dir>
+  local owner="$1" question="$2" target="$3" state="$4" mark="$5" dir="$6" params out rc
+  params="$(jq -cn --arg q "$question" --arg o "$owner" --arg t "$target" '{question:$q, owner:$o} + (if $t == "" then {} else {target:$t} end)')"
+  out="$(mktemp "$dir/.await.XXXXXX")" || return 1
+  goal_pause_await question "$params" "$owner" "$question" "$target" "$state" "$mark" "$out"; rc=$?
+  GOAL_PAUSE_ERR="$(tr -d '\n\r' < "$out.err" 2>/dev/null | head -c 300)"
+  GOAL_PAUSE_OUT="$(head -c 4096 "$out" 2>/dev/null)"
+  rm -f -- "$out" "$out.err"
+  return "$rc"
+}
+
+goal_pause_end() {
+  local rc="$1" state="$2" td="$3" mark="$4" merge_allowed="$5" end detail qo owner question target arc
+  [ -n "$state" ] && [ -f "$state/loop-end.json" ] && [ ! -L "$state/loop-end.json" ] || { printf '%s\n' "$rc"; return 0; }
+  end="$(jq -r '.end // empty | strings' "$state/loop-end.json" 2>/dev/null)"
+  # An end that already paused (a wait-owner turn, say) is not paused again.
+  ! jq -e '.paused | type == "object"' "$state/loop-end.json" >/dev/null 2>&1 || { printf '%s\n' "$rc"; return 0; }
+  case "$end" in
+    merged|closed|paused|"") printf '%s\n' "$rc"; return 0 ;;
+    ready) [ "$merge_allowed" = true ] || { printf '%s\n' "$rc"; return 0; } ;;
+  esac
+  goal_pause_run_dir >/dev/null || { printf '%s\n' "$rc"; return 0; }
+  detail="$(jq -r '.detail // empty | strings' "$state/loop-end.json" 2>/dev/null)"
+  qo="$(goal_pause_question "$td" "$detail")"; owner="${qo%%$'\t'*}"; question="${qo#*$'\t'}"
+  target="$(goal_pause_target "$td")"
+  goal_pause_question_await "$owner" "$question" "$target" "$state" "$mark" "$state"; arc=$?
+  if [ "$arc" -eq "$GOAL_PAUSE_EXIT" ]; then
+    # The end word stays: it says why the run stopped. `paused` says that
+    # it is paused and how it resumes.
+    jq -c '. + {paused:{kind:"question", exit:86, resume:"amplihack recipe resume"}}' "$state/loop-end.json" > "$state/.loop-end.paused" \
+      && mv -f -- "$state/.loop-end.paused" "$state/loop-end.json"
+    printf 'auto-drive goal loop: the run paused for %s (%s): amplihack recipe resume starts it again\n' "$owner" "$end" >&2
+    # 79 and 75 keep their code: the record lets `recipe resume` start the run again.
+    case "$rc" in 79|75) printf '%s\n' "$rc" ;; *) printf '%s\n' "$GOAL_PAUSE_EXIT" ;; esac
+  elif [ "$arc" -eq 0 ]; then
+    # The answer is already there. The end stands; a resume is not needed.
+    printf 'auto-drive goal loop: the %s end has an answer already; it ends as it is\n' "$end" >&2
+    printf '%s\n' "$rc"
+  else
+    printf 'auto-drive goal loop: WARNING: the %s end could not pause (recipe await exit %s: %s); it ends as it is\n' \
+      "$end" "$arc" "$GOAL_PAUSE_ERR" >&2
+    printf '%s\n' "$rc"
+  fi
+}
+
+goal_pause_wait_owner() {
+  local td="$1" owner="$2" question="$3" target="$4" mark="$5" state="${AUTODRIVE_STATE_DIR:-}" rc
+  goal_pause_run_dir >/dev/null || return 1
+  [ -n "$state" ] || state="${td%/turns/*}"
+  goal_pause_question_await "${owner:-$GOAL_PAUSE_OWNER}" "${question:-the question in this turn record}" "$target" "$state" "$mark" "$td"; rc=$?
+  case "$rc" in
+    0|86) return "$rc" ;;
+    *) printf 'auto-drive goal loop: WARNING: the owner wait could not pause (recipe await exit %s: %s); it waits as before\n' "$rc" "$GOAL_PAUSE_ERR" >&2
+       return 1 ;;
+  esac
+}
+
+passed_up() { # passed_up <rc> <who>: 79, 75 and 86 end the run at once, unchanged
+  case "$1" in
+    79) end_run refused "exit 79 from ${2}: a terminal policy refusal, never retried"; finish 79 ;;
+    75) end_run orphaned "exit 75 from ${2}: the recipe run above this loop exited"; finish 75 ;;
+    86) end_run paused "exit 86 from ${2}: the run paused for an event; amplihack recipe resume starts it again"; finish 86 ;;
+  esac
+}

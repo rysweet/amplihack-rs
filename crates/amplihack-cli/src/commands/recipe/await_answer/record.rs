@@ -28,6 +28,9 @@ pub(crate) const VERSION: u32 = 1;
 pub(crate) const MAX_RECORD_BYTES: u64 = 64 * 1024;
 /// The largest saved context read, in bytes.
 pub(crate) const MAX_CONTEXT_BYTES: u64 = 1024 * 1024;
+/// The operator inputs of a run, saved by `recipe run` in its run folder so
+/// a step that pauses can hand them to `recipe await --context-file`.
+pub(crate) const RESUME_CONTEXT_FILE: &str = "resume-context.json";
 /// The record's `kind`.
 pub(crate) const KIND_PAUSED: &str = "paused";
 
@@ -198,4 +201,24 @@ pub(crate) fn write_context(run_dir: &Path, context: &Map<String, Value>) -> Res
     let path = run_dir.join(AWAIT_CONTEXT_FILE);
     write_atomic_0600(&path, &bytes)?;
     Ok(path)
+}
+
+/// Writes the operator inputs of a run to `<run_dir>/resume-context.json`
+/// (0600, atomic), without any key that names a secret. A context larger
+/// than [`MAX_CONTEXT_BYTES`] is not saved, and the run cannot pause then.
+pub(crate) fn write_resume_context(
+    run_dir: &Path,
+    inputs: &std::collections::BTreeMap<String, String>,
+) -> Result<()> {
+    check_run_dir(run_dir)?;
+    let kept: Map<String, Value> = inputs
+        .iter()
+        .filter(|(key, _)| !is_secret_key(key))
+        .map(|(key, value)| (key.clone(), Value::String(value.clone())))
+        .collect();
+    let bytes = serde_json::to_vec(&kept).context("cannot encode the run's inputs")?;
+    if bytes.len() as u64 > MAX_CONTEXT_BYTES {
+        bail!("the run's inputs are larger than {MAX_CONTEXT_BYTES} bytes");
+    }
+    write_atomic_0600(&run_dir.join(RESUME_CONTEXT_FILE), &bytes)
 }

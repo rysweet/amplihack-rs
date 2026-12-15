@@ -80,6 +80,26 @@ fn params_of(args: &AwaitArgs) -> Result<Value> {
     Ok(params)
 }
 
+/// The recipe and working folder `run.json` names, or empty strings.
+fn run_defaults(run_dir: &Path) -> (String, String) {
+    crate::commands::cleanup::run_dir::read_capped_nofollow(
+        &run_dir.join("run.json"),
+        record::MAX_CONTEXT_BYTES,
+    )
+    .ok()
+    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+    .map(|run| {
+        let field = |key: &str| {
+            run.get(key)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        };
+        (field("recipe"), field("cwd"))
+    })
+    .unwrap_or_default()
+}
+
 /// The context to save: the object in `--context-file`, or none.
 fn context_of(path: Option<&Path>) -> Result<Option<Map<String, Value>>> {
     let Some(path) = path else {
@@ -124,29 +144,44 @@ fn pause(args: &AwaitArgs) -> Result<i32> {
         println!("{}", json!({"event": "occurred", "result": result}));
         return Ok(0);
     }
-    let context = context_of(args.context_file.as_deref())?;
+    // What the step did not name comes from the run folder itself: the
+    // recipe and working folder from run.json, the inputs from
+    // resume-context.json (written by `recipe run`).
+    let (run_recipe, run_cwd) = run_defaults(&run_dir);
+    let saved_inputs = run_dir.join(record::RESUME_CONTEXT_FILE);
+    let context_file = match &args.context_file {
+        Some(path) => Some(path.clone()),
+        None => std::fs::symlink_metadata(&saved_inputs)
+            .is_ok_and(|m| m.file_type().is_file())
+            .then_some(saved_inputs),
+    };
+    let context = context_of(context_file.as_deref())?;
     if let Some(context) = &context {
         record::write_context(&run_dir, context)?;
     }
     let text = |v: &Option<String>| v.clone().unwrap_or_default();
+    let or_run = |v: &Option<String>, fallback: &str| match v.as_deref() {
+        Some(value) if !value.is_empty() => value.to_string(),
+        _ => fallback.to_string(),
+    };
     let record = AwaitRecord {
         version: VERSION,
         kind: KIND_PAUSED.to_string(),
         run_id: run_id.clone(),
-        recipe: text(&args.recipe),
+        recipe: or_run(&args.recipe, &run_recipe),
         step: text(&args.step),
         event: EventSpec {
             kind: args.kind.clone(),
             params,
         },
         resume: Resume {
-            recipe: text(&args.recipe),
+            recipe: or_run(&args.recipe, &run_recipe),
             context_file: if context.is_some() {
                 AWAIT_CONTEXT_FILE.to_string()
             } else {
                 String::new()
             },
-            working_dir: text(&args.working_dir),
+            working_dir: or_run(&args.working_dir, &run_cwd),
             autodrive_state_dir: text(&args.autodrive_state_dir),
             guidance_mark,
         },

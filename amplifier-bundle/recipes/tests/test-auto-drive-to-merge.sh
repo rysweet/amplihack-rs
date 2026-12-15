@@ -52,7 +52,7 @@ AUTODRIVE_RECIPES=(
   autodrive-crusty-loop autodrive-merge-evidence autodrive-merge-round
   autodrive-merge-loop autodrive-finalize
 )
-AUTODRIVE_TOOLS=(autodrive_goal_loop.sh autodrive_goal_turn.sh autodrive_goal_lib.sh autodrive_pr_goal.sh autodrive_pr_reading.sh
+AUTODRIVE_TOOLS=(autodrive_goal_loop.sh autodrive_goal_turn.sh autodrive_goal_lib.sh autodrive_goal_pause.sh autodrive_pr_goal.sh autodrive_pr_reading.sh
   autodrive_refusal.sh autodrive_budget.sh autodrive_progress.sh autodrive_crusty_rereview.sh autodrive_done_override.sh autodrive_escalate.sh autodrive_loop.sh autodrive_merge_message.sh autodrive_merge.sh autodrive_round_word.sh
   autodrive_platform_facts.sh autodrive_pr_head.sh autodrive_qa_evidence.sh autodrive_round_evidence.sh autodrive_state.sh
   autodrive_trust.sh autodrive_unmerged.sh autodrive_worktree_guard.sh)

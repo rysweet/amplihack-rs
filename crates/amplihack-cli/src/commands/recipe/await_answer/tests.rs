@@ -85,6 +85,21 @@ fn the_saved_context_leaves_out_secrets() {
     assert_eq!(back["issue_number"], "3931");
 }
 
+#[test]
+fn the_run_inputs_are_saved_private_and_without_secrets() {
+    let (_tmp, run) = private_dir();
+    let mut inputs = std::collections::BTreeMap::new();
+    inputs.insert("task_description".to_string(), "build it".to_string());
+    inputs.insert("GH_TOKEN".to_string(), "x".to_string());
+    write_resume_context(&run, &inputs).unwrap();
+    let path = run.join(RESUME_CONTEXT_FILE);
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+    let back: Map<String, Value> = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(back.len(), 1);
+    assert_eq!(back["task_description"], "build it");
+}
+
 fn sample(run_id: &str) -> AwaitRecord {
     AwaitRecord {
         version: VERSION,

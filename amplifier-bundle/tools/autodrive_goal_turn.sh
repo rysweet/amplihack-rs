@@ -35,6 +35,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)" || exit 2
 # shellcheck source=autodrive_goal_lib.sh
 . "$HERE/autodrive_goal_lib.sh" || { echo "ERROR: autodrive_goal_lib.sh is missing beside $0" >&2; exit 2; }
+. "$HERE/autodrive_goal_pause.sh" || { echo "ERROR: autodrive_goal_pause.sh is missing beside $0" >&2; exit 2; }
 AMPLIHACK_BIN="${AMPLIHACK_BIN:-amplihack}"
 umask 077
 
@@ -217,6 +218,13 @@ do_wait_owner() {
   goal_is_entry "$since" || since=""
   case "$target" in https://*) ;; *) target="" ;; esac
   owner="$(arg owner | goal_clean_line 200)"; question="$(arg question | goal_clean_line 1000)"
+  # #3931: a run that can be resumed pauses (exit 86) and holds no process
+  # while it waits; the blocking wait below is for a run that cannot.
+  goal_pause_wait_owner "$TD" "$owner" "$question" "$target" "$since"; rc=$?
+  case "$rc" in
+    86) result paused "the run paused for ${owner:-$GOAL_PAUSE_OWNER}; amplihack recipe resume starts it again" '{"end":"paused"}'; return 86 ;;
+    0) result guidance-arrived "new guidance arrived before the pause"; return 0 ;;
+  esac
   case "${AMPLIHACK_RUN_DIR:-}" in
     /*) [ -d "$AMPLIHACK_RUN_DIR" ] && [ ! -L "$AMPLIHACK_RUN_DIR" ] && waiting="${AMPLIHACK_RUN_DIR%/}/waiting.json" ;;
   esac

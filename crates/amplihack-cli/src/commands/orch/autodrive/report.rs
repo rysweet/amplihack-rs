@@ -61,7 +61,7 @@ const MERGE_RESULTS: [&str; 7] = [
 /// Each `end` word the driver writes and the `stop_reason` it gives. `ready`
 /// is not here: the captured invocation decides it. Any other word is
 /// `failed`.
-const END_REASONS: [(&str, &str); 8] = [
+const END_REASONS: [(&str, &str); 9] = [
     ("merged", "completed"),
     ("handoff", "handoff"),
     ("closed", "closed"),
@@ -70,6 +70,8 @@ const END_REASONS: [(&str, &str); 8] = [
     ("failed", "failed"),
     ("usage_limit", "usage_limit"),
     ("orphaned", "orphaned"),
+    // Issue #3931: the run paused; `recipe resume` starts it again.
+    ("paused", "paused"),
 ];
 
 /// The most steps a `merged` end can list for after the merge, and the most

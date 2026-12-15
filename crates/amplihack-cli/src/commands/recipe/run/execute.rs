@@ -1048,6 +1048,22 @@ pub(super) fn execute_recipe_via_rust_fresh(
     // the environment.
     if let Some(run_dir) = workspace.borrow().run_dir() {
         super::format::remember_run_dir(run_dir);
+        // Issue #3931: the operator inputs, kept so a step that pauses the
+        // run can record them for `recipe resume`. Without them the run
+        // cannot pause and its steps wait as before.
+        if !dry_run
+            && let Err(error) = crate::commands::recipe::await_answer::record::write_resume_context(
+                run_dir,
+                explicit_inputs,
+            )
+        {
+            eprintln!(
+                "{}",
+                crate::run_guidance::sanitize::sanitize_line(&format!(
+                    "amplihack: the run's inputs were not saved for a pause: {error:#}"
+                ))
+            );
+        }
     }
     // Issue #1619: an instance may give one named step a tier of its own. The
     // step id never reaches the child, so the override is applied recipe-side:
@@ -1435,8 +1451,12 @@ pub(super) fn execute_recipe_via_rust_fresh(
             }
             // Issue #3931: a step paused the run (`recipe await` wrote the
             // pause record and exited 86). A pause is not a fault: it is
-            // not classified or retried, and no further step starts.
-            if attempt_result.is_ok()
+            // not classified or retried, and no further step starts. A step
+            // that ended in exit 79 or 75 keeps that end: the record it left
+            // is for `recipe resume`, not a pause of this attempt.
+            if attempt_result
+                .as_ref()
+                .is_ok_and(|result| !ended_terminal(result))
                 && run_dir
                     .as_deref()
                     .is_some_and(crate::commands::recipe::await_answer::resume::paused_in)
@@ -1657,6 +1677,16 @@ pub(super) fn release_in_order(
 
 /// Issue #3931: the result key that marks a run a step paused.
 pub(super) const PAUSED_RESULT_KEY: &str = "paused";
+
+/// Whether a failed step of the run ended in exit 79 (a terminal refusal)
+/// or 75 (the run above exited). Such an end is never read as a pause
+/// (issue #3931).
+pub(super) fn ended_terminal(result: &RecipeRunResult) -> bool {
+    result
+        .step_results
+        .iter()
+        .any(|step| matches!(step.termination_exit_code(), Some(79 | 75)))
+}
 
 /// Whether a step of the run paused it (issue #3931).
 pub(super) fn was_paused(result: &RecipeRunResult) -> bool {
