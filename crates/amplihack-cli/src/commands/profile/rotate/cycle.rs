@@ -19,7 +19,7 @@ use super::overflow_record::{
 };
 use super::pin::{self, Gate as PinGate}; // the switch-hold gate
 pub use super::prelude::prototype_guard;
-use super::prelude::{Prelude, locked_prelude};
+use super::prelude::{Prelude, locked_prelude, shared_live::read_again};
 use super::revalidate::{self, Verdict};
 use super::settings::credit_fallback_hook::stay_room as credit_stay_room;
 use super::swap::{self, Source};
@@ -61,7 +61,7 @@ pub(super) fn save(
         .inspect(|()| super::prelude::shared_live::stage(ctx, l.live.as_deref(), t)) // #3157
 }
 
-/// One cycle, then the shared live record it left, once the lock is released (#3157).
+/// One cycle, then any shared live record it left and has not written (#3157).
 pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> {
     let out = cycle_steps(ctx, mode);
     super::prelude::shared_live::flush(ctx);
@@ -169,7 +169,7 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
     let line = msg::cycle(name, &live_shown, &others_shown, platform)
         + &super::sign_in_end::cycle_entries(&first); // Issue #3750.
     ctx.probe_whys.emit(&mut out, now(), (&first, &m), &line); // Issue #3778.
-    let m = fresh::gate(ctx, &first, m, Reread::Allowed)?;
+    let m = fresh::gate(ctx, &first, read_again(ctx, &first, m)?, Reread::Allowed)?; // #3157
     let m = super::spend_blocks::credit_entry::check(ctx, &first, m, &mut out)?; // #3627
     // Issue #2909: what a later event cycle may take figures from; #3706: as measured.
     let kept = super::observe::model_evidence::measured(ctx, &first, m.probed.as_ref());
@@ -388,7 +388,7 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
     )?;
     // Issue #1634: link the session dirs of both profiles swapped, after the
     // lock is released so a long merge never stalls a launch waiting on it.
-    drop(lock);
+    super::prelude::shared_live::release(ctx, lock); // #3157: the record at once
     // Issue #1797: one usage-history line per measured cycle, after the lock.
     if let Some(p) = &probed {
         history::record(ctx.store.root(), &mut out, &first, p, spent, measured_at);

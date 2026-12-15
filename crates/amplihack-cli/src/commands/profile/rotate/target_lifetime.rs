@@ -25,16 +25,37 @@ fn elsewhere(candidates: &[Measured], name: &ProfileName) -> bool {
         .any(|c| &c.name == name && c.live_elsewhere)
 }
 
+/// Whether a login of `names` that no other rotator records as live has
+/// room in the ranking's meaning (`Measured::with_room`, #3157). Only then do
+/// the logins live elsewhere go after the others; with none, they keep
+/// their place, as `target::order` gives them.
+fn free_with_room<'a>(
+    s: &Settings,
+    candidates: &[Measured],
+    mut names: impl Iterator<Item = &'a ProfileName>,
+) -> bool {
+    names.any(|n| {
+        candidates
+            .iter()
+            .any(|c| &c.name == n && !c.live_elsewhere && c.with_room(s))
+    })
+}
+
 /// Keep only the best lifetime among already qualifying targets, after
-/// leaving out those live in another rotator while any other qualifies
-/// (#3157). With no known future end, all fallback targets retain their
-/// existing ranking.
-fn prefer(snap: &Snap, candidates: &[Measured], names: &mut Vec<ProfileName>, now: i64) {
-    if names.iter().any(|n| !elsewhere(candidates, n)) {
+/// leaving out those live in another rotator while a login live in none
+/// has room (#3157). With no known future end, all fallback targets retain
+/// their existing ranking.
+fn prefer(
+    s: &Settings,
+    candidates: &[Measured],
+    names: &mut Vec<ProfileName>,
+    end: impl Fn(&ProfileName) -> Option<i64>,
+) {
+    if free_with_room(s, candidates, names.iter()) {
         names.retain(|n| !elsewhere(candidates, n));
     }
-    if let Some(best) = names.iter().filter_map(|n| end(snap, n, now)).max() {
-        names.retain(|n| end(snap, n, now) == Some(best));
+    if let Some(best) = names.iter().filter_map(&end).max() {
+        names.retain(|n| end(n) == Some(best));
     }
 }
 
@@ -49,7 +70,8 @@ pub(super) fn decide(snap: &Snap, input: &OverflowInput<'_>, allowed: &[ProfileN
         return verdict;
     }
     let mut plan: Vec<ProfileName> = allowed.iter().filter(|n| !paid(n)).cloned().collect();
-    prefer(snap, input.candidates, &mut plan, input.now);
+    let end_of = |n: &ProfileName| end(snap, n, input.now);
+    prefer(input.settings, input.candidates, &mut plan, end_of);
     let preferred = decide_restricted(input, Some(&plan));
     // Restricting a pool must never turn a plan preference into an ALERT or
     // a billed move. Keep the original verdict if a shared rule prevents it.
@@ -70,11 +92,28 @@ pub(super) fn ranked<'a>(
     now: i64,
 ) -> Vec<(&'a ProfileName, u8)> {
     let mut ranked = target::ranked(s, candidates, floor);
-    ranked.sort_by_key(|(n, _)| {
-        (
-            elsewhere(candidates, n),
-            std::cmp::Reverse(end(snap, n, now)),
-        )
-    });
+    by_lifetime(s, candidates, &mut ranked, |n| end(snap, n, now));
     ranked
 }
+
+/// The lifetime order of [`ranked`]: a login live in another rotator after
+/// the others while a login live in none has room (#3157), then the later
+/// known end first; a stable sort keeps `target::ranked`'s order otherwise.
+fn by_lifetime(
+    s: &Settings,
+    candidates: &[Measured],
+    ranked: &mut [(&ProfileName, u8)],
+    end: impl Fn(&ProfileName) -> Option<i64>,
+) {
+    let demote = free_with_room(s, candidates, ranked.iter().map(|(n, _)| *n));
+    ranked.sort_by_key(|(n, _)| {
+        (
+            demote && elsewhere(candidates, n),
+            std::cmp::Reverse(end(n)),
+        )
+    });
+}
+
+#[cfg(test)]
+#[path = "tests_issue_3157_lifetime.rs"]
+mod tests_issue_3157_lifetime;

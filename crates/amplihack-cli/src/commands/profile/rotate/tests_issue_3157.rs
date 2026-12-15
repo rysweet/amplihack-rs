@@ -9,12 +9,11 @@
 //! the test's table, so no login is read, no `claude` starts and no request
 //! is made. The decision clock is synthetic.
 //!
-//! `Mode::Watch` alone does not make the cycle read as the background watch
-//! does: `measure_and_decide_by` takes the watch walk (`walk_read.rs`) only
-//! when `Ctx::watch` is set, which only the watch loop does. [`cycle`]
-//! leaves it unset, so those tests read every login at once, as the
-//! one-shot `rotate` does. [`watch_cycle`] sets it, so its tests run the
-//! walk a running `profile rotate start` runs: the read order of
+//! `run_cycle` sets `Ctx::watch` from its mode, and `measure_and_decide_by`
+//! takes the watch walk (`walk_read.rs`) only when it is set. [`cycle`]
+//! runs `Mode::OneShot`, so those tests read every login at once, as the
+//! one-shot `rotate` does. [`watch_cycle`] runs `Mode::Watch`, so its tests
+//! run the walk a running `profile rotate start` runs: the read order of
 //! `walk_order.rs`, and a walk that stops at the first confirmed candidate
 //! when the move is not due.
 //!
@@ -52,6 +51,9 @@ use crate::commands::profile::sign_in_end::Claude;
 thread_local! {
     /// What each login gives when it is read.
     static TABLE: RefCell<BTreeMap<String, Probed>> = const { RefCell::new(BTreeMap::new()) };
+    /// Run once, at the next read of the candidates: another rotator's
+    /// cycle, which then runs inside this one's usage reads.
+    static DURING_READ: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
 }
 
 fn set(who: &str, p: Probed) {
@@ -73,6 +75,9 @@ fn read(
     _: i64,
     _: Instant,
 ) -> Gathered {
+    if let Some(during) = DURING_READ.with(|d| d.borrow_mut().take()) {
+        during();
+    }
     let live = match live {
         Live::Profile(who) => answer(who.as_str()),
         Live::Done => Probed::platform(),
@@ -94,20 +99,36 @@ fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     measure_and_decide_by(ctx, snap, read)
 }
 
-/// One watch cycle of the rotator `f`, with the shared directory `shared`
-/// (`None`: the setting is off), in the rotator's private environment.
+/// One one-shot cycle of the rotator `f`, with the shared directory
+/// `shared` (`None`: the setting is off), in the rotator's private
+/// environment.
 fn cycle(f: &Fleet, shared: Option<&Path>) -> CycleOutcome {
-    cycle_in(f, shared, false)
+    cycle_in(f, shared, Mode::OneShot)
 }
 
-/// [`cycle`] as the background watch runs it: `Ctx::watch` set, so the
-/// cycle reads through the walk (`walk_read.rs`).
+/// [`cycle`] as the background watch runs it: `Mode::Watch`, so the cycle
+/// reads through the walk (`walk_read.rs`).
 fn watch_cycle(f: &Fleet, shared: Option<&Path>) -> CycleOutcome {
-    cycle_in(f, shared, true)
+    cycle_in(f, shared, Mode::Watch)
 }
 
-fn cycle_in(f: &Fleet, shared: Option<&Path>, watch: bool) -> CycleOutcome {
+fn cycle_in(f: &Fleet, shared: Option<&Path>, mode: Mode) -> CycleOutcome {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    cycle_env_held(f, shared, mode)
+}
+
+/// [`cycle_in`] with the environment lock already held: for a cycle run
+/// inside another rotator's reads, whose environment it restores after.
+fn cycle_env_held(f: &Fleet, shared: Option<&Path>, mode: Mode) -> CycleOutcome {
+    let (_env, mut c) = ctx_env(f, shared);
+    set_clock(clock() + 60);
+    run_cycle(&mut c, mode).expect("the cycle runs")
+}
+
+/// The context of the rotator `f` with the shared directory `shared`, and
+/// the guard that keeps its private environment set while it is used. The
+/// caller holds the environment lock.
+fn ctx_env(f: &Fleet, shared: Option<&Path>) -> (EnvGuard, Ctx) {
     let mut g = EnvGuard::set([
         ("HOME", f.e.home.to_str().unwrap()),
         ("AMPLIHACK_CLAUDE_PROFILE_ROOT", f.e.root.to_str().unwrap()),
@@ -128,9 +149,7 @@ fn cycle_in(f: &Fleet, shared: Option<&Path>, watch: bool) -> CycleOutcome {
     c.now = clock;
     c.reread = Some(reread);
     c.settings.shared_live = SharedLive::of(shared);
-    c.watch = watch;
-    set_clock(clock() + 60);
-    run_cycle(&mut c, Mode::Watch).expect("the cycle runs")
+    (g, c)
 }
 
 /// The live login at its session threshold, so a swap is due.
@@ -597,3 +616,11 @@ fn start_passes_the_directory_to_the_background_watch_as_a_flag() {
     let args = daemon::spawned_args(&off);
     assert!(!args.iter().any(|a| a == shared_live::FLAG), "{args:?}");
 }
+
+/// The round 11 rulings on ruling 12, with this file's fixture.
+#[path = "tests_issue_3157_room.rs"]
+mod room;
+
+/// Ruling B of round 11 and minors 6 and 9, with this file's fixture.
+#[path = "tests_issue_3157_overlap.rs"]
+mod overlap;

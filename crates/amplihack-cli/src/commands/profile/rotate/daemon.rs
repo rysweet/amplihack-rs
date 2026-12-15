@@ -305,6 +305,7 @@ pub fn watch(
     let archive_home = home.clone();
     let mut ctx = Ctx::new(store.clone(), home, s).with_rereads();
     ctx.stop = Some(stop.clone());
+    super::prelude::shared_live::start(&ctx); // #3157: one line, and the record
     // Issue #1844: reads that outlast a cycle are used by the next one.
     let (probe_secs, _) = crate::commands::profile::probe_limits::timeout_from_env(None);
     let probe_timeout = Duration::from_secs(probe_secs);

@@ -186,7 +186,7 @@ fn session_of(m: &Measured) -> Option<f64> {
 /// Whether `m` is at or above `--session-at`: the second tier of [`order`],
 /// and what the hold of D3 applies to. A login with no figures counts as
 /// past it, which [`fit`] makes unreachable for a ranked login.
-fn past_at(m: &Measured, session_at: u8) -> bool {
+pub(super) fn past_at(m: &Measured, session_at: u8) -> bool {
     session_of(m).is_none_or(|v| v >= f64::from(session_at))
 }
 
@@ -227,14 +227,14 @@ fn week_of(m: &Measured) -> f64 {
     }
 }
 
-/// The ranking of two eligible logins with room now (F3): a login with room (no
-/// model week at or above `--week-at`, #3689, session below `--session-at`) live in
-/// no other rotator, then one live in another (#3157); then model room, session
-/// below, more room, lower week, not live elsewhere, name in byte order.
+/// The ranking of two eligible logins with room now (F3): one with room
+/// ([`Measured::with_room`]) live in no other rotator, then one live in another
+/// (#3157); then model room (#3689), session below `--session-at`, more room,
+/// lower week, not live elsewhere, name in byte order.
 pub fn order(s: &Settings, a: (&Measured, u8), b: (&Measured, u8)) -> Ordering {
     let model_full = |m: &Measured| m.windows.model_week_reached(s.week_at);
     let tier = |m: &Measured| past_at(m, s.session_at);
-    let room = |m: &Measured| !model_full(m) && !tier(m);
+    let room = |m: &Measured| m.with_room(s);
     let group = |m: &Measured| (!room(m), room(m) && m.live_elsewhere);
     group(a.0)
         .cmp(&group(b.0))

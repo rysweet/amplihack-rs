@@ -263,6 +263,14 @@ impl Measured {
             live_elsewhere: false,
         }
     }
+
+    /// Whether this login has room in the ranking's one meaning (#3157): no
+    /// model week at or above `--week-at` (#3689) and a session below
+    /// `--session-at`. `target::order` and each rule that places a login
+    /// live in another rotator after the others use it.
+    pub fn with_room(&self, s: &Settings) -> bool {
+        !self.windows.model_week_reached(s.week_at) && !target::past_at(self, s.session_at)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -6949,7 +6949,7 @@ lines on failure. Output holds profile names, times and fixed text only.
 | `--sign-in-end-margin DURATION` | `AMPLIHACK_ROTATE_SIGN_IN_END_MARGIN` | `2h` | `0` to `30d`: a whole number with `s`, `m`, `h` or `d`, or a bare number of seconds; `0` turns it off; see [Rotate sign-in end](#rotate-sign-in-end) |
 | `--sign-in-end-alert-days N` | `AMPLIHACK_ROTATE_SIGN_IN_END_ALERT_DAYS` | `3` | `0`-`365` (days); `0` turns off only the ALERT it sets; see [Rotate sign-in end](#rotate-sign-in-end) |
 | `--models MODEL[,MODEL]` | `AMPLIHACK_ROTATE_MODELS` | none | `Fable`, `Opus` or `Sonnet`, comma-separated, in any case: the models this host's sessions use. A move onto a login whose reading has no week for a named model waits on one call naming it, and a record of a limit on a model the setting does not name does not keep a login out. An unknown label produces an error identifying the supplied label and exits 1. Unset, both are as before; see [A model this host uses](#a-model-this-host-uses) |
-| `--shared-live-dir DIR` | `AMPLIHACK_ROTATE_SHARED_LIVE_DIR` | off | an absolute directory that several rotators share. Each rotator writes its live login there after each cycle, once the rotate lock is released, in a file of its own, and reads the others' files once a cycle before it decides. A login live in another rotator ranks after every candidate with room and is never left out: it is taken only when no other candidate has room ([Ranking](#ranking)). A missing directory, an unreadable file or malformed content counts as not live elsewhere, with one `skip:` line naming the folder or file and the reason, in `--dry-run` too. An empty or relative value produces an error naming the flag or variable and exits 1, from `start` and from an autostart launch alike. Unset, nothing is read or written; see [Share each rotator's live login](../howto/claude-profile-rotation.md#share-each-rotators-live-login) |
+| `--shared-live-dir DIR` | `AMPLIHACK_ROTATE_SHARED_LIVE_DIR` | off | an absolute directory that several rotators share. Each rotator writes its live login there in a file of its own as soon as the rotate lock is released after each cycle, and once when the watch starts. It reads the others' files before the cycle's usage reads, and again after them, before the confirming read; when the logins live elsewhere changed, it decides again on the readings it has. Two rotators whose cycles overlap can still take one login between that second read and the swap; an exclusive claim on a target is issue #3890. When the watch starts it writes one line, `shared live: on, folder <dir>` or `shared live: off`. A login live in another rotator ranks after every candidate with room and is never left out: it is taken only when no other candidate has room ([Ranking](#ranking)). A missing directory, an unreadable file or malformed content counts as not live elsewhere, with one `skip:` line naming the folder or file and the reason, written once per change and not again while it stands, in `--dry-run` too. An entry whose type cannot be read has a line of its own. An empty or relative value produces an error naming the flag or variable and exits 1, from `start` and from an autostart launch alike. Unset, nothing is read or written; see [Share each rotator's live login](../howto/claude-profile-rotation.md#share-each-rotators-live-login) |
 | `--credit-fallback PROFILE` | `AMPLIHACK_ROTATE_CREDIT_FALLBACK` | none | a profile name; the profile the host takes, even with its usage reading full, when no plan login has room. An empty variable counts as unset. A value that is not a valid profile name, or a name that is not a profile in the store, produces an error identifying the flag or variable and exits 1. See [Rotate credit fallback](#rotate-credit-fallback) |
 | `--interval SECS` | `AMPLIHACK_ROTATE_INTERVAL` | `600` | `1`-`86400` (seconds); `start` and `watch` only |
 
@@ -7578,13 +7578,23 @@ order:
    records as live first;
 7. name, ascending by byte value.
 
-The same rule holds where a target is chosen outside this ranking. Of the
-plan logins taken ahead of overflow under
-[`--overflow-ignores-model-week`](#rotate-overflow), all of which have room, one live elsewhere ranks after every other. A [sign-in
-end](#rotate-sign-in-end) move and the lifetime preference take one only
-when no other qualifying login is left. The way off a login that cannot
-serve takes the login that regains capacity first; none there has room, so
-the record decides only a tie of regain time.
+"Room" has one meaning wherever the record is consulted: model room and
+session use below `--session-at`, as in key 1. The same rule holds where a
+target is chosen outside this ranking. Of the plan logins taken ahead of
+overflow under [`--overflow-ignores-model-week`](#rotate-overflow), all of
+which have room, one live elsewhere ranks after every other. A [sign-in
+end](#rotate-sign-in-end) move and the lifetime preference pass over a login
+live elsewhere while a qualifying login live in no other rotator has room,
+and otherwise keep it in its place in this ranking. The way off a login that
+cannot serve takes the login that regains capacity first; none there has
+room, so the record decides only a tie of regain time.
+
+An upgrade, made while the live login still has room, never moves onto a
+login live elsewhere: when the ranking's first login with the
+`--upgrade-margin` is live in another rotator, the cycle stays, as it does
+for an upgrade that would cross organisations. This leaves no login out of
+the other moves: a move the live login needs still takes a login live
+elsewhere when no other has room.
 
 A login's per-model weeks come from its probe and from its stored reading,
 the reading `amplihack profile usage` shows. A stored model week with no
@@ -7603,7 +7613,10 @@ the ranking is tried when it is not.
 ##### Organisations
 
 Within the ranking the rotator tries logins in this order, and takes the
-first group that has a qualifying login:
+first group that has a qualifying login. The group is chosen before the
+record of logins live elsewhere is consulted, and the record then applies
+within that group only: a login live in another rotator in the live login's
+organisation is taken before a login live in none in a later group.
 
 1. logins in the live login's organisation, whatever their tier;
 2. logins whose organisation is unresolved;
@@ -13390,6 +13403,8 @@ run and prints their `reread:` lines; see
 | `wake: read <r> of <t> logins, <c> from their last reading, <u> not read <why>` | `watch` only: the cycle read the live login and the candidates in order, took `<c>` candidates' figures from their last reading and left `<u>` out of the decision. `<why>` says why it read no further: `after a confirmed candidate`, `as the decision needed no credit login`, `after a read answered HTTP 429`, `after the cycle's deadline passed` or `after a stop request`; the last three are written even when `<u>` is `0`. Written after the `cycle` line, or before the stop line in a cycle stopped before its `cycle` line. See [Rotate wake](#rotate-wake). |
 | `wake: swap due, read <r> of <p> plan logins, <n> kept without session room, <k> with room; <why>` | `watch` only: a cycle whose swap was due read `<r>` of its `<p>` plan logins before it chose, left `<n>` unread because the reading the watch kept of each, in its open session window, shows no session room a read could change, and `<k>` of them had the room the swap needs. `<why>` says why the target won: it is the only plan login with room, or it ranks first by room in every model week, by a session below `--session-at`, by not being live in another rotator (with `--shared-live-dir` set: of two logins with room, or at equal room and week), by the most room, by the lower week at equal room, or by name at equal room and week; or no plan login has the session room a swap needs; or a rule other than the room ranking chose it. See [Rotate wake](#rotate-wake). |
 | `wake: watch rebuilt` / `wake: unavailable (<cause>), using --interval` / `wake: lost (<cause>), using --interval` | `watch` only: the ledger watch was lost and rebuilt, could not be made, or stopped working. `<cause>` is fixed text; see [Rotate wake](#rotate-wake). Each is written at most once per process, and none ends the rotator. |
+| `shared live: on, folder <dir>` or `shared live: off` | `watch` only, once when it starts: whether the record of each rotator's live login ([`--shared-live-dir`](#rotate-commands)) is on, and its folder. |
+| `shared live: logins live elsewhere changed during the cycle's reads; decided again` | The folder, read again after the cycle's usage reads and before the confirming read, names other logins live elsewhere than it did before those reads, so the cycle decided again on the readings it has ([`--shared-live-dir`](#rotate-commands)). |
 | `stop: signal received; cycle abandoned` | `watch` stopped during measurement or before the swap; nothing was moved. After the stop request the cycle writes only its `wake: read` line, which counts the logins not read after the stop request, and then this line: no cycle line and no decision line (#3782). A stop during measurement or the live login's re-read comes before the cycle line, so none is written. A stop during a target's re-read or a credit login's entry call comes after it, so the cycle line written before the request stands, and no line follows it but these two. |
 | `idle: auto-switch is off` | `watch` with auto-switch turned off; written once per change. |
 | `ALERT: auto-switch is off while the live login is exhausted (<profile>: <reason>)` | `watch` with auto-switch turned off, while the live login has no capacity left; see [Exhausted while off](#exhausted-while-off). Written on every cycle while the condition holds, and does not change what the cycle does. |
@@ -13690,6 +13705,7 @@ log: /home/you/.claude-profiles/.auto-switch.d/rotate/rotate.log
 | `api key` | The first API-key profile, followed by ` (blocked until <time>, <reason>)` while the ledger records an active API-key block; `-` when there is no API-key profile. Printed between `overflow` and `on overflow`. |
 | `on overflow` | `yes (<name>, held by switch)` when a [pin](#rotate-pin) names the live overflow profile: a `profile switch` onto it is a choice to spend, and the rotator does not move off it until `profile switch --none` (see [Pin and overflow](#pin-and-overflow)). Otherwise `yes (<name>)` when the profile identified as live in `~/.claude` by account is an overflow profile and the ledger's `last_cycle.overflow` is `in` or `on`, which means the rotator found no plan capacity in its last cycle. `no (<name> is overflow; plan capacity remains)` when the live profile is an overflow profile but the last cycle carries no such tag, for example after the login was put in `~/.claude` by hand. `no` when it is a plan profile, `-` when the live profile cannot be identified. `status` runs no probe; the ledger is its only evidence. |
 | `credit fallback` | Printed after `on overflow`: the [credit fallback](#rotate-credit-fallback) name, followed by ` (live)` when the ledger records it as the live profile; `-` when none is set. While a rotator runs, taken only from its record (`rotator.json`), so a running rotator that records none shows `-`, and one whose record cannot be read shows `unknown`; when no rotator runs, taken from `AMPLIHACK_ROTATE_CREDIT_FALLBACK`. |
+| `shared live dir` | Printed after `credit fallback`: the running rotator's [`--shared-live-dir`](#rotate-commands) folder, from its record (`rotator.json`); `off` when that rotator runs without one; `unknown` when its record cannot be read; `-` when no rotator runs. |
 | `no session window` | Printed only when the list is not empty: the profiles whose current auto-switch [reading](#readings) has `seven_day` and no `five_hour`, sorted by name and separated by `, `. These profiles are ranked on their week. The line does not say `no session limit`: a stored reading also loses its `five_hour` when a session window was not recorded (see the known limitations under [No session limit](#no-session-limit)). Only profiles that exist now are listed. The line comes after `on overflow` and after the `~/.claude is on API key profile ...` line when that is printed, and before `default` and `hold`. It is read from `usage.json` without a lock; if the file is missing, unreadable or unsafe, the line is left out and nothing is printed to stderr. |
 | `default` | Printed only when the [default pointer](#clearing-the-default) names an overflow profile: `<name> (overflow; launches use it directly)`. |
 | `log` | The log path. |

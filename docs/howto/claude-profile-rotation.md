@@ -1603,16 +1603,27 @@ rotator that autostart starts, which takes it from the launch's environment
 as it takes its other settings. An empty flag or a relative path stops
 `start`, and an autostart launch, with an error naming the flag or variable.
 
-After each cycle, once the rotate lock is released, a rotator writes its
-live login to one file of its own in the directory, named by a hash of its
-profile root and its host, as `{"version":1,"live":"<profile>","at":<epoch>}`.
-A cycle held by a `profile switch` pin writes it too. Once a cycle, before it
-decides, it reads the other files. A login live elsewhere ranks after every
+As soon as the rotate lock is released after each cycle, and once when the
+watch starts, a rotator writes its live login to one file of its own in the
+directory, named by a hash of its profile root and its host, as
+`{"version":1,"live":"<profile>","at":<epoch>}`. A cycle held by a `profile
+switch` pin writes it too. A cycle reads the other files before its usage
+reads, and again after them, before it confirms its target; when the logins
+live elsewhere changed in between, it decides again. Two rotators whose
+cycles overlap can still take one login between that second read and the
+swap; issue #3890 tracks an exclusive claim. The watch writes one line when
+it starts, saying whether the record is on and which folder it uses, and
+`rotate status` prints the folder as `shared live dir:`. A login live elsewhere ranks after every
 candidate with room, in the background watch's read order and in every way a
 target is chosen, and is taken only when no other candidate has room. It is
-never left out. A missing directory, an unreadable file or malformed content
+never left out. Room here means model room and a session below
+`--session-at`. An upgrade, made while the rotator's own live login still
+has room, never moves onto a login live elsewhere: the cycle stays instead.
+The record applies within the organisation group the rotator takes its
+target from, which is chosen first. A missing directory, an unreadable file or malformed content
 counts as not live elsewhere, with one `skip:` line in the rotate log naming
-the folder or file and the reason, and a failed write is logged and never
+the folder or file and the reason, written again only when it changes, and
+a failed write is logged and never
 stops rotation. Records do not expire: no rotator reads `at`, which is there
 for you. A rotator that crashes, or moves to another profile root, leaves its
 file, and that file keeps its login ranked after every login with room on

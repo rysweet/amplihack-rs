@@ -177,3 +177,16 @@ fn fit(m: &Measured) -> Result<u8, ()> {
     crate::commands::profile::rotate::decide::target::fit(m, reporter_deployed().target_week_max)
         .map_err(|_| ())
 }
+
+/// Issue #3157, ruling 12: `aspen` has more room, but another rotator
+/// records it as live, so `birch`, with less room, won by that record and
+/// not by room.
+#[test]
+fn a_target_with_less_room_first_because_the_other_is_live_elsewhere_won_by_that_record() {
+    let elsewhere = [n("aspen")].into_iter().collect();
+    let kept = [
+        login("aspen", 10.0, 10.0, None).elsewhere(&elsewhere),
+        login("birch", 30.0, 10.0, None),
+    ];
+    assert_eq!(why(&kept, "birch"), Won::NotLiveElsewhere);
+}

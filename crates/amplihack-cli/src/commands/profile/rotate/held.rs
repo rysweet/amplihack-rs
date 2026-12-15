@@ -62,7 +62,7 @@ pub(super) fn held_cycle(
         // wakes no session.
         save(ctx, &mut l, CycleOutcome::Held, t, None, None, None)?;
     }
-    drop(lock);
+    super::prelude::shared_live::release(ctx, lock); // #3157: the record at once
     // Read with the lock released, then revalidate the cached file markers
     // under the lock so first discovery can alert in this held cycle.
     if super::sign_in_end::read_for_next(ctx, out, first) {
