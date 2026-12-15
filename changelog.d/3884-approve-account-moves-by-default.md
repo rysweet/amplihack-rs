@@ -26,5 +26,6 @@
   and older ones are removed.
 - The rotate log line now gives two counts, pairs added and pairs already
   present, and names no profile, address or id. When the overflow marks,
-  the profile root or `~/.claude.json` cannot be read, or the backup cannot
-  be kept, no pair is added, and a warning and a rotate log line say why.
+  the profile root or `~/.claude.json` cannot be read, the backup cannot
+  be kept, or `profile login` cannot replace `~/.claude.json`, no pair is
+  added, and a warning and a rotate log line say why.

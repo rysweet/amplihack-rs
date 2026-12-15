@@ -113,7 +113,7 @@ pub fn merge(
 /// login or its record cannot be keyed, the file is missing, or no pair is
 /// missing. When the marks, the root or the file cannot be read, nothing
 /// is written, with one warning and one rotate log line ([`Skip`]). A write
-/// that fails is one warning: the login stands.
+/// that fails is one warning and one rotate log line: the login stands.
 pub fn at_sign_in(store: &ProfileStore, home: &Path, name: &ProfileName) {
     if !enabled() {
         return;
@@ -148,9 +148,12 @@ pub fn at_sign_in(store: &ProfileStore, home: &Path, name: &ProfileName) {
         .and_then(|bytes| write_atomic_keep_mode(home, CLAUDE_JSON, &bytes));
     match written {
         Ok(()) => daemon::log_line(&rs, &count_line(counts)),
-        Err(e) => eprintln!(
-            "warning: Claude Code's account-move approvals were not added to ~/.claude.json: {e}"
-        ),
+        Err(e) => {
+            eprintln!(
+                "warning: Claude Code's account-move approvals were not added to ~/.claude.json: {e}"
+            );
+            daemon::log_line(&rs, &skip_line(Skip::Write));
+        }
     }
 }
 

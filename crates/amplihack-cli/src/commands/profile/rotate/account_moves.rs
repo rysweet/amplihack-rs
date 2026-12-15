@@ -22,8 +22,8 @@
 //! merge, daily backup ([`claude_json_backup`]) and atomic replace, is in
 //! `account_moves_write.rs`. The rotate log gets one line of two counts
 //! per write ([`count_line`]), with no name or id. A write that adds no
-//! pair because something it needs cannot be read is one warning and one
-//! rotate log line ([`Skip`]).
+//! pair because something it needs cannot be read, kept or written is one
+//! warning and one rotate log line ([`Skip`]).
 //!
 //! Nothing here removes a key: one written here cannot be told apart from
 //! the same key a person approved in Claude Code. With `N` plan logins in
@@ -249,6 +249,8 @@ pub enum Skip {
     Moves,
     /// The day's backup of `~/.claude.json` could not be kept.
     Backup,
+    /// `~/.claude.json` could not be replaced at `profile login`.
+    Write,
 }
 
 /// The rotate log line for a write skipped for `s`: what could not be
@@ -260,6 +262,7 @@ pub fn skip_line(s: Skip) -> String {
         Skip::Home => "~/.claude.json is not a readable JSON object",
         Skip::Moves => "its value in ~/.claude.json is not a JSON object",
         Skip::Backup => "~/.claude.json could not be backed up",
+        Skip::Write => "~/.claude.json could not be written",
     };
     format!("{APPROVED_MOVES}: no pair added, {why}")
 }

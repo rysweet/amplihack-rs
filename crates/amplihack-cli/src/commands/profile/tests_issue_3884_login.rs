@@ -2,9 +2,9 @@
 //! `$HOME/.claude.json` both directions of every pair among the plan
 //! profiles recorded in the new login's organization, under the state lock
 //! the command holds. A credit or API-key profile, or the setting at `0`,
-//! leaves the file as it was; a write that fails leaves it as it was and the
-//! login stands. When the marks or the file cannot be read, the file is left
-//! as it was and the rotate log says why.
+//! leaves the file as it was. A write that fails leaves it as it was, the
+//! login stands and the rotate log says why. When the marks or the file
+//! cannot be read, the file is left as it was and the rotate log says why.
 //!
 //! `login_checked` runs with a closure in place of the `claude` child that
 //! writes the files Claude would write, as in `tests_login_check.rs`. Every
@@ -256,7 +256,7 @@ fn a_write_that_fails_leaves_the_file_whole_and_the_login_stands() {
         e.dir(FRESH).join(CREDS).exists(),
         "the new login is in place"
     );
-    assert_eq!(e.count_lines(), Vec::<Vec<usize>>::new());
+    assert_eq!(e.approval_lines(), vec![skip_line(Skip::Write)]);
 }
 
 #[test]

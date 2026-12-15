@@ -14767,7 +14767,8 @@ Two things write the pairs:
   account the profile now holds is recorded. It writes only into a
   `~/.claude.json` that exists and holds a JSON object, never the
   profile's own `.claude.json`, and only when a pair is missing. A write
-  that fails prints one warning, and the login stands.
+  that fails prints one warning and logs one rotate log line (below), and
+  the login stands.
 
 Each adds both directions of every pair among the plan logins signed in to
 the target's organization: the incoming login's at a move, the new
@@ -14855,10 +14856,15 @@ met:
 - the value of `approvedAccountMoves` is not an object. It is left alone,
   and at a rotator move the incoming `oauthAccount` is still written;
 - the day's backup cannot be kept. The warning gives the error, and at a
-  rotator move the incoming `oauthAccount` is still written.
+  rotator move the incoming `oauthAccount` is still written;
+- at `profile login`, `~/.claude.json` cannot be replaced. The warning
+  gives the error, the file is left as it was and the login stands. At a
+  rotator move the same write carries `oauthAccount`, and its failure is
+  an error of the swap itself, as it was before.
 
-No pair is added in these cases because a pair once written is never
-removed, so a mark or a file that cannot be read must not let one in.
+In each case but the last, no pair is added on purpose: a pair once
+written is never removed, so a mark or a file that cannot be read must not
+let one in.
 
 Pairs are never removed, and pairs naming a login since removed stay. They
 are not pruned, because a pair written here cannot be told apart from the
