@@ -17,4 +17,5 @@ Fixes [#3879](https://github.com/rysweet/amplihack-rs/issues/3879).
   whose sign-in ends within `--sign-in-end-margin` is still left during a
   run of 429 answers: the sign-in end move now also takes the place of the
   threshold swap a failed live probe gives. A threshold swap on a measured
-  live reading is unchanged and stays due.
+  live reading, and a `projected` swap made on the last known reading near
+  the session threshold, are unchanged and stay due.

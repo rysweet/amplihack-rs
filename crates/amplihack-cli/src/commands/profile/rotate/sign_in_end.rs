@@ -239,9 +239,10 @@ pub(super) fn leave_out(
 /// A stay of a live plan login whose end time is within the enabled margin,
 /// or (#3879) a threshold swap when `live`, the live reading the decision
 /// used, is [`Reading::Failed`], becomes a swap to the top of the threshold
-/// ranking. Damping would make that threshold swap a stay or a
-/// `failed-probe` swap, neither due. One on a measured or blocked reading is
-/// due (`target_due::due`) and is returned as is, as is any other verdict.
+/// ranking. On a failed reading the caller applies the outlook first, so the
+/// threshold swap left is one damping would make a stay or a `failed-probe`
+/// swap, neither due. A `projected` swap and one on a measured or blocked
+/// reading are due (`target_due::due`) and pass, as any other verdict does.
 /// Never across organisations. Elapsed ends are included.
 ///
 /// The targets are the eligible plan logins with session room under rule 1

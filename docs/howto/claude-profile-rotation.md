@@ -1053,8 +1053,9 @@ The rotator acts on it:
   the live file and reports `no eligible target`. When the live usage read
   fails, this move also replaces the threshold swap that the failed read
   would give, so a run of failed reads does not hold the login past its
-  end. A threshold swap on a usage reading that succeeded keeps its
-  `reason=threshold`.
+  end. A swap the failed read makes on the last known reading near
+  `--session-at` keeps its `reason=projected`, and a threshold swap on a
+  usage reading that succeeded keeps its `reason=threshold`.
 - A known elapsed end remains inside an enabled margin even when usage
   still answers. An elapsed reported end is a scheduling fact. It does not
   prove ownership or authorize [ended-login recovery](#recover-an-ended-live-sign-in).

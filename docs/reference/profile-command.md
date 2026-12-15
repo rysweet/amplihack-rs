@@ -7928,7 +7928,11 @@ the `reason=threshold` swap a failed live probe gives, so neither
 answers keeps the login past its end (issue
 [#3879](https://github.com/rysweet/amplihack-rs/issues/3879)). Damping would
 have made that swap a stay or a `reason=failed-probe` swap, and neither is
-due. A `reason=threshold` swap on a measured live reading, or off a login
+due. On a failed live probe the
+[near-threshold rule](#failed-or-stale-reading-near-the-threshold) is applied
+first: a swap it has made `reason=projected` is due and is left as it is, so
+a target whose confirming read fails may still be taken on its recent
+reading. A `reason=threshold` swap on a measured live reading, or off a login
 with a standing block, is left as it is: it is due, so a target whose
 confirming read fails may still be taken on its recent reading
 ([Rotate confirmation](#rotate-confirmation)), and its target must still have
@@ -8429,7 +8433,8 @@ neither raised nor reset, and it never causes the failed-probe swap, whatever
 still moves the host: a standing recorded block, including a step's limit
 stop, and a spend-limit report each move it as before. So does the
 near-threshold swap below, with `reason=projected`, which is decided on the
-last known reading and not on the failed read. Every other failed live probe
+last known reading and not on the failed read, also on a login whose
+[sign-in end](#rotate-sign-in-end) is within the margin. Every other failed live probe
 counts, including a timeout, a transport failure, no output, a sign-in error
 and a busy local retry lock.
 
@@ -8442,8 +8447,11 @@ the host to it with `reason=failed-probe`. A fallback with plan room of its
 own moves the same way. The other is a live plan login whose
 [sign-in end](#rotate-sign-in-end) is within `--sign-in-end-margin`: a
 login whose sign-in is ending is still left during a run of 429 answers, on
-the first such cycle with `reason=sign-in-end` when a target has session
-room, and otherwise on the third failure in a row.
+the first such cycle with `reason=sign-in-end` when a target in the live
+login's organisation has session room, and otherwise on the third failure in
+a row. Inside the margin a run of 429 answers counts towards the failed-probe
+swap whether or not such a target exists. Whether the sign-in end is within
+the margin is judged once for each cycle, at the time the cycle measured.
 
 | Condition | Outcome | Log line |
 |-----------|---------|----------|

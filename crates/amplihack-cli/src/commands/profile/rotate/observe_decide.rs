@@ -223,12 +223,17 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         .live_outlook
         .as_ref()
         .filter(|o| !snap.platform_live() && !live_over && live_name == Some(&o.name));
-    let verdict = sign_in_end::live_due(snap, &input, verdict, &live_reading, &measured, &eligible); // #3750
+    // #3750, #3879: on a failed live read the outlook goes first, so a swap made `projected`
+    // stays due; on a measured one the sign-in end move does, as on main. Neither makes an ALERT.
+    let due = |v| sign_in_end::live_due(snap, &input, v, &live_reading, &measured, &eligible);
+    let failed_read = live_reading == Reading::Failed;
+    let verdict = if failed_read { verdict } else { due(verdict) };
     let alert_before = verdict.decision == Decision::Alert;
-    let mut verdict = match outlook {
+    let verdict = match outlook {
         None => verdict,
         Some(o) => affinity::with_outlook(snap, &input, verdict, o, &measured, &eligible),
     };
+    let mut verdict = if failed_read { due(verdict) } else { verdict };
     let source = snap.source_org(); // #3867: the credit fallback, on an ALERT with no plan room.
     let far = |c: &Measured| Affinity::between(source, snap.org_of(&c.name)) == Affinity::Crossing;
     let out = |c: &Measured| extra.keeps_out(&c.name) || (!may_cross && far(c));
@@ -250,10 +255,10 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         now: t,
     };
     let fb = fallback::apply(&mut verdict.decision, s, &cy);
-    // #3879 rulings: on the credit fallback, which records no plan block, or on a
-    // login whose sign-in is ending, a 429 read counts and moves as any failed read.
-    let exempt =
-        live_name.is_some_and(|n| s.credit_fallback.is(n)) || sign_in_end::live_ending(snap, s, t);
+    // #3879 rulings: on the credit fallback, which records no plan block, or on a login whose
+    // sign-in ends within the margin at the cycle's time, a 429 read counts as any failed read.
+    let ending = sign_in_end::live_ending(snap, s, measured_at);
+    let exempt = live_name.is_some_and(|n| s.credit_fallback.is(n)) || ending;
     let label = extra.live_label.filter(|_| !exempt);
     // A spend limit on a live overflow profile is handled by its block, so
     // it does not count towards the failed live probes; nor does a 429 (#3879).
