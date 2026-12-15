@@ -1361,6 +1361,15 @@ After a copy to a new conversation id, the next hook in the same tmux
 pane under the new id, run by the same Claude Code process, moves the old
 session's records to it (see the same section).
 
+Claude Code may show no account menu when `approvedAccountMoves` holds
+the pair for the move, which has not been shown; the hook then has only
+the `nothing was sent` line to answer.
+The rotator writes such pairs unless its `--approve-account-moves` setting
+is off, which `AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES` sets where the
+rotator starts, and `profile login` writes them only when that variable
+is unset, empty, `1` or `on` in its own environment: `0`, `off` and any
+other value turn it off.
+
 Cost: because it is registered on `Stop`, every Claude Code session in
 which auto-switch is on keeps one waiting `amplihack-hooks` process, with
 its inotify watches and a pidfd, from the end of each turn until the next

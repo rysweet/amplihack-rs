@@ -151,8 +151,8 @@ pub(super) fn relabel(
 pub(super) fn settle(store: &ProfileStore, from: &ProfileName, pending: Pending) {
     match pending {
         Pending::Nothing | Pending::Relabel(_) => {}
-        Pending::Adopted(a) => expected::save(store.root(), from, &a, false),
+        Pending::Adopted(a) => _ = expected::save(store.root(), from, &a, false),
         Pending::AdoptedUnrecorded => expected::forget(store.root(), from),
-        Pending::Backfill(a) => expected::save(store.root(), from, &a, true),
+        Pending::Backfill(a) => _ = expected::save(store.root(), from, &a, true),
     }
 }
