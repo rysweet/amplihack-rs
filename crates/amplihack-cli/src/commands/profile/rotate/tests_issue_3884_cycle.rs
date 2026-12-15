@@ -1,9 +1,9 @@
-//! Issue #3884: the rotator's own move onto a plan login writes, in the
-//! same write of `~/.claude.json` that puts the incoming `oauthAccount` in
-//! place, both directions of every pair among the plan logins recorded in
-//! the incoming login's organization. A login in another organization, a
-//! credit login and an API-key login get no key. Keys are only added, the
-//! latest file content is merged, and the rotate log gets one line of
+//! Issues #3884 and #3916: the rotator's own move writes, in the same write
+//! of `~/.claude.json` that puts the incoming `oauthAccount` in place, both
+//! directions of every pair among the recorded accounts, whatever their
+//! kind or organization. A move onto an API-key login writes no
+//! `oauthAccount`, so no pair goes into that write. Keys are only added,
+//! the latest file content is merged, and the rotate log gets one line of
 //! counts per write, or one line saying why no pair was added.
 //!
 //! The real `run_cycle` runs on the #1804 fixture through the #3777
@@ -133,8 +133,20 @@ fn a_move_between_two_plan_logins_of_one_organization_adds_both_pairs_once() {
     assert_eq!(backups(&f), kept, "no backup without a new pair");
 }
 
+/// Every ordered pair among `keys`, sorted.
+fn pairs_of(keys: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = keys
+        .iter()
+        .flat_map(|a| keys.iter().map(move |b| (a, b)))
+        .filter(|(a, b)| a != b)
+        .map(|(a, b)| format!("{a}>{b}"))
+        .collect();
+    out.sort();
+    out
+}
+
 #[test]
-fn only_the_plan_logins_of_the_incoming_organization_are_paired() {
+fn every_recorded_account_is_paired_whatever_its_kind_or_organization() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, mut c) = fleet(&format!("{SPEND}:1,{KEY}"));
     let _env = private_env(&f, &c);
@@ -149,16 +161,19 @@ fn only_the_plan_logins_of_the_incoming_organization_are_paired() {
     others.extend([(n(THIRD), full()), (n(AWAY), full()), (n(SPEND), full())]);
     assert_eq!(cycle(&f, &mut c, full(), others), CycleOutcome::Swapped);
     let got = approved(&c);
-    assert_eq!(got, pairs_among(&[FIRST, CREDITS, THIRD]));
-    for name in [AWAY, SPEND, KEY, WORK] {
-        let id = format!("u-{name}:");
-        assert!(!got.iter().any(|k| k.contains(&id)), "{name}: {got:?}");
-    }
-    assert_eq!(count_lines(&f), vec![vec![6, 0]]);
+    let mut keys: Vec<String> = [FIRST, CREDITS, THIRD, SPEND, KEY]
+        .iter()
+        .map(|k| key(k, ORG))
+        .collect();
+    keys.push(key(AWAY, OTHER_ORG));
+    assert_eq!(got, pairs_of(&keys));
+    let id = format!("u-{WORK}:");
+    assert!(!got.iter().any(|k| k.contains(&id)), "unrecorded: {got:?}");
+    assert_eq!(count_lines(&f), vec![vec![30, 0]]);
 }
 
 #[test]
-fn a_move_onto_a_credit_login_writes_no_pair() {
+fn a_move_onto_a_credit_login_approves_its_pairs() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, mut c) = fleet(&format!("{CREDITS}:1,{KEY}"));
     let _env = private_env(&f, &c);
@@ -169,9 +184,9 @@ fn a_move_onto_a_credit_login_writes_no_pair() {
     assert_eq!(cycle(&f, &mut c, full(), others), CycleOutcome::Swapped);
     let live = f.rs.load_ledger().unwrap().unwrap().live;
     assert_eq!(live.as_deref(), Some(CREDITS), "the credit login is live");
-    assert_eq!(approved(&c), Vec::<String>::new());
-    assert_eq!(count_lines(&f), Vec::<Vec<usize>>::new());
-    assert!(backups(&f).is_empty());
+    assert_eq!(approved(&c), pairs_among(&[FIRST, CREDITS]));
+    assert_eq!(count_lines(&f), vec![vec![2, 0]]);
+    assert_eq!(backups(&f).len(), 1);
 }
 
 #[test]

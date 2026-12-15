@@ -1352,9 +1352,10 @@ wait, at `nothing was sent`, unless Claude Code honours an
 `approvedAccountMoves` pair and shows no menu, which has not been shown.
 The rotator writes such pairs unless its `--approve-account-moves` setting
 is off, which `AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES` sets where the
-rotator starts, and `profile login` writes them only when that variable
-is unset, empty, `1` or `on` in its own environment: `0`, `off` and any
-other value turn it off.
+rotator starts. `profile login`, `profile add` and a `profile switch` that
+moves a login write them only when that variable is unset, empty, `1` or
+`on` in their own environment: `0`, `off` and any other value turn it
+off.
 
 Cost: because it is registered on `Stop`, every Claude Code session in
 which auto-switch is on keeps one waiting `amplihack-hooks` process, with

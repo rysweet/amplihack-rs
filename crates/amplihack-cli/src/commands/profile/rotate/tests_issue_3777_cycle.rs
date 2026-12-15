@@ -29,7 +29,7 @@ use crate::test_support::{EnvGuard, env_lock};
 use std::sync::Mutex;
 use std::time::Duration;
 
-pub(super) const FIRST: &str = "first";
+pub(in crate::commands::profile::rotate) const FIRST: &str = "first";
 pub(super) const ORG: &str = "org-1";
 
 static LIVE: Mutex<Option<Probed>> = Mutex::new(None);
@@ -55,7 +55,7 @@ fn reread(_: &Ctx, who: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel
 
 /// The fixture's private environment, with [`SETTING_VAR`] unset. The
 /// cycle reads its own settings, not this variable.
-pub(super) fn private_env(f: &Fx, c: &Ctx) -> EnvGuard {
+pub(in crate::commands::profile::rotate) fn private_env(f: &Fx, c: &Ctx) -> EnvGuard {
     let mut g = EnvGuard::set([
         ("HOME", c.home.to_str().unwrap()),
         ("AMPLIHACK_CLAUDE_PROFILE_ROOT", f.root.to_str().unwrap()),
@@ -89,7 +89,7 @@ fn key(from: &str, to: &str) -> String {
 }
 
 /// The approved moves in the fixture's `~/.claude.json`.
-pub(super) fn approved(c: &Ctx) -> Vec<String> {
+pub(in crate::commands::profile::rotate) fn approved(c: &Ctx) -> Vec<String> {
     let raw = std::fs::read(c.home.join(".claude.json")).unwrap();
     let v: serde_json::Value = serde_json::from_slice(&raw).unwrap();
     let mut keys: Vec<String> = v
@@ -102,7 +102,7 @@ pub(super) fn approved(c: &Ctx) -> Vec<String> {
 }
 
 /// `first` live by a hand swap from `work`, with `overflow` as the marks.
-pub(super) fn fleet(overflow: &str) -> (Fx, Ctx) {
+pub(in crate::commands::profile::rotate) fn fleet(overflow: &str) -> (Fx, Ctx) {
     let f = fx_credits();
     f.store.add(&n(FIRST)).unwrap();
     stored(&f, FIRST);
@@ -198,8 +198,10 @@ fn with_the_off_switch_a_rotator_move_between_plan_logins_writes_and_logs_nothin
     );
 }
 
+/// Issue #3916: a move onto an overflow login approves its pairs like any
+/// other; it is still no plan move for the `move-resume` hook.
 #[test]
-fn a_rotator_move_onto_an_overflow_login_holds_no_choice() {
+fn a_rotator_move_onto_an_overflow_login_approves_its_pairs() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, mut c) = fleet(&format!("{CREDITS}:1,api-key"));
     let _env = private_env(&f, &c);
@@ -212,7 +214,7 @@ fn a_rotator_move_onto_an_overflow_login_holds_no_choice() {
         target,
         "the overflow login {CREDITS} is live"
     );
-    assert_eq!(approved(&c), Vec::<String>::new());
+    assert_eq!(approved(&c), vec![key(FIRST, CREDITS), key(CREDITS, FIRST)]);
     assert!(
         !swap_record(&f).rotator_plan_move,
         "a move onto an overflow login is not a plan move"

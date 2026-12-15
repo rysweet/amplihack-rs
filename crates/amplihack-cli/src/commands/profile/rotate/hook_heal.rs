@@ -5,9 +5,10 @@
 //!
 //! It reacts to the cycle, so it adds no interval. It runs outside the swap
 //! lock, writes only a file that already exists and has drifted, never
-//! touches `.claude.json` or `.credentials.json`, and never changes the
-//! cycle's outcome or exit code. A binary older than the install stamp
-//! writes nothing (#1526).
+//! touches `.credentials.json`, and never changes the cycle's outcome or
+//! exit code. A binary older than the install stamp heals nothing (#1526).
+//! The heal itself never touches `.claude.json`; [`after_cycle`] first
+//! starts the write of the approved account moves there (issue #3916).
 //!
 //! Each file it writes is also counted in `<state>/hook-heals`, one Unix
 //! time per line, kept for a day. `rotate status` prints the count as
@@ -105,7 +106,12 @@ fn heal_one(path: &Path, target: &HookTarget) -> bool {
 /// `claude --version`) and identifying the live login (which may read the
 /// network). The live profile comes from the rotator's own detection, never from the
 /// ledger or the environment. A stamp that cannot be read counts as newer.
+///
+/// Issue #3916: first, the approved account moves are written into every
+/// Claude config folder (`account_moves::after_cycle`), so the rotator's
+/// start and each of its cycles put back a pair a session dropped.
 pub(super) fn after_cycle(outcome: CycleOutcome, ctx: &Ctx) {
+    super::swap::account_moves::after_cycle(ctx);
     let newer_stamp = !crate::commands::install::binary_is_current();
     if !applies(outcome, ctx.read_only, newer_stamp) {
         return;
