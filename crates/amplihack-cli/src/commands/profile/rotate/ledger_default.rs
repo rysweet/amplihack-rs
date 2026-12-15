@@ -34,6 +34,7 @@ impl Default for RotateLedger {
             model_limits: model_limit::ModelLimits::default(),
             sign_in_end_alerts: BTreeMap::new(),
             login_files: BTreeMap::new(),
+            login_files_left_out: Vec::new(),
             switch_reread: None,
         }
     }

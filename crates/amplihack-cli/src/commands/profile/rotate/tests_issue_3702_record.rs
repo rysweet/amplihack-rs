@@ -38,10 +38,10 @@ fn read_at(session: f64, at: i64) -> Probed {
     }
 }
 
-/// `to` accepted unread at the gate's count limit, its reading 0 minutes old.
+/// `to` taken unread at the decision's one confirmation, its reading 0 minutes old.
 fn accepted_unread(to: &ProfileName) -> Seen {
     let why = Unconfirmed::NotTried {
-        limit: Limit::Count,
+        limit: Limit::Confirmation,
         age: 0,
     };
     Seen {

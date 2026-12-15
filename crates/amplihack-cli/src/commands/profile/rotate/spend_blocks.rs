@@ -179,7 +179,7 @@ pub const WEEK_LIMIT: &str = "week_limit";
 pub const CREDIT_LIMIT: &str = "credit_limit";
 
 /// The longest limit-kind token a stored block may carry.
-const MAX_KIND: usize = 32;
+pub(crate) const MAX_KIND: usize = 32;
 
 /// Whether `kind` is a limit-kind token a stored block may carry:
 /// `^[a-z0-9_]{1,32}$`, checked on bytes, so no case folding, no Unicode

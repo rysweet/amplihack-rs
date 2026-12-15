@@ -338,6 +338,7 @@ pub(in crate::commands::profile::rotate) fn measure_and_decide_by(
         calls: &calls,
         at: measured_at,
         spent: spent::marks(&spent, &ctx.settings, measured_at), // Issue #3717.
+        live_elsewhere: super::super::prelude::shared_live::read(ctx), // Issue #3157.
         kept_above: spent::kept_above(&spent, &ctx.settings, measured_at), // Issue #3860.
     };
     if ctx.watch && !ctx.read_only {
