@@ -35,9 +35,11 @@
 //! ```
 //!
 //! Issue #3777 adds `"rotator_plan_move":true` when the rotator's own
-//! cycle made the move between two plan logins. Issue #3851 adds
-//! `"rotator_credit_move":true` when the rotator's own cycle made the move
-//! to or from a credit login, with no API-key login on either side.
+//! cycle made the move between two plan logins. Issue #3867 writes it, with
+//! `overflow` at tier 0, for a move onto the credit fallback for want of
+//! plan room. Issue #3851 adds `"rotator_credit_move":true` when the
+//! rotator's own cycle made the move to or from a credit login, with no
+//! API-key login on either side.
 //!
 //! Unknown fields are ignored, but every field above must be present and
 //! well typed. `overflow`, `no_room_models`, `rotator_plan_move` and
@@ -77,13 +79,22 @@ pub const API_KEY_TIER: u8 = 10;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OverflowTarget {
     /// Its tier in `overflow=`: 1 to 9 for a credit profile, 10 for the
-    /// API-key profile. Written so the record is self-describing; no reader
-    /// decides on it.
+    /// API-key profile, and [`CREDIT_FALLBACK_TIER`] (0) for the rotator's
+    /// credit fallback taken for want of plan room (issue #3867), whose
+    /// `spend_block` is an active spend-limit or credit-limit block. Only
+    /// [`SwapRecord::rotator_move_between_logins`] reads it, to tell that
+    /// move from a move onto a marked overflow profile.
     pub tier: u8,
     /// A spend block stood on it when the record was written: its own, or
     /// the API-key block for the API-key profile.
     pub spend_block: bool,
 }
+
+/// The [`OverflowTarget::tier`] of a move onto the rotator's credit
+/// fallback (issue #3867). That profile is not marked overflow: the move is
+/// between two subscription logins, as the swap itself treats it, and only
+/// its room is judged as on credits.
+pub const CREDIT_FALLBACK_TIER: u8 = 0;
 
 /// One swap.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -124,6 +135,10 @@ pub struct SwapRecord {
     /// `move-resume` hook decides on this field, which stays with the move
     /// however many cycles the rotator records after it, and not on the
     /// ledger's last cycle, which the next quiet cycle overwrites.
+    ///
+    /// Issue #3867: a move onto the credit fallback for want of plan room is
+    /// such a move, and is written with `overflow` at
+    /// [`CREDIT_FALLBACK_TIER`] as well, so its room is read as on credits.
     #[serde(default, skip_serializing_if = "is_false")]
     pub rotator_plan_move: bool,
     /// Issue #3851: the rotator's own cycle made this move, and one side or
@@ -141,6 +156,21 @@ fn is_false(b: &bool) -> bool {
 }
 
 impl SwapRecord {
+    /// Whether the rotator's own cycle made this move between logins that
+    /// the `move-resume` hook acts on. That is either
+    /// [`Self::rotator_plan_move`] onto a login that is not a marked
+    /// overflow profile (a move onto the credit fallback, `overflow` at
+    /// [`CREDIT_FALLBACK_TIER`], issue #3867, is one), or, issue #3851,
+    /// [`Self::rotator_credit_move`] onto a login below [`API_KEY_TIER`]. A
+    /// hand switch and a move onto the API-key profile are neither.
+    pub fn rotator_move_between_logins(&self) -> bool {
+        let plan =
+            self.rotator_plan_move && self.overflow.is_none_or(|o| o.tier == CREDIT_FALLBACK_TIER);
+        let credit =
+            self.rotator_credit_move && self.overflow.is_none_or(|o| o.tier < API_KEY_TIER);
+        plan || credit
+    }
+
     /// Whether the login this record made live has room. For a marked
     /// overflow profile ([`SwapRecord::overflow`]), that no spend block
     /// stood on it; for any other login, both windows under 100%. The one

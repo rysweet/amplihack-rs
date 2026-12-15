@@ -12,6 +12,7 @@ use super::super::observe::{Probes, Snap, live_name};
 use super::super::overflow::Tag;
 use super::super::overflow_record::{self, refresh_capacity};
 use super::super::plan_room::{self, no_room};
+use super::super::settings::credit_fallback_hook::credit_room;
 use super::super::swap_back;
 use super::super::swap_record;
 use super::{Ctx, CycleOutcome, save};
@@ -45,6 +46,9 @@ pub(super) struct Done<'a> {
     pub swapped: Option<&'a [ProfileName; 2]>,
     /// When the swap finished; `t` when none did (issue #2085).
     pub swapped_at: i64,
+    /// Issue #3867: the login live after this cycle is the credit fallback,
+    /// taken or kept for want of plan room, so it is on credits.
+    pub on_credit: bool,
 }
 
 impl Done<'_> {
@@ -75,6 +79,11 @@ impl Done<'_> {
         }
         let to = self.swapped.map(|[to, _]| to);
         let live = to.or_else(|| live_name(&self.first.live));
+        // Issue #3867: as for a marked credit login, room on the credit
+        // fallback is that no spend-limit or credit-limit block stands on it.
+        if self.on_credit {
+            return live.map(|n| credit_room(l, n, self.t));
+        }
         let marked = live
             .filter(|_| Tag::on_overflow(self.tag))
             .and_then(|n| self.first.overflow.iter().find(|e| &e.name == n));
@@ -84,6 +93,31 @@ impl Done<'_> {
         let after = overflow_record::live_reading(to, self.live, self.others);
         after.map(|r| plan_room::has_room_under(r, session_at))
     }
+}
+
+/// A cycle that revalidation skipped (`why`, measured from `measured_at`,
+/// decided at `t`): its line, and `skipped` in the ledger unless a newer
+/// record stands (moved from `cycle.rs` for the line budget, issue #3867).
+pub(super) fn skipped(
+    ctx: &mut Ctx,
+    out: &mut Sink,
+    why: &[super::super::revalidate::Changed],
+    measured_at: i64,
+    t: i64,
+) -> Result<CycleOutcome, ProfileError> {
+    out.emit(t, &super::super::log::msg::changed(why));
+    let mut l = ctx.rs.load_ledger()?.unwrap_or_default();
+    // A record written while this cycle measured unlocked (a `profile
+    // switch`, or another cycle) is newer than anything this cycle
+    // knows. Overwriting it with `skipped` would lose a switch's
+    // record, and the held cycles after it would then write a bare
+    // `held`, so the limit-resume hook would never wake sessions
+    // stopped before the switch (#1691).
+    if !super::outcome::newer_than(l.last_cycle.as_ref(), measured_at) {
+        let at = Some(measured_at);
+        save(ctx, &mut l, CycleOutcome::Skipped, t, at, None, None)?;
+    }
+    Ok(CycleOutcome::Skipped)
 }
 
 /// Writes the cycle's record, under the lock the caller still holds.
@@ -151,7 +185,13 @@ pub(super) fn record(
     // Issue #3484: with the target's tier when the snapshot marks it for
     // overflow, so the record says it is billed per token.
     if let Some([to, from]) = d.swapped {
-        let tier = d.first.overflow.iter().find(|e| &e.name == to);
+        let tier = d
+            .first
+            .overflow
+            .iter()
+            .find(|e| &e.name == to)
+            .map(|e| e.tier);
+        let tier = tier.or(d.on_credit.then_some(swap_record::FALLBACK_TIER)); // #3867
         // Issue #3706: the target's probe windows, for the models it has no room for.
         let target = d
             .probed
@@ -165,19 +205,28 @@ pub(super) fn record(
             d.measured_at,
             d.swapped_at,
             (d.first.source_org(), d.first.org_of(to)),
-            tier.map(|e| e.tier),
+            tier,
             (target.map(|(_, p)| &p.windows), ctx.settings.week_at),
             // Issues #3777 and #3851: the move-resume hook acts only on these.
-            rotator_move(d.first, from, to, tier.is_some()),
+            // Issue #3867: the credit fallback (tier 0) is not a marked
+            // overflow profile, so a move onto it stays between plan logins.
+            rotator_move(
+                d.first,
+                from,
+                to,
+                tier.is_some_and(|t| t > swap_record::FALLBACK_TIER),
+            ),
         );
     }
     Ok(())
 }
 
 /// Which rotator move the cycle's swap from `from` to `to`, seen in `snap`,
-/// is for the swap record. A plan move onto a target the snapshot marks for
-/// overflow cannot happen (`plan_move` says neither side is marked), so
-/// `onto_marked` only guards the plan field as the record always has.
+/// is for the swap record. `onto_marked` is a target recorded with a marked
+/// overflow tier, 1 or above; the credit fallback at tier 0 is not one. A
+/// plan move onto a marked target cannot happen (`plan_move` says neither
+/// side is marked), so `onto_marked` only guards the plan field as the
+/// record always has.
 fn rotator_move(
     snap: &Snap,
     from: &ProfileName,

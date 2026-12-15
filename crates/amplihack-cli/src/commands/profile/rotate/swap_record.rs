@@ -27,6 +27,7 @@ use super::ledger::{RotateLedger, RotateState};
 use super::log::Sink;
 use super::plan_room::no_room;
 use super::platform_block;
+use super::settings::credit_fallback_hook::credit_room;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
@@ -98,6 +99,11 @@ fn plan_figures(reading: &Reading, windows: Option<&Windows>) -> (u8, u8) {
     let week = finite(windows.and_then(|w| w.week).map(|w| w.used)).map_or(100, percent);
     (session, week)
 }
+
+/// Issue #3867: the tier [`after_swap`] is given for a move onto the credit
+/// fallback for want of plan room, written as the record's overflow tier.
+/// No marked overflow profile has it (they are 1 to 9, or 10 for the API key).
+pub(super) use amplihack_utils::rotator_status::swap_record::CREDIT_FALLBACK_TIER as FALLBACK_TIER;
 
 /// Whether a spend block stands on the marked overflow profile `to`, at
 /// `tier`, at `now`: its own block in `overflow_blocked`, or the API-key
@@ -243,13 +249,10 @@ fn record_with_affinity(
 /// give a plan target's figures when its reading is not finite and measured
 /// (issue #3798).
 ///
-/// Issue #3777: `rotator_move` says whether both logins are plan logins
-/// (`account_moves::plan_move`), written as `rotator_plan_move`. Issue
-/// #3851: or whether the move runs to or from a credit login with no
-/// API-key login on either side (`account_moves::credit_move`), written as
-/// `rotator_credit_move`. Only this writer, the rotator's own cycle, ever
-/// writes either `true`. A plan move onto a target recorded with an
-/// overflow tier is written as neither.
+/// Issues #3777, #3867 and #3851: `rotator_move`, decided by the cycle, is
+/// written as `rotator_plan_move` (plan logins, the credit fallback at tier
+/// [`FALLBACK_TIER`] among them) or `rotator_credit_move` (to or from a
+/// credit login, no API-key login). Only this writer ever writes either.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn after_swap(
     rs: &RotateState,
@@ -278,9 +281,15 @@ pub(super) fn after_swap(
         );
         return;
     };
+    // Issue #3867: the credit fallback, taken for want of plan room, is on
+    // credits: only a spend-limit or credit-limit block takes its room.
     let overflow = tier.map(|tier| OverflowTarget {
         tier,
-        spend_block: spend_blocked(&l, to, tier, swapped_at),
+        spend_block: if tier == FALLBACK_TIER {
+            !credit_room(&l, to, swapped_at)
+        } else {
+            spend_blocked(&l, to, tier, swapped_at)
+        },
     });
     let reading = others
         .iter()

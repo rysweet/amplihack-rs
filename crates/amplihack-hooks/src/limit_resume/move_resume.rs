@@ -138,7 +138,7 @@ use super::log::LogEntry;
 use super::move_screen::{CONFIRM_UNPROVEN, Choice, MoveScreen, SELECTION_UNPROVEN};
 use super::{Deps, Event, LOG_KEY_CHARS, LogFailed, NO_PANE, Outcome, gate_line, record};
 use amplihack_types::HookInput;
-use amplihack_utils::rotator_status::swap_record::{API_KEY_TIER, SwapRecord};
+use amplihack_utils::rotator_status::swap_record::SwapRecord;
 use amplihack_utils::rotator_status::{CycleStatus, MAX_WAIT};
 use amplihack_utils::secure_files::read_bounded;
 use std::cell::Cell;
@@ -211,15 +211,17 @@ pub const INOTIFY_RESERVE: u64 = 32;
 
 /// Whether `r`, with the ledger's last cycle `cycle` read at the same
 /// moment, is the rotator's own move inside this session's turn: a real
-/// move the rotator's cycle recorded either as between plan logins
-/// (`rotator_plan_move`, with no overflow login on either side) or, issue
-/// #3851, as to or from a credit login (`rotator_credit_move`, onto a plan
-/// login or a credit login, never the API-key tier). Neither field is
-/// written by a hand `profile switch` or for an API-key login on either
-/// side. The ledger must still show the record's login live and not as an
-/// API-key login, and the move must be made at or after `since` (the
-/// session's last prompt, the hook's start, or a deferred move's time),
-/// after the session's last resume, and not in the future.
+/// move the rotator's cycle recorded as one the hook acts on
+/// (`SwapRecord::rotator_move_between_logins`, the one rule for both
+/// kinds). A move between plan logins, a move onto the credit fallback
+/// for want of plan room (issue #3867) among them, also needs the ledger
+/// not to show the live login on overflow; issue #3851's move to or from a
+/// credit login lands on one. Neither is written by a hand `profile switch`
+/// or for an API-key login on either side. The ledger must still show the
+/// record's login live and not as an API-key login, and the move must be
+/// made at or after `since` (the session's last prompt, the hook's start,
+/// or a deferred move's time), after the session's last resume, and not in
+/// the future.
 ///
 /// The record decides who moved and between which logins, not the last
 /// cycle's outcome: the rotator rewrites the last cycle every interval, so
@@ -236,9 +238,8 @@ pub fn qualifies(
     let Some(c) = cycle else {
         return false;
     };
-    let plan = r.rotator_plan_move && r.overflow.is_none() && !c.on_overflow();
-    let credit = r.rotator_credit_move && r.overflow.is_none_or(|o| o.tier < API_KEY_TIER);
-    (plan || credit)
+    r.rotator_move_between_logins()
+        && (r.rotator_credit_move || !c.on_overflow())
         && r.from_login != r.live_login
         && c.live.as_deref() == Some(r.live_login.as_str())
         && !c.platform_live
