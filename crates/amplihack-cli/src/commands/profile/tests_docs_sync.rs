@@ -201,6 +201,7 @@ fn reference_and_howto_document_profile_rotate() {
         "AMPLIHACK_ROTATE_HOLD",
         "AMPLIHACK_ROTATE_INTERVAL",
         "AMPLIHACK_ROTATE_TARGET_WEEK_MAX",
+        "AMPLIHACK_ROTATE_CREDIT_FALLBACK",
     ] {
         assert!(REFERENCE.contains(var), "reference is missing {var}");
         assert!(

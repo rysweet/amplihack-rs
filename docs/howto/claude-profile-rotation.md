@@ -823,6 +823,7 @@ the exact rules.
 | `--sign-in-end-margin DURATION` | `AMPLIHACK_ROTATE_SIGN_IN_END_MARGIN` | `2h` | Leave a login out of the choice of target from this long before its sign-in ends, and move off the live login then. A whole number with `s`, `m`, `h` or `d`; a bare number is seconds. `0` turns it off. See [Before a sign-in ends](#before-a-sign-in-ends). |
 | `--sign-in-end-alert-days N` | `AMPLIHACK_ROTATE_SIGN_IN_END_ALERT_DAYS` | `3` | Write an ALERT when a login's sign-in end comes within N days. `0` turns this ALERT off. |
 | `--models MODEL[,MODEL]` | `AMPLIHACK_ROTATE_MODELS` | none | The models this host's sessions use (`Fable`, `Opus`, `Sonnet`). Before a move onto a login whose reading has no week for one, the rotator makes one call naming it; a record of a limit on a model not named does not keep a login out. |
+| `--credit-fallback PROFILE` | `AMPLIHACK_ROTATE_CREDIT_FALLBACK` | none | The profile the host takes, even with its usage reading full, when no plan login has room. It stays an ordinary candidate otherwise, and the host leaves it as soon as a plan login has room. See [Rotate credit fallback](../reference/profile-command.md#rotate-credit-fallback). |
 | `--interval SECS` | `AMPLIHACK_ROTATE_INTERVAL` | `600` | Longest wait between cycles, for `start` and `watch` only. A limit record or a recorded reset runs a cycle sooner; see [Rotate wake](../reference/profile-command.md#rotate-wake). |
 
 A flag beats the variable, and the variable beats the default. For example, to
@@ -1142,8 +1143,11 @@ with new times, so a lower cached figure in the same window, or with no
 reset time to compare, is read again. See the
 [cache recovery contract](../reference/profile-command.md#stale-live-reading).
 
-The live re-read uses the configured probe method with passive readings
-off. A direct read uses the credentials in `~/.claude` (the rotator
+Each cycle reads the live login itself with passive readings off as well
+(issue #3392). A stored reading is the server's figure when it was taken,
+up to 300 seconds ago, so it misses any use since then by another host on
+the same login. The live re-read uses the configured probe
+method with passive readings off. A direct read uses the credentials in `~/.claude` (the rotator
 home's `.claude` directory), never the copy stored in
 `~/.claude-profiles/<name>`, which is stale or absent while the login is
 live. It never refreshes the token and writes no file. Probe modes `auto`
@@ -1715,6 +1719,11 @@ account ID or an e-mail address. The full rules are in
 A swap only helps a session that sends another request. When a turn ends
 on a usage limit, amplihack's `limit-resume` hook waits for the rotator to
 swap `~/.claude` to a login with room, then continues the session.
+When the session runs on `~/.claude` and stopped on the rotator's live
+login, the hook first tells the rotator about the stop, so the rotator
+moves at once instead of at its next reading (issue #3392). This matters
+when another host uses the same login: this host's rotator cannot see that
+use until it reads the login again.
 
 For a session that runs in tmux, the hook answers the usage-limit menu
 itself. It runs inside the session's own process tree, and once the rotator

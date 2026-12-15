@@ -298,6 +298,8 @@ pub(super) struct Row {
     /// Issue #3813: the profile is in the auto-switch `exclude` list. Its
     /// usage may have been read with its stored token; see [`Self::is_excluded`].
     pub(super) excluded: bool,
+    /// Issue #3867: the rotator's credit fallback (`--credit-fallback`).
+    pub(super) credit_fallback: bool,
 }
 
 impl Row {
@@ -461,6 +463,7 @@ pub(super) fn run(store: &ProfileStore, names: &[String], opts: UsageOpts) -> Re
         now,
         keep_raw: raw,
         record_usage: false, // The command records its rows together after output.
+        live_unstored: false,
     };
     let pool = match mode {
         ProbeMode::Auto | ProbeMode::Text | ProbeMode::ControlOnly => claude_bound,
@@ -1053,6 +1056,8 @@ struct Marks {
     lease: Option<auto_switch::LeaseView>,
     overflow: Vec<ProfileName>,
     blocked: std::collections::BTreeMap<String, i64>,
+    /// Issue #3867: the credit fallback, as `rotate status` shows it.
+    credit_fallback: Option<ProfileName>,
 }
 
 fn read_marks(store: &ProfileStore) -> Marks {
@@ -1071,7 +1076,20 @@ fn read_marks(store: &ProfileStore) -> Marks {
         lease,
         overflow,
         blocked,
+        credit_fallback: credit_fallback(store),
     }
+}
+
+/// Issue #3867: the running rotator's credit fallback, else the variable's.
+#[cfg(unix)]
+fn credit_fallback(store: &ProfileStore) -> Option<ProfileName> {
+    super::rotate::credit_fallback(store.root())
+}
+
+/// No rotator runs off Unix.
+#[cfg(not(unix))]
+fn credit_fallback(_: &ProfileStore) -> Option<ProfileName> {
+    None
 }
 
 /// The active spend blocks, by profile name.
@@ -1182,6 +1200,7 @@ impl ApiKeys {
                     sign_in_end_cause: None,
                     sign_in_ended: false,
                     excluded: false,
+                    credit_fallback: false,
                 }
             })
             .collect()
@@ -1202,6 +1221,7 @@ fn build_rows(
         lease,
         overflow,
         blocked,
+        credit_fallback,
     } = marks;
     profiles
         .iter()
@@ -1238,6 +1258,7 @@ fn build_rows(
                 sign_in_end_cause: None,
                 sign_in_ended: false,
                 excluded: excluded(name),
+                credit_fallback: credit_fallback.as_ref() == Some(name),
             }
         })
         .collect()
@@ -1496,6 +1517,13 @@ pub(super) struct RowReader {
     /// Rotator reads record their observations before returning the result.
     /// The usage command records its completed rows as one batch instead.
     pub(super) record_usage: bool,
+    /// Issue #3392: the rotator's reads, dry runs included. Its live row is
+    /// never answered from a stored reading: a stored reading is the
+    /// server's figure when it was taken, up to 300 s ago, and misses any use
+    /// since then by another host on the same login, so the live figure is
+    /// read from the usage endpoint each cycle. A saved 429 deadline still
+    /// declines the read locally. Candidates keep their stored readings.
+    pub(super) live_unstored: bool,
 }
 
 impl RowReader {
@@ -1607,8 +1635,15 @@ impl RowReader {
         };
         #[cfg(unix)]
         let login = identity();
+        let unstored;
+        let env = if live {
+            unstored = self.live_env();
+            &unstored
+        } else {
+            &self.env
+        };
         let p = self.finish(usage_source::read_from(
-            &self.env,
+            env,
             &plan,
             self.store.root(),
             self.home.as_deref().unwrap_or(self.store.root()),
@@ -1682,8 +1717,27 @@ impl RowReader {
         })
     }
 
+    /// Issue #3392: the settings for a read of the live login, whether a
+    /// profile holds it ([`Self::profile_with`]) or not ([`Self::home`]).
+    /// Stored readings are off for the rotator's live row, as the freshness
+    /// re-read turns them off (`fresh_reread::reread_env`). Every live row,
+    /// the rotator's or `profile usage`'s, skips the login's kept endpoint
+    /// reading (#3726): another host may be using the live login, so its
+    /// figure is asked of the endpoint.
+    fn live_env(&self) -> SourceEnv {
+        SourceEnv {
+            passive_max_age: if self.live_unstored {
+                0
+            } else {
+                self.env.passive_max_age
+            },
+            kept: false,
+            ..self.env.clone()
+        }
+    }
+
     /// The `~/.claude` row of a login no profile holds: no passive step and
-    /// no refresh.
+    /// no refresh, and the live row's settings ([`Self::live_env`]).
     pub(super) fn home(&self) -> Probe {
         let claude = |m: ProbeMode| {
             usage_source::fallback_with(&self.binary, |bin| {
@@ -1704,7 +1758,7 @@ impl RowReader {
             overflow: false,
         };
         self.finish(usage_source::read_from(
-            &self.env,
+            &self.live_env(),
             &plan,
             self.store.root(),
             home,
@@ -2681,6 +2735,9 @@ pub(super) fn marks_parts(row: &Row, with_live: bool) -> Vec<String> {
         (false, Some(t)) => parts.push(format!("blocked until {}", utc_time(t))),
         (false, None) => {}
     }
+    if row.credit_fallback {
+        parts.push("credit fallback".to_string()); // Issue #3867.
+    }
     if row.source == Some(Source::Fallback) {
         parts.push("(fallback)".to_string());
     }
@@ -2940,6 +2997,8 @@ struct JsonRow<'a> {
     live_in: Option<&'static str>,
     overflow: bool,
     overflow_blocked_until: Option<i64>,
+    /// Issue #3867: the rotator's credit fallback.
+    credit_fallback: bool,
     kind: &'static str,
     /// Issue #3750: the sign-in end time in UTC, or `unknown`.
     sign_in_ends: String,
@@ -3040,6 +3099,7 @@ fn json_rows(rows: &[Row]) -> Vec<JsonRow<'_>> {
             live_in: r.live_in.then_some(default_live::LABEL),
             overflow: r.overflow,
             overflow_blocked_until: r.overflow_blocked_until,
+            credit_fallback: r.credit_fallback,
             kind: if r.api_key { "api-key" } else { "subscription" },
             sign_in_ends: sign_in_end_text(r.sign_in_ends),
             sign_in_end_cause: r.sign_in_end_cause,
