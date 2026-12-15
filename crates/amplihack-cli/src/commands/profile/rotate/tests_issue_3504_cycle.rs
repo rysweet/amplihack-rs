@@ -32,7 +32,10 @@ use std::time::Duration;
 
 /// Tier 1 of the overflow order.
 pub(super) const TIER1: &str = "first-credits";
-/// When the plan login and tier 1's windows reset, from the cycle's start.
+/// How long after the first fixture reading of the test process the windows
+/// of [`probed`] reset. The time is fixed then and serves every later
+/// reading of the process ([`reset_at`]), so a test that starts later sees
+/// its windows reset sooner than this after its own start.
 pub(super) const RESET_IN: i64 = 4 * 3600;
 
 /// The decision of the test that records it, so that it can assert a stay.
@@ -247,7 +250,11 @@ fn a_blocked_credit_login_with_no_other_tier_moves_to_the_plan_login_that_regain
 /// the target's reading is fresh and that it still has no session room, and
 /// the cycle's first reads fixed the order (issue #3860, PR #3864).
 fn plan_out_a_second_later() -> Probed {
-    let mut p = plan_out();
+    a_second_later(plan_out())
+}
+
+/// `p` with each reset time a second later.
+fn a_second_later(mut p: Probed) -> Probed {
     for w in [p.windows.session.as_mut(), p.windows.week.as_mut()]
         .into_iter()
         .flatten()
@@ -266,6 +273,40 @@ fn the_move_to_the_plan_login_that_regains_first_survives_a_confirming_read_a_se
     c.reread = Some(|_, _, _| (plan_out_a_second_later(), None));
     swapped_earlier(&f);
     let (got, log) = run(&f, &mut c, tier1_full_alone);
+    assert_eq!(got, CycleOutcome::Swapped, "{log:?}");
+    assert_eq!(f.home_login(), work, "the plan login is live: {log:?}");
+}
+
+/// A plan login whose week is at 100%, with session room.
+fn week_out() -> Probed {
+    let reading = Reading::Measured {
+        session: 10.0,
+        week: 100.0,
+    };
+    probed(reading, 10.0, 100.0)
+}
+
+/// Tier 1 full; both plan logins with their week at 100% and session room.
+fn tier1_full_weeks_out(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    assert_eq!(live_name(&snap.live), Some(&n(TIER1)), "tier 1 is live");
+    let others = vec![(n(WORK), week_out()), (n(CREDITS), week_out())];
+    decide_measured(ctx, snap, full(), others, now())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_move_to_a_plan_login_its_week_keeps_full_survives_a_confirming_read_a_second_later() {
+    // Issue #3860 (PR #3864, review round 9): the week, not the session,
+    // keeps both plan logins full. The first reads take `work`, the first of
+    // the two that regain together; its confirming read gives the week's
+    // reset a second later, so `team-credits` now regains first. The order
+    // of the first reads holds whichever window keeps the target full.
+    let (f, mut c) = tier1_live(&format!("{TIER1}:1"));
+    seed_step_block(&f, TIER1);
+    let work = live_login(&f, WORK);
+    c.reread = Some(|_, _, _| (a_second_later(week_out()), None));
+    swapped_earlier(&f);
+    let (got, log) = run(&f, &mut c, tier1_full_weeks_out);
     assert_eq!(got, CycleOutcome::Swapped, "{log:?}");
     assert_eq!(f.home_login(), work, "the plan login is live: {log:?}");
 }

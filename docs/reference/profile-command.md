@@ -10320,7 +10320,7 @@ While the live login is an overflow profile, these rules apply in order:
 | Condition | Outcome |
 |-----------|---------|
 | A plan candidate is eligible under the [target rule](#rotate-target-choice) and has [session room](#session-room): its session at or below `--session-at` minus `--margin` | Swap to the plan login the [ranking](#rotate-target-choice) puts first, `reason=overflow-out`: the most room, then the lowest week use, then the name. The live login counts as having no room, so every such login qualifies. `--hold` and `--upgrade-margin` do not apply, and `--margin` applies only through session room (issue #1906). A login above `--target-week-max`, with a recorded block, or above `--session-at` minus `--margin` is not chosen here. |
-| The live profile has an active block, or the live API-key profile reads `spend_limit` | [Block](#overflow-spend-limit-block) the live API-key profile on that reading, then swap to the next eligible credit candidate if the wait rule above still applies, else to the first-ranked eligible plan login with session room, else to the API key under the wait rule when no plan login is eligible, else (issue #3758) to the first-ranked eligible plan login below 100% of both windows without session room, else to the plan login that regains capacity first (the earliest known reset of the window that keeps it full; a tie goes to the first candidate), else ALERT `no-capacity`. A plan login with no known reset or with a recorded block is not chosen by that last step. The cycle's first reads fix which plan login regains first: the confirming read of that move checks that the target's reading is fresh and that it still has no session room, and does not make the order again, so a reset time read a second later does not turn the move into a stay. The swap line names the fallback taken. The API-key profile keeps its own rules. |
+| The live profile has an active block, or the live API-key profile reads `spend_limit` | [Block](#overflow-spend-limit-block) the live API-key profile on that reading, then swap to the next eligible credit candidate if the wait rule above still applies, else to the first-ranked eligible plan login with session room, else to the API key under the wait rule when no plan login is eligible, else (issue #3758) to the first-ranked eligible plan login below 100% of both windows without session room, else to the plan login that regains capacity first (the earliest known reset of the window that keeps it full; a tie goes to the first candidate), else ALERT `no-capacity`. A plan login with no known reset or with a recorded block is not chosen by that last step. The cycle's first reads fix which plan login regains first: the confirming read of that move checks that the target's reading is fresh and that it still gives a regain time, whichever window keeps the login full (the session, the all-models week or a model's week), and does not make the order again, so a reset time read a second later does not turn the move into a stay. It makes no session test, since the move is reached only when no login of the organisation pool has room. The swap line names the fallback taken. The API-key profile keeps its own rules. |
 | Live probe failed | [Failed-probe rules](#rotate-failed-live-probes), with plan candidates as the only targets; otherwise stay on credits. |
 | The live credit login's session is at or above `--session-at`, its all-models week at or above `--week-at`, a per-model week at or above `--week-at` for a model `--overflow-ignores-model-week` does not name, or its [projected session](#projected-swap) reaches `--session-at` | Swap to the next credit login by tier whose session is below `--session-at` and whose per-model weeks pass the rule above, `reason=overflow-in`. Failing that, stay on credits: a plan login at or above `--session-at` is never taken off a live credit login that can still run. A week at a threshold, all-models or per-model, never makes a credit login one that cannot run; only a declined call does, through the block row above. A plan login below `--session-at` is taken before either, by the first row. |
 | Otherwise | Stay on credits. |
@@ -13851,7 +13851,7 @@ for `claude`. The `capacity:` line comes from the
 the auto-switch config alone, and follows `last cycle:`:
 
 ```
-capacity: headroom X login-weeks of N (P%), usable U of N logins[, M unknown][, K from older readings (oldest <age> old)], runway ~H h (as of <time>, <age> ago[, <writer>])
+capacity: headroom X login-weeks of N (P%), usable U of N logins[, M unknown][, K from older readings (oldest <age> old) | , oldest reading <age> old], runway ~H h (as of <time>, <age> ago[, <writer>])
 ```
 
 For example, on a host with 48 logins whose last rotator cycle read 12,
@@ -13896,9 +13896,15 @@ runway adds back at that time its weight times the part of its all-models
 week then free, `(100 - w_after) / 100`. `, M unknown` follows the usable
 count when step 4 found logins; they are in no figure and are never counted
 as 0% or 100%. `, K from older readings (oldest <age> old)` follows when
-step 3 counted `K` logins. The age is that of the oldest reading step 3
-used, from its `observed_at` (or its line's `at`), or the entry's `at` for a
-mark. No age limit applies: a reading of any age in the history counts, and
+step 3 counted `K` logins. The age is that of the oldest reading counted:
+one step 3 used, from its `observed_at` (or its line's `at`), or the entry's
+`at` for a mark, or a kept reading in the newest entry, whichever is older.
+A kept reading is one the newest entry holds from before its own read: its
+`observed_at` is more than 300 seconds before the entry's `at`, as for the
+reading the rotator keeps for a plan login above `--target-week-max` (issue
+#3860, see [Rotate wake](#rotate-wake)). When step 3 counted no login and the
+newest entry holds a kept reading, `, oldest reading <age> old` follows in
+its place, with the age of the oldest kept reading. No age limit applies: a reading of any age in the history counts, and
 the line says how old the oldest is. How far back the history reaches is set
 by its [size bound](#usage-history). It holds six hours of lines of 29 logins,
 and fewer hours when lines name more logins.
