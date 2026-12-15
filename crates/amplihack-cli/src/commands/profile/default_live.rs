@@ -206,7 +206,8 @@ mod unix {
     const LEDGER_DIR: &str = ".rotator";
     const ROTATE_DIRS: [&str; 2] = [".auto-switch.d", "rotate"];
     const LEDGER_FILE: &str = "ledger.json";
-    const MAX_LEDGER: u64 = 64 * 1024;
+    /// The rotator's own limit, so any ledger it writes is read (#3887).
+    const MAX_LEDGER: u64 = super::super::rotate::ledger::bound::MAX_STATE;
 
     /// The fields used; any others are ignored.
     #[derive(Deserialize)]
@@ -329,7 +330,7 @@ mod unix {
     /// `.rotator`) is a real directory owned by the user that nobody else can write to (a group
     /// holding only the user counts as private, as for the root), and
     /// the file is a regular file owned by the user, not writable by group
-    /// or others, at most 64 KiB, and valid JSON.
+    /// or others, at most [`MAX_LEDGER`], and valid JSON.
     fn read_ledger(root: &Path, dirs: &[&str]) -> Option<RotatorLedger> {
         check_root_private(root).ok()?;
         let mut dir = root.to_path_buf();
