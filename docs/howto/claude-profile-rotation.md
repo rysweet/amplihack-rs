@@ -2045,11 +2045,13 @@ profile's own `.claude.json`.
 The pairs are written after each rotator cycle (the first one at start
 among them), at each rotator move, after `amplihack profile login`,
 `amplihack profile add` and a `profile switch` that moves a login. A pair
-a running session drops when it saves its own copy comes back at the next
-cycle. Each folder keeps a backup of its file on each day a pair is added
-(the seven newest days are kept), and the rotate log gets one line per
-folder written, with the counts, or why no pair was added there. A folder
-that cannot be written does not stop the others.
+a running session drops when it saves its own copy comes back at the
+rotator's next cycle, within one interval (600 seconds by default). Each
+folder keeps a backup of its file on each day a pair is added (the seven
+newest days are kept; `profile remove` removes a profile's), and the
+rotate log gets one line per folder written, with the counts, or why no
+pair was added there. A folder that cannot be written does not stop the
+others.
 
 No run has yet shown that a session already running reads pairs written
 after it started. Until one does, expect a standing session to stop at the
@@ -2059,7 +2061,8 @@ in [Login-move resume](../reference/profile-command.md#login-move-resume).
 
 It is on by default. To turn it off, set the variable to `0` or `off` in
 the shell that starts the rotator and in the one where you run
-`profile login`, then start the rotator again. `rotate start` passes the
+`profile login`, `profile add` and `profile switch`, then start the
+rotator again. `rotate start` passes the
 setting to the background rotator as `--approve-account-moves`, and a
 launch that autostarts the rotator does the same with the variable it
 sees:

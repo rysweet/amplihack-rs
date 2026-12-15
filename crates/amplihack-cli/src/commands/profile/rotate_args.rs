@@ -88,7 +88,7 @@ pub struct TuneFlags {
     /// Profile to take, even with its usage reading full, when no plan login has room; it leaves as soon as one has (default: none)
     #[arg(long, value_name = "PROFILE")]
     pub credit_fallback: Option<String>,
-    /// on or 1: each rotator move onto a plan login adds Claude Code's account-move approvals among the plan logins of that login's organization to ~/.claude.json; off or 0: it adds none; any other value counts as off (default on)
+    /// on or 1: the rotator adds Claude Code's account-move approvals for every pair of known accounts, plan or credit and in any organization, to ~/.claude.json and each profile's .claude.json, at each move and after each cycle; off or 0: it adds none; any other value counts as off (default on)
     #[arg(long, value_name = "on|off")]
     pub approve_account_moves: Option<String>,
 }

@@ -134,7 +134,7 @@ pub(crate) fn switch_live(
     let mut ctx = Ctx::new(store.clone(), home.to_path_buf(), s);
     ctx.sign_in_claude = claude;
     let done = switch_in(ctx, name);
-    let moved = matches!(done, Ok(Ok(Switched::Moved { .. }))); // Issue #3916.
+    let moved = matches!(done, Ok(Ok(Switched::Moved { .. }) | Err(_))); // Issue #3916.
     super::swap::account_moves::after_command(store, moved.then_some(home));
     done
 }
@@ -255,7 +255,7 @@ pub(super) fn switch_in(
                 ctx.identity_reader(),
                 Some(&first),
                 // A hand switch is the person's choice: no organisation rule,
-                // and no account-move choice held for Claude Code.
+                // and `switch_live` writes the account-move pairs after it.
                 swap::Mover::Hand,
                 ctx.exchange.as_ref(),
             )?;

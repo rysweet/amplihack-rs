@@ -168,7 +168,7 @@ mod tests_verify_cmd;
 #[cfg(all(test, unix))]
 mod tests_wait_for_refreshes;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 /// For `amplihack sessions` (issue #1746): the live check and profile root.
 #[cfg(unix)]
 pub(crate) use auto_switch::claude_config_dirs;
@@ -750,6 +750,9 @@ fn handle(cmd: ProfileCommands) -> Result<()> {
             }
             store.remove(&name, yes)?;
             println!("removed profile {name}");
+            // Issue #3916: each backup is a whole `.claude.json`.
+            rotate::swap_finish::account_moves::claude_json_backup::remove_for(&store, &name)
+                .with_context(|| format!("the .claude.json backups of {name} were not removed"))?;
         }
         ProfileCommands::Login { name } => {
             let name = ProfileName::parse(&name)?;

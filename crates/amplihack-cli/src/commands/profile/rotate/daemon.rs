@@ -323,11 +323,7 @@ pub fn watch(
                 // Issue #2279 (D6): heal the hooks block after the cycle,
                 // outside the swap lock. It never changes the outcome.
                 Ok(outcome) => super::hook_heal::after_cycle(outcome, &ctx),
-                // Issue #3916: a failed cycle still puts back dropped pairs.
-                Err(e) => {
-                    log_line(&rs, &failure(&e));
-                    super::swap::account_moves::after_cycle(&ctx);
-                }
+                Err(e) => super::swap::account_moves::after_failed_cycle(&ctx, &e),
             }
         } else if !idle {
             idle = true;
@@ -356,7 +352,7 @@ pub fn watch(
 }
 
 /// The log line for a cycle that failed: a refused swap is an ALERT.
-fn failure(e: &ProfileError) -> String {
+pub(super) fn failure(e: &ProfileError) -> String {
     match e {
         ProfileError::RotateRefused(_) => format!("ALERT: {e}"),
         ProfileError::RotatePrototypeRunning => "skip: the external rotator is running".into(),

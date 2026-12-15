@@ -5,9 +5,10 @@
 //!
 //! It reacts to the cycle, so it adds no interval. It runs outside the swap
 //! lock, writes only a file that already exists and has drifted, never
-//! touches `.claude.json` or `.credentials.json`, and never changes the
-//! cycle's outcome or exit code. A binary older than the install stamp
-//! writes nothing (#1526).
+//! touches `.credentials.json`, and never changes the cycle's outcome or
+//! exit code. A binary older than the install stamp heals nothing (#1526).
+//! The heal itself never touches `.claude.json`; [`after_cycle`] first
+//! starts the write of the approved account moves there (issue #3916).
 //!
 //! Each file it writes is also counted in `<state>/hook-heals`, one Unix
 //! time per line, kept for a day. `rotate status` prints the count as

@@ -463,7 +463,7 @@ fn record_login(store: &ProfileStore, held: &Held, name: &ProfileName, signed_in
     };
     let saved = super::expected::save(store.root(), name, &account, false);
     if let Some(home) = signed_in.home.filter(|_| saved) {
-        super::rotate::swap_finish::account_moves::at_sign_in(store, home, &account);
+        super::rotate::swap_finish::account_moves::at_sign_in(store, home);
     }
 }
 

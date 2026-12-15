@@ -81,15 +81,20 @@ fn recorded(f: &Fx, name: &str, org: &str) {
 /// swap from `work`, `team-credits` and `third` plan logins in [`ORG`],
 /// and `overflow` as the marks. `team-credits` and `third` are recorded.
 fn fleet_in(first_org: &str, overflow: &str) -> (Fx, Ctx) {
+    fleet_orgs(first_org, ORG, overflow)
+}
+
+/// [`fleet_in`] with `team-credits` and `third` in `org`.
+fn fleet_orgs(first_org: &str, org: &str, overflow: &str) -> (Fx, Ctx) {
     let f = fx_credits();
     for name in [FIRST, THIRD] {
         f.store.add(&n(name)).unwrap();
     }
     account_in(&f, FIRST, first_org, serde_json::json!({}));
-    account_in(&f, CREDITS, ORG, serde_json::json!({}));
-    account_in(&f, THIRD, ORG, serde_json::json!({}));
+    account_in(&f, CREDITS, org, serde_json::json!({}));
+    account_in(&f, THIRD, org, serde_json::json!({}));
     for name in [CREDITS, THIRD] {
-        recorded(&f, name, ORG);
+        recorded(&f, name, org);
     }
     private(
         &f.root.join(".auto-switch"),
@@ -323,4 +328,21 @@ fn a_backup_that_cannot_be_kept_adds_no_pair_and_the_move_goes_on() {
     );
     assert_eq!(got.get(APPROVED_MOVES), before.get(APPROVED_MOVES));
     assert_eq!(approval_lines(&f), vec![skip_line(Skip::Backup)]);
+}
+
+/// Issue #3916: fewer than two keys make no pair. Every organization here
+/// holds `:`, which no key may, so a rotator move between these accounts
+/// writes no pair, keeps no backup and logs no approval line, not even
+/// one of zero counts.
+#[test]
+fn a_move_between_two_accounts_that_cannot_be_keyed_logs_no_approval_line() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = fleet_orgs("org:x", "org:x", KEY);
+    let _env = private_env(&f, &c);
+    let got = cycle(&f, &mut c, full(), onto_credits());
+    assert_eq!(got, CycleOutcome::Swapped, "{:?}", f.logged());
+    assert_eq!(live(&f).as_deref(), Some(CREDITS), "the move is made");
+    assert_eq!(approved(&c), Vec::<String>::new());
+    assert_eq!(approval_lines(&f), Vec::<String>::new());
+    assert_eq!(backups(&f), 0);
 }

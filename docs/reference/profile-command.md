@@ -7052,7 +7052,7 @@ lines on failure. Output holds profile names, times and fixed text only.
 | `--sign-in-end-alert-days N` | `AMPLIHACK_ROTATE_SIGN_IN_END_ALERT_DAYS` | `3` | `0`-`365` (days); `0` turns off only the ALERT it sets; see [Rotate sign-in end](#rotate-sign-in-end) |
 | `--models MODEL[,MODEL]` | `AMPLIHACK_ROTATE_MODELS` | none | `Fable`, `Opus` or `Sonnet`, comma-separated, in any case: the models this host's sessions use. A move onto a login whose reading has no week for a named model waits on one call naming it, and a record of a limit on a model the setting does not name does not keep a login out. An unknown label produces an error identifying the supplied label and exits 1. Unset, both are as before; see [A model this host uses](#a-model-this-host-uses) |
 | `--credit-fallback PROFILE` | `AMPLIHACK_ROTATE_CREDIT_FALLBACK` | none | a profile name; the profile the host takes, even with its usage reading full, when no plan login has room. An empty variable counts as unset. A value that is not a valid profile name, or a name that is not a profile in the store, produces an error identifying the flag or variable and exits 1. See [Rotate credit fallback](#rotate-credit-fallback) |
-| `--approve-account-moves on\|off` | `AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES` | `on` | `1` or `on`, `0` or `off`: whether a rotator move onto a plan login adds Claude Code's account-move approvals among the plan logins of its organization to `~/.claude.json`. An empty variable counts as unset. Any other value counts as off, with one warning identifying the flag or variable. See [Account moves held for Claude Code](#account-moves-held-for-claude-code) |
+| `--approve-account-moves on\|off` | `AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES` | `on` | `1` or `on`, `0` or `off`: whether amplihack adds Claude Code's account-move approvals for every pair of known accounts, plan or credit and in any organization, to `~/.claude.json` and each profile's `.claude.json`, at each rotator move, after each cycle, and after `profile login`, `profile add` and a `profile switch` that moves a login. An empty variable counts as unset. Any other value counts as off, with one warning identifying the flag or variable. See [Account moves held for Claude Code](#account-moves-held-for-claude-code) |
 | `--interval SECS` | `AMPLIHACK_ROTATE_INTERVAL` | `600` | `1`-`86400` (seconds); `start` and `watch` only |
 
 `--interval` is the longest the rotator waits between cycles. A
@@ -11495,8 +11495,8 @@ starts no rotator.
   it has room unless such a block stands. A stay there is `stayed`, not a
   no-capacity ALERT. So a step waiting on a usage limit runs again after the
   move, and the limit-resume hook resumes the sessions it waits for. The
-  move is also a move between plan logins, as the swap's account-move
-  approval treats it: the swap record carries `rotator_plan_move`, so the
+  move also counts as a move between plan logins: the swap record carries
+  `rotator_plan_move`, so the
   [login-move resume](#login-move-resume) hook continues sessions that show
   the account-change menu after it.
 - A live named profile whose sign-in has ended is left to the cycle's own
@@ -15028,11 +15028,13 @@ The known accounts are the union of:
   [Recorded account](#recorded-account)), whatever its kind: plan, credit
   (marked for overflow), API-key, excluded, and in any organization;
 - every account a config folder's `.claude.json` already names: its
-  `oauthAccount`, and each entry of `knownAccounts` that gives an account
-  uuid and an organization uuid;
-- at a sign-in, the account the login was accepted with; at a rotator
-  move, the incoming account and, unless the outgoing login was an API
-  key, the outgoing account.
+  `oauthAccount`, and each account in `knownAccounts` in each of its
+  organizations. Claude Code writes `knownAccounts` as an object keyed by
+  the account uuid, whose value holds `organizations`, an object keyed by
+  the organization uuid; an entry of any other shape gives no account;
+- at a rotator move, the incoming account and, unless the outgoing login
+  was an API key, the outgoing account. A sign-in records its account
+  before the write, so it is among the profiles above.
 
 An account without both an account uuid and an organization uuid, or with
 `:`, `>` or `@` in either, gives no key, so an e-mail address is never
@@ -15055,15 +15057,24 @@ These write the pairs:
   writes no `oauthAccount`, so that write carries no pair;
 - every rotator cycle that is not a dry run (`--dry-run`), into every
   folder, after the cycle. The first cycle after `rotate start` or
-  `rotate watch` is the write at start. A paused rotator runs no cycle and
-  writes nothing. A pair a running session drops when it saves its copy
-  of the file comes back at the next cycle;
+  `rotate watch` is the write at start. The watch (`rotate start` and
+  `rotate watch`) writes after a cycle that failed too, unless it failed
+  because the external rotator holds its lock, which may be moving a login
+  at that moment. The one-shot `profile rotate` writes nothing after a
+  cycle that failed. A paused rotator runs no cycle and writes nothing. A
+  pair a running session drops when it saves its copy of the file comes
+  back at the watch's next cycle, so within one interval (600 seconds by
+  default, see [Rotate settings](#rotate-settings)), or sooner when a
+  [wake](#rotate-wake) starts the cycle early;
 - an accepted `amplihack profile login`, into every folder, once the
   account the profile now holds is recorded. A write that fails prints one
   warning and logs one rotate log line (below), and the login stands;
 - `amplihack profile add`, into every folder, after the profile is made;
 - `amplihack profile switch` that moves a login, into every folder, after
-  the switch.
+  the swap, the rotation hold, the default pointer, the ledger, the swap
+  record and the shared-folder links. A switch whose login moved but whose
+  later write failed writes them too. A switch that moves nothing (the
+  profile is already live, or only the pointer moves) writes none.
 
 Nothing is written by a recovery of an interrupted swap.
 
@@ -15087,24 +15098,33 @@ written on its own, in this order:
    a pair, keep the folder's backup for the day (below).
 2. Read the file again.
 3. Add the missing pairs to what the second read found.
-4. Replace the file atomically, keeping its mode.
+4. Outside the rotator's own move, compare the file's inode, size and
+   modification time with those of the second read. When they differ,
+   another process wrote the file meanwhile: the folder is left as it is
+   and gets no pair this time, with one warning and one rotate log line.
+   The watch's next cycle tries again.
+5. Replace the file atomically, keeping its mode.
 
 Outside the rotator's own move, a file that is not a regular file of the
 current user, or that others may write, is skipped. No key is changed in
 what the second read found except the pairs added and, at a rotator move,
 `oauthAccount`. A pair already there keeps its value, whether `true`,
 `false` or anything else, and nothing is removed. A write by another
-process that lands after the second read and before the replace is lost,
-because the replace puts back what was read; the next cycle adds the pair
-again. That window holds the merge and the write, sync and rename of the
-new copy. The backup is written and synced before the second read, so it
-is not in the window, and a write that lands during the backup is kept.
+process that lands after the comparison and before the replace is lost,
+because the replace puts back what was read with the pairs added. What is
+lost is the other process's write, and no cycle restores it. That window
+holds the write, sync and rename of the new copy. At the rotator's own
+move there is no comparison, because the move must put the incoming
+`oauthAccount` in place, so its window starts at the second read. The
+backup is written and synced before the second read, so it is not in the
+window, and a write that lands during the backup is kept.
 
 Every write runs under the state lock. `profile login` already holds it,
 and the rotator's move writes inside its swap, which holds it too. The
 write after a cycle, `profile add` and `profile switch` wait for it for at
-most two seconds. When it stays busy, no pair is added, one warning and
-one rotate log line say so, and the next cycle writes. Claude Code is not
+most two seconds, the same wait the cycle takes for the lock. When it
+stays busy, no pair is added, and one warning and one rotate log line say
+so; a running rotator adds them at a later cycle. Claude Code is not
 known to take this lock, so it does not close the window above. There is
 no retry or timer of its own.
 
@@ -15122,9 +15142,19 @@ writes that day keep none. Each time a new day's backup is written, that
 folder keeps its seven newest backups by date, the new one always among
 them, and older ones are removed. Only regular files named as a date are
 counted or removed, so a file you put there yourself stays. Each backup is
-a full copy of the file, up to the 32 MiB read limit. A session that saves
-a copy it loaded earlier can drop pairs, so on a busy host a new backup
-can be kept most days.
+a full copy of the file, up to the 32 MiB read limit, with everything in
+it, `primaryApiKey` included where the file holds one, and only its owner
+may read it. A session that saves a copy it loaded earlier can drop pairs,
+so on a busy host a new backup can be kept most days.
+
+In all, at most seven copies are kept for `$HOME` and seven for each
+profile, so with `P` profiles at most `7 × (P + 1)`. Old copies are
+removed only when a new day's backup is written in the same folder: a
+folder written on one day only keeps that copy until it is written on a
+later day, with no other limit. `amplihack profile remove` removes that
+profile's backups with the profile, under the state lock, so a cycle that
+was writing the folder cannot leave one behind. The profile is removed
+first; when its backups cannot be removed, the command fails and says so.
 
 Each folder written logs one rotate log line with two counts, pairs added
 and pairs already present. The line names the folder: `$HOME` as
@@ -15138,7 +15168,11 @@ nothing. No e-mail address or account id is logged.
 A folder whose write would add pairs adds none, with one warning (on
 stderr, or in `rotate.err` for a background rotator) and one rotate log
 line that names the folder, says `no pair added,` and says which of these
-it met. The other folders are still written.
+it met. The other folders are still written. The rotator logs a folder's
+cause when it first meets it, and again only when the cause changes or
+comes back after the folder was written or needed nothing, so a cause
+that lasts is one line and not one at every cycle. A command logs each
+time it runs.
 
 - the profile root cannot be read: it cannot be listed, or its state
   cannot be opened. Nothing is written in any folder;
@@ -15153,6 +15187,8 @@ it met. The other folders are still written.
   and at a rotator move the incoming `oauthAccount` is still written;
 - the day's backup cannot be kept. The warning gives the error, and at a
   rotator move the incoming `oauthAccount` is still written;
+- another process changed the `.claude.json` after it was read for the
+  write (step 4 above). It is left as that process wrote it;
 - the `.claude.json` cannot be replaced. The warning gives the error and
   the file is left as it was. At a rotator move the same write carries
   `oauthAccount`, and its failure is an error of the swap itself, as it
@@ -15194,9 +15230,8 @@ A move qualifies only when all of these hold, read together:
   cycle writes, and only for a move between plan logins: a `profile
   switch`, a move onto or off an overflow login and a move involving an
   API-key login leave it out, so none of them qualifies. A move onto the
-  [credit fallback](#rotate-credit-fallback) for want of plan room is a
-  move between plan logins, as the swap's account-move approval treats it,
-  and carries it;
+  [credit fallback](#rotate-credit-fallback) for want of plan room counts
+  as a move between plan logins and carries it;
 - the record has no overflow, or only the credit fallback's (tier `0`),
   and the ledger still shows the record's `live_login` live, not on an
   overflow profile and not as an API-key login.

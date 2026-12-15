@@ -21,8 +21,9 @@
 //!   after an accepted `profile login` ([`at_sign_in`]), a `profile add` and
 //!   a hand `profile switch` ([`after_command`]), and after every rotator
 //!   cycle that is not a dry run ([`after_cycle`]), the first one at start
-//!   among them. A pair a running session drops when it rewrites its file
-//!   comes back at the next cycle.
+//!   among them. The watch does so after a cycle that failed too
+//!   ([`after_failed_cycle`]). A pair a running session drops when it
+//!   rewrites its file comes back at the watch's next cycle.
 //!
 //! Each folder's write has its own re-read, merge, daily backup
 //! ([`claude_json_backup`]) and atomic replace (`account_moves_write.rs`).
@@ -30,14 +31,14 @@
 //! ([`count_line`]), naming the folder as `$HOME` or by its profile name and
 //! no account. A folder whose write adds no pair because something it needs
 //! cannot be read, kept or written is one warning and one rotate log line
-//! ([`Skip`]); the other folders are still written.
+//! ([`Skip`]), not repeated at later cycles while the cause stays the same
+//! ([`SkipLog`]); the other folders are still written.
 //!
 //! Nothing here removes a key: one written here cannot be told apart from
 //! the same key a person approved in Claude Code, and the pairs of a login
 //! removed later stay. With `N` known accounts at most `N × (N − 1)` keys
 //! are added to each folder.
 
-use super::super::daemon;
 use super::super::identify::Account;
 use super::super::ledger::RotateState;
 use super::super::observe::Snap;
@@ -61,13 +62,19 @@ mod sync;
 // Issue #3916: the accounts the store and the config folders know.
 #[path = "account_moves_known.rs"]
 mod known;
+// Issue #3916: why a folder got no pair, and when that is logged.
+#[path = "account_moves_skip.rs"]
+mod skip;
 
 pub use known::{config_keys, known_keys};
-pub use sync::{after_command, after_cycle, at_sign_in};
 #[cfg(test)]
-pub use sync::{folders, sync};
+pub use skip::skip_line_in;
+pub use skip::{Refusal, Skip, SkipLog, skip_line, skipped};
+pub use sync::{after_command, after_cycle, after_failed_cycle, at_sign_in};
 #[cfg(test)]
-pub(in crate::commands::profile) use write::BEFORE_REREAD;
+pub use sync::{folders, sync, sync_locked};
+#[cfg(test)]
+pub(in crate::commands::profile) use write::{BEFORE_REPLACE, BEFORE_REREAD};
 pub use write::{HomeJson, back_up, before_reread, config_keys_in, merge, read_home, write_folder};
 
 /// The key in `~/.claude.json` where Claude Code keeps the choice.
@@ -239,65 +246,6 @@ pub fn count_line_in(profile: Option<&ProfileName>, c: Counts) -> String {
     )
 }
 
-/// Why a write that would add pairs adds none. A key once written is
-/// never removed, so what cannot be read writes nothing, and says so.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Skip {
-    /// The profile root cannot be listed, or its state opened.
-    Root,
-    /// The state lock is held by another process; the next cycle tries
-    /// again.
-    Busy,
-    /// `.claude.json` is not a readable regular file holding an object.
-    Home,
-    /// `.claude.json` is not owned by the current user, or others may
-    /// write it.
-    Unsafe,
-    /// Its [`APPROVED_MOVES`] value is not an object.
-    Moves,
-    /// The day's backup of `.claude.json` could not be kept.
-    Backup,
-    /// `.claude.json` could not be replaced.
-    Write,
-}
-
-/// The rotate log line for a write into `$HOME/.claude.json` skipped for
-/// `s`: what could not be read, and no name or id.
-pub fn skip_line(s: Skip) -> String {
-    skip_line_in(None, s)
-}
-
-/// [`skip_line`] for the folder of `profile`, named by the profile.
-pub fn skip_line_in(profile: Option<&ProfileName>, s: Skip) -> String {
-    let file = if profile.is_some() {
-        "its .claude.json"
-    } else {
-        "~/.claude.json"
-    };
-    let why = match s {
-        Skip::Root => "the profile root cannot be read".to_string(),
-        Skip::Busy => "the state lock is busy; the next cycle tries again".to_string(),
-        Skip::Home => format!("{file} is not a readable JSON object"),
-        Skip::Unsafe => format!("{file} is not the user's own private file"),
-        Skip::Moves => format!("its value in {file} is not a JSON object"),
-        Skip::Backup => format!("{file} could not be backed up"),
-        Skip::Write => format!("{file} could not be written"),
-    };
-    format!("{} no pair added, {why}", head(profile))
-}
-
-/// One warning and one rotate log line for a write skipped for `s`.
-pub fn skipped(rs: &RotateState, s: Skip) {
-    skipped_in(rs, None, s);
-}
-
-/// [`skipped`] for the folder of `profile`.
-pub fn skipped_in(rs: &RotateState, profile: Option<&ProfileName>, s: Skip) {
-    let line = skip_line_in(profile, s);
-    eprintln!("warning: {line}");
-    daemon::log_line(rs, &line);
-}
-
 /// The pairs one rotator move writes into `$HOME/.claude.json`.
 pub struct Hold {
     keys: Vec<String>,
@@ -327,7 +275,9 @@ pub struct Move<'a> {
 /// with one warning and one line in the rotate log of `rs`. The caller asks
 /// only when [`approves`] the move.
 pub fn hold(rs: &RotateState, store: &ProfileStore, s: &Snap, m: Move<'_>) -> Option<Hold> {
-    let mut keys = known_keys(store).map_err(|e| skipped(rs, e)).ok()?;
+    let mut keys = known_keys(store)
+        .map_err(|e| skipped(rs, None, &e.into()))
+        .ok()?;
     keys.extend(m.incoming.and_then(login_key));
     if !m.key_out && !s.platform_live() {
         keys.extend(m.outgoing.and_then(login_key));

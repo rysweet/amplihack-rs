@@ -14,11 +14,14 @@
 //! too. Each profile's backups are kept the same way, in their own folder
 //! `claude-json-backups/profiles/<name>/` ([`keep_for`]), so the first
 //! folder written on a day does not take the day's name from the others.
+//! `profile remove` removes that folder with the profile ([`remove_for`]),
+//! since each backup holds the whole file, an API key included.
 
 use super::super::super::ledger::RotateState;
-use crate::commands::profile::auto_switch::kit::ensure_private_dir;
+use crate::commands::profile::ProfileError;
+use crate::commands::profile::auto_switch::kit::{State, ensure_private_dir};
 use crate::commands::profile::name::ProfileName;
-use crate::commands::profile::store::rename_noreplace;
+use crate::commands::profile::store::{ProfileStore, rename_noreplace};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -94,6 +97,23 @@ pub fn keep_for(
         }
     }
     Ok(())
+}
+
+/// Removes every backup of `profile`'s `.claude.json`, once the profile is
+/// gone. The state lock is held meanwhile, as every writer of a backup holds
+/// it, so a cycle that listed the profile before cannot leave one behind.
+/// Nothing is done, or made, for a store with no state folder.
+pub fn remove_for(store: &ProfileStore, profile: &ProfileName) -> Result<(), ProfileError> {
+    let state = State::new(store.root())?;
+    if !state.exists() {
+        return Ok(());
+    }
+    let _lock = state.lock()?;
+    let dir = RotateState::new(store.root()).dir.join(DIR).join(PROFILES);
+    match fs::remove_dir_all(dir.join(profile.as_str())) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
 }
 
 /// Writes and syncs `bytes` to `part`, a new private file opened without

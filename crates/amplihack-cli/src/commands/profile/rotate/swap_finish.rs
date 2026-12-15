@@ -24,11 +24,12 @@ pub(in crate::commands::profile) mod account_moves;
 /// exchange, so a refresh or `claude login` may already have written the
 /// login, and a time read then would hide that write.
 ///
-/// Issues #3777 and #3884: `hold` is given only for the rotator's own move
-/// onto a plan login (`account_moves::hold`). The same write of
-/// `~/.claude.json` then adds Claude Code's "don't ask again" choice for
-/// every pair among the plan logins of the incoming organization, and the
-/// rotate log records one line of counts. Every other caller passes `None`.
+/// Issues #3777, #3884 and #3916: `hold` is given only for the rotator's own
+/// move onto a login that is no API key (`account_moves::hold`). The same
+/// write of `~/.claude.json` then adds Claude Code's "don't ask again"
+/// choice for every pair among the known accounts, whatever their kind or
+/// organization, and the rotate log records one line of counts. Every other
+/// caller passes `None`.
 pub(super) fn finish(
     rs: &RotateState,
     home: &Path,
@@ -95,11 +96,14 @@ pub(super) fn installed_at(home: &Path) -> Option<i64> {
 /// `s3`: replaces only `oauthAccount` in `$HOME/.claude.json`, keeping
 /// every other key and the file's mode. A missing file is created. With no
 /// block (an API-key profile without `oauthAccount`) the file is left
-/// byte for byte as it was. With `hold` (issue #3884) the day's backup is
-/// kept first when a pair is missing (`account_moves::back_up`), then the
-/// file is read again, the missing pairs go into the same write, and the
-/// counts are returned for the rotate log. `None` when the write carried
-/// no pairs or nothing was written.
+/// byte for byte as it was. With `hold` (issues #3884 and #3916) the day's
+/// backup is kept first when a pair of known accounts is missing
+/// (`account_moves::back_up`), then the file is read again, the missing
+/// pairs go into the same write, and the counts are returned for the rotate
+/// log. `None` when the write carried no pairs or nothing was written. This
+/// write is not left out when another process changes the file after the
+/// read, as a folder's is (`account_moves::write_folder`): the move has to
+/// put the incoming `oauthAccount` in place.
 fn patch_home_account(
     rs: &RotateState,
     home: &Path,

@@ -473,10 +473,9 @@ fn a_root_that_cannot_be_listed_adds_no_pair() {
         .ensure()
         .unwrap();
     let before = e.home_bytes();
-    let account = Account::from_block(&block("work", X)).unwrap();
     let root = e.store.root().to_path_buf();
     fs::set_permissions(&root, fs::Permissions::from_mode(0o300)).unwrap();
-    super::rotate::swap_finish::account_moves::at_sign_in(&e.store, &e.home, &account);
+    super::rotate::swap_finish::account_moves::at_sign_in(&e.store, &e.home);
     fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(e.home_bytes(), before);
     assert_eq!(e.approval_lines(), vec![skip_line(Skip::Root)]);

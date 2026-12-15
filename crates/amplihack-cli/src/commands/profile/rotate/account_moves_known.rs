@@ -36,37 +36,22 @@ fn key_of_object(v: &Value) -> Option<String> {
     login_key(&Account::from_block(v)?)
 }
 
-/// A `login:<account>:<org>` key as written, checked as [`key_of`] checks
-/// one.
-fn key_of_text(s: &str) -> Option<String> {
-    let (account, org) = s.strip_prefix("login:")?.split_once(':')?;
-    key_of(account, org)
-}
-
 /// The keys of the accounts a parsed `.claude.json` names: its
-/// `oauthAccount`, and each entry of `knownAccounts`, read as an array or an
-/// object whose entries are account objects or keys. An entry without an
-/// account uuid or an organization gives no key; any other shape is passed
-/// over.
+/// `oauthAccount`, and each account of `knownAccounts` in each of its
+/// organizations. Claude Code writes `knownAccounts` as an object keyed by
+/// the account uuid, each value holding `organizations`, an object keyed by
+/// the organization uuid. Each pair is checked as [`key_of`] checks one; an
+/// entry of any other shape is passed over.
 pub fn config_keys(v: &Value) -> Vec<String> {
-    let mut keys: Vec<String> = v
-        .get("oauthAccount")
-        .and_then(key_of_object)
-        .into_iter()
-        .collect();
-    let entry = |e: &Value| match e {
-        Value::String(s) => key_of_text(s),
-        other => key_of_object(other),
-    };
-    match v.get("knownAccounts") {
-        Some(Value::Array(items)) => keys.extend(items.iter().filter_map(entry)),
-        Some(Value::Object(map)) => {
-            for (k, e) in map {
-                keys.extend(entry(e).or_else(|| key_of_text(k)));
-            }
-        }
-        _ => {}
-    }
+    let own = v.get("oauthAccount").and_then(key_of_object);
+    let known = v.get("knownAccounts").and_then(Value::as_object);
+    let listed = known.into_iter().flatten().flat_map(|(account, entry)| {
+        let orgs = entry.get("organizations").and_then(Value::as_object);
+        orgs.into_iter()
+            .flat_map(|o| o.keys())
+            .filter_map(move |org| key_of(account, org))
+    });
+    let mut keys: Vec<String> = own.into_iter().chain(listed).collect();
     keys.sort();
     keys.dedup();
     keys
