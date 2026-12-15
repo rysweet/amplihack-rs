@@ -9,12 +9,12 @@
 use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
 use crate::commands::profile::store::ROOT_ENV;
+use crate::test_support::{write_executable, write_executable_with_mode};
 
 const DIR_ENV: &str = "AMPLIHACK_TEST_2339_EXEC_DIR";
 
@@ -86,8 +86,7 @@ fn failed_exec_helper_for_issue_2339() {
 fn failed_exec_leaves_sigpipe_ignored() {
     let dir = tempfile::tempdir().unwrap();
     let target = dir.path().join("installed");
-    fs::write(&target, "#!/bin/sh\nexit 0\n").unwrap();
-    fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
+    write_executable_with_mode(&target, "#!/bin/sh\nexit 0\n", 0o644);
 
     let (_, status) = run_helper("failed_exec_helper_for_issue_2339", dir.path());
     assert_eq!(status.signal(), None, "the helper was killed by a signal");
@@ -104,8 +103,7 @@ fn re_exec_keeps_the_pid_and_the_argv_and_pins_the_root() {
     let body = format!(
         "#!/bin/sh\nprintf '%s\\n' \"$$\" \"${ROOT_ENV}\" \"$@\" > \"$(dirname \"$0\")/out\"\n"
     );
-    fs::write(&script, body).unwrap();
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    write_executable(&script, &body);
 
     let (pid, status) = run_helper("exec_helper_for_issue_2339", dir.path());
     assert!(status.success(), "{status}");

@@ -44,11 +44,12 @@
 //!   the environment, so the root pin stays however the watch was started.
 //! - I4: the ledger and swap records on disk are untouched; in-memory state
 //!   is lost only as in a manual restart.
-//! - I5: the target is the tracked stable path, never `<proc>/self/exe`,
+//! - I5: the target is the tracked stable path, never `/proc/self/exe`,
 //!   resolved once, so the check and the exec run the same file. It is
 //!   used only when it is an executable regular file of this user that
-//!   other users cannot write. The rotator's own image is read
-//!   from the host's `/proc`, never from the test process-table variable.
+//!   other users cannot write. The rotator reads only its own image, at
+//!   the host's `/proc/self/exe`, never the process table or the test
+//!   process-table variable.
 //! - I6: a missing or unusable installed binary means one log line, a
 //!   rotator that keeps running and a stale report; no gate and no retry.
 //! - I7: a stop flag set before the final check means exit, not re-exec.
@@ -111,8 +112,8 @@ fn usable(p: &Path) -> Option<Id> {
     ok.then(|| (m.dev(), m.ino()))
 }
 
-/// The process table the rotator reads its own image from (I5).
-const HOST_PROC: &str = "/proc";
+/// The rotator's own image, the one process-table entry it reads (I5).
+const OWN_IMAGE: &str = "/proc/self/exe";
 
 /// The published link for `home`: `~/.local/bin/amplihack`.
 pub(super) fn installed_link(home: &Path) -> PathBuf {
@@ -120,11 +121,11 @@ pub(super) fn installed_link(home: &Path) -> PathBuf {
 }
 
 /// The path the rotator tracks: the published link, when it is the image
-/// `<proc_root>/self/exe` names. `None` when it is not (a rotator started
-/// from another build), or there is no `/proc`. `argv[0]` is never tracked:
-/// see the module documentation.
-pub(super) fn tracked_path(home: &Path, proc_root: &Path) -> Option<PathBuf> {
-    let own = identity(&proc_root.join("self").join("exe"))?;
+/// `own` (the rotator's `/proc/self/exe`) names. `None` when it is not (a
+/// rotator started from another build), or there is no `/proc`. `argv[0]`
+/// is never tracked: see the module documentation.
+pub(super) fn tracked_path(home: &Path, own: &Path) -> Option<PathBuf> {
+    let own = identity(own)?;
     let link = installed_link(home);
     (identity(&link) == Some(own)).then_some(link)
 }
@@ -142,14 +143,14 @@ pub(super) enum Step {
 /// token refresh is in flight; it is asked only when the binary changed.
 pub(super) fn decide(
     tracked: Option<&Path>,
-    proc_root: &Path,
+    own: &Path,
     quiet: impl FnOnce() -> bool,
     stop: &AtomicBool,
 ) -> Step {
     let Some(tracked) = tracked else {
         return Step::Stay;
     };
-    let Some(own) = identity(&proc_root.join("self").join("exe")) else {
+    let Some(own) = identity(own) else {
         return Step::Stay;
     };
     match usable(tracked) {
@@ -186,7 +187,8 @@ fn quiet(ctx: &Ctx) -> bool {
 /// The watch loop's follower, made once at watch start.
 pub(super) struct Follow {
     tracked: Option<PathBuf>,
-    proc_root: PathBuf,
+    /// This process's own image: [`OWN_IMAGE`], or a fake one in tests.
+    own: PathBuf,
     /// The root this rotator runs on, pinned for the new image (I3).
     root: PathBuf,
     argv: Vec<OsString>,
@@ -197,22 +199,22 @@ pub(super) struct Follow {
 
 impl Follow {
     pub(super) fn start(home: &Path, root: &Path) -> Self {
-        let proc_root = PathBuf::from(HOST_PROC);
-        let tracked = tracked_path(home, &proc_root);
+        let own = PathBuf::from(OWN_IMAGE);
+        let tracked = tracked_path(home, &own);
         let argv = std::env::args_os().collect();
-        Self::new(tracked, proc_root, root, argv, std::process::id())
+        Self::new(tracked, own, root, argv, std::process::id())
     }
 
     pub(super) fn new(
         tracked: Option<PathBuf>,
-        proc_root: PathBuf,
+        own: PathBuf,
         root: &Path,
         argv: Vec<OsString>,
         pid: u32,
     ) -> Self {
         Self {
             tracked,
-            proc_root,
+            own,
             root: root.to_path_buf(),
             argv,
             pid,
@@ -246,7 +248,7 @@ impl Follow {
         check: impl FnOnce(&Path, &[OsString]) -> Result<(), String>,
         exec: impl FnOnce(&Path, &[OsString]) -> std::io::Error,
     ) {
-        let step = decide(self.tracked.as_deref(), &self.proc_root, quiet, stop);
+        let step = decide(self.tracked.as_deref(), &self.own, quiet, stop);
         let Step::Reexec(target) = step else {
             if step != Step::Stay && self.noted.as_ref() != Some(&step) {
                 log_line(rs, note(&step));

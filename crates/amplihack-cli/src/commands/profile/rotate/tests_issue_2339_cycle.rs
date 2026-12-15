@@ -23,7 +23,7 @@ fn argv() -> Vec<OsString> {
 }
 
 fn follow(h: &Host) -> Follow {
-    Follow::new(h.tracked(), h.proc_root.clone(), &h.rs.dir, argv(), PID)
+    Follow::new(h.tracked(), h.own(), &h.rs.dir, argv(), PID)
 }
 
 /// The argv handed to the installed binary: [`argv`] with the tracked link

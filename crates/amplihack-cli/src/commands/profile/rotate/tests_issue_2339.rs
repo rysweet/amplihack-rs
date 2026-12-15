@@ -77,7 +77,7 @@ impl Host {
     }
 
     pub(super) fn tracked(&self) -> Option<PathBuf> {
-        tracked_path(&self.home, &self.proc_root)
+        tracked_path(&self.home, &self.own())
     }
 
     /// Install release `name` and switch the link to it by rename.
@@ -102,10 +102,15 @@ impl Host {
 
     /// Make both this process's and the rotator's image `other`.
     fn run_from(&self, other: &Path) {
-        for exe in [self.proc_root.join("self/exe"), self.pid_exe()] {
+        for exe in [self.own(), self.pid_exe()] {
             fs::remove_file(&exe).unwrap();
             fs::hard_link(other, &exe).unwrap();
         }
+    }
+
+    /// The fake `/proc/self/exe`: this process's own image.
+    pub(super) fn own(&self) -> PathBuf {
+        self.proc_root.join("self/exe")
     }
 
     fn pid_exe(&self) -> PathBuf {
@@ -116,7 +121,7 @@ impl Host {
         let tracked = self.tracked();
         decide(
             tracked.as_deref(),
-            &self.proc_root,
+            &self.own(),
             || quiet,
             &AtomicBool::new(stop),
         )
@@ -173,7 +178,7 @@ fn a_replaced_binary_re_executes_the_tracked_path() {
     h.install(0o755);
     let step = decide(
         tracked.as_deref(),
-        &h.proc_root,
+        &h.own(),
         || true,
         &AtomicBool::new(false),
     );
@@ -194,7 +199,7 @@ fn a_plain_file_replaced_by_rename_re_executes() {
     fs::rename(&staged, &file).unwrap();
     let step = decide(
         tracked.as_deref(),
-        &h.proc_root,
+        &h.own(),
         || true,
         &AtomicBool::new(false),
     );
@@ -208,7 +213,7 @@ fn a_missing_or_unexecutable_installed_binary_does_not_re_execute() {
     let at = || {
         decide(
             tracked.as_deref(),
-            &h.proc_root,
+            &h.own(),
             || true,
             &AtomicBool::new(false),
         )
@@ -230,7 +235,7 @@ fn an_installed_binary_others_can_write_does_not_re_execute() {
     let at = || {
         decide(
             tracked.as_deref(),
-            &h.proc_root,
+            &h.own(),
             || true,
             &AtomicBool::new(false),
         )
@@ -256,7 +261,7 @@ fn reads_in_flight_defer_the_re_exec() {
     assert_eq!(
         decide(
             tracked.as_deref(),
-            &h.proc_root,
+            &h.own(),
             || false,
             &AtomicBool::new(false)
         ),
@@ -268,10 +273,11 @@ fn reads_in_flight_defer_the_re_exec() {
 fn no_proc_tracks_nothing_and_never_re_executes() {
     let h = Host::new();
     let gone = h.proc_root.join("absent");
-    assert_eq!(tracked_path(&h.home, &gone), None);
+    let no_image = gone.join("self/exe");
+    assert_eq!(tracked_path(&h.home, &no_image), None);
     h.install(0o755);
     let link = h.link();
-    let step = decide(Some(&link), &gone, || true, &AtomicBool::new(false));
+    let step = decide(Some(&link), &no_image, || true, &AtomicBool::new(false));
     assert_eq!(step, Step::Stay);
     let state = daemon_state(&h.rs.pid, &gone, None);
     assert_eq!(

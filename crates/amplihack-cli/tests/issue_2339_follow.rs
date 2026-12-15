@@ -18,6 +18,7 @@
 
 #![cfg(target_os = "linux")]
 
+use crate::support::exec_stub;
 use crate::support::fake_proc::FakeProc;
 use crate::support::profile_rotate::*;
 use crate::support::wait::wait_until_explained;
@@ -37,12 +38,27 @@ impl Drop for Watch {
     }
 }
 
-/// `bytes` written as release `name` under the fixture, mode 0755.
-fn release(f: &Fixture, name: &str, bytes: &[u8]) -> PathBuf {
+/// The binary path of release `name` under the fixture, its folder made.
+fn release_path(f: &Fixture, name: &str) -> PathBuf {
     let p = f.tmp.path().join("releases").join(name).join("amplihack");
     fs::create_dir_all(p.parent().unwrap()).unwrap();
-    fs::write(&p, bytes).unwrap();
+    p
+}
+
+/// The built binary copied as release `name`, mode 0755. Copied through
+/// `exec_stub`, so this process never holds a write descriptor on a file
+/// that a sibling test's fork could inherit (`ETXTBSY`).
+fn release_built(f: &Fixture, name: &str) -> PathBuf {
+    let p = release_path(f, name);
+    exec_stub::copy_executable(&amplihack_bin(), &p);
     fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+    p
+}
+
+/// `body` written as release `name`, mode 0755, through `exec_stub`.
+fn release_script(f: &Fixture, name: &str, body: &str) -> PathBuf {
+    let p = release_path(f, name);
+    exec_stub::write_executable(&p, body, 0o755);
     p
 }
 
@@ -63,8 +79,8 @@ fn publish(f: &Fixture, target: &Path) {
 
 /// `image` started as `profile rotate watch --interval 1`, with the
 /// environment, directory and lifetime pipe [`Fixture::cmd`] gives the
-/// built binary.
-fn start_watch(f: &Fixture, image: &Path, err: &Path) -> Watch {
+/// built binary, and its pid linked into `fake` as its own process.
+fn start_watch(f: &Fixture, fake: &FakeProc, image: &Path, err: &Path) -> Watch {
     let base = f.cmd(&["profile", "rotate", "watch", "--interval", "1"]);
     let mut cmd = Command::new(image);
     cmd.args(base.get_args()).env_clear();
@@ -92,7 +108,9 @@ fn start_watch(f: &Fixture, image: &Path, err: &Path) -> Watch {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(fs::File::create(err).unwrap());
-    Watch(cmd.spawn().unwrap())
+    let watch = Watch(cmd.spawn().unwrap());
+    fake.link_own(watch.0.id());
+    watch
 }
 
 /// Device and inode of the file `p` names.
@@ -132,14 +150,12 @@ impl Running {
         let f = Fixture::new();
         // Below every threshold, so no cycle swaps.
         f.usage("work", 10, 10);
-        let built = fs::read(amplihack_bin()).unwrap();
-        let one = release(&f, "one", &built);
+        let one = release_built(&f, "one");
         publish(&f, &one);
         let fake = FakeProc::new();
         f.with_proc(&fake);
         let err = f.tmp.path().join("watch.err");
-        let watch = start_watch(&f, &one, &err);
-        fake.link_own(watch.0.id());
+        let watch = start_watch(&f, &fake, &one, &err);
         let mut r = Self {
             watch,
             _fake: fake,
@@ -190,8 +206,7 @@ fn a_watch_re_executes_the_published_binary_and_keeps_its_pid() {
     let mut r = Running::start();
     let pid = r.pid();
     assert_eq!(image_of(pid), id(&r.one));
-    let built = fs::read(amplihack_bin()).unwrap();
-    let two = release(&r.f, "two", &built);
+    let two = release_built(&r.f, "two");
     assert_ne!(id(&two), id(&r.one));
     publish(&r.f, &two);
 
@@ -238,10 +253,10 @@ fn a_watch_keeps_its_image_when_the_installed_binary_rejects_its_arguments() {
     );
     let args = r.f.tmp.path().join("checked");
     let script = format!(
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nexit 2\n",
-        args.display()
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > {}\nexit 2\n",
+        exec_stub::sh_quote(args.to_str().unwrap())
     );
-    let two = release(&r.f, "two", script.as_bytes());
+    let two = release_script(&r.f, "two", &script);
     publish(&r.f, &two);
 
     r.wait("the follow claim dropped", |f| {
