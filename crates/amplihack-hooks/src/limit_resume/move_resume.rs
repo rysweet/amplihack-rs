@@ -134,8 +134,9 @@ pub const INOTIFY_RESERVE: u64 = 32;
 /// Whether `r`, with the ledger's last cycle `cycle` read at the same
 /// moment, is the rotator's own move between plan logins inside this
 /// session's turn: a real move the rotator's cycle recorded as between
-/// plan logins (`rotator_plan_move`, never written by a hand
-/// `profile switch` or for an overflow or API-key login on either side),
+/// plan logins (`SwapRecord::rotator_move_between_logins`: never a hand
+/// `profile switch` or an overflow or API-key login on either side; a move
+/// onto the credit fallback for want of plan room, issue #3867, is one),
 /// whose login the ledger still shows live, not on overflow and not as an
 /// API-key login, made
 /// at or after `since` (the session's last prompt, the hook's start, or a
@@ -157,9 +158,8 @@ pub fn qualifies(
     let Some(c) = cycle else {
         return false;
     };
-    r.rotator_plan_move
+    r.rotator_move_between_logins()
         && r.from_login != r.live_login
-        && r.overflow.is_none()
         && c.live.as_deref() == Some(r.live_login.as_str())
         && !c.on_overflow()
         && !c.platform_live

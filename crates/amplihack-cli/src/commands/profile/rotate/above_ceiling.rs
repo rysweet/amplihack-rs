@@ -54,9 +54,10 @@
 //! so (`target_msg::ceiling`).
 
 use super::super::super::decide::target::{self, LiveRoom, fit, order};
-use super::super::super::decide::{Decision, Measured, Reading, Reason};
+use super::super::super::decide::{Decision, Measured, Reading, Reason, relief_reason};
 use super::super::super::overflow::near::{above_room, live_is_room, plan_room};
 use super::super::super::overflow::{OverflowInput, Verdict};
+use super::super::super::settings::Settings;
 use super::super::Snap;
 use super::affinity_pool;
 use crate::commands::profile::name::ProfileName;
@@ -166,6 +167,22 @@ fn live_moving(input: &OverflowInput<'_>) -> bool {
         return false;
     }
     !live_is_room(input.settings, &Measured::new(live.clone(), input.live))
+}
+
+/// D15 with issue #3860: `decision` with a `threshold` swap relabelled by
+/// `decide::relief_reason`, except a move this pass made onto a login above
+/// the ceiling (`above`, the verdict's `above_ceiling`), which stays a due
+/// `threshold` swap.
+pub(in crate::commands::profile::rotate) fn relief(
+    s: &Settings,
+    decision: Decision,
+    measured: &[Measured],
+    above: Option<&ProfileName>,
+) -> Decision {
+    match &decision {
+        Decision::Swap { to, .. } if above == Some(to) => decision,
+        _ => relief_reason(s, decision, measured),
+    }
 }
 
 #[cfg(test)]
