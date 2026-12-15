@@ -49,7 +49,7 @@ A variable with a config key keeps working and outranks the config files. See
 | `AMPLIHACK_ASSET_RESOLVER` | internal |  | Path to `amplihack-asset-resolver`, exported to recipe steps. |
 | `AMPLIHACK_AUTO_MAX_TURNS` | user preference |  | Default `--max-turns` for auto mode (clap `env`). |
 | `AMPLIHACK_AUTO_MODE` | internal |  | Marks a process started by auto mode. |
-| `AMPLIHACK_AUTO_SWITCH_SUPERVISED` | internal |  | Marks a Claude process supervised by profile auto-switch. |
+| `AMPLIHACK_AUTO_SWITCH_SUPERVISED` | internal |  | Marks the `amplihack` launch that a step supervisor (auto-switch or the usage-limit wait) runs as one attempt, so it does not supervise itself. Removed before Claude starts; Claude gets `AMPLIHACK_STEP_SUPERVISED` instead. |
 | `AMPLIHACK_AUTO_SWITCH_TEST_ABORT_AFTER` | test-only |  | Fault injection for the auto-switch swap. |
 | `AMPLIHACK_BADTOOL_BINARY_PATH` | test-only |  | `binary_finder` unit-test instance of `AMPLIHACK_<TOOL>_BINARY_PATH`. |
 | `AMPLIHACK_BLARIFY_MODE` | user preference |  | Blarify indexing mode. |
@@ -194,7 +194,7 @@ A variable with a config key keeps working and outranks the config files. See
 | `AMPLIHACK_RESULT_V1` | internal |  | Not an env var: result line prefix in the LiteLLM preflight. |
 | `AMPLIHACK_ROOT` | internal |  | Legacy root printed by `uvx-help`. |
 | `AMPLIHACK_ROTATE` | internal |  | Not an env var: the prefix the profile rotator strips from its probe child's environment. |
-| `AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES` | user preference |  | `1` lets the profile rotator add its own moves between plan logins to Claude Code's `approvedAccountMoves` in `~/.claude.json`; unset or any other value, the default, writes nothing. Read by the rotator at each swap, so it must be set where the rotator starts. That the pairs take effect has not been shown; see [Account moves held for Claude Code](profile-command.md#account-moves-held-for-claude-code). |
+| `AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES` | user preference |  | Default for `amplihack profile rotate --approve-account-moves`: whether amplihack adds Claude Code's `approvedAccountMoves` pairs among one organization's plan logins to `~/.claude.json`. `0` or `off` turns it off and `1` or `on` turns it on; unset or empty, the default, leaves it on; any other value counts as off, with one warning naming the variable. The rotator resolves it where it starts (`rotate start`, the launch that autostarts it, the one-shot `rotate` or `rotate watch`) and passes it to a background rotator as the flag; an accepted `profile login` reads it from its own environment. See [Account moves held for Claude Code](profile-command.md#account-moves-held-for-claude-code). |
 | `AMPLIHACK_ROTATE_AUTOSTART` | user preference |  | `0`/`off` stops launches from starting the profile rotator and `1`/`on` lets them, overriding the saved autostart setting; see [Rotate autostart](profile-command.md#rotate-autostart). The test helper `isolated(..)` sets it to `0`. |
 | `AMPLIHACK_ROTATE_HOLD` | user preference |  | Default for `amplihack profile rotate --hold`. |
 | `AMPLIHACK_ROTATE_INTERVAL` | user preference |  | Default for `amplihack profile rotate --interval`. |
@@ -246,6 +246,7 @@ A variable with a config key keeps working and outranks the config files. See
 | `AMPLIHACK_SOURCE_ROOT` | test-only |  | Codex front-door contract fixture. |
 | `AMPLIHACK_STATUSLINE_NESTED` | internal |  | Set by the status-line wrapper for the command it runs, so an inner `profile statusline` runs only `statusline.sh`. |
 | `AMPLIHACK_STEP_ID` | internal |  | Id of the recipe step, set by the recipe runner on every agent launch. When it is set and non-empty, the workflow classification reminder inserts no routing text, as for `AMPLIHACK_RECIPE_RUN_ID`. See [Prompts that are not a person's](./coordination-messages.md#prompts-that-are-not-a-persons). |
+| `AMPLIHACK_STEP_SUPERVISED` | internal |  | Set, for the Claude session of a supervised step attempt, to the process id of the `amplihack` launch that started it, and removed from every other launch. The `limit-resume` hook hands no print-mode limit stop to `profile note-limit` from a session whose Claude process is a child of that launch, since the supervisor records that step's limit (issue #3896). A `claude` started from inside the step inherits the variable but has another parent, so its stop is handed on. See [usage-limit waits](./usage-limit-waits.md). |
 | `AMPLIHACK_STEP_TIERS` | user preference |  | Step-to-tier table for one `amplihack recipe run`, as `step=tier` entries separated by commas. Laid over the tier file's `[step_tiers]` entry by entry; see [Overriding one step's tier for one run](./model-tiers.md#overriding-one-steps-tier-for-one-run). |
 | `AMPLIHACK_STEP_TIMEOUT` | user preference | `recipe.step_timeout` | Per-step timeout ceiling exported to the recipe runner. |
 | `AMPLIHACK_STUB` | test-only |  | Stub binary marker in recipe and remote tests. |

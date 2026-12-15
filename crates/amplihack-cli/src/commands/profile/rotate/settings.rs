@@ -16,7 +16,14 @@ pub use host_models::HostModels;
 pub(super) mod credit_fallback;
 #[path = "credit_fallback_hook.rs"]
 pub(super) mod credit_fallback_hook;
+pub use super::prelude::shared_live::SharedLive;
 pub use credit_fallback::CreditFallback;
+#[path = "approve_moves.rs"]
+pub(super) mod approve_moves;
+#[path = "model_set.rs"]
+mod model_set;
+use model_set::IGNORES;
+pub use model_set::ModelSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
@@ -57,6 +64,11 @@ pub struct Settings {
     /// Issue #3867: the profile the host takes, even with its reading full,
     /// when no plan login has room (`--credit-fallback`). None by default.
     pub credit_fallback: CreditFallback,
+    /// Issue #3157: the shared directory of each rotator's live login
+    /// (`--shared-live-dir`). Off by default: nothing is read or written.
+    pub shared_live: SharedLive,
+    /// Issue #3884: whether a rotator move adds Claude Code's account-move approvals (on by default).
+    pub approve_account_moves: bool,
 }
 
 /// One setting: its flag, its variable, its default and its range.
@@ -230,6 +242,8 @@ pub fn resolve(
             .resolve(tune.sign_in_end_alert_days.as_deref(), env)?,
         models: HostModels::resolve(tune.models.as_deref(), env)?,
         credit_fallback: CreditFallback::resolve(tune.credit_fallback.as_deref(), env)?,
+        shared_live: SharedLive::resolve(tune.shared_live_dir.as_deref(), env)?,
+        approve_account_moves: approve_moves::resolve(tune.approve_account_moves.as_deref(), env),
     })
 }
 
@@ -295,6 +309,7 @@ impl Settings {
             (TARGET_WEEK_MAX.flag, u64::from(self.target_week_max)),
             (super::sign_in_end::MARGIN.0, self.sign_in_end_margin),
             (SIGN_IN_END_ALERT_DAYS.flag, self.sign_in_end_alert_days),
+            (approve_moves::FLAG.0, u64::from(self.approve_account_moves)),
         ] {
             args.push(flag.to_string());
             args.push(v.to_string());
@@ -311,6 +326,7 @@ impl Settings {
             args.push(credit_fallback::FLAG.0.to_string());
             args.push(name.to_string());
         }
+        args.extend(self.shared_live.args());
         if with_interval {
             args.push(INTERVAL.flag.to_string());
             args.push(self.interval.to_string());
@@ -325,70 +341,4 @@ pub fn home_dir() -> Result<std::path::PathBuf, ProfileError> {
         .filter(|h| !h.is_empty())
         .map(std::path::PathBuf::from)
         .ok_or_else(|| ProfileError::RotateRefused("HOME is not set".into()))
-}
-
-/// `--overflow-ignores-model-week` and its variable.
-const IGNORES: (&str, &str) = (
-    "--overflow-ignores-model-week",
-    "AMPLIHACK_ROTATE_OVERFLOW_IGNORES_MODEL_WEEK",
-);
-
-/// Issue #3689: the model labels `--overflow-ignores-model-week` names,
-/// comma-separated, each compared with a per-model week's label without
-/// regard to ASCII case. The labels are leaked once when the settings are
-/// resolved, so [`Settings`] stays `Copy`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ModelSet(&'static [&'static str]);
-
-impl ModelSet {
-    /// The flag, then its variable, then the empty set. An empty label, one
-    /// over 64 characters or one with a control character is an error that
-    /// names the flag or variable.
-    fn resolve(
-        flag: Option<&str>,
-        env: &dyn Fn(&str) -> Option<OsString>,
-    ) -> Result<Self, ProfileError> {
-        let var = env(IGNORES.1).filter(|v| !v.is_empty());
-        let (name, raw) = match (flag, &var) {
-            (Some(raw), _) => (IGNORES.0, raw.to_string()),
-            (None, Some(v)) => (IGNORES.1, v.to_string_lossy().into_owned()),
-            (None, None) => return Ok(Self::default()),
-        };
-        let labels: Vec<&str> = raw.split(',').map(str::trim).collect();
-        let bad =
-            |l: &&str| l.is_empty() || l.chars().count() > 64 || l.chars().any(char::is_control);
-        if labels.iter().any(bad) {
-            return Err(ProfileError::RotateConfig(format!(
-                "invalid rotate setting {name} {}: expected model names separated by commas",
-                shown(&raw)
-            )));
-        }
-        let leaked: Vec<&'static str> = labels
-            .into_iter()
-            .map(|l| &*Box::leak(l.to_owned().into_boxed_str()))
-            .collect();
-        Ok(Self(Box::leak(leaked.into_boxed_slice())))
-    }
-
-    /// Whether `label` is one of the named models.
-    pub fn contains(self, label: &str) -> bool {
-        self.0.iter().any(|l| l.eq_ignore_ascii_case(label))
-    }
-
-    /// Whether no model is named.
-    pub fn is_empty(self) -> bool {
-        self.0.is_empty()
-    }
-
-    /// A set naming `labels`, for tests.
-    #[cfg(test)]
-    pub fn of(labels: &'static [&'static str]) -> Self {
-        Self(labels)
-    }
-}
-
-impl std::fmt::Display for ModelSet {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0.join(","))
-    }
 }

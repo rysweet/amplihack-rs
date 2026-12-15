@@ -49,7 +49,7 @@ use std::time::Duration;
 /// #3627: accepted, a spend limit, or declined).
 /// `live` says the login is the one in `~/.claude`, and the call runs for
 /// `timeout` at most: the probe timeout ([`timeout_quiet`]), or less when
-/// the caller has less time left (issue #3728, `fresh::post::test_call`).
+/// the caller has less time left.
 pub(in crate::commands::profile::rotate) type CallCheckFn =
     fn(&Ctx, &ProfileName, bool, Duration) -> CallAnswer;
 

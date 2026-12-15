@@ -1585,6 +1585,79 @@ damaged and exclude every profile, so upgrade every binary that uses the
 root first, or use the variable. The full rules are in
 [Shared exclude file](../reference/profile-command.md#shared-exclude-file).
 
+### Share each rotator's live login
+
+Rotators on several hosts can serve the same logins. Two hosts on one login
+spend it about twice as fast. Give every rotator the same shared directory,
+and each one ranks a login that another rotator is live on after every
+candidate that has room:
+
+```sh
+amplihack profile rotate start --shared-live-dir /srv/rotate-live
+```
+
+`AMPLIHACK_ROTATE_SHARED_LIVE_DIR` sets the same directory when the flag is
+not given; an empty value counts as unset. The path must be absolute. `start`
+passes the directory to the background `watch` as a flag, and so does a
+rotator that autostart starts, which takes it from the launch's environment
+as it takes its other settings. An empty flag or a relative path stops
+`start` with an error naming the flag or variable. An autostart launch
+whose environment holds a relative path goes on and exits as usual, but
+starts no rotator, and the error is written to `rotate.err` only. That host
+then has no rotation, and nothing on the terminal says so: check
+`rotate.err` for an `autostart: failed:` line.
+
+As soon as the rotate lock is released after each cycle, and once when the
+watch starts, a rotator writes its live login to one file of its own in the
+directory, named by a hash of its profile root and its host, as
+`{"version":1,"live":"<profile>","at":<epoch>}`. A cycle held by a `profile
+switch` pin writes it too. A cycle reads the other files before its usage
+reads, and, when its decision is a swap, again after them, before it
+confirms its target; when the logins live elsewhere changed in between, it
+decides again. Two rotators whose
+cycles overlap can still take one login between that second read and the
+swap; issue #3890 tracks an exclusive claim. The watch writes one line when
+it starts, saying whether the record is on and which folder it uses, and
+`rotate status` prints the folder as `shared live dir:`. A login live elsewhere ranks after every
+other candidate of its kind, in its organisation group, with room, in the
+background watch's read order and in every way a target is chosen, and is
+taken only when no other candidate of the same
+kind, in the same organisation group, has room. The kinds are the order of
+[weekly room above the
+ceiling](../reference/profile-command.md#weekly-room-above-the-ceiling): a
+login under `--target-week-max` that is live elsewhere and has room is taken
+before a free login above it. It is
+never left out. Room here means model room and a session below
+`--session-at`. An upgrade, made while the rotator's own live login still
+has room, never moves onto a login live elsewhere: the cycle stays instead.
+The record applies within the organisation group the rotator takes its
+target from, which is chosen first. A missing directory, an unreadable file or malformed content
+counts as not live elsewhere, with one `skip:` line in the rotate log naming
+the folder or file and the reason, written again only when it changes, and
+a failed write is logged and never
+stops rotation. Records do not expire: no rotator reads `at`, which is there
+for you. A rotator that crashes, or moves to another profile root, leaves its
+file, and that file keeps its login ranked after every other login of its kind with room on
+every other rotator until you delete it. Delete such a file by hand; issue
+#3858 tracks an expiry. `--dry-run` reads the folder once, before its usage
+reads, so its report can differ from the next cycle's when another
+rotator's record changes during those reads. It writes nothing and prints its `skip:`
+lines. Without the setting, nothing is read or written and the ranking is
+unchanged.
+
+The shared directory must meet three conditions:
+
+- A login carries the same profile name on every host. Records hold profile
+  names and are matched by name, so a login named differently on two hosts
+  is not seen as the same login.
+- Only the users that run the rotators can write to the directory. A record
+  is written through a temporary file with a predictable name, which follows
+  a symbolic link.
+- No two rotators share both a profile root path and a host name. The file
+  name is a hash of the two, so two such rotators would write one file and
+  each take the other's record for its own. A rotator that cannot read its
+  host name writes no record and logs one line saying so.
+
 ## Read the log
 
 The cycle's `w=` figure is the same weekly maximum used for the decision.
@@ -1723,7 +1796,13 @@ When the session runs on `~/.claude` and stopped on the rotator's live
 login, the hook first tells the rotator about the stop, so the rotator
 moves at once instead of at its next reading (issue #3392). This matters
 when another host uses the same login: this host's rotator cannot see that
-use until it reads the login again.
+use until it reads the login again. The hook tells the rotator about a
+repeat of a stop it has already seen, and about a stop in a print-mode
+session, which it then leaves without a wait (issue #3896). A print-mode
+recipe step that amplihack supervises is the exception: the supervisor
+records that step's limit itself, by the step's own model, and the hook
+leaves it alone (see
+[usage-limit waits](../reference/usage-limit-waits.md)).
 
 For a session that runs in tmux, the hook answers the usage-limit menu
 itself. It runs inside the session's own process tree, and once the rotator
@@ -2030,6 +2109,44 @@ not a parser, so it can be wrong in both directions: a screen that merely
 mentions a usage limit matches, and a future wording that uses none of these
 phrases does not. A refused screen leaves the session exactly where the exit
 `2` wake leaves it.
+
+### Account moves approved in advance
+
+When a person answers the account-change menu above with `Continue, and
+don't ask again`, Claude Code records that pair of logins in
+`approvedAccountMoves` in `~/.claude.json`. amplihack writes those pairs in
+advance for moves among the plan logins of one organization. When the
+rotator moves the live login onto a plan login, and when
+`amplihack profile login` signs a plan profile in, it adds the missing
+pairs, keeps a backup of the file on each day it adds a pair (the seven
+newest days are kept) and logs one line in the rotate log: the counts, or
+why no pair was added. A move onto a credit or API-key login, or into
+another organization, gets no pair. A move that adopts a live login no
+profile holds pairs the adopted login like any other plan login of the
+incoming organization.
+
+No run has yet shown that a session already running reads pairs written
+after it started. Until one does, expect a standing session to stop at the
+menu after a move as before. The limit-resume hook described above types
+nothing on that menu. The `move-resume` hook answers it, within the limits
+in [Login-move resume](../reference/profile-command.md#login-move-resume).
+
+It is on by default. To turn it off, set the variable to `0` or `off` in
+the shell that starts the rotator and in the one where you run
+`profile login`, then start the rotator again. `rotate start` passes the
+setting to the background rotator as `--approve-account-moves`, and a
+launch that autostarts the rotator does the same with the variable it
+sees:
+
+```sh
+export AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES=off
+amplihack profile rotate stop && amplihack profile rotate start
+```
+
+`1` or `on` turns it back on. Any other value counts as off and prints one
+warning. Turning it off removes no pair already written. The details, including
+where the backups go, are in
+[Account moves held for Claude Code](../reference/profile-command.md#account-moves-held-for-claude-code).
 
 ### The keys it sends
 
@@ -2461,7 +2578,7 @@ There are two wordings, and they differ in what the rotator knows:
   recorded block.
 - `ALERT: no capacity known` says that the rotator could not show that, because
   some logins are unknown (a probe was rate-limited or failed), failed, above
-  the weekly ceiling, or were not tried this cycle.
+  the weekly ceiling, or were not read this cycle.
 
 Both end with the counts of what it found:
 

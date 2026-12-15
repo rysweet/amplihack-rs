@@ -3,7 +3,7 @@
 //! and process checks used by `status` and `stop` (in `control.rs`) live
 //! here.
 
-use super::cycle::{self, Ctx, CycleOutcome, LOCK_WAIT, Mode, prototype_guard};
+use super::cycle::{self, CycleOutcome, LOCK_WAIT, Mode, prototype_guard};
 use super::exhausted::{self, paused};
 use super::inflight::{finish_refreshes, refresh_grace};
 use super::ledger::{LastCycle, RotateState};
@@ -27,6 +27,8 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 const MAX_PID_FILE: usize = 32;
+#[path = "daemon_start.rs"]
+pub(super) mod start;
 #[path = "wake.rs"]
 pub(super) mod wake;
 pub use amplihack_utils::rotator_status::DaemonState;
@@ -189,8 +191,7 @@ fn record_root(rs: &RotateState, home: &Path, root: &Path) -> Vec<ProfileError> 
 /// What starts the background process: [`spawn`], or a fake in tests.
 pub(super) type Spawner = dyn Fn(&RotateState, &Settings, &Path) -> Result<u32, ProfileError>;
 
-/// The argv after the executable that [`spawn`] gives the daemon:
-/// `profile rotate watch <flags> --spawned`.
+/// The argv [`spawn`] gives after the executable: `profile rotate watch <flags> --spawned`.
 ///
 /// `scripts/check-leaked-rotators.sh` finds leaked daemons by the exact
 /// entries `profile`, `rotate`, `watch` and `--spawned`;
@@ -303,8 +304,7 @@ pub fn watch(
         let why = format!("overflow: gate not recorded, auto-switch will not use overflow ({e})");
         log_line(&rs, &why);
     }
-    let mut ctx = Ctx::new(store.clone(), home, s).with_rereads();
-    ctx.stop = Some(stop.clone());
+    let mut ctx = start::ctx(store, home, s, &stop); // #3157: one line, and the record
     // Issue #1844: reads that outlast a cycle are used by the next one.
     let (probe_secs, _) = crate::commands::profile::probe_limits::timeout_from_env(None);
     let probe_timeout = Duration::from_secs(probe_secs);

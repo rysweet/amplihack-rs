@@ -117,7 +117,7 @@ fn issue_3808_handfix_refuses_duplicate_unknown_or_occupied_record_only_slot() {
     for condition in 0..4 {
         let (f, mut c) = setup();
         match condition {
-            0 => expected::save(&f.root, &n(C), &a_m(), false),
+            0 => _ = expected::save(&f.root, &n(C), &a_m(), false),
             1 => expected::forget(&f.root, &n(C)),
             2 => private(&f.slot(M), "{}"),
             3 => std::os::unix::fs::symlink(f.slot(L), f.slot(M)).unwrap(),
@@ -157,7 +157,7 @@ fn issue_3808_handfix_revalidates_ownership_and_slot_during_confirmation() {
                 calls.set(calls.get() + 1);
                 if calls.get() == 2 {
                     match race {
-                        0 => expected::save(&f.root, &n(C), &a_m(), false),
+                        0 => _ = expected::save(&f.root, &n(C), &a_m(), false),
                         1 => private(&f.slot(M), "{}"),
                         2 => {
                             fs::rename(f.live(), f.home.join("retained-live")).unwrap();

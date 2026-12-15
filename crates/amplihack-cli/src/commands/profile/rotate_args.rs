@@ -85,9 +85,15 @@ pub struct TuneFlags {
     /// Models this host's sessions use (Fable, Opus, Sonnet), comma-separated: a call naming the model checks a login whose reading shows no week for it before a move onto it, and a login's record of a limit on another model does not keep it out (default: none)
     #[arg(long, value_name = "MODEL[,MODEL]")]
     pub models: Option<String>,
+    /// Shared directory where each rotator records its live login; a login live in another rotator ranks after every other login of its kind with room and is taken only when no other of its kind has room (default: off)
+    #[arg(long, value_name = "DIR")]
+    pub shared_live_dir: Option<String>,
     /// Profile to take, even with its usage reading full, when no plan login has room; it leaves as soon as one has (default: none)
     #[arg(long, value_name = "PROFILE")]
     pub credit_fallback: Option<String>,
+    /// on or 1: each rotator move onto a plan login adds Claude Code's account-move approvals among the plan logins of that login's organization to ~/.claude.json; off or 0: it adds none; any other value counts as off (default on)
+    #[arg(long, value_name = "on|off")]
+    pub approve_account_moves: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, clap::Args)]

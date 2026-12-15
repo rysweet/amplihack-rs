@@ -322,7 +322,6 @@ fn rotate_log_grammar_is_documented() {
         // Issue #1870: the freshness gate and swap-back damping.
         "reread: <name> reading stale s=<n>% w=<n>%; fresh s=<n>% w=<n>%",
         "reread: <name> failed; treated as unknown",
-        "reread: <name> limit reached; treated as unknown",
         "reread: <name> time limit reached; treated as unknown",
         "damp: <name> swapped away exhausted; no later reading shows room",
         "damp: <name> later reading shows room; swap-back allowed",
@@ -341,9 +340,7 @@ fn rotate_log_grammar_is_documented() {
         assert!(REFERENCE.contains(line), "reference is missing `{line}`");
     }
     // Issue #2820: the unreadable process lines, and a move off a live login
-    // with a standing block on a reading the gate left unread. The re-read limit text
-    // is checked against `MAX_REREADS_PER_CYCLE` in
-    // `rotate::prelude::tests_issue_2820_cycle`, where the constant is seen.
+    // with a standing block on a reading the gate left unread.
     for line in [
         "#### Unreadable process lines",
         "unreadable process <pid> (<exe>) \"<command>\": <verdict>",

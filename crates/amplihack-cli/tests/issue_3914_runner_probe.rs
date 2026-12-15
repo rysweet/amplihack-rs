@@ -101,6 +101,27 @@ fn a_probe_ends_when_its_caller_is_stopped() {
     assert_eq!(error.downcast_ref::<Ended>(), Some(&Ended::Stopped));
 }
 
+/// A cleanup that fails after the wait has ended is added to the wait's
+/// error, and the cause stays readable: before the fix both were formatted
+/// into one new message, and `Ended` was lost whenever the kill and reap of
+/// the probe overran their own limit.
+#[test]
+fn a_failed_cleanup_keeps_the_cause_of_the_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let (probe, _go) = gated_probe(dir.path());
+    let error = runner_probe::testing::with_cleanup_result_hook(
+        || anyhow::bail!("injected probe cleanup failure"),
+        || runner_probe::capture_until(&probe, Until::Stopped(&|| true)),
+    )
+    .expect_err("a stopped caller ends the probe");
+    assert_eq!(error.downcast_ref::<Ended>(), Some(&Ended::Stopped));
+    assert_eq!(
+        error.chain().count(),
+        2,
+        "the cleanup failure is kept: {error:#}"
+    );
+}
+
 #[test]
 fn the_clock_skew_knob_reads_whole_seconds_from_1_to_3600_and_nothing_else() {
     assert_eq!(runner_probe::clock_skew(None), Duration::ZERO, "unset");

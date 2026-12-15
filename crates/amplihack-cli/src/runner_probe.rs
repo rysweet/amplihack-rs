@@ -191,9 +191,11 @@ pub(crate) fn capture_until(binary: &Path, until: Until<'_>) -> Result<Output> {
         (Ok(output), Ok(())) => Ok(output),
         (Err(error), Ok(())) => Err(error),
         (Ok(_), Err(cleanup)) => Err(cleanup),
-        (Err(error), Err(cleanup)) => Err(anyhow::anyhow!(
-            "{error:#}; capability cleanup failed: {cleanup:#}"
-        )),
+        // The wait's error stays the root, so a caller still finds `Ended`
+        // however long the cleanup took (#3914).
+        (Err(error), Err(cleanup)) => {
+            Err(error.context(format!("capability cleanup failed: {cleanup:#}")))
+        }
     }
 }
 /// Reject platforms without a bounded pipe mechanism before starting a child.

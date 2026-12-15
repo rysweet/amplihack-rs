@@ -30,7 +30,9 @@ pub use gate::{
     TOGGLE_FILE, Toggle, ToggleFile, auto_switch_on, auto_switch_on_from, env_toggle,
     parse_overflow_entry, parse_threshold, parse_toggle, read_toggle, valid_live_name,
 };
-pub use ledger::{CycleStatus, Ledger, ledger_path, parse_cycle, read_cycle, read_ledger};
+pub use ledger::{
+    CycleStatus, Ledger, MAX_LEDGER_BYTES, ledger_path, parse_cycle, read_cycle, read_ledger,
+};
 pub use root::{
     PROFILE_ROOT_FILE, ROOT_ENV, RootError, RootSource, check_root_value, config_dir,
     home_from_env, locate_root, read_saved_root, resolve_root, resolve_root_from,
