@@ -69,6 +69,7 @@ pub(super) fn row(name: &str, rep: UsageReport) -> Row {
         sign_in_end_cause: None,
         sign_in_ended: false,
         excluded: false,
+        credit_fallback: false,
     }
 }
 
@@ -788,6 +789,7 @@ fn json_claude_is_an_array_of_rows_with_the_exact_keys() {
             [
                 "account",
                 "api_key_blocked",
+                "credit_fallback",
                 "default",
                 "error",
                 "kind",
@@ -1506,6 +1508,20 @@ fn json_rows_carry_the_overflow_fields() {
     assert_eq!(arr[0]["overflow_blocked_until"], 1_793_491_200);
     assert_eq!(arr[1]["overflow"], false);
     assert!(arr[1]["overflow_blocked_until"].is_null());
+}
+
+/// Issue #3867: the credit fallback's row carries a flag in JSON and a mark
+/// in its text; other rows carry neither.
+#[test]
+fn the_credit_fallback_row_is_flagged_in_json_and_marked_in_text() {
+    let plain = ok("reserve", Some((100.0, None)), Some((100.0, None)));
+    let mut fallback = plain.clone();
+    fallback.credit_fallback = true;
+    assert_ne!(marks(&fallback), marks(&plain));
+    let v = json(&[fallback, plain]);
+    let arr = v.as_array().expect("the `claude` array");
+    assert_eq!(arr[0]["credit_fallback"], true);
+    assert_eq!(arr[1]["credit_fallback"], false);
 }
 
 /// A row labelled `~/.claude`, live there. `profile usage` no longer builds
