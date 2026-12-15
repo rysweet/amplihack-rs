@@ -55,6 +55,9 @@ not protected either.
   the installed binary, removes its follow claim from `rotator.json` and
   keeps running. It does not try again, even after a later install. Status
   then tells you to restart it, and the restarted rotator follows again.
+  The failed attempt leaves SIGPIPE ignored, as it was, so a `claude` that
+  closes its input early during a later usage read is an error the rotator
+  handles, not a signal that ends it.
 
 The rotator records the path it follows in its start-up record
 (`rotator.json`: capability `follows_install` and field `follows`). Older

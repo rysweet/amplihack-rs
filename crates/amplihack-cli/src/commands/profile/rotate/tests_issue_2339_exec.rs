@@ -1,13 +1,17 @@
 //! Issue #2339: the re-exec step in a real process. This test binary runs
 //! itself as a helper child; the helper calls [`super::exec`] with a fake
 //! installed binary, a script that records its pid and arguments. The
-//! script exits at once, so no rotator is left running.
+//! script exits at once, so no rotator is left running. A second helper
+//! calls it with a target that cannot be executed and then writes to a
+//! closed pipe, which kills the helper unless SIGPIPE is still ignored (I8).
 
 use std::ffi::OsString;
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
-use std::process::Command;
+use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus};
 
 const DIR_ENV: &str = "AMPLIHACK_TEST_2339_EXEC_DIR";
 
@@ -38,6 +42,52 @@ fn exec_helper_for_issue_2339() {
     panic!("exec returned: {e}");
 }
 
+/// Runs the ignored test `name` of this module in a child of this test
+/// binary, with [`DIR_ENV`] set to `dir`, and returns its pid and status.
+fn run_helper(name: &str, dir: &Path) -> (u32, ExitStatus) {
+    let module = module_path!()
+        .split_once("::")
+        .map_or(module_path!(), |(_, rest)| rest);
+    let helper = format!("{module}::{name}");
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &helper, "--ignored", "--test-threads=1"])
+        .current_dir(dir)
+        .env(DIR_ENV, dir)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    (pid, child.wait().unwrap())
+}
+
+/// The child half of [`failed_exec_leaves_sigpipe_ignored`], not a test of
+/// its own. Without the variable it returns at once.
+#[test]
+#[ignore = "child half of failed_exec_leaves_sigpipe_ignored"]
+fn failed_exec_helper_for_issue_2339() {
+    let Some(dir) = std::env::var_os(DIR_ENV) else {
+        return;
+    };
+    let e = super::exec(&PathBuf::from(dir).join("installed"), &argv());
+    assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied, "{e}");
+    let (reader, mut writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let w = writer.write(b"get_usage\n").unwrap_err();
+    assert_eq!(w.kind(), std::io::ErrorKind::BrokenPipe, "{w}");
+}
+
+#[test]
+fn failed_exec_leaves_sigpipe_ignored() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("installed");
+    fs::write(&target, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
+
+    let (_, status) = run_helper("failed_exec_helper_for_issue_2339", dir.path());
+    assert_eq!(status.signal(), None, "the helper was killed by a signal");
+    assert!(status.success(), "{status}");
+}
+
 #[test]
 fn re_exec_keeps_the_pid_the_argv_and_the_ledger() {
     let dir = tempfile::tempdir().unwrap();
@@ -52,19 +102,8 @@ fn re_exec_keeps_the_pid_the_argv_and_the_ledger() {
     fs::write(&ledger, br#"{"version":2}"#).unwrap();
     let before = fs::read(&ledger).unwrap();
 
-    let module = module_path!()
-        .split_once("::")
-        .map_or(module_path!(), |(_, rest)| rest);
-    let helper = format!("{module}::exec_helper_for_issue_2339");
-    let mut child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", &helper, "--ignored", "--test-threads=1"])
-        .current_dir(dir.path())
-        .env(DIR_ENV, dir.path())
-        .stdout(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    let pid = child.id();
-    assert!(child.wait().unwrap().success());
+    let (pid, status) = run_helper("exec_helper_for_issue_2339", dir.path());
+    assert!(status.success(), "{status}");
 
     let out = fs::read_to_string(dir.path().join("out")).unwrap();
     let mut lines = out.lines();

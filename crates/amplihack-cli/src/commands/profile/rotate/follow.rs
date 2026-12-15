@@ -51,7 +51,8 @@
 //! - I8: when the exec fails, the failure is logged once, the rotator stops
 //!   following (no retry, not even for a later install), the follow claim
 //!   is removed from `rotator.json`, and the rotator continues on its old
-//!   image. A restart starts following again.
+//!   image with SIGPIPE still ignored ([`exec`] undoes std's reset). A
+//!   restart starts following again.
 //! - I9: no read and no token refresh is in flight at the exec; otherwise
 //!   the exec waits for the next cycle.
 //! - I10: a watch that is not `--spawned` and finds its own pid in
@@ -135,14 +136,37 @@ pub(super) fn decide(
 }
 
 /// Replaces this process with `target`, run with `argv` (`argv[0]` kept as
-/// given). Returns only when the exec failed.
+/// given). Returns only when the exec failed, and then with SIGPIPE handled
+/// as it was before the call (I8).
+///
+/// std's `Command::exec` sets SIGPIPE to its default action in this process
+/// just before `execvp` and does not undo that when `execvp` fails. The
+/// Rust runtime starts the rotator with SIGPIPE ignored, and its usage reads
+/// depend on that: a `claude` that closes its stdin early must give EPIPE,
+/// not kill the rotator. So the disposition is saved before the exec and put
+/// back when it returns. No read or token refresh is in flight during the
+/// call (I9), so no other thread writes to a pipe in that window.
 pub(super) fn exec(target: &Path, argv: &[OsString]) -> std::io::Error {
     use std::os::unix::process::CommandExt;
     let mut cmd = std::process::Command::new(target);
     if let Some((first, rest)) = argv.split_first() {
         cmd.arg0(first).args(rest);
     }
-    cmd.exec()
+    // SAFETY: a zeroed `sigaction` is a valid out-parameter, and a null
+    // `act` only reads the current SIGPIPE disposition.
+    let mut before: libc::sigaction = unsafe { std::mem::zeroed() };
+    let saved = unsafe { libc::sigaction(libc::SIGPIPE, std::ptr::null(), &mut before) } == 0;
+    let e = cmd.exec();
+    // SAFETY: `before` was filled by the read above; when that read failed,
+    // ignoring SIGPIPE is the disposition the Rust runtime installs at start.
+    unsafe {
+        if saved {
+            libc::sigaction(libc::SIGPIPE, &before, std::ptr::null_mut());
+        } else {
+            libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+        }
+    }
+    e
 }
 
 /// Whether a `watch` takes the lock, claims `rotate.pid` and writes the
