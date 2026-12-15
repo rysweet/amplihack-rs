@@ -96,6 +96,8 @@ mod tests_issue_2279_profile;
 #[cfg(all(test, unix))]
 mod tests_issue_3717_history;
 #[cfg(all(test, unix))]
+mod tests_issue_3884_login;
+#[cfg(all(test, unix))]
 mod tests_keychain;
 #[cfg(all(test, unix))]
 mod tests_kind;

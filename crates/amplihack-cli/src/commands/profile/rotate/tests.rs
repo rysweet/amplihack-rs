@@ -129,6 +129,9 @@ mod tests_issue_3812;
 #[path = "tests_issue_3818_cycle.rs"]
 #[cfg(target_os = "linux")]
 mod tests_issue_3818_cycle;
+#[path = "tests_issue_3884_cycle.rs"]
+#[cfg(target_os = "linux")]
+mod tests_issue_3884_cycle;
 #[path = "tests_ledger.rs"]
 mod tests_ledger;
 #[path = "tests_live_readers.rs"]
