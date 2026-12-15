@@ -49,6 +49,7 @@ fn settings() -> Settings {
         sign_in_end_alert_days: 3,
         models: Default::default(),
         credit_fallback: Default::default(),
+        shared_live: Default::default(),
         approve_account_moves: true,
     }
 }
@@ -60,6 +61,7 @@ fn m(who: &str, session: f64, week: f64) -> Measured {
         windows: Windows::default(),
         spend_limit: false,
         unknown: false,
+        live_elsewhere: false,
     }
 }
 

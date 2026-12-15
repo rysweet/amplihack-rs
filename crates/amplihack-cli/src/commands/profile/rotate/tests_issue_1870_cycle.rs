@@ -641,7 +641,7 @@ fn h_damping_survives_between_one_shot_runs_and_holds_only_names_and_integers() 
     assert_eq!(damped(&e), ["work"]);
 }
 
-// --- (i) The re-read limit -------------------------------------------------------
+// --- (i) One confirming read per decision ----------------------------------------
 
 static CALLS_I: Calls = Mutex::new(Vec::new());
 
