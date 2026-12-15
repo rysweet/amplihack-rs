@@ -1351,8 +1351,9 @@ frame, waits for the next draw. `Exit Claude Code` and `Change login` are
 never chosen, Enter is sent only with the cursor proved on the chosen
 option after every earlier key landed, only Enter on `Continue` ends the
 walk as resumed, and one walk reads at most 32 draws. A deferring hook
-goes on waiting and walks the menu if it comes up, reading at most 32
-draws from the deferral and 32 more after the session's next prompt (see
+goes on waiting and walks the menu if it comes up. Before the session's
+next prompt it reads every draw of the input screen without counting it,
+and at most 32 other draws; after that prompt it reads at most 32 more (see
 [Login-move resume](profile-command.md#login-move-resume)).
 After a copy to a new conversation id, the next hook in the same tmux
 pane under the new id, run by the same Claude Code process, moves the old
@@ -1369,8 +1370,11 @@ session's waiter under `resume/waiting/`, and an older hook that sees its
 name replaced or gone ends as `moved-on` with `superseded`. Each rotator swap wakes every such
 process to read the swap record; a swap that qualifies also costs each one
 a pane check and one `tmux capture-pane`, then one capture for each draw
-its walk reads, at most 32, and a deferred move's watch reads at most 32
-from the deferral and 32 more after the next prompt. Nothing runs on a timer.
+its walk reads, at most 32. A deferred move's watch reads one capture for
+each draw of the idle input screen before the next prompt (one per
+keystroke while that prompt is typed), at most 32 other draws before it,
+and 32 more after it, and holds the pane's one `pipe-pane` pipe from the
+deferral until the watch ends. Nothing runs on a timer.
 
 Each waiting process opens its own inotify instance, which counts against
 `fs.inotify.max_user_instances` for the user (128 by default on many

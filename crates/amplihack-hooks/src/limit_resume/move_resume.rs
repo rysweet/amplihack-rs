@@ -97,9 +97,11 @@
 //! prompt's marker is written (an order read from the bundled script, not
 //! observed), and walks the first move screen that shows, so a menu that
 //! comes up for that prompt with no turn ending is answered (maintainer
-//! comment on #3850), and it takes the deferral. That watch reads at most
-//! [`MAX_DRAWS`] draws from the deferral and as many from the prompt, and
-//! ends (`moved-on`, [`DRAWS_SPENT`]) when none after the prompt shows a
+//! comment on #3850), and it takes the deferral. Before the prompt it
+//! reads every draw that shows the session at its input prompt without
+//! counting it, so typing cannot spend the budget, and counts any other
+//! draw, to at most [`MAX_DRAWS`]; from the prompt it reads at most
+//! [`MAX_DRAWS`] more, and ends (`moved-on`, [`DRAWS_SPENT`]) when none after the prompt shows a
 //! move screen, as a turn that runs draws all the time; a second prompt
 //! also ends it (`moved-on`). A newer rotator move while it waits replaces
 //! the deferred one when it qualifies from the deferral's time. If it cannot watch the pane, or ends
@@ -143,7 +145,7 @@ use super::decide::{move_event_key, session_id_ok, session_key};
 use super::keys::SCREEN_UNKNOWN;
 use super::keys::{Key, Pane, PaneCheck, RESUME_KEYS};
 use super::log::LogEntry;
-use super::move_screen::{CONFIRM_UNPROVEN, Choice, MoveScreen, SELECTION_UNPROVEN};
+use super::move_screen::{CONFIRM_UNPROVEN, Choice, MoveScreen, SELECTION_UNPROVEN, TURN_RUNNING};
 use super::{Deps, Event, LOG_KEY_CHARS, LogFailed, NO_PANE, Outcome, gate_line, record};
 use amplihack_types::HookInput;
 use amplihack_utils::rotator_status::swap_record::SwapRecord;
@@ -698,7 +700,7 @@ fn decide<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogFailed)
     let mut owns_walk = redeferred;
     let mut watching = false;
     let mut screen = deps.move_screen(&pane);
-    if screen == MoveScreen::Unrecognised(SCREEN_UNKNOWN) {
+    if let MoveScreen::Unrecognised(reason @ (SCREEN_UNKNOWN | TURN_RUNNING)) = screen {
         let now = deps.now();
         if redeferred {
             return line(
@@ -708,7 +710,7 @@ fn decide<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogFailed)
                 r,
                 Some(&pane),
                 None,
-                Some(SCREEN_UNKNOWN),
+                Some(reason),
             );
         }
         if deps.guard().defer_move(&session, rec.swapped_at).is_err() {
@@ -727,18 +729,43 @@ fn decide<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogFailed)
         // prompt with no turn ending (maintainer comment on #3850), either
         // before or after that prompt's marker is written: the order was
         // read from Claude Code's bundled script and not observed. So the
-        // pane's draws are read from the deferral, for at most
-        // [`MAX_DRAWS`] draws, and again from the first prompt marker, for
-        // at most that many more, until a move screen shows. Draws past the
-        // first budget wake the hook but are not read until the prompt. A
-        // second prompt ends the watch (the first was taken, so no menu
-        // held the session). The deferral stays recorded until a move
-        // screen shows, so the session's next hook still takes it when
-        // this one cannot watch the pane or ends first.
+        // pane's draws are read from the deferral and again from the first
+        // prompt marker, until a move screen shows. Before the marker the
+        // session sits at its input prompt, idle or with a prompt being
+        // typed, for as long as the person takes, and every keystroke is a
+        // draw: a capture that shows that screen ([`SCREEN_UNKNOWN`]) is
+        // read and not counted, so the menu is read however much was typed
+        // before it. Every other capture before the marker (a turn running
+        // with no prompt typed, or an unreadable pane) counts, and once
+        // [`MAX_DRAWS`] have, later draws wake the hook but are not read
+        // until the prompt. From the marker every draw counts, to at most
+        // [`MAX_DRAWS`]. A second prompt ends the watch (the first was
+        // taken, so no menu held the session). The deferral stays recorded
+        // until a move screen shows, so the session's next hook still takes
+        // it when this one cannot watch the pane or ends first.
         let deferred_at = rec.swapped_at;
         let mut first_prompt: Option<i64> = None;
         let mut draws = 0usize;
-        watching = deps.watch_pane(&pane).is_ok();
+        // A watch refused at the deferral is logged with its reason
+        // (`AlreadyExists` when the pane already has a pipe of its own),
+        // and tried again at the prompt.
+        watching = match deps.watch_pane(&pane) {
+            Ok(()) => true,
+            Err(e) => {
+                let kind = format!("{:?}", e.kind());
+                let now = deps.now();
+                line(
+                    deps,
+                    now,
+                    Outcome::NotResumed,
+                    Some(&rec),
+                    Some(&pane),
+                    None,
+                    Some(&kind),
+                );
+                false
+            }
+        };
         loop {
             match deps.wait_event(deadline) {
                 Event::Prompted => match deps.guard().prompted_at(&session) {
@@ -760,9 +787,18 @@ fn decide<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogFailed)
                             first_prompt = Some(t);
                             draws = 0;
                             if !watching {
-                                if deps.watch_pane(&pane).is_err() {
+                                if let Err(e) = deps.watch_pane(&pane) {
+                                    let kind = format!("{:?}", e.kind());
                                     let now = deps.now();
-                                    return end(deps, now, Outcome::MovedOn);
+                                    return line(
+                                        deps,
+                                        now,
+                                        Outcome::MovedOn,
+                                        Some(&rec),
+                                        Some(&pane),
+                                        None,
+                                        Some(&kind),
+                                    );
                                 }
                                 watching = true;
                             }
@@ -775,12 +811,18 @@ fn decide<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogFailed)
                         return end(deps, now, Outcome::GuardFailed);
                     }
                 },
+                Event::Redrawn if watching && first_prompt.is_none() => {
+                    if draws >= MAX_DRAWS {
+                        continue;
+                    }
+                    screen = deps.move_screen(&pane);
+                    if screen != MoveScreen::Unrecognised(SCREEN_UNKNOWN) {
+                        draws += 1;
+                    }
+                }
                 Event::Redrawn if watching => {
                     draws = draws.saturating_add(1);
                     if draws > MAX_DRAWS {
-                        if first_prompt.is_none() {
-                            continue;
-                        }
                         let now = deps.now();
                         return line(
                             deps,

@@ -11,7 +11,9 @@
 - After a copy, the session's hook records move to its new conversation id
   ([#3852](https://github.com/rysweet/amplihack-rs/issues/3852)).
 - A move deferred while the session was idle is answered when the menu
-  shows at the next prompt. Before any key, the hook checks again that
+  shows at the next prompt, however many draws typing that prompt took. A
+  pane that cannot be watched at the deferral is logged with the reason.
+  Before any key, the hook checks again that
   auto-switch is on and that the move still qualifies.
 - Rotator moves to or from a credit login now count as the rotator's own
   moves ([#3851](https://github.com/rysweet/amplihack-rs/issues/3851)).

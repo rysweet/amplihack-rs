@@ -14988,13 +14988,29 @@ move no longer qualifies (a hand `profile switch`, or a move onto an
 API-key login, since the deferral) it logs `not-resumed` with
 `deferral-dropped`. Either way it sends no keys. When a newer hook took
 the record first, this one ends as `moved-on` with `superseded` and the
-newer one answers the move. That
-watch reads at most 32 draws from the deferral and at most 32 more from
-the next prompt. Draws past the first 32 wake the hook but are not read
-until that prompt. A turn that runs draws all the time, so when none of
+newer one answers the move. Before the next prompt's marker the session sits at its input prompt for
+as long as the person takes, and each keystroke, resize or status-line
+redraw is a draw. A capture that shows that input screen (`screen-unknown`
+above) is read and not counted, so a menu drawn before the marker is read
+however much was typed first. Any other capture before the marker (a turn
+that runs with no prompt typed, `turn-running`, or an unreadable pane)
+counts, and once 32 have counted, later draws wake the hook but are not
+read until that prompt. From the prompt the watch reads at most 32 more
+draws, whatever they show. A turn that runs draws all the time, so when none of
 the draws after the prompt shows a move screen the watch ends
 (`moved-on`, `draws-spent`), and a second prompt also ends it
-(`moved-on`), leaving the record in place. If it cannot watch the pane, or ends first, the hook that starts when the next
+(`moved-on`), leaving the record in place. A watch refused at the
+deferral is logged as `not-resumed` with the I/O error kind
+(`AlreadyExists` when the pane already has a pipe of its own) and tried
+again at the prompt; refused there too, the hook ends as `moved-on` with
+the error kind. The pane's one pipe is held from the deferral until a move
+screen shows or the watch ends, which can be as long as the hook may wait
+(7 days) for a session left idle. For that time a program that logs the
+pane through `pipe-pane` meets the hook's pipe. A `pipe-pane -o` toggle
+closes the hook's pipe and starts no logging, so the hook reads no more
+draws; a second toggle, or a `pipe-pane` without `-o`, opens the logging
+pipe while the pane still carries the hook's tag, so that pipe is closed
+when the hook ends. If it cannot watch the pane, or ends first, the hook that starts when the next
 turn ends takes the record, so the move counts as inside its turn and a
 refusal on screen is answered. This holds however many rotator cycles have
 run since the move, because the swap record, not the last cycle, says the
@@ -15064,8 +15080,11 @@ the resume keys. So a walk that still waits for a draw shows in
 resume keys. A walk that ends while it waits (`session-gone`,
 `watch-lost` or `no-capacity-timeout`) carries the `detail` of the last
 step it sent: `menu-moved`, `menu-answered` or `confirm-moved`. `screen-unrecognised` exits `0` here and carries
-one of `selection-unproven`, `confirm-unproven`, `screen-unknown` or
-`screen-unreadable`.
+one of `selection-unproven`, `confirm-unproven`, `screen-unknown`,
+`turn-running` or `screen-unreadable`. `turn-running` is a screen that
+shows none of the move screens and the line of a running turn
+(`esc to interrupt`); `screen-unknown` is any other such screen, which is
+the session at its input prompt, idle or with a prompt being typed.
 
 Cost: every session in which auto-switch is on keeps one waiting hook
 process, with its watches and pidfd, from the end of each turn until the
@@ -15548,7 +15567,7 @@ after `cycle` appear only when they apply:
 | `keys_sent` | How many of the four keys were sent (0–4). |
 | `resumes` | How many key resumes the session's record already held in the last 24 hours when the record was read, in step 5. It does not count the resume this line is about, so the first resume of a session logs `resumes=0`. A record that could not be parsed reads as `0`. Evidence for an operator; nothing branches on it. |
 | `error` | Always last, on every line. The payload's `error` value reduced to lowercase ASCII, with every character outside `a-z` and `_` written as `_`, at most 32 characters. An absent or non-string value gives `error=`. The value always matches `^[a-z_]*$`; `error_details` and message text are never read into the line. |
-| `detail` | Why there was no keys path, or why a watch or key failed: `session-gone` (the session exited, or was suspended while keys were sent), or the name of the I/O error kind, such as `NotFound` or `PermissionDenied`. For `not-resumed`, the one fixed word `no-tmux-pane` (no pane was named or found). For `pane-unverified`, one of `bad-pane-id`, `no-tty-ancestor`, `walk-limit`, `unreadable-proc`, `tty-mismatch` or `not-foreground`. For `screen-unrecognised`, `screen-unreadable`, `screen-unknown`, `account-change-menu` or `turn-in-view`. The value is always one of these fixed words, never text taken from the pane, `tmux`, `/proc` or the environment. |
+| `detail` | Why there was no keys path, or why a watch or key failed: `session-gone` (the session exited, or was suspended while keys were sent), or the name of the I/O error kind, such as `NotFound` or `PermissionDenied`. For `not-resumed`, the one fixed word `no-tmux-pane` (no pane was named or found), or on the move path the words given under [Login-move resume](#login-move-resume) and the I/O error kind of a pane watch refused at a deferral. For `pane-unverified`, one of `bad-pane-id`, `no-tty-ancestor`, `walk-limit`, `unreadable-proc`, `tty-mismatch` or `not-foreground`. For `screen-unrecognised`, `screen-unreadable`, `screen-unknown`, `account-change-menu` or `turn-in-view`. The value is always one of these fixed words, never text taken from the pane, `tmux`, `/proc` or the environment. |
 
 Every field holds only `A-Z`, `a-z`, `0-9`, `.`, `_`, `:` and `-`; any other
 character is written as `-`. The log never holds message text, error text,

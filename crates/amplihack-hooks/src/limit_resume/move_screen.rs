@@ -64,9 +64,17 @@ pub const SELECTION_UNPROVEN: &str = "selection-unproven";
 /// whose cursor could not be proved, when no later draw can be waited on.
 pub const CONFIRM_UNPROVEN: &str = "confirm-unproven";
 
+/// `detail` for a screen that shows none of the move screens and a turn
+/// still running ([`RUNNING_TEXT`]). Any other screen with none of them is
+/// [`keys::SCREEN_UNKNOWN`]: the session at its input prompt, idle or with
+/// a prompt being typed.
+pub const TURN_RUNNING: &str = "turn-running";
+/// The text of the line Claude Code draws while a turn runs, lowercased.
+pub const RUNNING_TEXT: &str = "esc to interrupt";
+
 /// Every `detail` word the move path adds to `screen-unrecognised`, beside
 /// [`keys::SCREEN_UNREADABLE`] and [`keys::SCREEN_UNKNOWN`].
-pub const MOVE_REASONS: [&str; 2] = [SELECTION_UNPROVEN, CONFIRM_UNPROVEN];
+pub const MOVE_REASONS: [&str; 3] = [SELECTION_UNPROVEN, CONFIRM_UNPROVEN, TURN_RUNNING];
 
 /// Longest capture looked at, as for the limit path's screen check.
 const MAX_CAPTURE_BYTES: usize = 64 * 1024;
@@ -325,12 +333,17 @@ pub fn classify(capture: &[u8]) -> MoveScreen {
         return screen;
     }
     let plain: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+    let none = if plain.iter().any(|l| l.contains(RUNNING_TEXT)) {
+        MoveScreen::Unrecognised(TURN_RUNNING)
+    } else {
+        MoveScreen::Unrecognised(SCREEN_UNKNOWN)
+    };
     let refusal = |l: &str| l.contains(NOTHING_SENT);
     if let Some(i) = plain.iter().rposition(|l| refusal(l)) {
         return match keys::last_turn(&plain, &refusal) {
-            Some(t) if t > i => MoveScreen::Unrecognised(SCREEN_UNKNOWN),
+            Some(t) if t > i => none,
             _ => MoveScreen::NothingSent,
         };
     }
-    MoveScreen::Unrecognised(SCREEN_UNKNOWN)
+    none
 }

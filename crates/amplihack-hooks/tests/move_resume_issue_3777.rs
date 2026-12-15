@@ -35,7 +35,7 @@ use amplihack_hooks::limit_resume::move_resume::{
     SUPERSEDED, qualifies, run_with_io,
 };
 use amplihack_hooks::limit_resume::move_screen::{
-    CONFIRM_UNPROVEN, Choice, MoveScreen, SELECTION_UNPROVEN, classify,
+    CONFIRM_UNPROVEN, Choice, MoveScreen, SELECTION_UNPROVEN, TURN_RUNNING, classify,
 };
 use amplihack_hooks::limit_resume::{Deps, Event, Outcome};
 use amplihack_utils::rotator_status::CycleStatus;
@@ -515,10 +515,10 @@ fn screens_are_matched_by_text() {
         classify(IDLE.as_bytes()),
         MoveScreen::Unrecognised(SCREEN_UNKNOWN)
     );
-    assert!(matches!(
+    assert_eq!(
         classify(RUNNING.as_bytes()),
-        MoveScreen::Unrecognised(_)
-    ));
+        MoveScreen::Unrecognised(TURN_RUNNING)
+    );
     assert!(matches!(classify(b"   \n"), MoveScreen::Unrecognised(_)));
 }
 
@@ -1919,9 +1919,88 @@ fn a_menu_that_shows_before_the_prompt_marker_is_answered() {
     assert_eq!(d.guard.deferred, None, "the answered deferral is taken");
 }
 
-/// Ruling 4: the watch from the deferral reads at most MAX_DRAWS draws.
-/// Later draws are not read until the prompt marker, which starts a
-/// second budget of the same size.
+/// Crusty turn-010, concern 1: a person types the next prompt long after
+/// the deferral, one draw per keystroke, and the menu shows before the
+/// prompt marker is written. Draws of the input screen are not counted, so
+/// the menu after more than MAX_DRAWS of them is still read and answered,
+/// with no marker at all.
+#[test]
+fn a_menu_after_more_typing_draws_than_the_budget_is_answered() {
+    let typed = 3 * MAX_DRAWS;
+    let mut screens = vec![IDLE.to_string()];
+    let prompt = "refactor the parser so nested lists read in one pass";
+    for i in 0..typed {
+        let draft = &prompt[..1 + i % prompt.len()];
+        screens.push(IDLE.replace("\n>\n", &format!("\n> {draft}\n")));
+    }
+    screens.extend([
+        account_menu(0, true),
+        account_menu(1, true),
+        account_menu(2, true),
+        account_menu(3, true),
+        confirmation(false, true, false),
+    ]);
+    for frame in &screens[..=typed] {
+        assert_eq!(
+            classify(frame.as_bytes()),
+            MoveScreen::Unrecognised(SCREEN_UNKNOWN)
+        );
+    }
+    let screens: Vec<&str> = screens.iter().map(String::as_str).collect();
+    let mut d = Fake::new(None).screens(&screens).events(&[Event::Swap]);
+    d.cycle = Some(cycle("swapped", "work"));
+    d.swaps.push_back(SwapRecord {
+        swapped_at: START + 30,
+        ..moved(5, 0)
+    });
+    let (code, err) = run(&mut d);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert_eq!(
+        d.keys,
+        vec![Key::Down, Key::Down, Key::Down, Key::Enter, Key::Enter]
+    );
+    assert_eq!(
+        d.lines,
+        vec![
+            (Outcome::NotResumed, Some(MOVE_DEFERRED.to_string())),
+            (Outcome::ResumedKeys, Some(CONFIRM_ANSWERED.to_string()))
+        ]
+    );
+    assert_eq!(d.guard.deferred, None, "the answered deferral is taken");
+}
+
+/// Crusty turn-010, concern 2: a pane that cannot be watched at the
+/// deferral (here it already has a pipe) is logged with the reason, and the
+/// second refusal at the prompt ends the hook with that reason too.
+#[test]
+fn a_deferral_whose_pane_cannot_be_watched_says_why() {
+    let mut d = Fake::new(None)
+        .screens(&[IDLE])
+        .events(&[Event::Swap, Event::Prompted]);
+    d.cycle = Some(cycle("swapped", "work"));
+    d.swaps.push_back(SwapRecord {
+        swapped_at: START + 30,
+        ..moved(5, 0)
+    });
+    d.next_prompt = Some(START + 480);
+    d.can_watch = false;
+    run(&mut d);
+    assert!(d.keys.is_empty());
+    assert_eq!(
+        d.lines,
+        vec![
+            (Outcome::NotResumed, Some(MOVE_DEFERRED.to_string())),
+            (Outcome::NotResumed, Some("AlreadyExists".to_string())),
+            (Outcome::MovedOn, Some("AlreadyExists".to_string())),
+        ]
+    );
+    assert_eq!(d.guard.deferred, Some(START + 30), "left for the next hook");
+}
+
+/// Ruling 4: before the prompt marker, draws that do not show the input
+/// screen (here a turn running with no prompt typed) are counted, to at
+/// most MAX_DRAWS; later ones are not read until the prompt marker, which
+/// starts a second budget of the same size.
 #[test]
 fn draws_before_the_prompt_marker_have_their_own_budget() {
     let mut screens = vec![IDLE.to_string()];
