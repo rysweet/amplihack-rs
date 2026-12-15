@@ -2410,10 +2410,10 @@ to give the runway a starting point.
 It counts every login that cycle covered. A login the cycle read counts
 from that reading. A login it skipped because its week is spent until a
 stated reset counts with no headroom until then, and the rise it showed
-while it was read stays in the rate. The rotator skips a login as spent
-when its week is above `--target-week-max`, not only at 100%, so such a
-login counts here with no headroom although `profile usage` shows some. A
-login it did not read for another reason, such as a busy one or one whose
+while it was read stays in the rate. Only a week at 100% marks a login
+spent. A login whose week is above `--target-week-max` and below 100% is not
+spent: it counts with the headroom its kept reading shows, as described
+below. A login it did not read for another reason, such as a busy one or one whose
 read failed, counts from its newest good reading in the usage history, and
 the line says how many logins it counted that way and how old the oldest
 such reading is (`2 from older readings (oldest 3h old)`). A login the

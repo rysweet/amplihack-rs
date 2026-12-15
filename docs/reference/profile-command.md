@@ -13915,12 +13915,14 @@ login named counts as follows:
 usable count are worked out from them as in the summary. A spent login is in
 `N` and in the weight total with no headroom and is not usable. The rotator
 marks a login spent when the reading it keeps shows the all-models week at
-100% or above `--target-week-max`, or a per-model week at 100% for a model
-not named in `--overflow-ignores-model-week` (see [Rotate wake](#rotate-wake)),
-so a login can count here with no headroom while its all-models week still
-has room. With `--target-week-max 80`, for example, a login whose week is
-at 81% counts with no headroom on this line, while `profile usage` shows
-19 points of headroom for it. When its mark runs out within 24 hours, the
+100%, or a per-model week at 100% for a model not named in
+`--overflow-ignores-model-week` (see [Rotate wake](#rotate-wake)). A login
+whose all-models week is above `--target-week-max` and below 100% is not
+marked spent: it counts from the reading the rotator keeps for it, with the
+headroom that reading shows. With `--target-week-max 80`, for example, a
+login whose week is at 90% counts with 10 points of headroom on this line,
+as `profile usage` shows for it. A login whose per-model week is at 100%
+can still count with no headroom while its all-models week has room. When its mark runs out within 24 hours, the
 runway adds back at that time its weight times the part of its all-models
 week then free, `(100 - w_after) / 100`. `, M unknown` follows the usable
 count when step 4 found logins; they are in no figure and are never counted

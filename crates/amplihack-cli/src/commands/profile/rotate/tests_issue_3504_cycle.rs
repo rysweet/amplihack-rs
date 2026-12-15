@@ -247,8 +247,9 @@ fn a_blocked_credit_login_with_no_other_tier_moves_to_the_plan_login_that_regain
 /// The confirming read of the plan login that regains first gives its reset
 /// times a second later than the first read did, so the other plan login now
 /// regains first. The move still goes ahead: the confirming read checks that
-/// the target's reading is fresh and that it still has no session room, and
-/// the cycle's first reads fixed the order (issue #3860, PR #3864).
+/// the target's reading is fresh and that it still gives a regain time,
+/// whichever window keeps it full, and the cycle's first reads fixed the
+/// order (issue #3860, PR #3864).
 fn plan_out_a_second_later() -> Probed {
     a_second_later(plan_out())
 }
@@ -377,9 +378,11 @@ fn the_kept_regain_order_never_makes_a_crossing_a_same_organisation_login_now_av
     // of the two that regain together. Under the lock `south` is in the
     // source's organisation. The order kept from the first reads does not
     // carry the move across organisations past it: `north` does not become
-    // live.
+    // live. The change under the lock is an affinity change, so the cycle
+    // skips and tier 1 stays live.
     let tier1 = account_in("u-first", "first@example.com", SOURCE_ORG);
     let (f, mut c) = tier1_live_as(&format!("{TIER1}:1"), &tier1);
+    let tier1 = f.home_login();
     for who in [NORTH, SOUTH] {
         f.store.add(&n(who)).unwrap();
         in_org(&f.root, who, OTHER_ORG);
@@ -389,11 +392,9 @@ fn the_kept_regain_order_never_makes_a_crossing_a_same_organisation_login_now_av
     c.reread = Some(south_joins_the_source);
     swapped_earlier(&f);
     let (got, log) = run(&f, &mut c, tier1_full_north_first);
-    assert_ne!(
-        f.home_login(),
-        north,
-        "no crossing onto north ({got:?}): {log:?}"
-    );
+    assert_eq!(got, CycleOutcome::Skipped, "{log:?}");
+    assert_eq!(f.home_login(), tier1, "tier 1 stays live: {log:?}");
+    assert_ne!(f.home_login(), north, "no crossing onto north: {log:?}");
 }
 
 #[cfg(target_os = "linux")]
