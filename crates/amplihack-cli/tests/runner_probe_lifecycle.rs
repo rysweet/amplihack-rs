@@ -51,7 +51,8 @@ fn repeated_escaped_pipe_holders_release_probe_readers_within_cleanup_budget() {
                     0o700,
                 );
                 let started = Instant::now();
-                let error = runner_probe::capture(&binary).unwrap_err();
+                let error = runner_probe::capture_until(&binary, runner_probe::Until::Deadline)
+                    .unwrap_err();
                 assert!(
                     started.elapsed() < Duration::from_secs(12),
                     "10s execution + 1s cleanup budget with scheduling margin"
@@ -108,7 +109,8 @@ fn continuous_stdout_and_stderr_writers_both_advance_without_starving_deadline()
             );
             let baseline = resources();
             let started = Instant::now();
-            let error = runner_probe::capture(&binary).unwrap_err();
+            let error =
+                runner_probe::capture_until(&binary, runner_probe::Until::Deadline).unwrap_err();
             assert!(format!("{error:#}").contains("deadline"));
             assert!(
                 stdout_marker.exists() && stderr_marker.exists(),

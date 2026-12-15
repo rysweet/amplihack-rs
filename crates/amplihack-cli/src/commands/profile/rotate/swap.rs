@@ -293,13 +293,11 @@ pub(super) fn swap_with(
     // a login `platform` (read before the move) found no API key approves moves.
     let rotator = basis.filter(|_| account_moves::approves(mover) && !platform);
     let moved = account_moves::Move {
-        from: &from,
-        to,
         outgoing: auth.outgoing.account(),
         incoming: incoming.account(),
         key_out: platform_out,
     };
-    let hold = rotator.and_then(|s| account_moves::hold(rs, store, home, s, moved));
+    let hold = rotator.and_then(|s| account_moves::hold(rs, store, s, moved));
     finish(rs, home, &j, &incoming, live_login_at, hold)?;
     drop_locks(store, rs, home, &mut j)?;
     rs.delete_journal()?;

@@ -215,6 +215,7 @@ pub fn dry_run(ctx: &mut Ctx) -> Result<CycleOutcome, ProfileError> {
                 (&snap, &ctx.settings),
             );
             out.emit(0, &format!("would {line}"));
+            seen.model_counted.iter().for_each(|n| out.emit(0, n)); // #3885
         }
     }
     Ok(outcome)

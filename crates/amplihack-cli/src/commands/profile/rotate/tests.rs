@@ -109,7 +109,7 @@ mod tests_issue_3768_claude;
 mod tests_issue_3774_cycle;
 #[path = "tests_issue_3777_cycle.rs"]
 #[cfg(target_os = "linux")]
-mod tests_issue_3777_cycle;
+pub(super) mod tests_issue_3777_cycle;
 #[path = "tests_issue_3778_cycle.rs"]
 #[cfg(target_os = "linux")]
 mod tests_issue_3778_cycle;

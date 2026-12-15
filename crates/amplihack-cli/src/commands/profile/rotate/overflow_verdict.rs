@@ -40,6 +40,10 @@ pub struct OverflowInput<'a> {
     /// login that regains first takes it while it is among that move's
     /// targets with a known regain time ([`super::capacity::first_to_regain`]).
     pub regains_first: Option<&'a ProfileName>,
+    /// Issue #3885: a named model's spent week counts on the live plan login
+    /// (a standing step limit record or `--models`), so `live` is its
+    /// reading as measured (`live_model_week::judge`).
+    pub live_counted: bool,
     pub swapped_at: Option<i64>,
     pub now: i64,
 }
@@ -149,6 +153,13 @@ pub struct Verdict {
     /// `--session-at` or a model week at `--week-at` (`overflow_near::keep_live`).
     /// The cycle's no-move reason then names that cause.
     pub live_kept: bool,
+    /// Issue #3885: the #3689 rule (`overflow_near::model_only`) turned a
+    /// move or the ALERT off a live plan login whose named week counts
+    /// (`OverflowInput::live_counted`) into a stay. That login has no room
+    /// for the counted model, so the move onto weekly room above the
+    /// ceiling (`affinity::above_ceiling::last_resort`) may still take a
+    /// plan login with room for it; credits stay out.
+    pub model_held: bool,
 }
 
 impl Verdict {

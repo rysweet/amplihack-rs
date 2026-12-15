@@ -65,6 +65,27 @@ pub fn model_declined(live: Option<&ProfileName>, model: &str) -> String {
     )
 }
 
+/// Issue #3885: a move off the live login due because a spent week of a
+/// model `--overflow-ignores-model-week` names still counts, each with
+/// whether a step limit record or `--models` made it count. Names no login.
+pub fn model_counted(models: &[(String, bool)]) -> String {
+    let why = |recorded: bool| {
+        if recorded {
+            "step limit recorded"
+        } else {
+            "listed in --models"
+        }
+    };
+    let models: Vec<String> = models
+        .iter()
+        .map(|(m, recorded)| format!("{m} ({})", why(*recorded)))
+        .collect();
+    format!(
+        "move due: the {} week counts although --overflow-ignores-model-week names it",
+        models.join(", ")
+    )
+}
+
 /// Issue #3689: the swap line's suffix when `way` names `to`, a plan login taken
 /// ahead of overflow although its week for the named model is at or above
 /// `--week-at`; empty otherwise.

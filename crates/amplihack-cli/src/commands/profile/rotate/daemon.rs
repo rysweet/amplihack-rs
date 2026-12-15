@@ -304,7 +304,6 @@ pub fn watch(
         let why = format!("overflow: gate not recorded, auto-switch will not use overflow ({e})");
         log_line(&rs, &why);
     }
-    let archive_home = home.clone();
     let mut ctx = start::ctx(store, home, s, &stop); // #3157: one line, and the record
     // Issue #1844: reads that outlast a cycle are used by the next one.
     let (probe_secs, _) = crate::commands::profile::probe_limits::timeout_from_env(None);
@@ -312,8 +311,9 @@ pub fn watch(
     ctx.in_flight = Some(std::sync::Mutex::new(super::inflight::InFlight::new(
         super::inflight::max_age(probe_timeout),
     )));
-    // Armed once, after the stop flag, with any test lifetime pipe (#2909, #2095).
+    // Armed once, after the stop flag, with any test pipes (#2909, #2095, #3914).
     let mut waker = wake::Waker::arm(&rs, &stop);
+    ctx.wait_all = waker.start_steps(&rs, &stop);
     let mut idle = false;
     while !stop.load(Ordering::SeqCst) {
         if !paused(store.root()) {
@@ -323,7 +323,7 @@ pub fn watch(
                 // Issue #2279 (D6): heal the hooks block after the cycle,
                 // outside the swap lock. It never changes the outcome.
                 Ok(outcome) => super::hook_heal::after_cycle(outcome, &ctx),
-                Err(e) => log_line(&rs, &failure(&e)),
+                Err(e) => super::swap::account_moves::after_failed_cycle(&ctx, &e),
             }
         } else if !idle {
             idle = true;
@@ -334,7 +334,7 @@ pub fn watch(
         if let Some(line) = exhausted::watch_line(store.root(), now()) {
             log_line(&rs, &line);
         }
-        super::sessions_daily::tick(&rs, &archive_home, now(), &stop);
+        super::sessions_daily::tick(&rs, &ctx.home, now(), &stop);
         ctx.event = waker.wait(&rs, s.interval, &stop).event();
     }
     // SR-9: `stop` is `PROBE_CANCEL`, already set here. A refresh counts
@@ -352,7 +352,7 @@ pub fn watch(
 }
 
 /// The log line for a cycle that failed: a refused swap is an ALERT.
-fn failure(e: &ProfileError) -> String {
+pub(super) fn failure(e: &ProfileError) -> String {
     match e {
         ProfileError::RotateRefused(_) => format!("ALERT: {e}"),
         ProfileError::RotatePrototypeRunning => "skip: the external rotator is running".into(),

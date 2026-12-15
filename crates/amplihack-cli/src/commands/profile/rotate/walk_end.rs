@@ -8,11 +8,12 @@ use crate::commands::profile::rotate::measure::ProbeLabel;
 use std::time::Instant;
 
 /// Why the walk can read no further candidate: a read the endpoint refused,
-/// the cycle's deadline, or a stop request, in that order.
-pub(super) fn end(ctx: &Ctx, refused: bool, deadline: Instant) -> Option<Unread> {
+/// the cycle's deadline (none in a stepped cycle), or a stop request, in
+/// that order.
+pub(super) fn end(ctx: &Ctx, refused: bool, deadline: Option<Instant>) -> Option<Unread> {
     if refused {
         Some(Unread::Refused)
-    } else if Instant::now() >= deadline {
+    } else if deadline.is_some_and(|d| Instant::now() >= d) {
         Some(Unread::Deadline)
     } else {
         ctx.stopping().then_some(Unread::Stop)

@@ -7055,7 +7055,7 @@ lines on failure. Output holds profile names, times and fixed text only.
 | `--models MODEL[,MODEL]` | `AMPLIHACK_ROTATE_MODELS` | none | `Fable`, `Opus` or `Sonnet`, comma-separated, in any case: the models this host's sessions use. A move onto a login whose reading has no week for a named model waits on one call naming it, and a record of a limit on a model the setting does not name does not keep a login out. An unknown label produces an error identifying the supplied label and exits 1. Unset, both are as before; see [A model this host uses](#a-model-this-host-uses) |
 | `--shared-live-dir DIR` | `AMPLIHACK_ROTATE_SHARED_LIVE_DIR` | off | an absolute directory that several rotators share. Each rotator writes its live login there in a file of its own as soon as the rotate lock is released after each cycle, and once when the watch starts. It reads the others' files before the cycle's usage reads, and, when the cycle's decision is a swap, again after them and the [live reading freshness](#freshest-live-reading) step, before the confirming read; when the logins live elsewhere changed, it decides again on the readings it has. Any other decision stands as it is, as in the revalidation under the lock: a login live elsewhere is never left out, so a changed record cannot make a stay or an ALERT need a move. `--dry-run` reads the folder once, before the cycle's usage reads, so its report can differ from the next cycle's when another rotator's record changes during those reads. Two rotators whose cycles overlap can still take one login between that second read and the swap; an exclusive claim on a target is issue #3890. When the watch starts it writes one line, `shared live: on, folder <dir>` or `shared live: off`. A login live in another rotator ranks after every other candidate of its kind, in its organisation group, with room, and is never left out: it is taken only when no other candidate of the same kind, in the same organisation group, has room ([Ranking](#ranking), [Weekly room above the ceiling](#weekly-room-above-the-ceiling)). A missing directory, an unreadable file or malformed content counts as not live elsewhere, with one `skip:` line naming the folder or file and the reason, written once per change and not again while it stands, in `--dry-run` too. An entry whose type cannot be read has a line of its own. An empty flag, or a relative path in the flag or the variable, is an error naming the flag or variable, and `start` exits 1. An empty variable counts as unset and is no error. An autostart launch takes only the variable: with a relative path there, the launch goes on and exits as usual, no rotator is started, and the error is written to `rotate.err` only, as an `autostart: failed:` line. Such a host has no rotation, and nothing on the terminal says so. Unset, nothing is read or written; see [Share each rotator's live login](../howto/claude-profile-rotation.md#share-each-rotators-live-login) |
 | `--credit-fallback PROFILE` | `AMPLIHACK_ROTATE_CREDIT_FALLBACK` | none | a profile name; the profile the host takes, even with its usage reading full, when no plan login has room. An empty variable counts as unset. A value that is not a valid profile name, or a name that is not a profile in the store, produces an error identifying the flag or variable and exits 1. See [Rotate credit fallback](#rotate-credit-fallback) |
-| `--approve-account-moves on\|off` | `AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES` | `on` | `1` or `on`, `0` or `off`: whether a rotator move onto a plan login adds Claude Code's account-move approvals among the plan logins of its organization to `~/.claude.json`. An empty variable counts as unset. Any other value counts as off, with one warning identifying the flag or variable. See [Account moves held for Claude Code](#account-moves-held-for-claude-code) |
+| `--approve-account-moves on\|off` | `AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES` | `on` | `1` or `on`, `0` or `off`: whether amplihack adds Claude Code's account-move approvals for every pair of known accounts, plan or credit and in any organization, to `~/.claude.json` and each profile's `.claude.json`, at each rotator move, after each cycle, and after `profile login`, `profile add` and a `profile switch` that moves a login. An empty variable counts as unset. Any other value counts as off, with one warning identifying the flag or variable. See [Account moves held for Claude Code](#account-moves-held-for-claude-code) |
 | `--interval SECS` | `AMPLIHACK_ROTATE_INTERVAL` | `600` | `1`-`86400` (seconds); `start` and `watch` only |
 
 `--interval` is the longest the rotator waits between cycles. A
@@ -7617,7 +7617,12 @@ hold:
   [overflow decision](#overflow-decision) (session room and no model week at
   or above `--week-at`), even one the [hold](#rotate-hold) keeps out;
 - every other pass ended in the ALERT: none made a move, onto a credit
-  login or the API key included.
+  login or the API key included. Off a live plan login on which a named
+  model's week counts (issue #3885), a stay that the #3689 rule made in
+  place of a move or of the ALERT counts as that ALERT. A plan login at or below the ceiling
+  that is room for the overflow decision still keeps that stay in place, even
+  one the #3689 rule does not take because its all-models week is at or
+  above `--week-at`.
 
 A candidate meets every part of the eligible rule except the ceiling: both
 windows below 100%, session room, no recorded block, no `spend_limit`
@@ -10148,7 +10153,28 @@ model weeks at or above `--week-at` is a named model; it is then judged on its
 session and all-models week alone:
 
 - A live plan login whose session and all-models week leave it room stays on
-  its plan login. It may move to a plan login whose session and all-models
+  its plan login. They leave it room when they need no swap by `--session-at`
+  and `--week-at`, or when the session is below `--session-at` and the
+  all-models week is at or below `--target-week-max` (issue #3885). A
+  reading that fails both enters overflow only where its session and
+  all-models week alone would: a live all-models week above
+  `--target-week-max` and below 100%, with the session below `--session-at`,
+  is weekly room that keeps the host off credit logins (issue #3860), and
+  that test also reads the session and all-models week alone. So does the
+  test of whether the live login is eligible: at or above `--session-at`
+  with an eligible all-models week, it keeps the API key, and a credit login
+  whose session is at or above `--session-at`, unused as it would with no
+  model week spent. The time at which each plan login, the live one
+  included, regains room is taken from its session and all-models week
+  alone as well (issue #3885). That time is read for the `--overflow-wait`
+  test off a live plan login and off a credit login that cannot spend, for
+  the test of whether a stored reset has passed, which makes a plan login
+  unknown and reads it again, and for the logins the ALERT names as
+  regaining room within the wait. So a named model's reset neither starts
+  nor ends that wait, and never hides a session reset that has passed. A
+  plan login read again for a passed reset is not rejected for a named
+  model's week: the decision made again judges it on its session and
+  all-models week. It may move to a plan login whose session and all-models
   week are below `--session-at` and `--week-at` and which has no per-model
   week at or above `--week-at`. When the model week alone would have moved it
   onto overflow, the rotate log has one line, `overflow: not entered for
@@ -10166,8 +10192,98 @@ session and all-models week alone:
   not reject it for a named model's week.
 
 A step's standing [record of a limit on one model](#a-limit-on-one-model)
-is read as that model's spent week by these rules, named or not (issue
-#3706).
+is read as that model's spent week by these rules (issue #3706). On the
+live plan login, a named model's week still counts in two cases (issue
+#3885): a standing record for that model, when `--models` is unset or names
+the model, and a spent week of a model `--models` names. Such a week is
+judged as follows:
+
+- When the live login's session and all-models week need no swap, by
+  `--session-at` and `--week-at`, the counted week makes a move due. The
+  move goes only to a plan login whose session and all-models week have room
+  and whose per-model weeks are all below `--week-at`. With none, the watch
+  stays. No credit login, pay-per-token login or `--credit-fallback` profile
+  is taken for it. A plan login above `--target-week-max` that is
+  [weekly room above the ceiling](#weekly-room-above-the-ceiling) and has
+  room for that model is plan capacity, and the move takes it when no
+  eligible plan login at or below the ceiling is room for the overflow
+  decision (issue #3860). A plan login whose all-models week is at or above
+  `--week-at` and at or below `--target-week-max` is not taken for the move,
+  as before this change; while one is room for the overflow decision, the
+  watch stays and no login above the ceiling is taken either. A plan login
+  on which a named model's week would count once it is live, by the same two
+  cases, is no target while the live plan login is itself room for the
+  overflow decision, judged on its session and all-models week. After a
+  move onto a login above the ceiling, that login keeps its own room and the
+  next cycle stays. Off a live login that is not itself room, with a credit
+  login or the API key marked and free of a block, such a login is kept out
+  only where the decision without it moves onto a plan login above the
+  ceiling in the same cycle, as described in
+  [weekly room above the ceiling](#weekly-room-above-the-ceiling): off a
+  live login past `--session-at`, the host goes to the login above the
+  ceiling directly and is not moved twice. Where that login cannot be taken
+  in the same cycle, for example because it is in another organisation and
+  the live login may not cross, or the `--overflow-wait` gate has not
+  passed, such a login stays a target ahead of overflow, as before (issues
+  #3706, #3714). A watch cycle that has read no credit login yet reads the
+  credit logins before it decides between the two. The live login has no room for
+  that model: it is judged on its reading as measured, whose week is at or
+  above `--week-at`, so the move may cross organisations as off any live
+  login spent on its week (issue #3368). A record that does not
+  stand, and a named week with neither case, make no move due on their own.
+- When the session or all-models week needs a swap on its own, the counted
+  week is not what narrows the targets. The live login cannot serve that
+  model, so it is read as having no room, as on a host without the flag: the
+  move onto a plan login needs no margin and may cross organisations. That
+  reading is for plan targets only. A credit login, the API key and the
+  default pointer of issue #3862 are reached in another organisation only
+  where the session and all-models week alone may cross, so session
+  pressure alone never crosses to them. While the session is
+  below `--session-at` and the all-models week is at or below
+  `--target-week-max`, the rule above still keeps the host off credit
+  logins, pay-per-token logins and the `--credit-fallback` profile, and it
+  keeps only a move onto a plan login with no per-model week at or above
+  `--week-at`, as for any named model's week (issue #3689). Above
+  `--target-week-max` with the session below `--session-at` and both windows
+  below 100%, the live login is weekly room (issue #3860) and stays off
+  those too. The `--credit-fallback` profile is taken only when the live
+  login has no room on its session and all-models week alone, so a counted
+  week never moves the host onto it unless it would be taken with no record
+  and no `--models`: a session at or above `--session-at` and below 100%,
+  with an all-models week below 100%, takes no fallback. The default pointer
+  of issue #3733 reads the live login's room the same way, so a named week
+  alone writes no pointer, and a pointer the rotator wrote ends at a cycle
+  in which the live login has that room, even with a named week at 100%.
+  A live login under any standing block, a credit login included, never has
+  that room, whatever its windows read, so the pointer is written and kept
+  for it as before.
+  The pointer crosses organisations only where the session and all-models
+  week alone may cross: the organisation of the credit login a session runs
+  in is read from its folder's `.claude.json`, with no request. That check
+  holds on every host, with or without the flag: where session pressure
+  alone may not cross, no pointer names a credit login in another
+  organisation. The API key, a credit login and the fallback are
+  entered only where the session and all-models week alone would enter
+  them, as with no model week spent.
+- When a week of a model the flag does not name makes the move due on its
+  own, the counted model ranks plan logins with room for it first. It
+  removes no login from the pool: a plan login with room only for the
+  unnamed model is still taken where it would be without the record. Room
+  for the counted model ranks ahead of the `--session-at` line and of more
+  room: a login with room for it is taken before one with more room or a
+  lower session whose week for it is spent, since a move onto a login that
+  cannot run that model's work does not serve the host. The first pick is
+  made by the rotator's own target rules for the move being made, the
+  [session room](#session-room) and margin rules of issue #1906 included, so
+  it never takes a login those rules would not take. Ranking never changes
+  the [organisation pool](#rotate-target-choice): the first pick is taken
+  only when it is in the organisation group the move without the ranking
+  would use, so a counted model that only ranks never makes the move cross
+  to another organisation, or leave the live login's organisation, where
+  that move would not.
+
+The move's `swap` line is followed by a line naming the counted model; see
+[Rotate log](#rotate-log).
 
 Name a model only when sessions on that model can wait for its week to
 reset: on a host whose supervising sessions run on that model, keeping the
@@ -10994,8 +11110,11 @@ stands:
   `until`, beside the weeks the probe read. Every rule that reads a spent
   model week reads it: a live login with the record is moved off, to a
   login with room for that model first; a target with the record
-  [ranks](#ranking) behind every target with room for that model; and
-  `--overflow-ignores-model-week` applies to it as to a spent week.
+  [ranks](#ranking) behind every target with room for that model. On a
+  login other than the live plan login, `--overflow-ignores-model-week`
+  applies to it as to a spent week. On the live plan login it counts despite
+  the flag when `--models` is unset or names the model (issue #3885; see
+  [Rotate overflow](#rotate-overflow)).
 - When the probe already shows that model's week at 100% or more, nothing
   is added. A failed, unknown or still-running probe is left as it is, so a
   record never turns a reading the rotator could not take into one with no
@@ -11592,8 +11711,8 @@ starts no rotator.
   it has room unless such a block stands. A stay there is `stayed`, not a
   no-capacity ALERT. So a step waiting on a usage limit runs again after the
   move, and the limit-resume hook resumes the sessions it waits for. The
-  move is also a move between plan logins, as the swap's account-move
-  approval treats it: the swap record carries `rotator_plan_move`, so the
+  move also counts as a move between plan logins: the swap record carries
+  `rotator_plan_move`, so the
   [login-move resume](#login-move-resume) hook continues sessions that show
   the account-change menu after it.
 - A live named profile whose sign-in has ended is left to the cycle's own
@@ -13627,6 +13746,7 @@ run and prints their `reread:` lines; see
 | `auto-switch: profile <name> was passed over: it has no login file and the macOS Keychain could not be read (<cause>)` | macOS only. This cycle's [capacity file](#capacity-writers) write left overflow profile `<name>` out because its [Keychain could not be read](#keychain-unreadable). Written once while that lasts, and again when the Keychain is unreadable again after a cycle in which it answered, or after the rotator restarts. An excluded profile gets no line. The cycle goes on. |
 | `overflow: on <name>; no measured plan login below 100%, next plan reset <time\|unknown>` | Written after an `overflow-in` swap. When eligible plan logins at or above `--session-at` were passed over, it reads `no measured plan login below --session-at (<names> at or above it)` in place of `no measured plan login below 100%`, and so does the `overflow: staying on` line. When plan logins were counted as not measured, both lines end with `; <N> not measured (<name> (<why>), ...)` (issue #3689). `<why>` is the candidate skip, such as `session running by process <pid> (<exe>)`, `leased`, `hosting`, `parked`, `no account` or `directory refused`; `reset passed, not read again`; or the label of a failed read, such as `HTTP 429`. The cycle makes no test call on such a login, so no call's answer is named (issue #3848). The `per-token` line names them in the same way. |
 | `overflow: staying on <name>; <why>; no measured plan login below 100%, next plan reset <time\|unknown>` | Written in every cycle that stays on overflow profile `<name>`. `<why>` is `below its thresholds`, or `at a threshold, no login with room` when the login's session or a week is at a threshold or its projected session reaches `--session-at` and no login can take its place. After `overflow-in` the `overflow: on` line is written instead (issue #3728). |
+| `move due: the <model> (step limit recorded\|listed in --models) week counts although --overflow-ignores-model-week names it` | Written after the `swap` line of a move off the live plan login that a week of `<model>` made due although `--overflow-ignores-model-week` names the model: a standing step limit record for it, or `--models` naming it. Names no login. A preview writes it after its `would swap` line (issue #3885). See [Rotate overflow](#rotate-overflow). |
 | `overflow: not entered for <name>; only its <model> week is at or above --week-at, its all-models week and session have room` | The live plan login's week for `<model>`, a model `--overflow-ignores-model-week` names, alone would have moved it onto a marked overflow profile, and the rule declined it: its session and all-models week leave it room. Written in each such cycle, which stays on the plan login (issue #3689). See [Rotate overflow](#rotate-overflow). |
 | `overflow: off <name>; back on plan profile <name>` | Written after an `overflow-out` swap. |
 | `ALERT: overflow profile <name> hit its spend limit; blocked until <time>` | A [spend block](#overflow-spend-limit-block) was recorded. Written once per block. |
@@ -13645,7 +13765,7 @@ run and prints their `reread:` lines; see
 | `damp: <name> later reading shows room; swap-back allowed` | A reading of `<name>` taken after the rotator swapped away from it shows room, so its `swapped_away` entry was removed. Written in the [record step](#rotate-cycle), after the cycle's `swap`, stay or ALERT line, and never by `--dry-run`. |
 | `ALERT: no profile has capacity live=<name> s=<n>% w=<n>% (candidates: <counts>)` / `ALERT: no capacity known live=<name> s=<n>% w=<n>% (candidates: <counts>)` | No login is eligible and the live login is past a threshold or has no room. The first wording is written only when every other plan login is known, by a fresh or last good reading, to have a window at 100%, a spend limit or an active block; a login the cycle skipped before probing it is never read, so it keeps the second wording. The second is written in every other case. `<counts>` lists, in this order and leaving out any zero count, `<N> unknown (<label>)` for each [label](#rotate-unknown-readings) in the order `HTTP 429`, `transport`, `identity unavailable`, `timeout`, `still running`, `probe error`; `<N> not read (<reason>)` for each plan login skipped before any probe, in the wording of that login's `skip:` line (written when the set of skipped logins changes, so often in an earlier cycle); `<N> failed`; `<N> blocked until <time>`, the earliest block end as UTC to the minute; `<N> exhausted`; `<N> above week ceiling <n>%`; and `unknown (timeout)` when the confirmation deadline left a target unread. With nothing to count it is `candidates: none`. The line holds no profile names. The ALERT kind stays `no-capacity`, and the key is `no-capacity` for the first wording and `no-capacity/known` for the second, so a change of wording writes a new line and a change in the counts does not. `--dry-run` prints it as `would alert: no profile has capacity live=<name> s=<n>% w=<n>% (candidates: <counts>)`, or `would alert: no capacity known ...`, without the `ALERT: ` prefix. See [Rotate no target](#rotate-no-target). |
 | `ALERT: credit logins unavailable (session running): <profiles>; staying on <name> (candidates: <counts>)` | Written in place of the two lines above when a session runs on a credit login, no other ALERT applies and the rotator does not point new launches at that login (next line). `<profiles>` lists the credit logins with a running session, and `<counts>` is as above. Such a credit login is not a target: after a swap, the session and the live login would both use the same login, and either could refresh its token. The ALERT kind stays `no-capacity`, and the key is `no-capacity/credit-session`. In the same case, the `API key not used`, `overflow marked but held` and `the API key is blocked` ALERTs end with `; credit logins unavailable (session running): <profiles>`. |
-| `ALERT: new launches use credit login <credit> through the default pointer, since a session runs in its folder; <name> stays in ~/.claude` | Written in place of the line above when the live login `<name>` has no room, exactly one usable credit login is kept out only by a session running in its folder, and the overflow rule would move onto it were it free (issue #3733). The rotator writes the default pointer naming `<credit>` and a record that it wrote it; no login file moves. The ALERT kind stays `no-capacity`, and the key is `no-capacity/credit-pointed`. The pointer is cleared at the rotator's next move. |
+| `ALERT: new launches use credit login <credit> through the default pointer, since a session runs in its folder; <name> stays in ~/.claude` | Written in place of the line above when the live login `<name>` has no room, exactly one usable credit login is kept out only by a session running in its folder, and the overflow rule would move onto it were it free (issue #3733). The rotator writes the default pointer naming `<credit>` and a record that it wrote it; no login file moves. The ALERT kind stays `no-capacity`, and the key is `no-capacity/credit-pointed`. The pointer is cleared at the rotator's next move, and at any cycle in which the live login has fresh room on its session and all-models week, read with no week of a model that `--overflow-ignores-model-week` names counted and under no standing block, on any host and whatever the cycle decides, a refused swap included (issue #3885). |
 | `stay: live room <R>, best other login has room <M>, a move needs <N>` | The live login has room, a login is eligible, and none has the `N = R + max(--margin, 1)` room that a move needs. When only a login in another organisation has room, `best other login has room <M>` reads `only a login in another organisation has room`. When the live probe read nothing usable, `<R>` is `unknown` and `<N>` is `--margin`. Written once per key `no-capacity/stay`, advisory when the live reading qualifies (see [Rotate advisory alert](#rotate-advisory-alert)). It is not an ALERT. `--dry-run` prints `would stay (live room <R>, ...)`. |
 | `stay: held after last swap (<S>s of <H>s): <name> is at s=<n>%, at or above --session-at` | The [hold](#rotate-hold) kept the rotator on the live login, which has room, instead of moving to `<name>`. Written once per key `no-capacity/held`, advisory when the live reading qualifies. |
 | `stay: no candidate confirmed by a fresh reading` | Every qualifying login was rejected at [confirmation](#rotate-confirmation), at least one of them unknown or superseded, whatever room the live login has. When every rejection showed no room, the no-target line is written instead. Written once per key `no-capacity/unconfirmed`, advisory or hard as the [advisory rule](#rotate-advisory-alert) says. |
@@ -15103,8 +15223,9 @@ another account and that nothing was sent. Claude Code keeps the answer
 `login:<account uuid>:<organization uuid>>login:<account uuid>:<organization uuid>`,
 with the value `true` (issue #3777).
 
-amplihack gives that answer in advance for moves among the plan logins of
-one organization (issue #3884). It is on by default. The setting is
+amplihack gives that answer in advance for every move among the known
+accounts, in every Claude config folder the host's sessions use (issues
+#3884 and #3916). It is on by default. The setting is
 `--approve-account-moves on|off` (see [Rotate settings](#rotate-settings))
 or `AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES`. `0` and `off` turn it off, and
 `1` and `on` turn it on. An empty variable counts as unset, which leaves it
@@ -15119,159 +15240,194 @@ it gets no `AMPLIHACK_ROTATE*` variable (see [Rotate daemon](#rotate-daemon)),
 so the process that moves the login reads the setting it was started with.
 To change it, set the variable in the shell that runs `rotate start`, or
 for the launches that autostart the rotator, and start the rotator again.
-An accepted `profile login` reads the variable from its own environment.
-With the setting off, nothing is added to `~/.claude.json`, no backup is
-kept and no line is logged. Turning it off removes no pair already
-written.
+`profile login`, `profile add` and `profile switch` read the variable from
+their own environment. With the setting off, nothing is added to any
+`.claude.json`, no backup is kept and no line is logged. Turning it off
+removes no pair already written.
 
-Two things write the pairs:
+The known accounts are the union of:
 
-- the rotator's own move onto a plan login, in the same write that puts
-  the incoming `oauthAccount` in `~/.claude.json`;
-- an accepted `amplihack profile login` of a plan profile, once the
-  account the profile now holds is recorded. It writes only into a
-  `~/.claude.json` that exists and holds a JSON object, never the
-  profile's own `.claude.json`, and only when a pair is missing. A write
-  that fails prints one warning and logs one rotate log line (below), and
-  the login stands.
+- every profile in the store with a usable expected record (see
+  [Recorded account](#recorded-account)), whatever its kind: plan, credit
+  (marked for overflow), API-key, excluded, and in any organization;
+- every account a config folder's `.claude.json` already names: its
+  `oauthAccount`, and each account in `knownAccounts` in each of its
+  organizations. Claude Code writes `knownAccounts` as an object keyed by
+  the account uuid, whose value holds `organizations`, an object keyed by
+  the organization uuid; an entry of any other shape gives no account;
+- at a rotator move, the incoming account and, unless the outgoing login
+  was an API key, the outgoing account. A sign-in records its account
+  before the write, so it is among the profiles above.
 
-Each adds both directions of every pair among the plan logins signed in to
-the target's organization: the incoming login's at a move, the new
-login's at `profile login`. A plan login here is a profile that is not
-marked for overflow at any tier and is not an API-key profile, with an
-expected record that names an account uuid in that organization. At a
-move, the incoming account and, when it is a plan login of the same
-organization, the outgoing account count as well, record or not. The
-incoming profile's kind is the one the swap read before the move, while
-its login file was still in its folder, so a subscription profile that
-also has an API-key setting gets its pairs. At `profile login` the account
-is the one the login was accepted with, and the pairs are written only
-once its record is saved. So whichever plan login of the organization a
-session started on, the file holds the pair from it to the incoming login.
-Whether that keeps the menu away from a session already running is not
-shown (see the end of this section). With `N` such logins, the
-organization has `N × (N − 1)` pairs once one write has run. Three things
-follow that the figure does not show:
+An account without both an account uuid and an organization uuid, or with
+`:`, `>` or `@` in either, gives no key, so an e-mail address is never
+written. With `N` known accounts, each folder holds `N × (N − 1)` pairs
+once one write has run.
+
+The config folders are `$HOME`, whose file is `~/.claude.json`, and the
+folder of each profile in the store, whose file is
+`<root>/<profile>/.claude.json`. A folder reached twice, compared by its
+canonical path, is written once. Nothing outside the profile root is
+searched. A folder whose `.claude.json` does not exist is skipped and no
+file is made there: Claude Code makes it at first launch, and the next
+write fills it. The rotator's move still makes `~/.claude.json` when it
+is missing, as it puts `oauthAccount` there.
+
+These write the pairs:
+
+- the rotator's own move, into `~/.claude.json`, in the same write that
+  puts the incoming `oauthAccount` there. A move onto an API-key login
+  writes no `oauthAccount`, so that write carries no pair;
+- every rotator cycle that is not a dry run (`--dry-run`), into every
+  folder, after the cycle. The first cycle after `rotate start` or
+  `rotate watch` is the write at start. The watch (`rotate start` and
+  `rotate watch`) writes after a cycle that failed too, unless it failed
+  because the external rotator holds its lock, which may be moving a login
+  at that moment. The one-shot `profile rotate` writes nothing after a
+  cycle that failed. A paused rotator runs no cycle and writes nothing. A
+  pair a running session drops when it saves its copy of the file comes
+  back at the watch's next cycle, so within one interval (600 seconds by
+  default, see [Rotate settings](#rotate-settings)), or sooner when a
+  [wake](#rotate-wake) starts the cycle early;
+- an accepted `amplihack profile login`, into every folder, once the
+  account the profile now holds is recorded. A write that fails prints one
+  warning and logs one rotate log line (below), and the login stands;
+- `amplihack profile add`, into every folder, after the profile is made;
+- `amplihack profile switch` that moves a login, into every folder, after
+  the swap, the rotation hold, the default pointer, the ledger, the swap
+  record and the shared-folder links. A switch whose login moved but whose
+  later write failed writes them too. A switch that moves nothing (the
+  profile is already live, or only the pointer moves) writes none.
+
+Nothing is written by a recovery of an interrupted swap.
+
+Two things follow that the counts do not show:
 
 - The expected record is written by an accepted `profile login`, and also
   by a seed (a rotate cycle's or `profile seed-record --write`), an
-  adoption and a swap from a profile that had no record (see
-  [Recorded account](#recorded-account)), so each of those makes a login
-  count here.
-- A profile in the auto-switch `exclude` list counts as a plan login here:
-  only an overflow mark or an API-key kind leaves a profile out.
+  adoption and a swap from a profile that had no record, so each of those
+  makes an account count here.
 - The pairs take room. With 36-character ids a pair is about 170 bytes as
-  written, so the 3,080 pairs of 56 logins add about half a megabyte to a
-  file that every session parses and rewrites. The pairs of a login
-  removed later stay. Each of the seven daily backups (below) is a full
-  copy of the file with everything in it, `primaryApiKey` included where
-  the file holds one.
+  written, so the 3,080 pairs of 56 accounts add about half a megabyte to
+  each folder's file, which every session in that folder parses and
+  rewrites. The pairs of an account removed later stay. Each daily backup
+  (below) is a full copy of the file with everything in it,
+  `primaryApiKey` included where the file holds one.
 
-Nothing is written for:
-
-- a login in another organization;
-- a credit login or an API-key login. A move onto either writes no pair
-  and keeps the account menu, which the
-  [login-move resume](#login-move-resume) hook answers. A move off a
-  credit login or a live API key onto a plan login writes the pairs of the
-  plan logins only;
-- a `profile switch` or any other hand move, and a recovery of an
-  interrupted swap;
-- `profile add`;
-- a record or account without both an account uuid and an organization
-  uuid, or with `:`, `>` or `@` in either, so an e-mail address is never
-  written.
-
-A rotator move whose live login no profile holds adopts that login into a
-new profile and writes as any other move. Once the adopted login is a plan
-profile of the incoming organization, it gets its pairs like any other
-plan profile.
-
-Claude Code reads and rewrites `~/.claude.json` often, and `profile login`
-did not write that file before. Each write runs in this order:
+Claude Code reads and rewrites `.claude.json` often. Each folder is
+written on its own, in this order:
 
 1. Read the file (at most 32 MiB, never through a symlink). When it lacks
-   a pair, keep the day's backup (below).
+   a pair, keep the folder's backup for the day (below).
 2. Read the file again.
 3. Add the missing pairs to what the second read found.
-4. Replace the file atomically, keeping its mode.
+4. Outside the rotator's own move, compare the file's inode, size and
+   modification time with those of the second read. When they differ,
+   another process wrote the file meanwhile: the folder is left as it is
+   and gets no pair this time, with one warning and one rotate log line.
+   The watch's next cycle tries again.
+5. Replace the file atomically, keeping its mode.
 
-No key is changed in what the second read found except the pairs added
-and, at a rotator move, `oauthAccount`. A pair already there keeps its
-value, whether `true`, `false` or anything else, and nothing is removed.
-A write by another process that lands after the second read and before
-the replace is lost, because the replace puts back what was read. That
-window holds the merge and the write, sync and rename of the new copy.
-The backup is written and synced before the second read, so it is not in
-the window, and a write that lands during the backup is kept. The rotator
-writes under the rotate lock and Claude's refresh locks. `profile login`
-writes under the state lock it already holds, the lock the rotator's swap
-takes too. Neither lock is one that Claude Code is known to take, so
-neither closes the window. There is no wait, retry or timer.
+Outside the rotator's own move, a file that is not a regular file of the
+current user, or that others may write, is skipped. No key is changed in
+what the second read found except the pairs added and, at a rotator move,
+`oauthAccount`. A pair already there keeps its value, whether `true`,
+`false` or anything else, and nothing is removed. A write by another
+process that lands after the comparison and before the replace is lost,
+because the replace puts back what was read with the pairs added. What is
+lost is the other process's write, and no cycle restores it. That window
+holds the write, sync and rename of the new copy. At the rotator's own
+move there is no comparison, because the move must put the incoming
+`oauthAccount` in place, so its window starts at the second read. The
+backup is written and synced before the second read, so it is not in the
+window, and a write that lands during the backup is kept.
+
+Every write runs under the state lock. `profile login` already holds it,
+and the rotator's move writes inside its swap, which holds it too. The
+write after a cycle, `profile add` and `profile switch` wait for it for at
+most two seconds, the same wait the cycle takes for the lock. When it
+stays busy, no pair is added, and one warning and one rotate log line say
+so; a running rotator adds them at a later cycle. Claude Code is not
+known to take this lock, so it does not close the window above. There is
+no retry or timer of its own.
 
 When a pair is missing from an existing file, its bytes are kept as that
-day's backup, at
-`<root>/.auto-switch.d/rotate/claude-json-backups/<YYYY-MM-DD>.json`
-(mode `0600` in a `0700` folder; the date is the UTC day). The bytes are
+folder's backup for the day: for `$HOME` at
+`<root>/.auto-switch.d/rotate/claude-json-backups/<YYYY-MM-DD>.json`, and
+for a profile at
+`<root>/.auto-switch.d/rotate/claude-json-backups/profiles/<profile>/<YYYY-MM-DD>.json`
+(mode `0600` in `0700` folders; the date is the UTC day). The bytes are
 written and synced under a temporary name in that folder, then moved to
 the dated name without replacing a file there, so a write cut short never
 stands as the day's backup; a temporary file such a write left is
 replaced by the next backup. The first backup of a day is kept and later
-writes that day keep none. Each time a
-new day's backup is written, the folder keeps the seven newest backups by
-date, the new one always among them, and older ones are removed. Only
-regular files named as a date are counted or removed, so a file you put
-there yourself stays. Each backup is a full copy of the file, up to the
-32 MiB read limit, so the folder holds at most seven such copies. A
-session that saves a copy it loaded earlier can drop pairs (below), so on
-a busy host a new backup can be kept most days.
+writes that day keep none. Each time a new day's backup is written, that
+folder keeps its seven newest backups by date, the new one always among
+them, and older ones are removed. Only regular files named as a date are
+counted or removed, so a file you put there yourself stays. Each backup is
+a full copy of the file, up to the 32 MiB read limit, with everything in
+it, `primaryApiKey` included where the file holds one, and only its owner
+may read it. A session that saves a copy it loaded earlier can drop pairs,
+so on a busy host a new backup can be kept most days.
 
-Each write that carries pairs logs one rotate log line with two counts,
-pairs added and pairs already present, for example
-`approvedAccountMoves: 3 pair(s) added, 3 already present`. At a rotator
-move the line is logged even when nothing was missing. At `profile login`,
-a sign-in that finds nothing missing writes nothing and logs nothing. No
-profile name, e-mail address or id is logged.
+In all, at most seven copies are kept for `$HOME` and seven for each
+profile, so with `P` profiles at most `7 × (P + 1)`. Old copies are
+removed only when a new day's backup is written in the same folder: a
+folder written on one day only keeps that copy until it is written on a
+later day, with no other limit. `amplihack profile remove` removes that
+profile's backups with the profile, under the state lock, so a cycle that
+was writing the folder cannot leave one behind. The profile is removed
+first; when its backups cannot be removed, the command fails and says so.
 
-A write that would add pairs adds none, with one warning (on stderr, or
-in `rotate.err` for a background rotator) and one rotate log line that
-starts `approvedAccountMoves: no pair added,` and says which of these it
-met:
+Each folder written logs one rotate log line with two counts, pairs added
+and pairs already present. The line names the folder: `$HOME` as
+`approvedAccountMoves:` and a profile as `approvedAccountMoves in profile
+<profile>:`, for example
+`approvedAccountMoves in profile work: 3 pair(s) added, 3 already present`.
+At a rotator move the `$HOME` line is logged even when nothing was missing.
+Elsewhere a folder that has no pair missing is not written and logs
+nothing. No e-mail address or account id is logged.
 
-- `.auto-switch`, which holds the overflow marks and the kinds, cannot be
-  read or trusted;
+A folder whose write would add pairs adds none, with one warning (on
+stderr, or in `rotate.err` for a background rotator) and one rotate log
+line that names the folder, says `no pair added,` and says which of these
+it met. The other folders are still written. The rotator logs a folder's
+cause when it first meets it, and again only when the cause changes or
+comes back after the folder was written or needed nothing, so a cause
+that lasts is one line and not one at every cycle. A command logs each
+time it runs.
+
 - the profile root cannot be read: it cannot be listed, or its state
-  cannot be opened;
-- `~/.claude.json` is not a readable regular file holding a JSON object.
-  At a rotator move the existing warning that its account was not updated
-  is printed too. At `profile login` a missing file writes nothing and
-  logs nothing;
+  cannot be opened. Nothing is written in any folder;
+- the state lock is busy (above). Nothing is written in any folder;
+- the `.claude.json` is not a readable regular file holding a JSON
+  object: a symlink, larger than 32 MiB, unreadable or not JSON. At a
+  rotator move the existing warning that its account was not updated is
+  printed too;
+- the `.claude.json` is not the current user's own, or others may write
+  it;
 - the value of `approvedAccountMoves` is not an object. It is left alone,
   and at a rotator move the incoming `oauthAccount` is still written;
 - the day's backup cannot be kept. The warning gives the error, and at a
   rotator move the incoming `oauthAccount` is still written;
-- at `profile login`, `~/.claude.json` cannot be replaced. The warning
-  gives the error, the file is left as it was and the login stands. At a
-  rotator move the same write carries `oauthAccount`, and its failure is
-  an error of the swap itself, as it was before.
+- another process changed the `.claude.json` after it was read for the
+  write (step 4 above). It is left as that process wrote it;
+- the `.claude.json` cannot be replaced. The warning gives the error and
+  the file is left as it was. At a rotator move the same write carries
+  `oauthAccount`, and its failure is an error of the swap itself, as it
+  was before.
 
-In each case but the last, no pair is added on purpose: a pair once
-written is never removed, so a mark or a file that cannot be read must not
-let one in.
-
-Pairs are never removed, and pairs naming a login since removed stay. They
-are not pruned, because a pair written here cannot be told apart from the
-same pair a person approved in Claude Code.
+Pairs are never removed, and pairs naming an account since removed stay.
+They are not pruned, because a pair written here cannot be told apart from
+the same pair a person approved in Claude Code.
 
 What has not been shown in a run: that a running session reads
 `approvedAccountMoves` again before it checks its owner, rather than
 using the configuration it loaded at start. No pane capture yet shows a
-standing session taking its next turn with no menu after such a move,
-which is the check issue #3884 asks for. A running session that saves
-the copy it loaded can also drop pairs written since; the next move or
-`profile login` writes them again. A session the pairs do not reach is
-answered in its pane by the [login-move resume](#login-move-resume) hook,
-within the limits stated there.
+standing session taking its next turn with no menu after such a move. A
+session the pairs do not reach is answered in its pane by the
+[login-move resume](#login-move-resume) hook, within the limits stated
+there.
 
 #### Login-move resume
 
@@ -15297,9 +15453,8 @@ A move qualifies only when all of these hold, read together:
   cycle writes, and only for a move between plan logins: a `profile
   switch`, a move onto or off an overflow login and a move involving an
   API-key login leave it out, so none of them qualifies. A move onto the
-  [credit fallback](#rotate-credit-fallback) for want of plan room is a
-  move between plan logins, as the swap's account-move approval treats it,
-  and carries it;
+  [credit fallback](#rotate-credit-fallback) for want of plan room counts
+  as a move between plan logins and carries it;
 - the record has no overflow, or only the credit fallback's (tier `0`),
   and the ledger still shows the record's `live_login` live, not on an
   overflow profile and not as an API-key login.

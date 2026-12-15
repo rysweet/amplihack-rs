@@ -20,6 +20,9 @@
 //! hold:
 //!
 //! - the verdict is the ALERT: no other pass, credits included, made a move;
+//!   or, issue #3885, a stay the #3689 rule made off a live login whose
+//!   named model week counts (`Verdict::model_held`), read as off a spent
+//!   login, since it has no room for that model;
 //! - the live login is a plan login, not an overflow login;
 //! - the live login is due to move and does not hold the per-token tiers on
 //!   its own account: it has no room as measured (a standing block, a window
@@ -81,8 +84,12 @@ pub(in crate::commands::profile::rotate) fn last_resort(
 ) -> Verdict {
     let s = input.settings;
     let is_overflow = |n: &ProfileName| input.overflow.iter().any(|e| &e.name == n);
-    let spent = live_spent(input);
-    if verdict.decision != Decision::Alert || !(spent || live_moving(input)) {
+    // Issue #3885: a stay the #3689 rule made off a live login whose named
+    // week counts (`Verdict::model_held`) is read as the ALERT off a spent
+    // login: that login has no room for the counted model.
+    let held = verdict.model_held;
+    let spent = held || live_spent(input);
+    if (verdict.decision != Decision::Alert && !held) || !(spent || live_moving(input)) {
         return verdict;
     }
     // Off a live login that still has room, only when weekly room above the
@@ -140,6 +147,8 @@ pub(in crate::commands::profile::rotate) fn last_resort(
         tag: None,
         key_held: Vec::new(),
         above_ceiling: Some(to),
+        model_declined: None,
+        model_held: false,
         ..verdict
     }
 }

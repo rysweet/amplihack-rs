@@ -148,12 +148,18 @@ fn a_named_spent_model_week_does_not_move_to_a_target_past_the_week_threshold() 
     });
 }
 
+/// The live all-models week is spent (100%). Issue #3860 makes a live
+/// all-models week above `--target-week-max` and below 100% with session
+/// room weekly room that holds credits off; issue #3885 reads that test on
+/// the session and all-models week alone when the only spent model week is
+/// named, so 99.5% here would stay (see
+/// `a_named_week_takes_no_credit_login_above_the_week_ceiling`).
 #[test]
 fn a_spent_all_models_week_with_no_plan_room_still_enters_overflow() {
     exercise(&["credit"], |f, ctx, start| {
         name_fable(ctx);
         f.mark_overflow("credit");
-        let live = reading(start, 18.0, 99.5, &[(100.0, start + 60)]);
+        let live = reading(start, 18.0, 100.0, &[(100.0, start + 60)]);
         // The only plan target has no session room.
         let spare = reading(start, 96.0, 89.0, &[(100.0, start + 120)]);
         let table = [("spare", spare), ("credit", reading(start, 0.0, 0.0, &[]))];
