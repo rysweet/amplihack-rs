@@ -189,6 +189,38 @@ rotate log:
   having no room for that model while the record stands (issue #3706; see
   [A limit on one model](./profile-command.md#a-limit-on-one-model)).
 
+A stop in a session that no step supervises reaches the same writers
+through the `limit-resume` hook, which hands a limit stop on the rotator's
+live login of a `~/.claude` session to `amplihack profile note-limit`
+(issue #3392). It does so for a repeat delivery of a stop it has already
+seen and for a print-mode session too, which it then leaves without a wait
+(issue #3896). A record or block that already stands is kept as it is. See
+[Resume decision](./profile-command.md#resume-decision).
+
+A supervised step is left to the supervisor alone. Each supervised attempt
+starts Claude with `AMPLIHACK_STEP_SUPERVISED` set to the attempt launch's
+own process id, and the hook hands no print-mode stop on from a session
+whose Claude process is a child of that launch. The supervisor knows
+the step's `--model` and the hook does not, so only the supervisor can
+apply the step's own rules: a spend limit that names no model, met on a
+plan login by a step on one model, is recorded as a limit on that model
+with no block (issue #3817), and a spend limit that states a window writes
+a block of that window's kind (issue #3702). `note-limit` would write a
+spend block for either, and the rotator would move off a login that still
+serves every other model. An `amplihack` launch that is not itself a
+supervised attempt removes the variable, so a step nested inside a
+supervised one does not inherit it. A `claude` started directly from inside
+a supervised step (by a tool call, or by a program that runs `claude`
+itself) does inherit it, but its parent is a shell, Claude Code or that
+program, not the launch the variable names. The supervisor never sees that
+session's output, so the hook is its one witness and hands its print-mode
+stop on.
+
+A launch whose `claude` is a wrapper that starts Claude Code as a child,
+rather than replacing itself with it, puts the wrapper between the launch
+and Claude Code. The hook then does not count the session as the attempt,
+and hands its print-mode stop on as well as the supervisor recording it.
+
 ```json
 "overflow_blocked": {
   "work": { "at": 1792826100, "until": 1792843200, "reason": "spend_limit", "kind": "session_limit" }

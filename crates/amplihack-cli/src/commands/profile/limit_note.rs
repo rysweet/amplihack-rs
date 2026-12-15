@@ -1,5 +1,5 @@
 //! Issue #3392: `amplihack profile note-limit <login>`, a hidden command the
-//! `limit-resume` hook starts when an interactive session on `~/.claude`
+//! `limit-resume` hook starts when a session on `~/.claude`
 //! stops at a usage limit on the rotator's live login.
 //!
 //! The stop text comes on standard input: the session's last message, or
