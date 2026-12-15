@@ -38,10 +38,10 @@ steps:
       1. **Check hooks installed:**
          ```bash
          test -f .pre-commit-config.yaml && echo "Config found"
-         test -f "$(git rev-parse --git-path hooks/pre-commit)" && echo "Hooks installed"
+         test -x "$(git rev-parse --git-path hooks/pre-commit)" && test -x "$(git rev-parse --git-path hooks/pre-push)" && echo "Hooks installed"
          ```
 
-      2. **Install if needed:** `pre-commit install`
+      2. **Install if needed:** worktree setup installs both hooks (#2626). If the check finds either missing, run `pre-commit install --hook-type pre-commit --hook-type pre-push` and report that the run reached step 12 without hooks.
 
       3. **Run all checks:**
          ```bash

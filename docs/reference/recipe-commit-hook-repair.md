@@ -43,6 +43,7 @@ This page concerns **git hooks**. It has nothing to do with Claude Code hooks
 - [`stage_workflow_changes`](#stage_workflow_changes)
 - [Result line](#result-line)
 - [Step-15 reason grammar](#step-15-reason-grammar)
+- [Hooks in a run's checkout](#hooks-in-a-runs-checkout)
 - [Exit code 79 is terminal](#exit-code-79-is-terminal)
 - [Environment variables](#environment-variables)
 - [Residual risks and detection limits](#residual-risks-and-detection-limits)
@@ -863,6 +864,7 @@ Step-15's `commit_result` line keeps its shape. On failure, `pushed` is
 | `commit-failed` | commit failed and was not a hook rejection (new; see below) |
 | `push-failed` | push failed and was not a hook rejection (unchanged) |
 | `orchestration-unavailable` | status `terminal`; the step exits 79 |
+| `hooks-missing:<op>:<ids>` | the checkout has a `.pre-commit-config.yaml` and lacks the hooks named in `<ids>`; nothing was pushed (#2626) |
 | `hook-rejected-<status>:<op>:<ids>` | the repair loop failed; `<status>` is `stuck`, `refused`, `evaluator_done_unresolved` or `usage_limit`, `<op>` is `commit` or `push`, `<ids>` is the comma-separated id list |
 
 For example: `hook-rejected-stuck:push:cargo-test,check-brick-budget`.
@@ -879,6 +881,43 @@ exit that sets no reason of its own.
 
 The reason is built only from the status, the operation and the sanitised
 ids. The agent's summary and the hook output never appear in it.
+
+## Hooks in a run's checkout
+
+Issue #2626. A clone or worktree starts with no hooks, so a run's commits and
+pushes skipped the repository's checks until something ran
+`pre-commit install`. `amplifier-bundle/tools/workflow_repo_hooks.sh` now
+installs both hook types where a run's checkout is made, and stops a recipe
+push when they are still missing.
+
+`repo_hooks_install [checkout]` does nothing when the checkout has no
+`.pre-commit-config.yaml`, or when `pre-commit` and `pre-push` are both
+executable in `git rev-parse --git-path hooks`. Otherwise it runs
+`pre-commit install --hook-type pre-commit --hook-type pre-push` and prints
+one `INFO:` line. It installs nothing over a configured `core.hooksPath`, and
+it does not install the `pre-commit` tool: both cases print a `WARNING:` and
+return 0.
+
+It runs at these points:
+
+| Where | When |
+|---|---|
+| `workflow-worktree.yaml` step-04 | after a worktree is made or reused |
+| `consensus-issue-worktree.yaml` | after a worktree is made or reused |
+| `autodrive_pr_worktree.sh` | after the PR worktree is made or adopted |
+| `commit_with_pre_commit_guard`, `hook_repair_run commit` | before the first commit attempt |
+| `amplihack_git::install_repo_hooks` | after `--checkout-repo`, the launcher checkout and a multitask workstream clone or reuse it |
+
+`repo_hooks_require_for_push` returns 1, after an `ERROR:` naming each missing
+hook, the hooks directory and the install command, when the checkout has a
+`.pre-commit-config.yaml` and either hook is missing. `hook_repair_run push`
+calls it before the first push attempt; on failure it pushes nothing, sets
+`HOOK_REPAIR_STATUS=hooks-missing` and step-15 reports
+`hooks-missing:push:<ids>`. The plain push steps in `workflow-pr-review.yaml`,
+`workflow-finalize.yaml`, `consensus-publish.yaml`,
+`consensus-pr-feedback.yaml` and `autodrive-crusty-round.yaml` run the same
+check just before `git push`. The push path never installs: it reports and
+stops.
 
 ## Exit code 79 is terminal
 
@@ -964,6 +1003,9 @@ run of the helper resets the same path again and no commit can carry it.
 |---|---|
 | `amplifier-bundle/recipes/tests/test-issue-1671-hook-rejection-repair.sh` | staging and exclusions (including private `run/reports/` files, in temporary repositories), classification, id sanitising, redaction, verdict parsing, refusal cases, usage errors, result-line JSON, and the extracted checkpoint and step-15 bodies against a stub `AMPLIHACK_BIN` |
 | `tests/integration/issue_1671_hook_rejection_repair_test.rs` | runs the shell test from `cargo test` |
+| `amplifier-bundle/recipes/tests/test-issue-2626-run-checkout-hooks.sh` | a fresh clone's first commit and first push run the hooks, a failing hook blocks each, a consensus worktree runs both, `hook_repair_run push` stops on a missing hook, a checkpoint commit runs pre-commit, and a repository without a config is left alone |
+| `tests/integration/issue_2626_run_checkout_hooks_test.rs` | runs the #2626 shell test from `cargo test` and pins its CI step |
+| `crates/amplihack-git/tests/issue_2626_repo_hooks.rs`, `crates/amplihack-cli/src/commands/launch/tests_issue_2626_checkout_hooks.rs` | the Rust installer, and a `--checkout-repo` clone that has both hooks before its first commit |
 
 The stub agent is driven by `STUB_AGENT_ACTION`, a space-separated list of
 actions consumed one per agent round (the last repeating), each exactly `fix`,

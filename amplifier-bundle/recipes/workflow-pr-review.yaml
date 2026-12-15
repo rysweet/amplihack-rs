@@ -240,7 +240,7 @@ steps:
         rm -f -- "$(git rev-parse --path-format=absolute --git-path workflow-feedback-commit-message)"  # unused, so it never reaches a later commit (#3595)
         echo "No staged changes from review feedback"
       fi
-      push_output_file=$(mktemp -t step18c-review-feedback-push-XXXXXX)
+      [ ! -f "$(dirname "$WT_TOOL")/workflow_repo_hooks.sh" ] || bash "$(dirname "$WT_TOOL")/workflow_repo_hooks.sh" require-for-push || exit 1; push_output_file=$(mktemp -t step18c-review-feedback-push-XXXXXX)  # #2626: no push without the hooks
       push_rc=0; push_error="ERROR: git push failed"
       if git rev-parse --abbrev-ref '@{u}' >/dev/null 2>&1; then
         # #2994: merge a moved remote, never rebase; #2839: autostash keeps the unstaged report. One pull, one push.

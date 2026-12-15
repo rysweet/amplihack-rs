@@ -65,6 +65,8 @@ mod tests_issue_2535_guidance;
 #[cfg(test)]
 mod tests_issue_2589_copilot_deny;
 #[cfg(all(test, unix))]
+mod tests_issue_2626_checkout_hooks;
+#[cfg(all(test, unix))]
 mod tests_issue_3162_route;
 #[cfg(test)]
 mod tests_launch;

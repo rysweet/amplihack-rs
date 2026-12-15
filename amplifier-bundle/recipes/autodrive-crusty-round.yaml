@@ -300,7 +300,7 @@ steps:
       amplihack hygiene artifact-guard --repo . --mode pre-commit || { echo "STOP: artifact guard refused after staging; fix the cause, never bypass (#1528)" >&2; exit 1; }
       git --no-pager diff --cached --name-status --no-ext-diff --no-textconv # read this before committing (#2808)
       git commit --only -F "$(git rev-parse --path-format=absolute --git-path autodrive-crusty-commit-message)" -- "${fix_paths[@]}" || { echo "STOP: the commit failed; read git's reason above. If git could not read the message file, or the message is empty, write this correction's message there and commit again; otherwise fix what the hook reports, never bypass it (#1528)" >&2; exit 1; }
-      rm -f -- "$(git rev-parse --path-format=absolute --git-path autodrive-crusty-commit-message)"; git push  # the commit used its message; the next correction writes a new one
+      rm -f -- "$(git rev-parse --path-format=absolute --git-path autodrive-crusty-commit-message)"; { [ ! -f "{{autodrive_launch_tools}}/workflow_repo_hooks.sh" ] || bash "{{autodrive_launch_tools}}/workflow_repo_hooks.sh" require-for-push; } && git push  # the commit used its message; the next correction writes a new one. #2626: no push without the hooks
       ```
 
       A refused push does not end the step. Read git's own message and act on what it says: if the remote moved, merge it and push again; if a hook objected, fix the cause and push again. Never a flag that skips the hooks, never a force push, never rewriting history. If the branch on the remote still does not carry the commit after that, report that outcome plainly and quote git's message as the evidence, with any token or password in a URL replaced by ***, rather than reporting the round as done.

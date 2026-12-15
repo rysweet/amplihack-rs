@@ -87,7 +87,7 @@ steps:
           echo "ERROR: git pull --no-rebase failed during consensus step9-commit (exit $pull_rc); nothing was pushed" >&2
           PUSH_REASON="push_failed"
         else
-          push_rc=0; redact_to_stderr git push ${FIRST_PUSH_BRANCH:+-u origin "HEAD:$FIRST_PUSH_BRANCH"} || push_rc=$?
+          push_rc=0; { [ ! -f "$H/workflow_repo_hooks.sh" ] || bash "$H/workflow_repo_hooks.sh" require-for-push; } || push_rc=$?; [ "$push_rc" -ne 0 ] || redact_to_stderr git push ${FIRST_PUSH_BRANCH:+-u origin "HEAD:$FIRST_PUSH_BRANCH"} || push_rc=$?  # #2626: no push without the hooks
           if [ "$push_rc" -eq 0 ]; then
             PUSH_RESULT=true
             PUSH_REASON="success"

@@ -83,6 +83,7 @@ pub fn checkout_repository(repo_uri: &str, base_dir: Option<&Path>) -> Option<Pa
     // Use existing if valid
     if target_dir.exists() && target_dir.join(".git").exists() {
         tracing::info!("Using existing repository: {}", target_dir.display());
+        amplihack_git::install_repo_hooks(&target_dir);
         return Some(target_dir);
     }
 
@@ -99,6 +100,8 @@ pub fn checkout_repository(repo_uri: &str, base_dir: Option<&Path>) -> Option<Pa
 
     if result.status.success() {
         tracing::info!("Cloned repository to: {}", target_dir.display());
+        // Issue #2626: the first commit and push in the clone run the hooks.
+        amplihack_git::install_repo_hooks(&target_dir);
         Some(target_dir)
     } else {
         tracing::warn!("Clone failed: {}", String::from_utf8_lossy(&result.stderr));

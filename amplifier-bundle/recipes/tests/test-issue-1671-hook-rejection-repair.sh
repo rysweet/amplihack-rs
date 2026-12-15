@@ -422,11 +422,14 @@ expect_driver_hygiene() {
 }
 
 # commit_case <case-dir> [content]: a repo with the pre-commit hook and one
-# staged file, ready for `hook_repair_run commit`.
+# staged file, ready for `hook_repair_run commit`. A passing pre-push hook is
+# there too: with both hooks present, the #2626 install before the commit
+# never runs a `pre-commit` the host happens to have on PATH.
 commit_case() {
     local dir="$1" content="${2:-FORMAT_ME}"
     new_repo "${dir}"
     install_pre_commit_hook "${dir}/repo"
+    printf '#!/bin/sh\nexit 0\n' > "$(hooks_dir "${dir}/repo")/pre-push"; chmod +x "$(hooks_dir "${dir}/repo")/pre-push"
     printf '%s\n' "${content}" > "${dir}/repo/src.txt"
     git -C "${dir}/repo" add src.txt
 }
@@ -2574,6 +2577,7 @@ section_k() {
                     'rev-parse --show-toplevel') printf '%s\n' "${dir:?}/repo" ;;
                     'rev-parse --absolute-git-dir') printf '%s\n' "${dir:?}/metadata" ;;
                     'rev-parse --git-path hooks') printf '%s\n' "${dir:?}/metadata/hooks" ;;
+                    "-C ${dir:?}/repo rev-parse --show-toplevel") printf '%s\n' "${dir:?}/repo" ;;  # #2626: the hook install's read, no config here
                     *) printf 'git %s\n' "$*" >> "${dir:?}/consumer-calls"; return 91 ;;
                 esac
             }
@@ -2668,6 +2672,7 @@ section_l() {
                         'rev-parse --show-toplevel') printf '%s\n' "${dir:?}/repo" ;;
                         'rev-parse --absolute-git-dir') printf '%s\n' "${dir:?}/metadata" ;;
                         'rev-parse --git-path hooks') printf '%s\n' "${dir:?}/metadata/hooks" ;;
+                        "-C ${dir:?}/repo rev-parse --show-toplevel") printf '%s\n' "${dir:?}/repo" ;;  # #2626: the hook install's read, no config here
                         *) printf 'git %s\n' "$*" >> "${dir:?}/consumer-calls"; return 91 ;;
                     esac
                 }

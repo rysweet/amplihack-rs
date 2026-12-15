@@ -191,7 +191,7 @@ steps:
       # #1714: fetch origin/<branch> and set a missing upstream, so the pull below runs
       # whenever the branch is on origin; a bare `push -u` to a remote ahead is rejected.
       bash "$(dirname "$WT_TOOL")/workflow_pr_head_sync.sh"
-      push_cmd=(git push -u origin "$current_branch"${remote_branch:+":$remote_branch"})
+      [ ! -f "$(dirname "$WT_TOOL")/workflow_repo_hooks.sh" ] || bash "$(dirname "$WT_TOOL")/workflow_repo_hooks.sh" require-for-push || exit 1; push_cmd=(git push -u origin "$current_branch"${remote_branch:+":$remote_branch"})  # #2626: no push without the hooks
       if git rev-parse --abbrev-ref '@{u}' >/dev/null 2>&1; then
         push_cmd=(git push ${remote_branch:+origin "HEAD:$remote_branch"})
         pull_output_file=$(mktemp -t step20b-cleanup-pull-XXXXXX)
