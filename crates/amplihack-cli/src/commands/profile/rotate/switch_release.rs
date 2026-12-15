@@ -28,7 +28,11 @@ pub fn release(store: &ProfileStore) -> Result<Released, ProfileError> {
     // The pin first: when it cannot be removed, `.default` stays too.
     let pin = pin::clear(&rs).map_err(held)?;
     let default = pointer::exists(store.root());
-    let cleared = pointer::clear(store.root());
+    // Issue #3733: the rotator's record goes with the pointer, so a pointer
+    // written later is never taken for the rotator's. A pointer that could
+    // not be removed keeps its record, so it is never left looking like a
+    // person's pointer that the rotator would not clear.
+    let cleared = pointer::clear(store.root()).and_then(|()| pointer::rotator::clear(store.root()));
     rs.note_switch_reread(now()); // #3774: advisory, so never a bar to release.
     cleared.map_err(|e| ProfileError::RotateReleasePartial(e.to_string()))?;
     Ok(Released { pin, default })
