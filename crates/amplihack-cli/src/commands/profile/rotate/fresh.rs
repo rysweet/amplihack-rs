@@ -44,6 +44,9 @@ mod time;
 pub(super) use credit::{gated, logins as credit_logins};
 pub(super) use reread::due;
 pub use time::{gated_target, live_time, read_at, stale};
+/// Issue #3860: the confirming read of the plan login that regains first.
+#[path = "fresh_regain.rs"]
+pub(super) mod regain;
 #[path = "fresh_reread.rs"]
 mod reread;
 #[cfg(test)]
@@ -345,6 +348,15 @@ pub(super) fn settle_timed(
         if !done.contains(&to) {
             done.push(to.clone());
         }
+        if read.as_ref().is_some_and(|p| regain::kept(ctx, &m, &to, p)) {
+            extra.regains_first = Some(to.clone()); // The first reads fixed the order.
+        }
+        // #3860: a target taken above the ceiling is not rejected for it.
+        let ceiling = if m.seen.above_ceiling.as_ref() == Some(&to) {
+            100
+        } else {
+            week_max
+        };
         let again = decide(live.clone(), probes.clone(), &extra, m.measured_at)?;
         debug_assert_eq!(
             again.failed, m.failed,
@@ -353,7 +365,7 @@ pub(super) fn settle_timed(
         // A fresh reading that moved the decision off its target rejected it.
         if let Some(p) = read
             && gated_target(&again.decision) != Some(&to)
-            && let Err(unfit) = fit(&Measured::new(to.clone(), &p), week_max)
+            && let Err(unfit) = fit(&Measured::new(to.clone(), &p), ceiling)
         {
             lines.push(reject(&to, &Why::Unfit(unfit), week_max));
         }
