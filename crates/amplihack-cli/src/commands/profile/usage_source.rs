@@ -140,6 +140,10 @@ pub(super) struct SourceEnv {
     /// is then not served: it holds no `extra_usage` shape, and the spend
     /// probe runs only for a direct row that has one.
     pub(super) spend_probe: bool,
+    /// Issue #3392: whether the login's kept endpoint reading (issue #3726)
+    /// may be served. Off for the live login's row, whose figure another
+    /// host may be raising, so that row is always read from the endpoint.
+    pub(super) kept: bool,
     #[cfg(unix)]
     pub(super) endpoints: Endpoints,
     /// The per-request and per-probe deadline.
@@ -166,6 +170,7 @@ impl SourceEnv {
             mode,
             passive_max_age,
             spend_probe: false,
+            kept: true,
             #[cfg(unix)]
             endpoints,
             timeout,
@@ -424,7 +429,8 @@ fn read_without_claude(
 /// Issue #3726: the login's last reading from the usage endpoint, when one
 /// is kept for its current token, its request was at most
 /// `env.passive_max_age` seconds ago, and none of its windows has reset since.
-/// A `passive_max_age` of 0 asks for a fresh read, so nothing is served. The
+/// A `passive_max_age` of 0 asks for a fresh read, so nothing is served, and
+/// nothing is served when `env.kept` is off (the live login's row). The
 /// report keeps the time of the request in `observed_at`.
 ///
 /// The record keeps only whether usage credits were on, not the redacted
@@ -438,7 +444,7 @@ fn cached(
     plan: &Plan,
     location: super::usage_retry::Location<'_>,
 ) -> Option<Probe> {
-    if env.passive_max_age == 0 {
+    if env.passive_max_age == 0 || !env.kept {
         return None;
     }
     let (report, credits) =
