@@ -113,6 +113,8 @@ pub struct Extra {
     /// Issue #3860: the candidates taken from a kept reading for a week above
     /// the ceiling alone (`spent_read::kept_above`), for the history line.
     pub(in crate::commands::profile::rotate) kept_above: Vec<ProfileName>,
+    /// Issue #3860: the confirmed login that regains first (`fresh_regain.rs`).
+    pub(in crate::commands::profile::rotate) regains_first: Option<ProfileName>,
 }
 
 impl Extra {

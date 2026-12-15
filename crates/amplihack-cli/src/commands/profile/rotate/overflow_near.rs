@@ -381,16 +381,18 @@ pub(super) fn serve_way(
 /// Issue #3568: the way off a login that cannot serve when
 /// [`last_way_off`] finds no eligible plan login: the plan login of `targets`
 /// that regains capacity first (`capacity::regains`). Logins with no known
-/// regain time, a blocked one included, are left out. Times within 60 s of
-/// the earliest are a tie, which goes to the first in `targets`: a reset read
-/// again can be a second later, and the confirming read must keep the login.
+/// regain time, a blocked one included, are left out, and a tie goes to the
+/// first in `targets`. `None` when no regain time is known. The confirming
+/// read of this move keeps the order (issue #3860, `fresh_regain.rs`).
 pub(super) fn first_to_regain(s: &Settings, targets: &[Measured]) -> Option<Decision> {
-    let regains = |c: &Measured| super::capacity::regains(s, &c.reading, &c.windows);
-    let first = targets.iter().filter_map(regains).min()?;
-    let tie = |c: &&Measured| regains(c).is_some_and(|t| t <= first.saturating_add(60));
-    let c = targets.iter().find(tie)?;
-    let (to, reason) = (c.name.clone(), Reason::OverflowOut);
-    Some(Decision::Swap { to, reason })
+    targets
+        .iter()
+        .filter_map(|c| super::capacity::regains(s, &c.reading, &c.windows).map(|t| (t, c)))
+        .min_by_key(|(t, _)| *t)
+        .map(|(_, c)| Decision::Swap {
+            to: c.name.clone(),
+            reason: Reason::OverflowOut,
+        })
 }
 
 #[cfg(test)]

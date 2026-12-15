@@ -24,7 +24,7 @@ use super::super::tests_issue_1804_cycle::{CREDITS, CREDS, Fx, WORK, fx_credits,
 use super::super::tests_swap::{ino_at, login, private};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 /// Tier 1 of the overflow order.
 pub(super) const TIER1: &str = "first-credits";
@@ -34,8 +34,18 @@ pub(super) const RESET_IN: i64 = 4 * 3600;
 /// The decision of the test that records it, so that it can assert a stay.
 static STAY_DECISION: Mutex<Option<Decision>> = Mutex::new(None);
 
+/// When the windows of [`probed`] reset: [`RESET_IN`] after the first time a
+/// fixture reading is built, then fixed. Every read of a test, the
+/// confirming read included, returns the same times whatever second it runs
+/// in (issue #3860, PR #3864). The readings are built in plain `fn`s, which
+/// the cycle calls with no state of the test, so the time is kept here.
+fn reset_at() -> i64 {
+    static AT: OnceLock<i64> = OnceLock::new();
+    *AT.get_or_init(|| now() + RESET_IN)
+}
+
 pub(super) fn probed(reading: Reading, session: f64, week: f64) -> Probed {
-    let reset = Some(now() + RESET_IN);
+    let reset = Some(reset_at());
     Probed {
         reading,
         windows: Windows {
@@ -226,10 +236,10 @@ fn a_blocked_credit_login_with_no_other_tier_moves_to_the_plan_login_that_regain
 }
 
 /// The confirming read of the plan login that regains first gives its reset
-/// times a second later than the first read did, as when the clock passes a
-/// second between the two reads. The move still goes ahead: reset times that
-/// close are a tie, and a tie goes to the first candidate, as before (issue
-/// #3860, CI run of PR #3864).
+/// times a second later than the first read did, so the other plan login now
+/// regains first. The move still goes ahead: the confirming read checks that
+/// the target's reading is fresh and that it still has no session room, and
+/// the cycle's first reads fixed the order (issue #3860, PR #3864).
 fn plan_out_a_second_later() -> Probed {
     let mut p = plan_out();
     for w in [p.windows.session.as_mut(), p.windows.week.as_mut()]
